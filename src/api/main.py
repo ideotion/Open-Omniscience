@@ -2390,7 +2390,9 @@ def _query_articles(
             _fo_segs = _segsearch_fo.active()
             if _fo_segs is not None and coverage is not None:
                 coverage.update(
-                    _segsearch_fo.Coverage(searched=0, total=len(_fo_segs.segments), cap=0).to_dict()
+                    _segsearch_fo.Coverage(
+                        searched=0, total=len(_fo_segs.segments), cap=0, not_covered=len(_fo_segs.segments)
+                    ).to_dict()
                 )
 
     fts_ids: list | None = None

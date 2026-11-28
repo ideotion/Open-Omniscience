@@ -148,7 +148,7 @@ def test_matches_from_every_file_are_merged_and_rows_come_from_their_own_file(da
     rows, total, cov = _search(session, "harbour")
     ids = [r.id for r in rows]
     assert total == 4 and set(ids) == {shared_id, one[0], *two}
-    assert cov == {"searched": 2, "total": 2, "capped": False, "cap": 20000}
+    assert cov == {"searched": 2, "total": 2, "capped": False, "cap": 20000, "not_covered": 0}
     by_id = {r.id: r for r in rows}
     seg_row = by_id[two[0]]
     assert isinstance(seg_row, segment_search.SegmentArticle) and seg_row.segment == 2
@@ -200,7 +200,7 @@ def test_an_unavailable_segment_is_counted_not_searched(data, session, shared):
     sset = _open(data)
     sset.evict(2)
     rows, total, cov = _search(session, "harbour")
-    assert cov == {"searched": 1, "total": 2, "capped": False, "cap": 20000}
+    assert cov == {"searched": 1, "total": 2, "capped": False, "cap": 20000, "not_covered": 0}
     assert total == 2 and all(getattr(r, "segment", 1) == 1 for r in rows)
 
 
@@ -228,7 +228,7 @@ def test_the_cap_is_applied_once_after_the_merge(data, session, shared, monkeypa
     _two_segments(shared)
     _open(data)
     rows, total, cov = _search(session, "harbour")
-    assert total == 3 and cov == {"searched": 2, "total": 2, "capped": True, "cap": 3}, "4 matches across three files, capped once at 3"
+    assert total == 3 and cov == {"searched": 2, "total": 2, "capped": True, "cap": 3, "not_covered": 0}, "4 matches across three files, capped once at 3"
     # Segment 2 alone holds 2: neither file reached the cap by itself, the merge did.
 
 
@@ -402,7 +402,7 @@ def test_a_field_only_query_says_the_segments_were_not_searched(data, session, s
     _two_segments(shared)
     _open(data)
     _rows, _total, cov = _search(session, "source:eight")
-    assert cov["searched"] == 0 and cov["total"] == 2
+    assert cov["searched"] == 0 and cov["total"] == 2 and cov["not_covered"] == 2, "not reached by this kind of search"
 
 
 def test_a_segment_whose_counts_cannot_be_read_is_not_searched_never_sorted_as_zero(data, session, shared, monkeypatch):

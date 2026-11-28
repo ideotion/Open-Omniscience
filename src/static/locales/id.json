@@ -6428,6 +6428,7 @@
   "This is the previous feed: the last refresh stopped early because {why}.": "Ini adalah umpan sebelumnya: penyegaran terakhir berhenti lebih awal karena {why}.",
   "This is the same outlet": "Ini media yang sama",
   "This item is a country, so the rails keyed by country join too: the statistics and climate series stored for it, named with their periods and dates but no value, and the agenda's events and elections for it.": "Item ini adalah negara, jadi jalur yang dikunci per negara juga digabungkan: seri statistik dan iklim yang tersimpan untuknya, disebut dengan periode dan tanggalnya tetapi tanpa nilai, serta acara dan pemilihan di agenda untuknya.",
+  "This kind of search does not cover the other parts of your corpus yet.": "Jenis pencarian ini belum mencakup bagian lain korpus Anda.",
   "This lane arrives in a later release. It has no file yet.": "Jalur ini hadir di rilis berikutnya. Belum ada file-nya.",
   "This lane contacts stream.wikimedia.org, each edition's Action API, and wikimedia.org for daily pageviews.": "Jalur ini menghubungi stream.wikimedia.org, Action API tiap edisi, dan wikimedia.org untuk tampilan halaman harian.",
   "This lane has no database file yet: it has never run.": "Jalur ini belum memiliki file basis data: jalur ini belum pernah berjalan.",

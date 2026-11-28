@@ -6428,6 +6428,7 @@
   "This is the previous feed: the last refresh stopped early because {why}.": "这是上一次的动态：上次刷新因{why}而提前停止。",
   "This is the same outlet": "这是同一家媒体",
   "This item is a country, so the rails keyed by country join too: the statistics and climate series stored for it, named with their periods and dates but no value, and the agenda's events and elections for it.": "该条目是一个国家，因此按国家索引的轨道也会连接：为其保存的统计和气候序列（列出期间和日期，但不显示数值），以及议程中该国家的事件和选举。",
+  "This kind of search does not cover the other parts of your corpus yet.": "这类搜索目前还不涵盖您语料库的其他部分。",
   "This lane arrives in a later release. It has no file yet.": "此通道将在后续版本中推出，目前还没有文件。",
   "This lane contacts stream.wikimedia.org, each edition's Action API, and wikimedia.org for daily pageviews.": "这条通道会连接 stream.wikimedia.org、各语言版本的 Action API，以及提供每日页面浏览量的 wikimedia.org。",
   "This lane has no database file yet: it has never run.": "此通道还没有数据库文件：它从未运行过。",

@@ -6428,6 +6428,7 @@
   "This is the previous feed: the last refresh stopped early because {why}.": "यह पिछला फ़ीड है: पिछला रीफ़्रेश समय से पहले रुक गया क्योंकि {why}।",
   "This is the same outlet": "यह वही मीडिया है",
   "This item is a country, so the rails keyed by country join too: the statistics and climate series stored for it, named with their periods and dates but no value, and the agenda's events and elections for it.": "यह आइटम एक देश है, इसलिए देश के अनुसार रखी गई रेलें भी जुड़ती हैं: इसके लिए सहेजी गई सांख्यिकी और जलवायु शृंखलाएँ, जिनकी अवधियाँ और तिथियाँ दी गई हैं पर कोई मान नहीं, और इसके लिए एजेंडा की घटनाएँ और चुनाव।",
+  "This kind of search does not cover the other parts of your corpus yet.": "इस तरह की खोज अभी आपके संग्रह के बाकी भागों तक नहीं पहुँचती।",
   "This lane arrives in a later release. It has no file yet.": "यह लेन किसी बाद के संस्करण में आएगी। अभी इसकी कोई फ़ाइल नहीं है।",
   "This lane contacts stream.wikimedia.org, each edition's Action API, and wikimedia.org for daily pageviews.": "यह लेन stream.wikimedia.org से, हर संस्करण के Action API से, और दैनिक पेज-व्यू के लिए wikimedia.org से संपर्क करती है।",
   "This lane has no database file yet: it has never run.": "इस लेन की अभी कोई डेटाबेस फ़ाइल नहीं है: यह कभी चली नहीं है।",

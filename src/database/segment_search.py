@@ -58,12 +58,16 @@ class Coverage:
     capped: bool = False
     cap: int = 0
     not_searched: list[int] = field(default_factory=list)
+    # Segments this KIND of search does not reach yet (a field-only query is a browse, which reads the main file only until
+    # stage 4f): not searched, and not unreadable either, so the page gives them their own reason.
+    not_covered: int = 0
 
     def complete(self) -> bool:
         return self.searched >= self.total
 
     def to_dict(self) -> dict:
-        return {"searched": self.searched, "total": self.total, "capped": self.capped, "cap": self.cap}
+        return {"searched": self.searched, "total": self.total, "capped": self.capped, "cap": self.cap,
+                "not_covered": self.not_covered}
 
 
 @dataclass
@@ -218,7 +222,7 @@ def search_everywhere(session, seg_set, query: str, *, expand: Any = None, near_
         # A query with no positive term ranks nothing; its newest-first answer is a browse (stage 4f). The shared file is
         # searched as before and every segment is said to be not searched, never silently left out.
         ids = fts.search_ids(session, query, expand=expand, near_default=near_default, exact=exact) or []
-        cov = Coverage(searched=0, total=total, cap=fts._MAX_CANDIDATES, not_searched=sorted((s.seg_no for s in seg_set.segments), reverse=True))
+        cov = Coverage(searched=0, total=total, cap=fts._MAX_CANDIDATES, not_covered=total, not_searched=sorted((s.seg_no for s in seg_set.segments), reverse=True))
         return Hits(ids=ids, where={}, coverage=cov)
     cap = fts._MAX_CANDIDATES
     sql, bound_params = fts._ranked_sql(

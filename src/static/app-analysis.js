@@ -2426,7 +2426,14 @@
       }
       if (seg.capped && typeof seg.cap === "number") parts.push(TFW("Showing the first {n}.", {n: fmtNum(seg.cap, 0)}));
       const method = t("Relevance is scored within each part of the corpus; across parts the order is close, not exact.");
-      const hover = partial ? t("Your corpus is stored in several files; some could not be read for this search.") + " " + method : method;
+      // Two reasons a part was not searched, each said only when it applies: this kind of search does not reach it yet
+      // (`not_covered`), or it could not be read (the rest).
+      const notCovered = Math.max(0, Number(seg.not_covered) || 0);
+      const unread = Math.max(0, seg.total - seg.searched - notCovered);
+      const why = [];
+      if (notCovered > 0) why.push(t("This kind of search does not cover the other parts of your corpus yet."));
+      if (unread > 0) why.push(t("Your corpus is stored in several files; some could not be read for this search."));
+      const hover = partial ? why.concat([method]).join(" ") : method;
       const text = parts.length ? parts.join(" · ") : method;
       return `<div class="hint muted" id="an-art-segments" title="${esc(hover)}">${esc(text)}</div>`;
     }

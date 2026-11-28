@@ -6428,6 +6428,7 @@
   "This is the previous feed: the last refresh stopped early because {why}.": "هذا هو الموجز السابق: توقف التحديث الأخير مبكرًا لأن {why}.",
   "This is the same outlet": "إنها الوسيلة الإعلامية نفسها",
   "This item is a country, so the rails keyed by country join too: the statistics and climate series stored for it, named with their periods and dates but no value, and the agenda's events and elections for it.": "هذا العنصر بلد، لذلك تُربط أيضًا المسارات المفهرسة بالبلد: السلاسل الإحصائية والمناخية المحفوظة له، مسمّاة بفتراتها وتواريخها دون أي قيمة، وأحداث جدول الأعمال وانتخاباته الخاصة به.",
+  "This kind of search does not cover the other parts of your corpus yet.": "هذا النوع من البحث لا يشمل الأجزاء الأخرى من مجموعتك بعد.",
   "This lane arrives in a later release. It has no file yet.": "يصل هذا المسار في إصدار لاحق. ليس له ملف بعد.",
   "This lane contacts stream.wikimedia.org, each edition's Action API, and wikimedia.org for daily pageviews.": "يتواصل هذا المسار مع stream.wikimedia.org، وواجهة Action API الخاصة بكل نسخة، ومع wikimedia.org لعدد مشاهدات الصفحات اليومي.",
   "This lane has no database file yet: it has never run.": "ليس لهذا المسار ملف قاعدة بيانات بعد: لم يعمل قط.",

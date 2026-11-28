@@ -6428,6 +6428,7 @@
   "This is the previous feed: the last refresh stopped early because {why}.": "これは前回のフィードです。直前の更新は{why}ため、途中で停止しました。",
   "This is the same outlet": "同じ媒体です",
   "This item is a country, so the rails keyed by country join too: the statistics and climate series stored for it, named with their periods and dates but no value, and the agenda's events and elections for it.": "この項目は国なので、国をキーとするレールも結合します：この国について保存された統計系列と気候系列（期間と日付は示し、値は示しません）、およびこの国のアジェンダの行事と選挙です。",
+  "This kind of search does not cover the other parts of your corpus yet.": "この種類の検索は、まだコーパスのほかの部分を対象にしていません。",
   "This lane arrives in a later release. It has no file yet.": "このレーンは今後のリリースで提供されます。まだファイルはありません。",
   "This lane contacts stream.wikimedia.org, each edition's Action API, and wikimedia.org for daily pageviews.": "このレーンは stream.wikimedia.org、各言語版の Action API、そして日次のページビューのために wikimedia.org に接続します。",
   "This lane has no database file yet: it has never run.": "このレーンにはまだデータベースファイルがありません。一度も実行されていません。",

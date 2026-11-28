@@ -6428,6 +6428,7 @@
   "This is the previous feed: the last refresh stopped early because {why}.": "Voici le flux précédent : la dernière actualisation s'est arrêtée plus tôt car {why}.",
   "This is the same outlet": "C’est le même média",
   "This item is a country, so the rails keyed by country join too: the statistics and climate series stored for it, named with their periods and dates but no value, and the agenda's events and elections for it.": "Cet élément est un pays, donc les sources indexées par pays sont reliées aussi : les séries statistiques et climatiques enregistrées pour lui, nommées avec leurs périodes et leurs dates mais sans valeur, et les événements et élections de l'agenda pour lui.",
+  "This kind of search does not cover the other parts of your corpus yet.": "Ce type de recherche ne couvre pas encore les autres parties de votre corpus.",
   "This lane arrives in a later release. It has no file yet.": "Cette voie arrivera dans une version ultérieure. Elle n’a pas encore de fichier.",
   "This lane contacts stream.wikimedia.org, each edition's Action API, and wikimedia.org for daily pageviews.": "Cette voie contacte stream.wikimedia.org, l'Action API de chaque édition, et wikimedia.org pour les pages vues quotidiennes.",
   "This lane has no database file yet: it has never run.": "Cette voie n’a pas encore de fichier de base de données : elle n’a jamais tourné.",

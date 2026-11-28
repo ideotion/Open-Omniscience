@@ -6428,6 +6428,7 @@
   "This is the previous feed: the last refresh stopped early because {why}.": "Это предыдущая лента: последнее обновление остановилось досрочно, потому что {why}.",
   "This is the same outlet": "Это то же издание",
   "This item is a country, so the rails keyed by country join too: the statistics and climate series stored for it, named with their periods and dates but no value, and the agenda's events and elections for it.": "Этот элемент — страна, поэтому связываются и направления, ключом которых служит страна: сохранённые для неё статистические и климатические ряды, названные с периодами и датами, но без значений, а также события и выборы из повестки для неё.",
+  "This kind of search does not cover the other parts of your corpus yet.": "Этот вид поиска пока не охватывает другие части вашего корпуса.",
   "This lane arrives in a later release. It has no file yet.": "Этот канал появится в одном из следующих выпусков. Файла у него пока нет.",
   "This lane contacts stream.wikimedia.org, each edition's Action API, and wikimedia.org for daily pageviews.": "Этот канал обращается к stream.wikimedia.org, к Action API каждого издания и к wikimedia.org — за ежедневными просмотрами страниц.",
   "This lane has no database file yet: it has never run.": "У этого канала ещё нет файла базы данных: он ни разу не запускался.",
