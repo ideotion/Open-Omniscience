@@ -4020,14 +4020,19 @@ def list_supergroups(
             daily_series,
             group_rate,
             series_window,
-            undated_block,
+            undated_blocks,
         )
 
         # ONE `today` for the series, its window and the rate — a second call to
         # date.today() a millisecond later can land on the next day, and then the
         # axis and the points it holds describe different windows (PRH-31).
         today = _date.today()
-        for entry in out[:series_top]:
+        sparkline_groups = out[:series_top]
+        # Row 474: one windowed read serves every sparkline's undated mark (it was two reads per group).
+        marks = undated_blocks(
+            db, [group_ids_by_sgid.get(cast(int, e["id"]), set()) for e in sparkline_groups], days=window_days, today=today
+        )
+        for entry, undated_mark in zip(sparkline_groups, marks, strict=True):
             gids = group_ids_by_sgid.get(cast(int, entry["id"]), set())
             entry["rate"] = group_rate(
                 db, gids, window_days=window_days, baseline_days=baseline_days, today=today
@@ -4038,7 +4043,7 @@ def list_supergroups(
             # day 5 adjacent — a run where there was a gap.
             entry["series_window"] = series_window(window_days, today=today)
             # Row 466 (R853): how many of the articles behind this sparkline are drawn at their collection date.
-            entry["undated"] = undated_block(db, gids, days=window_days, today=today)
+            entry["undated"] = undated_mark
 
     # Honesty envelope over the maintained counters the super-group totals read (Slice
     # 2). ADDITIVE: a new `counts` key only. Disclosed `exact` when the counters were
