@@ -171,10 +171,17 @@ def test_filters_and_sorts_run_in_each_segment(data, session, shared):
     assert {r.source.name for r in rows} == {"Seven"} and total == 2
     rows, _, _ = _search(session, "harbour", sort_by="title", sort_dir="asc")
     assert [r.title for r in rows] == sorted(r.title for r in rows)
-    # The source sort reads the name through the mirror; the text path then orders it exactly as main's does without
-    # segments (by relevance: ``source`` is not one of ``_SORT_COLUMNS``), so the two paths never disagree.
-    rows, total, cov = _search(session, "harbour", sort_by="source", sort_dir="asc")
-    assert total == 4 and cov["searched"] == 2
+    # The source sort reads the name through the mirror and orders as the path without segments does (rows 471 and 480):
+    # by the name, folded, and within one source newest id first, in both directions.
+    for direction in ("asc", "desc"):
+        rows, total, cov = _search(session, "harbour", sort_by="source", sort_dir=direction)
+        assert total == 4 and cov["searched"] == 2
+        want = sorted(sorted(rows, key=lambda r: r.id, reverse=True), key=lambda r: r.source.name.casefold(),
+                      reverse=direction == "desc")
+        assert [r.id for r in rows] == [r.id for r in want], direction
+        assert len({r.source.name for r in rows}) == 2
+    rows, _, _ = _search(session, "harbour", sort_by="title", sort_dir="desc")
+    assert [r.title for r in rows] == sorted((r.title for r in rows), reverse=True)
     # A field filter naming the sources table runs in the segment through the mirror.
     rows, total, cov = _search(session, "harbour source:eight")
     assert {r.id for r in rows} == set(two) and cov["searched"] == 2

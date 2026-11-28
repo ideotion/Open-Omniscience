@@ -2261,7 +2261,7 @@ def _query_segmented(
         timer.phase("resolve")
 
     if sort_by == _KEYWORD_COUNT_SORT and keyword_id:
-        surviving = [r[0] for r in id_rows]
+        surviving = sorted((r[0] for r in id_rows), reverse=True)  # row 480: ties keep browse's order, newest id first
         count_missed: list = []
         cmap = _keyword_counts(session, keyword_id, surviving, seg_missed=count_missed)  # a segment's from its own mentions
         if count_missed:  # never sorted as 0: a segment whose counts could not be read is not searched
@@ -2269,8 +2269,9 @@ def _query_segmented(
             surviving = [i for i in surviving if hits.where.get(i) not in count_missed]
         surviving.sort(key=lambda i: cmap.get(i, 0), reverse=descending)
         ordered_ids = surviving
-    elif sort_by is not None and sort_by in _SORT_COLUMNS:
-        ordered_ids = [r[0] for r in sorted(id_rows, key=_fts_id_sort_key(sort_by), reverse=descending)]
+    elif sort_by == "source" or (sort_by is not None and sort_by in _SORT_COLUMNS):  # rows 471 and 480, as the path above
+        by_id_desc = sorted(id_rows, key=lambda r: r[0], reverse=True)
+        ordered_ids = [r[0] for r in sorted(by_id_desc, key=_fts_id_sort_key(sort_by), reverse=descending)]
     else:
         keep = {r[0] for r in id_rows}
         ordered_ids = [i for i in hits.ids if i in keep]
