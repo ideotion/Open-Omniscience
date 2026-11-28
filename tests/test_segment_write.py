@@ -293,7 +293,7 @@ def test_the_encrypted_writer_raises_the_generation_and_refuses_a_wrong_key(data
     assert segment_open.open_segment(_row(shared, 1), key=_PW).execute("SELECT generation FROM segment_meta").fetchone()[0] == _row(shared, 1).generation
     with pytest.raises(segment_open.SegmentUnavailable) as e:
         segment_write.SegmentWriter.open(shared, _row(shared, 1), key=_PW + "-wrong")
-    assert e.value.reason == "wrong_key"
+    assert (e.value.reason, e.value.detail) == ("unreadable", "page_1_check_failed")
 
 
 # --- a hot journal ------------------------------------------------------------------------------------------------------

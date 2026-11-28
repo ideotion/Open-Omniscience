@@ -111,7 +111,6 @@ REASONS = (
     "missing",  # no file at the segment's name
     "not_a_segment_file",  # a link, a directory, a file with a second name, or a folder that is not the corpus folder
     "locked",  # the corpus is locked: no key to open it with
-    "wrong_key",  # the corpus key does not open this file
     "in_use",  # another program holds a lock on the file
     "encryption_differs",  # plaintext beside an encrypted corpus, or the reverse
     "schema",  # the schema is not exactly the one this app makes
@@ -120,18 +119,23 @@ REASONS = (
     "older_copy",  # the file records an older generation than the registry: an earlier copy put back in its place
     "recovery_unavailable",  # a crash's journal is beside a file that cannot be read as it lies, and this system cannot
     #                          make the recovery copy (Windows, R855 (3)): the file and its journal are left untouched
-    "unreadable",  # anything else: damaged, held by another program, I/O
+    "unreadable",  # anything else: damaged, held by another program, I/O, or a page 1 that fails its check
 )
+#: A diagnostic beside a reason, naming what failed and never why (R855 (2)): a page 1 that fails its check under the corpus
+#: key is a wrong key OR a damaged page, and nothing here can tell which, so neither is named.
+DETAILS = ("page_1_check_failed",)
 
 
 class SegmentUnavailable(Exception):
     """One segment could not be opened. ``reason`` is one of :data:`REASONS`; the message is fixed words only."""
 
-    def __init__(self, seg_no: int, reason: str) -> None:
+    def __init__(self, seg_no: int, reason: str, detail: str | None = None) -> None:
         assert reason in REASONS, reason
+        assert detail is None or detail in DETAILS, detail
         super().__init__(f"segment {seg_no} unavailable")
         self.seg_no = seg_no
         self.reason = reason
+        self.detail = detail
 
 
 def require_writes() -> None:
@@ -469,7 +473,7 @@ def _confirm_beside_journal(
     try:
         con = _checked_connect(seg, path, key, shared_encrypted, read_only=True, immutable=True)
     except SegmentUnavailable as exc:
-        if exc.reason not in ("wrong_key", "unreadable"):
+        if exc.reason != "unreadable":
             raise
         _confirm_on_a_copy(seg, path, before, key, shared_encrypted, journal)
         return
@@ -843,7 +847,8 @@ def _checked_connect(
         # journal's refusal is one of those, and is told apart here (measured: sqlcipher3, code 8 under the right key).
         if read_only and not immutable and exc.__cause__ is not None and _is_hot_journal_refusal(exc.__cause__, path):
             raise _HotJournal(seg.seg_no, "unreadable") from None
-        raise SegmentUnavailable(seg.seg_no, "wrong_key") from None
+        # A wrong key and a damaged page 1 fail the same check: the cause is never named (R855 (2)).
+        raise SegmentUnavailable(seg.seg_no, "unreadable", "page_1_check_failed") from None
     except DatabaseLockedError:
         # No key: the corpus is locked, or (a plaintext corpus) the file is not plaintext like the corpus is.
         reason = "locked" if shared_encrypted else "encryption_differs"

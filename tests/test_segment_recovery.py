@@ -477,7 +477,7 @@ def test_a_wrong_key_without_a_journal_never_makes_a_copy(data, shared, monkeypa
     for _ in range(2):
         with pytest.raises(segment_open.SegmentUnavailable) as e:
             segment_open.open_segment(_row(shared, 1), key="not-the-passphrase")
-        assert e.value.reason == "wrong_key"
+        assert (e.value.reason, e.value.detail) == ("unreadable", "page_1_check_failed")
     assert copies == [] and not segment_open.recovery_folder().exists()
 
 
