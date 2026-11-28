@@ -74,6 +74,8 @@ def test_a_segment_open_after_the_erase_started_is_refused_and_makes_nothing_in_
             segment_open.open_segment(Segment(1, "seg-1.db", "closed", 1000, 1999))
         with pytest.raises(paths.DataFolderErased):
             segment_open.create_segment(Reservation(2, "seg-2.db", 2000, 2999))
+        with pytest.raises(paths.DataFolderErased):  # stage 4d's recovery folder is never made either (R854)
+            segment_open._open_recovery_folder(create=True)
     finally:
         shared.close()
     assert _tree(data / "corpus") == before, "nothing is made in the corpus folder after the erase started"

@@ -133,7 +133,14 @@ def seen(monkeypatch):
 
 def test_the_copy_names_are_exactly_the_ones_the_erase_sweeps():
     assert segment_open.RECOVERY_DIR == crypto_erase.RECOVERY_DIR
-    assert segment_open._COPY_RE.pattern == crypto_erase._RECOVERY_RE.pattern
+    # Row 475 widened the erase to a crashed copy's -wal and -shm too (segment_open's _COPY_LOG_RE): the erase sweeps exactly
+    # the names the two segment_open patterns accept between them, and nothing else.
+    names = [f"seg-{n}.check.db{s}" for n in (0, 1, 64, 9999, 10000) for s in ("", "-journal", "-wal", "-shm", "-wall", "-shm-x",
+                                                                                  "\n", "-journal\n")]
+    names += ["seg-01.check.db", "x/seg-1.check.db", "seg-1.db", "recovery", "seg-1.check.db-WAL"]
+    for name in names:
+        ours = bool(segment_open._COPY_RE.match(name) or segment_open._COPY_LOG_RE.match(name))
+        assert bool(crypto_erase._RECOVERY_RE.match(name)) == ours, repr(name)
     for n in (1, 2, 64, 9999):
         for name in segment_open._copy_names(n):
             assert crypto_erase._RECOVERY_RE.match(name), name
