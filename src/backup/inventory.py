@@ -210,9 +210,25 @@ def backup_inventory(session=None) -> dict:
         def _count(model) -> int:
             return int(session.execute(select(func.count()).select_from(model)).scalar() or 0)
 
+        from src.catalog.source_standing import counted_source_clause, unchecked_candidate_clause
+
+        def _count_sources(clause) -> int:
+            return int(session.execute(select(func.count()).select_from(Source).where(clause)).scalar() or 0)
+
+        # Row 479 (R773): every Source row is in the backup, but a count the user sees never calls an
+        # unchecked candidate a source. The split uses the Database panel's own two clauses
+        # (src/api/database.py), so the dialog and Settings cannot disagree; the rows that are neither
+        # (judged and refused, or switched off, and never collected from) are their own figure, so the
+        # three parts always add up to ``sources`` (the row total, kept for older callers).
+        sources_total = _count(Source)
+        sources_counted = _count_sources(counted_source_clause())
+        candidates = _count_sources(unchecked_candidate_clause())
         corpus["breakdown"] = {
             "articles": _count(Article),
-            "sources": _count(Source),
+            "sources": sources_total,
+            "sources_counted": sources_counted,
+            "candidates_not_checked": candidates,
+            "sources_other": max(0, sources_total - sources_counted - candidates),
             "dates": _count(ArticleMentionedDate),
             "keywords": _count(Keyword),
         }

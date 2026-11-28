@@ -1196,13 +1196,15 @@
     // Timezone-proof: the backend reports UTC; the browser knows the operator's
     // zone. Show a relative time ("in ~N min") and keep the exact local moment
     // in the tooltip (maintainer ruling 2026-06-10: no naked zone-less clock).
+    // FUTURE times only (row 478): a past moment goes through fmtAgo below. Each phrase is ONE keyed frame.
     function fmtRelative(iso) {
+      const t = (window.OOI18N && OOI18N.tf) ? OOI18N.tf : ((s, v) => s.replace(/\{(\w+)\}/g, (m, k) => v[k]));
       const d = new Date(iso); if (isNaN(d)) return "";
       const mins = Math.round((d.getTime() - Date.now()) / 60000);
-      if (mins <= 0) return "any moment now";
-      if (mins < 60) return `in ~${mins} min`;
+      if (mins <= 0) return t("any moment now", {});
+      if (mins < 60) return t("in ~{n} min", { n: mins });
       const h = Math.floor(mins / 60), m = mins % 60;
-      return `in ~${h} h${m ? ` ${m} min` : ""}`;
+      return m ? t("in ~{h} h {m} min", { h: h, m: m }) : t("in ~{h} h", { h: h });
     }
     // Honest PAST relative time ("2 h ago") -- fmtRelative above is future-oriented
     // ("in ~X min") and reads wrong applied to a past timestamp.
