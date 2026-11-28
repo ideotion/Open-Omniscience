@@ -3431,7 +3431,7 @@
     function _synthAsMarkdown() {
       const t = _synthT(); const r = _synthData; if (!r) return "";
       const out = [`# ${t("Synthesis")}`, "",
-        `*${ooLabelText(t("Local model"), r.model || "?")} · ${_synthCountLabel(t, r.member_count)} · ${new Date().toISOString().slice(0, 10)}*`,
+        `*${ooLabelText(t("Local model"), r.model || "?")} · ${_synthCountLabel(t, r.member_count)} · ${ooLocalDay()}*`,
         "", (r.result || ""), "", `> ${r.caveat || ""}`, "", `## ${t("Synthesized corpus")}`];
       for (const m of (r.members || []))
         out.push(`${m.n}. ${m.title || "(untitled)"} — ${m.source || ""}${m.published_at ? " (" + m.published_at.slice(0, 10) + ")" : ""}${m.language ? " [" + ooLangCode(m.language) + "]" : ""}${m.url ? " " + m.url : ""}`);
@@ -3446,7 +3446,7 @@
         + `.meta{color:#666;font-size:13px}blockquote{color:#555;border-left:3px solid #ddd;padding-left:12px}`
         + `pre{white-space:pre-wrap;font:inherit}ul{padding-left:18px}li{margin:6px 0}</style></head><body>`
         + `<h1>${esc(t("Synthesis"))}</h1>`
-        + `<p class="meta">${ooLabelHtml(esc(t("Local model")), esc(r.model || "?"))} · ${esc(_synthCountLabel(t, r.member_count))} · ${new Date().toISOString().slice(0, 10)}</p>`
+        + `<p class="meta">${ooLabelHtml(esc(t("Local model")), esc(r.model || "?"))} · ${esc(_synthCountLabel(t, r.member_count))} · ${ooLocalDay()}</p>`
         + `<pre>${esc(r.result || "")}</pre>`
         + `<blockquote>${ooSaidHtml(r, "caveat")}</blockquote>`
         + `<h2>${esc(t("Synthesized corpus"))}</h2><ul>${rows}</ul></body></html>`;
