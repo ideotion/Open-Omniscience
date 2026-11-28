@@ -223,6 +223,12 @@ def list_sources(
     from src.ingest.fetch_verdict import shown_url
 
     holds = held_payloads(db, sources)
+    # R826 stage 4b: a source whose delete started and has not finished (a segment unavailable, an interrupted run, or an
+    # intent from another copy of the corpus). It looks neither deleted nor intact: the row says so, and its count is not
+    # read (R775), since some of its articles may already be gone from some segments.
+    from src.database.segment_delete import pending_deletions
+
+    pending = pending_deletions(db)
     pairs: dict[int, list[str]] = {}
     page_ids = [int(s.id) for s in sources]
     if page_ids:
@@ -253,8 +259,13 @@ def list_sources(
                 "country": country_payload(s.country),
                 "country_name": _display_name(s.country),
                 "language": s.language,
-                "article_count": _count(s),
-                "count_basis": _basis(s),  # exact (fresh) | estimated (stale) | live (NULL)
+                "article_count": None if int(s.id) in pending else _count(s),
+                # exact (fresh) | estimated (stale) | live (NULL) | not_read (a delete is pending)
+                "count_basis": "not_read" if int(s.id) in pending else _basis(s),
+                "deletion_pending": (
+                    {"seg_no": pending[int(s.id)].seg_no, "reason": pending[int(s.id)].reason}
+                    if int(s.id) in pending else None
+                ),
                 "tags": [t.strip() for t in (s.tags or "").split(",") if t.strip()],
                 "hold": holds.get(int(s.id)),
                 "confirmed_sites": pairs.get(int(s.id), []),

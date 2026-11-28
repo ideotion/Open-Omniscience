@@ -82,8 +82,18 @@ NOT_RECORDS: dict[str, dict[str, int]] = {
     # Stage 3 (L3): a failed open or check hands its exception to ``_held_or_unreadable``, which reads only the SQLite result code
     # (``held_by_another``) to choose between the two fixed codes "in_use" and "unreadable"; nothing of the error is kept
     # Stage 3a: the same split for a hot journal's rollback, and for the writer's open in segment_write.py.
-    "src/database/segment_open.py": {"the caught exception 'exc' is used outside a scrubbing call": 5},
+    # Stage 4a: the same split for the read-only confirmation of a segment beside a hot journal (``_confirm_beside_journal``),
+    # and ``_is_hot_journal_refusal``, which reads only the SQLite result name and the driver's fixed "readonly database"
+    # phrase (and, after a wrong-passphrase error, its chained cause) to tell a crash's hot journal from a live writer's.
+    "src/database/segment_open.py": {"the caught exception 'exc' is used outside a scrubbing call": 12},
     "src/database/segment_write.py": {"the caught exception 'exc' is used outside a scrubbing call": 1},
+    # Stage 4b: a segment refusal (``SegmentUnavailable``, ``SourceDeleteRefused``, ``SourceDeletePending``) carries only a
+    # segment number and one of ``segment_open.REASONS``; the delete path re-raises those two fields, the sources route puts
+    # them in its 409 (the words are the UI's, x12), and the keyword prune keeps the number. No driver text, path or key.
+    # ``_start`` hands its exception to ``segment_open._held_or_unreadable`` (the SQLite result code only) for the reason.
+    "src/database/segment_delete.py": {"the caught exception 'e' is used outside a scrubbing call": 7,
+                                       "the caught exception 'exc' is used outside a scrubbing call": 1},
+    "src/api/source_management.py": {"the caught exception 'e' is used outside a scrubbing call": 3},
     # Row 256 (R702 part 2): SQLAlchemy's pool record's own ``info`` dict, holding the lane's generation number for the open (stamped
     # at connect, compared at checkin); it carries an int, never words, and nothing is logged. Row 271: the same dict holds the
     # (device, inode) of the file the open reached (stamped at connect, read at checkout and detach): two ints, never words
@@ -1311,6 +1321,8 @@ _S5_NOT_RECORDS: dict[str, dict[str, int]] = {
     },
     'src/analytics/store.py': {
         'deriv.error is kept as a name, a log call the scan cannot read': 1,
+        # R826 stage 4b: the keyword prune keeps the number of the segment it could not read (SourceDeleteRefused.seg_no)
+        "the caught exception 'e' is used outside a scrubbing call": 1,
     },
     'src/briefing/card.py': {
         'getattr reaches name, a way round the scan of the log calls': 2,

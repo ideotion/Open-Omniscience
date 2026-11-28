@@ -513,7 +513,7 @@
         <td class="muted">${s.language ? ooLangCell(s.language) : "—"}</td>
         <td><select class="tiny" style="width:auto;padding:3px"
               data-on-change="updateSourcePriority(${s.id}, this.value)">${prio}</select></td>
-        <td class="muted">${s.article_count!=null?s.article_count:'—'}</td>
+        <td class="muted">${s.count_basis === "not_read" ? esc(t("not read")) : (s.article_count!=null?s.article_count:'—')}</td>
         <td><input type="checkbox" style="width:auto" ${s.enabled?"checked":""}
               data-on-change="updateSourceEnabled(${s.id}, this.checked)"></td>
         <td><button class="tiny ghost" data-on-click="toggleSourceTrail(${s.id})" title="${esc(t("Discovery"))}">${esc(t("Trail"))}</button>
@@ -529,6 +529,16 @@
     function srcHoldHtml(s, t) {
       const tf = (window.OOI18N && OOI18N.tf) ? OOI18N.tf : ((x, v) => String(x).replace(/\{(\w+)\}/g, (m, k) => (v && k in v ? v[k] : m)));
       let html = "";
+      // R826 stage 4b: a delete that started and has not finished. The source is neither deleted nor intact, and says so.
+      const dp = s.deletion_pending;
+      if (dp) {
+        const line = dp.seg_no != null
+          ? tf("Deletion pending: segment {n} unavailable.", {n: dp.seg_no})
+          : (dp.reason === "other_copy"
+            ? t("Deletion pending: started in another copy of this corpus. Delete it again to finish.")
+            : t("Deletion pending: delete it again to finish."));
+        html += `<div class="note warn" style="font-size:12px;margin-top:4px">${esc(line)}</div>`;
+      }
       const h = s.hold;
       if (h && h.other_site) {
         const site = JSON.stringify(h.other_site);
@@ -787,7 +797,19 @@
       if (!confirm(`Delete source "${name}"? This also removes its stored articles.`)) return;
       try { await api("/api/sources/" + id + "?confirm=true", {method: "DELETE"});
         toast("Source deleted."); loadManagedSources(); loadSources(); loadDbStats(); }
-      catch (e) { toast(_failMsg("Delete failed: {error}", e), "err"); }
+      catch (e) {
+        // R826 stage 4b: the two segment answers, in the UI's words (x12), never the server's English.
+        const code = e && e.detail && e.detail.code;
+        const tf = (window.OOI18N && OOI18N.tf) ? OOI18N.tf : ((x, v) => String(x).replace(/\{(\w+)\}/g, (m, k) => (v && k in v ? v[k] : m)));
+        if (code === "segment_unavailable") {
+          toast(tf("Not deleted: segment {n} is unavailable. Nothing was changed.", {n: e.detail.seg_no}), "err");
+        } else if (code === "deletion_pending") {
+          toast(e.detail.seg_no != null
+            ? tf("Deletion pending: segment {n} unavailable.", {n: e.detail.seg_no})
+            : tf("Deletion pending: it finishes when every segment can be read.", {}), "err");
+          loadManagedSources();
+        } else toast(_failMsg("Delete failed: {error}", e), "err");
+      }
     }
 
     async function importSources() {
@@ -1499,7 +1521,7 @@
       // as the raw key, never relabelled as a real one (the same refusal as the toggle's).
       const key = (!walk.state || walk.state === "off")
         ? (walk.state === "off" ? "not_started" : "not_running") : walk.state;
-      return t9("Page walk: {state}").replace("{state}", words[key] ? t9(words[key]) : String(key));
+      return t9("Page walk: {state}").replace("{state}", () => words[key] ? t9(words[key]) : String(key));
     }
     function _paintWikiLane(state, active) {
       const btn = $("wiki-toggle");
@@ -1542,7 +1564,7 @@
       const detail = holdLines ? holdLines.why + " " + holdLines.over
         : (running && why.reason === "transport-waiting")
         ? t9("Waiting for a connection: {why}. It retries on its own and never falls back to a direct connection.")
-            .replace("{why}", why.waitingOn || t9("no reason was reported"))
+            .replace("{why}", () => why.waitingOn || t9("no reason was reported"))
         : (running && !_wikiLaneActive)
         ? (why.reason === "airplane-mode"
             ? t9("Chosen; airplane mode is holding it until you go online.")
@@ -1946,7 +1968,7 @@
         if (known) bits.unshift(_wikiLaneHeading(lane.state || "running", lane.active === true, why));
         if (known && lane.reason === "transport-waiting") {
           bits.splice(1, 0, t9("Waiting for a connection: {why}. It retries on its own and never falls back to a direct connection.")
-            .replace("{why}", lane.waiting_on || t9("no reason was reported")));
+            .replace("{why}", () => lane.waiting_on || t9("no reason was reported")));
         }
         const wl = _wikiWalkLine(why.walk);
         if (wl) bits.splice(known ? (lane.reason === "transport-waiting" ? 2 : 1) : 0, 0, wl);
