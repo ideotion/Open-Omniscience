@@ -9,6 +9,7 @@ import os
 import shutil
 import sqlite3
 import stat
+import threading
 from pathlib import Path
 
 import pytest
@@ -351,3 +352,105 @@ def test_a_crash_between_the_check_and_the_removal_leaves_a_copy_the_erase_destr
         os.close(keep)
     assert report["corpus_segments"]["recovery_copies"] == 1, report["corpus_segments"]
     assert not folder.exists()
+
+
+# --- the security reads' findings -----------------------------------------------------------------------------------------
+
+
+@posix_only
+def test_a_journal_swapped_in_after_the_copy_passed_is_never_replayed(data, shared, tmp_path, monkeypatch):
+    segment_write.open_writer(shared).close()
+    p = _hot_journal(data, tmp_path)
+    _tear(p, 100)
+    j = Path(f"{p}-journal")
+    real = segment_open._confirm_on_a_copy
+
+    def then_swap(*a):
+        real(*a)
+        other = tmp_path / "other-journal"
+        other.write_bytes(j.read_bytes())
+        os.replace(other, j)  # same bytes, another file: not the journal that was checked
+
+    monkeypatch.setattr(segment_open, "_confirm_on_a_copy", then_swap)
+    before = _files(p.parent)
+    with pytest.raises(segment_open.SegmentUnavailable) as e:
+        segment_open.open_segment(_row(shared, 1))
+    assert e.value.reason == "changed_while_opening"
+    assert p.read_bytes() == before["seg-1.db"], "the real file was never rolled back"
+
+
+@posix_only
+def test_the_unlock_sweep_never_removes_a_copy_a_recovery_is_checking(data, shared, tmp_path, monkeypatch):
+    segment_write.open_writer(shared).close()
+    next_id = _committed_next_id(shared)
+    p = _hot_journal(data, tmp_path)
+    _tear(p, 100)
+    swept: list[int] = []
+    real_copy = segment_open._copy_through
+
+    def sweep_while_copying(*a):
+        real_copy(*a)
+        t = threading.Thread(target=lambda: swept.append(segment_open.sweep_recovery_leftovers()))
+        t.start()  # what an unlock on another thread does in this window
+        t.join(10)
+
+    monkeypatch.setattr(segment_open, "_copy_through", sweep_while_copying)
+    got = segment_open.open_segment(_row(shared, 1))
+    try:
+        assert sg.segment_counters(got)[1] == next_id
+    finally:
+        got.close()
+    assert swept == [0, 0]
+
+
+@posix_only
+def test_a_wal_or_shm_left_beside_a_copy_is_swept_at_unlock(data, shared):
+    _plant_leftover(data)
+    folder = segment_open.recovery_folder()
+    for name in ("seg-1.check.db-wal", "seg-1.check.db-shm"):
+        (folder / name).write_bytes(os.urandom(PAGE))
+    segment_open.sweep_recovery_leftovers()
+    assert sorted(x.name for x in folder.iterdir()) == ["notes.txt"]
+
+
+@posix_only
+def test_a_copy_is_never_made_on_another_filesystem(data, shared, tmp_path, monkeypatch):
+    segment_write.open_writer(shared).close()
+    p = _hot_journal(data, tmp_path)
+    _tear(p, 100)
+    before = _files(p.parent)
+    real_fstat = os.fstat
+    folder_ino = []
+
+    def other_device(fd):
+        st = real_fstat(fd)
+        if stat.S_ISDIR(st.st_mode) and folder_ino and st.st_ino == folder_ino[0]:
+            return os.stat_result((st.st_mode, st.st_ino, st.st_dev + 1) + tuple(st)[3:])
+        return st
+
+    real_open_folder = segment_open._open_recovery_folder
+
+    def open_folder(create):
+        fd = real_open_folder(create)
+        if fd is not None:
+            folder_ino.append(real_fstat(fd).st_ino)
+        return fd
+
+    monkeypatch.setattr(segment_open, "_open_recovery_folder", open_folder)
+    monkeypatch.setattr(segment_open.os, "fstat", other_device)
+    with pytest.raises(segment_open.SegmentUnavailable):
+        segment_open.open_segment(_row(shared, 1))
+    monkeypatch.setattr(segment_open.os, "fstat", real_fstat)
+    assert _files(p.parent) == before and not segment_open.recovery_folder().exists()
+
+
+@posix_only
+def test_a_copy_whose_page_one_cannot_be_overwritten_in_full_is_left_for_the_sweep(data, shared, monkeypatch):
+    copy = _plant_leftover(data)
+    real_write = os.write
+    monkeypatch.setattr(segment_open.os, "write", lambda fd, b: real_write(fd, b[: len(b) // 2]))
+    segment_open.sweep_recovery_leftovers()
+    assert copy.exists(), "never unlinked half-overwritten"
+    monkeypatch.setattr(segment_open.os, "write", real_write)
+    segment_open.sweep_recovery_leftovers()
+    assert not copy.exists()

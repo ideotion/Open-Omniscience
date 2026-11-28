@@ -314,8 +314,12 @@ def open_segment(seg: Segment, *, key: str | None = None):
         # Rolling a journal back writes the file, and this build writes no segment (the switch stays off): such a
         # segment is unreadable here, and its file and journal are left exactly as they are.
         raise SegmentUnavailable(seg.seg_no, "unreadable")
-    _confirm_beside_journal(seg, path, before, key, encrypted)
-    _roll_back_journal(seg, path, before, key, encrypted)
+    journal = _journal_identity(path)
+    if journal is None:
+        raise SegmentUnavailable(seg.seg_no, "unreadable")
+    with _RECOVERY_LOCK:  # one confirmation and rollback at a time in this process: a copy is never another's to remove
+        _confirm_beside_journal(seg, path, before, key, encrypted, journal)
+        _roll_back_journal(seg, path, before, key, encrypted, journal)
     try:
         return _open_and_check(seg, path, before, key, encrypted)
     except _HotJournal:
@@ -391,6 +395,19 @@ def _prechecked(seg: Segment) -> tuple[Path, tuple[int, int], bool]:
     return path, before, shared_encrypted
 
 
+def _journal_identity(path: Path) -> tuple[int, int, int, int] | None:
+    """The ``-journal`` beside the file as it lies: (device, inode, size, mtime), or None when it is not a regular file with
+    one name. Taken once before the confirmation; the copy is made from exactly that journal and the rollback replays
+    exactly that journal, so one swapped in between is refused, never replayed unchecked."""
+    try:
+        st = os.lstat(f"{path}-journal")
+    except OSError:
+        return None
+    if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1:
+        return None
+    return (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns)
+
+
 def _journal_left(path: Path) -> bool:
     """A non-empty, regular, single-named ``-journal`` beside the file: what a crash inside a write transaction leaves (a
     hot journal), which a read-only open cannot roll back (SQLITE_READONLY_ROLLBACK)."""
@@ -416,7 +433,12 @@ def _no_log_beside(path: Path) -> bool:
 
 
 def _confirm_beside_journal(
-    seg: Segment, path: Path, before: tuple[int, int], key: str | None, shared_encrypted: bool
+    seg: Segment,
+    path: Path,
+    before: tuple[int, int],
+    key: str | None,
+    shared_encrypted: bool,
+    journal: tuple[int, int, int, int] | None = None,
 ) -> None:
     """Before a hot journal is rolled back (a write to the file), prove the file is THIS segment, without writing anything:
     an ``immutable`` read-only open (no lock, the journal neither read nor touched) must show the same file, the same
@@ -436,7 +458,7 @@ def _confirm_beside_journal(
     except SegmentUnavailable as exc:
         if exc.reason not in ("wrong_key", "unreadable"):
             raise
-        _confirm_on_a_copy(seg, path, before, key, shared_encrypted)
+        _confirm_on_a_copy(seg, path, before, key, shared_encrypted, journal)
         return
     torn = False
     try:
@@ -465,7 +487,7 @@ def _confirm_beside_journal(
     finally:
         con.close()
     if torn:
-        _confirm_on_a_copy(seg, path, before, key, shared_encrypted)
+        _confirm_on_a_copy(seg, path, before, key, shared_encrypted, journal)
 
 
 # --- R854 (stage 4d): a torn segment is confirmed on a rolled-back copy -------------------------------------------------
@@ -480,6 +502,12 @@ _COPY_RE = re.compile(r"^(seg-[1-9][0-9]{0,3})\.check\.db(-journal)?\Z")
 #: Room kept free beyond the copy itself (R793): a recovery never fills the disk the corpus lives on.
 _RECOVERY_SPARE = 64 * 1024 * 1024
 _COPY_CHUNK = 1024 * 1024
+#: Held around every confirmation-and-rollback and around the unlock sweep: copy names are fixed per segment, so two
+#: recoveries in this process (an opener thread and a writer, or an unlock's sweep) never remove each other's copy.
+_RECOVERY_LOCK = threading.RLock()
+#: What SQLite would leave beside a copy whose rolled-back page 1 said WAL (refused, but made before the refusal): never
+#: made by a real segment's journal, swept at unlock all the same. The erase's own names are :data:`_COPY_RE`.
+_COPY_LOG_RE = re.compile(r"^(seg-[1-9][0-9]{0,3})\.check\.db-(wal|shm)\Z")
 
 
 def recovery_folder() -> Path:
@@ -535,7 +563,8 @@ def _remove_copy(dfd: int, name: str) -> bool:
         return False
     if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1:
         return False
-    fd = os.open(where, os.O_WRONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0), **_in(dfd, name))
+    flags = os.O_WRONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
+    fd = os.open(where, flags, **_in(dfd, name))  # O_NONBLOCK: a pipe swapped in after the check never blocks the open
     try:
         got = os.fstat(fd)
         if (got.st_dev, got.st_ino) != (st.st_dev, st.st_ino):
@@ -543,7 +572,8 @@ def _remove_copy(dfd: int, name: str) -> bool:
         n = min(int(got.st_size), SEGMENT_PAGE_SIZE)
         if n:
             os.lseek(fd, 0, os.SEEK_SET)
-            os.write(fd, os.urandom(n))
+            if os.write(fd, os.urandom(n)) != n:
+                raise OSError("page 1 was not overwritten in full")  # left for the next sweep, never unlinked half-done
             os.fsync(fd)
     finally:
         os.close(fd)
@@ -552,8 +582,15 @@ def _remove_copy(dfd: int, name: str) -> bool:
 
 
 def _remove_copies_of(dfd: int, seg_no: int) -> None:
+    """Both of a segment's copy names, each tried whatever happened to the other; the first failure is raised after."""
+    failed: OSError | None = None
     for name in _copy_names(seg_no):
-        _remove_copy(dfd, name)
+        try:
+            _remove_copy(dfd, name)
+        except OSError as exc:
+            failed = failed or exc
+    if failed is not None:
+        raise failed
 
 
 def _drop_folder_if_empty() -> None:
@@ -565,6 +602,17 @@ def sweep_recovery_leftovers() -> int:
     """R854 (5): every recovery copy a crash left, removed as (4) says, at unlock. A leftover is never used as a segment
     and never put over the real file: a recovery always starts again from the real file. Makes nothing: an absent folder
     stays absent. Names that are not the app's are left. Returns how many files were removed."""
+    if os.name != "posix" or os.open not in os.supports_dir_fd:
+        return 0  # no copy is ever made there (:func:`_confirm_on_a_copy`)
+    if not _RECOVERY_LOCK.acquire(blocking=False):
+        return 0  # a recovery is running in this process: it removes its own copy, and the next unlock sweeps the rest
+    try:
+        return _sweep_locked()
+    finally:
+        _RECOVERY_LOCK.release()
+
+
+def _sweep_locked() -> int:
     try:
         dfd = _open_recovery_folder(create=False)
     except OSError:
@@ -575,7 +623,7 @@ def sweep_recovery_leftovers() -> int:
     try:
         names = os.listdir(dfd) if os.listdir in os.supports_fd else os.listdir(recovery_folder())
         for name in sorted(names):
-            if not _COPY_RE.match(name):
+            if not (_COPY_RE.match(name) or _COPY_LOG_RE.match(name)):
                 continue
             try:
                 removed += _remove_copy(dfd, name)
@@ -610,7 +658,14 @@ def _copy_through(src_fd: int, dfd: int, name: str, size: int) -> None:
         os.close(out)
 
 
-def _confirm_on_a_copy(seg: Segment, path: Path, before: tuple[int, int], key: str | None, shared_encrypted: bool) -> None:
+def _confirm_on_a_copy(
+    seg: Segment,
+    path: Path,
+    before: tuple[int, int],
+    key: str | None,
+    shared_encrypted: bool,
+    journal: tuple[int, int, int, int] | None = None,
+) -> None:
     """R854: the file and its hot journal copied into ``corpus/recovery`` (through kept read descriptors, R789; a free-space
     check first, R793), the COPY rolled back by SQLite and checked (same driver, rollback-journal mode, exact schema, this
     segment's identity, a generation no older than the registry's, ``quick_check``), then the copy removed (R854 (4)), on
@@ -621,6 +676,10 @@ def _confirm_on_a_copy(seg: Segment, path: Path, before: tuple[int, int], key: s
     from src.database.connect import _is_sqlcipher_conn, connect, store_reader
 
     require_writes()
+    if os.name != "posix" or os.open not in os.supports_dir_fd:
+        # The folder is held by a descriptor and its files are reached through it (no-follow): a platform that cannot do
+        # that (Windows) makes no copy, and a torn segment stays unavailable there, its file untouched.
+        raise SegmentUnavailable(seg.seg_no, "unreadable")
     jpath = Path(f"{path}-journal")
     try:
         jst = os.lstat(jpath)
@@ -628,6 +687,8 @@ def _confirm_on_a_copy(seg: Segment, path: Path, before: tuple[int, int], key: s
         raise SegmentUnavailable(seg.seg_no, "unreadable") from None
     if not stat.S_ISREG(jst.st_mode) or jst.st_nlink != 1:
         raise SegmentUnavailable(seg.seg_no, "not_a_segment_file")
+    if journal is not None and (jst.st_dev, jst.st_ino, jst.st_size, jst.st_mtime_ns) != journal:
+        raise SegmentUnavailable(seg.seg_no, "changed_while_opening")
     copy_name, journal_name = _copy_names(seg.seg_no)
     if not (_COPY_RE.match(copy_name) and _COPY_RE.match(journal_name)):
         raise SegmentUnavailable(seg.seg_no, "unreadable")  # a name the erase would not sweep: no copy is made
@@ -635,6 +696,8 @@ def _confirm_on_a_copy(seg: Segment, path: Path, before: tuple[int, int], key: s
     try:
         dfd = _open_recovery_folder(create=True)
         assert dfd is not None
+        if os.fstat(dfd).st_dev != os.lstat(path).st_dev:
+            raise SegmentUnavailable(seg.seg_no, "unreadable")  # R854 (1): the copy is made on the corpus's own filesystem
         _remove_copies_of(dfd, seg.seg_no)  # a leftover is never used: the recovery starts again from the real file
         with store_reader(path) as fd, store_reader(jpath) as jfd:
             fst, jfst = os.fstat(fd), os.fstat(jfd)
@@ -699,7 +762,14 @@ def _confirm_on_a_copy(seg: Segment, path: Path, before: tuple[int, int], key: s
             _drop_folder_if_empty()
 
 
-def _roll_back_journal(seg: Segment, path: Path, before: tuple[int, int], key: str | None, shared_encrypted: bool) -> None:
+def _roll_back_journal(
+    seg: Segment,
+    path: Path,
+    before: tuple[int, int],
+    key: str | None,
+    shared_encrypted: bool,
+    journal: tuple[int, int, int, int] | None = None,
+) -> None:
     """Roll a hot journal back with one read-write open of the checked file through the app's factory (SQLite rolls back on
     the first read), so the read-only open that follows sees the last committed state. The journal is SQLite's own record
     of the pages it was changing; writing them back restores exactly the committed file. Nothing else is read or written."""
@@ -707,6 +777,8 @@ def _roll_back_journal(seg: Segment, path: Path, before: tuple[int, int], key: s
 
     if not _no_log_beside(path):
         raise SegmentUnavailable(seg.seg_no, "not_a_segment_file")
+    if journal is not None and _journal_identity(path) != journal:
+        raise SegmentUnavailable(seg.seg_no, "changed_while_opening")  # not the journal that was confirmed: never replayed
     absent_before = _absent_sidecars(path)
     # The file was confirmed as this segment a moment before (:func:`_confirm_beside_journal`). The factory's open reads
     # page 1 before the identity below is checked again, so a rollback may already have run by then: swapping the name in
