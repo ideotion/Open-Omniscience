@@ -68,12 +68,12 @@
         list.innerHTML = "<table><tr><th>" + esc(_fpT("Source")) + "</th><th>" + esc(_fpT("Feed address")) +
           "</th><th>" + esc(_fpT("Where it came from")) + "</th><th><span class='sr-only'>" + esc(_fpT("Actions")) + "</span></th></tr>" +
           r.proposals.map(p => {
-            const where = esc(_fpT("found on a page the crawl already read"));
-            const host = p.other_host
-              ? `<div class="card-caveat">${esc(_tfn("on another host than the source's site: {host}. Accepting it means the app will contact this other party when it collects the feed.", { host: p.host }))}</div>`
-              : `<div class="muted">${esc(_tfn("host: {host}", { host: p.host }))}</div>`;
+            const hostCls = p.other_host ? "card-caveat" : "muted";
+            const hostLine = p.other_host
+              ? _tfn("on another host than the source's site: {host}. Accepting it means the app will contact this other party when it collects the feed.", { host: p.host })
+              : _tfn("host: {host}", { host: p.host });
             return `<tr><td>${esc(p.source_name || p.source_domain || "")}<div class="muted">${esc(p.source_domain || "")}</div></td>` +
-              `<td><code>${esc(p.url)}</code>${host}</td><td>${where}</td>` +
+              `<td><code>${esc(p.url)}</code><div class="${hostCls}">${esc(hostLine)}</div></td><td>${esc(_fpT("found on a page the crawl already read"))}</td>` +
               `<td><button class="secondary tiny" data-on-click="feedProposalAct(${Number(p.id)}, 'accept')">${esc(_fpT("Accept"))}</button> ` +
               `<button class="ghost tiny" data-on-click="feedProposalAct(${Number(p.id)}, 'dismiss')">${esc(_fpT("Dismiss"))}</button></td></tr>`;
           }).join("") + "</table>";
