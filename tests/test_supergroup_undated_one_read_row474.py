@@ -19,6 +19,7 @@ from src.analytics import undated as u
 from src.database.maintenance import StatementTimeout
 from src.database.models import Article, Base, Keyword, KeywordMention, ScreeningPending, Source
 from tests._app_engine import app_sqlite_engine
+from tests.js_source_helper import python_function_source
 
 _N_ART = 1500
 _N_KW = 60
@@ -144,7 +145,7 @@ def test_the_endpoint_reads_the_marks_through_the_one_read():
     from pathlib import Path
 
     src = (Path(__file__).resolve().parents[1] / "src" / "api" / "insights.py").read_text(encoding="utf-8")
-    body = src[src.index("def list_supergroups("):src.index('@router.get("/supergroup-articles")')]
+    body = python_function_source(src, "list_supergroups")
     assert "undated_blocks(" in body and "undated_block(" not in body
 
 
