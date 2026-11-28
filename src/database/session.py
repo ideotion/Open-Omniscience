@@ -42,6 +42,10 @@ from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session as SASession
 from sqlalchemy.orm import sessionmaker
 
+# Row 468: the bulk re-index page-cache listeners go on the Pool class here, before any engine exists, never on a live pool
+# (SQLAlchemy iterates a pool's listeners unlocked; a registration mid-checkout failed another thread's write).
+from src.analytics import reindex_cache as _reindex_cache  # noqa: F401
+
 # --------------------------------------------------------------------------- #
 # Paths & URL
 # --------------------------------------------------------------------------- #
