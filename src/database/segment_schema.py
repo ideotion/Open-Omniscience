@@ -75,6 +75,7 @@ def segment_table_ddl() -> tuple[str, ...]:
     out: list[str] = []
     for name in SEGMENT_TABLES:
         table = md.tables[name]
+        _fix_constraint_order(table)
         out.append(str(CreateTable(table).compile(dialect=dialect)).strip())
         for index in sorted(table.indexes, key=lambda i: str(i.name)):
             out.append(str(CreateIndex(index).compile(dialect=dialect)).strip())
@@ -84,6 +85,24 @@ def segment_table_ddl() -> tuple[str, ...]:
         if target in SEGMENT_TABLES:
             out.append(text.strip())
     return tuple(out)
+
+
+def _constraint_key(c) -> tuple:
+    from sqlalchemy import PrimaryKeyConstraint
+
+    cols = tuple(sorted(str(col.name) for col in getattr(c, "columns", ())))
+    return (0 if isinstance(c, PrimaryKeyConstraint) else 1, type(c).__name__, str(c.name or ""), cols)
+
+
+def _fix_constraint_order(table) -> None:
+    """Number the table's constraints in a fixed order before its CREATE TABLE is compiled.
+
+    SQLAlchemy writes a table's constraints in the order the constraint objects were made, and ``to_metadata`` makes the
+    copies by walking a SET of them: the order then followed the objects' addresses, so one process wrote ``UNIQUE`` before
+    ``FOREIGN KEY`` and the next expected the reverse, and refused every segment as a foreign schema (measured: 8 of 8
+    segments "schema" in some runs of the same build). The order is now the primary key, then by kind, name and columns."""
+    for i, c in enumerate(sorted(table.constraints, key=_constraint_key)):
+        c._creation_order = i
 
 
 @functools.cache
