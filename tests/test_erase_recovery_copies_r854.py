@@ -172,8 +172,10 @@ def test_a_copy_is_never_a_segment():
     for name in ("seg-1.check.db", "seg-1.check.db-journal", "recovery"):
         assert segment_open.SEGMENT_NAME_RE.match(name) is None, name
         assert crypto_erase._SEGMENT_RE.match(name) is None, name
-    assert crypto_erase._RECOVERY_RE.match("seg-1.check.db") and crypto_erase._RECOVERY_RE.match("seg-9999.check.db-journal")
-    for bad in ("seg-0.check.db", "seg-10000.check.db", "seg-1.check.db\n", "seg-1.check.db-wal", "x/seg-1.check.db"):
+    for good in ("seg-1.check.db", "seg-9999.check.db-journal", "seg-2.check.db-wal", "seg-2.check.db-shm"):
+        assert crypto_erase._RECOVERY_RE.match(good), good
+    for bad in ("seg-0.check.db", "seg-10000.check.db", "seg-1.check.db\n", "seg-1.check.db-wal\n", "seg-1.check.db-shm-x",
+                "seg-1.check.db-wall", "x/seg-1.check.db"):
         assert crypto_erase._RECOVERY_RE.match(bad) is None, bad
 
 
@@ -272,3 +274,25 @@ def test_a_proven_segment_s_log_is_still_destroyed_by_the_settle(tmp_path):
     (s1.parent / "seg-1.db-wal").write_bytes(os.urandom(8192))
     seg = _erase(data)["corpus_segments"]
     assert seg["destroyed"] == 2 and seg["overwritten"] == 0 and seg["corpus"] == "destroyed", seg
+
+
+@posix_only
+def test_a_crashed_copy_s_wal_and_shm_are_rewritten_whole_and_counted(tmp_path):
+    """Lane S, 4d: a copy whose journal carries a WAL header makes -wal/-shm before it is refused; a crash leaves them."""
+    data = tmp_path / "OOS data"
+    rec = data / "corpus" / "recovery"
+    rec.mkdir(parents=True)
+    names = ("seg-3.check.db-wal", "seg-3.check.db-shm")
+    for n in names:
+        (rec / n).write_bytes(b"plaintext-row" * 1000)
+    kept = [_Kept(rec / n) for n in names]
+    try:
+        report = _erase(data)
+        after = [k.read() for k in kept]
+    finally:
+        for k in kept:
+            k.close()
+    seg = report["corpus_segments"]
+    assert seg["recovery_copies"] == 2 and seg["overwritten"] == 2 and seg["destroyed"] == 0 and seg["foreign"] == 0, seg
+    assert all(b"plaintext-row" not in a for a in after)
+    assert not data.exists() and "check.db" not in json.dumps(report, default=str)

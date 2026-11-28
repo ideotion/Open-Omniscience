@@ -2398,12 +2398,13 @@ def _db_copies(folder: Path, base: Path, dbs: list[Path], unlisted=None, dfd: in
 CORPUS_DIR = "corpus"
 _SEGMENT_RE = re.compile(r"^(seg-[1-9][0-9]{0,3})\.db(-wal|-shm|-journal)?\Z")  # \Z: "seg-1.db\n" is never a segment's name
 #: R854: the one folder inside ``corpus`` where a torn segment's recovery copy is made (``<data>/corpus/recovery``), and the only
-#: names in it that are the app's: a copy ``seg-<n>.check.db`` and its rollback journal. A copy of a plaintext segment is
+#: names in it that are the app's: a copy ``seg-<n>.check.db``, its rollback journal, and the ``-wal``/``-shm`` pair a crash can leave
+#: (opening a copy whose journal holds a crafted WAL header creates them before the copy is refused; lane S, 4d). A copy of a plaintext segment is
 #: plaintext, and nothing names a copy in the at-rest record, so the sweep handles each one as a segment WITHOUT evidence: its
 #: page 1 in the key-material pass (never capped, R797), then the whole file rewritten (R815/R820: neither the name nor the
 #: folder is evidence, R823). Anything else in the folder is not the app's: left, counted, never named (R806).
 RECOVERY_DIR = "recovery"
-_RECOVERY_RE = re.compile(r"^(seg-[1-9][0-9]{0,3})\.check\.db(-journal)?\Z")
+_RECOVERY_RE = re.compile(r"^(seg-[1-9][0-9]{0,3})\.check\.db(-journal|-wal|-shm)?\Z")
 
 
 def _corpus_open(base: Path, generation: int, named_by: list[bytes] | None = None, records: list[bytes] | None = None) -> dict:
