@@ -2020,21 +2020,29 @@ def _python_sort_key(sort_by: str):
     return lambda a: (a.published_at.replace(tzinfo=None) if a.published_at else datetime.min)
 
 
+_ASCII_FOLD = str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz")
+
+
 def _fts_id_sort_key(sort_by: str):
-    """Sort key over ``(id, value)`` rows for the FTS over-fetch bound (S2.5) — mirrors
-    :func:`_python_sort_key`'s casefold / tz-normalise rules but on the FETCHED column
-    value ``r[1]`` instead of a full Article object (so content is never decrypted)."""
+    """Sort key over ``(id, value)`` rows for the FTS over-fetch bound (S2.5), on the FETCHED
+    column value ``r[1]`` (so content is never decrypted).
+
+    Row 486: the key orders exactly as the browse path's SQL does, so a search and a browse
+    sorted by the same column list the same articles in the same order:
+
+    - NULL is its own group, below every value (first ascending, last descending), as SQLite
+      orders NULL -- never folded into ``""`` or ``0``;
+    - title and source fold ASCII A-Z only, as ``COLLATE NOCASE`` does, and otherwise compare
+      by code point (UTF-8 byte order); language compares as stored (binary collation);
+    - ties are left to the caller's id-descending pre-sort (row 480).
+
+    Proper Unicode folding in both paths is row 487 (a stored folded key), not this key."""
     if sort_by in ("title", "source"):
-        return lambda r: (r[1] or "").casefold()
-    if sort_by == "language":
-        return lambda r: (r[1] or "")
-    if sort_by == "top_keyword":
-        return lambda r: (r[1] or 0)
-    if sort_by in ("words", "sentiment"):
-        # NULL sorts lowest, as SQLite orders it on the browse path, so one list keeps
-        # one order whichever path produced it.
-        return lambda r: (r[1] if r[1] is not None else float("-inf"))
-    return lambda r: (r[1].replace(tzinfo=None) if r[1] else datetime.min)  # date
+        return lambda r: (False, "") if r[1] is None else (True, r[1].translate(_ASCII_FOLD))
+    if sort_by == "date":
+        return lambda r: (False, datetime.min) if r[1] is None else (True, r[1].replace(tzinfo=None))
+    # language, top_keyword, words, sentiment: compared as stored
+    return lambda r: (False, 0) if r[1] is None else (True, r[1])
 
 
 def _load_articles_in_order(session, ids: list[int]) -> list:
