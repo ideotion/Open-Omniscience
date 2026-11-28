@@ -18,6 +18,7 @@ from src.database import segment_open, segment_write
 from src.database import segments as sg
 from src.safety import crypto_erase
 from tests import test_segment_write as _w
+from tests.os_scope import scope_os
 
 # The writer tests' fixtures and helpers, shared rather than copied.
 data, shared, _no_writer_left = _w.data, _w.shared, _w._no_writer_left
@@ -494,10 +495,10 @@ def test_a_copy_is_never_made_on_another_filesystem(data, shared, tmp_path, monk
         return fd
 
     monkeypatch.setattr(segment_open, "_open_recovery_folder", open_folder)
-    monkeypatch.setattr(segment_open.os, "fstat", other_device)
+    scope_os(monkeypatch, segment_open, fstat=other_device)
     with pytest.raises(segment_open.SegmentUnavailable):
         segment_open.open_segment(_row(shared, 1))
-    monkeypatch.setattr(segment_open.os, "fstat", real_fstat)
+    scope_os(monkeypatch, segment_open, fstat=real_fstat)
     assert _files(p.parent) == before and not segment_open.recovery_folder().exists()
 
 
@@ -505,10 +506,10 @@ def test_a_copy_is_never_made_on_another_filesystem(data, shared, tmp_path, monk
 def test_a_copy_whose_page_one_cannot_be_overwritten_in_full_is_left_for_the_sweep(data, shared, monkeypatch):
     copy = _plant_leftover(data)
     real_write = os.write
-    monkeypatch.setattr(segment_open.os, "write", lambda fd, b: real_write(fd, b[: len(b) // 2]))
+    scope_os(monkeypatch, segment_open, write=lambda fd, b: real_write(fd, b[: len(b) // 2]))
     segment_open.sweep_recovery_leftovers()
     assert copy.exists(), "never unlinked half-overwritten"
-    monkeypatch.setattr(segment_open.os, "write", real_write)
+    scope_os(monkeypatch, segment_open, write=real_write)
     segment_open.sweep_recovery_leftovers()
     assert not copy.exists()
 
@@ -560,7 +561,7 @@ def test_where_no_copy_can_be_made_the_reason_says_so_and_the_file_is_untouched(
     p = _hot_journal(data, tmp_path)
     _tear(p, 100)
     before = _files(p.parent)
-    monkeypatch.setattr(segment_open.os, "supports_dir_fd", set())  # what Windows reports
+    scope_os(monkeypatch, segment_open, supports_dir_fd=set())  # what Windows reports
     with pytest.raises(segment_open.SegmentUnavailable) as e:
         segment_open.open_segment(_row(shared, 1))
     monkeypatch.undo()
