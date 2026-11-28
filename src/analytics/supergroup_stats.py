@@ -283,6 +283,31 @@ def daily_series(db, keyword_ids, *, days: int, today: date | None = None) -> li
     return [{"date": d, "count": c} for d, c in sorted(agg.items())]
 
 
+def undated_block(db, keyword_ids, *, days: int, today: date | None = None) -> dict:
+    """Row 466 (R853 condition 4): how many of the articles behind a group's sparkline have no date of their own and are
+    drawn at the day the app collected them, counted over exactly what :func:`daily_series` sums (the same deduped id
+    set, the same ``observed_on >= today - days`` and the same quarantine/screening slice). A set too large for one
+    bound-variable list reads "not counted", never a partial count."""
+    from sqlalchemy import select
+
+    from src.analytics import undated as u
+    from src.analytics.quarantine_scope import not_counted
+    from src.database.derived_views import KeywordMentionRead
+
+    ids = sorted(keyword_ids)
+    if not ids:
+        return u.undated_in_ids(db, [], kind=u.KIND_COLLECTION)
+    if len(ids) > _IN_CHUNK:
+        return u.not_counted_block(u.KIND_COLLECTION)
+    lo = (today or date.today()) - timedelta(days=days)
+    sel = select(KeywordMentionRead.article_id).where(
+        KeywordMentionRead.keyword_id.in_(ids),
+        KeywordMentionRead.observed_on >= lo,
+        not_counted(KeywordMentionRead.article_id),
+    )
+    return u.undated_in_select(db, sel, kind=u.KIND_COLLECTION)
+
+
 def series_window(days: int, today: date | None = None) -> dict[str, str]:
     """The ``[start, end]`` a ``days``-long daily series was drawn over.
 

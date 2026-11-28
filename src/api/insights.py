@@ -4016,7 +4016,12 @@ def list_supergroups(
     if series_top > 0:
         from datetime import date as _date
 
-        from src.analytics.supergroup_stats import daily_series, group_rate, series_window
+        from src.analytics.supergroup_stats import (
+            daily_series,
+            group_rate,
+            series_window,
+            undated_block,
+        )
 
         # ONE `today` for the series, its window and the rate — a second call to
         # date.today() a millisecond later can land on the next day, and then the
@@ -4032,6 +4037,8 @@ def list_supergroups(
             # points by INDEX and a series that omits its zero days shows day 1 and
             # day 5 adjacent — a run where there was a gap.
             entry["series_window"] = series_window(window_days, today=today)
+            # Row 466 (R853): how many of the articles behind this sparkline are drawn at their collection date.
+            entry["undated"] = undated_block(db, gids, days=window_days, today=today)
 
     # Honesty envelope over the maintained counters the super-group totals read (Slice
     # 2). ADDITIVE: a new `counts` key only. Disclosed `exact` when the counters were
