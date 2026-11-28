@@ -113,3 +113,50 @@ def test_fts_path_sorts_by_source_both_ways(db):
     assert _titles(db, query="news", sort_by="source", sort_dir="asc") == ["apple", "Cherry", "Banana"]  # Alpha,Mid,Zeta
     assert _titles(db, query="news", sort_by="source", sort_dir="desc") == ["Banana", "Cherry", "apple"]
     assert _titles(db, query="news", sort_by="source", sort_dir="asc") == _titles(db, sort_by="source", sort_dir="asc")
+
+
+def _add_alpha_twins(db):
+    """Two more Alpha articles, so a source sort has ties to order."""
+    alpha = db.query(Source).filter_by(name="Alpha").one()
+    for i, title in ((10, "Delta"), (11, "Echo")):
+        db.add(
+            Article(
+                url=f"https://x.test/{i}", canonical_url=f"https://x.test/{i}", source_id=alpha.id,
+                title=title, content="shared news content for the corpus", hash=f"t{i}".ljust(64, "0"),
+                language="en", published_at=datetime(2024, 1, 15, tzinfo=UTC),
+            )
+        )
+    db.commit()
+
+
+def _fts(db):
+    from src.database.fts import ensure_fts
+
+    ensure_fts(db.get_bind())
+    db.execute(__import__("sqlalchemy").text("INSERT INTO article_fts(article_fts) VALUES ('rebuild')"))
+    db.commit()
+
+
+def test_fts_path_orders_ties_as_browse_does(db):
+    """Row 480: a text search sorted by a column with ties orders the tied articles newest id
+    first, as browse does, in both directions -- the same list, page for page."""
+    _add_alpha_twins(db)
+    _fts(db)
+    for direction in ("asc", "desc"):
+        for col in ("source", "language"):
+            browse = _titles(db, sort_by=col, sort_dir=direction)
+            assert _titles(db, query="news", sort_by=col, sort_dir=direction) == browse, (col, direction)
+    # Alpha's three articles, newest id first inside the tie.
+    assert _titles(db, query="news", sort_by="source", sort_dir="asc")[:3] == ["Echo", "Delta", "apple"]
+
+
+def test_keyword_count_ties_are_newest_id_first(db):
+    """Row 480: the keyword-count sort breaks ties the same way (no mentions: every count ties)."""
+    _add_alpha_twins(db)
+    _fts(db)
+    rows, _ = _query_articles(
+        db, query="news", source=None, start_date=None, end_date=None, language=None, tags=None,
+        limit=100, offset=0, sort_by="keyword_count", sort_dir="desc", keyword_id=999_999,
+    )
+    ids = [a.id for a in rows]
+    assert ids == sorted(ids, reverse=True)
