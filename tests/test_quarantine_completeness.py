@@ -29,6 +29,10 @@ _SRC = Path(__file__).resolve().parent.parent / "src"
 #: is a deliberate decision, not an oversight -- that is the whole point of
 #: naming it.
 _RAW_BY_DESIGN: dict[str, str] = {
+    "database/segment_search.py": (
+        "search_everywhere returns candidate ids only: the caller, _query_segmented in api/main.py, runs the same always-on "
+        "quarantine gate per chunk on the shared file and on each segment before anything is counted or shown (R826 stage 4c)"
+    ),
     "api/main.py": (
         "_query_articles filters Article.quarantined.isnot(True) downstream, per chunk, "
         "as an always-on condition -- filtering twice would be redundant, not safer."

@@ -95,7 +95,7 @@ def _constraint_key(c) -> tuple:
 
 
 def _fix_constraint_order(table) -> None:
-    """Number the table's constraints in a fixed order before its CREATE TABLE is compiled.
+    """Number the table's constraints in a fixed order before its CREATE statement is compiled.
 
     SQLAlchemy writes a table's constraints in the order the constraint objects were made, and ``to_metadata`` makes the
     copies by walking a SET of them: the order then followed the objects' addresses, so one process wrote ``UNIQUE`` before

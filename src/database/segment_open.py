@@ -1183,25 +1183,30 @@ class SegmentSet:
         """The connection to segment ``seg_no`` for one reader, or None when it is not open (closed, unavailable, still
         opening). Held for the block: no close, rollover or eviction closes it meanwhile, and no other reader uses it at the
         same time."""
-        with self._lock:
-            con = None if self._closed else self._cons.get(seg_no)
-            if con is None:
-                use = None
-            else:
-                k = id(con)
-                self._borrowed[k] = self._borrowed.get(k, 0) + 1
-                use = self._use.setdefault(k, threading.Lock())
-        if con is None or use is None:
-            yield None
-            return
+        con = None
         try:
+            with self._lock:
+                found = None if self._closed else self._cons.get(seg_no)
+                if found is not None:
+                    k = id(found)
+                    self._borrowed[k] = self._borrowed.get(k, 0) + 1
+                    con = found  # counted: the finally gives it back
+                    use = self._use.setdefault(k, threading.Lock())
+            if con is None:
+                yield None
+                return
             with use:
                 with self._lock:
                     # Closed or evicted while this reader waited its turn: it reads nothing more from the connection.
                     gone = self._closed or id(con) in self._retired
                 yield None if gone else con
         finally:
-            self._give_back(con)
+            if con is not None:
+                self._give_back(con)
+
+    def _still_held(self) -> int:
+        with self._lock:
+            return len(self._retired)
 
     def _give_back(self, con: Any) -> None:
         k = id(con)
@@ -1267,21 +1272,22 @@ class SegmentSet:
         a search still holds a segment open. Returns how many were still held when the wait ended (0 normally)."""
         with self._lock:
             self._closed = True
-            now = [c for c in (self._retire_or_close(con) for con in self._cons.values()) if c is not None]
+            now: list[Any] = []
+            for con in self._cons.values():  # the guard-clause form: an interrupt cannot land on a back-edge outside the lock
+                free = self._retire_or_close(con)
+                if free is None:
+                    continue
+                now.append(free)
             self._cons = {}
             held = list(self._retired.values())
         for con in now:
             _close_quietly(con)
         for con in held:
-            with contextlib.suppress(Exception):
-                con.interrupt()
+            _interrupt_quietly(con)
         deadline = time.monotonic() + max(0.0, wait)
-        while True:
-            with self._lock:
-                left = len(self._retired)
-            if not left or time.monotonic() >= deadline:
-                break
+        while self._still_held() and time.monotonic() < deadline:
             time.sleep(0.01)
+        left = self._still_held()
         if left:
             _LOG.warning("%d corpus segment connection(s) still held by a reader after the close", left)
         return left
@@ -1312,6 +1318,13 @@ def _close_quietly(con: Any) -> None:
         con.close()
     except Exception as exc:  # noqa: BLE001 - closing is best effort
         log_failure(_LOG, "a corpus segment did not close cleanly", exc, level=logging.DEBUG)
+
+
+def _interrupt_quietly(con: Any) -> None:
+    try:
+        con.interrupt()
+    except Exception as exc:  # noqa: BLE001 - an interrupt is best effort: the reader still closes it as it gives it back
+        log_failure(_LOG, "a held corpus segment could not be interrupted", exc, level=logging.DEBUG)
 
 
 _CURRENT: SegmentSet | None = None

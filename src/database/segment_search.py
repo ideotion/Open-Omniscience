@@ -123,7 +123,9 @@ def bound(seg_set, con: Any) -> Iterator[Any]:
     from sqlalchemy import create_engine
     from sqlalchemy.pool import StaticPool
 
-    eng = seg_set.helper(con, lambda: create_engine("sqlite://", creator=lambda: _NoClose(con), poolclass=StaticPool))
+    eng = seg_set.helper(con, lambda: create_engine(
+            "sqlite://", creator=lambda: _NoClose(con), poolclass=StaticPool, hide_parameters=True  # values never reach a log (R637)
+        ))
     with eng.connect() as c:
         try:
             yield c
