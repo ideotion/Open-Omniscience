@@ -16,7 +16,8 @@ from sqlalchemy.orm import sessionmaker
 
 from src.analytics import supergroup_stats as ss
 from src.analytics import undated as u
-from src.database.models import Article, Base, Keyword, KeywordMention, Source
+from src.database.maintenance import StatementTimeout
+from src.database.models import Article, Base, Keyword, KeywordMention, ScreeningPending, Source
 from tests._app_engine import app_sqlite_engine
 
 _N_ART = 1500
@@ -52,7 +53,20 @@ def db():
             for k in {rng.randint(1, _N_KW) for _ in range(4)}:
                 mid += 1
                 ms.append({"id": mid, "keyword_id": k, "article_id": a, "count": 1, "observed_on": obs})
+        # A mention with no day, articles still queued for screening (R830), and mentions whose article is gone.
+        ms.append({"id": mid + 1, "keyword_id": 1, "article_id": 2, "count": 1, "observed_on": None})
         c.execute(insert(KeywordMention.__table__), ms)
+        c.execute(insert(ScreeningPending.__table__), [{"article_id": a} for a in range(3, 300, 7)])
+    with eng.connect() as c:
+        c.exec_driver_sql("PRAGMA foreign_keys=OFF")
+        c.commit()
+        c.execute(insert(KeywordMention.__table__), [
+            {"id": mid + 2 + j, "keyword_id": 1 + j % 5, "article_id": _N_ART + 1 + j, "count": 1, "observed_on": today}
+            for j in range(5)
+        ])
+        c.commit()
+        c.exec_driver_sql("PRAGMA foreign_keys=ON")
+        c.commit()
     s = sessionmaker(bind=eng)()
     yield s
     s.close()
@@ -110,8 +124,8 @@ def test_many_groups_past_one_bound_list_still_one_read(db):
     assert ss.undated_blocks(db, sets, days=30) == _one_by_one(db, sets, 30)
 
 
-def test_twelve_groups_cost_one_read(db):
-    sets = [s for s in _sets() if s and len(s) <= ss._IN_CHUNK][:12]
+def test_twelve_groups_cost_two_reads(db):
+    sets = [set(range(1 + g, 4 + g)) for g in range(12)]
     seen: list[str] = []
 
     def count(_conn, _cur, statement, *_a):
@@ -123,7 +137,7 @@ def test_twelve_groups_cost_one_read(db):
         ss.undated_blocks(db, sets, days=7)
     finally:
         event.remove(eng, "before_cursor_execute", count)
-    assert len(seen) == 1, seen
+    assert len(seen) == 2, seen  # the undated counts, then the feed dates of the groups within the cap
 
 
 def test_the_endpoint_reads_the_marks_through_the_one_read():
@@ -132,3 +146,35 @@ def test_the_endpoint_reads_the_marks_through_the_one_read():
     src = (Path(__file__).resolve().parents[1] / "src" / "api" / "insights.py").read_text(encoding="utf-8")
     body = src[src.index("def list_supergroups("):src.index('@router.get("/supergroup-articles")')]
     assert "undated_blocks(" in body and "undated_block(" not in body
+
+
+def test_past_the_feed_cap_no_feed_date_is_read(db, monkeypatch):
+    monkeypatch.setattr(u, "FEED_COUNT_CAP", 0)
+    sets = [set(range(1 + g, 4 + g)) for g in range(12)]
+    seen: list[str] = []
+
+    def count(_conn, _cur, statement, *_a):
+        seen.append(statement)
+
+    eng = db.get_bind()
+    event.listen(eng, "before_cursor_execute", count)
+    try:
+        got = ss.undated_blocks(db, sets, days=7)
+    finally:
+        event.remove(eng, "before_cursor_execute", count)
+    assert len(seen) == 1 and "feed_entry_published_at" not in seen[0], seen
+    assert all(b["feed_dated_reason"] == "over_cap" for b in got if b["n"])
+
+
+def test_a_deadline_is_the_callers_never_a_fallback(db, monkeypatch):
+    def deadline(_conn, _cur, statement, *_a):
+        if "sg_keywords" in statement:
+            raise StatementTimeout("deadline")
+
+    eng = db.get_bind()
+    event.listen(eng, "before_cursor_execute", deadline)
+    try:
+        with pytest.raises(StatementTimeout):
+            ss.undated_blocks(db, _sets(), days=7)
+    finally:
+        event.remove(eng, "before_cursor_execute", deadline)
