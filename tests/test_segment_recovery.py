@@ -26,6 +26,13 @@ _PW, _row, posix_only, sqlcipher_only = _w._PW, _w._row, _w.posix_only, _w.sqlci
 PAGE = segment_open.SEGMENT_PAGE_SIZE
 
 
+@pytest.fixture(autouse=True)
+def _no_remembered_failures():
+    segment_open._FAILED_RECOVERIES.clear()
+    yield
+    segment_open._FAILED_RECOVERIES.clear()
+
+
 def _committed_next_id(shared, key=None) -> int:
     con = segment_open.open_segment(_row(shared, 1), key=key)
     try:
@@ -197,8 +204,9 @@ def test_an_encrypted_torn_page_one_is_recovered_and_a_wrong_key_rolls_nothing_b
     monkeypatch.setattr(segment_open, "_roll_back_journal", lambda *a: (rolled.append(1), real_roll(*a))[1])
     with pytest.raises(segment_open.SegmentUnavailable) as e:
         segment_open.open_segment(_row(shared, 1), key="not-the-passphrase")
-    assert e.value.reason == "wrong_key" and rolled == []
+    assert e.value.reason == "unreadable" and rolled == [], "a wrong key and a torn page 1 look the same here (R855 (2))"
     assert _files(p.parent) == before and not segment_open.recovery_folder().exists()
+    segment_open.close_all()  # a new unlock: the failure this session remembered is forgotten, and the right key tries
     got = segment_open.open_segment(_row(shared, 1), key=_PW)
     try:
         assert sg.segment_counters(got)[1] == next_id
@@ -454,3 +462,88 @@ def test_a_copy_whose_page_one_cannot_be_overwritten_in_full_is_left_for_the_swe
     monkeypatch.setattr(segment_open.os, "write", real_write)
     segment_open.sweep_recovery_leftovers()
     assert not copy.exists()
+
+
+# --- R855 (Plan's amendments) -----------------------------------------------------------------------------------------
+
+
+@sqlcipher_only
+@posix_only
+def test_a_wrong_key_without_a_journal_never_makes_a_copy(data, shared, monkeypatch):
+    monkeypatch.setattr(segment_open, "_shared_is_encrypted", lambda: True)
+    segment_write.open_writer(shared, key=_PW).close()
+    copies: list[int] = []
+    monkeypatch.setattr(segment_open, "_confirm_on_a_copy", lambda *a: copies.append(1))
+    for _ in range(2):
+        with pytest.raises(segment_open.SegmentUnavailable) as e:
+            segment_open.open_segment(_row(shared, 1), key="not-the-passphrase")
+        assert e.value.reason == "wrong_key"
+    assert copies == [] and not segment_open.recovery_folder().exists()
+
+
+@posix_only
+def test_a_failed_recovery_is_not_repeated_on_every_open_this_session(data, shared, tmp_path, monkeypatch):
+    segment_write.open_writer(shared).close()
+    p = _hot_journal(data, tmp_path)
+    _tear(p, 100)
+    j = Path(f"{p}-journal")
+    raw = bytearray(j.read_bytes())
+    raw[600:] = b"\x5a" * (len(raw) - 600)
+    j.write_bytes(bytes(raw))
+    copies: list[int] = []
+    real = segment_open._copy_through
+    monkeypatch.setattr(segment_open, "_copy_through", lambda *a: (copies.append(1), real(*a))[1])
+    for _ in range(3):
+        with pytest.raises(segment_open.SegmentUnavailable) as e:
+            segment_open.open_segment(_row(shared, 1))
+        assert e.value.reason == "unreadable"
+    assert len(copies) == 2, "one copy of the file and one of its journal, once"
+    segment_open.close_all()
+    with pytest.raises(segment_open.SegmentUnavailable):
+        segment_open.open_segment(_row(shared, 1))
+    assert len(copies) == 4, "a new unlock tries once more"
+    segment_open.close_all()
+
+
+@posix_only
+def test_where_no_copy_can_be_made_the_reason_says_so_and_the_file_is_untouched(data, shared, tmp_path, monkeypatch):
+    segment_write.open_writer(shared).close()
+    p = _hot_journal(data, tmp_path)
+    _tear(p, 100)
+    before = _files(p.parent)
+    monkeypatch.setattr(segment_open.os, "supports_dir_fd", set())  # what Windows reports
+    with pytest.raises(segment_open.SegmentUnavailable) as e:
+        segment_open.open_segment(_row(shared, 1))
+    monkeypatch.undo()
+    assert e.value.reason == "recovery_unavailable"
+    assert _files(p.parent) == before and not segment_open.recovery_folder().exists()
+    segment_open.close_all()
+
+
+@sqlcipher_only
+@posix_only
+def test_the_key_never_reaches_a_log_an_exception_or_a_traceback(data, shared, tmp_path, monkeypatch, caplog):
+    """R855 (1): the key goes only through the app's keyed-open helper. Planted, it is searched for in every log record
+    (at DEBUG, the level the recovery's failures are logged at), in every exception's text and in its formatted traceback,
+    on a recovery that succeeds and on one that fails."""
+    import logging
+    import traceback
+
+    planted = "PLANTED-key-4d-" + os.urandom(6).hex()
+    monkeypatch.setattr(segment_open, "_shared_is_encrypted", lambda: True)
+    segment_write.open_writer(shared, key=planted).close()
+    caplog.set_level(logging.DEBUG)
+    seen: list[str] = []
+    p = _hot_journal(data, tmp_path, key=planted)
+    _tear(p, 200)
+    for key in ("not-the-planted-one", planted):
+        try:
+            segment_open.open_segment(_row(shared, 1), key=key).close()
+        except segment_open.SegmentUnavailable as exc:
+            seen.append(str(exc))
+            seen.append("".join(traceback.format_exception(exc)))
+        segment_open.close_all()
+    seen.extend(r.getMessage() for r in caplog.records)
+    seen.extend(str(r.exc_info) for r in caplog.records if r.exc_info)
+    assert seen, "something was logged or raised"
+    assert not any(planted in text for text in seen)

@@ -525,7 +525,8 @@ def test_an_encrypted_segments_hot_journal_is_confirmed_and_rolled_back(data, sh
 
 def test_a_wrong_passphrase_beside_a_hot_journal_never_rolls_anything_back(data, shared, monkeypatch, tmp_path):
     """SQLite refuses a hot journal before it decrypts page 1, so a wrong key is first taken for a crash. The read-only
-    confirmation is what stops it: the reason is wrong_key, no rollback runs and every file stays byte-identical."""
+    confirmation is what stops it: no rollback runs and every file stays byte-identical. A wrong key and a torn page 1 look
+    the same beside a hot journal, so the reason names neither (R855 (2)): the file could not be read."""
     from src.database.connect import connect
 
     monkeypatch.setattr(segment_open, "_shared_is_encrypted", lambda: True)
@@ -550,7 +551,7 @@ def test_a_wrong_passphrase_beside_a_hot_journal_never_rolls_anything_back(data,
     monkeypatch.setattr(segment_open, "_roll_back_journal", lambda *a: (rolled.append(1), real_roll(*a))[1])
     with pytest.raises(segment_open.SegmentUnavailable) as got:
         segment_open.open_segment(_row(shared, 1), key="not-the-passphrase")
-    assert got.value.reason == "wrong_key"
+    assert got.value.reason == "unreadable"
     assert confirmed == [1] and rolled == []
     assert {x.name: x.read_bytes() for x in sorted(p.parent.iterdir())} == before
 

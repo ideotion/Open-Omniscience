@@ -118,6 +118,8 @@ REASONS = (
     "identity",  # the file records another segment, or no identity
     "changed_while_opening",  # the name led to another file by the end of the open
     "older_copy",  # the file records an older generation than the registry: an earlier copy put back in its place
+    "recovery_unavailable",  # a crash's journal is beside a file that cannot be read as it lies, and this system cannot
+    #                          make the recovery copy (Windows, R855 (3)): the file and its journal are left untouched
     "unreadable",  # anything else: damaged, held by another program, I/O
 )
 
@@ -318,7 +320,18 @@ def open_segment(seg: Segment, *, key: str | None = None):
     if journal is None:
         raise SegmentUnavailable(seg.seg_no, "unreadable")
     with _RECOVERY_LOCK:  # one confirmation and rollback at a time in this process: a copy is never another's to remove
-        _confirm_beside_journal(seg, path, before, key, encrypted, journal)
+        outcome = (seg.seg_no, before, journal)
+        failed = _FAILED_RECOVERIES.get(outcome)
+        if failed is not None:
+            # The same file beside the same journal failed its confirmation earlier this session: said again, never copied
+            # again (a copy is the whole segment, and a key derivation more).
+            raise SegmentUnavailable(seg.seg_no, failed)
+        try:
+            _confirm_beside_journal(seg, path, before, key, encrypted, journal)
+        except SegmentUnavailable as exc:
+            if exc.reason not in ("in_use", "locked", "changed_while_opening"):  # those can change on their own
+                _FAILED_RECOVERIES[outcome] = exc.reason
+            raise
         _roll_back_journal(seg, path, before, key, encrypted, journal)
     try:
         return _open_and_check(seg, path, before, key, encrypted)
@@ -502,6 +515,9 @@ _COPY_RE = re.compile(r"^(seg-[1-9][0-9]{0,3})\.check\.db(-journal)?\Z")
 #: Room kept free beyond the copy itself (R793): a recovery never fills the disk the corpus lives on.
 _RECOVERY_SPARE = 64 * 1024 * 1024
 _COPY_CHUNK = 1024 * 1024
+#: A confirmation beside a journal that failed, this session: (segment, file identity, journal identity) -> reason. Forgotten
+#: when the set is closed (lock, erase, shutdown), so a new unlock (perhaps with another key) tries once more.
+_FAILED_RECOVERIES: dict[tuple, str] = {}
 #: Held around every confirmation-and-rollback and around the unlock sweep: copy names are fixed per segment, so two
 #: recoveries in this process (an opener thread and a writer, or an unlock's sweep) never remove each other's copy.
 _RECOVERY_LOCK = threading.RLock()
@@ -678,8 +694,8 @@ def _confirm_on_a_copy(
     require_writes()
     if os.name != "posix" or os.open not in os.supports_dir_fd:
         # The folder is held by a descriptor and its files are reached through it (no-follow): a platform that cannot do
-        # that (Windows) makes no copy, and a torn segment stays unavailable there, its file untouched.
-        raise SegmentUnavailable(seg.seg_no, "unreadable")
+        # that (Windows) makes no copy, and a torn segment stays unavailable there, its file untouched (R855 (3), row 470).
+        raise SegmentUnavailable(seg.seg_no, "recovery_unavailable")
     jpath = Path(f"{path}-journal")
     try:
         jst = os.lstat(jpath)
@@ -715,9 +731,8 @@ def _confirm_on_a_copy(
                           cipher_page_size=SEGMENT_PAGE_SIZE)
         except Exception as exc:  # noqa: BLE001 - the copy did not open: the reason is fixed words, the text in the debug log
             log_failure(_LOG, "a corpus segment's recovery copy could not be opened", exc, level=logging.DEBUG)
-            from src.database.connect import WrongPassphraseError
-
-            raise SegmentUnavailable(seg.seg_no, "wrong_key" if isinstance(exc, WrongPassphraseError) else "unreadable") from None
+            # A wrong key and a page 1 the journal did not restore look the same here: never named as either (R855 (2)).
+            raise SegmentUnavailable(seg.seg_no, "unreadable") from None
         try:
             con.execute("PRAGMA temp_store = MEMORY")  # R825
             mode = con.execute("PRAGMA journal_mode").fetchone()  # the first read: SQLite rolls the copy's journal back
@@ -1192,6 +1207,8 @@ def close_all() -> None:
     with _CURRENT_LOCK:
         old, _CURRENT, _REGISTRY_UNREAD = _CURRENT, None, False
         _EPOCH += 1
+    with _RECOVERY_LOCK:
+        _FAILED_RECOVERIES.clear()
     if old is not None:
         old.close()
 
