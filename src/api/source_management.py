@@ -193,19 +193,20 @@ def dismiss_source_candidate(
 
 def _feed_proposal_row(db: Session, p) -> dict:
     from src.database.models import Source
-    from src.ingest.feed_proposals import _site
+    from src.ingest.feed_proposals import _host, _site
 
     src = db.get(Source, p.source_id)
     domain = src.domain if src is not None else None
+    host = _host(p.url) or ""  # read from the address itself, never from a stored column a restore could have written
     return {
         "id": p.id,
         "source_id": p.source_id,
         "source_name": src.name if src is not None else None,
         "source_domain": domain,
         "url": p.url,
-        "host": p.host,
+        "host": host,
         # a feed on another host is another party (R761): said in words, never left to the reader to spot
-        "other_host": bool(domain) and _site(p.host) != _site(domain),
+        "other_host": bool(domain) and _site(host) != _site(domain),
         "origin": p.origin,
         "status": p.status,
         "found_at": p.found_at.isoformat() if p.found_at else None,

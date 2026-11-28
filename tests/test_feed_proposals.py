@@ -572,3 +572,39 @@ def test_an_accepted_row_is_carried_as_a_proposal_where_the_local_source_reads_a
         assert rows == {feed: ("proposed", None), "https://example.com/odd": ("proposed", None)}
         assert fp.counts(s)["accepted"] == 0 and set(fp.counts(s)) == {"proposed", "accepted", "dismissed"}
         assert fp.entry_site_for(s, ex) is None
+
+
+def test_a_hostile_backup_cannot_hide_another_host_or_carry_a_refused_address(tmp_path):
+    from src.api.source_management import _feed_proposal_row
+    from src.backup.merge import merge_corpus
+    from src.database.models import Base, FeedProposal, Source
+
+    meta = {"artifact_kind": "oo-backup-2", "origin_fingerprint": "test", "app_version": "0.5.0",
+            "alembic_rev": "head", "manifest": None}
+
+    def corpus(path):
+        engine = app_sqlite_engine(path, future=True)
+        Base.metadata.create_all(engine)
+        return sessionmaker(bind=engine, future=True)
+
+    inc, live = tmp_path / "inc.db", tmp_path / "live.db"
+    corpus(live)().close()
+    with corpus(inc)() as s:
+        src = Source(name="Ex", domain="example.com")
+        s.add(src)
+        s.commit()
+        # written by hand, as a hostile backup would: the host column names the source's own site
+        s.add(FeedProposal(source_id=src.id, url="https://tracker.evil.net/feed", host="example.com", origin="crawl_page"))
+        s.add(FeedProposal(source_id=src.id, url="https://admin:hunter2@example.com/feed", host="example.com",
+                           origin="crawl_page"))
+        s.add(FeedProposal(source_id=src.id, url="http://169.254.169.254/latest", host="example.com", origin="crawl_page"))
+        s.add(FeedProposal(source_id=src.id, url="http://127.0.0%2e1/feed", host="example.com", origin="crawl_page"))
+        s.commit()
+    results, _ = merge_corpus(inc, live, meta)
+    assert results["feed_proposals"]["new"] == 1
+    with corpus(live)() as s:
+        (p,) = s.query(FeedProposal).all()
+        assert (p.url, p.host) == ("https://tracker.evil.net/feed", "tracker.evil.net")
+        p.host = "example.com"  # even a stored host that disagrees never hides the other party
+        row = _feed_proposal_row(s, p)
+        assert row["other_host"] is True and row["host"] == "tracker.evil.net"

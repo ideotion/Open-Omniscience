@@ -4054,13 +4054,20 @@ def _merge_feed_proposals(con, batch_id: int) -> DomainResult:
     d = DomainResult()
     if not _inc_has_table(con, "feed_proposals"):
         return d  # a backup written before the table existed carries none
+    from src.ingest.feed_proposals import _host, address_refusal
+
+    # The backup is untrusted input: its host column is never taken as written (the panel's other-host warning reads it,
+    # and a row naming the source's own site beside another party's url would hide that warning), and its url is checked
+    # by the same rule as a page link -- a row the app would not have recorded is not carried.
+    con.create_function("oo_fp_host", 1, lambda u: (_host(u) or "") if isinstance(u, str) else None, deterministic=True)
+    con.create_function("oo_fp_refused", 1, lambda u: 1 if address_refusal(u) is not None else 0, deterministic=True)
     d.new = _insert_tracked(
         con, batch_id, "feed_proposals",
         "INSERT INTO main.feed_proposals (source_id, url, host, origin, status, found_at, decided_at)"
         # An ACCEPTED row stays accepted only where the merged source reads that very address; elsewhere (the local source
         # kept its own feed, or none) it is carried as a proposal again, so the panel never counts a feed the source does not
         # read and the entry restriction never lands on a feed the operator typed.
-        " SELECT ms.new, i.url, i.host, i.origin,"
+        " SELECT ms.new, i.url, oo_fp_host(i.url), i.origin,"
         " CASE WHEN i.status = 'accepted' AND (s.rss_url IS NULL OR s.rss_url <> i.url) THEN 'proposed'"
         " WHEN i.status IN ('proposed', 'accepted', 'dismissed') THEN i.status ELSE 'proposed' END,"
         " i.found_at,"
@@ -4068,11 +4075,11 @@ def _merge_feed_proposals(con, batch_id: int) -> DomainResult:
         " FROM inc.feed_proposals i"
         " JOIN temp.map_sources ms ON ms.old = i.source_id"
         " JOIN main.sources s ON s.id = ms.new"
-        " WHERE i.origin = 'crawl_page' AND NOT EXISTS (SELECT 1 FROM main.feed_proposals m2 WHERE m2.source_id = ms.new AND m2.url = i.url)"
+        " WHERE i.origin = 'crawl_page' AND oo_fp_refused(i.url) = 0 AND NOT EXISTS (SELECT 1 FROM main.feed_proposals m2 WHERE m2.source_id = ms.new AND m2.url = i.url)"
         " GROUP BY ms.new, i.url",
     )
     d.duplicate = max(0, _count(con, "SELECT COUNT(*) FROM inc.feed_proposals i JOIN temp.map_sources ms ON ms.old = i.source_id"
-                                      " WHERE i.origin = 'crawl_page'") - d.new)
+                                      " WHERE i.origin = 'crawl_page' AND oo_fp_refused(i.url) = 0") - d.new)
     return d
 
 
