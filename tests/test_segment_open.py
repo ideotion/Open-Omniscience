@@ -112,7 +112,9 @@ def test_a_key_that_does_not_open_a_segment_makes_only_that_segment_unavailable(
     segment_open.create_segment(_res(1), key=_PW)
     with pytest.raises(segment_open.SegmentUnavailable) as e:
         segment_open.open_segment(_seg(_res(1)), key=_PW + "-wrong")
-    assert e.value.reason == "wrong_key" and str(e.value) == "segment 1 unavailable"
+    # a wrong key and a damaged page 1 fail the same check: no cause is named (R855 (2)), only what failed
+    assert (e.value.reason, e.value.detail) == ("unreadable", "page_1_check_failed")
+    assert str(e.value) == "segment 1 unavailable"
     assert _PW not in repr(e.value)
 
 
@@ -317,7 +319,7 @@ def test_health_says_n_of_m_only_when_there_are_segments(monkeypatch):
 
     client = TestClient(app)
     assert "segments" not in client.get("/api/health").json()
-    status = {"total": 3, "opened": 1, "opening": True, "unavailable": [{"segment": 2, "reason": "wrong_key"}]}
+    status = {"total": 3, "opened": 1, "opening": True, "unavailable": [{"segment": 2, "reason": "unreadable"}]}
     monkeypatch.setattr(segment_open, "current_status", lambda: status)
     assert client.get("/api/health").json()["segments"] == status
 
