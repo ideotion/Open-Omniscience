@@ -94,6 +94,10 @@ def address_refusal(url: str) -> str | None:
     host = _host(url)
     if not host:
         return "no_host"
+    if "%" in host:
+        # A percent-encoded host (127.0.0%2e1) is decoded by the HTTP library into the address it hides; refused as written,
+        # as the fetcher's own parser-mismatch check refuses it.
+        return "unreadable"
     # Read the host as the resolver would: NFKC (fullwidth digits and dots), then IDNA's own mapping (the ideographic and
     # halfwidth full stops become dots, a soft hyphen or zero-width character is dropped), so no spelling of an internal
     # address or name passes because it is written in other characters.

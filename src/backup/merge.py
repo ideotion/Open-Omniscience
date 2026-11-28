@@ -3200,8 +3200,6 @@ _MERGE_NOT_CARRIED: dict[str, str] = {
     # is exactly what the note forbids. It now has a handler (`_merge_fetch_history`)
     # whose adoption the operator's trust toggle gates.
     "stat_snapshots": "local hourly counters; recording resumes, history is machine-local",
-    # Row 463 (R852): feed addresses proposed on THIS machine, keyed by its own source ids; the next crawl and the same-domain
-    # check propose again over the merged sources, and a carried decision would name another corpus's source.
     # R826 (row 409, stage 1): the split corpus's registry and id counter describe THIS machine's own files. Another
     # corpus's rows would name files that are not here and ranges this counter never gave out.
     "corpus_segments": "this machine's segment files and their id ranges (R826)",
@@ -4059,12 +4057,22 @@ def _merge_feed_proposals(con, batch_id: int) -> DomainResult:
     d.new = _insert_tracked(
         con, batch_id, "feed_proposals",
         "INSERT INTO main.feed_proposals (source_id, url, host, origin, status, found_at, decided_at)"
-        " SELECT ms.new, i.url, i.host, i.origin, i.status, i.found_at, i.decided_at FROM inc.feed_proposals i"
+        # An ACCEPTED row stays accepted only where the merged source reads that very address; elsewhere (the local source
+        # kept its own feed, or none) it is carried as a proposal again, so the panel never counts a feed the source does not
+        # read and the entry restriction never lands on a feed the operator typed.
+        " SELECT ms.new, i.url, i.host, i.origin,"
+        " CASE WHEN i.status = 'accepted' AND (s.rss_url IS NULL OR s.rss_url <> i.url) THEN 'proposed'"
+        " WHEN i.status IN ('proposed', 'accepted', 'dismissed') THEN i.status ELSE 'proposed' END,"
+        " i.found_at,"
+        " CASE WHEN i.status = 'dismissed' OR (i.status = 'accepted' AND s.rss_url = i.url) THEN i.decided_at END"
+        " FROM inc.feed_proposals i"
         " JOIN temp.map_sources ms ON ms.old = i.source_id"
-        " WHERE NOT EXISTS (SELECT 1 FROM main.feed_proposals m2 WHERE m2.source_id = ms.new AND m2.url = i.url)"
+        " JOIN main.sources s ON s.id = ms.new"
+        " WHERE i.origin = 'crawl_page' AND NOT EXISTS (SELECT 1 FROM main.feed_proposals m2 WHERE m2.source_id = ms.new AND m2.url = i.url)"
         " GROUP BY ms.new, i.url",
     )
-    d.duplicate = max(0, _count(con, "SELECT COUNT(*) FROM inc.feed_proposals") - d.new)
+    d.duplicate = max(0, _count(con, "SELECT COUNT(*) FROM inc.feed_proposals i JOIN temp.map_sources ms ON ms.old = i.source_id"
+                                      " WHERE i.origin = 'crawl_page'") - d.new)
     return d
 
 

@@ -81,6 +81,10 @@ def _page(*hrefs, kind="application/rss+xml"):
     ("http://127.0.0.1\u3002/feed", "internal_address"),
     ("http://127.0.0.1\u00ad/feed", "internal_address"),
     ("http://a.localhost\u3002/feed", "internal_name"),
+    ("http://127.0.0%2e1/feed", "unreadable"),
+    ("http://%31%32%37.0.0.1/feed", "unreadable"),
+    ("http://169.254.169%2e254/latest", "unreadable"),
+    ("http://10.0.0%2E1/", "unreadable"),
 ])
 def test_an_address_the_app_will_not_record(url, reason):
     from src.ingest.feed_proposals import address_refusal
@@ -529,3 +533,42 @@ def test_a_merge_restore_carries_an_accepted_proposal_so_the_restriction_survive
         assert n == 2
     results, _ = merge_corpus(inc, live, meta)
     assert results["feed_proposals"]["new"] == 0, "a re-restore changes nothing"
+
+
+def test_an_accepted_row_is_carried_as_a_proposal_where_the_local_source_reads_another_feed(tmp_path):
+    from src.backup.merge import merge_corpus
+    from src.database.models import Base, FeedProposal, Source
+    from src.ingest import feed_proposals as fp
+
+    meta = {"artifact_kind": "oo-backup-2", "origin_fingerprint": "test", "app_version": "0.5.0",
+            "alembic_rev": "head", "manifest": None}
+
+    def corpus(path):
+        engine = app_sqlite_engine(path, future=True)
+        Base.metadata.create_all(engine)
+        return sessionmaker(bind=engine, future=True)
+
+    inc, live = tmp_path / "inc.db", tmp_path / "live.db"
+    with corpus(live)() as s:
+        s.add(Source(name="Ex", domain="example.com"))  # the local source has no feed
+        s.commit()
+    feed = "https://feeds.other.net/x"
+    with corpus(inc)() as s:
+        src = Source(name="Ex", domain="example.com")
+        s.add(src)
+        s.commit()
+        s.add(FeedProposal(source_id=src.id, url=feed, host="feeds.other.net", origin="crawl_page"))
+        s.add(FeedProposal(source_id=src.id, url="https://example.com/odd", host="example.com", origin="crawl_page",
+                           status="unheard-of"))
+        s.commit()
+        fp.accept(s, s.query(FeedProposal).filter_by(url=feed).one().id)
+        s.commit()
+    results, _ = merge_corpus(inc, live, meta)
+    assert results["feed_proposals"]["new"] == 2
+    with corpus(live)() as s:
+        ex = s.query(Source).filter_by(domain="example.com").one()
+        assert ex.rss_url is None
+        rows = {p.url: (p.status, p.decided_at) for p in s.query(FeedProposal)}
+        assert rows == {feed: ("proposed", None), "https://example.com/odd": ("proposed", None)}
+        assert fp.counts(s)["accepted"] == 0 and set(fp.counts(s)) == {"proposed", "accepted", "dismissed"}
+        assert fp.entry_site_for(s, ex) is None
