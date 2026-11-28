@@ -186,6 +186,18 @@ def test_a_segment_lost_midway_leaves_the_delete_pending_and_it_finishes_exactly
                 _put(t, shared, 7, 1)
         finally:
             w.close()
+    seg2 = sqlite3.connect(f"file:{_seg_file(data, 2)}?mode=ro", uri=True)
+    try:
+        art = seg2.execute("SELECT id FROM articles WHERE source_id = 7 LIMIT 1").fetchone()[0]
+    finally:
+        seg2.close()
+    w = segment_write.open_writer(shared)
+    try:
+        with pytest.raises(SegmentError, match="being deleted"):  # whatever the row's own source_id says
+            with w.transaction() as t:
+                t.add_rows("keyword_mentions", [{"keyword_id": 4, "article_id": art, "source_id": None, "count": 3}])
+    finally:
+        w.close()
     monkeypatch.setattr(segment_delete, "_delete_in_segment", real)
     assert segment_delete.finish_pending(session) == {"finished": 1, "pending": 0, "other_copy": 0}
     assert _rows(data, 2, 7) == (0, 0) and shared.execute("SELECT COUNT(*) FROM sources WHERE id = 7").fetchone()[0] == 0
@@ -316,3 +328,24 @@ def test_a_corrupt_or_foreign_key_in_derived_meta_never_breaks_the_sources_list(
                    " (?, 'x', '2026-11-28 00:00:00')", (segment_delete.INTENT_PREFIX + "7", segment_delete.INTENT_PREFIX + "\u00b2"))
     assert set(segment_delete.pending_deletions(session)) == {7}
     assert segment_delete.deleting_source_ids(shared) == frozenset({7})
+
+
+def test_every_sources_endpoint_shows_a_pending_source_s_count_as_not_read(data, session, shared):
+    """R775: while a delete is pending its count is never shown as a number, on /api/sources/ and /api/sources/{id} as on
+    the catalogue list."""
+    from starlette.requests import Request
+
+    from src.api import source_management
+
+    shared.execute("INSERT INTO derived_meta (key, value, updated_at) VALUES (?, 'null', '2026-11-28 00:00:00')",
+                   (segment_delete.INTENT_PREFIX + "7",))
+    request = Request({"type": "http", "method": "GET", "path": "/api/sources/", "query_string": b"", "headers": []})
+    listed = source_management.list_sources(
+        request, enabled=None, priority=None, tags=None, tag_mode="any", languages=None, countries=None, types=None,
+        q=None, group_id=None, limit=100, offset=0, db=session,
+    )
+    rows = {r["id"]: r for r in (listed["sources"] if isinstance(listed, dict) else listed)}
+    assert (rows[7]["article_count"], rows[7]["count_basis"]) == (None, "not_read")
+    assert rows[8]["count_basis"] != "not_read"
+    one = source_management.get_source(request, 7, db=session)
+    assert (one["article_count"], one["count_basis"]) == (None, "not_read")

@@ -147,8 +147,30 @@ class SegmentTransaction:
         if unknown:
             raise SegmentError("a row names a column the segment's table does not have")
         check_shared_references(self._shared, table, filled)
+        if table != "articles" and "article_id" in columns:
+            self._refuse_articles_being_deleted(filled)
         sql = f"INSERT INTO {table} ({', '.join(names)}) VALUES ({', '.join('?' * len(names))})"  # noqa: S608  # nosec B608 # table from SEGMENT_TABLES, names checked against its columns above; values bound
         self.con.executemany(sql, [tuple(r.get(n) for n in names) for r in filled])
+
+    def _refuse_articles_being_deleted(self, rows: Sequence[Mapping[str, Any]]) -> None:
+        """Stage 4b: a row for an article of a source whose delete has started is refused, whatever its own ``source_id``
+        says (it may be NULL or stale): the delete removes by article, and its counter shifts were read before this row, so
+        accepting it would leave a counter no mention backs."""
+        if self._shared is None:
+            return
+        deleting = _on_shared(_deleting_sources, self._shared)
+        if not deleting:
+            return
+        article_ids = sorted({r["article_id"] for r in rows if isinstance(r.get("article_id"), int)})
+        if not article_ids:
+            return
+        hit = self.con.execute(
+            "SELECT 1 FROM articles WHERE id IN (SELECT value FROM json_each(?)) "
+            "AND source_id IN (SELECT value FROM json_each(?)) LIMIT 1",
+            (json.dumps(article_ids), json.dumps(sorted(deleting))),
+        ).fetchone()
+        if hit is not None:
+            raise SegmentError("a row names an article of a source that is being deleted; nothing was written")
 
     def allocate(self, n: int) -> range:
         """``n`` new article ids from the segment's range, taken in this transaction. Raises :class:`SegmentFull` when the
