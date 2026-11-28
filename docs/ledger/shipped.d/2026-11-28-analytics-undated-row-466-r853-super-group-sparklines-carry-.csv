@@ -1,0 +1,2 @@
+date,area,item,status,refs,key_paths,summary
+2026-11-28,analytics/undated,Row 466 (R853): super-group sparklines carry the undated mark,SHIPPED,PR pending; R853,src/analytics/supergroup_stats.py; src/api/insights.py; src/static/app-insights.js,"A super-group card on Insights whose sparkline includes articles drawn at their collection date carries the same mark as the trending cards (the full line one click away), counted over exactly the id set, window and quarantine slice its sparkline sums; an id set past one bound list reads not counted. No new strings; no re-index."
