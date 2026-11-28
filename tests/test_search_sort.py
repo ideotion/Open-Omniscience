@@ -191,7 +191,7 @@ def test_search_and_browse_agree_on_every_column_with_mixed_values():
             "language": langs[rng.randrange(len(langs))],
             "word_count": rng.choice([None, 0, 5, 5, 100]),
             "sentiment_score": rng.choice([None, -0.5, 0.0, 0.0, 0.7]),
-            "top_keyword_count": rng.choice([None, 1, 1, 3]),
+            "top_keyword_count": rng.choice([None, 0, 1, 1, 3]),
             "published_at": rng.choice([None, datetime(2024, 1, 1), datetime(2024, 1, 1), datetime(2025, 6, 1)]),
         })
     rng.shuffle(rows)
