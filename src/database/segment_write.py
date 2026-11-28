@@ -233,6 +233,15 @@ def check_shared_references(shared_con: Any, table: str, rows: Sequence[Mapping[
             raise SegmentError("the shared file is needed to check this row's references")
         if _on_shared(_missing_in_shared, shared_con, shared_table, values):
             raise SegmentError("a row names a shared-file row that does not exist; nothing was written")
+        if shared_table == "sources" and values & _on_shared(_deleting_sources, shared_con):
+            # Stage 4b: a source whose delete has started takes no new segment row (the delete would not see it).
+            raise SegmentError("a row names a source that is being deleted; nothing was written")
+
+
+def _deleting_sources(shared_con: Any) -> frozenset[int]:
+    from src.database.segment_delete import deleting_source_ids
+
+    return deleting_source_ids(shared_con)
 
 
 def _missing_in_shared(shared_con: Any, shared_table: str, values: set[int]) -> list[Any]:

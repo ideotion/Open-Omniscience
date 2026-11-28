@@ -2442,6 +2442,7 @@ def prune_orphan_keywords(session: Session, *, chunk: int = 500, budget_s: float
     import time as _time
 
     from src.database.models import KeywordFamilyOverride, KeywordSuperGroupMember
+    from src.database.segment_delete import SegmentKeywordUse, SourceDeleteRefused
     from src.database.writer import connection_first, write_lock
 
     budget = budget_s if budget_s is not None else _maint_budget_s("OO_PRUNE_BUDGET_S")
@@ -2464,103 +2465,117 @@ def prune_orphan_keywords(session: Session, *, chunk: int = 500, budget_s: float
     kept_curated = 0
     epoch_bumped = False
     complete = False
-    while True:
-        ids = [
-            kid
-            for (kid,) in session.query(Keyword.id)
-            .filter(Keyword.id > after_id)
-            .order_by(Keyword.id)
-            .limit(scan_chunk)
-        ]
-        if not ids:
-            complete = True
-            break
-        lo, hi = after_id, ids[-1]
-        # Authoritative orphan test for the slice: which of these ids appear in the
-        # mentions table (covering (keyword_id, article_id) index range scan — not the
-        # counter, which could be momentarily stale).
-        mentioned = {
-            kid
-            for (kid,) in session.query(KeywordMentionRead.keyword_id)
-            .filter(KeywordMentionRead.keyword_id > lo, KeywordMentionRead.keyword_id <= hi)
-            .distinct()
-        }
-        candidates = [kid for kid in ids if kid not in mentioned]
-        orphans += len(candidates)
-        prunable: list[int] = []
-        if candidates:
-            for i in range(0, len(candidates), 900):
-                batch = candidates[i : i + 900]
-                for kid, term in session.query(Keyword.id, Keyword.normalized_term).filter(
-                    Keyword.id.in_(batch)
-                ):
-                    if term in curated_terms:
-                        kept_curated += 1
-                    else:
-                        prunable.append(kid)
-        # R632: a pruned keyword has no mention, so no count anywhere includes it and the prune leaves the corpus epoch
-        # alone (it used to bump it once per pass, which rebuilt the per-day keyword counts and the columnar rollup every
-        # 12 h for nothing). It bumps it, failing closed, in the two cases where something derived could still be wrong:
-        # a deleted keyword the per-day counts still counted (they were not right), and a deleted keyword id above every
-        # id left (SQLite gives that id to the next new keyword, and the rollup's keyword_meta would keep the old term).
-        # One hold of the gate PER CHUNK, the connection checked out first: the commit that ends a chunk gives the session's connection
-        # back to the pool, so a hold across the chunks took the pool again UNDER the gate for every chunk after the first (a pool
-        # timeout with the gate held and the write queue behind it). The ids were decided before the first chunk, and a writer can run
-        # between two chunks now, so each chunk asks again, under the gate, which of its ids have a mention since: those are kept, with
-        # their tags (a keyword that gained a mention is no longer garbage; deleting it would leave the mention without its keyword).
-        for i in range(0, len(prunable), chunk):
-            batch = prunable[i : i + chunk]
-            try:
-                connection_first(session)
-                with write_lock():
-                    gained = {
-                        kid
-                        for (kid,) in session.query(KeywordMentionRead.keyword_id)
-                        .filter(KeywordMentionRead.keyword_id.in_(batch))
-                        .distinct()
-                    }
-                    batch = [kid for kid in batch if kid not in gained]
-                    removed = 0
-                    if batch:
-                        session.query(KeywordTag).filter(
-                            KeywordTag.keyword_id.in_(batch)
-                        ).delete(synchronize_session=False)
-                        removed = (
-                            session.query(Keyword)
-                            .filter(Keyword.id.in_(batch))
-                            .delete(synchronize_session=False)
-                            or 0
-                        )
-                        from src.analytics import day_counts
-
-                        counted = day_counts.drop_keywords(session, batch)  # R632: in this transaction
-                        top = session.query(func.max(Keyword.id)).scalar() or 0
-                        # per chunk, not once per pass: a rebuild can run between two chunks at the new epoch, and a
-                        # later chunk's case would then land unseen (both cases are rare: counted should be zero, and only
-                        # the chunk holding the top ids can pass the second test)
-                        if counted or max(batch) > top:
-                            from src.analytics.corpus_epoch import bump_corpus_epoch
-
-                            # commits the chunk with it, still under the gate; strict, so a failed bump rolls the chunk
-                            # back and raises into the except below (fail closed), and the next chunk tries again
-                            bump_corpus_epoch(
-                                session,
-                                reason="prune_orphan_keywords: " + ("counted keyword" if counted else "top keyword id"),
-                                strict=True,
+    refused_segment: int | None = None
+    seg_use = SegmentKeywordUse(session)  # every segment, opened once for the pass
+    try:
+        while True:
+            ids = [
+                kid
+                for (kid,) in session.query(Keyword.id)
+                .filter(Keyword.id > after_id)
+                .order_by(Keyword.id)
+                .limit(scan_chunk)
+            ]
+            if not ids:
+                complete = True
+                break
+            lo, hi = after_id, ids[-1]
+            # Authoritative orphan test for the slice: which of these ids appear in the
+            # mentions table (covering (keyword_id, article_id) index range scan — not the
+            # counter, which could be momentarily stale).
+            mentioned = {
+                kid
+                for (kid,) in session.query(KeywordMentionRead.keyword_id)
+                .filter(KeywordMentionRead.keyword_id > lo, KeywordMentionRead.keyword_id <= hi)
+                .distinct()
+            }
+            candidates = [kid for kid in ids if kid not in mentioned]
+            orphans += len(candidates)
+            prunable: list[int] = []
+            if candidates:
+                for i in range(0, len(candidates), 900):
+                    batch = candidates[i : i + 900]
+                    for kid, term in session.query(Keyword.id, Keyword.normalized_term).filter(
+                        Keyword.id.in_(batch)
+                    ):
+                        if term in curated_terms:
+                            kept_curated += 1
+                        else:
+                            prunable.append(kid)
+            # R632: a pruned keyword has no mention, so no count anywhere includes it and the prune leaves the corpus epoch
+            # alone (it used to bump it once per pass, which rebuilt the per-day keyword counts and the columnar rollup every
+            # 12 h for nothing). It bumps it, failing closed, in the two cases where something derived could still be wrong:
+            # a deleted keyword the per-day counts still counted (they were not right), and a deleted keyword id above every
+            # id left (SQLite gives that id to the next new keyword, and the rollup's keyword_meta would keep the old term).
+            # One hold of the gate PER CHUNK, the connection checked out first: the commit that ends a chunk gives the session's connection
+            # back to the pool, so a hold across the chunks took the pool again UNDER the gate for every chunk after the first (a pool
+            # timeout with the gate held and the write queue behind it). The ids were decided before the first chunk, and a writer can run
+            # between two chunks now, so each chunk asks again, under the gate, which of its ids have a mention since: those are kept, with
+            # their tags (a keyword that gained a mention is no longer garbage; deleting it would leave the mention without its keyword).
+            for i in range(0, len(prunable), chunk):
+                batch = prunable[i : i + chunk]
+                try:
+                    connection_first(session)
+                    with write_lock():
+                        gained = {
+                            kid
+                            for (kid,) in session.query(KeywordMentionRead.keyword_id)
+                            .filter(KeywordMentionRead.keyword_id.in_(batch))
+                            .distinct()
+                        }
+                        # R826 stage 4b: a keyword a segment file still uses is not an orphan. Every segment is read, or the
+                        # pass stops here with this chunk untouched (SourceDeleteRefused, below): never pruned past one unread.
+                        gained |= seg_use.used(batch)
+                        batch = [kid for kid in batch if kid not in gained]
+                        removed = 0
+                        if batch:
+                            session.query(KeywordTag).filter(
+                                KeywordTag.keyword_id.in_(batch)
+                            ).delete(synchronize_session=False)
+                            removed = (
+                                session.query(Keyword)
+                                .filter(Keyword.id.in_(batch))
+                                .delete(synchronize_session=False)
+                                or 0
                             )
-                            epoch_bumped = True
-                    session.commit()
-                    pruned += removed  # counted once committed: a chunk a failed bump rolled back pruned nothing
-            except Exception as exc:  # noqa: BLE001 - one bad chunk must not abort the GC
-                session.rollback()
-                log_failure(_LOG, "orphan-keyword prune chunk failed", exc, level=logging.WARNING)
-        scanned += len(ids)
-        after_id = hi
-        # Persist the watermark WITH the slice (the resume point survives a restart).
-        _cursor_set(session, PRUNE_CURSOR_KEY, after_id)
-        session.commit()
-        if budget > 0 and _time.monotonic() - t0 > budget:
-            break  # soft deadline: stop cleanly; the cursor resumes the sweep next pass
+                            from src.analytics import day_counts
+
+                            counted = day_counts.drop_keywords(session, batch)  # R632: in this transaction
+                            top = session.query(func.max(Keyword.id)).scalar() or 0
+                            # per chunk, not once per pass: a rebuild can run between two chunks at the new epoch, and a
+                            # later chunk's case would then land unseen (both cases are rare: counted should be zero, and only
+                            # the chunk holding the top ids can pass the second test)
+                            if counted or max(batch) > top:
+                                from src.analytics.corpus_epoch import bump_corpus_epoch
+
+                                # commits the chunk with it, still under the gate; strict, so a failed bump rolls the chunk
+                                # back and raises into the except below (fail closed), and the next chunk tries again
+                                bump_corpus_epoch(
+                                    session,
+                                    reason="prune_orphan_keywords: " + ("counted keyword" if counted else "top keyword id"),
+                                    strict=True,
+                                )
+                                epoch_bumped = True
+                        session.commit()
+                        pruned += removed  # counted once committed: a chunk a failed bump rolled back pruned nothing
+                except SourceDeleteRefused as e:
+                    session.rollback()
+                    refused_segment = e.seg_no
+                    break
+                except Exception as exc:  # noqa: BLE001 - one bad chunk must not abort the GC
+                    session.rollback()
+                    log_failure(_LOG, "orphan-keyword prune chunk failed", exc, level=logging.WARNING)
+            if refused_segment is not None:
+                break  # the cursor stays before this slice: the next pass reads it again
+            scanned += len(ids)
+            after_id = hi
+            # Persist the watermark WITH the slice (the resume point survives a restart).
+            _cursor_set(session, PRUNE_CURSOR_KEY, after_id)
+            session.commit()
+            if budget > 0 and _time.monotonic() - t0 > budget:
+                break  # soft deadline: stop cleanly; the cursor resumes the sweep next pass
+    finally:
+        seg_use.close()
     if complete:
         _cursor_set(session, PRUNE_CURSOR_KEY, 0)
         session.commit()
@@ -2574,6 +2589,8 @@ def prune_orphan_keywords(session: Session, *, chunk: int = 500, budget_s: float
         "resumed_from_id": resumed_from,
         "cursor_id": 0 if complete else after_id,
         "budget_s": budget,
+        # R826 stage 4b: the segment the pass could not read; it stopped there with nothing deleted from that chunk on
+        "refused_segment": refused_segment,
     }
 
 

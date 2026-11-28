@@ -1151,8 +1151,24 @@ def delete_source(
         )
     logger.info(f"Delete source request: source_id={source_id}")
 
+    from src.database.segment_delete import SourceDeletePending, SourceDeleteRefused
+
     with SourceManager(session=db) as manager:
-        success = manager.delete_source(source_id)
+        try:
+            success = manager.delete_source(source_id)
+        except SourceDeleteRefused as e:
+            # R826 stage 4b: nothing was changed anywhere. A code and the segment number, the words are the UI's (x12).
+            raise HTTPException(
+                status_code=409,
+                detail={"code": "segment_unavailable", "seg_no": e.seg_no,
+                        "message": f"Not deleted: segment {e.seg_no} is unavailable. Nothing was changed."},
+            ) from None
+        except SourceDeletePending as e:
+            raise HTTPException(
+                status_code=409,
+                detail={"code": "deletion_pending", "seg_no": e.seg_no,
+                        "message": "Deletion pending: it finishes when every segment can be read."},
+            ) from None
         if not success:
             raise HTTPException(status_code=404, detail=f"Source with ID {source_id} not found")
 

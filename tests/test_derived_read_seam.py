@@ -291,6 +291,11 @@ _RAW_CEILING: dict[str, int] = {
     # R826 stage 3b (row 409): the segment schema names the per-article tables a segment file holds, keyword_mentions
     # among them (the module docstring twice, SEGMENT_TABLES and the two SHARED_REFERENCES keys): a schema, never a read.
     "src/database/segment_schema.py": 5,
+    # R826 stage 4b (row 409): a source delete reads, and deletes, a SEGMENT file's own keyword_mentions rows (the shifts it
+    # takes out of the counters, then the rows), and the keyword prune asks each segment which keywords it still uses. A
+    # segment file has no keyword_mentions_all view: the view is the shared file's seam, and these statements run on a
+    # segment connection, never on the shared file.
+    "src/database/segment_delete.py": 4,
     "src/monitoring/benchmark.py": 3,
     "src/monitoring/expedition.py": 1,
     # Reads go through the view since F9 (R459); the one name left is the physical table PRAGMA foreign_key_check skips.

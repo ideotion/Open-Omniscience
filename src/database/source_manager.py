@@ -269,6 +269,14 @@ class SourceManager:
             return False
 
         name = source.name
+        from src.database.segment_delete import delete_source_everywhere
+
+        # R826 stage 4b: a corpus with segment files deletes the source in every file, or refuses with nothing changed
+        # (SourceDeleteRefused), or leaves the delete pending to finish (SourceDeletePending). Without segments it is the
+        # one shared-file transaction below, exactly as before.
+        if delete_source_everywhere(self.session, source_id, adopt=True):
+            logger.info(f"Deleted source: {name} (ID: {source_id})")
+            return True
         from src.analytics.corpus_epoch import bump_corpus_epoch
         from src.analytics.store import remove_deleted_articles_from_keyword_counters
         from src.database.models import Article
