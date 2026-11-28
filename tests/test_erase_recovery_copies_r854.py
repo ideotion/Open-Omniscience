@@ -324,3 +324,21 @@ def test_a_copy_with_all_three_side_files_is_rewritten_whole_key_page_first_and_
     assert all(b"plaintext-row" not in a and b"SQLite format 3" not in a for a in after)
     assert after[3] == bytes(len(after[3])), "the -shm is written in zeros"
     assert not data.exists() and "check.db" not in json.dumps(report, default=str)
+
+
+def test_the_late_pass_reaches_a_copy_s_log_index_last_and_holds_it_to_the_reserve(monkeypatch):
+    """Security read (R854): a large -shm left in recovery/ never uses the late pass's bound before the salt-bearing logs, and
+    holding no page data, it is held to the disk reserve."""
+    seen: list[tuple[int, bool, bool]] = []
+
+    def fake(fd, *, zeros=False, capped=False, limit=None, deadline=None):
+        seen.append((fd, zeros, capped))
+        return 0, 0, None
+
+    monkeypatch.setattr(crypto_erase, "_rewrite_fd", fake)
+    monkeypatch.setattr(crypto_erase, "_rewrite_head", lambda *a, **k: None, raising=False)
+    held = [(7, "shm_whole", 0), (5, "whole", 0), (6, "whole", 0)]
+    crypto_erase._rewrite_held(held, close=False)
+    whole = [e for e in seen if e[0] in (5, 6, 7)]
+    assert [e[0] for e in whole][-1] == 7, whole
+    assert (7, True, True) in whole and (5, False, False) in whole

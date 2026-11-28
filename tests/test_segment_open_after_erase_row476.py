@@ -3,7 +3,10 @@ or one started later) is refused and makes nothing in ``<data>/corpus/``: no fil
 
 The guard is the erase latch (``src.paths.latch_erased``, set by ``crypto_erase._latch`` before a byte is touched and before the
 disposal that calls ``segment_open.close_all``): every store open goes through ``src.database.connect.connect``, which refuses a
-target in a latched folder (``refuse_if_erased``), and a new segment's name is refused in ``segment_open._take_name``."""
+target in a latched folder (``refuse_if_erased``), and a new segment's name is refused in ``segment_open._take_name``.
+
+NOT covered, and stated in docs/SECURITY.md: a connection already open before the latch can still make a -journal or -wal from
+SQLite's own C code; the disposal closes every connection the app holds before a byte is overwritten."""
 
 from __future__ import annotations
 

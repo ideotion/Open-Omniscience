@@ -1720,8 +1720,8 @@ def _rewrite_held(held: list[tuple[int, str, int]], *, close: bool, deadline: fl
                   bodies: set[int] | None = None, gen_of: dict[int, int] | None = None) -> int:
     done = 0
     # The salt-bearing heads first, as the watcher's rewrite_kept does: a long log must not use the whole bound before a main
-    # file's first page is reached.
-    for fd, kind, cap in sorted(held, key=lambda e: e[1] == "whole"):
+    # file's first page is reached; a recovery copy's log index (no page data, no salt) last of all (security read, R854).
+    for fd, kind, cap in sorted(held, key=lambda e: {"whole": 1, "shm_whole": 2}.get(e[1], 0)):
         try:
             if kind in ("keep", "park"):
                 continue  # a descriptor kept only so that closing it never drops the pool's locks (R789): never written, let go below
@@ -1730,8 +1730,9 @@ def _rewrite_held(held: list[tuple[int, str, int]], *, close: bool, deadline: fl
             if kind in ("whole", "shm_whole"):
                 # R797 (row 332): only what holds data, never a hole; a log holds copies of the salt page, so it is never held to the
                 # disk reserve (a); a segment's body rewritten whole (no evidence) is data, held to it like any other (b). A recovery
-                # copy's log index (R854) is rewritten whole in ZEROS: a random frame count grows a reader's mapped file.
-                w_done, w_total, w_stop = _rewrite_fd(fd, zeros=kind == "shm_whole", capped=fd in (bodies or ()), limit=cap,
+                # copy's log index (R854) is rewritten whole in ZEROS: a random frame count grows a reader's mapped file. It holds no
+                # page data and no salt, so it is held to the disk reserve like a body.
+                w_done, w_total, w_stop = _rewrite_fd(fd, zeros=kind == "shm_whole", capped=fd in (bodies or ()) or kind == "shm_whole", limit=cap,
                                                       deadline=deadline)
                 if w_stop == "deadline":
                     raise TimeoutError
@@ -2678,9 +2679,11 @@ def _corpus_logs(sweep: dict) -> None:
     if dfd is None:
         return
     for f in sweep["files"]:
-        if f["kind"] == "whole":
-            # R797 (a): a log holds copies of the salt page; a recovery copy's -shm is written in zeros (R854, never random)
-            written, _total, stop = _rewrite_fd(f["fd"], capped=False, zeros=bool(f.get("zeros")))
+        if f["kind"] == "whole":  # a recovery copy's -shm is "whole" here and "shm_whole" in _HELD (its lock bytes, zeros)
+            # R797 (a): a log holds copies of the salt page, never held to the disk reserve; a recovery copy's -shm holds neither
+            # page data nor salt, so it is written in zeros (R854, never random) and held to the reserve like a body
+            zeros = bool(f.get("zeros"))
+            written, _total, stop = _rewrite_fd(f["fd"], capped=zeros, zeros=zeros)
             # "Overwritten" until :func:`_corpus_settle` finds its segment proven: a settle that never runs (the drive changed)
             # never leaves a log, or a recovery copy's journal, said "destroyed" (security reads, R854)
             f["state"] = "overwritten" if stop is None else ("partially_overwritten" if written else "not_overwritten")
