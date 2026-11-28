@@ -13,9 +13,13 @@ every range of the IANA IPv4 and IPv6 special-purpose registries, one test per r
 * a range the registry marks globally reachable (anycast services: PCP, TURN, AS112, AMT, the
   6to4 relay, ORCHIDv2, drone remote ID) is PINNED as passing, so a change to that list is
   a decision someone makes, never a side effect;
+* a few globally reachable entries are refused anyway, because Python files them under a wider
+  block: the well-known NAT64 prefix ``64:ff9b::/96`` (inside ``::/8``, reserved) and the DNS-SD
+  anycast ``2001:1::3`` (inside ``2001::/23``). Pinned as REFUSED, so lifting either is a ruling;
 * a blocked IPv4 address stays blocked when written as IPv4-mapped (``::ffff:``), NAT64
   (``64:ff9b::/96`` and ``64:ff9b:1::/48``), IPv4-compatible (``::a.b.c.d``) or 6to4
-  (``2002:``) IPv6.
+  (``2002:``) IPv6. Only the mapped form reads the embedded address (a mapped PUBLIC address
+  passes); the other four prefixes are refused whatever they embed, which is pinned too.
 """
 
 from __future__ import annotations
@@ -48,7 +52,7 @@ _NOT_GLOBAL = [
 # The registry's globally reachable entries: anycast services on the public internet. They pass
 # on purpose (R857 rules only missing NON-routable ranges); a change here comes back as a ruling.
 _GLOBAL = [
-    "192.0.0.9/32", "192.0.0.10/32", "192.31.196.0/24", "192.52.193.0/24", "192.88.99.0/24",
+    "192.0.0.9/32", "192.0.0.10/32", "192.31.196.0/24", "192.52.193.0/24", "192.88.99.0/24", "192.88.99.2/32",
     "192.175.48.0/24", "2001:1::1/128", "2001:1::2/128", "2001:3::/32",
     "2001:4:112::/48", "2001:20::/28", "2001:30::/28", "2620:4f:8000::/48",
 ]
@@ -72,6 +76,23 @@ def test_a_range_that_is_not_globally_reachable_is_refused(cidr):
 def test_a_globally_reachable_special_range_is_pinned_as_passing(cidr):
     for ip in _samples(cidr):
         assert not is_blocked_ip(ip), f"{ip} ({cidr}) is refused: a change to this list needs a ruling"
+
+
+# Globally reachable in the registry, refused because a wider block Python knows contains it.
+_GLOBAL_BUT_REFUSED = ["64:ff9b::/96", "2001:1::3/128"]
+
+
+@pytest.mark.parametrize("cidr", _GLOBAL_BUT_REFUSED)
+def test_a_globally_reachable_entry_inside_a_wider_block_is_pinned_as_refused(cidr):
+    for ip in _samples(cidr):
+        assert is_blocked_ip(ip), f"{ip} ({cidr}) now passes: lifting it needs a ruling"
+
+
+def test_only_the_mapped_form_reads_the_embedded_address():
+    public = "93.184.216.34"
+    assert not is_blocked_ip(ipaddress.ip_address(f"::ffff:{public}"))
+    for form in _v6_forms(public)[1:]:  # NAT64 /96 and /48, IPv4-compatible, 6to4: the prefix decides
+        assert is_blocked_ip(ipaddress.ip_address(form)), f"{form} passes: the prefix rule changed"
 
 
 _BLOCKED_V4 = ["100.64.0.1", "100.127.255.254", "10.0.0.1", "127.0.0.1", "169.254.169.254", "192.168.1.1",
