@@ -42,6 +42,10 @@ from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session as SASession
 from sqlalchemy.orm import sessionmaker
 
+# Row 468: the bulk re-index page-cache listeners go on the Pool class here, before any engine exists, never on a live pool
+# (SQLAlchemy iterates a pool's listeners unlocked; a registration mid-checkout failed another thread's write).
+from src.analytics import reindex_cache as _reindex_cache  # noqa: F401
+
 # --------------------------------------------------------------------------- #
 # Paths & URL
 # --------------------------------------------------------------------------- #
@@ -49,6 +53,7 @@ from sqlalchemy.orm import sessionmaker
 # editable install under $HOME, and a wheel install into a read-only location all
 # behave correctly (see that module's docstring). OO_DATA_DIR still wins.
 from src.database import damage as _damage
+from src.database import dispose_hooks as _dispose_hooks  # noqa: F401 - row 469: one class-level dispose listener, before any engine
 from src.database import drive_pin as _drive_pin  # noqa: F401 - R812: tracks every pool connection from the first
 
 # Before any engine exists: every pool's new connections get the search index's transform
@@ -389,6 +394,13 @@ if _IS_SQLITE:
 from src.database import pool_watch as _pool_watch  # noqa: E402
 
 _pool_watch.register(engine)
+
+# Row 469: the slow-query timers go on the engine here, before any thread uses it. They used to be attached during the startup
+# upkeep, with other threads already running statements on this engine, and SQLAlchemy walks an engine's listeners unlocked: a
+# registration then can fail a statement in flight ("deque mutated during iteration"). The boot's own call is now a no-op.
+from src.monitoring import slowquery as _slowquery  # noqa: E402
+
+_slowquery.install(engine)
 
 
 @_record_init_steps

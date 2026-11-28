@@ -24,7 +24,6 @@ import contextlib
 import logging
 import os
 import threading
-import weakref
 from collections.abc import Iterator
 from typing import Any
 
@@ -61,19 +60,39 @@ def _pragma(dbapi_conn, sql: str):
         cur.close()
 
 
-class _EngineHooks:
-    """The two pool listeners of ONE engine, registered once and left in place (removing a listener from inside a checkin dispatch
-    mutates the list being iterated), plus what they need: which threads are inside a block, and which connections they grew."""
+class _PoolHooks:
+    """The two pool listeners, registered ONCE, on the ``Pool`` class, when this module is imported, and never removed.
 
-    def __init__(self, engine) -> None:
+    Row 468: they used to be registered per engine on the first re-index, while other threads were checking connections out of that
+    same engine. SQLAlchemy keeps a pool's listeners in a deque and iterates it with no lock, so an ``event.listen`` landing while
+    another thread was inside a checkout raised "deque mutated during iteration" IN THAT THREAD: its write (a collector flush, a UI
+    save, an import) failed on a listener it had nothing to do with. Removing a listener has the same hazard, so nothing is ever
+    removed either. :mod:`src.database.session` imports this module before it builds the app engine, so the registration happens
+    before any pool exists to dispatch on it.
+
+    Registering on the class is itself safe only before any pool is live (an instance dispatch walks the class-level deque too), so
+    this must stay an import-time step: never call it from a running app, and never ``importlib.reload`` this module (a reload makes
+    new function objects, which ``event.contains`` does not recognise, and registers a second pair onto live pools).
+
+    State: which (thread, pool) pairs are inside a block, and which connection RECORDS were grown."""
+
+    def __init__(self) -> None:
         self.lock = threading.RLock()  # a checkin can run inside garbage collection, on a thread that already holds it
-        self.growers: dict[int, list[int]] = {}  # thread ident -> [MiB, nesting depth]
+        # (thread ident, the pool OBJECT) -> [MiB, nesting depth]. The object, not its id: a pool freed mid-block could hand its id
+        # to a later pool, whose connections this thread would then grow. The entry lives only as long as the block.
+        self.growers: dict[tuple[int, Any], list[int]] = {}
         self.saved: dict[Any, int] = {}  # connection RECORD -> the cache_size it had (it outlives an invalidated DBAPI object)
         self.warned = False
         from sqlalchemy import event
+        from sqlalchemy.pool import Pool
 
-        event.listen(engine, "checkout", self._on_checkout)
-        event.listen(engine, "checkin", self._on_checkin)
+        if not event.contains(Pool, "checkout", _on_checkout):
+            event.listen(Pool, "checkout", _on_checkout)
+        if not event.contains(Pool, "checkin", _on_checkin):
+            event.listen(Pool, "checkin", _on_checkin)
+        # A detached connection never comes back through checkin: put its cache back as it leaves the pool, and forget its record.
+        if not event.contains(Pool, "detach", _on_checkin):
+            event.listen(Pool, "detach", _on_checkin)
 
     def grow(self, dbapi_conn, record, mb: int) -> None:
         try:
@@ -92,12 +111,19 @@ class _EngineHooks:
                 self.warned = True
                 _LOG.warning("could not enlarge the re-index page cache: %s", type(exc).__name__)
 
-    def _on_checkout(self, dbapi_conn, record, _proxy) -> None:
-        entry = self.growers.get(threading.get_ident())
+    def on_checkout(self, dbapi_conn, record, proxy) -> None:
+        if not self.growers:  # every checkout of every pool passes here: nothing is being re-indexed, nothing to do
+            return
+        pool = getattr(proxy, "_pool", None)
+        if pool is None:
+            return
+        entry = self.growers.get((threading.get_ident(), pool))
         if entry is not None:
             self.grow(dbapi_conn, record, entry[0])
 
-    def _on_checkin(self, dbapi_conn, record) -> None:
+    def on_checkin(self, dbapi_conn, record) -> None:
+        if not self.saved:
+            return
         with self.lock:
             old = self.saved.pop(record, None)
         if old is not None and dbapi_conn is not None:  # None = invalidated: the connection is gone, nothing to restore
@@ -105,29 +131,29 @@ class _EngineHooks:
                 _pragma(dbapi_conn, f"PRAGMA cache_size={old}")
 
 
-_HOOKS: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
-_HOOKS_LOCK = threading.Lock()
+# Module-level functions, so ``event.contains`` recognises them when ``_PoolHooks`` is built again (a reload is another matter: above).
+def _on_checkout(dbapi_conn, record, proxy) -> None:
+    _HOOKS.on_checkout(dbapi_conn, record, proxy)
 
 
-def _hooks_for(engine) -> _EngineHooks:
-    with _HOOKS_LOCK:
-        hooks = _HOOKS.get(engine)
-        if hooks is None:
-            hooks = _HOOKS[engine] = _EngineHooks(engine)
-        return hooks
+def _on_checkin(dbapi_conn, record) -> None:
+    _HOOKS.on_checkin(dbapi_conn, record)
+
+
+_HOOKS = _PoolHooks()
 
 
 def _prepare(session, size_mb: int | None):
-    """``(hooks, mb)`` for a block, or ``(None, 0)`` when nothing should be applied. Never raises."""
+    """``(mb, pool)`` for a block, or ``(0, None)`` when nothing should be applied. Never raises."""
     try:
         mb = reindex_cache_mb() if size_mb is None else size_mb
         bind = session.get_bind()
         engine = getattr(bind, "engine", bind)  # a session bound to a Connection resolves to that connection's engine
         if mb > 0 and engine.dialect.name == "sqlite":
-            return _hooks_for(engine), mb
-    except Exception:  # noqa: BLE001 - no bind, a test double, an unlistenable target: nothing to tune
+            return mb, engine.pool
+    except Exception:  # noqa: BLE001 - no bind, a test double: nothing to tune
         pass
-    return None, 0
+    return 0, None
 
 
 @contextlib.contextmanager
@@ -143,15 +169,15 @@ def bulk_page_cache(session, size_mb: int | None = None) -> Iterator[int]:
 
     A grown connection is put back as it was when the POOL takes it back, not when the block ends: the block may end (or raise)
     while the session still holds one, and reaching into the session then would check out a connection nobody asked for."""
-    hooks = None
+    hooks = _HOOKS
     entered = False
-    me = 0
+    key: tuple[int, Any] = (0, None)
     try:
-        hooks, mb = _prepare(session, size_mb)
-        if hooks is not None:
-            me = threading.get_ident()
+        mb, pool = _prepare(session, size_mb)
+        if pool is not None:
+            key = (threading.get_ident(), pool)
             with hooks.lock:
-                entry = hooks.growers.setdefault(me, [mb, 0])
+                entry = hooks.growers.setdefault(key, [mb, 0])
                 entry[0] = max(entry[0], mb)  # a nested block asking for more raises the size for this thread's new checkouts
                 entry[1] += 1
                 entered = True
@@ -163,8 +189,8 @@ def bulk_page_cache(session, size_mb: int | None = None) -> Iterator[int]:
                     hooks.grow(fairy.dbapi_connection, fairy._connection_record, mb)
         yield mb
     finally:
-        if hooks is not None and entered:
+        if entered:
             with hooks.lock:
                 entry[1] -= 1
                 if entry[1] <= 0:
-                    hooks.growers.pop(me, None)
+                    hooks.growers.pop(key, None)

@@ -40,6 +40,7 @@ from __future__ import annotations
 
 import threading
 import time
+import traceback
 import uuid
 from datetime import UTC, date, datetime, timedelta
 
@@ -567,9 +568,13 @@ def test_batched_reindex_under_concurrent_ingest_loses_nothing():
     total = seed_n + n_insert_threads * inserted_per
     errors: list[BaseException] = []
     locked_errors: list[BaseException] = []
+    # Row 468: the full traceback of every writer exception, printed by the assertion. A bare repr ("deque mutated during
+    # iteration") named no deque, so the race CI met once could not be traced from its log.
+    tracebacks: list[str] = []
 
     def _record(exc: BaseException) -> None:
         errors.append(exc)
+        tracebacks.append("".join(traceback.format_exception(exc)))
         if is_locked_error(exc):
             locked_errors.append(exc)
 
@@ -609,8 +614,8 @@ def test_batched_reindex_under_concurrent_ingest_loses_nothing():
 
     alive = [t.name for t in threads if t.is_alive()]
     assert not alive, f"writers did not finish (possible deadlock): {alive}"
-    assert locked_errors == [], f"batched re-index hit 'database is locked': {locked_errors!r}"
-    assert errors == [], f"a concurrent writer failed unexpectedly: {errors!r}"
+    assert locked_errors == [], f"batched re-index hit 'database is locked': {locked_errors!r}\n" + "\n".join(tracebacks)
+    assert errors == [], f"a concurrent writer failed unexpectedly: {errors!r}\n" + "\n".join(tracebacks)
 
     with session_scope() as s:
         ids = [r[0] for r in s.query(Article.id).filter(Article.url.like(f"https://{tag}.example/%"))]
