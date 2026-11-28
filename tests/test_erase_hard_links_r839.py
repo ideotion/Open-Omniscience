@@ -506,13 +506,15 @@ def test_the_watcher_says_a_segment_with_a_second_name_was_left(tmp_path):
 
 
 @posix_only
-def test_the_watcher_says_a_recovery_copy_with_a_second_name_was_left(tmp_path):
-    """R854: a torn segment's recovery copy holds the segment's articles and its salt, so it is refused as a segment is."""
+@pytest.mark.parametrize("name", ["seg-1.check.db", "seg-1.check.db-wal", "seg-1.check.db-shm"])
+def test_the_watcher_says_a_recovery_copy_with_a_second_name_was_left(tmp_path, name):
+    """R854: a torn segment's recovery copy (and a crashed one's -wal and -shm) holds the segment's articles and its salt, so it is
+    refused as a segment is."""
     data = _own(tmp_path)
     (data / "corpus" / "recovery").mkdir(parents=True)
     outside = _outside(tmp_path)
     before = outside.read_bytes()
-    os.link(outside, data / "corpus" / "recovery" / "seg-1.check.db")
+    os.link(outside, data / "corpus" / "recovery" / name)
     log = _run_watcher(tmp_path, data)
     assert outside.read_bytes() == before
     assert "copies that may hold articles and the salt of their key were left" in log and "(count: 1)" in log

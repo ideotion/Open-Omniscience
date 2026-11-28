@@ -295,4 +295,5 @@ def test_a_crashed_copy_s_wal_and_shm_are_rewritten_whole_and_counted(tmp_path):
     seg = report["corpus_segments"]
     assert seg["recovery_copies"] == 2 and seg["overwritten"] == 2 and seg["destroyed"] == 0 and seg["foreign"] == 0, seg
     assert all(b"plaintext-row" not in a for a in after)
+    assert after[1] == bytes(len(after[1])), "a log index is written in zeros, never random (a random frame count grows a mapping)"
     assert not data.exists() and "check.db" not in json.dumps(report, default=str)
