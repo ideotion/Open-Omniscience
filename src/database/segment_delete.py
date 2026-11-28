@@ -199,15 +199,15 @@ def _delete_in_segment(seg: Segment, con: Any, source_id: int) -> int | None:
     try:
         for fts_table in ("article_fts", "article_fts_title"):
             # FTS5's own secure delete: a deleted document's terms leave the index now, not at a later merge.
-            con.execute(f"INSERT INTO {fts_table}({fts_table}, rank) VALUES ('secure-delete', 1)")  # nosec B608 - fixed names
+            con.execute(f"INSERT INTO {fts_table}({fts_table}, rank) VALUES ('secure-delete', 1)")  # nosec B608 # fixed names
         ids = "SELECT id FROM articles WHERE source_id = ?"
         # By ARTICLE only, as the shared file's cascade deletes: a mention's own source_id is a denormalised copy that a
         # moved article does not update, so it never decides what goes.
         for t in reversed(_child_tables(con)):
-            con.execute(f'DELETE FROM "{t}" WHERE article_id IN ({ids})', (source_id,))  # nosec B608 - names from the file
+            con.execute(f'DELETE FROM "{t}" WHERE article_id IN ({ids})', (source_id,))  # nosec B608 # names from the file
         con.execute("DELETE FROM articles WHERE source_id = ?", (source_id,))
         for fts_table in ("article_fts", "article_fts_title"):
-            con.execute(f"INSERT INTO {fts_table}({fts_table}, rank) VALUES ('secure-delete', 0)")  # nosec B608 - fixed names
+            con.execute(f"INSERT INTO {fts_table}({fts_table}, rank) VALUES ('secure-delete', 0)")  # nosec B608 # fixed names
         con.execute("UPDATE segment_meta SET generation = generation + 1")
         counters = segment_counters(con)
         if counters is None:

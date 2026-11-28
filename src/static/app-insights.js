@@ -735,7 +735,7 @@
       const spark = (g.series && g.series.length)
         ? `<div class="sg-spark" style="margin-top:6px">${dashChartSvg(
             g.series.map(p => ({observed_on: p.date, price: p.count})), "",
-            g.series_window ? {t0: g.series_window.start, t1: g.series_window.end} : {})}</div>`
+            g.series_window ? {t0: g.series_window.start, t1: g.series_window.end} : {})}${ooUndatedMark(g.undated)}</div>`
         : "";
       return `<div class="sg-card" id="sg-card-${g.id}">
         <div class="sg-head"><b class="lvl-super" title="${esc(lvlTitle("super"))}">${esc(g.name)}</b>
