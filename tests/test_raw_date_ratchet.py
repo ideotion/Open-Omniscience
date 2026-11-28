@@ -40,12 +40,11 @@ _PATTERN = re.compile(r"(?:slice|substring|substr)\(\s*0\s*,\s*1[06]\s*\)")
 
 #: file -> number of matches. ZERO SLACK.
 _PINS = {
-    "app-agenda.js": 1,
     "app-ai-tools.js": 2,
-    "app-analysis.js": 6,
+    "app-analysis.js": 4,
     "app-backup.js": 3,
     "app-claim.js": 1,
-    "app-core.js": 3,
+    "app-core.js": 4,  # +1 ooLocalDay (rows 472/473): it builds a date key, never rendered beside text
     "app-corpus.js": 1,
     "app-diagnostics.js": 1,
     "app-evidence.js": 1,

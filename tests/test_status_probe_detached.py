@@ -101,10 +101,15 @@ def test_disposing_the_engine_closes_the_probe_and_the_next_read_rebuilds_it(eng
 
 
 def test_the_dispose_listener_is_attached_once_however_often_the_probe_is_rebuilt(eng):
+    """Row 469: nothing is registered on the engine at all; one class-level listener serves every engine."""
+    from src.database import dispose_hooks
+
     for _ in range(4):
         insights._data_version(eng)
         eng.dispose()
-    assert len(list(eng.dispatch.engine_disposed)) == 1
+    assert list(eng.dispatch.engine_disposed).count(dispose_hooks._dispatch) == 1
+    assert not list(eng.dispatch.engine_disposed.listeners), "no listener on the engine itself"
+    assert dispose_hooks._CALLBACKS.count(insights._close_probe_on_engine_disposed) == 1
 
 
 def test_a_probe_read_in_flight_does_not_hang_a_dispose(eng, monkeypatch):

@@ -142,7 +142,8 @@
       const box = $("agenda-list");
       box.innerHTML = '<div class="muted">Loading…</div>';
       try {
-        const today = new Date().toISOString().slice(0, 10);
+        // Row 472: the reader's own calendar day, never the UTC one (which drops today's events west of UTC at night).
+        const today = ooLocalDay();
         const [ev, fac, imp, ded] = await Promise.all([
           api("/api/events"), api("/api/events/calendars"),
           api("/api/events/imported?from=" + today).catch(() => ({ events: [] })),

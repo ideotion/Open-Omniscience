@@ -34,6 +34,7 @@ from src.api import served_cache
 from src.api.heavy import HeavyBusy, flight_key, guarded_read, run_heavy
 from src.api.search_filters import AdvancedSearch, advanced_search_params
 from src.catalog.countries import country_param
+from src.database import dispose_hooks as _dispose_hooks
 from src.database.maintenance import StatementTimeout, statement_deadline
 from src.database.session import get_db
 from src.database.source_names import shown_source_name
@@ -806,7 +807,6 @@ def _data_version(bind) -> str | None:
                         conn.detach()
                     _PROBE_CONNS[eid] = conn
                     _PROBE_ENGINES[eid] = bind
-                    _close_probe_on_dispose(bind, eid)
                 cur = conn.cursor()
                 try:
                     cur.execute("PRAGMA data_version")
@@ -847,26 +847,24 @@ def _close_probe(eid: int) -> bool:
             _PROBE_LOCK.release()
 
 
-def _close_probe_on_dispose(bind, eid: int) -> None:
-    """Close this engine's probe when the engine is disposed (idempotent per engine).
+def _close_probe_on_engine_disposed(engine) -> None:
+    """Close the probe of an engine that was just disposed (a no-op for every other engine).
 
     ``Engine.dispose()`` closes the pool's CHECKED-IN connections and leaves everything else:
     a detached probe would outlive an unlock, a restore's file swap and a shutdown, reading a
-    replaced file (and pinning the old one open on Windows)."""
-    try:
-        # Once per engine OBJECT (a flag on it, not a set of ids: an id can be recycled onto
-        # a new engine, which would then never get its listener).
-        if getattr(bind, "_oo_probe_dispose_hook", False):
-            return
-        from sqlalchemy import event
+    replaced file (and pinning the old one open on Windows).
 
-        def _on_disposed(_engine) -> None:
-            _close_probe(eid)
+    Row 469: this used to be an ``event.listen`` on the live engine, added on the first probe read
+    while other threads ran statements on it (the race row 468 found in the re-index page cache).
+    It is now one callback in :mod:`src.database.dispose_hooks`, whose single class-level listener
+    is registered before any engine exists. ``_PROBE_ENGINES`` holds the engine itself, so the
+    identity check cannot match a new engine that reuses a freed one's id."""
+    eid = id(engine)
+    if _PROBE_ENGINES.get(eid) is engine:
+        _close_probe(eid)
 
-        event.listen(bind, "engine_disposed", _on_disposed)
-        bind._oo_probe_dispose_hook = True
-    except Exception:  # noqa: BLE001 - a missed listener costs only the old behaviour
-        pass
+
+_dispose_hooks.on_engine_disposed(_close_probe_on_engine_disposed)
 
 
 def _reset_status_probe_for_tests() -> None:
