@@ -1,0 +1,353 @@
+"""R854 (R826 stage 4d, docket row 409): a segment torn by a power cut beside its hot journal is confirmed on a rolled-back
+COPY in ``<data>/corpus/recovery`` before the real file is rolled back. The copy is checked (identity, counters, generation,
+``quick_check``), then removed (page 1 and the journal header overwritten, synced, unlinked) on success and on failure; a
+copy that fails leaves the real file and its journal byte-identical; a leftover copy is swept at unlock, never used; the
+names are exactly the ones the erase sweeps (#2443)."""
+from __future__ import annotations
+
+import os
+import shutil
+import sqlite3
+import stat
+from pathlib import Path
+
+import pytest
+
+from src.database import segment_open, segment_write
+from src.database import segments as sg
+from src.safety import crypto_erase
+from tests import test_segment_write as _w
+
+# The writer tests' fixtures and helpers, shared rather than copied.
+data, shared, _no_writer_left = _w.data, _w.shared, _w._no_writer_left
+_PW, _row, posix_only, sqlcipher_only = _w._PW, _w._row, _w.posix_only, _w.sqlcipher_only
+
+PAGE = segment_open.SEGMENT_PAGE_SIZE
+
+
+def _committed_next_id(shared, key=None) -> int:
+    con = segment_open.open_segment(_row(shared, 1), key=key)
+    try:
+        return sg.segment_counters(con)[1]
+    finally:
+        con.close()
+
+
+def _hot_journal(data: Path, tmp_path: Path, key=None, *, spill: bool = False) -> Path:
+    """seg-1.db as a crash inside a write transaction leaves it: the changed pages written, the journal hot beside it."""
+    from src.database.connect import connect
+
+    p = data / "corpus" / "seg-1.db"
+    con = connect(p, key=key, cipher_page_size=PAGE) if key else sqlite3.connect(p)
+    con.isolation_level = None
+    con.execute("PRAGMA cache_size = 1")
+    con.execute("BEGIN IMMEDIATE")
+    con.execute("UPDATE segment_meta SET next_id = next_id + 1000, created_at = hex(randomblob(200000))")
+    if spill:  # cache pressure inside the same transaction: the dirty counters page is written out (and journaled first)
+        con.execute("CREATE TABLE crash_pressure (x BLOB)")
+        con.executemany("INSERT INTO crash_pressure VALUES (randomblob(3000))", [()] * 400)
+    db_copy, j_copy = tmp_path / "crash.db", tmp_path / "crash.db-journal"
+    shutil.copyfile(p, db_copy)
+    shutil.copyfile(f"{p}-journal", j_copy)
+    con.execute("ROLLBACK")
+    con.close()
+    os.replace(db_copy, p)
+    os.replace(j_copy, f"{p}-journal")
+    assert Path(f"{p}-journal").stat().st_size > 0
+    return p
+
+
+def _tear(p: Path, offset: int, n: int = 512) -> None:
+    with open(p, "r+b") as f:
+        f.seek(offset)
+        f.write(b"\xa5" * n)
+
+
+def _counters_page(p: Path) -> tuple[int, int]:
+    con = sqlite3.connect(f"file:{p}?mode=ro&immutable=1", uri=True)
+    try:
+        root = int(con.execute("SELECT rootpage FROM sqlite_master WHERE name = 'segment_meta'").fetchone()[0])
+        size = int(con.execute("PRAGMA page_size").fetchone()[0])
+        return (root - 1) * size, size
+    finally:
+        con.close()
+
+
+def _journaled_pages(p: Path) -> list[int]:
+    """The page numbers a rollback journal holds: one or more segments, each a header (magic, record count, sector size,
+    page size) on a sector boundary, then its records (page number, page, checksum)."""
+    import struct
+
+    magic = bytes.fromhex("d9d505f920a163d7")
+    j = Path(f"{p}-journal").read_bytes()
+    sector, size = struct.unpack(">I", j[20:24])[0], struct.unpack(">I", j[24:28])[0]
+    pages, off = [], 0
+    while off + 28 <= len(j) and j[off : off + 8] == magic:
+        (nrec,) = struct.unpack(">i", j[off + 8 : off + 12])
+        off += sector
+        for _ in range(nrec if nrec > 0 else (len(j) - off) // (size + 8)):
+            if off + 4 + size + 4 > len(j):
+                break
+            pages.append(struct.unpack(">I", j[off : off + 4])[0])
+            off += 4 + size + 4
+        off = -(-off // sector) * sector
+    return pages
+
+
+def _files(folder: Path) -> dict[str, bytes]:
+    return {x.name: x.read_bytes() for x in sorted(folder.iterdir()) if x.is_file()}
+
+
+@pytest.fixture()
+def seen(monkeypatch):
+    """What the recovery folder held at the moment the checked copy was removed: names and modes."""
+    got: list[dict] = []
+    real = segment_open._remove_copies_of
+
+    def spy(dfd, seg_no):
+        folder = segment_open.recovery_folder()
+        if folder.exists() and any(folder.iterdir()):
+            got.append(
+                {
+                    "dir_mode": stat.S_IMODE(os.lstat(folder).st_mode),
+                    "files": {x.name: stat.S_IMODE(os.lstat(x).st_mode) for x in folder.iterdir()},
+                }
+            )
+        return real(dfd, seg_no)
+
+    monkeypatch.setattr(segment_open, "_remove_copies_of", spy)
+    return got
+
+
+# --- the names: exactly the erase's -------------------------------------------------------------------------------------
+
+
+def test_the_copy_names_are_exactly_the_ones_the_erase_sweeps():
+    assert segment_open.RECOVERY_DIR == crypto_erase.RECOVERY_DIR
+    assert segment_open._COPY_RE.pattern == crypto_erase._RECOVERY_RE.pattern
+    for n in (1, 2, 64, 9999):
+        for name in segment_open._copy_names(n):
+            assert crypto_erase._RECOVERY_RE.match(name), name
+            assert segment_open._COPY_RE.match(name), name
+    for n in (10000, 123456):
+        assert not any(crypto_erase._RECOVERY_RE.match(x) for x in segment_open._copy_names(n))
+
+
+@posix_only
+def test_a_segment_number_the_erase_would_not_sweep_is_never_copied(data, shared, tmp_path, monkeypatch):
+    segment_write.open_writer(shared).close()
+    p = _hot_journal(data, tmp_path)
+    _tear(p, 100)
+    before = _files(p.parent)
+    seg = _row(shared, 1)
+    monkeypatch.setattr(segment_open, "_copy_names", lambda n: ("seg-10000.check.db", "seg-10000.check.db-journal"))
+    with pytest.raises(segment_open.SegmentUnavailable):
+        segment_open._confirm_on_a_copy(seg, p, segment_open._identity_of_name(p), None, False)
+    assert _files(p.parent) == before and not segment_open.recovery_folder().exists()
+
+
+# --- a torn segment is recovered ----------------------------------------------------------------------------------------
+
+
+@posix_only
+def test_a_torn_page_one_beside_a_hot_journal_is_recovered_through_a_copy(data, shared, tmp_path, seen):
+    segment_write.open_writer(shared).close()
+    next_id = _committed_next_id(shared)
+    p = _hot_journal(data, tmp_path)
+    _tear(p, 100)  # the schema header of page 1, torn by the power cut
+    got = segment_open.open_segment(_row(shared, 1))
+    try:
+        assert sg.segment_counters(got)[1] == next_id, "the committed state, not the crashed write"
+    finally:
+        got.close()
+    assert not Path(f"{p}-journal").exists()
+    assert seen and seen[0]["dir_mode"] == 0o700
+    assert seen[0]["files"] == {"seg-1.check.db": 0o600}, "rolled back in rollback-journal mode: no -wal, no -shm"
+    assert not segment_open.recovery_folder().exists(), "the copy and its folder are gone after a success"
+
+
+@posix_only
+def test_a_torn_counters_page_beside_a_hot_journal_is_recovered_through_a_copy(data, shared, tmp_path, seen):
+    segment_write.open_writer(shared).close()
+    next_id = _committed_next_id(shared)
+    off, size = _counters_page(data / "corpus" / "seg-1.db")  # where the committed file keeps its counters
+    p = _hot_journal(data, tmp_path, spill=True)
+    assert off // size + 1 in _journaled_pages(p), "the fixture tears a page the journal holds, as a crash mid-commit leaves it"
+    _tear(p, off, size)
+    got = segment_open.open_segment(_row(shared, 1))
+    try:
+        assert sg.segment_counters(got)[1] == next_id
+    finally:
+        got.close()
+    assert seen and not segment_open.recovery_folder().exists()
+
+
+@sqlcipher_only
+@posix_only
+def test_an_encrypted_torn_page_one_is_recovered_and_a_wrong_key_rolls_nothing_back(data, shared, tmp_path, monkeypatch):
+    monkeypatch.setattr(segment_open, "_shared_is_encrypted", lambda: True)
+    segment_write.open_writer(shared, key=_PW).close()
+    next_id = _committed_next_id(shared, key=_PW)
+    p = _hot_journal(data, tmp_path, key=_PW)
+    _tear(p, 200)  # page 1's HMAC no longer checks: read as it lies, this is what a wrong passphrase also looks like
+    before = _files(p.parent)
+    rolled: list[int] = []
+    real_roll = segment_open._roll_back_journal
+    monkeypatch.setattr(segment_open, "_roll_back_journal", lambda *a: (rolled.append(1), real_roll(*a))[1])
+    with pytest.raises(segment_open.SegmentUnavailable) as e:
+        segment_open.open_segment(_row(shared, 1), key="not-the-passphrase")
+    assert e.value.reason == "wrong_key" and rolled == []
+    assert _files(p.parent) == before and not segment_open.recovery_folder().exists()
+    got = segment_open.open_segment(_row(shared, 1), key=_PW)
+    try:
+        assert sg.segment_counters(got)[1] == next_id
+    finally:
+        got.close()
+    assert rolled == [1] and not segment_open.recovery_folder().exists()
+
+
+# --- a copy that fails leaves the real file untouched -------------------------------------------------------------------
+
+
+@posix_only
+def test_a_copy_that_does_not_recover_leaves_the_real_file_and_journal_byte_identical(data, shared, tmp_path, monkeypatch):
+    segment_write.open_writer(shared).close()
+    p = _hot_journal(data, tmp_path)
+    _tear(p, 100)
+    j = Path(f"{p}-journal")
+    raw = bytearray(j.read_bytes())
+    raw[600:] = b"\x5a" * (len(raw) - 600)  # the journal's page records damaged too: SQLite stops its playback there
+    j.write_bytes(bytes(raw))
+    before = _files(p.parent)
+    rolled: list[int] = []
+    real_roll = segment_open._roll_back_journal
+    monkeypatch.setattr(segment_open, "_roll_back_journal", lambda *a: (rolled.append(1), real_roll(*a))[1])
+    with pytest.raises(segment_open.SegmentUnavailable):
+        segment_open.open_segment(_row(shared, 1))
+    assert rolled == [] and _files(p.parent) == before
+    assert not segment_open.recovery_folder().exists(), "a failed recovery removes its own copy (R794)"
+
+
+@posix_only
+def test_no_room_for_the_copy_makes_nothing(data, shared, tmp_path, monkeypatch):
+    segment_write.open_writer(shared).close()
+    p = _hot_journal(data, tmp_path)
+    _tear(p, 100)
+    before = _files(p.parent)
+    monkeypatch.setattr(shutil, "disk_usage", lambda _p: shutil._ntuple_diskusage(10**9, 10**9, 1024))
+    with pytest.raises(segment_open.SegmentUnavailable):
+        segment_open.open_segment(_row(shared, 1))
+    assert _files(p.parent) == before and not segment_open.recovery_folder().exists()
+
+
+@posix_only
+def test_a_recovery_folder_that_is_a_link_is_never_followed(data, shared, tmp_path):
+    segment_write.open_writer(shared).close()
+    p = _hot_journal(data, tmp_path)
+    _tear(p, 100)
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir(mode=0o700)
+    os.symlink(elsewhere, segment_open.recovery_folder())
+    before = _files(p.parent)
+    with pytest.raises(segment_open.SegmentUnavailable):
+        segment_open.open_segment(_row(shared, 1))
+    assert _files(p.parent) == before and list(elsewhere.iterdir()) == []
+
+
+def test_with_the_switch_off_no_copy_is_made(data, shared, tmp_path, monkeypatch):
+    segment_write.open_writer(shared).close()
+    p = _hot_journal(data, tmp_path)
+    _tear(p, 100)
+    before = _files(p.parent)
+    monkeypatch.setattr(segment_open, "SEGMENT_WRITES_ENABLED", False)
+    with pytest.raises(segment_open.SegmentUnavailable):
+        segment_open.open_segment(_row(shared, 1))
+    assert _files(p.parent) == before and not segment_open.recovery_folder().exists()
+
+
+# --- a leftover copy (a crash after the copy was checked, before it was removed) ----------------------------------------
+
+
+def _plant_leftover(data: Path) -> Path:
+    folder = segment_open.recovery_folder()
+    folder.parent.mkdir(mode=0o700, exist_ok=True)
+    folder.mkdir(mode=0o700)
+    copy = folder / "seg-1.check.db"
+    copy.write_bytes(b"SQLite format 3\x00" + os.urandom(PAGE * 2))
+    (folder / "seg-1.check.db-journal").write_bytes(os.urandom(PAGE))
+    (folder / "notes.txt").write_bytes(b"not the app's")
+    return copy
+
+
+@posix_only
+def test_a_leftover_copy_is_overwritten_then_removed_at_unlock_and_foreign_names_are_left(data, shared):
+    copy = _plant_leftover(data)
+    page_one = copy.read_bytes()[:PAGE]
+    keep = os.open(copy, os.O_RDONLY)  # still reads the inode after the unlink
+    try:
+        segment_open.start_background_open(lambda: sqlite3.connect(data / "open_omniscience.db", check_same_thread=False))
+        assert os.pread(keep, PAGE, 0) != page_one, "page 1 overwritten before the name went (R854 (4))"
+    finally:
+        os.close(keep)
+        segment_open.close_all()
+    folder = segment_open.recovery_folder()
+    assert sorted(x.name for x in folder.iterdir()) == ["notes.txt"]
+
+
+@posix_only
+def test_the_sweep_makes_nothing_when_there_is_no_folder(data, shared):
+    assert segment_open.sweep_recovery_leftovers() == 0
+    assert not segment_open.recovery_folder().exists()
+
+
+@posix_only
+def test_a_leftover_copy_is_never_used_the_recovery_starts_again_from_the_real_file(data, shared, tmp_path):
+    segment_write.open_writer(shared).close()
+    next_id = _committed_next_id(shared)
+    p = _hot_journal(data, tmp_path)
+    _tear(p, 100)
+    folder = segment_open.recovery_folder()
+    folder.mkdir(mode=0o700)
+    (folder / "seg-1.check.db").write_bytes(os.urandom(PAGE * 3))  # what a crash between the check and the removal left
+    got = segment_open.open_segment(_row(shared, 1))
+    try:
+        assert sg.segment_counters(got)[1] == next_id
+    finally:
+        got.close()
+    assert not folder.exists()
+
+
+@posix_only
+def test_a_crash_between_the_check_and_the_removal_leaves_a_copy_the_erase_destroys(data, shared, tmp_path, monkeypatch):
+    """R854 (8): a crash after the copy passed (step 3) and before it was removed (step 4). The real file is still recovered,
+    the leftover is never used, and the erase destroys it (R854 (3)) under the name this module made it with."""
+    segment_write.open_writer(shared).close()
+    next_id = _committed_next_id(shared)
+    p = _hot_journal(data, tmp_path)
+    _tear(p, 100)
+    real = segment_open._remove_copies_of
+    calls: list[int] = []
+
+    def crash_on_the_removal(dfd, seg_no):
+        calls.append(1)
+        if len(calls) == 2:  # the first call clears what an earlier run left; the second is step 4
+            raise OSError("the power went")
+        return real(dfd, seg_no)
+
+    monkeypatch.setattr(segment_open, "_remove_copies_of", crash_on_the_removal)
+    got = segment_open.open_segment(_row(shared, 1))
+    try:
+        assert sg.segment_counters(got)[1] == next_id
+    finally:
+        got.close()
+    folder = segment_open.recovery_folder()
+    assert [x.name for x in folder.iterdir()] == ["seg-1.check.db"]
+    keep = os.open(folder / "seg-1.check.db", os.O_RDONLY)
+    try:
+        page_one = os.pread(keep, PAGE, 0)
+        report = crypto_erase.quick_crypto_erase(confirm=True, data_dir=data)
+        assert os.pread(keep, PAGE, 0) != page_one, "the copy's page 1 is destroyed"
+    finally:
+        os.close(keep)
+    assert report["corpus_segments"]["recovery_copies"] == 1, report["corpus_segments"]
+    assert not folder.exists()
