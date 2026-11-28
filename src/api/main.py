@@ -2469,14 +2469,23 @@ def _query_articles(
 
         if sort_by == _KEYWORD_COUNT_SORT and keyword_id:
             # Order by the searched keyword's per-article frequency (mentions-only lookup).
-            surviving = [r[0] for r in id_rows]
+            # Row 480: ties keep browse's order (newest id first) -- the stable sort below
+            # preserves this pre-order in both directions, so a tie is never left in the
+            # order the chunked id query happened to return.
+            surviving = sorted((r[0] for r in id_rows), reverse=True)
             cmap = _keyword_counts(session, keyword_id, surviving)
             surviving.sort(key=lambda i: cmap.get(i, 0), reverse=descending)
             ordered_ids = surviving
-        elif sort_by is not None and sort_by in _SORT_COLUMNS:
+        elif sort_by == "source" or (sort_by is not None and sort_by in _SORT_COLUMNS):
+            # Row 471: "source" is not in _SORT_COLUMNS (it needs the Source join above), and
+            # this branch once read only that dict, so a text search sorted by source came
+            # back in relevance order while browse sorted it.
+            # Row 480: pre-sorted newest id first, as browse breaks ties (Article.id.desc());
+            # Python's sort is stable with reverse=True too, so ties keep that order.
+            by_id_desc = sorted(id_rows, key=lambda r: r[0], reverse=True)
             ordered_ids = [
                 r[0]
-                for r in sorted(id_rows, key=_fts_id_sort_key(sort_by), reverse=descending)
+                for r in sorted(by_id_desc, key=_fts_id_sort_key(sort_by), reverse=descending)
             ]
         else:  # default: relevance order, existing+filtered ids only (fts_ids order)
             keep = {r[0] for r in id_rows}
@@ -2761,7 +2770,9 @@ def search_articles(  # plain def -> Starlette threadpool (S2.5): the synchronou
         "offset": offset,
         "results": results,
         "keyword_for_count": kw_term,
-        "ordering": result_ordering(query if has_ranked_part(query) else None, sort_by, sort_dir),
+        "ordering": result_ordering(
+            query if has_ranked_part(query) else None, sort_by, sort_dir, keyword_resolved=kw_id is not None
+        ),
     }
     if not adv.is_default:
         payload["advanced"] = adv.to_dict()
@@ -2859,8 +2870,12 @@ def export_articles(  # plain def -> threadpool (S2.5): export uses limit=None, 
         raise HTTPException(
             status_code=400, detail=f"provenance must be one of {sorted(PROVENANCE_CLASSES)}"
         )
+    # Resolved before the ordering is stated (row 481): the keyword_count order is applied
+    # only when the query names a stored keyword, so the header says the order applied.
+    kw_id, _kw_term = (None, None) if ids else _resolve_count_keyword(db, query)
     ordering = result_ordering(
-        query if has_ranked_part(query) else None, sort_by, sort_dir, ids=bool(ids)
+        query if has_ranked_part(query) else None, sort_by, sort_dir, ids=bool(ids),
+        keyword_resolved=kw_id is not None,
     )
     envelope_query = {
         "query": query, "source": source, "start_date": start_date, "end_date": end_date,
@@ -2892,7 +2907,6 @@ def export_articles(  # plain def -> threadpool (S2.5): export uses limit=None, 
     else:
         # limit=None -> export every matching row, faithful to the filter. The SAME call
         # /api/articles makes, with the same arguments, so the two cannot disagree.
-        kw_id, _kw_term = _resolve_count_keyword(db, query)
         expander = _query_expander(
             query, enabled=expand and not adv.exact, ui_lang=ui_lang, senses=sense,
             cap=-1 if literal_cap else None,

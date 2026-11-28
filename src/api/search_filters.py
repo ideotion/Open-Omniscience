@@ -355,16 +355,27 @@ _ORDER_STATEMENTS = {
 
 
 def result_ordering(
-    query: str | None, sort_by: str | None, sort_dir: str | None, *, ids: bool = False
+    query: str | None,
+    sort_by: str | None,
+    sort_dir: str | None,
+    *,
+    ids: bool = False,
+    keyword_resolved: bool = True,
 ) -> dict[str, str | None]:
     """The order a result list is in: ``{"by", "direction", "statement"}``.
 
     Relevance is the default for a text query (Q618 = b); without one there is nothing
     to rank by, so the default -- and an explicit ``relevance`` -- is newest first, and
-    the statement says which of the two the reader actually got."""
+    the statement says which of the two the reader actually got.
+
+    ``keyword_resolved`` (row 481): the ``keyword_count`` order is applied only when the query
+    resolved to a stored keyword; otherwise the list is in the default order, and this says that
+    order rather than the one asked for."""
     if ids:
         return {"by": "request", "direction": None, "statement": _ORDER_STATEMENTS["request"]}
     by = sort_by or ("relevance" if query else "date")
+    if by == "keyword_count" and not keyword_resolved:
+        by = "relevance" if query else "date"
     if by == "relevance" and not query:
         by = "date"
     direction = None if by == "relevance" else ("asc" if (sort_dir or "").lower() == "asc" else "desc")
