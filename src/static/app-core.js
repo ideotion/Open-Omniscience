@@ -38,6 +38,15 @@
       const v = String(s == null ? "" : s).slice(0, 16).replace("T", " ");
       return (v && document.documentElement.dir === "rtl") ? "\u2068" + v + "\u2069" : v;
     }
+    // Rows 472/473: the calendar day a moment falls on in the reader's LOCAL time, as YYYY-MM-DD.
+    // toISOString() alone gives the UTC day, which west of UTC in the evening is already tomorrow
+    // and east of UTC in the morning still yesterday. ms defaults to now. The one copy: the agenda's
+    // "from today" and the synthesis note's date use it; the markets brush's dayOf (app-markets.js) is the same
+    // arithmetic, kept inline because chart suites extract ooChart on its own, and a node test pins the two equal.
+    function ooLocalDay(ms) {
+      const d = new Date(ms === undefined ? Date.now() : ms);
+      return new Date(d.getTime() - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 10);
+    }
     // Row 457 (R847): an article's date, as escaped HTML. Its own date (published_at) exactly as before;
     // for an article whose page gave none, the date its feed gave the item, always flagged as the feed's,
     // with why on hover; "" when neither is recorded, so a caller that says "undated" still does. Only a
