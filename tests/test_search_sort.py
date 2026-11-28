@@ -160,3 +160,62 @@ def test_keyword_count_ties_are_newest_id_first(db):
     )
     ids = [a.id for a in rows]
     assert ids == sorted(ids, reverse=True)
+
+
+_MIXED_NAMES = [None, "", "apple", "Apple", "APPLE", "Élan", "élan", "Zeta", "zeta", "ß", "SS", "ss",
+                "日本", "Ωmega", "ωmega", "Ñandú", "naive", "Naïve", "Ä", "a", "b"]
+
+
+def test_search_and_browse_agree_on_every_column_with_mixed_values():
+    """Row 486: for every sortable column and both directions, a text search lists the same
+    articles in the same order as a browse -- NULL as its own group (below every value), ""
+    distinct from NULL, ASCII-only folding as COLLATE NOCASE does, non-Latin names by code
+    point, and ties newest id first. Values are spread over ids by a seeded shuffle so that
+    neither id order nor insertion order can stand in for the sort."""
+    import random
+
+    engine = app_sqlite_engine(":memory:", future=True, connect_args={"check_same_thread": False})
+    Base.metadata.create_all(engine)
+    s = sessionmaker(bind=engine, future=True)()
+    names = [n for n in _MIXED_NAMES if n]  # Source.name is NOT NULL
+    srcs = [Source(name=n, domain=f"d{i}.test") for i, n in enumerate(names)]
+    s.add_all(srcs)
+    s.commit()
+    rng = random.Random(486)
+    langs = [None, "", "en", "EN", "fr", "zh", "ar"]
+    rows = []
+    for i in range(3 * len(_MIXED_NAMES)):
+        rows.append({
+            "title": _MIXED_NAMES[i % len(_MIXED_NAMES)],
+            "source": srcs[rng.randrange(len(srcs))],
+            "language": langs[rng.randrange(len(langs))],
+            "word_count": rng.choice([None, 0, 5, 5, 100]),
+            "sentiment_score": rng.choice([None, -0.5, 0.0, 0.0, 0.7]),
+            "top_keyword_count": rng.choice([None, 0, 1, 1, 3]),
+            "published_at": rng.choice([None, datetime(2024, 1, 1), datetime(2024, 1, 1), datetime(2025, 6, 1)]),
+        })
+    rng.shuffle(rows)
+    for i, r in enumerate(rows):
+        s.add(Article(
+            url=f"https://m.test/{i}", canonical_url=f"https://m.test/{i}", source_id=r["source"].id,
+            title=r["title"], content="shared news content for the corpus", hash=f"{i:064d}",
+            language=r["language"], word_count=r["word_count"], sentiment_score=r["sentiment_score"],
+            top_keyword_count=r["top_keyword_count"], published_at=r["published_at"],
+        ))
+    s.commit()
+    _fts(s)
+
+    def ids(**kw):
+        got, _ = _query_articles(
+            s, query=kw.pop("query", None), source=None, start_date=None, end_date=None,
+            language=None, tags=None, limit=None, offset=0, **kw,
+        )
+        return [a.id for a in got]
+
+    every = ids(query="news")
+    assert len(every) == len(rows)
+    for col in ("title", "source", "language", "date", "words", "sentiment", "top_keyword"):
+        for direction in ("asc", "desc"):
+            assert ids(query="news", sort_by=col, sort_dir=direction) == ids(
+                sort_by=col, sort_dir=direction
+            ), (col, direction)
