@@ -193,9 +193,8 @@ def test_a_segment_lost_midway_leaves_the_delete_pending_and_it_finishes_exactly
         seg2.close()
     w = segment_write.open_writer(shared)
     try:
-        with pytest.raises(SegmentError, match="being deleted"):  # whatever the row's own source_id says
-            with w.transaction() as t:
-                t.add_rows("keyword_mentions", [{"keyword_id": 4, "article_id": art, "source_id": None, "count": 3}])
+        with pytest.raises(SegmentError, match="being deleted"), w.transaction() as t:  # whatever the row's own source_id says
+            t.add_rows("keyword_mentions", [{"keyword_id": 4, "article_id": art, "source_id": None, "count": 3}])
     finally:
         w.close()
     monkeypatch.setattr(segment_delete, "_delete_in_segment", real)
