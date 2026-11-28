@@ -4020,8 +4020,7 @@ def list_supergroups(
         from datetime import date as _date
 
         from src.analytics.supergroup_stats import (
-            daily_series,
-            group_rate,
+            rates_and_series,
             series_window,
             undated_blocks,
         )
@@ -4035,12 +4034,17 @@ def list_supergroups(
         marks = undated_blocks(
             db, [group_ids_by_sgid.get(cast(int, e["id"]), set()) for e in sparkline_groups], days=window_days, today=today
         )
-        for entry, undated_mark in zip(sparkline_groups, marks, strict=True):
-            gids = group_ids_by_sgid.get(cast(int, entry["id"]), set())
-            entry["rate"] = group_rate(
-                db, gids, window_days=window_days, baseline_days=baseline_days, today=today
-            )
-            entry["series"] = daily_series(db, gids, days=window_days, today=today)
+        # Row 490: one read serves every sparkline's rate and daily series (it was three reads per group).
+        figures = rates_and_series(
+            db,
+            [group_ids_by_sgid.get(cast(int, e["id"]), set()) for e in sparkline_groups],
+            window_days=window_days,
+            baseline_days=baseline_days,
+            today=today,
+        )
+        for entry, undated_mark, (rate, series) in zip(sparkline_groups, marks, figures, strict=True):
+            entry["rate"] = rate
+            entry["series"] = series
             # The axis the sparkline is drawn on. Without it the renderer places
             # points by INDEX and a series that omits its zero days shows day 1 and
             # day 5 adjacent — a run where there was a gap.
