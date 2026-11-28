@@ -101,3 +101,15 @@ def test_fts_path_sort_overrides_relevance(db):
     db.commit()
     # A text query normally orders by relevance; sort_by reorders by metadata.
     assert _titles(db, query="news", sort_by="title", sort_dir="asc") == ["apple", "Banana", "Cherry"]
+
+
+def test_fts_path_sorts_by_source_both_ways(db):
+    """Row 471: a text search sorted by source follows the source name, as browse does."""
+    from src.database.fts import ensure_fts
+
+    ensure_fts(db.get_bind())
+    db.execute(__import__("sqlalchemy").text("INSERT INTO article_fts(article_fts) VALUES ('rebuild')"))
+    db.commit()
+    assert _titles(db, query="news", sort_by="source", sort_dir="asc") == ["apple", "Cherry", "Banana"]  # Alpha,Mid,Zeta
+    assert _titles(db, query="news", sort_by="source", sort_dir="desc") == ["Banana", "Cherry", "apple"]
+    assert _titles(db, query="news", sort_by="source", sort_dir="asc") == _titles(db, sort_by="source", sort_dir="asc")

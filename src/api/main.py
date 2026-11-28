@@ -2341,7 +2341,10 @@ def _query_articles(
             cmap = _keyword_counts(session, keyword_id, surviving)
             surviving.sort(key=lambda i: cmap.get(i, 0), reverse=descending)
             ordered_ids = surviving
-        elif sort_by is not None and sort_by in _SORT_COLUMNS:
+        elif sort_by == "source" or (sort_by is not None and sort_by in _SORT_COLUMNS):
+            # Row 471: "source" is not in _SORT_COLUMNS (it needs the Source join above), and
+            # this branch once read only that dict, so a text search sorted by source came
+            # back in relevance order while browse sorted it.
             ordered_ids = [
                 r[0]
                 for r in sorted(id_rows, key=_fts_id_sort_key(sort_by), reverse=descending)
