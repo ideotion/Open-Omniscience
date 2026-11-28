@@ -320,10 +320,16 @@ class SegmentWriter:
         registry's generation follows in a shared-file transaction of its own (a failure there is retried later, never
         raised: the rows are committed). Any error before the commit rolls the segment back. A transaction (or
         :func:`rollover`, or :meth:`close`) started inside another one in the same thread raises :class:`WriterBusy`."""
+        require_writes()
+        from src.database.writer import write_lock
+
         me = threading.get_ident()
         if self._owner == me:
             raise WriterBusy("a transaction is already open on this writer in this thread")
-        with self._lock:
+        # Stage 4b: under the app's write gate (reentrant: a caller already holding it keeps its hold), the same gate a
+        # source delete and the keyword prune hold, so the shared-file checks below (the rows' shared references and
+        # the sources being deleted) cannot change between this transaction's check and its commit.
+        with write_lock(), self._lock:
             try:
                 self._owner = me
                 require_writes()

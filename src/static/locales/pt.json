@@ -1689,7 +1689,7 @@
   "Deleted.": "Excluído.",
   "Deletes only the files confirmed already copied into the app folder. Run the copy first.": "Apaga apenas os ficheiros cuja cópia na pasta da aplicação está confirmada. Execute primeiro a cópia.",
   "Deleting…": "A apagar…",
-  "Deletion pending: it finishes the next time the app starts writing.": "Exclusão pendente: termina na próxima vez que o aplicativo começar a gravar.",
+  "Deletion pending: delete it again to finish.": "Exclusão pendente: exclua-a novamente para concluir.",
   "Deletion pending: it finishes when every segment can be read.": "Exclusão pendente: termina quando todos os segmentos puderem ser lidos.",
   "Deletion pending: segment {n} unavailable.": "Exclusão pendente: o segmento {n} está indisponível.",
   "Deletion pending: started in another copy of this corpus. Delete it again to finish.": "Exclusão pendente: iniciada em outra cópia deste corpus. Exclua-a novamente para concluir.",

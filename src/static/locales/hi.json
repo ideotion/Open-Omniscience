@@ -1689,7 +1689,7 @@
   "Deleted.": "हटाया गया।",
   "Deletes only the files confirmed already copied into the app folder. Run the copy first.": "केवल वे फ़ाइलें हटाता है जिनकी ऐप फ़ोल्डर में प्रति पुष्ट हो चुकी है। पहले प्रतिलिपि चलाएँ।",
   "Deleting…": "हटाया जा रहा है…",
-  "Deletion pending: it finishes the next time the app starts writing.": "हटाना लंबित: यह अगली बार ऐप के लिखना शुरू करने पर पूरा होगा।",
+  "Deletion pending: delete it again to finish.": "हटाना लंबित: पूरा करने के लिए इसे फिर से हटाएँ।",
   "Deletion pending: it finishes when every segment can be read.": "हटाना लंबित: यह तब पूरा होगा जब हर सेगमेंट पढ़ा जा सके।",
   "Deletion pending: segment {n} unavailable.": "हटाना लंबित: सेगमेंट {n} उपलब्ध नहीं है।",
   "Deletion pending: started in another copy of this corpus. Delete it again to finish.": "हटाना लंबित: इस कॉर्पस की किसी दूसरी प्रति में शुरू हुआ। पूरा करने के लिए इसे फिर से हटाएँ।",

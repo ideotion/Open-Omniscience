@@ -1689,7 +1689,7 @@
   "Deleted.": "Удалено.",
   "Deletes only the files confirmed already copied into the app folder. Run the copy first.": "Удаляет только файлы, копия которых в папке приложения подтверждена. Сначала выполните копирование.",
   "Deleting…": "Удаление…",
-  "Deletion pending: it finishes the next time the app starts writing.": "Удаление ожидает: оно завершится, когда приложение в следующий раз начнёт запись.",
+  "Deletion pending: delete it again to finish.": "Удаление ожидает: удалите снова, чтобы завершить.",
   "Deletion pending: it finishes when every segment can be read.": "Удаление ожидает: оно завершится, когда все сегменты можно будет прочитать.",
   "Deletion pending: segment {n} unavailable.": "Удаление ожидает: сегмент {n} недоступен.",
   "Deletion pending: started in another copy of this corpus. Delete it again to finish.": "Удаление ожидает: начато в другой копии этого корпуса. Удалите снова, чтобы завершить.",

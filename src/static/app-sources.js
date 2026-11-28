@@ -536,7 +536,7 @@
           ? tf("Deletion pending: segment {n} unavailable.", {n: dp.seg_no})
           : (dp.reason === "other_copy"
             ? t("Deletion pending: started in another copy of this corpus. Delete it again to finish.")
-            : t("Deletion pending: it finishes the next time the app starts writing."));
+            : t("Deletion pending: delete it again to finish."));
         html += `<div class="note warn" style="font-size:12px;margin-top:4px">${esc(line)}</div>`;
       }
       const h = s.hold;

@@ -196,7 +196,7 @@ def test_a_segment_lost_midway_leaves_the_delete_pending_and_it_finishes_exactly
 @posix_only
 def test_an_intent_from_another_copy_of_the_corpus_is_never_acted_on_without_a_person(data, session, shared):
     _two_segments(shared)
-    rec = {"v": 1, "file": [1, 2], "source": [7, "seven.test", "seven"], "segments": [1, 2], "shifts": {"3": [10, 5]}}
+    rec = {"v": 1, "file": [1, 2], "source": 7, "segments": [1, 2], "shifts": {"3": [10, 5]}}
     shared.execute("INSERT INTO derived_meta (key, value, updated_at) VALUES (?, ?, '2026-11-28 00:00:00')",
                    (segment_delete.INTENT_PREFIX + "7", json.dumps(rec)))
     seg1 = _seg_file(data, 1).read_bytes()
@@ -207,8 +207,9 @@ def test_an_intent_from_another_copy_of_the_corpus_is_never_acted_on_without_a_p
         segment_delete.delete_source_everywhere(session, 7)  # not adopted without a person
     from src.database.source_manager import SourceManager
 
-    assert SourceManager(session=session).delete_source(7) is True  # a person's delete starts over, from what is here
-    assert _counters(shared) == {3: (4, 2), 4: (0, 0), 5: (2, 1)}, "the stored shifts of the other copy were never used"
+    assert SourceManager(session=session).delete_source(7) is True  # a person's delete finishes it, with the stored shifts
+    assert _counters(shared) == {3: (4, 2), 4: (0, 0), 5: (2, 1)}
+    assert _rows(data, 1, 7) == (0, 0) and _rows(data, 2, 7) == (0, 0)
 
 
 def test_a_merge_restore_never_carries_the_intent():
@@ -251,3 +252,67 @@ def test_with_the_switch_off_a_registry_naming_segments_refuses_the_delete(data,
     with pytest.raises(segment_delete.SourceDeleteRefused):
         segment_delete.delete_source_everywhere(session, 7, adopt=True)
     assert _shared_dump(shared) == dump
+
+
+def test_a_mention_naming_the_source_on_another_sources_article_is_kept(data, session, shared):
+    """A mention's source_id is a denormalised copy a moved article does not update: what goes is decided by ARTICLE, as the
+    shared file's cascade decides (security read 2 on stage 4b)."""
+    w = segment_write.open_writer(shared)
+    with w.transaction() as t:
+        _put(t, shared, 7, 1)
+        ids = t.add_articles([{"url": "https://8.test/x", "canonical_url": "https://8.test/x", "source_id": 8,
+                               "title": "Moved", "content": "Moved article.", "hash": "moved"}])
+        t.add_rows("keyword_mentions", [{"keyword_id": 3, "article_id": ids[0], "source_id": 7, "count": 1}])
+        shared.execute("UPDATE keywords SET mention_count = mention_count + 1, article_count = article_count + 1 WHERE id = 3")
+    w.close()
+    from src.database.source_manager import SourceManager
+
+    SourceManager(session=session).delete_source(7)
+    con = sqlite3.connect(f"file:{_seg_file(data, 1)}?mode=ro", uri=True)
+    try:
+        assert con.execute("SELECT COUNT(*) FROM keyword_mentions WHERE article_id = ?", (ids[0],)).fetchone()[0] == 1
+    finally:
+        con.close()
+    assert _counters(shared)[3] == (1, 1), "the counters count exactly the mention that is left"
+
+
+def test_a_rerun_raises_the_registry_to_a_generation_an_interrupted_run_left_behind(data, session, shared, monkeypatch):
+    """Step 3 committed in segment 1, then the run stopped: the rerun finds nothing left there and still raises the
+    registry to the file's generation, so a copy of segment 1 from before the delete reads as an older copy."""
+    _two_segments(shared)
+    real = segment_delete._finish_in_shared
+    monkeypatch.setattr(segment_delete, "_finish_in_shared", lambda *a: (_ for _ in ()).throw(OSError("the run stopped")))
+    with pytest.raises(OSError):
+        segment_delete.delete_source_everywhere(session, 7, adopt=True)
+    session.rollback()
+    on_disk = sg.segment_counters(sqlite3.connect(f"file:{_seg_file(data, 1)}?mode=ro", uri=True))[0]
+    assert next(s for s in sg.registry(shared) if s.seg_no == 1).generation < on_disk
+    monkeypatch.setattr(segment_delete, "_finish_in_shared", real)
+    assert segment_delete.delete_source_everywhere(session, 7, adopt=True) is True
+    assert next(s for s in sg.registry(shared) if s.seg_no == 1).generation == on_disk
+    assert _counters(shared) == {3: (4, 2), 4: (0, 0), 5: (2, 1)}
+
+
+def test_the_prune_reaches_a_segment_registered_during_its_pass(data, session, shared):
+    """The registry is read again for every chunk: a rollover after the first question is asked too."""
+    w = segment_write.open_writer(shared)
+    with w.transaction() as t:
+        _put(t, shared, 8, 1)
+    use = segment_delete.SegmentKeywordUse(session)
+    try:
+        assert use.used([3, 5]) == {3}
+        w = segment_write.rollover(w)
+        with w.transaction() as t:
+            _put(t, shared, 8, 1, kw=5)
+        w.close()
+        session.rollback()  # the next chunk's own read of the registry
+        assert use.used([3, 5]) == {3, 5}
+    finally:
+        use.close()
+
+
+def test_a_corrupt_or_foreign_key_in_derived_meta_never_breaks_the_sources_list(data, session, shared):
+    shared.execute("INSERT INTO derived_meta (key, value, updated_at) VALUES (?, 'null', '2026-11-28 00:00:00'),"
+                   " (?, 'x', '2026-11-28 00:00:00')", (segment_delete.INTENT_PREFIX + "7", segment_delete.INTENT_PREFIX + "\u00b2"))
+    assert set(segment_delete.pending_deletions(session)) == {7}
+    assert segment_delete.deleting_source_ids(shared) == frozenset({7})

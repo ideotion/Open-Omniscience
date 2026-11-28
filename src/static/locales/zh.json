@@ -1689,7 +1689,7 @@
   "Deleted.": "已删除。",
   "Deletes only the files confirmed already copied into the app folder. Run the copy first.": "仅删除已确认复制到应用文件夹中的文件。请先执行复制。",
   "Deleting…": "正在删除…",
-  "Deletion pending: it finishes the next time the app starts writing.": "删除待完成：将在应用下次开始写入时完成。",
+  "Deletion pending: delete it again to finish.": "删除待完成：请再次删除以完成。",
   "Deletion pending: it finishes when every segment can be read.": "删除待完成：在所有片段都可读取时完成。",
   "Deletion pending: segment {n} unavailable.": "删除待完成：片段 {n} 不可用。",
   "Deletion pending: started in another copy of this corpus. Delete it again to finish.": "删除待完成：在此语料库的另一个副本中开始。请再次删除以完成。",

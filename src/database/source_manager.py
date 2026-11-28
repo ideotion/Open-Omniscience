@@ -273,9 +273,16 @@ class SourceManager:
 
         # R826 stage 4b: a corpus with segment files deletes the source in every file, or refuses with nothing changed
         # (SourceDeleteRefused), or leaves the delete pending to finish (SourceDeletePending). Without segments it is the
-        # one shared-file transaction below, exactly as before.
-        if delete_source_everywhere(self.session, source_id, adopt=True):
-            logger.info(f"Deleted source: {name} (ID: {source_id})")
+        # one shared-file transaction of _delete_in_shared, as before, run inside the same hold of the gate as the decision
+        # that no segment is registered.
+        delete_source_everywhere(self.session, source_id, adopt=True, shared_only=lambda: self._delete_in_shared(source_id))
+        logger.info(f"Deleted source: {name} (ID: {source_id})")
+        return True
+
+    def _delete_in_shared(self, source_id: int) -> bool:
+        """The shared-file delete of a corpus without segment files: one transaction (row 429), as it always was."""
+        source = self.get_source_by_id(source_id)
+        if source is None:
             return True
         from src.analytics.corpus_epoch import bump_corpus_epoch
         from src.analytics.store import remove_deleted_articles_from_keyword_counters
@@ -299,7 +306,6 @@ class SourceManager:
             # rows by id) would keep counting: the epoch moves IN THE SAME TRANSACTION (the bump commits the delete with it),
             # strictly, so a failed bump rolls the delete back and raises rather than leave stale sums served (R632 delta).
             bump_corpus_epoch(self.session, reason="delete_source", strict=True)
-        logger.info(f"Deleted source: {name} (ID: {source_id})")
         return True
 
     # ==================== BATCH SOURCE OPERATIONS ====================

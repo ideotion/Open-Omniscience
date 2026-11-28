@@ -295,7 +295,7 @@ _RAW_CEILING: dict[str, int] = {
     # takes out of the counters, then the rows), and the keyword prune asks each segment which keywords it still uses. A
     # segment file has no keyword_mentions_all view: the view is the shared file's seam, and these statements run on a
     # segment connection, never on the shared file.
-    "src/database/segment_delete.py": 4,
+    "src/database/segment_delete.py": 2,
     "src/monitoring/benchmark.py": 3,
     "src/monitoring/expedition.py": 1,
     # Reads go through the view since F9 (R459); the one name left is the physical table PRAGMA foreign_key_check skips.

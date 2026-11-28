@@ -9,9 +9,11 @@ delete therefore runs in four steps, all under the single-writer gate:
 1. Every registered segment is opened for writing, with every check the opener makes. If ONE cannot be (missing, held,
    damaged, being loaded, the switch off), the delete is REFUSED with "segment N unavailable" and nothing is written
    anywhere: not the shared file, not any segment.
-2. The keyword-counter shifts the segment rows will cause are read from every segment, as the shared delete reads its own
-   (non-quarantined articles only, row 429), and one INTENT is committed to the shared file: the source id, those shifts and
-   the segments. From then on the source is being deleted: no segment write may add a row naming it.
+2. With every segment's write lock held (BEGIN IMMEDIATE, so no segment transaction is half-way through), the keyword-counter
+   shifts the segment rows will cause are read from every segment, as the shared delete reads its own (non-quarantined
+   articles only, row 429), and one INTENT is committed to the shared file: the source id, those shifts and the segments.
+   The segment locks are then let go. From then on the source is being deleted: no segment write may add a row naming it
+   (``segment_write.check_shared_references``, inside the writer's own transaction, which also holds the write gate).
 3. Each segment deletes the source's rows in a transaction of its own (``secure_delete`` and the search indexes'
    ``secure-delete``, so the freed pages and the index keep none of the deleted text), raising its generation.
 4. One shared-file transaction moves the counters by the shared articles (as before) and by the stored shifts, deletes the
@@ -19,19 +21,28 @@ delete therefore runs in four steps, all under the single-writer gate:
 
 A crash, or a segment that becomes unavailable, after step 2 leaves the intent: the delete is then PENDING, never refused and
 never half-applied to one segment (each segment's step is one transaction, and repeating it deletes nothing more). It is
-finished by :func:`finish_pending` (the next writer start, before any ingest) or by the next delete of the same source. The
-counters stay exact because the shifts were read before any row went.
+finished by the next delete of the same source, or by :func:`finish_pending`, which stage 4's write wiring must call before
+any ingest (a writes-on condition; nothing calls it while the switch is off). The counters stay exact because the shifts
+were read before any row went and are applied only in step 4, in the same transaction that removes the intent: the shared
+file's counters and its intent always travel together.
 
-THE INTENT NEVER ACTS IN ANOTHER COPY OF THE CORPUS. It is bound to the shared file's (device, inode) and to the source's
-own row (id, domain, name). A whole-file copy restored elsewhere carries ``derived_meta``; there the binding does not match,
-nothing is finished automatically, and the source shows "deletion pending" until a person deletes it again, which re-reads
-every segment from scratch. (A merge restore never carries ``derived_meta``: ``backup.merge._MERGE_NOT_CARRIED``.)
+THE INTENT NEVER ACTS ON ITS OWN IN ANOTHER COPY OF THE CORPUS. It is bound to the shared file's (device, inode). A
+whole-file copy restored elsewhere carries ``derived_meta``; there (and after one of the app's own whole-file swaps, which
+also give the file a new inode) nothing is finished automatically, and the source shows "deletion pending" until a person
+deletes it again. That delete uses the stored shifts, which belong to the counters of the file they travelled with. (A merge
+restore never carries ``derived_meta``: ``backup.merge._MERGE_NOT_CARRIED``.) Where a filesystem reports no inode (0, some
+FAT or network volumes) the binding is never taken as matching.
 
 The intent holds ids and counts only: no title, no text, no path.
+
+WHAT SECURE DELETE DOES NOT REACH: in rollback-journal mode each deleted page is first copied to ``-journal``, which SQLite
+unlinks after the commit without overwriting. On a plaintext corpus its blocks may keep the text until the disk reuses
+them, as for the shared file; an encrypted corpus's journal holds ciphertext only.
 """
 
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import os
@@ -39,7 +50,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any
 
-from src.database.segment_open import SegmentUnavailable
+from src.database.segment_open import SegmentUnavailable, _held_or_unreadable
 from src.database.segments import Segment, SegmentError
 from src.monitoring.secret_scrub import log_failure
 
@@ -173,25 +184,27 @@ def _segment_shifts(con: Any, source_id: int) -> dict[int, list[int]]:
 
 def _delete_in_segment(seg: Segment, con: Any, source_id: int) -> int | None:
     """Delete the source's rows from one segment in ONE transaction, the file's generation raised inside it. Returns the
-    new generation, or None when the segment held no row of the source (nothing is written then)."""
+    file's generation after it (unchanged, and nothing written, when the segment held no article of the source), or None
+    when the file records none."""
     from src.database.segment_open import require_writes
     from src.database.segments import segment_counters
 
     require_writes()
-    if con.execute("SELECT 1 FROM articles WHERE source_id = ? LIMIT 1", (source_id,)).fetchone() is None and (
-        con.execute("SELECT 1 FROM keyword_mentions WHERE source_id = ? LIMIT 1", (source_id,)).fetchone() is None
-    ):
-        return None
+    if con.execute("SELECT 1 FROM articles WHERE source_id = ? LIMIT 1", (source_id,)).fetchone() is None:
+        # Nothing to delete (or a rerun after this segment's delete committed): the file's generation is returned, so a
+        # rerun still raises the registry to it (a lost step 4 must not leave the registry at the pre-delete number).
+        counters = segment_counters(con)
+        return None if counters is None else counters[0]
     con.execute("BEGIN IMMEDIATE")
     try:
         for fts_table in ("article_fts", "article_fts_title"):
             # FTS5's own secure delete: a deleted document's terms leave the index now, not at a later merge.
             con.execute(f"INSERT INTO {fts_table}({fts_table}, rank) VALUES ('secure-delete', 1)")  # nosec B608 - fixed names
         ids = "SELECT id FROM articles WHERE source_id = ?"
+        # By ARTICLE only, as the shared file's cascade deletes: a mention's own source_id is a denormalised copy that a
+        # moved article does not update, so it never decides what goes.
         for t in reversed(_child_tables(con)):
-            extra = " OR source_id = ?" if t == "keyword_mentions" else ""
-            params = (source_id, source_id) if extra else (source_id,)
-            con.execute(f'DELETE FROM "{t}" WHERE article_id IN ({ids}){extra}', params)  # nosec B608 - names from the file
+            con.execute(f'DELETE FROM "{t}" WHERE article_id IN ({ids})', (source_id,))  # nosec B608 - names from the file
         con.execute("DELETE FROM articles WHERE source_id = ?", (source_id,))
         for fts_table in ("article_fts", "article_fts_title"):
             con.execute(f"INSERT INTO {fts_table}({fts_table}, rank) VALUES ('secure-delete', 0)")  # nosec B608 - fixed names
@@ -220,14 +233,9 @@ def _shared_identity(session: Any) -> list[int] | None:
         st = os.stat(path)
     except Exception:  # noqa: BLE001 - no identity: no intent is acted on automatically
         return None
+    if not st.st_ino:
+        return None  # no inode on this filesystem: nothing is ever taken as the same file
     return [int(st.st_dev), int(st.st_ino)]
-
-
-def _source_binding(session: Any, source_id: int) -> list[Any] | None:
-    from src.database.models import Source
-
-    row = session.query(Source.id, Source.domain, Source.name).filter(Source.id == source_id).one_or_none()
-    return None if row is None else [int(row[0]), str(row[1]), str(row[2])]
 
 
 def _intent_key(source_id: int) -> str:
@@ -242,18 +250,18 @@ def read_intent(session: Any, source_id: int) -> dict | None:
         return None
     try:
         rec = json.loads(raw)
-    except ValueError:
+    except (TypeError, ValueError):
         return {}
     return rec if isinstance(rec, dict) else {}
 
 
 def _bound_here(session: Any, source_id: int, rec: dict) -> bool:
-    """Whether a stored intent was written for THIS shared file and THIS source row."""
+    """Whether a stored intent was written for THIS shared file (and this source: the key and the record agree)."""
     return (
         rec.get("v") == _INTENT_VERSION
+        and rec.get("source") == int(source_id)
         and rec.get("file") is not None
         and rec.get("file") == _shared_identity(session)
-        and rec.get("source") == _source_binding(session, source_id)
     )
 
 
@@ -265,19 +273,29 @@ def _write_intent(session: Any, source_id: int, shifts: dict[int, list[int]], se
     rec = {
         "v": _INTENT_VERSION,
         "file": _shared_identity(session),
-        "source": _source_binding(session, source_id),
+        "source": int(source_id),
         "segments": [s.seg_no for s in segs],
         "shifts": {str(k): v for k, v in sorted(shifts.items())},
     }
     session.merge(DerivedMeta(key=_intent_key(source_id), value=json.dumps(rec), updated_at=datetime.now(UTC)))
 
 
-def _stored_shifts(rec: dict) -> dict[int, list[int]]:
+def _stored_shifts(rec: dict) -> dict[int, list[int]] | None:
+    """The shifts an intent stored, or None when the record cannot be read as one (corrupt, or another version)."""
+    if rec.get("v") != _INTENT_VERSION or not isinstance(rec.get("shifts"), dict):
+        return None
     out: dict[int, list[int]] = {}
-    for k, v in (rec.get("shifts") or {}).items():
-        if isinstance(v, list) and len(v) == 2 and all(isinstance(n, int) and not isinstance(n, bool) for n in v):
-            out[int(k)] = [int(v[0]), int(v[1])]
+    for k, v in rec["shifts"].items():
+        if not (_is_id(k) and isinstance(v, list) and len(v) == 2
+                and all(isinstance(n, int) and not isinstance(n, bool) and n >= 0 for n in v)):
+            return None
+        out[int(k)] = [int(v[0]), int(v[1])]
     return out
+
+
+def _is_id(text: Any) -> bool:
+    """A plain ASCII decimal id (``str.isdigit`` alone accepts "²", which ``int`` refuses)."""
+    return isinstance(text, str) and text.isascii() and text.isdigit() and len(text) <= 18
 
 
 def deleting_source_ids(con: Any) -> frozenset[int]:
@@ -292,7 +310,7 @@ def deleting_source_ids(con: Any) -> frozenset[int]:
     out = set()
     for (k,) in rows:
         tail = str(k)[len(INTENT_PREFIX):]
-        if tail.isdigit():
+        if _is_id(tail):
             out.add(int(tail))
     return frozenset(out)
 
@@ -304,12 +322,12 @@ def pending_deletions(session: Any) -> dict[int, Pending]:
     out: dict[int, Pending] = {}
     for key, raw in session.query(DerivedMeta.key, DerivedMeta.value).filter(DerivedMeta.key.startswith(INTENT_PREFIX, autoescape=True)):
         tail = str(key)[len(INTENT_PREFIX):]
-        if not tail.isdigit():
+        if not _is_id(tail):
             continue
         sid = int(tail)
         try:
             rec = json.loads(raw)
-        except ValueError:
+        except (TypeError, ValueError):
             rec = {}
         if not isinstance(rec, dict) or not _bound_here(session, sid, rec):
             out[sid] = Pending(sid, None, "other_copy")
@@ -340,19 +358,25 @@ def _note_unavailable(session: Any, source_id: int, seg_no: int) -> None:
 # --- the delete -----------------------------------------------------------------------------------------------------------
 
 
-def delete_source_everywhere(session: Any, source_id: int, *, key: str | None = None, adopt: bool = False) -> bool:
+def delete_source_everywhere(
+    session: Any, source_id: int, *, key: str | None = None, adopt: bool = False, shared_only: Any = None
+) -> bool:
     """Delete one source from the shared file and from every segment (the module text). Takes the write gate itself, the
     session's connection first, in two holds: steps 1-2, then steps 3-4 (a commit gives the connection back to the pool,
     and a second take UNDER the gate is the order ``writer.connection_first`` forbids). Between the two holds a shared-file
     ingest may add an article of the source, which step 4 deletes with the rest; a segment write may not
     (:func:`deleting_source_ids`).
 
-    Returns False when no segment is registered and no delete is pending (the caller then runs the shared-file delete as
-    it always did); True when the source is deleted everywhere. Raises :class:`SourceDeleteRefused` (nothing written
-    anywhere) or :class:`SourceDeletePending` (the intent stays and the delete finishes later).
+    ``shared_only``: the shared-file delete to run when no segment is registered and no delete is pending, called inside
+    the SAME hold as that decision (a first segment registered between a decision and a later hold would be missed). Its
+    result is returned. Without it, that case returns False and nothing is done.
 
-    ``adopt``: a person asked for this delete. An intent written in another copy of the corpus is then set aside and the
-    delete starts over, every segment read afresh; without it (:func:`finish_pending`) such an intent is never acted on."""
+    Returns True when the source is deleted everywhere. Raises :class:`SourceDeleteRefused` (nothing written anywhere) or
+    :class:`SourceDeletePending` (the intent stays and the delete finishes later).
+
+    ``adopt``: a person asked for this delete. An intent written for another copy of the file (or before one of the app's
+    own whole-file swaps) is then finished with its stored shifts, which belong to the counters it travelled with; without
+    it (:func:`finish_pending`) such an intent is never acted on."""
     from src.database.writer import connection_first, write_lock
 
     connection_first(session)
@@ -360,48 +384,25 @@ def delete_source_everywhere(session: Any, source_id: int, *, key: str | None = 
         segs = segments_to_reach(session)
         rec = read_intent(session, source_id)
         if not segs and rec is None:
-            return False
-        if rec is not None and not _bound_here(session, source_id, rec):
-            if not adopt:
-                session.rollback()
-                raise SourceDeletePending(None, "other_copy")
-            rec = None  # a person deleted it again: start over, from what every segment holds now
+            return bool(shared_only()) if shared_only is not None else False
+        if rec is not None and not _bound_here(session, source_id, rec) and not adopt:
+            session.rollback()
+            raise SourceDeletePending(None, "other_copy")
+        if rec is not None and _stored_shifts(rec) is None:
+            # An intent that cannot be read as one (corrupt, another version): a person's delete starts it over. The
+            # counters may then keep what segments already lost; the counter reconcile repairs them (reconcile_keyword_counters).
+            rec = None
         if rec is None:
-            try:
-                cons = _open_all(segs, key)
-            except SegmentUnavailable as e:
-                session.rollback()
-                raise SourceDeleteRefused(e.seg_no, e.reason) from None
-            reading = 0
-            try:
-                shifts: dict[int, list[int]] = {}
-                for seg, con in cons:
-                    reading = seg.seg_no
-                    for kid, (men, arts) in _segment_shifts(con, source_id).items():
-                        d = shifts.setdefault(kid, [0, 0])
-                        d[0] += men
-                        d[1] += arts
-            except Exception as exc:  # noqa: BLE001 - nothing is written yet: a refusal, the text in the debug log
-                session.rollback()
-                log_failure(_LOG, "a corpus segment's rows could not be read for a delete", exc, level=logging.DEBUG)
-                raise SourceDeleteRefused(reading, "unreadable") from None
-            finally:
-                _close_all(cons)
-            try:
-                _write_intent(session, source_id, shifts, segs)
-                session.commit()  # step 2: from here the delete is finished, never refused
-            except Exception:
-                session.rollback()
-                raise
+            _start(session, source_id, segs, key)
     connection_first(session)
     with write_lock():
         rec = read_intent(session, source_id)
         if rec is None:
             return True  # another delete of the same source finished it between the two holds
-        if not _bound_here(session, source_id, rec):
+        shifts = _stored_shifts(rec)
+        if shifts is None or (not _bound_here(session, source_id, rec) and not adopt):
             session.rollback()
             raise SourceDeletePending(None, "other_copy")
-        shifts = _stored_shifts(rec)
         try:
             cons = _open_all(segments_to_reach(session), key)
         except SegmentUnavailable as e:
@@ -417,12 +418,50 @@ def delete_source_everywhere(session: Any, source_id: int, *, key: str | None = 
                     _note_unavailable(session, source_id, seg.seg_no)
                     raise SourceDeletePending(seg.seg_no, "unreadable") from None
                 if g is None:
-                    continue  # the segment held no row of the source: nothing was written to it
+                    continue  # the file records no generation: the registry has nothing to catch up to
                 generations.append((seg.seg_no, g))
         finally:
             _close_all(cons)
         _finish_in_shared(session, source_id, shifts, generations)
     return True
+
+
+def _start(session: Any, source_id: int, segs: list[Segment], key: str | None) -> None:
+    """Steps 1-2 under the caller's hold of the gate: every segment opened and LOCKED (BEGIN IMMEDIATE: a segment
+    transaction already under way finishes first, and none starts until the intent is committed), the shifts read, the
+    intent committed, the segment locks let go. Raises :class:`SourceDeleteRefused` with nothing written anywhere."""
+    try:
+        cons = _open_all(segs, key)
+    except SegmentUnavailable as e:
+        session.rollback()
+        raise SourceDeleteRefused(e.seg_no, e.reason) from None
+    reading = 0
+    try:
+        shifts: dict[int, list[int]] = {}
+        for seg, con in cons:
+            reading = seg.seg_no
+            con.execute("BEGIN IMMEDIATE")
+            for kid, (men, arts) in _segment_shifts(con, source_id).items():
+                d = shifts.setdefault(kid, [0, 0])
+                d[0] += men
+                d[1] += arts
+        reading = 0
+        _write_intent(session, source_id, shifts, segs)
+        session.commit()  # step 2: from here the delete is finished, never refused
+    except SourceDeleteRefused:
+        raise
+    except Exception as exc:  # noqa: BLE001 - nothing is written yet: a refusal, the text in the debug log
+        session.rollback()
+        if not reading:
+            raise
+        log_failure(_LOG, "a corpus segment's rows could not be read for a delete", exc, level=logging.DEBUG)
+        raise SourceDeleteRefused(reading, _held_or_unreadable(exc)) from None
+    finally:
+        for _seg, con in cons:
+            if getattr(con, "in_transaction", False):
+                with contextlib.suppress(Exception):
+                    con.execute("ROLLBACK")  # the lock only: nothing was written in it
+        _close_all(cons)
 
 
 def _finish_in_shared(session: Any, source_id: int, shifts: dict[int, list[int]], generations: list[tuple[int, int]]) -> None:
@@ -473,8 +512,9 @@ def _shift_down(session: Any, shifts: dict[int, list[int]]) -> None:
 
 
 def finish_pending(session: Any, *, key: str | None = None) -> dict[str, int]:
-    """Finish every pending delete bound to this copy of the corpus (the next writer start, before any ingest). One that
-    cannot finish yet stays pending; one written in another copy is left for a person. Returns counts only."""
+    """Finish every pending delete bound to this copy of the corpus. Stage 4's write wiring must call it before any ingest
+    (a writes-on condition; while the switch is off nothing calls it, and a person's delete finishes a pending one). One
+    that cannot finish yet stays pending; one written for another copy is left for a person. Returns counts only."""
     done = still = left = 0
     for sid, p in sorted(pending_deletions(session).items()):
         if p.reason == "other_copy":
@@ -491,11 +531,17 @@ def finish_pending(session: Any, *, key: str | None = None) -> dict[str, int]:
 # --- the keyword prune ----------------------------------------------------------------------------------------------------
 
 
+def _shape(s: Segment) -> tuple[int, str | None, str, int, int | None]:
+    return (s.seg_no, s.file_name, s.state, s.id_lo, s.id_hi)
+
+
 class SegmentKeywordUse:
     """Which keywords any segment still uses (a mention, or an article's top keyword), for the orphan-keyword prune. Every
-    segment is opened read-only once, at the first question (a keyed open pays a key derivation: once per pass, never once
-    per chunk), and :meth:`close` closes them. A segment that cannot be read raises :class:`SourceDeleteRefused` naming it,
-    so a prune never deletes a keyword a segment it could not read might use."""
+    segment is opened read-only once (a keyed open pays a key derivation: once per pass, never once per chunk), and
+    :meth:`close` closes them. Each question re-reads the registry first (the caller holds the gate for its chunk): a
+    segment registered or changed since is opened too, so a rollover during the pass is never missed. A segment that
+    cannot be read, or a bulk load's reserved one, raises :class:`SourceDeleteRefused` naming it, so a prune never deletes a
+    keyword a segment it could not read might use."""
 
     def __init__(self, session: Any, *, key: str | None = None) -> None:
         self._session = session
@@ -505,11 +551,14 @@ class SegmentKeywordUse:
     def _open(self) -> list[tuple[Segment, Any]]:
         from src.database import segment_open
 
-        if self._cons is not None:
+        now = segments_to_reach(self._session)
+        # Compared without the generation, which every write raises: a write is not a new segment to open.
+        if self._cons is not None and [_shape(s) for s, _c in self._cons] == [_shape(s) for s in now]:
             return self._cons
+        self.close()
         cons: list[tuple[Segment, Any]] = []
         try:
-            for seg in segments_to_reach(self._session):
+            for seg in now:
                 if seg.state not in ("open", "closed"):
                     raise SourceDeleteRefused(seg.seg_no, "in_use")  # a bulk load: its rows are not readable yet
                 try:

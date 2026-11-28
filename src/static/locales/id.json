@@ -1689,7 +1689,7 @@
   "Deleted.": "Dihapus.",
   "Deletes only the files confirmed already copied into the app folder. Run the copy first.": "Hanya menghapus berkas yang salinannya di folder aplikasi sudah dipastikan. Jalankan penyalinan terlebih dahulu.",
   "Deleting…": "Menghapus…",
-  "Deletion pending: it finishes the next time the app starts writing.": "Penghapusan tertunda: selesai saat aplikasi mulai menulis lagi.",
+  "Deletion pending: delete it again to finish.": "Penghapusan tertunda: hapus lagi untuk menyelesaikannya.",
   "Deletion pending: it finishes when every segment can be read.": "Penghapusan tertunda: selesai saat setiap segmen dapat dibaca.",
   "Deletion pending: segment {n} unavailable.": "Penghapusan tertunda: segmen {n} tidak tersedia.",
   "Deletion pending: started in another copy of this corpus. Delete it again to finish.": "Penghapusan tertunda: dimulai di salinan lain korpus ini. Hapus lagi untuk menyelesaikannya.",

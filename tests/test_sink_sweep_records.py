@@ -90,7 +90,9 @@ NOT_RECORDS: dict[str, dict[str, int]] = {
     # Stage 4b: a segment refusal (``SegmentUnavailable``, ``SourceDeleteRefused``, ``SourceDeletePending``) carries only a
     # segment number and one of ``segment_open.REASONS``; the delete path re-raises those two fields, the sources route puts
     # them in its 409 (the words are the UI's, x12), and the keyword prune keeps the number. No driver text, path or key.
-    "src/database/segment_delete.py": {"the caught exception 'e' is used outside a scrubbing call": 7},
+    # ``_start`` hands its exception to ``segment_open._held_or_unreadable`` (the SQLite result code only) for the reason.
+    "src/database/segment_delete.py": {"the caught exception 'e' is used outside a scrubbing call": 7,
+                                       "the caught exception 'exc' is used outside a scrubbing call": 1},
     "src/api/source_management.py": {"the caught exception 'e' is used outside a scrubbing call": 3},
     # Row 256 (R702 part 2): SQLAlchemy's pool record's own ``info`` dict, holding the lane's generation number for the open (stamped
     # at connect, compared at checkin); it carries an int, never words, and nothing is logged. Row 271: the same dict holds the

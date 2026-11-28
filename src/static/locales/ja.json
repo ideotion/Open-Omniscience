@@ -1689,7 +1689,7 @@
   "Deleted.": "削除しました。",
   "Deletes only the files confirmed already copied into the app folder. Run the copy first.": "アプリのフォルダーへのコピーが確認されたファイルのみを削除します。先にコピーを実行してください。",
   "Deleting…": "削除中…",
-  "Deletion pending: it finishes the next time the app starts writing.": "削除保留中：アプリが次に書き込みを始めるときに完了します。",
+  "Deletion pending: delete it again to finish.": "削除保留中：完了するにはもう一度削除してください。",
   "Deletion pending: it finishes when every segment can be read.": "削除保留中：すべてのセグメントを読み取れるようになると完了します。",
   "Deletion pending: segment {n} unavailable.": "削除保留中：セグメント {n} を利用できません。",
   "Deletion pending: started in another copy of this corpus. Delete it again to finish.": "削除保留中：このコーパスの別のコピーで開始されました。完了するにはもう一度削除してください。",

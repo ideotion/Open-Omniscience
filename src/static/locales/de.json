@@ -1689,7 +1689,7 @@
   "Deleted.": "Gelöscht.",
   "Deletes only the files confirmed already copied into the app folder. Run the copy first.": "Löscht nur Dateien, deren Kopie im App-Ordner bestätigt ist. Führen Sie zuerst das Kopieren aus.",
   "Deleting…": "Wird gelöscht…",
-  "Deletion pending: it finishes the next time the app starts writing.": "Löschung ausstehend: Sie wird abgeschlossen, sobald die App das nächste Mal zu schreiben beginnt.",
+  "Deletion pending: delete it again to finish.": "Löschung ausstehend: Löschen Sie sie erneut, um sie abzuschließen.",
   "Deletion pending: it finishes when every segment can be read.": "Löschung ausstehend: Sie wird abgeschlossen, sobald jedes Segment gelesen werden kann.",
   "Deletion pending: segment {n} unavailable.": "Löschung ausstehend: Segment {n} nicht verfügbar.",
   "Deletion pending: started in another copy of this corpus. Delete it again to finish.": "Löschung ausstehend: in einer anderen Kopie dieses Korpus begonnen. Löschen Sie sie erneut, um sie abzuschließen.",
