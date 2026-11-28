@@ -377,9 +377,8 @@ def test_a_leftover_copy_is_never_used_the_recovery_starts_again_from_the_real_f
 def test_a_crash_between_the_check_and_the_removal_leaves_a_copy_the_erase_destroys(data, shared, tmp_path, monkeypatch):
     """R854 (8): the copy passed (step 3) and could not be removed (step 4). The real file is NOT rolled back while the copy
     exists (destroyed first, R854), the leftover is never used, and the erase destroys it (R854 (3)) under the name this
-    module made it with; the next open, once the copy can go, recovers the real file."""
+    module made it with. The recovery itself, once a copy can go, is pinned by the tests above."""
     segment_write.open_writer(shared).close()
-    next_id = _committed_next_id(shared)
     p = _hot_journal(data, tmp_path)
     _tear(p, 100)
     real = segment_open._remove_copies_of
@@ -407,7 +406,6 @@ def test_a_crash_between_the_check_and_the_removal_leaves_a_copy_the_erase_destr
         os.close(keep)
     assert report["corpus_segments"]["recovery_copies"] == 1, report["corpus_segments"]
     assert not folder.exists()
-    assert next_id  # the erase took the corpus with it: the recovery itself is pinned by the tests above
 
 
 # --- the security reads' findings -----------------------------------------------------------------------------------------
