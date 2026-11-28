@@ -204,7 +204,11 @@ def test_an_encrypted_torn_page_one_is_recovered_and_a_wrong_key_rolls_nothing_b
     monkeypatch.setattr(segment_open, "_roll_back_journal", lambda *a: (rolled.append(1), real_roll(*a))[1])
     with pytest.raises(segment_open.SegmentUnavailable) as e:
         segment_open.open_segment(_row(shared, 1), key="not-the-passphrase")
-    assert e.value.reason == "unreadable" and rolled == [], "a wrong key and a torn page 1 look the same here (R855 (2))"
+    assert (e.value.reason, e.value.detail) == ("unreadable", "page_1_check_failed") and rolled == [], (
+        "a wrong key and a torn page 1 look the same here (R855 (2))")
+    with pytest.raises(segment_open.SegmentUnavailable) as e:  # the remembered failure keeps its detail
+        segment_open.open_segment(_row(shared, 1), key="not-the-passphrase")
+    assert (e.value.reason, e.value.detail) == ("unreadable", "page_1_check_failed")
     assert _files(p.parent) == before and not segment_open.recovery_folder().exists()
     segment_open.close_all()  # a new unlock: the failure this session remembered is forgotten, and the right key tries
     got = segment_open.open_segment(_row(shared, 1), key=_PW)
@@ -243,10 +247,53 @@ def test_no_room_for_the_copy_makes_nothing(data, shared, tmp_path, monkeypatch)
     p = _hot_journal(data, tmp_path)
     _tear(p, 100)
     before = _files(p.parent)
+    real_usage = shutil.disk_usage
     monkeypatch.setattr(shutil, "disk_usage", lambda _p: shutil._ntuple_diskusage(10**9, 10**9, 1024))
     with pytest.raises(segment_open.SegmentUnavailable):
         segment_open.open_segment(_row(shared, 1))
     assert _files(p.parent) == before and not segment_open.recovery_folder().exists()
+    monkeypatch.setattr(shutil, "disk_usage", real_usage)  # room again: a copy not MADE is never the file's own failure
+    got = segment_open.open_segment(_row(shared, 1))
+    got.close()
+
+
+@posix_only
+def test_a_copy_that_cannot_be_removed_after_its_check_passed_rolls_nothing_back(data, shared, tmp_path, monkeypatch):
+    segment_write.open_writer(shared).close()
+    p = _hot_journal(data, tmp_path)
+    _tear(p, 100)
+    before = _files(p.parent)
+    rolled: list[int] = []
+    monkeypatch.setattr(segment_open, "_roll_back_journal", lambda *a: rolled.append(1))
+    real = segment_open._remove_copies_of
+    calls: list[int] = []
+
+    def fail_after_check(dfd, seg_no):
+        calls.append(1)
+        if len(calls) == 2:  # the first call clears leftovers before the copy; the second destroys the checked copy
+            raise OSError("no space to overwrite")
+        return real(dfd, seg_no)
+
+    monkeypatch.setattr(segment_open, "_remove_copies_of", fail_after_check)
+    with pytest.raises(segment_open.SegmentUnavailable):
+        segment_open.open_segment(_row(shared, 1))
+    assert rolled == [] and _files(p.parent) == before, "R854: destroyed first, only then rolled back"
+
+
+@posix_only
+def test_a_check_is_never_run_on_another_file_than_the_copy_written(data, shared, tmp_path, monkeypatch):
+    segment_write.open_writer(shared).close()
+    p = _hot_journal(data, tmp_path)
+    _tear(p, 100)
+    before = _files(p.parent)
+    rolled: list[int] = []
+    monkeypatch.setattr(segment_open, "_roll_back_journal", lambda *a: rolled.append(1))
+    real = segment_open._copy_through
+    monkeypatch.setattr(segment_open, "_copy_through", lambda *a: (real(*a), (0, 0))[1])  # as if the name now led elsewhere
+    with pytest.raises(segment_open.SegmentUnavailable) as e:
+        segment_open.open_segment(_row(shared, 1))
+    assert e.value.reason == "changed_while_opening" and rolled == [] and _files(p.parent) == before
+    assert not segment_open.recovery_folder().exists()
 
 
 @posix_only
@@ -328,8 +375,9 @@ def test_a_leftover_copy_is_never_used_the_recovery_starts_again_from_the_real_f
 
 @posix_only
 def test_a_crash_between_the_check_and_the_removal_leaves_a_copy_the_erase_destroys(data, shared, tmp_path, monkeypatch):
-    """R854 (8): a crash after the copy passed (step 3) and before it was removed (step 4). The real file is still recovered,
-    the leftover is never used, and the erase destroys it (R854 (3)) under the name this module made it with."""
+    """R854 (8): the copy passed (step 3) and could not be removed (step 4). The real file is NOT rolled back while the copy
+    exists (destroyed first, R854), the leftover is never used, and the erase destroys it (R854 (3)) under the name this
+    module made it with; the next open, once the copy can go, recovers the real file."""
     segment_write.open_writer(shared).close()
     next_id = _committed_next_id(shared)
     p = _hot_journal(data, tmp_path)
@@ -344,11 +392,10 @@ def test_a_crash_between_the_check_and_the_removal_leaves_a_copy_the_erase_destr
         return real(dfd, seg_no)
 
     monkeypatch.setattr(segment_open, "_remove_copies_of", crash_on_the_removal)
-    got = segment_open.open_segment(_row(shared, 1))
-    try:
-        assert sg.segment_counters(got)[1] == next_id
-    finally:
-        got.close()
+    before = _files(p.parent)
+    with pytest.raises(segment_open.SegmentUnavailable):
+        segment_open.open_segment(_row(shared, 1))
+    assert _files(p.parent) == before, "no rollback while the checked copy still exists"
     folder = segment_open.recovery_folder()
     assert [x.name for x in folder.iterdir()] == ["seg-1.check.db"]
     keep = os.open(folder / "seg-1.check.db", os.O_RDONLY)
@@ -360,6 +407,7 @@ def test_a_crash_between_the_check_and_the_removal_leaves_a_copy_the_erase_destr
         os.close(keep)
     assert report["corpus_segments"]["recovery_copies"] == 1, report["corpus_segments"]
     assert not folder.exists()
+    assert next_id  # the erase took the corpus with it: the recovery itself is pinned by the tests above
 
 
 # --- the security reads' findings -----------------------------------------------------------------------------------------
@@ -397,10 +445,11 @@ def test_the_unlock_sweep_never_removes_a_copy_a_recovery_is_checking(data, shar
     real_copy = segment_open._copy_through
 
     def sweep_while_copying(*a):
-        real_copy(*a)
+        written = real_copy(*a)
         t = threading.Thread(target=lambda: swept.append(segment_open.sweep_recovery_leftovers()))
         t.start()  # what an unlock on another thread does in this window
         t.join(10)
+        return written
 
     monkeypatch.setattr(segment_open, "_copy_through", sweep_while_copying)
     got = segment_open.open_segment(_row(shared, 1))

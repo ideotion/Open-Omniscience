@@ -329,18 +329,25 @@ def open_segment(seg: Segment, *, key: str | None = None):
         if failed is not None:
             # The same file beside the same journal failed its confirmation earlier this session: said again, never copied
             # again (a copy is the whole segment, and a key derivation more).
-            raise SegmentUnavailable(seg.seg_no, failed)
+            raise SegmentUnavailable(seg.seg_no, *failed)
         try:
             _confirm_beside_journal(seg, path, before, key, encrypted, journal)
+        except _CopyNotMade as exc:
+            # The copy could not be MADE (no room, an I/O error): a passing condition, tried again at the next open.
+            raise SegmentUnavailable(seg.seg_no, exc.reason, exc.detail) from None
         except SegmentUnavailable as exc:
             if exc.reason not in ("in_use", "locked", "changed_while_opening"):  # those can change on their own
-                _FAILED_RECOVERIES[outcome] = exc.reason
+                _FAILED_RECOVERIES[outcome] = (exc.reason, exc.detail)
             raise
         _roll_back_journal(seg, path, before, key, encrypted, journal)
     try:
         return _open_and_check(seg, path, before, key, encrypted)
     except _HotJournal:
         raise SegmentUnavailable(seg.seg_no, "unreadable") from None
+
+
+class _CopyNotMade(SegmentUnavailable):
+    """The recovery copy could not be made (no room, an I/O error): never remembered as the file's own failure."""
 
 
 class _HotJournal(SegmentUnavailable):
@@ -521,7 +528,7 @@ _RECOVERY_SPARE = 64 * 1024 * 1024
 _COPY_CHUNK = 1024 * 1024
 #: A confirmation beside a journal that failed, this session: (segment, file identity, journal identity) -> reason. Forgotten
 #: when the set is closed (lock, erase, shutdown), so a new unlock (perhaps with another key) tries once more.
-_FAILED_RECOVERIES: dict[tuple, str] = {}
+_FAILED_RECOVERIES: dict[tuple, tuple[str, str | None]] = {}
 #: Held around every confirmation-and-rollback and around the unlock sweep: copy names are fixed per segment, so two
 #: recoveries in this process (an opener thread and a writer, or an unlock's sweep) never remove each other's copy.
 _RECOVERY_LOCK = threading.RLock()
@@ -664,7 +671,7 @@ def _copy_bytes(read_at: Any, src_fd: int, out: int, size: int) -> None:
             raise OSError("the copy is not the file's size")
 
 
-def _copy_through(src_fd: int, dfd: int, name: str, size: int) -> None:
+def _copy_through(src_fd: int, dfd: int, name: str, size: int) -> tuple[int, int]:
     """``size`` bytes of ``src_fd`` (read at offsets, never moving a shared position) into a NEW file ``name`` in the
     recovery folder: created exclusively, no-follow, 0600, synced."""
     from src.database.connect import read_at
@@ -674,6 +681,8 @@ def _copy_through(src_fd: int, dfd: int, name: str, size: int) -> None:
     try:
         _copy_bytes(read_at, src_fd, out, size)
         os.fsync(out)
+        st = os.fstat(out)
+        return st.st_dev, st.st_ino  # the file written: the check later opens it by name and compares
     finally:
         os.close(out)
 
@@ -724,18 +733,35 @@ def _confirm_on_a_copy(
             if (fst.st_dev, fst.st_ino) != before or (jfst.st_dev, jfst.st_ino) != (jst.st_dev, jst.st_ino):
                 raise SegmentUnavailable(seg.seg_no, "changed_while_opening")
             if shutil.disk_usage(recovery_folder()).free < fst.st_size + jfst.st_size + _RECOVERY_SPARE:
-                raise SegmentUnavailable(seg.seg_no, "unreadable")  # no room for the copy: nothing is made (R793)
-            _copy_through(fd, dfd, copy_name, int(fst.st_size))
+                raise _CopyNotMade(seg.seg_no, "unreadable")  # no room for the copy: nothing is made (R793)
+            written = _copy_through(fd, dfd, copy_name, int(fst.st_size))
             _copy_through(jfd, dfd, journal_name, int(jfst.st_size))
         if _identity_of_name(path) != before:
             raise SegmentUnavailable(seg.seg_no, "changed_while_opening")
         copy = recovery_folder() / copy_name
+
+        def same_copy() -> bool:
+            # The check opens the copy by NAME; the name must still lead to the file written above (a renamed or linked
+            # folder would point the check at another file, and its pass would let the real rollback through).
+            try:
+                st = os.stat(copy_name, dir_fd=dfd, follow_symlinks=False)
+                nst = os.lstat(copy)
+            except OSError:
+                return False
+            return (st.st_dev, st.st_ino) == written == (nst.st_dev, nst.st_ino)
+
+        if not same_copy():
+            raise SegmentUnavailable(seg.seg_no, "changed_while_opening")
+        from src.database.connect import WrongPassphraseError
+
         try:
             con = connect(copy, key=key, read_only=False, existing_no_follow=True, check_same_thread=False,
                           cipher_page_size=SEGMENT_PAGE_SIZE)
+        except WrongPassphraseError:
+            # A wrong key and a page 1 the journal did not restore look the same here: never named as either (R855 (2)).
+            raise SegmentUnavailable(seg.seg_no, "unreadable", "page_1_check_failed") from None
         except Exception as exc:  # noqa: BLE001 - the copy did not open: the reason is fixed words, the text in the debug log
             log_failure(_LOG, "a corpus segment's recovery copy could not be opened", exc, level=logging.DEBUG)
-            # A wrong key and a page 1 the journal did not restore look the same here: never named as either (R855 (2)).
             raise SegmentUnavailable(seg.seg_no, "unreadable") from None
         try:
             con.execute("PRAGMA temp_store = MEMORY")  # R825
@@ -757,6 +783,8 @@ def _confirm_on_a_copy(
             check = con.execute("PRAGMA quick_check").fetchall()
             if [tuple(r) for r in check] != [("ok",)]:
                 raise SegmentUnavailable(seg.seg_no, "unreadable")
+            if not same_copy():
+                raise SegmentUnavailable(seg.seg_no, "changed_while_opening")
         except SegmentUnavailable:
             raise
         except Exception as exc:  # noqa: BLE001 - the rolled-back copy is damaged too: one fixed reason
@@ -768,17 +796,27 @@ def _confirm_on_a_copy(
         raise
     except OSError as exc:
         log_failure(_LOG, "a corpus segment's recovery copy could not be made", exc, level=logging.DEBUG)
-        raise SegmentUnavailable(seg.seg_no, "unreadable") from None
+        raise _CopyNotMade(seg.seg_no, "unreadable") from None
     finally:
+        removed = True
         if dfd is not None:
             try:
                 _remove_copies_of(dfd, seg.seg_no)
-                for leftover in ("-wal", "-shm"):  # never made (rollback-journal mode, checked above); never left either
-                    _remove_copy(dfd, copy_name + leftover)
             except OSError as exc:
+                removed = False
                 log_failure(_LOG, "a corpus segment's recovery copy could not be removed", exc, level=logging.DEBUG)
+            for leftover in ("-wal", "-shm"):  # never made (rollback-journal mode, checked above); never left either
+                try:
+                    _remove_copy(dfd, copy_name + leftover)
+                except OSError as exc:
+                    removed = False
+                    log_failure(_LOG, "a corpus segment's recovery copy could not be removed", exc, level=logging.DEBUG)
             os.close(dfd)
             _drop_folder_if_empty()
+    if not removed:
+        # R854: the copy is destroyed BEFORE the real file is rolled back. A copy that could not be removed (it waits for
+        # the unlock sweep) means no rollback now, even after a passed check.
+        raise _CopyNotMade(seg.seg_no, "unreadable")
 
 
 def _roll_back_journal(
