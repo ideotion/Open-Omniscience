@@ -891,7 +891,13 @@ def list_sources(
             ):
                 live[sid] = cnt
 
-        def _count(s) -> int:
+        from src.database.segment_delete import pending_deletions
+
+        pending = pending_deletions(db)  # R826 stage 4b: a source whose delete is pending has no count to show (R775)
+
+        def _count(s) -> int | None:
+            if int(s.id) in pending:
+                return None
             return int(s.article_count) if s.article_count is not None else int(live.get(s.id, 0))
 
         _now = datetime.now(UTC)
@@ -899,7 +905,10 @@ def list_sources(
         def _basis(s) -> str:
             # Honesty envelope, same vocabulary as source_io.py's list_catalog_sources:
             # "live" = counted now (NULL counter); "exact" = maintained + fresh (reconciled
-            # within 24h); "estimated" = maintained but stale (never presented as exact).
+            # within 24h); "estimated" = maintained but stale (never presented as exact);
+            # "not_read" = a delete is pending (stage 4b), the count is not shown.
+            if int(s.id) in pending:
+                return "not_read"
             if s.article_count is None:
                 return "live"
             ra = s.counter_reconciled_at
@@ -920,7 +929,7 @@ def list_sources(
                 "priority": s.priority,
                 "tags": [t.strip() for t in (s.tags or "").split(",") if t.strip()],
                 "article_count": _count(s),
-                "count_basis": _basis(s),  # exact (fresh) | estimated (stale) | live (NULL)
+                "count_basis": _basis(s),  # exact (fresh) | estimated (stale) | live (NULL) | not_read (delete pending)
                 "groups": [g.name for g in s.groups.all()] if s.groups else [],
                 "has_metadata": s.source_metadata is not None,
                 # Geo/type metadata — powers the batch-ingest source picker's filters.
@@ -1015,6 +1024,7 @@ def get_source(request: Request, source_id: int, db: Session = Depends(get_db)):
         # content just to count them. A single-row live COUNT(*) fallback covers a source
         # whose counter is still NULL (never reconciled) — this endpoint handles one source
         # at a time, so there's no batching concern here, unlike list_sources.
+        article_count: int | None
         if source.article_count is not None:
             article_count = int(source.article_count)
             count_basis = "estimated"
@@ -1028,6 +1038,10 @@ def get_source(request: Request, source_id: int, db: Session = Depends(get_db)):
                 db.query(func.count(Article.id)).filter(Article.source_id == source.id).scalar() or 0
             )
             count_basis = "live"
+        from src.database.segment_delete import pending_deletions
+
+        if int(source.id) in pending_deletions(db):  # R826 stage 4b: a delete is pending, so no count is shown (R775)
+            article_count, count_basis = None, "not_read"
 
         result = {
             "id": source.id,
@@ -1236,8 +1250,24 @@ def delete_source(
         )
     logger.info(f"Delete source request: source_id={source_id}")
 
+    from src.database.segment_delete import SourceDeletePending, SourceDeleteRefused
+
     with SourceManager(session=db) as manager:
-        success = manager.delete_source(source_id)
+        try:
+            success = manager.delete_source(source_id)
+        except SourceDeleteRefused as e:
+            # R826 stage 4b: nothing was changed anywhere. A code and the segment number, the words are the UI's (x12).
+            raise HTTPException(
+                status_code=409,
+                detail={"code": "segment_unavailable", "seg_no": e.seg_no,
+                        "message": f"Not deleted: segment {e.seg_no} is unavailable. Nothing was changed."},
+            ) from None
+        except SourceDeletePending as e:
+            raise HTTPException(
+                status_code=409,
+                detail={"code": "deletion_pending", "seg_no": e.seg_no,
+                        "message": "Deletion pending: it finishes when every segment can be read."},
+            ) from None
         if not success:
             raise HTTPException(status_code=404, detail=f"Source with ID {source_id} not found")
 

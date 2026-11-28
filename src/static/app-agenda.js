@@ -142,7 +142,8 @@
       const box = $("agenda-list");
       box.innerHTML = '<div class="muted">Loading…</div>';
       try {
-        const today = new Date().toISOString().slice(0, 10);
+        // Row 472: the reader's own calendar day, never the UTC one (which drops today's events west of UTC at night).
+        const today = ooLocalDay();
         const [ev, fac, imp, ded] = await Promise.all([
           api("/api/events"), api("/api/events/calendars"),
           api("/api/events/imported?from=" + today).catch(() => ({ events: [] })),
@@ -1497,7 +1498,7 @@
       _agMentions.date = iso; _agMentions.rows = []; _agMentions.prev = {}; _agMentions.busy = new Set();
       let label = iso;
       try { label = new Intl.DateTimeFormat(agLocale(), { dateStyle: "full", timeZone: "UTC" }).format(new Date(iso + "T00:00:00Z")); } catch (_e) { /* keep the ISO date */ }
-      $("ag-mentions-title").textContent = T("Articles that mention {date}").replace("{date}", label);
+      $("ag-mentions-title").textContent = T("Articles that mention {date}").replace("{date}", () => label);
       $("ag-mentions-body").innerHTML = `<div class="muted">${esc(T("Loading…"))}</div>`;
       if (!dlg.open) dlg.showModal();
       try {

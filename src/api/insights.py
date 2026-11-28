@@ -34,6 +34,7 @@ from src.api import served_cache
 from src.api.heavy import HeavyBusy, flight_key, guarded_read, run_heavy
 from src.api.search_filters import AdvancedSearch, advanced_search_params
 from src.catalog.countries import country_param
+from src.database import dispose_hooks as _dispose_hooks
 from src.database.maintenance import StatementTimeout, statement_deadline
 from src.database.session import get_db
 from src.database.source_names import shown_source_name
@@ -806,7 +807,6 @@ def _data_version(bind) -> str | None:
                         conn.detach()
                     _PROBE_CONNS[eid] = conn
                     _PROBE_ENGINES[eid] = bind
-                    _close_probe_on_dispose(bind, eid)
                 cur = conn.cursor()
                 try:
                     cur.execute("PRAGMA data_version")
@@ -847,26 +847,24 @@ def _close_probe(eid: int) -> bool:
             _PROBE_LOCK.release()
 
 
-def _close_probe_on_dispose(bind, eid: int) -> None:
-    """Close this engine's probe when the engine is disposed (idempotent per engine).
+def _close_probe_on_engine_disposed(engine) -> None:
+    """Close the probe of an engine that was just disposed (a no-op for every other engine).
 
     ``Engine.dispose()`` closes the pool's CHECKED-IN connections and leaves everything else:
     a detached probe would outlive an unlock, a restore's file swap and a shutdown, reading a
-    replaced file (and pinning the old one open on Windows)."""
-    try:
-        # Once per engine OBJECT (a flag on it, not a set of ids: an id can be recycled onto
-        # a new engine, which would then never get its listener).
-        if getattr(bind, "_oo_probe_dispose_hook", False):
-            return
-        from sqlalchemy import event
+    replaced file (and pinning the old one open on Windows).
 
-        def _on_disposed(_engine) -> None:
-            _close_probe(eid)
+    Row 469: this used to be an ``event.listen`` on the live engine, added on the first probe read
+    while other threads ran statements on it (the race row 468 found in the re-index page cache).
+    It is now one callback in :mod:`src.database.dispose_hooks`, whose single class-level listener
+    is registered before any engine exists. ``_PROBE_ENGINES`` holds the engine itself, so the
+    identity check cannot match a new engine that reuses a freed one's id."""
+    eid = id(engine)
+    if _PROBE_ENGINES.get(eid) is engine:
+        _close_probe(eid)
 
-        event.listen(bind, "engine_disposed", _on_disposed)
-        bind._oo_probe_dispose_hook = True
-    except Exception:  # noqa: BLE001 - a missed listener costs only the old behaviour
-        pass
+
+_dispose_hooks.on_engine_disposed(_close_probe_on_engine_disposed)
 
 
 def _reset_status_probe_for_tests() -> None:
@@ -1748,7 +1746,7 @@ def insights_corpus_algebra(
     if "intensity" in wanted:
         result["intensity"] = _intensity_with_titles(db, per_article_intensity(db, ids, term_list))
     if "trend" in wanted:
-        result["trend"] = conditional_trend(db, ids, bucket=bucket)
+        result["trend"] = conditional_trend(db, ids, bucket=bucket, undated=True)
     near = near_match_expression([t["term"] for t in result["terms"]], distance=NEAR_DEFAULT)
     result["near"] = {"query": near, "distance": NEAR_DEFAULT} if near else None
     return result
@@ -2251,10 +2249,12 @@ def insights_trending_windows(
     # cached compute costs nothing and lets ONE entry serve every UI language.
     key = trending_windows_key(country=country, kind=kind, limit=limit, series_top=series_top)
     budget = _trending_live_budget_s()
-    out = _deadlined(db, key, lambda: rm.trending_windows(
+    # Row 459 (R853): a card with a sparkline says how many of its articles are drawn at their collection date (a
+    # no-op without series_top, since only a card that carries a series is counted).
+    out = _deadlined(db, key, lambda: q.annotate_trending_undated(db, rm.trending_windows(
         db, country=country, kind=_kind(kind), limit=limit, series_top=series_top,
         target_lang=None, live_budget_s=budget,
-    ), degraded_replay=True)
+    ), country=country), degraded_replay=True)
     return _annotate_windows(out, tl, db, country)
 
 
@@ -2494,6 +2494,7 @@ def insights_trend(
         concept=_concept_for(
             db, term, expand=expand, ui_lang=ui_lang, sense=sense, literal_cap=literal_cap
         ),
+        undated=True,  # row 459 (R853): the chart says how many of its articles are drawn at their collection date
     )
     tl = _tlang(target_lang)
     resolved = out.get("resolved")
@@ -3165,9 +3166,11 @@ def warm_cache(db: Session) -> dict:
                 _bind_key(db, trending_windows_key(
                     country=None, kind=None, limit=lim, series_top=st,
                 )),
-                lambda lim=lim, st=st: rm.trending_windows(
+                # Row 459 (R853): the warmed payload carries the same undated marks the endpoint adds, or the
+                # cards read from this warm entry would show none for the whole TTL.
+                lambda lim=lim, st=st: q.annotate_trending_undated(db, rm.trending_windows(
                     db, country=None, kind=None, limit=lim, series_top=st, target_lang=None
-                ),
+                ), country=None),
             )
         )
     specs.append(
@@ -4013,7 +4016,12 @@ def list_supergroups(
     if series_top > 0:
         from datetime import date as _date
 
-        from src.analytics.supergroup_stats import daily_series, group_rate, series_window
+        from src.analytics.supergroup_stats import (
+            daily_series,
+            group_rate,
+            series_window,
+            undated_block,
+        )
 
         # ONE `today` for the series, its window and the rate — a second call to
         # date.today() a millisecond later can land on the next day, and then the
@@ -4029,6 +4037,8 @@ def list_supergroups(
             # points by INDEX and a series that omits its zero days shows day 1 and
             # day 5 adjacent — a run where there was a gap.
             entry["series_window"] = series_window(window_days, today=today)
+            # Row 466 (R853): how many of the articles behind this sparkline are drawn at their collection date.
+            entry["undated"] = undated_block(db, gids, days=window_days, today=today)
 
     # Honesty envelope over the maintained counters the super-group totals read (Slice
     # 2). ADDITIVE: a new `counts` key only. Disclosed `exact` when the counters were

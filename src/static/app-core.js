@@ -38,6 +38,15 @@
       const v = String(s == null ? "" : s).slice(0, 16).replace("T", " ");
       return (v && document.documentElement.dir === "rtl") ? "\u2068" + v + "\u2069" : v;
     }
+    // Rows 472/473: the calendar day a moment falls on in the reader's LOCAL time, as YYYY-MM-DD.
+    // toISOString() alone gives the UTC day, which west of UTC in the evening is already tomorrow
+    // and east of UTC in the morning still yesterday. ms defaults to now. The one copy: the agenda's
+    // "from today" and the synthesis note's date use it; the markets brush's dayOf (app-markets.js) is the same
+    // arithmetic, kept inline because chart suites extract ooChart on its own, and a node test pins the two equal.
+    function ooLocalDay(ms) {
+      const d = new Date(ms === undefined ? Date.now() : ms);
+      return new Date(d.getTime() - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 10);
+    }
     // Row 457 (R847): an article's date, as escaped HTML. Its own date (published_at) exactly as before;
     // for an article whose page gave none, the date its feed gave the item, always flagged as the feed's,
     // with why on hover; "" when neither is recorded, so a caller that says "undated" still does. Only a
@@ -50,6 +59,70 @@
       const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
       const why = t("This page gave no date of its own. This is the date the source's feed gave the item, which can be when it was posted or last updated in the feed rather than when it was first published.");
       return `${esc(ooIsoDate(a.feed_entry_published_at, n))} <span class="muted feed-date" title="${esc(why)}">· ${esc(t("the feed's date"))}</span>`;
+    }
+    // Row 459 (R853): the line under an article chart saying how many of ITS articles have no date of their
+    // own: drawn at the day the app collected them (kind "collection", the keyword-index charts) or left out
+    // (kind "left_out" / "left_out_figure", the charts and figures read off the publication date alone), and
+    // how many of those carry the feed's date. u is the server's undated block, counted over exactly what the
+    // chart shows. Absent when n is 0; "not counted" when the server could not count, never 0 and never
+    // silence. range = the bucket keys still drawn when the reader narrowed the chart to a time range (null
+    // when it shows the whole series): the count is then summed from the block's by_bucket, or "not counted"
+    // for that range when the block has none.
+    function ooUndatedCounts(u, range) {
+      if (!u || typeof u !== "object") return null;
+      if (typeof u.n !== "number") return {n: null, m: null};
+      if (!range) return {n: u.n, m: (typeof u.feed_dated === "number") ? u.feed_dated : null};
+      if (!Array.isArray(u.by_bucket)) return {n: null, m: null};
+      const keep = new Set(range);
+      let n = 0, m = 0;
+      for (const b of u.by_bucket) {
+        if (keep.has(b.date)) { n += b.n; m += b.feed_dated; }
+      }
+      return {n: n, m: m};
+    }
+    function ooUndatedText(u, range) {
+      const c = ooUndatedCounts(u, range);
+      if (!c || c.n === 0) return "";
+      const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((x) => x);
+      const tf = (window.OOI18N && OOI18N.tf) ? OOI18N.tf : ((x, v) => String(x).replace(/\{(\w+)\}/g, (mm, k) => (v[k] == null ? mm : v[k])));
+      if (c.n == null) return t("Articles without a date of their own: not counted");
+      const num = (x) => (typeof fmtNum === "function") ? fmtNum(x, 0) : String(x);
+      const v = {n: num(c.n), m: c.m == null ? "" : num(c.m)};
+      const kind = u.kind;
+      if (kind === "left_out") {
+        return c.m == null ? tf("Articles without a date of their own: {n}, left out of this chart; feed dates not counted", {n: v.n})
+          : tf("Articles without a date of their own: {n}, left out of this chart; with the feed's date: {m}", {n: v.n, m: v.m});
+      }
+      if (kind === "left_out_figure") {
+        return c.m == null ? tf("Articles without a date of their own: {n}, left out of this figure; feed dates not counted", {n: v.n})
+          : tf("Articles without a date of their own: {n}, left out of this figure; with the feed's date: {m}", {n: v.n, m: v.m});
+      }
+      return c.m == null ? tf("Articles without a date of their own: {n}, drawn at the day the app collected them; feed dates not counted", {n: v.n})
+        : tf("Articles without a date of their own: {n}, drawn at the day the app collected them; with the feed's date: {m}", {n: v.n, m: v.m});
+    }
+    function ooUndatedMethod(u) {
+      const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((x) => x);
+      const kind = u && u.kind;
+      if (kind === "left_out") return t("This chart dates each article by the date its page gives, so an article whose page gave none is not in it. This counts those articles under the same filters, and how many of them carry a date the source's feed gave the item.");
+      if (kind === "left_out_figure") return t("This figure dates each article by the date its page gives, so an article whose page gave none is not in it. This counts those articles under the same filters, and how many of them carry a date the source's feed gave the item.");
+      return t("The app dates each article by the date its page gives. An article whose page gave none is drawn at the day the app collected it, which is not the day it was published. This counts those articles among the ones this chart shows, and how many of them carry a date the source's feed gave the item.");
+    }
+    function ooUndatedLine(u, range) {
+      const text = ooUndatedText(u, range);
+      if (!text) return "";
+      return `<div class="hint undated-line" title="${esc(ooUndatedMethod(u))}">${esc(text)}</div>`;
+    }
+    // R853 condition 4: the short mark on a trending card whose sparkline includes articles drawn at their
+    // collection date, the full line one click away (a <details>, keyboard and touch included).
+    function ooUndatedMark(u) {
+      const text = ooUndatedText(u);
+      if (!text) return "";
+      const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((x) => x);
+      const tf = (window.OOI18N && OOI18N.tf) ? OOI18N.tf : ((x, v) => String(x).replace(/\{(\w+)\}/g, (mm, k) => (v[k] == null ? mm : v[k])));
+      const short = (typeof u.n === "number") ? tf("◷ {n} by collection date", {n: (typeof fmtNum === "function") ? fmtNum(u.n, 0) : String(u.n)})
+        : t("◷ dates not counted");
+      return `<details class="undated-mark"><summary title="${esc(ooUndatedMethod(u))}">${esc(short)}</summary>`
+        + `<div class="hint undated-line">${esc(text)}</div></details>`;
     }
     // Row 286 (R775): the OpenStreetMap surfaces (the picker's lane cell, the map's OSM line, the
     // completeness heads, the object and place cards) state the date of the last daily change file
@@ -2261,7 +2334,7 @@
     function _sizeText(bytes, decimals, sign) {
       const v0 = Number(bytes);
       if (bytes == null || !isFinite(v0)) return "—";
-      const TF = (window.OOI18N && OOI18N.tf) ? OOI18N.tf : ((s, o) => s.replace("{n}", o.n));
+      const TF = (window.OOI18N && OOI18N.tf) ? OOI18N.tf : ((s, o) => s.replace("{n}", () => o.n));
       let v = v0, i = 0;
       while (v >= 1024 && i < 4) { v /= 1024; i++; }
       const dec = decimals(i, v);

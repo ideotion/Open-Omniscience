@@ -534,7 +534,7 @@ def test_a_backup_made_before_the_column_restores_with_null(tmp_path):
         c.exec_driver_sql("INSERT INTO alembic_version VALUES ('b8d4f2a6c1e9')")
     con_engine.dispose()
     upgrade_database_file(staged)
-    assert file_revision(staged) == schema_head()  # the whole chain ran (a later migration may follow c2f6a8e4d1b7)
+    assert file_revision(staged) == schema_head()  # the chain's head, not a literal a later migration would redden (row 465)
     counts, got = _merge(staged, working)
     assert counts["articles"]["new"] == 1
     assert got == {"H1": (OWN_DATE, None), "H2": (None, None)}
