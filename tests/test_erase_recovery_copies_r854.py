@@ -297,3 +297,30 @@ def test_a_crashed_copy_s_wal_and_shm_are_rewritten_whole_and_counted(tmp_path):
     assert all(b"plaintext-row" not in a for a in after)
     assert after[1] == bytes(len(after[1])), "a log index is written in zeros, never random (a random frame count grows a mapping)"
     assert not data.exists() and "check.db" not in json.dumps(report, default=str)
+
+
+@posix_only
+def test_a_copy_with_all_three_side_files_is_rewritten_whole_key_page_first_and_counted(tmp_path):
+    """Row 475: the copy, its -journal, -wal and -shm in one folder. The copy's page 1 goes first (the key-material pass), then
+    every page of every name; the -shm comes out in zeros; all four are counted, none named, and the folder is gone."""
+    data = tmp_path / "OOS data"
+    rec = data / "corpus" / "recovery"
+    rec.mkdir(parents=True)
+    copy = rec / "seg-5.check.db"
+    _plaintext(copy)
+    names = (copy.name + "-journal", copy.name + "-wal", copy.name + "-shm")
+    for n in names:
+        (rec / n).write_bytes(b"plaintext-row" * 1000)
+    kept = [_Kept(copy), *(_Kept(rec / n) for n in names)]
+    try:
+        report = _erase(data)
+        after = [k.read() for k in kept]
+    finally:
+        for k in kept:
+            k.close()
+    seg = report["corpus_segments"]
+    assert seg["recovery_copies"] == 4 and seg["overwritten"] == 4 and seg["destroyed"] == 0 and seg["foreign"] == 0, seg
+    assert after[0][:4096] != kept[0].before[:4096], "the copy's page 1 is rewritten"
+    assert all(b"plaintext-row" not in a and b"SQLite format 3" not in a for a in after)
+    assert after[3] == bytes(len(after[3])), "the -shm is written in zeros"
+    assert not data.exists() and "check.db" not in json.dumps(report, default=str)
