@@ -105,9 +105,18 @@ def test_nothing_in_src_imports_the_writer():
     hits = [
         str(p)
         for p in root.rglob("*.py")
-        if p.name != "segment_write.py" and imports.search(p.read_text(encoding="utf-8", errors="replace"))
+        if p.name not in _MAY_IMPORT_THE_WRITER and imports.search(p.read_text(encoding="utf-8", errors="replace"))
     ]
     assert hits == []
+
+
+#: The modules that may reach the writer, each for a stage R826 allowed it in. Every write they make still passes
+#: ``segment_open.require_writes`` (the one switch), so with the switch off they write no segment.
+_MAY_IMPORT_THE_WRITER = frozenset({
+    "segment_write.py",
+    # Stage 4b (Plan, 2026-11-28): a source delete reaches every segment, or is refused with nothing changed.
+    "segment_delete.py",
+})
 
 
 # --- ids, rollover ------------------------------------------------------------------------------------------------------

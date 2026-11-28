@@ -147,8 +147,30 @@ class SegmentTransaction:
         if unknown:
             raise SegmentError("a row names a column the segment's table does not have")
         check_shared_references(self._shared, table, filled)
+        if table != "articles" and "article_id" in columns:
+            self._refuse_articles_being_deleted(filled)
         sql = f"INSERT INTO {table} ({', '.join(names)}) VALUES ({', '.join('?' * len(names))})"  # noqa: S608  # nosec B608 # table from SEGMENT_TABLES, names checked against its columns above; values bound
         self.con.executemany(sql, [tuple(r.get(n) for n in names) for r in filled])
+
+    def _refuse_articles_being_deleted(self, rows: Sequence[Mapping[str, Any]]) -> None:
+        """Stage 4b: a row for an article of a source whose delete has started is refused, whatever its own ``source_id``
+        says (it may be NULL or stale): the delete removes by article, and its counter shifts were read before this row, so
+        accepting it would leave a counter no mention backs."""
+        if self._shared is None:
+            return
+        deleting = _on_shared(_deleting_sources, self._shared)
+        if not deleting:
+            return
+        article_ids = sorted({r["article_id"] for r in rows if isinstance(r.get("article_id"), int)})
+        if not article_ids:
+            return
+        hit = self.con.execute(
+            "SELECT 1 FROM articles WHERE id IN (SELECT value FROM json_each(?)) "
+            "AND source_id IN (SELECT value FROM json_each(?)) LIMIT 1",
+            (json.dumps(article_ids), json.dumps(sorted(deleting))),
+        ).fetchone()
+        if hit is not None:
+            raise SegmentError("a row names an article of a source that is being deleted; nothing was written")
 
     def allocate(self, n: int) -> range:
         """``n`` new article ids from the segment's range, taken in this transaction. Raises :class:`SegmentFull` when the
@@ -233,6 +255,15 @@ def check_shared_references(shared_con: Any, table: str, rows: Sequence[Mapping[
             raise SegmentError("the shared file is needed to check this row's references")
         if _on_shared(_missing_in_shared, shared_con, shared_table, values):
             raise SegmentError("a row names a shared-file row that does not exist; nothing was written")
+        if shared_table == "sources" and values & _on_shared(_deleting_sources, shared_con):
+            # Stage 4b: a source whose delete has started takes no new segment row (the delete would not see it).
+            raise SegmentError("a row names a source that is being deleted; nothing was written")
+
+
+def _deleting_sources(shared_con: Any) -> frozenset[int]:
+    from src.database.segment_delete import deleting_source_ids
+
+    return deleting_source_ids(shared_con)
 
 
 def _missing_in_shared(shared_con: Any, shared_table: str, values: set[int]) -> list[Any]:
@@ -311,10 +342,16 @@ class SegmentWriter:
         registry's generation follows in a shared-file transaction of its own (a failure there is retried later, never
         raised: the rows are committed). Any error before the commit rolls the segment back. A transaction (or
         :func:`rollover`, or :meth:`close`) started inside another one in the same thread raises :class:`WriterBusy`."""
+        require_writes()
+        from src.database.writer import write_lock
+
         me = threading.get_ident()
         if self._owner == me:
             raise WriterBusy("a transaction is already open on this writer in this thread")
-        with self._lock:
+        # Stage 4b: under the app's write gate (reentrant: a caller already holding it keeps its hold), the same gate a
+        # source delete and the keyword prune hold, so the shared-file checks below (the rows' shared references and
+        # the sources being deleted) cannot change between this transaction's check and its commit.
+        with write_lock(), self._lock:
             try:
                 self._owner = me
                 require_writes()
