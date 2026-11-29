@@ -53,9 +53,18 @@
       }
       return s;
     }
-    function ooWindowNoteHtml(rb) {
+    // Draws the note into `host` as a text node (never markup), or clears it when there is no note.
+    function ooWindowNotePaint(host, rb) {
+      if (!host) return;
       const s = ooWindowNoteText(rb);
-      return s ? `<div class="note oo-window-note" role="status" data-i18n-dyn>${esc(s)}</div>` : "";
+      host.textContent = "";
+      if (!s) return;
+      const d = document.createElement("div");
+      d.className = "note oo-window-note";
+      d.setAttribute("role", "status");
+      d.setAttribute("data-i18n-dyn", "");
+      d.textContent = s;
+      host.appendChild(d);
     }
     // Asks the one cheap read (a primary-key lookup of the marker) and draws the note into `host`. Resolves to the
     // `rebuilding` value (null when the window is closed or the read failed: then nothing is drawn).
@@ -65,7 +74,7 @@
         const r = await fetch("/api/insights/window-note", { headers: { Accept: "application/json" } });
         if (r.ok) rb = (await r.json()).rebuilding || null;
       } catch (_e) { rb = null; }
-      if (host) host.innerHTML = ooWindowNoteHtml(rb);
+      ooWindowNotePaint(host, rb);
       return rb;
     }
     // Row 496: a moment the SERVER wrote, as a Date. Many columns are a plain DateTime that SQLite gives back

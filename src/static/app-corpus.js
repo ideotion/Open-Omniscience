@@ -84,7 +84,7 @@
         ooWindowNoteInto($("ins-window-note"));
         try {
           const g = await api(`/api/insights/graph?level=keyword&term=${encodeURIComponent(_mmTerm)}&hops=2${_mmWindowQS()}` + tgtLangParam());
-          $("ins-window-note").innerHTML = ooWindowNoteHtml(g && g.rebuilding);
+          ooWindowNotePaint($("ins-window-note"), g && g.rebuilding);
           renderGraph(g);
         } catch (e) { host.innerHTML = `<div class="muted">${esc(e.message)}</div>`; }
         return;
@@ -93,7 +93,7 @@
       ooWindowNoteInto($("ins-window-note"));
       try {
         const g = await api(`/api/insights/graph?level=${level}${_mmWindowQS()}` + tgtLangParam());
-        $("ins-window-note").innerHTML = ooWindowNoteHtml(g && g.rebuilding);
+        ooWindowNotePaint($("ins-window-note"), g && g.rebuilding);
         renderGraph(g);
       } catch (e) { host.innerHTML = `<div class="muted">${esc(e.message)}</div>`; }
     }
@@ -431,7 +431,7 @@
           api("/api/insights/associations?term=" + encodeURIComponent(term)),
           api("/api/insights/context?term=" + encodeURIComponent(term)),
         ]);
-        $("ins-window-note").innerHTML = ooWindowNoteHtml(tr.rebuilding || assoc.rebuilding || ctx.rebuilding);
+        ooWindowNotePaint($("ins-window-note"), tr.rebuilding || assoc.rebuilding || ctx.rebuilding);
         if (!tr.resolved) {
           // Row 347: one keyed sentence (it was English-only, split across nodes so the
           // walker never matched it, and sent the reader to an "Index" button invariant
