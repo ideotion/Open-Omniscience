@@ -1624,7 +1624,7 @@ def _table_counts(con: Any) -> dict[str, int]:
     out = {}
     for (name,) in rows:
         quoted = '"' + str(name).replace('"', '""') + '"'
-        out[str(name)] = int(con.execute(f"SELECT count(*) FROM {quoted}").fetchone()[0])  # noqa: S608 - a name the file holds, quoted
+        out[str(name)] = int(con.execute(f"SELECT count(*) FROM {quoted}").fetchone()[0])  # noqa: S608  # nosec B608 # a table name the file holds, quoted
     return out
 
 
