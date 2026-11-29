@@ -25,14 +25,14 @@ def _checkout(tmp_path: Path) -> tuple[Path, Path, Path]:
     """A source layout: the app folder holds the code, a venv, <repo>/data (with keys) and a columnar store in data's sibling."""
     app = tmp_path / "Open-Omniscience"
     (app / "src" / "pkg").mkdir(parents=True)
-    (app / "src" / "pkg" / "mod.py").write_text("x = 1\n")
-    (app / "README.md").write_text("readme\n")
+    (app / "src" / "pkg" / "mod.py").write_text("x = 1\n", encoding="utf-8")
+    (app / "README.md").write_text("readme\n", encoding="utf-8")
     data = app / "data"
     (data / "keys").mkdir(parents=True)
     (data / "open_omniscience.db").write_bytes(b"SQLite format 3\x00" + os.urandom(8176))
     (data / "keys" / "custody_ed25519.pem").write_bytes(os.urandom(64))
     (data / "annotations").mkdir()
-    (data / "annotations" / "n.json").write_text('{"a": 1}')
+    (data / "annotations" / "n.json").write_text('{"a": 1}', encoding="utf-8")
     store = app / "var" / "columnar"
     store.mkdir(parents=True)
     (store / "analytics.duckdb").write_bytes(os.urandom(4096))
@@ -216,7 +216,7 @@ def test_a_walk_that_fails_part_way_says_what_it_removed(tmp_path):
     app, data, store = _checkout(tmp_path)
     for i in range(5):
         (app / f"d{i}").mkdir()
-        (app / f"d{i}" / "f").write_text("x")
+        (app / f"d{i}" / "f").write_text("x", encoding="utf-8")
     before = _digest(data)
     text = _watch(tmp_path, {"app_folder": str(app), "keep_dirs": _keep(data, store)}, _LISTDIR_FAILS_LATER)
     assert _digest(data) == before, text
