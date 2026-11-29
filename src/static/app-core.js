@@ -44,8 +44,11 @@
     // shape YYYY-MM-DDThh:mm[:ss[.fff]] with no zone is read as UTC; a date-only string, a Z or an offset, a
     // number and anything else go to new Date() unchanged. A third-party time (a provider's own string) must not
     // come here: its callers pass asGiven to fmtAgo / fmtRelative / fmtDateTime (the list is in the row 496 PR).
+    function ooTimeIsZoneless(v) {
+      return typeof v === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,9})?)?$/.test(v);
+    }
     function ooServerTime(v) {
-      if (typeof v === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,9})?)?$/.test(v)) return new Date(v + "Z");
+      if (ooTimeIsZoneless(v)) return new Date(v + "Z");
       return new Date(v);
     }
     // Rows 472/473: the calendar day a moment falls on in the reader's LOCAL time, as YYYY-MM-DD.
