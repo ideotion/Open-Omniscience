@@ -75,6 +75,21 @@ for _ in range(240):                        # wait <=120s for the server to exit
 server_gone = not pid_alive(pid)            # R802: one still running may write into the data folder after the wipe
 log = []
 def rec(m): log.append(datetime.datetime.now().isoformat(timespec="seconds") + "  " + m)
+log_written = []
+def write_log():   # once: at the end, or when an error stops the watcher, so what it did is never lost
+    if log_written: return
+    log_written.append(True)
+    lp = plan.get("audit_log")
+    if lp:
+        try:
+            with open(lp, "a", encoding="utf-8", errors="backslashreplace") as fh:
+                fh.write("\n".join(log) + "\n")
+        except OSError: pass
+def stopped_hook(t, v, tb):   # an error nothing else caught (a tree too deep for this Python, say): said, then the log written
+    rec("the uninstall watcher stopped on an error (%s) before it finished: the steps after it did not run; THE ERASE MAY BE "
+        "INCOMPLETE" % getattr(t, "__name__", "error"))
+    write_log()
+sys.excepthook = stopped_hook
 # R734/R736 (row 334): no line of this log names a path or a process id. A path is written as its role: the data folder as <data>,
 # a path inside it or the home folder as <data>/.../<file name> or <home>/.../<file name>, any other as .../<file name> (the
 # same form as the diagnostics' path tokens, src/monitoring/path_tokens.py, which this process cannot import). A path it cannot
@@ -119,7 +134,7 @@ def header_only(name):
 # that may hold articles and their salt was left. The link count is read by fstat on the handle about to be written, at the moment of the decision.
 # R841: "key": a file under a key name with another name somewhere the app does not write its keys (every name of the app's own key
 # is in keys or keys/.pending): never written, this name removed, and the log says its contents may still be readable through the other.
-linked = {"keyed": set(), "left": set(), "refused": set(), "key": set(), "written": set()}   # "written": every file whose overwrite completed
+linked = {"keyed": set(), "left": set(), "refused": set(), "key": set(), "written": set(), "left_db": set()}   # "written": every file whose overwrite completed
 SEG = re.compile(r"seg-[1-9][0-9]{0,3}\.db(-wal|-shm|-journal)?")
 CHK = re.compile(r"seg-[1-9][0-9]{0,3}\.check\.db(-journal|-wal|-shm)?")   # R854: a torn segment's recovery copy, in corpus/recovery
 def key_path(p):
@@ -247,16 +262,15 @@ def dir_names(d, ident):   # Row 517 (R841 addendum): how many names the file ha
 # the way swapped for a link after the walk listed it is never entered: the file is not written or removed, it is counted and the
 # result is "may be incomplete". Where the platform has no folder handles (Windows) the walk goes by path, as before.
 DIRF = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_CLOEXEC", 0)
-def _rmtree_takes_dir_fd():   # Python 3.11+: an older rmtree has no dir_fd, and the walk then goes by path as before (security reads)
-    try:
-        import inspect
-        return "dir_fd" in inspect.signature(shutil.rmtree).parameters
-    except Exception: return False
+# The walk removes by hand through folder handles (os.unlink and os.rmdir with dir_fd, os.listdir of a handle), never through
+# shutil.rmtree's dir_fd, which Python 3.9 and 3.10 lack: the system Python of macOS and of Ubuntu 22.04 walks by handle too, and
+# the walk goes by path only where the system has no folder handles at all (Windows).
 BY_HANDLE = (hasattr(os, "O_DIRECTORY") and os.open in os.supports_dir_fd and os.stat in os.supports_dir_fd
-             and os.unlink in os.supports_dir_fd and getattr(shutil.rmtree, "avoids_symlink_attacks", False)
-             and _rmtree_takes_dir_fd())
+             and os.unlink in os.supports_dir_fd and os.rmdir in os.supports_dir_fd and os.mkdir in os.supports_dir_fd
+             and os.listdir in os.supports_fd)
 bases = {}   # a base folder (the data folder, the columnar store) -> its handle, opened once, never through a link
 parent_links = {"n": 0}
+base_changed = set()   # row 521 (g): a data folder or store that is not the folder the app planned for
 rm_failed = {"n": 0}   # names the walk could not remove (never "wiped"): the result is "may be incomplete"
 class ParentLink(Exception): pass
 def base_of(p):
@@ -271,27 +285,95 @@ def base_of(p):
             # under it is reached by path instead: each file is counted as not reached (security reads of row 520)
             try:
                 bfd = os.open(os.path.realpath(ab), DIRF)
-                try: same = os.path.samestat(os.fstat(bfd), os.stat(ab))
+                try:
+                    bst = os.fstat(bfd)
+                    same = os.path.samestat(bst, os.stat(ab))
+                    # row 521 (g): the folder the app planned for (device and inode, as it resolved then): another folder
+                    # under its name now is never followed, and nothing under it is touched
+                    want = (plan.get("base_idents") or {}).get(b)
+                    if same and (want == "absent" or (isinstance(want, list) and len(want) == 2
+                                                       and [bst.st_dev, bst.st_ino] != want)):
+                        same = False; base_changed.add(ab)
+                        if want == "absent": appeared.add(ab)
                 except OSError: same = False
                 if not same: os.close(bfd); bfd = None
             except OSError: bfd = None
             bases[ab] = bfd
         return ab, bases[ab]
     return None, None
+def planned_elsewhere(b):   # row 521 (g): the folder under this name now is not the one the app planned for (either walk)
+    pins = plan.get("base_idents") or {}
+    want = pins.get(b)
+    if b in pins and want is None: base_changed.add(os.path.abspath(b)); unpinned.add(os.path.abspath(b)); return True
+    if want == "absent":   # not there when the uninstall started: whatever is under the name now was put there after
+        if not os.path.lexists(b): return False
+        base_changed.add(os.path.abspath(b)); appeared.add(os.path.abspath(b)); return True
+    if not (isinstance(want, list) and len(want) == 2): return False
+    try: st_ = os.stat(b)
+    except OSError: return False
+    if [st_.st_dev, st_.st_ino] == want: return False
+    base_changed.add(os.path.abspath(b)); return True
+said_changed = set()
+def say_changed(b):
+    if os.path.abspath(b) not in said_changed: said_changed.add(os.path.abspath(b)); rec(changed_line(b))
+unpinned = set()
+appeared = set()
+def changed_line(b):
+    if os.path.abspath(b) in appeared:
+        return ("%s was not there when the uninstall started, so the folder under its name now is not one the uninstall was planned "
+                "for: nothing in it was overwritten or removed; THE ERASE MAY BE INCOMPLETE" % tok(b))
+    if os.path.abspath(b) in unpinned:
+        return ("%s could not be looked at when the uninstall started, so it is not known to be the folder the uninstall was planned "
+                "for: nothing in it was overwritten or removed; THE ERASE MAY BE INCOMPLETE" % tok(b))
+    return ("%s is not the folder the uninstall was planned for (another folder is under its name now): nothing in the folder now under its "
+            "name was overwritten or removed; THE ERASE MAY BE INCOMPLETE" % tok(b))
+def remove_base(d):   # row 521 (g): the data folder itself, removed only while its name still leads to the folder held
+    a = os.path.abspath(d)
+    if held_back(d): return
+    if planned_elsewhere(d): say_changed(d); return   # looked at again right before: never another folder
+    if not BY_HANDLE: shutil.rmtree(d, ignore_errors=True); return   # the path walk, as its log line says
+    ab, bfd = base_of(os.path.join(a, "_"))   # opens the held handle if nothing under it was reached yet
+    if bfd is None: return
+    real = os.path.realpath(a)
+    try: pfd = os.open(os.path.dirname(real), DIRF)
+    except OSError: rm_failed["n"] += 1; return
+    try:
+        try: st_ = os.stat(os.path.basename(real), dir_fd=pfd, follow_symlinks=False)
+        except FileNotFoundError: return
+        f_ = os.fstat(bfd)
+        if (st_.st_dev, st_.st_ino) != (f_.st_dev, f_.st_ino):
+            base_changed.add(a); say_changed(d); return
+        dir_pins.setdefault(a, (f_.st_dev, f_.st_ino))
+        try: emptied = rm_tree_fd(bfd, a)
+        except (RecursionError, MemoryError): rm_failed["n"] += 1; emptied = False   # a tree too deep to walk: left, counted
+        if emptied and not os.path.islink(a):   # a data folder set up as a link: its target is emptied, the link kept
+            try: os.rmdir(os.path.basename(real), dir_fd=pfd)
+            except FileNotFoundError: pass
+            except OSError: rm_failed["n"] += 1
+    finally: os.close(pfd)
+def held_back(d):   # a base whose handle could not be held, or that changed after planning: nothing under it is removed by path
+    a = os.path.abspath(d)
+    if a in base_changed: return True
+    return BY_HANDLE and a in bases and bases[a] is None
 def at(p):   # (folder handle, name) for p, the handle the caller closes; None: no handle here (go by path); ParentLink: a link on the way
     if not BY_HANDLE: return None
     ab, bfd = base_of(p)
     if ab is None: return None   # outside both folders: as before
     if bfd is None: raise ParentLink()   # its folder could not be held: never reached by path instead
     parts = os.path.relpath(os.path.abspath(p), ab).split(os.sep)
-    cur = os.dup(bfd)
+    cur = os.dup(bfd); here = ab
     try:
         for part in parts[:-1]:
             try: nxt = os.open(part, DIRF, dir_fd=cur)
             except OSError as e:
                 if e.errno in (errno.ELOOP, errno.ENOTDIR, getattr(errno, "EMLINK", -1)): raise ParentLink() from None
                 raise
-            os.close(cur); cur = nxt
+            os.close(cur); cur = nxt; here = os.path.join(here, part)
+            # row 521: a folder the walk listed is the folder it listed: another real folder put in its place is never entered
+            pin = dir_pins.get(here)
+            if pin is not None:
+                f_ = os.fstat(cur)
+                if (f_.st_dev, f_.st_ino) != pin: raise ParentLink()
         return cur, parts[-1]
     except BaseException:
         os.close(cur); raise
@@ -300,20 +382,75 @@ def lstat_at(p):
     if h is None: return os.lstat(p)
     try: return os.stat(h[1], dir_fd=h[0], follow_symlinks=False)
     finally: os.close(h[0])
-def open_at(p, flags):
+def open_at(p, flags, mode=0o600):
     h = at(p)
-    if h is None: return os.open(p, flags)
-    try: return os.open(h[1], flags, dir_fd=h[0])
+    if h is None: return os.open(p, flags, mode)
+    try: return os.open(h[1], flags, mode, dir_fd=h[0])
     finally: os.close(h[0])
+opened = {}   # row 521 (e): path -> (device, inode) of the file overwrite() looked at under it
+replaced_at = set()   # row 521: names whose file was replaced after the walk looked at it (counted once, in replaced)
+dir_pins = {}   # row 521: folder path -> (device, inode) as the walk listed it
+replaced = {"n": 0}   # row 521: a name that held another file by the time it was to be removed: that file was left
+tree_left = {"n": 0}   # row 521: items a removal by handle found that the walk never looked at: left
+def pin_dir(d):
+    try:
+        st_ = lstat_at(d)
+        if stat.S_ISDIR(st_.st_mode): dir_pins.setdefault(os.path.abspath(d), (st_.st_dev, st_.st_ino))
+    except (OSError, ParentLink): pass
 def rm(p):   # removes the name p, never through a link on the way; True when it went
     try:
         h = at(p)
         if h is None: os.remove(p); return True
-        try: os.unlink(h[1], dir_fd=h[0]); return True
+        try:
+            want = opened.get(os.path.abspath(p))
+            if want is not None:
+                # row 521 (e): a folder on the way swapped for another real folder between the overwrite and this removal would
+                # make this name another file: it is never removed, and counted as not reached
+                s_ = os.stat(h[1], dir_fd=h[0], follow_symlinks=False)
+                if (s_.st_dev, s_.st_ino) != want: replaced["n"] += 1; replaced_at.add(os.path.abspath(p)); return False
+            os.unlink(h[1], dir_fd=h[0]); opened.pop(os.path.abspath(p), None); return True
         finally: os.close(h[0])
     except ParentLink: parent_links["n"] += 1; return False
     except FileNotFoundError: return False   # gone already: nothing of it left to remove, and not counted as wiped here
     except OSError: rm_failed["n"] += 1; return False
+def rmdir_at(p):   # removes the empty folder p by its parent's handle; True when it went (row 521: key and shaped folders)
+    try:
+        h = at(p)
+        if h is None: os.rmdir(p); return True
+        try: os.rmdir(h[1], dir_fd=h[0]); return True
+        finally: os.close(h[0])
+    except ParentLink: parent_links["n"] += 1; return False
+    except OSError: return False   # not empty, gone, or not a folder: what is left is measured by the caller
+def rm_tree_fd(dfd, here):   # row 521: empties the folder held by dfd of what the walk knew; True when nothing was left
+    clean = True
+    try: names = os.listdir(dfd)
+    except OSError: rm_failed["n"] += 1; return False
+    for nm in names:
+        child = os.path.join(here, nm)
+        try: st_ = os.stat(nm, dir_fd=dfd, follow_symlinks=False)
+        except FileNotFoundError: continue
+        except OSError: rm_failed["n"] += 1; clean = False; continue
+        ident = (st_.st_dev, st_.st_ino)
+        if stat.S_ISDIR(st_.st_mode):
+            if dir_pins.get(child) != ident: tree_left["n"] += 1; clean = False; continue   # a folder the walk never listed
+            try: cfd = os.open(nm, DIRF, dir_fd=dfd)
+            except OSError: rm_failed["n"] += 1; clean = False; continue
+            try:
+                f_ = os.fstat(cfd)
+                inner = (f_.st_dev, f_.st_ino) == ident and rm_tree_fd(cfd, child)
+            finally: os.close(cfd)
+            if not inner: clean = False; continue
+            try: os.rmdir(nm, dir_fd=dfd)
+            except OSError: rm_failed["n"] += 1; clean = False
+        elif child in replaced_at: clean = False   # counted once already, as replaced: never removed
+        elif stat.S_ISREG(st_.st_mode) and opened.get(child) != ident:
+            # a file the walk never looked at under this name (put there after, even on a freed inode number): never removed
+            tree_left["n"] += 1; clean = False
+        else:   # a file the walk looked at, a link (removed as a link) or another kind (removed with the folder, row 516)
+            try: os.unlink(nm, dir_fd=dfd)
+            except FileNotFoundError: pass
+            except OSError: rm_failed["n"] += 1; clean = False
+    return clean
 def rmtree_at(p):
     try:
         h = at(p)
@@ -322,14 +459,29 @@ def rmtree_at(p):
             if os.path.lexists(p): rm_failed["n"] += 1
             return
         try:
-            shutil.rmtree(h[1], ignore_errors=True, dir_fd=h[0])
-            # rmtree's own errors are ignored: whether the name is gone is looked up afterwards, through the same handle
-            try: os.stat(h[1], dir_fd=h[0], follow_symlinks=False); rm_failed["n"] += 1
-            except FileNotFoundError: pass
+            st_ = os.stat(h[1], dir_fd=h[0], follow_symlinks=False)
+            if not stat.S_ISDIR(st_.st_mode):
+                # a link is removed as a link; any other item only when it is the very one the walk looked at under this name
+                if stat.S_ISLNK(st_.st_mode) or opened.get(os.path.abspath(p)) == (st_.st_dev, st_.st_ino):
+                    os.unlink(h[1], dir_fd=h[0])
+                else: tree_left["n"] += 1
+                return
+            if dir_pins.get(os.path.abspath(p)) not in (None, (st_.st_dev, st_.st_ino)): raise ParentLink()
+            if os.path.abspath(p) not in dir_pins: tree_left["n"] += 1; return   # never listed by the walk: left
+            cfd = os.open(h[1], DIRF, dir_fd=h[0])
+            try:
+                f_ = os.fstat(cfd)
+                if (f_.st_dev, f_.st_ino) != (st_.st_dev, st_.st_ino): raise ParentLink()
+                emptied = rm_tree_fd(cfd, os.path.abspath(p))
+            finally: os.close(cfd)
+            if emptied:
+                try: os.rmdir(h[1], dir_fd=h[0])
+                except FileNotFoundError: pass
+                except OSError: rm_failed["n"] += 1
         finally: os.close(h[0])
     except ParentLink: parent_links["n"] += 1
     except FileNotFoundError: pass
-    except (OSError, TypeError): rm_failed["n"] += 1
+    except (OSError, TypeError, RecursionError, MemoryError): rm_failed["n"] += 1   # a tree too deep to walk is left and counted
 def overwrite(p, head_only, keyed=False, own_dir=None):   # True once every byte it was to write is written and synced (R798: nothing else is "destroyed")
     # "left" / "refused": another name holds the file and it is not the app's own by what it is (R839/R840): never written
     # "link" / "other" (row 516): not a regular file, never opened or written; "elsewhere" (row 517): a salt file outside the data
@@ -344,6 +496,7 @@ def overwrite(p, head_only, keyed=False, own_dir=None):   # True once every byte
             if BY_HANDLE and base_of(p)[0] is not None and os.path.lexists(p): return "parent"
             return True
         except OSError: unreached(p); return False                     # could not be looked at: never counted as handled
+        opened[os.path.abspath(p)] = (st.st_dev, st.st_ino)   # row 521 (e): the file judged here is the only one rm() removes
         if stat.S_ISLNK(st.st_mode): return "link"   # a link is never written through: removed as a link by the caller
         if not stat.S_ISREG(st.st_mode): return "other"   # a FIFO, a socket, a device, a junction: never opened
         try: fd = open_at(p, os.O_RDWR | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOCTTY", 0)
@@ -379,6 +532,7 @@ def overwrite(p, head_only, keyed=False, own_dir=None):   # True once every byte
             if not keyed:
                 os.close(fd)
                 if segment_path(p) or store_log(p): linked["refused"].add(ident); return "refused"
+                if main_db(p) and plain: linked["left_db"].add(ident)   # row 521 (f): said with its reason
                 linked["left"].add(ident); return "left"
             kn = key_names(ident) if key_path(p) else 0
             if key_path(p) and (kn < 1 or kn != fs.st_nlink):   # R841: a name elsewhere, or a count of 0: not shown to be this installation's key
@@ -709,7 +863,9 @@ if wd and not os.path.isdir(wd) and there(wd):
     rec("could not check the data folder %s: THE ERASE MAY BE INCOMPLETE" % tok(wd))   # there, but not a folder it can look at
 if kstate == "unlisted":
     unlisted(OSError(13, "could not list the keys folder", os.path.join(wd, "keys")))
-if wd and os.path.isdir(wd):
+if wd and os.path.isdir(wd) and planned_elsewhere(wd):
+    say_changed(wd)
+elif wd and os.path.isdir(wd):
     seen = wiped = not_overwritten = 0
     all_roots = roots()
     touched = set()
@@ -740,6 +896,7 @@ if wd and os.path.isdir(wd):
         if s2 is not None and second_ok(top, s2) is not True: continue   # row 378 (R837): no longer only what its rule allows: left
         if top != wd and linkish(top): continue   # swapped for a link after the look: never walked through
         for root, dirs, names in os.walk(top, onerror=unlisted):
+            pin_dir(root)   # row 521: what was listed here is what later removals here may take
             # row 378: a shaped folder is never walked whole from the data folder (its app entries are roots of their own)
             nonreg["link"] += sum(1 for d in dirs if linkish(os.path.join(root, d)))   # row 516: removed with the folder, never followed
             dirs[:] = [d for d in dirs if not linkish(os.path.join(root, d)) and not (top == wd and root == wd and d in sh)]
@@ -770,18 +927,27 @@ if wd and os.path.isdir(wd):
     if passes in (1, 3, 8):
         # R805 (c), as in the panic's scrub: on the data folder's own drive (it is the data folder), in a private 0700 folder made
         # there (never the data folder made again, never through a link), with RESERVE bytes left unwritten, removed on every way out.
-        sd = None
+        sd = None; why_not = "the data folder was not there to hold the overwrite's files"
         try:
-            if stat.S_ISDIR(os.lstat(wd).st_mode): sd = tempfile.mkdtemp(prefix=".oo_scrub_", dir=wd)
+            if not stat.S_ISDIR(os.lstat(wd).st_mode): pass
+            elif not BY_HANDLE: sd = tempfile.mkdtemp(prefix=".oo_scrub_", dir=wd)
+            else:   # row 521: made through the data folder's handle, never in another folder put under its name
+                _ab, bfd_ = base_of(os.path.join(os.path.abspath(wd), "_"))
+                if bfd_ is None or held_back(wd): why_not = "the data folder could not be held, so nothing was made in it"
+                else:
+                    nm_ = ".oo_scrub_" + os.urandom(6).hex()
+                    os.mkdir(nm_, 0o700, dir_fd=bfd_)
+                    sd = os.path.join(os.path.abspath(wd), nm_)
+                    s_ = os.stat(nm_, dir_fd=bfd_, follow_symlinks=False); dir_pins[sd] = (s_.st_dev, s_.st_ino)
         except OSError: sd = None
         if sd is None:
-            rec("free disk space was not overwritten: the data folder was not there to hold the overwrite's files")
+            rec("free disk space was not overwritten: " + why_not)
         else:
             try:
                 for i in range(passes):
                     fp = os.path.join(sd, "scrub_%d.bin" % i)
                     try:
-                        fd = os.open(fp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600)
+                        fd = open_at(fp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0))
                         with os.fdopen(fd, "wb", buffering=0) as f:
                             while True:
                                 try: n = min(CHUNK, shutil.disk_usage(sd).free - RESERVE)
@@ -793,10 +959,12 @@ if wd and os.path.isdir(wd):
                             try: f.flush(); os.fsync(f.fileno())
                             except OSError: pass
                     except OSError: pass
-                    try: os.remove(fp)
-                    except OSError: pass
+                    except ParentLink: break   # the scrub folder became a link: nothing written through it
+                    try: s_ = lstat_at(fp); opened[os.path.abspath(fp)] = (s_.st_dev, s_.st_ino)
+                    except (OSError, ParentLink): pass
+                    rm(fp)
             finally:
-                shutil.rmtree(sd, ignore_errors=True)
+                rmtree_at(sd)
             if not scrubbed:
                 rec("free disk space was not overwritten: nothing could be written on the drive (it may already be full)")
             else:
@@ -807,8 +975,7 @@ if wd and os.path.isdir(wd):
     for f in sh:
         if lkind(os.path.join(wd, f)) != "dir": continue
         if not only or f in touched:   # in a folder the app does not own, never an operator's own empty folder it took nothing from
-            try: os.rmdir(os.path.join(wd, f)); continue
-            except OSError: pass
+            if rmdir_at(os.path.join(wd, f)): continue
         m_, l_, st_ = shaped(f)
         if st_ not in ("dir", "unlisted", "partial"): continue
         if only and f not in touched and not (l_ or m_ or st_ != "dir"): continue
@@ -830,6 +997,12 @@ if wd and os.path.isdir(wd):
     if lk["refused"]:
         rec("copies that may hold articles and the salt of their key were left in %s, because they also had another name elsewhere "
             "on the disk and could not be shown to be the app's own (count: %d): THE ERASE IS NOT COMPLETE" % (tok(wd), lk["refused"]))
+    left_db = len(linked["left_db"] - linked["keyed"] - linked["refused"] - linked["key"] - wr)
+    if left_db:   # row 521 (f): "left", with the reason beside it
+        rec("left the main database of %s under its other name: it is stored unencrypted and also had another name elsewhere on the "
+            "disk, so it was not overwritten; its articles remain readable under that other name "
+            "(count: %d): THE ERASE IS NOT COMPLETE" % (tok(wd), left_db))
+        lk["left"] = max(0, lk["left"] - left_db)
     if lk["left"]:
         rec("files of %s that also had another name elsewhere on the disk were not overwritten, only removed: their contents may "
             "remain under that other name (count: %d): THE ERASE IS NOT COMPLETE" % (tok(wd), lk["left"]))
@@ -849,9 +1022,7 @@ if wd and os.path.isdir(wd):
     keep_names = set(shaped_kept)
     if only:
         for d in (os.path.join(kd, ks.get("pending", ".pending")), kd):
-            if lkind(d) == "dir":
-                try: os.rmdir(d)              # only when empty: what is left in it is not the app's
-                except OSError: pass
+            if lkind(d) == "dir": rmdir_at(d)   # only when empty: what is left in it is not the app's
         try: left = len([nm for nm in os.listdir(wd) if nm not in keep_names])
         except OSError: left = -1
         rec("wiped the app's own files in %s, a folder it does not own (%s), and left the folder and %d other entries"
@@ -860,21 +1031,20 @@ if wd and os.path.isdir(wd):
     elif keys_foreign or shaped_kept:
         if keys_foreign:
             for d in (os.path.join(kd, ks.get("pending", ".pending")), kd):
-                if lkind(d) == "dir":
-                    try: os.rmdir(d)              # only when empty: what is left in it is not the app's
-                    except OSError: pass
+                if lkind(d) == "dir": rmdir_at(d)   # only when empty: what is left in it is not the app's
             if lkind(kd) != "absent": keep_names.add("keys")
         if not keep_names:
-            shutil.rmtree(wd, ignore_errors=True)   # nothing of the operator's was left after all
+            remove_base(wd)   # nothing of the operator's was left after all
         else:
             try: tops_ = sorted(os.listdir(wd))
             except OSError as e: unlisted(e); tops_ = []
             for nm in tops_:
                 if nm in keep_names: continue
                 q = os.path.join(wd, nm)
-                if lkind(q) == "dir": shutil.rmtree(q, ignore_errors=True); continue
-                try: os.remove(q)             # a link is removed, never followed
-                except OSError: pass
+                k_ = lkind(q)
+                if k_ == "dir": rmtree_at(q); continue
+                if k_ == "link" or os.path.abspath(q) in opened: rm(q)   # a link is removed, never followed; a file only when the
+                else: tree_left["n"] += 1                                  # walk looked at it (rm checks it is still that one)
             if "keys" in keep_names:
                 left = not_apps(kd)
                 if left is None:
@@ -884,10 +1054,10 @@ if wd and os.path.isdir(wd):
                     rec("kept the data folder %s because it holds items the app did not create (count: %d) (in its keys folder); "
                         "the app's own files in it were wiped" % (tok(wd), left))
             shaped_note()
-    elif not (BY_HANDLE and bases.get(os.path.abspath(wd), 0) is None):
+    else:
         # a data folder whose handle could not be held had nothing under it written; its files are not removed by path either,
-        # so they are what the log says, "not overwritten or removed" (security reads of row 520)
-        shutil.rmtree(wd, ignore_errors=True)
+        # so they are what the log says, "not overwritten or removed" (security reads of rows 520 and 521)
+        remove_base(wd)
     removed_now = not only and not there(wd)   # R802: measured right after the wipe's own removal
     gone = list(dict.fromkeys(unlisted_dirs))
     if gone:
@@ -928,12 +1098,19 @@ if wd and os.path.isdir(wd):
     if nonreg["link"]:
         rec("link removed, its target was not touched: %d link(s) in %s were removed as links and never followed, so what they "
             "pointed to is still there; THE ERASE MAY BE INCOMPLETE" % (nonreg["link"], tok(wd)))
-    if not BY_HANDLE:   # said, never assumed (security reads of row 520): the handle walk needs folder handles and Python 3.11+
+    if os.path.abspath(wd) in base_changed: say_changed(wd)
+    if not BY_HANDLE:   # said, never assumed (security reads of row 520): the handle walk needs folder handles by name
         rec("the wipe of %s went by path, not by folder handle (this system or its Python cannot remove a folder by handle): a "
             "folder swapped for a link while it ran would have been followed" % tok(wd))
     if parent_links["n"]:
         rec("%d item(s) in %s were not reached because a folder on the way had become a link, which the wipe never follows, or "
             "could not be held open: they were not overwritten or removed; THE ERASE MAY BE INCOMPLETE" % (parent_links["n"], tok(wd)))
+    if replaced["n"]:
+        rec("%d name(s) in %s held another file by the time they were to be removed: that file was left, never removed; THE ERASE "
+            "MAY BE INCOMPLETE" % (replaced["n"], tok(wd)))
+    if tree_left["n"]:
+        rec("%d item(s) in %s appeared after the wipe had looked at their folder, or were never listed by it: they were left, never "
+            "removed; THE ERASE MAY BE INCOMPLETE" % (tree_left["n"], tok(wd)))
     if rm_failed["n"]:
         rec("%d item(s) in %s could not be removed after the wipe reached them; THE ERASE MAY BE INCOMPLETE" % (rm_failed["n"], tok(wd)))
     if nonreg["left"]:   # at the top of a folder the app does not own: never removed (R865 b)
@@ -942,7 +1119,7 @@ if wd and os.path.isdir(wd):
     if nonreg["other"]:   # inside a folder the erase removes, its removal takes the name too: removed, never overwritten (R865 b)
         rec("removed with the folder, not overwritten: %d item(s) in %s that are not regular files (never opened or written); "
             "THE ERASE MAY BE INCOMPLETE" % (nonreg["other"], tok(wd)))
-    if gone or not_overwritten or partials or held_short or back or kept or keys_link or keys_left or pending_link or shaped_kept or hf_left or lk["left"] or lk["refused"] or lk["key"] or nonreg["link"] or nonreg["other"] or nonreg["left"] or parent_links["n"] or rm_failed["n"] or not server_gone:
+    if gone or not_overwritten or partials or held_short or back or kept or keys_link or keys_left or pending_link or shaped_kept or hf_left or lk["left"] or lk["refused"] or lk["key"] or nonreg["link"] or nonreg["other"] or nonreg["left"] or parent_links["n"] or rm_failed["n"] or replaced["n"] or tree_left["n"] or left_db or base_changed or not server_gone:
         rec("wiped data %s (%d/%d files, %d not overwritten; THE ERASE MAY BE INCOMPLETE; %d scrub bytes)"
             % (tok(wd), wiped, seen, not_overwritten, scrubbed))
     else:
@@ -962,8 +1139,10 @@ if wd and os.path.isdir(wd):
 # the plan when it actually differs from wd -- head-wipe the two known files there (never
 # rmtree an externally-configured directory we don't otherwise own).
 sd = plan.get("wipe_store_dir")
-if sd and os.path.isdir(sd):
-    sd_wiped = sd_failed = sd_linked = sd_elsewhere = sd_keyed = 0; sd_nonreg = {"link": 0, "other": 0}
+if sd and os.path.isdir(sd) and planned_elsewhere(sd):
+    say_changed(sd)
+elif sd and os.path.isdir(sd):
+    sd_wiped = sd_failed = sd_linked = sd_elsewhere = sd_keyed = sd_parent = sd_gone = 0; sd_nonreg = {"link": 0, "other": 0}
     def sd_ident(p):
         try: s_ = lstat_at(p); return (s_.st_dev, s_.st_ino)
         except (OSError, ParentLink): return None
@@ -977,9 +1156,10 @@ if sd and os.path.isdir(sd):
             # the file, and it keeps the data once this name is removed); "partial" stopped part way. None of them is "wiped".
             if r == "elsewhere": sd_elsewhere += 1
             elif r in ("left", "refused", "key"): sd_linked += 1
+            elif r == "parent": sd_parent += 1; continue   # row 521: not reached (its folder changed): never written or removed
             elif r in ("link", "other"):   # row 516: never "wiped"; a link goes as a link, anything else stays
                 sd_nonreg[r] += 1
-                if r == "link": rm(fp)
+                if r == "link" and rm(fp): sd_gone += 1   # a name removed, never counted "wiped"
                 continue
             elif r is not True: sd_failed += 1
             if r is True and nm == DUCK_KDF and sd_ident(fp) in linked["keyed"]: sd_keyed += 1
@@ -997,9 +1177,13 @@ if sd and os.path.isdir(sd):
     if sd_nonreg["other"]:
         rec("left %d item(s) in the columnar store %s that are not regular files (never opened or written); THE ERASE MAY BE "
             "INCOMPLETE" % (sd_nonreg["other"], tok(sd)))
-    sd_bad = sd_failed + sd_linked + sd_elsewhere + sd_nonreg["link"] + sd_nonreg["other"]
+    if os.path.abspath(sd) in base_changed: say_changed(sd)
+    if sd_parent:
+        rec("%d file(s) in the columnar store %s were not reached because a folder on the way changed, or could not be held open: "
+            "they were not overwritten or removed; THE ERASE MAY BE INCOMPLETE" % (sd_parent, tok(sd)))
+    sd_bad = sd_failed + sd_linked + sd_elsewhere + sd_nonreg["link"] + sd_nonreg["other"] + sd_parent
     rec("%s columnar store %s (%d files, header-only%s)" % (
-        "removed" if sd_bad else "wiped", tok(sd), sd_wiped,
+        ("removed" if sd_wiped or sd_gone else "left") if sd_bad else "wiped", tok(sd), sd_wiped,
         ("; %d not overwritten%s" % (sd_bad, " (%d held by another name, which still holds its data), THE ERASE IS NOT COMPLETE"
                                        % sd_linked if sd_linked else ", THE ERASE MAY BE INCOMPLETE"))
         if sd_bad else ""))
@@ -1118,12 +1302,7 @@ if af and os.path.isdir(af):
         rec("app folder KEPT %s: your data folder or columnar store is inside it and this system cannot remove the rest of it by "
             "folder handle, so the app folder was not removed" % tok(af))
 rec("uninstall watcher done")
-lp = plan.get("audit_log")
-if lp:
-    try:
-        with open(lp, "a", encoding="utf-8", errors="backslashreplace") as fh:
-            fh.write("\n".join(log) + "\n")
-    except OSError: pass
+write_log()
 """
 
 # Row 98: the watcher waits for the server with the ONE liveness probe (src/pid_probe.py), carried as source because this
@@ -1298,11 +1477,11 @@ def _keep_dirs(plan: dict) -> list:
             continue
         try:
             st = os.stat(p)
-        except FileNotFoundError:
-            continue
         except OSError:
             st = None
-        # a folder that cannot be looked at now is handed with an identity no folder has, so the watcher keeps the app folder
+        # a folder that is not there now, or cannot be looked at, is handed with an identity no folder has: if one is under its
+        # name inside the app folder by the time the watcher runs, it was put there after, and the watcher keeps the app folder
+        # (row 521 security reads: never removed with it while the log says nothing in it was touched)
         out.append([what, p, st.st_dev if st else -1, st.st_ino if st else -1])
     return out
 
@@ -1313,6 +1492,60 @@ def _system_python() -> str:
         if Path(cand).exists():
             return cand
     return shutil.which("python3") or sys.executable
+
+
+# Row 521 (h): what the watcher's handle walk (row 520) needs, asked of a candidate interpreter as the watcher itself decides it.
+_HANDLE_WALK_PROBE = (
+    "import os\n"
+    "ok = (hasattr(os, 'O_DIRECTORY') and os.open in os.supports_dir_fd and os.stat in os.supports_dir_fd\n"
+    "      and os.unlink in os.supports_dir_fd and os.rmdir in os.supports_dir_fd and os.mkdir in os.supports_dir_fd\n"
+    "      and os.listdir in os.supports_fd)\n"
+    "print('handles' if ok else 'paths')\n"
+)
+
+
+def _python_candidates() -> list[str]:
+    """The app's own interpreter first (its base, which outlives the venv), then the usual system ones."""
+    out: list[str] = []
+    for c in (getattr(sys, "_base_executable", None), os.path.realpath(sys.executable), "/usr/bin/python3",
+              "/usr/local/bin/python3", "/opt/homebrew/bin/python3", shutil.which("python3")):
+        if c and c not in out:
+            out.append(c)
+    return out
+
+
+def _walks_by_handle(python: str) -> bool:
+    try:
+        from src.llm.model_store import child_env
+
+        r = subprocess.run([python, "-I", "-c", _HANDLE_WALK_PROBE], capture_output=True, text=True, timeout=10,
+                           env=child_env(), stdin=subprocess.DEVNULL)
+        return r.returncode == 0 and r.stdout.strip() == "handles"
+    except Exception:  # noqa: BLE001 - a probe that cannot run says nothing: that interpreter is not taken for the handle walk
+        return False
+
+
+def _watcher_python(plan: dict) -> str:
+    """Row 521 (h): an interpreter that survives the uninstall and can walk the data folder by handle, the app's own first;
+    the system one as before when none can (the watcher then says its walk went by path)."""
+    if os.name != "posix":
+        return _system_python()
+    # a broad data folder (the home folder) is wiped by the app's own names only, so interpreters under it outlive the erase
+    broad = bool((plan.get("data_scope") or {}).get("broad"))
+    removed = [os.path.realpath(p) for p in (plan.get("venv"), plan.get("app_folder"), None if broad else plan.get("wipe_data_dir"))
+               if p]
+
+    def survives(c: str) -> bool:
+        rc = os.path.realpath(c)
+        return os.path.isfile(rc) and not any(rc == r or rc.startswith(r.rstrip(os.sep) + os.sep) for r in removed)
+
+    alive = [os.path.realpath(c) for c in _python_candidates() if survives(c)]
+    for c in alive:
+        if _walks_by_handle(c):
+            return c
+    # none walks by handle: one that outlives the uninstall all the same (the watcher says its walk went by path)
+    fallback = _system_python()
+    return fallback if survives(fallback) or not alive else alive[0]
 
 
 def _lane_names() -> list[str]:
@@ -1356,6 +1589,26 @@ def _keys_spec() -> dict:
     return {"names": sorted(APP_KEY_NAMES), "pending": KEYS_PENDING, "pending_re": KEYS_PENDING_RE}
 
 
+def _base_idents(payload: dict) -> dict:
+    """Row 521 (g): the device and inode of the data folder and the columnar store as they resolve now (a folder set up as a
+    link is followed: that is the operator's choice), so the watcher never follows another folder put under the same name."""
+    out: dict = {}
+    for key in ("wipe_data_dir", "wipe_store_dir"):
+        d = payload.get(key)
+        if not d:
+            continue
+        try:
+            st = os.stat(d)
+        except FileNotFoundError:
+            out[d] = "absent"   # not there: a folder that appears under this name later is not the one planned, never wiped
+            continue
+        except OSError:
+            out[d] = None   # could not be pinned: the watcher leaves it and says so, never wipes it unpinned
+            continue
+        out[d] = [st.st_dev, st.st_ino]
+    return out
+
+
 def _default_spawn(plan: dict, server_pid: int) -> None:
     """Launch the detached watcher that removes the planned paths after the server exits."""
     payload = {
@@ -1380,6 +1633,7 @@ def _default_spawn(plan: dict, server_pid: int) -> None:
     secret = {"db_evidence": ev.pop("db_evidence")} if "db_evidence" in ev else {}
     payload.update(ev)
     payload["evidence_on_stdin"] = True
+    payload["base_idents"] = _base_idents(payload)
     if "__PID_PROBE__" in _WATCHER_SRC:
         # Without the probe the watcher cannot wait for the server, and erasing while the server still writes is the one outcome
         # this must never have: nothing is started, nothing is erased, and the caller reports the failure.
@@ -1388,7 +1642,7 @@ def _default_spawn(plan: dict, server_pid: int) -> None:
     from src.llm.model_store import child_env
 
     proc = subprocess.Popen(
-        [_system_python(), "-c", _WATCHER_SRC, str(server_pid), json.dumps(payload)],
+        [_watcher_python(plan), "-I", "-c", _WATCHER_SRC, str(server_pid), json.dumps(payload)],
         stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
         start_new_session=True,           # detach: surviving our own shutdown
         env=child_env(),
