@@ -1,6 +1,6 @@
 {
   "version": 3,
-  "digest": "2f1998375c342b6081cc54384e95cfb7df67f7115277e8c76862c7da4522ffc0",
+  "digest": "93e6e78308827f36660da3a7ab70d99e935af2979a50a16107ddca679ddc3526",
   "log": [
     {
       "version": 1,
@@ -193,6 +193,12 @@
       "digest": "2f1998375c342b6081cc54384e95cfb7df67f7115277e8c76862c7da4522ffc0",
       "kind": "same",
       "note": "Row 533 D2: the weekday and relative-word date scans are skipped when none of their names occurs in the scanned text, by a pre-check built from the same tables over the same lowered slice; a name a token pass cannot see takes a substring check. A skipped scan could not have produced a date, and the output digest over a 3,000-article slice is unchanged."
+    },
+    {
+      "version": 3,
+      "digest": "93e6e78308827f36660da3a7ab70d99e935af2979a50a16107ddca679ddc3526",
+      "kind": "same",
+      "note": "Row 533 D2 fix from the independent read: the weekday and relative-word pre-check now folds the Greek final sigma on both sides, the one context-dependent rule of str.lower(), so capitals before a case-ignorable mark (ΧΘΕΣ.Αθήνα) are still scanned. With the fold the pre-check skips a scan only when that scan could not have produced a date; the output digest over a 3,000-article slice is unchanged."
     }
   ]
 }

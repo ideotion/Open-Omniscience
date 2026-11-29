@@ -45,7 +45,7 @@ def test_every_alternative_of_the_regex_is_covered_by_the_pre_check(kind, rx, gr
     token, scan = presence
     alts = _alternatives(rx, group)
     assert alts == set(table), kind  # the regex is built from the table, nothing else
-    assert {a.lower() for a in alts} == set(token) | set(scan), kind
+    assert {de._sigma_fold(a.lower()) for a in alts} == set(token) | set(scan), kind
     assert not (set(token) & set(scan)), kind
 
 
@@ -62,11 +62,22 @@ def test_names_a_token_pass_cannot_see_take_the_substring_branch(kind, rx, group
         if " " in n or "." in n or any(unicodedata.category(c).startswith("M") for c in n)
     ]
     assert shaped, kind  # both tables carry Indic forms with marks
-    assert all(n.lower() in scan for n in shaped), kind
+    assert all(de._sigma_fold(n.lower()) in scan for n in shaped), kind
+
+
+def _present(text: str, presence) -> bool:
+    """The pre-check exactly as _extract asks it."""
+    return de._any_present(*de._presence_view(*de._scan_tokens(text)), presence)
 
 
 def _contexts(word: str) -> list[str]:
     return [
+        # A cased letter after a case-ignorable mark: str.lower() then keeps a capital sigma
+        # medial in the whole text while the loop lowers the match alone to a final one.
+        f"{word}.Αθήνα",
+        f"{word}’Α ΠΡΩΙ",
+        f"{word}'B",
+        f"{word}·x",
         word,
         f"x {word} y",
         f"({word}).",
@@ -95,7 +106,7 @@ def test_the_pre_check_never_says_absent_where_the_regex_matches(kind, rx, group
     for name in table:
         for cased in _casings(name):
             for text in _contexts(cased):
-                if de._any_present(*de._scan_tokens(text), presence):
+                if _present(text, presence):
                     continue
                 if _would_yield(rx, group, table, text):
                     pytest.fail(f"{kind}: pre-check said absent, the loop would act: {text!r}")
@@ -107,8 +118,8 @@ def test_the_pre_check_never_says_absent_where_the_regex_matches(kind, rx, group
         assert not _would_yield(rx, group, table, text), text
 
 
-_FILLER = ["the", "council", "met", "le", "der", "el", "в", "في", "और", "এবং", "会议", "会議", "1", "2026", "-"]
-_SEPS = [" ", ", ", ". ", "\n", "، ", "। ", "。", "、", "(", ")", " "]
+_FILLER = ["ΑΘΗΝΑ", "Αθήνα", "the", "council", "met", "le", "der", "el", "в", "في", "और", "এবং", "会议", "会議", "1", "2026", "-"]
+_SEPS = [" ", ", ", ". ", "\n", "، ", "। ", "。", "、", "(", ")", "\u00a0", "'", "’", ".", "·"]
 
 
 @settings(max_examples=400, deadline=None)
@@ -119,10 +130,9 @@ def test_property_random_texts_from_every_table(data):
     case = data.draw(st.sampled_from([str, str.upper, str.title, str.swapcase]))
     seps = data.draw(st.lists(st.sampled_from(_SEPS), min_size=len(parts), max_size=len(parts)))
     text = "".join(case(p) + s for p, s in zip(parts, seps, strict=True))
-    lowered, tokens = de._scan_tokens(text)
     for _kind, rx, group, table, presence in _TABLES:
         if _would_yield(rx, group, table, text):
-            assert de._any_present(lowered, tokens, presence), text
+            assert _present(text, presence), text
 
 
 def test_the_scan_reads_the_same_slice_the_regex_scans():
@@ -161,3 +171,14 @@ def test_the_month_differential_seam_still_reaches_extract(monkeypatch):
     monkeypatch.setattr(de, "_months_from", lambda lo, tk: calls.append(1) or real(lo, tk))
     de.extract_dates("on 11 September 2001", today=date(2026, 11, 25), language="en")
     assert calls
+
+
+@pytest.mark.parametrize("text", ["ΧΘΕΣ.Αθήνα σεισμός", "ΧΘΕΣ’Α ΠΡΩΙ", "ΧΤΕΣ·Α"])
+def test_greek_final_sigma_in_capitals_before_a_mark_still_dates(text, monkeypatch):
+    """The independent read's reproduction: the whole-text lower() keeps the sigma medial,
+    the loop lowers the match alone to "χθες". The pre-check must not skip it."""
+    anchor = date(2026, 11, 20)
+    got = de.extract_dates(text, today=anchor, anchor=anchor, language="el")
+    monkeypatch.setattr(de, "_any_present", lambda *_a: True)
+    assert got == de.extract_dates(text, today=anchor, anchor=anchor, language="el")
+    assert got[0], text  # a date is found, not two empty lists agreeing

@@ -496,10 +496,30 @@ def _presence_table(names) -> tuple[frozenset[str], tuple[str, ...]]:
     A name that is exactly one word-run under ``_TOKEN_RE`` is found by set intersection;
     every other name -- two words, an abbreviation with a dot, an Indic form carrying a
     combining mark the token class excludes -- goes to the substring branch, never the
-    token branch. Lowered once here, as the scan lowers the text."""
-    lowered = {n.lower() for n in names}
+    token branch. Lowered once here, as the scan lowers the text, then sigma-folded as
+    :func:`_presence_view` folds the text."""
+    lowered = {_sigma_fold(n.lower()) for n in names}
     token = frozenset(n for n in lowered if _TOKEN_RE.fullmatch(n))
     return token, tuple(sorted(lowered - token))
+
+
+def _sigma_fold(s: str) -> str:
+    """Final sigma to medial sigma. ``str.lower()`` picks the Greek final sigma from CONTEXT:
+    a capital sigma lowers to "ς" only when no cased letter follows, skipping case-ignorable
+    marks such as ' ’ . ·. So the WHOLE text lowers "ΧΘΕΣ.Αθήνα" to "χθεσ.αθήνα" while the
+    extraction loop lowers the MATCH alone to "χθες", a key it accepts. Folding both sides of
+    the pre-check removes the only context-dependent rule ``str.lower()`` applies (found by
+    the independent read of row 533; the month narrowing shares the class, recorded apart)."""
+    return s.replace("ς", "σ")
+
+
+def _presence_view(lowered: str, tokens: frozenset[str]) -> tuple[str, frozenset[str]]:
+    """The text and token set the D2 pre-checks read: :func:`_scan_tokens`' own, sigma-folded.
+    Only text holding a final sigma pays for the copy; sigma is a letter either way, so the
+    token boundaries are the same ones."""
+    if "ς" not in lowered:
+        return lowered, tokens
+    return _sigma_fold(lowered), frozenset(_sigma_fold(t) for t in tokens)
 
 
 def _any_present(lowered: str, tokens: frozenset[str], table: tuple[frozenset[str], tuple[str, ...]]) -> bool:
@@ -1277,10 +1297,13 @@ def _extract(
     # D2 (row 533): skip the weekday and relative-word scans outright when none of their
     # names occurs. Same text, same slice, same lower() as the month check above, and the
     # same reason it is exact: each loop lowers its match and skips a key its table lacks,
-    # so a name this check cannot see is a match that loop would discard. Measured on
+    # so a name this check cannot see is a match that loop would discard -- once the one
+    # context-dependent rule of lower(), the Greek final sigma, is folded on both sides
+    # (_presence_view). Measured on
     # 3,000 articles: 4.55 -> 3.69 ms per article, output digest unchanged.
-    rel_present = _any_present(_lowered, _tokens, _REL_PRESENCE)
-    wd_present = _any_present(_lowered, _tokens, _WD_PRESENCE)
+    _p_lowered, _p_tokens = _presence_view(_lowered, _tokens)
+    rel_present = _any_present(_p_lowered, _p_tokens, _REL_PRESENCE)
+    wd_present = _any_present(_p_lowered, _p_tokens, _WD_PRESENCE)
     dm_noyear = _narrowed(_DM_NOYEAR_RE, _months)
     md_noyear = _narrowed(_MD_NOYEAR_RE, _months)
     dmy = _narrowed(_DMY_RE, _months)
