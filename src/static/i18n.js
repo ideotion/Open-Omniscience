@@ -159,7 +159,9 @@
   async function init() {
     const c = current();
     document.documentElement.lang = c;
-    if (c && c !== "en") { await load(c); setDir(); } else { await loadEnPlurals(); }
+    // English does NOT wait for its plural values (row 510): first paint is never delayed by en.json, and until it
+    // arrives tf() reads exactly as before.
+    if (c && c !== "en") { await load(c); setDir(); } else { loadEnPlurals(); }
     const sel = document.getElementById(SELECT_ID);
     if (sel) { sel.value = c; sel.addEventListener("change", () => setLang(sel.value)); }
     if ("MutationObserver" in window) observer = new MutationObserver(schedule);
