@@ -163,6 +163,8 @@ def not_counted_article_ids(session: Session) -> frozenset[int]:
     """Every article an aggregate leaves out (quarantined, still queued for screening, or of a source whose delete is open),
     read once, for the DuckDB rollup builds."""
     out = quarantined_article_ids(session) | frozenset(int(i) for (i,) in session.execute(pending_ids_select()))
+    if not any_deleting(session):  # one key probe; a store without ``derived_meta`` has no delete open
+        return out
     return out | frozenset(int(i) for (i,) in session.execute(deleting_ids_select()))
 
 
