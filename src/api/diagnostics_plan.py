@@ -95,6 +95,10 @@ STATUS_CAP_REACHED = "not finished, its own time cap reached"
 SCAN_EST_S: dict[str, float] = {
     "country-code-duplicates.json": 20.0,
     "merge-diag.json": 25.5,
+    # Row 531 (R870), not a field median: its one statement read the table in row order in 2.2 s on a 3 M-row plain
+    # synthetic table here with a small cache, scaled to about 15 M rows and doubled for the encrypted file, then rounded
+    # up. Replaced by this machine's own figure once it has run.
+    "keyword-fanout.json": 30.0,
     "non-article-scan.json": 58.4,
     "card-audit.json": 60.5,
     "criteria-calibration.json": 61.8,
@@ -102,9 +106,6 @@ SCAN_EST_S: dict[str, float] = {
     "lemma-preview.json": 75.4,
     "article-length.json": 103.2,
     "keyword-growth.json": 113.3,
-    # Row 531 (R870), not a field median: 5.7 s for its weighted half on a 3 M-row plain synthetic table here, scaled to
-    # about 15 M rows and doubled for the encrypted file. Replaced by this machine's own figure once it has run.
-    "keyword-fanout.json": 60.0,
     "keyword-log-digest.json": 167.0,
     "keyword-engine.json": 231.0,
     "leads-quality.json": 275.0,  # field figure before row 18; 0.01 s from a fresh Home feed, else the producer pass

@@ -11,14 +11,16 @@ machine holds it.
 WHAT IT CARRIES (R870, counts only). For keywords grouped by ``normalized_term``: the number of terms and of rows; the
 50th, 90th and 99th percentile and the largest number of rows one term owns; and the same percentiles with each term
 weighted by its mentions (the summed ``mention_count`` of its rows, so a term read often counts for more). NEVER a term,
-an id, a language or a source: both queries return only a row count per term, grouped again into a histogram inside
+an id, a language or a source: the query returns only counts per term, grouped again into a histogram inside
 SQLite, so no term ever reaches Python.
 
-HOW IT READS. Two aggregate statements on the read session, under the statement deadline and the memory guard; nothing
-is written and the writer is never held. The first walks the term index alone; the second also reads each row's
-counter. Every keyword row is counted: there is no sample. Not read while an import runs (R870); the weighted half
-is said to be read from counters that are being reconciled when a counter deferral is open, because those counters
-lag the mentions until the drain's reconcile ends it.
+HOW IT READS. ONE aggregate statement on the read session, under a statement deadline and the memory guard; nothing is
+written and the writer is never held. It walks the table in row order (``NOT INDEXED``): through the term index each row's
+counter would be a random lookup, measured 16.4 s against 2.2 s on 3 M rows with a small cache. Inside the Diagnostics
+archive the archive's own deadline for the member governs; the Field data route sets its own. Every keyword row is
+counted: there is no sample. Not read while an import runs, nor when the import queue's state cannot be read (R870); the
+weighted figures are said to come from counters that are being reconciled when a counter deferral is open, because those
+counters lag the mentions until the drain's reconcile ends it.
 """
 
 from __future__ import annotations
@@ -37,14 +39,11 @@ _LOG = logging.getLogger(__name__)
 KEYWORD_FANOUT_SCHEMA = "oo-keyword-fanout-1"
 _PERCENTILES = (50, 90, 99)
 
-#: Rows per term, grouped again by that count: the histogram the percentiles are read from. Only counts leave SQLite.
+#: Rows per term with each term's summed mention counter, grouped again by that count: both histograms the percentiles are
+#: read from, in one walk of the table. Only counts leave SQLite.
 _HIST_SQL = text(
-    "SELECT n, COUNT(*) FROM (SELECT COUNT(*) AS n FROM keywords GROUP BY normalized_term) GROUP BY n"
-)
-#: The same, with each term's summed mention counter beside its count.
-_WEIGHTED_SQL = text(
-    "SELECT n, SUM(w) FROM (SELECT COUNT(*) AS n, SUM(COALESCE(mention_count, 0)) AS w FROM keywords "
-    "GROUP BY normalized_term) GROUP BY n"
+    "SELECT n, COUNT(*), SUM(w) FROM (SELECT COUNT(*) AS n, SUM(COALESCE(mention_count, 0)) AS w "
+    "FROM keywords NOT INDEXED GROUP BY normalized_term) GROUP BY n"
 )
 
 _METHOD = (
@@ -76,36 +75,46 @@ def _percentiles(hist: dict[int, int]) -> dict[str, int | None]:
     return out
 
 
-def _import_running() -> bool:
-    from src.backup.import_queue import get_import_queue
+def _import_running() -> bool | None:
+    """Whether an import is running; ``None`` when the queue's state cannot be read (read as "not now")."""
+    try:
+        from src.backup.import_queue import get_import_queue
 
-    return get_import_queue().status().get("state") == "running"
+        return get_import_queue().status().get("state") == "running"
+    except Exception as exc:  # noqa: BLE001 - an unreadable state is never taken as "no import"
+        log_failure(_LOG, "keyword fan-out: the import queue's state could not be read", exc)
+        return None
 
 
-def keyword_fanout(db: Session, *, import_running: bool | None = None) -> dict[str, Any]:
-    """The fan-out line (see the module docstring). A half that could not be read says why; it is never ``0``."""
+def keyword_fanout(
+    db: Session, *, import_running: bool | None = None, deadline_s: float | None = None
+) -> dict[str, Any]:
+    """The fan-out line (see the module docstring). A cut read says why; it is never ``0``.
+
+    ``deadline_s`` (the route's): this call sets its own statement deadline and reports a cut as ``not_read``. ``None``
+    (the archive's member): the caller's deadline governs and a cut is the caller's to record."""
     out: dict[str, Any] = {"schema": KEYWORD_FANOUT_SCHEMA, "method": _METHOD, "sample": "every keyword row"}
     running = _import_running() if import_running is None else import_running
+    if running is None:
+        out["not_read"] = "import_state_unknown"
+        return out
     if running:
         out["not_read"] = "import_running"
         return out
-    try:
-        with statement_deadline(db):
-            hist = {int(n): int(c) for n, c in db.execute(_HIST_SQL)}
-    except StatementTimeout as exc:
-        out["not_read"] = "memory_guard" if isinstance(exc, MemoryShort) else "statement_deadline"
-        return out
+    if deadline_s is None:
+        rows = db.execute(_HIST_SQL).all()
+    else:
+        try:
+            with statement_deadline(db, deadline_s):
+                rows = db.execute(_HIST_SQL).all()
+        except StatementTimeout as exc:
+            out["not_read"] = "memory_guard" if isinstance(exc, MemoryShort) else "statement_deadline"
+            return out
+    hist = {int(n): int(c) for n, c, _w in rows}
+    weighted = {int(n): int(w or 0) for n, _c, w in rows}
     out["terms"] = sum(hist.values())
     out["rows"] = sum(n * c for n, c in hist.items())
     out["rows_per_term"] = _percentiles(hist)
-    try:
-        with statement_deadline(db):
-            weighted = {int(n): int(w or 0) for n, w in db.execute(_WEIGHTED_SQL)}
-    except StatementTimeout as exc:
-        out["rows_per_term_by_mentions"] = {
-            "not_read": "memory_guard" if isinstance(exc, MemoryShort) else "statement_deadline"
-        }
-        return out
     out["mentions"] = sum(weighted.values())
     out["rows_per_term_by_mentions"] = _percentiles(weighted)
     try:

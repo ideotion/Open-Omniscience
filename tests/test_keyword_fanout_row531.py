@@ -57,29 +57,47 @@ def test_not_read_during_an_import(db, monkeypatch):
     assert out["not_read"] == "import_running" and "terms" not in out and "rows_per_term" not in out
 
 
-def test_a_deadline_says_so_and_is_never_a_zero(db, monkeypatch):
+def test_a_deadline_on_the_route_says_so_and_is_never_a_zero(db, monkeypatch):
     from src.database.maintenance import StatementTimeout
 
-    calls = {"n": 0}
-    real = kf.statement_deadline
-
     class _Cut:
-        def __init__(self, session):
-            self.cm = real(session)
+        def __init__(self, session, seconds=None):
+            self.seconds = seconds
 
         def __enter__(self):
-            calls["n"] += 1
-            if calls["n"] == 2:  # the weighted half
-                raise StatementTimeout("cut")
-            return self.cm.__enter__()
+            raise StatementTimeout("cut")
 
         def __exit__(self, *a):
-            return self.cm.__exit__(*a)
+            return False
 
     monkeypatch.setattr(kf, "statement_deadline", _Cut)
+    out = kf.keyword_fanout(db, import_running=False, deadline_s=1.0)
+    assert out["not_read"] == "statement_deadline"
+    assert "terms" not in out and "rows_per_term" not in out and "mentions" not in out
+
+
+def test_inside_the_archive_no_deadline_of_its_own_is_set(db, monkeypatch):
+    def _never(*_a, **_k):
+        raise AssertionError("the archive's member deadline governs; no nested deadline may replace it")
+
+    monkeypatch.setattr(kf, "statement_deadline", _never)
     out = kf.keyword_fanout(db, import_running=False)
-    assert out["terms"] == 3 and out["rows_per_term_by_mentions"] == {"not_read": "statement_deadline"}
-    assert "mentions" not in out
+    assert out["terms"] == 3
+
+
+def test_an_unreadable_import_state_is_not_read_never_taken_as_idle(db, monkeypatch):
+    import src.backup.import_queue as iq
+
+    def _boom():
+        raise RuntimeError("queue unreadable")
+
+    monkeypatch.setattr(iq, "get_import_queue", _boom)
+    out = kf.keyword_fanout(db)
+    assert out["not_read"] == "import_state_unknown" and "terms" not in out
+
+
+def test_the_statement_walks_the_table_in_row_order():
+    assert "NOT INDEXED" in str(kf._HIST_SQL)
 
 
 def test_an_empty_store_has_no_percentile_rather_than_zero(db):
