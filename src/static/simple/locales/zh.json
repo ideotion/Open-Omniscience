@@ -69,6 +69,7 @@
   "Articles read": "已读文章",
   "Computed": "计算于",
   "No article matches. Try fewer or different words.": "没有匹配的文章。请尝试更少或不同的词。",
+  "At least {n} articles": "至少 {n} 篇文章",
   "{n} articles": "{n} 篇文章",
   "showing the first {n}": "显示前 {n} 篇",
   "Open the full analysis": "打开完整分析",

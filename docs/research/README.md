@@ -76,6 +76,9 @@ statistics, data-viz)”** in [`docs/FUTURE_DEVELOPMENTS.md`](../FUTURE_DEVELOPM
   diversity** thread, distinct from the statistics threads above.
 
 ### `storage/`
+- `INDEX_SORT_MEMORY_2026-11-29.md` — the memory a CREATE INDEX over `keyword_mentions` holds under
+  `temp_store=MEMORY` (row 495): about 64 bytes a row plus the page cache, measured in fresh processes from 2M to
+  20M rows; the evidence for `bulk_build.RAM_BYTES_PER_MENTION`.
 - `STORAGE_5TB_RESEARCH_2026-07-12.md` — the **>5 TB encrypted local-corpus storage** research
   & critical review (internet-connected session, prompt authored by the 2026-07-12 planning
   session; stored verbatim). Primary-sourced findings: WAL forfeits cross-file ATTACH
