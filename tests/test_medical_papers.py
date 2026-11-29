@@ -207,4 +207,4 @@ def test_the_analysed_set_never_outgrows_what_the_opener_takes():
     js = (ROOT / "src" / "static" / "app-analysis.js").read_text(encoding="utf-8")
     opener = re.search(r"function openAnalysisForIds\(.*?ids\.slice\(0, (\d+)\)", js, re.S)
     assert opener, "openAnalysisForIds no longer slices its ids -- re-check this bound"
-    assert _PAPERS_ARTICLE_CAP <= int(opener.group(1))
+    assert int(opener.group(1)) >= _PAPERS_ARTICLE_CAP
