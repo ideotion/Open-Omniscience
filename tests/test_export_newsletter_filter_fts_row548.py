@@ -15,6 +15,8 @@ from __future__ import annotations
 import sqlite3
 from datetime import UTC, datetime
 
+import pytest
+
 from sqlalchemy.orm import sessionmaker
 
 from src.database.models import Article, Base, Source
@@ -127,23 +129,43 @@ def test_the_left_articles_are_still_found_by_the_copy_index(tmp_path):
     assert len(hits) == 1
 
 
-def test_a_copy_with_a_trigger_the_app_does_not_make_is_refused_before_any_trigger_can_run(tmp_path):
-    """The app's functions are switched on for the copy only after its schema is checked: a trigger of another name on
-    the articles table is refused, and nothing is deleted."""
-    import pytest
 
+def _traced_open(monkeypatch):
+    """Record every statement the filter's own connection runs (the trace sees each one as SQLite runs it)."""
+    from src.backup import staged_key
+
+    real = staged_key.open_staged
+    seen: list[str] = []
+
+    def _open(*a, **kw):
+        con = real(*a, **kw)
+        con.set_trace_callback(seen.append)
+        return con
+
+    monkeypatch.setattr(staged_key, "open_staged", _open)
+    return seen
+
+
+def test_a_foreign_trigger_calling_the_search_function_is_refused_before_trusted_schema_goes_on(tmp_path, monkeypatch):
+    """A trigger of a name the app does not make, calling oo_fts_norm, is refused by the schema check: trusted_schema is
+    never turned on, no DELETE runs, and nothing is deleted."""
     from src.backup.artifact import _drop_newsletter_articles
-    from src.backup.staged_key import StagedKeyError
+    from src.backup.staged_key import StagedSchemaRefused
 
     path = tmp_path / "corpus.db"
     _store(path)
     con = sqlite3.connect(str(path))
-    con.execute("CREATE TABLE seen (n INTEGER)")
-    con.execute("CREATE TRIGGER not_the_apps AFTER DELETE ON articles BEGIN INSERT INTO seen VALUES (1); END")
+    con.execute("CREATE TABLE seen (t TEXT)")
+    con.execute(
+        "CREATE TRIGGER not_the_apps AFTER DELETE ON articles BEGIN INSERT INTO seen VALUES (oo_fts_norm(old.title, 0)); END"
+    )
     con.commit()
     con.close()
-    with pytest.raises(StagedKeyError):
+    seen = _traced_open(monkeypatch)
+    with pytest.raises(StagedSchemaRefused):
         _drop_newsletter_articles(path)
+    assert not any(s.strip().upper() == "PRAGMA TRUSTED_SCHEMA = ON" for s in seen), seen
+    assert not any(s.lstrip().upper().startswith("DELETE") for s in seen), seen
     con = sqlite3.connect(str(path))
     try:
         assert con.execute("SELECT count(*) FROM articles").fetchone()[0] == 5
@@ -152,12 +174,33 @@ def test_a_copy_with_a_trigger_the_app_does_not_make_is_refused_before_any_trigg
         con.close()
 
 
-def test_only_the_export_path_switches_the_functions_on():
-    """The import path (``foreign=True``) drops the copy's triggers first and never turns trusted_schema on."""
+def test_the_export_path_turns_trusted_schema_on_right_after_the_schema_check(tmp_path, monkeypatch):
+    """On the export's own connection, the statement after the schema check's reads is the trusted_schema switch, and
+    the deletes come after it."""
+    from src.backup.artifact import _drop_newsletter_articles
+
+    path = tmp_path / "corpus.db"
+    _store(path)
+    seen = _traced_open(monkeypatch)
+    assert _drop_newsletter_articles(path) == 3
+    on = [i for i, s in enumerate(seen) if s.strip().upper() == "PRAGMA TRUSTED_SCHEMA = ON"]
+    assert len(on) == 1
+    first_delete = next(i for i, s in enumerate(seen) if s.lstrip().upper().startswith("DELETE"))
+    assert on[0] < first_delete
+    master = [i for i, s in enumerate(seen) if "sqlite_master" in s and i < on[0]]
+    assert master, "the schema check read the schema before the switch"
+
+
+def test_only_the_export_path_switches_trusted_schema_on():
+    """Source guard: the switch sits in the export path's own branch, right after the schema check, once; the import
+    path (``foreign=True``) never reaches it."""
     import inspect
 
     from src.backup import artifact
 
     src = inspect.getsource(artifact._drop_newsletter_articles)
-    check, gate, on = src.index("check_staged_schema(con)"), src.index("if not foreign:"), src.index("trusted_schema = ON")
-    assert check < gate < on
+    assert src.count("trusted_schema = ON") == 1
+    lines = [ln.strip() for ln in src.splitlines() if ln.strip() and not ln.strip().startswith("#")]
+    k = next(i for i, ln in enumerate(lines) if "trusted_schema = ON" in ln)
+    assert lines[k - 2].startswith("check_staged_schema(con)")
+    assert lines[k - 1] == "if not foreign:"
