@@ -208,7 +208,7 @@ def main_db(p):
 # Row 516 (R865 b): what is not a regular file is never opened, followed or written, and never counted as wiped: a link is removed
 # as a link (its target never touched), anything else (a FIFO, a socket, a device) is left; both are counted and make the erase
 # "may be incomplete". Counts only, no names (R806).
-nonreg = {"link": 0, "other": 0}
+nonreg = {"link": 0, "other": 0, "left": 0}   # "other": removed with its folder, never overwritten; "left": still there
 def dir_names(d, ident):   # Row 517 (R841 addendum): how many names the file has in folder d, counted through d's own handle
     if not hasattr(os, "O_DIRECTORY") or os.stat not in os.supports_dir_fd: return -1
     try: dfd = os.open(d, os.O_RDONLY | os.O_DIRECTORY | getattr(os, "O_NOFOLLOW", 0))
@@ -595,7 +595,7 @@ if wd and os.path.isdir(wd):
             done = overwrite(top, header_only(os.path.basename(top)), keyed_path(top))
             if done is False: not_overwritten += 1
             if done in ("link", "other"):   # row 516: never "wiped"; a link goes as a link, anything else stays
-                nonreg[done] += 1
+                nonreg["left" if done == "other" and only else done] += 1   # at the top of a broad folder nothing removes it
                 if done == "link":
                     try: os.remove(top)
                     except OSError: pass
@@ -795,10 +795,13 @@ if wd and os.path.isdir(wd):
     if nonreg["link"]:
         rec("link removed, its target was not touched: %d link(s) in %s were removed as links and never followed, so what they "
             "pointed to is still there; THE ERASE MAY BE INCOMPLETE" % (nonreg["link"], tok(wd)))
-    if nonreg["other"]:   # in a folder the app owns, its removal takes the name too: removed, never overwritten (R865 b)
-        rec("%s %d item(s) in %s that are not regular files (never opened or written); THE ERASE MAY BE INCOMPLETE"
-            % ("left" if only else "removed with the folder, not overwritten:", nonreg["other"], tok(wd)))
-    if gone or not_overwritten or partials or held_short or back or kept or keys_link or keys_left or pending_link or shaped_kept or hf_left or lk["left"] or lk["refused"] or lk["key"] or nonreg["link"] or nonreg["other"] or not server_gone:
+    if nonreg["left"]:   # at the top of a folder the app does not own: never removed (R865 b)
+        rec("left %d item(s) in %s that are not regular files (never opened or written); THE ERASE MAY BE INCOMPLETE"
+            % (nonreg["left"], tok(wd)))
+    if nonreg["other"]:   # inside a folder the erase removes, its removal takes the name too: removed, never overwritten (R865 b)
+        rec("removed with the folder, not overwritten: %d item(s) in %s that are not regular files (never opened or written); "
+            "THE ERASE MAY BE INCOMPLETE" % (nonreg["other"], tok(wd)))
+    if gone or not_overwritten or partials or held_short or back or kept or keys_link or keys_left or pending_link or shaped_kept or hf_left or lk["left"] or lk["refused"] or lk["key"] or nonreg["link"] or nonreg["other"] or nonreg["left"] or not server_gone:
         rec("wiped data %s (%d/%d files, %d not overwritten; THE ERASE MAY BE INCOMPLETE; %d scrub bytes)"
             % (tok(wd), wiped, seen, not_overwritten, scrubbed))
     else:
@@ -835,7 +838,7 @@ if sd and os.path.isdir(sd):
             if r == "elsewhere": sd_elsewhere += 1
             elif r in ("left", "refused", "key"): sd_linked += 1
             elif r in ("link", "other"):   # row 516: never "wiped"; a link goes as a link, anything else stays
-                nonreg[r] += 1; sd_nonreg[r] += 1
+                sd_nonreg[r] += 1
                 if r == "link":
                     try: os.remove(fp)
                     except OSError: pass
