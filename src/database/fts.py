@@ -1539,6 +1539,19 @@ MAX_CANDIDATES = _MAX_CANDIDATES
 #: the row, in the same statement (the ``article_fts_ad`` trigger): tests/test_fts_follows_deletes_row541.py.
 _QUARANTINE_GATE = " AND article_fts.rowid NOT IN (SELECT id FROM articles WHERE quarantined IS 1)"
 
+#: Row 547: the stand-in gate, for a reader who INCLUDES quarantined items. A stand-in row (a place-holder a repair wrote
+#: for a lost article, never data) is quarantined, so :data:`_QUARANTINE_GATE` already leaves it out; with quarantined
+#: items included the list still leaves it out (``main._quarantine_gate``), so the ranking query must too, or a stand-in
+#: takes a ranked place the list then hides. Read as ``stand_in`` reads the mark: a range of the unique
+#: ``idx_article_hash``, no article row read. The bounds are bound parameters.
+_STAND_IN_GATE = " AND article_fts.rowid NOT IN (SELECT id FROM articles WHERE hash >= :oo_si_lo AND hash < :oo_si_hi)"
+
+
+def _stand_in_bounds() -> dict:
+    from src.database.stand_in import ARTICLE_HASH_END, ARTICLE_HASH_PREFIX
+
+    return {"oo_si_lo": ARTICLE_HASH_PREFIX, "oo_si_hi": ARTICLE_HASH_END}
+
 
 
 def _bm25_weights() -> tuple[float, float]:
@@ -1736,6 +1749,7 @@ def search_ids(
     near_default: int = NEAR_DEFAULT,
     exact: bool = False,
     ranked: bool = True,
+    exclude_stand_ins: bool = False,
 ) -> list[int] | None:
     """Return article ids matching ``query``, ranked best-first (BM25F).
 
@@ -1747,6 +1761,10 @@ def search_ids(
     ``weights`` (title, body) OVERRIDES the env-configured default for one call — a
     thread-safe seam to A/B a weight set over a gold set (``ir_eval.bm25f_weight_ab``)
     without mutating the process-wide env. ``None`` uses the configured default.
+
+    ``exclude_stand_ins`` (row 547), for a caller that keeps quarantined articles, still drops the stand-in rows a repair
+    wrote for lost articles, as the article list does; with ``exclude_quarantined`` it changes nothing (a stand-in is
+    quarantined). It applies to the ranked query; a query of field filters alone never reaches the list through here.
 
     ``exclude_quarantined`` drops articles the app itself judged not-an-article
     (S3.2 nav-soup screening) IN SQL, so the caller's count and its rows describe
@@ -1797,7 +1815,7 @@ def search_ids(
                 expand=expand, near_default=near_default, exact=exact, neg=neg,
             )
     sql, bound = _ranked_sql(match, extra, params, weights=weights, exclude_quarantined=exclude_quarantined,
-                             limit=limit, with_score=False, ranked=ranked)
+                             limit=limit, with_score=False, ranked=ranked, exclude_stand_ins=exclude_stand_ins)
     rows = session.execute(text(sql), bound).fetchall()
     return [r[0] for r in rows]
 
@@ -1812,6 +1830,7 @@ def _ranked_sql(
     limit: int,
     with_score: bool,
     ranked: bool = True,
+    exclude_stand_ins: bool = False,
 ) -> tuple[str, dict]:
     """The ranked index query :func:`search_ids` runs, as ``(sql, params)``: the SAME statement runs on the shared file and
     on each corpus segment (R826 stage 4c), whose ``articles`` and ``article_fts`` have the shared file's schema.
@@ -1819,8 +1838,10 @@ def _ranked_sql(
     schema matches the shared file's exactly, ``idx_article_quarantined`` included (``segment_open.check_schema``), so
     the quarantine gate is answered by that index in every file."""
     wt, wb = weights if weights is not None else _bm25_weights()
-    gate = _QUARANTINE_GATE if exclude_quarantined else ""
-    # `gate` is one of the two constant fragments chosen just above -- never a
+    # A stand-in is quarantined, so the quarantine gate leaves it out already; the stand-in gate is for a reader who includes
+    # quarantined items (row 547).
+    gate = _QUARANTINE_GATE if exclude_quarantined else (_STAND_IN_GATE if exclude_stand_ins else "")
+    # `gate` is one of the three constant fragments chosen just above -- never a
     # caller-supplied value, and every value is bound. `extra` is built by field_where /
     # exact_where from module literals and bound :params only. bandit attributes B608 to
     # the first line of the concatenation, so the marker belongs HERE and not on the
@@ -1835,6 +1856,8 @@ def _ranked_sql(
         + " LIMIT :lim"
     )
     bound = {"q": match, "lim": limit, **params}
+    if gate == _STAND_IN_GATE:
+        bound.update(_stand_in_bounds())
     if ranked or with_score:
         bound.update(wt=wt, wb=wb)
     return sql, bound
