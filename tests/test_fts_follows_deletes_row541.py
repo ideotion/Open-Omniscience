@@ -150,9 +150,10 @@ def test_the_backup_copy_filter_removes_the_entries_with_the_rows(tmp_path):
     _article(db, web.id, "w1")
     db.close()
     db.get_bind().dispose()
-    # FOUND BY THIS TEST (row 541, reported to Plan): the copy's sync triggers call oo_fts_norm, which the staged open does
-    # not register, so on a store with the transforming triggers the filter raises and deletes nothing. The index stays in
-    # step either way, which is what this row needs; the export failure is its own row.
+    # EXPECTED TO CHANGE with row 548 (lane D): today the copy's sync triggers call oo_fts_norm, which the staged open does
+    # not register, so on a store with the transforming triggers the filter raises and deletes nothing. This test accepts
+    # both outcomes on purpose and checks only what row 541 needs, that the index stays in step; row 548's own test
+    # asserts the filter works.
     try:
         dropped = _drop_newsletter_articles(path)
     except sqlite3.OperationalError as exc:
