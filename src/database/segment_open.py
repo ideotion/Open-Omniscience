@@ -45,6 +45,7 @@ import re
 import sqlite3
 import stat
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -102,6 +103,9 @@ CLOSED_CACHE_KIB = 8192
 
 #: Segments open on this many threads, newest first (R826 Q4; Q4 measured 2 vCPUs).
 OPEN_THREADS = 2
+
+#: How long a close waits for readers to give their segment connections back (they are interrupted first).
+CLOSE_WAIT_S = 5.0
 
 #: The page size this app creates every encrypted segment at, declared on open so a wrong key costs one derivation.
 SEGMENT_PAGE_SIZE = 16384
@@ -191,6 +195,8 @@ def harden(con: Any, *, closed: bool) -> bool:
     con.execute("PRAGMA cell_size_check = ON")
     con.execute("PRAGMA writable_schema = OFF")
     con.execute("PRAGMA mmap_size = 0")
+    # R825: a sorter or temp table (stage 4c's sources mirror) spilled to a file would be plaintext beside an encrypted corpus.
+    con.execute("PRAGMA temp_store = MEMORY")
     if closed:
         con.execute(f"PRAGMA cache_size = -{int(CLOSED_CACHE_KIB)}")
     setconfig = getattr(con, "setconfig", None)
@@ -1112,6 +1118,17 @@ class SegmentSet:
     _lock: threading.Lock = field(default_factory=threading.Lock)
     _done: threading.Event = field(default_factory=threading.Event)
     _closed: bool = False
+    # R826 stage 4c: readers. A borrowed connection is never closed under its reader: a close, a rollover or an eviction marks
+    # it, and the last reader to give it back closes it. One reader at a time per connection (a sqlite3 connection is not
+    # safe for two statements at once from two threads).
+    # Keyed by the connection object's id, never the segment number: a segment re-opened while its old connection is still
+    # held is a second connection with a count of its own.
+    _borrowed: dict[int, int] = field(default_factory=dict)
+    _retired: dict[int, Any] = field(default_factory=dict)
+    _use: dict[int, threading.Lock] = field(default_factory=dict)
+    # A reader's per-connection helper (stage 4c: the SQLAlchemy engine over it, so its statement cache lasts), dropped with
+    # the connection.
+    _helpers: dict[int, Any] = field(default_factory=dict)
 
     @staticmethod
     def wanted(all_segments: list[Segment]) -> list[Segment]:
@@ -1145,6 +1162,7 @@ class SegmentSet:
             with self._lock:
                 self._unavailable[seg.seg_no] = "unreadable"
             return
+        warm_up(con)
         with self._lock:
             if self._closed:
                 con.close()
@@ -1154,6 +1172,92 @@ class SegmentSet:
     def connection(self, seg_no: int):
         with self._lock:
             return self._cons.get(seg_no)
+
+    def opened(self) -> list[int]:
+        """The segments open now, newest first."""
+        with self._lock:
+            return sorted(self._cons, reverse=True)
+
+    @contextlib.contextmanager
+    def borrow(self, seg_no: int):
+        """The connection to segment ``seg_no`` for one reader, or None when it is not open (closed, unavailable, still
+        opening). Held for the block: no close, rollover or eviction closes it meanwhile, and no other reader uses it at the
+        same time."""
+        con = None
+        try:
+            with self._lock:
+                found = None if self._closed else self._cons.get(seg_no)
+                if found is not None:
+                    k = id(found)
+                    self._borrowed[k] = self._borrowed.get(k, 0) + 1
+                    con = found  # counted: the finally gives it back
+                    use = self._use.setdefault(k, threading.Lock())
+            if con is None:
+                yield None
+                return
+            with use:
+                with self._lock:
+                    # Closed or evicted while this reader waited its turn: it reads nothing more from the connection.
+                    gone = self._closed or id(con) in self._retired
+                yield None if gone else con
+        finally:
+            if con is not None:
+                self._give_back(con)
+
+    def still_lent(self, con: Any) -> bool:
+        """False once the set closed or retired ``con``: a reader stops before its next statement, so a close never waits on
+        a reader that is between statements (an interrupt stops only the one that is running)."""
+        with self._lock:
+            return not self._closed and id(con) not in self._retired
+
+    def _still_held(self) -> int:
+        with self._lock:
+            return len(self._retired)
+
+    def _give_back(self, con: Any) -> None:
+        k = id(con)
+        with self._lock:
+            left = self._borrowed.get(k, 1) - 1
+            if left > 0:
+                self._borrowed[k] = left
+                return
+            self._borrowed.pop(k, None)
+            retired = self._retired.pop(k, None)
+            if retired is not None:
+                self._use.pop(k, None)
+                self._helpers.pop(k, None)
+        if retired is not None:
+            _close_quietly(retired)
+
+    def _retire_or_close(self, con: Any) -> Any:
+        """Under :attr:`_lock`: a connection leaving the set. Returns it when nobody holds it (the caller closes it, outside
+        the lock); a held one is kept for its last reader to close."""
+        k = id(con)
+        if self._borrowed.get(k):
+            self._retired[k] = con
+            return None
+        self._use.pop(k, None)
+        self._helpers.pop(k, None)
+        return con
+
+    def helper(self, con: Any, make: Any) -> Any:
+        """The helper kept for this borrowed connection, made by ``make()`` the first time; dropped when it closes."""
+        k = id(con)
+        with self._lock:
+            h = self._helpers.get(k)
+            if h is None:
+                h = self._helpers[k] = make()
+            return h
+
+    def evict(self, seg_no: int) -> None:
+        """Take segment ``seg_no`` out of the set (a rollover closed it, an erase or delete is about to touch it): closed now
+        when no reader holds it, else by its last reader."""
+        with self._lock:
+            con = self._cons.pop(seg_no, None)
+            if con is not None:
+                con = self._retire_or_close(con)
+        if con is not None:
+            _close_quietly(con)
 
     def status(self) -> dict:
         """``total`` M, ``opened`` N, ``opening`` (still trying), and each unavailable segment with its reason code. Numbers
@@ -1168,15 +1272,65 @@ class SegmentSet:
                 ],
             }
 
-    def close(self) -> None:
+    def close(self, *, wait: float = CLOSE_WAIT_S) -> int:
+        """Close every connection. One a reader holds is interrupted (its statement stops at once) and closed by that reader
+        as it gives it back; this waits up to ``wait`` seconds for that, so a lock, an erase or a restore does not run while
+        a search still holds a segment open. Returns how many were still held when the wait ended (0 normally)."""
         with self._lock:
             self._closed = True
-            cons, self._cons = list(self._cons.values()), {}
-        for con in cons:
-            try:
-                con.close()
-            except Exception as exc:  # noqa: BLE001 - closing is best effort
-                log_failure(_LOG, "a corpus segment did not close cleanly", exc, level=logging.DEBUG)
+            now: list[Any] = []
+            for con in self._cons.values():  # the guard-clause form: an interrupt cannot land on a back-edge outside the lock
+                free = self._retire_or_close(con)
+                if free is None:
+                    continue
+                now.append(free)
+            self._cons = {}
+            held = list(self._retired.values())
+        for con in now:
+            _close_quietly(con)
+        for con in held:
+            _interrupt_quietly(con)
+        deadline = time.monotonic() + max(0.0, wait)
+        while self._still_held() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        left = self._still_held()
+        if left:
+            _LOG.warning("%d corpus segment connection(s) still held by a reader after the close", left)
+        return left
+
+
+#: The read the opener makes on each segment it opened (R826 stage 4c), so the first search after an unlock does not pay
+#: for the index's first pages: a search for a term no article holds (it reads the index's structure record and the top of
+#: its term tree, then finds nothing) and the highest article id (the top of the id tree). Reads only; ``OO_SEGMENT_WARMUP=0``
+#: turns it off (the measurement in the stage's pull request compares the two).
+_WARM_UP = (
+    "SELECT rowid FROM article_fts WHERE article_fts MATCH '\"oowarmupnoterm\"' LIMIT 1",
+    "SELECT max(id) FROM articles",
+)
+
+
+def warm_up(con: Any) -> None:
+    if os.environ.get("OO_SEGMENT_WARMUP", "1").strip() == "0":
+        return
+    try:
+        for sql in _WARM_UP:
+            con.execute(sql).fetchall()
+    except Exception as exc:  # noqa: BLE001 - a warm-up that fails changes nothing: the search reads the pages itself
+        log_failure(_LOG, "a corpus segment was not warmed up", exc, level=logging.DEBUG)
+
+
+def _close_quietly(con: Any) -> None:
+    try:
+        con.close()
+    except Exception as exc:  # noqa: BLE001 - closing is best effort
+        log_failure(_LOG, "a corpus segment did not close cleanly", exc, level=logging.DEBUG)
+
+
+def _interrupt_quietly(con: Any) -> None:
+    try:
+        con.interrupt()
+    except Exception as exc:  # noqa: BLE001 - an interrupt is best effort: the reader still closes it as it gives it back
+        log_failure(_LOG, "a held corpus segment could not be interrupted", exc, level=logging.DEBUG)
 
 
 _CURRENT: SegmentSet | None = None
@@ -1189,6 +1343,12 @@ _REGISTRY_UNREAD = False
 
 #: What the status says when the registry could not be read: the number of segments is unknown, never 0 (R775).
 REGISTRY_UNREADABLE: dict[str, Any] = {"total": None, "opened": None, "opening": False, "unavailable": [], "registry": "unreadable"}
+
+
+def current_set() -> SegmentSet | None:
+    """The live set, or None (no segment registered, nothing started, or the registry unread)."""
+    with _CURRENT_LOCK:
+        return _CURRENT
 
 
 def current_status() -> dict:

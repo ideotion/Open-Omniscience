@@ -360,10 +360,10 @@ const rowLabels = (html) => [...html.matchAll(/<div class="vr"><span>([^<]*)<\/s
 async function t5() {
   await check("T-5 the app's Schedule subtab prints no Mode row", () => {
     const el = { innerHTML: "" };
-    const f = new Function("$", "window", "_actData", "esc", "fmtLocal", "fmtRelative", "_concurrencyHtml",
+    const f = new Function("$", "window", "_actData", "esc", "fmtLocal", "fmtRelative", "fmtAgo", "_concurrencyHtml",
       "_housekeepingHtml", extract(APP, "_storagePausedText") + extract(APP, "_damageHtml") + extract(APP, "_storageGuardHtml")
       + extract(APP, "_renderSchedule") + "return _renderSchedule;")(
-      (id) => (id === "sched-tm-body" ? el : null), {}, ACT, esc, (x) => x, (x) => x, () => "", () => "");
+      (id) => (id === "sched-tm-body" ? el : null), {}, ACT, esc, (x) => x, (x) => x, (x) => x, () => "", () => "");
     f();
     const labels = rowLabels(el.innerHTML);
     assert.ok(labels.includes("Current pass") && labels.includes("Last run"), "fixture: the schedule did not render");
