@@ -220,10 +220,77 @@ def test_a_date_window_is_kept_apart_from_the_corpus_wide_count(corpus):
     assert len(counts) == 2
 
 
-def test_the_end_of_a_gate_hold_moves_the_stamp():
+def _only(monkeypatch, keep: str) -> None:
+    """Freeze the gate count, the pool count and the file marks except ``keep``, so a test proves that one key alone catches
+    its writes (the library generation and the era do not move in these tests)."""
+    real = pmi_total._stamp
+    kept = {"gate": 0, "checkins": 1, "files": 4}[keep]
+
+    def frozen(engine):
+        st = real(engine)
+        return None if st is None else tuple(v if i in (kept, 2, 3) else "frozen" for i, v in enumerate(st))
+
+    monkeypatch.setattr(pmi_total, "_stamp", frozen)
+
+
+def test_the_end_of_a_gate_hold_moves_the_stamp(corpus):
+    engine, Session, counts = corpus
     from src.database.writer import write_lock
 
-    before = pmi_total._stamp()
+    before = pmi_total._stamp(engine)
     with write_lock():
-        assert pmi_total._stamp() == before  # a hold that has not ended moves nothing yet
-    assert pmi_total._stamp()[0] == before[0] + 1
+        assert pmi_total._stamp(engine)[0] == before[0]  # a hold that has not ended moves nothing yet
+    assert pmi_total._stamp(engine)[0] == before[0] + 1
+
+
+def test_a_drain_commit_under_the_gate_is_caught_by_the_gate_alone(corpus, monkeypatch):
+    """The post-import drain writes each batch inside the write gate: with the file marks and the pool count frozen, the
+    end of its hold alone makes the next call count again."""
+    engine, Session, counts = corpus
+    from src.database.writer import write_lock
+
+    _only(monkeypatch, "gate")
+    assert _total(Session) == 3
+    with write_lock(), Session() as s:
+        _add(s, 20)
+    assert _total(Session) == 4
+
+
+def test_a_write_through_the_engine_is_caught_by_the_pool_count_alone(corpus, monkeypatch):
+    engine, Session, counts = corpus
+    _only(monkeypatch, "checkins")
+    assert _total(Session) == 3
+    with engine.begin() as conn:  # no session, no gate
+        conn.execute(text("DELETE FROM keyword_mentions WHERE article_id = 2"))
+    assert _total(Session) == 2
+
+
+def test_another_programs_write_is_caught_by_the_file_marks_alone(corpus, tmp_path, monkeypatch):
+    """A raw driver connection, as a script run beside the app would hold: no gate, no pool, only the file."""
+    import sqlite3
+
+    engine, Session, counts = corpus
+    _only(monkeypatch, "files")
+    assert _total(Session) == 3
+    raw = sqlite3.connect(str(tmp_path / "c.db"))
+    try:
+        raw.execute("DELETE FROM keyword_mentions WHERE article_id = 1")
+        raw.commit()
+    finally:
+        raw.close()
+    assert _total(Session) == 2
+
+
+def test_a_file_put_in_place_of_the_library_moves_the_file_marks(corpus, tmp_path):
+    """A restore or repair swap puts another file under the library's name (it also moves the library generation, and the
+    swap's own disposal moves the era): the inode alone already tells the two apart."""
+    import os
+    import shutil
+
+    engine, Session, counts = corpus
+    before = pmi_total._file_marks(engine)
+    with engine.connect() as conn:
+        conn.exec_driver_sql("PRAGMA wal_checkpoint(TRUNCATE)")
+    shutil.copyfile(tmp_path / "c.db", tmp_path / "copy.db")
+    os.replace(tmp_path / "copy.db", tmp_path / "c.db")
+    assert pmi_total._file_marks(engine)[0] != before[0]

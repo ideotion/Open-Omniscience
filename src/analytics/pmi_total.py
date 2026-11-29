@@ -16,6 +16,8 @@ reads can have changed. A reuse needs every one of these to be unchanged since t
 * the count of pooled connections given back after a write statement (this module's own pool listener). This covers a write
   through the engine that never took the gate (start-up maintenance, ``engine.begin()``);
 * the library generation (``library_generation.current()``): a restore, repair or encrypt-in-place swap of the file;
+* the size, modification time and inode of the database file and of its ``-wal``, read with ``os.stat``: a commit by ANY
+  connection, this process's or another program's (a script run beside the app), writes one of the two;
 * this module's own era, moved by :func:`forget` (``session.dispose_engine``: every lock, unlock, restore and repair), so an
   answer is never reused across a lock and an unlock, or onto another file.
 
@@ -31,8 +33,9 @@ It is never reused, and never kept:
 * on any database that is not SQLite;
 * for a different engine than the one that produced it (compared by identity, never by ``id()``).
 
-What it does not see: a write by another program, or by a raw driver connection that bypasses the app's engine. The app holds
-the corpus lease against the first, and every raw path in src writes under ``write_lock`` or through the library swap.
+The file marks are the net under the other three: they see a write by another program or by a raw driver connection that
+bypasses the app's engine. Their one blind spot is two commits by another program inside one tick of the filesystem's
+clock that leave the ``-wal`` the same size (a log restarted from its start); the next commit of anyone moves them again.
 """
 
 from __future__ import annotations
@@ -58,7 +61,7 @@ _MAX_ENTRIES = 8
 
 @dataclass(frozen=True)
 class _Entry:
-    stamp: tuple[int, int, int, int]
+    stamp: tuple[Any, ...]
     bind: weakref.ReferenceType
     value: int
 
@@ -114,12 +117,37 @@ def forget() -> None:
         _CACHE.clear()
 
 
-def _stamp() -> tuple[int, int, int, int]:
+def _file_marks(engine: Any) -> tuple[Any, ...] | None:
+    """(size, mtime in ns, inode) of the database file and of its ``-wal``, read now: a commit by ANY connection, this
+    process's or another program's, writes one of the two and moves the mark. ``("memory",)`` for an in-memory database,
+    which no other connection can write; None (keep nothing) when the file cannot be read."""
+    import os
+
+    path = getattr(engine.url, "database", None)
+    if not path or path == ":memory:" or str(path).startswith("file::memory:"):
+        return ("memory",)
+    marks: list[Any] = []
+    for name in (str(path), str(path) + "-wal"):
+        try:
+            st = os.stat(name)
+        except FileNotFoundError:
+            marks.append(None)
+            continue
+        except OSError:
+            return None
+        marks.append((st.st_size, st.st_mtime_ns, st.st_ino))
+    return tuple(marks)
+
+
+def _stamp(engine: Any) -> tuple[Any, ...] | None:
     from src.database import library_generation
     from src.database.writer import write_gate
 
+    files = _file_marks(engine)
+    if files is None:
+        return None
     with _LOCK:
-        return (write_gate.holds_ended(), _checkins_after_write, library_generation.current(), _era)
+        return (write_gate.holds_ended(), _checkins_after_write, library_generation.current(), _era, files)
 
 
 def _reusable_here(session) -> Any:
@@ -155,8 +183,8 @@ def corpus_article_total(session, start=None, end=None) -> int:
 
     engine = _reusable_here(session)
     key = _key(start, end)
-    stamp = _stamp() if engine is not None else None
-    if engine is not None:
+    stamp = _stamp(engine) if engine is not None else None
+    if stamp is not None:
         with _LOCK:
             hit = _CACHE.get(key)
         if hit is not None and hit.stamp == stamp and hit.bind() is engine:
