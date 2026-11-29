@@ -443,6 +443,10 @@ def _rt(path, ignore_errors=False, onerror=None):   # an rmtree with no dir_fd, 
 _rt.avoids_symlink_attacks = True
 _sh.rmtree = _rt
 """
+_NO_HANDLES = """
+import os as _os
+_os.supports_dir_fd.discard(_os.unlink)   # a system without folder handles (Windows): the walk goes by path
+"""
 
 
 def test_a_walk_by_path_is_said_never_assumed(tmp_path):
@@ -450,16 +454,28 @@ def test_a_walk_by_path_is_said_never_assumed(tmp_path):
     data = _data(tmp_path)
     (data / "sub").mkdir()
     (data / "sub" / "a.bin").write_bytes(b"a" * 100)
-    text = _watch(tmp_path, {"wipe_data_dir": str(data)}, prelude=_OLD_RMTREE)
+    text = _watch(tmp_path, {"wipe_data_dir": str(data)}, prelude=_NO_HANDLES)
     assert not (data / "sub" / "a.bin").exists(), text
     assert "went by path, not by folder handle" in text, text
+
+
+def test_an_rmtree_without_dir_fd_still_walks_by_handle(tmp_path):
+    """The coordinator's carry-over from row 524: Python 3.9 and 3.10 (the system Python of macOS and Ubuntu 22.04) have no
+    rmtree dir_fd; the walk never needed it, so it goes by handle there and never says it went by path."""
+    data = _data(tmp_path)
+    (data / "sub").mkdir()
+    (data / "sub" / "a.bin").write_bytes(b"a" * 100)
+    text = _watch(tmp_path, {"wipe_data_dir": str(data)}, prelude=_OLD_RMTREE)
+    assert not data.exists(), text
+    if os.name == "posix":
+        assert "went by path" not in text, text
 
 
 def test_a_handle_walk_never_says_it_went_by_path(tmp_path):
     data = _data(tmp_path)
     (data / "a.bin").write_bytes(b"a" * 100)
     text = _watch(tmp_path, {"wipe_data_dir": str(data)})
-    if os.name == "posix" and sys.version_info >= (3, 11):
+    if os.name == "posix":
         assert "went by path" not in text, text
 
 

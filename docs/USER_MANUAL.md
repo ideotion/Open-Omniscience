@@ -1895,6 +1895,7 @@ Official **figures** are not here at all — they are data, so they live under
   | **Home-card diagnostics (.json)** | does each Home Lead open its exact corpus or a fuzzy fallback? |
   | **Date-extraction log (.json)** | date-tagging coverage |
   | **Month occupancy (.json)** | of the month names the keyword filter drops, how many were actually part of a date — the evidence for whether that filter should become date-aware |
+  | **Keyword fan-out (.json)** | how many keyword rows share one normalized term: the number of terms and of rows, then the 50th, 90th and 99th percentile and the largest number of rows one term owns, plain and with each term weighted by its mentions. Counts only, never a term; not read while an import runs; the **Field data** button saves it too |
   | **Network log (.json)** | fetch outcomes with transport-aware verdicts |
   | **Performance report / Scaling benchmark / Rollup benchmark (.json)** | timings and scaling checks |
   | **Debug bundle (.json)** | a consolidated support bundle |

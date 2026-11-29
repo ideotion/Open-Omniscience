@@ -1847,6 +1847,7 @@ Amtliche **Zahlen** stehen hier überhaupt nicht — sie sind Daten und liegen d
   | **Startkarten-Diagnose (.json)** | öffnet jede Spur auf der Startseite ihren genauen Korpus oder einen unscharfen Ersatz? |
   | **Datumsextraktions-Protokoll (.json)** | Abdeckung der Datumsmarkierung |
   | **Monatsbelegung (.json)** (Month occupancy) | von den Monatsnamen, die der Schlagwortfilter verwirft, wie viele tatsächlich Teil eines Datums waren — der Beleg dafür, ob dieser Filter datumsbewusst werden sollte |
+  | **Schlagwort-Auffächerung (.json)** (Keyword fan-out) | wie viele Schlagwortzeilen sich einen normalisierten Begriff teilen: die Zahl der Begriffe und der Zeilen, dann das 50., 90. und 99. Perzentil und die größte Zahl von Zeilen eines Begriffs, einfach und mit jedem Begriff nach seinen Erwähnungen gewichtet. Nur Zählungen, nie ein Begriff; nicht gelesen, während ein Import läuft; die Schaltfläche **Felddaten** speichert sie ebenfalls |
   | **Netzwerkprotokoll (.json)** | Abrufergebnisse mit transportbewussten Urteilen |
   | **Leistungsbericht / Skalierungs-Benchmark / Rollup-Benchmark (.json)** | Zeitmessungen und Skalierungsprüfungen |
   | **Debug-Paket (.json)** | ein zusammengefasstes Support-Paket |

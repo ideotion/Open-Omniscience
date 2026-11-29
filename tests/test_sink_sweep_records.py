@@ -103,6 +103,12 @@ NOT_RECORDS: dict[str, dict[str, int]] = {
         "pool_entry.info is kept as a name, a log call the scan cannot read": 4,
         "record.info is kept as a name, a log call the scan cannot read": 1,
     },
+    # Row 543: the pooled connection's own ``info`` dict (and its pool record's), holding two booleans: this connection ran a
+    # write statement, and it committed one. They move the PMI-total write counter; never words, and nothing is logged
+    "src/analytics/pmi_total.py": {
+        "conn.info is kept as a name, a log call the scan cannot read": 3,
+        "connection_record.info is kept as a name, a log call the scan cannot read": 1,
+    },
     "src/analytics/day_counts.py": {"session.info is kept as a name, a log call the scan cannot read": 1},  # the session's own info dict: one request's memo of the live per-day sums (R625)
     # Row 544: the DBAPI connection's own ``info`` dict, holding (schema version, bool) for the mention pair-uniqueness
     # probe of ``_corpus_keyword_rows``; an int and a bool, never words, and nothing is logged
