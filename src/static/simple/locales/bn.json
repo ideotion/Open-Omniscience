@@ -69,6 +69,7 @@
   "Articles read": "পড়া নিবন্ধ",
   "Computed": "হিসাব করা হয়েছে",
   "No article matches. Try fewer or different words.": "কোনো নিবন্ধ মেলেনি। কম বা ভিন্ন শব্দ চেষ্টা করুন।",
+  "At least {n} articles": "অন্তত {n}টি নিবন্ধ",
   "{n} articles": "{n}টি নিবন্ধ",
   "showing the first {n}": "প্রথম {n}টি দেখানো হচ্ছে",
   "Open the full analysis": "পূর্ণ বিশ্লেষণ খুলুন",

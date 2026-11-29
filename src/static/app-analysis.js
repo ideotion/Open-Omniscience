@@ -3197,9 +3197,15 @@
         // hard-coded English template on a page read in eleven other languages (N11).
         const stf = (window.OOI18N && OOI18N.tf) ? OOI18N.tf
           : ((s, v) => s.replace(/\{(\w+)\}/g, (m, k) => (v && v[k] != null ? String(v[k]) : m)));
-        $("search-meta").innerHTML = esc((data.total > data.results.length)
+        // R864 (1), row 508: a total counted among the most relevant matches only is a LOWER bound, said as one.
+        const _atLeast = data.total_exact === false;
+        const _capHover = _atLeast ? stf("Only the {n} most relevant matches are listed and sorted; the full count was not made.",
+          {n: data.candidate_cap}) : "";
+        $("search-meta").innerHTML = (_atLeast ? `<span title="${esc(_capHover)}">` : "") + esc(_atLeast
+          ? stf("At least {n} results (showing {shown})", {n: data.total, shown: data.results.length})
+          : (data.total > data.results.length)
           ? stf("{n} result(s) (showing {shown})", {n: data.total, shown: data.results.length})
-          : stf("{n} result(s)", {n: data.total}))
+          : stf("{n} result(s)", {n: data.total})) + (_atLeast ? "</span>" : "")
           // Q618: relevance is the default order for a query, and a ranked list is not a
           // sample -- so the order is stated here too, not only in the analysis window.
           + _anOrderingHtml(data.ordering) + _advDymHtml(data.did_you_mean);
@@ -4094,8 +4100,15 @@
       if (!o || !o.statement) return "";
       const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
       const dir = o.direction ? " " + t(o.direction === "asc" ? "Ascending" : "Descending") : "";
+      // R864 (3), row 508: at the cap a sort other than relevance ordered the most relevant matches only -- a
+      // visible line, never a hover, because it changes which articles the reader sees.
+      const tfx = (window.OOI18N && OOI18N.tf) ? OOI18N.tf
+        : ((tpl, v) => tpl.replace(/\{(\w+)\}/g, (_m, k) => (v && v[k] != null ? String(v[k]) : _m)));
+      const cap = o.cap_statement
+        ? `<div class="an-order-cap" data-cap="${esc(String(o.among_most_relevant || ""))}">${esc(tfx(o.cap_statement, {n: o.among_most_relevant}))}</div>`
+        : "";
       return `<div class="an-order muted" data-order-by="${esc(o.by || "")}">${esc(t(o.statement))}`
-        + (dir ? ` <span>(${esc(dir.trim())})</span>` : "") + `</div>`;
+        + (dir ? ` <span>(${esc(dir.trim())})</span>` : "") + `</div>` + cap;
     }
     // Q605 = b: OFFERED, never run. The suggested query is a button the reader may
     // press; the results beside it are the query exactly as typed. The caveat (the
