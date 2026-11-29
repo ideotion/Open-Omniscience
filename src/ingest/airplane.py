@@ -558,11 +558,16 @@ def _guarded_bind(self, address):  # type: ignore[no-untyped-def]
 
 def _datagram_rule(sock: object, address: object) -> object:
     """A datagram to ``address`` needs no connect, so no other guard point sees it (R641): while airplane mode is engaged a host NAME
-    meets the connect name rule (alias refused, ``localhost`` swapped for the literal) and any non-loopback destination is refused."""
-    if not _engaged() or address is None or _is_local_family(sock):
+    meets the connect name rule (alias refused, ``localhost`` swapped for the literal) and any non-loopback destination is refused.
+    Online, inside a guarded fetch, it meets the same target checks as a stream connect (R860): the SSRF check, failing closed on a
+    name or an unreadable host as R858 rules, and the local AI's loopback check. Both are inert outside their scope."""
+    if address is None or _is_local_family(sock):
         return address
-    address = _name_rule_for_connect(address, getattr(sock, "family", None))
-    _guard(_addr_host(address))
+    if _engaged():
+        address = _name_rule_for_connect(address, getattr(sock, "family", None))
+        _guard(_addr_host(address))
+    check_connect_target(address)
+    check_loopback_connect(address)
     return address
 
 
