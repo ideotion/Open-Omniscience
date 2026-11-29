@@ -327,3 +327,43 @@ def test_the_evidence_payload_carries_a_mac_never_the_bytes(tmp_path, monkeypatc
     assert hmac.compare_digest(bytes.fromhex(ev["mac"]), hmac.new(bytes.fromhex(ev["bind_key"]), salt, hashlib.sha256).digest())
     monkeypatch.setattr(at_rest_state, "claim_with_evidence", lambda main=None: ("looks_encrypted", "header"))
     assert "db_evidence" not in uninstall._db_evidence(str(data)), "a header alone is never evidence"
+
+
+# -- row 520 (R866 iii) ----------------------------------------------------------------------------------------------------
+_SWAP = r"""
+import os, shutil
+_real = os.walk
+def _walk(top, *a, **k):
+    for root, dirs, names in _real(top, *a, **k):
+        yield root, dirs, names
+        if os.path.basename(root) == "sub" and not os.path.islink(root):   # after the listing, the folder becomes a link
+            outside = os.environ["OO_T_OUTSIDE"]
+            shutil.rmtree(root); os.symlink(outside, root)
+os.walk = _walk
+"""
+
+
+@posix_only
+def test_a_folder_swapped_for_a_link_mid_walk_is_never_entered(tmp_path, monkeypatch):
+    from src.safety.uninstall import _WATCHER_SRC
+
+    data = _data(tmp_path)
+    (data / "sub").mkdir()
+    (data / "sub" / "a.bin").write_bytes(b"a" * 100)
+    (data / "sub" / "b.bin").write_bytes(b"b" * 100)
+    outside = tmp_path / "operator"
+    outside.mkdir()
+    (outside / "a.bin").write_bytes(b"OP" * 50)
+    (outside / "b.bin").write_bytes(b"OP" * 50)
+    monkeypatch.setenv("OO_T_OUTSIDE", str(outside))
+    # the swap happens as soon as the walk has listed sub: its files are then reached through the link by path
+    prelude = _SWAP.replace("yield root, dirs, names\n        if", "if").replace(
+        "shutil.rmtree(root); os.symlink(outside, root)", "shutil.rmtree(root); os.symlink(outside, root)\n        yield root, dirs, names")
+    dead = subprocess.Popen([sys.executable, "-c", "pass"])
+    dead.wait()
+    plan = {"wipe_data_dir": str(data), "audit_log": str(tmp_path / "audit.log")}
+    subprocess.run([sys.executable, "-c", prelude + _WATCHER_SRC, str(dead.pid), json.dumps(plan)], timeout=120, check=True,
+                   env={**os.environ, "HOME": str(tmp_path)})
+    text = (tmp_path / "audit.log").read_text(encoding="utf-8")
+    assert (outside / "a.bin").read_bytes() == b"OP" * 50 and (outside / "b.bin").read_bytes() == b"OP" * 50, "never written"
+    assert "a folder on the way had become a link" in text and "THE ERASE MAY BE INCOMPLETE" in text, text

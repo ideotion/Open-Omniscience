@@ -233,19 +233,84 @@ def dir_names(d, ident):   # Row 517 (R841 addendum): how many names the file ha
         return n
     except OSError: return -1
     finally: os.close(dfd)
+# Row 520 (R866 iii, R783/R791): every file of the walk is looked at, opened and removed by name from its folder's handle, and that
+# handle is reached from the data folder's (or the columnar store's) one name at a time with O_NOFOLLOW | O_DIRECTORY, so a folder on
+# the way swapped for a link after the walk listed it is never entered: the file is not written or removed, it is counted and the
+# result is "may be incomplete". Where the platform has no folder handles (Windows) the walk goes by path, as before.
+DIRF = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_CLOEXEC", 0)
+BY_HANDLE = (hasattr(os, "O_DIRECTORY") and os.open in os.supports_dir_fd and os.stat in os.supports_dir_fd
+             and os.unlink in os.supports_dir_fd and getattr(shutil.rmtree, "avoids_symlink_attacks", False))
+bases = {}   # a base folder (the data folder, the columnar store) -> its handle, opened once, never through a link
+parent_links = {"n": 0}
+class ParentLink(Exception): pass
+def base_of(p):
+    a = os.path.abspath(p)
+    for b in (wd, plan.get("wipe_store_dir")):
+        if not b: continue
+        ab = os.path.abspath(b)
+        if a == ab or not a.startswith(ab.rstrip(os.sep) + os.sep): continue
+        if ab not in bases:
+            try: bases[ab] = os.open(ab, DIRF)
+            except OSError: bases[ab] = None
+        return ab, bases[ab]
+    return None, None
+def at(p):   # (folder handle, name) for p, the handle the caller closes; None: no handle here (go by path); ParentLink: a link on the way
+    if not BY_HANDLE: return None
+    ab, bfd = base_of(p)
+    if bfd is None: return None
+    parts = os.path.relpath(os.path.abspath(p), ab).split(os.sep)
+    cur = os.dup(bfd)
+    try:
+        for part in parts[:-1]:
+            try: nxt = os.open(part, DIRF, dir_fd=cur)
+            except OSError as e:
+                if e.errno in (errno.ELOOP, errno.ENOTDIR, getattr(errno, "EMLINK", -1)): raise ParentLink() from None
+                raise
+            os.close(cur); cur = nxt
+        return cur, parts[-1]
+    except BaseException:
+        os.close(cur); raise
+def lstat_at(p):
+    h = at(p)
+    if h is None: return os.lstat(p)
+    try: return os.stat(h[1], dir_fd=h[0], follow_symlinks=False)
+    finally: os.close(h[0])
+def open_at(p, flags):
+    h = at(p)
+    if h is None: return os.open(p, flags)
+    try: return os.open(h[1], flags, dir_fd=h[0])
+    finally: os.close(h[0])
+def rm(p):   # removes the name p, never through a link on the way; True when it went
+    try:
+        h = at(p)
+        if h is None: os.remove(p); return True
+        try: os.unlink(h[1], dir_fd=h[0]); return True
+        finally: os.close(h[0])
+    except ParentLink: parent_links["n"] += 1; return False
+    except OSError: return False
+def rmtree_at(p):
+    try:
+        h = at(p)
+        if h is None: shutil.rmtree(p, ignore_errors=True); return
+        try: shutil.rmtree(h[1], ignore_errors=True, dir_fd=h[0])
+        finally: os.close(h[0])
+    except ParentLink: parent_links["n"] += 1
+    except (OSError, TypeError): pass
 def overwrite(p, head_only, keyed=False, own_dir=None):   # True once every byte it was to write is written and synced (R798: nothing else is "destroyed")
     # "left" / "refused": another name holds the file and it is not the app's own by what it is (R839/R840): never written
     # "link" / "other" (row 516): not a regular file, never opened or written; "elsewhere" (row 517): a salt file outside the data
     # folder with a name outside own_dir, never written
     pend = None
     try:
-        try: st = os.lstat(p)
+        try: st = lstat_at(p)
+        except ParentLink: return "parent"                             # row 520: a folder on the way is a link: never entered
         except FileNotFoundError: return True                          # gone already: nothing left to overwrite
         except OSError: unreached(p); return False                     # could not be looked at: never counted as handled
         if stat.S_ISLNK(st.st_mode): return "link"   # a link is never written through: removed as a link by the caller
         if not stat.S_ISREG(st.st_mode): return "other"   # a FIFO, a socket, a device, a junction: never opened
-        fd = os.open(p, os.O_RDWR | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOCTTY", 0)
+        try: fd = open_at(p, os.O_RDWR | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOCTTY", 0)
                      | getattr(os, "O_BINARY", 0))
+        except ParentLink: return "parent"
         try: fs = os.fstat(fd)
         except OSError: os.close(fd); return False
         if not stat.S_ISREG(fs.st_mode): os.close(fd); return "other"
@@ -345,9 +410,11 @@ def keep(p, kind):
     if os.name != "posix": return               # an open descriptor would make the unlink fail there
     if len(kept) >= MAX_KEPT: held_stat["missed"] += 1; return   # a bounded number of descriptors; the rest is "could not check"
     try:   # row 516: what is not a regular file is never opened (a FIFO or a device at a store's name holds no database)
-        if not stat.S_ISREG(os.lstat(p).st_mode): held_stat["seen"] -= 1; return
+        if not stat.S_ISREG(lstat_at(p).st_mode): held_stat["seen"] -= 1; return
+    except ParentLink: held_stat["seen"] -= 1; return   # row 520: never reached through a link; overwrite() counts it
     except OSError: pass
-    try: fd = os.open(p, os.O_RDWR | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOCTTY", 0))
+    try: fd = open_at(p, os.O_RDWR | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOCTTY", 0))
+    except ParentLink: held_stat["seen"] -= 1; return
     except FileNotFoundError: return
     except OSError: held_stat["missed"] += 1; return
     try:
@@ -615,14 +682,12 @@ if wd and os.path.isdir(wd):
             seen += 1
             done = overwrite(top, header_only(os.path.basename(top)), keyed_path(top))
             if done is False: not_overwritten += 1
+            if done == "parent": parent_links["n"] += 1; continue   # row 520: never written, never removed through the link
             if done in ("link", "other"):   # row 516: never "wiped"; a link goes as a link, anything else stays
                 nonreg["left" if done == "other" and only else done] += 1   # at the top of a broad folder nothing removes it
-                if done == "link":
-                    try: os.remove(top)
-                    except OSError: pass
+                if done == "link": rm(top)
                 continue
-            try: os.remove(top); wiped += 1
-            except OSError: pass
+            if rm(top): wiped += 1
             continue
         s2 = shape_of(rel[0], rel[1], "dir") if len(rel) == 2 and rel[0] in sh else None
         if s2 is not None and second_ok(top, s2) is not True: continue   # row 378 (R837): no longer only what its rule allows: left
@@ -638,15 +703,13 @@ if wd and os.path.isdir(wd):
                 elif k: keep(fp, k)
                 done = overwrite(fp, header_only(nm), keyed_path(fp))
                 if done is False: not_overwritten += 1
+                if done == "parent": parent_links["n"] += 1; continue   # row 520: never written, never removed through the link
                 if done in ("link", "other"):   # row 516: never "wiped"; a link goes as a link, anything else stays
                     nonreg[done] += 1
-                    if done == "link":
-                        try: os.remove(fp)
-                        except OSError: pass
+                    if done == "link": rm(fp)
                     continue
-                try: os.remove(fp); wiped += 1
-                except OSError: pass
-        if top != wd and (s2 is None or second_ok(top, s2) is True): shutil.rmtree(top, ignore_errors=True)
+                if rm(fp): wiped += 1
+        if top != wd and (s2 is None or second_ok(top, s2) is True): rmtree_at(top)
     if held_stat["seen"]:
         try: check_other_holders()
         except Exception:                     # never let the check stop the rest of the wipe or the audit log
@@ -816,13 +879,16 @@ if wd and os.path.isdir(wd):
     if nonreg["link"]:
         rec("link removed, its target was not touched: %d link(s) in %s were removed as links and never followed, so what they "
             "pointed to is still there; THE ERASE MAY BE INCOMPLETE" % (nonreg["link"], tok(wd)))
+    if parent_links["n"]:
+        rec("%d item(s) in %s were not reached because a folder on the way had become a link, which the wipe never follows: they "
+            "were not overwritten or removed; THE ERASE MAY BE INCOMPLETE" % (parent_links["n"], tok(wd)))
     if nonreg["left"]:   # at the top of a folder the app does not own: never removed (R865 b)
         rec("left %d item(s) in %s that are not regular files (never opened or written); THE ERASE MAY BE INCOMPLETE"
             % (nonreg["left"], tok(wd)))
     if nonreg["other"]:   # inside a folder the erase removes, its removal takes the name too: removed, never overwritten (R865 b)
         rec("removed with the folder, not overwritten: %d item(s) in %s that are not regular files (never opened or written); "
             "THE ERASE MAY BE INCOMPLETE" % (nonreg["other"], tok(wd)))
-    if gone or not_overwritten or partials or held_short or back or kept or keys_link or keys_left or pending_link or shaped_kept or hf_left or lk["left"] or lk["refused"] or lk["key"] or nonreg["link"] or nonreg["other"] or nonreg["left"] or not server_gone:
+    if gone or not_overwritten or partials or held_short or back or kept or keys_link or keys_left or pending_link or shaped_kept or hf_left or lk["left"] or lk["refused"] or lk["key"] or nonreg["link"] or nonreg["other"] or nonreg["left"] or parent_links["n"] or not server_gone:
         rec("wiped data %s (%d/%d files, %d not overwritten; THE ERASE MAY BE INCOMPLETE; %d scrub bytes)"
             % (tok(wd), wiped, seen, not_overwritten, scrubbed))
     else:
@@ -845,8 +911,8 @@ sd = plan.get("wipe_store_dir")
 if sd and os.path.isdir(sd):
     sd_wiped = sd_failed = sd_linked = sd_elsewhere = sd_keyed = 0; sd_nonreg = {"link": 0, "other": 0}
     def sd_ident(p):
-        try: s_ = os.lstat(p); return (s_.st_dev, s_.st_ino)
-        except OSError: return None
+        try: s_ = lstat_at(p); return (s_.st_dev, s_.st_ino)
+        except (OSError, ParentLink): return None
     for nm in ("analytics.duckdb", "analytics.duckdb.kdf", "analytics.duckdb.wal", ".oo_columnar_probe.duckdb"):
         fp = os.path.join(sd, nm)
         if there(fp):
@@ -859,14 +925,11 @@ if sd and os.path.isdir(sd):
             elif r in ("left", "refused", "key"): sd_linked += 1
             elif r in ("link", "other"):   # row 516: never "wiped"; a link goes as a link, anything else stays
                 sd_nonreg[r] += 1
-                if r == "link":
-                    try: os.remove(fp)
-                    except OSError: pass
+                if r == "link": rm(fp)
                 continue
             elif r is not True: sd_failed += 1
             if r is True and nm == DUCK_KDF and sd_ident(fp) in linked["keyed"]: sd_keyed += 1
-            try: os.remove(fp); sd_wiped += 1
-            except OSError: pass
+            if rm(fp): sd_wiped += 1
     if sd_keyed:
         rec("the columnar store %s: the salt file of the app's own also had another name in its folder and was overwritten all the "
             "same (count: %d)" % (tok(sd), sd_keyed))
