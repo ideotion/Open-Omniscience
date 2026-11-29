@@ -103,7 +103,10 @@ NOT_RECORDS: dict[str, dict[str, int]] = {
         "pool_entry.info is kept as a name, a log call the scan cannot read": 4,
         "record.info is kept as a name, a log call the scan cannot read": 1,
     },
-    "src/analytics/day_counts.py": {"session.info is kept as a name, a log call the scan cannot read": 1},  # the session's own info dict: one request's memo of the live per-day sums (R625)
+    "src/analytics/day_counts.py": {"session.info is kept as a name, a log call the scan cannot read": 1},
+    # Row 544: the DBAPI connection's own ``info`` dict, holding (schema version, bool) for the mention pair-uniqueness
+    # probe of ``_corpus_keyword_rows``; an int and a bool, never words, and nothing is logged
+    "src/analytics/queries.py": {"conn.info is kept as a name, a log call the scan cannot read": 2},  # the session's own info dict: one request's memo of the live per-day sums (R625)
     # R695: ``_deadline_stopped(exc)`` answers whether a caught error is a statement deadline's stop: an isinstance test, then the
     # driver text compared to the one fixed word ``interrupted``; it stores nothing and logs nothing, and the two callers only re-raise
     "src/analytics/watches.py": {"the caught exception 'exc' is used outside a scrubbing call": 4},
