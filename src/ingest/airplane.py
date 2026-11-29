@@ -403,7 +403,7 @@ def _guarded_create_connection(address, *args, **kwargs):  # type: ignore[no-unt
     # address handed on is unchanged: getaddrinfo picks the family, so the localhost swap is its to make.
     _name_rule_for_connect(address, None)
     _guard(_addr_host(address))
-    check_connect_target(address)
+    check_connect_target(address, name_allowed=True)  # resolved below through the guarded getaddrinfo (R858)
     check_loopback_connect(address, name_allowed=True)  # R767: the numeric answers are checked again at connect()
     return _orig_create_connection(address, *args, **kwargs)
 
