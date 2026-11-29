@@ -230,3 +230,16 @@ def test_instant_title_search_leaves_the_source_out():
 
     assert "_deleting_sources_sql()" in inspect.getsource(fts_title)
     assert qs._DELETING_SOURCES_SQL == fts_title._deleting_sources_sql()
+
+
+def test_the_exact_count_of_a_capped_search_is_taken_after_the_gated_resolve():
+    # Row 509's count (count_all=True) returns the resolve's length: the deletion gate rides in that resolve's filters,
+    # so a source with a delete open is out of the exact total as it is out of the list.
+    import inspect
+
+    from src.api import main
+
+    src = inspect.getsource(main._query_articles)
+    resolve = src.index("resolve_rows(\n            session, id_q, fts_ids, _q_gate, [*filters, *_dgate]")
+    counted = src.index("return [], len(id_rows)")
+    assert resolve < counted
