@@ -905,7 +905,15 @@ def ingest_source(
     # Row 526 (R869): a validator stored over entries this pass did not get would turn the next pass into a 304, and those entries
     # would not be asked for until the feed changed (the Stop path above keeps the old validator for the same reason). A host-answered
     # entry failure (an HTTP 404, a page that is not HTML) is the entry's own answer and changes nothing here.
-    held = deferred_entries + unanswered_entries > 0
+    # An entry that keeps getting no answer is held for HELD_NO_ANSWER_PASSES passes in a row at most: a failure the text alone
+    # cannot tell from a passing one (a TLS refusal, a port that always refuses, a robots.txt redirect that is blocked) would
+    # otherwise freeze the validators for as long as the entry stays in the feed. After that the validator is stored, as
+    # before row 526, and the entry comes back with the feed's next change.
+    if unanswered_entries and _trailing_no_answer(session, source.id) + 1 > HELD_NO_ANSWER_PASSES:
+        unanswered_held = 0
+    else:
+        unanswered_held = unanswered_entries
+    held = deferred_entries + unanswered_held > 0
     _record_feed_state(session, source.id, feed_resp, keep_validators=held)
     if after_failure:
         # The first READ after a run of failures (row 454): the failures' climb ends here, so a quiet 200 starts the
@@ -921,9 +929,15 @@ def ingest_source(
         # again sooner than before; the feed was read just now, so the network was up (row 454's condition).
         _update_feed_backoff(session, source.id, reset=False)
     elif deferred_entries:
-        # Only Crawl-delay deferrals (R869): the feed is not quiet, so the de-churn count does not advance; it is not rushed either,
-        # since the host's own Crawl-delay (persisted by the fetcher) still paces every entry. The back-off is left as it was.
-        pass
+        # Crawl-delay deferrals and no answer missing (R869): the feed is not quiet, so the de-churn count does not advance, and the
+        # host's own Crawl-delay (persisted by the fetcher) still paces every entry. Not rushed either: once DEFERRAL_ONLY_PASSES
+        # passes in a row fetched nothing but deferrals (this one included), the quiet back-off advances again, so a host whose
+        # Crawl-delay outlasts every pass is not re-read in full more often than before. The kept validators still bring the entries
+        # once the host lets us; any entry fetched or stored breaks the run.
+        if outcome_history.is_deferral_only(outcome_history.entry_counts(tally)) and (
+            _trailing_deferral_only(session, source.id) + 1 >= DEFERRAL_ONLY_PASSES
+        ):
+            _update_feed_backoff(session, source.id, reset=False)
     else:
         _update_feed_backoff(session, source.id, reset=False)
     _record_outcomes(session, source.id, "read", outcome_history.entry_counts(tally))
@@ -1100,9 +1114,45 @@ _ROBOTS_UNREACHABLE = "could not be determined (unreachable)"
 _ENTRY_NO_ANSWER_REASONS = frozenset({"dns", "connect"})
 
 
+#: Row 526 (R869): consecutive deferral-only passes after which the quiet back-off advances again.
+DEFERRAL_ONLY_PASSES = 3
+#: Row 526: consecutive passes with entries that got no answer for which the feed's old validators are kept.
+HELD_NO_ANSWER_PASSES = 3
+
+
+def _trailing_no_answer(session: Session, source_id: int) -> int:
+    """The feed's recorded run of passes with a no-answer entry before this one (:func:`outcome_history.trailing_no_answer`).
+    Best-effort: an unreadable row reads as 0."""
+    try:
+        state = session.get(FeedFetchState, source_id)
+        return outcome_history.trailing_no_answer(state.recent_outcomes) if state is not None else 0
+    except Exception as exc:  # noqa: BLE001 - bookkeeping is auxiliary, never fatal
+        log_failure(logging.getLogger(__name__), "reading the feed's no-answer run failed", exc, level=logging.DEBUG)
+        return 0
+
+
+def _trailing_deferral_only(session: Session, source_id: int) -> int:
+    """The feed's recorded run of deferral-only passes before this one (:func:`outcome_history.trailing_deferral_only`).
+    Best-effort: an unreadable row reads as 0, which leaves the back-off as it was."""
+    try:
+        state = session.get(FeedFetchState, source_id)
+        return outcome_history.trailing_deferral_only(state.recent_outcomes) if state is not None else 0
+    except Exception as exc:  # noqa: BLE001 - bookkeeping is auxiliary, never fatal
+        log_failure(logging.getLogger(__name__), "reading the feed's deferral run failed", exc, level=logging.DEBUG)
+        return 0
+
+
+#: A ``connect`` failure that is a certificate refusal: the same answer on every pass, never a held entry (row 526).
+_TLS_REFUSAL_MARKERS = ("SSLError", "CERTIFICATE_VERIFY_FAILED", "SSLCertVerificationError")
+
+
 def _entry_unanswered(detail: str | None, *, since: int | None) -> bool:
-    """Whether a feed entry's fetch failure got no answer (row 526): ``dns`` or ``connect``. Pure; never raises."""
-    return _failure_reason(detail or "", since=since) in _ENTRY_NO_ANSWER_REASONS
+    """Whether a feed entry's fetch failure got no answer (row 526): ``dns`` or ``connect``, not a TLS refusal. Pure; never
+    raises."""
+    text = detail or ""
+    if any(m in text for m in _TLS_REFUSAL_MARKERS):
+        return False
+    return _failure_reason(text, since=since) in _ENTRY_NO_ANSWER_REASONS
 
 
 def feed_check_was_read(state: FeedFetchState | Row | None) -> bool:

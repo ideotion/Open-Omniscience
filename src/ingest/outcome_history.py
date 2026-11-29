@@ -28,6 +28,7 @@ writes it reads as unreadable (:func:`parse` returns ``None``), never as zero pa
 from __future__ import annotations
 
 import json
+from collections.abc import Sequence
 from typing import Any
 
 #: How many of a feed's most recent checked passes are kept (see the module docstring for why 8).
@@ -93,6 +94,50 @@ def entry_counts(tally: dict) -> list[int]:
         "off_site": _int(tally, "off_site_entries"),
     }
     return [counts[k] for k in ENTRY_OUTCOMES]
+
+
+#: Row 526 (R869): the entry outcomes that are NOT a fetch of the entry: a deferral (nothing asked), a duplicate (found stored
+#: before any request) and an off-site entry (never asked for). A pass whose only fetch-free outcomes are these, with at least one
+#: deferral, is a deferral-only pass.
+_NOT_FETCHED = frozenset({"deferred", "duplicate", "off_site"})
+
+
+def is_deferral_only(counts: Sequence[int | None]) -> bool:
+    """Whether one pass's entry counts (:data:`ENTRY_OUTCOMES` order) were deferrals only: at least one Crawl-delay deferral
+    and no entry fetched or stored. Pure."""
+    by = dict(zip(ENTRY_OUTCOMES, counts, strict=False))
+    return bool(by.get("deferred")) and not any(n for k, n in by.items() if k not in _NOT_FETCHED)
+
+
+def _no_answer(counts: Sequence[int | None]) -> bool:
+    by = dict(zip(ENTRY_OUTCOMES, counts, strict=False))
+    return bool(by.get("http_none") or by.get("robots"))
+
+
+def trailing_no_answer(raw: Any) -> int:
+    """How many of the newest recorded passes in a row were READ with at least one entry that named no HTTP status or met an
+    unreadable robots.txt (``http_none`` or ``robots``; row 526). Pure."""
+    passes = parse(raw) or []
+    read = FEED_OUTCOMES.index("read")
+    n = 0
+    for p in reversed(passes):
+        if p[0] != read or not _no_answer(p[1:]):
+            break
+        n += 1
+    return n
+
+
+def trailing_deferral_only(raw: Any) -> int:
+    """How many of the newest recorded passes in a row were READ with deferral-only entries (row 526); ``0`` when the newest
+    was not, or nothing readable is stored. Pure."""
+    passes = parse(raw) or []
+    read = FEED_OUTCOMES.index("read")
+    n = 0
+    for p in reversed(passes):
+        if p[0] != read or not is_deferral_only(p[1:]):
+            break
+        n += 1
+    return n
 
 
 def feed_outcome_of_status(status: int) -> str:

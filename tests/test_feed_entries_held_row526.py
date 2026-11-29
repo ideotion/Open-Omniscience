@@ -276,3 +276,125 @@ def test_an_outlet_stopped_inside_a_step_that_raised_keeps_its_place(monkeypatch
     assert "sources_failed" not in result  # a Stop is not the outlet's outcome: not counted as a failure either
     session.expire_all()
     assert stopped.last_crawled_at is None  # a Stop is the person's setting: the outlet keeps the front of the rotation
+
+
+# --------------------------------------------------------------------------- #
+# Deferral-only passes: not rushed (three in a row advance the quiet back-off), and recorded as deferrals
+# --------------------------------------------------------------------------- #
+
+
+def _deferral_pass(db, src):
+    st = _state(db, src)
+    st.skip_until = None  # the next pass is due now; the test reads how the pass moved the back-off
+    db.commit()
+    return ingest_source(db, src, fetcher=_Fetcher({"https://feed.example/a": _deferred, "https://feed.example/b": _deferred},
+                                                   etag='"new"'))
+
+
+def test_three_deferral_only_passes_in_a_row_advance_the_quiet_backoff(db):
+    from src.ingest import outcome_history
+
+    src = _source(db, unchanged=0)
+    _deferral_pass(db, src)
+    _deferral_pass(db, src)
+    st = _state(db, src)
+    assert st.consecutive_unchanged == 0 and st.skip_until is None  # two in a row: left as it was
+    _deferral_pass(db, src)
+    st = _state(db, src)
+    assert st.consecutive_unchanged == 1 and st.skip_until is not None  # the third advances it
+    _deferral_pass(db, src)
+    assert _state(db, src).consecutive_unchanged == 2  # and every one after it, while the run lasts
+    assert _state(db, src).etag == '"old"'  # the validators stay kept throughout
+    # Each pass is recorded as the feed READ with its entries DEFERRED, the export's own reason, never quiet or failed.
+    passes = outcome_history.parse(_state(db, src).recent_outcomes)
+    deferred_at = 1 + outcome_history.ENTRY_OUTCOMES.index("deferred")
+    assert [p[0] for p in passes] == [outcome_history.FEED_OUTCOMES.index("read")] * 4
+    assert all(p[deferred_at] == 2 for p in passes)
+    assert outcome_history.main_outcome(_state(db, src).recent_outcomes) == "deferred"
+
+
+def test_an_entry_stored_or_fetched_breaks_the_deferral_run(db):
+    """A pass that fetched an entry (here a 404) is not deferral-only: the run starts again, and two more deferral-only passes
+    leave the back-off where it was."""
+    src = _source(db, unchanged=0)
+    _deferral_pass(db, src)
+    _deferral_pass(db, src)
+    st = _state(db, src)
+    st.skip_until = None
+    db.commit()
+    ingest_source(db, src, fetcher=_Fetcher({"https://feed.example/a": _deferred, "https://feed.example/b": _http_404},
+                                            etag='"new"'))
+    _deferral_pass(db, src)
+    _deferral_pass(db, src)
+    assert _state(db, src).consecutive_unchanged == 0
+    _deferral_pass(db, src)
+    assert _state(db, src).consecutive_unchanged == 1
+
+
+def test_trailing_deferral_only_counts_only_the_newest_run():
+    from src.ingest import outcome_history as oh
+
+    deferred = [0] * len(oh.ENTRY_OUTCOMES)
+    deferred[oh.ENTRY_OUTCOMES.index("deferred")] = 3
+    stored = list(deferred)
+    stored[oh.ENTRY_OUTCOMES.index("stored")] = 1
+    raw = oh.appended(None, "read", deferred)
+    raw = oh.appended(raw, "read", stored)
+    raw = oh.appended(raw, "read", deferred)
+    raw = oh.appended(raw, "read", deferred)
+    assert oh.trailing_deferral_only(raw) == 2
+    assert oh.trailing_deferral_only(oh.appended(raw, "not_modified")) == 0
+    assert oh.trailing_deferral_only(None) == 0
+
+
+def _tls_refused(url: str) -> FetchFailed:
+    return FetchFailed(f"request error for {url}: HTTPSConnectionPool(host='x', port=443): Max retries exceeded "
+                       "(Caused by SSLError(SSLCertVerificationError(1, '[SSL: CERTIFICATE_VERIFY_FAILED]')))")
+
+
+def test_a_certificate_refusal_does_not_hold_the_validators(db):
+    """Classified ``connect`` by its words, but the same refusal every pass: never held."""
+    src = _source(db)
+    ingest_source(db, src, fetcher=_Fetcher({"https://feed.example/a": _tls_refused, "https://feed.example/b": _tls_refused},
+                                            etag='"new"'))
+    assert _state(db, src).etag == '"new"'
+
+
+def test_no_answer_entries_hold_the_validators_for_three_passes_at_most(db):
+    """A failure the words cannot tell from a passing one would otherwise freeze the validators: held three passes in a row,
+    stored on the fourth (as before row 526), so the entry comes back with the feed's next change."""
+    src = _source(db)
+    entries = {"https://feed.example/a": _unanswered, "https://feed.example/b": _unanswered}
+    for _ in range(3):
+        st = _state(db, src)
+        st.skip_until = None
+        db.commit()
+        ingest_source(db, src, fetcher=_Fetcher(entries, etag='"new"'))
+        assert _state(db, src).etag == '"old"'
+    st = _state(db, src)
+    st.skip_until = None
+    db.commit()
+    ingest_source(db, src, fetcher=_Fetcher(entries, etag='"new"'))
+    assert _state(db, src).etag == '"new"'
+
+
+def test_the_unreachable_robots_words_are_the_fetchers_own():
+    """``_ROBOTS_UNREACHABLE`` is matched against the refusal's text: pinned to what the real fetcher writes when the robots.txt
+    read gets no answer, so a change of wording there cannot silently switch the hold off."""
+    import requests
+
+    from src.ingest import EthicalFetcher
+    from src.ingest.pipeline import _ROBOTS_UNREACHABLE
+    from src.monitoring.secret_scrub import record_text
+
+    class _NoAnswer:
+        headers: dict = {}
+
+        def get(self, url, **_kw):
+            raise requests.ConnectionError("no answer")
+
+    fetcher = EthicalFetcher(min_interval_s=0.0, retry_backoff_s=0.0, session=_NoAnswer())
+    with pytest.raises(RobotsUnavailable) as caught:
+        fetcher.fetch("https://unreachable.example/a", require_html=True)
+    assert caught.value.cause == "unreachable"
+    assert _ROBOTS_UNREACHABLE in record_text(caught.value, typed=False)
