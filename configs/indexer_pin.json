@@ -1,6 +1,6 @@
 {
   "version": 3,
-  "digest": "62acd67c45797541c7d8fc1ba4d69d080204a6b86e66bcee2b60010262b34649",
+  "digest": "46799f82b495230e666c79606eb6682adb8d6186fb38a0bee4f67dea800bbd31",
   "log": [
     {
       "version": 1,
@@ -169,6 +169,12 @@
       "digest": "62acd67c45797541c7d8fc1ba4d69d080204a6b86e66bcee2b60010262b34649",
       "kind": "same",
       "note": "Row 462 adds an outcome counter in extract.py (a thread-local label read by lock_stats, never by the extraction) and a new function detect_any_language in langdetect.py that index_article never calls; detect_language and every row index_article writes are unchanged"
+    },
+    {
+      "version": 3,
+      "digest": "46799f82b495230e666c79606eb6682adb8d6186fb38a0bee4f67dea800bbd31",
+      "kind": "same",
+      "note": "Row 533: three output-identical speed cuts. The n-gram drop test is taken once per token instead of once per window, lemma_key takes the opt-out the caller already read, and the month-narrowing regex cache holds 8192 entries instead of 256. Each is a pure function of the same inputs, and the output digest over a 3,000-article slice is unchanged."
     }
   ]
 }

@@ -36,7 +36,7 @@ from pathlib import Path
 
 import yaml
 
-from src.analytics.lemma import extraction_lemma, extraction_lemma_enabled
+from src.analytics.lemma import extraction_lemma_enabled, lemmatize
 from src.analytics.managed import normalize_lang
 from src.analytics.segmentation import segment
 from src.services.stopwords import stopwords_manager
@@ -639,6 +639,7 @@ def lemma_key(
     stop: frozenset[str],
     segmented: bool,
     code_filter: bool,
+    enabled: bool | None = None,
 ) -> str:
     """The key a single-token TERM is filed under once lemmatised (Q416 = a).
 
@@ -653,7 +654,10 @@ def lemma_key(
     before lemmatisation existed. If the two ever computed the key differently, the
     fold job would file old mentions under one keyword and new articles would keep
     filing the same word under another, which is the split the job exists to remove.
-    The opt-out (``OO_EXTRACT_LEMMA``) is the caller's to check, not this function's.
+    The opt-out (``OO_EXTRACT_LEMMA``) is read here unless the caller passes ``enabled``:
+    extraction has already read it once for the article, and reading the environment
+    again for every token measured -0.25 ms per article (row 533). ``enabled=False``
+    returns ``word`` unchanged, exactly as the opt-out always did.
 
     ONE PASS IS A FIXED POINT (M10, the delegated click-through of 2026-09-26). The
     lemmatiser's own answer is not always one: pt ``cooperativas`` -> ``cooperativa`` ->
@@ -677,10 +681,12 @@ def lemma_key(
     following merges them both into the one key a second pass leaves alone. Every value
     this returns is its own key, which is what makes a re-run of the fold a no-op.
     """
+    if enabled is None:
+        enabled = extraction_lemma_enabled()
     key = word
     seen = {word}
     for _ in range(_LEMMA_CHAIN_MAX):
-        lem = extraction_lemma(key, language, kind="term")
+        lem = lemmatize(key, language) if enabled else key
         if lem == key:
             return key
         if (
@@ -917,7 +923,9 @@ class BaselineExtractor:
         def _key_for(word: str) -> str:
             if not lemma_on:
                 return word
-            return lemma_key(word, language, stop=stop, segmented=segmented, code_filter=code_filter)
+            return lemma_key(
+                word, language, stop=stop, segmented=segmented, code_filter=code_filter, enabled=True
+            )
 
         # Unigrams (content words only). Drop digit-heavy CODE tokens (A-10C, a1b2 —
         # see _is_code_token) and glued <digits><token> fragments (1h15 -> h15), which
@@ -932,20 +940,24 @@ class BaselineExtractor:
             _record(_key_for(word), off, surface=word)
         # Bigrams / trigrams over the raw token stream, dropping ones bounded by
         # stopwords so phrases stay meaningful ("prime minister", not "of the").
+        # Drop a phrase if ANY token is a stopword, too short/numeric, or a code token,
+        # so fillers/codes don't leak inside n-grams. The test is a pure function of the
+        # token, so it is taken ONCE per token here rather than once per window it falls
+        # in (up to five: two bigrams, three trigrams). Row 533 measured -0.40 ms per
+        # article on a 3,000-article slice, with the output digest unchanged.
+        drop = [
+            w in stop
+            or len(w) < _term_floor(w, segmented)
+            or w.isdigit()
+            or (code_filter and _is_code_token_shape(w))
+            for w, _ in toks
+        ]
         for size in (2, 3):
             for k in range(len(toks) - size + 1):
+                if True in drop[k : k + size]:
+                    continue
                 window = toks[k : k + size]
                 words = [w for w, _ in window]
-                # Drop a phrase if ANY token is a stopword, too short/numeric, or a
-                # code token, so fillers/codes don't leak inside n-grams.
-                if any(
-                    w in stop
-                    or len(w) < _term_floor(w, segmented)
-                    or w.isdigit()
-                    or (code_filter and _is_code_token_shape(w))
-                    for w in words
-                ):
-                    continue
                 # Drop a repeated-token n-gram ("share share", "now now now") — a chrome/CTA
                 # artifact of duplicated button/label text, never a real phrase (field 2026-07-14).
                 if len(set(words)) == 1:
