@@ -29,6 +29,7 @@ dependency-injected so tests never delete anything.
 
 from __future__ import annotations
 
+import contextlib
 import inspect
 import json
 import logging
@@ -56,8 +57,16 @@ AUDIT_LOG = Path.home() / ".open-omniscience-uninstall.log"
 # absolute paths + flags — the detached process computes NO paths itself (so it can only
 # ever remove exactly what plan_uninstall decided in-process).
 _WATCHER_SRC = r"""
-import os, re, sys, json, time, shutil, datetime, stat, struct, tempfile, errno
+import os, re, sys, json, time, shutil, datetime, stat, struct, tempfile, errno, hmac, hashlib
 pid = int(sys.argv[1]); plan = json.loads(sys.argv[2])
+plan.pop("db_evidence", None)               # row 519: never taken from the command line
+if plan.get("evidence_on_stdin"):           # read once, held in memory only; anything unreadable is no evidence
+    try:
+        _sec = json.loads(sys.stdin.read(65536) or "{}")
+        if isinstance(_sec, dict) and isinstance(_sec.get("db_evidence"), dict): plan["db_evidence"] = _sec["db_evidence"]
+    except Exception: pass
+    try: sys.stdin.close()
+    except Exception: pass
 os.chdir(os.path.expanduser("~"))          # never sit inside a folder we may delete
 __PID_PROBE__
 for _ in range(240):                        # wait <=120s for the server to exit, then go
@@ -203,6 +212,17 @@ def uncapped(p):   # R797 (a): key material and the logs that hold copies of the
 # stopped (plan "db_evidence", R820), lets the last line say "salt pages destroyed"; a name or a place never does.
 SQLITE_MAGIC = b"SQLite format 3\x00"
 db_seen = {}
+def ev_ident():   # the main database's (device, inode) the app's evidence names, or None
+    ev = plan.get("db_evidence")
+    i = tuple(ev.get("ident") or ()) if isinstance(ev, dict) else ()
+    return i if len(i) == 2 and all(type(x) is int for x in i) else None
+def ev_binds(hd):   # Row 519 (R866 ii): the 16 bytes read through the writing handle match the app's binding (R828 form), else no claim
+    ev = plan.get("db_evidence")
+    try:
+        key, mac = bytes.fromhex(ev["bind_key"]), bytes.fromhex(ev["mac"])
+    except (TypeError, KeyError, ValueError, AttributeError): return False
+    if len(key) != 32 or len(mac) != 32 or len(hd) != 16: return False
+    return hmac.compare_digest(mac, hmac.new(key, hd, hashlib.sha256).digest())
 def main_db(p):
     return bool(plan.get("main_db_name")) and at_top(p) and os.path.basename(p) == plan.get("main_db_name")
 # Row 516 (R865 b): what is not a regular file is never opened, followed or written, and never counted as wiped: a link is removed
@@ -222,19 +242,113 @@ def dir_names(d, ident):   # Row 517 (R841 addendum): how many names the file ha
         return n
     except OSError: return -1
     finally: os.close(dfd)
+# Row 520 (R866 iii, R783/R791): every file of the walk is looked at, opened and removed by name from its folder's handle, and that
+# handle is reached from the data folder's (or the columnar store's) one name at a time with O_NOFOLLOW | O_DIRECTORY, so a folder on
+# the way swapped for a link after the walk listed it is never entered: the file is not written or removed, it is counted and the
+# result is "may be incomplete". Where the platform has no folder handles (Windows) the walk goes by path, as before.
+DIRF = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_CLOEXEC", 0)
+def _rmtree_takes_dir_fd():   # Python 3.11+: an older rmtree has no dir_fd, and the walk then goes by path as before (security reads)
+    try:
+        import inspect
+        return "dir_fd" in inspect.signature(shutil.rmtree).parameters
+    except Exception: return False
+BY_HANDLE = (hasattr(os, "O_DIRECTORY") and os.open in os.supports_dir_fd and os.stat in os.supports_dir_fd
+             and os.unlink in os.supports_dir_fd and getattr(shutil.rmtree, "avoids_symlink_attacks", False)
+             and _rmtree_takes_dir_fd())
+bases = {}   # a base folder (the data folder, the columnar store) -> its handle, opened once, never through a link
+parent_links = {"n": 0}
+rm_failed = {"n": 0}   # names the walk could not remove (never "wiped"): the result is "may be incomplete"
+class ParentLink(Exception): pass
+def base_of(p):
+    a = os.path.abspath(p)
+    for b in (wd, plan.get("wipe_store_dir")):
+        if not b: continue
+        ab = os.path.abspath(b)
+        if a == ab or not a.startswith(ab.rstrip(os.sep) + os.sep): continue
+        if ab not in bases:
+            # the folder the plan named, as it resolves now (a data folder set up as a link to another drive is the operator's
+            # choice), opened by its real path and checked to be the very folder the name leads to; if it cannot be, nothing
+            # under it is reached by path instead: each file is counted as not reached (security reads of row 520)
+            try:
+                bfd = os.open(os.path.realpath(ab), DIRF)
+                try: same = os.path.samestat(os.fstat(bfd), os.stat(ab))
+                except OSError: same = False
+                if not same: os.close(bfd); bfd = None
+            except OSError: bfd = None
+            bases[ab] = bfd
+        return ab, bases[ab]
+    return None, None
+def at(p):   # (folder handle, name) for p, the handle the caller closes; None: no handle here (go by path); ParentLink: a link on the way
+    if not BY_HANDLE: return None
+    ab, bfd = base_of(p)
+    if ab is None: return None   # outside both folders: as before
+    if bfd is None: raise ParentLink()   # its folder could not be held: never reached by path instead
+    parts = os.path.relpath(os.path.abspath(p), ab).split(os.sep)
+    cur = os.dup(bfd)
+    try:
+        for part in parts[:-1]:
+            try: nxt = os.open(part, DIRF, dir_fd=cur)
+            except OSError as e:
+                if e.errno in (errno.ELOOP, errno.ENOTDIR, getattr(errno, "EMLINK", -1)): raise ParentLink() from None
+                raise
+            os.close(cur); cur = nxt
+        return cur, parts[-1]
+    except BaseException:
+        os.close(cur); raise
+def lstat_at(p):
+    h = at(p)
+    if h is None: return os.lstat(p)
+    try: return os.stat(h[1], dir_fd=h[0], follow_symlinks=False)
+    finally: os.close(h[0])
+def open_at(p, flags):
+    h = at(p)
+    if h is None: return os.open(p, flags)
+    try: return os.open(h[1], flags, dir_fd=h[0])
+    finally: os.close(h[0])
+def rm(p):   # removes the name p, never through a link on the way; True when it went
+    try:
+        h = at(p)
+        if h is None: os.remove(p); return True
+        try: os.unlink(h[1], dir_fd=h[0]); return True
+        finally: os.close(h[0])
+    except ParentLink: parent_links["n"] += 1; return False
+    except FileNotFoundError: return False   # gone already: nothing of it left to remove, and not counted as wiped here
+    except OSError: rm_failed["n"] += 1; return False
+def rmtree_at(p):
+    try:
+        h = at(p)
+        if h is None:
+            shutil.rmtree(p, ignore_errors=True)
+            if os.path.lexists(p): rm_failed["n"] += 1
+            return
+        try:
+            shutil.rmtree(h[1], ignore_errors=True, dir_fd=h[0])
+            # rmtree's own errors are ignored: whether the name is gone is looked up afterwards, through the same handle
+            try: os.stat(h[1], dir_fd=h[0], follow_symlinks=False); rm_failed["n"] += 1
+            except FileNotFoundError: pass
+        finally: os.close(h[0])
+    except ParentLink: parent_links["n"] += 1
+    except FileNotFoundError: pass
+    except (OSError, TypeError): rm_failed["n"] += 1
 def overwrite(p, head_only, keyed=False, own_dir=None):   # True once every byte it was to write is written and synced (R798: nothing else is "destroyed")
     # "left" / "refused": another name holds the file and it is not the app's own by what it is (R839/R840): never written
     # "link" / "other" (row 516): not a regular file, never opened or written; "elsewhere" (row 517): a salt file outside the data
     # folder with a name outside own_dir, never written
     pend = None
     try:
-        try: st = os.lstat(p)
-        except FileNotFoundError: return True                          # gone already: nothing left to overwrite
+        try: st = lstat_at(p)
+        except ParentLink: return "parent"                             # row 520: a folder on the way is a link: never entered
+        except FileNotFoundError:
+            # gone already: nothing left to overwrite -- unless the name is still there by path, when the held folder and the
+            # folder the name leads to have parted: never reached (security reads of row 520)
+            if BY_HANDLE and base_of(p)[0] is not None and os.path.lexists(p): return "parent"
+            return True
         except OSError: unreached(p); return False                     # could not be looked at: never counted as handled
         if stat.S_ISLNK(st.st_mode): return "link"   # a link is never written through: removed as a link by the caller
         if not stat.S_ISREG(st.st_mode): return "other"   # a FIFO, a socket, a device, a junction: never opened
-        fd = os.open(p, os.O_RDWR | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOCTTY", 0)
+        try: fd = open_at(p, os.O_RDWR | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOCTTY", 0)
                      | getattr(os, "O_BINARY", 0))
+        except ParentLink: return "parent"
         try: fs = os.fstat(fd)
         except OSError: os.close(fd); return False
         if not stat.S_ISREG(fs.st_mode): os.close(fd); return "other"
@@ -246,10 +360,16 @@ def overwrite(p, head_only, keyed=False, own_dir=None):   # True once every byte
             except OSError: os.close(fd); return False
             plain = hd == SQLITE_MAGIC
             if plain: head_only = False   # rewritten whole, as the panic erase does (R815)
-            if main_db(p): db_seen[(fs.st_dev, fs.st_ino)] = "plain" if plain else ("other" if len(hd) == 16 else "short")
+            if main_db(p):   # the 16 bytes are only compared here, never kept (R828)
+                db_seen[(fs.st_dev, fs.st_ino)] = "plain" if plain else (("bound" if ev_binds(hd) else "other") if len(hd) == 16 else "short")
         if fs.st_nlink != 1:   # R810 (1): a count that cannot be read (0) counts as more than one
             ident = (fs.st_dev, fs.st_ino)
             if plain: keyed = False   # no salt page: nothing makes it the app's own whatever its other name (R840)
+            # Row 518 (R866 i): the main database with another name is the app's own only when the app's evidence names this very
+            # file (its device and inode, and its 16 bytes under the binding); else nothing is written through the name, and it
+            # is said as a copy that may hold articles and its salt
+            if keyed and main_db(p) and not (ident == ev_ident() and db_seen.get(ident) == "bound"):
+                os.close(fd); linked["refused"].add(ident); return "refused"
             if keyed and own_dir is not None:   # row 517 (R865 c): every name of the salt file in its own folder, or no write
                 on = dir_names(own_dir, ident)
                 try: same = os.fstat(fd).st_nlink == fs.st_nlink
@@ -328,9 +448,11 @@ def keep(p, kind):
     if os.name != "posix": return               # an open descriptor would make the unlink fail there
     if len(kept) >= MAX_KEPT: held_stat["missed"] += 1; return   # a bounded number of descriptors; the rest is "could not check"
     try:   # row 516: what is not a regular file is never opened (a FIFO or a device at a store's name holds no database)
-        if not stat.S_ISREG(os.lstat(p).st_mode): held_stat["seen"] -= 1; return
+        if not stat.S_ISREG(lstat_at(p).st_mode): held_stat["seen"] -= 1; return
+    except ParentLink: held_stat["seen"] -= 1; return   # row 520: never reached through a link; overwrite() counts it
     except OSError: pass
-    try: fd = os.open(p, os.O_RDWR | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOCTTY", 0))
+    try: fd = open_at(p, os.O_RDWR | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOCTTY", 0))
+    except ParentLink: held_stat["seen"] -= 1; return
     except FileNotFoundError: return
     except OSError: held_stat["missed"] += 1; return
     try:
@@ -342,6 +464,10 @@ def keep(p, kind):
         os.close(fd); held_stat["missed"] += 1; return
     if st.st_nlink != 1 and not keyed_path(p):   # R839 (security read of row 438): another name holds it; the late rewrite never reaches it
         os.close(fd); return
+    if st.st_nlink != 1 and main_db(p):   # row 518: the main database with another name is kept only when the evidence names it
+        try: hd = os.read(fd, 16) if os.lseek(fd, 0, os.SEEK_SET) == 0 else b""
+        except OSError: hd = b""
+        if (st.st_dev, st.st_ino) != ev_ident() or not ev_binds(hd): os.close(fd); return
     kept.append((fd, kind, st.st_size + GROWTH))
 def flock(kind, start, length):
     if LAYOUT == "hhqqi": return struct.pack(LAYOUT, kind, 0, start, length, 0)
@@ -603,14 +729,12 @@ if wd and os.path.isdir(wd):
             seen += 1
             done = overwrite(top, header_only(os.path.basename(top)), keyed_path(top))
             if done is False: not_overwritten += 1
+            if done == "parent": parent_links["n"] += 1; continue   # row 520: never written, never removed through the link
             if done in ("link", "other"):   # row 516: never "wiped"; a link goes as a link, anything else stays
                 nonreg["left" if done == "other" and only else done] += 1   # at the top of a broad folder nothing removes it
-                if done == "link":
-                    try: os.remove(top)
-                    except OSError: pass
+                if done == "link": rm(top)
                 continue
-            try: os.remove(top); wiped += 1
-            except OSError: pass
+            if rm(top): wiped += 1
             continue
         s2 = shape_of(rel[0], rel[1], "dir") if len(rel) == 2 and rel[0] in sh else None
         if s2 is not None and second_ok(top, s2) is not True: continue   # row 378 (R837): no longer only what its rule allows: left
@@ -626,15 +750,13 @@ if wd and os.path.isdir(wd):
                 elif k: keep(fp, k)
                 done = overwrite(fp, header_only(nm), keyed_path(fp))
                 if done is False: not_overwritten += 1
+                if done == "parent": parent_links["n"] += 1; continue   # row 520: never written, never removed through the link
                 if done in ("link", "other"):   # row 516: never "wiped"; a link goes as a link, anything else stays
                     nonreg[done] += 1
-                    if done == "link":
-                        try: os.remove(fp)
-                        except OSError: pass
+                    if done == "link": rm(fp)
                     continue
-                try: os.remove(fp); wiped += 1
-                except OSError: pass
-        if top != wd and (s2 is None or second_ok(top, s2) is True): shutil.rmtree(top, ignore_errors=True)
+                if rm(fp): wiped += 1
+        if top != wd and (s2 is None or second_ok(top, s2) is True): rmtree_at(top)
     if held_stat["seen"]:
         try: check_other_holders()
         except Exception:                     # never let the check stop the rest of the wipe or the audit log
@@ -762,7 +884,9 @@ if wd and os.path.isdir(wd):
                     rec("kept the data folder %s because it holds items the app did not create (count: %d) (in its keys folder); "
                         "the app's own files in it were wiped" % (tok(wd), left))
             shaped_note()
-    else:
+    elif not (BY_HANDLE and bases.get(os.path.abspath(wd), 0) is None):
+        # a data folder whose handle could not be held had nothing under it written; its files are not removed by path either,
+        # so they are what the log says, "not overwritten or removed" (security reads of row 520)
         shutil.rmtree(wd, ignore_errors=True)
     removed_now = not only and not there(wd)   # R802: measured right after the wipe's own removal
     gone = list(dict.fromkeys(unlisted_dirs))
@@ -804,23 +928,30 @@ if wd and os.path.isdir(wd):
     if nonreg["link"]:
         rec("link removed, its target was not touched: %d link(s) in %s were removed as links and never followed, so what they "
             "pointed to is still there; THE ERASE MAY BE INCOMPLETE" % (nonreg["link"], tok(wd)))
+    if not BY_HANDLE:   # said, never assumed (security reads of row 520): the handle walk needs folder handles and Python 3.11+
+        rec("the wipe of %s went by path, not by folder handle (this system or its Python cannot remove a folder by handle): a "
+            "folder swapped for a link while it ran would have been followed" % tok(wd))
+    if parent_links["n"]:
+        rec("%d item(s) in %s were not reached because a folder on the way had become a link, which the wipe never follows, or "
+            "could not be held open: they were not overwritten or removed; THE ERASE MAY BE INCOMPLETE" % (parent_links["n"], tok(wd)))
+    if rm_failed["n"]:
+        rec("%d item(s) in %s could not be removed after the wipe reached them; THE ERASE MAY BE INCOMPLETE" % (rm_failed["n"], tok(wd)))
     if nonreg["left"]:   # at the top of a folder the app does not own: never removed (R865 b)
         rec("left %d item(s) in %s that are not regular files (never opened or written); THE ERASE MAY BE INCOMPLETE"
             % (nonreg["left"], tok(wd)))
     if nonreg["other"]:   # inside a folder the erase removes, its removal takes the name too: removed, never overwritten (R865 b)
         rec("removed with the folder, not overwritten: %d item(s) in %s that are not regular files (never opened or written); "
             "THE ERASE MAY BE INCOMPLETE" % (nonreg["other"], tok(wd)))
-    if gone or not_overwritten or partials or held_short or back or kept or keys_link or keys_left or pending_link or shaped_kept or hf_left or lk["left"] or lk["refused"] or lk["key"] or nonreg["link"] or nonreg["other"] or nonreg["left"] or not server_gone:
+    if gone or not_overwritten or partials or held_short or back or kept or keys_link or keys_left or pending_link or shaped_kept or hf_left or lk["left"] or lk["refused"] or lk["key"] or nonreg["link"] or nonreg["other"] or nonreg["left"] or parent_links["n"] or rm_failed["n"] or not server_gone:
         rec("wiped data %s (%d/%d files, %d not overwritten; THE ERASE MAY BE INCOMPLETE; %d scrub bytes)"
             % (tok(wd), wiped, seen, not_overwritten, scrubbed))
     else:
         # Row 515 (R865 a): "salt pages destroyed" only under R820's evidence: the record the app read names this very file (its
         # device and inode, plan "db_evidence") AND the handle that overwrote it read a header that is not SQLite's. SQLite's
         # own header: "overwritten" (R815, rewritten whole). Anything else (no evidence, another file, not reached): undetermined.
-        ev = plan.get("db_evidence") or {}
-        ev_id = tuple(ev.get("ident") or ()) if isinstance(ev, dict) else ()
+        ev_id = ev_ident()
         seen_ = {i: v for i, v in db_seen.items() if i in linked["written"]}
-        if len(ev_id) == 2 and seen_.get(ev_id) == "other" and len(seen_) == 1:
+        if ev_id is not None and seen_.get(ev_id) == "bound" and len(seen_) == 1:   # row 519: identity AND the 16-byte binding
             what = "crypto-erase: DB salt pages destroyed"
         elif seen_ and all(v == "plain" for v in seen_.values()):
             what = "overwritten"
@@ -834,8 +965,8 @@ sd = plan.get("wipe_store_dir")
 if sd and os.path.isdir(sd):
     sd_wiped = sd_failed = sd_linked = sd_elsewhere = sd_keyed = 0; sd_nonreg = {"link": 0, "other": 0}
     def sd_ident(p):
-        try: s_ = os.lstat(p); return (s_.st_dev, s_.st_ino)
-        except OSError: return None
+        try: s_ = lstat_at(p); return (s_.st_dev, s_.st_ino)
+        except (OSError, ParentLink): return None
     for nm in ("analytics.duckdb", "analytics.duckdb.kdf", "analytics.duckdb.wal", ".oo_columnar_probe.duckdb"):
         fp = os.path.join(sd, nm)
         if there(fp):
@@ -848,14 +979,12 @@ if sd and os.path.isdir(sd):
             elif r in ("left", "refused", "key"): sd_linked += 1
             elif r in ("link", "other"):   # row 516: never "wiped"; a link goes as a link, anything else stays
                 sd_nonreg[r] += 1
-                if r == "link":
-                    try: os.remove(fp)
-                    except OSError: pass
+                if r == "link": rm(fp)
                 continue
             elif r is not True: sd_failed += 1
             if r is True and nm == DUCK_KDF and sd_ident(fp) in linked["keyed"]: sd_keyed += 1
-            try: os.remove(fp); sd_wiped += 1
-            except OSError: pass
+            if rm(fp): sd_wiped += 1
+            elif r is True: sd_failed += 1   # overwritten, but its name is still there: never "wiped" (security reads of row 520)
     if sd_keyed:
         rec("the columnar store %s: the salt file of the app's own also had another name in its folder and was overwritten all the "
             "same (count: %d)" % (tok(sd), sd_keyed))
@@ -1243,8 +1372,14 @@ def _default_spawn(plan: dict, server_pid: int) -> None:
         "shaped_spec": _shaped_spec(plan.get("data_scope")),  # row 378 (R836): the shaped folders, judged entry by entry
         "hf_token_files": list(_hf_token_files()),  # row 378: wiped first, with the key material
         "audit_log": plan.get("audit_log"),
-        **(_db_evidence(plan["wipe_data_dir"]) if plan.get("wipe_data_dir") else {}),   # row 515: what the last line may say
     }
+    # Row 515: what the last line may say. Row 519 (R866 08:33Z): the evidence (with its per-erase key and MAC) never rides in the
+    # command line, which other local processes can read for the watcher's whole life: it goes over the watcher's stdin, read
+    # once and held in memory only; the name of the main database stays in the payload.
+    ev = _db_evidence(plan["wipe_data_dir"]) if plan.get("wipe_data_dir") else {}
+    secret = {"db_evidence": ev.pop("db_evidence")} if "db_evidence" in ev else {}
+    payload.update(ev)
+    payload["evidence_on_stdin"] = True
     if "__PID_PROBE__" in _WATCHER_SRC:
         # Without the probe the watcher cannot wait for the server, and erasing while the server still writes is the one outcome
         # this must never have: nothing is started, nothing is erased, and the caller reports the failure.
@@ -1252,12 +1387,22 @@ def _default_spawn(plan: dict, server_pid: int) -> None:
     # The watcher outlives the app and has no use for the passphrase: it is not handed the server's copy (``child_env``).
     from src.llm.model_store import child_env
 
-    subprocess.Popen(
+    proc = subprocess.Popen(
         [_system_python(), "-c", _WATCHER_SRC, str(server_pid), json.dumps(payload)],
-        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
         start_new_session=True,           # detach: surviving our own shutdown
         env=child_env(),
     )
+    pipe = getattr(proc, "stdin", None)
+    try:   # a few hundred bytes: the pipe's buffer takes them at once, and the watcher reads them before it waits for the server
+        if pipe is not None:
+            pipe.write(json.dumps(secret).encode("ascii"))
+    except OSError:
+        pass   # a watcher that cannot read it has no evidence, and says it could not determine the encryption
+    finally:
+        if pipe is not None:
+            with contextlib.suppress(OSError):
+                pipe.close()
 
 
 def _default_arm_shutdown(delay: float = 2.0) -> None:
@@ -1338,11 +1483,19 @@ def _db_evidence(wipe_dir: str | Path | None) -> dict:
         if dbr.parent != wd or not dbr.is_file():
             return out
         out["main_db_name"] = dbr.name
-        before = at_rest_state._identity(Path(db))
+        before = at_rest_state._mark(Path(db))   # (device, inode, 16 bytes) from one descriptor, never an open and close (R789)
         claim, ev = at_rest_state.claim_with_evidence(Path(db))
-        after = at_rest_state._identity(Path(db))
+        after = at_rest_state._mark(Path(db))
         if claim == "encrypted" and ev in ("key", "record") and before is not None and before == after:
-            out["db_evidence"] = {"ident": [before[0], before[1]]}
+            # Row 519 (R866 ii): the 16 bytes (the salt) never leave this process: the watcher gets a MAC of them under a key made
+            # for this erase alone (R828's form), and matches the file it overwrites to it, so a reused inode is never taken for it
+            import hashlib
+            import hmac
+            import secrets
+
+            key = secrets.token_bytes(32)
+            out["db_evidence"] = {"ident": [before[0], before[1]], "bind_key": key.hex(),
+                                  "mac": hmac.new(key, before[2][:16], hashlib.sha256).hexdigest()}
     except Exception:  # noqa: BLE001 - no reading means no claim
         return {}
     return out

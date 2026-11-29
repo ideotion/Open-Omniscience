@@ -3169,6 +3169,44 @@
         + `<span class="approx-mark" aria-label="${esc(t("tentative translation"))}">≈</span> ${esc(tt.title)}</div>`;
     }
     let _searchSeq = 0;            // the latest doSearch call: an older answer is dropped
+    let _countCtl = null;          // R864 (2), row 509: the exact count in flight for the shown list, aborted by a new search
+    // R864 (2), row 509: the list said "At least N" (the cap was reached); ask for the exact figure in a second request,
+    // off the page's path. It is aborted when the query changes; if it fails the lower bound stays, said as not made.
+    async function _fillExactTotal(p, shown, seq) {
+      const stf = (window.OOI18N && OOI18N.tf) ? OOI18N.tf
+        : ((s, v) => s.replace(/\{(\w+)\}/g, (m, k) => (v && v[k] != null ? String(v[k]) : m)));
+      const q = new URLSearchParams(p);
+      for (const k of ["limit", "offset", "sort_by", "sort_dir"]) q.delete(k);
+      const ctl = new AbortController();
+      _countCtl = ctl;
+      let d = null;
+      try {
+        d = await api("/api/articles/count?" + q.toString(), {signal: ctl.signal});
+      } catch (e) {
+        if (ctl.signal.aborted) return;   // a newer search took over: nothing to say about this one
+      }
+      if (seq !== _searchSeq || ctl.signal.aborted) return;
+      _countCtl = null;
+      const tot = $("search-total"), state = $("search-count-state");
+      if (d && d.total_exact === true && typeof d.total === "number") {
+        // Exact now: the lower bound and its "the full count was not made" hover both go.
+        if (tot) {
+          tot.removeAttribute("title");
+          tot.textContent = (d.total > shown)
+            ? stf("{n} result(s) (showing {shown})", {n: d.total, shown})
+            : stf("{n} result(s)", {n: d.total});
+        }
+        if (state) state.remove();
+      } else if (state) {
+        state.textContent = " · " + stf("the full count could not be made");
+        // Why, in the hover, from keys the Home feed already says its own stops with. A count over segment files has
+        // no reason line yet (lane S's stage makes that count).
+        const tt = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((x) => x);
+        const why = d && d.reason === "timeout" ? tt("it ran out of time")
+          : d && d.reason === "memory" ? tt("the machine was short of memory") : "";
+        if (why) state.title = why;
+      }
+    }
     let _searchSpawnDue = false;   // a reader's own search waits to spawn its analysis
     // opts.refresh: a background re-list (an ingest finishing, a restore). It redraws the
     // list and spawns nothing, so it can neither open an analysis nor switch away from
@@ -3176,6 +3214,7 @@
     async function doSearch(opts) {
       const refresh = !!(opts && opts.refresh);
       const seq = ++_searchSeq;
+      if (_countCtl) { _countCtl.abort(); _countCtl = null; }
       if (!refresh) _searchSpawnDue = true;
       const seed = _searchSeed();
       // Through _articleQuery like every other /api/articles caller. The Search tab never
@@ -3204,14 +3243,17 @@
         const _atLeast = data.total_exact === false;
         const _capHover = _atLeast ? stf("Only the {n} most relevant matches are listed and sorted; the full count was not made.",
           {n: data.candidate_cap}) : "";
-        $("search-meta").innerHTML = (_atLeast ? `<span title="${esc(_capHover)}">` : "") + esc(_atLeast
+        $("search-meta").innerHTML = (_atLeast ? `<span id="search-total" title="${esc(_capHover)}">` : "") + esc(_atLeast
           ? stf("At least {n} results (showing {shown})", {n: data.total, shown: data.results.length})
           : (data.total > data.results.length)
           ? stf("{n} result(s) (showing {shown})", {n: data.total, shown: data.results.length})
           : stf("{n} result(s)", {n: data.total})) + (_atLeast ? "</span>" : "")
+          // R864 (2), row 509: the exact count follows in a second request; until it answers, say so.
+          + (_atLeast ? `<span id="search-count-state" class="muted"> · ${esc(stf("counting all…"))}</span>` : "")
           // Q618: relevance is the default order for a query, and a ranked list is not a
           // sample -- so the order is stated here too, not only in the analysis window.
           + _anOrderingHtml(data.ordering) + _advDymHtml(data.did_you_mean);
+        if (_atLeast) _fillExactTotal(p, data.results.length, seq);   // not awaited: the list never waits for it
         // Row 178: when the words name exactly one Wikidata item, the count line offers its dossier.
         if (typeof dossierSearchHint === "function") {
           dossierSearchHint(p.get("query") || "", $("search-meta"), () => seq === _searchSeq);

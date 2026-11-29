@@ -22,7 +22,7 @@ posix_only = pytest.mark.skipif(os.name != "posix", reason="links, FIFOs and har
 _MAGIC = b"SQLite format 3\x00"
 
 
-def _watch(tmp_path: Path, plan: dict) -> str:
+def _watch(tmp_path: Path, plan: dict, prelude: str = "") -> str:
     from src.safety.uninstall import _WATCHER_SRC
 
     dead = subprocess.Popen([sys.executable, "-c", "pass"])
@@ -31,7 +31,11 @@ def _watch(tmp_path: Path, plan: dict) -> str:
     home.mkdir(parents=True, exist_ok=True)
     env = {**os.environ, "HOME": str(home), "USERPROFILE": str(home)}
     plan = {"audit_log": str(tmp_path / "audit.log"), **plan}
-    subprocess.run([sys.executable, "-c", _WATCHER_SRC, str(dead.pid), json.dumps(plan)], timeout=120, check=True, env=env)
+    # row 519: the evidence goes over stdin, as _default_spawn sends it, never in the command line
+    secret = {"db_evidence": plan.pop("db_evidence")} if "db_evidence" in plan else {}
+    plan["evidence_on_stdin"] = True
+    subprocess.run([sys.executable, "-c", prelude + _WATCHER_SRC, str(dead.pid), json.dumps(plan)], timeout=120, check=True, env=env,
+                   input=json.dumps(secret).encode("ascii"))
     return (tmp_path / "audit.log").read_text(encoding="utf-8")
 
 
@@ -46,6 +50,16 @@ def _ident(p: Path) -> list[int]:
     return [st.st_dev, st.st_ino]
 
 
+def _ev(p: Path, head: bytes | None = None) -> dict:
+    """The app's evidence for the file at p as _db_evidence makes it (row 519): its identity and a MAC of its 16 bytes."""
+    import hashlib
+    import hmac
+
+    key = os.urandom(32)
+    head = p.read_bytes()[:16] if head is None else head
+    return {"ident": _ident(p), "bind_key": key.hex(), "mac": hmac.new(key, head, hashlib.sha256).hexdigest()}
+
+
 # -- row 515 ---------------------------------------------------------------------------------------------------------------
 
 
@@ -53,7 +67,7 @@ def test_destroyed_only_with_the_record_naming_the_very_file(tmp_path):
     data = _data(tmp_path)
     db = data / "open_omniscience.db"
     db.write_bytes(os.urandom(16) + b"E" * 8176)
-    text = _watch(tmp_path, {"wipe_data_dir": str(data), "main_db_name": db.name, "db_evidence": {"ident": _ident(db)}})
+    text = _watch(tmp_path, {"wipe_data_dir": str(data), "main_db_name": db.name, "db_evidence": _ev(db)})
     assert "crypto-erase: DB salt pages destroyed" in text, text
     assert "INCOMPLETE" not in text and not db.exists(), text
 
@@ -72,7 +86,7 @@ def test_evidence_for_another_file_is_never_taken(tmp_path):
     db.write_bytes(os.urandom(16) + b"E" * 8176)
     other = tmp_path / "other.bin"
     other.write_bytes(b"x")
-    text = _watch(tmp_path, {"wipe_data_dir": str(data), "main_db_name": db.name, "db_evidence": {"ident": _ident(other)}})
+    text = _watch(tmp_path, {"wipe_data_dir": str(data), "main_db_name": db.name, "db_evidence": _ev(other)})
     assert "salt pages destroyed" not in text and "encryption could not be determined" in text, text
 
 
@@ -82,7 +96,7 @@ def test_a_plaintext_header_is_overwritten_whole_never_destroyed(tmp_path):
     body = _MAGIC + b"secret-article-text " * 2000
     db.write_bytes(body)
     # the record cannot vouch for a plaintext file: even a matching identity never makes it "destroyed"
-    text = _watch(tmp_path, {"wipe_data_dir": str(data), "main_db_name": db.name, "db_evidence": {"ident": _ident(db)}})
+    text = _watch(tmp_path, {"wipe_data_dir": str(data), "main_db_name": db.name, "db_evidence": _ev(db)})
     assert "salt pages destroyed" not in text, text
     assert "files, overwritten; " in text and "could not be determined" not in text, text
     assert not db.exists()
@@ -245,3 +259,227 @@ def test_a_broad_folder_with_the_database_deeper_gets_the_neutral_limit(tmp_path
     monkeypatch.setattr("src.api.unlock.main_db_path", lambda **k: deeper / "x.db")
     assert uninstall._overwrite_note(str(data), broad=True) == uninstall.OVERWRITE_LIMIT_DATA_FOLDER
     assert uninstall._overwrite_note(str(data), broad=False) != uninstall.OVERWRITE_LIMIT_DATA_FOLDER
+
+
+# -- rows 518 and 519 (R866 i, ii) -----------------------------------------------------------------------------------------
+
+
+def test_a_reused_identity_without_the_binding_is_never_destroyed(tmp_path):
+    """Row 519: the identity matches, the 16 bytes do not (a new file on a reused inode): no claim, the overwrite still runs."""
+    data = _data(tmp_path)
+    db = data / "open_omniscience.db"
+    db.write_bytes(os.urandom(16) + b"E" * 8176)
+    text = _watch(tmp_path, {"wipe_data_dir": str(data), "main_db_name": db.name, "db_evidence": _ev(db, head=os.urandom(16))})
+    assert "salt pages destroyed" not in text and "overwritten; encryption could not be determined" in text, text
+    assert not db.exists()
+
+
+def test_a_damaged_binding_is_no_claim(tmp_path):
+    data = _data(tmp_path)
+    db = data / "open_omniscience.db"
+    db.write_bytes(os.urandom(16) + b"E" * 8176)
+    ev = {**_ev(db), "mac": "zz" * 32}
+    text = _watch(tmp_path, {"wipe_data_dir": str(data), "main_db_name": db.name, "db_evidence": ev})
+    assert "salt pages destroyed" not in text and "encryption could not be determined" in text, text
+
+
+@posix_only
+def test_a_main_database_name_linked_to_an_operator_file_is_never_written(tmp_path):
+    """Row 518: with another name and no evidence naming it, nothing is written through the name; its own name goes."""
+    data = _data(tmp_path)
+    victim = tmp_path / "operator-photo.jpg"
+    body = b"\xff\xd8\xff\xe0" + b"J" * 8188
+    victim.write_bytes(body)
+    os.link(victim, data / "open_omniscience.db")
+    text = _watch(tmp_path, {"wipe_data_dir": str(data), "main_db_name": "open_omniscience.db"})
+    assert victim.read_bytes() == body, "never written through the other name"
+    assert not (data / "open_omniscience.db").exists()
+    assert "copies that may hold articles and the salt of their key were left" in text, text
+    assert "THE ERASE" in text and "salt pages destroyed" not in text, text
+
+
+@posix_only
+def test_the_main_database_with_another_name_is_written_when_the_evidence_names_it(tmp_path):
+    data = _data(tmp_path)
+    db = data / "open_omniscience.db"
+    db.write_bytes(os.urandom(16) + b"E" * 8176)
+    twin = tmp_path / "twin.db"
+    os.link(db, twin)
+    head = twin.read_bytes()[:16]
+    text = _watch(tmp_path, {"wipe_data_dir": str(data), "main_db_name": db.name, "db_evidence": _ev(db)})
+    assert twin.read_bytes()[:16] != head, "page 1 overwritten through both names"
+    assert "overwritten all the same (count: 1)" in text, text
+
+
+def test_the_evidence_payload_carries_a_mac_never_the_bytes(tmp_path, monkeypatch):
+    import hashlib
+    import hmac
+
+    from src.database import at_rest_state
+    from src.safety import uninstall
+
+    data = _data(tmp_path)
+    db = data / "open_omniscience.db"
+    salt = os.urandom(16)
+    db.write_bytes(salt + b"E" * 4080)
+    monkeypatch.setattr("src.api.unlock.main_db_path", lambda **k: db)
+    monkeypatch.setattr(at_rest_state, "claim_with_evidence", lambda main=None: ("encrypted", "record"))
+    out = uninstall._db_evidence(str(data))
+    ev = out["db_evidence"]
+    assert ev["ident"] == _ident(db)
+    assert salt.hex() not in json.dumps(out) and salt.hex()[:8] not in json.dumps(out)
+    assert hmac.compare_digest(bytes.fromhex(ev["mac"]), hmac.new(bytes.fromhex(ev["bind_key"]), salt, hashlib.sha256).digest())
+    monkeypatch.setattr(at_rest_state, "claim_with_evidence", lambda main=None: ("looks_encrypted", "header"))
+    assert "db_evidence" not in uninstall._db_evidence(str(data)), "a header alone is never evidence"
+
+
+# -- row 520 (R866 iii) ----------------------------------------------------------------------------------------------------
+_SWAP = r"""
+import os, shutil
+_real = os.walk
+def _walk(top, *a, **k):
+    for root, dirs, names in _real(top, *a, **k):
+        yield root, dirs, names
+        if os.path.basename(root) == "sub" and not os.path.islink(root):   # after the listing, the folder becomes a link
+            outside = os.environ["OO_T_OUTSIDE"]
+            shutil.rmtree(root); os.symlink(outside, root)
+os.walk = _walk
+"""
+
+
+@posix_only
+def test_a_folder_swapped_for_a_link_mid_walk_is_never_entered(tmp_path, monkeypatch):
+    from src.safety.uninstall import _WATCHER_SRC
+
+    data = _data(tmp_path)
+    (data / "sub").mkdir()
+    (data / "sub" / "a.bin").write_bytes(b"a" * 100)
+    (data / "sub" / "b.bin").write_bytes(b"b" * 100)
+    outside = tmp_path / "operator"
+    outside.mkdir()
+    (outside / "a.bin").write_bytes(b"OP" * 50)
+    (outside / "b.bin").write_bytes(b"OP" * 50)
+    monkeypatch.setenv("OO_T_OUTSIDE", str(outside))
+    # the swap happens as soon as the walk has listed sub: its files are then reached through the link by path
+    prelude = _SWAP.replace("yield root, dirs, names\n        if", "if").replace(
+        "shutil.rmtree(root); os.symlink(outside, root)", "shutil.rmtree(root); os.symlink(outside, root)\n        yield root, dirs, names")
+    dead = subprocess.Popen([sys.executable, "-c", "pass"])
+    dead.wait()
+    plan = {"wipe_data_dir": str(data), "audit_log": str(tmp_path / "audit.log")}
+    subprocess.run([sys.executable, "-c", prelude + _WATCHER_SRC, str(dead.pid), json.dumps(plan)], timeout=120, check=True,
+                   env={**os.environ, "HOME": str(tmp_path)})
+    text = (tmp_path / "audit.log").read_text(encoding="utf-8")
+    assert (outside / "a.bin").read_bytes() == b"OP" * 50 and (outside / "b.bin").read_bytes() == b"OP" * 50, "never written"
+    assert "a folder on the way had become a link" in text and "THE ERASE MAY BE INCOMPLETE" in text, text
+
+
+
+def test_evidence_in_the_command_line_is_never_taken(tmp_path):
+    """Row 519: a db_evidence in the argv payload is ignored; only stdin carries it."""
+    from src.safety.uninstall import _WATCHER_SRC
+
+    data = _data(tmp_path)
+    db = data / "open_omniscience.db"
+    db.write_bytes(os.urandom(16) + b"E" * 8176)
+    dead = subprocess.Popen([sys.executable, "-c", "pass"])
+    dead.wait()
+    plan = {"wipe_data_dir": str(data), "main_db_name": db.name, "db_evidence": _ev(db), "audit_log": str(tmp_path / "audit.log")}
+    subprocess.run([sys.executable, "-c", _WATCHER_SRC, str(dead.pid), json.dumps(plan)], timeout=120, check=True,
+                   env={**os.environ, "HOME": str(tmp_path)}, stdin=subprocess.DEVNULL)
+    text = (tmp_path / "audit.log").read_text(encoding="utf-8")
+    assert "salt pages destroyed" not in text and "encryption could not be determined" in text, text
+
+
+def test_the_watcher_command_line_holds_neither_the_key_nor_the_mac(monkeypatch):
+    from src.safety import uninstall
+
+    key, mac = "ab" * 32, "cd" * 32
+    monkeypatch.setattr(uninstall, "_db_evidence", lambda wd: {"main_db_name": "open_omniscience.db",
+                                                               "db_evidence": {"ident": [1, 2], "bind_key": key, "mac": mac}})
+    seen: dict = {}
+
+    class _In:
+        def __init__(self): self.buf = b""
+        def write(self, b): self.buf += b
+        def close(self): seen["closed"] = True
+
+    class _Proc:
+        def __init__(self, argv, **kw):
+            seen["argv"], seen["kw"] = argv, kw
+            self.stdin = _In()
+            seen["stdin"] = self.stdin
+
+    monkeypatch.setattr(uninstall.subprocess, "Popen", _Proc)
+    plan = {"launchers": [], "venv": None, "app_folder": None, "wipe_data_dir": "/x/data", "wipe_store_dir": None,
+            "passes": None, "data_scope": None, "audit_log": None}
+    uninstall._default_spawn(plan, 12345)
+    argv = " ".join(seen["argv"])
+    assert key not in argv and mac not in argv, "never in the command line"
+    assert seen["kw"]["stdin"] is uninstall.subprocess.PIPE and seen.get("closed")
+    sent = json.loads(seen["stdin"].buf)
+    assert sent["db_evidence"]["bind_key"] == key and sent["db_evidence"]["mac"] == mac
+    assert json.loads(seen["argv"][-1])["evidence_on_stdin"] is True
+
+
+@posix_only
+def test_a_data_folder_that_is_a_link_is_still_walked_by_handle(tmp_path):
+    """Security reads of row 520: a data folder set up as a link to another place is resolved once, never a silent path walk."""
+    real = tmp_path / "real-data"
+    real.mkdir()
+    (real / "sub").mkdir()
+    (real / "sub" / "a.bin").write_bytes(b"a" * 100)
+    link = tmp_path / "oo-data"
+    os.symlink(real, link)
+    text = _watch(tmp_path, {"wipe_data_dir": str(link)})
+    assert not (real / "sub" / "a.bin").exists(), text
+    assert "could not be held open" not in text and "had become a link" not in text, text
+
+
+_OLD_RMTREE = """
+import shutil as _sh
+_r = _sh.rmtree
+def _rt(path, ignore_errors=False, onerror=None):   # an rmtree with no dir_fd, as before Python 3.11
+    return _r(path, ignore_errors=ignore_errors, onerror=onerror)
+_rt.avoids_symlink_attacks = True
+_sh.rmtree = _rt
+"""
+
+
+def test_a_walk_by_path_is_said_never_assumed(tmp_path):
+    """Security reads of row 520: where the folder handles cannot be used, the log says the wipe went by path."""
+    data = _data(tmp_path)
+    (data / "sub").mkdir()
+    (data / "sub" / "a.bin").write_bytes(b"a" * 100)
+    text = _watch(tmp_path, {"wipe_data_dir": str(data)}, prelude=_OLD_RMTREE)
+    assert not (data / "sub" / "a.bin").exists(), text
+    assert "went by path, not by folder handle" in text, text
+
+
+def test_a_handle_walk_never_says_it_went_by_path(tmp_path):
+    data = _data(tmp_path)
+    (data / "a.bin").write_bytes(b"a" * 100)
+    text = _watch(tmp_path, {"wipe_data_dir": str(data)})
+    if os.name == "posix" and sys.version_info >= (3, 11):
+        assert "went by path" not in text, text
+
+
+_STUCK_UNLINK = """
+import os as _os
+_u = _os.unlink
+def _unlink(p, *a, **k):   # the store's database name cannot be removed (a held file, a read-only folder)
+    if str(p).endswith("analytics.duckdb"): raise PermissionError(13, "held")
+    return _u(p, *a, **k)
+_os.unlink = _unlink
+_os.remove = _unlink
+"""
+
+
+def test_a_store_file_whose_name_could_not_be_removed_is_never_wiped(tmp_path):
+    data = _data(tmp_path)
+    store = tmp_path / "store"
+    store.mkdir()
+    (store / "analytics.duckdb").write_bytes(b"D" * 8192)
+    text = _watch(tmp_path, {"wipe_data_dir": str(data), "wipe_store_dir": str(store)}, prelude=_STUCK_UNLINK)
+    assert (store / "analytics.duckdb").exists()
+    assert "wiped columnar store" not in text and "MAY BE INCOMPLETE" in text, text
+
