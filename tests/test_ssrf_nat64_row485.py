@@ -98,3 +98,16 @@ def test_the_fetcher_judges_a_nat64_literal_the_same_way():
     fetcher._guard_target("[64:ff9b::5db8:d822]")  # a public site through NAT64: allowed
     with pytest.raises(BlockedTarget):
         fetcher._guard_target("[64:ff9b::7f00:1]")
+
+
+def test_one_blocked_nat64_answer_among_public_ones_refuses_the_whole_resolution():
+    """A DNS64 answer list mixing a public NAT64 address with one embedding loopback is refused: every answer is
+    checked, so a resolver cannot slip a private target in beside a public one."""
+    answers = [
+        (socket.AF_INET6, socket.SOCK_STREAM, 6, "", ("64:ff9b::5db8:d822", 443, 0, 0)),
+        (socket.AF_INET6, socket.SOCK_STREAM, 6, "", ("64:ff9b::7f00:1", 443, 0, 0)),
+        (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 443)),
+    ]
+    with connect_scope(enabled=True, proxies=None) as scope, pytest.raises(BlockedConnectTarget):
+        check_resolution("v6only.example", answers)
+    assert scope.refusals
