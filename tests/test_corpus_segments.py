@@ -177,7 +177,10 @@ def _create_segment(tmp_path, con, size, crash_at: str | None):
     if crash_at == "inside_segment_commit":
         seg.execute("BEGIN IMMEDIATE")
         seg.execute(sg._SEGMENT_META_DDL)
-        seg.execute("INSERT INTO segment_meta VALUES (?, ?, ?, 'x', 1, ?)", (r.seg_no, r.id_lo, r.id_hi, r.id_lo))
+        seg.execute(
+            "INSERT INTO segment_meta (seg_no, id_lo, id_hi, created_at, generation, next_id) VALUES (?, ?, ?, 'x', 1, ?)",
+            (r.seg_no, r.id_lo, r.id_hi, r.id_lo),
+        )
         seg.close()  # closed with the transaction open: SQLite rolls it back, as a kill would
         raise _Crash
     sg.commit_segment(seg, r)

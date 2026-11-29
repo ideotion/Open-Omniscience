@@ -153,6 +153,36 @@ class Reservation:
     file_name: str
     id_lo: int
     id_hi: int
+    #: R856 (1a): the shared file's corpus identity, stamped into the segment (None: the shared file records none, and the
+    #: segment then carries none, so no delete reaching it is ever finished without a person).
+    corpus_id: str | None = None
+
+
+#: R856 (1a): the ``derived_meta`` key of the corpus identity: random, made once, the first time a segment is reserved.
+CORPUS_ID_KEY = "segment_corpus.identity"
+_CORPUS_ID_RE = re.compile(r"\A[0-9a-f]{32}\Z")
+
+
+def is_corpus_id(value: Any) -> bool:
+    return isinstance(value, str) and bool(_CORPUS_ID_RE.match(value))
+
+
+def corpus_identity(con: Any, *, create: bool = False) -> str | None:
+    """The shared file's corpus identity (``con``: a DB-API connection to it), or None. ``create``: inside the caller's
+    transaction, make one when there is none. A damaged value is never replaced: it stays, and matches nothing."""
+    try:
+        row = con.execute("SELECT value FROM derived_meta WHERE key = ?", (CORPUS_ID_KEY,)).fetchone()
+    except Exception:  # noqa: BLE001 - no derived_meta: no identity
+        return None
+    if row is not None:
+        return str(row[0]) if is_corpus_id(row[0]) else None
+    if not create:
+        return None
+    import secrets
+
+    new = secrets.token_hex(16)
+    con.execute("INSERT INTO derived_meta (key, value, updated_at) VALUES (?, ?, ?)", (CORPUS_ID_KEY, new, _now()))
+    return new
 
 
 def reserve_segment(con: Any, size: int = DEFAULT_SEGMENT_SIZE) -> Reservation:
@@ -196,17 +226,24 @@ def reserve_segment(con: Any, size: int = DEFAULT_SEGMENT_SIZE) -> Reservation:
             " ON CONFLICT(id) DO UPDATE SET next_id = MAX(next_id, excluded.next_id)",
             (hi + 1,),
         )
+        corpus_id = corpus_identity(con, create=True) if _has_derived_meta(con) else None
     except BaseException:
         _rollback(con)
         raise
     _commit(con)
-    return Reservation(seg_no, name, lo, hi)
+    return Reservation(seg_no, name, lo, hi, corpus_id)
+
+
+def _has_derived_meta(con: Any) -> bool:
+    return con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='derived_meta'").fetchone() is not None
 
 
 _SEGMENT_META_DDL = (
     "CREATE TABLE IF NOT EXISTS segment_meta ("
     " seg_no INTEGER NOT NULL, id_lo INTEGER NOT NULL, id_hi INTEGER NOT NULL, created_at TEXT NOT NULL,"
-    " generation INTEGER NOT NULL, next_id INTEGER NOT NULL)"
+    " generation INTEGER NOT NULL, next_id INTEGER NOT NULL,"
+    # R856 (1a)/(1b): the corpus this segment belongs to, and the newest source delete it finished.
+    " corpus_id TEXT, delete_generation INTEGER NOT NULL DEFAULT 0)"
 )
 
 
@@ -229,8 +266,9 @@ def commit_segment(seg_con: Any, r: Reservation, *, next_id: int | None = None) 
                 "this file already records a segment identity; it is not a new segment"
             )
         seg_con.execute(
-            "INSERT INTO segment_meta (seg_no, id_lo, id_hi, created_at, generation, next_id) VALUES (?, ?, ?, ?, 1, ?)",
-            (r.seg_no, r.id_lo, r.id_hi, _now(), next_id),
+            "INSERT INTO segment_meta (seg_no, id_lo, id_hi, created_at, generation, next_id, corpus_id)"
+            " VALUES (?, ?, ?, ?, 1, ?, ?)",
+            (r.seg_no, r.id_lo, r.id_hi, _now(), next_id, r.corpus_id if is_corpus_id(r.corpus_id) else None),
         )
     except BaseException:
         _rollback(seg_con)
@@ -275,6 +313,21 @@ def segment_counters(seg_con: Any) -> tuple[int, int] | None:
     if len(rows) != 1 or rows[0][0] is None or rows[0][1] is None:
         return None
     return (int(rows[0][0]), int(rows[0][1]))
+
+
+def segment_delete_evidence(seg_con: Any) -> tuple[str | None, int] | None:
+    """R856 (1a)/(1b): (corpus identity, newest finished delete generation) the segment file records, or None when it records
+    neither (or not exactly one row). A missing or damaged identity reads as None inside the pair."""
+    try:
+        rows = seg_con.execute("SELECT corpus_id, delete_generation FROM segment_meta").fetchall()
+    except Exception:  # noqa: BLE001 - no column (a file from before R856): no evidence
+        return None
+    if len(rows) != 1:
+        return None
+    cid, g = rows[0]
+    if type(g) is not int or g < 0:  # NULL, text kept by the column's affinity, a float: no evidence (security read 2)
+        return None
+    return (str(cid) if is_corpus_id(cid) else None, g)
 
 
 def mark_closed(con: Any, seg_no: int) -> bool:

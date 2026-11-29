@@ -165,10 +165,10 @@ def test_a_segment_lost_midway_leaves_the_delete_pending_and_it_finishes_exactly
     _two_segments(shared)
     real = segment_delete._delete_in_segment
 
-    def segment_2_fails(seg, con, source_id):
+    def segment_2_fails(seg, con, source_id, g=0):
         if seg.seg_no == 2:
             raise OSError("the disk went away")
-        return real(seg, con, source_id)
+        return real(seg, con, source_id, g)
 
     monkeypatch.setattr(segment_delete, "_delete_in_segment", segment_2_fails)
     with pytest.raises(segment_delete.SourceDeletePending) as e:
