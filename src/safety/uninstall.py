@@ -739,14 +739,23 @@ if wd and os.path.isdir(wd):
 # rmtree an externally-configured directory we don't otherwise own).
 sd = plan.get("wipe_store_dir")
 if sd and os.path.isdir(sd):
-    sd_wiped = sd_failed = 0
+    sd_wiped = sd_failed = sd_linked = 0
     for nm in ("analytics.duckdb", "analytics.duckdb.kdf", "analytics.duckdb.wal", ".oo_columnar_probe.duckdb"):
         fp = os.path.join(sd, nm)
         if there(fp):
-            if overwrite(fp, True, nm == DUCK_KDF) is False: sd_failed += 1   # only the salt sidecar is written whatever its other name (R840)
+            r = overwrite(fp, True, nm == DUCK_KDF)   # only the salt sidecar is written whatever its other name (R840)
+            # Row 499 (R861 e): only True is overwritten. "left"/"refused"/"key" were never written (another name holds the
+            # file, and it keeps the data once this name is removed); "partial" stopped part way. None of them is "wiped".
+            if r in ("left", "refused", "key"): sd_linked += 1
+            elif r is not True: sd_failed += 1
             try: os.remove(fp); sd_wiped += 1
             except OSError: pass
-    rec("wiped columnar store %s (%d files, header-only%s)" % (tok(sd), sd_wiped, "; %d not overwritten, THE ERASE MAY BE INCOMPLETE" % sd_failed if sd_failed else ""))
+    sd_bad = sd_failed + sd_linked
+    rec("%s columnar store %s (%d files, header-only%s)" % (
+        "removed" if sd_bad else "wiped", tok(sd), sd_wiped,
+        ("; %d not overwritten%s" % (sd_bad, " (%d held by another name, which still holds its data), THE ERASE IS NOT COMPLETE"
+                                       % sd_linked if sd_linked else ", THE ERASE MAY BE INCOMPLETE"))
+        if sd_bad else ""))
 af = plan.get("app_folder")
 if af and os.path.isdir(af):
     shutil.rmtree(af, ignore_errors=True)
@@ -975,6 +984,31 @@ def _default_arm_shutdown(delay: float = 2.0) -> None:
     threading.Thread(target=_stop, name="oo-uninstall", daemon=True).start()
 
 
+def _overwrite_note() -> str:
+    """R861 (e), row 499: the honest limit, worded for the moment the erase is SCHEDULED (the watcher runs it after this process
+    has gone), so nothing here says "destroyed" before it happened. "Encrypted" needs the R820/R821 evidence, which a header
+    read is not (only a keyed open is), so this never says the corpus was encrypted: a plaintext main database (a positive
+    header read) is worded "overwritten" (R815), and anything else says only what will be done."""
+    plaintext = False
+    try:
+        from src.api.unlock import main_db_path
+        from src.database.connect import is_encrypted_file
+
+        db = main_db_path()
+        plaintext = db is not None and is_encrypted_file(db) is False
+    except Exception:  # noqa: BLE001 - no reading means no claim either way
+        plaintext = False
+    if plaintext:
+        return ("Your corpus is stored unencrypted, so its files will be overwritten in place and deleted once the app has "
+                "stopped. Overwrite-in-place does NOT guarantee unrecoverability on SSD/flash or copy-on-write filesystems: "
+                "a copy may survive there. For a guaranteed wipe, use full-disk encryption (LUKS/Qubes/Tails) and destroy "
+                "that key. The uninstall log says what was overwritten.")
+    return ("Once the app has stopped, the corpus's key material will be overwritten first, then its files overwritten in place "
+            "and deleted; the uninstall log says what was overwritten. Overwrite-in-place does NOT guarantee "
+            "unrecoverability on SSD/flash or copy-on-write filesystems. For a guaranteed wipe, use full-disk encryption "
+            "(LUKS/Qubes/Tails) and destroy that key.")
+
+
 def request_uninstall(*, confirm: bool, remove_folder: bool = False, wipe_data: bool = False,
                       src_dir: Path | None = None, passes: int | None = None,
                       _spawn=_default_spawn, _arm_shutdown=_default_arm_shutdown) -> dict:
@@ -1007,18 +1041,14 @@ def request_uninstall(*, confirm: bool, remove_folder: bool = False, wipe_data: 
     _LOG.warning("uninstall scheduled: mode=%s venv=%s launchers=%d folder=%s data=%s",
                  plan["mode"], bool(plan["venv"]), len(plan["launchers"]),   # R734/R736: no path in the app's log
                  bool(plan.get("app_folder")), bool(plan.get("wipe_data_dir")))
-    overwrite_note = (
-        "Overwrite-in-place does NOT guarantee unrecoverability on SSD/flash or "
-        "copy-on-write filesystems — the real protection is that your corpus was "
-        "encrypted at rest and the key is now destroyed. For a guaranteed wipe, use "
-        "full-disk encryption (LUKS/Qubes/Tails) and destroy that key."
-    ) if plan.get("wipe_data_dir") else None
+    overwrite_note = _overwrite_note() if plan.get("wipe_data_dir") else None
     note = ("The app will stop in a moment, then the virtualenv and desktop launchers "
             "are removed")
     if plan.get("app_folder"):
         note += ", the app folder is deleted"
     if plan.get("wipe_data_dir"):
-        note += ", and your data and keys are wiped (irreversible)"
+        # R861 (e): said at scheduling time, so it says what WILL be done; the uninstall log says what was.
+        note += ", and your data and keys will be overwritten and deleted (irreversible)"
     elif plan.get("data_erased_earlier"):
         note += "; your data was already erased by the wipe earlier in this session"
     else:
