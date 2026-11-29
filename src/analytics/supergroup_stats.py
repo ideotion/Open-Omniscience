@@ -426,6 +426,11 @@ def group_rate(
     hi = today + timedelta(days=1)
     recent = _windowed_sum(db, keyword_ids, w_start, hi)
     prior = _windowed_sum(db, keyword_ids, b_start, w_start)
+    return _rate_payload(recent, prior, window_days=window_days, baseline_days=baseline_days)
+
+
+def _rate_payload(recent: int, prior: int, *, window_days: int, baseline_days: int) -> dict:
+    """:func:`group_rate`'s payload from the two windowed sums."""
     expected = (prior / baseline_days) * window_days if baseline_days else 0.0
     # Routed through queries._growth_of (2026-08-13) so the sentinel rule has ONE
     # implementation rather than three. This line used to inline it, and inlining is
@@ -444,6 +449,72 @@ def group_rate(
         "window_days": window_days,
         "baseline_days": baseline_days,
     }
+
+
+def rates_and_series(
+    db, id_sets: list[set[int]], *, window_days: int, baseline_days: int, today: date | None = None
+) -> list[tuple[dict, list[dict]]]:
+    """Row 490: :func:`group_rate` and :func:`daily_series` for several groups at once, one ``(rate, series)`` per id
+    set and in the same order, with the same output. The sparkline groups used to cost three reads each (the recent
+    window, the prior window and the daily series); here ONE read takes the summed mention count per ``(keyword,
+    day)`` from the baseline's first day over the union of every group's ids, and each group's three figures are summed
+    from its own ids. Every figure is a sum per keyword id, so summing a group's ids from the shared read gives exactly
+    what its own read gave. When the opt-in rollup serve answers a window, it is the cheaper source and each group is
+    read as before."""
+    from sqlalchemy import func
+
+    from src.analytics import rollup_serve
+    from src.analytics.quarantine_scope import not_counted
+    from src.database.derived_views import KeywordMentionRead
+
+    today = today or date.today()
+    w_start = today - timedelta(days=window_days)
+    b_start = w_start - timedelta(days=baseline_days)
+    hi = today + timedelta(days=1)
+    every = sorted({i for ids in id_sets for i in ids})
+    served = bool(every) and (
+        rollup_serve.windowed_counts(db, lo=w_start, hi=today) is not None
+        or rollup_serve.windowed_counts(db, lo=b_start, hi=w_start - timedelta(days=1)) is not None
+    )
+    if served:
+        return [
+            (
+                group_rate(db, ids, window_days=window_days, baseline_days=baseline_days, today=today),
+                daily_series(db, ids, days=window_days, today=today),
+            )
+            for ids in id_sets
+        ]
+    per_kw: dict[int, list[tuple[date, int]]] = {}
+    for chunk in _chunks(every):
+        rows = (
+            db.query(
+                KeywordMentionRead.keyword_id,
+                KeywordMentionRead.observed_on,
+                func.coalesce(func.sum(KeywordMentionRead.count), 0),
+            )
+            .filter(KeywordMentionRead.keyword_id.in_(chunk), KeywordMentionRead.observed_on >= b_start)
+            .filter(not_counted(KeywordMentionRead.article_id))  # R101 / R830, as each group's own reads
+            .group_by(KeywordMentionRead.keyword_id, KeywordMentionRead.observed_on)
+            .all()
+        )
+        for kid, day, total in rows:
+            per_kw.setdefault(int(kid), []).append((day, int(total or 0)))
+    out: list[tuple[dict, list[dict]]] = []
+    for ids in id_sets:
+        recent = prior = 0
+        by_day: dict[str, int] = {}
+        for kid in ids:
+            for day, total in per_kw.get(kid, ()):
+                if w_start <= day < hi:
+                    recent += total
+                elif b_start <= day < w_start:
+                    prior += total
+                if day >= w_start:  # the series' own window: from w_start, with no upper bound, as daily_series
+                    key = day.isoformat() if hasattr(day, "isoformat") else str(day)
+                    by_day[key] = by_day.get(key, 0) + total
+        rate = _rate_payload(recent, prior, window_days=window_days, baseline_days=baseline_days)
+        out.append((rate, [{"date": d, "count": c} for d, c in sorted(by_day.items())]))
+    return out
 
 
 def supergroup_stats(

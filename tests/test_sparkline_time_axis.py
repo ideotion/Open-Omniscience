@@ -86,9 +86,11 @@ def test_series_window_and_the_series_share_one_clock() -> None:
     block = api_src[api_src.index("if series_top > 0:"):]
     block = block[: block.index("# Honesty envelope")]
     assert "today = _date.today()" in block, "the supergroups path must anchor one date"
-    for call in ("daily_series(db, gids, days=window_days, today=today)",
-                 "series_window(window_days, today=today)"):
-        assert call in block, f"{call} must take the anchored date, not its own"
+    # Row 490: the series comes from rates_and_series, which takes the same anchored date.
+    series_call = block[block.index("rates_and_series("):]
+    series_call = series_call[: series_call.index("\n        )")]
+    assert "today=today" in series_call, "rates_and_series(...) must take the anchored date, not its own"
+    assert "series_window(window_days, today=today)" in block, "series_window must take the anchored date"
 
     q_src = (_ROOT / "src" / "analytics" / "queries.py").read_text(encoding="utf-8")
     tw = python_function_source(q_src, "trending_windows")
