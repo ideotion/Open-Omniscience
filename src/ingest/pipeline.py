@@ -909,10 +909,7 @@ def ingest_source(
     # cannot tell from a passing one (a TLS refusal, a port that always refuses, a robots.txt redirect that is blocked) would
     # otherwise freeze the validators for as long as the entry stays in the feed. After that the validator is stored, as
     # before row 526, and the entry comes back with the feed's next change.
-    if unanswered_entries and _trailing_no_answer(session, source.id) + 1 > HELD_NO_ANSWER_PASSES:
-        unanswered_held = 0
-    else:
-        unanswered_held = unanswered_entries
+    unanswered_held = unanswered_entries if _no_answer_run(source.id, unanswered_entries) <= HELD_NO_ANSWER_PASSES else 0
     held = deferred_entries + unanswered_held > 0
     _record_feed_state(session, source.id, feed_resp, keep_validators=held)
     if after_failure:
@@ -1120,17 +1117,6 @@ DEFERRAL_ONLY_PASSES = 3
 HELD_NO_ANSWER_PASSES = 3
 
 
-def _trailing_no_answer(session: Session, source_id: int) -> int:
-    """The feed's recorded run of passes with a no-answer entry before this one (:func:`outcome_history.trailing_no_answer`).
-    Best-effort: an unreadable row reads as 0."""
-    try:
-        state = session.get(FeedFetchState, source_id)
-        return outcome_history.trailing_no_answer(state.recent_outcomes) if state is not None else 0
-    except Exception as exc:  # noqa: BLE001 - bookkeeping is auxiliary, never fatal
-        log_failure(logging.getLogger(__name__), "reading the feed's no-answer run failed", exc, level=logging.DEBUG)
-        return 0
-
-
 def _trailing_deferral_only(session: Session, source_id: int) -> int:
     """The feed's recorded run of deferral-only passes before this one (:func:`outcome_history.trailing_deferral_only`).
     Best-effort: an unreadable row reads as 0, which leaves the back-off as it was."""
@@ -1140,6 +1126,22 @@ def _trailing_deferral_only(session: Session, source_id: int) -> int:
     except Exception as exc:  # noqa: BLE001 - bookkeeping is auxiliary, never fatal
         log_failure(logging.getLogger(__name__), "reading the feed's deferral run failed", exc, level=logging.DEBUG)
         return 0
+
+
+#: Row 526: the run of READ passes in a row that had entries with no answer, per feed. Process memory only, as row 454's is: it is
+#: counted from exactly what each pass saw (the pass history's counts cannot tell a no-answer entry from a refused one), and after
+#: a restart a run starts again, so a feed is held at most three more passes.
+_NO_ANSWER_RUNS: dict[int, int] = {}
+
+
+def _no_answer_run(source_id: int, unanswered: int) -> int:
+    """This pass's place in the feed's run of no-answer passes (1 for the first), or 0 when this pass had none (the run ends)."""
+    if not unanswered:
+        _NO_ANSWER_RUNS.pop(source_id, None)
+        return 0
+    run = _NO_ANSWER_RUNS.get(source_id, 0) + 1
+    _NO_ANSWER_RUNS[source_id] = run
+    return run
 
 
 #: A ``connect`` failure that is a certificate refusal: the same answer on every pass, never a held entry (row 526).

@@ -398,3 +398,48 @@ def test_the_unreachable_robots_words_are_the_fetchers_own():
         fetcher.fetch("https://unreachable.example/a", require_html=True)
     assert caught.value.cause == "unreachable"
     assert _ROBOTS_UNREACHABLE in record_text(caught.value, typed=False)
+
+
+def test_a_feed_with_a_repeating_refusal_still_holds_a_new_no_answer(db):
+    """Mixed feed: entry a is refused by its certificate every pass, entry b answers 404, for three passes; then b gets no answer
+    for the first time. That first no-answer pass is held: the run counts only what each pass saw, never the coarse counts."""
+    src = _source(db)
+    steady = {"https://feed.example/a": _tls_refused, "https://feed.example/b": _http_404}
+    for i in range(3):
+        st = _state(db, src)
+        st.skip_until = None
+        db.commit()
+        ingest_source(db, src, fetcher=_Fetcher(steady, etag=f'"v{i}"'))
+    assert _state(db, src).etag == '"v2"'
+    st = _state(db, src)
+    st.skip_until = None
+    db.commit()
+    ingest_source(db, src, fetcher=_Fetcher({"https://feed.example/a": _tls_refused, "https://feed.example/b": _unanswered},
+                                            etag='"v3"'))
+    assert _state(db, src).etag == '"v2"'  # held: b is asked for again next pass
+
+
+def test_a_robots_refused_entry_does_not_keep_a_deferral_run_from_counting(db):
+    """Deferrals plus a robots refusal: the refused page was never asked for, so the pass is still deferral-only and the third
+    such pass advances the quiet back-off."""
+    src = _source(db, unchanged=0)
+    entries = {"https://feed.example/a": _deferred, "https://feed.example/b": _robots_refused}
+    for _ in range(3):
+        st = _state(db, src)
+        st.skip_until = None
+        db.commit()
+        ingest_source(db, src, fetcher=_Fetcher(entries, etag='"new"'))
+    assert _state(db, src).consecutive_unchanged == 1
+
+
+def test_a_pass_with_every_entry_answered_ends_the_no_answer_run(db):
+    """Three held passes, one pass where everything answered, then no answer again: the run started over, so it is held."""
+    src = _source(db)
+    down = {"https://feed.example/a": _unanswered, "https://feed.example/b": _unanswered}
+    up = {"https://feed.example/a": _http_404, "https://feed.example/b": _http_404}
+    for entries, etag in ((down, '"v1"'), (down, '"v2"'), (down, '"v3"'), (up, '"v4"'), (down, '"v5"')):
+        st = _state(db, src)
+        st.skip_until = None
+        db.commit()
+        ingest_source(db, src, fetcher=_Fetcher(entries, etag=etag))
+    assert _state(db, src).etag == '"v4"'  # the last pass was held, as the first of a new run
