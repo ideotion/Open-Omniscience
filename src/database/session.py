@@ -1144,6 +1144,16 @@ def _close_segments() -> None:
         logging.getLogger(__name__).debug("corpus segments not closed (%s)", type(exc).__name__)
 
 
+def _forget_pmi_totals() -> None:
+    """Row 543: drop the kept PMI denominators (src/analytics/pmi_total.py). Never raises: a disposal must not fail on it."""
+    try:
+        from src.analytics import pmi_total
+
+        pmi_total.forget()
+    except Exception:  # noqa: BLE001
+        logging.getLogger(__name__).debug("the kept PMI denominators could not be dropped")
+
+
 def dispose_engine() -> dict[str, Any]:
     """Dispose the engine's connection pool (call on app shutdown), and say what the pool held when it did.
 
@@ -1166,6 +1176,7 @@ def dispose_engine() -> dict[str, Any]:
     seen = pool_checkouts()
     engine.dispose()
     _forget_keyed_reads()  # R819 (1): after a disposal the store at the path may be another file (restore, repair, a swap)
+    _forget_pmi_totals()  # row 543: a kept PMI denominator is never reused across a lock, an unlock, a restore or a repair
     n = seen.get("checked_out")
     with _LEFT_BEHIND_LOCK:
         earlier = _LEFT_BEHIND
