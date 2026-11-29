@@ -16,7 +16,6 @@ import sqlite3
 from datetime import UTC, datetime
 
 import pytest
-
 from sqlalchemy.orm import sessionmaker
 
 from src.database.models import Article, Base, Source
