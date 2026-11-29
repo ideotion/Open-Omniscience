@@ -2901,15 +2901,13 @@ _COUNT_TOKENS = itertools.count(1)
 _MAX_COUNTS_IN_FLIGHT = 1
 
 
-def _supersede_older_counts(raw: object) -> int:
-    """Register a new count on ``raw`` and stop every older one; its token."""
+def _supersede_older_counts(raw: object, token: int) -> None:
+    """Register a new count (``token``, from ``_COUNT_TOKENS``) on ``raw`` and stop every older one."""
     with _COUNTS_LOCK:
-        token = next(_COUNT_TOKENS)
         for older, conn in _COUNTS_IN_FLIGHT.items():
             _COUNTS_SUPERSEDED.add(older)
             _interrupt_quietly(conn)
         _COUNTS_IN_FLIGHT[token] = raw
-    return token
 
 
 def _interrupt_quietly(conn: object) -> None:
@@ -3012,13 +3010,16 @@ def count_articles(  # plain def -> threadpool, as the search it completes
         raw = db.connection().connection.dbapi_connection
     except Exception:  # noqa: BLE001 - no raw connection (a test stub): the count runs, it just cannot be superseded
         raw = None
-    token = _supersede_older_counts(raw)
+    token = next(_COUNT_TOKENS)
     done = threading.Event()
     watch = threading.Thread(target=_count_watch, args=(token, done), name="oo-count-supersede", daemon=True)
     superseded = False
     started = False
     try:
-        watch.start()  # inside the try: a thread that cannot start leaves no token behind in the register
+        # Registered inside the try, after everything it needs exists: whatever fails from here on, the finally takes
+        # the token out again (a thread that cannot start included).
+        _supersede_older_counts(raw, token)
+        watch.start()
         started = True
         with statement_deadline(db, seconds=seconds):
             _rows, total = _query_articles(
