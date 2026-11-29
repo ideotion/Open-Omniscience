@@ -125,7 +125,7 @@ def _index_statement(sort_by: str | None, index: str):
             f"SELECT a.id, s.name FROM articles AS a INDEXED BY {index} "  # nosec B608 # fixed names
             f"LEFT OUTER JOIN sources AS s ON a.source_id = s.id WHERE {ids_in} AND {gate}"
         )
-        return text(sql).columns(id=Integer, name=Source.__table__.c.name.type)
+        return text(sql).columns(id=Integer, name=Source.name.type)
     col = _INDEX_FOR[sort_by][1]
     assert col is not None
     sql = f"SELECT a.id, a.{col} FROM articles AS a INDEXED BY {index} WHERE {ids_in} AND {gate}"  # nosec B608 # fixed names
