@@ -391,7 +391,7 @@ def test_both_folder_restore_consumers_render_the_refusal() -> None:
     # which is the half a JS-only guard cannot see.
     post_hoc = function_body(src, "_uxImTickQueue")
     # Row 498 (R861 c): the part-way line is prepended, so the refusal lines now ride after it in the same caveat.
-    assert "caveat: _uxPartWayLines(sm, t).concat(_fbRefusalLines(sm))" in post_hoc, (
+    assert "caveat: _uxPartWayLines(sm, t, _uxImHasLater(st.items, it)).concat(_fbRefusalLines(sm))" in post_hoc, (
         "the post-hoc import summary is the artifact an operator reads afterwards; a "
         "restore that discarded rotted members is not a clean one"
     )

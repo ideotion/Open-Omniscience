@@ -115,17 +115,23 @@ def test_the_import_summary_says_part_way_for_both_kinds_in_every_language():
 
     root = Path(__file__).resolve().parents[1]
     js = (root / "src" / "static" / "app-backup.js").read_text(encoding="utf-8")
-    paused = ("Paused before it finished, so only part of it was imported. Resume this part from its row in the task manager. "
-              "The items after it were not imported; add them to the queue again.")
-    stopped = ("Stopped before it finished, so only part of it was imported; import this part again. "
-               "The items after it were not imported; add them to the queue again.")
-    for key in (paused, stopped):
+    later = " The items after it were not imported; add them to the queue again."
+    paused = "Paused before it finished, so only part of it was imported. Resume this part from its row in the task manager."
+    stopped = "Stopped before it finished, so only part of it was imported; import this part again."
+    keys = (paused + later, stopped + later, paused, stopped)
+    for key in keys:
         assert js.count(f't("{key}")') == 1, key
     # only a paused sub-job has a Resume on its row: the resume clause rides on that state alone
     assert 'sm.sub_state === "paused"' in js
-    assert js.count("_uxPartWayLines(sm, t)") == 3, "defined once; the blobs and the newsletter summary both carry the line"
+    # the later-items sentence only when an item came after it (for the last item it would be false)
+    assert "function _uxImHasLater(items, it)" in js
+    assert js.count("_uxPartWayLines(sm, t, _uxImHasLater(st.items, it))") == 2, "the blobs and newsletter summaries"
+    # R861 c: the item's own row says it, and the Simple view keeps that row
+    assert "_uxPartWayLines(it.summary, t, _uxImHasLater(items, it))" in js
+    assert "const alertRow = !!(err || partWay ||" in js and "${err}${partWay}" in js
     old = "The import stopped here; resume this part from its row in the task manager."
     for p in sorted((root / "src" / "static" / "locales").glob("*.json")):
         d = json.loads(p.read_text(encoding="utf-8"))
-        assert d.get(paused) and d.get(stopped), p.name
+        for key in keys:
+            assert d.get(key), (p.name, key)
         assert not any(old in k for k in d), p.name

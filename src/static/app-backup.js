@@ -2246,12 +2246,25 @@
 
     // Row 498 (R861 c): a sub-job that ended part way (paused, stopped or cancelled from its own job row) stopped the queue at its
     // item. Only a PAUSED sub-job has a Resume on its row; a stopped or cancelled one has none, so that line says to import the part
-    // again. Either way the items after it were never run and passphrases are never stored, so they must be queued again.
-    function _uxPartWayLines(sm, t) {
+    // again. When items came after it, they were never run and passphrases are never stored, so the line says to queue them again;
+    // for the last item that sentence would be false and is left out.
+    function _uxPartWayLines(sm, t, hasLater) {
       if (!sm || !sm.paused_part_way) return [];
-      return [sm.sub_state === "paused"
-        ? t("Paused before it finished, so only part of it was imported. Resume this part from its row in the task manager. The items after it were not imported; add them to the queue again.")
-        : t("Stopped before it finished, so only part of it was imported; import this part again. The items after it were not imported; add them to the queue again.")];
+      const paused = sm.sub_state === "paused";
+      if (hasLater) {
+        return [paused
+          ? t("Paused before it finished, so only part of it was imported. Resume this part from its row in the task manager. The items after it were not imported; add them to the queue again.")
+          : t("Stopped before it finished, so only part of it was imported; import this part again. The items after it were not imported; add them to the queue again.")];
+      }
+      return [paused
+        ? t("Paused before it finished, so only part of it was imported. Resume this part from its row in the task manager.")
+        : t("Stopped before it finished, so only part of it was imported; import this part again.")];
+    }
+
+    // Row 498: whether any item comes after `it` in the queue (those were not run when the queue stopped at it).
+    function _uxImHasLater(items, it) {
+      const i = (items || []).indexOf(it);
+      return i >= 0 && i < items.length - 1;
     }
 
     async function _uxImTickQueue(st, t, gen) {
@@ -2322,7 +2335,7 @@
             // summary is the post-hoc artifact now, and it never carried it -- so the
             // fields travel through the queue item and are rendered here.
             // Row 498 (R861 c): a restore paused or cancelled from its own job row ended part way; it says so first.
-            caveat: _uxPartWayLines(sm, t).concat(_fbRefusalLines(sm)),
+            caveat: _uxPartWayLines(sm, t, _uxImHasLater(st.items, it)).concat(_fbRefusalLines(sm)),
             incomplete: !!sm.incomplete || !!sm.paused_part_way });
         } else if (it.kind === "newsletters") {
           const tl = sm.tally || {};
@@ -2335,7 +2348,7 @@
               nEm === 1 ? TF("{n} newsletter empty", { n: fmtNum(nEm, 0) }) : TF("{n} newsletters empty", { n: fmtNum(nEm, 0) }),
               nEr === 1 ? TF("{n} error", { n: fmtNum(nEr, 0) }) : TF("{n} errors", { n: fmtNum(nEr, 0) }),
             ],
-            ...(sm.paused_part_way ? { caveat: _uxPartWayLines(sm, t), incomplete: true } : {}) });
+            ...(sm.paused_part_way ? { caveat: _uxPartWayLines(sm, t, _uxImHasLater(st.items, it)), incomplete: true } : {}) });
         }
       }
       if (summaries.length) {
@@ -2608,6 +2621,11 @@
         const err = (it.error && it.state !== "stopped")
           ? `<div class="hint" style="color:var(--err);margin:2px 0 0;margin-inline-start:14px;overflow-wrap:anywhere">${esc(ooServerText(it.error))}</div>`
           : "";
+        // Row 498 (R861 c): an item its own job row paused or stopped part way says so ON ITS ROW, with what to do next, and the
+        // Simple view keeps it (it is the one row that needs a click).
+        const partWay = (it.state === "stopped" && it.summary && it.summary.paused_part_way)
+          ? `<div class="hint" style="color:var(--warn);margin:2px 0 0;margin-inline-start:14px;overflow-wrap:anywhere">${esc(_uxPartWayLines(it.summary, t, _uxImHasLater(items, it)).join(" "))}</div>`
+          : "";
         const live = it.state === "running" ? _uxImLive(st.live, t) : "";
         const dot = {
           done: "var(--ok)", error: "var(--err)", running: "var(--accent)",
@@ -2635,10 +2653,10 @@
         // dot's OUTER side in RTL, and the label touched it.
         // Row 440: the Simple view keeps every row that carries a warning (a failure, an
         // error text, a merge not yet saved) and folds the ones that are going fine.
-        const alertRow = !!(err || it.state === "staged" || it.state === "error" || it.state === "cancelled"
+        const alertRow = !!(err || partWay || it.state === "staged" || it.state === "error" || it.state === "cancelled"
           || it.state === "discarded" || it.state === "interrupted");
         const html = `<div class="imp-row${alertRow ? " imp-row-alert" : ""}" style="overflow-wrap:anywhere"><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${dot};margin-inline-end:6px"></span>`
-          + `<b style="word-break:break-all">${label}</b> <span class="muted">— ${state}${el}</span>${stg}${live}</div>${err}`;
+          + `<b style="word-break:break-all">${label}</b> <span class="muted">— ${state}${el}</span>${stg}${live}</div>${err}${partWay}`;
         _uxPatchRow(rows, String(it.id || it.label || it.kind), html, html);
       }
       _uxPruneRows(rows, items.map((it) => String(it.id || it.label || it.kind)));
