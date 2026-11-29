@@ -149,6 +149,25 @@ def test_the_counter_write_reads_no_attribute_of_an_expired_held_keyword():
     assert s.get(Keyword, kept_id) is not None and s.get(Keyword, gone_id) is None
 
 
+def test_past_the_staging_cap_the_deltas_are_written_early_and_still_add_up(reference, monkeypatch):
+    """A tiny cap forces early writes inside each batch: the counters still equal the article-by-article ones."""
+    monkeypatch.setattr(store, "STAGED_COUNTER_CAP", 3)
+    writes = {"n": 0, "max": 0}
+    real = store._write_staged_counter_deltas
+
+    def counting(session, staged):
+        writes["n"] += 1
+        writes["max"] = max(writes["max"], len(staged))
+        return real(session, staged)
+
+    monkeypatch.setattr(store, "_write_staged_counter_deltas", counting)
+    s = _db()
+    out = reindex_articles(s, extractor=BaselineExtractor(), article_ids=_ids(s), commit_batch=7, workers=1)
+    assert out["failed"] == 0 and writes["n"] > 3  # more writes than the three batch commits
+    assert (_counters(s), _mentions(s)) == reference
+    assert_counters_match_join(s)
+
+
 def test_deferred_counters_stage_nothing(monkeypatch):
     """An exclusive drain that defers the counters (R22) neither stages nor writes them."""
     staged: list = []

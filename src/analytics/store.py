@@ -596,6 +596,12 @@ def _stage_keyword_counter_deltas(
             held[1] += d_art
 
 
+#: Row 529: the most keywords a re-index batch stages counter deltas for before writing them early, inside the same
+#: transaction. One entry is an int key and a two-int list, about 150 bytes with the dict slot, so the cap bounds the
+#: staging at about 7.5 MB whatever the batch width or the articles' keyword counts.
+STAGED_COUNTER_CAP = 50_000
+
+
 def _write_staged_counter_deltas(session: Session, staged: dict[int, list[int]]) -> int:
     """Write a commit window's summed counter deltas (row 529): ONE executemany over the keywords table, in keyword id
     order, inside the window's transaction (it never commits). Returns the rows it asked to change.
@@ -1956,6 +1962,13 @@ def _reindex_articles_impl(
                     # Taken, not just read: an id listed twice is absent only the first time, so its second pass reads.
                     mentions_known_absent=_take(known_absent, art.id),
                 )
+                if len(staged_counters) >= STAGED_COUNTER_CAP:
+                    # Bounded memory: past the cap the staged deltas are written now, in the batch's own transaction (a
+                    # rollback still undoes them), and staging starts again empty.
+                    _t_cw = time.monotonic()
+                    _write_staged_counter_deltas(session, staged_counters)
+                    _split["counters_s"] = _split.get("counters_s", 0.0) + time.monotonic() - _t_cw
+                    staged_counters.clear()
                 pending.append((art, deriv))
                 staged_mentions += int((_res or {}).get("mentions", 0) or 0)
                 for _k in staged_diff:
