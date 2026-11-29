@@ -1,0 +1,2 @@
+date,area,item,status,refs,key_paths,summary
+2026-11-29,analytics/extract,"Row 533 PR 1: output-identical extraction speed cuts (n-gram drop test once per token, lemma opt-out once per article)",SHIPPED,PR #2491,src/analytics/extract.py,"Drain worker extraction 13.9 ms/article on main; keywords 4.44 to 3.72 ms; digest unchanged over 3,000 articles; indexer_pin --same, INDEXER_VERSION 3 kept."
