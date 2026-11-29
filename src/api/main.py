@@ -2508,31 +2508,15 @@ def _query_articles(
         # broad match on the field corpus) only to sort + paginate. Now content is decrypted
         # for the PAGE only (<= limit rows) — the whole-match work is an index/id-column scan.
         id_q = _fts_id_query(session, sort_by)
-        # Audit finding 2026-07-17: fts_ids can carry up to search_ids's own
-        # _MAX_CANDIDATES (20000, src/database/fts.py) -- well past SQLite's
-        # historical ~999 bound-variable ceiling used everywhere else in this
-        # codebase (see src/analytics/queries.py's _IN_CHUNK/GRAPH_ARTICLE_CAP,
-        # src/api/search_omni.py's inline 900-chunk loop). This is the CORE
-        # article search/browse endpoint (GET /api/articles), so an unchunked
-        # .in_(fts_ids) here is a direct "OperationalError: too many SQL
-        # variables" 500 on any query matching more than a few hundred
-        # articles -- entirely plausible on the multi-hundred-thousand-article
-        # corpora this app targets. Chunked below, merging rows across chunks
-        # (the base id_q carries only the column selection at this point, so
-        # each chunk's filtered query is independent and safe to concatenate).
-        id_rows = []
-        for _i in range(0, len(fts_ids), _FTS_ID_CHUNK):
-            chunk = fts_ids[_i : _i + _FTS_ID_CHUNK]
-            # S3.2 (2026-07-23 field-feedback workflow): quarantined articles are
-            # EXCLUDED BY DEFAULT from search results -- an ALWAYS-ON condition
-            # (never gated on `if filters:`, unlike the optional structured filters
-            # below), so an FTS match on a quarantined article's text still never
-            # surfaces it. `.isnot(True)` also keeps a pre-migration NULL row (never
-            # judged) -- treated identically to quarantined=False.
-            cq = id_q.filter(Article.id.in_(chunk), *_q_gate)
-            if filters:
-                cq = cq.filter(and_(*filters))
-            id_rows.extend(cq.all())
+        # Row 504: ONE statement over json_each(:ids) (fts_ids can carry search_ids's 20,000 candidates, past
+        # SQLite's bound-variable ceiling, which once meant a statement per 900 ids), answered from the sort
+        # column's index when the matches are many for the size of the store. The quarantine gate is always on
+        # (S3.2: an FTS match on a quarantined article's text never surfaces it; a never-judged NULL is kept).
+        from src.api.fts_resolve import resolve_rows
+
+        id_rows, _resolve_form = resolve_rows(
+            session, id_q, fts_ids, _q_gate, filters, sort_by, plain_gate=not adv.include_quarantined
+        )
         if _timer is not None:
             _timer.phase("resolve")
 
