@@ -203,12 +203,14 @@ def test_the_watcher_records_an_unlisted_shared_folder_too(tmp_path):
     assert "salt pages destroyed" not in text and "could not check 1 folder(s)" in text, text
 
 
-def test_the_watcher_still_says_destroyed_when_it_reached_everything(tmp_path):
+def test_the_watcher_gives_the_clean_line_when_it_reached_everything(tmp_path):
     data = tmp_path / "home" / "jane.doe" / "oo-data"
     (data / "sub").mkdir(parents=True)
     (data / "open_omniscience.db").write_bytes(b"S" * 8192)
     text = _watch(tmp_path, {"wipe_data_dir": str(data), "audit_log": str(tmp_path / "audit.log")})
-    assert "crypto-erase: DB salt pages destroyed" in text and "could not check" not in text, text
+    # row 515: a clean line, which without the record's evidence never says "destroyed"
+    assert "wiped data <data> (" in text and "INCOMPLETE" not in text and "could not check" not in text, text
+    assert "salt pages destroyed" not in text, text
 
 
 # ---- a folder that can be listed but not searched (mode r--): its names are read, nothing in it can be looked at, opened or

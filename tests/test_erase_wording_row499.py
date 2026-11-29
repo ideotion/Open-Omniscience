@@ -143,7 +143,7 @@ def test_the_preview_endpoint_carries_the_keyed_limit(monkeypatch):
     from src.api import safety
 
     monkeypatch.setattr("src.safety.uninstall.plan_uninstall", lambda **_: {"wipe_data_dir": "/x", "audit_log": "/l"})
-    monkeypatch.setattr("src.safety.uninstall._overwrite_note", lambda wipe_dir=None: U.OVERWRITE_LIMIT_KEYED)
+    monkeypatch.setattr("src.safety.uninstall._overwrite_note", lambda wipe_dir=None, broad=False: U.OVERWRITE_LIMIT_KEYED)
     out = safety.uninstall_plan(mode="secure")
     assert out["overwrite_limit_parts"] == [{"i18n": U.OVERWRITE_LIMIT_KEYED}]
 
