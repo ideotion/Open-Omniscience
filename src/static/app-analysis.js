@@ -3465,7 +3465,9 @@
         <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px">
           <span class="chip">${esc(t("synthesis"))} · ${esc(r.model || "")}</span>
           <span class="chip">${esc(TF("{n} articles", {n: r.member_count}))}</span>
-          ${r.truncated ? `<span class="chip" title="${esc(t("Only the bounded set was synthesized."))}">${esc(TF("top {n} of {total}", {n: r.max_articles, total: r.total_matched}))}</span>` : ""}
+          ${r.truncated ? `<span class="chip" title="${esc(t("Only the bounded set was synthesized."))}">${esc(r.total_exact === false
+            ? TF("top {n} of at least {total}", {n: r.max_articles, total: r.total_matched})
+            : TF("top {n} of {total}", {n: r.max_articles, total: r.total_matched}))}</span>` : ""}
         </div>
         <div style="white-space:pre-wrap;line-height:1.55">${esc(r.result || "")}</div>
         <div class="card-caveat" style="margin-top:10px">${ooSaidHtml(r, "caveat")}</div>

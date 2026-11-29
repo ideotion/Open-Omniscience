@@ -8485,6 +8485,7 @@
   "too large (use folder import)": "大きすぎます（フォルダーのインポートを使用）",
   "took {wall}, {gate} with writes paused": "{wall} かかり、そのうち {gate} は書き込みを一時停止",
   "top 3 sources hold {pct}% of articles": "上位 3 ソースが記事の {pct}% を占めます",
+  "top {n} of at least {total}": "上位 {n}／{total}件以上",
   "top {n} of {total}": "上位 {n}／{total}",
   "total": "合計",
   "total mentions": "言及の合計",
