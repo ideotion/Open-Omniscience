@@ -1512,14 +1512,33 @@ _MAX_CANDIDATES = 20000
 MAX_CANDIDATES = _MAX_CANDIDATES
 
 #: The quarantine gate, shared by :func:`search_ids` and :func:`search_total` so the two
-#: can never describe different sets. A correlated EXISTS on the articles PK: one index
-#: probe per matched row, no chunking around SQLite's ~999-variable ceiling, and (verified
-#: against a real FTS5 table) it leaves the bm25 ordering byte-identical. ``IS NOT 1``
-#: keeps a NULL (never judged) row, exactly like ``Article.quarantined.isnot(True)``.
-_QUARANTINE_GATE = (
-    " AND EXISTS (SELECT 1 FROM articles a WHERE a.id = article_fts.rowid"
-    " AND a.quarantined IS NOT 1)"
-)
+#: can never describe different sets. ``rowid NOT IN (the quarantined ids)``, the form browse
+#: uses (``_not_quarantined_by_index`` in ``src/api/main.py``): the subquery is answered by
+#: ``idx_article_quarantined`` once per statement, so no ARTICLE ROW is read to apply it.
+#: Leaving rows out never reorders the rows kept (bm25 scores one document at a time).
+#: ``IS 1`` excludes exactly what ``IS NOT 1`` keeps out, so a NULL (never judged) row is kept,
+#: exactly like ``Article.quarantined.isnot(True)``.
+#:
+#: Row 541 (R875) measured the old form, a correlated EXISTS reading ``a.quarantined`` per
+#: matched row: on 100,000 encrypted articles with field-size bodies (3% quarantined), a
+#: 63,000-match term took 2,390-2,800 ms gated against 70-127 ms ungated, and 80-130 ms in this
+#: form, the same ids in the same order (/mnt/project-files/lane-u/row541/gate.jsonl, gate2.jsonl).
+#: The cost is the row probe itself, not the column: an EXISTS on the article id alone costs the
+#: same 2.4-2.9 s, one leaf page read and decrypted per match.
+#:
+#: ONE DIFFERENCE, deliberate: the old form also dropped an index entry whose article row is gone
+#: (``article_fts`` is external-content, so that happens only when the index is out of step with
+#: its rows: damage, or a delete that bypassed the sync triggers, which boot re-creates). This
+#: form keeps such an id. The article list drops it when it resolves its ids against
+#: ``articles``, exactly as the ungated list always has; a count could include it: ``search_total``
+#: or ``len(search_ids(...))`` (the omnibar's total, the insights concept chips, card diagnostics),
+#: off by the number of such entries, on a store whose index is out of step. Paying 2.4 s on every broad search to hide a damaged index's symptom is the wrong trade:
+#: the damage is reported by the reads that touch the rows, and by the index's own checks: the
+#: integrity report's ``fts.delta`` (``monitoring.integrity``, articles minus the index's own
+#: document count) reads below 0 for each such entry. Every ordinary delete takes the entry with
+#: the row, in the same statement (the ``article_fts_ad`` trigger): tests/test_fts_follows_deletes_row541.py.
+_QUARANTINE_GATE = " AND article_fts.rowid NOT IN (SELECT id FROM articles WHERE quarantined IS 1)"
+
 
 
 def _bm25_weights() -> tuple[float, float]:
@@ -1796,7 +1815,9 @@ def _ranked_sql(
 ) -> tuple[str, dict]:
     """The ranked index query :func:`search_ids` runs, as ``(sql, params)``: the SAME statement runs on the shared file and
     on each corpus segment (R826 stage 4c), whose ``articles`` and ``article_fts`` have the shared file's schema.
-    ``with_score`` also selects the bm25 score, which the segment merge orders by."""
+    ``with_score`` also selects the bm25 score, which the segment merge orders by. A segment is searched only once its
+    schema matches the shared file's exactly, ``idx_article_quarantined`` included (``segment_open.check_schema``), so
+    the quarantine gate is answered by that index in every file."""
     wt, wb = weights if weights is not None else _bm25_weights()
     gate = _QUARANTINE_GATE if exclude_quarantined else ""
     # `gate` is one of the two constant fragments chosen just above -- never a
