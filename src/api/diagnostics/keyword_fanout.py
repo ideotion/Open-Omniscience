@@ -15,6 +15,7 @@ from src.monitoring.keyword_fanout import keyword_fanout
 
 from ._base import router
 
+
 @router.get("/field-keyword-fanout")
 def field_keyword_fanout(db: Session = Depends(read_only_db)) -> JSONResponse:
     """How many keyword rows share one normalized term: counts and percentiles only, never a term (row 531, R870).
