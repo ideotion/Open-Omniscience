@@ -751,7 +751,7 @@
   "At least {n} articles": "[zero]{n} مقالة على الأقل[one]{n} مقالة على الأقل[two]{n} مقالتان على الأقل[few]{n} مقالات على الأقل[many]{n} مقالة على الأقل[other]{n} مقالة على الأقل",
   "At least {n} distinct sources": "[zero]{n} مصدر مختلف على الأقل[one]{n} مصدر مختلف على الأقل[two]{n} مصدران مختلفان على الأقل[few]{n} مصادر مختلفة على الأقل[many]{n} مصدرًا مختلفًا على الأقل[other]{n} مصدر مختلف على الأقل",
   "At least {n} recent articles": "[zero]{n} مقالة حديثة على الأقل[one]{n} مقالة حديثة على الأقل[two]{n} مقالتان حديثتان على الأقل[few]{n} مقالات حديثة على الأقل[many]{n} مقالة حديثة على الأقل[other]{n} مقالة حديثة على الأقل",
-  "At least {n} results (showing {shown})": "[zero]{n} نتيجة على الأقل (يُعرض {shown})[one]نتيجة واحدة على الأقل (يُعرض {shown})[two]نتيجتان على الأقل (يُعرض {shown})[few]{n} نتائج على الأقل (يُعرض {shown})[many]{n} نتيجة على الأقل (يُعرض {shown})[other]{n} نتيجة على الأقل (يُعرض {shown})",
+  "At least {n} results (showing {shown})": "[zero]{n} نتيجة على الأقل (يُعرض {shown})[one]{n} نتيجة على الأقل (يُعرض {shown})[two]{n} نتيجتان على الأقل (يُعرض {shown})[few]{n} نتائج على الأقل (يُعرض {shown})[many]{n} نتيجة على الأقل (يُعرض {shown})[other]{n} نتيجة على الأقل (يُعرض {shown})",
   "At least {n}% of the source's recent articles": "{n}% على الأقل من مقالات المصدر الحديثة",
   "At most 300 articles. Where the two topics share none, these are the commodity's own articles in the window.": "300 مقالة على الأكثر. وحين لا يتشارك الموضوعان أي مقالة، تكون هذه مقالات السلعة نفسها في النافذة.",
   "At most this many words": "هذا العدد من الكلمات على الأكثر",
