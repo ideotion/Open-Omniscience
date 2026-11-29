@@ -572,7 +572,34 @@ def _ids_memo_generation(bind):
     grants = served_cache.change_probe()
     if version is None or grants is None:
         return None
-    return (version, grants, served_cache.invalidation_count())
+    with _PROBE_LOCK:
+        probe = _PROBE_CONNS.get(id(bind))
+    if probe is None:
+        return None
+    from src.analytics import equivalence
+
+    # ``data_version`` restarts on a NEW connection (a fresh one reads 1 again), so a probe that was rebuilt after an error
+    # could read the number an entry was stored under: the probe's own identity is part of the generation. The concept
+    # rings that widen a query live in files, not the database, and a ring load or a ring-file restore replaces them through
+    # ``invalidate_ring_caches`` without a commit: the loaded ring tuple's identity is part of it too. Both are compared by
+    # identity (``_Same``), and the entry holds them, so a freed object's id can never be reused under it.
+    rings = equivalence.load_rings() if _os.environ.get("OO_KEYWORD_EQUIV", "1") != "0" else None
+    return (version, grants, served_cache.invalidation_count(), _Same(probe), _Same(rings))
+
+
+class _Same:
+    """An object compared by identity in a generation tuple (``==`` on the wrapped object could compare contents)."""
+
+    __slots__ = ("obj",)
+
+    def __init__(self, obj) -> None:
+        self.obj = obj
+
+    def __eq__(self, other) -> bool:
+        return isinstance(other, _Same) and other.obj is self.obj
+
+    def __hash__(self) -> int:
+        return id(self.obj)
 
 
 def _ids_memo_enabled() -> bool:

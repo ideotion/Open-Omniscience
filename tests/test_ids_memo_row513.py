@@ -170,7 +170,6 @@ def test_a_gated_write_moves_the_generation(env, monkeypatch):
     c, *_rest, calls, _sid = env
     grants = [100]
     monkeypatch.setattr(served_cache, "change_probe", lambda: grants[0])
-    monkeypatch.setattr(insights_mod, "_data_version", lambda _b: "7")
     _overview(c, "strike")
     assert calls["n"] == 1
     grants[0] += 1
@@ -357,3 +356,31 @@ def test_the_apps_dispose_clears_the_memo_and_every_lock_transition_disposes():
     insights_mod._IDS_MEMO[("planted",)] = (object(), ("v", 0, 0), 0.0, (1,), 1, ())
     app_session.dispose_engine()
     assert not insights_mod._IDS_MEMO
+
+
+def test_a_ring_reload_forces_a_recount(env):
+    """The concept rings that widen a query are files: a Wikidata ring load or a ring-file restore replaces them through
+    ``invalidate_ring_caches`` with no commit, and the next Overview must expand again."""
+    from src.analytics import equivalence
+
+    c, *_rest, calls, _sid = env
+    _overview(c, "strike")
+    assert calls["n"] == 1
+    equivalence.invalidate_ring_caches()
+    calls["n"] = 0
+    _overview(c, "strike")
+    assert calls["n"] == 1, "the memo answered across a ring reload"
+
+
+def test_a_rebuilt_probe_connection_forces_a_recount(env):
+    """``data_version`` restarts at 1 on a new connection, so a probe rebuilt after an error could read the very number an
+    entry was stored under: the probe's identity is in the generation."""
+    c, engine, *_rest, calls, _sid = env
+    _overview(c, "strike")
+    assert calls["n"] == 1
+    with insights_mod._PROBE_LOCK:
+        old = insights_mod._PROBE_CONNS.pop(id(engine))
+    old.close()
+    calls["n"] = 0
+    _overview(c, "strike")
+    assert calls["n"] == 1, "the memo answered through a rebuilt probe"

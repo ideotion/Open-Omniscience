@@ -212,3 +212,39 @@ def test_rows_are_identical_while_the_row_407_index_window_is_open(corpus):
             inside = _slices(s, list(range(1, ARTICLES + 1)), None, 50)
         after = _slices(s, list(range(1, ARTICLES + 1)), None, 50)
     assert before == inside == after
+
+
+def test_an_autoflush_session_counts_its_pending_rows_as_the_orm_query_did(corpus):
+    """The ORM query this replaced autoflushed; the Core read flushes first when the session asks for it."""
+    from sqlalchemy.orm import Session
+
+    from src.database.models import Keyword
+
+    engine, _Sess, _ = corpus
+    with Session(engine, autoflush=True) as s:
+        s.add(Keyword(id=777_777, term="pending", normalized_term="pending", language="en", is_entity=False))
+        for aid in range(1, 91):
+            s.add(KeywordMention(keyword_id=777_777, article_id=aid, count=99))
+        ids = list(range(1, ARTICLES + 1))
+        assert _slices(s, ids, None, 5) == _corpus_keywords_reference(s, ids, None, 5)
+        assert _slices(s, ids, None, 5)[0][0] == 777_777
+        s.rollback()
+
+
+def test_an_expression_unique_index_is_not_the_pair_index_and_the_probe_still_answers(corpus):
+    engine, Sess, _ = corpus
+    with engine.begin() as conn:
+        conn.exec_driver_sql("DROP INDEX ix_mention_keyword_article")
+        conn.exec_driver_sql("CREATE UNIQUE INDEX ix_expr ON keyword_mentions (keyword_id, article_id + 0)")
+    with Sess() as s:
+        assert q._mention_pair_unique(s) is False
+        assert s.connection().info[q._PAIR_UNIQUE_INFO_KEY][1] is False  # answered and cached, not an exception
+
+
+def test_duplicate_and_empty_id_lists(corpus):
+    _engine, Sess, _ = corpus
+    with Sess() as s:
+        assert _slices(s, [], None, 5) == []
+        ids = [3, 3, 1, 2, 1]
+        assert _slices(s, ids, None, 50) == _corpus_keywords_reference(s, [1, 2, 3], None, 50)
+        assert _slices(s, ids, "term", 50) == _corpus_keywords_reference(s, [1, 2, 3], "term", 50)

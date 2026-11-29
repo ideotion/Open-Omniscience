@@ -1585,7 +1585,8 @@ def _mention_pair_unique(session) -> bool:
                 if not row[2] or (len(row) > 4 and row[4]):
                     continue
                 cols = [r[2] for r in conn.exec_driver_sql(f'PRAGMA index_info("{row[1]}")').fetchall()]
-                if sorted(cols) == ["article_id", "keyword_id"]:
+                # an expression column reads as None: such an index is not the pair index (and must not stop the walk)
+                if None not in cols and sorted(cols) == ["article_id", "keyword_id"]:
                     ok = True
                     break
         conn.info[_PAIR_UNIQUE_INFO_KEY] = (version, ok)
@@ -1622,6 +1623,10 @@ def _corpus_keyword_rows(session, article_ids, kind, take: int) -> list[tuple[An
 
     ids = list(dict.fromkeys(int(a) for a in article_ids))
     totals: dict[int, list[int]] = {}
+    if session.autoflush:
+        # the ORM query this replaced autoflushed; the Core read below does not, so a session with pending rows flushes
+        # here as it did then (SessionLocal and get_db run with autoflush off, so the app's own reads do nothing here)
+        session.flush()
     for part in _chunked(ids, CORPUS_KEYWORD_SLICE):
         spread = (
             func.count()
