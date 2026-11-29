@@ -1086,7 +1086,10 @@ def _index_rows(con, rows, caps: int) -> None:
     if not caps:  # a store whose triggers index raw: so does this
         _run(con, "INSERT INTO main.article_fts(rowid, title, content) VALUES (?, ?, ?)", [tuple(r) for r in rows])
         return
-    entries = [(r[0], *index_entry(r[1], r[2], caps)) for r in rows]
+    from src.database.stmt_phases import phase
+
+    with phase("search index transform"):  # row 489: its own entry in the import report, not the read before it
+        entries = [(r[0], *index_entry(r[1], r[2], caps)) for r in rows]
     _run(
         con,
         "INSERT INTO main.article_fts(rowid, title, content) VALUES (?, ?, ?)",
