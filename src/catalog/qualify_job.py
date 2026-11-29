@@ -135,6 +135,7 @@ def run_bulk_qualification(
         "not_enough_data": 0, "not_enough_data_undated": 0,
     }
     consecutive_no_progress = 0
+    streak_not_enough = 0
     # Every line below is a Framed string: the English sentence exactly as before, plus
     # the keyed frame the task managers and the Sources panel write in the UI language
     # (click-through B19, Q12).
@@ -237,6 +238,9 @@ def run_bulk_qualification(
 
         progressed = qualified + disqualified
         consecutive_no_progress = 0 if progressed else consecutive_no_progress + 1
+        # Row 494: how many of the batches in the current no-progress run judged nothing for lack of data (R845), so the
+        # breaker's reason names that cause too, never only "no evidence".
+        streak_not_enough = 0 if progressed else streak_not_enough + int(result.get("not_enough_data", 0))
         # EVERY batch reports, including one that judged nothing. This used to sit after
         # the no-progress breaker, so a run whose batches all came back no-evidence never
         # reported once: the 0.4 release run's job ended "done", "starting…", 0 of 17,082,
@@ -245,8 +249,9 @@ def run_bulk_qualification(
         ctx.set_progress(
             done=totals["evaluated"],
             total=max(total_backlog, totals["evaluated"]),  # the estimate is a floor, not a cap
-            detail=Framed(_tally(totals) + " so far", "so far: {qualified} · {disqualified} · {no_evidence}",
-                          **_tally_vars(totals)),
+            detail=Framed(_tally(totals) + " so far",
+                          "so far: {qualified} · {disqualified} · {no_evidence} · {not_enough}" if _has_not_enough(totals)
+                          else "so far: {qualified} · {disqualified} · {no_evidence}", **_tally_vars(totals)),
         )
         _ned = int(result.get("not_enough_data", 0))
         if consecutive_no_progress >= _MAX_CONSECUTIVE_NO_PROGRESS and evaluated and _ned >= evaluated:
@@ -255,6 +260,19 @@ def run_bulk_qualification(
             paused_reason = _fixed(
                 "Stopped: every source in the last batch has not enough data yet "
                 "(fewer than 5 articles, or none in the last 180 days)."
+            )
+            break
+        if consecutive_no_progress >= _MAX_CONSECUTIVE_NO_PROGRESS and streak_not_enough:
+            # Row 494: part of the run judged nothing for lack of data (R845), not for lack of evidence: both causes named.
+            paused_reason = Framed(
+                f"stopped after {consecutive_no_progress} consecutive batches that judged no source — the remaining "
+                "candidates had no evidence to judge (no reachable feed / no prior articles) or not enough data yet "
+                "(fewer than 5 articles, or none in the last 180 days); they stay unqualified and will be retried on a "
+                "later run",
+                "stopped after {n} consecutive batches that judged no source — the remaining candidates had no evidence "
+                "to judge (no reachable feed / no prior articles) or not enough data yet (fewer than 5 articles, or none "
+                "in the last 180 days); they stay unqualified and will be retried on a later run",
+                n=consecutive_no_progress,
             )
             break
         if consecutive_no_progress >= _MAX_CONSECUTIVE_NO_PROGRESS:
@@ -284,11 +302,14 @@ def run_bulk_qualification(
             total=max(total_backlog, totals["evaluated"]),
             detail=(
                 Framed(f"{paused_reason} ({_tally(totals)})",
-                       "{reason} ({qualified} · {disqualified} · {no_evidence})",
+                       "{reason} ({qualified} · {disqualified} · {no_evidence} · {not_enough})" if _has_not_enough(totals)
+                       else "{reason} ({qualified} · {disqualified} · {no_evidence})",
                        reason=_phrase(paused_reason), **_tally_vars(totals))
                 if paused_reason
                 else Framed("finished: nothing left to judge (" + _tally(totals) + ")",
-                            "finished: nothing left to judge ({qualified} · {disqualified} · {no_evidence})",
+                            "finished: nothing left to judge ({qualified} · {disqualified} · {no_evidence} · {not_enough})"
+                            if _has_not_enough(totals)
+                            else "finished: nothing left to judge ({qualified} · {disqualified} · {no_evidence})",
                             **_tally_vars(totals))
             ),
         )
@@ -304,11 +325,20 @@ def run_bulk_qualification(
     return summary
 
 
+def _has_not_enough(totals: dict) -> bool:
+    """Row 494: whether a tally frame carries the not-enough-data slot (``{not_enough}``). Only when that count is above 0,
+    so a run with none keeps its frames, and their translations, exactly as before."""
+    return int(totals.get("not_enough_data", 0)) > 0
+
+
 def _tally(totals: dict) -> str:
-    return (
+    line = (
         f"{totals['qualified']} qualified · {totals['disqualified']} disqualified · "
         f"{totals['no_evidence']} no-evidence"
     )
+    if _has_not_enough(totals):
+        line += f" · {int(totals['not_enough_data'])} not enough data yet"
+    return line
 
 
 def _tally_vars(totals: dict) -> dict:
@@ -317,12 +347,23 @@ def _tally_vars(totals: dict) -> dict:
     def phrase(n: int, one: str, many: str) -> dict:
         return {"i18n": one if n == 1 else many, "vars": {"n": n}}
 
-    return {
+    out = {
         "qualified": phrase(totals["qualified"], "{n} source qualified", "{n} sources qualified"),
         "disqualified": phrase(totals["disqualified"], "{n} source disqualified", "{n} sources disqualified"),
         "no_evidence": phrase(totals["no_evidence"], "{n} source with no evidence yet",
                               "{n} sources with no evidence yet"),
     }
+    if _has_not_enough(totals):
+        # Row 494: the Sources panel's own phrases (app-ai-tools.js _qualNotEnough), already keyed in every language.
+        n, m = int(totals["not_enough_data"]), int(totals.get("not_enough_data_undated", 0))
+        if n == 1:
+            key = ("{n} source with not enough data yet (it has no dated articles)" if m
+                   else "{n} source with not enough data yet")
+        else:
+            key = ("{n} sources with not enough data yet ({m} of them have no dated articles)" if m
+                   else "{n} sources with not enough data yet")
+        out["not_enough"] = {"i18n": key, "vars": {"n": n, "m": m} if m and n != 1 else {"n": n}}
+    return out
 
 
 def _fixed(text: str) -> Framed:
