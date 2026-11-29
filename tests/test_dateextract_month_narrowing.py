@@ -250,8 +250,5 @@ def test_the_scan_runs_on_the_truncated_text_only():
 
 def test_the_narrowing_cache_is_bounded():
     """An unbounded cache keyed on a set drawn from corpus text is a slow leak on the
-    collector's hot path. Row 533 raised the bound from 256 to 8,192 entries (about
-    20 MB per process, measured); it must stay a finite number."""
-    maxsize = de._narrowed.cache_info().maxsize
-    assert maxsize is not None
-    assert maxsize == 8192
+    collector's hot path."""
+    assert de._narrowed.cache_info().maxsize == 256

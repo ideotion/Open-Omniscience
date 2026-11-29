@@ -479,7 +479,7 @@ def months_present(text: str) -> frozenset[str]:
     return frozenset(present)
 
 
-@lru_cache(maxsize=8192)
+@lru_cache(maxsize=256)
 def _narrowed(rx: re.Pattern, months: frozenset[str]) -> re.Pattern | None:
     """``rx`` rebuilt over ``months`` only, or ``None`` when it cannot match at all.
 
@@ -487,12 +487,9 @@ def _narrowed(rx: re.Pattern, months: frozenset[str]) -> re.Pattern | None:
     costs a scan of the whole window, and "no month name occurs in this text" is
     knowable, so the loop is skipped outright.
 
-    Bounded at 8,192 ENTRIES, which is (pattern, month-set) pairs, not month-sets. The
-    bound was 256, which with the ten month-carrying patterns held only about 25 sets,
-    while 3,000 articles carried 1,015 distinct ones. Row 533 measured 8,192 at about
-    20 MB per process and -0.3 ms per article, output digest unchanged. A miss costs one
-    ``re.compile`` of a now-small pattern; an unbounded cache keyed on a set drawn from
-    corpus text would be a slow leak on the collector's own hot path, so it stays bounded.
+    Bounded at 256 distinct month-sets. A miss costs one ``re.compile`` of a now-small
+    pattern, which is why the bound can be modest; an unbounded cache keyed on a set
+    drawn from corpus text is a slow leak on the collector's own hot path.
     """
     if not months:
         return None

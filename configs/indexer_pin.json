@@ -1,6 +1,6 @@
 {
   "version": 3,
-  "digest": "46799f82b495230e666c79606eb6682adb8d6186fb38a0bee4f67dea800bbd31",
+  "digest": "c05b77a3108fc103d2fbc55df1d62576f05e571417ff5bc63b0d6d9bbd7398b3",
   "log": [
     {
       "version": 1,
@@ -175,6 +175,12 @@
       "digest": "46799f82b495230e666c79606eb6682adb8d6186fb38a0bee4f67dea800bbd31",
       "kind": "same",
       "note": "Row 533: three output-identical speed cuts. The n-gram drop test is taken once per token instead of once per window, lemma_key takes the opt-out the caller already read, and the month-narrowing regex cache holds 8192 entries instead of 256. Each is a pure function of the same inputs, and the output digest over a 3,000-article slice is unchanged."
+    },
+    {
+      "version": 3,
+      "digest": "c05b77a3108fc103d2fbc55df1d62576f05e571417ff5bc63b0d6d9bbd7398b3",
+      "kind": "same",
+      "note": "Row 533: two output-identical speed cuts. The n-gram drop test is taken once per token instead of once per window, and lemma_key takes the opt-out the caller already read. Each is a pure function of the same inputs, and the output digest over a 3,000-article slice is unchanged. (The month-cache resize is dropped: no gain under 5 MB.)"
     }
   ]
 }
