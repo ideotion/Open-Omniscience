@@ -305,3 +305,55 @@ def test_a_single_connection_pool_gets_no_memo(tmp_path):
         assert insights_mod._ids_memo_generation(engine) is None
     finally:
         engine.dispose()
+
+
+def test_a_quarantine_change_forces_a_recount(env):
+    """Quarantining an article is a committed write: data_version moves, the next Overview resolves again and the
+    quarantined article leaves the set (search excludes it by default); releasing it brings it back the same way."""
+    c, _engine, TS, calls, _sid = env
+    first = c.get(OVERVIEW[1], params={"query": "strike"}).json()
+    with TS() as s:
+        aid = s.execute(text("SELECT id FROM articles WHERE content LIKE '%strike%' ORDER BY id LIMIT 1")).scalar_one()
+        s.execute(text("UPDATE articles SET quarantined = 1 WHERE id = :a"), {"a": aid})
+        s.commit()
+    calls["n"] = 0
+    second = c.get(OVERVIEW[1], params={"query": "strike"}).json()
+    assert calls["n"] == 1, "the memo answered across a quarantine change"
+    assert second["total_matched"] == first["total_matched"] - 1
+    with TS() as s:
+        s.execute(text("UPDATE articles SET quarantined = 0 WHERE id = :a"), {"a": aid})
+        s.commit()
+    calls["n"] = 0
+    third = c.get(OVERVIEW[1], params={"query": "strike"}).json()
+    assert calls["n"] == 1 and third["total_matched"] == first["total_matched"]
+
+
+def test_a_restore_and_the_panic_wipe_reach_the_clear_through_served_cache():
+    """A restore's merge and the panic wipe call ``served_cache.invalidate`` (pinned in their source, the immutable
+    place), and that call clears the memo through the hook this module registers at import."""
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    assert "invalidate_served_counts()" in (root / "src/backup/merge.py").read_text(encoding="utf-8")
+    assert "served_cache.invalidate()" in (root / "src/safety/panic.py").read_text(encoding="utf-8")
+    assert insights_mod._ids_memo_clear in served_cache._INVALIDATE_HOOKS
+    insights_mod._IDS_MEMO[("planted",)] = (object(), ("v", 0, 0), 0.0, (1,), 1, ())
+    served_cache.invalidate()
+    assert not insights_mod._IDS_MEMO
+
+
+def test_the_apps_dispose_clears_the_memo_and_every_lock_transition_disposes():
+    """There is no lock of a running app: the store is locked until the passphrase opens it and stays open until the
+    process ends, and the memo lives in that process's memory only. Every transition that reopens the store
+    (the unlock, the encrypt-in-place, a repair or restore swap) goes through ``session.dispose_engine``, whose
+    ``Engine.dispose`` runs the dispose hooks: pinned here on the real function and in the unlock's source."""
+    from pathlib import Path
+
+    from src.database import session as app_session
+
+    root = Path(__file__).resolve().parents[1]
+    unlock_src = (root / "src/api/unlock.py").read_text(encoding="utf-8")
+    assert unlock_src.count("dispose_engine()") >= 3
+    insights_mod._IDS_MEMO[("planted",)] = (object(), ("v", 0, 0), 0.0, (1,), 1, ())
+    app_session.dispose_engine()
+    assert not insights_mod._IDS_MEMO
