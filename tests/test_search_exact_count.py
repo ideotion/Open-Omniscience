@@ -132,3 +132,57 @@ def test_a_slow_count_never_holds_the_next_list(client, monkeypatch):  # noqa: F
         release.set()
         th.join(15)
     assert got["r"].json() == {"total": 12, "total_exact": True}
+
+
+def test_five_rapid_counts_leave_at_most_one_running(client, monkeypatch):  # noqa: F811
+    """R864 (2), Plan's condition on #2489: a newer count supersedes every older one (an interrupt on its connection),
+    so five counts sent in a row leave at most one reading the store, and only the last answers with a figure."""
+    import threading
+
+    from sqlalchemy import text
+
+    import src.api.main as main_mod
+
+    monkeypatch.setenv("OO_SEARCH_COUNT_DEADLINE_S", "60")  # only a supersede can stop the slow ones
+    real = main_mod.search_ids
+    calls = {"n": 0}
+    lock = threading.Lock()
+    entered = [threading.Event() for _ in range(5)]
+
+    def slow_first_four(*a, **k):
+        if k.get("ranked") is False:
+            with lock:
+                i = calls["n"]
+                calls["n"] += 1
+            entered[i].set()
+            if i < 4:  # a read that never ends on its own: only an interrupt stops it
+                a[0].execute(text(
+                    "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c) SELECT count(*) FROM c"
+                )).all()
+        return real(*a, **k)
+
+    monkeypatch.setattr(main_mod, "search_ids", slow_first_four)
+
+    def running() -> int:
+        with main_mod._COUNTS_LOCK:
+            return len(set(main_mod._COUNTS_IN_FLIGHT) - main_mod._COUNTS_SUPERSEDED)
+
+    got: list[dict] = [{} for _ in range(4)]
+    threads = []
+    for i in range(4):
+        th = threading.Thread(
+            target=lambda i=i: got[i].update(r=client.get("/api/articles/count", params={"query": "broad"}))
+        )
+        th.start()
+        threads.append(th)
+        assert entered[i].wait(10), i
+        assert running() <= main_mod._MAX_COUNTS_IN_FLIGHT, i
+    last = client.get("/api/articles/count", params={"query": "broad"})
+    for th in threads:
+        th.join(10)
+        assert not th.is_alive()  # each slow one was stopped, not left to its 60 s deadline
+    assert last.json() == {"total": 12, "total_exact": True}
+    for g in got:
+        assert g["r"].status_code == 200
+        assert g["r"].json() == {"total": None, "total_exact": False, "reason": "superseded"}
+    assert not main_mod._COUNTS_IN_FLIGHT and not main_mod._COUNTS_SUPERSEDED

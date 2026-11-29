@@ -28,12 +28,14 @@ For inquiries, contact: open-omniscience@ideotion.com
 import csv
 import functools
 import io
+import itertools
 import logging
 import mimetypes
 import os
 import re
+import threading
 import time
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from datetime import UTC, datetime
 from importlib.metadata import PackageNotFoundError
 from importlib.metadata import version as _pkg_version
@@ -2887,6 +2889,44 @@ def search_articles(  # plain def -> Starlette threadpool (S2.5): the synchronou
     return payload
 
 
+#: R864 (2), row 509: the exact counts running now, by token, each with its connection. A new count SUPERSEDES every older
+#: one (its reader has moved on: the screen aborts the old request, but the server would run it to its deadline), so at
+#: most ``_MAX_COUNTS_IN_FLIGHT`` = 1 count reads the store at a time. Superseding is ``interrupt()`` on the older
+#: count's connection (``sqlite3_interrupt`` is thread-safe), repeated until that count has left, so a statement it
+#: starts after the first interrupt is stopped too.
+_COUNTS_LOCK = threading.Lock()
+_COUNTS_IN_FLIGHT: dict[int, object] = {}
+_COUNTS_SUPERSEDED: set[int] = set()
+_COUNT_TOKENS = itertools.count(1)
+_MAX_COUNTS_IN_FLIGHT = 1
+
+
+def _supersede_older_counts(raw: object) -> int:
+    """Register a new count on ``raw`` and stop every older one; its token."""
+    with _COUNTS_LOCK:
+        token = next(_COUNT_TOKENS)
+        for older, conn in _COUNTS_IN_FLIGHT.items():
+            _COUNTS_SUPERSEDED.add(older)
+            _interrupt_quietly(conn)
+        _COUNTS_IN_FLIGHT[token] = raw
+    return token
+
+
+def _interrupt_quietly(conn: object) -> None:
+    with suppress(Exception):  # a connection already closed has nothing left to stop
+        conn.interrupt()  # type: ignore[attr-defined]
+
+
+def _count_watch(token: int, done: threading.Event) -> None:
+    """Keep interrupting a superseded count until it has left (an interrupt with no statement running is a no-op)."""
+    while not done.wait(0.05):
+        with _COUNTS_LOCK:
+            if token in _COUNTS_SUPERSEDED:
+                conn = _COUNTS_IN_FLIGHT.get(token)
+                if conn is not None:
+                    _interrupt_quietly(conn)
+
+
 def _search_count_deadline_s() -> float:
     """How long the exact count of a capped search may run (OO_SEARCH_COUNT_DEADLINE_S, default 20 s)."""
     try:
@@ -2920,7 +2960,8 @@ def count_articles(  # plain def -> threadpool, as the search it completes
     this, a second request off the page's path, for the real figure: every match, unranked and uncapped, through
     the same quarantine gate and filters as the list. ``total_exact: false`` with a ``reason`` means the count was
     not made (``timeout`` past the deadline, ``memory`` when the memory guard stopped it, ``segments`` when the
-    corpus has segment files, whose count lane S's stage gives), and the screen keeps the lower bound."""
+    corpus has segment files, whose count lane S's stage gives, ``superseded`` when a newer count replaced it: at
+    most one count runs at a time), and the screen keeps the lower bound."""
     provenance = (provenance or "").strip().lower() or None
     if provenance == "all":
         provenance = None
@@ -2942,6 +2983,15 @@ def count_articles(  # plain def -> threadpool, as the search it completes
     )
     seconds = _search_count_deadline_s()
     try:
+        raw = db.connection().connection.dbapi_connection
+    except Exception:  # noqa: BLE001 - no raw connection (a test stub): the count runs, it just cannot be superseded
+        raw = None
+    token = _supersede_older_counts(raw)
+    done = threading.Event()
+    watch = threading.Thread(target=_count_watch, args=(token, done), name="oo-count-supersede", daemon=True)
+    watch.start()
+    superseded = False
+    try:
         with statement_deadline(db, seconds=seconds):
             _rows, total = _query_articles(
                 db, query=query, source=source, start_date=start_date, end_date=end_date, language=language,
@@ -2952,6 +3002,22 @@ def count_articles(  # plain def -> threadpool, as the search it completes
         return {"total": None, "total_exact": False, "reason": "memory"}
     except StatementTimeout:
         return {"total": None, "total_exact": False, "reason": "timeout", "deadline_s": seconds}
+    except Exception:
+        with _COUNTS_LOCK:
+            superseded = token in _COUNTS_SUPERSEDED
+        if not superseded:
+            raise
+    finally:
+        # Leave the register BEFORE anything else runs on this connection: an interrupt the watcher sends while a
+        # statement is still counted would stop the rollback below too.
+        done.set()
+        with _COUNTS_LOCK:
+            _COUNTS_IN_FLIGHT.pop(token, None)
+            _COUNTS_SUPERSEDED.discard(token)
+        watch.join(1.0)
+    if superseded:
+        db.rollback()  # the interrupted read's transaction; nothing was written
+        return {"total": None, "total_exact": False, "reason": "superseded"}
     return {"total": total, "total_exact": True}
 
 
