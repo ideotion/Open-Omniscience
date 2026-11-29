@@ -1198,6 +1198,11 @@
           const meta = ` <span class="muted">${esc(String(c.distinct_sources || 0))} ${esc(t("sources"))} · ${esc(String(c.n_articles || 0))} ${esc(t("articles"))}</span>`;
           items.push(`<li>${pl}${meta}</li>`);
         });
+        // Row 502: the tier counts every convergence the scan found; the list shows the first few.
+        const convMore = (Number(T.convergences_total) || 0) - (T.convergences || []).length;
+        if (convMore > 0) {
+          items.push(`<li class="alert-more muted">${esc(_tfn("{n} more space-time convergences are counted here but not listed.", { n: String(convMore) }))}</li>`);
+        }
         const open = (Array.isArray(T.article_ids) && T.article_ids.length)
           ? ` <button class="ghost tiny" data-on-click="openAnalysisForIds(${esc(JSON.stringify(T.article_ids))}, ${esc(JSON.stringify(TIER_LABEL[tier]))})">${esc(t("Open corpus"))} ↗</button>`
           : "";
