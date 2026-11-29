@@ -340,17 +340,22 @@
       try { return localStorage.getItem(_LIB_CHANGE_DISMISSED) === sig; } catch (_e) { return false; }
     }
     let _libChangeScope = "keywords";
+    const _libChangeLast = {};   // where -> the payload last painted, so a language switch repaints without a fetch
     // where = "home" | "diag". Home shows it once per change (dismissible); Diagnostics
     // shows it for as long as the count is above 0. Read on the panel's open / Home's load
     // only: the endpoint is cached server-side, and nothing here polls.
     async function loadLibraryChangeNotice(where, fresh) {
+      let lc = null;
+      try { lc = await api("/api/insights/library-change" + (fresh ? "?fresh=true" : "")); } catch (_e) { lc = null; }
+      _libChangeLast[where] = lc;
+      _paintLibraryChange(where, lc);
+    }
+    function _paintLibraryChange(where, lc) {
       const host = $(where === "home" ? "home-lib-change" : "diag-lib-change");
       if (!host) return;
       const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((x) => x);
       const tf = (window.OOI18N && OOI18N.tf) ? OOI18N.tf
         : ((x, vars) => String(x).replace(/\{(\w+)\}/g, (m, k) => (vars && k in vars ? String(vars[k]) : m)));
-      let lc = null;
-      try { lc = await api("/api/insights/library-change" + (fresh ? "?fresh=true" : "")); } catch (_e) { lc = null; }
       const note = ooLibraryChangeNotice(lc, t, tf);
       if (!note || (where === "home" && _libChangeDismissed(note.sig))) { host.hidden = true; host.textContent = ""; return; }
       _libChangeScope = note.scope;
@@ -362,6 +367,10 @@
       host.innerHTML = text + act;
       host.dataset.sig = note.sig;
       host.hidden = false;
+    }
+    // The language switch (app-boot.js's one oo:langchange listener): redraw from the payloads last read. Never a fetch.
+    function libraryChangeRepaint() {
+      for (const where of Object.keys(_libChangeLast)) _paintLibraryChange(where, _libChangeLast[where]);
     }
     function dismissLibraryChange(btn) {
       const host = $("home-lib-change");
