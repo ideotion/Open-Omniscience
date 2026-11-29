@@ -354,6 +354,20 @@ _ORDER_STATEMENTS = {
 }
 
 
+# R864 (3), row 508: when a text query matched more articles than search ranks, a sort other than
+# relevance ordered only the most relevant ones, and the list says so. ``{n}`` is the cap.
+_CAP_STATEMENTS = {
+    "date": "Sorted by date among the {n} most relevant matches.",
+    "source": "Sorted by source among the {n} most relevant matches.",
+    "title": "Sorted by title among the {n} most relevant matches.",
+    "language": "Sorted by language among the {n} most relevant matches.",
+    "words": "Sorted by word count among the {n} most relevant matches.",
+    "sentiment": "Sorted by sentiment score among the {n} most relevant matches.",
+    "top_keyword": "Sorted by top keyword count among the {n} most relevant matches.",
+    "keyword_count": "Sorted by the searched keyword's count among the {n} most relevant matches.",
+}
+
+
 def result_ordering(
     query: str | None,
     sort_by: str | None,
@@ -361,7 +375,8 @@ def result_ordering(
     *,
     ids: bool = False,
     keyword_resolved: bool = True,
-) -> dict[str, str | None]:
+    capped_at: int | None = None,
+) -> dict[str, str | int | None]:
     """The order a result list is in: ``{"by", "direction", "statement"}``.
 
     Relevance is the default for a text query (Q618 = b); without one there is nothing
@@ -370,7 +385,11 @@ def result_ordering(
 
     ``keyword_resolved`` (row 481): the ``keyword_count`` order is applied only when the query
     resolved to a stored keyword; otherwise the list is in the default order, and this says that
-    order rather than the one asked for."""
+    order rather than the one asked for.
+
+    ``capped_at`` (R864, row 508): the query matched more than the ``capped_at`` candidates search
+    ranks, so a sort other than relevance ordered those only; ``cap_statement`` says so. (A query with no
+    ranked part never reaches the cap: field filters alone are a browse, and a negative alone searches nothing.)"""
     if ids:
         return {"by": "request", "direction": None, "statement": _ORDER_STATEMENTS["request"]}
     by = sort_by or ("relevance" if query else "date")
@@ -379,4 +398,9 @@ def result_ordering(
     if by == "relevance" and not query:
         by = "date"
     direction = None if by == "relevance" else ("asc" if (sort_dir or "").lower() == "asc" else "desc")
-    return {"by": by, "direction": direction, "statement": _ORDER_STATEMENTS.get(by, "")}
+    out: dict[str, str | int | None] = {"by": by, "direction": direction, "statement": _ORDER_STATEMENTS.get(by, "")}
+    if capped_at and by in _CAP_STATEMENTS:
+        # The statement is the KEY (a {n} template, translated on screen); the export states it filled in.
+        out["among_most_relevant"] = int(capped_at)
+        out["cap_statement"] = _CAP_STATEMENTS[by]
+    return out

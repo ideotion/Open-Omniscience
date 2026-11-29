@@ -529,8 +529,14 @@ def _resolve_corpus(
     sense: list[str] | None = None,
     literal_cap: int | None = -1,
     adv: AdvancedSearch | None = None,
+    capped: dict | None = None,
 ) -> tuple[list[int], int]:
     """Resolve the analysis corpus to ``(ids, total)``.
+
+    ``capped`` (row 511, R864): a dict the caller passes in, filled with ``{"cap": N}`` when the
+    search matched more articles than the N candidates full-text search ranks. ``total`` is then
+    the count among those N only, a lower bound, and the payload says so (:func:`total_flags`).
+    An explicit id set is never capped this way: its total is the size of the set it names.
 
     ``adv`` is the advanced search's filter set (S05-01): the analysis window analyses
     exactly the set its Advanced subtab describes, through the same ``_query_articles``
@@ -583,14 +589,28 @@ def _resolve_corpus(
     expander = _query_expander(
         query, enabled=expand and not exact, ui_lang=ui_lang, senses=sense, cap=literal_cap
     )
-    articles, total = _query_articles(
+    ids, total = _query_articles(
         db, query=query, source=source, start_date=start_date, end_date=end_date,
         language=language, tags=tags, limit=cap, offset=0, expand=expander, adv=adv,
         # R826 stage 4c: the tabs count over the main file, so the set they count is the main file's too (its ids and its
         # total agree); the page says the other parts are not covered yet (stage 4f).
         shared_only=True,
+        # Row 505: the ids alone, in the same order -- not 900 full rows (bodies decrypted) read for their ids.
+        ids_only=True,
+        capped=capped,  # R864, row 511: past the candidate cap the total is a lower bound
     )
-    return [a.id for a in articles], total
+    return ids, total
+
+
+def total_flags(capped: dict | None) -> dict:
+    """``total_exact`` and, past the cap, ``candidate_cap`` -- the names the article list uses (R864, row 508).
+
+    ``total_exact: False`` means ``total_matched`` counts the most relevant matches only (a lower bound, said on
+    screen as "At least N"); ``candidate_cap`` is the number full-text search ranks."""
+    out: dict = {"total_exact": not capped}
+    if capped:
+        out["candidate_cap"] = int(capped["cap"])
+    return out
 
 
 def _corpus_expander(
@@ -1407,8 +1427,9 @@ def insights_corpus_keywords(
                 ed=end_date, lang=language, tags=tags, kind=kind, limit=limit, cap=cap, tl=target_lang)
 
     def _compute() -> dict:
+        _capped: dict = {}  # R864, row 511
         ids, total = _resolve_corpus(
-            db, article_ids, query=query, source=source, start_date=start_date,
+            db, article_ids, capped=_capped, query=query, source=source, start_date=start_date,
             end_date=end_date, language=language, tags=tags, cap=cap,
             expand=expand, ui_lang=ui_lang, sense=sense,
             literal_cap=-1 if literal_cap else None, adv=adv)
@@ -1416,6 +1437,7 @@ def insights_corpus_keywords(
         ids, not_yet = split_not_screened(db, ids)  # R830 group D: the figure leaves queued results out, says how many
         res = q.corpus_keywords(db, article_ids=ids, kind=_kind(kind), limit=limit, target_lang=_tlang(target_lang))
         res["total_matched"] = total
+        res.update(total_flags(_capped))  # R864, row 511: "At least N" past the candidate cap
         _xl = _cross_language_block(
             db, article_ids=article_ids, query=query, expand=expand, ui_lang=ui_lang,
             sense=sense, literal_cap=-1 if literal_cap else None,
@@ -1502,8 +1524,9 @@ def insights_corpus_www(
                 ed=end_date, lang=language, tags=tags, limit=limit, cap=cap)
 
     def _compute() -> dict:
+        _capped: dict = {}  # R864, row 511
         ids, total = _resolve_corpus(
-            db, article_ids, query=query, source=source, start_date=start_date,
+            db, article_ids, capped=_capped, query=query, source=source, start_date=start_date,
             end_date=end_date, language=language, tags=tags, cap=cap,
             expand=expand, ui_lang=ui_lang, sense=sense,
             literal_cap=-1 if literal_cap else None, adv=adv)
@@ -1515,6 +1538,7 @@ def insights_corpus_www(
             "when": q.corpus_when(db, article_ids=ids, limit=limit),
             "n_articles": len(ids),
             "total_matched": total,
+            **total_flags(_capped),  # R864, row 511: "At least N" past the candidate cap
             "capped": total > resolved,
             "not_counted_yet": not_yet,
             "caveat": "Deduced from article text, never confirmed; counts only.",
@@ -1583,8 +1607,9 @@ def insights_corpus_facet_articles(
     can collide across two same-named sources; the chip UI supplies the id directly."""
     if facet not in ("entity", "place", "when", "source", "language"):
         raise HTTPException(status_code=400, detail="facet must be entity|place|when|source|language")
+    _capped: dict = {}  # R864, row 511
     ids, total = _resolve_corpus(
-        db, article_ids, query=query, source=source, start_date=start_date,
+        db, article_ids, capped=_capped, query=query, source=source, start_date=start_date,
         end_date=end_date, language=language, tags=tags, cap=cap,
         expand=expand, ui_lang=ui_lang, sense=sense,
         literal_cap=-1 if literal_cap else None, adv=adv)
@@ -1596,6 +1621,7 @@ def insights_corpus_facet_articles(
         "total": len(matched),
         "corpus_n": len(ids),
         "corpus_total": total,
+        **total_flags(_capped),  # R864, row 511: "At least N" past the candidate cap
         "caveat": "Deduced from text, never confirmed — these articles mention the value.",
     }
 
@@ -1639,8 +1665,9 @@ def insights_corpus_source_language_facets(
     the Articles-subtab filter controls populate (2026-07-20 ruling, item 3): what the
     corpus actually contains, not free text. Reuses ``_resolve_corpus`` so it honours
     whatever corpus is active (an exact id set OR the search + Advanced filters)."""
+    _capped: dict = {}  # R864, row 511
     ids, total = _resolve_corpus(
-        db, article_ids, query=query, source=source, start_date=start_date,
+        db, article_ids, capped=_capped, query=query, source=source, start_date=start_date,
         end_date=end_date, language=language, tags=tags, cap=cap,
         expand=expand, ui_lang=ui_lang, sense=sense,
         literal_cap=-1 if literal_cap else None, adv=adv)
@@ -1651,6 +1678,7 @@ def insights_corpus_source_language_facets(
         "languages": facets["languages"],
         "corpus_n": len(ids),
         "corpus_total": total,
+        **total_flags(_capped),  # R864, row 511: "At least N" past the candidate cap
     }
 
 
@@ -1869,8 +1897,9 @@ def insights_corpus_sentiment(
                 ed=end_date, lang=language, tags=tags, cap=cap)
 
     def _compute() -> dict:
+        _capped: dict = {}  # R864, row 511
         ids, total = _resolve_corpus(
-            db, article_ids, query=query, source=source, start_date=start_date,
+            db, article_ids, capped=_capped, query=query, source=source, start_date=start_date,
             end_date=end_date, language=language, tags=tags, cap=cap,
             expand=expand, ui_lang=ui_lang, sense=sense,
             literal_cap=-1 if literal_cap else None, adv=adv)
@@ -1879,6 +1908,7 @@ def insights_corpus_sentiment(
         res = q.corpus_sentiment(db, article_ids=ids)
         with_not_analysed(res, db, ids)  # R832: the sentiment is written by the re-index
         res["total_matched"] = total
+        res.update(total_flags(_capped))  # R864, row 511: "At least N" past the candidate cap
         _xl = _cross_language_block(
             db, article_ids=article_ids, query=query, expand=expand, ui_lang=ui_lang,
             sense=sense, literal_cap=-1 if literal_cap else None,
@@ -1937,8 +1967,9 @@ def insights_corpus_sources(
                 ed=end_date, lang=language, tags=tags, limit=limit, cap=cap)
 
     def _compute() -> dict:
+        _capped: dict = {}  # R864, row 511
         ids, total = _resolve_corpus(
-            db, article_ids, query=query, source=source, start_date=start_date,
+            db, article_ids, capped=_capped, query=query, source=source, start_date=start_date,
             end_date=end_date, language=language, tags=tags, cap=cap,
             expand=expand, ui_lang=ui_lang, sense=sense,
             literal_cap=-1 if literal_cap else None, adv=adv)
@@ -1954,6 +1985,7 @@ def insights_corpus_sources(
         if _xl is not None:
             res["cross_language"] = _xl
         res["total_matched"] = total
+        res.update(total_flags(_capped))  # R864, row 511: "At least N" past the candidate cap
         res["capped"] = total > resolved
         res["not_counted_yet"] = not_yet
         return res
@@ -2007,8 +2039,9 @@ def insights_corpus_coordination(
                 ed=end_date, lang=language, tags=tags, cap=cap)
 
     def _compute() -> dict:
+        _capped: dict = {}  # R864, row 511
         ids, total = _resolve_corpus(
-            db, article_ids, query=query, source=source, start_date=start_date,
+            db, article_ids, capped=_capped, query=query, source=source, start_date=start_date,
             end_date=end_date, language=language, tags=tags, cap=cap,
             expand=expand, ui_lang=ui_lang, sense=sense,
             literal_cap=-1 if literal_cap else None, adv=adv)
@@ -2016,6 +2049,7 @@ def insights_corpus_coordination(
         ids, not_yet = split_not_screened(db, ids)  # R830 group D: the figure leaves queued results out, says how many
         res = q.corpus_coordination(db, article_ids=ids)
         res["total_matched"] = total
+        res.update(total_flags(_capped))  # R864, row 511: "At least N" past the candidate cap
         _xl = _cross_language_block(
             db, article_ids=article_ids, query=query, expand=expand, ui_lang=ui_lang,
             sense=sense, literal_cap=-1 if literal_cap else None,
@@ -4352,8 +4386,9 @@ def insights_graph(
     corpus-wide term/level exploration below (the Insights tab's own "explore this term
     everywhere" use of this same endpoint, which passes none of them)."""
     if article_ids or query or source or language or start_date or end_date or tags:
+        _capped: dict = {}  # R864, row 511
         ids, _total = _resolve_corpus(
-            db, article_ids, query=query, source=source, start_date=start_date,
+            db, article_ids, capped=_capped, query=query, source=source, start_date=start_date,
             end_date=end_date, language=language, tags=tags, cap=cap,
             expand=expand, ui_lang=ui_lang, sense=sense,
             literal_cap=-1 if literal_cap else None, adv=adv)

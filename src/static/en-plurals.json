@@ -1,0 +1,16 @@
+{
+  "At least {n} results (showing {shown})": "[one]At least {n} result (showing {shown})[other]At least {n} results (showing {shown})",
+  "Up to {n} more volumes can be lost and rebuilt from parity.": "[one]Up to {n} more volume can be lost and rebuilt from parity.[other]Up to {n} more volumes can be lost and rebuilt from parity.",
+  "{n} articles diverge from their capture-time hash — evidence of tampering or bit-rot. Nothing was changed.": "[one]{n} article diverges from its capture-time hash — evidence of tampering or bit-rot. Nothing was changed.[other]{n} articles diverge from their capture-time hash — evidence of tampering or bit-rot. Nothing was changed.",
+  "{n} articles have no capture-time hash, so they could not be checked. Nothing was changed.": "[one]{n} article has no capture-time hash, so it could not be checked. Nothing was changed.[other]{n} articles have no capture-time hash, so they could not be checked. Nothing was changed.",
+  "{n} articles not analysed yet": "[one]{n} article not analysed yet[other]{n} articles not analysed yet",
+  "{n} articles not screened yet": "[one]{n} article not screened yet[other]{n} articles not screened yet",
+  "{n} checked": "[one]{n} checked[other]{n} checked",
+  "{n} diverged": "[one]{n} diverged[other]{n} diverged",
+  "{n} imported newsletters in your corpus": "[one]{n} imported newsletter in your corpus[other]{n} imported newsletters in your corpus",
+  "{n} intact": "[one]{n} intact[other]{n} intact",
+  "{n} more space-time convergences are counted here but not listed.": "[one]{n} more space-time convergence is counted here but not listed.[other]{n} more space-time convergences are counted here but not listed.",
+  "{n} newsletters moved back to the import bucket.": "[one]{n} newsletter moved back to the import bucket.[other]{n} newsletters moved back to the import bucket.",
+  "{n} not checkable (no stored hash)": "[one]{n} not checkable (no stored hash)[other]{n} not checkable (no stored hash)",
+  "{n} other settings are back at their defaults.": "[one]{n} other setting is back at its default.[other]{n} other settings are back at their defaults."
+}

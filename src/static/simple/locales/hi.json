@@ -69,6 +69,7 @@
   "Articles read": "पढ़े गए लेख",
   "Computed": "गणना की गई",
   "No article matches. Try fewer or different words.": "कोई लेख मेल नहीं खाता। कम या अलग शब्द आज़माएँ।",
+  "At least {n} articles": "कम से कम {n} लेख",
   "{n} articles": "{n} लेख",
   "showing the first {n}": "पहले {n} दिखाए जा रहे हैं",
   "Open the full analysis": "पूरा विश्लेषण खोलें",

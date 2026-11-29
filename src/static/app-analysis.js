@@ -2518,7 +2518,10 @@
         // `an-art-total` is the ONE number a reader takes away from this list, and it
         // had no anchor: a walk trying to read it had to guess which `.hint` on the
         // surface it was, and the expansion rail above carries that class too.
-        + `<div class="hint" id="an-art-total"><b>${fmtNum(total, 0)}</b> ${esc(t("Articles"))} <span class="muted">· ${esc(t("Open an article to read it, see its original source, and summarize or translate it."))}</span></div>`
+        // R864 (1), row 508: past the candidate cap this is a lower bound, said as one (never a plain count).
+        + `<div class="hint" id="an-art-total">${d.total_exact === false
+            ? `<b>${esc(TFW("At least {n} articles", {n: fmtNum(total, 0)}))}</b>`
+            : `<b>${fmtNum(total, 0)}</b> ${esc(t("Articles"))}`} <span class="muted">· ${esc(t("Open an article to read it, see its original source, and summarize or translate it."))}</span></div>`
         + _anSegmentsNote(d.segments, t, TFW)
         // Q618: the ORDER the list is in, stated on the list itself -- a ranked list is
         // not a sample of the corpus, and the reader should not have to infer which it is.
@@ -3197,9 +3200,15 @@
         // hard-coded English template on a page read in eleven other languages (N11).
         const stf = (window.OOI18N && OOI18N.tf) ? OOI18N.tf
           : ((s, v) => s.replace(/\{(\w+)\}/g, (m, k) => (v && v[k] != null ? String(v[k]) : m)));
-        $("search-meta").innerHTML = esc((data.total > data.results.length)
+        // R864 (1), row 508: a total counted among the most relevant matches only is a LOWER bound, said as one.
+        const _atLeast = data.total_exact === false;
+        const _capHover = _atLeast ? stf("Only the {n} most relevant matches are listed and sorted; the full count was not made.",
+          {n: data.candidate_cap}) : "";
+        $("search-meta").innerHTML = (_atLeast ? `<span title="${esc(_capHover)}">` : "") + esc(_atLeast
+          ? stf("At least {n} results (showing {shown})", {n: data.total, shown: data.results.length})
+          : (data.total > data.results.length)
           ? stf("{n} result(s) (showing {shown})", {n: data.total, shown: data.results.length})
-          : stf("{n} result(s)", {n: data.total}))
+          : stf("{n} result(s)", {n: data.total})) + (_atLeast ? "</span>" : "")
           // Q618: relevance is the default order for a query, and a ranked list is not a
           // sample -- so the order is stated here too, not only in the analysis window.
           + _anOrderingHtml(data.ordering) + _advDymHtml(data.did_you_mean);
@@ -3318,7 +3327,7 @@
       cp.set("limit", "60");
       try {
         const data = await api("/api/articles?" + cp.toString());
-        _synthCandidates = { total: data.total, results: data.results || [] };
+        _synthCandidates = { total: data.total, totalExact: data.total_exact !== false, results: data.results || [] };
         _synthRenderSelect();
       } catch (e) {
         const msg = e.message;   // the server's words are data, kept as they are
@@ -3366,7 +3375,7 @@
       return `
         <div class="hint" style="margin-bottom:10px">${esc(t("A synthesis reads a bounded set of articles with a local model and writes what they agree on, where they disagree, and what they leave open — citing each source by number. It is reading assistance, never a verdict."))}</div>
         <div class="card" style="margin-bottom:12px">
-          <div>${ooLabelHtml(esc(t("Matched")), `<b>${c.total}</b>`)}${c.total > shown ? ` <span class="muted">(${esc(_tfn("showing the top {n} by search relevance", {n: shown}))})</span>` : ""}</div>
+          <div>${ooLabelHtml(esc(t("Matched")), c.totalExact === false ? `<b>${esc(_tfn("At least {n} articles", {n: c.total}))}</b>` : `<b>${c.total}</b>`)}${c.total > shown ? ` <span class="muted">(${esc(_tfn("showing the top {n} by search relevance", {n: shown}))})</span>` : ""}</div>
           <div class="muted" style="font-size:12px;margin-top:4px">${esc(_tfn("Pick up to {n} articles. The most relevant are pre-selected — refine your search to change the pool. (A small local model can only synthesize a bounded set well.)", {n: _SYNTH_MAX}))}</div>
         </div>`;
     }
@@ -3456,7 +3465,9 @@
         <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px">
           <span class="chip">${esc(t("synthesis"))} · ${esc(r.model || "")}</span>
           <span class="chip">${esc(TF("{n} articles", {n: r.member_count}))}</span>
-          ${r.truncated ? `<span class="chip" title="${esc(t("Only the bounded set was synthesized."))}">${esc(TF("top {n} of {total}", {n: r.max_articles, total: r.total_matched}))}</span>` : ""}
+          ${r.truncated ? `<span class="chip" title="${esc(t("Only the bounded set was synthesized."))}">${esc(r.total_exact === false
+            ? TF("top {n} of at least {total}", {n: r.max_articles, total: r.total_matched})
+            : TF("top {n} of {total}", {n: r.max_articles, total: r.total_matched}))}</span>` : ""}
         </div>
         <div style="white-space:pre-wrap;line-height:1.55">${esc(r.result || "")}</div>
         <div class="card-caveat" style="margin-top:10px">${ooSaidHtml(r, "caveat")}</div>
@@ -4094,8 +4105,15 @@
       if (!o || !o.statement) return "";
       const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
       const dir = o.direction ? " " + t(o.direction === "asc" ? "Ascending" : "Descending") : "";
+      // R864 (3), row 508: at the cap a sort other than relevance ordered the most relevant matches only -- a
+      // visible line, never a hover, because it changes which articles the reader sees.
+      const tfx = (window.OOI18N && OOI18N.tf) ? OOI18N.tf
+        : ((tpl, v) => tpl.replace(/\{(\w+)\}/g, (_m, k) => (v && v[k] != null ? String(v[k]) : _m)));
+      const cap = o.cap_statement
+        ? `<div class="an-order-cap" data-cap="${esc(String(o.among_most_relevant || ""))}">${esc(tfx(o.cap_statement, {n: o.among_most_relevant}))}</div>`
+        : "";
       return `<div class="an-order muted" data-order-by="${esc(o.by || "")}">${esc(t(o.statement))}`
-        + (dir ? ` <span>(${esc(dir.trim())})</span>` : "") + `</div>`;
+        + (dir ? ` <span>(${esc(dir.trim())})</span>` : "") + `</div>` + cap;
     }
     // Q605 = b: OFFERED, never run. The suggested query is a button the reader may
     // press; the results beside it are the query exactly as typed. The caveat (the

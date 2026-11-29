@@ -187,14 +187,15 @@ def medical_corpus_papers(
     never listed and never called missing from PubMed (R750)."""
     from sqlalchemy import or_, select
 
-    from src.api.insights import _resolve_corpus
+    from src.api.insights import _resolve_corpus, total_flags
     from src.database.models import ArticleLink
     from src.medical import store as M
     from src.medical.fetch import _LINK_HINTS, GAP, cited_ids
     from src.versioned import store
 
+    _capped: dict = {}  # R864, row 511
     ids, total = _resolve_corpus(
-        db, article_ids, query=query, source=source, start_date=start_date, end_date=end_date,
+        db, article_ids, capped=_capped, query=query, source=source, start_date=start_date, end_date=end_date,
         language=language, tags=tags, cap=cap, expand=expand, ui_lang=ui_lang, sense=sense,
         literal_cap=-1 if literal_cap else None, adv=adv,
     )
@@ -220,6 +221,7 @@ def medical_corpus_papers(
         "n_articles": len(ids),
         "articles_citing": len(cited),
         "total_matched": total,
+        **total_flags(_capped),  # R864, row 511: "At least N" past the candidate cap
         "capped": total > len(ids),
         "last_file": last,
         "gap": GAP,
