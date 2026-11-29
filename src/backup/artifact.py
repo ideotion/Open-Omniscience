@@ -468,6 +468,16 @@ def _drop_newsletter_articles(db_path: Path, *, foreign: bool = False) -> int:
     con = open_staged(db_path, read_only=False)  # keyed when the import sealed it (R829 A)
     try:
         check_staged_schema(con)  # before a DELETE could fire a trigger the backup carried (R829 A1)
+        if not foreign:
+            # Row 548: the export's copy is this app's own snapshot of its store, and its search-index delete trigger
+            # calls the app's functions (oo_fts_norm since Q506/Q507). The open registered none and left trusted_schema
+            # off, so every export without newsletters failed with "no such function" (then "unsafe use") before
+            # deleting anything. The triggers that run here are the ones the live store runs on every delete, checked
+            # to carry only the app's names just above; an imported copy (foreign) has none left to run.
+            from src.database import fts_norm
+
+            fts_norm.register(con)
+            con.execute("PRAGMA trusted_schema = ON")
         return _drop_newsletter_rows(con)
     finally:
         con.close()
