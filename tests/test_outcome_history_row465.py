@@ -54,7 +54,7 @@ def test_entry_counts_read_the_tally_s_reasons():
              "stopped_unwalked": 4, "crawl_delay_deferred": 2, "errors": 1, "entries": 99}
     got = dict(zip(ENTRY_OUTCOMES, outcome_history.entry_counts(tally), strict=True))
     assert got == {"stored": 2, "duplicate": 3, "non_article": 1, "extract_failed": 1, "http_4xx": 3, "http_5xx": 1,
-                   "http_none": 1, "robots": 2, "deferred": 2, "store_error": 1}
+                   "http_none": 1, "robots": 2, "deferred": 2, "store_error": 1, "off_site": 0}
 
 
 def test_summary_and_main_outcome():
@@ -276,3 +276,48 @@ def test_the_pass_summary_carries_the_spacing_block(tmp_path, monkeypatch):
     (row,) = [r for r in recent_samples(50) if r.get("kind") == "summary"]
     block = row["host_spacing"]
     assert block["requests"] == 2 and block["first_contact"] == 1 and "h.example" not in json.dumps(row)
+
+
+# ---------------------------------------------------------------- row 483: the off-site count, appended last
+
+
+def test_off_site_is_the_last_slot_so_every_earlier_position_keeps_its_meaning():
+    assert ENTRY_OUTCOMES[-1] == "off_site"
+    assert ENTRY_OUTCOMES[:-1] == (
+        "stored", "duplicate", "non_article", "extract_failed", "http_4xx", "http_5xx", "http_none", "robots", "deferred",
+        "store_error",
+    )
+    got = dict(zip(ENTRY_OUTCOMES, outcome_history.entry_counts({"off_site_entries": 4, "stored": 1}), strict=True))
+    assert got["off_site"] == 4 and got["stored"] == 1
+
+
+def test_a_pass_stored_before_row_483_reads_not_recorded_never_zero():
+    legacy = json.dumps([[FEED_OUTCOMES.index("read"), 2, 1, 0, 0, 0, 0, 0, 0, 0, 0]])  # 1 + 10: written before off_site
+    passes = outcome_history.parse(legacy)
+    assert passes == [[0, 2, 1, 0, 0, 0, 0, 0, 0, 0, 0, None]]
+    s = dict(zip(outcome_history.summary_columns(), outcome_history.summary(legacy), strict=True))
+    assert s["off_site"] is None and s["off_site_passes"] == 0, "no pass recorded it: not recorded, never 0"
+    assert s["stored"] == 2 and s["duplicate"] == 1
+    assert outcome_history.main_outcome(legacy) == "stored"
+    # a new pass beside it: the sum covers only the pass that recorded it, and says how many did
+    raw = outcome_history.appended(legacy, "read", outcome_history.entry_counts({"off_site_entries": 3}))
+    s = dict(zip(outcome_history.summary_columns(), outcome_history.summary(raw), strict=True))
+    assert s["off_site"] == 3 and s["off_site_passes"] == 1 and s["passes"] == 2
+    # the old pass is written back as it was: no 0 is invented in the slot it never had
+    assert json.loads(raw)[0] == json.loads(legacy)[0] and len(json.loads(raw)[1]) == 1 + len(ENTRY_OUTCOMES)
+
+
+def test_a_pass_of_any_other_length_is_still_unreadable():
+    for n in (len(ENTRY_OUTCOMES) - 1, len(ENTRY_OUTCOMES) + 2):
+        assert outcome_history.parse(json.dumps([[0] * n])) is None
+
+
+def test_a_feed_s_off_site_entries_are_recorded_as_off_site(db):
+    src = _source(db)
+    rss = _RSS.replace("https://feed.example/b", "https://elsewhere.example/b")
+    P.ingest_source(db, src, fetcher=_Script([_result(200, rss), FetchError("HTTP 404 for https://feed.example/a")]),
+                    entry_site="feed.example")
+    db.commit()
+    (p,) = _passes(db, src)
+    got = dict(zip(ENTRY_OUTCOMES, p[1:], strict=True))
+    assert got["off_site"] == 1 and got["http_4xx"] == 1, got
