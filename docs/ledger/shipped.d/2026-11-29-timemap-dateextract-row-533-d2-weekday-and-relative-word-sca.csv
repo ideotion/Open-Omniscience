@@ -1,0 +1,2 @@
+date,area,item,status,refs,key_paths,summary
+2026-11-29,timemap/dateextract,Row 533 D2: weekday and relative-word scans skipped when none of their names occurs,SHIPPED,PR #2491,src/timemap/dateextract.py,"Dates 4.55 to about 3.45 ms/article; pre-check built from the regex tables over the same lowered slice, substring branch for non-token names; property tests in 12 languages; digest unchanged; indexer_pin --same."
