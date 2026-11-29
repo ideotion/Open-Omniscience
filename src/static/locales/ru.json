@@ -8485,7 +8485,7 @@
   "too large (use folder import)": "слишком большие (используйте импорт из папки)",
   "took {wall}, {gate} with writes paused": "заняло {wall}, из них {gate} с приостановленной записью",
   "top 3 sources hold {pct}% of articles": "3 крупнейших источника содержат {pct}% статей",
-  "top {n} of at least {total}": "Топ {n} из не менее чем {total}",
+  "top {n} of at least {total}": "Первые {n} из не менее чем {total}",
   "top {n} of {total}": "Топ {n} из {total}",
   "total": "всего",
   "total mentions": "всего упоминаний",
