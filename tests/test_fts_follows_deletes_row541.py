@@ -265,7 +265,7 @@ def test_the_integrity_report_shows_an_index_entry_with_no_article_row(db):
     """Plan's condition on row 541: the existing check that reports an index out of step with its rows finds a planted
     orphan entry. ``monitoring.integrity.corpus_integrity`` reports ``fts.delta`` = articles - indexed documents (from
     ``fts.fts_status``'s count of the index's own shadow table): 0 when in step, below 0 with an orphan. It is reported as a
-    figure in the diagnostics; the report's drift verdict does not count it (said to Plan with this row)."""
+    figure in the diagnostics; since row 549 a separate index verdict beside drift names it (tests/test_integrity_fts_out_of_step_row549.py)."""
     from src.monitoring.integrity import corpus_integrity
 
     _seed(db)
