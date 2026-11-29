@@ -716,7 +716,7 @@
     }
     if (!rows.length) return html`<${Empty}>${t("No article matches. Try fewer or different words.")}<//>`;
     return html`<div>
-      <div class="s-count">${t("{n} articles", { n: fmtInt(total) })}
+      <div class="s-count">${r.data.total_exact === false ? t("At least {n} articles", { n: fmtInt(total) }) : t("{n} articles", { n: fmtInt(total) })}
         ${total > rows.length ? html`<span class="s-muted"> · ${t("showing the first {n}", { n: fmtInt(rows.length) })}</span>` : null}</div>
       <${Glance} s=${s}/>
       <div class="s-actions"><button type="button" class="s-btn" onClick=${function () { openFullAnalysis(s); }}>

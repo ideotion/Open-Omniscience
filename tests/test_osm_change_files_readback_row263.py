@@ -82,6 +82,25 @@ REASONS_ONLY = {
 }
 
 
+def _assert_no_change_file_content(text: str) -> None:
+    """No tag, coordinate, address or file name from the change files reaches the read-back.
+
+    Measured times ("total 0.122 s") are the read-back's own numbers and can start with the coordinate's digits
+    by chance (row 512: a macOS run measured 0.122 s), so they are masked before the content is looked for.
+    """
+    untimed = re.sub(r"\d+(?:\.\d+)? s\b", "<time>", text)
+    for content in ("amenity", "bench", "0.12", "http", "/", "osm.pbf"):
+        assert content not in untimed, f"{content!r} reached the read-back"
+
+
+def test_the_content_check_ignores_timings_but_still_catches_a_coordinate():
+    """Row 512: the timing mask must not weaken the leak check."""
+    _assert_no_change_file_content("apply: 2 files measured, total 0.122 s, mean per file 0.12 s, largest 0.1 s")
+    for leak in ("node at 0.12", "lat=0.12 lon=0.18", "0.12,0.18", "position 0.12s", "0.123 seconds", "(0.12)"):
+        with pytest.raises(AssertionError, match="'0.12' reached"):
+            _assert_no_change_file_content(f"total 0.1 s; {leak}")
+
+
 def test_two_applied_files_are_read_back_with_their_cost_and_nothing_but_counts_codes_and_dates(applied):
     text_in = _route_file(applied).read_text(encoding="utf-8")
     lines = R.report(R.load(applied / "oo-field-20261121-1500-p8000-osm-change-files.json"))
@@ -95,8 +114,7 @@ def test_two_applied_files_are_read_back_with_their_cost_and_nothing_but_counts_
     assert "gaps: 0 (re-baselines 0, hand re-cuts 0)" in text
     assert "cut to fit the member's budget: nothing" in text
     assert "not in the member's fixed words" not in text, "every reason the member writes is printed"
-    for content in ("amenity", "bench", "0.12", "http", "/", "osm.pbf"):
-        assert content not in text, f"{content!r} reached the read-back"
+    _assert_no_change_file_content(text)
     assert "bench" not in text_in, "the Field data file itself carries no tag value"
 
 
