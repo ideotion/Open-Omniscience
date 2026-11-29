@@ -322,10 +322,12 @@ def segment_delete_evidence(seg_con: Any) -> tuple[str | None, int] | None:
         rows = seg_con.execute("SELECT corpus_id, delete_generation FROM segment_meta").fetchall()
     except Exception:  # noqa: BLE001 - no column (a file from before R856): no evidence
         return None
-    if len(rows) != 1 or rows[0][1] is None:
+    if len(rows) != 1:
         return None
-    cid = rows[0][0]
-    return (str(cid) if is_corpus_id(cid) else None, int(rows[0][1]))
+    cid, g = rows[0]
+    if type(g) is not int or g < 0:  # NULL, text kept by the column's affinity, a float: no evidence (security read 2)
+        return None
+    return (str(cid) if is_corpus_id(cid) else None, g)
 
 
 def mark_closed(con: Any, seg_no: int) -> bool:

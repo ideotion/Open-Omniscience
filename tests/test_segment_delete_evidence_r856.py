@@ -300,3 +300,88 @@ def test_the_record_s_pending_entries_refuse_anything_malformed(data):
     at_rest_state.drop_pending_delete(main, "ef" * 16)
     assert at_rest_state.pending_delete_nonces(main) == frozenset()
     assert "segment" not in path.read_text(encoding="utf-8"), "the record holds ids and MACs only"
+
+
+def test_a_damaged_segment_value_waits_for_a_person_and_breaks_nothing(data, session, shared, monkeypatch):
+    """Text kept by the column's affinity in ``delete_generation`` is no evidence: no error reaches the caller, every connection
+    is closed, and the delete waits."""
+    _two_segments(shared)
+    _pending_7(monkeypatch, session)
+    con = _seg_rw(data, 2)
+    con.execute("UPDATE segment_meta SET delete_generation = 'x'")
+    con.close()
+    assert _evidence(data, 2) is None
+    assert segment_delete.finish_pending(session)["finished"] == 0
+    assert _rows(data, 2, 7) == (2, 2)
+    os.replace(_seg_file(data, 2), data / "moved.db")  # no connection is left open on it (an open one would keep it busy on Windows)
+    os.replace(data / "moved.db", _seg_file(data, 2))
+
+
+@posix_only
+def test_an_adopted_intent_never_stamps_a_segment_above_the_shared_generation(data, session, shared, monkeypatch):
+    """A person finishes an intent from elsewhere carrying a huge generation: the segments are stamped no higher than the
+    shared file, so this installation's own later deletes still finish by themselves."""
+    _two_segments(shared)
+    rec = _pending_7(monkeypatch, session)
+    _set_intent(shared, {**rec, "g": 10**12, "nonce": "cd" * 16})
+    from src.database.source_manager import SourceManager
+
+    assert SourceManager(session=session).delete_source(7) is True
+    shared_g = int(shared.execute("SELECT value FROM derived_meta WHERE key = ?", (segment_delete.DELETE_GEN_KEY,)).fetchone()[0])
+    assert _evidence(data, 1)[1] <= shared_g and _evidence(data, 2)[1] <= shared_g
+    real = segment_delete._delete_in_segment
+
+    def segment_2_fails(seg, con, source_id, g=0):
+        if seg.seg_no == 2:
+            raise OSError("the disk went away")
+        return real(seg, con, source_id, g)
+
+    monkeypatch.setattr(segment_delete, "_delete_in_segment", segment_2_fails)
+    with pytest.raises(segment_delete.SourceDeletePending):
+        segment_delete.delete_source_everywhere(session, 8)
+    monkeypatch.setattr(segment_delete, "_delete_in_segment", real)
+    session.rollback()
+    assert segment_delete.finish_pending(session) == {"finished": 1, "pending": 0, "other_copy": 0}
+
+
+def test_a_damaged_shared_generation_is_overtaken_by_the_next_intent(data, session, shared, monkeypatch):
+    _two_segments(shared)
+    con = _seg_rw(data, 1)
+    con.execute("UPDATE segment_meta SET delete_generation = 5")
+    con.close()
+    shared.execute(
+        "INSERT INTO derived_meta (key, value, updated_at) VALUES (?, 'x', '2026-11-29 00:00:00')", (segment_delete.DELETE_GEN_KEY,)
+    )
+    real = segment_delete._delete_in_segment
+
+    def segment_2_fails(seg, con, source_id, g=0):
+        if seg.seg_no == 2:
+            raise OSError("the disk went away")
+        return real(seg, con, source_id, g)
+
+    monkeypatch.setattr(segment_delete, "_delete_in_segment", segment_2_fails)
+    with pytest.raises(segment_delete.SourceDeletePending):
+        segment_delete.delete_source_everywhere(session, 7)
+    monkeypatch.setattr(segment_delete, "_delete_in_segment", real)
+    session.rollback()
+    assert segment_delete.read_intent(session, 7)["g"] == 6
+    assert segment_delete.finish_pending(session) == {"finished": 1, "pending": 0, "other_copy": 0}
+
+
+def test_an_intent_naming_a_segment_no_longer_registered_is_left_for_a_person(data, session, shared, monkeypatch):
+    _two_segments(shared)
+    rec = _pending_7(monkeypatch, session)
+    _set_intent(shared, {**rec, "segments": [1, 2, 9]})
+    assert segment_delete.pending_deletions(session)[7].reason == "other_copy"
+    assert segment_delete.finish_pending(session)["finished"] == 0
+    _set_intent(shared, {**rec, "segments": []})
+    assert segment_delete.pending_deletions(session)[7].reason == "other_copy"
+
+
+def test_the_record_never_grows_past_what_it_can_read(data):
+    main = _main(data)
+    main.write_bytes(b"SQLite format 3\x00" + b"\x00" * 100)
+    noted = [at_rest_state.note_pending_delete(main, f"{i:032x}") for i in range(at_rest_state._PENDING_MAX + 1)]
+    assert all(noted[:-1]) and noted[-1] is False
+    assert len((data / at_rest_state.RECORD_NAME).read_bytes()) <= at_rest_state.RECORD_MAX_BYTES
+    assert len(at_rest_state.pending_delete_nonces(main)) == at_rest_state._PENDING_MAX

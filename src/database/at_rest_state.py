@@ -308,8 +308,9 @@ def forget(name: str, store: Path) -> None:
 PENDING_FIELD = "pending_deletes"
 #: An intent's nonce: 32 lowercase hex digits (``secrets.token_hex(16)``).
 _NONCE_RE = re.compile(r"\A[0-9a-f]{32}\Z")
-#: At most this many pending deletes are kept (a record past :data:`RECORD_MAX_BYTES` is not the app's).
-_PENDING_MAX = 200
+#: At most this many pending deletes are kept, and a write that would take the record past :data:`RECORD_MAX_BYTES` is refused
+#: (a longer record is not the app's, and would read as empty: security read 1).
+_PENDING_MAX = 64
 
 
 def _pending_entries(doc: Any) -> dict[str, dict[str, Any]]:
@@ -379,7 +380,10 @@ def note_pending_delete(main: Path, nonce: str) -> bool:
                 return False
             pending[nonce] = {"dev": int(mark[0]), "ino": int(mark[1]), "mac": _pending_mac(key, nonce, mark[2])}
             doc[PENDING_FIELD] = pending
-            atomic_replace(path, json.dumps(_serialisable(doc), indent=1, sort_keys=True))
+            text = json.dumps(_serialisable(doc), indent=1, sort_keys=True)
+            if len(text.encode("utf-8")) > RECORD_MAX_BYTES:
+                return False
+            atomic_replace(path, text)
         return True
     except Exception as exc:  # noqa: BLE001 - only the automatic finish depends on it: a person can still finish the delete
         log_failure(_LOG, "the at-rest record could not note a pending delete", exc, level=logging.DEBUG)
@@ -425,8 +429,8 @@ def drop_pending_delete(main: Path, nonces: Any) -> None:
             if not doc[PENDING_FIELD]:
                 doc.pop(PENDING_FIELD)
             atomic_replace(path, json.dumps(_serialisable(doc), indent=1, sort_keys=True))
-    except Exception as exc:  # noqa: BLE001 - a stale entry names a nonce no intent carries: it can match nothing
-        log_failure(_LOG, "the at-rest record could not drop a finished delete", exc, level=logging.DEBUG)
+    except Exception as exc:  # noqa: BLE001 - never raises; the (device, inode) check (d) still holds, and this is said loudly
+        log_failure(_LOG, "the at-rest record could not drop pending deletes", exc)
 
 
 def pending_delete_nonces(main: Path) -> frozenset[str]:

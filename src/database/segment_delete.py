@@ -228,10 +228,9 @@ def _delete_in_segment(seg: Segment, con: Any, source_id: int, g: int = 0) -> in
         for fts_table in ("article_fts", "article_fts_title"):
             con.execute(f"INSERT INTO {fts_table}({fts_table}, rank) VALUES ('secure-delete', 0)")  # nosec B608 # fixed names
         con.execute("UPDATE segment_meta SET generation = generation + 1")
-        with contextlib.suppress(Exception):  # a file from before R856 has no column: it then proves nothing, never fails
-            con.execute(
-                "UPDATE segment_meta SET delete_generation = ? WHERE delete_generation < ?", (int(g), int(g))
-            )
+        # Every segment file is made with the column (``segments._SEGMENT_META_DDL``); a failure rolls this segment back and the
+        # delete stays pending, never a segment that silently lacks its stamp (security read 1).
+        con.execute("UPDATE segment_meta SET delete_generation = ? WHERE delete_generation < ?", (int(g), int(g)))
         counters = segment_counters(con)
         if counters is None:
             raise SegmentError("the segment records no generation")
@@ -302,11 +301,15 @@ def _shared_generation(session: Any) -> int | None:
     raw = _shared_meta(session, DELETE_GEN_KEY)
     if raw is None:
         return 0
-    return int(raw) if _is_id(raw) else None
+    return _int(int(raw)) if _is_id(raw) else None
+
+
+#: The largest delete generation taken as one (far below SQLite's 2**63 - 1, so a stamp can never overflow).
+_GEN_MAX = 2**53
 
 
 def _int(v: Any) -> int | None:
-    return v if isinstance(v, int) and not isinstance(v, bool) and v >= 0 else None
+    return v if isinstance(v, int) and not isinstance(v, bool) and 0 <= v <= _GEN_MAX else None
 
 
 def _bound_here(session: Any, source_id: int, rec: dict) -> bool:
@@ -331,29 +334,41 @@ def _bound_here(session: Any, source_id: int, rec: dict) -> bool:
     return path is not None and at_rest_state.pending_delete_names(path, rec.get("nonce"))  # (c)
 
 
+def _named_segments(rec: dict) -> set[int] | None:
+    named = rec.get("segments")
+    if not isinstance(named, list) or not named or not all(_int(n) is not None for n in named):
+        return None  # an intent names at least one segment (none: it would never have been written)
+    return set(named)
+
+
 def _ours(session: Any, source_id: int, rec: dict, cons: list[tuple[Segment, Any]]) -> bool:
-    """R856 (1): all four, the segments' half included: every segment the intent names is open in ``cons`` and records the
-    intent's corpus identity and a delete generation no newer than the shared file's."""
+    """R856 (1): all four, the segments' half included. Every segment the intent names is open in ``cons``, and EVERY segment
+    the finish would touch (a segment registered since included) records the intent's corpus identity and a delete
+    generation no newer than the shared file's. Anything unreadable is False; never raises."""
     from src.database.segments import segment_delete_evidence
 
-    if not _bound_here(session, source_id, rec):
-        return False
-    named = rec.get("segments")
-    if not isinstance(named, list) or not all(_int(n) is not None for n in named):
-        return False
-    shared_g = _shared_generation(session)
-    by_no = {seg.seg_no: con for seg, con in cons}
-    for n in named:
-        con = by_no.get(n)
-        if con is None:
-            return False  # a segment the intent names is no longer registered: nothing about it can be checked
-        ev = segment_delete_evidence(con)
-        if ev is None or ev[0] != rec.get("corpus") or shared_g is None or ev[1] > shared_g:
+    try:
+        if not _bound_here(session, source_id, rec):
             return False
-    return True
+        named = _named_segments(rec)
+        if named is None or not named <= {seg.seg_no for seg, _c in cons}:
+            return False  # a segment the intent names is no longer registered: nothing about it can be checked
+        shared_g = _shared_generation(session)
+        if shared_g is None:
+            return False
+        for _seg, con in cons:
+            ev = segment_delete_evidence(con)
+            if ev is None or ev[0] != rec.get("corpus") or ev[1] > shared_g:
+                return False
+        return True
+    except Exception as exc:  # noqa: BLE001 - no evidence (security read 2): the delete waits for a person
+        log_failure(_LOG, "a pending delete's evidence could not be read", exc, level=logging.DEBUG)
+        return False
 
 
-def _write_intent(session: Any, source_id: int, shifts: dict[int, list[int]], segs: list[Segment]) -> None:
+def _write_intent(
+    session: Any, source_id: int, shifts: dict[int, list[int]], segs: list[Segment], seg_top: int = 0
+) -> None:
     """The intent, in the caller's shared-file transaction, with what R856 (1) checks: a fresh nonce noted in the
     installation's record first, the delete generation raised, and the corpus identity."""
     import secrets
@@ -364,7 +379,9 @@ def _write_intent(session: Any, source_id: int, shifts: dict[int, list[int]], se
     from src.database.segments import CORPUS_ID_KEY
 
     now = datetime.now(UTC)
-    g = (_shared_generation(session) or 0) + 1  # a damaged value starts again above nothing: it then matches no segment
+    # Above the shared value AND every segment's stamp (``seg_top``), so a damaged or older shared value is overtaken rather
+    # than leaving later deletes below a segment's stamp (security read 2).
+    g = max(_shared_generation(session) or 0, seg_top) + 1
     session.merge(DerivedMeta(key=DELETE_GEN_KEY, value=str(g), updated_at=now))
     nonce = secrets.token_hex(16)
     path = _shared_path(session)
@@ -432,7 +449,7 @@ def pending_deletions(session: Any) -> dict[int, Pending]:
             rec = json.loads(raw)
         except (TypeError, ValueError):
             rec = {}
-        if not isinstance(rec, dict) or not _bound_here(session, sid, rec):
+        if not isinstance(rec, dict) or not _bound_here(session, sid, rec) or not _still_registered(session, rec):
             out[sid] = Pending(sid, None, "other_copy")
             continue
         last = rec.get("unavailable")
@@ -440,6 +457,16 @@ def pending_deletions(session: Any) -> dict[int, Pending]:
         missed = _int(rec.get("not_reached")) or (1 if seg_no is not None else 0)
         out[sid] = Pending(sid, seg_no, "unavailable" if seg_no is not None else "interrupted", missed)
     return out
+
+
+def _still_registered(session: Any, rec: dict) -> bool:
+    """Whether every segment the intent names is still one a delete reaches (else nothing about it can be checked, and only a
+    person finishes it: the sources list must not say it finishes by itself). Never raises."""
+    try:
+        named = _named_segments(rec)
+        return named is not None and named <= {s.seg_no for s in segments_to_reach(session)}
+    except Exception:  # noqa: BLE001
+        return False
 
 
 def _note_unavailable(session: Any, source_id: int, seg_no: int, missed: int = 1) -> None:
@@ -519,7 +546,9 @@ def delete_source_everywhere(
             session.rollback()
             raise SourceDeletePending(None, "other_copy")
         generations: list[tuple[int, int]] = []
-        g_rec = _int(rec.get("g")) or 0
+        # The stamp is the intent's generation, never above the shared file's (an adopted intent from another copy may carry
+        # any number: stamping it would put every segment above the shared value and stop each later automatic finish).
+        g_rec = min(_int(rec.get("g")) or 0, _shared_generation(session) or 0)
         try:
             for seg, con in cons:
                 try:
@@ -563,6 +592,8 @@ def _start(session: Any, source_id: int, segs: list[Segment], key: str | None) -
     """Steps 1-2 under the caller's hold of the gate: every segment opened and LOCKED (BEGIN IMMEDIATE: a segment
     transaction already under way finishes first, and none starts until the intent is committed), the shifts read, the
     intent committed, the segment locks let go. Raises :class:`SourceDeleteRefused` with nothing written anywhere."""
+    from src.database.segments import segment_delete_evidence
+
     try:
         cons = _open_all(segs, key)
     except SegmentUnavailable as e:
@@ -571,6 +602,7 @@ def _start(session: Any, source_id: int, segs: list[Segment], key: str | None) -
     reading = 0
     try:
         shifts: dict[int, list[int]] = {}
+        seg_top = 0
         for seg, con in cons:
             reading = seg.seg_no
             con.execute("BEGIN IMMEDIATE")
@@ -578,8 +610,11 @@ def _start(session: Any, source_id: int, segs: list[Segment], key: str | None) -
                 d = shifts.setdefault(kid, [0, 0])
                 d[0] += men
                 d[1] += arts
+            ev = segment_delete_evidence(con)
+            if ev is not None:
+                seg_top = max(seg_top, min(ev[1], _GEN_MAX - 1))
         reading = 0
-        _write_intent(session, source_id, shifts, segs)
+        _write_intent(session, source_id, shifts, segs, seg_top)
         session.commit()  # step 2: from here the delete is finished, never refused
     except SourceDeleteRefused:
         raise
@@ -666,22 +701,26 @@ def _drop_orphan_notes(session: Any) -> None:
     """Remove the record's entries whose intent is gone (an intent whose commit failed after its note). Best effort."""
     from src.database import at_rest_state
     from src.database.models import DerivedMeta
+    from src.database.writer import connection_first, write_lock
 
     path = _shared_path(session)
-    if path is None:
+    if path is None or not at_rest_state.pending_delete_nonces(path):
         return
-    held = at_rest_state.pending_delete_nonces(path)
-    if not held:
-        return
-    live = set()
-    for (raw,) in session.query(DerivedMeta.value).filter(DerivedMeta.key.startswith(INTENT_PREFIX, autoescape=True)):
-        try:
-            rec = json.loads(raw)
-        except (TypeError, ValueError):
-            continue
-        if isinstance(rec, dict) and isinstance(rec.get("nonce"), str):
-            live.add(rec["nonce"])
-    at_rest_state.drop_pending_delete(path, held - live)
+    # Under the write gate, which every intent's note-then-commit holds: a nonce noted for an intent not committed yet is
+    # never taken for an orphan (security reads 1 and 2).
+    connection_first(session)
+    with write_lock():
+        held = at_rest_state.pending_delete_nonces(path)
+        live = set()
+        for (raw,) in session.query(DerivedMeta.value).filter(DerivedMeta.key.startswith(INTENT_PREFIX, autoescape=True)):
+            try:
+                rec = json.loads(raw)
+            except (TypeError, ValueError):
+                continue
+            if isinstance(rec, dict) and isinstance(rec.get("nonce"), str):
+                live.add(rec["nonce"])
+        session.rollback()
+        at_rest_state.drop_pending_delete(path, held - live)
 
 
 # --- the keyword prune ----------------------------------------------------------------------------------------------------
