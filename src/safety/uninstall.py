@@ -198,21 +198,64 @@ def uncapped(p):   # R797 (a): key material and the logs that hold copies of the
     # every -wal/-journal, as the panic erase's step 5b: a copy's or snapshot's log anywhere in the folder can hold its salt page;
     # a sign-in token file too, as the panic erase's _track_key (final-head security read B, row 332)
     return key_path(p) or p in hf_set or os.path.basename(p).endswith(("-wal", "-journal"))
-def overwrite(p, head_only, keyed=False):   # True once every byte it was to write is written and synced (R798: nothing else is "destroyed")
+# Row 515 (R865 a): what the main database's own first 16 bytes showed through the handle that wrote it, by its (device, inode):
+# "plain" (SQLite's own header: no salt, so R815's whole rewrite) or "other". Only this, with the record the app read before it
+# stopped (plan "db_evidence", R820), lets the last line say "salt pages destroyed"; a name or a place never does.
+SQLITE_MAGIC = b"SQLite format 3\x00"
+db_seen = {}
+def main_db(p):
+    return bool(plan.get("main_db_name")) and at_top(p) and os.path.basename(p) == plan.get("main_db_name")
+# Row 516 (R865 b): what is not a regular file is never opened, followed or written, and never counted as wiped: a link is removed
+# as a link (its target never touched), anything else (a FIFO, a socket, a device) is left; both are counted and make the erase
+# "may be incomplete". Counts only, no names (R806).
+nonreg = {"link": 0, "other": 0, "left": 0}   # "other": removed with its folder, never overwritten; "left": still there
+def dir_names(d, ident):   # Row 517 (R841 addendum): how many names the file has in folder d, counted through d's own handle
+    if not hasattr(os, "O_DIRECTORY") or os.stat not in os.supports_dir_fd: return -1
+    try: dfd = os.open(d, os.O_RDONLY | os.O_DIRECTORY | getattr(os, "O_NOFOLLOW", 0))
+    except OSError: return -1
+    try:
+        n = 0
+        for nm in os.listdir(dfd):
+            try: s_ = os.stat(nm, dir_fd=dfd, follow_symlinks=False)
+            except OSError: return -1   # a name that cannot be looked at: the count cannot be reconciled
+            if stat.S_ISREG(s_.st_mode) and (s_.st_dev, s_.st_ino) == ident: n += 1
+        return n
+    except OSError: return -1
+    finally: os.close(dfd)
+def overwrite(p, head_only, keyed=False, own_dir=None):   # True once every byte it was to write is written and synced (R798: nothing else is "destroyed")
     # "left" / "refused": another name holds the file and it is not the app's own by what it is (R839/R840): never written
+    # "link" / "other" (row 516): not a regular file, never opened or written; "elsewhere" (row 517): a salt file outside the data
+    # folder with a name outside own_dir, never written
     pend = None
     try:
         try: st = os.lstat(p)
         except FileNotFoundError: return True                          # gone already: nothing left to overwrite
         except OSError: unreached(p); return False                     # could not be looked at: never counted as handled
-        if not stat.S_ISREG(st.st_mode): return True   # a link is never written through, nor a FIFO or a device
-        fd = os.open(p, os.O_RDWR | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0))
+        if stat.S_ISLNK(st.st_mode): return "link"   # a link is never written through: removed as a link by the caller
+        if not stat.S_ISREG(st.st_mode): return "other"   # a FIFO, a socket, a device, a junction: never opened
+        fd = os.open(p, os.O_RDWR | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOCTTY", 0)
+                     | getattr(os, "O_BINARY", 0))
         try: fs = os.fstat(fd)
         except OSError: os.close(fd); return False
-        if not stat.S_ISREG(fs.st_mode): os.close(fd); return True
+        if not stat.S_ISREG(fs.st_mode): os.close(fd); return "other"
         if (fs.st_dev, fs.st_ino) != (st.st_dev, st.st_ino): os.close(fd); return False   # another file swapped in after the look: never written, not counted
+        plain = False
+        if head_only and sqlite_kind(os.path.basename(p)) == "head":   # R815 (row 515): a plaintext store has no salt page to destroy
+            try:
+                os.lseek(fd, 0, os.SEEK_SET); hd = os.read(fd, 16); os.lseek(fd, 0, os.SEEK_SET)
+            except OSError: os.close(fd); return False
+            plain = hd == SQLITE_MAGIC
+            if plain: head_only = False   # rewritten whole, as the panic erase does (R815)
+            if main_db(p): db_seen[(fs.st_dev, fs.st_ino)] = "plain" if plain else ("other" if len(hd) == 16 else "short")
         if fs.st_nlink != 1:   # R810 (1): a count that cannot be read (0) counts as more than one
             ident = (fs.st_dev, fs.st_ino)
+            if plain: keyed = False   # no salt page: nothing makes it the app's own whatever its other name (R840)
+            if keyed and own_dir is not None:   # row 517 (R865 c): every name of the salt file in its own folder, or no write
+                on = dir_names(own_dir, ident)
+                try: same = os.fstat(fd).st_nlink == fs.st_nlink
+                except OSError: same = False
+                if on < 1 or on != fs.st_nlink or not same:
+                    os.close(fd); return "elsewhere"
             if not keyed:
                 os.close(fd)
                 if segment_path(p) or store_log(p): linked["refused"].add(ident); return "refused"
@@ -222,6 +265,10 @@ def overwrite(p, head_only, keyed=False):   # True once every byte it was to wri
                 os.close(fd); linked["key"].add(ident); return "key"
             pend = ident   # said as overwritten all the same only once it is (Opus read of row 438)
         n = fs.st_size
+        if pend is not None and own_dir is not None:   # row 517: a name added since the count means no write (security read)
+            try: again = os.fstat(fd).st_nlink
+            except OSError: again = -1
+            if again != fs.st_nlink: os.close(fd); return "elsewhere"
         if not head_only:
             try: w, known, stop = write_regions(fd, n, not uncapped(p), where=os.path.dirname(p))
             finally: os.close(fd)
@@ -241,7 +288,7 @@ def overwrite(p, head_only, keyed=False):   # True once every byte it was to wri
         linked["written"].add((fs.st_dev, fs.st_ino))   # overwritten after all (through another of its names): never counted as left
         if pend is not None: linked["keyed"].add(pend)
         return True
-    except OSError:
+    except (OSError, ValueError):   # ValueError: a path on another drive than the data folder (Windows relpath)
         if pend is not None: linked["left"].add(pend)   # its write failed: its other name may still hold it
         return False
 # R798: every folder a walk of the wipe could not list (it then checked none of the files in it); one is enough for "may be
@@ -280,6 +327,9 @@ def keep(p, kind):
     held_stat["seen"] += 1
     if os.name != "posix": return               # an open descriptor would make the unlink fail there
     if len(kept) >= MAX_KEPT: held_stat["missed"] += 1; return   # a bounded number of descriptors; the rest is "could not check"
+    try:   # row 516: what is not a regular file is never opened (a FIFO or a device at a store's name holds no database)
+        if not stat.S_ISREG(os.lstat(p).st_mode): held_stat["seen"] -= 1; return
+    except OSError: pass
     try: fd = os.open(p, os.O_RDWR | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOCTTY", 0))
     except FileNotFoundError: return
     except OSError: held_stat["missed"] += 1; return
@@ -553,6 +603,12 @@ if wd and os.path.isdir(wd):
             seen += 1
             done = overwrite(top, header_only(os.path.basename(top)), keyed_path(top))
             if done is False: not_overwritten += 1
+            if done in ("link", "other"):   # row 516: never "wiped"; a link goes as a link, anything else stays
+                nonreg["left" if done == "other" and only else done] += 1   # at the top of a broad folder nothing removes it
+                if done == "link":
+                    try: os.remove(top)
+                    except OSError: pass
+                continue
             try: os.remove(top); wiped += 1
             except OSError: pass
             continue
@@ -561,6 +617,7 @@ if wd and os.path.isdir(wd):
         if top != wd and linkish(top): continue   # swapped for a link after the look: never walked through
         for root, dirs, names in os.walk(top, onerror=unlisted):
             # row 378: a shaped folder is never walked whole from the data folder (its app entries are roots of their own)
+            nonreg["link"] += sum(1 for d in dirs if linkish(os.path.join(root, d)))   # row 516: removed with the folder, never followed
             dirs[:] = [d for d in dirs if not linkish(os.path.join(root, d)) and not (top == wd and root == wd and d in sh)]
             for nm in names:
                 seen += 1; fp = os.path.join(root, nm)
@@ -569,6 +626,12 @@ if wd and os.path.isdir(wd):
                 elif k: keep(fp, k)
                 done = overwrite(fp, header_only(nm), keyed_path(fp))
                 if done is False: not_overwritten += 1
+                if done in ("link", "other"):   # row 516: never "wiped"; a link goes as a link, anything else stays
+                    nonreg[done] += 1
+                    if done == "link":
+                        try: os.remove(fp)
+                        except OSError: pass
+                    continue
                 try: os.remove(fp); wiped += 1
                 except OSError: pass
         if top != wd and (s2 is None or second_ok(top, s2) is True): shutil.rmtree(top, ignore_errors=True)
@@ -738,28 +801,74 @@ if wd and os.path.isdir(wd):
         rec("THE ERASE MAY BE INCOMPLETE: some files were only partially overwritten before they were deleted (files: %d; %d of %d "
             "bytes): the rewrite stopped to keep free disk space, or on an error" % (len(partials), sum(x[0] for x in partials),
                                                                                     sum(x[1] for x in partials)))
-    if gone or not_overwritten or partials or held_short or back or kept or keys_link or keys_left or pending_link or shaped_kept or hf_left or lk["left"] or lk["refused"] or lk["key"] or not server_gone:
+    if nonreg["link"]:
+        rec("link removed, its target was not touched: %d link(s) in %s were removed as links and never followed, so what they "
+            "pointed to is still there; THE ERASE MAY BE INCOMPLETE" % (nonreg["link"], tok(wd)))
+    if nonreg["left"]:   # at the top of a folder the app does not own: never removed (R865 b)
+        rec("left %d item(s) in %s that are not regular files (never opened or written); THE ERASE MAY BE INCOMPLETE"
+            % (nonreg["left"], tok(wd)))
+    if nonreg["other"]:   # inside a folder the erase removes, its removal takes the name too: removed, never overwritten (R865 b)
+        rec("removed with the folder, not overwritten: %d item(s) in %s that are not regular files (never opened or written); "
+            "THE ERASE MAY BE INCOMPLETE" % (nonreg["other"], tok(wd)))
+    if gone or not_overwritten or partials or held_short or back or kept or keys_link or keys_left or pending_link or shaped_kept or hf_left or lk["left"] or lk["refused"] or lk["key"] or nonreg["link"] or nonreg["other"] or nonreg["left"] or not server_gone:
         rec("wiped data %s (%d/%d files, %d not overwritten; THE ERASE MAY BE INCOMPLETE; %d scrub bytes)"
             % (tok(wd), wiped, seen, not_overwritten, scrubbed))
     else:
-        rec("wiped data %s (%d/%d files, crypto-erase: DB salt pages destroyed; %d scrub bytes)" % (tok(wd), wiped, seen, scrubbed))
+        # Row 515 (R865 a): "salt pages destroyed" only under R820's evidence: the record the app read names this very file (its
+        # device and inode, plan "db_evidence") AND the handle that overwrote it read a header that is not SQLite's. SQLite's
+        # own header: "overwritten" (R815, rewritten whole). Anything else (no evidence, another file, not reached): undetermined.
+        ev = plan.get("db_evidence") or {}
+        ev_id = tuple(ev.get("ident") or ()) if isinstance(ev, dict) else ()
+        seen_ = {i: v for i, v in db_seen.items() if i in linked["written"]}
+        if len(ev_id) == 2 and seen_.get(ev_id) == "other" and len(seen_) == 1:
+            what = "crypto-erase: DB salt pages destroyed"
+        elif seen_ and all(v == "plain" for v in seen_.values()):
+            what = "overwritten"
+        else:
+            what = "overwritten; encryption could not be determined"
+        rec("wiped data %s (%d/%d files, %s; %d scrub bytes)" % (tok(wd), wiped, seen, what, scrubbed))
 # DuckDB analytics cache can live outside the data dir (OO_COLUMNAR_DIR). Only present in
 # the plan when it actually differs from wd -- head-wipe the two known files there (never
 # rmtree an externally-configured directory we don't otherwise own).
 sd = plan.get("wipe_store_dir")
 if sd and os.path.isdir(sd):
-    sd_wiped = sd_failed = sd_linked = 0
+    sd_wiped = sd_failed = sd_linked = sd_elsewhere = sd_keyed = 0; sd_nonreg = {"link": 0, "other": 0}
+    def sd_ident(p):
+        try: s_ = os.lstat(p); return (s_.st_dev, s_.st_ino)
+        except OSError: return None
     for nm in ("analytics.duckdb", "analytics.duckdb.kdf", "analytics.duckdb.wal", ".oo_columnar_probe.duckdb"):
         fp = os.path.join(sd, nm)
         if there(fp):
-            r = overwrite(fp, True, nm == DUCK_KDF)   # only the salt sidecar is written whatever its other name (R840)
-            # Row 499 (R861 e): only True is overwritten. "left"/"refused"/"key" were never written (another name holds the
-            # file, and it keeps the data once this name is removed); "partial" stopped part way. None of them is "wiped".
-            if r in ("left", "refused", "key"): sd_linked += 1
+            # only the salt sidecar is written whatever its other name (R840), and only when every name of it is in this folder,
+            # counted through the folder's handle (row 517, R865 c / R841 addendum)
+            r = overwrite(fp, True, nm == DUCK_KDF, own_dir=sd if nm == DUCK_KDF else None)
+            # Row 499 (R861 e): only True is overwritten. "left"/"refused"/"key"/"elsewhere" were never written (another name holds
+            # the file, and it keeps the data once this name is removed); "partial" stopped part way. None of them is "wiped".
+            if r == "elsewhere": sd_elsewhere += 1
+            elif r in ("left", "refused", "key"): sd_linked += 1
+            elif r in ("link", "other"):   # row 516: never "wiped"; a link goes as a link, anything else stays
+                sd_nonreg[r] += 1
+                if r == "link":
+                    try: os.remove(fp)
+                    except OSError: pass
+                continue
             elif r is not True: sd_failed += 1
+            if r is True and nm == DUCK_KDF and sd_ident(fp) in linked["keyed"]: sd_keyed += 1
             try: os.remove(fp); sd_wiped += 1
             except OSError: pass
-    sd_bad = sd_failed + sd_linked
+    if sd_keyed:
+        rec("the columnar store %s: the salt file of the app's own also had another name in its folder and was overwritten all the "
+            "same (count: %d)" % (tok(sd), sd_keyed))
+    if sd_elsewhere:
+        rec("the columnar store %s: may be incomplete: another name for this file exists (count: %d); its salt file was not "
+            "overwritten, only this name removed: THE ERASE MAY BE INCOMPLETE" % (tok(sd), sd_elsewhere))
+    if sd_nonreg["link"]:
+        rec("link removed, its target was not touched: %d link(s) in the columnar store %s; THE ERASE MAY BE INCOMPLETE"
+            % (sd_nonreg["link"], tok(sd)))
+    if sd_nonreg["other"]:
+        rec("left %d item(s) in the columnar store %s that are not regular files (never opened or written); THE ERASE MAY BE "
+            "INCOMPLETE" % (sd_nonreg["other"], tok(sd)))
+    sd_bad = sd_failed + sd_linked + sd_elsewhere + sd_nonreg["link"] + sd_nonreg["other"]
     rec("%s columnar store %s (%d files, header-only%s)" % (
         "removed" if sd_bad else "wiped", tok(sd), sd_wiped,
         ("; %d not overwritten%s" % (sd_bad, " (%d held by another name, which still holds its data), THE ERASE IS NOT COMPLETE"
@@ -1134,6 +1243,7 @@ def _default_spawn(plan: dict, server_pid: int) -> None:
         "shaped_spec": _shaped_spec(plan.get("data_scope")),  # row 378 (R836): the shaped folders, judged entry by entry
         "hf_token_files": list(_hf_token_files()),  # row 378: wiped first, with the key material
         "audit_log": plan.get("audit_log"),
+        **(_db_evidence(plan["wipe_data_dir"]) if plan.get("wipe_data_dir") else {}),   # row 515: what the last line may say
     }
     if "__PID_PROBE__" in _WATCHER_SRC:
         # Without the probe the watcher cannot wait for the server, and erasing while the server still writes is the one outcome
@@ -1209,7 +1319,36 @@ OVERWRITE_LIMIT_KEYED = (
     "full-disk encryption (LUKS/Qubes/Tails) and destroy its key.")
 
 
-def _overwrite_note(wipe_dir: str | Path | None = None) -> str:
+def _db_evidence(wipe_dir: str | Path | None) -> dict:
+    """Row 515 (R865 a): what the watcher may say about the main database, read here while the app still runs. ``main_db_name``
+    when the main database is a file at the TOP of the folder the erase wipes (the watcher tells that file by name and place,
+    then by what its own handle reads); ``db_evidence`` only when R820/R821's evidence holds now (this installation's record, or a
+    keyed read in this process, names the very file, and its header is not SQLite's): its (device, inode), which the watcher
+    must find again through the handle that overwrites the file. Neither is the salt or any byte of the file (R828). A deeper
+    file, a file elsewhere, another backend or any failure gives nothing, and the watcher then says it could not determine."""
+    out: dict = {}
+    try:
+        from src.api.unlock import main_db_path
+        from src.database import at_rest_state
+
+        db = main_db_path()
+        if db is None or not wipe_dir:
+            return out
+        dbr, wd = Path(db).resolve(), Path(wipe_dir).resolve()
+        if dbr.parent != wd or not dbr.is_file():
+            return out
+        out["main_db_name"] = dbr.name
+        before = at_rest_state._identity(Path(db))
+        claim, ev = at_rest_state.claim_with_evidence(Path(db))
+        after = at_rest_state._identity(Path(db))
+        if claim == "encrypted" and ev in ("key", "record") and before is not None and before == after:
+            out["db_evidence"] = {"ident": [before[0], before[1]]}
+    except Exception:  # noqa: BLE001 - no reading means no claim
+        return {}
+    return out
+
+
+def _overwrite_note(wipe_dir: str | Path | None = None, broad: bool = False) -> str:
     """R861 (e), row 499: the honest limit, worded for the moment the erase is SCHEDULED (the watcher runs it after this process
     has gone), so nothing here says "destroyed" before it happened. "Encrypted" needs the R820/R821 evidence, which a header
     read is not (only a keyed open is), so this never says the corpus was encrypted: a plaintext main database (a positive
@@ -1223,6 +1362,8 @@ def _overwrite_note(wipe_dir: str | Path | None = None) -> str:
 
         db = main_db_path()
         inside = db is not None and (wipe_dir is None or Path(db).resolve().is_relative_to(Path(wipe_dir).resolve()))
+        if inside and broad and db is not None and wipe_dir is not None and Path(db).resolve().parent != Path(wipe_dir).resolve():
+            inside = False   # a folder the app does not own is wiped by its top-level names only (R711): a deeper file is kept
         state = is_encrypted_file(db) if (db is not None and inside) else None
     except Exception:  # noqa: BLE001 - no reading means no claim either way
         state = None
@@ -1233,10 +1374,11 @@ def _overwrite_note(wipe_dir: str | Path | None = None) -> str:
     return OVERWRITE_LIMIT_DATA_FOLDER
 
 
-def overwrite_limit_fields(wipe_dir: str | Path | None = None) -> dict:
+def overwrite_limit_fields(wipe_dir: str | Path | None = None, broad: bool = False) -> dict:
     """The honest limit for a data wipe: ``overwrite_limit`` in English for API callers, ``overwrite_limit_parts`` keyed for the
-    page (the uninstall preview and the scheduled note both show it)."""
-    key = _overwrite_note(wipe_dir)
+    page (the uninstall preview and the scheduled note both show it). ``broad``: the data folder is one the app does not own
+    (R711), whose erase takes only the app's own names at its top."""
+    key = _overwrite_note(wipe_dir, broad)
     return {"overwrite_limit": key, "overwrite_limit_parts": [_part(key)]}
 
 
@@ -1271,7 +1413,7 @@ def request_uninstall(*, confirm: bool, remove_folder: bool = False, wipe_data: 
     _LOG.warning("uninstall scheduled: mode=%s venv=%s launchers=%d folder=%s data=%s",
                  plan["mode"], bool(plan["venv"]), len(plan["launchers"]),   # R734/R736: no path in the app's log
                  bool(plan.get("app_folder")), bool(plan.get("wipe_data_dir")))
-    limit = overwrite_limit_fields(plan["wipe_data_dir"]) if plan.get("wipe_data_dir") else {"overwrite_limit": None, "overwrite_limit_parts": []}
+    limit = overwrite_limit_fields(plan["wipe_data_dir"], bool((plan.get("data_scope") or {}).get("broad"))) if plan.get("wipe_data_dir") else {"overwrite_limit": None, "overwrite_limit_parts": []}
     # R861 (e), row 499: said when the erase is SCHEDULED, so it says what will be done, never the outcome (the erase can still end
     # partly overwritten or INCOMPLETE; the uninstall log says which). Sent as keyed sentences the page translates.
     parts = [_part(NOTE_STOP_AND_FOLDER if plan.get("app_folder") and not plan.get("app_folder_kept") else NOTE_STOP)]

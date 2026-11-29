@@ -1,0 +1,247 @@
+"""Rows 515-517 (R865), the uninstall watcher's erase, run as the detached script it is.
+
+515: the last line says "crypto-erase: DB salt pages destroyed" only under R820's evidence (the record read by the app names the
+very file, by device and inode, AND the handle that overwrote it read a header that is not SQLite's); SQLite's own header makes
+it "overwritten" (R815, rewritten whole); anything else "overwritten; encryption could not be determined".
+516: what is not a regular file is never followed and never "wiped": a link is removed as a link, its target untouched, and any
+other kind is left; both are counted and make the result "may be incomplete".
+517: the columnar store's salt file outside the data folder is written only when every name of it is in its own folder.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+posix_only = pytest.mark.skipif(os.name != "posix", reason="links, FIFOs and hard links (POSIX)")
+_MAGIC = b"SQLite format 3\x00"
+
+
+def _watch(tmp_path: Path, plan: dict) -> str:
+    from src.safety.uninstall import _WATCHER_SRC
+
+    dead = subprocess.Popen([sys.executable, "-c", "pass"])
+    dead.wait()
+    home = tmp_path / "home" / "jane.doe"
+    home.mkdir(parents=True, exist_ok=True)
+    env = {**os.environ, "HOME": str(home), "USERPROFILE": str(home)}
+    plan = {"audit_log": str(tmp_path / "audit.log"), **plan}
+    subprocess.run([sys.executable, "-c", _WATCHER_SRC, str(dead.pid), json.dumps(plan)], timeout=120, check=True, env=env)
+    return (tmp_path / "audit.log").read_text(encoding="utf-8")
+
+
+def _data(tmp_path: Path) -> Path:
+    d = tmp_path / "oo-data"
+    d.mkdir()
+    return d
+
+
+def _ident(p: Path) -> list[int]:
+    st = os.stat(p)
+    return [st.st_dev, st.st_ino]
+
+
+# -- row 515 ---------------------------------------------------------------------------------------------------------------
+
+
+def test_destroyed_only_with_the_record_naming_the_very_file(tmp_path):
+    data = _data(tmp_path)
+    db = data / "open_omniscience.db"
+    db.write_bytes(os.urandom(16) + b"E" * 8176)
+    text = _watch(tmp_path, {"wipe_data_dir": str(data), "main_db_name": db.name, "db_evidence": {"ident": _ident(db)}})
+    assert "crypto-erase: DB salt pages destroyed" in text, text
+    assert "INCOMPLETE" not in text and not db.exists(), text
+
+
+def test_an_encrypted_looking_header_without_evidence_is_undetermined(tmp_path):
+    data = _data(tmp_path)
+    db = data / "open_omniscience.db"
+    db.write_bytes(os.urandom(16) + b"E" * 8176)
+    text = _watch(tmp_path, {"wipe_data_dir": str(data), "main_db_name": db.name})
+    assert "salt pages destroyed" not in text and "overwritten; encryption could not be determined" in text, text
+
+
+def test_evidence_for_another_file_is_never_taken(tmp_path):
+    data = _data(tmp_path)
+    db = data / "open_omniscience.db"
+    db.write_bytes(os.urandom(16) + b"E" * 8176)
+    other = tmp_path / "other.bin"
+    other.write_bytes(b"x")
+    text = _watch(tmp_path, {"wipe_data_dir": str(data), "main_db_name": db.name, "db_evidence": {"ident": _ident(other)}})
+    assert "salt pages destroyed" not in text and "encryption could not be determined" in text, text
+
+
+def test_a_plaintext_header_is_overwritten_whole_never_destroyed(tmp_path):
+    data = _data(tmp_path)
+    db = data / "open_omniscience.db"
+    body = _MAGIC + b"secret-article-text " * 2000
+    db.write_bytes(body)
+    # the record cannot vouch for a plaintext file: even a matching identity never makes it "destroyed"
+    text = _watch(tmp_path, {"wipe_data_dir": str(data), "main_db_name": db.name, "db_evidence": {"ident": _ident(db)}})
+    assert "salt pages destroyed" not in text, text
+    assert "files, overwritten; " in text and "could not be determined" not in text, text
+    assert not db.exists()
+
+
+@posix_only
+def test_a_plaintext_store_is_rewritten_past_its_first_page(tmp_path):
+    """R815: the whole file, read back through a second name the test keeps open as a descriptor (the file outlives its unlink)."""
+    data = _data(tmp_path)
+    db = data / "open_omniscience.db"
+    body = _MAGIC + b"secret-article-text " * 2000
+    db.write_bytes(body)
+    fd = os.open(db, os.O_RDONLY)
+    try:
+        text = _watch(tmp_path, {"wipe_data_dir": str(data), "main_db_name": db.name})
+        after = os.pread(fd, len(body), 0)
+    finally:
+        os.close(fd)
+    assert b"secret-article-text" not in after, "every page rewritten, not only the first"
+    assert "files, overwritten; " in text, text
+
+
+def test_no_main_database_is_undetermined(tmp_path):
+    data = _data(tmp_path)
+    (data / "notes.txt").write_bytes(b"n" * 100)
+    text = _watch(tmp_path, {"wipe_data_dir": str(data)})
+    assert "salt pages destroyed" not in text and "encryption could not be determined" in text, text
+
+
+# -- row 516 ---------------------------------------------------------------------------------------------------------------
+
+
+@posix_only
+def test_a_link_at_an_app_name_is_removed_as_a_link_and_its_target_kept(tmp_path):
+    data = _data(tmp_path)
+    target = tmp_path / "operator.duckdb"
+    target.write_bytes(b"T" * 8192)
+    os.symlink(target, data / "analytics.duckdb")
+    text = _watch(tmp_path, {"wipe_data_dir": str(data)})
+    assert target.read_bytes() == b"T" * 8192, "never followed, never written"
+    assert "link removed, its target was not touched: 1 link(s)" in text, text
+    assert "THE ERASE MAY BE INCOMPLETE" in text and "salt pages destroyed" not in text, text
+    assert "(0/1 files" in text, "a link is never counted as wiped: " + text
+
+
+@posix_only
+def test_a_link_in_a_folder_the_app_does_not_own_is_removed_as_a_link(tmp_path):
+    data = _data(tmp_path)
+    target = tmp_path / "operator.db"
+    target.write_bytes(b"T" * 8192)
+    os.symlink(target, data / "open_omniscience.db")
+    only = {"names": ["open_omniscience.db"], "prefixes": [], "suffixes": [], "strip": "^$", "reason": "test"}
+    text = _watch(tmp_path, {"wipe_data_dir": str(data), "app_only": only})
+    assert target.read_bytes() == b"T" * 8192
+    assert not os.path.lexists(data / "open_omniscience.db"), "the link itself is removed"
+    assert "link removed, its target was not touched" in text and "THE ERASE MAY BE INCOMPLETE" in text, text
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="FIFOs")
+def test_a_fifo_is_never_opened_and_is_counted(tmp_path):
+    data = _data(tmp_path)
+    only = {"names": ["custody_log.db"], "prefixes": [], "suffixes": [], "strip": "^$", "reason": "test"}
+    os.mkfifo(data / "custody_log.db")
+    text = _watch(tmp_path, {"wipe_data_dir": str(data), "app_only": only})
+    assert os.path.exists(data / "custody_log.db"), "left where it is"
+    assert "left 1 item(s) in <data> that are not regular files" in text and "THE ERASE MAY BE INCOMPLETE" in text, text
+
+
+@posix_only
+def test_a_link_in_the_columnar_store_is_never_wiped(tmp_path):
+    data = _data(tmp_path)
+    store = tmp_path / "store"
+    store.mkdir()
+    target = tmp_path / "operator.bin"
+    target.write_bytes(b"T" * 8192)
+    os.symlink(target, store / "analytics.duckdb")
+    text = _watch(tmp_path, {"wipe_data_dir": str(data), "wipe_store_dir": str(store)})
+    assert target.read_bytes() == b"T" * 8192 and not os.path.lexists(store / "analytics.duckdb")
+    assert "link removed, its target was not touched: 1 link(s) in the columnar store" in text, text
+    assert "removed columnar store" in text and "wiped columnar store" not in text, text
+
+
+# -- row 517 ---------------------------------------------------------------------------------------------------------------
+
+
+@posix_only
+def test_a_store_salt_file_with_a_name_elsewhere_is_never_written(tmp_path):
+    data = _data(tmp_path)
+    store = tmp_path / "store"
+    store.mkdir()
+    victim = tmp_path / "operator-file.bin"
+    victim.write_bytes(b"V" * 8192)
+    os.link(victim, store / "analytics.duckdb.kdf")
+    text = _watch(tmp_path, {"wipe_data_dir": str(data), "wipe_store_dir": str(store)})
+    assert victim.read_bytes() == b"V" * 8192, "never written through the other name"
+    assert not (store / "analytics.duckdb.kdf").exists(), "the app's own name is removed"
+    assert "may be incomplete: another name for this file exists (count: 1)" in text, text
+    assert "removed columnar store" in text and "wiped columnar store" not in text, text
+
+
+@posix_only
+def test_a_store_salt_file_whose_names_are_all_in_its_folder_is_overwritten(tmp_path):
+    data = _data(tmp_path)
+    store = tmp_path / "store"
+    store.mkdir()
+    kdf = store / "analytics.duckdb.kdf"
+    kdf.write_bytes(b"K" * 4096)
+    os.link(kdf, store / "analytics.duckdb.kdf.bak")
+    text = _watch(tmp_path, {"wipe_data_dir": str(data), "wipe_store_dir": str(store)})
+    assert (store / "analytics.duckdb.kdf.bak").read_bytes() != b"K" * 4096, "overwritten through both names"
+    assert "another name for this file exists" not in text and "wiped columnar store" in text, text
+    assert "also had another name in its folder and was overwritten all the same (count: 1)" in text, "with the note: " + text
+
+
+@posix_only
+def test_a_link_to_a_folder_inside_the_data_folder_is_counted(tmp_path):
+    data = _data(tmp_path)
+    (data / "sub").mkdir()
+    outside = tmp_path / "operator-folder"
+    outside.mkdir()
+    (outside / "keep.txt").write_bytes(b"k" * 100)
+    os.symlink(outside, data / "sub" / "linked")
+    text = _watch(tmp_path, {"wipe_data_dir": str(data)})
+    assert (outside / "keep.txt").read_bytes() == b"k" * 100, "never followed"
+    assert "link removed, its target was not touched: 1 link(s)" in text and "THE ERASE MAY BE INCOMPLETE" in text, text
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="FIFOs")
+def test_a_fifo_in_an_owned_folder_is_removed_with_it_never_wiped(tmp_path):
+    data = _data(tmp_path)
+    os.mkfifo(data / "open_omniscience.db-wal")
+    text = _watch(tmp_path, {"wipe_data_dir": str(data)})
+    assert "removed with the folder, not overwritten: 1 item(s) in <data> that are not regular files" in text, text
+    assert "(0/1 files" in text and "THE ERASE MAY BE INCOMPLETE" in text, text
+
+
+def test_the_app_side_evidence_never_carries_file_bytes(tmp_path, monkeypatch):
+    from src.safety import uninstall
+
+    data = _data(tmp_path)
+    db = data / "open_omniscience.db"
+    db.write_bytes(_MAGIC + b"x" * 100)
+    monkeypatch.setattr("src.api.unlock.main_db_path", lambda **k: db)
+    out = uninstall._db_evidence(str(data))
+    assert out == {"main_db_name": "open_omniscience.db"}, "a plaintext header is never evidence"
+    deeper = data / "sub"
+    deeper.mkdir()
+    monkeypatch.setattr("src.api.unlock.main_db_path", lambda **k: deeper / "x.db")
+    (deeper / "x.db").write_bytes(b"y")
+    assert uninstall._db_evidence(str(data)) == {}
+
+
+def test_a_broad_folder_with_the_database_deeper_gets_the_neutral_limit(tmp_path, monkeypatch):
+    from src.safety import uninstall
+
+    data = _data(tmp_path)
+    deeper = data / "sub"
+    deeper.mkdir()
+    (deeper / "x.db").write_bytes(os.urandom(4096))
+    monkeypatch.setattr("src.api.unlock.main_db_path", lambda **k: deeper / "x.db")
+    assert uninstall._overwrite_note(str(data), broad=True) == uninstall.OVERWRITE_LIMIT_DATA_FOLDER
+    assert uninstall._overwrite_note(str(data), broad=False) != uninstall.OVERWRITE_LIMIT_DATA_FOLDER

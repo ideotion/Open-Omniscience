@@ -8507,6 +8507,7 @@
   "too large (use folder import)": "grandes demais (use a importação de pasta)",
   "took {wall}, {gate} with writes paused": "demorou {wall}, {gate} disso com as escritas pausadas",
   "top 3 sources hold {pct}% of articles": "as 3 principais fontes detêm {pct}% dos artigos",
+  "top {n} of at least {total}": "Top {n} de pelo menos {total}",
   "top {n} of {total}": "Top {n} de {total}",
   "total": "total",
   "total mentions": "menções totais",
