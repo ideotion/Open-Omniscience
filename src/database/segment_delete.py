@@ -654,6 +654,11 @@ def _start(session: Any, source_id: int, segs: list[Segment], key: str | None) -
         reading = 0
         _write_intent(session, source_id, shifts, segs, seg_top)
         session.commit()  # step 2: from here the delete is finished, never refused
+        # R856 (4): from the intent on, the source's articles leave every aggregate (quarantine_scope), so the persisted
+        # rollups rebuild without them. Best-effort, like every bump: a missed one only lags the rollup by one mutation.
+        from src.analytics.corpus_epoch import bump_corpus_epoch
+
+        bump_corpus_epoch(session, reason="delete_source_started")
     except SourceDeleteRefused:
         raise
     except Exception as exc:  # noqa: BLE001 - nothing is written yet: a refusal, the text in the debug log

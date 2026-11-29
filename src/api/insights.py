@@ -3852,10 +3852,15 @@ def _supergroup_totals(
             .filter(Keyword.id.in_(chunk))
             .all()
         )
-    from src.analytics.quarantine_scope import any_pending, pending_keyword_contributions
+    from src.analytics.quarantine_scope import (
+        any_deleting,
+        any_pending,
+        pending_keyword_contributions,
+    )
 
-    # R830: take out what articles still queued for screening put into the counters, as every aggregate does.
-    pend = pending_keyword_contributions(db, (r[0] for r in rows)) if any_pending(db) else {}
+    # R830: take out what articles still queued for screening put into the counters, as every aggregate does; R856 (4): and
+    # what a source whose delete is open still puts there.
+    pend = pending_keyword_contributions(db, (r[0] for r in rows)) if any_pending(db) or any_deleting(db) else {}
     adjusted = [(kid, norm, int(m or 0) - pend.get(int(kid), (0, 0))[0], int(a or 0) - pend.get(int(kid), (0, 0))[1])
                 for kid, norm, m, a in rows]
     for kid, norm, m, a in adjusted:

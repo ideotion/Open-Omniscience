@@ -26,6 +26,13 @@ out leaves them out too, through :func:`not_counted` / :data:`NOT_COUNTED_SQL` /
 says how many with :func:`not_counted_tally`. The quarantine-only forms stay for the readers whose subject IS the stamp
 (the keyword counters, which the screening keeps as it always has, and the R101 transition). The pending subquery is
 answered from the table's own primary key, so it costs one small index read like the quarantine one.
+
+R856 (4) (row 409, stage 4e part 2): one more population, the articles of a source whose delete has started and not
+finished (a ``segment_delete`` intent is open). They are leaving the corpus, so they leave the same slice, and the
+counters' share of them is taken off at query time like the unscreened articles' (:func:`pending_keyword_contributions`:
+their shared mention rows, plus the shifts the intent stored for the segment rows). The tally names them
+``deletion_pending``. The subquery is answered from ``derived_meta``'s primary key (a key range) and the articles'
+``source_id`` index; with no delete open it is empty, which costs one key probe.
 """
 
 from __future__ import annotations
@@ -44,8 +51,23 @@ from src.database.models import Article
 NOT_QUARANTINED_SQL = " AND article_id NOT IN (SELECT id FROM articles WHERE quarantined IS 1)"
 
 
-#: :data:`NOT_QUARANTINED_SQL` plus the articles still queued for screening (R830): the slice every aggregate takes.
-NOT_COUNTED_SQL = NOT_QUARANTINED_SQL + " AND article_id NOT IN (SELECT article_id FROM screening_pending)"  # nosec B608 # two module constants, never input
+#: The prefix of a source delete's intent key in ``derived_meta`` (``segment_delete.INTENT_PREFIX``, pinned equal by a test), and
+#: the key range it spans: every key that starts with it sorts above it and below the same text with its last character + 1.
+_INTENT_PREFIX = "segment_delete.source."
+_INTENT_KEY_HI = _INTENT_PREFIX[:-1] + chr(ord(_INTENT_PREFIX[-1]) + 1)
+#: The sources with an open delete, as SQL (R856 (4)): the intent keys' numeric tails. A tail that is not a number casts to 0,
+#: which no source has.
+_DELETING_SOURCES_SQL = (
+    f"SELECT CAST(substr(key, {len(_INTENT_PREFIX) + 1}) AS INTEGER) FROM derived_meta"  # nosec B608 # module constants only
+    f" WHERE key > '{_INTENT_PREFIX}' AND key < '{_INTENT_KEY_HI}'"
+)
+#: :data:`NOT_QUARANTINED_SQL` plus the articles still queued for screening (R830) and those of a source whose delete is open
+#: (R856 (4)): the slice every aggregate takes.
+NOT_COUNTED_SQL = (
+    NOT_QUARANTINED_SQL
+    + " AND article_id NOT IN (SELECT article_id FROM screening_pending)"
+    + f" AND article_id NOT IN (SELECT id FROM articles WHERE source_id IN ({_DELETING_SOURCES_SQL}))"  # nosec B608 # module constants, never input
+)
 
 
 def quarantined_ids_select():
@@ -71,16 +93,68 @@ def pending_ids_select():
     return select(ScreeningPending.article_id)
 
 
+def deleting_sources_select():
+    """The ids of the sources whose delete has started and not finished (R856 (4)), from the intent keys."""
+    from sqlalchemy import Integer, cast, func
+
+    from src.database.models import DerivedMeta
+
+    tail = cast(func.substr(DerivedMeta.key, len(_INTENT_PREFIX) + 1), Integer)
+    return select(tail).where(DerivedMeta.key > _INTENT_PREFIX, DerivedMeta.key < _INTENT_KEY_HI)
+
+
+def deleting_ids_select():
+    """``SELECT id FROM articles WHERE source_id IN (<sources with an open delete>)`` (R856 (4))."""
+    return select(Article.id).where(Article.source_id.in_(deleting_sources_select()))
+
+
+def deleting_shifts_unreadable(session: Session) -> bool:
+    """Whether an open delete's stored shifts cannot be read, so its segment rows' share of the counters cannot be taken off
+    (``counter_envelope`` then says ``estimated``). Unreadable is True. Never raises."""
+    import json
+
+    from src.database.models import DerivedMeta
+    from src.database.segment_delete import _stored_shifts
+
+    try:
+        rows = session.execute(
+            select(DerivedMeta.value).where(DerivedMeta.key > _INTENT_PREFIX, DerivedMeta.key < _INTENT_KEY_HI)
+        ).all()
+    except Exception:  # noqa: BLE001
+        return True
+    for (raw,) in rows:
+        try:
+            rec = json.loads(raw)
+        except (TypeError, ValueError):
+            return True
+        if not isinstance(rec, dict) or _stored_shifts(rec) is None:
+            return True
+    return False
+
+
+def any_deleting(session: Session) -> bool:
+    """Whether any source delete is open (one key-range probe). A store that cannot say reads as False."""
+    try:
+        return session.execute(deleting_sources_select().limit(1)).first() is not None
+    except Exception:  # noqa: BLE001 - a store without the table has no delete open
+        return False
+
+
 def not_counted(article_id_column: Any):
-    """The condition that keeps a row whose article an aggregate counts: not quarantined and not still queued for
-    screening (R830). Same argument as :func:`not_quarantined`."""
-    return article_id_column.not_in(quarantined_ids_select()) & article_id_column.not_in(pending_ids_select())
+    """The condition that keeps a row whose article an aggregate counts: not quarantined, not still queued for
+    screening (R830), and not of a source whose delete is open (R856 (4)). Same argument as :func:`not_quarantined`."""
+    return (
+        article_id_column.not_in(quarantined_ids_select())
+        & article_id_column.not_in(pending_ids_select())
+        & article_id_column.not_in(deleting_ids_select())
+    )
 
 
 def not_counted_article_ids(session: Session) -> frozenset[int]:
-    """Every article an aggregate leaves out (quarantined or still queued for screening), read once, for the DuckDB
-    rollup builds."""
-    return quarantined_article_ids(session) | frozenset(int(i) for (i,) in session.execute(pending_ids_select()))
+    """Every article an aggregate leaves out (quarantined, still queued for screening, or of a source whose delete is open),
+    read once, for the DuckDB rollup builds."""
+    out = quarantined_article_ids(session) | frozenset(int(i) for (i,) in session.execute(pending_ids_select()))
+    return out | frozenset(int(i) for (i,) in session.execute(deleting_ids_select()))
 
 
 #: R832 (row 421): the imported articles the re-index has not finished, as ONE reason beside "not screened". An article of a
@@ -221,10 +295,91 @@ def not_counted_tally(session: Session) -> dict[str, int]:
     # R832: the second reason, disjoint from the first (``not_analysed_count``); absent when it cannot be read, never 0.
     with contextlib.suppress(Exception):
         out["not_analysed"] = not_analysed_count(session)
+    # R856 (4): the articles of a source whose delete is open, in the shared file (a segment's are in no aggregate yet), never
+    # also counted as quarantined or not screened. Absent while no delete is open, so nothing changes for a corpus without one.
+    with contextlib.suppress(Exception):
+        if any_deleting(session):
+            out["deletion_pending"] = int(session.execute(
+                select(func.count()).select_from(Article).where(
+                    Article.id.in_(deleting_ids_select()),
+                    not_quarantined(Article.id),
+                    Article.id.not_in(pending_ids_select()),
+                )
+            ).scalar() or 0)
     return out
 
 
 def pending_keyword_contributions(session: Session, keyword_ids: Any = None) -> dict[int, tuple[int, int]]:
+    """``keyword id -> (mentions, articles)`` the maintained keyword counters hold for articles an aggregate leaves out for a
+    reason that will pass, for a reader that serves the counters as an aggregate to subtract at query time: the articles still
+    queued for screening (R830, :func:`_queued_contributions`), and those of a source whose delete is open (R856 (4),
+    :func:`_deleting_contributions`). The two never name one article twice. ``keyword_ids`` narrows the read. Empty when
+    neither population has an article."""
+    if keyword_ids is not None:
+        keyword_ids = [int(i) for i in keyword_ids]  # read twice below: a generator (insights passes one) must not run dry
+    out = _queued_contributions(session, keyword_ids)
+    if not any_deleting(session):
+        return out
+    for kid, (men, arts) in _deleting_contributions(session, keyword_ids).items():
+        m0, a0 = out.get(kid, (0, 0))
+        out[kid] = (m0 + men, a0 + arts)
+    return out
+
+
+def _deleting_contributions(session: Session, keyword_ids: Any = None) -> dict[int, tuple[int, int]]:
+    """What a source with an open delete puts into the counters: its shared articles' mention rows (not quarantined, not queued
+    for screening: those are counted already or elsewhere) and, for its rows in segment files, the shifts its intent stored
+    (read before any row went, and applied to the counters only when the delete finishes, so they are exactly the share the
+    counters still hold). An intent whose shifts cannot be read adds nothing for the segments: the counters then say
+    ``estimated`` while the delete is open (``counter_envelope``)."""
+    import json
+
+    from sqlalchemy import func
+
+    from src.database.derived_views import KeywordMentionRead
+    from src.database.models import DerivedMeta
+    from src.database.segment_delete import _stored_shifts
+
+    want = None if keyword_ids is None else {int(i) for i in keyword_ids}
+    out: dict[int, tuple[int, int]] = {}
+    q = select(
+        KeywordMentionRead.keyword_id,
+        func.sum(KeywordMentionRead.count),
+        func.count(func.distinct(KeywordMentionRead.article_id)),
+    ).where(
+        KeywordMentionRead.article_id.in_(deleting_ids_select()),
+        KeywordMentionRead.article_id.not_in(quarantined_ids_select()),
+        KeywordMentionRead.article_id.not_in(pending_ids_select()),
+    )
+    if want is not None:
+        ids = sorted(want)
+        for i in range(0, len(ids), 900):
+            for kid, men, arts in session.execute(
+                q.where(KeywordMentionRead.keyword_id.in_(ids[i : i + 900])).group_by(KeywordMentionRead.keyword_id)
+            ):
+                out[int(kid)] = (int(men or 0), int(arts or 0))
+    else:
+        for kid, men, arts in session.execute(q.group_by(KeywordMentionRead.keyword_id)):
+            out[int(kid)] = (int(men or 0), int(arts or 0))
+    for (raw,) in session.execute(
+        select(DerivedMeta.value).where(DerivedMeta.key > _INTENT_PREFIX, DerivedMeta.key < _INTENT_KEY_HI)
+    ):
+        try:
+            rec = json.loads(raw)
+        except (TypeError, ValueError):
+            continue
+        shifts = _stored_shifts(rec) if isinstance(rec, dict) else None
+        if shifts is None:
+            continue
+        for kid, (men, arts) in shifts.items():
+            if want is not None and kid not in want:
+                continue
+            m0, a0 = out.get(kid, (0, 0))
+            out[kid] = (m0 + men, a0 + arts)
+    return out
+
+
+def _queued_contributions(session: Session, keyword_ids: Any = None) -> dict[int, tuple[int, int]]:
     """``keyword id -> (mentions, articles)`` that the articles still queued for screening put into the maintained keyword
     counters (R830). The counters are kept as the screening has always kept them, so they include an unscreened article
     until it is judged; a reader that serves the counters as an aggregate subtracts this at query time, which reads only

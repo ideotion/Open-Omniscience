@@ -2232,6 +2232,19 @@ def _query_expander(
     )
 
 
+def _deletion_pending_gate(session) -> list:
+    """R856 (4): the condition that leaves out the articles of a source whose delete has started and not finished, as a
+    literal id list (it runs on a segment's connection too, which has no ``derived_meta``). None at all while no delete is
+    open, so a corpus without one pays one key-range probe. A store whose intent keys cannot be read raises: the list is
+    refused rather than shown with the source in it."""
+    from src.analytics.quarantine_scope import deleting_sources_select
+
+    ids = sorted({int(i) for (i,) in session.execute(deleting_sources_select()) if i})
+    if not ids:
+        return []
+    return [Article.source_id.not_in(ids)]  # ``source_id`` is NOT NULL, so NOT IN never drops a row by its NULL
+
+
 def _quarantine_gate(include_quarantined: bool) -> list:
     """The conditions that leave quarantined articles out of an article list, an explicit id set or an export (Q617): none of them when the
     reader includes quarantined items, EXCEPT that a stand-in row (a place-holder a repair wrote for a lost article, never data) is left out
@@ -2408,6 +2421,9 @@ def _query_articles(
 
     adv = adv if isinstance(adv, AdvancedSearch) else AdvancedSearch()
     filters.extend(adv.conditions(session))
+    # R856 (4): a source whose delete is open is out of every list and search, whatever the reader includes. A filter, so the
+    # browse counts it live and the segmented path applies it in each segment too.
+    filters.extend(_deletion_pending_gate(session))
     # Q617: quarantined items are EXCLUDED unless the reader includes them, advanced-only.
     _q_gate = _quarantine_gate(adv.include_quarantined)
     descending = (sort_dir or "desc").lower() != "asc"
@@ -2726,7 +2742,7 @@ def search_articles(  # plain def -> Starlette threadpool (S2.5): the synchronou
             a.id: a
             for a in (
                 db.query(Article)
-                .filter(Article.id.in_(id_list), *_quarantine_gate(adv.include_quarantined))
+                .filter(Article.id.in_(id_list), *_quarantine_gate(adv.include_quarantined), *_deletion_pending_gate(db))
                 .all()
                 if id_list
                 else []
@@ -2940,7 +2956,7 @@ def export_articles(  # plain def -> threadpool (S2.5): export uses limit=None, 
             a.id: a
             for a in (
                 db.query(Article)
-                .filter(Article.id.in_(id_list), *_quarantine_gate(adv.include_quarantined))
+                .filter(Article.id.in_(id_list), *_quarantine_gate(adv.include_quarantined), *_deletion_pending_gate(db))
                 .all()
                 if id_list
                 else []
