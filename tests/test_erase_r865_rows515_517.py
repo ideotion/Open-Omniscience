@@ -46,6 +46,16 @@ def _ident(p: Path) -> list[int]:
     return [st.st_dev, st.st_ino]
 
 
+def _ev(p: Path, head: bytes | None = None) -> dict:
+    """The app's evidence for the file at p as _db_evidence makes it (row 519): its identity and a MAC of its 16 bytes."""
+    import hashlib
+    import hmac
+
+    key = os.urandom(32)
+    head = p.read_bytes()[:16] if head is None else head
+    return {"ident": _ident(p), "bind_key": key.hex(), "mac": hmac.new(key, head, hashlib.sha256).hexdigest()}
+
+
 # -- row 515 ---------------------------------------------------------------------------------------------------------------
 
 
@@ -53,7 +63,7 @@ def test_destroyed_only_with_the_record_naming_the_very_file(tmp_path):
     data = _data(tmp_path)
     db = data / "open_omniscience.db"
     db.write_bytes(os.urandom(16) + b"E" * 8176)
-    text = _watch(tmp_path, {"wipe_data_dir": str(data), "main_db_name": db.name, "db_evidence": {"ident": _ident(db)}})
+    text = _watch(tmp_path, {"wipe_data_dir": str(data), "main_db_name": db.name, "db_evidence": _ev(db)})
     assert "crypto-erase: DB salt pages destroyed" in text, text
     assert "INCOMPLETE" not in text and not db.exists(), text
 
@@ -72,7 +82,7 @@ def test_evidence_for_another_file_is_never_taken(tmp_path):
     db.write_bytes(os.urandom(16) + b"E" * 8176)
     other = tmp_path / "other.bin"
     other.write_bytes(b"x")
-    text = _watch(tmp_path, {"wipe_data_dir": str(data), "main_db_name": db.name, "db_evidence": {"ident": _ident(other)}})
+    text = _watch(tmp_path, {"wipe_data_dir": str(data), "main_db_name": db.name, "db_evidence": _ev(other)})
     assert "salt pages destroyed" not in text and "encryption could not be determined" in text, text
 
 
@@ -82,7 +92,7 @@ def test_a_plaintext_header_is_overwritten_whole_never_destroyed(tmp_path):
     body = _MAGIC + b"secret-article-text " * 2000
     db.write_bytes(body)
     # the record cannot vouch for a plaintext file: even a matching identity never makes it "destroyed"
-    text = _watch(tmp_path, {"wipe_data_dir": str(data), "main_db_name": db.name, "db_evidence": {"ident": _ident(db)}})
+    text = _watch(tmp_path, {"wipe_data_dir": str(data), "main_db_name": db.name, "db_evidence": _ev(db)})
     assert "salt pages destroyed" not in text, text
     assert "files, overwritten; " in text and "could not be determined" not in text, text
     assert not db.exists()
@@ -245,3 +255,75 @@ def test_a_broad_folder_with_the_database_deeper_gets_the_neutral_limit(tmp_path
     monkeypatch.setattr("src.api.unlock.main_db_path", lambda **k: deeper / "x.db")
     assert uninstall._overwrite_note(str(data), broad=True) == uninstall.OVERWRITE_LIMIT_DATA_FOLDER
     assert uninstall._overwrite_note(str(data), broad=False) != uninstall.OVERWRITE_LIMIT_DATA_FOLDER
+
+
+# -- rows 518 and 519 (R866 i, ii) -----------------------------------------------------------------------------------------
+
+
+def test_a_reused_identity_without_the_binding_is_never_destroyed(tmp_path):
+    """Row 519: the identity matches, the 16 bytes do not (a new file on a reused inode): no claim, the overwrite still runs."""
+    data = _data(tmp_path)
+    db = data / "open_omniscience.db"
+    db.write_bytes(os.urandom(16) + b"E" * 8176)
+    text = _watch(tmp_path, {"wipe_data_dir": str(data), "main_db_name": db.name, "db_evidence": _ev(db, head=os.urandom(16))})
+    assert "salt pages destroyed" not in text and "overwritten; encryption could not be determined" in text, text
+    assert not db.exists()
+
+
+def test_a_damaged_binding_is_no_claim(tmp_path):
+    data = _data(tmp_path)
+    db = data / "open_omniscience.db"
+    db.write_bytes(os.urandom(16) + b"E" * 8176)
+    ev = {**_ev(db), "mac": "zz" * 32}
+    text = _watch(tmp_path, {"wipe_data_dir": str(data), "main_db_name": db.name, "db_evidence": ev})
+    assert "salt pages destroyed" not in text and "encryption could not be determined" in text, text
+
+
+@posix_only
+def test_a_main_database_name_linked_to_an_operator_file_is_never_written(tmp_path):
+    """Row 518: with another name and no evidence naming it, nothing is written through the name; its own name goes."""
+    data = _data(tmp_path)
+    victim = tmp_path / "operator-photo.jpg"
+    body = b"\xff\xd8\xff\xe0" + b"J" * 8188
+    victim.write_bytes(body)
+    os.link(victim, data / "open_omniscience.db")
+    text = _watch(tmp_path, {"wipe_data_dir": str(data), "main_db_name": "open_omniscience.db"})
+    assert victim.read_bytes() == body, "never written through the other name"
+    assert not (data / "open_omniscience.db").exists()
+    assert "copies that may hold articles and the salt of their key were left" in text, text
+    assert "THE ERASE" in text and "salt pages destroyed" not in text, text
+
+
+@posix_only
+def test_the_main_database_with_another_name_is_written_when_the_evidence_names_it(tmp_path):
+    data = _data(tmp_path)
+    db = data / "open_omniscience.db"
+    db.write_bytes(os.urandom(16) + b"E" * 8176)
+    twin = tmp_path / "twin.db"
+    os.link(db, twin)
+    head = twin.read_bytes()[:16]
+    text = _watch(tmp_path, {"wipe_data_dir": str(data), "main_db_name": db.name, "db_evidence": _ev(db)})
+    assert twin.read_bytes()[:16] != head, "page 1 overwritten through both names"
+    assert "overwritten all the same (count: 1)" in text, text
+
+
+def test_the_evidence_payload_carries_a_mac_never_the_bytes(tmp_path, monkeypatch):
+    import hashlib
+    import hmac
+
+    from src.database import at_rest_state
+    from src.safety import uninstall
+
+    data = _data(tmp_path)
+    db = data / "open_omniscience.db"
+    salt = os.urandom(16)
+    db.write_bytes(salt + b"E" * 4080)
+    monkeypatch.setattr("src.api.unlock.main_db_path", lambda **k: db)
+    monkeypatch.setattr(at_rest_state, "claim_with_evidence", lambda main=None: ("encrypted", "record"))
+    out = uninstall._db_evidence(str(data))
+    ev = out["db_evidence"]
+    assert ev["ident"] == _ident(db)
+    assert salt.hex() not in json.dumps(out) and salt.hex()[:8] not in json.dumps(out)
+    assert hmac.compare_digest(bytes.fromhex(ev["mac"]), hmac.new(bytes.fromhex(ev["bind_key"]), salt, hashlib.sha256).digest())
+    monkeypatch.setattr(at_rest_state, "claim_with_evidence", lambda main=None: ("looks_encrypted", "header"))
+    assert "db_evidence" not in uninstall._db_evidence(str(data)), "a header alone is never evidence"

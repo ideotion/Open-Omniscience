@@ -56,7 +56,7 @@ AUDIT_LOG = Path.home() / ".open-omniscience-uninstall.log"
 # absolute paths + flags — the detached process computes NO paths itself (so it can only
 # ever remove exactly what plan_uninstall decided in-process).
 _WATCHER_SRC = r"""
-import os, re, sys, json, time, shutil, datetime, stat, struct, tempfile, errno
+import os, re, sys, json, time, shutil, datetime, stat, struct, tempfile, errno, hmac, hashlib
 pid = int(sys.argv[1]); plan = json.loads(sys.argv[2])
 os.chdir(os.path.expanduser("~"))          # never sit inside a folder we may delete
 __PID_PROBE__
@@ -203,6 +203,17 @@ def uncapped(p):   # R797 (a): key material and the logs that hold copies of the
 # stopped (plan "db_evidence", R820), lets the last line say "salt pages destroyed"; a name or a place never does.
 SQLITE_MAGIC = b"SQLite format 3\x00"
 db_seen = {}
+def ev_ident():   # the main database's (device, inode) the app's evidence names, or None
+    ev = plan.get("db_evidence")
+    i = tuple(ev.get("ident") or ()) if isinstance(ev, dict) else ()
+    return i if len(i) == 2 and all(type(x) is int for x in i) else None
+def ev_binds(hd):   # Row 519 (R866 ii): the 16 bytes read through the writing handle match the app's binding (R828 form), else no claim
+    ev = plan.get("db_evidence")
+    try:
+        key, mac = bytes.fromhex(ev["bind_key"]), bytes.fromhex(ev["mac"])
+    except (TypeError, KeyError, ValueError, AttributeError): return False
+    if len(key) != 32 or len(mac) != 32 or len(hd) != 16: return False
+    return hmac.compare_digest(mac, hmac.new(key, hd, hashlib.sha256).digest())
 def main_db(p):
     return bool(plan.get("main_db_name")) and at_top(p) and os.path.basename(p) == plan.get("main_db_name")
 # Row 516 (R865 b): what is not a regular file is never opened, followed or written, and never counted as wiped: a link is removed
@@ -246,10 +257,16 @@ def overwrite(p, head_only, keyed=False, own_dir=None):   # True once every byte
             except OSError: os.close(fd); return False
             plain = hd == SQLITE_MAGIC
             if plain: head_only = False   # rewritten whole, as the panic erase does (R815)
-            if main_db(p): db_seen[(fs.st_dev, fs.st_ino)] = "plain" if plain else ("other" if len(hd) == 16 else "short")
+            if main_db(p):   # the 16 bytes are only compared here, never kept (R828)
+                db_seen[(fs.st_dev, fs.st_ino)] = "plain" if plain else (("bound" if ev_binds(hd) else "other") if len(hd) == 16 else "short")
         if fs.st_nlink != 1:   # R810 (1): a count that cannot be read (0) counts as more than one
             ident = (fs.st_dev, fs.st_ino)
             if plain: keyed = False   # no salt page: nothing makes it the app's own whatever its other name (R840)
+            # Row 518 (R866 i): the main database with another name is the app's own only when the app's evidence names this very
+            # file (its device and inode, and its 16 bytes under the binding); else nothing is written through the name, and it
+            # is said as a copy that may hold articles and its salt
+            if keyed and main_db(p) and not (ident == ev_ident() and db_seen.get(ident) == "bound"):
+                os.close(fd); linked["refused"].add(ident); return "refused"
             if keyed and own_dir is not None:   # row 517 (R865 c): every name of the salt file in its own folder, or no write
                 on = dir_names(own_dir, ident)
                 try: same = os.fstat(fd).st_nlink == fs.st_nlink
@@ -342,6 +359,10 @@ def keep(p, kind):
         os.close(fd); held_stat["missed"] += 1; return
     if st.st_nlink != 1 and not keyed_path(p):   # R839 (security read of row 438): another name holds it; the late rewrite never reaches it
         os.close(fd); return
+    if st.st_nlink != 1 and main_db(p):   # row 518: the main database with another name is kept only when the evidence names it
+        try: hd = os.read(fd, 16) if os.lseek(fd, 0, os.SEEK_SET) == 0 else b""
+        except OSError: hd = b""
+        if (st.st_dev, st.st_ino) != ev_ident() or not ev_binds(hd): os.close(fd); return
     kept.append((fd, kind, st.st_size + GROWTH))
 def flock(kind, start, length):
     if LAYOUT == "hhqqi": return struct.pack(LAYOUT, kind, 0, start, length, 0)
@@ -808,10 +829,9 @@ if wd and os.path.isdir(wd):
         # Row 515 (R865 a): "salt pages destroyed" only under R820's evidence: the record the app read names this very file (its
         # device and inode, plan "db_evidence") AND the handle that overwrote it read a header that is not SQLite's. SQLite's
         # own header: "overwritten" (R815, rewritten whole). Anything else (no evidence, another file, not reached): undetermined.
-        ev = plan.get("db_evidence") or {}
-        ev_id = tuple(ev.get("ident") or ()) if isinstance(ev, dict) else ()
+        ev_id = ev_ident()
         seen_ = {i: v for i, v in db_seen.items() if i in linked["written"]}
-        if len(ev_id) == 2 and seen_.get(ev_id) == "other" and len(seen_) == 1:
+        if ev_id is not None and seen_.get(ev_id) == "bound" and len(seen_) == 1:   # row 519: identity AND the 16-byte binding
             what = "crypto-erase: DB salt pages destroyed"
         elif seen_ and all(v == "plain" for v in seen_.values()):
             what = "overwritten"
@@ -1150,11 +1170,19 @@ def _db_evidence(wipe_dir: str | Path | None) -> dict:
         if dbr.parent != wd or not dbr.is_file():
             return out
         out["main_db_name"] = dbr.name
-        before = at_rest_state._identity(Path(db))
+        before = at_rest_state._mark(Path(db))   # (device, inode, 16 bytes) from one descriptor, never an open and close (R789)
         claim, ev = at_rest_state.claim_with_evidence(Path(db))
-        after = at_rest_state._identity(Path(db))
+        after = at_rest_state._mark(Path(db))
         if claim == "encrypted" and ev in ("key", "record") and before is not None and before == after:
-            out["db_evidence"] = {"ident": [before[0], before[1]]}
+            # Row 519 (R866 ii): the 16 bytes (the salt) never leave this process: the watcher gets a MAC of them under a key made
+            # for this erase alone (R828's form), and matches the file it overwrites to it, so a reused inode is never taken for it
+            import hashlib
+            import hmac
+            import secrets
+
+            key = secrets.token_bytes(32)
+            out["db_evidence"] = {"ident": [before[0], before[1]], "bind_key": key.hex(),
+                                  "mac": hmac.new(key, before[2][:16], hashlib.sha256).hexdigest()}
     except Exception:  # noqa: BLE001 - no reading means no claim
         return {}
     return out
