@@ -1533,7 +1533,10 @@ MAX_CANDIDATES = _MAX_CANDIDATES
 #: ``articles``, exactly as the ungated list always has; a count could include it: ``search_total``
 #: or ``len(search_ids(...))`` (the omnibar's total, the insights concept chips, card diagnostics),
 #: off by the number of such entries, on a store whose index is out of step. Paying 2.4 s on every broad search to hide a damaged index's symptom is the wrong trade:
-#: the damage is reported by the reads that touch the rows, and by the index's own checks.
+#: the damage is reported by the reads that touch the rows, and by the index's own checks: the
+#: integrity report's ``fts.delta`` (``monitoring.integrity``, articles minus the index's own
+#: document count) reads below 0 for each such entry. Every ordinary delete takes the entry with
+#: the row, in the same statement (the ``article_fts_ad`` trigger): tests/test_fts_follows_deletes_row541.py.
 _QUARANTINE_GATE = " AND article_fts.rowid NOT IN (SELECT id FROM articles WHERE quarantined IS 1)"
 
 
