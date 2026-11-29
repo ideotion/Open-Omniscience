@@ -240,3 +240,103 @@ def test_a_busy_write_gate_is_not_waited_for(data, session, shared, monkeypatch)
     finally:
         release.set()
         t.join(5)
+
+
+def test_the_record_drops_the_old_token_only_once_the_new_one_is_on_disk(data, session, shared, monkeypatch):
+    """Security read 2: under WAL with synchronous=NORMAL a commit sits in the log until a checkpoint. Until the file's new
+    token is in the database file, the record keeps the old one beside it, so a power loss leaves the two matching."""
+    _two_segments(shared)
+    assert segment_delete.refresh_run_token(session)
+    a = _file_token(shared)
+    monkeypatch.setattr(segment_delete, "_token_on_disk", lambda s: False)
+    assert segment_delete.refresh_run_token(session)
+    b = _file_token(shared)
+    assert _record_tokens(data) == {"cur": a, "next": b}
+    assert at_rest_state.run_token_matches(_main(data), a), "the power-loss case: the file came back with the old token"
+    monkeypatch.undo()
+    assert segment_delete.refresh_run_token(session)
+    assert list(_record_tokens(data)) == ["cur"] and not at_rest_state.run_token_matches(_main(data), a)
+
+
+def test_the_token_is_on_disk_after_a_checkpoint_of_this_corpus(data, session, shared):
+    _two_segments(shared)
+    assert segment_delete.refresh_run_token(session)
+    assert segment_delete._token_on_disk(session) is True
+
+
+def test_the_first_delete_of_a_run_without_a_token_gives_the_file_one(data, session, shared, monkeypatch):
+    """Security read 2: the run that makes the first segment had no corpus identity at its start, so no token. Its first
+    intent writes one in the same transaction, and an interruption later in that run still finishes by itself."""
+    _two_segments(shared)
+    assert _file_token(shared) is None and _record_tokens(data) == {}
+    real = segment_delete._delete_in_segment
+
+    def segment_2_fails(seg, con, source_id, g=0):
+        if seg.seg_no == 2:
+            raise OSError("the disk went away")
+        return real(seg, con, source_id, g)
+
+    monkeypatch.setattr(segment_delete, "_delete_in_segment", segment_2_fails)
+    with pytest.raises(segment_delete.SourceDeletePending):
+        segment_delete.delete_source_everywhere(session, 7)
+    monkeypatch.setattr(segment_delete, "_delete_in_segment", real)
+    session.rollback()
+    tok = _file_token(shared)
+    assert tok and _record_tokens(data) == {"next": tok}
+    assert segment_delete.pending_deletions(session)[7].reason == "unavailable"
+    assert segment_delete.finish_pending(session)["finished"] == 1
+
+
+def test_a_file_without_a_token_beside_a_record_with_one_is_not_given_one(data, session, shared, monkeypatch):
+    _two_segments(shared)
+    assert segment_delete.refresh_run_token(session)
+    shared.execute("DELETE FROM derived_meta WHERE key = ?", (segment_delete.RUN_TOKEN_KEY,))
+    real = segment_delete._delete_in_segment
+
+    def segment_2_fails(seg, con, source_id, g=0):
+        if seg.seg_no == 2:
+            raise OSError("the disk went away")
+        return real(seg, con, source_id, g)
+
+    monkeypatch.setattr(segment_delete, "_delete_in_segment", segment_2_fails)
+    with pytest.raises(segment_delete.SourceDeletePending):
+        segment_delete.delete_source_everywhere(session, 7)
+    monkeypatch.setattr(segment_delete, "_delete_in_segment", real)
+    session.rollback()
+    assert _file_token(shared) is None
+    assert segment_delete.finish_pending(session)["finished"] == 0
+
+
+def test_an_unreadable_record_is_never_rewritten_by_a_refresh(data, session, shared):
+    _two_segments(shared)
+    path = data / at_rest_state.RECORD_NAME
+    path.write_bytes(b"{not json")
+    assert segment_delete.refresh_run_token(session) is False
+    assert path.read_bytes() == b"{not json"
+
+
+def test_the_app_never_connects_to_a_store_it_does_not_have_open(monkeypatch, tmp_path):
+    """The guards of main._refresh_segment_run_token: a locked, fresh, missing or gone-drive store is never touched."""
+    from src.api import main
+    from src.database import connect, drive_pin
+    from src.database import session as sess
+
+    called = []
+    monkeypatch.setattr(segment_delete, "refresh_run_token", lambda s, **kw: called.append(1) or True)
+    db = tmp_path / "open_omniscience.db"
+    db.write_bytes(b"")
+    monkeypatch.setattr(sess, "DB_FILE", str(db))
+    monkeypatch.setattr(drive_pin, "on_frozen_drive", lambda p: False)
+    for state in ("locked", "fresh"):
+        monkeypatch.setattr(connect, "locked_state", lambda p, _s=state: _s)
+        main._refresh_segment_run_token("close")
+    monkeypatch.setattr(connect, "locked_state", lambda p: "unlocked-plaintext")
+    monkeypatch.setattr(drive_pin, "on_frozen_drive", lambda p: True)
+    main._refresh_segment_run_token("close")
+    monkeypatch.setattr(sess, "DB_FILE", ":memory:")
+    monkeypatch.setattr(drive_pin, "on_frozen_drive", lambda p: False)
+    main._refresh_segment_run_token("close")
+    assert called == []
+    monkeypatch.setattr(sess, "DB_FILE", str(db))
+    main._refresh_segment_run_token("close")  # the control: an open store is refreshed
+    assert called == [1]

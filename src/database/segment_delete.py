@@ -415,6 +415,14 @@ def _write_intent(
     path = _shared_path(session)
     if path is not None:
         at_rest_state.note_pending_delete(path, nonce)  # False: only a person can finish it, which fails closed
+        if _shared_meta(session, RUN_TOKEN_KEY) is None:
+            # The run that made the corpus's first segment had no token at its start (security read 2 of part 2a): the
+            # first intent gives the file one in ITS OWN transaction, so the two are on disk together or not at all. The
+            # record keeps it as ``next`` (a match) until the next refresh. Refused (None) when the record already holds a
+            # token: a file without one beside a record with one is a put-back file, and stays one.
+            first = at_rest_state.begin_run_token(path, None)
+            if first is not None:
+                session.merge(DerivedMeta(key=RUN_TOKEN_KEY, value=first, updated_at=now))
     rec = {
         "v": _INTENT_VERSION,
         "file": _shared_identity(session),
@@ -743,17 +751,38 @@ def _has_intents(session: Any) -> bool:
 REFRESH_WAIT_S = 2.0
 
 
+def _token_on_disk(session: Any) -> bool:
+    """Whether the shared file's last commit is in the database file itself: not in WAL mode (a rollback-journal commit is),
+    or a passive checkpoint (which waits for nobody) copied the whole log. Anything unreadable is False. Never raises."""
+    try:
+        con = session.connection()
+        mode = str(con.exec_driver_sql("PRAGMA journal_mode").scalar() or "").lower()
+        if mode != "wal":
+            session.rollback()
+            return True
+        busy, log, done = con.exec_driver_sql("PRAGMA wal_checkpoint(PASSIVE)").fetchone()
+        session.rollback()
+        return busy == 0 and log >= 0 and done == log
+    except Exception:  # noqa: BLE001
+        with contextlib.suppress(Exception):
+            session.rollback()
+        return False
+
+
 def refresh_run_token(session: Any, *, wait: float = REFRESH_WAIT_S) -> bool:
     """R862 (1): give the shared file and the at-rest record a new run token, together. Called at each clean close and at each
     start (the start-up upkeep), so a copy of the shared file from an earlier run, put back in place, no longer matches (check
     (e) of :func:`_bound_here`). Only on a corpus that has a corpus identity (segments were made): a corpus without segment
     files has no intent to protect, and gets no write at all. Refused, writing nothing, when the two tokens no longer match
     and the file holds an open delete: refreshing then would make a put-back file's delete look current. With no open delete
-    the two are set in step again, so one put-back file does not send every later delete to a click. Order: the record notes
-    the new token as ``next``, the file commits it, the record makes it current; a crash between leaves both matching. Waits at most ``wait`` seconds for the
-    write gate (a busy gate is "not refreshed"; under the gate no writer of this process holds SQLite's lock, so its busy wait
-    is not reached in practice, and the connection's own busy timeout is left as the pool set it). Returns whether a new token was written. Never
-    raises."""
+    the two are set in step again, so one put-back file does not send every later delete to a click.
+
+    Order: the record notes the new token as ``next``, the file commits it, and the record makes it current once the file's
+    commit is on disk (:func:`_token_on_disk`; otherwise the record keeps both until the next refresh). A crash or a power
+    loss between leaves both matching. Waits at most ``wait`` seconds for the write gate (a busy gate is "not refreshed").
+    NOT bounded by ``wait``: the pool checkout before it (the pool's own timeout), and SQLite's busy wait for ANOTHER process
+    holding the file's write lock (no writer of this process can, under the gate). Returns whether a new token was written.
+    Never raises."""
     from src.database import at_rest_state
     from src.database.models import DerivedMeta
     from src.database.segments import CORPUS_ID_KEY, is_corpus_id
@@ -777,6 +806,11 @@ def refresh_run_token(session: Any, *, wait: float = REFRESH_WAIT_S) -> bool:
 
             session.merge(DerivedMeta(key=RUN_TOKEN_KEY, value=new, updated_at=datetime.now(UTC)))
             session.commit()
+        # The record drops the old token only once the file's new one is ON DISK: under WAL with synchronous=NORMAL a commit
+        # is in the log until a checkpoint, and a power loss before it would leave the file with the old token and the
+        # record without it, for ever, with an open delete (security read 2). Until then the record keeps both, which match.
+        if not _token_on_disk(session):
+            return True
         return at_rest_state.commit_run_token(path, new)
     except Exception as exc:  # noqa: BLE001 - a missed refresh (WriteGateBusy included) only lengthens the run a put-back copy is accepted within
         with contextlib.suppress(Exception):

@@ -494,6 +494,8 @@ def _write_run_tokens(main: Path, change: Callable[[dict[str, str]], dict[str, s
         if not path.parent.is_dir():
             return None
         with file_lock(path):
+            if not _record_rewritable(path):
+                return None
             doc = _read_record_at(path)
             tokens = change(_run_tokens(doc))
             if tokens is None:
@@ -507,6 +509,26 @@ def _write_run_tokens(main: Path, change: Callable[[dict[str, str]], dict[str, s
     except Exception as exc:  # noqa: BLE001 - only the automatic finish depends on it, and it fails closed
         log_failure(_LOG, "the at-rest record could not write the run token", exc, level=logging.DEBUG)
         return None
+
+
+def _record_rewritable(path: Path) -> bool:
+    """Whether a refresh may rewrite the record at ``path``: absent, or one the app reads as its own. A record that is there and
+    unreadable (not JSON, past :data:`RECORD_MAX_BYTES`, not a regular file) is left as it is: rewriting it from the empty
+    record every start and close would drop whatever it still held (security read 2 of part 2a)."""
+    try:
+        os.lstat(path)
+    except FileNotFoundError:
+        return True
+    except OSError:
+        return False
+    raw = _record_bytes(path)
+    if raw is None:
+        return False
+    try:
+        doc = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError, RecursionError):
+        return False
+    return isinstance(doc, dict) and isinstance(doc.get("stores"), dict)
 
 
 def begin_run_token(main: Path, current: Any, *, resync: bool = False) -> str | None:
