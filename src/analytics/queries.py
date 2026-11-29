@@ -1556,7 +1556,7 @@ _PAIR_UNIQUE_INFO_KEY = "oo_mention_pair_unique"
 
 def _mention_pair_unique(session) -> bool:
     """True only when SQLite itself says each (keyword_id, article_id) pair occurs once in what
-    ``keyword_mentions_all`` reads: a UNIQUE index on ``keyword_mentions`` over exactly those two columns,
+    ``keyword_mentions_all`` reads: a UNIQUE index on the view's one table over exactly those two columns,
     and the view is the model's own single-table SELECT. Then a slice's ``count(DISTINCT article_id)``
     per keyword equals its ``count(*)`` (row 544). Anything else, including another backend or a probe
     that fails, answers False and the caller keeps ``count(DISTINCT)``: the shortcut is never assumed.
