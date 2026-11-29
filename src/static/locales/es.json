@@ -790,6 +790,7 @@
   "Back up first": "Hacer copia primero",
   "Back up to folder": "Copiar a la carpeta",
   "Backed off (de-churn, not failures)": "Aplazado (para reducir vaivenes, no por fallos)",
+  "Deferred: the site asks for a longer wait than a pass allows": "Aplazado: el sitio pide una espera más larga de la que permite una pasada",
   "Backend": "Backend",
   "Backend status": "Estado del backend",
   "Backend, hardware and storage details": "Detalles del backend, el hardware y el almacenamiento",

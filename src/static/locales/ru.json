@@ -790,6 +790,7 @@
   "Back up first": "Сначала сделать копию",
   "Back up to folder": "Скопировать в папку",
   "Backed off (de-churn, not failures)": "Отложено (для сглаживания, а не из-за сбоев)",
+  "Deferred: the site asks for a longer wait than a pass allows": "Отложено: сайт просит ждать дольше, чем позволяет один проход",
   "Backend": "Бэкенд",
   "Backend status": "Состояние бэкенда",
   "Backend, hardware and storage details": "Сведения о движке, оборудовании и хранилище",

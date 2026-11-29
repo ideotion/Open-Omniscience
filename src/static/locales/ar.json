@@ -790,6 +790,7 @@
   "Back up first": "أنشئ نسخة احتياطية أولًا",
   "Back up to folder": "النسخ إلى المجلد",
   "Backed off (de-churn, not failures)": "تم التمهّل (لتقليل التذبذب، وليس بسبب إخفاقات)",
+  "Deferred: the site asks for a longer wait than a pass allows": "مؤجَّل: يطلب الموقع انتظارًا أطول مما تسمح به الجولة",
   "Backend": "الواجهة الخلفية",
   "Backend status": "حالة الخادم الخلفي",
   "Backend, hardware and storage details": "تفاصيل الواجهة الخلفية والعتاد والتخزين",

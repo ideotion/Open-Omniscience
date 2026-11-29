@@ -790,6 +790,7 @@
   "Back up first": "先にバックアップ",
   "Back up to folder": "フォルダーへバックアップ",
   "Backed off (de-churn, not failures)": "待機中 (変動を抑えるためで、失敗ではありません)",
+  "Deferred: the site asks for a longer wait than a pass allows": "延期：サイトが 1 回の巡回で取れる時間より長い待ち時間を求めています",
   "Backend": "バックエンド",
   "Backend status": "バックエンドの状態",
   "Backend, hardware and storage details": "バックエンド・ハードウェア・保存先の詳細",

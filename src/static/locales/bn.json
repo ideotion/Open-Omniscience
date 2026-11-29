@@ -790,6 +790,7 @@
   "Back up first": "প্রথমে ব্যাকআপ নিন",
   "Back up to folder": "ফোল্ডারে ব্যাকআপ করুন",
   "Backed off (de-churn, not failures)": "বিরতি নেওয়া হয়েছে (অস্থিরতা কমাতে, ব্যর্থতা নয়)",
+  "Deferred: the site asks for a longer wait than a pass allows": "স্থগিত: সাইটটি এক দফায় যত সময় থাকে তার চেয়ে বেশি অপেক্ষা চায়",
   "Backend": "ব্যাকএন্ড",
   "Backend status": "ব্যাকএন্ড অবস্থা",
   "Backend, hardware and storage details": "ব্যাকএন্ড, হার্ডওয়্যার ও সংরক্ষণের বিবরণ",

@@ -790,6 +790,7 @@
   "Back up first": "Cadangkan dulu",
   "Back up to folder": "Cadangkan ke folder",
   "Backed off (de-churn, not failures)": "Ditunda (mengurangi gejolak, bukan kegagalan)",
+  "Deferred: the site asks for a longer wait than a pass allows": "Ditunda: situs meminta jeda lebih lama daripada yang diizinkan satu putaran",
   "Backend": "Backend",
   "Backend status": "Status backend",
   "Backend, hardware and storage details": "Detail backend, perangkat keras, dan penyimpanan",

@@ -790,6 +790,7 @@
   "Back up first": "Back up first",
   "Back up to folder": "Back up to folder",
   "Backed off (de-churn, not failures)": "Backed off (de-churn, not failures)",
+  "Deferred: the site asks for a longer wait than a pass allows": "Deferred: the site asks for a longer wait than a pass allows",
   "Backend": "Backend",
   "Backend status": "Backend status",
   "Backend, hardware and storage details": "Backend, hardware and storage details",

@@ -790,6 +790,7 @@
   "Back up first": "先备份",
   "Back up to folder": "备份到文件夹",
   "Backed off (de-churn, not failures)": "已退避（用于削减抖动，并非失败）",
+  "Deferred: the site asks for a longer wait than a pass allows": "已推迟：网站要求的等待时间比一轮所允许的更长",
   "Backend": "后端",
   "Backend status": "后端状态",
   "Backend, hardware and storage details": "后端、硬件与存储详情",

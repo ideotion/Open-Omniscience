@@ -790,6 +790,7 @@
   "Back up first": "Zuerst sichern",
   "Back up to folder": "In Ordner sichern",
   "Backed off (de-churn, not failures)": "Zurückgestellt (zur Entzerrung, keine Fehler)",
+  "Deferred: the site asks for a longer wait than a pass allows": "Zurückgestellt: Die Website verlangt eine längere Wartezeit, als ein Durchlauf zulässt",
   "Backend": "Backend",
   "Backend status": "Backend-Status",
   "Backend, hardware and storage details": "Details zu Backend, Hardware und Speicher",

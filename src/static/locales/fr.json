@@ -790,6 +790,7 @@
   "Back up first": "Sauvegarder d'abord",
   "Back up to folder": "Sauvegarder vers le dossier",
   "Backed off (de-churn, not failures)": "Mis en attente (pour lisser, pas des échecs)",
+  "Deferred: the site asks for a longer wait than a pass allows": "Différé : le site demande une attente plus longue que ce qu'un passage permet",
   "Backend": "Moteur",
   "Backend status": "État du backend",
   "Backend, hardware and storage details": "Détails du moteur, du matériel et du stockage",
