@@ -101,3 +101,18 @@ def test_the_search_index_transform_is_a_named_phase_on_a_real_connection(monkey
         fts._index_rows(con, con.execute("SELECT id, title, content FROM articles").fetchall(), 1)
     by = dict(seen)
     assert by["python: search index transform"] >= 0.15, seen
+
+
+def test_a_phase_before_the_first_statement_is_not_taken_off_that_statement(monkeypatch):
+    clock = _Clock()
+    monkeypatch.setattr(m.time, "monotonic", clock)
+    monkeypatch.setattr(sp.time, "monotonic", clock)
+    con = _Con()
+    seen: list[tuple[str, float]] = []
+    ins = "INSERT INTO main.article_fts(rowid, title, content) VALUES (?, ?, ?)"
+    with m._step_watch(con, 1, 1, "index", None, None, _ended(seen)):
+        with sp.phase("search index transform"):
+            clock.t += 2.0
+        con.trace(ins)
+        clock.t += 0.5
+    assert seen == [("python: search index transform", 2.0), (m._stmt_label(ins), 0.5)]

@@ -2745,6 +2745,9 @@ def _step_watch(con, index: int, total: int, name: str, should_stop, step_cb, st
             prev = cur[0]
             if prev is not None and stmt_cb is not None:
                 _close(prev, now)
+            elif prev is None:
+                # A phase before the first statement already has its own entry; nothing is in flight to take it off.
+                in_python[0] = 0.0
             label = _stmt_label(sql if isinstance(sql, str) else str(sql))
             cur[0] = (label, now)
             if stmt_cb is not None:
