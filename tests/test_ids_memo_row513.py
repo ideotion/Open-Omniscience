@@ -199,7 +199,7 @@ def test_an_unreadable_mover_means_no_memo(env, monkeypatch, which):
     """``None`` from either mover is "cannot tell", never "nothing changed": every call resolves."""
     c, *_rest, calls, _sid = env
     if which == "data_version":
-        monkeypatch.setattr(insights_mod, "_data_version", lambda _b: None)
+        monkeypatch.setattr(insights_mod, "_data_version_read", lambda _b: (None, None))
     else:
         monkeypatch.setattr(served_cache, "change_probe", lambda: None)  # the write gate off (OO_WRITE_GATE=0)
     _overview(c, "strike")
@@ -384,3 +384,15 @@ def test_a_rebuilt_probe_connection_forces_a_recount(env):
     calls["n"] = 0
     _overview(c, "strike")
     assert calls["n"] == 1, "the memo answered through a rebuilt probe"
+
+
+def test_the_version_and_the_probe_it_was_read_on_come_from_one_read(env, monkeypatch):
+    """Another thread can rebuild the probe between reading the number and naming the connection: the generation must
+    name the connection that READ the number, never whatever ``_PROBE_CONNS`` holds a moment later."""
+    _c, engine, *_rest = env
+    reader = object()
+    assert insights_mod._data_version(engine) is not None  # a real probe now sits in the registry
+    monkeypatch.setattr(insights_mod, "_data_version_read", lambda _b: ("5", reader))
+    gen = insights_mod._ids_memo_generation(engine)
+    assert gen is not None and gen[0] == "5"
+    assert gen[3] == insights_mod._Same(reader)

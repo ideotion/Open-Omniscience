@@ -568,13 +568,9 @@ def _ids_memo_generation(bind):
     connection pool the probe IS the writer, and SQLite does not move ``data_version`` for a connection's own commits."""
     if not _detachable(bind):
         return None
-    version = _data_version(bind)
+    version, probe = _data_version_read(bind)  # one lock hold: the number and the connection that read it
     grants = served_cache.change_probe()
-    if version is None or grants is None:
-        return None
-    with _PROBE_LOCK:
-        probe = _PROBE_CONNS.get(id(bind))
-    if probe is None:
+    if version is None or grants is None or probe is None:
         return None
     from src.analytics import equivalence
 
@@ -968,6 +964,12 @@ def _data_version(bind) -> str | None:
     (an Engine) — a value that bumps whenever ANY other connection commits, and is stable
     otherwise. Returns the value as a string, or ``None`` when unavailable (the caller then
     falls back to a per-call key — never a wrong cache hit)."""
+    return _data_version_read(bind)[0]
+
+
+def _data_version_read(bind) -> tuple[str | None, Any]:
+    """:func:`_data_version` and the probe connection it was read on, taken in ONE hold of ``_PROBE_LOCK``: a value
+    is only meaningful against the connection that produced it (``data_version`` restarts on a new one)."""
     eid = id(bind)
     with _PROBE_LOCK:
         for attempt in (0, 1):  # rebuild the pinned connection once if it went stale/disposed
@@ -988,7 +990,7 @@ def _data_version(bind) -> str | None:
                     row = cur.fetchone()
                 finally:
                     cur.close()
-                return str(row[0]) if row and row[0] is not None else None
+                return (str(row[0]) if row and row[0] is not None else None), conn
             except Exception:  # noqa: BLE001 - stale/disposed conn -> drop + rebuild once, else give up
                 _PROBE_CONNS.pop(eid, None)
                 try:
@@ -997,8 +999,8 @@ def _data_version(bind) -> str | None:
                 except Exception:  # noqa: BLE001 - best-effort cleanup
                     pass
                 if attempt == 1:
-                    return None
-        return None
+                    return None, None
+        return None, None
 
 
 def _close_probe(eid: int) -> bool:
