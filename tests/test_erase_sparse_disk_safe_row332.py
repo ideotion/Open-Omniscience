@@ -371,10 +371,17 @@ def test_a_held_segment_body_stays_held_to_the_reserve_in_the_closing_pass(tmp_p
 
 
 def test_free_space_falls_back_to_the_folder_where_fstatvfs_is_missing(tmp_path, monkeypatch):
+    """The fallback is the folder's disk_usage. Pinned with a fixed answer: two live reads differ by a block whenever another
+    worker writes to the same disk in between (a one-block miss on a shared CI runner, #2448's run)."""
+    import collections
+
     monkeypatch.setattr(crypto_erase, "_fd_free_bytes", lambda fd: None)
+    usage = collections.namedtuple("usage", "total used free")(10 ** 12, 10 ** 11, 123_456_789)
+    asked: list[str] = []
+    monkeypatch.setattr(crypto_erase.shutil, "disk_usage", lambda where: asked.append(where) or usage)
     fd = os.open(tmp_path, os.O_RDONLY)
     try:
-        assert crypto_erase._free_space(fd, str(tmp_path)) == crypto_erase.shutil.disk_usage(tmp_path).free
+        assert crypto_erase._free_space(fd, str(tmp_path)) == 123_456_789 and asked == [str(tmp_path)]
         assert crypto_erase._free_space(fd, None) is None
     finally:
         os.close(fd)
