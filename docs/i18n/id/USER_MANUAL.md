@@ -1837,6 +1837,7 @@ dijelaskan di atas ([3.2](#32-kumpulkan-di-pengaturan--lanjutan--pengumpulan),
   | **Diagnostik kartu beranda (.json)** | apakah setiap Petunjuk di Beranda membuka korpus persisnya atau cadangan yang kabur? |
   | **Log ekstraksi tanggal (.json)** | cakupan penandaan tanggal |
   | **Keterisian bulan (Month occupancy) (.json)** | dari nama-nama bulan yang dibuang oleh filter kata kunci, berapa banyak yang sebenarnya merupakan bagian dari tanggal — bukti untuk menentukan apakah filter itu sebaiknya menjadi sadar-tanggal |
+  | **Sebaran kata kunci (Keyword fan-out) (.json)** | berapa banyak baris kata kunci yang berbagi satu istilah ternormalisasi: jumlah istilah dan baris, lalu persentil ke-50, ke-90, dan ke-99 serta jumlah baris terbanyak milik satu istilah, apa adanya dan dengan setiap istilah dibobot menurut sebutannya. Hanya hitungan, tidak pernah sebuah istilah; tidak dibaca saat impor berjalan; tombol **Data lapangan** juga menyimpannya |
   | **Log jaringan (.json)** | hasil pengambilan dengan vonis yang memperhitungkan transport |
   | **Laporan kinerja / Tolok ukur penskalaan / Tolok ukur rollup (.json)** | pengukuran waktu dan pemeriksaan penskalaan |
   | **Paket debug (.json)** | paket dukungan yang terkonsolidasi |

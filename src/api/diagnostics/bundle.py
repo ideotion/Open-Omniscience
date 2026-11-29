@@ -49,6 +49,7 @@ from src.database.read_snapshot import read_only_db
 from src.database.session import get_db
 from src.jobs.background import BackgroundJob, register_job
 from src.monitoring import diagnostics_runs as _diag_runs
+from src.monitoring.keyword_fanout import keyword_fanout as _keyword_fanout
 from src.monitoring.secret_scrub import UNREADABLE_TEXT as _UNREADABLE_TEXT
 from src.monitoring.secret_scrub import http_detail, log_failure
 from src.monitoring.secret_scrub import record_text as _record_text
@@ -1347,6 +1348,8 @@ def _all_diagnostics_members(db: Session) -> list[tuple[str, object]]:
         # a Query(...) default is a sentinel object when the route is called directly.
         ("month-occupancy.json", lambda: month_occupancy(sample=400, download=False, db=db)),
         ("keyword-growth.json", lambda: keyword_growth(download=False, db=db)),
+        # Row 531 (R870): keyword rows per normalized term, counts only (two aggregates under the statement deadline).
+        ("keyword-fanout.json", lambda: _keyword_fanout(db)),
         ("kpi.json", lambda: kpi(download=False)),
         # Row 266: the elections floor with the operator's Wikidata snapshot run layered in (its state,
         # date, age and counts), held to one Field data piece; scripts/elections_readback.py reads it back.
@@ -1794,6 +1797,7 @@ _DIAG_COVERAGE_MAP: dict[str, str] = {
     "/non-article-scan": "non-article-scan.json",
     "/criteria-calibration": "criteria-calibration.json",  # S3.1 of the 2026-07-23 field-feedback workflow
     "/keyword-growth": "keyword-growth.json",
+    "/field-keyword-fanout": "keyword-fanout.json",  # row 531 (R870): keyword rows per normalized term, counts only
     "/source-audit": "source-audit.json",
     "/source-audit-selftest": "selftests.json",
     "/source-qualification-export": "source-qualification-export.json",

@@ -68,8 +68,8 @@ DEFAULT_SCAN_S = 300.0
 
 #: THE THOROUGH BUILD'S DEFAULT SCAN BUDGET, in seconds: NONE (R466, the user's answer S3 = b: "none by default, so with no budget
 #: set it behaves as today"). R757 (row 209) asked for a default total and was amended to defer to R466. So a Thorough build has no
-#: total unless its operator sets one per run (``budget_min``) or for the install (``OO_DIAG_THOROUGH_BUDGET_S``, seconds); 16 scans
-#: of up to 300 s each can then hold collection for 80 minutes, and a field build on a 12 M-mention corpus took 53.5
+#: total unless its operator sets one per run (``budget_min``) or for the install (``OO_DIAG_THOROUGH_BUDGET_S``, seconds); 17 scans
+#: of up to 300 s each can then hold collection for 85 minutes, and a field build on a 12 M-mention corpus took 53.5
 #: (RELEASE_0.5_GATE item 44). What a build ran under is in its manifest's ``scan_limits``, beside where each figure is changed.
 THOROUGH_BUDGET_S: float | None = None
 
@@ -91,7 +91,7 @@ STATUS_BUDGET_REACHED = "not finished, budget reached"
 STATUS_NOT_STARTED = "not started, budget reached"
 STATUS_CAP_REACHED = "not finished, its own time cap reached"
 
-#: The 16 scans of the build, with ``est_s`` (see the module docstring for where each comes from).
+#: The 17 scans of the build, with ``est_s`` (see the module docstring for where each comes from).
 SCAN_EST_S: dict[str, float] = {
     "country-code-duplicates.json": 20.0,
     "merge-diag.json": 25.5,
@@ -102,6 +102,9 @@ SCAN_EST_S: dict[str, float] = {
     "lemma-preview.json": 75.4,
     "article-length.json": 103.2,
     "keyword-growth.json": 113.3,
+    # Row 531 (R870), not a field median: 5.7 s for its weighted half on a 3 M-row plain synthetic table here, scaled to
+    # about 15 M rows and doubled for the encrypted file. Replaced by this machine's own figure once it has run.
+    "keyword-fanout.json": 60.0,
     "keyword-log-digest.json": 167.0,
     "keyword-engine.json": 231.0,
     "leads-quality.json": 275.0,  # field figure before row 18; 0.01 s from a fresh Home feed, else the producer pass
@@ -137,6 +140,7 @@ MEMBER_AREAS: dict[str, str] = {
     "keyword-engine.json": "keywords",
     "keyword-log-digest.json": "keywords",
     "keyword-growth.json": "keywords",
+    "keyword-fanout.json": "keywords",
     "lemma-preview.json": "keywords",
     "month-occupancy.json": "keywords",
     "article-length.json": "keywords",
