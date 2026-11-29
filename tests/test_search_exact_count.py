@@ -186,3 +186,58 @@ def test_five_rapid_counts_leave_at_most_one_running(client, monkeypatch):  # no
         assert g["r"].status_code == 200
         assert g["r"].json() == {"total": None, "total_exact": False, "reason": "superseded"}
     assert not main_mod._COUNTS_IN_FLIGHT and not main_mod._COUNTS_SUPERSEDED
+
+
+def test_only_an_interrupt_is_read_as_superseded():
+    """A superseded count that fails for another reason (a bad query, I/O, a damaged file) raises as usual."""
+    import sqlite3
+
+    from sqlalchemy.exc import OperationalError
+
+    from src.api.main import _is_interrupt
+
+    def wrapped(msg):
+        try:
+            try:
+                raise sqlite3.OperationalError(msg)
+            except sqlite3.OperationalError as inner:
+                raise OperationalError("SELECT 1", {}, inner) from inner
+        except OperationalError as outer:
+            return outer
+
+    assert _is_interrupt(wrapped("interrupted"))
+    assert _is_interrupt(sqlite3.OperationalError("interrupted"))
+    assert not _is_interrupt(wrapped("disk I/O error"))
+    assert not _is_interrupt(wrapped("database disk image is malformed"))
+    assert not _is_interrupt(RuntimeError("interrupted"))
+
+
+def test_a_real_error_in_a_superseded_count_is_not_hidden(client, monkeypatch):  # noqa: F811
+    import src.api.main as main_mod
+
+    real = main_mod.search_ids
+
+    def broken(*a, **k):
+        if k.get("ranked") is False:
+            with main_mod._COUNTS_LOCK:  # superseded, as by a newer count, but failing for its own reason
+                main_mod._COUNTS_SUPERSEDED.update(main_mod._COUNTS_IN_FLIGHT)
+            raise ValueError("not an interrupt")
+        return real(*a, **k)
+
+    monkeypatch.setattr(main_mod, "search_ids", broken)
+    from fastapi.testclient import TestClient
+
+    with TestClient(main_mod.app, raise_server_exceptions=False) as c2:
+        r = c2.get("/api/articles/count", params={"query": "broad"})
+    assert r.status_code == 500
+    assert not main_mod._COUNTS_IN_FLIGHT and not main_mod._COUNTS_SUPERSEDED
+
+
+def test_segments_appearing_mid_count_say_segments(client, monkeypatch):  # noqa: F811
+    import src.api.main as main_mod
+
+    def segs_now(*a, **k):
+        raise main_mod.CountOverSegments("segments appeared")
+
+    monkeypatch.setattr(main_mod, "_query_articles", segs_now)
+    assert _get(client, "/api/articles/count", query="broad") == {"total": None, "total_exact": False, "reason": "segments"}

@@ -2472,7 +2472,7 @@ def _query_articles(
     if query:
         try:
             if _segs is not None and count_all:
-                raise RuntimeError("count_all is not answered over corpus segments")
+                raise CountOverSegments("count_all is not answered over corpus segments")
             if _segs is not None:
                 _hits = _segsearch.search_everywhere(
                     session, _segs, query, expand=expand, near_default=adv.near, exact=adv.exact,
@@ -2927,6 +2927,28 @@ def _count_watch(token: int, done: threading.Event) -> None:
                     _interrupt_quietly(conn)
 
 
+class CountOverSegments(RuntimeError):
+    """``_query_articles(count_all=True)`` met segment files (they appeared after the endpoint's own check)."""
+
+
+def _is_interrupt(exc: BaseException) -> bool:
+    """Whether ``exc`` is SQLite's own "interrupted" (``sqlite3_interrupt``), through SQLAlchemy's wrapper.
+
+    Only that error is a supersede: a bad query, an I/O error or a damaged file in a superseded count is
+    raised as it would be anywhere else, so it reaches the logs and the damage path."""
+    seen: set[int] = set()
+    stack: list[object] = [exc]
+    while stack:
+        e = stack.pop()
+        if not isinstance(e, BaseException) or id(e) in seen:
+            continue
+        seen.add(id(e))
+        if type(e).__name__ == "OperationalError" and str(e).strip().lower() == "interrupted":
+            return True
+        stack.extend((getattr(e, "orig", None), e.__cause__, e.__context__))
+    return False
+
+
 def _search_count_deadline_s() -> float:
     """How long the exact count of a capped search may run (OO_SEARCH_COUNT_DEADLINE_S, default 20 s)."""
     try:
@@ -3002,9 +3024,11 @@ def count_articles(  # plain def -> threadpool, as the search it completes
         return {"total": None, "total_exact": False, "reason": "memory"}
     except StatementTimeout:
         return {"total": None, "total_exact": False, "reason": "timeout", "deadline_s": seconds}
-    except Exception:
+    except CountOverSegments:
+        return {"total": None, "total_exact": False, "reason": "segments"}
+    except Exception as exc:
         with _COUNTS_LOCK:
-            superseded = token in _COUNTS_SUPERSEDED
+            superseded = token in _COUNTS_SUPERSEDED and _is_interrupt(exc)
         if not superseded:
             raise
     finally:
