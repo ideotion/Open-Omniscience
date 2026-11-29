@@ -36,7 +36,8 @@ from pathlib import Path
 
 import yaml
 
-from src.analytics.lemma import extraction_lemma, extraction_lemma_enabled
+from src.analytics import lemma as _lemma_mod
+from src.analytics.lemma import extraction_lemma_enabled
 from src.analytics.managed import normalize_lang
 from src.analytics.segmentation import segment
 from src.services.stopwords import stopwords_manager
@@ -624,12 +625,62 @@ def global_stopwords() -> frozenset[str]:
     return _global_stopwords_raw() - exempt
 
 
+#: ``_stopset`` answers, kept between articles (row 533 K3). Building one is a union of about
+#: 10,000 words, 0.28 ms per article, and its inputs are constant for the life of a process:
+#: the shipped lists are read once at import, and the user's own keyword exclusions are
+#: applied at READ time (R111) and never reach extraction (a source guard pins that). The two
+#: inputs that CAN change while the app runs are the ring exemptions and the union, which a
+#: restore or a Wikidata ring load refreshes through ``invalidate_ring_caches``: each kept
+#: list therefore holds the exact ``_ring_member_exemptions()`` and ``_global_stopwords_raw()``
+#: OBJECTS it was built from and is rebuilt the moment either is a new object. The key carries
+#: the manager's custom set, so a change to it, by a test or by a future feature, builds a new
+#: list too. Bounded: one entry per language and custom set, cleared past
+#: :data:`_STOPSET_KEPT_MAX`.
+_STOPSET_KEPT: dict[tuple[str, frozenset[str]], tuple[object, object, frozenset[str]]] = {}
+_STOPSET_KEPT_MAX = 64
+
+
 def _stopset(language: str) -> frozenset[str]:
     """What extraction drops in ``language``: its own list plus the union, except the ring
     members that ``language`` itself spells as content (:func:`_ring_member_exemptions`)."""
     lang = (language or "").lower()
-    exempt = _ring_member_exemptions().get(lang, frozenset())
-    return frozenset(stopwords_manager.get_stopwords(language)) | (_global_stopwords_raw() - exempt)
+    key = (lang, frozenset(stopwords_manager.custom_stopwords))
+    exemptions, raw = _ring_member_exemptions(), _global_stopwords_raw()
+    entry = _STOPSET_KEPT.get(key)
+    if entry is not None and entry[0] is exemptions and entry[1] is raw:
+        return entry[2]
+    exempt = exemptions.get(lang, frozenset())
+    kept = frozenset(stopwords_manager.get_stopwords(language)) | (raw - exempt)
+    if len(_STOPSET_KEPT) >= _STOPSET_KEPT_MAX:
+        _STOPSET_KEPT.clear()
+    _STOPSET_KEPT[key] = (exemptions, raw, kept)
+    return kept
+
+
+#: ``lemma_key`` answers, kept between articles (row 533 K3). One memo per extraction
+#: CONTEXT -- language, the stoplist OBJECT, segmented, code filter and the lemmatiser
+#: module -- because the key is a pure function of those and the word. The context holds
+#: the stoplist object itself and is matched by identity, never by equality: comparing two
+#: 10,000-word sets per hit measured 50% SLOWER than no memo at all. Bounded per context at
+#: :data:`_LEMMA_MEMO_MAX` words (cleared when full), since a drain meets about a million
+#: never-seen words (row 416) and a worker's memory is gated (``_WORKER_MEMORY_MB``).
+#: MEASURED (3,000 articles, 13 contexts): 4,096 holds about 27,000 words in about 2 MB and
+#: keeps the gain (keywords 3.72 -> 2.98 ms); 32,768 holds 9.6 MB for 2.95 ms.
+_LEMMA_MEMO: dict[tuple, tuple[frozenset[str], object, dict[str, str]]] = {}
+_LEMMA_MEMO_MAX = 4096
+
+
+def _lemma_memo(language: str, stop: frozenset[str], segmented: bool, code_filter: bool) -> dict[str, str]:
+    ctx = (language, id(stop), segmented, code_filter)
+    entry = _LEMMA_MEMO.get(ctx)
+    if entry is None or entry[0] is not stop or entry[1] is not _lemma_mod._simplemma:
+        if len(_LEMMA_MEMO) >= _STOPSET_KEPT_MAX:
+            _LEMMA_MEMO.clear()
+        entry = _LEMMA_MEMO[ctx] = (stop, _lemma_mod._simplemma, {})
+    memo = entry[2]
+    if len(memo) >= _LEMMA_MEMO_MAX:
+        memo.clear()
+    return memo
 
 
 def lemma_key(
@@ -639,6 +690,7 @@ def lemma_key(
     stop: frozenset[str],
     segmented: bool,
     code_filter: bool,
+    enabled: bool | None = None,
 ) -> str:
     """The key a single-token TERM is filed under once lemmatised (Q416 = a).
 
@@ -653,7 +705,10 @@ def lemma_key(
     before lemmatisation existed. If the two ever computed the key differently, the
     fold job would file old mentions under one keyword and new articles would keep
     filing the same word under another, which is the split the job exists to remove.
-    The opt-out (``OO_EXTRACT_LEMMA``) is the caller's to check, not this function's.
+    The opt-out (``OO_EXTRACT_LEMMA``) is read here unless the caller passes ``enabled``:
+    extraction has already read it once for the article, and reading the environment
+    again for every token measured -0.25 ms per article (row 533). ``enabled=False``
+    returns ``word`` unchanged, exactly as the opt-out always did.
 
     ONE PASS IS A FIXED POINT (M10, the delegated click-through of 2026-09-26). The
     lemmatiser's own answer is not always one: pt ``cooperativas`` -> ``cooperativa`` ->
@@ -677,24 +732,48 @@ def lemma_key(
     following merges them both into the one key a second pass leaves alone. Every value
     this returns is its own key, which is what makes a re-run of the fold a no-op.
     """
+    if enabled is None:
+        enabled = extraction_lemma_enabled()
+    return _lemma_key_walk(word, language, stop=stop, segmented=segmented, code_filter=code_filter, enabled=enabled)[0]
+
+
+def _lemma_key_walk(
+    word: str,
+    language: str,
+    *,
+    stop: frozenset[str],
+    segmented: bool,
+    code_filter: bool,
+    enabled: bool,
+) -> tuple[str, bool]:
+    """:func:`lemma_key`'s walk, plus whether every step was a real lemmatiser answer.
+    ``False`` means a step fell back after the lemmatiser raised: the key is still the one
+    :func:`lemma_key` returns, but it must not be kept between articles (row 533 K3)."""
     key = word
     seen = {word}
     for _ in range(_LEMMA_CHAIN_MAX):
-        lem = extraction_lemma(key, language, kind="term")
+        if enabled:
+            # Looked up on the module at call time: THE seam a test patches to reach
+            # extraction's lemmatiser (src.analytics.lemma.lemmatize_reporting).
+            lem, ok = _lemma_mod.lemmatize_reporting(key, language)
+            if not ok:
+                return key, False
+        else:
+            lem = key
         if lem == key:
-            return key
+            return key, True
         if (
             len(lem) < _term_floor(lem, segmented)
             or lem in stop
             or lem.isdigit()
             or (code_filter and _is_code_token_shape(lem))
         ):
-            return key  # a lemma that would have been filtered is not a usable key
+            return key, True  # a lemma that would have been filtered is not a usable key
         if lem in seen:
-            return lem  # the lemmatiser loops: stop where the loop closes
+            return lem, True  # the lemmatiser loops: stop where the loop closes
         seen.add(lem)
         key = lem
-    return word  # an unusually long walk: keep the word rather than guess where it ends
+    return word, True  # an unusually long walk: keep the word rather than guess where it ends
 
 
 #: How far :func:`lemma_key` follows a lemma chain. The longest walk measured over the
@@ -914,10 +993,19 @@ class BaselineExtractor:
         # which is the same direction the merge-only invariant above already guarantees.
         lemma_on = extraction_lemma_enabled()
 
+        memo = _lemma_memo(language, stop, segmented, code_filter) if lemma_on else {}
+
         def _key_for(word: str) -> str:
             if not lemma_on:
                 return word
-            return lemma_key(word, language, stop=stop, segmented=segmented, code_filter=code_filter)
+            key = memo.get(word)
+            if key is None:
+                key, ok = _lemma_key_walk(
+                    word, language, stop=stop, segmented=segmented, code_filter=code_filter, enabled=True
+                )
+                if ok:  # a fallback after a lemmatiser fault is used once, never kept
+                    memo[word] = key
+            return key
 
         # Unigrams (content words only). Drop digit-heavy CODE tokens (A-10C, a1b2 —
         # see _is_code_token) and glued <digits><token> fragments (1h15 -> h15), which
@@ -932,20 +1020,24 @@ class BaselineExtractor:
             _record(_key_for(word), off, surface=word)
         # Bigrams / trigrams over the raw token stream, dropping ones bounded by
         # stopwords so phrases stay meaningful ("prime minister", not "of the").
+        # Drop a phrase if ANY token is a stopword, too short/numeric, or a code token,
+        # so fillers/codes don't leak inside n-grams. The test is a pure function of the
+        # token, so it is taken ONCE per token here rather than once per window it falls
+        # in (up to five: two bigrams, three trigrams). Row 533 measured -0.40 ms per
+        # article on a 3,000-article slice, with the output digest unchanged.
+        drop = [
+            w in stop
+            or len(w) < _term_floor(w, segmented)
+            or w.isdigit()
+            or (code_filter and _is_code_token_shape(w))
+            for w, _ in toks
+        ]
         for size in (2, 3):
             for k in range(len(toks) - size + 1):
+                if True in drop[k : k + size]:
+                    continue
                 window = toks[k : k + size]
                 words = [w for w, _ in window]
-                # Drop a phrase if ANY token is a stopword, too short/numeric, or a
-                # code token, so fillers/codes don't leak inside n-grams.
-                if any(
-                    w in stop
-                    or len(w) < _term_floor(w, segmented)
-                    or w.isdigit()
-                    or (code_filter and _is_code_token_shape(w))
-                    for w in words
-                ):
-                    continue
                 # Drop a repeated-token n-gram ("share share", "now now now") — a chrome/CTA
                 # artifact of duplicated button/label text, never a real phrase (field 2026-07-14).
                 if len(set(words)) == 1:

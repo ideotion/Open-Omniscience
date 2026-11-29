@@ -3398,6 +3398,9 @@
       {kind: "file", url: "/api/diagnostics/field-run-journal", name: "oo-field-{press}-run-journal.json"},
       {kind: "file", url: "/api/diagnostics/field-import-reports", name: "oo-field-{press}-import-reports.json"},
       {kind: "file", url: "/api/diagnostics/field-drain-status", name: "oo-field-{press}-drain-status.json"},
+      // Keyword rows per normalized term (row 531, R870): how many rows one term owns, as percentiles, plain and weighted by
+      // mentions, with the counts of terms and rows. Counts only, never a term, id, language or source; not read during an import.
+      {kind: "file", url: "/api/diagnostics/field-keyword-fanout", name: "oo-field-{press}-keyword-fanout.json"},
     ];
     // Every file the button saves is at most this size (maintainer 2026-11-14: «create smaller files», about half
     // the parts would not upload; every part that did was under 175 KB; 200 KB since 2026-11-15, «the loop has to limit itself to 200kb files»). A larger file is cut into numbered byte

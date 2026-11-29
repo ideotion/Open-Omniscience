@@ -543,6 +543,8 @@ from .field_import import (
     field_run_journal,
     projected,
 )
+# Keyword rows per normalized term, counts only, for the Field data button (row 531, R870): the same slice position.
+from .keyword_fanout import field_keyword_fanout
 # What a Thorough build is expected to cost (R459): the same slice position, BEFORE the release
 # run, whose eight routes test_release_run pins as the package's last.
 from .scan_estimate import _mention_rows, _remember_scan_walls, all_diagnostics_estimate, scan_table
@@ -641,6 +643,7 @@ __all__ = [
     "build_import_reports",
     "build_run_journal",
     "field_drain_status",
+    "field_keyword_fanout",
     "field_import_reports",
     "field_run_journal",
     "projected",

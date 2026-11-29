@@ -153,13 +153,13 @@ def test_the_deadline_of_a_scan_is_the_smaller_of_its_cap_and_the_time_left(cap,
     assert plan.scan_deadline_s(cap, elapsed, budget) == expected
 
 
-def test_the_shipped_table_names_the_sixteen_scans_and_every_one_is_a_real_member():
+def test_the_shipped_table_names_the_seventeen_scans_and_every_one_is_a_real_member():
     # The shipped table, not the small one the other tests install.
     import importlib
 
     fresh = importlib.reload(plan)
     try:
-        assert len(fresh.SCAN_EST_S) == 16
+        assert len(fresh.SCAN_EST_S) == 17  # 17 since row 531 (keyword-fanout.json)
         names = {n for n, _ in B._all_diagnostics_members(None)}
         assert set(fresh.SCAN_EST_S) <= names, sorted(set(fresh.SCAN_EST_S) - names)
         assert all(0 < v <= fresh.DEFAULT_SCAN_S for v in fresh.SCAN_EST_S.values())

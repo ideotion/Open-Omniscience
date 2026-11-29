@@ -42,11 +42,36 @@ def test_the_member_for_a_full_ring_of_the_widest_field_records_is_within_the_li
     assert sel["of"] == sf._RING_CAP and 0 < sel["shown"] < sf._RING_CAP
     assert sel["basis"].startswith("longest+newest, fit to ")
     assert member["sections"]["stall-forensics"]["shown"] == sel["shown"] == len(member["sections"]["stall-forensics"]["stalls"])
-    # as many as fit: what is left is less than the widest record, so no further record would have gone in
-    widest = max(len(bundle._member_bytes(r)) for r in sf._RING) + 1
-    assert sf.CONTENTION_LINE_BYTES - size < widest
+    _assert_as_many_as_fit(member, size)
     # the ring is untouched
     assert len(sf._RING) == sf._RING_CAP
+
+
+def _assert_as_many_as_fit(member: dict, size: int) -> None:
+    """As many as fit: what is left is less than the widest record, so no further record would have gone in.
+
+    Less, that is, than the widest record plus the bytes ``report_fit`` keeps back by design and never offers to a record
+    (row 538): one comma, because ``_select_fit`` counts a comma for EVERY record it takes and the first is written without
+    one; and the header's digits, because the header is measured with every record counted (its widest) while
+    ``selection.shown`` and the section's own ``shown`` are written with fewer digits than "of" when fewer are shown."""
+    section = member["sections"]["stall-forensics"]
+    shown, of = section["selection"]["shown"], section["selection"]["of"]
+    kept_back = 1 + 2 * (len(str(of)) - len(str(shown)))
+    widest = max(len(bundle._member_bytes(r)) for r in sf._RING) + 1  # +1: the comma before a record that is not the first
+    assert sf.CONTENTION_LINE_BYTES - size < widest + kept_back
+
+
+@pytest.mark.parametrize("gate_bytes", [0, 1, 325, 326, 327, 1000, 1874, 1875, 1876, 3423, 3424, 3425])
+def test_as_many_as_fit_whatever_the_size_of_the_gate_section(monkeypatch, gate_bytes):
+    """Row 538: the write-gate section beside the stalls is the live report of whatever process runs the bundle, so its size
+    varies. 326, 1875 and 3424 bytes are three of the sizes where the fit leaves exactly one record's bytes unused (the first
+    record's comma it counts); the bound once read them as a failure (CI on #2489, measured on main over 0-3999)."""
+    _field_shaped_ring(monkeypatch, 123456.789)
+    monkeypatch.setattr(bundle, "write_gate_report", lambda: {"holders": ["x" * gate_bytes]})
+    member = bundle._contention_member()
+    size = len(bundle._member_bytes(member))
+    assert size <= sf.CONTENTION_LINE_BYTES
+    _assert_as_many_as_fit(member, size)
 
 
 def test_a_ring_that_fits_is_shown_whole_and_says_so(monkeypatch):

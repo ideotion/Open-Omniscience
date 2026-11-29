@@ -28,12 +28,14 @@ For inquiries, contact: open-omniscience@ideotion.com
 import csv
 import functools
 import io
+import itertools
 import logging
 import mimetypes
 import os
 import re
+import threading
 import time
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from datetime import UTC, datetime
 from importlib.metadata import PackageNotFoundError
 from importlib.metadata import version as _pkg_version
@@ -2366,6 +2368,7 @@ def _query_articles(
     shared_only: bool = False,
     ids_only: bool = False,
     capped: dict | None = None,
+    count_all: bool = False,
 ) -> tuple[list, int]:
     """Return ``(articles, total)`` applying full-text search + structured filters.
 
@@ -2406,6 +2409,10 @@ def _query_articles(
     articles than the N candidates full-text search ranks (R864, row 508): the total is then the
     count among those N only, a lower bound, and a sort other than relevance ordered those N only.
     It is asked for one candidate past the cap, so a query matching exactly N is not called capped.
+
+    ``count_all`` (R864 (2), row 509) asks a TEXT query for its exact total instead: every match, unranked and
+    uncapped, through the same gate and filters as the list, and no rows (``([], total)``). It is not answered
+    over corpus segments (the caller says the count was not made there); a browse returns its usual total.
     """
     from sqlalchemy import and_
 
@@ -2464,12 +2471,20 @@ def _query_articles(
     _hits = None
     if query:
         try:
+            if _segs is not None and count_all:
+                raise CountOverSegments("count_all is not answered over corpus segments")
             if _segs is not None:
                 _hits = _segsearch.search_everywhere(
                     session, _segs, query, expand=expand, near_default=adv.near, exact=adv.exact,
                     exclude_quarantined=not adv.include_quarantined,  # R875, row 541: as the single-file path below
                 )
                 fts_ids = None if _hits is None else _hits.ids
+            elif count_all:
+                # Every match, in no order: nothing is ranked or listed, only counted (row 509).
+                fts_ids = search_ids(
+                    session, query, -1, expand=expand,  # type: ignore[arg-type]
+                    near_default=adv.near, exact=adv.exact, ranked=False,
+                )
             else:
                 # One past the cap (R864): whether more articles match than are ranked is then known, at no
                 # extra query. The extra id is dropped, so the list and its order are the cap's as before.
@@ -2511,6 +2526,8 @@ def _query_articles(
         # every match's ~35 KB `content` through the SQLCipher codec (the measured 25 s at a
         # broad match on the field corpus) only to sort + paginate. Now content is decrypted
         # for the PAGE only (<= limit rows) — the whole-match work is an index/id-column scan.
+        if count_all:
+            sort_by = None  # an id-only resolve: the count needs no sort value
         id_q = _fts_id_query(session, sort_by)
         # Row 504: ONE statement over json_each(:ids) (fts_ids can carry search_ids's 20,000 candidates, past
         # SQLite's bound-variable ceiling, which once meant a statement per 900 ids), answered from the sort
@@ -2523,6 +2540,9 @@ def _query_articles(
         )
         if _timer is not None:
             _timer.phase("resolve")
+        if count_all:
+            _record_search_timing(_timer)
+            return [], len(id_rows)
 
         if sort_by == _KEYWORD_COUNT_SORT and keyword_id:
             # Order by the searched keyword's per-article frequency (mentions-only lookup).
@@ -2871,6 +2891,170 @@ def search_articles(  # plain def -> Starlette threadpool (S2.5): the synchronou
     if disclosure is not None:
         payload["cross_language"] = disclosure
     return payload
+
+
+#: R864 (2), row 509: the exact counts running now, by token, each with its connection. A new count SUPERSEDES every older
+#: one (its reader has moved on: the screen aborts the old request, but the server would run it to its deadline), so at
+#: most ``_MAX_COUNTS_IN_FLIGHT`` = 1 count reads the store at a time. Superseding is ``interrupt()`` on the older
+#: count's connection (``sqlite3_interrupt`` is thread-safe), repeated until that count has left, so a statement it
+#: starts after the first interrupt is stopped too.
+_COUNTS_LOCK = threading.Lock()
+_COUNTS_IN_FLIGHT: dict[int, object] = {}
+_COUNTS_SUPERSEDED: set[int] = set()
+_COUNT_TOKENS = itertools.count(1)
+_MAX_COUNTS_IN_FLIGHT = 1
+
+
+def _supersede_older_counts(raw: object, token: int) -> None:
+    """Register a new count (``token``, from ``_COUNT_TOKENS``) on ``raw`` and stop every older one."""
+    with _COUNTS_LOCK:
+        for older, conn in _COUNTS_IN_FLIGHT.items():
+            _COUNTS_SUPERSEDED.add(older)
+            _interrupt_quietly(conn)
+        _COUNTS_IN_FLIGHT[token] = raw
+
+
+def _interrupt_quietly(conn: object) -> None:
+    with suppress(Exception):  # a connection already closed has nothing left to stop
+        conn.interrupt()  # type: ignore[attr-defined]
+
+
+def _count_watch(token: int, done: threading.Event) -> None:
+    """Keep interrupting a superseded count until it has left (an interrupt with no statement running is a no-op)."""
+    while not done.wait(0.05):
+        with _COUNTS_LOCK:
+            if token in _COUNTS_SUPERSEDED:
+                conn = _COUNTS_IN_FLIGHT.get(token)
+                if conn is not None:
+                    _interrupt_quietly(conn)
+
+
+class CountOverSegments(RuntimeError):
+    """``_query_articles(count_all=True)`` met segment files (they appeared after the endpoint's own check)."""
+
+
+def _is_interrupt(exc: BaseException) -> bool:
+    """Whether ``exc`` is SQLite's own interrupt (``SQLITE_INTERRUPT``, code 9), through SQLAlchemy's wrapper.
+
+    Only that error is a supersede: a bad query, an I/O error or a damaged file in a superseded count is
+    raised as it would be anywhere else, so it reaches the logs and the damage path. Read by the error CODE the
+    driver attaches (sqlite3 and sqlcipher3 alike), never by the exception's words."""
+    seen: set[int] = set()
+    stack: list[object] = [exc]
+    while stack:
+        e = stack.pop()
+        if not isinstance(e, BaseException) or id(e) in seen:
+            continue
+        seen.add(id(e))
+        if getattr(e, "sqlite_errorcode", None) == _SQLITE_INTERRUPT:
+            return True
+        stack.extend((getattr(e, "orig", None), e.__cause__, e.__context__))
+    return False
+
+
+_SQLITE_INTERRUPT = 9  # sqlite3.h: "Operation terminated by sqlite3_interrupt()"
+
+
+def _search_count_deadline_s() -> float:
+    """How long the exact count of a capped search may run (OO_SEARCH_COUNT_DEADLINE_S, default 20 s)."""
+    try:
+        return max(0.5, float(os.getenv("OO_SEARCH_COUNT_DEADLINE_S", "20")))
+    except (TypeError, ValueError):
+        return 20.0
+
+
+@app.get("/api/articles/count", response_model=dict)
+@limiter.limit("100/hour")
+def count_articles(  # plain def -> threadpool, as the search it completes
+    request: Request,
+    query: str | None = None,
+    source: str | None = None,
+    start_date: str | None = None,
+    end_date: str | None = None,
+    language: str | None = None,
+    tags: str | None = None,
+    provenance: str | None = None,
+    source_type: str | None = None,
+    expand: bool = True,
+    ui_lang: str | None = None,
+    sense: list[str] | None = Query(None),
+    literal_cap: bool = Query(True),
+    adv: AdvancedSearch = Depends(advanced_search_params),
+    db: Session = Depends(get_db),
+):
+    """The EXACT total of the search ``/api/articles`` answered with a lower bound (R864 (2), row 509).
+
+    The list ranks at most the 20,000 most relevant matches and says "At least N" past them; the screen then asks
+    this, a second request off the page's path, for the real figure: every match, unranked and uncapped, through
+    the same quarantine gate and filters as the list. ``total_exact: false`` with a ``reason`` means the count was
+    not made (``timeout`` past the deadline, ``memory`` when the memory guard stopped it, ``segments`` when the
+    corpus has segment files, whose count lane S's stage gives, ``superseded`` when a newer count replaced it: at
+    most one count runs at a time), and the screen keeps the lower bound."""
+    provenance = (provenance or "").strip().lower() or None
+    if provenance == "all":
+        provenance = None
+    source_type = (source_type or "").strip().lower() or None
+    if source_type == "all":
+        source_type = None
+    if provenance is not None and provenance not in PROVENANCE_CLASSES:
+        raise HTTPException(status_code=400, detail=f"provenance must be one of {sorted(PROVENANCE_CLASSES)}")
+    _validate_date(start_date, "start_date")
+    _validate_date(end_date, "end_date")
+    from src.database import segment_search as _segsearch
+    from src.database.maintenance import MemoryShort, StatementTimeout, statement_deadline
+
+    if query and _segsearch.active() is not None:
+        return {"total": None, "total_exact": False, "reason": "segments"}
+    expander = _query_expander(
+        query, enabled=expand and not adv.exact, ui_lang=ui_lang, senses=sense,
+        cap=-1 if literal_cap else None,
+    )
+    seconds = _search_count_deadline_s()
+    try:
+        raw = db.connection().connection.dbapi_connection
+    except Exception:  # noqa: BLE001 - no raw connection (a test stub): the count runs, it just cannot be superseded
+        raw = None
+    token = next(_COUNT_TOKENS)
+    done = threading.Event()
+    watch = threading.Thread(target=_count_watch, args=(token, done), name="oo-count-supersede", daemon=True)
+    superseded = False
+    started = False
+    try:
+        # Registered inside the try, after everything it needs exists: whatever fails from here on, the finally takes
+        # the token out again (a thread that cannot start included).
+        _supersede_older_counts(raw, token)
+        watch.start()
+        started = True
+        with statement_deadline(db, seconds=seconds):
+            _rows, total = _query_articles(
+                db, query=query, source=source, start_date=start_date, end_date=end_date, language=language,
+                tags=tags, limit=1, offset=0, provenance=provenance, source_type=source_type,
+                expand=expander, adv=adv, count_all=True,
+            )
+    except MemoryShort:
+        return {"total": None, "total_exact": False, "reason": "memory"}
+    except StatementTimeout:
+        return {"total": None, "total_exact": False, "reason": "timeout", "deadline_s": seconds}
+    except CountOverSegments:
+        return {"total": None, "total_exact": False, "reason": "segments"}
+    except Exception as exc:
+        with _COUNTS_LOCK:
+            superseded = token in _COUNTS_SUPERSEDED and _is_interrupt(exc)
+        if not superseded:
+            raise
+    finally:
+        # Leave the register BEFORE anything else runs on this connection: an interrupt the watcher sends while a
+        # statement is still counted would stop the rollback below too.
+        done.set()
+        with _COUNTS_LOCK:
+            _COUNTS_IN_FLIGHT.pop(token, None)
+            _COUNTS_SUPERSEDED.discard(token)
+        if started:
+            watch.join(1.0)
+    if superseded:
+        db.rollback()  # the interrupted read's transaction; nothing was written
+        return {"total": None, "total_exact": False, "reason": "superseded"}
+    return {"total": total, "total_exact": True}
 
 
 @app.get("/api/articles/export")
