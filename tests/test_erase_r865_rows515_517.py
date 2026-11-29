@@ -31,7 +31,11 @@ def _watch(tmp_path: Path, plan: dict) -> str:
     home.mkdir(parents=True, exist_ok=True)
     env = {**os.environ, "HOME": str(home), "USERPROFILE": str(home)}
     plan = {"audit_log": str(tmp_path / "audit.log"), **plan}
-    subprocess.run([sys.executable, "-c", _WATCHER_SRC, str(dead.pid), json.dumps(plan)], timeout=120, check=True, env=env)
+    # row 519: the evidence goes over stdin, as _default_spawn sends it, never in the command line
+    secret = {"db_evidence": plan.pop("db_evidence")} if "db_evidence" in plan else {}
+    plan["evidence_on_stdin"] = True
+    subprocess.run([sys.executable, "-c", _WATCHER_SRC, str(dead.pid), json.dumps(plan)], timeout=120, check=True, env=env,
+                   input=json.dumps(secret).encode("ascii"))
     return (tmp_path / "audit.log").read_text(encoding="utf-8")
 
 
@@ -367,3 +371,65 @@ def test_a_folder_swapped_for_a_link_mid_walk_is_never_entered(tmp_path, monkeyp
     text = (tmp_path / "audit.log").read_text(encoding="utf-8")
     assert (outside / "a.bin").read_bytes() == b"OP" * 50 and (outside / "b.bin").read_bytes() == b"OP" * 50, "never written"
     assert "a folder on the way had become a link" in text and "THE ERASE MAY BE INCOMPLETE" in text, text
+
+
+
+def test_evidence_in_the_command_line_is_never_taken(tmp_path):
+    """Row 519: a db_evidence in the argv payload is ignored; only stdin carries it."""
+    from src.safety.uninstall import _WATCHER_SRC
+
+    data = _data(tmp_path)
+    db = data / "open_omniscience.db"
+    db.write_bytes(os.urandom(16) + b"E" * 8176)
+    dead = subprocess.Popen([sys.executable, "-c", "pass"])
+    dead.wait()
+    plan = {"wipe_data_dir": str(data), "main_db_name": db.name, "db_evidence": _ev(db), "audit_log": str(tmp_path / "audit.log")}
+    subprocess.run([sys.executable, "-c", _WATCHER_SRC, str(dead.pid), json.dumps(plan)], timeout=120, check=True,
+                   env={**os.environ, "HOME": str(tmp_path)}, stdin=subprocess.DEVNULL)
+    text = (tmp_path / "audit.log").read_text(encoding="utf-8")
+    assert "salt pages destroyed" not in text and "encryption could not be determined" in text, text
+
+
+def test_the_watcher_command_line_holds_neither_the_key_nor_the_mac(monkeypatch):
+    from src.safety import uninstall
+
+    key, mac = "ab" * 32, "cd" * 32
+    monkeypatch.setattr(uninstall, "_db_evidence", lambda wd: {"main_db_name": "open_omniscience.db",
+                                                               "db_evidence": {"ident": [1, 2], "bind_key": key, "mac": mac}})
+    seen: dict = {}
+
+    class _In:
+        def __init__(self): self.buf = b""
+        def write(self, b): self.buf += b
+        def close(self): seen["closed"] = True
+
+    class _Proc:
+        def __init__(self, argv, **kw):
+            seen["argv"], seen["kw"] = argv, kw
+            self.stdin = _In()
+            seen["stdin"] = self.stdin
+
+    monkeypatch.setattr(uninstall.subprocess, "Popen", _Proc)
+    plan = {"launchers": [], "venv": None, "app_folder": None, "wipe_data_dir": "/x/data", "wipe_store_dir": None,
+            "passes": None, "data_scope": None, "audit_log": None}
+    uninstall._default_spawn(plan, 12345)
+    argv = " ".join(seen["argv"])
+    assert key not in argv and mac not in argv, "never in the command line"
+    assert seen["kw"]["stdin"] is uninstall.subprocess.PIPE and seen.get("closed")
+    sent = json.loads(seen["stdin"].buf)
+    assert sent["db_evidence"]["bind_key"] == key and sent["db_evidence"]["mac"] == mac
+    assert json.loads(seen["argv"][-1])["evidence_on_stdin"] is True
+
+
+@posix_only
+def test_a_data_folder_that_is_a_link_is_still_walked_by_handle(tmp_path):
+    """Security reads of row 520: a data folder set up as a link to another place is resolved once, never a silent path walk."""
+    real = tmp_path / "real-data"
+    real.mkdir()
+    (real / "sub").mkdir()
+    (real / "sub" / "a.bin").write_bytes(b"a" * 100)
+    link = tmp_path / "oo-data"
+    os.symlink(real, link)
+    text = _watch(tmp_path, {"wipe_data_dir": str(link)})
+    assert not (real / "sub" / "a.bin").exists(), text
+    assert "could not be held open" not in text and "had become a link" not in text, text

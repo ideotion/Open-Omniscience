@@ -29,6 +29,7 @@ dependency-injected so tests never delete anything.
 
 from __future__ import annotations
 
+import contextlib
 import inspect
 import json
 import logging
@@ -58,6 +59,14 @@ AUDIT_LOG = Path.home() / ".open-omniscience-uninstall.log"
 _WATCHER_SRC = r"""
 import os, re, sys, json, time, shutil, datetime, stat, struct, tempfile, errno, hmac, hashlib
 pid = int(sys.argv[1]); plan = json.loads(sys.argv[2])
+plan.pop("db_evidence", None)               # row 519: never taken from the command line
+if plan.get("evidence_on_stdin"):           # read once, held in memory only; anything unreadable is no evidence
+    try:
+        _sec = json.loads(sys.stdin.read(65536) or "{}")
+        if isinstance(_sec, dict) and isinstance(_sec.get("db_evidence"), dict): plan["db_evidence"] = _sec["db_evidence"]
+    except Exception: pass
+    try: sys.stdin.close()
+    except Exception: pass
 os.chdir(os.path.expanduser("~"))          # never sit inside a folder we may delete
 __PID_PROBE__
 for _ in range(240):                        # wait <=120s for the server to exit, then go
@@ -238,10 +247,17 @@ def dir_names(d, ident):   # Row 517 (R841 addendum): how many names the file ha
 # the way swapped for a link after the walk listed it is never entered: the file is not written or removed, it is counted and the
 # result is "may be incomplete". Where the platform has no folder handles (Windows) the walk goes by path, as before.
 DIRF = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_CLOEXEC", 0)
+def _rmtree_takes_dir_fd():   # Python 3.11+: an older rmtree has no dir_fd, and the walk then goes by path as before (security reads)
+    try:
+        import inspect
+        return "dir_fd" in inspect.signature(shutil.rmtree).parameters
+    except Exception: return False
 BY_HANDLE = (hasattr(os, "O_DIRECTORY") and os.open in os.supports_dir_fd and os.stat in os.supports_dir_fd
-             and os.unlink in os.supports_dir_fd and getattr(shutil.rmtree, "avoids_symlink_attacks", False))
+             and os.unlink in os.supports_dir_fd and getattr(shutil.rmtree, "avoids_symlink_attacks", False)
+             and _rmtree_takes_dir_fd())
 bases = {}   # a base folder (the data folder, the columnar store) -> its handle, opened once, never through a link
 parent_links = {"n": 0}
+rm_failed = {"n": 0}   # names the walk could not remove (never "wiped"): the result is "may be incomplete"
 class ParentLink(Exception): pass
 def base_of(p):
     a = os.path.abspath(p)
@@ -250,14 +266,23 @@ def base_of(p):
         ab = os.path.abspath(b)
         if a == ab or not a.startswith(ab.rstrip(os.sep) + os.sep): continue
         if ab not in bases:
-            try: bases[ab] = os.open(ab, DIRF)
-            except OSError: bases[ab] = None
+            # the folder the plan named, as it resolves now (a data folder set up as a link to another drive is the operator's
+            # choice), opened by its real path and checked to be the very folder the name leads to; if it cannot be, nothing
+            # under it is reached by path instead: each file is counted as not reached (security reads of row 520)
+            try:
+                bfd = os.open(os.path.realpath(ab), DIRF)
+                try: same = os.path.samestat(os.fstat(bfd), os.stat(ab))
+                except OSError: same = False
+                if not same: os.close(bfd); bfd = None
+            except OSError: bfd = None
+            bases[ab] = bfd
         return ab, bases[ab]
     return None, None
 def at(p):   # (folder handle, name) for p, the handle the caller closes; None: no handle here (go by path); ParentLink: a link on the way
     if not BY_HANDLE: return None
     ab, bfd = base_of(p)
-    if bfd is None: return None
+    if ab is None: return None   # outside both folders: as before
+    if bfd is None: raise ParentLink()   # its folder could not be held: never reached by path instead
     parts = os.path.relpath(os.path.abspath(p), ab).split(os.sep)
     cur = os.dup(bfd)
     try:
@@ -287,7 +312,8 @@ def rm(p):   # removes the name p, never through a link on the way; True when it
         try: os.unlink(h[1], dir_fd=h[0]); return True
         finally: os.close(h[0])
     except ParentLink: parent_links["n"] += 1; return False
-    except OSError: return False
+    except FileNotFoundError: return False   # gone already: nothing of it left to remove, and not counted as wiped here
+    except OSError: rm_failed["n"] += 1; return False
 def rmtree_at(p):
     try:
         h = at(p)
@@ -295,7 +321,8 @@ def rmtree_at(p):
         try: shutil.rmtree(h[1], ignore_errors=True, dir_fd=h[0])
         finally: os.close(h[0])
     except ParentLink: parent_links["n"] += 1
-    except (OSError, TypeError): pass
+    except FileNotFoundError: pass
+    except (OSError, TypeError): rm_failed["n"] += 1
 def overwrite(p, head_only, keyed=False, own_dir=None):   # True once every byte it was to write is written and synced (R798: nothing else is "destroyed")
     # "left" / "refused": another name holds the file and it is not the app's own by what it is (R839/R840): never written
     # "link" / "other" (row 516): not a regular file, never opened or written; "elsewhere" (row 517): a salt file outside the data
@@ -880,15 +907,17 @@ if wd and os.path.isdir(wd):
         rec("link removed, its target was not touched: %d link(s) in %s were removed as links and never followed, so what they "
             "pointed to is still there; THE ERASE MAY BE INCOMPLETE" % (nonreg["link"], tok(wd)))
     if parent_links["n"]:
-        rec("%d item(s) in %s were not reached because a folder on the way had become a link, which the wipe never follows: they "
-            "were not overwritten or removed; THE ERASE MAY BE INCOMPLETE" % (parent_links["n"], tok(wd)))
+        rec("%d item(s) in %s were not reached because a folder on the way had become a link, which the wipe never follows, or "
+            "could not be held open: they were not overwritten or removed; THE ERASE MAY BE INCOMPLETE" % (parent_links["n"], tok(wd)))
+    if rm_failed["n"]:
+        rec("%d item(s) in %s could not be removed after the wipe reached them; THE ERASE MAY BE INCOMPLETE" % (rm_failed["n"], tok(wd)))
     if nonreg["left"]:   # at the top of a folder the app does not own: never removed (R865 b)
         rec("left %d item(s) in %s that are not regular files (never opened or written); THE ERASE MAY BE INCOMPLETE"
             % (nonreg["left"], tok(wd)))
     if nonreg["other"]:   # inside a folder the erase removes, its removal takes the name too: removed, never overwritten (R865 b)
         rec("removed with the folder, not overwritten: %d item(s) in %s that are not regular files (never opened or written); "
             "THE ERASE MAY BE INCOMPLETE" % (nonreg["other"], tok(wd)))
-    if gone or not_overwritten or partials or held_short or back or kept or keys_link or keys_left or pending_link or shaped_kept or hf_left or lk["left"] or lk["refused"] or lk["key"] or nonreg["link"] or nonreg["other"] or nonreg["left"] or parent_links["n"] or not server_gone:
+    if gone or not_overwritten or partials or held_short or back or kept or keys_link or keys_left or pending_link or shaped_kept or hf_left or lk["left"] or lk["refused"] or lk["key"] or nonreg["link"] or nonreg["other"] or nonreg["left"] or parent_links["n"] or rm_failed["n"] or not server_gone:
         rec("wiped data %s (%d/%d files, %d not overwritten; THE ERASE MAY BE INCOMPLETE; %d scrub bytes)"
             % (tok(wd), wiped, seen, not_overwritten, scrubbed))
     else:
@@ -1147,8 +1176,14 @@ def _default_spawn(plan: dict, server_pid: int) -> None:
         "shaped_spec": _shaped_spec(plan.get("data_scope")),  # row 378 (R836): the shaped folders, judged entry by entry
         "hf_token_files": list(_hf_token_files()),  # row 378: wiped first, with the key material
         "audit_log": plan.get("audit_log"),
-        **(_db_evidence(plan["wipe_data_dir"]) if plan.get("wipe_data_dir") else {}),   # row 515: what the last line may say
     }
+    # Row 515: what the last line may say. Row 519 (R866 08:33Z): the evidence (with its per-erase key and MAC) never rides in the
+    # command line, which other local processes can read for the watcher's whole life: it goes over the watcher's stdin, read
+    # once and held in memory only; the name of the main database stays in the payload.
+    ev = _db_evidence(plan["wipe_data_dir"]) if plan.get("wipe_data_dir") else {}
+    secret = {"db_evidence": ev.pop("db_evidence")} if "db_evidence" in ev else {}
+    payload.update(ev)
+    payload["evidence_on_stdin"] = True
     if "__PID_PROBE__" in _WATCHER_SRC:
         # Without the probe the watcher cannot wait for the server, and erasing while the server still writes is the one outcome
         # this must never have: nothing is started, nothing is erased, and the caller reports the failure.
@@ -1156,12 +1191,22 @@ def _default_spawn(plan: dict, server_pid: int) -> None:
     # The watcher outlives the app and has no use for the passphrase: it is not handed the server's copy (``child_env``).
     from src.llm.model_store import child_env
 
-    subprocess.Popen(
+    proc = subprocess.Popen(
         [_system_python(), "-c", _WATCHER_SRC, str(server_pid), json.dumps(payload)],
-        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
         start_new_session=True,           # detach: surviving our own shutdown
         env=child_env(),
     )
+    pipe = getattr(proc, "stdin", None)
+    try:   # a few hundred bytes: the pipe's buffer takes them at once, and the watcher reads them before it waits for the server
+        if pipe is not None:
+            pipe.write(json.dumps(secret).encode("ascii"))
+    except OSError:
+        pass   # a watcher that cannot read it has no evidence, and says it could not determine the encryption
+    finally:
+        if pipe is not None:
+            with contextlib.suppress(OSError):
+                pipe.close()
 
 
 def _default_arm_shutdown(delay: float = 2.0) -> None:
