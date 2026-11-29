@@ -15,6 +15,7 @@ from __future__ import annotations
 import json
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -29,6 +30,19 @@ def test_every_english_plural_value_has_an_other_form():
     for key, value in plural.items():
         assert "[other]" in value, key
         assert "[few]" not in value and "[many]" not in value and "[two]" not in value, key
+
+
+def test_the_english_plural_file_matches_en_json():
+    # i18n.js fetches this small generated file, not the whole en.json; it must hold exactly en.json's plural values.
+    out = subprocess.run(  # noqa: S603
+        [sys.executable, str(_ROOT / "scripts" / "en_plurals.py"), "--check"],
+        capture_output=True, text=True, timeout=60, check=False,
+    )
+    assert out.returncode == 0, out.stderr
+    en = json.loads((_ROOT / "src" / "static" / "locales" / "en.json").read_text(encoding="utf-8"))
+    small = json.loads((_ROOT / "src" / "static" / "en-plurals.json").read_text(encoding="utf-8"))
+    assert small == {k: v for k, v in en.items() if k != "_meta" and isinstance(v, str) and v.startswith("[")}
+    assert 'fetch("/static/en-plurals.json")' in (_ROOT / "src" / "static" / "i18n.js").read_text(encoding="utf-8")
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")

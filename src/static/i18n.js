@@ -109,7 +109,7 @@
 
   async function loadEnPlurals() {
     try {
-      const r = await fetch("/static/locales/en.json");
+      const r = await fetch("/static/en-plurals.json");
       setEnPlurals(r.ok ? await r.json() : {});
     } catch (e) { setEnPlurals({}); }
   }
@@ -252,7 +252,8 @@
   }
   // Row 510: ENGLISH plural forms. English runs with an empty map (the English text is the key), so a value in
   // en.json such as "[one]{n} more volume ...[other]{n} more volumes ..." was never read and an English reader saw
-  // the plural key beside a count of 1. Only en.json values that open with a marker are kept, and only tf() reads
+  // the plural key beside a count of 1. en-plurals.json (generated from en.json by scripts/en_plurals.py, 2 KB) holds
+  // the en.json values that open with a marker, and only tf() reads
   // them, and only while English is the language: t(), the DOM walker and every other path behave as before.
   let enPl = {};
   function setEnPlurals(d) {
