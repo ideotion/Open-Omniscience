@@ -203,3 +203,16 @@ def test_a_deeply_nested_intent_breaks_no_reader(data, session, shared, monkeypa
     assert qs.deleting_shifts_unreadable(session) is True
     assert isinstance(qs.pending_keyword_contributions(session), dict)
     assert _listed(session)[7]["deletion_pending"]["readable"] is False
+
+
+def test_a_non_canonical_intent_key_names_no_source(data, session, shared):
+    """Security re-read: "05" would read as source 5 under a key no delete of source 5 writes or clears."""
+    from src.analytics import quarantine_scope as qs
+
+    assert not segment_delete._is_id("05") and segment_delete._is_id("0") and segment_delete._is_id("50")
+    shared.execute("INSERT INTO derived_meta (key, value, updated_at) VALUES (?, '{}', '2026-01-01')",
+                   (segment_delete.INTENT_PREFIX + "08",))
+    session.expire_all()
+    assert [r[0] for r in session.execute(qs.deleting_sources_select())] == []
+    assert shared.execute(qs._DELETING_SOURCES_SQL).fetchall() == []
+    assert 8 not in segment_delete.pending_deletions(session)

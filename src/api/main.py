@@ -2251,9 +2251,29 @@ def _deletion_pending_gate(session) -> list:
         bind = session.get_bind()
     except Exception:  # noqa: BLE001 - no bind: read now
         bind = None
-    dv = _data_version(bind) if bind is not None else None
-    ids = read()["ids"] if dv is None else list(_cached(f"deleting-sources|{id(bind)}|{dv}", read)["ids"])
-    return [Article.source_id.not_in(ids)] if ids else []  # ``source_id`` is NOT NULL: NOT IN drops no row by its NULL
+    # Cached only when this read starts its own snapshot AFTER the version was taken: a session already in a read
+    # transaction may predate a delete's commit that the probe already counts, and would store a list without it under the
+    # new version (security re-read of part 2b). The store's (device, inode) is in the key, so an engine id reused after an
+    # unlock or a restore's swap never meets an old entry.
+    dv = _data_version(bind) if bind is not None and not session.in_transaction() else None
+    store = _store_identity(bind) if dv is not None else None
+    if dv is None or store is None:
+        ids = read()["ids"]
+    else:
+        ids = list(_cached(f"deleting-sources|{id(bind)}|{store}|{dv}", read)["ids"])
+    return [Article.source_id.not_in(ids)] if ids else []
+
+
+def _store_identity(bind) -> str | None:
+    """``dev:inode`` of the store file ``bind`` opens ("memory" for an in-memory one), or None when it cannot be read."""
+    try:
+        path = bind.url.database
+        if not path or path == ":memory:":
+            return "memory"  # one engine's own store, never swapped under it: its id is the identity
+        st = os.stat(path)
+        return f"{st.st_dev}:{st.st_ino}"
+    except Exception:  # noqa: BLE001 - no identity: the caller reads live
+        return None  # ``source_id`` is NOT NULL: NOT IN drops no row by its NULL
 
 
 def _quarantine_gate(include_quarantined: bool) -> list:

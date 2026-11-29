@@ -188,3 +188,30 @@ def test_the_coverage_map_signature_moves_with_an_open_delete_and_not_otherwise(
     assert before.count(":") == 1, "no delete open: the signature a built map recorded, so nothing rebuilds for this change"
     _open_delete(db, 2)
     assert _coverage_slice_signature(db) == before + ":2"
+
+
+def test_the_list_gate_is_never_cached_from_a_snapshot_older_than_its_version(db, monkeypatch):
+    """Security re-read: a session already in a read transaction reads live, so a delete committed after its snapshot began
+    is never stored as "no delete open" under the newer version."""
+    from src.api import insights
+    from src.api import main as m
+
+    keys: list[str] = []
+    monkeypatch.setattr(insights, "_data_version", lambda bind: "7")
+    monkeypatch.setattr(insights, "_cached", lambda key, compute, **_k: keys.append(key) or compute())
+    db.execute(select(Article.id)).all()  # a read transaction is open
+    assert db.in_transaction()
+    assert m._deletion_pending_gate(db) == [] and keys == [], "read live, nothing cached"
+    db.commit()
+    assert m._deletion_pending_gate(db) == []
+    assert len(keys) == 1 and keys[0].startswith("deleting-sources|") and keys[0].endswith("|7")
+    assert keys[0].split("|")[2].count(":") == 1, "the store's (device, inode) is in the key"
+
+
+def test_instant_title_search_leaves_the_source_out():
+    import inspect
+
+    from src.database import fts_title
+
+    assert "_deleting_sources_sql()" in inspect.getsource(fts_title)
+    assert qs._DELETING_SOURCES_SQL == fts_title._deleting_sources_sql()

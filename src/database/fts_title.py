@@ -83,6 +83,12 @@ BACKFILL_STEP_BUDGET_S = 0.75
 _TITLE_EXPR = "oo_fts_norm({row}.title, oo_fts_used({row}.title, NULL, oo_fts_caps()))"
 
 
+
+def _deleting_sources_sql() -> str:
+    from src.analytics.quarantine_scope import _DELETING_SOURCES_SQL
+
+    return _DELETING_SOURCES_SQL
+
 def _ddl() -> list[str]:
     return [
         f"""
@@ -293,7 +299,9 @@ def title_prefix_ids(conn, query: str, *, limit: int = 10, exclude_quarantined: 
         return []
     params: dict[str, Any] = {"q": match, "n": int(limit)}
     gate = (
-        f" AND EXISTS (SELECT 1 FROM articles a WHERE a.id = {TABLE}.rowid AND a.quarantined IS NOT 1)"  # nosec B608 # module constant
+        # R856 (4): nor of a source whose delete is open (the main file only: the instant index lives there).
+        f" AND EXISTS (SELECT 1 FROM articles a WHERE a.id = {TABLE}.rowid AND a.quarantined IS NOT 1"  # nosec B608 # module constants
+        f" AND a.source_id NOT IN ({_deleting_sources_sql()}))"
         if exclude_quarantined
         else ""
     )

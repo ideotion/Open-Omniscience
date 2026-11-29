@@ -63,6 +63,8 @@ _DELETING_SOURCES_SQL = (
     f"SELECT CAST({_TAIL_SQL} AS INTEGER) FROM derived_meta"  # nosec B608 # module constants only
     f" WHERE key > '{_INTENT_PREFIX}' AND key < '{_INTENT_KEY_HI}'"
     f" AND {_TAIL_SQL} <> '' AND {_TAIL_SQL} NOT GLOB '*[^0-9]*' AND length({_TAIL_SQL}) <= 18"
+    # Canonical only: "05" would read as 5 while the delete writes and clears "5", so nothing would ever remove it.
+    f" AND ({_TAIL_SQL} = '0' OR {_TAIL_SQL} NOT GLOB '0*')"
 )
 #: :data:`NOT_QUARANTINED_SQL` plus the articles still queued for screening (R830) and those of a source whose delete is open
 #: (R856 (4)): the slice every aggregate takes.
@@ -106,6 +108,7 @@ def deleting_sources_select():
     return select(cast(raw, Integer)).where(
         DerivedMeta.key > _INTENT_PREFIX, DerivedMeta.key < _INTENT_KEY_HI,
         raw != "", raw.op("NOT GLOB")("*[^0-9]*"), func.length(raw) <= 18,  # the ids ``segment_delete._is_id`` reads
+        (raw == "0") | raw.op("NOT GLOB")("0*"),  # canonical: the key a delete writes and clears
     )
 
 

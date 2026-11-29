@@ -444,6 +444,7 @@ def _held_back(db: Session, Article: Any, Source: Any) -> dict:
     on a corpus that has articles reads as "your sources have not been qualified yet",
     which is actionable, instead of as "you have nothing", which is false.
     """
+    from src.analytics.quarantine_scope import deleting_sources_select
     from src.database.stand_in import not_a_stand_in_article
 
     # a stand-in a repair wrote for a lost article is quarantined so that no reader shows it, and is not one the app judged: not counted
@@ -451,7 +452,8 @@ def _held_back(db: Session, Article: Any, Source: Any) -> dict:
     unqualified = (
         db.query(func.count(Article.id))
         .join(Source, Article.source_id == Source.id)
-        .filter(Source.status != "qualified", Article.quarantined.isnot(True))
+        .filter(Source.status != "qualified", Article.quarantined.isnot(True),
+                Article.source_id.not_in(deleting_sources_select()))  # R856 (4)
         .scalar()
     )
     return {

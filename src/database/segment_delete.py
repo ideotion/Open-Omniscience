@@ -462,8 +462,10 @@ def _stored_shifts(rec: dict) -> dict[int, list[int]] | None:
 
 
 def _is_id(text: Any) -> bool:
-    """A plain ASCII decimal id (``str.isdigit`` alone accepts "²", which ``int`` refuses)."""
-    return isinstance(text, str) and text.isascii() and text.isdigit() and len(text) <= 18
+    """A plain ASCII decimal id in its canonical spelling (``str.isdigit`` alone accepts "²", which ``int`` refuses; "05" would
+    name source 5 under a key no delete of source 5 ever writes or clears)."""
+    return (isinstance(text, str) and text.isascii() and text.isdigit() and len(text) <= 18
+            and (text == "0" or not text.startswith("0")))
 
 
 def deleting_source_ids(con: Any) -> frozenset[int]:
