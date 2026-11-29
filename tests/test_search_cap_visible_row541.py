@@ -250,3 +250,20 @@ def test_every_exclude_quarantined_caller_goes_through_search_ids_or_search_tota
                 assert name in allowed, f"{f.relative_to(root.parent)}:{node.lineno} passes exclude_quarantined to {name}"
                 seen.add(name)
     assert {"search_ids", "search_total"} <= seen
+
+
+def test_an_index_entry_with_no_article_row_is_never_listed(client):
+    """The gate's one deliberate difference from its old row form (fts._QUARANTINE_GATE): an index entry whose article row is
+    gone passes the gate, and the list still never shows it, because the resolve reads ``articles``."""
+    from sqlalchemy import text
+
+    from src.database.session import get_db
+
+    db = next(app.dependency_overrides[get_db]())
+    try:
+        db.execute(text("INSERT INTO article_fts(rowid, title, content) VALUES (987654, 'pier ghost', 'pier pier pier')"))
+        db.commit()
+    finally:
+        db.close()
+    d = _get(client, query="pier", limit=50)
+    assert [r["title"] for r in d["results"]] == ["pier note"] and d["total"] == 1 and d["total_exact"] is True

@@ -232,8 +232,10 @@ def search_everywhere(
         cov = Coverage(searched=0, total=total, cap=fts._MAX_CANDIDATES, not_covered=total, not_searched=sorted((s.seg_no for s in seg_set.segments), reverse=True))
         return Hits(ids=ids, where={}, coverage=cov)
     cap = fts._MAX_CANDIDATES
+    # One past the cap in each file (R864, as the single-file path): a file holding exactly ``cap`` matches is then known to be
+    # complete, and is not called capped (row 541's independent read).
     sql, bound_params = fts._ranked_sql(
-        match, extra, params, weights=None, exclude_quarantined=exclude_quarantined, limit=cap, with_score=True
+        match, extra, params, weights=None, exclude_quarantined=exclude_quarantined, limit=cap + 1, with_score=True
     )
     mirror = source_rows(session) if "sources" in extra else None
 
@@ -248,7 +250,7 @@ def search_everywhere(
         pending = outer.submit(fan_out, seg_set, run)
         shared = [(int(r[0]), float(r[1])) for r in session.execute(text(sql), bound_params)]
         per_seg, missed = pending.result()
-    capped = len(shared) >= cap or any(len(v) >= cap for v in per_seg.values())
+    capped = len(shared) > cap or any(len(v) > cap for v in per_seg.values())
     # One entry per id. Ids are global: a segment's range is its own, so an id both files answer for is the segment's (the
     # registry gave it that range) and the shared copy is never listed beside it, never counted twice.
     best: dict[int, tuple[float, int]] = {i: (score, 0) for i, score in shared}

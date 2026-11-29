@@ -1520,10 +1520,19 @@ MAX_CANDIDATES = _MAX_CANDIDATES
 #: exactly like ``Article.quarantined.isnot(True)``.
 #:
 #: Row 541 (R875) measured the old form, a correlated EXISTS reading ``a.quarantined`` per
-#: matched row. ``quarantined`` sits after ``content`` in the record, so each probe walked the
-#: body's overflow chain: on 100,000 encrypted articles with field-size bodies (3% quarantined),
-#: a 63,000-match term took 2,540-2,800 ms gated against 70-127 ms ungated, and 80-130 ms in this
-#: form, the same ids in the same order (/mnt/project-files/lane-u/row541/gate.jsonl).
+#: matched row: on 100,000 encrypted articles with field-size bodies (3% quarantined), a
+#: 63,000-match term took 2,390-2,800 ms gated against 70-127 ms ungated, and 80-130 ms in this
+#: form, the same ids in the same order (/mnt/project-files/lane-u/row541/gate.jsonl, gate2.jsonl).
+#: The cost is the row probe itself, not the column: an EXISTS on the article id alone costs the
+#: same 2.4-2.9 s, one leaf page read and decrypted per match.
+#:
+#: ONE DIFFERENCE, deliberate: the old form also dropped an index entry whose article row is gone
+#: (``article_fts`` is external-content, so that happens only when the index is out of step with
+#: its rows: damage, or a delete that bypassed the sync triggers, which boot re-creates). This
+#: form keeps such an id. The article list drops it when it resolves its ids against
+#: ``articles``, exactly as the ungated list always has; a count (``search_total``) could include
+#: it. Paying 2.4 s on every broad search to hide a damaged index's symptom is the wrong trade:
+#: the damage is reported by the reads that touch the rows, and by the index's own checks.
 _QUARANTINE_GATE = " AND article_fts.rowid NOT IN (SELECT id FROM articles WHERE quarantined IS 1)"
 
 

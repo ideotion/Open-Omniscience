@@ -622,3 +622,19 @@ def test_quarantined_matches_never_fill_a_ranked_place_over_segments(data, sessi
             con.rollback()
         finally:
             con.close()
+
+
+def test_a_file_holding_exactly_the_cap_is_not_called_capped(data, session, shared, monkeypatch):
+    """Each file is asked for one past the cap, as the single-file path is (R864): exactly ``cap`` matches in one file is a
+    complete list, never "at least" (row 541's independent read)."""
+    from src.database import fts
+
+    monkeypatch.setattr(fts, "_MAX_CANDIDATES", 3)
+    w = segment_write.open_writer(shared)
+    with w.transaction() as t:
+        three = _seg_rows(t, 7, [("Harbour a", "harbour"), ("Harbour b", "harbour two"), ("Harbour c", "harbour three")])
+    w.close()
+    _open(data)
+    rows, total, cov = _search(session, "harbour")
+    assert total == 3 and {r.id for r in rows} == set(three)
+    assert cov["capped"] is False, cov
