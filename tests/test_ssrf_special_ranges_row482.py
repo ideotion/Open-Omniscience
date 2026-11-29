@@ -13,13 +13,13 @@ every range of the IANA IPv4 and IPv6 special-purpose registries, one test per r
 * a range the registry marks globally reachable (anycast services: PCP, TURN, AS112, AMT, the
   6to4 relay, ORCHIDv2, drone remote ID) is PINNED as passing, so a change to that list is
   a decision someone makes, never a side effect;
-* a few globally reachable entries are refused anyway, because Python files them under a wider
-  block: the well-known NAT64 prefix ``64:ff9b::/96`` (inside ``::/8``, reserved) and the DNS-SD
-  anycast ``2001:1::3`` (inside ``2001::/23``). Pinned as REFUSED, so lifting either is a ruling;
+* a globally reachable entry Python files under a wider block is refused anyway: the DNS-SD
+  anycast ``2001:1::3`` (inside ``2001::/23``). Pinned as REFUSED, so lifting it is a ruling. The
+  well-known NAT64 prefix ``64:ff9b::/96`` is judged by the IPv4 address it carries (row 485);
 * a blocked IPv4 address stays blocked when written as IPv4-mapped (``::ffff:``), NAT64
   (``64:ff9b::/96`` and ``64:ff9b:1::/48``), IPv4-compatible (``::a.b.c.d``) or 6to4
-  (``2002:``) IPv6. Only the mapped form reads the embedded address (a mapped PUBLIC address
-  passes); the other four prefixes are refused whatever they embed, which is pinned too.
+  (``2002:``) IPv6. The mapped and well-known NAT64 forms read the embedded address (a PUBLIC
+  address carried there passes); the other three prefixes are refused whatever they embed.
 """
 
 from __future__ import annotations
@@ -79,7 +79,7 @@ def test_a_globally_reachable_special_range_is_pinned_as_passing(cidr):
 
 
 # Globally reachable in the registry, refused because a wider block Python knows contains it.
-_GLOBAL_BUT_REFUSED = ["64:ff9b::/96", "2001:1::3/128"]
+_GLOBAL_BUT_REFUSED = ["2001:1::3/128"]  # 64:ff9b::/96 is judged by its embedded v4 since row 485 (R859)
 
 
 @pytest.mark.parametrize("cidr", _GLOBAL_BUT_REFUSED)
@@ -88,10 +88,11 @@ def test_a_globally_reachable_entry_inside_a_wider_block_is_pinned_as_refused(ci
         assert is_blocked_ip(ip), f"{ip} ({cidr}) now passes: lifting it needs a ruling"
 
 
-def test_only_the_mapped_form_reads_the_embedded_address():
+def test_only_the_mapped_and_well_known_nat64_forms_read_the_embedded_address():
     public = "93.184.216.34"
     assert not is_blocked_ip(ipaddress.ip_address(f"::ffff:{public}"))
-    for form in _v6_forms(public)[1:]:  # NAT64 /96 and /48, IPv4-compatible, 6to4: the prefix decides
+    assert not is_blocked_ip(ipaddress.ip_address(f"64:ff9b::{public}"))
+    for form in _v6_forms(public)[2:]:  # local-use NAT64 /48, IPv4-compatible, 6to4: the prefix decides
         assert is_blocked_ip(ipaddress.ip_address(form)), f"{form} passes: the prefix rule changed"
 
 
