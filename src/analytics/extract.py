@@ -624,12 +624,64 @@ def global_stopwords() -> frozenset[str]:
     return _global_stopwords_raw() - exempt
 
 
+#: ``_stopset`` answers, kept between articles (row 533 K3). Building one is a union of about
+#: 10,000 words, 0.28 ms per article, and its inputs are constant for the life of a process:
+#: the shipped lists are read once at import, and the user's own keyword exclusions are
+#: applied at READ time (R111) and never reach extraction (a source guard pins that). The two
+#: inputs that CAN change while the app runs are the ring exemptions and the union, which a
+#: restore or a Wikidata ring load refreshes through ``invalidate_ring_caches``: each kept
+#: list therefore holds the exact ``_ring_member_exemptions()`` and ``_global_stopwords_raw()``
+#: OBJECTS it was built from and is rebuilt the moment either is a new object. The key carries
+#: the manager's custom set, so a change to it, by a test or by a future feature, builds a new
+#: list too. Bounded: one entry per language and custom set, cleared past
+#: :data:`_STOPSET_KEPT_MAX`.
+_STOPSET_KEPT: dict[tuple[str, frozenset[str]], tuple[object, object, frozenset[str]]] = {}
+_STOPSET_KEPT_MAX = 64
+
+
 def _stopset(language: str) -> frozenset[str]:
     """What extraction drops in ``language``: its own list plus the union, except the ring
     members that ``language`` itself spells as content (:func:`_ring_member_exemptions`)."""
     lang = (language or "").lower()
-    exempt = _ring_member_exemptions().get(lang, frozenset())
-    return frozenset(stopwords_manager.get_stopwords(language)) | (_global_stopwords_raw() - exempt)
+    key = (lang, frozenset(stopwords_manager.custom_stopwords))
+    exemptions, raw = _ring_member_exemptions(), _global_stopwords_raw()
+    entry = _STOPSET_KEPT.get(key)
+    if entry is not None and entry[0] is exemptions and entry[1] is raw:
+        return entry[2]
+    exempt = exemptions.get(lang, frozenset())
+    kept = frozenset(stopwords_manager.get_stopwords(language)) | (raw - exempt)
+    if len(_STOPSET_KEPT) >= _STOPSET_KEPT_MAX:
+        _STOPSET_KEPT.clear()
+    _STOPSET_KEPT[key] = (exemptions, raw, kept)
+    return kept
+
+
+#: ``lemma_key`` answers, kept between articles (row 533 K3). One memo per extraction
+#: CONTEXT -- language, the stoplist OBJECT, segmented, code filter and the lemmatiser
+#: module -- because the key is a pure function of those and the word. The context holds
+#: the stoplist object itself and is matched by identity, never by equality: comparing two
+#: 10,000-word sets per hit measured 50% SLOWER than no memo at all. Bounded per context at
+#: :data:`_LEMMA_MEMO_MAX` words (cleared when full), since a drain meets about a million
+#: never-seen words (row 416) and a worker's memory is gated (``_WORKER_MEMORY_MB``).
+#: MEASURED (3,000 articles, 13 contexts): 4,096 holds about 27,000 words in about 2 MB and
+#: keeps the gain (keywords 3.72 -> 2.98 ms); 32,768 holds 9.6 MB for 2.95 ms.
+_LEMMA_MEMO: dict[tuple, tuple[frozenset[str], object, dict[str, str]]] = {}
+_LEMMA_MEMO_MAX = 4096
+
+
+def _lemma_memo(language: str, stop: frozenset[str], segmented: bool, code_filter: bool) -> dict[str, str]:
+    from src.analytics import lemma as _lemma_mod
+
+    ctx = (language, id(stop), segmented, code_filter)
+    entry = _LEMMA_MEMO.get(ctx)
+    if entry is None or entry[0] is not stop or entry[1] is not _lemma_mod._simplemma:
+        if len(_LEMMA_MEMO) >= _STOPSET_KEPT_MAX:
+            _LEMMA_MEMO.clear()
+        entry = _LEMMA_MEMO[ctx] = (stop, _lemma_mod._simplemma, {})
+    memo = entry[2]
+    if len(memo) >= _LEMMA_MEMO_MAX:
+        memo.clear()
+    return memo
 
 
 def lemma_key(
@@ -920,12 +972,17 @@ class BaselineExtractor:
         # which is the same direction the merge-only invariant above already guarantees.
         lemma_on = extraction_lemma_enabled()
 
+        memo = _lemma_memo(language, stop, segmented, code_filter) if lemma_on else {}
+
         def _key_for(word: str) -> str:
             if not lemma_on:
                 return word
-            return lemma_key(
-                word, language, stop=stop, segmented=segmented, code_filter=code_filter, enabled=True
-            )
+            key = memo.get(word)
+            if key is None:
+                key = memo[word] = lemma_key(
+                    word, language, stop=stop, segmented=segmented, code_filter=code_filter, enabled=True
+                )
+            return key
 
         # Unigrams (content words only). Drop digit-heavy CODE tokens (A-10C, a1b2 —
         # see _is_code_token) and glued <digits><token> fragments (1h15 -> h15), which

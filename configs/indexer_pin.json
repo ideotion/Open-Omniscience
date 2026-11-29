@@ -1,6 +1,6 @@
 {
   "version": 3,
-  "digest": "c05b77a3108fc103d2fbc55df1d62576f05e571417ff5bc63b0d6d9bbd7398b3",
+  "digest": "66e77b3882fe3d7ec343ef2be18b2ac3508598d3115e3b8f240b15af3cca57c7",
   "log": [
     {
       "version": 1,
@@ -181,6 +181,12 @@
       "digest": "c05b77a3108fc103d2fbc55df1d62576f05e571417ff5bc63b0d6d9bbd7398b3",
       "kind": "same",
       "note": "Row 533: two output-identical speed cuts. The n-gram drop test is taken once per token instead of once per window, and lemma_key takes the opt-out the caller already read. Each is a pure function of the same inputs, and the output digest over a 3,000-article slice is unchanged. (The month-cache resize is dropped: no gain under 5 MB.)"
+    },
+    {
+      "version": 3,
+      "digest": "66e77b3882fe3d7ec343ef2be18b2ac3508598d3115e3b8f240b15af3cca57c7",
+      "kind": "same",
+      "note": "Row 533 K3: the extraction stoplist and lemma keys are kept between articles. Both are pure functions of the same inputs; the kept stoplist is rebuilt whenever the ring exemptions, the union or the custom set change, and the lemma memo is keyed on the stoplist object. The output digest over a 3,000-article slice is unchanged."
     }
   ]
 }
