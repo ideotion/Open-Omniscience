@@ -2473,6 +2473,7 @@
   "G20": "مجموعة العشرين",
   "G7": "مجموعة السبع",
   "GB in total": "غيغابايت إجمالاً",
+  "GDACS gives this time with no time zone. It is read as UTC, because GDACS's own RSS feed (gdacs.org/xml/rss_7d.xml) labels its dates GMT.": "يقدّم GDACS هذا الوقت دون منطقة زمنية. يُقرأ بتوقيت UTC، لأن موجز RSS الخاص بـ GDACS (gdacs.org/xml/rss_7d.xml) يصف تواريخه بأنها GMT.",
   "GDP": "الناتج المحلي الإجمالي",
   "GDP (current US$)": "الناتج المحلي الإجمالي (بالدولار الأمريكي الجاري)",
   "GDP growth (annual %)": "نمو الناتج المحلي الإجمالي (% سنويًا)",

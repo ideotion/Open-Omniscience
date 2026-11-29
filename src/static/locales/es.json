@@ -2473,6 +2473,7 @@
   "G20": "G20",
   "G7": "G7",
   "GB in total": "GB en total",
+  "GDACS gives this time with no time zone. It is read as UTC, because GDACS's own RSS feed (gdacs.org/xml/rss_7d.xml) labels its dates GMT.": "GDACS da esta hora sin zona horaria. Se lee como UTC, porque el propio canal RSS de GDACS (gdacs.org/xml/rss_7d.xml) marca sus fechas como GMT.",
   "GDP": "PIB",
   "GDP (current US$)": "PIB (US$ a precios actuales)",
   "GDP growth (annual %)": "Crecimiento del PIB (% anual)",
