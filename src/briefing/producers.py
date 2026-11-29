@@ -3081,7 +3081,9 @@ def severity_alerts(session) -> list[Card]:
         hazards = data.get("hazards", [])
         watches = data.get("watches", [])
         convergences = data.get("convergences", [])
-        n_haz, n_watch, n_conv = len(hazards), len(watches), len(convergences)
+        # Row 502: the convergence count is the scan's total; the list beside it is capped.
+        n_haz, n_watch = len(hazards), len(watches)
+        n_conv = max(int(data.get("convergences_total") or 0), len(convergences))
         # S4.5 (row 17, 2026-07-18 field export): the "info" tier's convergences are
         # the SAME space_time_convergence cards already surfaced elsewhere in the feed
         # -- when info's ENTIRE content is just those (no hazard, no fired watch), this

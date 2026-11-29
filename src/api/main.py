@@ -81,6 +81,7 @@ from src.catalog.provenance import (
 )
 from src.config.kv_store import KvWriteRefused
 from src.database.file_identity import REPLACED_WORDS, StoreReplacedError
+from src.database.fts import MAX_CANDIDATES as _MAX_FTS_CANDIDATES
 from src.database.fts import SearchQueryError, has_ranked_part, search_ids
 from src.database.models import Article, Source
 from src.database.session import dispose_engine, get_db, init_db, session_scope
@@ -2376,6 +2377,7 @@ def _query_articles(
     time_browse: bool = False,
     coverage: dict | None = None,
     shared_only: bool = False,
+    capped: dict | None = None,
 ) -> tuple[list, int]:
     """Return ``(articles, total)`` applying full-text search + structured filters.
 
@@ -2403,6 +2405,11 @@ def _query_articles(
     ``coverage`` (a dict the caller passes in) is filled when a TEXT search ran over corpus
     segment files (R826 stage 4c): ``searched`` of ``total`` segments, and ``capped``. With no
     segment registered it stays empty and this function runs exactly as before segments.
+
+    ``capped`` (a dict the caller passes in) gets ``{"cap": N}`` when a text query matched MORE
+    articles than the N candidates full-text search ranks (R864, row 508): the total is then the
+    count among those N only, a lower bound, and a sort other than relevance ordered those N only.
+    It is asked for one candidate past the cap, so a query matching exactly N is not called capped.
     """
     from sqlalchemy import and_
 
@@ -2470,10 +2477,16 @@ def _query_articles(
                 )
                 fts_ids = None if _hits is None else _hits.ids
             else:
+                # One past the cap (R864): whether more articles match than are ranked is then known, at no
+                # extra query. The extra id is dropped, so the list and its order are the cap's as before.
                 fts_ids = search_ids(
-                    session, query, expand=expand,  # type: ignore[arg-type]
+                    session, query, _MAX_FTS_CANDIDATES + 1, expand=expand,  # type: ignore[arg-type]
                     near_default=adv.near, exact=adv.exact,
                 )
+                if fts_ids is not None and len(fts_ids) > _MAX_FTS_CANDIDATES:
+                    fts_ids = fts_ids[:_MAX_FTS_CANDIDATES]
+                    if capped is not None:
+                        capped["cap"] = _MAX_FTS_CANDIDATES
         except SearchQueryError as exc:
             raise HTTPException(status_code=400, detail=http_detail(exc, "Invalid search query: ")) from exc
         if _timer is not None:
@@ -2481,6 +2494,9 @@ def _query_articles(
 
     if _hits is not None and coverage is not None:
         coverage.update(_hits.coverage.to_dict())
+    if _hits is not None and _hits.coverage.capped and capped is not None:
+        # R864 (4): the segment search's own cap (it calls the merged list capped when it reaches it) -- a lower bound too.
+        capped["cap"] = int(_hits.coverage.cap or _MAX_FTS_CANDIDATES)
     if fts_ids is not None:
         # A text query was given. fts_ids is relevance-ordered (best first).
         if not fts_ids:
@@ -2793,6 +2809,7 @@ def search_articles(  # plain def -> Starlette threadpool (S2.5): the synchronou
         cap=-1 if literal_cap else None,
     )
     seg_coverage: dict = {}  # R826 stage 4c: filled only when a text search ran over corpus segment files
+    capped: dict = {}  # R864: filled when more articles match than the search ranks
     articles, total = _query_articles(
         db,
         query=query,
@@ -2812,6 +2829,7 @@ def search_articles(  # plain def -> Starlette threadpool (S2.5): the synchronou
         adv=adv,
         time_browse=True,
         coverage=seg_coverage,
+        capped=capped,
     )
 
     # Per-article keyword count for the displayed page only (a cheap mentions-only
@@ -2825,14 +2843,20 @@ def search_articles(  # plain def -> Starlette threadpool (S2.5): the synchronou
 
     payload = {
         "total": total,
+        # R864 (1), row 508: never shown as exact unless it is. At the cap the total counts the most
+        # relevant matches only, a lower bound ("At least N results"); ``candidate_cap`` names the cap.
+        "total_exact": not capped,
         "limit": limit,
         "offset": offset,
         "results": results,
         "keyword_for_count": kw_term,
         "ordering": result_ordering(
-            query if has_ranked_part(query) else None, sort_by, sort_dir, keyword_resolved=kw_id is not None
+            query if has_ranked_part(query) else None, sort_by, sort_dir, keyword_resolved=kw_id is not None,
+            capped_at=capped.get("cap"),
         ),
     }
+    if capped:
+        payload["candidate_cap"] = capped["cap"]
     if not adv.is_default:
         payload["advanced"] = adv.to_dict()
     if seg_coverage:
@@ -2945,6 +2969,7 @@ def export_articles(  # plain def -> threadpool (S2.5): export uses limit=None, 
            for k, v in adv.to_dict().items()},
     }
     ordering_label = str(ordering["by"]) + (f" {ordering['direction']}" if ordering["direction"] else "")
+    export_capped: dict = {}  # R864: filled when more articles match than the search ranks
 
     if ids:
         # An explicit id set bypasses the filter query entirely, exactly as
@@ -2987,7 +3012,20 @@ def export_articles(  # plain def -> threadpool (S2.5): export uses limit=None, 
             keyword_id=kw_id,
             expand=expander,
             adv=adv,
+            capped=export_capped,
         )
+        if export_capped:
+            # R864 (3): the file says what the list says -- the rows are the most relevant matches only,
+            # and a sort other than relevance ordered those only.
+            ordering = result_ordering(
+                query if has_ranked_part(query) else None, sort_by, sort_dir,
+                keyword_resolved=kw_id is not None, capped_at=export_capped["cap"],
+            )
+    cap_note = (
+        f"More articles match than the {export_capped['cap']} most relevant listed here."
+        + (" " + str(ordering["cap_statement"]).replace("{n}", str(export_capped["cap"])) if ordering.get("cap_statement") else "")
+        if export_capped else None
+    )
 
     if format == "csv":
         stream = io.StringIO()
@@ -3043,6 +3081,8 @@ def export_articles(  # plain def -> threadpool (S2.5): export uses limit=None, 
                 **envelope_headers(kind="articles", query=envelope_query),
                 # The file's order, stated where the provenance travels (S05-01 S5).
                 "X-OO-Ordering": ordering_label,
+                # R864 (3): only when the matches passed the cap; absent otherwise, so the header set is as before.
+                **({"X-OO-Candidate-Cap": str(export_capped["cap"]), "X-OO-Ordering-Note": cap_note} if cap_note else {}),
             },
         )
 
@@ -3070,6 +3110,9 @@ def export_articles(  # plain def -> threadpool (S2.5): export uses limit=None, 
     ]
     body = envelope(kind="articles", query=envelope_query, count=len(rows), payload=rows)
     body["ordering"] = ordering
+    if cap_note:
+        body["candidate_cap"] = export_capped["cap"]
+        body["cap_note"] = cap_note
     return JSONResponse(content=body)
 
 

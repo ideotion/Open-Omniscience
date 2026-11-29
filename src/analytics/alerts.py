@@ -421,6 +421,9 @@ def compute_alerts(
     #    through the background-refreshed memo cache in src.analytics.poll_cache (field
     #    test 2026-07-08, Item 8), so this scan runs on the background thread only.
     convergences: list[dict] = []
+    # Row 502: the scan lists at most ``convergence_limit`` clusters but reports how many qualified; the tier
+    # count and the strip use that total, and only the list is capped. Never below what is listed.
+    convergences_total = 0
     try:
         from src.analytics.convergence import find_convergences
 
@@ -431,9 +434,14 @@ def compute_alerts(
             limit=convergence_limit,
         )
         convergences = found.get("clusters", []) or []
+        try:
+            convergences_total = int(found.get("clusters_total") or 0)
+        except (TypeError, ValueError):
+            convergences_total = 0
     except Exception as exc:  # noqa: BLE001 - a scan problem must never break the alert
         log_failure(_LOG, "alert layer: convergence read failed", exc, level=logging.WARNING)
         convergences = []
+    convergences_total = max(convergences_total, len(convergences))
     for c in convergences:
         tiers["info"]["convergences"].append(
             {
@@ -463,8 +471,11 @@ def compute_alerts(
             h["major"] = is_major(h, min_magnitude)
         tiers[t]["hazards"] = hz
         tiers[t]["major_count"] = sum(1 for h in hz if h["major"])
+        tiers[t]["convergences_total"] = (
+            convergences_total if t == "info" else len(tiers[t]["convergences"])
+        )
         tiers[t]["count"] = (
-            len(hz) + len(tiers[t]["watches"]) + len(tiers[t]["convergences"])
+            len(hz) + len(tiers[t]["watches"]) + tiers[t]["convergences_total"]
         )
         tiers[t]["article_ids"] = sorted(tiers[t]["article_ids"])
 
@@ -485,7 +496,7 @@ def compute_alerts(
         "sources_used": {
             "hazards": sum(len(tiers[t]["hazards"]) for t in TIERS),
             "watches": len(fired),
-            "convergences": len(convergences),
+            "convergences": convergences_total,
         },
         # The display floor, echoed so the UI states the same number it filters on
         # (and so a reader can see what "major" meant for this payload).
