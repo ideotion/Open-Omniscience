@@ -1511,7 +1511,9 @@ def write_section(*, wait: bool = True):
         require_writes()
         if depth == 0:
             with _FROZEN_LOCK:
-                while _FROZEN_BY:
+                while True:  # the guard-clause form: the back-edge stays inside the lock's cleanup (R161)
+                    if not _FROZEN_BY:
+                        break
                     if not wait:
                         raise FilesFrozen("the segment files are held for a backup; nothing was written")
                     _FROZEN_COND.wait()
@@ -1543,7 +1545,9 @@ def frozen_files():
         with _FROZEN_LOCK:
             _FROZEN_BY.append(me)
             added = True
-            while _ACTIVE_WRITES:
+            while True:  # the guard-clause form (R161)
+                if not _ACTIVE_WRITES:
+                    break
                 _FROZEN_COND.wait()
         yield
     finally:
@@ -1784,7 +1788,9 @@ def _overwrite_whole(name: str, dfd: int | None, folder: Path, ident: tuple[int,
             return False
         zero = bytes(_COPY_CHUNK)
         done = 0
-        while done < st.st_size:
+        while True:  # the guard-clause form (R161)
+            if done >= st.st_size:
+                break
             done += os.write(fd, zero[: min(_COPY_CHUNK, st.st_size - done)])
         os.fsync(fd)
         return True
@@ -2041,16 +2047,18 @@ def _sweep_rewrites_locked() -> int:
             m = REWRITE_RE.match(n)
             if m is None or n.endswith("-journal") or _plain_at(m.group(1), dfd, folder) is None:
                 continue
-            if _discard_rewrite(folder, n, None, dfd):
-                removed += 1
+            removed += int(_discard_rewrite(folder, n, None, dfd))
         for n in sorted(names):
             m = REWRITE_RE.match(n)
             # A journal whose rewrite is gone (a crash after the rewrite's removal), beside its segment: overwritten and removed.
-            if m is not None and n.endswith("-journal") and _plain_at(m.group(1), dfd, folder) is not None:
-                base = n[: -len("-journal")]
-                if os.path.lexists(folder / n) and not os.path.lexists(folder / base) and _overwrite_whole(n, dfd, folder, None):
-                    with contextlib.suppress(OSError):
-                        os.unlink(n, dir_fd=dfd) if dfd is not None else os.unlink(folder / n)
+            if m is None or not n.endswith("-journal") or _plain_at(m.group(1), dfd, folder) is None:
+                continue
+            if not os.path.lexists(folder / n) or os.path.lexists(folder / n[: -len("-journal")]):
+                continue
+            if not _overwrite_whole(n, dfd, folder, None):
+                continue
+            with contextlib.suppress(OSError):
+                os.unlink(n, dir_fd=dfd) if dfd is not None else os.unlink(folder / n)
     except OSError:
         pass
     finally:
