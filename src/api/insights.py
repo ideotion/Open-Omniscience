@@ -586,6 +586,9 @@ def _resolve_corpus(
     articles, total = _query_articles(
         db, query=query, source=source, start_date=start_date, end_date=end_date,
         language=language, tags=tags, limit=cap, offset=0, expand=expander, adv=adv,
+        # R826 stage 4c: the tabs count over the main file, so the set they count is the main file's too (its ids and its
+        # total agree); the page says the other parts are not covered yet (stage 4f).
+        shared_only=True,
     )
     return [a.id for a in articles], total
 

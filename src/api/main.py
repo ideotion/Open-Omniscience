@@ -1838,7 +1838,9 @@ def _resolve_count_keyword(session, query: str | None) -> tuple[int | None, str 
     return kw.id, kw.term
 
 
-def _keyword_counts(session, keyword_id: int | None, article_ids, seg_missed: list | None = None) -> dict:
+def _keyword_counts(
+    session, keyword_id: int | None, article_ids, seg_missed: list | None = None, where: dict | None = None
+) -> dict:
     """``{article_id: mention count}`` for a resolved keyword over the given articles.
 
     A keyword_mentions-only lookup over the unique ``(keyword_id, article_id)`` index --
@@ -1867,8 +1869,14 @@ def _keyword_counts(session, keyword_id: int | None, article_ids, seg_missed: li
     segs = _segsearch.active()
     if segs is not None:  # R826 stage 4c: an article in a segment file has its mentions there
         # A segment that could not be read gives no count (absent, so the row shows none), and is named in ``seg_missed``.
-        out.update(_segsearch.keyword_counts(segs, keyword_id, ids, missed=seg_missed))
+        # ``where`` names the file each id was read from (a search's hits, or the page's rows); without it the id ranges do.
+        out.update(_segsearch.keyword_counts(segs, keyword_id, ids, missed=seg_missed, where=where))
     return out
+
+
+def _segment_where(rows) -> dict:
+    """``{id: segment}`` for the rows read from a segment file (R826 stage 4c); a main-file row is absent."""
+    return {a.id: seg for a in rows if (seg := getattr(a, "segment", None))}
 
 
 def _top_keyword_fields(a, top_terms: dict[int, str] | None) -> dict:
@@ -2259,6 +2267,7 @@ def _query_segmented(
         out: list = []
         with ss.bound(segs, con) as c:
             for _j in range(0, len(ids), _FTS_ID_CHUNK):
+                ss._go_on(segs, con)  # closed between chunks: this segment is not searched
                 out.extend(tuple(r) for r in c.execute(chunk_query(ids[_j : _j + _FTS_ID_CHUNK]).statement))
         return out
 
@@ -2271,7 +2280,7 @@ def _query_segmented(
     if sort_by == _KEYWORD_COUNT_SORT and keyword_id:
         surviving = sorted((r[0] for r in id_rows), reverse=True)  # row 480: ties keep browse's order, newest id first
         count_missed: list = []
-        cmap = _keyword_counts(session, keyword_id, surviving, seg_missed=count_missed)  # a segment's from its own mentions
+        cmap = _keyword_counts(session, keyword_id, surviving, seg_missed=count_missed, where=hits.where)  # a segment's from its own mentions
         if count_missed:  # never sorted as 0: a segment whose counts could not be read is not searched
             missed = sorted(set(missed) | set(count_missed), reverse=True)
             surviving = [i for i in surviving if hits.where.get(i) not in count_missed]
@@ -2330,6 +2339,7 @@ def _query_articles(
     adv: object | None = None,
     time_browse: bool = False,
     coverage: dict | None = None,
+    shared_only: bool = False,
 ) -> tuple[list, int]:
     """Return ``(articles, total)`` applying full-text search + structured filters.
 
@@ -2396,7 +2406,7 @@ def _query_articles(
             # present that is said ("searched 0 of M" of them), never left silent.
             from src.database import segment_search as _segsearch_fo
 
-            _fo_segs = _segsearch_fo.active()
+            _fo_segs = None if shared_only else _segsearch_fo.active()
             if _fo_segs is not None and coverage is not None:
                 coverage.update(
                     _segsearch_fo.Coverage(
@@ -2410,7 +2420,8 @@ def _query_articles(
     # R826 stage 4c: the segment set when a segment file is registered, else None (and every line below runs as before).
     from src.database import segment_search as _segsearch
 
-    _segs = _segsearch.active() if query else None
+    # ``shared_only``: the caller reads the main file alone and says so (the analysis tabs until stage 4f).
+    _segs = _segsearch.active() if query and not shared_only else None
     _hits = None
     if query:
         try:
@@ -2482,7 +2493,7 @@ def _query_articles(
             # preserves this pre-order in both directions, so a tie is never left in the
             # order the chunked id query happened to return.
             surviving = sorted((r[0] for r in id_rows), reverse=True)
-            cmap = _keyword_counts(session, keyword_id, surviving)
+            cmap = _keyword_counts(session, keyword_id, surviving, where={})  # every id here is the main file's
             surviving.sort(key=lambda i: cmap.get(i, 0), reverse=descending)
             ordered_ids = surviving
         elif sort_by == "source" or (sort_by is not None and sort_by in _SORT_COLUMNS):
@@ -2717,7 +2728,7 @@ def search_articles(  # plain def -> Starlette threadpool (S2.5): the synchronou
                 if ((a.source.source_type or "").strip().lower() or SOURCE_TYPE_UNTYPED)
                 == source_type
             ]
-        cmap = _keyword_counts(db, kw_id, [a.id for a in ordered])
+        cmap = _keyword_counts(db, kw_id, [a.id for a in ordered], where=_segment_where(ordered))
         tmap = _top_keyword_terms(db, ordered)
         results = [
             _article_row(a, keyword_count=cmap.get(a.id), top_terms=tmap) for a in ordered
@@ -2766,7 +2777,7 @@ def search_articles(  # plain def -> Starlette threadpool (S2.5): the synchronou
 
     # Per-article keyword count for the displayed page only (a cheap mentions-only
     # lookup over <=`limit` ids); null per row when no keyword resolved.
-    cmap = _keyword_counts(db, kw_id, [a.id for a in articles])
+    cmap = _keyword_counts(db, kw_id, [a.id for a in articles], where=_segment_where(articles))
     tmap = _top_keyword_terms(db, articles)
     results = [
         _article_row(a, keyword_count=cmap.get(a.id), top_terms=tmap) for a in articles

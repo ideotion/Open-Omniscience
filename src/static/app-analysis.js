@@ -463,6 +463,8 @@
     // A lens chip's binding (it was "_anSubtabs && _anSubtabs.select(…)" inline).
     function anSelectLens(key) { if (_anSubtabs) _anSubtabs.select(key); }
     function anSelectTab(key) {
+      _anShownTab = key;
+      _anPaintPartsNote();
       document.querySelectorAll("#tab-analyze .an-panel").forEach(el =>
         el.style.display = (el.id === "an-" + key) ? "" : "none");
       // A LAZY TAB SELECTED WHILE AN ANALYSIS IS LOADING WAITS FOR ITS PARAMS. Before
@@ -2416,6 +2418,18 @@
     // not search them all, and says when the merged matches passed the cap. The order across files is close, never exact:
     // that is the method on hover, present whenever the corpus has several files. Plain words, never "segment" (#8).
     // Absent (an empty string) when the corpus is one file.
+    // R826 stage 4c: the tabs other than Articles count over the main file only until stage 4f; with several files that is
+    // said above the tabs while one of them is shown (the Articles list says its own coverage, _anSegmentsNote below).
+    var _anManyParts = false;  // var: anSelectTab (above) may run before this line in some load orders
+    var _anShownTab = "overview";
+    function _anPaintPartsNote() {
+      const el = document.getElementById("an-parts-note");
+      if (!el) return;
+      const show = _anManyParts && _anShownTab !== "articles";
+      const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
+      el.textContent = show ? t("This kind of search does not cover the other parts of your corpus yet.") : "";
+      el.hidden = !show;
+    }
     function _anSegmentsNote(seg, t, TFW) {
       if (!seg || typeof seg.total !== "number" || seg.total < 1) return "";
       const parts = [];
@@ -2442,6 +2456,8 @@
       const TFW = (window.OOI18N && OOI18N.tf) ? OOI18N.tf
         : ((tpl, v) => tpl.replace(/\{(\w+)\}/g, (_m, k) => v[k]));
       const { d, total, pages } = st;
+      _anManyParts = !!(d.segments && typeof d.segments.total === "number" && d.segments.total >= 1);
+      _anPaintPartsNote();
       const kwc = _anKwForCount;
       const cross = _anLastCross || {};
       const rowHtml = (d.results || []).map((a) => {

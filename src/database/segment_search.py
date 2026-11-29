@@ -251,13 +251,27 @@ def search_everywhere(session, seg_set, query: str, *, expand: Any = None, near_
         for i, score in rows:
             if best.get(i, (0.0, 0))[1] == 0:
                 best[i] = (score, seg_no)
-    merged = sorted((score, -i, seg) for i, (score, seg) in best.items())  # bm25: lower is better; ties newest id first
+    # bm25: lower is better. At equal scores the main file's rows keep the order its own query gave them (so with no segment
+    # match the list is exactly the one the search without segments gives), then a segment's rows newest id first.
+    pos = {i: n for n, (i, _s) in enumerate(shared)}
+    merged = sorted(
+        (score, (1, -i) if seg else (0, pos[i]), i, seg) for i, (score, seg) in best.items()
+    )
     if len(merged) > cap:
         capped = True
         merged = merged[:cap]
-    where = {-neg_id: seg for _s, neg_id, seg in merged if seg}
+    where = {i: seg for _s, _t, i, seg in merged if seg}
     cov = Coverage(searched=total - len(missed), total=total, capped=capped, cap=cap, not_searched=missed)
-    return Hits(ids=[-neg_id for _s, neg_id, _seg in merged], where=where, coverage=cov)
+    return Hits(ids=[i for _s, _t, i, _seg in merged], where=where, coverage=cov)
+
+
+class SegmentClosed(RuntimeError):
+    """The set closed this reader's connection between two of its statements: the segment is not searched."""
+
+
+def _go_on(seg_set, con: Any) -> None:
+    if not seg_set.still_lent(con):
+        raise SegmentClosed("the corpus segment was closed while it was being read")
 
 
 class SegmentArticle:
@@ -287,6 +301,7 @@ def load_rows(session, seg_set, ids_by_seg: dict[int, list[int]], *, chunk: int 
         out: list[dict] = []
         with bound(seg_set, con) as c:
             for i in range(0, len(ids), chunk):
+                _go_on(seg_set, con)
                 part = ids[i : i + chunk]
                 out.extend(dict(r._mapping) for r in c.execute(select(table).where(table.c.id.in_(part))))
         return out
@@ -312,14 +327,16 @@ def segment_of(seg_set, article_id: int) -> int | None:
 
 
 def keyword_counts(
-    seg_set, keyword_id: int, article_ids: list[int], *, chunk: int = 900, missed: list[int] | None = None
+    seg_set, keyword_id: int, article_ids: list[int], *, chunk: int = 900, missed: list[int] | None = None,
+    where: dict[int, int] | None = None,
 ) -> dict[int, int]:
     """``{article_id: count}`` of one keyword's mentions for the ids a segment holds, read from that segment's own
     ``keyword_mentions``. A segment that could not be read gives no count for its ids (absent, never 0) and is added to
     ``missed`` when one is passed."""
     by_seg: dict[int, list[int]] = {}
     for i in article_ids:
-        s = segment_of(seg_set, i)
+        # The file the id was read from when the caller knows it: a main-file copy inside a segment's range keeps its own count.
+        s = where.get(i) if where is not None else segment_of(seg_set, i)
         if s is not None:
             by_seg.setdefault(s, []).append(i)
     if not by_seg:
@@ -329,6 +346,7 @@ def keyword_counts(
         ids = by_seg[seg_no]
         out: list[tuple[int, int]] = []
         for j in range(0, len(ids), chunk):
+            _go_on(seg_set, con)
             part = ids[j : j + chunk]
             marks = ", ".join("?" for _ in part)
             out.extend(

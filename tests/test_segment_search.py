@@ -486,7 +486,7 @@ def test_over_segments_every_column_orders_as_sqlite_orders_a_browse(data, sessi
             rows, total, cov = _search(session, "harbour", sort_by=sort_by, sort_dir=direction, limit=None)
             assert total == 36 and cov["searched"] == 2, (sort_by, direction)
 
-            def value(r):
+            def value(r, col=col):
                 if col == "source":
                     return r.source.name
                 got = getattr(r, col)
@@ -499,3 +499,83 @@ def test_over_segments_every_column_orders_as_sqlite_orders_a_browse(data, sessi
             want = [i for (i,) in ref.execute(f"SELECT id FROM t ORDER BY v{collate} {direction.upper()}, id DESC")]  # nosec B608 # fixed test strings
             assert [r.id for r in rows] == want, (sort_by, direction)
     ref.close()
+
+
+# --- the final read's findings ------------------------------------------------------------------------------------------
+
+
+def test_the_analysis_tabs_count_the_main_file_and_their_total_says_the_same(data, session, shared):
+    """Until stage 4f the analysis tabs count over the main file only, so the set they are given is the main file's: ids and
+    total agree, and no segment id reaches a count that would leave it out silently. The page says so above the tabs."""
+    from src.api.insights import _resolve_corpus
+
+    shared_id = _shared_article(session, 7, "Harbour report", "harbour figures")
+    _two_segments(shared)
+    _open(data)
+    ids, total = _resolve_corpus(
+        session, None, query="harbour", source=None, start_date=None, end_date=None, language=None, tags=None, cap=1000,
+    )
+    assert ids == [shared_id] and total == 1
+    rows, total, _cov = _search(session, "harbour")
+    assert total == 4, "the Articles list still reads every part"
+    root = Path(__file__).resolve().parents[1] / "src" / "static"
+    assert 'id="an-parts-note"' in (root / "index.html").read_text(encoding="utf-8")
+    js = (root / "app-analysis.js").read_text(encoding="utf-8")
+    assert '_anShownTab !== "articles"' in js and "This kind of search does not cover the other parts of your corpus yet." in js
+
+
+def test_a_reader_between_chunks_stops_once_its_segment_is_closed(data, session, shared):
+    """An interrupt stops only the statement running at that moment: a reader between two chunks would carry on through
+    the rest after a close. It asks before each chunk and stops, and the segment is counted as not searched."""
+    _one, two = _two_segments(shared)
+    sset = _open(data)
+    seen: dict = {}
+    real = segment_search._go_on
+
+    def close_after_first(seg_set, con):
+        seen["n"] = seen.get("n", 0) + 1
+        if seen["n"] == 2:
+            seg_set.close(wait=0)
+        real(seg_set, con)
+
+    import pytest as _pt
+
+    mp = _pt.MonkeyPatch()
+    mp.setattr(segment_search, "_go_on", close_after_first)
+    try:
+        rows, missed = segment_search.load_rows(session, sset, {2: list(two)}, chunk=1)
+    finally:
+        mp.undo()
+    assert rows == {} and missed == [2], "nothing half-read is returned once the set closed"
+
+
+def test_with_no_segment_match_the_order_is_the_one_without_segments(data, session, shared):
+    """Equal scores: the main file's rows keep its own query's order, so a search no segment answers lists exactly what the
+    search without segments lists."""
+    from src.database import fts
+
+    for _ in range(6):
+        _shared_article(session, 7, "Same", "quay quay")  # identical text: identical bm25
+    _two_segments(shared)
+    sset = _open(data)
+    hits = segment_search.search_everywhere(session, sset, "quay", near_default=10, exact=False)
+    assert hits is not None and hits.where == {}
+    assert hits.ids == fts.search_ids(session, "quay", near_default=10, exact=False)
+
+
+def test_keyword_counts_read_the_file_each_id_came_from(data, session, shared, monkeypatch):
+    from src.api.main import _segment_where
+
+    one, _two = _two_segments(shared)
+    sset = _open(data)
+    asked: list = []
+    monkeypatch.setattr(segment_search, "fan_out", lambda s, fn, segs=None: (asked.append(segs), ({}, []))[1])
+    assert segment_search.keyword_counts(sset, 3, [one[0]], where={}) == {} and asked == [], "a main-file copy: no segment read"
+    segment_search.keyword_counts(sset, 3, [one[0]], where={one[0]: 1})
+    assert asked == [[1]]
+    row = segment_search.SegmentArticle({"id": one[0]}, None, 1)
+
+    class Main:
+        id = 5
+
+    assert _segment_where([row, Main()]) == {one[0]: 1}

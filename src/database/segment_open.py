@@ -1204,6 +1204,12 @@ class SegmentSet:
             if con is not None:
                 self._give_back(con)
 
+    def still_lent(self, con: Any) -> bool:
+        """False once the set closed or retired ``con``: a reader stops before its next statement, so a close never waits on
+        a reader that is between statements (an interrupt stops only the one that is running)."""
+        with self._lock:
+            return not self._closed and id(con) not in self._retired
+
     def _still_held(self) -> int:
         with self._lock:
             return len(self._retired)
