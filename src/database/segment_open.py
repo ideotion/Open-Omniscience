@@ -339,10 +339,13 @@ def _open_with_identity(seg: Segment, *, key: str | None, plaintext_pin: tuple[i
         # Rolling a journal back writes the file, and this build writes no segment (the switch stays off): such a
         # segment is unreadable here, and its file and journal are left exactly as they are.
         raise SegmentUnavailable(seg.seg_no, "unreadable")
-    if _FROZEN_BY:
-        raise SegmentUnavailable(seg.seg_no, "files_busy")  # R871: a backup is reading the files; a rollback is a write
-    with write_section():
-        return _recover_and_open(seg, path, before, key, encrypted), before
+    try:
+        # R871: a rollback is a write. It never waits for a backup's freeze (a writer's open calls this under the registry
+        # lock): the segment is "files_busy" until the backup is done.
+        with write_section(wait=False):
+            return _recover_and_open(seg, path, before, key, encrypted), before
+    except FilesFrozen:
+        raise SegmentUnavailable(seg.seg_no, "files_busy") from None
 
 
 def _recover_and_open(seg: Segment, path: Path, before: tuple[int, int], key: str | None, encrypted: bool):
@@ -1058,7 +1061,7 @@ def create_segment(r: Reservation, *, key: str | None = None) -> Path:
     the at-rest record while that keyed read is open (R828). Refused unless :data:`SEGMENT_WRITES_ENABLED`."""
     if not SEGMENT_WRITES_ENABLED:
         raise SegmentError("segment files are not written by this build yet")
-    with write_section():  # R871: never under a backup's read
+    with write_section(wait=False):  # R871: never under a backup's read; made under the registry lock, so it never waits
         return _create_segment(r, key)
 
 
@@ -1088,7 +1091,7 @@ def create_bulk_segment(r: Reservation, *, key: str | None = None) -> tuple[Path
 
     if not SEGMENT_WRITES_ENABLED:
         raise SegmentError("segment files are not written by this build yet")
-    with write_section():  # R871: never under a backup's read; the load's own transactions and seal take it again
+    with write_section(wait=False):  # R871: as create_segment; the load's own transactions and seal take it again
         return _create_bulk_segment(r, key)
 
 
@@ -1486,11 +1489,19 @@ _ACTIVE_WRITES = 0
 _IN_SECTION = threading.local()
 
 
+class FilesFrozen(SegmentError):
+    """A segment write that may not wait (it runs under ``segment_write``'s registry lock) met a backup's freeze."""
+
+
 @contextlib.contextmanager
-def write_section():
+def write_section(*, wait: bool = True):
     """R871: every write to a segment file runs inside this (a writer's or a bulk load's transaction, a seal, a create, a
     delete's step, a journal rollback, a rewrite and a replace). Refused unless :data:`SEGMENT_WRITES_ENABLED`; waits while a
-    backup holds :func:`frozen_files`. Reentrant on one thread."""
+    backup holds :func:`frozen_files`. Reentrant on one thread.
+
+    ``wait=False`` for a write made under ``segment_write``'s registry lock (a create, a rollback inside a writer's open):
+    it raises :class:`FilesFrozen` instead of waiting, since a seal finishing inside its own section may need that lock
+    (the lock order is: a write section never waits while the registry lock is held)."""
     global _ACTIVE_WRITES
     depth = getattr(_IN_SECTION, "depth", 0)
     counted = False
@@ -1499,6 +1510,8 @@ def write_section():
         if depth == 0:
             with _FROZEN_COND:
                 while _FROZEN_BY:
+                    if not wait:
+                        raise FilesFrozen("the segment files are held for a backup; nothing was written")
                     _FROZEN_COND.wait()
                 _ACTIVE_WRITES += 1
                 counted = True
@@ -1538,6 +1551,10 @@ def frozen_files():
                 _FROZEN_COND.notify_all()
 
 
+#: Held by the unlock's sweep of interrupted rewrites, and by :func:`exclusive_files` for its whole hold (after the files
+#: lock), so a sweep never runs beside a rewrite; readers never wait on it.
+_REWRITE_SWEEP_LOCK = threading.Lock()
+
 #: Held while the segment files are worked on as files (a restore, an encrypt or decrypt).
 _FILES_LOCK = threading.Lock()
 _FILES_OWNER: int | None = None
@@ -1564,15 +1581,18 @@ def exclusive_files(*, reopen: bool = True):
     the opener starts again in the background unless ``reopen`` is False. Refused, never waited for, while another thread
     holds it. Within this process only: another process is kept out by the corpus lease, which the caller holds."""
     global _FILES_OWNER
-    taken = False
+    taken = swept = False
     try:
         taken = _FILES_LOCK.acquire(blocking=False)
         if not taken:
             raise SegmentError("another operation is working on the segment files")
         _FILES_OWNER = threading.get_ident()
+        swept = _REWRITE_SWEEP_LOCK.acquire()  # a sweep already walking finishes first (it never blocks)
         close_all()
         yield
     finally:
+        if swept:
+            _REWRITE_SWEEP_LOCK.release()
         if taken:
             _FILES_OWNER = None
             _FILES_LOCK.release()
@@ -1747,7 +1767,11 @@ def _rewrite(seg: Segment, key_from: str | None, key_to: str | None, plaintext_p
 def _overwrite_whole(name: str, dfd: int | None, folder: Path, ident: tuple[int, int] | None) -> bool:
     """Overwrite the regular single-named file at ``name`` in full with zeros and sync it, only while it is the file
     ``ident`` names (any file, when None). False when it is not, or not there."""
-    flags = os.O_WRONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_BINARY", 0)
+    # O_NONBLOCK: a FIFO swapped in at the name never blocks the open (it is then refused below as not a regular file).
+    flags = (
+        os.O_WRONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_BINARY", 0)
+        | getattr(os, "O_NONBLOCK", 0)
+    )
     try:
         fd = os.open(name, flags, dir_fd=dfd) if dfd is not None else os.open(folder / name, flags)
     except OSError:
@@ -1985,15 +2009,15 @@ def sweep_rewrite_leftovers() -> int:
     """R871: a ``seg-<n>.db.rw-<16 hex>`` (and its ``-journal``) that an interrupted rewrite left, overwritten in full and
     removed at unlock (it may hold plaintext pages), but only while ``seg-<n>.db`` itself is a regular single-named file:
     with no file at the segment's name, a crash fell between an encrypt's two renames, and the rewrite is the stage 8
-    recovery's to use. A ``.old-`` name is never touched here (the encrypt's recovery overwrites it in full). Holds the
-    :func:`exclusive_files` lock for the whole sweep, so it never runs beside a rewrite; makes nothing; returns how many
-    rewrites were removed."""
-    if not _FILES_LOCK.acquire(blocking=False):
+    recovery's to use. A ``.old-`` name is never touched here (the encrypt's recovery overwrites it in full). Not while
+    :func:`exclusive_files` is held, and an :func:`exclusive_files` that starts during the walk waits for it to end, so it
+    never runs beside a rewrite; readers are never held by it. Makes nothing; returns how many rewrites were removed."""
+    if _FILES_LOCK.locked() or not _REWRITE_SWEEP_LOCK.acquire(blocking=False):
         return 0
     try:
         return _sweep_rewrites_locked()
     finally:
-        _FILES_LOCK.release()
+        _REWRITE_SWEEP_LOCK.release()
 
 
 def _sweep_rewrites_locked() -> int:

@@ -768,8 +768,10 @@ class BulkLoad:
                 _on_shared(record_generation, self._shared, self._r.seg_no, 1)
                 _on_shared(mark_sealed, self._shared, self._r)
             except BaseException:
+                section.close()  # before the registry lock: a write section never holds it (R871 lock order)
                 self._give_up()
                 raise
+            section.close()
             self._finish()
         finally:
             section.close()

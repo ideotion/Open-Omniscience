@@ -388,25 +388,32 @@ def test_a_failed_rewrite_is_overwritten_before_it_is_removed(data, monkeypatch)
     assert seen == [name, name + "-journal"] and _names(data) == ["seg-1.db"]
 
 
-def test_the_sweep_holds_the_files_lock_for_its_whole_walk(data, monkeypatch):
-    """Read 1: a rewrite starting while the sweep walks waits for it (exclusive_files refuses), never races it."""
+def test_an_exclusive_hold_that_starts_during_the_sweep_waits_for_it_and_readers_never_do(data, monkeypatch):
+    """Re-read: a rewrite starting while the sweep walks waits for the walk to end; a reader is never "files_busy"."""
     _shared(monkeypatch, False)
     segment_open.create_segment(_res(1))
     (data / "corpus" / ("seg-1.db.rw-" + "e" * 16)).write_bytes(b"x")
-    got = {}
+    order = []
     real = segment_open._discard_rewrite
 
     def during(*a, **k):
-        try:
-            with segment_open.exclusive_files(reopen=False):
-                got["entered"] = True
-        except SegmentError:
-            got["entered"] = False
-        return real(*a, **k)
+        segment_open.open_segment(_seg(1)).close()  # a reader on the sweeping thread's watch: not busy
+        t = threading.Thread(target=hold)
+        t.start()
+        time.sleep(0.3)
+        order.append("sweep")
+        out = real(*a, **k)
+        during.t = t
+        return out
+
+    def hold():
+        with segment_open.exclusive_files(reopen=False):
+            order.append("exclusive")
 
     monkeypatch.setattr(segment_open, "_discard_rewrite", during)
     assert segment_open.sweep_rewrite_leftovers() == 1
-    assert got == {"entered": False}
+    during.t.join(10)
+    assert order == ["sweep", "exclusive"]
 
 
 def test_a_freeze_waits_for_a_write_already_running(data, monkeypatch):
@@ -472,3 +479,19 @@ def test_a_record_that_cannot_be_written_after_the_swap_still_names_the_retired_
             segment_open.replace_segment(rw, key=_PW, retire=True)
     assert e.value.retired and segment_open.RETIRED_RE.match(e.value.retired)
     assert _ident(data / "corpus" / e.value.retired) == pin
+
+
+def test_a_write_under_the_registry_lock_never_waits_for_a_freeze(data, monkeypatch):
+    """Re-read: a create (made under the registry lock) raises at a freeze rather than wait, so a seal finishing inside its
+    own section never deadlocks with it; the seal's section closes before it takes the registry lock."""
+    import inspect
+
+    from src.database import segment_write
+
+    _shared(monkeypatch, False)
+    with segment_open.frozen_files(), pytest.raises(segment_open.FilesFrozen):
+        segment_open.create_segment(_res(1))
+    assert not (data / "corpus" / "seg-1.db").exists()
+    seal = inspect.getsource(segment_write.BulkLoad.seal)
+    assert seal.index("section.close()  # before the registry lock") < seal.index("self._give_up()")
+    assert seal.index("            section.close()\n            self._finish()") > 0
