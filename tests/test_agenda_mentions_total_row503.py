@@ -72,6 +72,7 @@ def test_total_follows_the_same_filters(client):
 _NODE = r"""
 const store = {};
 global.window = {}; global.$ = (id) => (store[id] = store[id] || { innerHTML: "" }); global.esc = (s) => String(s);
+global.fmtNum = (n) => new Intl.NumberFormat("en").format(n);
 global._tfn = (s, v) => String(s).replace(/\{(\w+)\}/g, (m, k) => (v && v[k] != null) ? String(v[k]) : m);
 SRC
 const rows = (n) => Array.from({ length: n }, (_, i) => ({ id: i + 1, article_id: i + 1, title: "A" + i, status: "candidate", precision: "day" }));
@@ -96,7 +97,8 @@ def test_the_dialog_prints_the_total_and_says_when_it_lists_fewer():
     out = subprocess.run(["node", "-e", _NODE.replace("SRC", consts + src)], capture_output=True, text=True, timeout=60, check=True)
     got = json.loads(out.stdout.strip().splitlines()[-1])
     first = "Showing the first 200 mentions."
-    assert "1234 mentions" in got["capped"] and first in got["capped"]
+    assert "1,234 mentions" in got["capped"], "the total is digit-grouped like every other count"
+    assert first in got["capped"]
     assert "200 mentions" in got["exact"] and first not in got["exact"], "200 of 200 is the whole set"
     assert "3 mentions" in got["short"] and "Showing the first" not in got["short"]
     # An older server without ``total``: the old reading, the cap line kept.
