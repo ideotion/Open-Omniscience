@@ -1129,6 +1129,12 @@
       const kind = `<span class="haz-kind">${esc(hazardTypeLabel(h.type))}</span> · `;
       const mag = hazardMagLabel(h);
       const place = esc(h.place || h.title || h.type || "");
+      // Row 500 (R863): a GDACS time is the provider's own string with no zone. It is read as UTC, because GDACS's
+      // own RSS feed labels its dates GMT, and the hover says so. A value that carries a Z or an offset keeps that
+      // zone (USGS times always do). Same reading as ooServerTime, so the strip passes no asGiven.
+      const whenNote = (h.time && typeof ooTimeIsZoneless === "function" && ooTimeIsZoneless(h.time))
+        ? ` title="${esc(t("GDACS gives this time with no time zone. It is read as UTC, because GDACS's own RSS feed (gdacs.org/xml/rss_7d.xml) labels its dates GMT."))}"`
+        : "";
       const when = h.time ? esc(fmtAgo(h.time)) : "";
       // A grouped entry is ONE event two providers both reported — a deduction
       // from coordinates and time, labelled as such, never presented as a
@@ -1148,7 +1154,7 @@
         : "";
       const srcLink = (h.url && /^https?:\/\//i.test(h.url)) ? " " + extLink(h.url, t("source ↗")) : "";
       return `<li class="alert-hazard-item${h.major ? " haz-major" : ""}">${glyph} ${kind}${mag}${place}`
-        + `${when ? ` <span class="muted">· ${when}</span>` : ""}${prov}${grouped}${mapBtn}${artLink}${srcLink}</li>`;
+        + `${when ? ` <span class="muted"${whenNote}>· ${when}</span>` : ""}${prov}${grouped}${mapBtn}${artLink}${srcLink}</li>`;
     }
     function _renderHomeAlerts(d) {
       const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
@@ -1192,6 +1198,11 @@
           const meta = ` <span class="muted">${esc(String(c.distinct_sources || 0))} ${esc(t("sources"))} · ${esc(String(c.n_articles || 0))} ${esc(t("articles"))}</span>`;
           items.push(`<li>${pl}${meta}</li>`);
         });
+        // Row 502: the tier counts every convergence the scan found; the list shows the first few.
+        const convMore = (Number(T.convergences_total) || 0) - (T.convergences || []).length;
+        if (convMore > 0) {
+          items.push(`<li class="alert-more muted">${esc(_tfn("{n} more space-time convergences are counted here but not listed.", { n: String(convMore) }))}</li>`);
+        }
         const open = (Array.isArray(T.article_ids) && T.article_ids.length)
           ? ` <button class="ghost tiny" data-on-click="openAnalysisForIds(${esc(JSON.stringify(T.article_ids))}, ${esc(JSON.stringify(TIER_LABEL[tier]))})">${esc(t("Open corpus"))} ↗</button>`
           : "";

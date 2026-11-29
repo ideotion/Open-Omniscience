@@ -947,9 +947,12 @@ class ImportQueueManager:
         import it was only meant to make faster."""
         with self._lock:
             self._checkpoint_k = import_checkpoint_k()
+        # Row 498 (R861 d): an item whose own job was paused or stopped from OUTSIDE the queue (the task manager's folder-backup
+        # or newsletter row) finished only part of its work. The run stops at it, as a Stop would, and never reads "done".
+        halted = False
         try:
             for idx, item in enumerate(self._items):
-                if self._stop.is_set():
+                if self._stop.is_set() or halted:
                     break
                 # OUTSIDE the per-item try, so a fault here would abort the whole
                 # run with the item still "queued". Today nothing in _decide_hold
@@ -986,6 +989,10 @@ class ImportQueueManager:
                 try:
                     summary = self._run_item(item, hold=hold)
                     state = "stopped" if self._stop.is_set() else "done"
+                    if summary.get("paused_part_way") and state == "done":
+                        # Row 498: partly done, the rest waits for a click on that job's own Resume; never retried here.
+                        state = "stopped"
+                        halted = True
                     if summary.get("held"):
                         # NOT "done": the merge landed in a working copy nothing has
                         # swapped in yet, so calling it imported would claim a corpus
@@ -1113,7 +1120,7 @@ class ImportQueueManager:
         else:
             decided = ("unchecked", _current_copy_seq())
         with self._lock:
-            stopped = self._stop.is_set()
+            stopped = self._stop.is_set() or halted
             for it in self._items:
                 if it["state"] == "queued":
                     # Explicitly cancelled, never left looking "still to come" --
@@ -2032,7 +2039,13 @@ class ImportQueueManager:
         mgr.start(item["path"], item.get("categories") or [], mode="restore")
         st = self._await(mgr.status, mgr.cancel)
         p = st.get("progress") or {}
+        # Row 498 (R861 d): the restore's own end state. Anything but "done" (a pause or cancel from the task manager or the
+        # Settings controls) restored only part of the files, so the item is never "done" and the restore is incomplete.
+        sub_state = str(st.get("state") or "")
+        part_way = sub_state != "done"
         return {
+            "sub_state": sub_state,
+            "paused_part_way": part_way,
             "restored": p.get("restored", 0),
             "skipped": p.get("skipped", 0),
             # WHAT THE RESTORE TURNED AWAY travels too (2026-09-16). These three fields
@@ -2055,7 +2068,7 @@ class ImportQueueManager:
             "refused_targets": dict(p.get("refused_targets") or {}),
             "refused_dest_links": p.get("refused_dest_links", 0),
             "refused_layout": p.get("refused_layout", 0),
-            "incomplete": bool(p.get("incomplete")),
+            "incomplete": bool(p.get("incomplete")) or part_way,
             # R778: members that could not be read, with a fixed reason code each; the restore went on.
             "unread_total": p.get("unread_total", 0),
             "unread_folders": p.get("unread_folders", 0),
@@ -2072,7 +2085,9 @@ class ImportQueueManager:
         # window while _await() below waits on the item -- the queue hangs.
         mgr.start(item["path"], queued=True)
         st = self._await(mgr.status, mgr.cancel)
-        return {"tally": st.get("tally") or {}}
+        # Row 498 (R861 d): a newsletter import paused or cancelled from the task manager stored only part of the folder.
+        sub_state = str(st.get("state") or "")
+        return {"tally": st.get("tally") or {}, "sub_state": sub_state, "paused_part_way": sub_state != "done"}
 
     # -- reporting ---------------------------------------------------------- #
     @staticmethod

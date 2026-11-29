@@ -227,6 +227,9 @@ def _serialisable(doc: dict[str, Any]) -> dict[str, Any]:
     out: dict[str, Any] = {"version": doc.get("version", RECORD_VERSION), "stores": _scrubbed(doc.get("stores", {}))}
     if _binding_key(doc) is not None:
         out[BINDING_KEY_FIELD] = doc[BINDING_KEY_FIELD]
+    pending = _pending_entries(doc)
+    if pending:
+        out[PENDING_FIELD] = pending
     return out
 
 
@@ -289,7 +292,156 @@ def forget(name: str, store: Path) -> None:
     if _record_bytes(path) is None:
         return  # no record (or not the app's): nothing to remove, and nothing is made
     _write_identity(name, path, None)
+    if name == "corpus":
+        # R856 (3): the corpus file was replaced, so every pending delete the record names goes too: an intent that arrives with
+        # a restored or swapped file is never finished without a person, whatever else matches.
+        drop_pending_delete(store, pending_delete_nonces(store))
 
+
+# --- R856 (1c): the source deletes this installation started ---------------------------------------------------------------
+
+#: R856 (1c): the record's list of source deletes THIS installation started and has not finished, by the intent's random nonce
+#: (``segment_delete``). Each entry binds the nonce to the corpus file the intent was written in: its (device, inode) and an
+#: HMAC, under the record's binding key, of the nonce and the file's first 16 bytes (an encrypted corpus's salt, never stored;
+#: a plaintext corpus's are SQLite's fixed header, so there the MAC binds the nonce and the file's kind only). The record never
+#: travels (:data:`NEVER_CARRIED`), so an intent that arrives inside a copied, restored or imported shared file finds no entry.
+PENDING_FIELD = "pending_deletes"
+#: An intent's nonce: 32 lowercase hex digits (``secrets.token_hex(16)``).
+_NONCE_RE = re.compile(r"\A[0-9a-f]{32}\Z")
+#: At most this many pending deletes are kept, and a write that would take the record past :data:`RECORD_MAX_BYTES` is refused
+#: (a longer record is not the app's, and would read as empty: security read 1).
+_PENDING_MAX = 64
+
+
+def _pending_entries(doc: Any) -> dict[str, dict[str, Any]]:
+    """The well-formed pending-delete entries of ``doc``; anything malformed is dropped (it could never match)."""
+    raw = doc.get(PENDING_FIELD) if isinstance(doc, dict) else None
+    if not isinstance(raw, dict):
+        return {}
+    out: dict[str, dict[str, Any]] = {}
+    for nonce, e in raw.items():
+        if not (isinstance(nonce, str) and _NONCE_RE.match(nonce) and isinstance(e, dict)):
+            continue
+        dev, ino, mac = e.get("dev"), e.get("ino"), e.get("mac")
+        if type(dev) is int and type(ino) is int and isinstance(mac, str) and len(mac) == 64:
+            out[nonce] = {"dev": dev, "ino": ino, "mac": mac}
+    return dict(sorted(out.items())[:_PENDING_MAX])
+
+
+def _head_mark(path: Path) -> tuple[int, int, bytes] | None:
+    """(device, inode, first 16 bytes) of the regular file at ``path`` from ONE descriptor (:func:`store_reader`: no lock this
+    process holds is dropped, R789). Unlike :func:`_mark` a plaintext header is kept: it is bound, never stored. None for a
+    missing, short or non-regular file, or a filesystem that reports no inode. Never raises."""
+    from src.database.connect import read_at, store_reader
+
+    try:
+        with store_reader(path) as fd:
+            st = os.fstat(fd)
+            head = read_at(fd, 16, 0)
+    except Exception:  # noqa: BLE001 - no mark is "no evidence", never an error
+        return None
+    if len(head) < 16 or not stat.S_ISREG(st.st_mode) or not st.st_ino:
+        return None
+    return (st.st_dev, st.st_ino, bytes(head))
+
+
+def _pending_mac(key: bytes, nonce: str, head: bytes) -> str:
+    import hashlib
+    import hmac
+
+    return hmac.new(key, b"pending-delete\0" + nonce.encode("ascii") + b"\0" + head[:16], hashlib.sha256).hexdigest()
+
+
+def note_pending_delete(main: Path, nonce: str) -> bool:
+    """R856 (1c): record that this installation started the source delete ``nonce`` in the corpus at ``main``. Called BEFORE the
+    intent is committed (an entry whose intent never committed names nothing). Returns False (nothing recorded, so the delete
+    can only be finished by a person) when the file cannot be marked or the record cannot be written. Never raises."""
+    if not (isinstance(nonce, str) and _NONCE_RE.match(nonce)):
+        return False
+    mark = _head_mark(main)
+    if mark is None:
+        return False
+    import secrets
+
+    from src.safety.file_lock import atomic_replace, file_lock
+
+    path = _record_path(main)
+    try:
+        if not path.parent.is_dir():
+            return False  # never makes the data folder (R802/R806)
+        with file_lock(path):
+            doc = _read_record_at(path)
+            key = _binding_key(doc)
+            if key is None:
+                key = secrets.token_bytes(32)
+                doc[BINDING_KEY_FIELD] = key.hex()
+            pending = _pending_entries(doc)
+            if len(pending) >= _PENDING_MAX and nonce not in pending:
+                return False
+            pending[nonce] = {"dev": int(mark[0]), "ino": int(mark[1]), "mac": _pending_mac(key, nonce, mark[2])}
+            doc[PENDING_FIELD] = pending
+            text = json.dumps(_serialisable(doc), indent=1, sort_keys=True)
+            if len(text.encode("utf-8")) > RECORD_MAX_BYTES:
+                return False
+            atomic_replace(path, text)
+        return True
+    except Exception as exc:  # noqa: BLE001 - only the automatic finish depends on it: a person can still finish the delete
+        log_failure(_LOG, "the at-rest record could not note a pending delete", exc, level=logging.DEBUG)
+        return False
+
+
+def pending_delete_names(main: Path, nonce: Any) -> bool:
+    """R856 (1c): whether the record holds the delete ``nonce`` AND its entry names the very file at ``main`` now (the same device,
+    inode and MAC of its first 16 bytes). Anything unreadable, missing or malformed is False. Never raises."""
+    try:
+        if not (isinstance(nonce, str) and _NONCE_RE.match(nonce)):
+            return False
+        doc = _read_record_at(_record_path(main))
+        key = _binding_key(doc)
+        entry = _pending_entries(doc).get(nonce)
+        mark = _head_mark(main)
+        if key is None or entry is None or mark is None:
+            return False
+        import hmac
+
+        return (entry["dev"], entry["ino"]) == (mark[0], mark[1]) and hmac.compare_digest(
+            bytes.fromhex(entry["mac"]), bytes.fromhex(_pending_mac(key, nonce, mark[2]))
+        )
+    except Exception:  # noqa: BLE001 - no evidence
+        return False
+
+
+def drop_pending_delete(main: Path, nonces: Any) -> None:
+    """Remove the entries of the finished deletes ``nonces`` (one nonce or several). Never creates the record; never raises."""
+    from src.safety.file_lock import atomic_replace, file_lock
+
+    want = {nonces} if isinstance(nonces, str) else set(nonces)
+    path = _record_path(main)
+    if _record_bytes(path) is None or not want:
+        return
+    try:
+        with file_lock(path):
+            doc = _read_record_at(path)
+            pending = _pending_entries(doc)
+            if not want & pending.keys():
+                return
+            kept = dict(pending)
+            for k in want:  # no filtered comprehension under the lock: its back-edge would sit outside the with (R162)
+                kept.pop(k, None)
+            doc[PENDING_FIELD] = kept
+            if not doc[PENDING_FIELD]:
+                doc.pop(PENDING_FIELD)
+            atomic_replace(path, json.dumps(_serialisable(doc), indent=1, sort_keys=True))
+    except Exception as exc:  # noqa: BLE001 - never raises; the (device, inode) check (d) still holds, and this is said loudly
+        log_failure(_LOG, "the at-rest record could not drop pending deletes", exc)
+
+
+def pending_delete_nonces(main: Path) -> frozenset[str]:
+    """The nonces the record holds (to drop the entries whose intent is gone). Never raises."""
+    try:
+        return frozenset(_pending_entries(_read_record_at(_record_path(main))))
+    except Exception:  # noqa: BLE001
+        return frozenset()
 
 def _record_bytes(path: Path) -> bytes | None:
     """The record's bytes, read the one way every reader takes (security reads, row 400): opened no-follow and non-blocking (a link,
@@ -332,6 +484,9 @@ def _read_record_at(path: Path) -> dict[str, Any]:
     out: dict[str, Any] = {"version": RECORD_VERSION, "stores": _scrubbed(doc["stores"])}
     if _binding_key(doc) is not None:
         out[BINDING_KEY_FIELD] = doc[BINDING_KEY_FIELD]
+    pending = _pending_entries(doc)
+    if pending:
+        out[PENDING_FIELD] = pending
     return out
 
 

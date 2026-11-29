@@ -93,7 +93,7 @@ NOT_RECORDS: dict[str, dict[str, int]] = {
     # segment number and one of ``segment_open.REASONS``; the delete path re-raises those two fields, the sources route puts
     # them in its 409 (the words are the UI's, x12), and the keyword prune keeps the number. No driver text, path or key.
     # ``_start`` hands its exception to ``segment_open._held_or_unreadable`` (the SQLite result code only) for the reason.
-    "src/database/segment_delete.py": {"the caught exception 'e' is used outside a scrubbing call": 7,
+    "src/database/segment_delete.py": {"the caught exception 'e' is used outside a scrubbing call": 6,
                                        "the caught exception 'exc' is used outside a scrubbing call": 1},
     "src/api/source_management.py": {"the caught exception 'e' is used outside a scrubbing call": 3},
     # Row 256 (R702 part 2): SQLAlchemy's pool record's own ``info`` dict, holding the lane's generation number for the open (stamped

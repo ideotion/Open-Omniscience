@@ -249,6 +249,12 @@ def _export_and_swap(p: Path, key: str, ts: str, library: bool, removed: list[st
                 try:
                     os.replace(enc_tmp, p)  # atomic on the same filesystem
                     note_replaced()  # row 148: a lane connection on the old file is refused at its next statement
+                    if library:
+                        # R856 (3): the library file was replaced, so no pending source delete the record names may match it again
+                        # (a later file given the old inode could otherwise). Never raises.
+                        from src.database import at_rest_state
+
+                        at_rest_state.drop_pending_delete(p, at_rest_state.pending_delete_nonces(p))
                 except OSError:
                     _drop_name(retired)  # only the second NAME goes: the plaintext file is still the library under its own name
                     raise

@@ -83,6 +83,7 @@ from __future__ import annotations
 
 import ipaddress
 import os
+import re
 import threading
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
@@ -255,7 +256,7 @@ def _proxy_endpoints(proxies: object) -> tuple[frozenset[tuple[str, int]], str]:
             return frozenset(), "proxy endpoint could not be parsed"
         if not host:
             continue
-        ip = _as_ip(host)
+        ip = _as_canonical_ip(host)
         if ip is None:
             return frozenset(), f"proxy endpoint {host!r} is a hostname, not an address"
         if port is None:
@@ -306,7 +307,59 @@ def _live_scope() -> _Scope | None:
     return scope
 
 
-def check_connect_target(address: object) -> None:
+def _host_text(host: object) -> str | None:
+    """``host`` as text, or ``None`` when it is not text the socket layer could have been handed."""
+    if isinstance(host, (bytes, bytearray, memoryview)):
+        try:
+            return bytes(host).decode("ascii", "strict")
+        except UnicodeDecodeError:
+            return None
+    return host if isinstance(host, str) else None
+
+
+_ZONE_RE = re.compile(r"[A-Za-z0-9_-]{1,64}")
+
+
+def _as_canonical_ip(host: object) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
+    """``host`` as an IP address only when the socket layer would read the SAME text as that address.
+
+    ``_as_ip`` forgives brackets, surrounding whitespace and anything after a ``%``; CPython's C
+    ``connect`` does not, and resolves such a string as a NAME through the unguarded libc resolver
+    (``"1.1.1.1%.attacker.example"`` passed as 1.1.1.1 and connected wherever that name answered;
+    row 484's first security read). So: no whitespace, no brackets, and a ``%`` only as the zone of an
+    IPv6 address, a short interface name or index without dots. Anything else is ``None`` and goes to
+    the fail-closed branch."""
+    text = _host_text(host)
+    if text is None or not text or any(c.isspace() for c in text) or "[" in text or "]" in text:
+        return None
+    addr, sep, zone = text.partition("%")
+    try:
+        ip = ipaddress.ip_address(addr)
+    except ValueError:
+        return None
+    if sep and (ip.version != 6 or not _ZONE_RE.fullmatch(zone)):
+        return None
+    return ip
+
+
+def _legacy_numeric(text: str) -> bool:
+    """True for an address in a legacy numeric spelling (``2130706433``, ``0x7f000001``, ``0177.1``,
+    ``127.1``): one to four labels of decimal, octal or hex digits, which ``inet_aton`` reads as an IPv4
+    address while ``ipaddress`` does not. glibc's ``inet_aton`` also ignores anything after whitespace,
+    so only the first word counts. Row 484 (R858): refused outright, never normalised."""
+    words = text.strip().strip("[]").split()
+    if not words:
+        return False
+    labels = words[0].split(".")
+    if labels and labels[-1] == "":
+        labels = labels[:-1]  # a trailing dot
+    return 0 < len(labels) <= 4 and all(_NUMERIC_LABEL_RE.fullmatch(label) for label in labels)
+
+
+_NUMERIC_LABEL_RE = re.compile(r"(?i)0x[0-9a-f]*|[0-9]+")
+
+
+def check_connect_target(address: object, *, name_allowed: bool = False) -> None:
     """Refuse a connect to a non-public address from inside a guarded fetch.
 
     Called by the socket backstop in :mod:`src.ingest.airplane` — ONE patch layer
@@ -336,9 +389,26 @@ def check_connect_target(address: object) -> None:
                 port = raw_port
             elif isinstance(raw_port, str) and raw_port.isdigit():
                 port = int(raw_port)
-    ip = _as_ip(host)
+    ip = _as_canonical_ip(host)
     if ip is None:
-        return
+        # Row 484 (R858): fail closed. A host that is not a canonical IP literal is resolved by the C
+        # connect itself, out of sight of the guarded resolver, so it is never passed through unchecked.
+        scope.connects_checked += 1
+        text = _host_text(host)
+        if text is not None and text.strip() and not _legacy_numeric(text) and name_allowed:
+            # create_connection's outer call: it resolves the name through the guarded getaddrinfo
+            # (every answer checked) and connects to the numeric answer, which is checked again.
+            return
+        scope.refusals.append(repr(host)[:80])
+        if text is not None and text.strip() and _legacy_numeric(text):
+            raise BlockedConnectTarget(
+                "refusing to connect to an address in a legacy numeric spelling during a fetch: "
+                "only a canonical IP address or a name resolved through the guard is connected to"
+            )
+        raise BlockedConnectTarget(
+            "refusing to connect to a host the guard cannot read during a fetch: only a canonical "
+            "IP address or a name resolved through the guard is connected to"
+        )
     scope.connects_checked += 1
     if (str(ip), port) in scope.allowed:
         return
@@ -368,7 +438,7 @@ def check_resolution(host: object, infos: Sequence[object]) -> None:
     scope = _live_scope()
     if scope is None:
         return
-    queried = _as_ip(host)
+    queried = _as_canonical_ip(host)  # the text exactly as asked: "1.1.1.1%.evil" is a NAME (row 484)
     if queried is not None and str(queried) in scope.allowed_hosts:
         return
     scope.resolutions_checked += 1
