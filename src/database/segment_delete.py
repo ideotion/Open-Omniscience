@@ -611,8 +611,9 @@ def _start(session: Any, source_id: int, segs: list[Segment], key: str | None) -
                 d[0] += men
                 d[1] += arts
             ev = segment_delete_evidence(con)
-            if ev is not None:
-                seg_top = max(seg_top, min(ev[1], _GEN_MAX - 1))
+            if ev is None:
+                continue
+            seg_top = max(seg_top, min(ev[1], _GEN_MAX - 1))
         reading = 0
         _write_intent(session, source_id, shifts, segs, seg_top)
         session.commit()  # step 2: from here the delete is finished, never refused
@@ -717,8 +718,9 @@ def _drop_orphan_notes(session: Any) -> None:
                 rec = json.loads(raw)
             except (TypeError, ValueError):
                 continue
-            if isinstance(rec, dict) and isinstance(rec.get("nonce"), str):
-                live.add(rec["nonce"])
+            if not isinstance(rec, dict) or not isinstance(rec.get("nonce"), str):
+                continue
+            live.add(rec["nonce"])
         session.rollback()
         at_rest_state.drop_pending_delete(path, held - live)
 

@@ -425,7 +425,10 @@ def drop_pending_delete(main: Path, nonces: Any) -> None:
             pending = _pending_entries(doc)
             if not want & pending.keys():
                 return
-            doc[PENDING_FIELD] = {k: v for k, v in pending.items() if k not in want}
+            kept = dict(pending)
+            for k in want:  # no filtered comprehension under the lock: its back-edge would sit outside the with (R162)
+                kept.pop(k, None)
+            doc[PENDING_FIELD] = kept
             if not doc[PENDING_FIELD]:
                 doc.pop(PENDING_FIELD)
             atomic_replace(path, json.dumps(_serialisable(doc), indent=1, sort_keys=True))
