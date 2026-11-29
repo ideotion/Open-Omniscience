@@ -362,3 +362,87 @@ def test_the_watcher_runs_to_its_log_on_an_older_system_python(tmp_path, python)
     assert "uninstall watcher done" in text, text
     assert _digest(store) == before and not (app / "src").exists(), text
     assert not wiped.exists() or not (wiped / "keys" / "custody_ed25519.pem").exists(), text
+
+
+# -- Row 525 (R868): os.path.isjunction is Python 3.12+; the watcher runs on the system Python ------------------------------
+
+_NO_ISJUNCTION = """
+import os.path as _op
+if hasattr(_op, "isjunction"): del _op.isjunction   # the system Python of every Mac (3.9) and of Ubuntu 22.04 (3.10)
+"""
+
+
+def _secure_data(tmp_path: Path) -> tuple[Path, bytes]:
+    from src.safety.data_scope import APP_KEY_NAMES
+
+    data = tmp_path / "wiped-data"
+    (data / "keys").mkdir(parents=True)
+    (data / "open_omniscience.db").write_bytes(b"SQLite format 3\x00" + os.urandom(8176))
+    key = os.urandom(64)
+    (data / "keys" / sorted(APP_KEY_NAMES)[0]).write_bytes(key)
+    return data, key
+
+
+def _secure_plan(tmp_path: Path, data: Path) -> dict:
+    from src.safety.uninstall import _keys_spec
+
+    return {"app_folder": None, "wipe_data_dir": str(data), "keys_spec": _keys_spec()}
+
+
+def _no_byte_of(key: bytes, folder: Path) -> bool:
+    return not any(key in p.read_bytes() for p in folder.rglob("*") if p.is_file()) if folder.exists() else True
+
+
+@posix_only
+def test_without_isjunction_a_secure_wipe_overwrites_the_keys_and_never_calls_a_folder_a_link(tmp_path):
+    data, key = _secure_data(tmp_path)
+    text = _watch(tmp_path, _secure_plan(tmp_path, data), _NO_ISJUNCTION)
+    assert _no_byte_of(key, tmp_path / "wiped-data"), text
+    assert not data.exists(), text
+    assert "is a link" not in text and "kept the data folder" not in text, text
+
+
+@posix_only
+def test_without_isjunction_a_full_uninstall_keeps_data_and_keys_byte_for_byte(tmp_path):
+    app, data, store = _checkout(tmp_path)
+    before = _digest(data)
+    text = _watch(tmp_path, {"app_folder": str(app), "keep_dirs": _keep(data, store)}, _NO_ISJUNCTION)
+    assert _digest(data) == before and not (app / "src").exists(), text
+
+
+@posix_only
+@pytest.mark.parametrize("python", _old_pythons() or [None])
+def test_a_secure_wipe_on_an_older_system_python_overwrites_the_keys(tmp_path, python):
+    if python is None:
+        pytest.skip("no Python 3.9 or 3.10 here (the prelude test above covers a Python without isjunction)")
+    from src.safety.uninstall import _WATCHER_SRC
+
+    data, key = _secure_data(tmp_path)
+    dead = subprocess.Popen([sys.executable, "-c", "pass"])
+    dead.wait()
+    home = tmp_path / "home"
+    home.mkdir()
+    plan = {"files": [], "venv": None, "audit_log": str(tmp_path / "audit.log"), **_secure_plan(tmp_path, data)}
+    subprocess.run([python, "-I", "-c", _WATCHER_SRC, str(dead.pid), json.dumps(plan)], timeout=120, check=True,
+                   env={"PATH": os.environ.get("PATH", ""), "HOME": str(home)})
+    text = (tmp_path / "audit.log").read_text(encoding="utf-8")
+    assert _no_byte_of(key, data) and not data.exists(), text
+    assert "is a link" not in text and "uninstall watcher done" in text, text
+
+
+def test_a_store_inside_a_data_folder_wiped_whole_is_never_named_as_kept(tmp_path, monkeypatch):
+    """Security reads of row 524 (low): the data wipe removes such a store with its folder, so the preview never says it stays."""
+    from src.safety import uninstall as u
+
+    app, data, _store = _checkout(tmp_path)
+    inner = data / "cache"   # an app folder name, so the data folder stays the app's own (not broad)
+    inner.mkdir()
+    monkeypatch.setenv("OO_DATA_DIR", str(data))
+    monkeypatch.setenv("OO_COLUMNAR_DIR", str(inner))
+    monkeypatch.setattr(u, "_launcher_paths", lambda: [])
+    import src.safety.data_scope as ds
+
+    monkeypatch.setattr(ds, "folder_scope", lambda p: {"broad": False, "reason": None})   # the app's own data folder
+    plan = u.plan_uninstall(app, remove_folder=True, wipe_data=True)
+    assert plan["wipe_store_dir"] == str(inner), plan
+    assert not any(k["what"] == "store" for k in plan["kept_inside"]), plan["kept_inside"]

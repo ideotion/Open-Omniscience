@@ -401,8 +401,12 @@ def lkind(p):
     except OSError: return "unlisted"
     if stat.S_ISLNK(st.st_mode): return "link"
     if stat.S_ISDIR(st.st_mode):
-        try: return "link" if os.path.isjunction(p) else "dir"
-        except (OSError, AttributeError): return "link"
+        # Row 525: os.path.isjunction is Python 3.12+, and this runs on the system Python (3.9 on every Mac, 3.10 on Ubuntu
+        # 22.04). Without it the reparse-point attribute is read (none on POSIX): a missing function is never "link".
+        if hasattr(os.path, "isjunction"):
+            try: return "link" if os.path.isjunction(p) else "dir"
+            except OSError: return "unlisted"
+        return "link" if getattr(st, "st_file_attributes", 0) & 0x400 else "dir"
     return "file" if stat.S_ISREG(st.st_mode) else "other"
 def keys_state(kd):
     k = lkind(kd)
@@ -789,6 +793,15 @@ def kept_in_app(af_id):   # [(what, real, ident)] of the planned folders still t
             continue
         if inside: out.append((what, real, ident))
     return out
+def missing_planned():   # a planned folder no longer at its path: it may have been moved inside the app folder
+    for k in plan.get("keep_dirs") or ():
+        try:
+            if int(k[2]) < 0: continue
+            if (os.stat(os.path.realpath(k[1])).st_dev, os.stat(os.path.realpath(k[1])).st_ino) != (int(k[2]), int(k[3])):
+                return True
+        except FileNotFoundError: return True
+        except (OSError, TypeError, ValueError, IndexError): return True
+    return False
 def handles():
     return (os.open in os.supports_dir_fd and os.stat in os.supports_dir_fd and os.unlink in os.supports_dir_fd
             and os.rmdir in os.supports_dir_fd and os.listdir in os.supports_fd)
@@ -838,7 +851,7 @@ if af and os.path.isdir(af):
     if isinstance(keeps, str): pass
     elif any(k[2] == af_id for k in keeps):
         rec("app folder KEPT %s: it is your data folder or columnar store itself, so it was not removed" % tok(af))
-    elif planned and handles():
+    elif planned and handles() and (keeps or missing_planned()):
         # by handle whenever a folder is to be kept, inside or not: one moved elsewhere inside the app folder is kept as well
         cnt = {"gone": 0, "failed": 0, "seen": set()}; stopped = None; clean = False
         try: clean = remove_around(af_real, af_id, planned, cnt)
@@ -858,10 +871,11 @@ if af and os.path.isdir(af):
             rec("app folder KEPT %s: removing the rest of it around the kept folder(s) stopped before anything was removed (%s)"
                 % (tok(af), stopped))
         elif stopped or cnt["failed"]:
-            rec("removed part of the app folder %s around the folder(s) kept inside it (%d item(s) removed; %s)" % (
-                tok(af), cnt["gone"], "stopped by an error (%s)" % stopped if stopped else "%d could not be removed" % cnt["failed"]))
+            rec("removed part of the app folder %s%s (%d item(s) removed; %s)" % (
+                tok(af), " around the folder(s) kept inside it" if keeps or cnt["seen"] else "", cnt["gone"], "stopped by an error (%s)" % stopped if stopped else "%d could not be removed" % cnt["failed"]))
         else:
-            rec("removed app folder %s around the folder(s) kept inside it (%d item(s) removed)" % (tok(af), cnt["gone"]))
+            rec("removed app folder %s%s (%d item(s) removed)" % (
+                tok(af), " around the folder(s) kept inside it" if keeps or cnt["seen"] else "", cnt["gone"]))
     elif not keeps:
         shutil.rmtree(af, ignore_errors=True)
         rec(("removed app folder " if not os.path.exists(af) else "app folder KEPT ") + tok(af))
@@ -986,8 +1000,10 @@ def plan_uninstall(src_dir: Path | None = None, *, remove_folder: bool = False,
     kept_inside: list[dict] = []
     if app_folder:
         broad = bool(data_scope and data_scope.get("broad"))
+        # the store's folder stays after its wipe, unless it is inside a data folder that is wiped whole with everything in it
+        store_goes = bool(store and wipe_data_dir and not broad and _inside(store, wipe_data_dir))
         for what, p, wiped, stays in (("data", data if data_exists else None, wipe_data_dir, broad),
-                                      ("store", store, wipe_store_dir, True)):
+                                      ("store", store, wipe_store_dir, not store_goes)):
             if p and Path(p).is_dir() and (not wiped or stays) and _inside(p, app_folder):
                 kept_inside.append({"what": what, "path": p, "wiped": bool(wiped)})
     app_folder_kept = bool(kept_inside) and not _folder_handles()
