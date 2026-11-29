@@ -3095,6 +3095,8 @@ _MERGE_HANDLED = {
     "law_format_changes",
     "link_classification_rules", "source_credibility_rules", "source_candidates",
     "source_qualification_attempts", "host_mismatch_confirmed",
+    # 2026-11-28, row 463 (R852): feed addresses proposed from a crawled page, and the operator's accept or dismiss of each.
+    "feed_proposals",
     # 2026-11-17, row 121 (G4): a person's keep / set-aside decision on a suggested IPCC prediction.
     "ipcc_predictions",
     # 2026-08-03, from the P0 validation on the operator's 16.5 GB corpus: these rode
@@ -4061,6 +4063,45 @@ def _merge_host_confirmations(con, batch_id: int) -> DomainResult:
     return d
 
 
+def _merge_feed_proposals(con, batch_id: int) -> DomainResult:
+    """Feed proposals (row 463, R852), carried by a restore: each is an operator decision or awaits one. Above all an
+    ACCEPTED one says the source's feed came from an untrusted page, and its entries are kept to the source's own site
+    (``src.ingest.feed_proposals.entry_site_for``): dropped, the merged source's feed would read as one the operator typed and
+    collect entries from anywhere. ``source_id`` is REMAPPED through ``temp.map_sources``; a pair (source, address) the local
+    store already holds keeps the local row and status (local wins, as for every decision here). Undo removes what this
+    batch inserted."""
+    d = DomainResult()
+    if not _inc_has_table(con, "feed_proposals"):
+        return d  # a backup written before the table existed carries none
+    from src.ingest.feed_proposals import _host, address_refusal
+
+    # The backup is untrusted input: its host column is never taken as written (the panel's other-host warning reads it,
+    # and a row naming the source's own site beside another party's url would hide that warning), and its url is checked
+    # by the same rule as a page link -- a row the app would not have recorded is not carried.
+    con.create_function("oo_fp_host", 1, lambda u: (_host(u) or "") if isinstance(u, str) else None, deterministic=True)
+    con.create_function("oo_fp_refused", 1, lambda u: 1 if address_refusal(u) is not None else 0, deterministic=True)
+    d.new = _insert_tracked(
+        con, batch_id, "feed_proposals",
+        "INSERT INTO main.feed_proposals (source_id, url, host, origin, status, found_at, decided_at)"
+        # An ACCEPTED row stays accepted only where the merged source reads that very address; elsewhere (the local source
+        # kept its own feed, or none) it is carried as a proposal again, so the panel never counts a feed the source does not
+        # read and the entry restriction never lands on a feed the operator typed.
+        " SELECT ms.new, i.url, oo_fp_host(i.url), i.origin,"
+        " CASE WHEN i.status = 'accepted' AND (s.rss_url IS NULL OR s.rss_url <> i.url) THEN 'proposed'"
+        " WHEN i.status IN ('proposed', 'accepted', 'dismissed') THEN i.status ELSE 'proposed' END,"
+        " i.found_at,"
+        " CASE WHEN i.status = 'dismissed' OR (i.status = 'accepted' AND s.rss_url = i.url) THEN i.decided_at END"
+        " FROM inc.feed_proposals i"
+        " JOIN temp.map_sources ms ON ms.old = i.source_id"
+        " JOIN main.sources s ON s.id = ms.new"
+        " WHERE i.origin = 'crawl_page' AND oo_fp_refused(i.url) = 0 AND NOT EXISTS (SELECT 1 FROM main.feed_proposals m2 WHERE m2.source_id = ms.new AND m2.url = i.url)"
+        " GROUP BY ms.new, i.url",
+    )
+    d.duplicate = max(0, _count(con, "SELECT COUNT(*) FROM inc.feed_proposals i JOIN temp.map_sources ms ON ms.old = i.source_id"
+                                      " WHERE i.origin = 'crawl_page' AND oo_fp_refused(i.url) = 0") - d.new)
+    return d
+
+
 def _incoming_feed_keys(con) -> dict[int, str]:
     """The key each incoming source is matched and written under (R628, R634, the R628 reads): ``feed_key`` of its ``rss_url``,
     except where a rule below applies. For a URL that carries a userinfo, first:
@@ -4454,6 +4495,7 @@ def _merge_sources(con, batch_id, results) -> None:
     )
     results["source_qualification_attempts"] = q
     results["host_mismatch_confirmed"] = _merge_host_confirmations(con, batch_id)
+    results["feed_proposals"] = _merge_feed_proposals(con, batch_id)
     results["sources"] = r
 
 
