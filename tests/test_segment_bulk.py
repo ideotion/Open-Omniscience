@@ -456,3 +456,25 @@ def test_this_process_s_claim_names_its_live_loads_and_goes_when_they_end(data, 
     assert json.loads(claim.read_text(encoding="utf-8"))["seg_nos"] == [b.seg.seg_no]
     b.abandon()
     assert _claims(data) == []
+
+
+def test_a_reserved_file_that_is_busy_just_now_is_left_for_the_next_settle(data, shared, monkeypatch):
+    """R871 (re-read 2): a file the settle cannot look at for a passing reason (a restore or an encrypt holds the files,
+    another program holds a lock, the corpus is locked) is never abandoned for it: the next settle decides."""
+    load = segment_write.open_bulk_load(shared, size=50)
+    with load.transaction() as t:
+        _load(t, 1, 5)
+    seg_no = load.seg.seg_no
+    load._con.close()  # the process died here
+    segment_write._BULK_LOADING.clear()
+    real = segment_open.open_segment
+    for reason in ("files_busy", "in_use", "locked"):
+        def busy(seg, *, key=None, plaintext_pin=None, _r=reason):
+            raise segment_open.SegmentUnavailable(seg.seg_no, _r)
+
+        monkeypatch.setattr(segment_open, "open_segment", busy)
+        segment_write._settle(shared, None)
+        assert _row(shared, seg_no).state == "reserved", reason
+    monkeypatch.setattr(segment_open, "open_segment", real)
+    segment_write._settle(shared, None)
+    assert _row(shared, seg_no).state == "abandoned", "once it can be looked at, a file with no identity proves nothing"

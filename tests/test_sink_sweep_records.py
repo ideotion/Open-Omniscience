@@ -89,7 +89,8 @@ NOT_RECORDS: dict[str, dict[str, int]] = {
     # MADE (``_CopyNotMade``) is re-raised with those two fixed fields only, never remembered. R871: ``open_staged_segment``
     # hands its exception to ``_held_or_unreadable`` (the SQLite result code only), as the opener does.
     "src/database/segment_open.py": {"the caught exception 'exc' is used outside a scrubbing call": 20},
-    "src/database/segment_write.py": {"the caught exception 'exc' is used outside a scrubbing call": 1},
+    # R871: the settle reads a refusal's fixed reason code (``SegmentUnavailable.reason``) to tell a passing one from a real one.
+    "src/database/segment_write.py": {"the caught exception 'exc' is used outside a scrubbing call": 2},
     # Stage 4b: a segment refusal (``SegmentUnavailable``, ``SourceDeleteRefused``, ``SourceDeletePending``) carries only a
     # segment number and one of ``segment_open.REASONS``; the delete path re-raises those two fields, the sources route puts
     # them in its 409 (the words are the UI's, x12), and the keyword prune keeps the number. No driver text, path or key.

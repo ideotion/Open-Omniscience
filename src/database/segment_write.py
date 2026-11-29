@@ -449,7 +449,10 @@ def _settle(shared_con: Any, key: str | None) -> list[Segment]:
             claimed = _claimed_elsewhere()
         if claimed.reserving or s.seg_no in claimed.seg_nos:
             continue
-        _on_shared(reconcile_one, shared_con, s, _identity_on_disk(by_name.get(s.file_name), key))
+        seen = _identity_on_disk(by_name.get(s.file_name), key)
+        if seen is _UNDECIDED:
+            continue  # the file could not be looked at just now (busy, held, locked): the next settle decides, never this one
+        _on_shared(reconcile_one, shared_con, s, seen)
     segs = _on_shared(registry, shared_con)
     opens = sorted((s for s in segs if not s.implicit and s.seg_no >= 1 and s.state == "open"), key=lambda s: s.seg_no)
     for s in opens[:-1]:
@@ -457,13 +460,23 @@ def _settle(shared_con: Any, key: str | None) -> list[Segment]:
     return _on_shared(registry, shared_con) if len(opens) > 1 else segs
 
 
-def _identity_on_disk(seg: Segment | None, key: str | None) -> tuple[int, int, int] | None:
-    """The identity ``seg``'s file records, read by the checked opener, or None when it proves nothing."""
+#: What :func:`_identity_on_disk` answers for a file it could not look at for a passing reason: never taken as "proves
+#: nothing", so a complete segment whose row a crash left reserved is never abandoned because it was busy at that moment.
+_UNDECIDED: Any = object()
+_PASSING = frozenset({"files_busy", "in_use", "locked"})
+
+
+def _identity_on_disk(seg: Segment | None, key: str | None) -> Any:
+    """The identity ``seg``'s file records, read by the checked opener; None when it proves nothing; :data:`_UNDECIDED`
+    when the file could not be looked at for a passing reason (R871: a restore or an encrypt holds the files, another
+    program holds a lock, the corpus is locked)."""
     if seg is None:
         return None
     try:
         con = segment_open.open_segment(seg, key=key)
-    except (SegmentUnavailable, SegmentError):
+    except SegmentUnavailable as exc:
+        return _UNDECIDED if exc.reason in _PASSING else None
+    except SegmentError:
         return None
     try:
         return segment_identity(con)
