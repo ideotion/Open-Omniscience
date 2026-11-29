@@ -50,6 +50,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from sqlalchemy import event, func
+from sqlalchemy.engine import Engine
 from sqlalchemy.pool import Pool
 
 _LOCK = threading.Lock()
@@ -129,23 +130,12 @@ def _on_checkin(dbapi_connection, connection_record) -> None:  # pragma: no cove
         return
 
 
-_REGISTERED = False
-
-
-def register() -> None:
-    """Attach the two listeners (idempotent). Called at import."""
-    global _REGISTERED
-    if _REGISTERED:
-        return
-    from sqlalchemy.engine import Engine
-
-    event.listen(Engine, "before_cursor_execute", _note_write)
-    event.listen(Engine, "commit", _on_commit)
-    event.listen(Pool, "checkin", _on_checkin)
-    _REGISTERED = True
-
-
-register()
+# The three listeners go on the Engine and Pool CLASSES here, at import, never from a function at runtime (rows 468/469:
+# SQLAlchemy walks its listener deques unlocked, so a registration while another thread dispatches fails that thread).
+# src.database.session imports this module before it builds any engine, as it does src.analytics.reindex_cache.
+event.listen(Engine, "before_cursor_execute", _note_write)
+event.listen(Engine, "commit", _on_commit)
+event.listen(Pool, "checkin", _on_checkin)
 
 
 def forget() -> None:
