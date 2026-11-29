@@ -5244,9 +5244,21 @@
           : nL === 1 ? tfp("Will remove {n} desktop launcher.", { n: fmtNum(1, 0) })
             : tfp("Will remove {n} desktop launchers.", { n: fmtNum(nL, 0) })),
       ];
-      if (p.app_folder) lines.push(withPath("Will delete the app folder {path}.", p.app_folder));
+      if (p.app_folder && p.app_folder_kept) {   // row 524 (R867 c): no folder handle can remove the rest around the data
+        lines.push(`<strong>${withPath("The app folder {path} is kept: your data is inside it, and this system cannot delete the rest of it safely.", p.app_folder)}</strong>`);
+      } else if (p.app_folder) lines.push(withPath("Will delete the app folder {path}.", p.app_folder));
       if (p.wipe_data_dir) lines.push(`<strong>${withPath("Will overwrite and delete your data and keys at {path}.", p.wipe_data_dir)}</strong>`);
-      if (!p.wipe_data_dir && p.data_dir) lines.push(withPath("Your data at {path} is kept.", p.data_dir));
+      // Row 524 (R867): a data folder or columnar store inside the app folder is kept, and the line says where, before confirming.
+      const inside = Array.isArray(p.kept_inside) && !p.app_folder_kept ? p.kept_inside : [];
+      const dataInside = inside.some((k) => k.what === "data");
+      if (!p.wipe_data_dir && p.data_dir && !dataInside) lines.push(withPath("Your data at {path} is kept.", p.data_dir));
+      for (const k of inside) {
+        lines.push(`<strong>${withPath(k.wiped
+          ? "The folder {path} inside the app folder is kept after the wipe, with anything in it the app did not write: the rest of the app folder is deleted around it."
+          : k.what === "store"
+          ? "Your columnar store at {path} is inside the app folder and is kept: the rest of the app folder is deleted around it."
+          : "Your data at {path} is inside the app folder and is kept: the rest of the app folder is deleted around it.", k.path)}</strong>`);
+      }
       let html = lines.join(" ");
       if (p.wipe_data_dir && Array.isArray(p.overwrite_limit_parts)) {
         html += ` <span class="muted">${esc(p.overwrite_limit_parts.map((x) => tfp(x.i18n, x.vars || {})).join(" "))}</span>`;
