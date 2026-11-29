@@ -96,27 +96,23 @@ def entry_counts(tally: dict) -> list[int]:
     return [counts[k] for k in ENTRY_OUTCOMES]
 
 
-#: Row 526 (R869): the entry outcomes that are NOT a fetch of the entry: a deferral (nothing asked), a duplicate (found stored
-#: before any request), an off-site entry (never asked for) and a robots refusal or unreadable robots.txt (the page itself was
-#: never asked for). A pass whose outcomes are only these, with at least one deferral, is a deferral-only pass.
-_NOT_FETCHED = frozenset({"deferred", "duplicate", "off_site", "robots"})
-
-
-def is_deferral_only(counts: Sequence[int | None]) -> bool:
-    """Whether one pass's entry counts (:data:`ENTRY_OUTCOMES` order) were deferrals only: at least one Crawl-delay deferral
-    and no entry fetched or stored. Pure."""
+def is_deferral_pass(counts: Sequence[int | None]) -> bool:
+    """Whether one pass's entry counts (:data:`ENTRY_OUTCOMES` order) held a deferral and got nothing new (row 526): at least one
+    Crawl-delay deferral, nothing stored and no store error of our own. An entry the host answered with a failure (a 404, a
+    page that is not an article) does not break it: a failure that repeats every pass would otherwise keep the quiet back-off
+    from ever advancing while a deferral keeps the validators. Pure."""
     by = dict(zip(ENTRY_OUTCOMES, counts, strict=False))
-    return bool(by.get("deferred")) and not any(n for k, n in by.items() if k not in _NOT_FETCHED)
+    return bool(by.get("deferred")) and not by.get("stored") and not by.get("store_error")
 
 
-def trailing_deferral_only(raw: Any) -> int:
-    """How many of the newest recorded passes in a row were READ with deferral-only entries (row 526); ``0`` when the newest
-    was not, or nothing readable is stored. Pure."""
+def trailing_deferral_passes(raw: Any) -> int:
+    """How many of the newest recorded passes in a row were READ as :func:`is_deferral_pass` passes (row 526); ``0`` when the
+    newest was not, or nothing readable is stored. Pure."""
     passes = parse(raw) or []
     read = FEED_OUTCOMES.index("read")
     n = 0
     for p in reversed(passes):
-        if p[0] != read or not is_deferral_only(p[1:]):
+        if p[0] != read or not is_deferral_pass(p[1:]):
             break
         n += 1
     return n

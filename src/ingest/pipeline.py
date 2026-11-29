@@ -928,12 +928,12 @@ def ingest_source(
         _update_feed_backoff(session, source.id, reset=False)
     elif deferred_entries:
         # Crawl-delay deferrals and no answer missing (R869): the feed is not quiet, so the de-churn count does not advance, and the
-        # host's own Crawl-delay (persisted by the fetcher) still paces every entry. Not rushed either: once DEFERRAL_ONLY_PASSES
-        # passes in a row fetched nothing but deferrals (this one included), the quiet back-off advances again, so a host whose
-        # Crawl-delay outlasts every pass is not re-read in full more often than before. The kept validators still bring the entries
-        # once the host lets us; any entry fetched or stored breaks the run.
-        if outcome_history.is_deferral_only(outcome_history.entry_counts(tally)) and (
-            _trailing_deferral_only(session, source.id) + 1 >= DEFERRAL_ONLY_PASSES
+        # host's own Crawl-delay (persisted by the fetcher) still paces every entry. Not rushed either: once DEFERRAL_PASSES
+        # passes in a row deferred an entry and stored nothing (this one included), the quiet back-off advances again, so a host whose
+        # Crawl-delay outlasts every pass is not re-read in full more often than before, even beside an entry that fails the same way
+        # every pass (a 404). The kept validators still bring the entries once the host lets us; an entry stored breaks the run.
+        if outcome_history.is_deferral_pass(outcome_history.entry_counts(tally)) and (
+            _trailing_deferral_passes(session, source.id) + 1 >= DEFERRAL_PASSES
         ):
             _update_feed_backoff(session, source.id, reset=False)
     else:
@@ -1112,18 +1112,18 @@ _ROBOTS_UNREACHABLE = "could not be determined (unreachable)"
 _ENTRY_NO_ANSWER_REASONS = frozenset({"dns", "connect"})
 
 
-#: Row 526 (R869): consecutive deferral-only passes after which the quiet back-off advances again.
-DEFERRAL_ONLY_PASSES = 3
+#: Row 526 (R869): consecutive passes that deferred an entry and stored nothing, after which the quiet back-off advances again.
+DEFERRAL_PASSES = 3
 #: Row 526: consecutive passes with entries that got no answer for which the feed's old validators are kept.
 HELD_NO_ANSWER_PASSES = 3
 
 
-def _trailing_deferral_only(session: Session, source_id: int) -> int:
-    """The feed's recorded run of deferral-only passes before this one (:func:`outcome_history.trailing_deferral_only`).
+def _trailing_deferral_passes(session: Session, source_id: int) -> int:
+    """The feed's recorded run of deferral passes before this one (:func:`outcome_history.trailing_deferral_passes`).
     Best-effort: an unreadable row reads as 0, which leaves the back-off as it was."""
     try:
         state = session.get(FeedFetchState, source_id)
-        return outcome_history.trailing_deferral_only(state.recent_outcomes) if state is not None else 0
+        return outcome_history.trailing_deferral_passes(state.recent_outcomes) if state is not None else 0
     except Exception as exc:  # noqa: BLE001 - bookkeeping is auxiliary, never fatal
         log_failure(logging.getLogger(__name__), "reading the feed's deferral run failed", exc, level=logging.DEBUG)
         return 0

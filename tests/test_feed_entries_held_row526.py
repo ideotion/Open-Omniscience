@@ -291,7 +291,7 @@ def _deferral_pass(db, src):
                                                    etag='"new"'))
 
 
-def test_three_deferral_only_passes_in_a_row_advance_the_quiet_backoff(db):
+def test_three_deferral_passes_in_a_row_advance_the_quiet_backoff(db):
     from src.ingest import outcome_history
 
     src = _source(db, unchanged=0)
@@ -313,25 +313,22 @@ def test_three_deferral_only_passes_in_a_row_advance_the_quiet_backoff(db):
     assert outcome_history.main_outcome(_state(db, src).recent_outcomes) == "deferred"
 
 
-def test_an_entry_stored_or_fetched_breaks_the_deferral_run(db):
-    """A pass that fetched an entry (here a 404) is not deferral-only: the run starts again, and two more deferral-only passes
-    leave the back-off where it was."""
+def test_a_404_beside_a_deferral_every_pass_does_not_keep_the_feed_from_slowing(db):
+    """A deferral and an entry the host answers 404 every pass (final review of 42431613d): the deferral keeps the validators,
+    and the 404 must not keep the quiet back-off frozen with them, or the feed is read in full at full cadence for as long as both
+    stay in it. The third such pass advances it, as with deferrals alone."""
     src = _source(db, unchanged=0)
-    _deferral_pass(db, src)
-    _deferral_pass(db, src)
-    st = _state(db, src)
-    st.skip_until = None
-    db.commit()
-    ingest_source(db, src, fetcher=_Fetcher({"https://feed.example/a": _deferred, "https://feed.example/b": _http_404},
-                                            etag='"new"'))
-    _deferral_pass(db, src)
-    _deferral_pass(db, src)
-    assert _state(db, src).consecutive_unchanged == 0
-    _deferral_pass(db, src)
-    assert _state(db, src).consecutive_unchanged == 1
+    entries = {"https://feed.example/a": _deferred, "https://feed.example/b": _http_404}
+    for n in range(4):
+        st = _state(db, src)
+        st.skip_until = None
+        db.commit()
+        ingest_source(db, src, fetcher=_Fetcher(entries, etag='"new"'))
+        assert _state(db, src).consecutive_unchanged == max(0, n - 1)
+    assert _state(db, src).etag == '"old"'
 
 
-def test_trailing_deferral_only_counts_only_the_newest_run():
+def test_trailing_deferral_passes_counts_only_the_newest_run():
     from src.ingest import outcome_history as oh
 
     deferred = [0] * len(oh.ENTRY_OUTCOMES)
@@ -342,9 +339,18 @@ def test_trailing_deferral_only_counts_only_the_newest_run():
     raw = oh.appended(raw, "read", stored)
     raw = oh.appended(raw, "read", deferred)
     raw = oh.appended(raw, "read", deferred)
-    assert oh.trailing_deferral_only(raw) == 2
-    assert oh.trailing_deferral_only(oh.appended(raw, "not_modified")) == 0
-    assert oh.trailing_deferral_only(None) == 0
+    assert oh.trailing_deferral_passes(raw) == 2
+    assert oh.trailing_deferral_passes(oh.appended(raw, "not_modified")) == 0
+    assert oh.trailing_deferral_passes(None) == 0
+    # A host-answered failure beside the deferral keeps the pass in the run; a store error of our own ends it, as a store does.
+    failed = list(deferred)
+    failed[oh.ENTRY_OUTCOMES.index("http_4xx")] = 1
+    failed[oh.ENTRY_OUTCOMES.index("non_article")] = 1
+    assert oh.trailing_deferral_passes(oh.appended(raw, "read", failed)) == 3
+    store_error = list(deferred)
+    store_error[oh.ENTRY_OUTCOMES.index("store_error")] = 1
+    assert oh.trailing_deferral_passes(oh.appended(raw, "read", store_error)) == 0
+    assert not oh.is_deferral_pass([0] * len(oh.ENTRY_OUTCOMES))
 
 
 def _tls_refused(url: str) -> FetchFailed:
@@ -420,7 +426,7 @@ def test_a_feed_with_a_repeating_refusal_still_holds_a_new_no_answer(db):
 
 
 def test_a_robots_refused_entry_does_not_keep_a_deferral_run_from_counting(db):
-    """Deferrals plus a robots refusal: the refused page was never asked for, so the pass is still deferral-only and the third
+    """Deferrals plus a robots refusal: the refused page was never asked for, so the pass is still a deferral pass and the third
     such pass advances the quiet back-off."""
     src = _source(db, unchanged=0)
     entries = {"https://feed.example/a": _deferred, "https://feed.example/b": _robots_refused}
