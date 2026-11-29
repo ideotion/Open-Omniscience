@@ -349,3 +349,52 @@ def test_every_sources_endpoint_shows_a_pending_source_s_count_as_not_read(data,
     assert rows[8]["count_basis"] != "not_read"
     one = source_management.get_source(request, 7, db=session)
     assert (one["article_count"], one["count_basis"]) == (None, "not_read")
+
+
+def _index_follows_rows(path: Path) -> tuple[set[int], set[int]]:
+    """(article ids, ids the search index holds a document for) of one file: equal when the index is in step (row 541)."""
+    con = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+    try:
+        arts = {r[0] for r in con.execute("SELECT id FROM articles")}
+        docs = {r[0] for r in con.execute("SELECT id FROM article_fts_docsize")}
+    finally:
+        con.close()
+    return arts, docs
+
+
+def test_a_segment_source_delete_takes_each_deleted_articles_index_entry_with_it(data, session, shared):
+    """Row 541 (R875, the coordinator's condition): the delete removes the index entry in the transaction that removes the
+    row, in every segment file, so the search gate never meets an entry whose row is gone after a delete."""
+    _two_segments(shared)
+    from src.database.source_manager import SourceManager
+
+    for n in (1, 2):
+        arts, docs = _index_follows_rows(_seg_file(data, n))
+        assert arts == docs and arts, n
+    assert SourceManager(session=session).delete_source(7) is True
+    for n in (1, 2):
+        arts, docs = _index_follows_rows(_seg_file(data, n))
+        assert arts == docs, (n, docs - arts)
+
+
+def test_a_pending_segment_delete_finished_later_leaves_no_index_entry_behind(data, session, shared, monkeypatch):
+    _two_segments(shared)
+    assert segment_delete.refresh_run_token(session)
+    real = segment_delete._delete_in_segment
+
+    def segment_2_fails(seg, con, source_id, g=0):
+        if seg.seg_no == 2:
+            raise OSError("the disk went away")
+        return real(seg, con, source_id, g)
+
+    monkeypatch.setattr(segment_delete, "_delete_in_segment", segment_2_fails)
+    with pytest.raises(segment_delete.SourceDeletePending):
+        segment_delete.delete_source_everywhere(session, 7, adopt=True)
+    for n in (1, 2):  # one segment done, one untouched: each file's index in step with its own rows meanwhile
+        arts, docs = _index_follows_rows(_seg_file(data, n))
+        assert arts == docs, (n, docs - arts)
+    monkeypatch.setattr(segment_delete, "_delete_in_segment", real)
+    assert segment_delete.finish_pending(session)["finished"] == 1
+    for n in (1, 2):
+        arts, docs = _index_follows_rows(_seg_file(data, n))
+        assert arts == docs and not any(_rows(data, n, 7)), (n, docs - arts)
