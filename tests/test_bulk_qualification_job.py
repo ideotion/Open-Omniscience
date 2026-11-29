@@ -546,3 +546,47 @@ def test_the_new_frames_are_keyed_in_every_language():
             assert d.get(k), (p.name, k)
             for slot in ("{n}",) if k.startswith("stopped") else ("{qualified}", "{not_enough}"):
                 assert slot in d[k], (p.name, k)
+
+
+def test_a_finished_run_counts_not_enough_data_with_its_undated_part(db, scope, monkeypatch):
+    """Row 494 (the final read's two open paths): a run that ENDS with nothing left to judge carries the not-enough-data
+    phrase too, and the plural phrase with undated sources passes {m} beside {n}."""
+    _add_unqualified(db, 3)
+    calls = {"n": 0}
+
+    def _one_batch_then_empty(db, fetcher, per_pass, now, **_kw):
+        calls["n"] += 1
+        if calls["n"] > 1:
+            return {"enabled": True, "evaluated": 0, "qualified": 0, "disqualified": 0, "no_evidence": 0}
+        return {"enabled": True, "evaluated": 3, "qualified": 1, "disqualified": 0, "no_evidence": 0,
+                "not_enough_data": 2, "not_enough_data_undated": 1}
+
+    monkeypatch.setattr("src.catalog.qualify_job.qualification_pass", _one_batch_then_empty)
+    ctx = _Ctx()
+    out = run_bulk_qualification(ctx, batch_size=5, fetcher=object(), session_factory=scope, sleep_s=0.0)
+    assert out["complete"] is True
+    last = ctx.progress[-1]["detail"]
+    assert last.i18n == "finished: nothing left to judge ({qualified} · {disqualified} · {no_evidence} · {not_enough})"
+    assert last.vars["not_enough"] == {
+        "i18n": "{n} sources with not enough data yet ({m} of them have no dated articles)",
+        "vars": {"n": 2, "m": 1},
+    }
+    assert "2 not enough data yet" in last
+
+
+def test_a_finished_run_without_not_enough_data_keeps_the_old_frame(db, scope, monkeypatch):
+    _add_unqualified(db, 3)
+    calls = {"n": 0}
+
+    def _one_batch_then_empty(db, fetcher, per_pass, now, **_kw):
+        calls["n"] += 1
+        if calls["n"] > 1:
+            return {"enabled": True, "evaluated": 0, "qualified": 0, "disqualified": 0, "no_evidence": 0}
+        return {"enabled": True, "evaluated": 3, "qualified": 2, "disqualified": 1, "no_evidence": 0}
+
+    monkeypatch.setattr("src.catalog.qualify_job.qualification_pass", _one_batch_then_empty)
+    ctx = _Ctx()
+    run_bulk_qualification(ctx, batch_size=5, fetcher=object(), session_factory=scope, sleep_s=0.0)
+    last = ctx.progress[-1]["detail"]
+    assert last.i18n == "finished: nothing left to judge ({qualified} · {disqualified} · {no_evidence})"
+    assert "not_enough" not in last.vars

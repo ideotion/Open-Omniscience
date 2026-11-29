@@ -1,0 +1,2 @@
+date,area,item,status,refs,key_paths,summary
+2026-11-29,home/hazards,"GDACS strip time read as UTC (row 500, R863)",SHIPPED,PR #2470,src/static/app-home.js;src/static/app-core.js;tests/server_time_node_test.js,Zone-less GDACS times on the Home strip are read as UTC (GDACS RSS labels dates GMT); explicit zones kept; hover states the assumption and source; x12.

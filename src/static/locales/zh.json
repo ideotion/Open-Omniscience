@@ -2472,6 +2472,7 @@
   "G20": "二十国集团",
   "G7": "七国集团",
   "GB in total": "总计 GB",
+  "GDACS gives this time with no time zone. It is read as UTC, because GDACS's own RSS feed (gdacs.org/xml/rss_7d.xml) labels its dates GMT.": "GDACS 给出的这个时间没有时区。它按 UTC 读取，因为 GDACS 自己的 RSS 源（gdacs.org/xml/rss_7d.xml）将其日期标为 GMT。",
   "GDP": "GDP",
   "GDP (current US$)": "GDP（现价美元）",
   "GDP growth (annual %)": "GDP 增长率（年度 %）",

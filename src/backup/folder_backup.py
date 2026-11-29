@@ -1372,6 +1372,8 @@ def restore_folder_backup(
     # R784: categories whose LIVE folder cannot take a restore on this computer, with one fixed reason.
     refused_targets: dict[str, str] = {}
     corrupt: list[dict] = []
+    # Row 497 (R861): EVERY checksum refusal is counted; only the named list is capped.
+    corrupt_total = 0
     # R778: what could not be READ. Counted and named like ``corrupt``, and the restore goes on.
     unread: list[dict] = []
     unread_total = 0
@@ -1536,6 +1538,7 @@ def restore_folder_backup(
                 break
             if h is not None and h.hexdigest() != want:
                 dst.unlink(missing_ok=True)
+                corrupt_total += 1
                 if len(corrupt) < _PROBLEM_CAP:
                     corrupt.append({"category": cat, "rel": _shown(rel.as_posix())})
                 continue
@@ -1563,8 +1566,9 @@ def restore_folder_backup(
         "refused_dest_links": refused_dest_links,
         # A member link was never written by a backup, but its place in the restore is still empty:
         # any link refusal means the restore did not bring back everything the folder showed.
+        # Row 497 (R861, R778): a file refused for its checksum was not restored either, so it makes the restore incomplete.
         "incomplete": bool(refused_categories or refused_targets or refused_dest_links or refused_symlinks or unread_total or unread_folders
-                           or refused_layout),
+                           or refused_layout or corrupt_total),
         # R777: files in the model-cache folder outside the shape the backup writes there (hidden names,
         # anything outside hub/models--*/refs|snapshots). Never placed in the Hugging Face home.
         "refused_layout": refused_layout,
@@ -1578,7 +1582,8 @@ def restore_folder_backup(
         # A file whose bytes did not match the checksum this backup recorded for it. NOT
         # restored: the copy is removed again, so the live data directory never receives
         # it. Named, so the operator can re-download exactly those.
-        "corrupt_refused": len(corrupt),
+        # Row 497 (R861): the true count, past the named list's cap (``corrupt`` holds at most _PROBLEM_CAP names).
+        "corrupt_refused": corrupt_total,
         "corrupt": corrupt,
         # Restored, but with no recorded checksum to check against (a pre-2026-09-07
         # backup, or a manifest that could not be read). A gap, published as a gap:
@@ -1908,6 +1913,9 @@ def verify_folder_backup(
         "unreadable": 0,
     }
     problems: list[dict] = []
+    # Row 497 (R861): how many problems of the LISTED kinds there were, so "N more not shown" counts only what was cut from
+    # the list; malformed entries and a bad signature are never listed and are reported on their own.
+    listable = 0
     checked = checksummed = 0
     stopped = False
     implicated: set[tuple[str, str]] = set()
@@ -1928,8 +1936,10 @@ def verify_folder_backup(
                 implicated.add((category, link))
         summary[status] += 1
         checked += 1
-        if status not in ("ok", "size_only") and len(problems) < _PROBLEM_CAP:
-            problems.append({"category": category, "rel": rel, "status": status, **detail})
+        if status not in ("ok", "size_only"):
+            listable += 1
+            if len(problems) < _PROBLEM_CAP:
+                problems.append({"category": category, "rel": rel, "status": status, **detail})
         if progress_cb is not None:
             progress_cb({"files_total": total, "files_done": checked, "checksummed": checksummed})
 
@@ -1949,6 +1959,7 @@ def verify_folder_backup(
                 if (category, link) in implicated:
                     continue
                 summary["link_not_checked"] += 1
+                listable += 1
                 if len(problems) < _PROBLEM_CAP:
                     problems.append({"category": category, "rel": link, "status": "link_not_checked",
                                      **said("why", "a link, not in the manifest")})
@@ -1976,7 +1987,9 @@ def verify_folder_backup(
             "files_checksummed": checksummed,
             "summary": summary,
             "problems": problems,
-            "problems_truncated": max(0, failures - len(problems)),
+            "problems_truncated": listable - len(problems),
+            # Row 497 (R861): the failures that are not files and so never appear in ``problems``.
+            "unlisted_failures": {"malformed_entries": malformed, "bad_signature": 1 if sig_state == "bad-signature" else 0},
             **(
                 said(
                     "links",
