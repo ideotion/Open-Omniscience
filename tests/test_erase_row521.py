@@ -144,7 +144,41 @@ def test_the_first_surviving_interpreter_that_walks_by_handle_is_chosen(tmp_path
         p.write_text("")
     monkeypatch.setattr(u, "_python_candidates", lambda: [str(in_venv), str(old), str(good)])
     monkeypatch.setattr(u, "_walks_by_handle", lambda c: c != str(old))
-    assert u._watcher_python({"venv": str(tmp_path / "venv")}) == str(good)
+    assert u._watcher_python({"venv": str(tmp_path / "venv")}) == os.path.realpath(good)
+
+
+def test_with_none_that_walks_by_handle_one_that_survives_is_kept(tmp_path, monkeypatch):
+    import src.safety.uninstall as u
+
+    if os.name != "posix":
+        pytest.skip("POSIX only")
+    venv = tmp_path / "venv" / "bin"
+    venv.mkdir(parents=True)
+    in_venv, old = venv / "python3", tmp_path / "old-python3"
+    for p in (in_venv, old):
+        p.write_text("")
+    monkeypatch.setattr(u, "_python_candidates", lambda: [str(in_venv), str(old)])
+    monkeypatch.setattr(u, "_walks_by_handle", lambda c: False)
+    monkeypatch.setattr(u, "_system_python", lambda: str(in_venv))   # the system choice would be removed with the venv
+    assert u._watcher_python({"venv": str(tmp_path / "venv")}) == os.path.realpath(old)
+
+
+def test_a_link_into_a_removed_folder_is_never_chosen(tmp_path, monkeypatch):
+    import src.safety.uninstall as u
+
+    if os.name != "posix":
+        pytest.skip("POSIX only")
+    app = tmp_path / "app"
+    app.mkdir()
+    inside = app / "python3"
+    inside.write_text("")
+    link = tmp_path / "python3-link"
+    os.symlink(inside, link)
+    good = tmp_path / "good"
+    good.write_text("")
+    monkeypatch.setattr(u, "_python_candidates", lambda: [str(link), str(good)])
+    monkeypatch.setattr(u, "_walks_by_handle", lambda c: True)
+    assert u._watcher_python({"app_folder": str(app)}) == os.path.realpath(good)
 
 
 def test_with_no_interpreter_that_walks_by_handle_the_system_one_is_kept(tmp_path, monkeypatch):
@@ -152,6 +186,7 @@ def test_with_no_interpreter_that_walks_by_handle_the_system_one_is_kept(tmp_pat
 
     monkeypatch.setattr(u, "_walks_by_handle", lambda c: False)
     monkeypatch.setattr(u, "_system_python", lambda: "/the/system/python3")
+    monkeypatch.setattr(u, "_python_candidates", lambda: [])   # nothing else outlives the uninstall either
     assert u._watcher_python({}) == "/the/system/python3"
 
 
@@ -181,14 +216,123 @@ _os.fsync = _fsync
 
 
 @pytest.mark.skipif(not os.path.isdir("/proc/self/fd"), reason="names an open file through /proc (Linux)")
-def test_a_folder_swapped_for_a_real_folder_after_the_overwrite_never_loses_another_file(tmp_path):
+@pytest.mark.parametrize("broad", [False, True], ids=["whole-folder", "app-only"])
+def test_a_folder_swapped_for_a_real_folder_after_the_overwrite_never_loses_another_file(tmp_path, broad):
+    """Security reads of row 521 (B2): neither the file's removal nor the later removal of its folder takes the other file."""
+    from src.safety.uninstall import _app_only
+
     data = tmp_path / "oo-data"
-    (data / "sub").mkdir(parents=True)
-    (data / "sub" / "a.bin").write_bytes(b"a" * 100)
-    text = _watch(tmp_path, {"wipe_data_dir": str(data), "app_only": None}, _SWAP_AFTER_WRITE)
-    if (data / "sub").exists():
-        assert (data / "sub" / "a.bin").read_bytes() == b"DECOY" * 20, text
+    (data / "annotations" / "sub").mkdir(parents=True)
+    (data / "annotations" / "sub" / "a.bin").write_bytes(b"a" * 100)
+    prelude = _SWAP_AFTER_WRITE.replace('"/sub/a.bin"', '"/annotations/sub/a.bin"')
+    plan = {"wipe_data_dir": str(data)}
+    if broad:
+        plan["app_only"] = _app_only({"broad": True, "reason": "a test folder"})
+    text = _watch(tmp_path, plan, prelude)
+    assert (data / "annotations" / "sub" / "a.bin").read_bytes() == b"DECOY" * 20, text
     assert "THE ERASE MAY BE INCOMPLETE" in text, text
+
+
+_SWAP_BASE_LATE = """
+import os as _os
+_fs = _os.fsync
+def _fsync(fd):
+    r = _fs(fd)
+    try: name = _os.readlink("/proc/self/fd/%d" % fd)
+    except OSError: name = ""
+    if name.endswith("/last.bin"):   # after the last overwrite, another real folder is put under the data folder's name
+        d = _os.path.dirname(name)
+        _os.rename(d, d + ".moved"); _os.mkdir(d)
+        with open(_os.path.join(d, "FOREIGN.txt"), "w") as f: f.write("the operator's")
+    return r
+_os.fsync = _fsync
+"""
+
+
+@pytest.mark.skipif(not os.path.isdir("/proc/self/fd"), reason="names an open file through /proc (Linux)")
+def test_a_data_folder_swapped_before_its_removal_is_never_removed(tmp_path):
+    """Security reads of row 521 (B1): the data folder is removed only while its name still leads to the folder held."""
+    data = tmp_path / "oo-data"
+    data.mkdir()
+    (data / "last.bin").write_bytes(b"L" * 100)
+    text = _watch(tmp_path, {"wipe_data_dir": str(data), "base_idents": {str(data): _ident(data)}}, _SWAP_BASE_LATE)
+    assert (data / "FOREIGN.txt").read_text() == "the operator's", text
+    assert "is not the folder the uninstall was planned for" in text and "MAY BE INCOMPLETE" in text.splitlines()[-2], text
+
+
+_SWAP_BEFORE_WALK = """
+import os as _os
+_w = _os.walk
+_done = []
+def _walk(top, *a, **k):
+    if not _done and _os.path.basename(top) == "oo-data":   # after the first look, before anything is reached
+        _done.append(1)
+        _os.rename(top, top + ".moved"); _os.mkdir(top)
+        with open(_os.path.join(top, "FOREIGN.txt"), "w") as f: f.write("the operator's")
+    return _w(top, *a, **k)
+_os.walk = _walk
+"""
+
+
+@posix_only
+def test_a_data_folder_swapped_after_the_first_look_is_never_entered(tmp_path):
+    """Security reads of row 521 (S5): the held handle's own check, past the top one."""
+    data = tmp_path / "oo-data"
+    data.mkdir()
+    (data / "a.bin").write_bytes(b"A" * 100)
+    text = _watch(tmp_path, {"wipe_data_dir": str(data), "base_idents": {str(data): _ident(data)}}, _SWAP_BEFORE_WALK)
+    assert (data / "FOREIGN.txt").read_text() == "the operator's", text
+    assert (tmp_path / "oo-data.moved" / "a.bin").read_bytes() == b"A" * 100, text
+    assert "is not the folder the uninstall was planned for" in text, text
+    assert "wiped data" not in text or "MAY BE INCOMPLETE" in text, text
+
+
+def test_a_folder_that_could_not_be_pinned_is_never_wiped(tmp_path):
+    data = tmp_path / "oo-data"
+    data.mkdir()
+    (data / "a.bin").write_bytes(b"A" * 100)
+    text = _watch(tmp_path, {"wipe_data_dir": str(data), "base_idents": {str(data): None}})
+    assert (data / "a.bin").read_bytes() == b"A" * 100, text
+    assert "could not be looked at when the uninstall started" in text, text
+
+
+def test_a_data_folder_left_inside_the_app_folder_keeps_the_app_folder(tmp_path):
+    """Security reads of row 521: a source checkout keeps its data in the app folder; a data folder the erase left is never
+    removed by path with the app folder."""
+    app = tmp_path / "app"
+    data = app / "data"
+    data.mkdir(parents=True)
+    (data / "a.bin").write_bytes(b"A" * 100)
+    text = _watch(tmp_path, {"wipe_data_dir": str(data), "app_folder": str(app), "base_idents": {str(data): _other_ident(data)}})
+    assert (data / "a.bin").read_bytes() == b"A" * 100, text
+    assert "app folder KEPT" in text, text
+
+
+def test_a_wiped_data_folder_inside_the_app_folder_goes_with_it(tmp_path):
+    app = tmp_path / "app"
+    data = app / "data"
+    data.mkdir(parents=True)
+    (data / "a.bin").write_bytes(b"A" * 100)
+    text = _watch(tmp_path, {"wipe_data_dir": str(data), "app_folder": str(app), "base_idents": {str(data): _ident(data)}})
+    assert not app.exists(), text
+    assert "removed app folder" in text, text
+
+
+_SMALL_DISK = """
+import shutil as _sh, collections as _c
+_U = _c.namedtuple("usage", "total used free")
+_sh.disk_usage = lambda p: _U(1 << 30, 0, (64 << 20) + 300000)   # 300 kB above the reserve
+"""
+
+
+def test_the_free_space_scrub_is_made_inside_the_data_folder_and_removed(tmp_path):
+    data = tmp_path / "oo-data"
+    data.mkdir()
+    (data / "a.bin").write_bytes(b"A" * 100)
+    text = _watch(tmp_path, {"wipe_data_dir": str(data), "passes": 1}, _SMALL_DISK)
+    assert not data.exists(), text
+    assert not list(tmp_path.glob("**/.oo_scrub_*")), text
+    assert "free disk space overwritten" in text, text
 
 
 @posix_only
@@ -202,3 +346,5 @@ def test_a_plaintext_main_database_with_another_name_is_left_with_its_reason(tmp
     assert (tmp_path / "elsewhere.db").read_bytes().startswith(b"SQLite format 3\x00"), text
     assert "left the main database of" in text and "stored unencrypted" in text, text
     assert "THE ERASE IS NOT COMPLETE" in text and "refused" not in text, text
+    last = [ln for ln in text.splitlines() if "wiped data" in ln][-1]
+    assert "THE ERASE MAY BE INCOMPLETE" in last, text   # the last line never reads clean (security reads of row 521)
