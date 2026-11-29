@@ -278,7 +278,8 @@ def _recent_block() -> dict[str, Any]:
 
     return {
         "note": f"what the feed's last {OUTCOME_PASSES} checked passes did, summed; null = no pass recorded yet (or a value "
-                "this version cannot read). feed_* count passes by how the feed answered; the rest count its entries",
+                "this version cannot read). feed_* count passes by how the feed answered; the rest count its entries. off_site (row 483) "
+                "is summed over the off_site_passes passes that recorded it; null = no pass in the window recorded it",
         "columns": summary_columns(),
         "method": METHOD,
     }

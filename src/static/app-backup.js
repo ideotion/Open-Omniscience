@@ -408,6 +408,8 @@
       const files = (n) => (n === 1 ? tf("{n} file", { n: fmtNum(n, 0) }) : tf("{n} files", { n: fmtNum(n, 0) }));
       {
         const c = inv.corpus || {}, b = c.breakdown || {};
+        // An older server sent only the row total; it is shown as before rather than as 0.
+        const srcN = (typeof b.sources_counted === "number") ? b.sources_counted : (b.sources || 0);
         // "Everything" is the default: a present category (count > 0) is CHECKED so a
         // backup includes the whole corpus + wiki + maps + models unless the user
         // unticks one (field ask 2026-07-02). Absent categories are disabled.
@@ -459,9 +461,13 @@
         // asks for a passphrase when the corpus is among them, so a corpus-less export
         // restores exactly as it is written.
         box.innerHTML =
-          `<label class="switch" style="margin:0"><input type="checkbox" id="ux-c-corpus" checked> ${esc(t("Corpus"))} <span class="muted">${esc(tf("({text})", { text: [
+          `<label class="switch" style="margin:0"><input type="checkbox" id="ux-c-corpus" checked> ${esc(t("Corpus"))} <span class="muted"${b.candidates_not_checked > 0 ? ` title="${esc(t("A candidate is a site the app found or was given but has not checked yet. It is not collected from and is not counted as a source."))}"` : ""}>${esc(tf("({text})", { text: [
             b.articles === 1 ? tf("{n} article", { n: fmtNum(1, 0) }) : tf("{n} articles", { n: fmtNum(b.articles || 0, 0) }),
-            b.sources === 1 ? tf("{n} source", { n: fmtNum(1, 0) }) : tf("{n} sources", { n: fmtNum(b.sources || 0, 0) }),
+            // Row 479 (R773): the sources figure counts only what the app collected from or may collect from now;
+            // candidates not yet checked and the refused or switched-off rows are named apart (all are in the backup).
+            srcN === 1 ? tf("{n} source", { n: fmtNum(1, 0) }) : tf("{n} sources", { n: fmtNum(srcN, 0) }),
+            ...(b.candidates_not_checked > 0 ? [ooLabelText(t("candidates not yet checked"), fmtNum(b.candidates_not_checked, 0))] : []),
+            ...(b.sources_other > 0 ? [ooLabelText(t("refused or switched off, never collected from"), fmtNum(b.sources_other, 0))] : []),
             b.dates === 1 ? tf("{n} date", { n: fmtNum(1, 0) }) : tf("{n} dates", { n: fmtNum(b.dates || 0, 0) }),
             b.keywords === 1 ? tf("{n} keyword", { n: fmtNum(1, 0) }) : tf("{n} keywords", { n: fmtNum(b.keywords || 0, 0) }),
             humanBytes(c.bytes || 0),

@@ -94,6 +94,8 @@
       // prose, so the walker cannot reach them. It redraws from the payload it already
       // has and NEVER fetches, so a switch cannot re-run a search behind the reader.
       try { if (typeof _anRepaintXLang === "function") _anRepaintXLang(); } catch (_e) {}
+      // R826 stage 4c: the note above the analysis tabs (other parts of the corpus not covered yet). Never fetches.
+      try { if (typeof _anPaintPartsNote === "function") _anPaintPartsNote(); } catch (_e) {}
       // S05-01: the advanced search's caveats, chips and mode hovers are drawn by JS from
       // t() and the cached facets -- the same frozen-locale class. Never fetches.
       try { if (typeof _advRepaintCaveats === "function") _advRepaintCaveats(); } catch (_e) {}
