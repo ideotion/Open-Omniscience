@@ -84,12 +84,14 @@ def _run(text, language):
 def test_narrowing_changes_no_date_and_no_claimed_span(monkeypatch):
     """Forcing every name back into the alternation must change nothing.
 
-    This is the pre-P1 behaviour reconstructed in-process: with ``months_present``
+    This is the pre-P1 behaviour reconstructed in-process: with ``_months_from``
     reporting all 555, ``_narrowed`` rebuilds the full alternation, so any difference
     is the narrowing itself.
     """
     baseline = {}
-    monkeypatch.setattr(de, "months_present", lambda _text: frozenset(_MONTH_NAMES))
+    # Planted on _months_from, which _extract calls over the shared token pass (row 533 D2);
+    # a patch on the months_present wrapper would no longer reach it and the test would pass inert.
+    monkeypatch.setattr(de, "_months_from", lambda _lowered, _tokens: frozenset(_MONTH_NAMES))
     de._narrowed.cache_clear()
     for text in CORPUS:
         for lang in LANGS:
@@ -111,7 +113,9 @@ def test_the_differential_can_fail(monkeypatch):
     A scan that reports nothing retires every month pattern, so every named-month date
     disappears. If this test does not see that, the differential is inert.
     """
-    monkeypatch.setattr(de, "months_present", lambda _text: frozenset())
+    # _extract asks _months_from over the shared token pass (row 533 D2); months_present is
+    # the public wrapper of the same function, so the broken scan is planted there.
+    monkeypatch.setattr(de, "_months_from", lambda _lowered, _tokens: frozenset())
     de._narrowed.cache_clear()
     got = [c for text in CORPUS for c, _ in [_run(text, "en")] for c in c]
     monkeypatch.undo()

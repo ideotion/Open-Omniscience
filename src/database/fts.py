@@ -1729,6 +1729,7 @@ def search_ids(
     grammar: bool = True,
     near_default: int = NEAR_DEFAULT,
     exact: bool = False,
+    ranked: bool = True,
 ) -> list[int] | None:
     """Return article ids matching ``query``, ranked best-first (BM25F).
 
@@ -1765,6 +1766,9 @@ def search_ids(
     FTS part; it returns the matching ids newest first, since there is nothing to rank by.
     ``exact`` is Q610's toggle (see :func:`exact_where`); ``near_default`` the distance a
     ``NEAR`` without one takes.
+
+    ``ranked=False`` (R864 (2), row 509) leaves the order out: the SAME matches in no particular order, with no
+    bm25 score computed, for a caller that only COUNTS them. ``limit=-1`` is no limit (SQLite's own reading).
     """
     from src.database.fts_norm import query_variants
 
@@ -1787,7 +1791,7 @@ def search_ids(
                 expand=expand, near_default=near_default, exact=exact, neg=neg,
             )
     sql, bound = _ranked_sql(match, extra, params, weights=weights, exclude_quarantined=exclude_quarantined,
-                             limit=limit, with_score=False)
+                             limit=limit, with_score=False, ranked=ranked)
     rows = session.execute(text(sql), bound).fetchall()
     return [r[0] for r in rows]
 
@@ -1801,6 +1805,7 @@ def _ranked_sql(
     exclude_quarantined: bool,
     limit: int,
     with_score: bool,
+    ranked: bool = True,
 ) -> tuple[str, dict]:
     """The ranked index query :func:`search_ids` runs, as ``(sql, params)``: the SAME statement runs on the shared file and
     on each corpus segment (R826 stage 4c), whose ``articles`` and ``article_fts`` have the shared file's schema.
@@ -1818,9 +1823,13 @@ def _ranked_sql(
         + " FROM article_fts WHERE article_fts MATCH :q"
         + gate
         + (" AND " + extra if extra else "")
-        + " ORDER BY bm25(article_fts, :wt, :wb) LIMIT :lim"
+        + (" ORDER BY bm25(article_fts, :wt, :wb)" if ranked else "")
+        + " LIMIT :lim"
     )
-    return sql, {"q": match, "wt": wt, "wb": wb, "lim": limit, **params}
+    bound = {"q": match, "lim": limit, **params}
+    if ranked or with_score:
+        bound.update(wt=wt, wb=wb)
+    return sql, bound
 
 
 def _field_only_sql(
