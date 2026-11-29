@@ -1,6 +1,6 @@
 {
   "version": 3,
-  "digest": "66e77b3882fe3d7ec343ef2be18b2ac3508598d3115e3b8f240b15af3cca57c7",
+  "digest": "2f1998375c342b6081cc54384e95cfb7df67f7115277e8c76862c7da4522ffc0",
   "log": [
     {
       "version": 1,
@@ -187,6 +187,12 @@
       "digest": "66e77b3882fe3d7ec343ef2be18b2ac3508598d3115e3b8f240b15af3cca57c7",
       "kind": "same",
       "note": "Row 533 K3: the extraction stoplist and lemma keys are kept between articles. Both are pure functions of the same inputs; the kept stoplist is rebuilt whenever the ring exemptions, the union or the custom set change, and the lemma memo is keyed on the stoplist object. The output digest over a 3,000-article slice is unchanged."
+    },
+    {
+      "version": 3,
+      "digest": "2f1998375c342b6081cc54384e95cfb7df67f7115277e8c76862c7da4522ffc0",
+      "kind": "same",
+      "note": "Row 533 D2: the weekday and relative-word date scans are skipped when none of their names occurs in the scanned text, by a pre-check built from the same tables over the same lowered slice; a name a token pass cannot see takes a substring check. A skipped scan could not have produced a date, and the output digest over a 3,000-article slice is unchanged."
     }
   ]
 }

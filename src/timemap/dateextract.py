@@ -465,6 +465,20 @@ def _month_re(template: str, flags: int = re.I) -> re.Pattern:
     return rx
 
 
+def _scan_tokens(text: str) -> tuple[str, frozenset[str]]:
+    """``text`` lowered once, and the set of its word-runs under ``_TOKEN_RE``. Shared by
+    the month narrowing and the weekday / relative-word presence checks (row 533 D2), so
+    one article pays for one lowered copy and one token pass, however many tables read it."""
+    lowered = text.lower()
+    return lowered, frozenset(m.group(0) for m in _TOKEN_RE.finditer(lowered))
+
+
+def _months_from(lowered: str, tokens: frozenset[str]) -> frozenset[str]:
+    present = set(tokens & _TOKEN_MONTHS)
+    present.update(name for name in _SCAN_MONTHS if name in lowered)
+    return frozenset(present)
+
+
 def months_present(text: str) -> frozenset[str]:
     """The month names ``text`` can yield a date from. See the block comment above for
     why ``lower()`` is the right and sufficient normalisation here.
@@ -473,10 +487,25 @@ def months_present(text: str) -> frozenset[str]:
     substring pass for the 55 it cannot. Public because the guarantee it carries is
     worth testing directly rather than only through ``extract_dates``.
     """
-    lowered = text.lower()
-    present = {m.group(0) for m in _TOKEN_RE.finditer(lowered)} & _TOKEN_MONTHS
-    present.update(name for name in _SCAN_MONTHS if name in lowered)
-    return frozenset(present)
+    return _months_from(*_scan_tokens(text))
+
+
+def _presence_table(names) -> tuple[frozenset[str], tuple[str, ...]]:
+    """``(token names, scan names)`` for a pre-check, built from the SAME table its regex is.
+
+    A name that is exactly one word-run under ``_TOKEN_RE`` is found by set intersection;
+    every other name -- two words, an abbreviation with a dot, an Indic form carrying a
+    combining mark the token class excludes -- goes to the substring branch, never the
+    token branch. Lowered once here, as the scan lowers the text."""
+    lowered = {n.lower() for n in names}
+    token = frozenset(n for n in lowered if _TOKEN_RE.fullmatch(n))
+    return token, tuple(sorted(lowered - token))
+
+
+def _any_present(lowered: str, tokens: frozenset[str], table: tuple[frozenset[str], tuple[str, ...]]) -> bool:
+    """False only when no name of ``table`` occurs in the text, so its regex cannot yield one."""
+    token, scan = table
+    return not tokens.isdisjoint(token) or any(n in lowered for n in scan)
 
 
 @lru_cache(maxsize=256)
@@ -662,6 +691,8 @@ _REL_LANG_GATES = {
     "kemarin": {"id", "ms"}, "besok": {"id", "ms"}, "hari ini": {"id", "ms"},
 }
 _REL_RE = re.compile(r"\b(" + "|".join(sorted(_REL_WORDS, key=len, reverse=True)) + r")\b", re.I)
+#: The pre-check for ``_REL_RE`` (row 533 D2), from the same table the pattern is built from.
+_REL_PRESENCE = _presence_table(_REL_WORDS)
 # Weekdays (anchored-only; bare token = the most recent such day, the news
 # convention). Collision-prone tokens are language-gated (_WD_LANG_GATES) or
 # accepted ONLY inside an unambiguous collocation (_WD_COLLOCATIONS below).
@@ -733,6 +764,8 @@ _WD_NAME_BEFORE = {  # token -> the PRECEDING text must not end with this
 _WD_RE = re.compile(
     r"\b(next\s+|last\s+)?(" + "|".join(sorted(_WEEKDAYS, key=len, reverse=True)) + r")\b", re.I
 )
+#: The pre-check for ``_WD_RE`` (row 533 D2): a match needs one of these names.
+_WD_PRESENCE = _presence_table(_WEEKDAYS)
 # sv + da definite-past weekday forms ("i fredags" = LAST Friday, up to a week
 # earlier than the bare-token most-recent reading): resolved with the "last"
 # arithmetic. The bare-token regex can never claim these — the trailing -s is
@@ -1239,7 +1272,15 @@ def _extract(
     # all occurs, and the loops below skip outright. Everything downstream — the claim
     # ordering, _month_of's language-aware resolution, the homograph rules — is
     # unchanged: this narrows WHICH BRANCHES the engine tries, never what counts.
-    _months = months_present(text)
+    _lowered, _tokens = _scan_tokens(text)
+    _months = _months_from(_lowered, _tokens)
+    # D2 (row 533): skip the weekday and relative-word scans outright when none of their
+    # names occurs. Same text, same slice, same lower() as the month check above, and the
+    # same reason it is exact: each loop lowers its match and skips a key its table lacks,
+    # so a name this check cannot see is a match that loop would discard. Measured on
+    # 3,000 articles: 4.55 -> 3.69 ms per article, output digest unchanged.
+    rel_present = _any_present(_lowered, _tokens, _REL_PRESENCE)
+    wd_present = _any_present(_lowered, _tokens, _WD_PRESENCE)
     dm_noyear = _narrowed(_DM_NOYEAR_RE, _months)
     md_noyear = _narrowed(_MD_NOYEAR_RE, _months)
     dmy = _narrowed(_DMY_RE, _months)
@@ -1580,7 +1621,7 @@ def _extract(
                 return anchor - timedelta(days=((anchor.weekday() - wd) % 7) or 7)
             return anchor - timedelta(days=(anchor.weekday() - wd) % 7)  # most recent
 
-        for m in _REL_RE.finditer(text):
+        for m in _REL_RE.finditer(text) if rel_present else ():
             tok = m.group(1).lower()
             off = _REL_WORDS.get(tok)
             if off is None:  # casefold round-trip miss (dotless-ı class): skip, never abort
@@ -1607,7 +1648,7 @@ def _extract(
                 continue
             if claim(*m.span()):
                 add(_wd_resolve(wd, ""), "day", m)
-        for m in _WD_RE.finditer(text):
+        for m in _WD_RE.finditer(text) if wd_present else ():
             tok = m.group(2).lower()
             wd = _WEEKDAYS.get(tok)
             if wd is None:  # casefold round-trip miss (dotless-ı class): skip, never abort
