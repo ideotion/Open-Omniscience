@@ -63,6 +63,11 @@ def store():
     s.commit()
     # never judged: written as NULL afterwards, since the column default fills an unset flag with False
     s.execute(text("UPDATE articles SET quarantined = NULL WHERE id % 5 = 0 AND quarantined = 0"))
+    # values the app never writes but an additive restore copies as they are (no CHECK on the column): every form keeps them
+    news = [r[0] for r in s.execute(text("SELECT id FROM articles WHERE content LIKE '%news%' AND id > 3 ORDER BY id LIMIT 6"))]
+    for i, odd in zip(news, ("'true'", "'false'", "2", "0.5", "-1", "x'01'"), strict=True):
+        s.execute(text(f"UPDATE articles SET quarantined = {odd} WHERE id = {int(i)}"))  # nosec B608 # fixed test values
+    s.info["odd_ids"] = set(news)
     s.commit()
     ensure_fts(engine)
     s.execute(text("INSERT INTO article_fts(article_fts) VALUES ('rebuild')"))
@@ -138,6 +143,7 @@ def test_index_form_and_row_form_list_the_same_articles_in_the_same_order(store,
     assert all(flags[i] is not True and flags[i] != 1 for i in ids)
     assert any(flags[i] is None for i in ids)
     assert not {3, 77, 150} & set(ids)
+    assert len(store.info["odd_ids"]) == 6 and store.info["odd_ids"] <= set(ids)  # an odd stored value is not 1: kept
 
 
 def test_the_choice_follows_the_threshold_on_both_sides(store, monkeypatch):
@@ -202,6 +208,7 @@ def test_the_index_form_reads_no_table_row():
             assert not any(p.startswith("SCAN articles") and "COVERING" not in p for p in plan), (sort, plan)
             if fr.index_for(sort) == fr._ID_ONLY_INDEX:  # relevance, keyword_count: seeks, never a scan of the index
                 assert sum("(quarantined=? AND rowid=?)" in p for p in plan) == 2, (sort, plan)
+                assert sum("idx_article_quarantined (quarantined" in p for p in plan) == 5, (sort, plan)  # + 3 ranges
                 assert not any(p.startswith("SCAN a") for p in plan), (sort, plan)
 
 

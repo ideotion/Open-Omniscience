@@ -113,11 +113,17 @@ def _index_statement(sort_by: str | None, index: str):
     kept); on the quarantined index itself the flag is read from the index directly."""
     ids_in = "a.id IN (SELECT value FROM json_each(:ids))"
     if index == _ID_ONLY_INDEX:
-        # Two equality seeks on (quarantined, rowid), never a scan: kept = judged not quarantined (0) or never
-        # judged (NULL). The column is a Boolean of NUMERIC affinity, so 0, 1 and NULL are its only values and
-        # this is exactly ``quarantined IS NOT 1``.
-        one = f"SELECT a.id FROM articles AS a INDEXED BY {index} WHERE a.quarantined {{}} AND {ids_in}"  # nosec B608 # fixed names
-        sql = one.format("= 0") + " UNION ALL " + one.format("IS NULL")
+        # Seeks on (quarantined, rowid), never a scan of the index: kept = judged not quarantined (0), never judged
+        # (NULL), and any other stored value. The app writes only 0, 1 and NULL, but the column has no CHECK and an
+        # additive restore copies a foreign file's value as it is ('true', 2, 0.5 stay as written under NUMERIC
+        # affinity), so a third branch takes every value but 0 and 1 by range -- empty, and so free, in a store the
+        # app wrote. Together they are exactly ``quarantined IS NOT 1`` (row 504's independent read).
+        one = f"SELECT a.id FROM articles AS a INDEXED BY {index} WHERE {{}} AND {ids_in}"  # nosec B608 # fixed names
+        sql = " UNION ALL ".join(one.format(w) for w in (
+            "a.quarantined = 0",
+            "a.quarantined IS NULL",
+            "(a.quarantined < 0 OR (a.quarantined > 0 AND a.quarantined < 1) OR a.quarantined > 1)",
+        ))
         return text(sql).columns(id=Integer)
     gate = "a.id NOT IN (SELECT id FROM articles WHERE quarantined IS 1)"
     if sort_by == "source":
