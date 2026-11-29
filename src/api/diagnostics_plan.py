@@ -68,8 +68,8 @@ DEFAULT_SCAN_S = 300.0
 
 #: THE THOROUGH BUILD'S DEFAULT SCAN BUDGET, in seconds: NONE (R466, the user's answer S3 = b: "none by default, so with no budget
 #: set it behaves as today"). R757 (row 209) asked for a default total and was amended to defer to R466. So a Thorough build has no
-#: total unless its operator sets one per run (``budget_min``) or for the install (``OO_DIAG_THOROUGH_BUDGET_S``, seconds); 16 scans
-#: of up to 300 s each can then hold collection for 80 minutes, and a field build on a 12 M-mention corpus took 53.5
+#: total unless its operator sets one per run (``budget_min``) or for the install (``OO_DIAG_THOROUGH_BUDGET_S``, seconds); 17 scans
+#: of up to 300 s each can then hold collection for 85 minutes, and a field build on a 12 M-mention corpus took 53.5
 #: (RELEASE_0.5_GATE item 44). What a build ran under is in its manifest's ``scan_limits``, beside where each figure is changed.
 THOROUGH_BUDGET_S: float | None = None
 
@@ -91,10 +91,14 @@ STATUS_BUDGET_REACHED = "not finished, budget reached"
 STATUS_NOT_STARTED = "not started, budget reached"
 STATUS_CAP_REACHED = "not finished, its own time cap reached"
 
-#: The 16 scans of the build, with ``est_s`` (see the module docstring for where each comes from).
+#: The 17 scans of the build, with ``est_s`` (see the module docstring for where each comes from).
 SCAN_EST_S: dict[str, float] = {
     "country-code-duplicates.json": 20.0,
     "merge-diag.json": 25.5,
+    # Row 531 (R870), not a field median: its one statement read the table in row order in 2.2 s on a 3 M-row plain
+    # synthetic table here with a small cache, scaled to about 15 M rows and doubled for the encrypted file, then rounded
+    # up. Replaced by this machine's own figure once it has run.
+    "keyword-fanout.json": 30.0,
     "non-article-scan.json": 58.4,
     "card-audit.json": 60.5,
     "criteria-calibration.json": 61.8,
@@ -137,6 +141,7 @@ MEMBER_AREAS: dict[str, str] = {
     "keyword-engine.json": "keywords",
     "keyword-log-digest.json": "keywords",
     "keyword-growth.json": "keywords",
+    "keyword-fanout.json": "keywords",
     "lemma-preview.json": "keywords",
     "month-occupancy.json": "keywords",
     "article-length.json": "keywords",
