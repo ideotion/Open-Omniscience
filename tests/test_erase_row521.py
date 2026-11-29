@@ -14,13 +14,9 @@ import pytest
 
 posix_only = pytest.mark.skipif(os.name != "posix", reason="folder handles (POSIX)")
 
-_OLD_RMTREE = """
-import shutil as _sh
-_r = _sh.rmtree
-def _rt(path, ignore_errors=False, onerror=None):   # an rmtree with no dir_fd, as before Python 3.11
-    return _r(path, ignore_errors=ignore_errors, onerror=onerror)
-_rt.avoids_symlink_attacks = True
-_sh.rmtree = _rt
+_NO_HANDLES = """
+import os as _os
+_os.supports_dir_fd.discard(_os.unlink)   # a system without folder handles (Windows): the walk goes by path
 """
 
 
@@ -49,7 +45,7 @@ def _other_ident(p: Path) -> list[int]:
 # -- (g) -------------------------------------------------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("prelude", ["", _OLD_RMTREE], ids=["by-handle", "by-path"])
+@pytest.mark.parametrize("prelude", ["", _NO_HANDLES], ids=["by-handle", "by-path"])
 def test_a_data_folder_that_is_not_the_planned_one_is_never_touched(tmp_path, prelude):
     data = tmp_path / "oo-data"
     (data / "sub").mkdir(parents=True)
@@ -125,11 +121,48 @@ def test_the_spawned_watcher_is_handed_the_pins(tmp_path, monkeypatch):
 
 
 @posix_only
-@pytest.mark.skipif(sys.version_info < (3, 11), reason="rmtree has dir_fd from Python 3.11")
 def test_this_interpreter_walks_by_handle():
     from src.safety.uninstall import _walks_by_handle
 
     assert _walks_by_handle(sys.executable)
+
+
+def _old_pythons() -> list[str]:
+    import glob
+    import shutil
+
+    found = [shutil.which(n) for n in ("python3.9", "python3.10")]
+    found += glob.glob(os.path.expanduser("~/.local/share/uv/python/cpython-3.9*/bin/python3.9"))
+    found += glob.glob(os.path.expanduser("~/.local/share/uv/python/cpython-3.10*/bin/python3.10"))
+    return sorted({os.path.realpath(f) for f in found if f})
+
+
+@posix_only
+@pytest.mark.parametrize("python", _old_pythons() or [None])
+def test_python_3_9_and_3_10_walk_by_handle_and_the_watcher_reaches_its_log(tmp_path, python):
+    """The coordinator's carry-over from row 524: the system Python of macOS (3.9) and Ubuntu 22.04 (3.10) walks by handle,
+    and the watcher runs to its audit log there."""
+    if python is None:
+        pytest.skip("no Python 3.9 or 3.10 here")
+    from src.safety.uninstall import _WATCHER_SRC, _walks_by_handle
+
+    assert _walks_by_handle(python)
+    data = tmp_path / "oo-data"
+    (data / "keys").mkdir(parents=True)
+    (data / "sub").mkdir()
+    (data / "sub" / "a.bin").write_bytes(b"a" * 100)
+    (data / "open_omniscience.db").write_bytes(b"SQLite format 3\x00" + b"\x01" * 8176)
+    dead = subprocess.Popen([sys.executable, "-c", "pass"])
+    dead.wait()
+    home = tmp_path / "home"
+    home.mkdir()
+    plan = {"audit_log": str(tmp_path / "audit.log"), "evidence_on_stdin": True, "wipe_data_dir": str(data),
+            "base_idents": {str(data): _ident(data)}}
+    subprocess.run([python, "-I", "-c", _WATCHER_SRC, str(dead.pid), json.dumps(plan)], timeout=120, check=True,
+                   env={"PATH": os.environ.get("PATH", ""), "HOME": str(home)}, input=b"{}")
+    text = (tmp_path / "audit.log").read_text(encoding="utf-8")
+    assert "uninstall watcher done" in text and "went by path" not in text, text
+    assert not data.exists(), text
 
 
 def test_the_first_surviving_interpreter_that_walks_by_handle_is_chosen(tmp_path, monkeypatch):

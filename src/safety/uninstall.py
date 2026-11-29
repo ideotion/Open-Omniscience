@@ -247,15 +247,11 @@ def dir_names(d, ident):   # Row 517 (R841 addendum): how many names the file ha
 # the way swapped for a link after the walk listed it is never entered: the file is not written or removed, it is counted and the
 # result is "may be incomplete". Where the platform has no folder handles (Windows) the walk goes by path, as before.
 DIRF = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_CLOEXEC", 0)
-def _rmtree_takes_dir_fd():   # Python 3.11+: an older rmtree has no dir_fd, and the walk then goes by path as before (security reads)
-    try:
-        import inspect
-        return "dir_fd" in inspect.signature(shutil.rmtree).parameters
-    except Exception: return False
+# The walk removes by hand through folder handles (os.unlink and os.rmdir with dir_fd, os.listdir of a handle), never through
+# shutil.rmtree's dir_fd, which Python 3.9 and 3.10 lack: the system Python of macOS and of Ubuntu 22.04 walks by handle too, and
+# the walk goes by path only where the system has no folder handles at all (Windows).
 BY_HANDLE = (hasattr(os, "O_DIRECTORY") and os.open in os.supports_dir_fd and os.stat in os.supports_dir_fd
-             and os.unlink in os.supports_dir_fd and os.rmdir in os.supports_dir_fd
-             and getattr(shutil.rmtree, "avoids_symlink_attacks", False)
-             and _rmtree_takes_dir_fd())
+             and os.unlink in os.supports_dir_fd and os.rmdir in os.supports_dir_fd and os.listdir in os.supports_fd)
 bases = {}   # a base folder (the data folder, the columnar store) -> its handle, opened once, never through a link
 parent_links = {"n": 0}
 base_changed = set()   # row 521 (g): a data folder or store that is not the folder the app planned for
@@ -708,8 +704,12 @@ def lkind(p):
     except OSError: return "unlisted"
     if stat.S_ISLNK(st.st_mode): return "link"
     if stat.S_ISDIR(st.st_mode):
-        try: return "link" if os.path.isjunction(p) else "dir"
-        except (OSError, AttributeError): return "link"
+        # a junction is a reparse point; os.path.isjunction is Python 3.12+, so an older system Python reads the attribute itself
+        # (3.9-3.11 read every folder as a link before, and kept the data folder over its own keys folder)
+        if hasattr(os.path, "isjunction"):
+            try: return "link" if os.path.isjunction(p) else "dir"
+            except OSError: return "link"
+        return "link" if getattr(st, "st_file_attributes", 0) & 0x400 else "dir"
     return "file" if stat.S_ISREG(st.st_mode) else "other"
 def keys_state(kd):
     k = lkind(kd)
@@ -1009,8 +1009,10 @@ elif wd and os.path.isdir(wd):
             for nm in tops_:
                 if nm in keep_names: continue
                 q = os.path.join(wd, nm)
-                if lkind(q) == "dir": rmtree_at(q); continue
-                rm(q)                         # a link is removed, never followed
+                k_ = lkind(q)
+                if k_ == "dir": rmtree_at(q); continue
+                if k_ == "link" or os.path.abspath(q) in opened: rm(q)   # a link is removed, never followed; a file only when the
+                else: tree_left["n"] += 1                                  # walk looked at it (rm checks it is still that one)
             if "keys" in keep_names:
                 left = not_apps(kd)
                 if left is None:
@@ -1308,11 +1310,9 @@ def _system_python() -> str:
 
 # Row 521 (h): what the watcher's handle walk (row 520) needs, asked of a candidate interpreter as the watcher itself decides it.
 _HANDLE_WALK_PROBE = (
-    "import os, shutil, inspect\n"
+    "import os\n"
     "ok = (hasattr(os, 'O_DIRECTORY') and os.open in os.supports_dir_fd and os.stat in os.supports_dir_fd\n"
-    "      and os.unlink in os.supports_dir_fd and os.rmdir in os.supports_dir_fd\n"
-    "      and getattr(shutil.rmtree, 'avoids_symlink_attacks', False)\n"
-    "      and 'dir_fd' in inspect.signature(shutil.rmtree).parameters)\n"
+    "      and os.unlink in os.supports_dir_fd and os.rmdir in os.supports_dir_fd and os.listdir in os.supports_fd)\n"
     "print('handles' if ok else 'paths')\n"
 )
 
