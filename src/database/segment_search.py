@@ -207,9 +207,12 @@ def fan_out(seg_set, fn: Callable[[int, Any], Any], segs: list[int] | None = Non
     return out, sorted(missed, reverse=True)
 
 
-def search_everywhere(session, seg_set, query: str, *, expand: Any = None, near_default: int, exact: bool) -> Hits | None:
+def search_everywhere(
+    session, seg_set, query: str, *, expand: Any = None, near_default: int, exact: bool, exclude_quarantined: bool = False
+) -> Hits | None:
     """The text search over the shared file and every segment, merged (module text). ``None``: the query has no text
-    constraint (as :func:`fts.search_ids` answers it)."""
+    constraint (as :func:`fts.search_ids` answers it). ``exclude_quarantined`` leaves quarantined matches out of the ranking
+    query in every file (R875, row 541), so the cap and ``capped`` count only what the list can show."""
     from sqlalchemy import text
 
     from src.database import fts
@@ -223,12 +226,14 @@ def search_everywhere(session, seg_set, query: str, *, expand: Any = None, near_
     if match is None:
         # A query with no positive term ranks nothing; its newest-first answer is a browse (stage 4f). The shared file is
         # searched as before and every segment is said to be not searched, never silently left out.
-        ids = fts.search_ids(session, query, expand=expand, near_default=near_default, exact=exact) or []
+        ids = fts.search_ids(
+            session, query, expand=expand, near_default=near_default, exact=exact, exclude_quarantined=exclude_quarantined
+        ) or []
         cov = Coverage(searched=0, total=total, cap=fts._MAX_CANDIDATES, not_covered=total, not_searched=sorted((s.seg_no for s in seg_set.segments), reverse=True))
         return Hits(ids=ids, where={}, coverage=cov)
     cap = fts._MAX_CANDIDATES
     sql, bound_params = fts._ranked_sql(
-        match, extra, params, weights=None, exclude_quarantined=False, limit=cap, with_score=True
+        match, extra, params, weights=None, exclude_quarantined=exclude_quarantined, limit=cap, with_score=True
     )
     mirror = source_rows(session) if "sources" in extra else None
 

@@ -2467,14 +2467,18 @@ def _query_articles(
             if _segs is not None:
                 _hits = _segsearch.search_everywhere(
                     session, _segs, query, expand=expand, near_default=adv.near, exact=adv.exact,
+                    exclude_quarantined=not adv.include_quarantined,  # R875, row 541: as the single-file path below
                 )
                 fts_ids = None if _hits is None else _hits.ids
             else:
                 # One past the cap (R864): whether more articles match than are ranked is then known, at no
                 # extra query. The extra id is dropped, so the list and its order are the cap's as before.
+                # R875, row 541: the cap counts the articles this list can show. A quarantined match the reader has
+                # not asked for is left out in the ranking query itself, so it never fills a ranked place, and "At
+                # least N" is never said because of articles the list then hides.
                 fts_ids = search_ids(
                     session, query, _MAX_FTS_CANDIDATES + 1, expand=expand,  # type: ignore[arg-type]
-                    near_default=adv.near, exact=adv.exact,
+                    near_default=adv.near, exact=adv.exact, exclude_quarantined=not adv.include_quarantined,
                 )
                 if fts_ids is not None and len(fts_ids) > _MAX_FTS_CANDIDATES:
                     fts_ids = fts_ids[:_MAX_FTS_CANDIDATES]

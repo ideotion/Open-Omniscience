@@ -579,3 +579,46 @@ def test_keyword_counts_read_the_file_each_id_came_from(data, session, shared, m
         id = 5
 
     assert _segment_where([row, Main()]) == {one[0]: 1}
+
+
+def test_quarantined_matches_never_fill_a_ranked_place_over_segments(data, session, shared, monkeypatch):
+    """R875, row 541: on the segment path too, the cap and ``capped`` count only what the list can show."""
+    from src.database import fts
+    from src.database.models import Article
+
+    monkeypatch.setattr(fts, "_MAX_CANDIDATES", 3)
+    hidden = _shared_article(session, 7, "Harbour harbour", "harbour " * 30)
+    session.query(Article).filter(Article.id == hidden).update({"quarantined": True, "quarantine_reason": "navigation page"})
+    session.commit()
+    one, two = _two_segments(shared)
+    w = segment_write.open_writer(shared)
+    with w.transaction() as t:
+        u = "https://8.test/hidden"
+        seg_hidden = t.add_articles([{
+            "url": u, "canonical_url": u, "source_id": 8, "title": "Harbour harbour", "content": "harbour " * 30,
+            "hash": os.urandom(8).hex(), "language": "en", "quarantined": True, "quarantine_reason": "navigation page",
+        }])
+    w.close()
+    _open(data)
+    rows, total, cov = _search(session, "harbour")
+    ids = {r.id for r in rows}
+    assert hidden not in ids and seg_hidden[0] not in ids
+    assert total == 3 and cov["capped"] is False, "3 visible matches, 2 quarantined ones above them: not past a cap of 3"
+    visible = {one[0], two[0], two[1]}
+    assert visible <= ids, "every visible match is listed, none pushed out by a quarantined one"
+    # Every segment searched carries idx_article_quarantined, the open one too, so the gate is the index form in every file:
+    # a file without it fails segment_open.check_schema and is never searched (a bulk load builds it at its seal and stays
+    # "reserved" until then).
+    for f in sorted((data / "corpus").glob("seg-*.db")):
+        con = sqlite3.connect(f)
+        try:
+            assert con.execute(
+                "SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_article_quarantined'"
+            ).fetchone(), f.name
+            assert segment_open.check_schema(con)
+            con.execute("BEGIN")
+            con.execute("DROP INDEX idx_article_quarantined")
+            assert not segment_open.check_schema(con), "a segment without the index is not one the reader searches"
+            con.rollback()
+        finally:
+            con.close()
