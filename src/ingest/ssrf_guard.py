@@ -438,7 +438,7 @@ def check_resolution(host: object, infos: Sequence[object]) -> None:
     scope = _live_scope()
     if scope is None:
         return
-    queried = _as_ip(host)
+    queried = _as_canonical_ip(host)  # the text exactly as asked: "1.1.1.1%.evil" is a NAME (row 484)
     if queried is not None and str(queried) in scope.allowed_hosts:
         return
     scope.resolutions_checked += 1

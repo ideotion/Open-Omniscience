@@ -215,3 +215,18 @@ def test_a_proxy_written_in_a_form_the_socket_layer_reads_as_a_name_is_not_allow
 
     allowed, reason = _proxy_endpoints({"http": "http://1.1.1.1%25x.evil:8080"})
     assert ("1.1.1.1", 8080) not in allowed
+
+
+def test_a_name_spelled_as_an_allowlisted_proxy_address_still_has_its_answers_checked():
+    """Row 484's second read: the proxy skip in check_resolution read the asked host with _as_ip, so
+    "<proxy literal>%.evil" skipped the answer check while a local-resolving SOCKS client resolved it."""
+    import socket as _s
+
+    from src.ingest.ssrf_guard import check_resolution
+
+    answer = [(_s.AF_INET, _s.SOCK_STREAM, 6, "", ("127.0.0.1", 0))]
+    with connect_scope(enabled=True, proxies={"https": "socks5://93.184.216.34:1080"}) as scope:
+        check_resolution("93.184.216.34", answer)  # the proxy literal itself is asked about: skipped
+        with pytest.raises(BlockedConnectTarget):
+            check_resolution("93.184.216.34%.evil.example", answer)
+    assert scope.refusals
