@@ -15,6 +15,8 @@ import os
 import re
 from pathlib import Path
 
+import pytest
+
 from src.analytics import extract as E
 from src.analytics.reindex_parallel import DrainPool
 from src.services.stopwords import stopwords_manager
@@ -119,3 +121,46 @@ def test_a_ring_reload_rebuilds_the_kept_stoplist_and_the_lemma_memo(monkeypatch
         monkeypatch.setattr(equivalence, "shipped_rings", real)
         equivalence.invalidate_ring_caches()
     assert "dette" not in E._stopset("fr")
+
+
+def test_a_lemmatiser_fault_is_used_once_and_never_kept(monkeypatch):
+    """A transient exception inside the lemmatiser falls back to the word, as it always did;
+    the kept memo must not carry that fallback into later articles."""
+    from src.analytics import lemma
+
+    if not lemma.lemmatizer_available():
+        pytest.skip("no lemmatiser in this install")
+    text = "The studies were published. Two studies agree, and more studies follow."
+    healthy = {t.normalized for t in E.get_extractor("baseline").extract(text, language="en")}
+    assert "study" in healthy  # the lemma is the key when the lemmatiser works
+    E._LEMMA_MEMO.clear()
+
+    real = lemma._lemmatizer
+
+    class _Faulty:
+        def lemmatize(self, *_a, **_k):
+            raise OSError("transient: dictionary not readable")
+
+    monkeypatch.setattr(lemma, "_lemmatizer", lambda: _Faulty())
+    faulted = {t.normalized for t in E.get_extractor("baseline").extract(text, language="en")}
+    assert "studies" in faulted and "study" not in faulted  # the fallback, exactly as before
+    monkeypatch.setattr(lemma, "_lemmatizer", real)
+    after = {t.normalized for t in E.get_extractor("baseline").extract(text, language="en")}
+    assert after == healthy
+
+
+def test_patching_the_lemma_seam_reaches_extraction(monkeypatch):
+    """extract.py calls src.analytics.lemma.lemmatize_reporting through the module at call
+    time, so a test (or a tool) that patches it reaches extraction and the fold alike."""
+    from src.analytics import lemma
+
+    if not lemma.lemmatizer_available():
+        pytest.skip("no lemmatiser in this install")
+    E._LEMMA_MEMO.clear()
+    monkeypatch.setattr(
+        lemma, "lemmatize_reporting", lambda norm, lang: (("zzplanted" if norm == "studies" else norm), True)
+    )
+    got = {t.normalized for t in E.get_extractor("baseline").extract("Studies and studies again.", language="en")}
+    assert "zzplanted" in got
+    monkeypatch.undo()
+    E._LEMMA_MEMO.clear()

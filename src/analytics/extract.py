@@ -36,7 +36,8 @@ from pathlib import Path
 
 import yaml
 
-from src.analytics.lemma import extraction_lemma_enabled, lemmatize
+from src.analytics import lemma as _lemma_mod
+from src.analytics.lemma import extraction_lemma_enabled
 from src.analytics.managed import normalize_lang
 from src.analytics.segmentation import segment
 from src.services.stopwords import stopwords_manager
@@ -670,8 +671,6 @@ _LEMMA_MEMO_MAX = 4096
 
 
 def _lemma_memo(language: str, stop: frozenset[str], segmented: bool, code_filter: bool) -> dict[str, str]:
-    from src.analytics import lemma as _lemma_mod
-
     ctx = (language, id(stop), segmented, code_filter)
     entry = _LEMMA_MEMO.get(ctx)
     if entry is None or entry[0] is not stop or entry[1] is not _lemma_mod._simplemma:
@@ -735,24 +734,46 @@ def lemma_key(
     """
     if enabled is None:
         enabled = extraction_lemma_enabled()
+    return _lemma_key_walk(word, language, stop=stop, segmented=segmented, code_filter=code_filter, enabled=enabled)[0]
+
+
+def _lemma_key_walk(
+    word: str,
+    language: str,
+    *,
+    stop: frozenset[str],
+    segmented: bool,
+    code_filter: bool,
+    enabled: bool,
+) -> tuple[str, bool]:
+    """:func:`lemma_key`'s walk, plus whether every step was a real lemmatiser answer.
+    ``False`` means a step fell back after the lemmatiser raised: the key is still the one
+    :func:`lemma_key` returns, but it must not be kept between articles (row 533 K3)."""
     key = word
     seen = {word}
     for _ in range(_LEMMA_CHAIN_MAX):
-        lem = lemmatize(key, language) if enabled else key
+        if enabled:
+            # Looked up on the module at call time: THE seam a test patches to reach
+            # extraction's lemmatiser (src.analytics.lemma.lemmatize_reporting).
+            lem, ok = _lemma_mod.lemmatize_reporting(key, language)
+            if not ok:
+                return key, False
+        else:
+            lem = key
         if lem == key:
-            return key
+            return key, True
         if (
             len(lem) < _term_floor(lem, segmented)
             or lem in stop
             or lem.isdigit()
             or (code_filter and _is_code_token_shape(lem))
         ):
-            return key  # a lemma that would have been filtered is not a usable key
+            return key, True  # a lemma that would have been filtered is not a usable key
         if lem in seen:
-            return lem  # the lemmatiser loops: stop where the loop closes
+            return lem, True  # the lemmatiser loops: stop where the loop closes
         seen.add(lem)
         key = lem
-    return word  # an unusually long walk: keep the word rather than guess where it ends
+    return word, True  # an unusually long walk: keep the word rather than guess where it ends
 
 
 #: How far :func:`lemma_key` follows a lemma chain. The longest walk measured over the
@@ -979,9 +1000,11 @@ class BaselineExtractor:
                 return word
             key = memo.get(word)
             if key is None:
-                key = memo[word] = lemma_key(
+                key, ok = _lemma_key_walk(
                     word, language, stop=stop, segmented=segmented, code_filter=code_filter, enabled=True
                 )
+                if ok:  # a fallback after a lemmatiser fault is used once, never kept
+                    memo[word] = key
             return key
 
         # Unigrams (content words only). Drop digit-heavy CODE tokens (A-10C, a1b2 —

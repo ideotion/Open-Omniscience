@@ -1,6 +1,6 @@
 {
   "version": 3,
-  "digest": "93e6e78308827f36660da3a7ab70d99e935af2979a50a16107ddca679ddc3526",
+  "digest": "3edbe094c0ab7147ba1bad6489b9c1c5a92aef7e5bade28a44c593f6d3f33b97",
   "log": [
     {
       "version": 1,
@@ -199,6 +199,12 @@
       "digest": "93e6e78308827f36660da3a7ab70d99e935af2979a50a16107ddca679ddc3526",
       "kind": "same",
       "note": "Row 533 D2 fix from the independent read: the weekday and relative-word pre-check now folds the Greek final sigma on both sides, the one context-dependent rule of str.lower(), so capitals before a case-ignorable mark (ΧΘΕΣ.Αθήνα) are still scanned. With the fold the pre-check skips a scan only when that scan could not have produced a date; the output digest over a 3,000-article slice is unchanged."
+    },
+    {
+      "version": 3,
+      "digest": "3edbe094c0ab7147ba1bad6489b9c1c5a92aef7e5bade28a44c593f6d3f33b97",
+      "kind": "same",
+      "note": "Row 533 K3 per R874: the lemma memo keeps only real lemmatiser answers (a fallback after a lemmatiser exception is used once and never kept), and extraction reaches the lemmatiser through lemma.lemmatize_reporting looked up on the module. Steady-state output is the same function of the same inputs; the output digest over a 3,000-article slice is unchanged."
     }
   ]
 }
