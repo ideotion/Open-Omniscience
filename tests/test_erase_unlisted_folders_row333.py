@@ -422,5 +422,6 @@ def test_the_watcher_names_a_columnar_store_it_could_not_look_into(tmp_path):
     (store / "analytics.duckdb").write_bytes(b"D" * 8192)
     plan = {"wipe_data_dir": str(data), "wipe_store_dir": str(store), "audit_log": str(tmp_path / "audit.log")}
     text = _watch_with(tmp_path, plan, _PRELUDE_SEARCH)
-    line = next(ln for ln in text.splitlines() if "wiped columnar store" in ln)
+    line = next(ln for ln in text.splitlines() if "columnar store" in ln)
+    assert "wiped columnar store" not in line, text  # row 499 (R861 e): a store with a file not overwritten is never "wiped"
     assert "not overwritten, THE ERASE MAY BE INCOMPLETE" in line, text  # each name it could not look at counts
