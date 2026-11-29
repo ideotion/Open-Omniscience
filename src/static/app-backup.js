@@ -2244,6 +2244,16 @@
       _uxImPollTimer = setTimeout(_uxImTick, 1200);
     }
 
+    // Row 498 (R861 c): a sub-job that ended part way (paused, stopped or cancelled from its own job row) stopped the queue at its
+    // item. Only a PAUSED sub-job has a Resume on its row; a stopped or cancelled one has none, so that line says to import the part
+    // again. Either way the items after it were never run and passphrases are never stored, so they must be queued again.
+    function _uxPartWayLines(sm, t) {
+      if (!sm || !sm.paused_part_way) return [];
+      return [sm.sub_state === "paused"
+        ? t("Paused before it finished, so only part of it was imported. Resume this part from its row in the task manager. The items after it were not imported; add them to the queue again.")
+        : t("Stopped before it finished, so only part of it was imported; import this part again. The items after it were not imported; add them to the queue again.")];
+    }
+
     async function _uxImTickQueue(st, t, gen) {
       // Stage 4 is a SEPARATE, resumable job that outlives this run, so its numbers
       // come from the job itself rather than from the queue (which would be reporting
@@ -2311,7 +2321,9 @@
             // last-completed summary (removed 2026-09-16 with R1); the queue's own
             // summary is the post-hoc artifact now, and it never carried it -- so the
             // fields travel through the queue item and are rendered here.
-            caveat: _fbRefusalLines(sm), incomplete: !!sm.incomplete });
+            // Row 498 (R861 c): a restore paused or cancelled from its own job row ended part way; it says so first.
+            caveat: _uxPartWayLines(sm, t).concat(_fbRefusalLines(sm)),
+            incomplete: !!sm.incomplete || !!sm.paused_part_way });
         } else if (it.kind === "newsletters") {
           const tl = sm.tally || {};
           const TF = _uxDurTf();
@@ -2322,7 +2334,8 @@
               nDu === 1 ? TF("{n} newsletter already present", { n: fmtNum(nDu, 0) }) : TF("{n} newsletters already present", { n: fmtNum(nDu, 0) }),
               nEm === 1 ? TF("{n} newsletter empty", { n: fmtNum(nEm, 0) }) : TF("{n} newsletters empty", { n: fmtNum(nEm, 0) }),
               nEr === 1 ? TF("{n} error", { n: fmtNum(nEr, 0) }) : TF("{n} errors", { n: fmtNum(nEr, 0) }),
-            ] });
+            ],
+            ...(sm.paused_part_way ? { caveat: _uxPartWayLines(sm, t), incomplete: true } : {}) });
         }
       }
       if (summaries.length) {
