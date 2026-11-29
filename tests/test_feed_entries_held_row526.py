@@ -27,7 +27,7 @@ import pytest
 
 from src.database.models import FeedFetchState, Source
 from src.database.session import SessionLocal, init_db
-from src.ingest import CrawlDelayDeferred, FetchFailed, FetchResult
+from src.ingest import CrawlDelayDeferred, FetchFailed, FetchResult, RobotsUnavailable
 from src.ingest.pipeline import ingest_source
 
 _FEED = "https://feed.example/rss"
@@ -50,7 +50,24 @@ def _deferred(url: str) -> CrawlDelayDeferred:
 
 
 def _unanswered(url: str) -> FetchFailed:
-    return FetchFailed(f"connection failed for {url}")
+    return FetchFailed(f"request error for {url}: ConnectionError")  # the fetcher's own words for a request that got nothing back
+
+
+def _unresolved(url: str) -> FetchFailed:
+    return FetchFailed("cannot resolve host 'feed.example': gaierror")
+
+
+def _non_public(url: str) -> FetchFailed:
+    return FetchFailed(f"refusing to fetch {url!r}: it resolves to a non-public address (10.0.0.1)")
+
+
+def _robots_refused(url: str) -> RobotsUnavailable:
+    return RobotsUnavailable("robots.txt for https://feed.example could not be determined (refused); refusing to fetch", cause="refused")
+
+
+def _robots_unreachable(url: str) -> RobotsUnavailable:
+    return RobotsUnavailable("robots.txt for https://feed.example could not be determined (unreachable); refusing to fetch",
+                             cause="unreachable")
 
 
 def _http_404(url: str) -> FetchFailed:
@@ -125,6 +142,33 @@ def test_all_entries_unanswered_keeps_the_old_validator_and_the_failure_backoff_
     assert st.etag == '"old"'
     assert st.consecutive_unchanged == 2
     assert st.skip_until is not None and st.skip_until.replace(tzinfo=UTC) > datetime.now(UTC)
+
+
+def test_one_deferred_and_one_unanswered_still_climbs_the_failure_backoff(db):
+    """Mixed: the unanswered entry decides the back-off (it climbs, as before), the deferral alone would have left it."""
+    src = _source(db, unchanged=3)
+    ingest_source(db, src, fetcher=_Fetcher({"https://feed.example/a": _deferred, "https://feed.example/b": _unresolved},
+                                            etag='"new"'))
+    st = _state(db, src)
+    assert st.etag == '"old"'
+    assert st.consecutive_unchanged == 4
+
+
+@pytest.mark.parametrize("failure", [_non_public, _robots_refused], ids=["refused-before-any-request", "robots-refused"])
+def test_a_failure_that_repeats_every_pass_does_not_freeze_the_validators(db, failure):
+    """A non-public address is refused before any request, and a robots.txt answered 401/403 is the host's answer: both fail the
+    same way next pass, so holding the validator for them would freeze it for as long as the entry stays in the feed."""
+    src = _source(db)
+    ingest_source(db, src, fetcher=_Fetcher({"https://feed.example/a": failure, "https://feed.example/b": failure}, etag='"new"'))
+    assert _state(db, src).etag == '"new"'
+
+
+def test_an_unreachable_robots_txt_holds_the_validators(db):
+    src = _source(db)
+    tally = ingest_source(db, src, fetcher=_Fetcher(
+        {"https://feed.example/a": _robots_unreachable, "https://feed.example/b": _http_404}, etag='"new"'))
+    assert tally["robots_unavailable"] == 1
+    assert _state(db, src).etag == '"old"'
 
 
 def test_a_held_validator_makes_the_next_pass_ask_for_the_entries_again(db):
@@ -229,6 +273,6 @@ def test_an_outlet_stopped_inside_a_step_that_raised_keeps_its_place(monkeypatch
         result = _lane_step_crawl(session, object(), SchedulerSettings(crawl_per_pass=1))
     finally:
         clear_kill_switch()
-    assert result["sources_failed"] == 1
+    assert "sources_failed" not in result  # a Stop is not the outlet's outcome: not counted as a failure either
     session.expire_all()
     assert stopped.last_crawled_at is None  # a Stop is the person's setting: the outlet keeps the front of the rotation

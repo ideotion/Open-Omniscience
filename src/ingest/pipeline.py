@@ -837,8 +837,8 @@ def ingest_source(
     batch = ArticleBatch(session, source) if collect_batch_size() > 0 else None
     stopped = False  # latched: the batch flush below can wait seconds on the writer gate, and a Stop cleared in that wait must not undo it
     # Row 526 (R869): entries this pass did not get, though the feed was read. ``deferred``: a Crawl-delay deferral, nothing asked.
-    # ``unanswered``: a fetch the host never answered (dns, connect, other: ``_failure_answered_by_host``) or a robots.txt that could
-    # not be determined. Either keeps the feed's old validators below, so the next pass reads the feed in full and asks for them again.
+    # ``unanswered``: a request that got no answer (``_entry_unanswered``) or a robots.txt that could not be read for the same reason.
+    # Either keeps the feed's old validators below, so the next pass reads the feed in full and asks for them again.
     deferred_entries = 0
     unanswered_entries = 0
     try:
@@ -864,10 +864,11 @@ def ingest_source(
             if outcome.result is IngestResult.FETCH_FAILED:
                 rk = fetch_reason_key(_failure_reason(outcome.detail, since=entry_epoch))
                 tally[rk] = tally.get(rk, 0) + 1
-                if not _failure_answered_by_host(outcome.detail or "", robots_disallowed=False, since=entry_epoch):
+                if _entry_unanswered(outcome.detail, since=entry_epoch):
                     unanswered_entries += 1
             elif outcome.result is IngestResult.ROBOTS_UNAVAILABLE:
-                unanswered_entries += 1
+                if _ROBOTS_UNREACHABLE in (outcome.detail or ""):
+                    unanswered_entries += 1
             elif outcome.result is IngestResult.CRAWL_DELAY_DEFERRED:
                 deferred_entries += 1
     finally:
@@ -1086,6 +1087,22 @@ def _failure_answered_by_host(detail: str, *, robots_disallowed: bool, since: in
         return True
     reason = _failure_reason(detail, since=since)
     return reason.startswith("http_") or reason in _RESPONSE_ANSWERS
+
+
+#: Row 526 (R869): the one ``RobotsUnavailable`` cause that is no answer at all (``cause="unreachable"``), as the fetcher writes it
+#: into the refusal. A 401/403 or a 5xx there is the host's answer, and holds nothing.
+_ROBOTS_UNREACHABLE = "could not be determined (unreachable)"
+
+#: Row 526 (R869): the entry failures that are NO ANSWER, which a later pass can get: the name did not resolve, or the request got
+#: nothing back. Deliberately narrower than "not answered by the host" (``_failure_answered_by_host``): an address refused before
+#: any request (a non-public one, an unreadable one, all in ``other``) fails the same way on every pass, and counting it would keep
+#: the feed's validators frozen for as long as that entry stays in the feed.
+_ENTRY_NO_ANSWER_REASONS = frozenset({"dns", "connect"})
+
+
+def _entry_unanswered(detail: str | None, *, since: int | None) -> bool:
+    """Whether a feed entry's fetch failure got no answer (row 526): ``dns`` or ``connect``. Pure; never raises."""
+    return _failure_reason(detail or "", since=since) in _ENTRY_NO_ANSWER_REASONS
 
 
 def feed_check_was_read(state: FeedFetchState | Row | None) -> bool:

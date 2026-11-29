@@ -1721,14 +1721,15 @@ def _lane_step_crawl(session, fetcher, settings: SchedulerSettings) -> dict:
             log_failure(_LOG, f"crawl supplement: source {domain!r} failed", exc, level=logging.WARNING)
             # What this outlet had written and not committed goes with it: left, it would carry the gate into the next outlet's fetches.
             session.rollback()
-            sources_failed += 1
-            kind = type(exc).__name__
-            failed_kinds[kind] = failed_kinds.get(kind, 0) + 1
-            # Row 526 (R869): the failed outlet is still stamped, so it takes its turn at the back of the rotation like a crawled one. Left
-            # unstamped it stayed first in ``_select_crawl_candidates`` and took a slot of every pass. Not after a Stop: a stopped outlet
-            # keeps its place (the rule above). The stamp is its own transaction; a stamp that cannot be written is logged and the lane
-            # goes on with the next outlet.
+            # Row 526 (R869): the failed outlet is counted by its exception's class and still stamped, so it takes its turn at the back
+            # of the rotation like a crawled one. Left unstamped it stayed first in ``_select_crawl_candidates`` and took a slot of every
+            # pass. Not after a Stop: a Stop is the person's setting, not the outlet's outcome, so a stopped outlet is neither counted nor
+            # stamped and keeps its place (the rule above). The stamp is its own transaction; a stamp that cannot be written is logged
+            # and the lane goes on with the next outlet.
             if not kill_switch_engaged_since(epoch):
+                sources_failed += 1
+                kind = type(exc).__name__
+                failed_kinds[kind] = failed_kinds.get(kind, 0) + 1
                 try:
                     now = datetime.now(UTC)
                     session.query(Source).filter(Source.domain == domain).update(
