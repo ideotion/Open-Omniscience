@@ -205,17 +205,24 @@ def lemmatize(norm: str, language: str | None) -> str:
     gate that compares it to a bare code silently refuses to measure most major
     outlets — the recorded framing-tone defect, one layer down.
     """
+    return lemmatize_reporting(norm, language)[0]
+
+
+def lemmatize_reporting(norm: str, language: str | None) -> tuple[str, bool]:
+    """:func:`lemmatize`, plus whether the answer is a real one: ``False`` only when the
+    lemmatiser RAISED and ``norm`` came back as the fallback. Extraction keeps lemma keys
+    between articles (row 533 K3) and must not keep a fallback a transient fault produced."""
     if not norm or " " in norm:
-        return norm
+        return norm, True
     if norm in MISLEMMA_DENYLIST:
-        return norm
+        return norm, True
     lg = normalize_lang(language)
     if _simplemma is None or lg not in LEMMA_LANGS or lg in _UNSEGMENTED_EXCLUDED:
-        return norm
+        return norm, True
     try:
-        return (_lemmatizer().lemmatize(norm, lg) or norm).casefold()
+        return (_lemmatizer().lemmatize(norm, lg) or norm).casefold(), True
     except Exception:  # noqa: BLE001 - never let a lemmatiser hiccup break extraction
-        return norm
+        return norm, False
 
 
 def extraction_lemma(norm: str, language: str | None, *, kind: str = "term") -> str:
