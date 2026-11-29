@@ -2472,6 +2472,7 @@
   "G20": "G20",
   "G7": "G7",
   "GB in total": "合計 GB",
+  "GDACS gives this time with no time zone. It is read as UTC, because GDACS's own RSS feed (gdacs.org/xml/rss_7d.xml) labels its dates GMT.": "GDACS はこの時刻をタイムゾーンなしで示しています。GDACS 自身の RSS フィード（gdacs.org/xml/rss_7d.xml）が日付を GMT と表示しているため、UTC として読みます。",
   "GDP": "GDP",
   "GDP (current US$)": "GDP（現行米ドル）",
   "GDP growth (annual %)": "GDP成長率（年率%）",
