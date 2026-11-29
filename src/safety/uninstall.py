@@ -1099,7 +1099,7 @@ elif wd and os.path.isdir(wd):
         rec("link removed, its target was not touched: %d link(s) in %s were removed as links and never followed, so what they "
             "pointed to is still there; THE ERASE MAY BE INCOMPLETE" % (nonreg["link"], tok(wd)))
     if os.path.abspath(wd) in base_changed: say_changed(wd)
-    if not BY_HANDLE:   # said, never assumed (security reads of row 520): the handle walk needs folder handles and Python 3.11+
+    if not BY_HANDLE:   # said, never assumed (security reads of row 520): the handle walk needs folder handles by name
         rec("the wipe of %s went by path, not by folder handle (this system or its Python cannot remove a folder by handle): a "
             "folder swapped for a link while it ran would have been followed" % tok(wd))
     if parent_links["n"]:
@@ -1477,11 +1477,11 @@ def _keep_dirs(plan: dict) -> list:
             continue
         try:
             st = os.stat(p)
-        except FileNotFoundError:
-            continue
         except OSError:
             st = None
-        # a folder that cannot be looked at now is handed with an identity no folder has, so the watcher keeps the app folder
+        # a folder that is not there now, or cannot be looked at, is handed with an identity no folder has: if one is under its
+        # name inside the app folder by the time the watcher runs, it was put there after, and the watcher keeps the app folder
+        # (row 521 security reads: never removed with it while the log says nothing in it was touched)
         out.append([what, p, st.st_dev if st else -1, st.st_ino if st else -1])
     return out
 

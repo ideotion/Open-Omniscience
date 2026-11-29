@@ -488,3 +488,21 @@ def test_the_plan_pins_a_missing_data_folder_as_absent(tmp_path):
     from src.safety import uninstall as u
 
     assert u._base_idents({"wipe_data_dir": str(tmp_path / "nothing-here")}) == {str(tmp_path / "nothing-here"): "absent"}
+
+
+def test_a_data_folder_that_appears_inside_the_app_folder_after_the_plan_keeps_the_app_folder(tmp_path):
+    """The Opus read of row 521: an absent data folder pinned "absent" that appears inside the app folder later is never removed
+    with the app folder while the log says nothing in it was touched."""
+    from src.safety.uninstall import _keep_dirs
+
+    app = tmp_path / "app"
+    app.mkdir()
+    data = app / "data"
+    keep = _keep_dirs({"data_dir": str(data)})
+    assert keep == [["data", str(data), -1, -1]]
+    data.mkdir()
+    (data / "late.bin").write_bytes(b"L" * 100)
+    text = _watch(tmp_path, {"wipe_data_dir": str(data), "app_folder": str(app), "base_idents": {str(data): "absent"},
+                             "keep_dirs": keep})
+    assert (data / "late.bin").read_bytes() == b"L" * 100, text
+    assert "was not there when the uninstall started" in text and "app folder KEPT" in text, text
