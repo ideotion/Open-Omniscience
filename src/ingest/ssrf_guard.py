@@ -101,16 +101,29 @@ class BlockedConnectTarget(Exception):
     """
 
 
+#: Non-routable ranges Python's ``ipaddress`` predicates leave out (row 482, R857). Each is
+#: refused as written and inside an IPv4-mapped IPv6 address (``::ffff:100.64.0.1``).
+#: - 100.64.0.0/10, RFC 6598 shared address space: carrier-grade NAT, provider-internal
+#:   hosts and private overlay networks; never routed on the public internet.
+#: - fec0::/10, the deprecated IPv6 site-local range (RFC 3879): never routed publicly.
+_EXTRA_BLOCKED: tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, ...] = (
+    ipaddress.ip_network("100.64.0.0/10"),
+    ipaddress.ip_network("fec0::/10"),
+)
+
+
 def is_blocked_ip(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
     """True for any address an external fetch should never reach (SSRF, CWE-918).
 
-    Blocks loopback, RFC1918/ULA private, link-local (incl. 169.254.169.254 cloud
-    metadata), reserved, multicast and the unspecified address.
+    Blocks loopback, RFC1918/ULA private, RFC 6598 shared space (100.64/10),
+    link-local (incl. 169.254.169.254 cloud metadata), reserved, multicast, IPv6
+    site-local and the unspecified address, also inside an IPv4-mapped IPv6 address.
 
     ONE definition, read by both halves of the guard: ``_guard_target``'s
     resolve-time check imports it from here, and so does the connect-time check
     below. Two copies of this predicate would be two answers to one question.
     """
+    mapped = getattr(ip, "ipv4_mapped", None)
     return (
         ip.is_private
         or ip.is_loopback
@@ -118,6 +131,8 @@ def is_blocked_ip(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
         or ip.is_reserved
         or ip.is_multicast
         or ip.is_unspecified
+        or any(ip in net for net in _EXTRA_BLOCKED if net.version == ip.version)
+        or (mapped is not None and is_blocked_ip(mapped))
     )
 
 
