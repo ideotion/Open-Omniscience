@@ -55,6 +55,7 @@ from src.database.segment_open import (
     create_bulk_segment,
     create_segment,
     require_writes,
+    write_section,
 )
 from src.database.segment_schema import SEGMENT_TABLES, SHARED_REFERENCES
 from src.database.segments import (
@@ -351,7 +352,7 @@ class SegmentWriter:
         # Stage 4b: under the app's write gate (reentrant: a caller already holding it keeps its hold), the same gate a
         # source delete and the keyword prune hold, so the shared-file checks below (the rows' shared references and
         # the sources being deleted) cannot change between this transaction's check and its commit.
-        with write_lock(), self._lock:
+        with write_lock(), write_section(), self._lock:
             try:
                 self._owner = me
                 require_writes()
@@ -698,11 +699,14 @@ class BulkLoad:
     def transaction(self) -> Iterator[SegmentTransaction]:
         """One write transaction on the segment being loaded (BEGIN IMMEDIATE): ``add_articles`` takes ids from the
         segment's range and raises :class:`SegmentFull` when it cannot hold them; ``add_rows`` writes the other per-article
-        tables. An error before the commit rolls this transaction back and keeps the load usable."""
+        tables. An error before the commit rolls this transaction back and keeps the load usable. Runs inside
+        ``segment_open.write_section`` (R871: never under a backup's read)."""
         require_writes()
         if not self._lock.acquire(blocking=False):
             raise WriterBusy("a transaction is already open on this bulk load")
+        section = contextlib.ExitStack()
         try:
+            section.enter_context(write_section())
             if self._done:
                 raise SegmentError("this bulk load is sealed or abandoned")
             con = self._con
@@ -719,6 +723,7 @@ class BulkLoad:
                 raise
             self._next = tx.next_id
         finally:
+            section.close()
             self._lock.release()
 
     def seal(self) -> Segment:
@@ -731,7 +736,9 @@ class BulkLoad:
         require_writes()
         if not self._lock.acquire(blocking=False):
             raise WriterBusy("the bulk load is sealed outside its own transaction")
+        section = contextlib.ExitStack()
         try:
+            section.enter_context(write_section())  # R871: never under a backup's read
             if self._done:
                 raise SegmentError("this bulk load is sealed or abandoned")
             con = self._con
@@ -765,6 +772,7 @@ class BulkLoad:
                 raise
             self._finish()
         finally:
+            section.close()
             self._lock.release()
         return next(s for s in _on_shared(registry, self._shared) if s.seg_no == self._r.seg_no)
 

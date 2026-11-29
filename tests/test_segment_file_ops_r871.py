@@ -113,8 +113,8 @@ def test_a_frozen_hold_makes_every_segment_write_wait_and_readers_go_on(data, mo
     done = threading.Event()
 
     def writer():
-        segment_open.require_writes()
-        done.set()
+        with segment_open.write_section():
+            done.set()
 
     with segment_open.frozen_files():
         segment_open.open_segment(_seg(1)).close()  # a reader is not held
@@ -208,8 +208,9 @@ def test_the_unlock_sweep_removes_a_rewrite_only_beside_its_segment(data, monkey
     for n in ("seg-1.db.rw-" + "a" * 16, "seg-1.db.rw-" + "a" * 16 + "-journal", "seg-2.db.rw-" + "b" * 16,
               "seg-1.db.old-" + "c" * 16, "seg-1.db.rw-" + "A" * 16):
         (folder / n).write_bytes(b"x")
-    assert segment_open.sweep_rewrite_leftovers() == 2
+    assert segment_open.sweep_rewrite_leftovers() == 1, "the rewrite beside seg-1.db, its journal with it"
     left = _names(data)
+    assert "seg-1.db.rw-" + "a" * 16 not in left and "seg-1.db.rw-" + "a" * 16 + "-journal" not in left
     assert "seg-2.db.rw-" + "b" * 16 in left, "no seg-2.db: a crash between an encrypt's two renames keeps it"
     assert "seg-1.db.old-" + "c" * 16 in left and "seg-1.db.rw-" + "A" * 16 in left
     with segment_open.exclusive_files(reopen=False):
@@ -317,3 +318,157 @@ def test_after_every_step_the_folder_holds_only_known_names(data, monkeypatch):
             segment_open.replace_segment(rw, key=_PW2)
             assert all(_allowed(x) for x in _names(data)), _names(data)
     assert _names(data) == ["seg-1.db", "seg-2.db"]
+
+
+# --- the two security reads -------------------------------------------------------------------------------------------
+
+
+@sqlcipher_only
+@posix_only
+def test_a_file_renamed_in_after_the_checked_open_is_never_copied(data, monkeypatch):
+    """Read 1: the rewrite works on the file every check ran on, never on one renamed in at the name since."""
+    _shared(monkeypatch, False)
+    p = segment_open.create_segment(_res(1))
+    pin = _ident(p)
+    planted = data / "planted.db"
+    planted.write_bytes(p.read_bytes())
+    _shared(monkeypatch, True)
+    real = segment_open._open_with_identity
+
+    def then_swap(*a, **k):
+        out = real(*a, **k)
+        os.replace(planted, p)  # a crafted file with the same schema and identity
+        return out
+
+    monkeypatch.setattr(segment_open, "_open_with_identity", then_swap)
+    with segment_open.exclusive_files(reopen=False), pytest.raises(segment_open.SegmentUnavailable) as e:
+        segment_open.rewrite_segment(_seg(1), key_to=_PW, plaintext_pin=pin)
+    assert e.value.reason == "changed_while_opening"
+    assert _names(data) == ["seg-1.db"]
+
+
+@sqlcipher_only
+@posix_only
+def test_a_decrypt_of_a_segment_with_statistics_opens_on_a_plaintext_corpus(data, monkeypatch):
+    """Read 2: SQLCipher writes sqlite_stat4, which the standard driver does not know; the decrypt drops it."""
+    from src.database.connect import connect
+
+    _shared(monkeypatch, True)
+    p = segment_open.create_segment(_res(1), key=_PW)
+    con = connect(p, key=_PW, existing_no_follow=True, cipher_page_size=segment_open.SEGMENT_PAGE_SIZE)
+    con.execute("ANALYZE")
+    con.commit()
+    con.close()
+    with segment_open.exclusive_files(reopen=False):
+        rw = segment_open.rewrite_segment(_seg(1), key_from=_PW, key_to=None)
+        assert not rw.encrypted and rw.source_encrypted
+        assert segment_open.replace_segment(rw) is None
+    _shared(monkeypatch, False)
+    assert (data / "corpus" / "seg-1.db").read_bytes()[:15] == b"SQLite format 3"
+    segment_open.open_segment(_seg(1)).close()
+
+
+@posix_only
+def test_a_failed_rewrite_is_overwritten_before_it_is_removed(data, monkeypatch):
+    """Read 1: a decrypt's copy is plaintext; a failure never leaves its content in freed blocks."""
+    _shared(monkeypatch, False)
+    segment_open.create_segment(_res(1))
+    name = "seg-1.db.rw-" + "d" * 16
+    (data / "corpus" / name).write_bytes(b"plaintext pages" * 100)
+    (data / "corpus" / (name + "-journal")).write_bytes(b"journal pages" * 10)
+    seen = []
+    real = segment_open._overwrite_whole
+
+    def spy(n, dfd, folder, ident):
+        seen.append(n)
+        return real(n, dfd, folder, ident)
+
+    monkeypatch.setattr(segment_open, "_overwrite_whole", spy)
+    assert segment_open.sweep_rewrite_leftovers() == 1
+    assert seen == [name, name + "-journal"] and _names(data) == ["seg-1.db"]
+
+
+def test_the_sweep_holds_the_files_lock_for_its_whole_walk(data, monkeypatch):
+    """Read 1: a rewrite starting while the sweep walks waits for it (exclusive_files refuses), never races it."""
+    _shared(monkeypatch, False)
+    segment_open.create_segment(_res(1))
+    (data / "corpus" / ("seg-1.db.rw-" + "e" * 16)).write_bytes(b"x")
+    got = {}
+    real = segment_open._discard_rewrite
+
+    def during(*a, **k):
+        try:
+            with segment_open.exclusive_files(reopen=False):
+                got["entered"] = True
+        except SegmentError:
+            got["entered"] = False
+        return real(*a, **k)
+
+    monkeypatch.setattr(segment_open, "_discard_rewrite", during)
+    assert segment_open.sweep_rewrite_leftovers() == 1
+    assert got == {"entered": False}
+
+
+def test_a_freeze_waits_for_a_write_already_running(data, monkeypatch):
+    """Read 1: a write that passed the gate before the freeze finishes before the freeze is held."""
+    started, release, frozen = threading.Event(), threading.Event(), threading.Event()
+
+    def write():
+        with segment_open.write_section():
+            started.set()
+            release.wait(10)
+
+    def freeze():
+        with segment_open.frozen_files():
+            frozen.set()
+
+    w = threading.Thread(target=write)
+    w.start()
+    started.wait(10)
+    f = threading.Thread(target=freeze)
+    f.start()
+    time.sleep(0.3)
+    assert not frozen.is_set(), "the freeze waits for the running write"
+    release.set()
+    w.join(10)
+    f.join(10)
+    assert frozen.is_set()
+    with segment_open.write_section(), pytest.raises(SegmentError), segment_open.frozen_files():
+        pass  # a freeze inside this thread's own write would wait forever: refused
+
+
+@sqlcipher_only
+@posix_only
+def test_a_plaintext_source_is_only_ever_retired(data, monkeypatch):
+    """Read 1: a rename over a plaintext file would unlink it unoverwritten."""
+    _shared(monkeypatch, False)
+    p = segment_open.create_segment(_res(1))
+    pin = _ident(p)
+    _shared(monkeypatch, True)
+    with segment_open.exclusive_files(reopen=False):
+        rw = segment_open.rewrite_segment(_seg(1), key_to=_PW, plaintext_pin=pin)
+        assert rw.source_encrypted is False
+        with pytest.raises(SegmentError):
+            segment_open.replace_segment(rw, key=_PW)
+        assert _ident(p) == pin
+
+
+@sqlcipher_only
+@posix_only
+def test_a_record_that_cannot_be_written_after_the_swap_still_names_the_retired_file(data, monkeypatch):
+    """Read 2: the replace is complete once the renames are done; the caller still gets the retired name."""
+    _shared(monkeypatch, False)
+    p = segment_open.create_segment(_res(1))
+    pin = _ident(p)
+    _shared(monkeypatch, True)
+
+    def fails(*a, **k):
+        raise SegmentError("the new segment could not be named in the at-rest record")
+
+    with segment_open.exclusive_files(reopen=False):
+        rw = segment_open.rewrite_segment(_seg(1), key_to=_PW, plaintext_pin=pin)
+        monkeypatch.setattr(segment_open, "record_keyed", fails)
+        with pytest.raises(segment_open.ReplacedNotRecorded) as e:
+            segment_open.replace_segment(rw, key=_PW, retire=True)
+    assert e.value.retired and segment_open.RETIRED_RE.match(e.value.retired)
+    assert _ident(data / "corpus" / e.value.retired) == pin

@@ -86,8 +86,9 @@ NOT_RECORDS: dict[str, dict[str, int]] = {
     # and ``_is_hot_journal_refusal``, which reads only the SQLite result name and the driver's fixed "readonly database"
     # phrase (and, after a wrong-passphrase error, its chained cause) to tell a crash's hot journal from a live writer's.
     # Stage 4d's final read: the remembered failure keeps its detail as well as its reason, and a copy that could not be
-    # MADE (``_CopyNotMade``) is re-raised with those two fixed fields only, never remembered.
-    "src/database/segment_open.py": {"the caught exception 'exc' is used outside a scrubbing call": 19},
+    # MADE (``_CopyNotMade``) is re-raised with those two fixed fields only, never remembered. R871: ``open_staged_segment``
+    # hands its exception to ``_held_or_unreadable`` (the SQLite result code only), as the opener does.
+    "src/database/segment_open.py": {"the caught exception 'exc' is used outside a scrubbing call": 20},
     "src/database/segment_write.py": {"the caught exception 'exc' is used outside a scrubbing call": 1},
     # Stage 4b: a segment refusal (``SegmentUnavailable``, ``SourceDeleteRefused``, ``SourceDeletePending``) carries only a
     # segment number and one of ``segment_open.REASONS``; the delete path re-raises those two fields, the sources route puts

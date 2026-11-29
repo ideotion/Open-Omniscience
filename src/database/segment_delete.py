@@ -217,11 +217,16 @@ def _delete_in_segment(seg: Segment, con: Any, source_id: int, g: int = 0) -> in
     """Delete the source's rows from one segment in ONE transaction, the file's generation raised inside it, and the delete's
     generation ``g`` stamped (R856 (1b): never lowered; a segment holding no row of the source is not stamped). Returns the
     file's generation after it (unchanged, and nothing written, when the segment held no article of the source), or None
-    when the file records none."""
-    from src.database.segment_open import require_writes
+    when the file records none. Runs inside ``segment_open.write_section`` (R871: never under a backup's read)."""
+    from src.database.segment_open import write_section
+
+    with write_section():
+        return _delete_rows_in_segment(seg, con, source_id, g)
+
+
+def _delete_rows_in_segment(seg: Segment, con: Any, source_id: int, g: int) -> int | None:
     from src.database.segments import segment_counters
 
-    require_writes()
     if con.execute("SELECT 1 FROM articles WHERE source_id = ? LIMIT 1", (source_id,)).fetchone() is None:
         # Nothing to delete (or a rerun after this segment's delete committed): the file's generation is returned, so a
         # rerun still raises the registry to it (a lost step 4 must not leave the registry at the pre-delete number).
