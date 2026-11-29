@@ -1656,6 +1656,9 @@ def _lane_step_crawl(session, fetcher, settings: SchedulerSettings) -> dict:
     sources_crawled = 0
     pages_fetched = 0
     sitemap_urls_ingested = 0
+    # Row 526 (R869): outlets whose step raised, by the exception's class name only (never its words, which can carry an address).
+    sources_failed = 0
+    failed_kinds: dict[str, int] = {}
     # id and domain read before the first commit: a commit expires every loaded row, and an outlet deleted meanwhile would make ``source.domain``
     # raise inside the handler below, skipping the outlets after it.
     batch = [(s, s.id, s.domain) for s in candidates]
@@ -1718,12 +1721,32 @@ def _lane_step_crawl(session, fetcher, settings: SchedulerSettings) -> dict:
             log_failure(_LOG, f"crawl supplement: source {domain!r} failed", exc, level=logging.WARNING)
             # What this outlet had written and not committed goes with it: left, it would carry the gate into the next outlet's fetches.
             session.rollback()
-    return {
+            sources_failed += 1
+            kind = type(exc).__name__
+            failed_kinds[kind] = failed_kinds.get(kind, 0) + 1
+            # Row 526 (R869): the failed outlet is still stamped, so it takes its turn at the back of the rotation like a crawled one. Left
+            # unstamped it stayed first in ``_select_crawl_candidates`` and took a slot of every pass. Not after a Stop: a stopped outlet
+            # keeps its place (the rule above). The stamp is its own transaction; a stamp that cannot be written is logged and the lane
+            # goes on with the next outlet.
+            if not kill_switch_engaged_since(epoch):
+                try:
+                    now = datetime.now(UTC)
+                    session.query(Source).filter(Source.domain == domain).update(
+                        {Source.last_crawled_at: now}, synchronize_session=False)
+                    session.commit()
+                except Exception as stamp_exc:  # noqa: BLE001 - one source's failure must not skip the rest
+                    log_failure(_LOG, f"crawl supplement: stamping failed source {domain!r} failed", stamp_exc, level=logging.WARNING)
+                    session.rollback()
+    out: dict[str, object] = {
         "sources_crawled": sources_crawled,
         "pages_fetched": pages_fetched,
         "sitemap_urls_ingested": sitemap_urls_ingested,
         "feed_proposals": feed_proposals,
     }
+    if sources_failed:  # present only when an outlet failed (no permanent zero line), with the kinds beside it
+        out["sources_failed"] = sources_failed
+        out["failed_kinds"] = failed_kinds
+    return out
 
 
 def _lane_step_backfill(session, fetcher, settings: SchedulerSettings) -> dict:

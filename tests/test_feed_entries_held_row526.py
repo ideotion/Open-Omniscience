@@ -1,0 +1,234 @@
+"""Row 526 (R869): a feed read with a 200 whose entries were not all got keeps its old validators, and a crawl-supplement
+outlet whose step raised still rotates.
+
+Open Omniscience - Global Intelligence Platform for Investigative Journalism
+Copyright (C) 2026 Ideotion. GPL-3.0-or-later.
+
+A. Before, a 200 stored its new ETag / Last-Modified and advanced the "quiet" back-off whenever nothing was stored, even when
+entries were deferred by the host's Crawl-delay or got no answer at all. The next pass then sent the new validator, got a 304,
+and the entries that were never fetched were not asked for again until the feed changed. Now:
+
+  * any entry deferred or unanswered -> the old validators stay (the read itself, status and time, is still recorded);
+  * only deferrals -> the back-off is left as it was (not quiet, and not rushed: the Crawl-delay paces the entries);
+  * any unanswered entry -> the failure back-off climbs as before, so a host that is down is never asked again sooner;
+  * an entry the host answered (a 404) -> unchanged: the validator is stored, the quiet back-off advances.
+
+B. ``_lane_step_crawl`` left an outlet whose step raised unstamped, so it stayed first in the rotation and took a slot of every
+pass. It is now stamped and counted as failed by its exception's class name; a Stop still leaves it unstamped.
+"""
+
+from __future__ import annotations
+
+import time
+import uuid
+from datetime import UTC, datetime, timedelta
+
+import pytest
+
+from src.database.models import FeedFetchState, Source
+from src.database.session import SessionLocal, init_db
+from src.ingest import CrawlDelayDeferred, FetchFailed, FetchResult
+from src.ingest.pipeline import ingest_source
+
+_FEED = "https://feed.example/rss"
+_RSS = (
+    '<?xml version="1.0"?><rss version="2.0"><channel><title>t</title>'
+    '<item><title>a</title><link>https://feed.example/a</link></item>'
+    '<item><title>b</title><link>https://feed.example/b</link></item></channel></rss>'
+)
+
+
+def _feed(status: int, etag: str) -> FetchResult:
+    return FetchResult(
+        requested_url=_FEED, final_url=_FEED, status_code=status, content=_RSS if status == 200 else "",
+        content_type="application/rss+xml", fetched_at=datetime.now(UTC), etag=etag,
+    )
+
+
+def _deferred(url: str) -> CrawlDelayDeferred:
+    return CrawlDelayDeferred(f"Crawl-delay defers {url}", netloc="feed.example", delay_s=600.0, not_before=time.time() + 600)
+
+
+def _unanswered(url: str) -> FetchFailed:
+    return FetchFailed(f"connection failed for {url}")
+
+
+def _http_404(url: str) -> FetchFailed:
+    return FetchFailed(f"HTTP 404 for {url}")
+
+
+class _Fetcher:
+    """The feed answers 200 with ``etag`` (a 304 when the stored validator is sent back); each entry raises what ``entries`` maps
+    it to."""
+
+    def __init__(self, entries: dict, *, etag: str):
+        self._entries = entries
+        self._etag = etag
+        self.calls: list[tuple[str, dict | None]] = []
+
+    def fetch(self, url, *, require_html=True, extra_headers=None, **_kw):
+        self.calls.append((url, extra_headers))
+        if url == _FEED:
+            sent = (extra_headers or {}).get("If-None-Match")
+            return _feed(304 if sent == self._etag else 200, self._etag)
+        raise self._entries[url](url)
+
+
+@pytest.fixture()
+def db():
+    init_db()
+    s = SessionLocal()
+    try:
+        yield s
+    finally:
+        s.close()
+
+
+def _source(s, *, etag: str | None = '"old"', unchanged: int = 0, skip_until: datetime | None = None) -> Source:
+    src = Source(name=f"F {uuid.uuid4().hex[:6]}", domain=f"f-{uuid.uuid4().hex[:6]}.example", rss_url=_FEED, language="en",
+                 enabled=True, status="qualified")
+    s.add(src)
+    s.commit()
+    if etag is not None:
+        s.add(FeedFetchState(source_id=src.id, etag=etag, last_status=200, last_checked_at=datetime.now(UTC) - timedelta(hours=1),
+                             consecutive_unchanged=unchanged, skip_until=skip_until))
+        s.commit()
+    return src
+
+
+def _state(s, src) -> FeedFetchState:
+    s.expire_all()
+    return s.get(FeedFetchState, src.id)
+
+
+def test_some_entries_deferred_keeps_the_old_validator_and_leaves_the_backoff(db):
+    """One entry deferred by Crawl-delay, the other a 404: ANY deferral holds the validator, and the back-off does not move."""
+    earlier = datetime.now(UTC) + timedelta(minutes=3)
+    src = _source(db, unchanged=2, skip_until=earlier)
+    tally = ingest_source(db, src, fetcher=_Fetcher({"https://feed.example/a": _deferred, "https://feed.example/b": _http_404},
+                                                    etag='"new"'))
+    assert tally["crawl_delay_deferred"] == 1 and tally["fetch_failed"] == 1
+    st = _state(db, src)
+    assert st.etag == '"old"'  # held: the deferred entry stays visible to the next pass
+    assert st.last_status == 200 and st.last_checked_at > datetime.now(UTC).replace(tzinfo=None) - timedelta(minutes=1)
+    assert st.consecutive_unchanged == 2  # not quiet: the de-churn count did not advance
+    assert st.skip_until.replace(tzinfo=UTC) == earlier  # not reset, not pushed out either
+
+
+def test_all_entries_unanswered_keeps_the_old_validator_and_the_failure_backoff_climbs(db):
+    """Every entry got no answer: the validator is held, and the back-off climbs exactly as it did, never faster."""
+    src = _source(db, unchanged=1)
+    tally = ingest_source(db, src, fetcher=_Fetcher(
+        {"https://feed.example/a": _unanswered, "https://feed.example/b": _unanswered}, etag='"new"'))
+    assert tally["fetch_failed"] == 2
+    st = _state(db, src)
+    assert st.etag == '"old"'
+    assert st.consecutive_unchanged == 2
+    assert st.skip_until is not None and st.skip_until.replace(tzinfo=UTC) > datetime.now(UTC)
+
+
+def test_a_held_validator_makes_the_next_pass_ask_for_the_entries_again(db):
+    """End to end: with no prior state, the pass that was deferred stores no validator, so the next pass is a full read that walks
+    the entries again instead of a 304 that walks none."""
+    src = _source(db, etag=None)
+    entries = {"https://feed.example/a": _deferred, "https://feed.example/b": _deferred}
+    ingest_source(db, src, fetcher=_Fetcher(entries, etag='"v1"'))
+    assert _state(db, src).etag is None
+    second = _Fetcher(entries, etag='"v1"')
+    tally = ingest_source(db, src, fetcher=second)
+    assert tally["not_modified"] == 0 and tally["crawl_delay_deferred"] == 2
+    assert [u for u, _ in second.calls] == [_FEED, "https://feed.example/a", "https://feed.example/b"]
+
+
+def test_entries_the_host_answered_store_the_validator_as_before(db):
+    """A 404 is the entry's own answer: the validator is stored and the quiet back-off advances, unchanged by row 526."""
+    src = _source(db, unchanged=0)
+    ingest_source(db, src, fetcher=_Fetcher({"https://feed.example/a": _http_404, "https://feed.example/b": _http_404},
+                                            etag='"new"'))
+    st = _state(db, src)
+    assert st.etag == '"new"'
+    assert st.consecutive_unchanged == 1 and st.skip_until is not None
+
+
+# --------------------------------------------------------------------------- #
+# B. The crawl supplement: a step that raises still rotates
+# --------------------------------------------------------------------------- #
+
+
+def _crawl_session():
+    from sqlalchemy.orm import sessionmaker
+
+    from src.database.models import Base
+    from tests._app_engine import app_sqlite_engine
+
+    engine = app_sqlite_engine(":memory:", future=True, connect_args={"check_same_thread": False})
+    Base.metadata.create_all(engine)
+    return sessionmaker(bind=engine, future=True)()
+
+
+def _crawl_source(session, domain, *, last_crawled_at=None, rss_url=None):
+    from src.catalog.qualification import STATUS_QUALIFIED
+
+    s = Source(name=f"{domain} {rss_url or ''}", domain=domain, rss_url=rss_url, enabled=True, status=STATUS_QUALIFIED,
+               last_crawled_at=last_crawled_at)
+    session.add(s)
+    session.commit()
+    return s
+
+
+def _no_sitemap(monkeypatch):
+    from src.ingest.sitemap import SitemapDiscoveryReport
+
+    monkeypatch.setattr("src.ingest.sitemap.discover_sitemap_urls",
+                        lambda fetcher, host, max_urls=None, **_kw: SitemapDiscoveryReport(source_host=host))
+
+
+def test_an_outlet_whose_step_raised_is_stamped_and_rotates(monkeypatch):
+    from src.scheduler.runner import _lane_step_crawl, _select_crawl_candidates
+    from src.scheduler.settings import SchedulerSettings
+
+    session = _crawl_session()
+    long_ago = datetime(2020, 1, 1, tzinfo=UTC)
+    bad = _crawl_source(session, "bad.example")
+    bad_sibling = _crawl_source(session, "bad.example", rss_url="https://bad.example/rss", last_crawled_at=long_ago)
+    _crawl_source(session, "good.example", last_crawled_at=long_ago)
+    _no_sitemap(monkeypatch)
+
+    def _raises(session_, source, *, fetcher, config, start_url=None):
+        raise RuntimeError("simulated failure carrying https://bad.example/secret-path")
+
+    monkeypatch.setattr("src.ingest.crawl.crawl_source", _raises)
+    settings = SchedulerSettings(crawl_per_pass=1)
+    assert [s.domain for s in _select_crawl_candidates(session, settings, 1)] == ["bad.example"]
+
+    result = _lane_step_crawl(session, object(), settings)
+    assert result["sources_crawled"] == 0
+    assert result["sources_failed"] == 1
+    assert result["failed_kinds"] == {"RuntimeError": 1}  # the class name only: the words (an address) are never carried
+    session.expire_all()
+    assert bad.last_crawled_at is not None and bad_sibling.last_crawled_at.replace(tzinfo=UTC) > long_ago
+    # The next pass starts with the other outlet: the failed one no longer holds the front.
+    assert [s.domain for s in _select_crawl_candidates(session, settings, 1)] == ["good.example"]
+
+
+def test_an_outlet_stopped_inside_a_step_that_raised_keeps_its_place(monkeypatch):
+    from src.ingest import activate_kill_switch, clear_kill_switch
+    from src.scheduler.runner import _lane_step_crawl
+    from src.scheduler.settings import SchedulerSettings
+
+    session = _crawl_session()
+    stopped = _crawl_source(session, "stopped.example")
+    _no_sitemap(monkeypatch)
+
+    def _stop_then_raise(session_, source, *, fetcher, config, start_url=None):
+        activate_kill_switch()
+        raise RuntimeError("cut by the Stop")
+
+    monkeypatch.setattr("src.ingest.crawl.crawl_source", _stop_then_raise)
+    try:
+        result = _lane_step_crawl(session, object(), SchedulerSettings(crawl_per_pass=1))
+    finally:
+        clear_kill_switch()
+    assert result["sources_failed"] == 1
+    session.expire_all()
+    assert stopped.last_crawled_at is None  # a Stop is the person's setting: the outlet keeps the front of the rotation

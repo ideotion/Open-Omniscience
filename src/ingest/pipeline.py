@@ -836,6 +836,11 @@ def ingest_source(
 
     batch = ArticleBatch(session, source) if collect_batch_size() > 0 else None
     stopped = False  # latched: the batch flush below can wait seconds on the writer gate, and a Stop cleared in that wait must not undo it
+    # Row 526 (R869): entries this pass did not get, though the feed was read. ``deferred``: a Crawl-delay deferral, nothing asked.
+    # ``unanswered``: a fetch the host never answered (dns, connect, other: ``_failure_answered_by_host``) or a robots.txt that could
+    # not be determined. Either keeps the feed's old validators below, so the next pass reads the feed in full and asks for them again.
+    deferred_entries = 0
+    unanswered_entries = 0
     try:
         for done, link in enumerate(links):
             entry_epoch = kill_switch_epoch()  # this entry's own window, for the reason of a failure (R614); before the check, as below it
@@ -859,6 +864,12 @@ def ingest_source(
             if outcome.result is IngestResult.FETCH_FAILED:
                 rk = fetch_reason_key(_failure_reason(outcome.detail, since=entry_epoch))
                 tally[rk] = tally.get(rk, 0) + 1
+                if not _failure_answered_by_host(outcome.detail or "", robots_disallowed=False, since=entry_epoch):
+                    unanswered_entries += 1
+            elif outcome.result is IngestResult.ROBOTS_UNAVAILABLE:
+                unanswered_entries += 1
+            elif outcome.result is IngestResult.CRAWL_DELAY_DEFERRED:
+                deferred_entries += 1
     finally:
         # ZERO LOSS: staged entries always get their write attempt, even if a
         # mid-feed error aborts the loop — and the backoff decision below then
@@ -890,7 +901,11 @@ def ingest_source(
         _commit_feed_bookkeeping(session)
         return tally
     after_failure = _last_check_failed(session, source.id)
-    _record_feed_state(session, source.id, feed_resp)
+    # Row 526 (R869): a validator stored over entries this pass did not get would turn the next pass into a 304, and those entries
+    # would not be asked for until the feed changed (the Stop path above keeps the old validator for the same reason). A host-answered
+    # entry failure (an HTTP 404, a page that is not HTML) is the entry's own answer and changes nothing here.
+    held = deferred_entries + unanswered_entries > 0
+    _record_feed_state(session, source.id, feed_resp, keep_validators=held)
     if after_failure:
         # The first READ after a run of failures (row 454): the failures' climb ends here, so a quiet 200 starts the
         # de-churn count again from one instead of carrying the failures' count on.
@@ -900,6 +915,14 @@ def ingest_source(
         # store failure is NOT a "feed is quiet" signal, and a prompt re-fetch
         # is exactly the loss-recovery path. Same rule as the fetch-error case.
         _update_feed_backoff(session, source.id, reset=True)
+    elif unanswered_entries:
+        # Entries the host did not answer (R869): the failure back-off goes on climbing as it did, so a host that is down is never asked
+        # again sooner than before; the feed was read just now, so the network was up (row 454's condition).
+        _update_feed_backoff(session, source.id, reset=False)
+    elif deferred_entries:
+        # Only Crawl-delay deferrals (R869): the feed is not quiet, so the de-churn count does not advance; it is not rushed either,
+        # since the host's own Crawl-delay (persisted by the fetcher) still paces every entry. The back-off is left as it was.
+        pass
     else:
         _update_feed_backoff(session, source.id, reset=False)
     _record_outcomes(session, source.id, "read", outcome_history.entry_counts(tally))
@@ -964,11 +987,13 @@ def _feed_conditional_headers(session: Session, source_id: int) -> dict[str, str
     return headers
 
 
-def _record_feed_state(session: Session, source_id: int, resp) -> None:
+def _record_feed_state(session: Session, source_id: int, resp, *, keep_validators: bool = False) -> None:
     """Persist the feed's latest HTTP validators + status for the next pass.
 
     On a 304 the server may omit the ETag; the existing validator is then kept
-    (only non-None values overwrite). Best-effort and isolated from ingestion.
+    (only non-None values overwrite). ``keep_validators`` (row 526, R869) keeps the stored ones whatever the answer
+    carried: the read is recorded (status, time) but a validator that would hide unfetched entries from the next pass is
+    not. Best-effort and isolated from ingestion.
     """
     try:
         state = session.get(FeedFetchState, source_id)
@@ -978,10 +1003,11 @@ def _record_feed_state(session: Session, source_id: int, resp) -> None:
             # Flush so a same-call _update_feed_backoff() sees THIS row via
             # session.get and reuses it (a second add() would duplicate the PK).
             session.flush()
-        if resp.etag is not None:
-            state.etag = resp.etag
-        if resp.last_modified is not None:
-            state.last_modified = resp.last_modified
+        if not keep_validators:
+            if resp.etag is not None:
+                state.etag = resp.etag
+            if resp.last_modified is not None:
+                state.last_modified = resp.last_modified
         state.last_status = resp.status_code
         state.last_checked_at = datetime.now(UTC)
     except Exception as exc:  # noqa: BLE001 - never let feed bookkeeping break ingestion
