@@ -1198,9 +1198,10 @@
     // zone. Show a relative time ("in ~N min") and keep the exact local moment
     // in the tooltip (maintainer ruling 2026-06-10: no naked zone-less clock).
     // FUTURE times only (row 478): a past moment goes through fmtAgo below. Each phrase is ONE keyed frame.
-    function fmtRelative(iso) {
+    function fmtRelative(iso, asGiven) {
       const t = (window.OOI18N && OOI18N.tf) ? OOI18N.tf : ((s, v) => s.replace(/\{(\w+)\}/g, (m, k) => v[k]));
-      const d = new Date(iso); if (isNaN(d)) return "";
+      // Row 496: a server-written zone-less time is UTC (ooServerTime); asGiven keeps a provider's own string as is.
+      const d = (!asGiven && typeof ooServerTime === "function") ? ooServerTime(iso) : new Date(iso); if (isNaN(d)) return "";
       const mins = Math.round((d.getTime() - Date.now()) / 60000);
       if (mins <= 0) return t("any moment now", {});
       if (mins < 60) return t("in ~{n} min", { n: mins });
@@ -1209,9 +1210,10 @@
     }
     // Honest PAST relative time ("2 h ago") -- fmtRelative above is future-oriented
     // ("in ~X min") and reads wrong applied to a past timestamp.
-    function fmtAgo(iso) {
+    function fmtAgo(iso, asGiven) {
       const t = (window.OOI18N && OOI18N.tf) ? OOI18N.tf : ((s, v) => s.replace(/\{(\w+)\}/g, (m, k) => v[k]));
-      const d = new Date(iso); if (isNaN(d)) return "";
+      // Row 496: a server-written zone-less time is UTC (ooServerTime); asGiven keeps a provider's own string as is.
+      const d = (!asGiven && typeof ooServerTime === "function") ? ooServerTime(iso) : new Date(iso); if (isNaN(d)) return "";
       const mins = Math.max(0, Math.round((Date.now() - d.getTime()) / 60000));
       if (mins < 1) return t("just now", {});
       if (mins < 60) return t("{n} min ago", { n: mins });

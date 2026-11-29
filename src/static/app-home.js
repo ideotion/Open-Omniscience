@@ -1129,7 +1129,9 @@
       const kind = `<span class="haz-kind">${esc(hazardTypeLabel(h.type))}</span> · `;
       const mag = hazardMagLabel(h);
       const place = esc(h.place || h.title || h.type || "");
-      const when = h.time ? esc(fmtAgo(h.time)) : "";
+      // Row 496: asGiven -- a GDACS time is the provider's own zone-less string (not app-written UTC), so it is read
+      // exactly as before; whether to read it as UTC is a later row's decision.
+      const when = h.time ? esc(fmtAgo(h.time, true)) : "";
       // A grouped entry is ONE event two providers both reported — a deduction
       // from coordinates and time, labelled as such, never presented as a
       // provider statement. Both providers are named.

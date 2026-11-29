@@ -38,6 +38,16 @@
       const v = String(s == null ? "" : s).slice(0, 16).replace("T", " ");
       return (v && document.documentElement.dir === "rtl") ? "\u2068" + v + "\u2069" : v;
     }
+    // Row 496: a moment the SERVER wrote, as a Date. Many columns are a plain DateTime that SQLite gives back
+    // with no zone although the app wrote datetime.now(UTC), and new Date() reads a zone-less date-time as the
+    // reader's LOCAL time, so "N ago" and the shown clock were off by the reader's UTC offset. Only the exact
+    // shape YYYY-MM-DDThh:mm[:ss[.fff]] with no zone is read as UTC; a date-only string, a Z or an offset, a
+    // number and anything else go to new Date() unchanged. A third-party time (a provider's own string) must not
+    // come here: its callers pass asGiven to fmtAgo / fmtRelative / fmtDateTime (the list is in the row 496 PR).
+    function ooServerTime(v) {
+      if (typeof v === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,9})?)?$/.test(v)) return new Date(v + "Z");
+      return new Date(v);
+    }
     // Rows 472/473: the calendar day a moment falls on in the reader's LOCAL time, as YYYY-MM-DD.
     // toISOString() alone gives the UTC day, which west of UTC in the evening is already tomorrow
     // and east of UTC in the morning still yesterday. ms defaults to now. The one copy: the agenda's
