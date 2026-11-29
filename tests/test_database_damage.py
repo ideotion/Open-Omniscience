@@ -468,9 +468,9 @@ def test_a_real_match_on_a_damaged_index_is_filed_as_the_search_index_with_its_r
 
 def test_a_search_over_damaged_article_pages_is_filed_as_data_not_as_the_search_index(tmp_path, registry):
     """MEASURED (the deep read of 31e44b9d): with ARTICLE pages overwritten and every index page whole, the
-    app's own gated Search statement raises 11, and filing that as the search index would tell the operator
+    gated search statement that reads article rows (the gate's pre-row-541 form; the resolve and page loads still read
+    them) raises 11, and filing that as the search index would tell the operator
     the wrong part is damaged and route it to the one repair that would not help."""
-    from src.database import fts
 
     path = tmp_path / "fts.db"
     _build_fts_store(path)
@@ -482,7 +482,10 @@ def test_a_search_over_damaged_article_pages_is_filed_as_data_not_as_the_search_
     finally:
         con.close()
     eng = _engine(path)
-    sql = "SELECT rowid FROM article_fts WHERE article_fts MATCH :q" + fts._QUARANTINE_GATE
+    # The gate as it read each article row before row 541 (fts._QUARANTINE_GATE is now answered by idx_article_quarantined and
+    # reads no article page): a statement that reads the damaged article pages, as the resolve and page loads still do.
+    sql = ("SELECT rowid FROM article_fts WHERE article_fts MATCH :q AND EXISTS (SELECT 1 FROM articles a"
+           " WHERE a.id = article_fts.rowid AND a.quarantined IS NOT 1)")
     failed = None
     with eng.connect() as conn:
         for w in _FTS_WORDS:

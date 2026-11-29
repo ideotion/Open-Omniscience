@@ -467,7 +467,21 @@ def _drop_newsletter_articles(db_path: Path, *, foreign: bool = False) -> int:
 
     con = open_staged(db_path, read_only=False)  # keyed when the import sealed it (R829 A)
     try:
+        if not foreign:
+            # Row 548: the export's copy is this app's own snapshot of its store (``_collect_members``, in the backup's
+            # private work folder), and its search-index delete trigger calls the app's functions (oo_fts_norm since
+            # Q506/Q507). The open registered none and left trusted_schema off, so every export without newsletters
+            # failed with "no such function" (then "unsafe use") before deleting anything, 0.5.0 included. Registering
+            # runs no SQL; trusted_schema goes on only right after the schema check below has refused any trigger, view
+            # or virtual table the app does not make, on this connection, which is closed when the filter ends. The
+            # triggers that run are then the ones the live store runs on every delete. An imported copy (foreign) has
+            # its triggers dropped above and never gets trusted_schema.
+            from src.database import fts_norm
+
+            fts_norm.register(con)
         check_staged_schema(con)  # before a DELETE could fire a trigger the backup carried (R829 A1)
+        if not foreign:
+            con.execute("PRAGMA trusted_schema = ON")
         return _drop_newsletter_rows(con)
     finally:
         con.close()
