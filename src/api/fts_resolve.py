@@ -116,19 +116,19 @@ def _index_statement(sort_by: str | None, index: str):
         # Two equality seeks on (quarantined, rowid), never a scan: kept = judged not quarantined (0) or never
         # judged (NULL). The column is a Boolean of NUMERIC affinity, so 0, 1 and NULL are its only values and
         # this is exactly ``quarantined IS NOT 1``.
-        one = f"SELECT a.id FROM articles AS a INDEXED BY {index} WHERE a.quarantined {{}} AND {ids_in}"  # nosec B608 - fixed names
+        one = f"SELECT a.id FROM articles AS a INDEXED BY {index} WHERE a.quarantined {{}} AND {ids_in}"  # nosec B608 # fixed names
         sql = one.format("= 0") + " UNION ALL " + one.format("IS NULL")
         return text(sql).columns(id=Integer)
     gate = "a.id NOT IN (SELECT id FROM articles WHERE quarantined IS 1)"
     if sort_by == "source":
         sql = (
-            f"SELECT a.id, s.name FROM articles AS a INDEXED BY {index} "  # nosec B608 - fixed names
+            f"SELECT a.id, s.name FROM articles AS a INDEXED BY {index} "  # nosec B608 # fixed names
             f"LEFT OUTER JOIN sources AS s ON a.source_id = s.id WHERE {ids_in} AND {gate}"
         )
         return text(sql).columns(id=Integer, name=Source.__table__.c.name.type)
     col = _INDEX_FOR[sort_by][1]
     assert col is not None
-    sql = f"SELECT a.id, a.{col} FROM articles AS a INDEXED BY {index} WHERE {ids_in} AND {gate}"  # nosec B608 - fixed names
+    sql = f"SELECT a.id, a.{col} FROM articles AS a INDEXED BY {index} WHERE {ids_in} AND {gate}"  # nosec B608 # fixed names
     return text(sql).columns(id=Integer, **{col: Article.__table__.c[col].type})
 
 
