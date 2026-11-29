@@ -99,8 +99,15 @@ def by_date(
     limit: int = Query(100, ge=1, le=1000),
     db: Session = Depends(get_db),
 ) -> dict:
-    """Articles that mention a given date — filter the corpus by a date tag."""
+    """Articles that mention a given date — filter the corpus by a date tag.
+
+    ``count`` is how many are listed (at most ``limit``); ``total`` is how many there are (row 503). The extra COUNT
+    runs only when the list is full, since a shorter list is already the whole set."""
     items = datestore.articles_for_date(
         db, date_str=date, precision=precision, status=status, limit=limit
     )
-    return {"date": date, "count": len(items), "articles": items}
+    total = (
+        datestore.count_articles_for_date(db, date_str=date, precision=precision, status=status)
+        if len(items) >= limit else len(items)
+    )
+    return {"date": date, "count": len(items), "total": max(total, len(items)), "articles": items}
