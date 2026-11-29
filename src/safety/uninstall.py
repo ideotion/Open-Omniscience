@@ -112,7 +112,7 @@ def header_only(name):
 # is in keys or keys/.pending): never written, this name removed, and the log says its contents may still be readable through the other.
 linked = {"keyed": set(), "left": set(), "refused": set(), "key": set(), "written": set()}   # "written": every file whose overwrite completed
 SEG = re.compile(r"seg-[1-9][0-9]{0,3}\.db(-wal|-shm|-journal)?")
-CHK = re.compile(r"seg-[1-9][0-9]{0,3}\.check\.db(-journal)?")   # R854: a torn segment's recovery copy, in corpus/recovery
+CHK = re.compile(r"seg-[1-9][0-9]{0,3}\.check\.db(-journal|-wal|-shm)?")   # R854: a torn segment's recovery copy, in corpus/recovery
 def key_path(p):
     return bool(wd) and os.path.relpath(p, wd).replace("\\", "/").startswith("keys/")
 def keyed_path(p):   # the app's own by what it is: a file of its keys folder (verified, R841), or one of its stores (page 1 holds the salt)

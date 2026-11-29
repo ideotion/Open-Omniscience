@@ -408,3 +408,34 @@ def test_near_bounds_mirror_the_grammar() -> None:
 
     assert (app_settings._NEAR_MIN, app_settings._NEAR_MAX) == (fts.NEAR_MIN, fts.NEAR_MAX)
     assert app_settings.AppSettings().search_near_default == fts.NEAR_DEFAULT
+
+
+def test_keyword_count_order_is_stated_only_when_it_was_applied(small) -> None:
+    """Row 481: ``keyword_count`` orders a list only when the query names a stored keyword.
+    Unresolved, the list is in the default order, and the list, its JSON export and its CSV
+    header all say that order rather than the one asked for."""
+    params = {"query": "energy", "sort_by": "keyword_count", "sort_dir": "desc"}
+    r = small.get("/api/articles", params=params).json()
+    assert r["keyword_for_count"] is None
+    assert r["ordering"]["by"] == "relevance"
+    j = small.get("/api/articles/export", params={**params, "format": "json"}).json()
+    assert j["ordering"] == r["ordering"]
+    k = small.get("/api/articles/export", params={**params, "format": "csv"})
+    assert k.headers["X-OO-Ordering"] == "relevance"
+    b = small.get("/api/articles", params={"sort_by": "keyword_count"}).json()
+    assert b["ordering"]["by"] == "date"  # a browse has no keyword to count: newest first
+
+
+def test_keyword_count_order_is_stated_when_the_keyword_resolves(small) -> None:
+    gen = app.dependency_overrides[get_db]()
+    db = next(gen)
+    db.add(Keyword(term="energy", normalized_term="energy"))
+    db.commit()
+    gen.close()
+    params = {"query": "energy", "sort_by": "keyword_count", "sort_dir": "desc"}
+    r = small.get("/api/articles", params=params).json()
+    assert r["keyword_for_count"] == "energy"
+    assert r["ordering"]["by"] == "keyword_count"
+    assert small.get("/api/articles/export", params={**params, "format": "csv"}).headers[
+        "X-OO-Ordering"
+    ] == "keyword_count desc"
