@@ -2908,6 +2908,7 @@
     function _uxImLibraryLines(st, rx, t, tf) {
       const out = [];
       let n = 0;
+      let unread = false;
       const names = new Set();
       for (const it of (st && st.items) || []) {
         const s = it && it.summary;
@@ -2916,10 +2917,15 @@
         const lib = carry && carry.differences && carry.differences.libraries;
         if (lib && Number(lib.articles) > 0) {
           n += Number(lib.articles);
+          if (Number(lib.unread) > 0) unread = true;   // some of the backup's engines could not be read: n is not the count
           for (const x of lib.names || []) names.add(String(x));
         }
       }
-      if (n > 0) {
+      if (n > 0 && unread) {
+        out.push({ ok: false, text: tf(
+          "Articles in this backup were analysed with other text-analysis libraries ({libs}); their number could not be read. Those new to your corpus are analysed again here in stage 4. Keyword views can be slower until it finishes.",
+          { libs: [...names].sort().join(", ") }) });
+      } else if (n > 0) {
         out.push({ ok: false, text: tf(
           "{n} articles in this backup were analysed with other text-analysis libraries ({libs}); those new to your corpus are analysed again here in stage 4. Keyword views can be slower until it finishes.",
           { n: fmtNum(n, 0), libs: [...names].sort().join(", ") }) });
@@ -2928,7 +2934,7 @@
       if (lc && lc.changed) {
         const libs = ooLibraryChangeLibs(lc.libraries, t);
         out.push({ ok: false, text: lc.articles == null
-          ? tf("The text-analysis libraries on this computer changed ({libs}) after part of a pending import was analysed, so the re-index analyses those articles again. How many could not be read.", { libs })
+          ? tf("The text-analysis libraries on this computer changed ({libs}) after part of a pending import was analysed, so the re-index analyses those articles again. Their number could not be read.", { libs })
           : tf("The text-analysis libraries on this computer changed ({libs}) after {n} imported articles were analysed, so the re-index analyses them again.", { libs, n: fmtNum(Number(lc.articles), 0) }) });
       }
       return out;

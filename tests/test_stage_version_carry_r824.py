@@ -290,3 +290,36 @@ def test_a_hostile_stamp_engine_never_fails_the_merge_nor_reaches_the_plan(backu
         assert plan["incoming_engines"] == [] and plan["incoming_engines_unreadable"] == _N, (name, plan)
         assert plan["differences"]["could_not_be_read"] == _N, (name, plan["differences"])
         assert "zeroblob" not in json.dumps(plan) and "0000000000" not in json.dumps(plan)
+
+
+def test_row553_a_library_change_beside_an_unreadable_engine_is_not_a_count(backup, tmp_path, monkeypatch):
+    """Row 553 B: when some incoming engines cannot be read, the library count is marked unread (the screen then says the number
+    could not be read), never shown as the whole."""
+    engine, blob = _foreign_record(**{"distributions:simplemma": None})
+    unknown = STAMP_PREFIX + "f" * 32
+    variant = _variant(
+        backup, tmp_path, "v.db",
+        f"UPDATE article_index_stamps SET engine = '{engine}'",
+        f"UPDATE article_index_stamps SET engine = '{unknown}' WHERE article_id = (SELECT MIN(article_id) FROM article_index_stamps)",
+        "DELETE FROM index_engines WHERE stage = 'kw'",
+    )
+    con = sqlite3.connect(variant)
+    con.execute("INSERT INTO index_engines (engine, stage, components) VALUES (?, 'kw', ?)", (engine, blob))
+    con.commit()
+    con.close()
+    counts, _b, _w = _merge_only(variant, tmp_path, monkeypatch)
+    lib = counts["_derived_carry"]["differences"]["libraries"]
+    assert lib == {"articles": _N - 1, "names": ["simplemma"], "unread": 1}, lib
+
+
+def test_row553_a_change_only_in_spacy_names_no_library_under_baseline(backup, tmp_path, monkeypatch):
+    engine, blob = _foreign_record(**{"distributions:spacy": "0.0.0-test"})
+    variant = _variant(backup, tmp_path, "v.db", f"UPDATE article_index_stamps SET engine = '{engine}'", "DELETE FROM index_engines WHERE stage = 'kw'")
+    con = sqlite3.connect(variant)
+    con.execute("INSERT INTO index_engines (engine, stage, components) VALUES (?, 'kw', ?)", (engine, blob))
+    con.commit()
+    con.close()
+    counts, _b, _w = _merge_only(variant, tmp_path, monkeypatch)
+    diff = counts["_derived_carry"]["differences"]
+    assert diff["components"] == {"distributions:spacy": _N}
+    assert "libraries" not in diff, "spacy is never read by the baseline extractor"

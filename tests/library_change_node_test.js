@@ -103,8 +103,31 @@ test("the boot drain: the count and the libraries, or that the count could not b
   assert(out.length === 1 && out[0].text.indexOf("after 9 imported articles were analysed") !== -1, out[0] && out[0].text);
   assert(out[0].text.indexOf("simplemma 1.1.2 → 1.2.0") !== -1, out[0].text);
   const unread = mod._uxImLibraryLines({ items: [] }, { library_change: { changed: true, articles: null, libraries: LIBS } }, t, tf);
-  assert(unread[0].text.indexOf("How many could not be read") !== -1 && !/\d+ imported/.test(unread[0].text), unread[0].text);
+  assert(unread[0].text.indexOf("Their number could not be read") !== -1 && !/\d+ imported/.test(unread[0].text), unread[0].text);
   assert(mod._uxImLibraryLines({ items: [] }, { library_change: null }, t, tf).length === 0, "nothing found at boot, nothing said");
+});
+
+test("a change only in the language detector offers no button (a re-index keeps each deduction)", () => {
+  const n = mod.ooLibraryChangeNotice({ available: true, changed: true, articles: 4,
+    libraries: [{ name: "py3langid", before: "0.2", after: "0.3" }], feeds: ["languages"] }, t, tf);
+  assert(n.scope === null, "no re-analysis is offered for what it cannot change");
+  assert(n.lines.length === 2, "the keeps-the-deduction line is said");
+});
+
+test("the dismissal signature is the raw versions, the same in every language", () => {
+  const lc = { available: true, changed: true, articles: 1, libraries: [{ name: "vaderSentiment", before: null, after: "3" }], feeds: ["sentiment"] };
+  const a = mod.ooLibraryChangeNotice(lc, t, tf).sig;
+  const b = mod.ooLibraryChangeNotice(lc, (s) => "«" + s + "»", tf).sig;
+  assert(a === b, a + " vs " + b);
+});
+
+test("the import run: a library change beside an unreadable engine is not given as a count", () => {
+  const st = { items: [
+    { kind: "corpus", state: "done", summary: { report: { plan: { _derived_carry: { differences: { libraries: { articles: 500, names: ["simplemma"], unread: 2000 } } } } } } },
+  ] };
+  const out = mod._uxImLibraryLines(st, null, t, tf);
+  assert(out.length === 1 && out[0].text.indexOf("their number could not be read") !== -1, out[0] && out[0].text);
+  assert(out[0].text.indexOf("500") === -1, "the partial sum is not shown");
 });
 
 console.log(`${passed} passed`);

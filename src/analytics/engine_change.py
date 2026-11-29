@@ -212,6 +212,12 @@ def live_library_change(*, fresh: bool = False) -> dict:
         return dict(value)
 
 
+def invalidate() -> None:
+    """Forget the cached read: called when a re-index job completes, so the notice never outlives the mix it reported."""
+    with _cache_lock:
+        _cache.clear()
+
+
 #: The boot case (ruling point 3): what boot found BEFORE it asked for the drain of pending imports, kept for this process so the
 #: drain's first statement can say it however late the screen is opened. None when boot found nothing pending.
 _boot_statement: dict | None = None

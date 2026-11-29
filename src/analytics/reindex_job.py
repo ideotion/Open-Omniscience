@@ -427,6 +427,10 @@ class ReindexJobManager:
                     self._save()
                     if self._state in ("done", "cancelled"):
                         self._clear_state()
+                # Row 553: the library-change notice is read from the stamps this pass rewrote, however it ended.
+                from src.analytics.engine_change import invalidate as _forget_library_change
+
+                _forget_library_change()
             finally:
                 # THE CLOSING HALF of the once-per-run bump above. In the `finally` so a
                 # pause, a cancel and a crash all land it: every article this run DID

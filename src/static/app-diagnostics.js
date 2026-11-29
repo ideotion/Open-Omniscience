@@ -326,14 +326,18 @@
       const feeds = (lc.feeds || []).filter((f) => _libFeedWord(f, t) != null);
       const counts = feeds.map((f) => _libFeedWord(f, t)).join(", ");
       const lines = [lc.articles == null
-        ? tf("The text-analysis libraries on this computer changed ({libs}). How many articles were analysed with the earlier versions could not be read, so these counts may mix both: {counts}.", { libs, counts })
+        ? tf("The text-analysis libraries on this computer changed ({libs}). The number of articles analysed with the earlier versions could not be read, so these counts may mix both: {counts}.", { libs, counts })
         : tf("The text-analysis libraries on this computer changed ({libs}). {n} articles were analysed with the earlier versions and newer ones with the current versions, so these counts mix both: {counts}.", { libs, counts, n: fmtNum(Number(lc.articles), 0) })];
       if (feeds.indexOf("languages") !== -1) {
         lines.push(t("Analysing again keeps the language already deduced for each article, so deduced languages stay mixed."));
       }
-      // Sentiment is only recomputed by a FULL pass; keywords alone by the keyword pass.
-      const scope = feeds.indexOf("sentiment") !== -1 ? "full" : "keywords";
-      return { lines, scope, sig: libs };
+      // Sentiment is only recomputed by a FULL pass; keywords alone by the keyword pass. A change that
+      // feeds ONLY the deduced languages gets no button: a re-index keeps each article's deduction, so it
+      // would cost a whole pass, change nothing, and clear the stamps this notice counts from.
+      const scope = feeds.indexOf("sentiment") !== -1 ? "full" : (feeds.indexOf("keywords") !== -1 ? "keywords" : null);
+      // The signature is the raw versions, never translated text, so a dismissal survives a language switch.
+      const sig = JSON.stringify((lc.libraries || []).map((d) => [d.name, d.before, d.after]));
+      return { lines, scope, sig };
     }
     const _LIB_CHANGE_DISMISSED = "oo.libchange.dismissed";
     function _libChangeDismissed(sig) {
@@ -362,6 +366,7 @@
       const text = note.lines.map((l) => `<div>${esc(l)}</div>`).join("");
       const act = where === "home"
         ? `<button class="ghost tiny" data-on-click="dismissLibraryChange(this)">${esc(t("Dismiss"))}</button>`
+        : !note.scope ? ""
         : `<div class="row" style="margin-top:4px"><button class="secondary" data-on-click="reanalyseForLibraryChange(this)">${esc(t("Analyse every article again"))}</button></div>`
           + `<div>${esc(t("This analyses every article again, not only those analysed with the earlier versions. It runs in the background and can be paused from the task manager; collection keeps running beside it, and both are slower while they share the database."))}</div>`;
       host.innerHTML = text + act;

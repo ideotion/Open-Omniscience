@@ -5476,6 +5476,9 @@ def _engine_differences_read(con, plan: dict, key: str, table: str, accepted: tu
                 counts[name] = counts.get(name, 0) + n
             if stage == "kw" and theirs is not None:
                 _count_library_change(out, differing, theirs.get("extractor"), n)
+    # Row 553 B: a library change is known, but some engines could not be read, so ``libraries.articles`` is not the count.
+    if "libraries" in out and out["could_not_be_read"]:
+        out["libraries"]["unread"] = out["could_not_be_read"]
 
 
 def _count_library_change(out: dict, differing: list[str], extractor: object, n: int) -> None:
