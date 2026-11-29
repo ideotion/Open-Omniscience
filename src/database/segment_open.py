@@ -1483,7 +1483,9 @@ LEFTOVER_PATTERNS: tuple[re.Pattern[str], ...] = (REWRITE_RE, RETIRED_RE)
 
 #: R871: :func:`frozen_files` against :func:`write_section`. A write section runs only while no freeze is held, and a
 #: freeze is held only once no write section runs (a reader-writer gate whose exclusive side is the backup's read).
-_FROZEN_COND = threading.Condition()
+#: Entered as the plain lock, never ``with`` the Condition (R144: a signal inside ``Condition.__enter__`` can leave it held).
+_FROZEN_LOCK = threading.RLock()
+_FROZEN_COND = threading.Condition(_FROZEN_LOCK)
 _FROZEN_BY: list[int] = []
 _ACTIVE_WRITES = 0
 _IN_SECTION = threading.local()
@@ -1508,7 +1510,7 @@ def write_section(*, wait: bool = True):
     try:
         require_writes()
         if depth == 0:
-            with _FROZEN_COND:
+            with _FROZEN_LOCK:
                 while _FROZEN_BY:
                     if not wait:
                         raise FilesFrozen("the segment files are held for a backup; nothing was written")
@@ -1520,7 +1522,7 @@ def write_section(*, wait: bool = True):
     finally:
         _IN_SECTION.depth = depth
         if counted:
-            with _FROZEN_COND:
+            with _FROZEN_LOCK:
                 _ACTIVE_WRITES -= 1
                 _FROZEN_COND.notify_all()
 
@@ -1538,7 +1540,7 @@ def frozen_files():
     try:
         if getattr(_IN_SECTION, "depth", 0):
             raise SegmentError("a segment write is running on this thread; the files cannot be frozen inside it")
-        with _FROZEN_COND:
+        with _FROZEN_LOCK:
             _FROZEN_BY.append(me)
             added = True
             while _ACTIVE_WRITES:
@@ -1546,7 +1548,7 @@ def frozen_files():
         yield
     finally:
         if added:
-            with _FROZEN_COND:
+            with _FROZEN_LOCK:
                 _FROZEN_BY.remove(me)
                 _FROZEN_COND.notify_all()
 
