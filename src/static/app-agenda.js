@@ -1449,7 +1449,7 @@
     // the status it had. Confirming says the article does mention this date, never that
     // anything happens on it, and the caveat saying so stays visible above the list.
     const AG_MENTIONS_LIMIT = 200;
-    const _agMentions = { date: null, rows: [], prev: {}, changed: false, gen: 0, busy: new Set() };
+    const _agMentions = { date: null, rows: [], total: 0, prev: {}, changed: false, gen: 0, busy: new Set() };
     function _agStatusLabel(st) {
       const T = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
       if (st === "confirmed") return T("confirmed by you");
@@ -1483,11 +1483,13 @@
       const T = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
       const body = $("ag-mentions-body"); if (!body) return;
       const rows = _agMentions.rows;
-      const cut = rows.length >= AG_MENTIONS_LIMIT
+      // Row 503: the count is how many mentions there are (the server's total), never the length of the capped list.
+      const total = Math.max(Number(_agMentions.total) || 0, rows.length);
+      const cut = (_agMentions.total ? total > rows.length : rows.length >= AG_MENTIONS_LIMIT)
         ? `<div class="hint">${esc(_tfn("Showing the first {n} mentions.", { n: AG_MENTIONS_LIMIT }))}</div>` : "";
       body.innerHTML = `<div class="card-caveat">${esc(T("Dates read from article text by the app, never confirmed as events. Confirming says the article does mention this date; it does not confirm that anything happens on it."))}</div>` +
         (rows.length
-          ? `<div class="hint">${esc(_tfn("{n} mentions", { n: rows.length }))}</div>` + cut + rows.map(_agMentionRow).join("")
+          ? `<div class="hint">${esc(_tfn("{n} mentions", { n: fmtNum(total, 0) }))}</div>` + cut + rows.map(_agMentionRow).join("")
           : `<div class="muted">${esc(T("No article in your corpus mentions this date."))}</div>`);
     }
     async function agOpenMentions(iso) {
@@ -1495,7 +1497,7 @@
       const dlg = $("ag-mentions"); if (!dlg || !/^\d{4}-\d{2}-\d{2}$/.test(String(iso))) return;
       // A new opening starts a new generation: a reply that belongs to an earlier one is dropped.
       const gen = ++_agMentions.gen;
-      _agMentions.date = iso; _agMentions.rows = []; _agMentions.prev = {}; _agMentions.busy = new Set();
+      _agMentions.date = iso; _agMentions.rows = []; _agMentions.total = 0; _agMentions.prev = {}; _agMentions.busy = new Set();
       let label = iso;
       try { label = new Intl.DateTimeFormat(agLocale(), { dateStyle: "full", timeZone: "UTC" }).format(new Date(iso + "T00:00:00Z")); } catch (_e) { /* keep the ISO date */ }
       $("ag-mentions-title").textContent = T("Articles that mention {date}").replace("{date}", () => label);
@@ -1505,6 +1507,7 @@
         const d = await api("/api/article-dates/by-date?date=" + encodeURIComponent(iso) + "&limit=" + AG_MENTIONS_LIMIT);
         if (_agMentions.gen !== gen) return;
         _agMentions.rows = Array.isArray(d.articles) ? d.articles : [];
+        _agMentions.total = Number(d.total) || 0;
         _agRenderMentions();
       } catch (e) {
         if (_agMentions.gen !== gen) return;
