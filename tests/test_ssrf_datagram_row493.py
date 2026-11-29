@@ -148,15 +148,22 @@ def test_a_resolution_inside_a_fetch_sends_no_python_datagram(guard, monkeypatch
     assert seen == []
 
 
-_DATAGRAM_SENDER = re.compile(r"\.sendto\(|\.sendmsg\(|SOCK_DGRAM|^\s*(import|from)\s+(dns|aiodns|pycares)\b", re.M)
+_DATAGRAM_SENDER = re.compile(
+    r"\b(sendto|sendmsg|sock_sendto|create_datagram_endpoint|DatagramProtocol|SOCK_DGRAM)\b"
+    r"|^\s*(import|from)\s+(dns|aiodns|pycares|dnslib|zeroconf|twisted\.names)\b"
+    r"|import_module\(\s*['\"](dns|aiodns|pycares)",
+    re.M,
+)
 
 
 def test_no_python_level_datagram_sender_exists_in_src():
     """R860: a Python-level sender to a resolver would have to be allowed as that exact address and port. There is
-    none today; one added later fails here, so its address comes to review rather than being refused or let through."""
+    none today; one added later fails here, so its address comes to review rather than being refused or let through.
+    A text scan: a numeric socket type (``socket.socket(2, 2)``) or a sender in C (uvloop, which the app refuses as its
+    event loop, R642) is not seen. ``airplane.py`` is the guard itself and is left out."""
     found = sorted(
         str(p.relative_to(_ROOT))
         for p in (_ROOT / "src").rglob("*.py")
-        if _DATAGRAM_SENDER.search(p.read_text(encoding="utf-8"))
+        if p.name != "airplane.py" and _DATAGRAM_SENDER.search(p.read_text(encoding="utf-8"))
     )
     assert found == []
