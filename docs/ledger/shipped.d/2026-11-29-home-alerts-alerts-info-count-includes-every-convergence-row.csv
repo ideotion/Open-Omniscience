@@ -1,0 +1,2 @@
+date,area,item,status,refs,key_paths,summary
+2026-11-29,home/alerts,Alerts info count includes every convergence (row 502),SHIPPED,PR #2473,src/analytics/alerts.py;src/briefing/producers.py;src/static/app-home.js,Info tier and briefing card count convergences_total (the scan's clusters_total) instead of the 5 listed; strip names the ones counted but not listed; x12.
