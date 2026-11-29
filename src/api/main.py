@@ -2364,6 +2364,7 @@ def _query_articles(
     time_browse: bool = False,
     coverage: dict | None = None,
     shared_only: bool = False,
+    ids_only: bool = False,
     capped: dict | None = None,
 ) -> tuple[list, int]:
     """Return ``(articles, total)`` applying full-text search + structured filters.
@@ -2392,6 +2393,14 @@ def _query_articles(
     ``coverage`` (a dict the caller passes in) is filled when a TEXT search ran over corpus
     segment files (R826 stage 4c): ``searched`` of ``total`` segments, and ``capped``. With no
     segment registered it stays empty and this function runs exactly as before segments.
+
+    ``ids_only`` (row 505) returns ``(ids, total)``: the page's article ids, in the order the
+    rows would have come back, without loading the rows. The analysis tabs need only the ids,
+    and loading 900 full rows (bodies decrypted) to read their ``id`` was most of an Overview
+    call. The ids are the same by construction: every id on the page was read from the
+    article table moments earlier in the same read transaction, and the row load only keeps
+    the ids it finds. A segmented search still loads its page (a segment that fails while
+    its rows load leaves the set, which only a load can tell), then returns the ids.
 
     ``capped`` (a dict the caller passes in) gets ``{"cap": N}`` when a text query matched MORE
     articles than the N candidates full-text search ranks (R864, row 508): the total is then the
@@ -2487,10 +2496,11 @@ def _query_articles(
             _record_search_timing(_timer)
             return [], 0
         if _hits is not None and _hits.where:
-            return _query_segmented(
+            seg_rows, seg_total = _query_segmented(
                 session, _segs, _hits, id_q_filters=(_q_gate, filters), sort_by=sort_by, descending=descending,
                 keyword_id=keyword_id, limit=limit, offset=offset, timer=_timer, coverage=coverage,
             )
+            return ([a.id for a in seg_rows] if ids_only else seg_rows), seg_total
         # OVER-FETCH BOUND (S2.5): resolve the surviving ids (fts ∩ filters) in the FINAL
         # order via an id-only (+ sort-column) query — NEVER load the whole matched set of
         # FULL Article rows. The old code did `session.query(Article)...all()`, dragging
@@ -2551,7 +2561,7 @@ def _query_articles(
             ordered_ids = [i for i in fts_ids if i in keep]
         total = len(ordered_ids)
         page_ids = ordered_ids[offset : offset + limit] if limit is not None else ordered_ids
-        result = _load_articles_in_order(session, page_ids), total
+        result = (list(page_ids) if ids_only else _load_articles_in_order(session, page_ids)), total
         if _timer is not None:
             _timer.phase("load")
         _record_search_timing(_timer)
@@ -2617,7 +2627,14 @@ def _query_articles(
     q = q.order_by(order_col.desc() if descending else order_col.asc(), Article.id.desc())
     if limit is not None:
         q = q.offset(offset).limit(limit)
-    rows = _load_articles_in_order(session, [r[0] for r in q.all()]) if paged else q.all()
+    if ids_only and paged:
+        rows = [r[0] for r in q.all()]  # row 505: the ordered page ids, not their rows
+    elif paged:
+        rows = _load_articles_in_order(session, [r[0] for r in q.all()])
+    else:
+        rows = q.all()
+        if ids_only:
+            rows = [a.id for a in rows]
     if _timer is not None:
         _timer.phase("rows")
     _record_search_timing(_timer)
