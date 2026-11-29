@@ -315,3 +315,31 @@ def test_a_schema_changed_under_an_open_writer_is_not_written(data, shared):
         assert w._con.execute("SELECT COUNT(*) FROM articles").fetchone()[0] == 0
     finally:
         w.close()
+
+
+def test_the_table_statements_do_not_depend_on_the_order_the_constraints_were_made(monkeypatch):
+    """The order SQLAlchemy writes constraints in followed the order of a set of objects (to_metadata walks one), so two
+    processes of one build could disagree and refuse every segment as a foreign schema. Copies made in the reverse order
+    give the same text."""
+    from sqlalchemy import Table
+
+    from src.database import segment_schema
+
+    segment_schema.segment_table_ddl.cache_clear()
+    before = segment_schema.segment_table_ddl()
+    real = Table.to_metadata
+
+    def reversed_copy(self, *a, **k):
+        t = real(self, *a, **k)
+        cons = sorted(t.constraints, key=lambda c: c._creation_order)
+        for c, o in zip(cons, reversed([c._creation_order for c in cons]), strict=True):
+            c._creation_order = o
+        return t
+
+    monkeypatch.setattr(Table, "to_metadata", reversed_copy)
+    try:
+        segment_schema.segment_table_ddl.cache_clear()
+        assert segment_schema.segment_table_ddl() == before
+    finally:
+        monkeypatch.undo()
+        segment_schema.segment_table_ddl.cache_clear()
