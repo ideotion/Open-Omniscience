@@ -321,7 +321,11 @@ def test_a_wiped_data_folder_inside_the_app_folder_goes_with_it(tmp_path):
 _SMALL_DISK = """
 import shutil as _sh, collections as _c
 _U = _c.namedtuple("usage", "total used free")
-_sh.disk_usage = lambda p: _U(1 << 30, 0, (64 << 20) + 300000)   # 300 kB above the reserve
+_calls = [0]
+def _usage(p):   # 300 kB above the reserve once, then none: the scrub writes 300 kB and stops, never the real disk
+    _calls[0] += 1
+    return _U(1 << 30, 0, (64 << 20) + (300000 if _calls[0] == 1 else 0))
+_sh.disk_usage = _usage
 """
 
 
@@ -348,3 +352,31 @@ def test_a_plaintext_main_database_with_another_name_is_left_with_its_reason(tmp
     assert "THE ERASE IS NOT COMPLETE" in text and "refused" not in text, text
     last = [ln for ln in text.splitlines() if "wiped data" in ln][-1]
     assert "THE ERASE MAY BE INCOMPLETE" in last, text   # the last line never reads clean (security reads of row 521)
+
+
+_LATE_FILE_AFTER_UNLINK = """
+import os as _os
+_ul = _os.unlink
+def _unlink(p, *a, dir_fd=None, **k):
+    if p == "a.bin" and dir_fd is not None:
+        # a new name on the very identity the walk looked at: what a file made on a freed, reused inode number looks like,
+        # made certain here instead of left to the file system's choice of number
+        _os.link("a.bin", "late.txt", src_dir_fd=dir_fd, dst_dir_fd=dir_fd)
+    return _ul(p, *a, dir_fd=dir_fd, **k)
+_os.unlink = _unlink
+_os.supports_dir_fd.add(_unlink)   # still a dir_fd unlink, so the watcher keeps its walk by handle
+"""
+
+
+@posix_only
+def test_a_file_made_after_the_walk_on_a_freed_inode_is_never_removed(tmp_path):
+    """Security reads of row 521 (N2): a file is removed by a tree removal only when its NAME and identity are the ones the
+    walk looked at; a new file on a reused inode number is left and counted."""
+    data = tmp_path / "oo-data"
+    (data / "sub").mkdir(parents=True)
+    (data / "sub" / "a.bin").write_bytes(b"a" * 100)
+    text = _watch(tmp_path, {"wipe_data_dir": str(data)}, _LATE_FILE_AFTER_UNLINK)
+    assert (data / "sub" / "late.txt").exists(), text
+    assert "appeared after the wipe had looked at their folder" in text, text
+    last = [ln for ln in text.splitlines() if "wiped data" in ln][-1]
+    assert "THE ERASE MAY BE INCOMPLETE" in last, text

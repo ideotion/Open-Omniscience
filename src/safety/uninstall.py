@@ -304,8 +304,8 @@ def changed_line(b):
     if os.path.abspath(b) in unpinned:
         return ("%s could not be looked at when the uninstall started, so it is not known to be the folder the uninstall was planned "
                 "for: nothing in it was overwritten or removed; THE ERASE MAY BE INCOMPLETE" % tok(b))
-    return ("%s is not the folder the uninstall was planned for (another folder is under its name now): nothing in it was "
-            "overwritten or removed; THE ERASE MAY BE INCOMPLETE" % tok(b))
+    return ("%s is not the folder the uninstall was planned for (another folder is under its name now): nothing in the folder now under its "
+            "name was overwritten or removed; THE ERASE MAY BE INCOMPLETE" % tok(b))
 def remove_base(d):   # row 521 (g): the data folder itself, removed only while its name still leads to the folder held
     a = os.path.abspath(d)
     if held_back(d): return
@@ -365,7 +365,7 @@ def open_at(p, flags, mode=0o600):
     try: return os.open(h[1], flags, mode, dir_fd=h[0])
     finally: os.close(h[0])
 opened = {}   # row 521 (e): path -> (device, inode) of the file overwrite() looked at under it
-known_files = set()   # row 521: (device, inode) of every file the walk looked at; a tree removal by handle removes no other file
+replaced_at = set()   # row 521: names whose file was replaced after the walk looked at it (counted once, in replaced)
 dir_pins = {}   # row 521: folder path -> (device, inode) as the walk listed it
 replaced = {"n": 0}   # row 521: a name that held another file by the time it was to be removed: that file was left
 tree_left = {"n": 0}   # row 521: items a removal by handle found that the walk never looked at: left
@@ -384,8 +384,8 @@ def rm(p):   # removes the name p, never through a link on the way; True when it
                 # row 521 (e): a folder on the way swapped for another real folder between the overwrite and this removal would
                 # make this name another file: it is never removed, and counted as not reached
                 s_ = os.stat(h[1], dir_fd=h[0], follow_symlinks=False)
-                if (s_.st_dev, s_.st_ino) != want: replaced["n"] += 1; return False
-            os.unlink(h[1], dir_fd=h[0]); return True
+                if (s_.st_dev, s_.st_ino) != want: replaced["n"] += 1; replaced_at.add(os.path.abspath(p)); return False
+            os.unlink(h[1], dir_fd=h[0]); opened.pop(os.path.abspath(p), None); return True
         finally: os.close(h[0])
     except ParentLink: parent_links["n"] += 1; return False
     except FileNotFoundError: return False   # gone already: nothing of it left to remove, and not counted as wiped here
@@ -419,8 +419,10 @@ def rm_tree_fd(dfd, here):   # row 521: empties the folder held by dfd of what t
             if not inner: clean = False; continue
             try: os.rmdir(nm, dir_fd=dfd)
             except OSError: rm_failed["n"] += 1; clean = False
-        elif stat.S_ISREG(st_.st_mode) and ident not in known_files:
-            tree_left["n"] += 1; clean = False   # a file the walk never looked at (put there after): never removed
+        elif child in replaced_at: clean = False   # counted once already, as replaced: never removed
+        elif stat.S_ISREG(st_.st_mode) and opened.get(child) != ident:
+            # a file the walk never looked at under this name (put there after, even on a freed inode number): never removed
+            tree_left["n"] += 1; clean = False
         else:   # a file the walk looked at, a link (removed as a link) or another kind (removed with the folder, row 516)
             try: os.unlink(nm, dir_fd=dfd)
             except FileNotFoundError: pass
@@ -435,7 +437,12 @@ def rmtree_at(p):
             return
         try:
             st_ = os.stat(h[1], dir_fd=h[0], follow_symlinks=False)
-            if not stat.S_ISDIR(st_.st_mode): os.unlink(h[1], dir_fd=h[0]); return   # a link is removed as a link
+            if not stat.S_ISDIR(st_.st_mode):
+                # a link is removed as a link; any other item only when it is the very one the walk looked at under this name
+                if stat.S_ISLNK(st_.st_mode) or opened.get(os.path.abspath(p)) == (st_.st_dev, st_.st_ino):
+                    os.unlink(h[1], dir_fd=h[0])
+                else: tree_left["n"] += 1
+                return
             if dir_pins.get(os.path.abspath(p)) not in (None, (st_.st_dev, st_.st_ino)): raise ParentLink()
             if os.path.abspath(p) not in dir_pins: tree_left["n"] += 1; return   # never listed by the walk: left
             cfd = os.open(h[1], DIRF, dir_fd=h[0])
@@ -467,7 +474,6 @@ def overwrite(p, head_only, keyed=False, own_dir=None):   # True once every byte
             return True
         except OSError: unreached(p); return False                     # could not be looked at: never counted as handled
         opened[os.path.abspath(p)] = (st.st_dev, st.st_ino)   # row 521 (e): the file judged here is the only one rm() removes
-        if stat.S_ISREG(st.st_mode): known_files.add((st.st_dev, st.st_ino))
         if stat.S_ISLNK(st.st_mode): return "link"   # a link is never written through: removed as a link by the caller
         if not stat.S_ISREG(st.st_mode): return "other"   # a FIFO, a socket, a device, a junction: never opened
         try: fd = open_at(p, os.O_RDWR | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOCTTY", 0)
@@ -922,7 +928,7 @@ elif wd and os.path.isdir(wd):
                             except OSError: pass
                     except OSError: pass
                     except ParentLink: break   # the scrub folder became a link: nothing written through it
-                    try: s_ = lstat_at(fp); known_files.add((s_.st_dev, s_.st_ino)); opened[os.path.abspath(fp)] = (s_.st_dev, s_.st_ino)
+                    try: s_ = lstat_at(fp); opened[os.path.abspath(fp)] = (s_.st_dev, s_.st_ino)
                     except (OSError, ParentLink): pass
                     rm(fp)
             finally:
@@ -1152,7 +1158,7 @@ def inside(x, folder):
     if not x: return False
     a_, f_ = os.path.realpath(x), os.path.realpath(folder)
     return a_ == f_ or a_.startswith(f_.rstrip(os.sep) + os.sep)
-left_inside = [x for x in (wd, plan.get("wipe_store_dir")) if x and inside(x, af or "/nonexistent") and lkind(x) != "absent"] if af else []
+left_inside = [x for x in (wd, plan.get("wipe_store_dir")) if x and inside(x, af or "/nonexistent") and lkind(x) not in ("absent", "link")] if af else []
 if af and os.path.isdir(af) and left_inside:
     # row 521 (g): the data folder or store is inside the app folder and was left (changed, held back or kept): the app folder
     # is not removed by path over it
@@ -1325,7 +1331,7 @@ def _walks_by_handle(python: str) -> bool:
     try:
         from src.llm.model_store import child_env
 
-        r = subprocess.run([python, "-I", "-c", _HANDLE_WALK_PROBE], capture_output=True, text=True, timeout=5,
+        r = subprocess.run([python, "-I", "-c", _HANDLE_WALK_PROBE], capture_output=True, text=True, timeout=10,
                            env=child_env(), stdin=subprocess.DEVNULL)
         return r.returncode == 0 and r.stdout.strip() == "handles"
     except Exception:  # noqa: BLE001 - a probe that cannot run says nothing: that interpreter is not taken for the handle walk
