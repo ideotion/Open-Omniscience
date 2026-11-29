@@ -18,6 +18,7 @@ from src.analytics import rollup_serve
 from src.analytics import supergroup_stats as ss
 from src.database.models import Article, Base, Keyword, KeywordMention, ScreeningPending, Source
 from tests._app_engine import app_sqlite_engine
+from tests.js_source_helper import python_function_source
 
 _N_ART = 1200
 _N_KW = 50
@@ -105,5 +106,5 @@ def test_the_endpoint_reads_the_figures_through_the_one_read():
     from pathlib import Path
 
     src = (Path(__file__).resolve().parents[1] / "src" / "api" / "insights.py").read_text(encoding="utf-8")
-    body = src[src.index("def list_supergroups("):src.index('@router.get("/supergroup-articles")')]
+    body = python_function_source(src, "list_supergroups")
     assert "rates_and_series(" in body and "group_rate(" not in body and "daily_series(" not in body
