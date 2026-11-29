@@ -187,13 +187,11 @@ def medical_corpus_papers(
     never listed and never called missing from PubMed (R750)."""
     from sqlalchemy import or_, select
 
-    from src.api.insights import _resolve_corpus
+    from src.api.insights import _resolve_corpus, total_flags
     from src.database.models import ArticleLink
     from src.medical import store as M
     from src.medical.fetch import _LINK_HINTS, GAP, cited_ids
     from src.versioned import store
-
-    from src.api.insights import total_flags
 
     _capped: dict = {}  # R864, row 511
     ids, total = _resolve_corpus(

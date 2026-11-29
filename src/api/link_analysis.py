@@ -167,9 +167,7 @@ def corpus_links(
     independent -- several articles citing the SAME origin are one source wearing
     several hats, NOT independent confirmation. Counts only; bounded to ``cap``
     (disclosed via ``total_matched``/``capped``)."""
-    from src.api.insights import _resolve_corpus
-
-    from src.api.insights import total_flags
+    from src.api.insights import _resolve_corpus, total_flags
 
     _capped: dict = {}  # R864, row 511
     ids, total = _resolve_corpus(
