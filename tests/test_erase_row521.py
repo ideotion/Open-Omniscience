@@ -89,7 +89,7 @@ def test_the_plan_pins_the_folder_a_link_leads_to(tmp_path):
     link = tmp_path / "oo-data"
     os.symlink(real, link)
     got = _base_idents({"wipe_data_dir": str(link), "wipe_store_dir": str(tmp_path / "missing")})
-    assert got == {str(link): _ident(real)}
+    assert got == {str(link): _ident(real), str(tmp_path / "missing"): "absent"}
 
 
 def test_the_spawned_watcher_is_handed_the_pins(tmp_path, monkeypatch):
@@ -416,3 +416,75 @@ def test_a_file_made_after_the_walk_on_a_freed_inode_is_never_removed(tmp_path):
     assert "appeared after the wipe had looked at their folder" in text, text
     last = [ln for ln in text.splitlines() if "wiped data" in ln][-1]
     assert "THE ERASE MAY BE INCOMPLETE" in last, text
+
+
+# -- security reads of row 521 (second round) -----------------------------------------------------------------------------
+
+
+def _watch_any(tmp_path: Path, plan: dict, prelude: str = "") -> tuple[int, str]:
+    """As _watch, but the watcher may stop on an error: its exit code and the log it still wrote."""
+    from src.safety.uninstall import _WATCHER_SRC
+
+    dead = subprocess.Popen([sys.executable, "-c", "pass"])
+    dead.wait()
+    home = tmp_path / "home"
+    home.mkdir(exist_ok=True)
+    plan = {"audit_log": str(tmp_path / "audit.log"), "evidence_on_stdin": True, **plan}
+    r = subprocess.run([sys.executable, "-c", prelude + _WATCHER_SRC, str(dead.pid), json.dumps(plan)], timeout=120,
+                       env={**os.environ, "HOME": str(home), "USERPROFILE": str(home)}, input=b"{}", capture_output=True)
+    log = tmp_path / "audit.log"
+    return r.returncode, (log.read_text(encoding="utf-8") if log.exists() else "")
+
+
+def _deep(top: Path, depth: int) -> Path:
+    cur = top
+    for _ in range(depth):
+        cur = cur / "d"
+    cur.mkdir(parents=True)
+    (cur / "deep.bin").write_bytes(b"D" * 100)
+    return cur
+
+
+_LOW_LIMIT = "import sys as _s\n_s.setrecursionlimit(200)\n"   # a tree deeper than the limit, without a 1000-level tree on disk
+
+
+def test_a_tree_too_deep_to_walk_is_left_counted_and_the_log_still_written(tmp_path):
+    data = tmp_path / "oo-data"
+    data.mkdir()
+    (data / "a.bin").write_bytes(b"A" * 100)
+    _deep(data, 260)
+    code, text = _watch_any(tmp_path, {"wipe_data_dir": str(data), "base_idents": {str(data): _ident(data)}}, _LOW_LIMIT)
+    assert "uninstall watcher done" in text or "stopped on an error" in text, (code, text)
+    assert "uninstall watcher done" in text, text   # the walk's own depth stop is caught: the steps after it still run
+    assert "could not be removed" in text and "MAY BE INCOMPLETE" in text, text
+    deep = data.joinpath(*(["d"] * 260), "deep.bin")
+    assert not deep.exists() or deep.read_bytes() != b"D" * 100, text   # reached and overwritten, or gone: never left as it was
+
+
+def test_an_error_nothing_caught_is_said_and_the_log_is_written(tmp_path):
+    data = tmp_path / "oo-data"
+    data.mkdir()
+    (data / "a.bin").write_bytes(b"A" * 100)
+    boom = "import os as _o\ndef _walk(*a, **k):\n    raise RecursionError('deep')\n    yield\n_o.walk = _walk\n"
+    code, text = _watch_any(tmp_path, {"wipe_data_dir": str(data), "base_idents": {str(data): _ident(data)}}, boom)
+    assert code != 0
+    assert "the uninstall watcher stopped on an error (RecursionError) before it finished" in text, text
+    assert "THE ERASE MAY BE INCOMPLETE" in text.splitlines()[-1], text
+
+
+def test_a_data_folder_that_was_not_there_when_planned_is_never_wiped(tmp_path):
+    """A folder (or a link to one) put under the data folder's name after the plan found nothing there is not the planned one."""
+    elsewhere = tmp_path / "Documents"
+    elsewhere.mkdir()
+    (elsewhere / "mine.txt").write_text("the operator's", encoding="utf-8")
+    data = tmp_path / "oo-data"
+    os.symlink(elsewhere, data, target_is_directory=True)
+    text = _watch(tmp_path, {"wipe_data_dir": str(data), "base_idents": {str(data): "absent"}})
+    assert (elsewhere / "mine.txt").read_text(encoding="utf-8") == "the operator's", text
+    assert "was not there when the uninstall started" in text and "MAY BE INCOMPLETE" in text, text
+
+
+def test_the_plan_pins_a_missing_data_folder_as_absent(tmp_path):
+    from src.safety import uninstall as u
+
+    assert u._base_idents({"wipe_data_dir": str(tmp_path / "nothing-here")}) == {str(tmp_path / "nothing-here"): "absent"}

@@ -75,6 +75,21 @@ for _ in range(240):                        # wait <=120s for the server to exit
 server_gone = not pid_alive(pid)            # R802: one still running may write into the data folder after the wipe
 log = []
 def rec(m): log.append(datetime.datetime.now().isoformat(timespec="seconds") + "  " + m)
+log_written = []
+def write_log():   # once: at the end, or when an error stops the watcher, so what it did is never lost
+    if log_written: return
+    log_written.append(True)
+    lp = plan.get("audit_log")
+    if lp:
+        try:
+            with open(lp, "a", encoding="utf-8", errors="backslashreplace") as fh:
+                fh.write("\n".join(log) + "\n")
+        except OSError: pass
+def stopped_hook(t, v, tb):   # an error nothing else caught (a tree too deep for this Python, say): said, then the log written
+    rec("the uninstall watcher stopped on an error (%s) before it finished: the steps after it did not run; THE ERASE MAY BE "
+        "INCOMPLETE" % getattr(t, "__name__", "error"))
+    write_log()
+sys.excepthook = stopped_hook
 # R734/R736 (row 334): no line of this log names a path or a process id. A path is written as its role: the data folder as <data>,
 # a path inside it or the home folder as <data>/.../<file name> or <home>/.../<file name>, any other as .../<file name> (the
 # same form as the diagnostics' path tokens, src/monitoring/path_tokens.py, which this process cannot import). A path it cannot
@@ -251,7 +266,8 @@ DIRF = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0
 # shutil.rmtree's dir_fd, which Python 3.9 and 3.10 lack: the system Python of macOS and of Ubuntu 22.04 walks by handle too, and
 # the walk goes by path only where the system has no folder handles at all (Windows).
 BY_HANDLE = (hasattr(os, "O_DIRECTORY") and os.open in os.supports_dir_fd and os.stat in os.supports_dir_fd
-             and os.unlink in os.supports_dir_fd and os.rmdir in os.supports_dir_fd and os.listdir in os.supports_fd)
+             and os.unlink in os.supports_dir_fd and os.rmdir in os.supports_dir_fd and os.mkdir in os.supports_dir_fd
+             and os.listdir in os.supports_fd)
 bases = {}   # a base folder (the data folder, the columnar store) -> its handle, opened once, never through a link
 parent_links = {"n": 0}
 base_changed = set()   # row 521 (g): a data folder or store that is not the folder the app planned for
@@ -275,8 +291,10 @@ def base_of(p):
                     # row 521 (g): the folder the app planned for (device and inode, as it resolved then): another folder
                     # under its name now is never followed, and nothing under it is touched
                     want = (plan.get("base_idents") or {}).get(b)
-                    if same and isinstance(want, list) and len(want) == 2 and [bst.st_dev, bst.st_ino] != want:
+                    if same and (want == "absent" or (isinstance(want, list) and len(want) == 2
+                                                       and [bst.st_dev, bst.st_ino] != want)):
                         same = False; base_changed.add(ab)
+                        if want == "absent": appeared.add(ab)
                 except OSError: same = False
                 if not same: os.close(bfd); bfd = None
             except OSError: bfd = None
@@ -287,6 +305,9 @@ def planned_elsewhere(b):   # row 521 (g): the folder under this name now is not
     pins = plan.get("base_idents") or {}
     want = pins.get(b)
     if b in pins and want is None: base_changed.add(os.path.abspath(b)); unpinned.add(os.path.abspath(b)); return True
+    if want == "absent":   # not there when the uninstall started: whatever is under the name now was put there after
+        if not os.path.lexists(b): return False
+        base_changed.add(os.path.abspath(b)); appeared.add(os.path.abspath(b)); return True
     if not (isinstance(want, list) and len(want) == 2): return False
     try: st_ = os.stat(b)
     except OSError: return False
@@ -296,7 +317,11 @@ said_changed = set()
 def say_changed(b):
     if os.path.abspath(b) not in said_changed: said_changed.add(os.path.abspath(b)); rec(changed_line(b))
 unpinned = set()
+appeared = set()
 def changed_line(b):
+    if os.path.abspath(b) in appeared:
+        return ("%s was not there when the uninstall started, so the folder under its name now is not one the uninstall was planned "
+                "for: nothing in it was overwritten or removed; THE ERASE MAY BE INCOMPLETE" % tok(b))
     if os.path.abspath(b) in unpinned:
         return ("%s could not be looked at when the uninstall started, so it is not known to be the folder the uninstall was planned "
                 "for: nothing in it was overwritten or removed; THE ERASE MAY BE INCOMPLETE" % tok(b))
@@ -319,7 +344,9 @@ def remove_base(d):   # row 521 (g): the data folder itself, removed only while 
         if (st_.st_dev, st_.st_ino) != (f_.st_dev, f_.st_ino):
             base_changed.add(a); say_changed(d); return
         dir_pins.setdefault(a, (f_.st_dev, f_.st_ino))
-        if rm_tree_fd(bfd, a) and not os.path.islink(a):   # a data folder set up as a link: its target is emptied, the link kept
+        try: emptied = rm_tree_fd(bfd, a)
+        except (RecursionError, MemoryError): rm_failed["n"] += 1; emptied = False   # a tree too deep to walk: left, counted
+        if emptied and not os.path.islink(a):   # a data folder set up as a link: its target is emptied, the link kept
             try: os.rmdir(os.path.basename(real), dir_fd=pfd)
             except FileNotFoundError: pass
             except OSError: rm_failed["n"] += 1
@@ -454,7 +481,7 @@ def rmtree_at(p):
         finally: os.close(h[0])
     except ParentLink: parent_links["n"] += 1
     except FileNotFoundError: pass
-    except (OSError, TypeError): rm_failed["n"] += 1
+    except (OSError, TypeError, RecursionError, MemoryError): rm_failed["n"] += 1   # a tree too deep to walk is left and counted
 def overwrite(p, head_only, keyed=False, own_dir=None):   # True once every byte it was to write is written and synced (R798: nothing else is "destroyed")
     # "left" / "refused": another name holds the file and it is not the app's own by what it is (R839/R840): never written
     # "link" / "other" (row 516): not a regular file, never opened or written; "elsewhere" (row 517): a salt file outside the data
@@ -1275,12 +1302,7 @@ if af and os.path.isdir(af):
         rec("app folder KEPT %s: your data folder or columnar store is inside it and this system cannot remove the rest of it by "
             "folder handle, so the app folder was not removed" % tok(af))
 rec("uninstall watcher done")
-lp = plan.get("audit_log")
-if lp:
-    try:
-        with open(lp, "a", encoding="utf-8", errors="backslashreplace") as fh:
-            fh.write("\n".join(log) + "\n")
-    except OSError: pass
+write_log()
 """
 
 # Row 98: the watcher waits for the server with the ONE liveness probe (src/pid_probe.py), carried as source because this
@@ -1476,7 +1498,8 @@ def _system_python() -> str:
 _HANDLE_WALK_PROBE = (
     "import os\n"
     "ok = (hasattr(os, 'O_DIRECTORY') and os.open in os.supports_dir_fd and os.stat in os.supports_dir_fd\n"
-    "      and os.unlink in os.supports_dir_fd and os.rmdir in os.supports_dir_fd and os.listdir in os.supports_fd)\n"
+    "      and os.unlink in os.supports_dir_fd and os.rmdir in os.supports_dir_fd and os.mkdir in os.supports_dir_fd\n"
+    "      and os.listdir in os.supports_fd)\n"
     "print('handles' if ok else 'paths')\n"
 )
 
@@ -1577,7 +1600,8 @@ def _base_idents(payload: dict) -> dict:
         try:
             st = os.stat(d)
         except FileNotFoundError:
-            continue   # not there: the watcher finds nothing to wipe there either
+            out[d] = "absent"   # not there: a folder that appears under this name later is not the one planned, never wiped
+            continue
         except OSError:
             out[d] = None   # could not be pinned: the watcher leaves it and says so, never wipes it unpinned
             continue
