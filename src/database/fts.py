@@ -1530,8 +1530,9 @@ MAX_CANDIDATES = _MAX_CANDIDATES
 #: (``article_fts`` is external-content, so that happens only when the index is out of step with
 #: its rows: damage, or a delete that bypassed the sync triggers, which boot re-creates). This
 #: form keeps such an id. The article list drops it when it resolves its ids against
-#: ``articles``, exactly as the ungated list always has; a count (``search_total``) could include
-#: it. Paying 2.4 s on every broad search to hide a damaged index's symptom is the wrong trade:
+#: ``articles``, exactly as the ungated list always has; a count could include it: ``search_total``
+#: or ``len(search_ids(...))`` (the omnibar's total, the insights concept chips, card diagnostics),
+#: off by the number of such entries, on a store whose index is out of step. Paying 2.4 s on every broad search to hide a damaged index's symptom is the wrong trade:
 #: the damage is reported by the reads that touch the rows, and by the index's own checks.
 _QUARANTINE_GATE = " AND article_fts.rowid NOT IN (SELECT id FROM articles WHERE quarantined IS 1)"
 
