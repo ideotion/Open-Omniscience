@@ -8519,6 +8519,7 @@
   "too large (use folder import)": "too large (use folder import)",
   "took {wall}, {gate} with writes paused": "took {wall}, {gate} with writes paused",
   "top 3 sources hold {pct}% of articles": "top 3 sources hold {pct}% of articles",
+  "top {n} of at least {total}": "top {n} of at least {total}",
   "top {n} of {total}": "top {n} of {total}",
   "total": "total",
   "total mentions": "total mentions",

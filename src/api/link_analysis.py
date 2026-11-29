@@ -167,10 +167,11 @@ def corpus_links(
     independent -- several articles citing the SAME origin are one source wearing
     several hats, NOT independent confirmation. Counts only; bounded to ``cap``
     (disclosed via ``total_matched``/``capped``)."""
-    from src.api.insights import _resolve_corpus
+    from src.api.insights import _resolve_corpus, total_flags
 
+    _capped: dict = {}  # R864, row 511
     ids, total = _resolve_corpus(
-        db, article_ids, query=query, source=source, start_date=start_date,
+        db, article_ids, capped=_capped, query=query, source=source, start_date=start_date,
         end_date=end_date, language=language, tags=tags, cap=cap, adv=adv)
     from src.analytics.quarantine_scope import split_not_screened
 
@@ -188,6 +189,7 @@ def corpus_links(
         "furniture_total": totals["furniture"],
         "truncated": totals["items"] > len(items) or totals["furniture"] > len(furniture_items),
         "total_matched": total,
+        **total_flags(_capped),  # R864, row 511: "At least N" past the candidate cap
         "capped": total > resolved,
         "not_counted_yet": not_yet,
         "min_citations": min_citations,
