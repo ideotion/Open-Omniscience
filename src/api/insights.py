@@ -596,7 +596,8 @@ def _resolve_corpus(
         # total agree); the page says the other parts are not covered yet (stage 4f).
         shared_only=True,
         # Row 505: the ids alone, in the same order -- not 900 full rows (bodies decrypted) read for their ids.
-        ids_only=True,        capped=capped,  # R864, row 511: past the candidate cap the total is a lower bound
+        ids_only=True,
+        capped=capped,  # R864, row 511: past the candidate cap the total is a lower bound
     )
     return ids, total
 
