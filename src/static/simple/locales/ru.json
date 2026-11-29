@@ -69,6 +69,7 @@
   "Articles read": "Прочитано статей",
   "Computed": "Вычислено",
   "No article matches. Try fewer or different words.": "Ни одна статья не подходит. Попробуйте меньше слов или другие слова.",
+  "At least {n} articles": "Статей: не менее {n}",
   "{n} articles": "Статей: {n}",
   "showing the first {n}": "показаны первые {n}",
   "Open the full analysis": "Открыть полный анализ",

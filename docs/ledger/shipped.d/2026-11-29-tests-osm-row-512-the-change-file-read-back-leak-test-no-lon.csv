@@ -1,0 +1,2 @@
+date,area,item,status,refs,key_paths,summary
+2026-11-29,tests/osm,row 512: the change-file read-back leak test no longer trips on a measured time,shipped,row 512; row 263; PR #2479,tests/test_osm_change_files_readback_row263.py,"The leak test forbade the substring 0.12 (a coordinate) anywhere in the read-back, which also prints measured times; a macOS run measured 0.122 s and failed (#2472 run 46228353268). Times are masked before the content check; a new test and a mutation run show a printed coordinate still fails it."
