@@ -173,3 +173,45 @@ def test_a_fetch_through_a_loopback_proxy_still_works(guard, loopback_port, monk
     fetcher = EthicalFetcher(respect_robots=False, min_interval_s=0.0, timeout=5)
     result = fetcher.fetch("http://93.184.216.34/")
     assert result.status_code == 200
+
+
+#: Row 484's first security read: ``_as_ip`` forgives these, the C connect does not and resolves the whole
+#: string as a NAME through the unguarded libc resolver ("1.1.1.1%.attacker.example" connected wherever the
+#: attacker's DNS answered). The connect check reads the text exactly as the socket layer will.
+_NOT_AS_WRITTEN = ["1.1.1.1%.attacker.example", "1.1.1.1%x", "[1.1.1.1]", " 1.1.1.1", "1.1.1.1 ",
+                   "93.184.216.34\n", "[::ffff:1.1.1.1%x.evil]", "2606:2800:220:1::1%.evil.example",
+                   "2606:2800:220:1::1%", b"[1.1.1.1]", bytearray(b"1.1.1.1%x")]
+
+
+@pytest.mark.parametrize("host", _NOT_AS_WRITTEN)
+def test_an_address_the_socket_layer_would_read_as_a_name_is_refused(host):
+    with connect_scope(enabled=True, proxies=None) as scope, pytest.raises(BlockedConnectTarget):
+        check_connect_target((host, 443))
+    assert scope.refusals
+
+
+@pytest.mark.parametrize("host", ["1.1.1.1%.attacker.example", "1.1.1.1%x"])
+def test_on_the_create_connection_path_such_a_name_is_left_to_the_guarded_resolver(host):
+    """create_connection resolves through the GUARDED getaddrinfo, so a name there is checked by its answers."""
+    with connect_scope(enabled=True, proxies=None):
+        check_connect_target((host, 443), name_allowed=True)
+
+
+@pytest.mark.parametrize("host", ["[1.1.1.1]", " 1.1.1.1", "1.1.1.1 "])
+def test_a_bracketed_or_padded_ipv4_reads_as_a_legacy_spelling_and_is_refused_everywhere(host):
+    with connect_scope(enabled=True, proxies=None), pytest.raises(BlockedConnectTarget, match="legacy numeric"):
+        check_connect_target((host, 443), name_allowed=True)
+
+
+def test_an_ipv6_zone_that_is_an_interface_name_still_passes():
+    with connect_scope(enabled=True, proxies=None) as scope:
+        check_connect_target(("2606:2800:220:1:248:1893:25c8:1946%eth0", 443, 0, 2))
+        check_connect_target(("2606:2800:220:1:248:1893:25c8:1946%2", 443, 0, 2))
+    assert scope.refusals == []
+
+
+def test_a_proxy_written_in_a_form_the_socket_layer_reads_as_a_name_is_not_allowlisted_as_an_address():
+    from src.ingest.ssrf_guard import _proxy_endpoints
+
+    allowed, reason = _proxy_endpoints({"http": "http://1.1.1.1%25x.evil:8080"})
+    assert ("1.1.1.1", 8080) not in allowed

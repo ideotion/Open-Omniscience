@@ -256,7 +256,7 @@ def _proxy_endpoints(proxies: object) -> tuple[frozenset[tuple[str, int]], str]:
             return frozenset(), "proxy endpoint could not be parsed"
         if not host:
             continue
-        ip = _as_ip(host)
+        ip = _as_canonical_ip(host)
         if ip is None:
             return frozenset(), f"proxy endpoint {host!r} is a hostname, not an address"
         if port is None:
@@ -317,6 +317,31 @@ def _host_text(host: object) -> str | None:
     return host if isinstance(host, str) else None
 
 
+_ZONE_RE = re.compile(r"[A-Za-z0-9_-]{1,64}")
+
+
+def _as_canonical_ip(host: object) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
+    """``host`` as an IP address only when the socket layer would read the SAME text as that address.
+
+    ``_as_ip`` forgives brackets, surrounding whitespace and anything after a ``%``; CPython's C
+    ``connect`` does not, and resolves such a string as a NAME through the unguarded libc resolver
+    (``"1.1.1.1%.attacker.example"`` passed as 1.1.1.1 and connected wherever that name answered;
+    row 484's first security read). So: no whitespace, no brackets, and a ``%`` only as the zone of an
+    IPv6 address, a short interface name or index without dots. Anything else is ``None`` and goes to
+    the fail-closed branch."""
+    text = _host_text(host)
+    if text is None or not text or any(c.isspace() for c in text) or "[" in text or "]" in text:
+        return None
+    addr, sep, zone = text.partition("%")
+    try:
+        ip = ipaddress.ip_address(addr)
+    except ValueError:
+        return None
+    if sep and (ip.version != 6 or not _ZONE_RE.fullmatch(zone)):
+        return None
+    return ip
+
+
 def _legacy_numeric(text: str) -> bool:
     """True for an address in a legacy numeric spelling (``2130706433``, ``0x7f000001``, ``0177.1``,
     ``127.1``): one to four labels of decimal, octal or hex digits, which ``inet_aton`` reads as an IPv4
@@ -364,7 +389,7 @@ def check_connect_target(address: object, *, name_allowed: bool = False) -> None
                 port = raw_port
             elif isinstance(raw_port, str) and raw_port.isdigit():
                 port = int(raw_port)
-    ip = _as_ip(host)
+    ip = _as_canonical_ip(host)
     if ip is None:
         # Row 484 (R858): fail closed. A host that is not a canonical IP literal is resolved by the C
         # connect itself, out of sight of the guarded resolver, so it is never passed through unchecked.
