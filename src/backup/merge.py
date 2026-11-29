@@ -56,6 +56,7 @@ from typing import Any
 
 from src.backup.artifact import StagedArtifact, member_segment_is_safe
 from src.backup.fetch_history import resolve_trust_fetch_history
+from src.database import stmt_phases as _stmt_phases
 from src.database.fts import index_articles, rebuild_index
 from src.database.stand_in import ARTICLE_HASH_END, ARTICLE_HASH_PREFIX
 from src.monitoring.secret_scrub import (
@@ -2724,13 +2725,29 @@ def _step_watch(con, index: int, total: int, name: str, should_stop, step_cb, st
     # any exit path. An exit-only breakdown would have produced exactly the
     # nothing we already had.
     cur: list = [None]  # [(label, t_start)] or [None]
+    # Row 489: Python phases (src/database/stmt_phases.py) run since the statement in flight started. Their time is
+    # reported under their own name and taken off that statement, so the two still add up to the old single entry.
+    in_python = [0.0]
+
+    def _close(prev, now: float) -> None:
+        own = max((now - prev[1]) - in_python[0], 0.0)
+        in_python[0] = 0.0
+        stmt_cb(index, name, prev[0], round(own, 3), False)
+
+    def _phase(label: str, seconds: float) -> None:
+        in_python[0] += seconds
+        if stmt_cb is not None:
+            stmt_cb(index, name, f"python: {label}", round(seconds, 3), False)
 
     def _trace(sql) -> None:
         try:
             now = time.monotonic()
             prev = cur[0]
             if prev is not None and stmt_cb is not None:
-                stmt_cb(index, name, prev[0], round(now - prev[1], 3), False)
+                _close(prev, now)
+            elif prev is None:
+                # A phase before the first statement already has its own entry; nothing is in flight to take it off.
+                in_python[0] = 0.0
             label = _stmt_label(sql if isinstance(sql, str) else str(sql))
             cur[0] = (label, now)
             if stmt_cb is not None:
@@ -2749,6 +2766,7 @@ def _step_watch(con, index: int, total: int, name: str, should_stop, step_cb, st
         traced = True
     except Exception:  # noqa: BLE001 - statement timing is a BONUS; its absence never costs the step
         traced = False
+    outer_listener = _stmt_phases.listen(_phase) if traced else None
     try:
         yield
     except Exception:
@@ -2777,7 +2795,7 @@ def _step_watch(con, index: int, total: int, name: str, should_stop, step_cb, st
         with suppress(Exception):
             prev = cur[0]
             if prev is not None and stmt_cb is not None:
-                stmt_cb(index, name, prev[0], round(time.monotonic() - prev[1], 3), False)
+                _close(prev, time.monotonic())
                 # Clear the published in-flight slot (empty label == nothing in
                 # flight). Without this a finished step leaves its last statement
                 # showing in every later beat, which reads as a stall in a step
@@ -2785,6 +2803,7 @@ def _step_watch(con, index: int, total: int, name: str, should_stop, step_cb, st
                 stmt_cb(index, name, "", 0.0, True)
             cur[0] = None
         if traced:
+            _stmt_phases.listen(outer_listener)
             with suppress(Exception):
                 con.set_trace_callback(None)
         with suppress(Exception):

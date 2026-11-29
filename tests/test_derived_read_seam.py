@@ -296,6 +296,10 @@ _RAW_CEILING: dict[str, int] = {
     # segment file has no keyword_mentions_all view: the view is the shared file's seam, and these statements run on a
     # segment connection, never on the shared file.
     "src/database/segment_delete.py": 2,
+    # R826 stage 4c (row 409): a search over segments counts the searched keyword's mentions in each segment, and the order of
+    # the keyword-count sort reads them there. Same reason as segment_delete above: a segment has no keyword_mentions_all
+    # view, and these statements run only on a segment connection (one SELECT, written in two branches of one function).
+    "src/database/segment_search.py": 2,
     "src/monitoring/benchmark.py": 3,
     "src/monitoring/expedition.py": 1,
     # Reads go through the view since F9 (R459); the one name left is the physical table PRAGMA foreign_key_check skips.

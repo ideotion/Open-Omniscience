@@ -1100,8 +1100,9 @@
     // Locale-aware date/time in the APP language (not the browser locale), full
     // month name. Shared formatter (parallels the smart units formatter); the
     // i18n DOM walker cannot reach JS-built date strings, so format them here.
-    function fmtDateTime(ts) {
-      const d = new Date(ts); if (isNaN(d)) return "";
+    function fmtDateTime(ts, asGiven) {
+      // Row 496: a server-written zone-less time is UTC (ooServerTime); asGiven keeps a provider's own string as is.
+      const d = (!asGiven && typeof ooServerTime === "function") ? ooServerTime(ts) : new Date(ts); if (isNaN(d)) return "";
       try {
         return new Intl.DateTimeFormat(OOI18N.current(),
           { year: "numeric", month: "long", day: "numeric", hour: "2-digit", minute: "2-digit" }).format(d);

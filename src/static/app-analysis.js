@@ -463,6 +463,8 @@
     // A lens chip's binding (it was "_anSubtabs && _anSubtabs.select(…)" inline).
     function anSelectLens(key) { if (_anSubtabs) _anSubtabs.select(key); }
     function anSelectTab(key) {
+      _anShownTab = key;
+      _anPaintPartsNote();
       document.querySelectorAll("#tab-analyze .an-panel").forEach(el =>
         el.style.display = (el.id === "an-" + key) ? "" : "none");
       // A LAZY TAB SELECTED WHILE AN ANALYSIS IS LOADING WAITS FOR ITS PARAMS. Before
@@ -2412,11 +2414,50 @@
     // chips, the language cells' hovers, the pager and the column headers are t()/tf()
     // text composed at render time, so the i18n DOM walker could not reach them and the
     // whole list kept its first language until a reload.
+    // R826 stage 4c: a text search over the corpus's several files says how many parts it searched, only when it could
+    // not search them all, and says when the merged matches passed the cap. The order across files is close, never exact:
+    // that is the method on hover, present whenever the corpus has several files. Plain words, never "segment" (#8).
+    // Absent (an empty string) when the corpus is one file.
+    // R826 stage 4c: the tabs other than Articles count over the main file only until stage 4f; with several files that is
+    // said above the tabs while one of them is shown (the Articles list says its own coverage, _anSegmentsNote below).
+    var _anManyParts = false;  // var: anSelectTab (above) may run before this line in some load orders
+    var _anShownTab = "overview";
+    function _anPaintPartsNote() {
+      const el = document.getElementById("an-parts-note");
+      if (!el) return;
+      const show = _anManyParts && _anShownTab !== "articles";
+      const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
+      el.textContent = show ? t("This kind of search does not cover the other parts of your corpus yet.") : "";
+      el.hidden = !show;
+    }
+    function _anSegmentsNote(seg, t, TFW) {
+      if (!seg || typeof seg.total !== "number" || seg.total < 1) return "";
+      const parts = [];
+      const partial = seg.searched < seg.total;
+      if (partial) {
+        // The payload counts the segment FILES; the reader's "parts" are those plus the main file, which every search reads.
+        parts.push(TFW("Searched {n} of {m} parts of your corpus", {n: fmtNum(seg.searched + 1, 0), m: fmtNum(seg.total + 1, 0)}));
+      }
+      if (seg.capped && typeof seg.cap === "number") parts.push(TFW("Showing the first {n}.", {n: fmtNum(seg.cap, 0)}));
+      const method = t("Relevance is scored within each part of the corpus; across parts the order is close, not exact.");
+      // Two reasons a part was not searched, each said only when it applies: this kind of search does not reach it yet
+      // (`not_covered`), or it could not be read (the rest).
+      const notCovered = Math.max(0, Number(seg.not_covered) || 0);
+      const unread = Math.max(0, seg.total - seg.searched - notCovered);
+      const why = [];
+      if (notCovered > 0) why.push(t("This kind of search does not cover the other parts of your corpus yet."));
+      if (unread > 0) why.push(t("Your corpus is stored in several files; some could not be read for this search."));
+      const hover = partial ? why.concat([method]).join(" ") : method;
+      const text = parts.length ? parts.join(" · ") : method;
+      return `<div class="hint muted" id="an-art-segments" title="${esc(hover)}">${esc(text)}</div>`;
+    }
     function _anDrawArticles(arts, st) {
       const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
       const TFW = (window.OOI18N && OOI18N.tf) ? OOI18N.tf
         : ((tpl, v) => tpl.replace(/\{(\w+)\}/g, (_m, k) => v[k]));
       const { d, total, pages } = st;
+      _anManyParts = !!(d.segments && typeof d.segments.total === "number" && d.segments.total >= 1);
+      _anPaintPartsNote();
       const kwc = _anKwForCount;
       const cross = _anLastCross || {};
       const rowHtml = (d.results || []).map((a) => {
@@ -2478,6 +2519,7 @@
         // had no anchor: a walk trying to read it had to guess which `.hint` on the
         // surface it was, and the expansion rail above carries that class too.
         + `<div class="hint" id="an-art-total"><b>${fmtNum(total, 0)}</b> ${esc(t("Articles"))} <span class="muted">· ${esc(t("Open an article to read it, see its original source, and summarize or translate it."))}</span></div>`
+        + _anSegmentsNote(d.segments, t, TFW)
         // Q618: the ORDER the list is in, stated on the list itself -- a ranked list is
         // not a sample of the corpus, and the reader should not have to infer which it is.
         + _anOrderingHtml(d.ordering)

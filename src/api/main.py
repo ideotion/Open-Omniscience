@@ -1838,7 +1838,9 @@ def _resolve_count_keyword(session, query: str | None) -> tuple[int | None, str 
     return kw.id, kw.term
 
 
-def _keyword_counts(session, keyword_id: int | None, article_ids) -> dict:
+def _keyword_counts(
+    session, keyword_id: int | None, article_ids, seg_missed: list | None = None, where: dict | None = None
+) -> dict:
     """``{article_id: mention count}`` for a resolved keyword over the given articles.
 
     A keyword_mentions-only lookup over the unique ``(keyword_id, article_id)`` index --
@@ -1862,7 +1864,19 @@ def _keyword_counts(session, keyword_id: int | None, article_ids) -> dict:
             )
         ):
             out[aid] = cnt
+    from src.database import segment_search as _segsearch
+
+    segs = _segsearch.active()
+    if segs is not None:  # R826 stage 4c: an article in a segment file has its mentions there
+        # A segment that could not be read gives no count (absent, so the row shows none), and is named in ``seg_missed``.
+        # ``where`` names the file each id was read from (a search's hits, or the page's rows); without it the id ranges do.
+        out.update(_segsearch.keyword_counts(segs, keyword_id, ids, missed=seg_missed, where=where))
     return out
+
+
+def _segment_where(rows) -> dict:
+    """``{id: segment}`` for the rows read from a segment file (R826 stage 4c); a main-file row is absent."""
+    return {a.id: seg for a in rows if (seg := getattr(a, "segment", None))}
 
 
 def _top_keyword_fields(a, top_terms: dict[int, str] | None) -> dict:
@@ -2204,6 +2218,107 @@ def _quarantine_gate(include_quarantined: bool) -> list:
     return [not_a_stand_in_article()] if include_quarantined else [Article.quarantined.isnot(True)]
 
 
+def _fts_id_query(session, sort_by: str | None):
+    """The id-only (+ sort column) query the text path resolves its matched ids with (S2.5's over-fetch bound)."""
+    if sort_by == "source":
+        return session.query(Article.id, Source.name).outerjoin(Source, Article.source_id == Source.id)
+    if sort_by in _SORT_COLUMNS:  # title | language | date | words | sentiment | top_keyword
+        return session.query(Article.id, _SORT_COLUMNS[sort_by])
+    return session.query(Article.id)  # relevance | keyword_count -> id only
+
+
+def _query_segmented(
+    session, segs, hits, *, id_q_filters, sort_by, descending, keyword_id, limit, offset, timer, coverage
+) -> tuple[list, int]:
+    """The text path's resolve, order and page when the matches come from corpus segment files too (R826 stage 4c).
+
+    The same id query (the filters, the quarantine gate and the sort column) runs in the shared file for its ids and in each
+    segment for that segment's, as the app's own statements on the segment's connection; the order is then made exactly as
+    the path without segments makes it. A segment that cannot answer a step is counted as not searched and its matches are
+    left out, never guessed. Page rows come from their own file."""
+    from sqlalchemy import and_
+
+    from src.database import segment_search as ss
+
+    q_gate, filters = id_q_filters
+    id_q = _fts_id_query(session, sort_by)
+
+    def chunk_query(chunk: list[int]):
+        cq = id_q.filter(Article.id.in_(chunk), *q_gate)
+        return cq.filter(and_(*filters)) if filters else cq
+
+    by_seg: dict[int, list[int]] = {}
+    shared_ids: list[int] = []
+    for i in hits.ids:
+        seg = hits.where.get(i)
+        if seg is None:
+            shared_ids.append(i)
+        else:
+            by_seg.setdefault(seg, []).append(i)
+    id_rows: list = []
+    for _i in range(0, len(shared_ids), _FTS_ID_CHUNK):
+        id_rows.extend(chunk_query(shared_ids[_i : _i + _FTS_ID_CHUNK]).all())
+    mirror = ss.source_rows(session) if sort_by == "source" else None
+
+    def resolve(seg_no: int, con) -> list:
+        if mirror is not None:
+            ss.ensure_mirror(con, *mirror)
+        ids = by_seg[seg_no]
+        out: list = []
+        with ss.bound(segs, con) as c:
+            for _j in range(0, len(ids), _FTS_ID_CHUNK):
+                ss._go_on(segs, con)  # closed between chunks: this segment is not searched
+                out.extend(tuple(r) for r in c.execute(chunk_query(ids[_j : _j + _FTS_ID_CHUNK]).statement))
+        return out
+
+    got, missed = ss.fan_out(segs, resolve, segs=list(by_seg))
+    for rows in got.values():
+        id_rows.extend(rows)
+    if timer is not None:
+        timer.phase("resolve")
+
+    if sort_by == _KEYWORD_COUNT_SORT and keyword_id:
+        surviving = sorted((r[0] for r in id_rows), reverse=True)  # row 480: ties keep browse's order, newest id first
+        count_missed: list = []
+        cmap = _keyword_counts(session, keyword_id, surviving, seg_missed=count_missed, where=hits.where)  # a segment's from its own mentions
+        if count_missed:  # never sorted as 0: a segment whose counts could not be read is not searched
+            missed = sorted(set(missed) | set(count_missed), reverse=True)
+            surviving = [i for i in surviving if hits.where.get(i) not in count_missed]
+        surviving.sort(key=lambda i: cmap.get(i, 0), reverse=descending)
+        ordered_ids = surviving
+    elif sort_by == "source" or (sort_by is not None and sort_by in _SORT_COLUMNS):  # rows 471 and 480, as the path above
+        by_id_desc = sorted(id_rows, key=lambda r: r[0], reverse=True)
+        ordered_ids = [r[0] for r in sorted(by_id_desc, key=_fts_id_sort_key(sort_by), reverse=descending)]
+    else:
+        keep = {r[0] for r in id_rows}
+        ordered_ids = [i for i in hits.ids if i in keep]
+    # A segment that fails while its page rows load is not searched: its ids leave the ordered list (so the total and the
+    # rows shown describe one set) and the page is made again from what is left. At most once per segment.
+    while True:
+        page_ids = ordered_ids[offset : offset + limit] if limit is not None else ordered_ids
+        page_seg: dict[int, list[int]] = {}
+        for i in page_ids:
+            seg = hits.where.get(i)
+            if seg is not None:
+                page_seg.setdefault(seg, []).append(i)
+        seg_rows, load_missed = ss.load_rows(session, segs, page_seg) if page_seg else ({}, [])
+        if not load_missed:
+            break
+        missed = sorted(set(missed) | set(load_missed), reverse=True)
+        gone = set(load_missed)
+        ordered_ids = [i for i in ordered_ids if hits.where.get(i) not in gone]
+    shared_rows = {a.id: a for a in _load_articles_in_order(session, [i for i in page_ids if i not in hits.where])}
+    rows = [shared_rows.get(i) or seg_rows.get(i) for i in page_ids]
+    result = [r for r in rows if r is not None]
+    if missed and coverage is not None:
+        newly = [m for m in missed if m not in hits.coverage.not_searched]
+        coverage["searched"] = max(0, int(coverage.get("searched", 0)) - len(newly))
+    if timer is not None:
+        timer.phase("load")
+    _record_search_timing(timer)
+    return result, len(ordered_ids)
+
+
 def _query_articles(
     session,
     *,
@@ -2223,6 +2338,8 @@ def _query_articles(
     expand: object | None = None,
     adv: object | None = None,
     time_browse: bool = False,
+    coverage: dict | None = None,
+    shared_only: bool = False,
 ) -> tuple[list, int]:
     """Return ``(articles, total)`` applying full-text search + structured filters.
 
@@ -2246,6 +2363,10 @@ def _query_articles(
 
     ``time_browse`` asks for a BROWSE (no text query) to be timed per phase, count then rows,
     into the search-timing log. Off by default, which leaves every other caller byte-identical.
+
+    ``coverage`` (a dict the caller passes in) is filled when a TEXT search ran over corpus
+    segment files (R826 stage 4c): ``searched`` of ``total`` segments, and ``capped``. With no
+    segment registered it stays empty and this function runs exactly as before segments.
     """
     from sqlalchemy import and_
 
@@ -2281,40 +2402,63 @@ def _query_articles(
 
             filters.append(_sql_text(_fo[0]).bindparams(**_fo[1]))
             query = None
+            # A field-only query is a browse, and a browse reads the main file only until stage 4f: with segment files
+            # present that is said ("searched 0 of M" of them), never left silent.
+            from src.database import segment_search as _segsearch_fo
+
+            _fo_segs = None if shared_only else _segsearch_fo.active()
+            if _fo_segs is not None and coverage is not None:
+                coverage.update(
+                    _segsearch_fo.Coverage(
+                        searched=0, total=len(_fo_segs.segments), cap=0, not_covered=len(_fo_segs.segments)
+                    ).to_dict()
+                )
 
     fts_ids: list | None = None
     # S5: per-phase search timing (best-effort, near-zero); a browse only when asked for
     _timer = _new_search_timer(query, browse=time_browse, limit=limit, offset=offset)
+    # R826 stage 4c: the segment set when a segment file is registered, else None (and every line below runs as before).
+    from src.database import segment_search as _segsearch
+
+    # ``shared_only``: the caller reads the main file alone and says so (the analysis tabs until stage 4f).
+    _segs = _segsearch.active() if query and not shared_only else None
+    _hits = None
     if query:
         try:
-            fts_ids = search_ids(
-                session, query, expand=expand,  # type: ignore[arg-type]
-                near_default=adv.near, exact=adv.exact,
-            )
+            if _segs is not None:
+                _hits = _segsearch.search_everywhere(
+                    session, _segs, query, expand=expand, near_default=adv.near, exact=adv.exact,
+                )
+                fts_ids = None if _hits is None else _hits.ids
+            else:
+                fts_ids = search_ids(
+                    session, query, expand=expand,  # type: ignore[arg-type]
+                    near_default=adv.near, exact=adv.exact,
+                )
         except SearchQueryError as exc:
             raise HTTPException(status_code=400, detail=http_detail(exc, "Invalid search query: ")) from exc
         if _timer is not None:
             _timer.phase("fts")
 
+    if _hits is not None and coverage is not None:
+        coverage.update(_hits.coverage.to_dict())
     if fts_ids is not None:
         # A text query was given. fts_ids is relevance-ordered (best first).
         if not fts_ids:
             _record_search_timing(_timer)
             return [], 0
+        if _hits is not None and _hits.where:
+            return _query_segmented(
+                session, _segs, _hits, id_q_filters=(_q_gate, filters), sort_by=sort_by, descending=descending,
+                keyword_id=keyword_id, limit=limit, offset=offset, timer=_timer, coverage=coverage,
+            )
         # OVER-FETCH BOUND (S2.5): resolve the surviving ids (fts ∩ filters) in the FINAL
         # order via an id-only (+ sort-column) query — NEVER load the whole matched set of
         # FULL Article rows. The old code did `session.query(Article)...all()`, dragging
         # every match's ~35 KB `content` through the SQLCipher codec (the measured 25 s at a
         # broad match on the field corpus) only to sort + paginate. Now content is decrypted
         # for the PAGE only (<= limit rows) — the whole-match work is an index/id-column scan.
-        if sort_by == "source":
-            id_q = session.query(Article.id, Source.name).outerjoin(
-                Source, Article.source_id == Source.id
-            )
-        elif sort_by in _SORT_COLUMNS:  # title | language | date | words | sentiment | top_keyword
-            id_q = session.query(Article.id, _SORT_COLUMNS[sort_by])
-        else:  # relevance | keyword_count -> id only
-            id_q = session.query(Article.id)
+        id_q = _fts_id_query(session, sort_by)
         # Audit finding 2026-07-17: fts_ids can carry up to search_ids's own
         # _MAX_CANDIDATES (20000, src/database/fts.py) -- well past SQLite's
         # historical ~999 bound-variable ceiling used everywhere else in this
@@ -2349,7 +2493,7 @@ def _query_articles(
             # preserves this pre-order in both directions, so a tie is never left in the
             # order the chunked id query happened to return.
             surviving = sorted((r[0] for r in id_rows), reverse=True)
-            cmap = _keyword_counts(session, keyword_id, surviving)
+            cmap = _keyword_counts(session, keyword_id, surviving, where={})  # every id here is the main file's
             surviving.sort(key=lambda i: cmap.get(i, 0), reverse=descending)
             ordered_ids = surviving
         elif sort_by == "source" or (sort_by is not None and sort_by in _SORT_COLUMNS):
@@ -2584,7 +2728,7 @@ def search_articles(  # plain def -> Starlette threadpool (S2.5): the synchronou
                 if ((a.source.source_type or "").strip().lower() or SOURCE_TYPE_UNTYPED)
                 == source_type
             ]
-        cmap = _keyword_counts(db, kw_id, [a.id for a in ordered])
+        cmap = _keyword_counts(db, kw_id, [a.id for a in ordered], where=_segment_where(ordered))
         tmap = _top_keyword_terms(db, ordered)
         results = [
             _article_row(a, keyword_count=cmap.get(a.id), top_terms=tmap) for a in ordered
@@ -2609,6 +2753,7 @@ def search_articles(  # plain def -> Starlette threadpool (S2.5): the synchronou
         query, enabled=expand and not adv.exact, ui_lang=ui_lang, senses=sense,
         cap=-1 if literal_cap else None,
     )
+    seg_coverage: dict = {}  # R826 stage 4c: filled only when a text search ran over corpus segment files
     articles, total = _query_articles(
         db,
         query=query,
@@ -2627,11 +2772,12 @@ def search_articles(  # plain def -> Starlette threadpool (S2.5): the synchronou
         expand=expander,
         adv=adv,
         time_browse=True,
+        coverage=seg_coverage,
     )
 
     # Per-article keyword count for the displayed page only (a cheap mentions-only
     # lookup over <=`limit` ids); null per row when no keyword resolved.
-    cmap = _keyword_counts(db, kw_id, [a.id for a in articles])
+    cmap = _keyword_counts(db, kw_id, [a.id for a in articles], where=_segment_where(articles))
     tmap = _top_keyword_terms(db, articles)
     results = [
         _article_row(a, keyword_count=cmap.get(a.id), top_terms=tmap) for a in articles
@@ -2650,6 +2796,10 @@ def search_articles(  # plain def -> Starlette threadpool (S2.5): the synchronou
     }
     if not adv.is_default:
         payload["advanced"] = adv.to_dict()
+    if seg_coverage:
+        # Only when segment files exist: how many were searched, and whether the merged matches passed the cap. The page
+        # says "Searched N of M segments" only when N < M.
+        payload["segments"] = seg_coverage
     # Q605 = b: "did you mean", OFFERED beside the literal results -- the query above ran
     # exactly as typed, and this block only names a query the reader may click. Absent
     # when every word is a known keyword or the table has never been built.

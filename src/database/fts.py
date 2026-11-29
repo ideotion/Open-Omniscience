@@ -1086,7 +1086,10 @@ def _index_rows(con, rows, caps: int) -> None:
     if not caps:  # a store whose triggers index raw: so does this
         _run(con, "INSERT INTO main.article_fts(rowid, title, content) VALUES (?, ?, ?)", [tuple(r) for r in rows])
         return
-    entries = [(r[0], *index_entry(r[1], r[2], caps)) for r in rows]
+    from src.database.stmt_phases import phase
+
+    with phase("search index transform"):  # row 489: its own entry in the import report, not the read before it
+        entries = [(r[0], *index_entry(r[1], r[2], caps)) for r in rows]
     _run(
         con,
         "INSERT INTO main.article_fts(rowid, title, content) VALUES (?, ?, ?)",
@@ -1770,6 +1773,25 @@ def search_ids(
                 session, query, limit=limit, exclude_quarantined=exclude_quarantined,
                 expand=expand, near_default=near_default, exact=exact, neg=neg,
             )
+    sql, bound = _ranked_sql(match, extra, params, weights=weights, exclude_quarantined=exclude_quarantined,
+                             limit=limit, with_score=False)
+    rows = session.execute(text(sql), bound).fetchall()
+    return [r[0] for r in rows]
+
+
+def _ranked_sql(
+    match: str,
+    extra: str,
+    params: dict,
+    *,
+    weights: tuple[float, float] | None,
+    exclude_quarantined: bool,
+    limit: int,
+    with_score: bool,
+) -> tuple[str, dict]:
+    """The ranked index query :func:`search_ids` runs, as ``(sql, params)``: the SAME statement runs on the shared file and
+    on each corpus segment (R826 stage 4c), whose ``articles`` and ``article_fts`` have the shared file's schema.
+    ``with_score`` also selects the bm25 score, which the segment merge orders by."""
     wt, wb = weights if weights is not None else _bm25_weights()
     gate = _QUARANTINE_GATE if exclude_quarantined else ""
     # `gate` is one of the two constant fragments chosen just above -- never a
@@ -1778,16 +1800,14 @@ def search_ids(
     # the first line of the concatenation, so the marker belongs HERE and not on the
     # enclosing text(...) call, where it silently does nothing.
     sql = (
-        "SELECT rowid FROM article_fts WHERE article_fts MATCH :q"  # nosec B608 # only the constant `gate` fragment and the literal-built `extra` are concatenated; every value is a bound :param
+        "SELECT rowid"  # nosec B608 # only the constant `gate` fragment, one of two literal column lists and the literal-built `extra` are concatenated; every value is a bound :param
+        + (", bm25(article_fts, :wt, :wb)" if with_score else "")
+        + " FROM article_fts WHERE article_fts MATCH :q"
         + gate
         + (" AND " + extra if extra else "")
         + " ORDER BY bm25(article_fts, :wt, :wb) LIMIT :lim"
     )
-    rows = session.execute(
-        text(sql),
-        {"q": match, "wt": wt, "wb": wb, "lim": limit, **params},
-    ).fetchall()
-    return [r[0] for r in rows]
+    return sql, {"q": match, "wt": wt, "wb": wb, "lim": limit, **params}
 
 
 def _field_only_sql(

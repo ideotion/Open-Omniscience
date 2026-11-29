@@ -112,17 +112,27 @@ _EXTRA_BLOCKED: tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, ...] = (
 )
 
 
+#: The well-known NAT64 prefix (RFC 6052). An address in it is an IPv4 address carried through a
+#: NAT64 gateway, so it is judged by the IPv4 address it embeds (row 485, R859): refused when that
+#: address is refused, allowed otherwise, so an IPv6-only network using DNS64 can still reach an
+#: IPv4-only site. Only this prefix: the local-use 64:ff9b:1::/48 stays refused as a whole.
+_NAT64_WELL_KNOWN = ipaddress.ip_network("64:ff9b::/96")
+
+
 def is_blocked_ip(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
     """True for any address an external fetch should never reach (SSRF, CWE-918).
 
     Blocks loopback, RFC1918/ULA private, RFC 6598 shared space (100.64/10),
     link-local (incl. 169.254.169.254 cloud metadata), reserved, multicast, IPv6
-    site-local and the unspecified address, also inside an IPv4-mapped IPv6 address.
+    site-local and the unspecified address, also inside an IPv4-mapped IPv6 address; a
+    well-known NAT64 address is judged by the IPv4 address it carries.
 
     ONE definition, read by both halves of the guard: ``_guard_target``'s
     resolve-time check imports it from here, and so does the connect-time check
     below. Two copies of this predicate would be two answers to one question.
     """
+    if ip.version == 6 and ip in _NAT64_WELL_KNOWN:
+        return is_blocked_ip(ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF))
     mapped = getattr(ip, "ipv4_mapped", None)
     return (
         ip.is_private

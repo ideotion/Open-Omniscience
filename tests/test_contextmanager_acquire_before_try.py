@@ -45,6 +45,10 @@ _ALLOWED: dict[tuple[str, str], str] = {
         "base = _depth() only READS this thread's depth (a getattr on a thread-local); the take is inside the try and the finally "
         "sets the depth back to that value, so it is idempotent (R767)"
     ),
+    ("database/segment_search.py", "bound"): (
+        "seg_set.helper(...) only READS or fills a per-connection engine cache; nothing is taken that needs giving back (the engine "
+        "lives with the borrowed connection and is dropped when it closes), and the connect is the with statement's own"
+    ),
     ("database/segment_write.py", "transaction"): (
         "the only statement before the lock's with-block READS which thread is inside a transaction and raises before anything "
         "is taken (R826 stage 3a: a nested call refuses instead of hanging); the lock is a with-block and the owner mark is set "
