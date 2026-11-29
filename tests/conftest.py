@@ -340,6 +340,7 @@ def _no_feed_read_held_over():
     pipeline = sys.modules.get("src.ingest.pipeline")
     if pipeline is not None:
         pipeline._LAST_FEED_READ_AT.clear()
+        pipeline._NO_ANSWER_RUNS.clear()  # row 526: a no-answer run is per process too
     yield
 
 
