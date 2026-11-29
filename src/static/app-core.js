@@ -38,6 +38,36 @@
       const v = String(s == null ? "" : s).slice(0, 16).replace("T", " ");
       return (v && document.documentElement.dir === "rtl") ? "\u2068" + v + "\u2069" : v;
     }
+    // Row 534 (R877): while the re-index window is open, a keyword view says so before its figures arrive.
+    // `rb` is the endpoints' `rebuilding` field: {done, total} from the drain, {} when no drain runs, absent otherwise.
+    // Text only (the progress line only when the counts are known): never a zero, never a figure from another time.
+    function ooWindowNoteText(rb) {
+      if (!rb || typeof rb !== "object") return "";
+      const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
+      const tf = (s, v) => (window.OOI18N && OOI18N.tf) ? OOI18N.tf(s, v)
+        : String(s).replace(/\{(\w+)\}/g, (m, k) => (v && v[k] != null) ? String(v[k]) : m);
+      const num = (x) => (typeof fmtNum === "function") ? fmtNum(x, 0) : String(x);
+      let s = t("Keyword figures are being rebuilt after an import; this view may take longer until that finishes.");
+      if (typeof rb.total === "number" && rb.total > 0 && typeof rb.done === "number") {
+        s += " " + tf("{done} of {total} imported articles analysed.", {done: num(rb.done), total: num(rb.total)});
+      }
+      return s;
+    }
+    function ooWindowNoteHtml(rb) {
+      const s = ooWindowNoteText(rb);
+      return s ? `<div class="note oo-window-note" role="status" data-i18n-dyn>${esc(s)}</div>` : "";
+    }
+    // Asks the one cheap read (a primary-key lookup of the marker) and draws the note into `host`. Resolves to the
+    // `rebuilding` value (null when the window is closed or the read failed: then nothing is drawn).
+    async function ooWindowNoteInto(host) {
+      let rb = null;
+      try {
+        const r = await fetch("/api/insights/window-note", { headers: { Accept: "application/json" } });
+        if (r.ok) rb = (await r.json()).rebuilding || null;
+      } catch (_e) { rb = null; }
+      if (host) host.innerHTML = ooWindowNoteHtml(rb);
+      return rb;
+    }
     // Row 496: a moment the SERVER wrote, as a Date. Many columns are a plain DateTime that SQLite gives back
     // with no zone although the app wrote datetime.now(UTC), and new Date() reads a zone-less date-time as the
     // reader's LOCAL time, so "N ago" and the shown clock were off by the reader's UTC offset. Only the exact

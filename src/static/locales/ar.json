@@ -9216,5 +9216,7 @@
   "＋ zoom": "＋ تكبير",
   "－ zoom": "－ تصغير",
   "📍 places": "📍 أماكن",
-  "🛒 Draft (": "🛒 المسودة ("
+  "🛒 Draft (": "🛒 المسودة (",
+  "Keyword figures are being rebuilt after an import; this view may take longer until that finishes.": "يُعاد بناء أرقام الكلمات المفتاحية بعد عملية استيراد؛ قد يستغرق هذا العرض وقتًا أطول حتى تنتهي.",
+  "{done} of {total} imported articles analysed.": "تم تحليل {done} من أصل {total} من المقالات المستوردة."
 }

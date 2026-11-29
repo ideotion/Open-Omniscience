@@ -9216,5 +9216,7 @@
   "＋ zoom": "＋ 放大",
   "－ zoom": "－ 缩小",
   "📍 places": "📍 地点",
-  "🛒 Draft (": "🛒 草稿 ("
+  "🛒 Draft (": "🛒 草稿 (",
+  "Keyword figures are being rebuilt after an import; this view may take longer until that finishes.": "导入后正在重建关键词数据；在完成之前，此视图可能需要更长时间。",
+  "{done} of {total} imported articles analysed.": "已分析 {total} 篇导入文章中的 {done} 篇。"
 }

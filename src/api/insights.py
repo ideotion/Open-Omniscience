@@ -167,6 +167,8 @@ class KeywordStatsResponse(_CacheEnvelopeFields):
     cooccurrences: list[KeywordCooccurrence]
     method: str
     caveat: str
+    #: Row 534 (R877): present while the re-index window is open; ``{"done", "total"}`` of the drain, or ``{}``.
+    rebuilding: dict[str, int] | None = None
 
 # ---------------------------------------------------------------------------- #
 # Whole-corpus read cache (perf, field report 2026-06-18).
@@ -328,6 +330,23 @@ def _cached(key: str, compute, *, degraded_replay: bool = False):
         _read_cache.set(key, out)
         return {**out, "cached": False}
     return out
+
+
+def _window_noted(fn):
+    """Row 534 (R877): the keyword view adds ``rebuilding`` while the re-index window is open. Read on every request,
+    after the (possibly cached) answer, so a cached answer never carries a note from another time; one primary-key
+    read of ``derived_meta`` through the request's session, no write and no gate (src/analytics/window_note.py)."""
+    import functools
+
+    from src.analytics import window_note
+
+    @functools.wraps(fn)
+    def inner(*args, **kwargs):
+        out = fn(*args, **kwargs)
+        db = kwargs.get("db")
+        return window_note.with_note(db, out) if db is not None else out
+
+    return inner
 
 
 def _deadlined(db: Session, key: str, compute, *, on_timeout=None, on_busy=None, degraded_replay: bool = False):
@@ -2152,6 +2171,7 @@ def insights_latest(
 
 
 @router.get("/top")
+@_window_noted
 def insights_top(
     days: int | None = Query(None, ge=1, le=3650),
     country: str | None = None,
@@ -2218,6 +2238,7 @@ def _warm_top_with_counter_basis(db: Session) -> dict:
 
 
 @router.get("/trending")
+@_window_noted
 def insights_trending(
     window_days: int = Query(7, ge=1, le=365),
     baseline_days: int = Query(30, ge=1, le=3650),
@@ -2256,6 +2277,7 @@ def _trending_live_budget_s() -> float | None:
 
 
 @router.get("/trending-windows")
+@_window_noted
 def insights_trending_windows(
     country: str | None = None,
     kind: str | None = None,
@@ -2490,7 +2512,19 @@ def insights_concept_map(
     return out
 
 
+@router.get("/window-note")
+def insights_window_note(db: Session = Depends(get_db)) -> dict:
+    """Row 534 (R877): ``{"rebuilding": {...}}`` while the re-index window is open, else ``{"rebuilding": null}``.
+
+    The keyword views ask this first so the note shows at once, before their own (possibly slow) figures arrive: it
+    is answered as soon as the marker is read."""
+    from src.analytics import window_note
+
+    return {"rebuilding": window_note.rebuilding(db)}
+
+
 @router.get("/trend")
+@_window_noted
 def insights_trend(
     term: str,
     bucket: str = Query("week", pattern="^(day|week|month)$"),
@@ -2611,6 +2645,7 @@ def insights_trend_articles(
 
 
 @router.get("/associations")
+@_window_noted
 def insights_associations(
     term: str,
     limit: int = Query(20, ge=1, le=100),
@@ -2692,6 +2727,7 @@ def insights_reading_diet_by_type(
 
 
 @router.get("/keyword-stats", response_model=KeywordStatsResponse)
+@_window_noted
 def insights_keyword_stats(
     term: str,
     window_days: int = Query(7, ge=1, le=365),
@@ -2743,6 +2779,7 @@ def insights_keyword_stats(
 
 
 @router.get("/context")
+@_window_noted
 def insights_context(
     term: str,
     limit: int = Query(10, ge=1, le=50),
@@ -4323,6 +4360,7 @@ def remove_supergroup_member(sg_id: int, normalized: str, db: Session = Depends(
 
 
 @router.get("/graph")
+@_window_noted
 def insights_graph(
     level: str = Query("keyword", description="keyword | family | supergroup"),
     term: str | None = Query(None, description="seed term (keyword level only)"),

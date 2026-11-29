@@ -9216,5 +9216,7 @@
   "＋ zoom": "＋ জুম",
   "－ zoom": "－ জুম",
   "📍 places": "📍 স্থান",
-  "🛒 Draft (": "🛒 খসড়া ("
+  "🛒 Draft (": "🛒 খসড়া (",
+  "Keyword figures are being rebuilt after an import; this view may take longer until that finishes.": "আমদানির পরে কীওয়ার্ডের পরিসংখ্যান আবার তৈরি করা হচ্ছে; এটি শেষ না হওয়া পর্যন্ত এই দৃশ্যটি ধীর হতে পারে।",
+  "{done} of {total} imported articles analysed.": "আমদানি করা {total}টি নিবন্ধের মধ্যে {done}টি বিশ্লেষণ করা হয়েছে।"
 }

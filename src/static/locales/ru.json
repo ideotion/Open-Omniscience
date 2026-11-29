@@ -9216,5 +9216,7 @@
   "＋ zoom": "＋ увеличить",
   "－ zoom": "－ уменьшить",
   "📍 places": "📍 места",
-  "🛒 Draft (": "🛒 Черновик ("
+  "🛒 Draft (": "🛒 Черновик (",
+  "Keyword figures are being rebuilt after an import; this view may take longer until that finishes.": "Показатели ключевых слов перестраиваются после импорта; до завершения этот раздел может загружаться дольше.",
+  "{done} of {total} imported articles analysed.": "Проанализировано {done} из {total} импортированных статей."
 }

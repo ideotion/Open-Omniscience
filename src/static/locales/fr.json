@@ -9216,5 +9216,7 @@
   "＋ zoom": "＋ zoom",
   "－ zoom": "－ zoom",
   "📍 places": "📍 lieux",
-  "🛒 Draft (": "🛒 Brouillon ("
+  "🛒 Draft (": "🛒 Brouillon (",
+  "Keyword figures are being rebuilt after an import; this view may take longer until that finishes.": "Les chiffres des mots-clés sont en cours de reconstruction après une importation ; cette vue peut être plus lente jusqu'à ce que ce soit terminé.",
+  "{done} of {total} imported articles analysed.": "{done} articles importés analysés sur {total}."
 }

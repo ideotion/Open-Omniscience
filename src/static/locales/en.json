@@ -9216,5 +9216,7 @@
   "＋ zoom": "＋ zoom",
   "－ zoom": "－ zoom",
   "📍 places": "📍 places",
-  "🛒 Draft (": "🛒 Draft ("
+  "🛒 Draft (": "🛒 Draft (",
+  "Keyword figures are being rebuilt after an import; this view may take longer until that finishes.": "Keyword figures are being rebuilt after an import; this view may take longer until that finishes.",
+  "{done} of {total} imported articles analysed.": "{done} of {total} imported articles analysed."
 }

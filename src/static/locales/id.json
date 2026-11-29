@@ -9216,5 +9216,7 @@
   "＋ zoom": "＋ perbesar",
   "－ zoom": "－ perkecil",
   "📍 places": "📍 tempat",
-  "🛒 Draft (": "🛒 Draf ("
+  "🛒 Draft (": "🛒 Draf (",
+  "Keyword figures are being rebuilt after an import; this view may take longer until that finishes.": "Angka kata kunci sedang dibangun ulang setelah impor; tampilan ini mungkin lebih lama hingga selesai.",
+  "{done} of {total} imported articles analysed.": "{done} dari {total} artikel yang diimpor telah dianalisis."
 }

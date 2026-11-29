@@ -9216,5 +9216,7 @@
   "＋ zoom": "＋ 拡大",
   "－ zoom": "－ 縮小",
   "📍 places": "📍 場所",
-  "🛒 Draft (": "🛒 草稿 ("
+  "🛒 Draft (": "🛒 草稿 (",
+  "Keyword figures are being rebuilt after an import; this view may take longer until that finishes.": "インポート後、キーワードの数値を再構築しています。完了するまで、この表示には時間がかかることがあります。",
+  "{done} of {total} imported articles analysed.": "インポートした記事 {total} 件中 {done} 件を分析済み。"
 }
