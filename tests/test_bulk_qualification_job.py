@@ -489,3 +489,60 @@ def test_a_run_whose_batches_all_lack_data_says_so_not_no_feed(db, scope, monkey
     )
     assert out["not_enough_data"] >= 3 and out["not_enough_data_undated"] >= 1
     assert out["complete"] is False
+
+
+# --- row 494: the task manager's line counts "not enough data", as the Sources panel does ---------------------------------
+
+
+def _mixed_pass(db, fetcher, per_pass, now, **_kw):
+    """Each batch: two sources with no evidence and one with not enough data (R845), none judged."""
+    return {"enabled": True, "evaluated": 3, "qualified": 0, "disqualified": 0, "no_evidence": 2,
+            "not_enough_data": 1, "not_enough_data_undated": 0}
+
+
+def test_the_progress_line_counts_not_enough_data_and_the_reason_names_both_causes(db, scope, monkeypatch):
+    _add_unqualified(db, 3)
+    monkeypatch.setattr("src.catalog.qualify_job.qualification_pass", _mixed_pass)
+    ctx = _Ctx()
+    out = run_bulk_qualification(ctx, batch_size=5, fetcher=object(), session_factory=scope, sleep_s=0.0)
+    first, last = ctx.progress[1]["detail"], ctx.progress[-1]["detail"]  # [0] is "starting…"
+    assert first.endswith("· 1 not enough data yet so far")
+    assert first.i18n == "so far: {qualified} · {disqualified} · {no_evidence} · {not_enough}"
+    assert first.vars["not_enough"] == {"i18n": "{n} source with not enough data yet", "vars": {"n": 1}}
+    n = out["not_enough_data"]
+    assert n >= 3 and f"· {n} not enough data yet)" in last
+    assert last.i18n == "{reason} ({qualified} · {disqualified} · {no_evidence} · {not_enough})"
+    assert last.vars["not_enough"]["i18n"] == "{n} sources with not enough data yet"
+    # the reason names both causes, never "no evidence" alone
+    assert "or not enough data yet" in out["paused_reason"] and "no reachable feed" in out["paused_reason"]
+    assert out["paused_reason_i18n"].startswith("stopped after {n} consecutive batches that judged no source")
+
+
+def test_with_no_not_enough_data_the_lines_are_as_before(db, scope, monkeypatch):
+    _add_unqualified(db, 3)
+    monkeypatch.setattr("src.catalog.qualify_job.qualification_pass", _always_no_evidence_pass)
+    ctx = _Ctx()
+    out = run_bulk_qualification(ctx, batch_size=5, fetcher=object(), session_factory=scope, sleep_s=0.0)
+    assert ctx.progress[1]["detail"].i18n == "so far: {qualified} · {disqualified} · {no_evidence}"
+    assert "not_enough" not in ctx.progress[1]["detail"].vars
+    assert ctx.progress[-1]["detail"].i18n == "{reason} ({qualified} · {disqualified} · {no_evidence})"
+    assert out["paused_reason_i18n"].startswith("stopped after {n} consecutive batches with no evidence to judge")
+
+
+def test_the_new_frames_are_keyed_in_every_language():
+    import json
+
+    keys = [
+        "so far: {qualified} · {disqualified} · {no_evidence} · {not_enough}",
+        "finished: nothing left to judge ({qualified} · {disqualified} · {no_evidence} · {not_enough})",
+        "{reason} ({qualified} · {disqualified} · {no_evidence} · {not_enough})",
+        "stopped after {n} consecutive batches that judged no source — the remaining candidates had no evidence to judge "
+        "(no reachable feed / no prior articles) or not enough data yet (fewer than 5 articles, or none in the last 180 "
+        "days); they stay unqualified and will be retried on a later run",
+    ]
+    for p in sorted((_ROOT / "src" / "static" / "locales").glob("*.json")):
+        d = json.loads(p.read_text(encoding="utf-8"))
+        for k in keys:
+            assert d.get(k), (p.name, k)
+            for slot in ("{n}",) if k.startswith("stopped") else ("{qualified}", "{not_enough}"):
+                assert slot in d[k], (p.name, k)
