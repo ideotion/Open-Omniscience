@@ -389,15 +389,26 @@ def _secure_plan(tmp_path: Path, data: Path) -> dict:
     return {"app_folder": None, "wipe_data_dir": str(data), "keys_spec": _keys_spec()}
 
 
-def _no_byte_of(key: bytes, folder: Path) -> bool:
-    return not any(key in p.read_bytes() for p in folder.rglob("*") if p.is_file()) if folder.exists() else True
+def _hold(data: Path) -> int:
+    from src.safety.data_scope import APP_KEY_NAMES
+
+    return os.open(data / "keys" / sorted(APP_KEY_NAMES)[0], os.O_RDONLY)
+
+
+def _overwritten(fd: int, key: bytes) -> bool:
+    try:
+        os.lseek(fd, 0, os.SEEK_SET)
+        return key not in os.read(fd, 1 << 16)
+    finally:
+        os.close(fd)
 
 
 @posix_only
 def test_without_isjunction_a_secure_wipe_overwrites_the_keys_and_never_calls_a_folder_a_link(tmp_path):
     data, key = _secure_data(tmp_path)
+    held = _hold(data)
     text = _watch(tmp_path, _secure_plan(tmp_path, data), _NO_ISJUNCTION)
-    assert _no_byte_of(key, tmp_path / "wiped-data"), text
+    assert _overwritten(held, key), text   # the key file's own bytes, read through a handle held across the wipe
     assert not data.exists(), text
     assert "is a link" not in text and "kept the data folder" not in text, text
 
@@ -418,6 +429,7 @@ def test_a_secure_wipe_on_an_older_system_python_overwrites_the_keys(tmp_path, p
     from src.safety.uninstall import _WATCHER_SRC
 
     data, key = _secure_data(tmp_path)
+    held = _hold(data)
     dead = subprocess.Popen([sys.executable, "-c", "pass"])
     dead.wait()
     home = tmp_path / "home"
@@ -426,7 +438,7 @@ def test_a_secure_wipe_on_an_older_system_python_overwrites_the_keys(tmp_path, p
     subprocess.run([python, "-I", "-c", _WATCHER_SRC, str(dead.pid), json.dumps(plan)], timeout=120, check=True,
                    env={"PATH": os.environ.get("PATH", ""), "HOME": str(home)})
     text = (tmp_path / "audit.log").read_text(encoding="utf-8")
-    assert _no_byte_of(key, data) and not data.exists(), text
+    assert _overwritten(held, key) and not data.exists(), text
     assert "is a link" not in text and "uninstall watcher done" in text, text
 
 

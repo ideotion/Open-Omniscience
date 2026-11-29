@@ -384,7 +384,9 @@ def linkish(p):   # a symlink, or a Windows junction (os.walk enters those); any
         st = os.lstat(p)
         if stat.S_ISLNK(st.st_mode): return True
         if hasattr(os.path, "isjunction"): return os.path.isjunction(p)
-        return bool(getattr(st, "st_file_attributes", 0) & 0x400)
+        if not getattr(st, "st_file_attributes", 0) & 0x400: return False
+        if getattr(st, "st_reparse_tag", None) != 0xA0000003: unreached(p)   # a reparse point it cannot tell: never entered, named
+        return True
     except FileNotFoundError: return True    # gone: nothing to enter
     except OSError: unreached(p); return True   # could not be looked at: never entered, and named (R798)
 def ours(nm):
@@ -406,7 +408,10 @@ def lkind(p):
         if hasattr(os.path, "isjunction"):
             try: return "link" if os.path.isjunction(p) else "dir"
             except OSError: return "unlisted"
-        return "link" if getattr(st, "st_file_attributes", 0) & 0x400 else "dir"
+        # a junction is the mount-point reparse tag; any other reparse point (a cloud placeholder, a deduplicated folder) is
+        # one this Python cannot tell: "could not check", never "link" or "dir" on a guess
+        if not getattr(st, "st_file_attributes", 0) & 0x400: return "dir"
+        return "link" if getattr(st, "st_reparse_tag", None) == 0xA0000003 else "unlisted"
     return "file" if stat.S_ISREG(st.st_mode) else "other"
 def keys_state(kd):
     k = lkind(kd)
@@ -793,15 +798,6 @@ def kept_in_app(af_id):   # [(what, real, ident)] of the planned folders still t
             continue
         if inside: out.append((what, real, ident))
     return out
-def missing_planned():   # a planned folder no longer at its path: it may have been moved inside the app folder
-    for k in plan.get("keep_dirs") or ():
-        try:
-            if int(k[2]) < 0: continue
-            if (os.stat(os.path.realpath(k[1])).st_dev, os.stat(os.path.realpath(k[1])).st_ino) != (int(k[2]), int(k[3])):
-                return True
-        except FileNotFoundError: return True
-        except (OSError, TypeError, ValueError, IndexError): return True
-    return False
 def handles():
     return (os.open in os.supports_dir_fd and os.stat in os.supports_dir_fd and os.unlink in os.supports_dir_fd
             and os.rmdir in os.supports_dir_fd and os.listdir in os.supports_fd)
@@ -851,7 +847,9 @@ if af and os.path.isdir(af):
     if isinstance(keeps, str): pass
     elif any(k[2] == af_id for k in keeps):
         rec("app folder KEPT %s: it is your data folder or columnar store itself, so it was not removed" % tok(af))
-    elif planned and handles() and (keeps or missing_planned()):
+    elif planned and handles():
+        # by handle whenever a folder is to be kept, wherever it is: a bind mount of the data inside the app folder, or a
+        # folder moved there, is skipped by its identity (rmtree by path would cross into it)
         # by handle whenever a folder is to be kept, inside or not: one moved elsewhere inside the app folder is kept as well
         cnt = {"gone": 0, "failed": 0, "seen": set()}; stopped = None; clean = False
         try: clean = remove_around(af_real, af_id, planned, cnt)
