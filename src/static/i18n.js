@@ -107,6 +107,17 @@
   }
   function schedule() { if (pending) return; pending = true; setTimeout(() => { pending = false; apply(); }, 120); }
 
+  function _enPluralsArrived() {
+    if (current() !== "en" || !Object.keys(enPl).length) return;
+    try { document.dispatchEvent(new CustomEvent("oo:langchange", { detail: { lang: "en", boot: true } })); }
+    catch (_e) { /* CustomEvent unsupported -> the next render reads them */ }
+  }
+  async function loadEnPlurals() {
+    try {
+      const r = await fetch("/static/en-plurals.json");
+      setEnPlurals(r.ok ? await r.json() : {});
+    } catch (e) { setEnPlurals({}); }
+  }
   async function load(code) {
     try {
       const r = await fetch("/static/locales/" + encodeURIComponent(code) + ".json");
@@ -120,7 +131,7 @@
   async function setLang(code) {
     localStorage.setItem(KEY, code);
     document.documentElement.lang = code;
-    if (code === "en") { map = {}; meta = {}; } else { await load(code); }
+    if (code === "en") { map = {}; meta = {}; await loadEnPlurals(); } else { await load(code); }
     setDir();
     apply();
     // Notify surfaces whose text is derived at RENDER time and so cannot be reached by
@@ -153,7 +164,10 @@
   async function init() {
     const c = current();
     document.documentElement.lang = c;
-    if (c && c !== "en") { await load(c); setDir(); }
+    // English does NOT wait for its plural values (row 510): first paint is never delayed by them, and until they
+    // arrive tf() reads exactly as before. When they arrive, the boot event below is sent for English too, so a
+    // surface drawn before them ("1 more ... convergences") repaints in the right form.
+    if (c && c !== "en") { await load(c); setDir(); } else { loadEnPlurals().then(_enPluralsArrived); }
     const sel = document.getElementById(SELECT_ID);
     if (sel) { sel.value = c; sel.addEventListener("change", () => setLang(sel.value)); }
     if ("MutationObserver" in window) observer = new MutationObserver(schedule);
@@ -242,6 +256,18 @@
     const cat = pluralCat(x);
     return forms[cat] != null ? forms[cat] : forms.other;
   }
+  // Row 510: ENGLISH plural forms. English runs with an empty map (the English text is the key), so a value in
+  // en.json such as "[one]{n} more volume ...[other]{n} more volumes ..." was never read and an English reader saw
+  // the plural key beside a count of 1. en-plurals.json (generated from en.json by scripts/en_plurals.py, 2 KB) holds
+  // the en.json values that open with a marker, and only tf() reads
+  // them, and only while English is the language: t(), the DOM walker and every other path behave as before.
+  let enPl = {};
+  function setEnPlurals(d) {
+    enPl = {};
+    if (!d || typeof d !== "object") return;
+    for (const k in d) if (k !== "_meta" && pluralForms(d[k])) enPl[k] = d[k];
+  }
+  function enPlural(s) { return (current() === "en" && enPl[s] != null) ? enPl[s] : null; }
   function pluralRev() {
     if (_plRevFor !== map) {
       _plRevFor = map; _plRev = {};
@@ -262,6 +288,7 @@
   function tf(s, vars) {
     if (s == null) return s;
     let key = s, out = map[s];
+    if (out == null) out = enPlural(s);
     if (out == null) {
       const back = pluralRev()[s];
       if (back) { key = back; out = map[back]; } else out = s;

@@ -33,7 +33,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
-from src.database.fts import SearchQueryError, search_ids
+from src.database.fts import MAX_CANDIDATES, SearchQueryError, search_ids
 from src.database.models import Article, ArticleAnalysis
 from src.database.session import get_db
 from src.database.stand_in import not_a_stand_in_article
@@ -2454,6 +2454,7 @@ def synthesize_articles(
 
     truncated = False
     total_matched = 0
+    total_exact = True  # R864, row 511: False when the search matched more than it ranks (a lower bound)
     if req.article_ids:
         articles = db.query(Article).filter(Article.id.in_(req.article_ids)).filter(not_a_stand_in_article()).all()
         total_matched = len(req.article_ids)
@@ -2462,13 +2463,17 @@ def synthesize_articles(
             # Quarantined out: a bulk run spends real model time per member, and a
             # summary/translation of a link list is a wasted call whose output then
             # sits in the corpus looking like analysis of an article.
-            ids = search_ids(db, req.query, exclude_quarantined=True) or []
+            # One past the candidate cap (R864, row 511): whether more articles match than search ranks is then
+            # known at no extra query, and the extra id is dropped, so the members chosen are the cap's as before.
+            ids = search_ids(db, req.query, MAX_CANDIDATES + 1, exclude_quarantined=True) or []
         except SearchQueryError as exc:
             raise HTTPException(status_code=400, detail=http_detail(exc, "Invalid query: ")) from exc
         # How the members are chosen (maintainer asked): the query path takes the
         # search-relevance order from FTS, then the TOP N (the model bound). The
         # frontend lets the user pick the exact members (sent as article_ids) so this
         # silent truncation is no longer the only path.
+        if len(ids) > MAX_CANDIDATES:
+            ids, total_exact = ids[:MAX_CANDIDATES], False
         total_matched = len(ids)
         if len(ids) > _SYNTHESIS_MAX_ARTICLES:
             ids, truncated = ids[:_SYNTHESIS_MAX_ARTICLES], True
@@ -2551,6 +2556,8 @@ def synthesize_articles(
         "member_count": len(member_ids),
         "members": members,
         "total_matched": total_matched,
+        "total_exact": total_exact,
+        **({} if total_exact else {"candidate_cap": MAX_CANDIDATES}),
         "truncated": truncated,
         "max_articles": _SYNTHESIS_MAX_ARTICLES,
         "result": result.text,

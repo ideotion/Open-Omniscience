@@ -458,7 +458,8 @@ def test_uninstall_watcher_embedded_crypto_erase(tmp_path):
 
     assert not data.exists(), "the watcher must wipe the data dir"
     log_text = audit.read_text(encoding="utf-8")
-    assert "crypto-erase" in log_text  # the new (non-4-MiB-cap) code path ran
+    # the new (non-4-MiB-cap) code path ran; with no record read by the app it never says "salt pages destroyed" (row 515)
+    assert "files, overwritten; encryption could not be determined" in log_text and "salt pages destroyed" not in log_text
 
 
 def test_uninstall_watcher_overwrites_the_whole_write_ahead_log(tmp_path):

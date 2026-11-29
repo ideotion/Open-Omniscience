@@ -658,7 +658,7 @@
         <${Details} what=${t("At a glance")}>
           <p class="s-caveat">${t("Counts of articles, never a verdict. Places, people and years are deduced from the text and never confirmed.")}</p>
           <p>${t("Covered from: the country each source is catalogued under, never where a story happened.")}</p>
-          ${www ? html`<${Row} k=${t("Articles read")} v=${fmtInt(www.n_articles) + " / " + fmtInt(www.total_matched)}/>` : null}
+          ${www ? html`<${Row} k=${t("Articles read")} v=${fmtInt(www.n_articles) + " / " + matchedTotal(www.total_matched, www.total_exact)}/>` : null}
           ${www && www.computed_at ? html`<${Row} k=${t("Computed")} v=${fmtTime(www.computed_at)}/>` : null}
         <//>
       </div>
@@ -735,6 +735,11 @@
         ${extra.busy ? t("Loading…") : t("Show more")}</button>` : null}
     </div>`;
   }
+  // R864, row 511: past the search's candidate cap a matched total counts the most relevant matches only -- a lower
+  // bound, said as one ("At least N articles"), never as an exact count.
+  function matchedTotal(n, exact) {
+    return exact === false ? t("At least {n} articles", { n: fmtInt(n) }) : fmtInt(n);
+  }
   function Search() {
     var s = useStore();
     var q = useState(s.query || ""), text = q[0], setText = q[1];
@@ -766,7 +771,7 @@
         </select>
         <${Details} what=${t("Language")}>
           <p>${t("The counts use the language each source states, over the newest articles only. The filter also finds articles whose language was detected from their text, so a count can differ from the results.")}</p>
-          ${lr.data ? html`<${Row} k=${t("Articles counted")} v=${fmtInt(lr.data.corpus_n) + " / " + fmtInt(lr.data.corpus_total)}/>` : null}
+          ${lr.data ? html`<${Row} k=${t("Articles counted")} v=${fmtInt(lr.data.corpus_n) + " / " + matchedTotal(lr.data.corpus_total, lr.data.total_exact)}/>` : null}
         <//>
         ${langPartial ? html`<${Mark} kind="partial"/>` : null}
       </div>` : null}
