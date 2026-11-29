@@ -851,7 +851,7 @@ def test_a_drain_of_width_one_batches_publishes_no_longest_hold_rather_than_an_i
 # cursor the way the real one does (a call that was stopped has committed the windows before the stop).
 
 
-def _windowed_reindex(monkeypatch, *, windows: int = 3, at_start=None, at_window=None) -> list:
+def _windowed_reindex(monkeypatch, *, windows: int = 3, at_start=None, at_window=None, owed_relative: bool = False) -> list:
     """Replace the re-index with one that walks ``windows`` windows, polling ``should_stop`` before each as the real one does, and
     records what happened in order. ``at_start`` / ``at_window(w)`` are the test's hooks for engaging the guard mid-call. A batch that
     a call left unfinished continues from its cursor at the next call, and ``reindexed`` counts the windows of THIS call."""
@@ -870,7 +870,10 @@ def _windowed_reindex(monkeypatch, *, windows: int = 3, at_start=None, at_window
             events.append(("window", batch_id, w))
             cursor[batch_id] = w + 1
             if progress_cb is not None:
-                progress_cb(w + 1, windows)  # the real one reports the batch's position, not the call's
+                if owed_relative:  # the real one, newest first (row 423): its position over what was still owed when the call began
+                    progress_cb(w + 1 - first, windows - first)
+                else:
+                    progress_cb(w + 1, windows)
             if at_window is not None:
                 at_window(w)
         return {"reindexed": windows - first, "failed": 0}
@@ -953,6 +956,33 @@ def test_a_running_call_is_asked_to_return_between_windows_and_the_batch_goes_on
     assert done == [0, 1, 2, 3, 5, 6, 7], "the bar counts a batch's articles once, though its batch took two passes (4 + 1 at the next batch's first window)"
     ended = [b for b in out[0]["batches"] if b.get("ended_for_storage_guard")]
     assert [(b["batch_id"], b["reindexed"]) for b in ended] == [(7, 1)], "the pass the guard ended is published as such"
+
+
+def test_the_bar_never_moves_back_when_the_guard_ends_a_pass_and_the_call_counts_from_what_is_owed(drain, monkeypatch):
+    """Row 534 (measured on a 1.1M store: "2,000 of 10,000" fell back to "500 of 10,000" after each storage-guard pass): the real call
+    reports its position over the articles still owed when it began, so the second pass of a batch counts from 1 again. The drain adds
+    back what the batch's earlier passes finished, and the bar the task manager and the keyword views' note show only moves forward."""
+    g, readings = healthy_guard(monkeypatch)
+    install(monkeypatch, g)
+    engaged_at_window: list[bool] = []
+    events = _windowed_reindex(
+        monkeypatch,
+        at_start=lambda: engage(g, readings) if not engaged_at_window and g.kind() is None else None,
+        at_window=lambda w: engaged_at_window.append(g.engaged) if w == 0 else None,
+        owed_relative=True,
+    )
+    ctx = _Ctx()
+
+    t, out = _start(ctx)
+    assert wait_until(lambda: _says(ctx, sg.FRAME_STAND_ASIDE_LOG))
+    healthy(readings)
+    t.join(HANG_GUARD_S)
+    assert not t.is_alive()
+    assert [e for e in events if e[0] == "call"] == [("call", 7), ("call", 7), ("call", 9)]
+    done = [c["done"] for c in ctx.progress if "done" in c]
+    # The same bar as the batch-position test above: the second pass of batch 7 goes on from 1, never back to it (before: 0, 1, 1, 2).
+    assert done == [0, 1, 2, 3, 5, 6, 7], f"the bar moved back or counted an article twice: {done}"
+    assert out[0]["articles_reindexed"] == 6
 
 
 def test_the_drain_holds_no_corpus_lease_while_it_stands_aside(drain, monkeypatch, tmp_path):
