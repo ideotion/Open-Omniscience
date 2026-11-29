@@ -24,6 +24,8 @@ import sys
 from pathlib import Path
 
 LOCALES = Path(__file__).resolve().parent.parent / "src" / "static" / "locales"
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import en_plurals  # noqa: E402  (row 510: en-plurals.json is regenerated with the locale files)
 
 
 def _pairs(text: str, path: Path) -> list[tuple[str, object]]:
@@ -118,6 +120,8 @@ def check() -> list[str]:
             problems.append(f"{p.name}: duplicate keys")
         if raw != _canonical(json.loads(raw)):
             problems.append(f"{p.name}: not in canonical sorted order (run scripts/locales_merge.py)")
+    if not problems and en_plurals.OUT.exists() and en_plurals.OUT.read_text(encoding="utf-8") != en_plurals.render():
+        problems.append(f"{en_plurals.OUT.name}: out of date with en.json (run scripts/locales_merge.py)")
     return problems
 
 
@@ -139,6 +143,13 @@ def main(argv: list[str]) -> int:
             print(f"rewrote {p.name}")
     if args.no_sort:
         return 0
+    try:
+        want = en_plurals.render()
+    except ValueError:  # en.json still broken: check() below names it
+        want = None
+    if want is not None and en_plurals.OUT.read_text(encoding="utf-8") != want:
+        en_plurals.OUT.write_text(want, encoding="utf-8")
+        print(f"rewrote {en_plurals.OUT.name}")
     problems = check()
     for line in problems:
         print(line)

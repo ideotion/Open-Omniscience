@@ -1,4 +1,5 @@
 {
+  "At least {n} results (showing {shown})": "[one]At least {n} result (showing {shown})[other]At least {n} results (showing {shown})",
   "Up to {n} more volumes can be lost and rebuilt from parity.": "[one]Up to {n} more volume can be lost and rebuilt from parity.[other]Up to {n} more volumes can be lost and rebuilt from parity.",
   "{n} articles diverge from their capture-time hash — evidence of tampering or bit-rot. Nothing was changed.": "[one]{n} article diverges from its capture-time hash — evidence of tampering or bit-rot. Nothing was changed.[other]{n} articles diverge from their capture-time hash — evidence of tampering or bit-rot. Nothing was changed.",
   "{n} articles have no capture-time hash, so they could not be checked. Nothing was changed.": "[one]{n} article has no capture-time hash, so it could not be checked. Nothing was changed.[other]{n} articles have no capture-time hash, so they could not be checked. Nothing was changed.",

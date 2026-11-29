@@ -8,7 +8,7 @@ English runs with no locale map (the English text is its own key), so i18n.js re
 small file instead of fetching the whole of en.json at boot. It is GENERATED from en.json and checked against it by
 tests/test_en_plural_row510.py:
 
-    python scripts/en_plurals.py          # rewrite the file
+    python scripts/en_plurals.py          # rewrite the file (scripts/locales_merge.py also does this)
     python scripts/en_plurals.py --check  # exit 1 if it is out of date
 """
 
