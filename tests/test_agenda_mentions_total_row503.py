@@ -17,6 +17,7 @@ import subprocess
 import pytest
 from fastapi.testclient import TestClient
 
+from src.api.article_dates import _count_for_date
 from src.timemap import datestore
 from tests.js_source_helper import function_source, read_static
 from tests.test_agenda_mentions import _session
@@ -60,10 +61,12 @@ def test_total_follows_the_same_filters(client):
     one = c.get("/api/article-dates/by-date", params={"date": "2025-03-14", "status": "confirmed", "limit": 1}).json()
     assert one["total"] == 1
     with Sess() as s:
-        assert datestore.count_articles_for_date(s, date_str="2025-03-14") == 2
-        assert datestore.count_articles_for_date(s, date_str="2025-03-14", status="candidate") == 1
-        assert datestore.count_articles_for_date(s, date_str="not a date") == 0
-        assert datestore.count_articles_for_date(s, date_str="1999-01-01") == 0
+        for kw in ({}, {"status": "candidate"}, {"status": "confirmed"}, {"precision": "day"}, {"precision": "month"}):
+            listed = datestore.articles_for_date(s, date_str="2025-03-14", limit=1000, **kw)
+            # The count is pinned to the list it totals: same join, same filters.
+            assert _count_for_date(s, date_str="2025-03-14", precision=kw.get("precision"), status=kw.get("status")) == len(listed), kw
+        assert _count_for_date(s, date_str="not a date", precision=None, status=None) == 0
+        assert _count_for_date(s, date_str="1999-01-01", precision=None, status=None) == 0
 
 
 _NODE = r"""

@@ -10,10 +10,12 @@ rejects; and the corpus can be filtered by a mentioned date. Read/write, offline
 
 from __future__ import annotations
 
+from datetime import date as _date
+
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
-from src.database.models import Article
+from src.database.models import Article, ArticleMentionedDate
 from src.database.session import get_db
 from src.database.stand_in import is_a_stand_in_article, not_a_stand_in_article
 from src.timemap import datestore
@@ -91,6 +93,26 @@ def reset(tag_id: int, db: Session = Depends(get_db)) -> dict:
     return row
 
 
+def _count_for_date(db: Session, *, date_str: str, precision: str | None, status: str | None) -> int:
+    """Row 503: how many mentions ``datestore.articles_for_date`` would list with no limit -- the same join and the same
+    filters (tests/test_agenda_mentions_total_row503.py pins the two together). It lives here, not in datestore, so the
+    indexer engine files (scripts/indexer_pin.py) are not touched by a read-side count."""
+    try:
+        on = _date.fromisoformat(date_str)
+    except (TypeError, ValueError):
+        return 0
+    q = (
+        db.query(ArticleMentionedDate.id)
+        .join(Article, Article.id == ArticleMentionedDate.article_id)
+        .filter(ArticleMentionedDate.mentioned_on == on, not_a_stand_in_article())
+    )
+    if precision:
+        q = q.filter(ArticleMentionedDate.precision == precision)
+    if status:
+        q = q.filter(ArticleMentionedDate.status == status)
+    return int(q.count())
+
+
 @router.get("/by-date")
 def by_date(
     date: str = Query(..., description="ISO date, e.g. 2001-09-11"),
@@ -107,7 +129,7 @@ def by_date(
         db, date_str=date, precision=precision, status=status, limit=limit
     )
     total = (
-        datestore.count_articles_for_date(db, date_str=date, precision=precision, status=status)
+        _count_for_date(db, date_str=date, precision=precision, status=status)
         if len(items) >= limit else len(items)
     )
     return {"date": date, "count": len(items), "total": max(total, len(items)), "articles": items}

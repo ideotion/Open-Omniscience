@@ -202,30 +202,6 @@ def set_status(db: Session, tag_id: int, status: str) -> dict | None:
     return _to_row(tag)
 
 
-def _date_tags_query(db: Session, *, on: date, precision: str | None, status: str | None):
-    q = (
-        db.query(ArticleMentionedDate, Article)
-        .join(Article, Article.id == ArticleMentionedDate.article_id)
-        .filter(ArticleMentionedDate.mentioned_on == on, not_a_stand_in_article())
-    )
-    if precision:
-        q = q.filter(ArticleMentionedDate.precision == precision)
-    if status:
-        q = q.filter(ArticleMentionedDate.status == status)
-    return q
-
-
-def count_articles_for_date(
-    db: Session, *, date_str: str, precision: str | None = None, status: str | None = None
-) -> int:
-    """Row 503: how many mentions ``articles_for_date`` would list with no limit (same join and filters)."""
-    try:
-        on = date.fromisoformat(date_str)
-    except (TypeError, ValueError):
-        return 0
-    return int(_date_tags_query(db, on=on, precision=precision, status=status).count())
-
-
 def articles_for_date(
     db: Session,
     *,
@@ -239,7 +215,15 @@ def articles_for_date(
         on = date.fromisoformat(date_str)
     except (TypeError, ValueError):
         return []
-    q = _date_tags_query(db, on=on, precision=precision, status=status)
+    q = (
+        db.query(ArticleMentionedDate, Article)
+        .join(Article, Article.id == ArticleMentionedDate.article_id)
+        .filter(ArticleMentionedDate.mentioned_on == on, not_a_stand_in_article())
+    )
+    if precision:
+        q = q.filter(ArticleMentionedDate.precision == precision)
+    if status:
+        q = q.filter(ArticleMentionedDate.status == status)
     out = []
     for tag, art in q.limit(limit).all():
         out.append(
