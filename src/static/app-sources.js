@@ -542,16 +542,28 @@
         else if (dp.reason === "other_copy") line = t("A deletion started earlier is pending. It was started in another copy of this corpus.");
         else if (dp.seg_no != null) line = tf("Deletion pending: segment {n} unavailable.", {n: dp.seg_no});
         else line = t("Deletion pending: delete it again to finish.");
-        const left = dp.remaining == null
-          ? t("How many of its articles remain could not be read.")
-          : tf(dp.remaining_exact ? "{n} articles of {name} remain." : "Up to {n} articles of {name} remain.", {n: dp.remaining, name: name});
-        const missed = (dp.not_reached || 0) > 1 ? " " + tf("{n} segments not reached.", {n: dp.not_reached}) : "";
+        // Counts without a plural form (one wording fits 1 and 5 in every language). This copy's own delete gives the remaining
+        // count it read here; another copy's (or a put-back file's) gives the main file's count now and, apart, what was
+        // recorded for its parts where the delete started, never presented as a count of the parts on this computer.
+        let left;
+        if (dp.reason === "interrupted" || dp.reason === "unavailable") {
+          left = dp.remaining == null
+            ? t("How many of its articles remain could not be read.")
+            : (dp.remaining_exact
+              ? tf("Articles of {name} still to delete: {n}.", {n: dp.remaining, name: name})
+              : tf("Articles of {name} still to delete: up to {n}.", {n: dp.remaining, name: name}));
+        } else {
+          left = tf("Articles of {name} still in the main file: {n}.", {n: dp.main_file_remaining, name: name});
+          if (dp.recorded_in_parts != null && dp.recorded_in_parts > 0)
+            left += " " + tf("Recorded in its parts when the deletion started: {n} (not counted on this computer).", {n: dp.recorded_in_parts});
+        }
+        const missed = (dp.not_reached || 0) > 1 ? " " + tf("Segments not reached: {n}.", {n: dp.not_reached}) : "";
         let btns = "";
         if (notOurs || dp.dismissed) {
           btns += ` <button class="tiny danger" title="${esc(t("Deletes this source's remaining articles everywhere. This cannot be undone."))}"`
             + ` data-on-click="deleteSource(${s.id}, ${esc(JSON.stringify(s.name))})">${esc(t("Finish deleting"))}</button>`;
         }
-        if (notOurs && !dp.dismissed) {
+        if (notOurs && !dp.dismissed && dp.readable !== false) {
           btns += ` <button class="tiny ghost" title="${esc(t("Hides this prompt. Nothing is deleted and nothing comes back: the source is shown as partly deleted."))}"`
             + ` data-on-click="dismissDeletion(${s.id})">${esc(t("Dismiss"))}</button>`;
         }

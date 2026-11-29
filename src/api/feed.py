@@ -138,9 +138,12 @@ def _visible(Article: Any, Source: Any) -> list:
     and its reason rather than rendering nothing and letting a reader conclude their
     corpus is empty.
     """
+    from src.analytics.quarantine_scope import deleting_sources_select
+
     return [
         Article.quarantined.isnot(True),
         Source.status == "qualified",
+        Article.source_id.not_in(deleting_sources_select()),  # R856 (4): a source whose delete is open is leaving the corpus
     ]
 
 

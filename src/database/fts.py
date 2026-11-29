@@ -1522,6 +1522,19 @@ _QUARANTINE_GATE = (
 )
 
 
+def _user_gate() -> str:
+    """The gate a user-facing search takes (``exclude_quarantined``): not quarantined, and not of a source whose delete is open
+    (R856 (4): its articles are leaving the corpus, so no search, synthesis, report or watch reads them). Built from module
+    constants only. Shared file only: the subquery reads ``derived_meta``, which a segment has not (segment search passes
+    ``exclude_quarantined=False`` and its caller filters the merged ids, ``main._deletion_pending_gate``)."""
+    from src.analytics.quarantine_scope import _DELETING_SOURCES_SQL
+
+    return (
+        " AND EXISTS (SELECT 1 FROM articles a WHERE a.id = article_fts.rowid"
+        f" AND a.quarantined IS NOT 1 AND a.source_id NOT IN ({_DELETING_SOURCES_SQL}))"  # nosec B608 # module constants only
+    )
+
+
 def _bm25_weights() -> tuple[float, float]:
     """BM25F per-column weights (title, body) — keyword-engine P5.1. FTS5's bm25() weights
     each indexed column; a higher weight ranks that column's matches higher (verified:
@@ -1793,7 +1806,7 @@ def _ranked_sql(
     on each corpus segment (R826 stage 4c), whose ``articles`` and ``article_fts`` have the shared file's schema.
     ``with_score`` also selects the bm25 score, which the segment merge orders by."""
     wt, wb = weights if weights is not None else _bm25_weights()
-    gate = _QUARANTINE_GATE if exclude_quarantined else ""
+    gate = _user_gate() if exclude_quarantined else ""
     # `gate` is one of the two constant fragments chosen just above -- never a
     # caller-supplied value, and every value is bound. `extra` is built by field_where /
     # exact_where from module literals and bound :params only. bandit attributes B608 to
@@ -1825,7 +1838,9 @@ def _field_only_sql(
     )
     where = "1 = 1"
     if exclude_quarantined:
-        where += " AND a0.quarantined IS NOT 1"
+        from src.analytics.quarantine_scope import _DELETING_SOURCES_SQL
+
+        where += f" AND a0.quarantined IS NOT 1 AND a0.source_id NOT IN ({_DELETING_SOURCES_SQL})"  # nosec B608 # constants
     if extra:
         where += " AND " + extra
     if neg:
@@ -1956,7 +1971,7 @@ def search_total(
                 text("SELECT count(*) FROM articles a0 WHERE " + where), fparams  # nosec B608 # `where` is built by _field_only_sql from literals and bound :params only
             ).fetchone()
             return int(row[0]) if row else 0
-    gate = _QUARANTINE_GATE if exclude_quarantined else ""
+    gate = _user_gate() if exclude_quarantined else ""
     # As in search_ids: `gate` is one of two CONSTANT fragments, never caller-supplied,
     # `extra` is literal-built, and every value is a bound :param. bandit attributes B608
     # to the first line of the concatenation, so the marker belongs here.

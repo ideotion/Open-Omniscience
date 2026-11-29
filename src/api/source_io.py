@@ -216,10 +216,10 @@ def list_sources(
     # R728 A: a held source shows its hold, with the two sites, IN THE ROW (visible by default, never behind a toggle),
     # and a source with operator-confirmed pairs shows them so a confirmation can be withdrawn.
     from src.catalog.off_site import held_payloads
-    from src.database.models import HostMismatchConfirmed
 
     # The list shows a feed's login as ***@ (R637); the CSV export below keeps the URL as written, so it imports back unchanged.
     from src.catalog.qid_labels import source_label
+    from src.database.models import HostMismatchConfirmed
     from src.ingest.fetch_verdict import shown_url
 
     holds = held_payloads(db, sources)
@@ -240,15 +240,24 @@ def list_sources(
     def _pending_payload(sid: int) -> dict:
         p = pending[sid]
         seg_left = p.seg_remaining
+        here_now = shared_left.get(sid, 0)
+        own = p.reason in ("interrupted", "unavailable")
         return {
             "seg_no": p.seg_no,
             "reason": p.reason,
             "not_reached": p.not_reached,
             "dismissed": p.dismissed,
-            "remaining": None if seg_left is None else shared_left.get(sid, 0) + seg_left,
-            # exact when nothing of it is in a segment; otherwise "up to" (a segment finished but not noted counts)
-            "remaining_exact": seg_left == 0,
+            "readable": p.readable,
+            # This copy's own delete: its segment counts were read here, under the segments' locks (an upper bound once an
+            # attempt has run). Exact when nothing of it is in a segment.
+            "remaining": here_now + seg_left if own and seg_left is not None else None,
+            "remaining_exact": own and seg_left == 0,
+            # Not this copy's own: only the main file's articles are counted here; the segment counts are what the copy
+            # that started it recorded, never a count of the parts on this computer (R775, security read 1).
+            "main_file_remaining": here_now,
+            "recorded_in_parts": None if own else seg_left,
         }
+
     pairs: dict[int, list[str]] = {}
     page_ids = [int(s.id) for s in sources]
     if page_ids:

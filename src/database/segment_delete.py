@@ -115,7 +115,11 @@ class Pending:
     # segments a later attempt finished. None when the intent records no readable count. An UPPER bound: an attempt that
     # stopped after finishing a segment it could not note (a failed step 4) leaves that segment counted.
     seg_remaining: int | None = None
-    dismissed: bool = False  # a person dismissed the prompt: shown "partly deleted", finished only by their delete
+    # A person dismissed the prompt for a delete that is not this copy's own: shown "partly deleted", finished only by their
+    # delete. Reported only while the delete still reads as not this copy's own: one that proves bound here again (a segment
+    # registered again, the record readable again) is this copy's own and finishes as R856 (1) allows (security read 1).
+    dismissed: bool = False
+    readable: bool = True  # False: the intent cannot be read at all (nothing to dismiss; a person's delete starts it over)
 
 
 # --- the registry and the segments ----------------------------------------------------------------------------------------
@@ -290,7 +294,7 @@ def read_intent(session: Any, source_id: int) -> dict | None:
         return None
     try:
         rec = json.loads(raw)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, RecursionError):
         return {}
     return rec if isinstance(rec, dict) else {}
 
@@ -491,10 +495,10 @@ def pending_deletions(session: Any) -> dict[int, Pending]:
         sid = int(tail)
         try:
             rec = json.loads(raw)
-        except (TypeError, ValueError):
-            rec = {}
+        except (TypeError, ValueError, RecursionError):
+            rec = None  # unreadable: listed, never dismissable (a person's delete starts it over)
         if not isinstance(rec, dict):
-            out[sid] = Pending(sid, None, "other_copy")
+            out[sid] = Pending(sid, None, "other_copy", readable=False)
             continue
         left = _segment_remaining(rec)
         dismissed = rec.get("dismissed") is True
@@ -505,7 +509,7 @@ def pending_deletions(session: Any) -> dict[int, Pending]:
         last = rec.get("unavailable")
         seg_no = last if isinstance(last, int) and not isinstance(last, bool) else None
         missed = _int(rec.get("not_reached")) or (1 if seg_no is not None else 0)
-        out[sid] = Pending(sid, seg_no, "unavailable" if seg_no is not None else "interrupted", missed, left, dismissed)
+        out[sid] = Pending(sid, seg_no, "unavailable" if seg_no is not None else "interrupted", missed, left)
     return out
 
 
@@ -515,14 +519,14 @@ def _segment_remaining(rec: dict) -> int | None:
     done = rec.get("done", [])
     if not isinstance(counts, dict) or not isinstance(done, list):
         return None
-    finished = {d for d in done if isinstance(d, int) and not isinstance(d, bool)}
+    finished = {d for d in done if _int(d) is not None}
     total = 0
     for k, v in counts.items():
-        if not _is_id(k) or not isinstance(v, int) or isinstance(v, bool) or v < 0:
+        if not _is_id(k) or _int(v) is None:  # bounded (_GEN_MAX): an absurd stored number never reaches the list's JSON
             return None
         if int(k) not in finished:
             total += v
-    return total
+    return min(total, _GEN_MAX)
 
 
 def _still_registered(session: Any, rec: dict) -> bool:
@@ -770,7 +774,7 @@ def finish_pending(session: Any, *, key: str | None = None) -> dict[str, int]:
     done = still = left = put_back = dismissed = 0
     _drop_orphan_notes(session)
     for sid, p in sorted(pending_deletions(session).items()):
-        if p.dismissed:
+        if p.dismissed:  # only ever set on a delete that reads as not this copy's own (:class:`Pending`)
             dismissed += 1  # a person set it aside: only their delete finishes it (R856 (2))
             continue
         if p.reason == "put_back":
@@ -804,7 +808,7 @@ def dismiss_pending(session: Any, source_id: int) -> bool:
         row = session.get(DerivedMeta, _intent_key(source_id))
         try:
             rec = json.loads(row.value) if row is not None else None
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, RecursionError):
             rec = None
         if not isinstance(rec, dict):
             session.rollback()
@@ -914,7 +918,7 @@ def _drop_orphan_notes(session: Any) -> None:
         for (raw,) in session.query(DerivedMeta.value).filter(DerivedMeta.key.startswith(INTENT_PREFIX, autoescape=True)):
             try:
                 rec = json.loads(raw)
-            except (TypeError, ValueError):
+            except (TypeError, ValueError, RecursionError):
                 continue
             if not isinstance(rec, dict) or not isinstance(rec.get("nonce"), str):
                 continue

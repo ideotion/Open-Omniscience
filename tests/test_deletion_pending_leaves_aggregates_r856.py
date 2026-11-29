@@ -4,7 +4,8 @@ search and every aggregate, and the counters' share of them is taken off at quer
 The slice is :mod:`src.analytics.quarantine_scope`'s one (R101, R830): ``not_counted``, ``NOT_COUNTED_SQL``,
 ``not_counted_article_ids``, ``not_counted_tally`` (reason ``deletion_pending``) and ``pending_keyword_contributions`` (the
 shared mention rows plus the shifts the intent stored for segment rows). Search and the article lists take a literal
-``source_id`` exclusion (``main._deletion_pending_gate``), which also runs on a segment's connection."""
+``source_id`` exclusion (``main._deletion_pending_gate``: a literal id list, read once per data version, which a segment's
+connection runs too and which leaves the default browse answered by its index)."""
 
 from __future__ import annotations
 
@@ -98,9 +99,12 @@ def test_unreadable_shifts_make_the_counters_estimated(db):
 def test_search_and_the_lists_leave_the_source_out_and_keep_the_others(db):
     from src.api.main import _deletion_pending_gate
 
-    _open_delete(db, 2)
+    assert _deletion_pending_gate(db) == []  # read (and cached for this data version) before the delete
+    _open_delete(db, 2)  # a commit: the data version moves, so the next read sees the intent
     gate = _deletion_pending_gate(db)
     assert sorted(i for (i,) in db.execute(select(Article.id).where(*gate))) == [1, 2, 5]
+    # A literal list, no subquery: what a segment's connection (no derived_meta) runs.
+    assert "derived_meta" not in str(select(Article.id).where(*gate).compile(compile_kwargs={"literal_binds": True}))
 
 
 def test_the_list_and_search_paths_apply_the_gate():
@@ -110,7 +114,11 @@ def test_the_list_and_search_paths_apply_the_gate():
     src = (Path(__file__).resolve().parents[1] / "src/api/main.py").read_text(encoding="utf-8")
     tree = ast.parse(src)
     fns = {n.name: ast.get_source_segment(src, n) for n in ast.walk(tree) if isinstance(n, ast.FunctionDef)}
-    assert "filters.extend(_deletion_pending_gate(session))" in fns["_query_articles"]
+    body = fns["_query_articles"]
+    assert body.index("_dgate = _deletion_pending_gate(session)") > body.index("_timer = _new_search_timer("), "read after the clock starts"
+    assert "*_q_gate, *_dgate" in fns["_query_articles"]
+    assert "[*filters, *_dgate]" in fns["_query_articles"]
+    assert fns["_browse_total_with_source"].count("*_deletion_pending_gate(session)") == 2
     assert src.count("*_quarantine_gate(adv.include_quarantined), *_deletion_pending_gate(db)") == 2
 
 
@@ -118,3 +126,65 @@ def test_starting_a_delete_bumps_the_corpus_epoch():
     import inspect
 
     assert 'bump_corpus_epoch(session, reason="delete_source_started")' in inspect.getsource(segment_delete._start)
+
+
+# --- the readers the two security reads of part 2b found outside the slice -----------------------------------------------
+
+
+def test_the_corpus_wide_top_keywords_take_the_leaving_share_off_and_reorder(db):
+    from src.analytics.queries import _counter_rows_without_pending
+    from src.database.models import Keyword
+
+    db.execute(text("INSERT INTO keywords (id, term, normalized_term, mention_count, article_count) VALUES (11, 'j', 'j', 6, 1)"))
+    db.execute(text("INSERT INTO keyword_mentions (keyword_id, article_id, count) VALUES (11, 5, 6)"))
+    db.commit()
+    q = db.query(Keyword, Keyword.mention_count.label("m"), Keyword.article_count.label("arts")).filter(Keyword.mention_count > 0)
+    assert [(k.id, m, a) for k, m, a in _counter_rows_without_pending(db, q, 2)] == [(10, 20, 5), (11, 6, 1)]
+    _open_delete(db, 2, {"10": [3, 2]})
+    # 20 - (4 + 8 shared + 3 in segments) = 5 mentions, 5 - 4 = 1 article: below keyword 11 now.
+    assert [(k.id, m, a) for k, m, a in _counter_rows_without_pending(db, q, 2)] == [(11, 6, 1), (10, 5, 1)]
+    assert [k.id for k, _m, _a in _counter_rows_without_pending(db, q, 1)] == [11]
+
+
+def test_user_facing_text_search_leaves_the_source_out(db):
+    from src.database import fts
+
+    gate = fts._user_gate()
+    assert qs._DELETING_SOURCES_SQL in gate
+    where = "a.quarantined IS NOT 1 AND a.source_id NOT IN (" + qs._DELETING_SOURCES_SQL + ")"
+    assert sorted(r[0] for r in db.execute(text("SELECT a.id FROM articles a WHERE " + where))) == [1, 2, 3, 4, 5]
+    _open_delete(db, 2)
+    assert sorted(r[0] for r in db.execute(text("SELECT a.id FROM articles a WHERE " + where))) == [1, 2, 5]
+    fwhere, _p = fts._field_only_sql("author:x", exclude_quarantined=True, expand=None, near_default=10, exact=False, neg=None)
+    assert qs._DELETING_SOURCES_SQL in fwhere
+    raw, _p = fts._field_only_sql("author:x", exclude_quarantined=False, expand=None, near_default=10, exact=False, neg=None)
+    assert qs._DELETING_SOURCES_SQL not in raw, "eval harnesses and segment search keep the raw match set"
+
+
+def test_the_feed_the_briefing_evidence_and_the_per_source_counts_leave_it_out(db):
+    from src.analytics.source_article_counts import (
+        _fallback_unquarantined,
+        unquarantined_counts_by_source,
+    )
+    from src.api.feed import _visible
+    from src.database.models import Source
+
+    _open_delete(db, 2)
+    clause = _visible(Article, Source)[-1]
+    assert sorted(i for (i,) in db.execute(select(Article.id).where(clause))) == [1, 2, 5]
+    assert 2 not in unquarantined_counts_by_source(db)
+    assert 2 not in {int(s) for s, _n in db.execute(_fallback_unquarantined())}
+    import inspect
+
+    from src.briefing import producers
+
+    assert "deleting_sources_select" in inspect.getsource(producers)
+
+
+def test_the_coverage_map_signature_moves_with_an_open_delete_and_not_otherwise(db):
+    from src.analytics.columnar import _coverage_slice_signature
+
+    before = _coverage_slice_signature(db)
+    assert before.count(":") == 1, "no delete open: the signature a built map recorded, so nothing rebuilds for this change"
+    _open_delete(db, 2)
+    assert _coverage_slice_signature(db) == before + ":2"

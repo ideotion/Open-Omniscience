@@ -55,17 +55,20 @@ NOT_QUARANTINED_SQL = " AND article_id NOT IN (SELECT id FROM articles WHERE qua
 #: the key range it spans: every key that starts with it sorts above it and below the same text with its last character + 1.
 _INTENT_PREFIX = "segment_delete.source."
 _INTENT_KEY_HI = _INTENT_PREFIX[:-1] + chr(ord(_INTENT_PREFIX[-1]) + 1)
-#: The sources with an open delete, as SQL (R856 (4)): the intent keys' numeric tails. A tail that is not a number casts to 0,
-#: which no source has.
+#: The sources with an open delete, as SQL (R856 (4)): the intent keys' tails that are plain ASCII decimal ids, the rule
+#: ``segment_delete._is_id`` reads them by (a tail such as "5x" or " 5" would CAST to 5 and hide source 5 from every count while
+#: the sources list shows nothing pending: security read 2 of part 2b). Any other tail names no source.
+_TAIL_SQL = f"substr(key, {len(_INTENT_PREFIX) + 1})"
 _DELETING_SOURCES_SQL = (
-    f"SELECT CAST(substr(key, {len(_INTENT_PREFIX) + 1}) AS INTEGER) FROM derived_meta"  # nosec B608 # module constants only
+    f"SELECT CAST({_TAIL_SQL} AS INTEGER) FROM derived_meta"  # nosec B608 # module constants only
     f" WHERE key > '{_INTENT_PREFIX}' AND key < '{_INTENT_KEY_HI}'"
+    f" AND {_TAIL_SQL} <> '' AND {_TAIL_SQL} NOT GLOB '*[^0-9]*' AND length({_TAIL_SQL}) <= 18"
 )
 #: :data:`NOT_QUARANTINED_SQL` plus the articles still queued for screening (R830) and those of a source whose delete is open
 #: (R856 (4)): the slice every aggregate takes.
 NOT_COUNTED_SQL = (
     NOT_QUARANTINED_SQL
-    + " AND article_id NOT IN (SELECT article_id FROM screening_pending)"
+    + " AND article_id NOT IN (SELECT article_id FROM screening_pending)"  # nosec B608 # module constants, never input
     + f" AND article_id NOT IN (SELECT id FROM articles WHERE source_id IN ({_DELETING_SOURCES_SQL}))"  # nosec B608 # module constants, never input
 )
 
@@ -99,8 +102,11 @@ def deleting_sources_select():
 
     from src.database.models import DerivedMeta
 
-    tail = cast(func.substr(DerivedMeta.key, len(_INTENT_PREFIX) + 1), Integer)
-    return select(tail).where(DerivedMeta.key > _INTENT_PREFIX, DerivedMeta.key < _INTENT_KEY_HI)
+    raw = func.substr(DerivedMeta.key, len(_INTENT_PREFIX) + 1)
+    return select(cast(raw, Integer)).where(
+        DerivedMeta.key > _INTENT_PREFIX, DerivedMeta.key < _INTENT_KEY_HI,
+        raw != "", raw.op("NOT GLOB")("*[^0-9]*"), func.length(raw) <= 18,  # the ids ``segment_delete._is_id`` reads
+    )
 
 
 def deleting_ids_select():
@@ -125,7 +131,7 @@ def deleting_shifts_unreadable(session: Session) -> bool:
     for (raw,) in rows:
         try:
             rec = json.loads(raw)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, RecursionError):
             return True
         if not isinstance(rec, dict) or _stored_shifts(rec) is None:
             return True
@@ -366,7 +372,7 @@ def _deleting_contributions(session: Session, keyword_ids: Any = None) -> dict[i
     ):
         try:
             rec = json.loads(raw)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, RecursionError):
             continue
         shifts = _stored_shifts(rec) if isinstance(rec, dict) else None
         if shifts is None:
