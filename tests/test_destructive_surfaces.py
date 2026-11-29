@@ -122,6 +122,10 @@ _JOB_CONTROL = (
 )
 _REVERSIBLE = "a reversible edit: the paired route puts it back (named in the entry), and nothing is erased"
 _ADDITIVE = "adds or merges only: it never overwrites or removes a stored row"
+_DECISION = (
+    "records the person's decision on ONE machine-made suggestion: the row stays with its new status, nothing is "
+    "removed, and the suggestion is simply not offered again"
+)
 _DERIVED = "removes or rewrites DERIVED data that is rebuilt from what is stored (an index, a finished run's status list, unreferenced rows)"
 _FILES = (
     "deletes a public file the app fetched (a dump, a map extract, a model) that can be fetched again, though a newer copy "
@@ -157,6 +161,7 @@ _EXEMPT_GROUPS: dict[str, tuple[str, ...]] = {
         "briefing.restore_card", "diagnostics.qualification_merge.source_qualification_merge",
         "signals.signals_record_dismiss_reason",
     ),
+    _DECISION: ("source_management.dismiss_feed_proposal",),  # R852: a dismissed feed proposal is kept, never re-proposed
     _REVERSIBLE: (
         "article_dates.reset",  # puts one date tag back to candidate; confirm and reject set it again (the Agenda's Undo)
         "briefing.dismiss_card",  # briefing.restore_card

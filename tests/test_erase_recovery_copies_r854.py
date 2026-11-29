@@ -172,8 +172,10 @@ def test_a_copy_is_never_a_segment():
     for name in ("seg-1.check.db", "seg-1.check.db-journal", "recovery"):
         assert segment_open.SEGMENT_NAME_RE.match(name) is None, name
         assert crypto_erase._SEGMENT_RE.match(name) is None, name
-    assert crypto_erase._RECOVERY_RE.match("seg-1.check.db") and crypto_erase._RECOVERY_RE.match("seg-9999.check.db-journal")
-    for bad in ("seg-0.check.db", "seg-10000.check.db", "seg-1.check.db\n", "seg-1.check.db-wal", "x/seg-1.check.db"):
+    for good in ("seg-1.check.db", "seg-9999.check.db-journal", "seg-2.check.db-wal", "seg-2.check.db-shm"):
+        assert crypto_erase._RECOVERY_RE.match(good), good
+    for bad in ("seg-0.check.db", "seg-10000.check.db", "seg-1.check.db\n", "seg-1.check.db-wal\n", "seg-1.check.db-shm-x",
+                "seg-1.check.db-wall", "x/seg-1.check.db"):
         assert crypto_erase._RECOVERY_RE.match(bad) is None, bad
 
 
@@ -272,3 +274,71 @@ def test_a_proven_segment_s_log_is_still_destroyed_by_the_settle(tmp_path):
     (s1.parent / "seg-1.db-wal").write_bytes(os.urandom(8192))
     seg = _erase(data)["corpus_segments"]
     assert seg["destroyed"] == 2 and seg["overwritten"] == 0 and seg["corpus"] == "destroyed", seg
+
+
+@posix_only
+def test_a_crashed_copy_s_wal_and_shm_are_rewritten_whole_and_counted(tmp_path):
+    """Lane S, 4d: a copy whose journal carries a WAL header makes -wal/-shm before it is refused; a crash leaves them."""
+    data = tmp_path / "OOS data"
+    rec = data / "corpus" / "recovery"
+    rec.mkdir(parents=True)
+    names = ("seg-3.check.db-wal", "seg-3.check.db-shm")
+    for n in names:
+        (rec / n).write_bytes(b"plaintext-row" * 1000)
+    kept = [_Kept(rec / n) for n in names]
+    try:
+        report = _erase(data)
+        after = [k.read() for k in kept]
+    finally:
+        for k in kept:
+            k.close()
+    seg = report["corpus_segments"]
+    assert seg["recovery_copies"] == 2 and seg["overwritten"] == 2 and seg["destroyed"] == 0 and seg["foreign"] == 0, seg
+    assert all(b"plaintext-row" not in a for a in after)
+    assert after[1] == bytes(len(after[1])), "a log index is written in zeros, never random (a random frame count grows a mapping)"
+    assert not data.exists() and "check.db" not in json.dumps(report, default=str)
+
+
+@posix_only
+def test_a_copy_with_all_three_side_files_is_rewritten_whole_key_page_first_and_counted(tmp_path):
+    """Row 475: the copy, its -journal, -wal and -shm in one folder. The copy's page 1 goes first (the key-material pass), then
+    every page of every name; the -shm comes out in zeros; all four are counted, none named, and the folder is gone."""
+    data = tmp_path / "OOS data"
+    rec = data / "corpus" / "recovery"
+    rec.mkdir(parents=True)
+    copy = rec / "seg-5.check.db"
+    _plaintext(copy)
+    names = (copy.name + "-journal", copy.name + "-wal", copy.name + "-shm")
+    for n in names:
+        (rec / n).write_bytes(b"plaintext-row" * 1000)
+    kept = [_Kept(copy), *(_Kept(rec / n) for n in names)]
+    try:
+        report = _erase(data)
+        after = [k.read() for k in kept]
+    finally:
+        for k in kept:
+            k.close()
+    seg = report["corpus_segments"]
+    assert seg["recovery_copies"] == 4 and seg["overwritten"] == 4 and seg["destroyed"] == 0 and seg["foreign"] == 0, seg
+    assert after[0][:4096] != kept[0].before[:4096], "the copy's page 1 is rewritten"
+    assert all(b"plaintext-row" not in a and b"SQLite format 3" not in a for a in after)
+    assert after[3] == bytes(len(after[3])), "the -shm is written in zeros"
+    assert not data.exists() and "check.db" not in json.dumps(report, default=str)
+
+
+def test_the_late_pass_reaches_a_copy_s_log_index_last_and_holds_it_to_the_reserve(monkeypatch):
+    """Security read (R854): a large -shm left in recovery/ never uses the late pass's bound before the salt-bearing logs, and
+    holding no page data, it is held to the disk reserve."""
+    seen: list[tuple[int, bool, bool]] = []
+
+    def fake(fd, *, zeros=False, capped=False, limit=None, deadline=None):
+        seen.append((fd, zeros, capped))
+        return 0, 0, None
+
+    monkeypatch.setattr(crypto_erase, "_rewrite_fd", fake)
+    monkeypatch.setattr(crypto_erase, "_rewrite_head", lambda *a, **k: None, raising=False)
+    held = [(7, "shm_whole", 0), (5, "whole", 0), (6, "whole", 0)]
+    crypto_erase._rewrite_held(held, close=False)
+    whole = [e for e in seen if e[0] in (5, 6, 7)]
+    assert [e[0] for e in whole][-1] == 7, whole
+    assert (7, True, True) in whole and (5, False, False) in whole
