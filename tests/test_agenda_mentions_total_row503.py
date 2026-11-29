@@ -69,6 +69,34 @@ def test_total_follows_the_same_filters(client):
         assert _count_for_date(s, date_str="1999-01-01", precision=None, status=None) == 0
 
 
+def test_total_leaves_out_what_the_list_leaves_out(client):
+    """Each filter is exercised by a row it must drop: a stand-in article, a rejected tag, a month-precision row."""
+    from datetime import date as _d
+
+    from src.database.models import Article, ArticleMentionedDate
+    from src.database.stand_in import ARTICLE_REASON
+
+    _, Sess = client
+    with Sess() as s:
+        ghost = Article(url="https://wire.test/g", canonical_url="https://wire.test/g", source_id=1, title="Ghost",
+                        hash="hg", language="en", content="x", quarantined=1, quarantine_reason=ARTICLE_REASON)
+        s.add(ghost)
+        s.flush()
+        on = _d(2025, 3, 14)
+        s.add(ArticleMentionedDate(article_id=ghost.id, mentioned_on=on, precision="day", status="candidate"))
+        s.add(ArticleMentionedDate(article_id=1, mentioned_on=on, precision="month", status="candidate"))
+        s.query(ArticleMentionedDate).filter_by(article_id=2, mentioned_on=on, precision="day").update({"status": "rejected"})
+        s.commit()
+        seen = {}
+        for kw in ({}, {"status": "candidate"}, {"status": "rejected"}, {"precision": "day"}, {"precision": "month"}):
+            listed = datestore.articles_for_date(s, date_str="2025-03-14", limit=1000, **kw)
+            assert all(r["article_id"] != ghost.id for r in listed), "a stand-in article is never listed"
+            seen[str(kw)] = len(listed)
+            assert _count_for_date(s, date_str="2025-03-14", precision=kw.get("precision"), status=kw.get("status")) == len(listed), kw
+        # Each filter had something to drop, so a count that skipped one would differ from its list.
+        assert seen["{}"] == 3 and seen[str({"status": "rejected"})] == 1 and seen[str({"precision": "month"})] == 1
+
+
 _NODE = r"""
 const store = {};
 global.window = {}; global.$ = (id) => (store[id] = store[id] || { innerHTML: "" }); global.esc = (s) => String(s);
@@ -89,6 +117,7 @@ console.log(JSON.stringify(out));
 def test_the_dialog_prints_the_total_and_says_when_it_lists_fewer():
     js = read_static("app-agenda.js")
     src = "\n".join(function_source(js, n) for n in ("_agStatusLabel", "_agMentionRow", "_agRenderMentions"))
+    src += "\n" + function_source(read_static("app-markets.js"), "fmtNum")  # the app's own formatter, not a stand-in
     consts = (
         "const AG_MENTIONS_LIMIT = 200;\n"
         "const _agMentions = { date: '2025-03-14', rows: [], total: 0, prev: {}, changed: false, gen: 1, busy: new Set() };\n"
@@ -96,7 +125,8 @@ def test_the_dialog_prints_the_total_and_says_when_it_lists_fewer():
     out = subprocess.run(["node", "-e", _NODE.replace("SRC", consts + src)], capture_output=True, text=True, timeout=60, check=True)
     got = json.loads(out.stdout.strip().splitlines()[-1])
     first = "Showing the first 200 mentions."
-    assert "1234 mentions" in got["capped"] and first in got["capped"]
+    assert "1\u202f234 mentions" in got["capped"], "the total is digit-grouped by fmtNum like every other count"
+    assert first in got["capped"]
     assert "200 mentions" in got["exact"] and first not in got["exact"], "200 of 200 is the whole set"
     assert "3 mentions" in got["short"] and "Showing the first" not in got["short"]
     # An older server without ``total``: the old reading, the cap line kept.

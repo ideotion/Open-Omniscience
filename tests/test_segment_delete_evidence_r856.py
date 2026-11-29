@@ -35,7 +35,9 @@ def _main(data: Path) -> Path:
 
 
 def _pending_7(monkeypatch, session) -> dict:
-    """Source 7's delete, started by this installation and stopped after segment 1 (segment 2 failed): its intent."""
+    """Source 7's delete, started by this installation and stopped after segment 1 (segment 2 failed): its intent. The run
+    has started (R862: the start-up upkeep gave the file and the record their run token)."""
+    assert segment_delete.refresh_run_token(session)
     real = segment_delete._delete_in_segment
 
     def segment_2_fails(seg, con, source_id, g=0):
@@ -81,7 +83,7 @@ def test_this_installation_s_own_interrupted_delete_finishes_by_itself(data, ses
     rec = _pending_7(monkeypatch, session)
     assert at_rest_state.pending_delete_nonces(_main(data)) == {rec["nonce"]}
     assert segment_delete.pending_deletions(session)[7].reason == "unavailable"
-    assert segment_delete.finish_pending(session) == {"finished": 1, "pending": 0, "other_copy": 0}
+    assert segment_delete.finish_pending(session) == {"finished": 1, "pending": 0, "other_copy": 0, "put_back": 0}
     assert _counters(shared) == _END and _rows(data, 2, 7) == (0, 0)
     assert at_rest_state.pending_delete_nonces(_main(data)) == frozenset(), "a finished delete leaves no entry"
     # The rerun used the intent's own generation: nothing was raised a second time.
@@ -192,7 +194,7 @@ def test_an_older_copy_of_the_shared_file_put_back_in_place_is_not_finished(data
     eng = app_sqlite_engine(_main(data))
     s = Session(eng)
     try:
-        assert segment_delete.finish_pending(s) == {"finished": 1, "pending": 0, "other_copy": 0}
+        assert segment_delete.finish_pending(s) == {"finished": 1, "pending": 0, "other_copy": 0, "put_back": 0}
         assert SourceManager(session=s).delete_source(8) is True  # a later delete stamps generation 2 in both segments
     finally:
         s.close()
@@ -228,7 +230,7 @@ def test_a_shared_file_from_another_corpus_is_not_finished(data, session, shared
     _set_intent(shared, {**rec, "corpus": foreign, "nonce": "cd" * 16})
     assert segment_delete.pending_deletions(session)[7].reason == "other_copy"
     seg2 = _seg_file(data, 2).read_bytes()
-    assert segment_delete.finish_pending(session) == {"finished": 0, "pending": 0, "other_copy": 1}
+    assert segment_delete.finish_pending(session) == {"finished": 0, "pending": 0, "other_copy": 1, "put_back": 0}
     assert _seg_file(data, 2).read_bytes() == seg2
 
 
@@ -265,7 +267,7 @@ def test_a_crash_mid_finish_resumes_exactly_and_leaves_one_generation(data, sess
     session.rollback()
     assert _rows(data, 2, 7) == (0, 0) and segment_delete.read_intent(session, 7) is not None
     monkeypatch.setattr(segment_delete, "_finish_in_shared", real)
-    assert segment_delete.finish_pending(session) == {"finished": 1, "pending": 0, "other_copy": 0}
+    assert segment_delete.finish_pending(session) == {"finished": 1, "pending": 0, "other_copy": 0, "put_back": 0}
     assert _counters(shared) == _END
     assert _evidence(data, 1)[1] == 1 and _evidence(data, 2)[1] == 1
 
@@ -275,12 +277,12 @@ def test_segments_that_cannot_be_reached_keep_the_intent_and_are_counted(data, s
     _pending_7(monkeypatch, session)
     os.replace(_seg_file(data, 1), data / "away-1.db")
     os.replace(_seg_file(data, 2), data / "away-2.db")
-    assert segment_delete.finish_pending(session) == {"finished": 0, "pending": 1, "other_copy": 0}
+    assert segment_delete.finish_pending(session) == {"finished": 0, "pending": 1, "other_copy": 0, "put_back": 0}
     p = segment_delete.pending_deletions(session)[7]
     assert (p.reason, p.seg_no, p.not_reached) == ("unavailable", 1, 2), "two segments not reached"
     os.replace(data / "away-1.db", _seg_file(data, 1))
     os.replace(data / "away-2.db", _seg_file(data, 2))
-    assert segment_delete.finish_pending(session) == {"finished": 1, "pending": 0, "other_copy": 0}
+    assert segment_delete.finish_pending(session) == {"finished": 1, "pending": 0, "other_copy": 0, "put_back": 0}
     assert _counters(shared) == _END
 
 
@@ -341,7 +343,7 @@ def test_an_adopted_intent_never_stamps_a_segment_above_the_shared_generation(da
         segment_delete.delete_source_everywhere(session, 8)
     monkeypatch.setattr(segment_delete, "_delete_in_segment", real)
     session.rollback()
-    assert segment_delete.finish_pending(session) == {"finished": 1, "pending": 0, "other_copy": 0}
+    assert segment_delete.finish_pending(session) == {"finished": 1, "pending": 0, "other_copy": 0, "put_back": 0}
 
 
 def test_a_damaged_shared_generation_is_overtaken_by_the_next_intent(data, session, shared, monkeypatch):
@@ -352,6 +354,7 @@ def test_a_damaged_shared_generation_is_overtaken_by_the_next_intent(data, sessi
     shared.execute(
         "INSERT INTO derived_meta (key, value, updated_at) VALUES (?, 'x', '2026-11-29 00:00:00')", (segment_delete.DELETE_GEN_KEY,)
     )
+    assert segment_delete.refresh_run_token(session)
     real = segment_delete._delete_in_segment
 
     def segment_2_fails(seg, con, source_id, g=0):
@@ -365,7 +368,7 @@ def test_a_damaged_shared_generation_is_overtaken_by_the_next_intent(data, sessi
     monkeypatch.setattr(segment_delete, "_delete_in_segment", real)
     session.rollback()
     assert segment_delete.read_intent(session, 7)["g"] == 6
-    assert segment_delete.finish_pending(session) == {"finished": 1, "pending": 0, "other_copy": 0}
+    assert segment_delete.finish_pending(session) == {"finished": 1, "pending": 0, "other_copy": 0, "put_back": 0}
 
 
 def test_an_intent_naming_a_segment_no_longer_registered_is_left_for_a_person(data, session, shared, monkeypatch):
