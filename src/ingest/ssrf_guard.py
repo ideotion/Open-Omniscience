@@ -83,6 +83,7 @@ from __future__ import annotations
 
 import ipaddress
 import os
+import re
 import threading
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
@@ -306,7 +307,34 @@ def _live_scope() -> _Scope | None:
     return scope
 
 
-def check_connect_target(address: object) -> None:
+def _host_text(host: object) -> str | None:
+    """``host`` as text, or ``None`` when it is not text the socket layer could have been handed."""
+    if isinstance(host, (bytes, bytearray, memoryview)):
+        try:
+            return bytes(host).decode("ascii", "strict")
+        except UnicodeDecodeError:
+            return None
+    return host if isinstance(host, str) else None
+
+
+def _legacy_numeric(text: str) -> bool:
+    """True for an address in a legacy numeric spelling (``2130706433``, ``0x7f000001``, ``0177.1``,
+    ``127.1``): one to four labels of decimal, octal or hex digits, which ``inet_aton`` reads as an IPv4
+    address while ``ipaddress`` does not. glibc's ``inet_aton`` also ignores anything after whitespace,
+    so only the first word counts. Row 484 (R858): refused outright, never normalised."""
+    words = text.strip().strip("[]").split()
+    if not words:
+        return False
+    labels = words[0].split(".")
+    if labels and labels[-1] == "":
+        labels = labels[:-1]  # a trailing dot
+    return 0 < len(labels) <= 4 and all(_NUMERIC_LABEL_RE.fullmatch(label) for label in labels)
+
+
+_NUMERIC_LABEL_RE = re.compile(r"(?i)0x[0-9a-f]*|[0-9]+")
+
+
+def check_connect_target(address: object, *, name_allowed: bool = False) -> None:
     """Refuse a connect to a non-public address from inside a guarded fetch.
 
     Called by the socket backstop in :mod:`src.ingest.airplane` — ONE patch layer
@@ -338,7 +366,24 @@ def check_connect_target(address: object) -> None:
                 port = int(raw_port)
     ip = _as_ip(host)
     if ip is None:
-        return
+        # Row 484 (R858): fail closed. A host that is not a canonical IP literal is resolved by the C
+        # connect itself, out of sight of the guarded resolver, so it is never passed through unchecked.
+        scope.connects_checked += 1
+        text = _host_text(host)
+        if text is not None and text.strip() and not _legacy_numeric(text) and name_allowed:
+            # create_connection's outer call: it resolves the name through the guarded getaddrinfo
+            # (every answer checked) and connects to the numeric answer, which is checked again.
+            return
+        scope.refusals.append(repr(host)[:80])
+        if text is not None and text.strip() and _legacy_numeric(text):
+            raise BlockedConnectTarget(
+                "refusing to connect to an address in a legacy numeric spelling during a fetch: "
+                "only a canonical IP address or a name resolved through the guard is connected to"
+            )
+        raise BlockedConnectTarget(
+            "refusing to connect to a host the guard cannot read during a fetch: only a canonical "
+            "IP address or a name resolved through the guard is connected to"
+        )
     scope.connects_checked += 1
     if (str(ip), port) in scope.allowed:
         return
