@@ -299,6 +299,27 @@ def _ends_the_check_wait(fn):
     return wrapper
 
 
+def _refresh_segment_run_token(when: str) -> None:
+    """R862 (1): a new run token for the shared file and the at-rest record, at each start and each clean close, so a pending
+    source delete is finished without a click only in the file of this run. Writes nothing on a corpus without segment files.
+    Best-effort: a missed refresh only lengthens the run a put-back copy is accepted within."""
+    try:
+        from src.database.connect import locked_state
+        from src.database.drive_pin import on_frozen_drive
+        from src.database.segment_delete import refresh_run_token
+        from src.database.session import DB_FILE
+
+        # Only on a store this process has open: a locked, fresh or gone-drive store is never connected to here (the shutdown
+        # write-back's own guards, src/database/shutdown_checkpoint.py).
+        db = Path(DB_FILE) if DB_FILE and DB_FILE != ":memory:" else None
+        if db is None or not db.exists() or on_frozen_drive(db) or locked_state(db) not in ("unlocked-plaintext", "unlocked-encrypted"):
+            return
+        with session_scope() as s:
+            refresh_run_token(s)
+    except Exception as exc:  # noqa: BLE001 - never blocks a start or a close
+        log_failure(logger, f"the corpus run token was not refreshed at {when}", exc, level=logging.DEBUG)
+
+
 @_ends_the_check_wait
 def _run_startup_upkeep() -> None:
     """The post-``init_db`` startup work (planner stats, error log, janitor, seeds,
@@ -323,6 +344,7 @@ def _run_startup_upkeep() -> None:
             at_rest_state.finish_pending(_key)
     except Exception as exc:  # noqa: BLE001 - upkeep must never block startup
         log_failure(logger, "finishing the at-rest encryption of the other stores failed", exc, _key, level=logging.WARNING)
+    _refresh_segment_run_token("start")
     mark_phase("refreshing search statistics")
     # Query-planner statistics (performance batch 2026-06-12): bounded ANALYZE
     # on first boot at a schema, PRAGMA optimize after — best-effort, never
@@ -907,6 +929,7 @@ async def lifespan(app: FastAPI):
     # and SQLite writes the log back when the LAST connection on the file closes, so one still checked out (a pass the scheduler's
     # stop gave up on) leaves the whole log for the next open to pay for (measured: 100 % left, plain and encrypted). Never waits for
     # a reader, takes no time cap, and records what it did either way (``src/database/shutdown_checkpoint.py``).
+    _refresh_segment_run_token("close")  # R862 (1): a clean close starts a new run, before the write-back folds the log
     shutdown_checkpoint: dict | None = None
     try:
         # its own phase: the step can take as long as the write-back (about 90 s for 1.4 GB, where a service manager's stop timeout is about

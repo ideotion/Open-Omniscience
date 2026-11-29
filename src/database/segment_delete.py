@@ -76,6 +76,8 @@ INTENT_PREFIX = "segment_delete.source."
 _INTENT_VERSION = 2
 #: R856 (1b): the ``derived_meta`` key of the shared file's delete generation, raised by every intent.
 DELETE_GEN_KEY = "segment_delete.generation"
+#: R862 (1): the shared file's run token, matched against the at-rest record's (``at_rest_state.RUN_TOKEN_FIELD``).
+RUN_TOKEN_KEY = "segment_delete.run_token"
 #: Ids per ``IN (...)`` list, under SQLite's 999 bound-parameter floor.
 _CHUNK = 900
 
@@ -105,7 +107,9 @@ class Pending:
 
     source_id: int
     seg_no: int | None  # the segment last found unavailable, when one was
-    reason: str  # "unavailable", "interrupted" (nothing is unavailable now; the next writer start finishes it) or "other_copy"
+    # "unavailable", "interrupted" (nothing is unavailable now; the next writer start finishes it), "other_copy", or "put_back"
+    # (R862: this installation's own delete, in a file put back from an earlier run). The last two wait for a person.
+    reason: str
     not_reached: int = 0  # how many segments the last attempt could not open (R856 (5): "N segments not reached")
 
 
@@ -312,11 +316,11 @@ def _int(v: Any) -> int | None:
     return v if isinstance(v, int) and not isinstance(v, bool) and 0 <= v <= _GEN_MAX else None
 
 
-def _bound_here(session: Any, source_id: int, rec: dict) -> bool:
+def _bound_here(session: Any, source_id: int, rec: dict, *, run: bool = True) -> bool:
     """R856 (1): the evidence the shared file and the installation's record give, without opening a segment: the intent is
     this version and names this source, (a) its corpus identity is the shared file's, (b) the shared generation is not older
-    than the intent's, (c) the record holds its nonce bound to this file, (d) it names this file's (device, inode). The
-    segments' half of (a) and (b) is :func:`_ours`."""
+    than the intent's, (c) the record holds its nonce bound to this file, (d) it names this file's (device, inode), and (e,
+    R862) the file holds this run's token. The segments' half of (a) and (b) is :func:`_ours`."""
     from src.database import at_rest_state
     from src.database.segments import CORPUS_ID_KEY, is_corpus_id
 
@@ -331,7 +335,30 @@ def _bound_here(session: Any, source_id: int, rec: dict) -> bool:
     if g is None or shared_g is None or g < 1 or shared_g < g:  # (b), the shared half
         return False
     path = _shared_path(session)
-    return path is not None and at_rest_state.pending_delete_names(path, rec.get("nonce"))  # (c)
+    if path is None or not at_rest_state.pending_delete_names(path, rec.get("nonce")):  # (c)
+        return False
+    return _this_run(session, path) if run else True  # (e); ``run=False`` only to word a put-back file (:func:`_put_back`)
+
+
+def _this_run(session: Any, path: Path) -> bool:
+    """R862 (1), check (e): the shared file holds the run token the at-rest record holds. A copy of the file taken in an
+    earlier run and put back in place (even over the same inode, where (d) cannot tell) carries a token the record has since
+    replaced. A copy taken and put back within one run is accepted: nothing on disk tells the two apart (R862 (1))."""
+    from src.database import at_rest_state
+
+    return at_rest_state.run_token_matches(path, _shared_meta(session, RUN_TOKEN_KEY))
+
+
+def _put_back(session: Any, source_id: int, rec: dict) -> bool:
+    """Whether the ONLY failed check is the run token (e): the delete is this installation's own, in this very file, and the
+    file was put back from an earlier run. Never raises."""
+    try:
+        path = _shared_path(session)
+        if path is None or _this_run(session, path):
+            return False
+        return _bound_here(session, source_id, rec, run=False)
+    except Exception:  # noqa: BLE001
+        return False
 
 
 def _named_segments(rec: dict) -> set[int] | None:
@@ -358,7 +385,7 @@ def _ours(session: Any, source_id: int, rec: dict, cons: list[tuple[Segment, Any
             return False
         for _seg, con in cons:
             ev = segment_delete_evidence(con)
-            if ev is None or ev[0] != rec.get("corpus") or ev[1] > shared_g:
+            if ev is None or ev[0] != rec.get("corpus") or _int(ev[1]) is None or ev[1] > shared_g:  # above _GEN_MAX: damaged
                 return False
         return True
     except Exception as exc:  # noqa: BLE001 - no evidence (security read 2): the delete waits for a person
@@ -381,7 +408,8 @@ def _write_intent(
     now = datetime.now(UTC)
     # Above the shared value AND every segment's stamp (``seg_top``), so a damaged or older shared value is overtaken rather
     # than leaving later deletes below a segment's stamp (security read 2).
-    g = max(_shared_generation(session) or 0, seg_top) + 1
+    # Clamped below _GEN_MAX, so g is always one a later check reads (_int); at 2**53 deletes this is never reached in practice.
+    g = min(max(_shared_generation(session) or 0, seg_top), _GEN_MAX - 1) + 1
     session.merge(DerivedMeta(key=DELETE_GEN_KEY, value=str(g), updated_at=now))
     nonce = secrets.token_hex(16)
     path = _shared_path(session)
@@ -450,7 +478,8 @@ def pending_deletions(session: Any) -> dict[int, Pending]:
         except (TypeError, ValueError):
             rec = {}
         if not isinstance(rec, dict) or not _bound_here(session, sid, rec) or not _still_registered(session, rec):
-            out[sid] = Pending(sid, None, "other_copy")
+            put_back = isinstance(rec, dict) and _still_registered(session, rec) and _put_back(session, sid, rec)
+            out[sid] = Pending(sid, None, "put_back" if put_back else "other_copy")
             continue
         last = rec.get("unavailable")
         seg_no = last if isinstance(last, int) and not isinstance(last, bool) else None
@@ -684,9 +713,12 @@ def finish_pending(session: Any, *, key: str | None = None) -> dict[str, int]:
     """Finish every pending delete bound to this copy of the corpus. Stage 4's write wiring must call it before any ingest
     (a writes-on condition; while the switch is off nothing calls it, and a person's delete finishes a pending one). One
     that cannot finish yet stays pending; one written for another copy is left for a person. Returns counts only."""
-    done = still = left = 0
+    done = still = left = put_back = 0
     _drop_orphan_notes(session)
     for sid, p in sorted(pending_deletions(session).items()):
+        if p.reason == "put_back":
+            put_back += 1
+            continue
         if p.reason == "other_copy":
             left += 1
             continue
@@ -695,7 +727,55 @@ def finish_pending(session: Any, *, key: str | None = None) -> dict[str, int]:
             done += 1
         except SourceDeletePending:
             still += 1
-    return {"finished": done, "pending": still, "other_copy": left}
+    return {"finished": done, "pending": still, "other_copy": left, "put_back": put_back}
+
+
+def _has_intents(session: Any) -> bool:
+    """Whether the shared file holds any delete intent, readable or not (an unreadable one still counts). Raises on a read
+    failure, which the caller takes as "refresh nothing"."""
+    from src.database.models import DerivedMeta
+
+    return session.query(DerivedMeta.key).filter(DerivedMeta.key.startswith(INTENT_PREFIX, autoescape=True)).first() is not None
+
+
+def refresh_run_token(session: Any) -> bool:
+    """R862 (1): give the shared file and the at-rest record a new run token, together. Called at each clean close and at each
+    start (the start-up upkeep), so a copy of the shared file from an earlier run, put back in place, no longer matches (check
+    (e) of :func:`_bound_here`). Only on a corpus that has a corpus identity (segments were made): a corpus without segment
+    files has no intent to protect, and gets no write at all. Refused, writing nothing, when the two tokens no longer match
+    and the file holds an open delete: refreshing then would make a put-back file's delete look current. With no open delete
+    the two are set in step again, so one put-back file does not send every later delete to a click. Order: the record notes the new token as ``next``, the file
+    commits it, the record makes it current; a crash between leaves both matching. Returns whether a new token was written.
+    Never raises."""
+    from src.database import at_rest_state
+    from src.database.models import DerivedMeta
+    from src.database.segments import CORPUS_ID_KEY, is_corpus_id
+    from src.database.writer import connection_first, write_lock
+
+    try:
+        path = _shared_path(session)
+        if path is None:
+            return False
+        connection_first(session)
+        with write_lock():
+            if not is_corpus_id(_shared_meta(session, CORPUS_ID_KEY)):
+                session.rollback()
+                return False
+            current = _shared_meta(session, RUN_TOKEN_KEY)
+            new = at_rest_state.begin_run_token(path, current, resync=not _has_intents(session))
+            if new is None:
+                session.rollback()
+                return False
+            from datetime import UTC, datetime
+
+            session.merge(DerivedMeta(key=RUN_TOKEN_KEY, value=new, updated_at=datetime.now(UTC)))
+            session.commit()
+        return at_rest_state.commit_run_token(path, new)
+    except Exception as exc:  # noqa: BLE001 - a missed refresh only lengthens the run a put-back copy is accepted within
+        with contextlib.suppress(Exception):
+            session.rollback()
+        log_failure(_LOG, "the run token could not be refreshed", exc, level=logging.DEBUG)
+        return False
 
 
 def _drop_orphan_notes(session: Any) -> None:
