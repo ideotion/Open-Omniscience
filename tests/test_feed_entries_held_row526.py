@@ -443,3 +443,25 @@ def test_a_pass_with_every_entry_answered_ends_the_no_answer_run(db):
         db.commit()
         ingest_source(db, src, fetcher=_Fetcher(entries, etag=etag))
     assert _state(db, src).etag == '"v4"'  # the last pass was held, as the first of a new run
+
+
+def test_a_not_modified_answer_ends_the_no_answer_run(db):
+    """Released after three held passes, then the feed answers 304 for a while: a 304 is a read pass with nothing unanswered, so
+    the next outage starts a new run and is held."""
+    src = _source(db)
+    down = {"https://feed.example/a": _unanswered, "https://feed.example/b": _unanswered}
+    for _ in range(4):
+        st = _state(db, src)
+        st.skip_until = None
+        db.commit()
+        ingest_source(db, src, fetcher=_Fetcher(down, etag='"v1"'))
+    assert _state(db, src).etag == '"v1"'  # released on the fourth
+    st = _state(db, src)
+    st.skip_until = None
+    db.commit()
+    assert ingest_source(db, src, fetcher=_Fetcher(down, etag='"v1"'))["not_modified"] == 1
+    st = _state(db, src)
+    st.skip_until = None
+    db.commit()
+    ingest_source(db, src, fetcher=_Fetcher(down, etag='"v2"'))
+    assert _state(db, src).etag == '"v1"'  # held again: a new run

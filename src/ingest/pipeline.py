@@ -798,6 +798,7 @@ def ingest_source(
         # article fetches follow, so writing the bookkeeping here is safe.
         _record_feed_state(session, source.id, feed_resp)
         tally["not_modified"] = 1
+        _no_answer_run(source.id, 0)  # a read pass with no entry that got no answer: the no-answer run (row 526) ends here too
         _update_feed_backoff(session, source.id, reset=True)
         _record_outcomes(session, source.id, "not_modified")
         _commit_feed_bookkeeping(session)
