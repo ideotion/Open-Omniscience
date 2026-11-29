@@ -46,12 +46,9 @@ _HIST_SQL = text(
     "FROM keywords NOT INDEXED GROUP BY normalized_term) GROUP BY n"
 )
 
-_METHOD = (
-    "Keyword rows grouped by their normalized term: each term's row count, then those counts grouped again inside the "
-    "database, so only counts are read. Percentiles are nearest-rank over the terms (rows_per_term) or over the terms' "
-    "mentions (rows_per_term_by_mentions: a term weighs its rows' summed mention counters). Every keyword row is "
-    "counted, none sampled; rows with no mention still count as rows and weigh nothing."
-)
+#: The method as an identifier, not a sentence (the module docstring says it in words): rows grouped by normalized term,
+#: nearest-rank percentiles over the terms, and over the terms weighted by their rows' summed mention counters.
+_METHOD = "group_by_normalized_term;nearest_rank;weight=sum_mention_count;every_row"
 
 
 def nearest_rank(hist: dict[int, int], q: int) -> int | None:
