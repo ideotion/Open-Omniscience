@@ -471,10 +471,13 @@ def drain_threshold(session: Session) -> dict:
     return {"min_fraction": share, "basis": basis, "store_bytes": store_bytes, "ram_bytes": ram_bytes}
 
 #: Memory the sort of the widest dropped index holds per mention row, under ``temp_store=MEMORY``
-#: (each index is built on its own, so the widest one is the peak). Measured: the
-#: widest rebuild (``ix_mention_covering``) peaked 128 MB above its process's baseline at 2.05M rows, 142 MB at
-#: 2.3M and 186 MB at 3M, the connection's 64 MiB page cache included, i.e. about 62 bytes a row in all and
-#: about 41 bytes a row for the sort itself. 96 keeps more than twice the sort's measured need.
+#: (each index is built on its own, so the widest one is the peak). Measured again 2026-11-29 (row 495), each build in
+#: a fresh process so its high-water mark starts at its own baseline: the widest rebuild (``ix_mention_covering``) adds
+#: 187 MB at 2M rows, 675 MB at 10M and 1,285 MB at 20M, i.e. the connection's 64 MiB page cache plus about 64 bytes a
+#: row, flat across page size, encryption and keyword skew (docs/research/storage/INDEX_SORT_MEMORY_2026-11-29.md). The
+#: earlier "about 41 bytes" (read at 2-3M rows, baseline not recorded) is replaced. 96 is 1.5 times the measured sort;
+#: the cache is bounded and already inside the app's resident set. Pinned at >= 1.4 times the measured figure by
+#: tests/test_bulk_rebuild_memory_gate_row495.py.
 RAM_BYTES_PER_MENTION: int = 96
 
 #: Free bytes asked per mention row on the database's volume for the rebuild: every dropped index
