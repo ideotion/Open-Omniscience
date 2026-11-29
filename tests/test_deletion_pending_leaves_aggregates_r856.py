@@ -118,8 +118,23 @@ def test_the_list_and_search_paths_apply_the_gate():
     assert body.index("_dgate = _deletion_pending_gate(session)") > body.index("_timer = _new_search_timer("), "read after the clock starts"
     assert "*_q_gate, *_dgate" in fns["_query_articles"]
     assert "[*filters, *_dgate]" in fns["_query_articles"]
+    # Row 504's resolve: the gate rides with the filters (the index form reads no q_gate condition; a filter sends it to the
+    # row form, which applies it).
+    assert "resolve_rows(\n            session, id_q, fts_ids, _q_gate, [*filters, *_dgate], sort_by" in body
     assert fns["_browse_total_with_source"].count("*_deletion_pending_gate(session)") == 2
     assert src.count("*_quarantine_gate(adv.include_quarantined), *_deletion_pending_gate(db)") == 2
+
+
+def test_the_fts_resolve_leaves_the_source_out_in_either_form(db):
+    from src.api.fts_resolve import resolve_rows
+    from src.api.main import _deletion_pending_gate
+
+    id_q = db.query(Article.id)
+    _open_delete(db, 2)
+    gate = _deletion_pending_gate(db)
+    for sort_by in (None, "relevance", "published_at"):
+        rows, _form = resolve_rows(db, id_q, [1, 2, 3, 4, 5], [], [*gate], sort_by, plain_gate=True)
+        assert sorted(r[0] for r in rows) == [1, 2, 5], sort_by
 
 
 def test_starting_a_delete_bumps_the_corpus_epoch():

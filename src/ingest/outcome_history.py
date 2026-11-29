@@ -28,6 +28,7 @@ writes it reads as unreadable (:func:`parse` returns ``None``), never as zero pa
 from __future__ import annotations
 
 import json
+from collections.abc import Sequence
 from typing import Any
 
 #: How many of a feed's most recent checked passes are kept (see the module docstring for why 8).
@@ -93,6 +94,28 @@ def entry_counts(tally: dict) -> list[int]:
         "off_site": _int(tally, "off_site_entries"),
     }
     return [counts[k] for k in ENTRY_OUTCOMES]
+
+
+def is_deferral_pass(counts: Sequence[int | None]) -> bool:
+    """Whether one pass's entry counts (:data:`ENTRY_OUTCOMES` order) held a deferral and got nothing new (row 526): at least one
+    Crawl-delay deferral, nothing stored and no store error of our own. An entry the host answered with a failure (a 404, a
+    page that is not an article) does not break it: a failure that repeats every pass would otherwise keep the quiet back-off
+    from ever advancing while a deferral keeps the validators. Pure."""
+    by = dict(zip(ENTRY_OUTCOMES, counts, strict=False))
+    return bool(by.get("deferred")) and not by.get("stored") and not by.get("store_error")
+
+
+def trailing_deferral_passes(raw: Any) -> int:
+    """How many of the newest recorded passes in a row were READ as :func:`is_deferral_pass` passes (row 526); ``0`` when the
+    newest was not, or nothing readable is stored. Pure."""
+    passes = parse(raw) or []
+    read = FEED_OUTCOMES.index("read")
+    n = 0
+    for p in reversed(passes):
+        if p[0] != read or not is_deferral_pass(p[1:]):
+            break
+        n += 1
+    return n
 
 
 def feed_outcome_of_status(status: int) -> str:
