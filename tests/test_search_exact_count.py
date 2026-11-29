@@ -81,13 +81,15 @@ def test_unranked_search_ids_are_the_ranked_set(client):  # noqa: F811
 
 
 def test_the_screen_fills_the_count_aborts_it_and_drops_the_cap_hover():
-    js = (ROOT / "src" / "static" / "app-analysis.js").read_text(encoding="utf-8")
-    fill = js[js.index("async function _fillExactTotal"):][:3200]
+    from tests.js_source_helper import function_body, read_static
+
+    js = read_static("app-analysis.js")
+    fill = function_body(js, "_fillExactTotal")
     assert "/api/articles/count?" in fill and "signal: ctl.signal" in fill
     assert 'removeAttribute("title")' in fill  # the "full count was not made" hover goes once it is made
     assert "the full count could not be made" in fill
     assert '"it ran out of time"' in fill and '"the machine was short of memory"' in fill  # the reason, in the hover
-    ds = js[js.index("async function doSearch"):][:600]
+    ds = function_body(js, "doSearch")
     assert "_countCtl.abort()" in ds  # a new search aborts the count of the old one
     assert "counting all…" in js and "_fillExactTotal(p, data.results.length, seq)" in js
 
@@ -196,19 +198,25 @@ def test_only_an_interrupt_is_read_as_superseded():
 
     from src.api.main import _is_interrupt
 
-    def wrapped(msg):
+    def raw(msg, code):
+        e = sqlite3.OperationalError(msg)
+        e.sqlite_errorcode = code  # what the driver attaches (sqlite3 and sqlcipher3 alike)
+        return e
+
+    def wrapped(msg, code):
         try:
             try:
-                raise sqlite3.OperationalError(msg)
+                raise raw(msg, code)
             except sqlite3.OperationalError as inner:
                 raise OperationalError("SELECT 1", {}, inner) from inner
         except OperationalError as outer:
             return outer
 
-    assert _is_interrupt(wrapped("interrupted"))
-    assert _is_interrupt(sqlite3.OperationalError("interrupted"))
-    assert not _is_interrupt(wrapped("disk I/O error"))
-    assert not _is_interrupt(wrapped("database disk image is malformed"))
+    assert _is_interrupt(wrapped("interrupted", 9))
+    assert _is_interrupt(raw("interrupted", 9))
+    assert not _is_interrupt(wrapped("disk I/O error", 10))
+    assert not _is_interrupt(wrapped("database disk image is malformed", 11))
+    assert not _is_interrupt(wrapped("interrupted", 1))  # the words alone are not the interrupt
     assert not _is_interrupt(RuntimeError("interrupted"))
 
 
@@ -241,3 +249,27 @@ def test_segments_appearing_mid_count_say_segments(client, monkeypatch):  # noqa
 
     monkeypatch.setattr(main_mod, "_query_articles", segs_now)
     assert _get(client, "/api/articles/count", query="broad") == {"total": None, "total_exact": False, "reason": "segments"}
+
+
+def test_a_watcher_that_cannot_start_leaves_no_count_registered(client, monkeypatch):  # noqa: F811
+    import threading
+
+    import src.api.main as main_mod
+
+    real_thread = threading.Thread
+    tried: list[str] = []
+
+    class NoStart(real_thread):
+        def start(self):
+            if self.name == "oo-count-supersede":  # only the count's watcher fails to start
+                tried.append(self.name)
+                raise RuntimeError("can't start new thread")
+            super().start()
+
+    monkeypatch.setattr(main_mod.threading, "Thread", NoStart)
+    from fastapi.testclient import TestClient
+
+    with TestClient(main_mod.app, raise_server_exceptions=False) as c2:
+        assert c2.get("/api/articles/count", params={"query": "broad"}).status_code == 500
+    assert tried == ["oo-count-supersede"]
+    assert not main_mod._COUNTS_IN_FLIGHT and not main_mod._COUNTS_SUPERSEDED

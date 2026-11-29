@@ -2932,10 +2932,11 @@ class CountOverSegments(RuntimeError):
 
 
 def _is_interrupt(exc: BaseException) -> bool:
-    """Whether ``exc`` is SQLite's own "interrupted" (``sqlite3_interrupt``), through SQLAlchemy's wrapper.
+    """Whether ``exc`` is SQLite's own interrupt (``SQLITE_INTERRUPT``, code 9), through SQLAlchemy's wrapper.
 
     Only that error is a supersede: a bad query, an I/O error or a damaged file in a superseded count is
-    raised as it would be anywhere else, so it reaches the logs and the damage path."""
+    raised as it would be anywhere else, so it reaches the logs and the damage path. Read by the error CODE the
+    driver attaches (sqlite3 and sqlcipher3 alike), never by the exception's words."""
     seen: set[int] = set()
     stack: list[object] = [exc]
     while stack:
@@ -2943,10 +2944,13 @@ def _is_interrupt(exc: BaseException) -> bool:
         if not isinstance(e, BaseException) or id(e) in seen:
             continue
         seen.add(id(e))
-        if type(e).__name__ == "OperationalError" and str(e).strip().lower() == "interrupted":
+        if getattr(e, "sqlite_errorcode", None) == _SQLITE_INTERRUPT:
             return True
         stack.extend((getattr(e, "orig", None), e.__cause__, e.__context__))
     return False
+
+
+_SQLITE_INTERRUPT = 9  # sqlite3.h: "Operation terminated by sqlite3_interrupt()"
 
 
 def _search_count_deadline_s() -> float:
@@ -3011,9 +3015,11 @@ def count_articles(  # plain def -> threadpool, as the search it completes
     token = _supersede_older_counts(raw)
     done = threading.Event()
     watch = threading.Thread(target=_count_watch, args=(token, done), name="oo-count-supersede", daemon=True)
-    watch.start()
     superseded = False
+    started = False
     try:
+        watch.start()  # inside the try: a thread that cannot start leaves no token behind in the register
+        started = True
         with statement_deadline(db, seconds=seconds):
             _rows, total = _query_articles(
                 db, query=query, source=source, start_date=start_date, end_date=end_date, language=language,
@@ -3038,7 +3044,8 @@ def count_articles(  # plain def -> threadpool, as the search it completes
         with _COUNTS_LOCK:
             _COUNTS_IN_FLIGHT.pop(token, None)
             _COUNTS_SUPERSEDED.discard(token)
-        watch.join(1.0)
+        if started:
+            watch.join(1.0)
     if superseded:
         db.rollback()  # the interrupted read's transaction; nothing was written
         return {"total": None, "total_exact": False, "reason": "superseded"}
