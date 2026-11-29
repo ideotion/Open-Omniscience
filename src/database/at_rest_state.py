@@ -230,6 +230,9 @@ def _serialisable(doc: dict[str, Any]) -> dict[str, Any]:
     pending = _pending_entries(doc)
     if pending:
         out[PENDING_FIELD] = pending
+    tokens = _run_tokens(doc)
+    if tokens:
+        out[RUN_TOKEN_FIELD] = tokens
     return out
 
 
@@ -296,6 +299,7 @@ def forget(name: str, store: Path) -> None:
         # R856 (3): the corpus file was replaced, so every pending delete the record names goes too: an intent that arrives with
         # a restored or swapped file is never finished without a person, whatever else matches.
         drop_pending_delete(store, pending_delete_nonces(store))
+        drop_run_token(store)  # R862: a replaced file's token is not this run's
 
 
 # --- R856 (1c): the source deletes this installation started ---------------------------------------------------------------
@@ -443,6 +447,133 @@ def pending_delete_nonces(main: Path) -> frozenset[str]:
     except Exception:  # noqa: BLE001
         return frozenset()
 
+# --- R862: the per-run token -------------------------------------------------------------------------------------------------
+
+#: R862 (1): the run token the record holds beside the one the corpus file holds (``segment_delete.RUN_TOKEN_KEY``). Both are
+#: replaced together at each clean close and at each start (:func:`begin_run_token`, then the file, then
+#: :func:`commit_run_token`), and only while they still match, so a copy of the corpus file taken in an EARLIER run and put
+#: back in place, even over the same inode, carries a token the record no longer holds. ``cur`` is the token both hold;
+#: ``next`` is one a refresh is writing (a crash between the two writes leaves the file holding either, and both match). The
+#: token is random, never page-1 bytes or a salt (R828); like the rest of the record it never travels (:data:`NEVER_CARRIED`)
+#: and goes when the corpus file is replaced (:func:`forget`). LIMITS: a copy taken and put back within one run is accepted
+#: (R862 (1)); so is one from the run before, for one more run, when the record's second write of a refresh failed (it then
+#: still holds that run's token as ``cur`` beside ``next``); and the record sits in the data folder beside the corpus, so a
+#: MANUAL copy of the whole folder put back over the live one brings its own record back, and only the generation check (b)
+#: can then tell (the app's backups never carry the record).
+RUN_TOKEN_FIELD = "run_token"
+
+
+def _run_tokens(doc: Any) -> dict[str, str]:
+    raw = doc.get(RUN_TOKEN_FIELD) if isinstance(doc, dict) else None
+    if not isinstance(raw, dict):
+        return {}
+    return {k: v for k, v in raw.items() if k in ("cur", "next") and isinstance(v, str) and _NONCE_RE.match(v)}
+
+
+def run_token_matches(main: Path, token: Any) -> bool:
+    """R862 (1): whether ``token`` (the corpus file's) is the record's current run token, or the one a refresh was writing.
+    Anything missing or malformed is False. Never raises."""
+    try:
+        if not (isinstance(token, str) and _NONCE_RE.match(token)):
+            return False
+        tokens = _run_tokens(_read_record_at(_record_path(main)))
+        import hmac
+
+        return any(hmac.compare_digest(t, token) for t in tokens.values())
+    except Exception:  # noqa: BLE001 - no evidence
+        return False
+
+
+def _write_run_tokens(main: Path, change: Callable[[dict[str, str]], dict[str, str] | None]) -> dict[str, str] | None:
+    """Apply ``change`` to the record's run tokens under the record's lock; None when nothing was written. Never creates the
+    record's folder (R802/R806); never raises."""
+    from src.safety.file_lock import atomic_replace, file_lock
+
+    path = _record_path(main)
+    try:
+        if not path.parent.is_dir():
+            return None
+        with file_lock(path):
+            if not _record_rewritable(path):
+                return None
+            doc = _read_record_at(path)
+            tokens = change(_run_tokens(doc))
+            if tokens is None:
+                return None
+            doc[RUN_TOKEN_FIELD] = tokens
+            text = json.dumps(_serialisable(doc), indent=1, sort_keys=True)
+            if len(text.encode("utf-8")) > RECORD_MAX_BYTES:
+                return None
+            atomic_replace(path, text)
+        return tokens
+    except Exception as exc:  # noqa: BLE001 - only the automatic finish depends on it, and it fails closed
+        log_failure(_LOG, "the at-rest record could not write the run token", exc, level=logging.DEBUG)
+        return None
+
+
+def _record_rewritable(path: Path) -> bool:
+    """Whether a refresh may rewrite the record at ``path``: absent, or one the app reads as its own. A record that is there and
+    unreadable (not JSON, past :data:`RECORD_MAX_BYTES`, not a regular file) is left as it is: rewriting it from the empty
+    record every start and close would drop whatever it still held (security read 2 of part 2a)."""
+    try:
+        os.lstat(path)
+    except FileNotFoundError:
+        return True
+    except OSError:
+        return False
+    raw = _record_bytes(path)
+    if raw is None:
+        return False
+    try:
+        doc = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError, RecursionError):
+        return False
+    return isinstance(doc, dict) and isinstance(doc.get("stores"), dict)
+
+
+def begin_run_token(main: Path, current: Any, *, resync: bool = False) -> str | None:
+    """R862 (1), step one of a refresh: given the corpus file's token ``current`` (None when it holds none), note a new token
+    as ``next`` and return it, for the caller to write into the file and then :func:`commit_run_token`. Refused (None) when the
+    record holds a token and ``current`` is neither of them: the file was put back from an earlier run, and refreshing would
+    make it look current. A record with no token yet (a first start, or after :func:`forget`) takes any file's, and so does
+    ``resync`` (the caller found no open delete in the file, so a mismatch has nothing left to protect). Never raises."""
+    import secrets
+
+    new = secrets.token_hex(16)
+
+    def change(tokens: dict[str, str]) -> dict[str, str] | None:
+        if tokens and current not in tokens.values() and not resync:
+            return None
+        cur = current if current is not None and current in tokens.values() else tokens.get("cur")
+        out = {"next": new}
+        if cur is not None:
+            out["cur"] = cur
+        return out
+
+    got = _write_run_tokens(main, change)
+    return new if got is not None else None
+
+
+def commit_run_token(main: Path, token: str) -> bool:
+    """R862 (1), step two: the corpus file now holds ``token``, so it becomes the record's current one. Never raises."""
+
+    def change(tokens: dict[str, str]) -> dict[str, str] | None:
+        return {"cur": token} if tokens.get("next") == token else None
+
+    return _write_run_tokens(main, change) is not None
+
+
+def drop_run_token(main: Path) -> None:
+    """The corpus file was replaced (:func:`forget`): its token means nothing now. Never creates the record; never raises."""
+    if _record_bytes(_record_path(main)) is None:
+        return
+
+    def change(tokens: dict[str, str]) -> dict[str, str] | None:
+        return {} if tokens else None
+
+    _write_run_tokens(main, change)
+
+
 def _record_bytes(path: Path) -> bytes | None:
     """The record's bytes, read the one way every reader takes (security reads, row 400): opened no-follow and non-blocking (a link,
     a FIFO or a device at its name is never read), a regular file only, at most :data:`RECORD_MAX_BYTES` (a longer one is not the
@@ -487,6 +618,9 @@ def _read_record_at(path: Path) -> dict[str, Any]:
     pending = _pending_entries(doc)
     if pending:
         out[PENDING_FIELD] = pending
+    tokens = _run_tokens(doc)
+    if tokens:
+        out[RUN_TOKEN_FIELD] = tokens
     return out
 
 
