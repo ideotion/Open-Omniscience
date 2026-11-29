@@ -91,7 +91,8 @@ def test_a_batched_window_writes_the_same_counters_as_article_by_article(referen
 
 def test_an_article_that_fails_mid_window_leaves_its_batch_mates_counted_once(reference, monkeypatch):
     """The window's staged counters roll away with it, and the per-article redo writes each survivor's own: nothing is
-    counted twice and nothing is lost. The failing article is retried in the redo, where it succeeds."""
+    counted twice and nothing is lost. The failing article is counted as failed and is not redone; the test indexes it
+    alone afterwards."""
     s = _db()
     ids = _ids(s)
     real = store.index_article
@@ -125,6 +126,27 @@ def test_a_window_whose_counter_write_fails_is_redone_article_by_article(referen
     assert out["reindexed"] == len(_TEXTS) * 3 and out["failed"] == 0
     assert (_counters(s), _mentions(s)) == reference
     assert_counters_match_join(s)
+
+
+def test_the_counter_write_reads_no_attribute_of_an_expired_held_keyword():
+    """After a commit every held keyword is expired; deciding which to expire from ``obj.id`` would refresh each one
+    with a SELECT, and raise on a row deleted since. The identity key decides instead: no SELECT, no error."""
+    from sqlalchemy import event
+
+    s = _db()
+    index_article(s, s.query(Article).first(), extractor=BaselineExtractor())
+    held = s.query(Keyword).order_by(Keyword.id).all()
+    gone_id, kept_id = held[0].id, held[1].id
+    s.query(Keyword).filter(Keyword.id == gone_id).delete(synchronize_session=False)
+    s.commit()  # expires everything this session holds, the deleted row's object included
+    selects: list[str] = []
+    conn = s.connection()
+    event.listen(conn, "before_cursor_execute", lambda *a: selects.append(a[2]) if a[2].lstrip().upper().startswith("SELECT") else None)
+    store._write_staged_counter_deltas(s, {kept_id: [2, 1], gone_id: [1, 1]})
+    assert selects == []
+    s.commit()
+    s.expire_all()
+    assert s.get(Keyword, kept_id) is not None and s.get(Keyword, gone_id) is None
 
 
 def test_deferred_counters_stage_nothing(monkeypatch):

@@ -620,8 +620,11 @@ def _write_staged_counter_deltas(session: Session, staged: dict[int, list[int]])
         ),
         rows,
     )
-    for obj in list(session.identity_map.values()):
-        if isinstance(obj, Keyword) and obj.id in staged:
+    # Decided from the identity key, never from ``obj.id``: after a commit an expired object's attribute read is a
+    # refresh SELECT per held keyword, and on a row deleted since it raises.
+    for state in list(session.identity_map.all_states()):
+        key, obj = state.key, state.obj()
+        if obj is not None and key is not None and key[0] is Keyword and key[1] and key[1][0] in staged:
             session.expire(obj, ["mention_count", "article_count"])
     return len(rows)
 
