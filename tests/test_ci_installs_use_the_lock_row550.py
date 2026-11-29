@@ -31,18 +31,45 @@ _EXEMPT: dict[str, str] = {
 sys.path.insert(0, str(ROOT / "scripts"))
 import lock_constraints as lc  # noqa: E402
 
+#: A pip install of the project itself: editable (``-e``/``--editable``) or a plain ``.`` / ``".[extras]"`` target.
+_PROJECT_INSTALL = re.compile(r"pip install\b.*(?:\s-e\s|\s--editable[\s=]|\s\.(?:\s|$)|\s\"?\.\[)")
 
-def _editable_installs() -> list[str]:
-    return [re.sub(r"^run:\s*", "", ln.strip()) for ln in CI.read_text(encoding="utf-8").splitlines() if re.search(r"pip install\b.*\s-e\s", ln + " ")]
+
+def _project_installs(text: str) -> list[str]:
+    return [re.sub(r"^run:\s*", "", ln.strip()) for ln in text.splitlines() if _PROJECT_INSTALL.search(ln + " ")]
 
 
-def test_every_editable_install_takes_the_lock_constraints():
-    lines = _editable_installs()
-    assert len(lines) >= 12, "the anchor moved: ci.yml should hold a dozen editable installs"
+def _problems(text: str) -> tuple[list[str], list[str]]:
+    """(installs of the project that do not take the lock constraints and are not exempt, exemptions no longer present)."""
+    lines = _project_installs(text)
     unconstrained = [ln for ln in lines if _C not in ln and not any(ln.startswith(e) for e in _EXEMPT)]
-    assert not unconstrained, f"constrain these to the lock (row 550) or list them in _EXEMPT with why: {unconstrained}"
     gone = [e for e in _EXEMPT if not any(ln.startswith(e) for ln in lines)]
+    return unconstrained, gone
+
+
+def test_every_project_install_takes_the_lock_constraints():
+    text = CI.read_text(encoding="utf-8")
+    assert len(_project_installs(text)) >= 13, "the anchor moved: ci.yml should hold a dozen project installs"
+    unconstrained, gone = _problems(text)
+    assert not unconstrained, f"constrain these to the lock (row 550) or list them in _EXEMPT with why: {unconstrained}"
     assert not gone, f"listed as exempt but no longer in ci.yml -- take it off _EXEMPT: {gone}"
+
+
+def test_a_new_install_line_without_the_constraints_is_caught():
+    """Not only a constraint stripped from an existing line: a NEW install of the project, in any spelling, fails."""
+    base = CI.read_text(encoding="utf-8")
+    assert _problems(base) == ([], [])
+    for added in (
+        'python -m pip install -e ".[analysis,dev]"',
+        "python -m pip install --editable .",
+        "python -m pip install .",
+        'pip install ".[geo]"',
+    ):
+        mutant = base + f"\n      - name: new leg\n        run: |\n          {added}\n"
+        assert _problems(mutant)[0] == [added], added
+    # and a constrained new line passes
+    ok = base + f'\n      - name: new leg\n        run: |\n          {_GEN}\n          python -m pip install -e ".[dev]" {_C}\n'
+    assert _problems(ok) == ([], [])
 
 
 def test_each_constrained_install_writes_its_constraints_first_in_the_same_step():
