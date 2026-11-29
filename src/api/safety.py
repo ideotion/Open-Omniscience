@@ -238,9 +238,11 @@ def uninstall_plan(mode: str = "minimal", remove_folder: bool = False,
     consent). Data is only ever in the plan for 'secure' or an explicit 'custom' opt-in."""
     body = UninstallBody(mode=mode, remove_folder=remove_folder, wipe_data=wipe_data)
     rf, wd = _uninstall_flags(body)
-    from src.safety.uninstall import plan_uninstall
+    from src.safety.uninstall import overwrite_limit_fields, plan_uninstall
 
-    return plan_uninstall(remove_folder=rf, wipe_data=wd)
+    plan = plan_uninstall(remove_folder=rf, wipe_data=wd)
+    # Row 499 (R861 e): the preview's caveat is the same keyed limit the scheduled note carries, never a claim made in advance.
+    return {**plan, **(overwrite_limit_fields() if plan.get("wipe_data_dir") else {})}
 
 
 @router.post("/uninstall")

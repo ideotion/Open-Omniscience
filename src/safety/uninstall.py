@@ -984,6 +984,39 @@ def _default_arm_shutdown(delay: float = 2.0) -> None:
     threading.Thread(target=_stop, name="oo-uninstall", daemon=True).start()
 
 
+#: Row 499 (R861 e): the sentences of the note the Settings page shows when an uninstall is asked for. Each is a translation key
+#: (the page renders ``note_parts`` through OOI18N.tf); ``note`` keeps the same sentences in English for API callers.
+NOTE_NOTHING_TO_REMOVE = "Nothing to remove (no virtualenv or launchers found). Delete the app folder manually if needed."
+NOTE_STOP = "The app will stop in a moment, then the virtualenv and desktop launchers will be removed."
+NOTE_STOP_AND_FOLDER = ("The app will stop in a moment, then the virtualenv and desktop launchers will be removed and the app "
+                        "folder deleted.")
+NOTE_DATA_WILL_BE_OVERWRITTEN = ("Your data and keys will be overwritten (irreversible); the uninstall log records whether every "
+                                 "file was.")
+NOTE_DATA_ERASED_EARLIER = "Your data was already erased by the wipe earlier in this session."
+NOTE_DATA_KEPT = "Your data is KEPT (use Secure mode, or Panic wipe, to erase it)."
+NOTE_LOG_PATH = "An uninstall log is written to {path}."
+
+
+def _part(key: str, **values: str) -> dict:
+    return {"i18n": key, "vars": values} if values else {"i18n": key}
+
+
+def _note_fields(parts: list[dict]) -> dict:
+    """``note_parts`` for the page, ``note`` (the same sentences in English) for API callers."""
+    text = " ".join(p["i18n"].format(**p.get("vars", {})) for p in parts)
+    return {"note_parts": parts, "note": text}
+
+
+OVERWRITE_LIMIT_PLAINTEXT = (
+    "Your corpus is stored unencrypted, so its files will be overwritten in place and deleted once the app has stopped. "
+    "Overwriting in place cannot guarantee erasure on SSD/flash or copy-on-write disks: a copy may survive there. For a "
+    "guaranteed wipe, use full-disk encryption (LUKS/Qubes/Tails) and destroy its key.")
+OVERWRITE_LIMIT_KEYED = (
+    "Once the app has stopped, the corpus's key material will be overwritten first, then its files overwritten in place and "
+    "deleted. Overwriting in place cannot guarantee erasure on SSD/flash or copy-on-write disks. For a guaranteed wipe, use "
+    "full-disk encryption (LUKS/Qubes/Tails) and destroy its key.")
+
+
 def _overwrite_note() -> str:
     """R861 (e), row 499: the honest limit, worded for the moment the erase is SCHEDULED (the watcher runs it after this process
     has gone), so nothing here says "destroyed" before it happened. "Encrypted" needs the R820/R821 evidence, which a header
@@ -998,15 +1031,14 @@ def _overwrite_note() -> str:
         plaintext = db is not None and is_encrypted_file(db) is False
     except Exception:  # noqa: BLE001 - no reading means no claim either way
         plaintext = False
-    if plaintext:
-        return ("Your corpus is stored unencrypted, so its files will be overwritten in place and deleted once the app has "
-                "stopped. Overwrite-in-place does NOT guarantee unrecoverability on SSD/flash or copy-on-write filesystems: "
-                "a copy may survive there. For a guaranteed wipe, use full-disk encryption (LUKS/Qubes/Tails) and destroy "
-                "that key. The uninstall log says what was overwritten.")
-    return ("Once the app has stopped, the corpus's key material will be overwritten first, then its files overwritten in place "
-            "and deleted; the uninstall log says what was overwritten. Overwrite-in-place does NOT guarantee "
-            "unrecoverability on SSD/flash or copy-on-write filesystems. For a guaranteed wipe, use full-disk encryption "
-            "(LUKS/Qubes/Tails) and destroy that key.")
+    return OVERWRITE_LIMIT_PLAINTEXT if plaintext else OVERWRITE_LIMIT_KEYED
+
+
+def overwrite_limit_fields() -> dict:
+    """The honest limit for a data wipe: ``overwrite_limit`` in English for API callers, ``overwrite_limit_parts`` keyed for the
+    page (the uninstall preview and the scheduled note both show it)."""
+    key = _overwrite_note()
+    return {"overwrite_limit": key, "overwrite_limit_parts": [_part(key)]}
 
 
 def request_uninstall(*, confirm: bool, remove_folder: bool = False, wipe_data: bool = False,
@@ -1028,8 +1060,7 @@ def request_uninstall(*, confirm: bool, remove_folder: bool = False, wipe_data: 
         plan["passes"] = passes  # honored by the watcher only when data is wiped
     if not plan["removable"]:
         return {**plan, "scheduled": False, "data_kept": not plan.get("data_erased_earlier"),  # nothing is wiped from here
-                "note": "Nothing to remove (no virtualenv or launchers found). "
-                        "Delete the app folder manually if needed."}
+                **_note_fields([_part(NOTE_NOTHING_TO_REMOVE)])}
     _spawn(plan, os.getpid())
     if plan.get("wipe_data_dir"):
         # R802 (4): the erase is under way from here (the watcher wipes once this process has gone): for the rest of this process nothing
@@ -1041,17 +1072,16 @@ def request_uninstall(*, confirm: bool, remove_folder: bool = False, wipe_data: 
     _LOG.warning("uninstall scheduled: mode=%s venv=%s launchers=%d folder=%s data=%s",
                  plan["mode"], bool(plan["venv"]), len(plan["launchers"]),   # R734/R736: no path in the app's log
                  bool(plan.get("app_folder")), bool(plan.get("wipe_data_dir")))
-    overwrite_note = _overwrite_note() if plan.get("wipe_data_dir") else None
-    note = ("The app will stop in a moment, then the virtualenv and desktop launchers "
-            "are removed")
-    if plan.get("app_folder"):
-        note += ", the app folder is deleted"
+    limit = overwrite_limit_fields() if plan.get("wipe_data_dir") else {"overwrite_limit": None, "overwrite_limit_parts": []}
+    # R861 (e), row 499: said when the erase is SCHEDULED, so it says what will be done, never the outcome (the erase can still end
+    # partly overwritten or INCOMPLETE; the uninstall log says which). Sent as keyed sentences the page translates.
+    parts = [_part(NOTE_STOP_AND_FOLDER if plan.get("app_folder") else NOTE_STOP)]
     if plan.get("wipe_data_dir"):
-        note += ", and your data and keys are wiped (irreversible)"
+        parts.append(_part(NOTE_DATA_WILL_BE_OVERWRITTEN))
     elif plan.get("data_erased_earlier"):
-        note += "; your data was already erased by the wipe earlier in this session"
+        parts.append(_part(NOTE_DATA_ERASED_EARLIER))
     else:
-        note += "; your data is KEPT (use Secure mode, or Panic wipe, to destroy it)"
-    note += f". An uninstall log is written to {plan['audit_log']}."
+        parts.append(_part(NOTE_DATA_KEPT))
+    parts.append(_part(NOTE_LOG_PATH, path=str(plan["audit_log"])))
     return {**plan, "scheduled": True, "data_kept": not (plan.get("wipe_data_dir") or plan.get("data_erased_earlier")),
-            "overwrite_limit": overwrite_note, "note": note}
+            **limit, **_note_fields(parts)}

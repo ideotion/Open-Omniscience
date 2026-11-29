@@ -5199,8 +5199,12 @@
         if (p.wipe_data_dir) bits.push(`<strong>your data &amp; keys</strong> at <code>${esc(p.wipe_data_dir)}</code>`);
         let html = `Will remove: ${bits.join(", ")}.`;
         if (!p.wipe_data_dir && p.data_dir) html += ` Your data at <code>${esc(p.data_dir)}</code> is kept.`;
-        if (p.wipe_data_dir) html += ` <span class="muted">Overwrite can’t guarantee erasure on SSD/flash/copy-on-write disks — the real protection is that your corpus was encrypted and the key is destroyed.</span>`;
-        html += ` <span class="muted">An uninstall log is written to ${esc(p.audit_log || "")}.</span>`;
+        // Row 499 (R861 e): the caveat says what will be done, never "encrypted" or "destroyed" in advance; keyed by the server.
+        const tfp = (window.OOI18N && OOI18N.tf) ? OOI18N.tf : ((tpl, v) => tpl.replace(/\{(\w+)\}/g, (_m, k) => v[k]));
+        if (p.wipe_data_dir && Array.isArray(p.overwrite_limit_parts)) {
+          html += ` <span class="muted">${esc(p.overwrite_limit_parts.map((x) => tfp(x.i18n, x.vars || {})).join(" "))}</span>`;
+        }
+        html += ` <span class="muted">${esc(tfp("An uninstall log is written to {path}.", { path: p.audit_log || "" }))}</span>`;
         box.innerHTML = html;
       } catch (e) { box.textContent = ""; }
     }
@@ -5232,10 +5236,14 @@
         const r = await api("/api/safety/uninstall", {method: "POST",
           body: JSON.stringify({confirm: true, mode: sel.mode,
             remove_folder: sel.remove_folder, wipe_data: sel.wipe_data, passes: sel.passes})});
-        // The server's own note stays as it said it (it names a path); the app's words follow a switch (ooLive, row 366(c)).
-        if (!r.scheduled) { ooLive($("uninstall-result"), () => r.note || t("Nothing to remove.")); return; }
+        // Row 499 (R861 e): the server sends its note as keyed sentences (note_parts), so it is translated and follows a language
+        // switch (ooLive, row 366(c)); the path rides as a value. An older server's English note is shown as it said it.
+        const tfu = (window.OOI18N && OOI18N.tf) ? OOI18N.tf : ((tpl, v) => tpl.replace(/\{(\w+)\}/g, (_m, k) => v[k]));
+        const noteText = () => (Array.isArray(r.note_parts) && r.note_parts.length)
+          ? r.note_parts.map((p) => tfu(p.i18n, p.vars || {})).join(" ") : (r.note || "");
+        if (!r.scheduled) { ooLive($("uninstall-result"), () => noteText() || t("Nothing to remove.")); return; }
         ooLiveHtml($("uninstall-result"), () =>
-          `<span class="pill warn">${esc(t("uninstalling"))}</span> ${esc(r.note || "")}`);
+          `<span class="pill warn">${esc(t("uninstalling"))}</span> ${esc(noteText())}`);
         toast(t("Uninstalling — the app is stopping."), "warn");
         // The server is about to SIGTERM itself; replace the whole UI with a terminal
         // screen so the user can't keep clicking dead tabs, and try to close the tab

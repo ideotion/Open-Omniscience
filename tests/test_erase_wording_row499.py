@@ -71,7 +71,7 @@ def test_the_scheduling_note_claims_nothing_not_yet_done(monkeypatch, tmp_path, 
     note = _note(monkeypatch, tmp_path, header)
     low = note.lower()
     assert "destroyed" not in low and "encrypted at rest" not in low and "is now" not in low, note
-    assert "will be overwritten" in low and "SSD" in note and "uninstall log" in low, note
+    assert "will be overwritten" in low and "SSD" in note, note
 
 
 def test_a_plaintext_corpus_is_worded_overwritten(monkeypatch, tmp_path):
@@ -88,3 +88,60 @@ def test_no_reading_makes_no_claim(monkeypatch):
     monkeypatch.setattr("src.api.unlock.main_db_path", boom)
     note = U._overwrite_note()
     assert "unencrypted" not in note and "destroyed" not in note.lower()
+
+
+def _request(tmp_path, monkeypatch, **flags):
+    from tests.test_uninstall import _fake_install
+
+    app = _fake_install(tmp_path, monkeypatch)
+    data = tmp_path / "data"
+    data.mkdir()
+    (data / "corpus.db").write_text("x", encoding="utf-8")
+    monkeypatch.setenv("OO_DATA_DIR", str(data))  # never by patching src.paths.data_dir: a module imported under it keeps the lambda
+    return U.request_uninstall(confirm=True, src_dir=app, _spawn=lambda plan, pid: None, _arm_shutdown=lambda: None, **flags)
+
+
+def test_the_shown_note_says_what_will_be_done_in_keyed_sentences(tmp_path, monkeypatch):
+    res = _request(tmp_path, monkeypatch, remove_folder=True, wipe_data=True)
+    keys = [p["i18n"] for p in res["note_parts"]]
+    assert keys == [U.NOTE_STOP_AND_FOLDER, U.NOTE_DATA_WILL_BE_OVERWRITTEN, U.NOTE_LOG_PATH]
+    assert res["note_parts"][-1]["vars"] == {"path": res["audit_log"]}
+    assert "wiped" not in res["note"] and "destroyed" not in res["note"].lower()
+    assert res["note"] == " ".join(k.format(**p.get("vars", {})) for k, p in zip(keys, res["note_parts"], strict=True))
+    assert [p["i18n"] for p in res["overwrite_limit_parts"]] == [res["overwrite_limit"]]
+
+
+def test_a_kept_corpus_note_is_keyed_too(tmp_path, monkeypatch):
+    res = _request(tmp_path, monkeypatch)
+    assert [p["i18n"] for p in res["note_parts"]] == [U.NOTE_STOP, U.NOTE_DATA_KEPT, U.NOTE_LOG_PATH]
+    assert res["overwrite_limit"] is None and res["overwrite_limit_parts"] == []
+
+
+def test_every_shown_sentence_is_translated_in_every_language():
+    from pathlib import Path
+
+    keys = [U.NOTE_NOTHING_TO_REMOVE, U.NOTE_STOP, U.NOTE_STOP_AND_FOLDER, U.NOTE_DATA_WILL_BE_OVERWRITTEN,
+            U.NOTE_DATA_ERASED_EARLIER, U.NOTE_DATA_KEPT, U.NOTE_LOG_PATH, U.OVERWRITE_LIMIT_PLAINTEXT, U.OVERWRITE_LIMIT_KEYED]
+    root = Path(__file__).resolve().parents[1]
+    for p in sorted((root / "src" / "static" / "locales").glob("*.json")):
+        d = json.loads(p.read_text(encoding="utf-8"))
+        for k in keys:
+            assert d.get(k), (p.name, k)
+        assert "{path}" in d[U.NOTE_LOG_PATH], p.name
+
+
+def test_the_page_renders_the_keyed_parts_and_the_advance_claim_is_gone():
+    from pathlib import Path
+
+    js = (Path(__file__).resolve().parents[1] / "src" / "static" / "app-backup.js").read_text(encoding="utf-8")
+    assert "r.note_parts" in js and "p.overwrite_limit_parts" in js
+    assert "the key is destroyed" not in js and "your corpus was encrypted" not in js
+
+
+def test_the_preview_endpoint_carries_the_keyed_limit(monkeypatch):
+    from src.api import safety
+
+    monkeypatch.setattr("src.safety.uninstall.plan_uninstall", lambda **_: {"wipe_data_dir": "/x", "audit_log": "/l"})
+    monkeypatch.setattr("src.safety.uninstall._overwrite_note", lambda: U.OVERWRITE_LIMIT_KEYED)
+    out = safety.uninstall_plan(mode="secure")
+    assert out["overwrite_limit_parts"] == [{"i18n": U.OVERWRITE_LIMIT_KEYED}]
