@@ -370,6 +370,8 @@ _HOST_FUNCTIONS = {
     "oo_fts_used": "src/database/fts_norm.py: which normalisers a text needs, a mask; pure",
     "oo_fts_caps": "src/database/fts_norm.py: the normalisers this install has, a constant",
     "oo_search_fold": "src/database/fts_norm.py: the advanced search's case and accent fold; pure",
+    "oo_fp_host": "src/backup/merge.py:_merge_feed_proposals: a proposal's host read from its address text; pure",
+    "oo_fp_refused": "src/backup/merge.py:_merge_feed_proposals: feed_proposals.address_refusal on the address text (no lookup, no network); pure",
 }
 
 

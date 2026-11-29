@@ -3412,7 +3412,8 @@
       }
       // -- Last run (read straight from the scheduler) ------------------------ //
       const lastHtml = a.last_run
-        ? row(t("Last run"), `<span title="${esc(fmtLocal(a.last_run))}">${esc(fmtRelative(a.last_run))}</span>`)
+        // Row 478: a PAST moment, so fmtAgo ("3 h ago"); fmtRelative is future-only and said "any moment now".
+        ? row(t("Last run"), `<span title="${esc(fmtLocal(a.last_run))}">${esc(fmtAgo(a.last_run))}</span>`)
         : row(t("Last run"), `<span class="muted">${esc(t("no run yet"))}</span>`);
       // No "Mode" row: the scheduler mode was RETIRED (Q1020 = a, b45bed19), so the
       // row it fed read "Mode" beside nothing, in every state (2026-09-27 re-walk T-5).
