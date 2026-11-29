@@ -107,6 +107,12 @@
   }
   function schedule() { if (pending) return; pending = true; setTimeout(() => { pending = false; apply(); }, 120); }
 
+  async function loadEnPlurals() {
+    try {
+      const r = await fetch("/static/locales/en.json");
+      setEnPlurals(r.ok ? await r.json() : {});
+    } catch (e) { setEnPlurals({}); }
+  }
   async function load(code) {
     try {
       const r = await fetch("/static/locales/" + encodeURIComponent(code) + ".json");
@@ -120,7 +126,7 @@
   async function setLang(code) {
     localStorage.setItem(KEY, code);
     document.documentElement.lang = code;
-    if (code === "en") { map = {}; meta = {}; } else { await load(code); }
+    if (code === "en") { map = {}; meta = {}; await loadEnPlurals(); } else { await load(code); }
     setDir();
     apply();
     // Notify surfaces whose text is derived at RENDER time and so cannot be reached by
@@ -153,7 +159,7 @@
   async function init() {
     const c = current();
     document.documentElement.lang = c;
-    if (c && c !== "en") { await load(c); setDir(); }
+    if (c && c !== "en") { await load(c); setDir(); } else { await loadEnPlurals(); }
     const sel = document.getElementById(SELECT_ID);
     if (sel) { sel.value = c; sel.addEventListener("change", () => setLang(sel.value)); }
     if ("MutationObserver" in window) observer = new MutationObserver(schedule);
@@ -242,6 +248,17 @@
     const cat = pluralCat(x);
     return forms[cat] != null ? forms[cat] : forms.other;
   }
+  // Row 510: ENGLISH plural forms. English runs with an empty map (the English text is the key), so a value in
+  // en.json such as "[one]{n} more volume ...[other]{n} more volumes ..." was never read and an English reader saw
+  // the plural key beside a count of 1. Only en.json values that open with a marker are kept, and only tf() reads
+  // them, and only while English is the language: t(), the DOM walker and every other path behave as before.
+  let enPl = {};
+  function setEnPlurals(d) {
+    enPl = {};
+    if (!d || typeof d !== "object") return;
+    for (const k in d) if (k !== "_meta" && pluralForms(d[k])) enPl[k] = d[k];
+  }
+  function enPlural(s) { return (current() === "en" && enPl[s] != null) ? enPl[s] : null; }
   function pluralRev() {
     if (_plRevFor !== map) {
       _plRevFor = map; _plRev = {};
@@ -262,6 +279,7 @@
   function tf(s, vars) {
     if (s == null) return s;
     let key = s, out = map[s];
+    if (out == null) out = enPlural(s);
     if (out == null) {
       const back = pluralRev()[s];
       if (back) { key = back; out = map[back]; } else out = s;
