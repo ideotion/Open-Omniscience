@@ -55,8 +55,8 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 from src.backup.artifact import StagedArtifact, member_segment_is_safe
-from src.database import stmt_phases as _stmt_phases
 from src.backup.fetch_history import resolve_trust_fetch_history
+from src.database import stmt_phases as _stmt_phases
 from src.database.fts import index_articles, rebuild_index
 from src.database.stand_in import ARTICLE_HASH_END, ARTICLE_HASH_PREFIX
 from src.monitoring.secret_scrub import (
