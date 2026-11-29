@@ -187,3 +187,24 @@ def test_a_fetch_records_its_k13_block_with_counts_and_no_paper_id(medical, monk
     rec = json.loads(text)
     assert (rec["applied"], rec["papers"], rec["by_class"]["retracted"], rec["last_file"]) == (1, 1, 1, "pubmed25n1300.xml.gz")
     assert rec["coverage"]["cited_not_found"] == 1
+
+
+def test_open_the_citing_articles_opens_every_one_cited_by_counts(medical):
+    """Row 523: the list was cut at 50 while "Cited by {n}" counted them all, so the button opened 50 of 73 unsaid."""
+    _apply_fixture(_wanted(pmid={"90000001"}))
+    cited = {aid: _wanted(pmid={"90000001"}) for aid in range(1, 74)}
+    with store.lane_session(M.LANE) as s:
+        (paper,) = M.papers_cited_by(s, cited)["papers"]
+    assert paper["cited_by"] == 73 and paper["article_ids"] == list(range(1, 74))
+
+
+def test_the_analysed_set_never_outgrows_what_the_opener_takes():
+    """The full list is bounded by the route's article cap; the opener keeps 5,000. A cap above it would cut silently."""
+    import re
+
+    from src.api.medical import _PAPERS_ARTICLE_CAP
+
+    js = (ROOT / "src" / "static" / "app-analysis.js").read_text(encoding="utf-8")
+    opener = re.search(r"function openAnalysisForIds\(.*?ids\.slice\(0, (\d+)\)", js, re.S)
+    assert opener, "openAnalysisForIds no longer slices its ids -- re-check this bound"
+    assert _PAPERS_ARTICLE_CAP <= int(opener.group(1))
