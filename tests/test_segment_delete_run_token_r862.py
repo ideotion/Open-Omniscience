@@ -212,3 +212,31 @@ def test_the_app_refreshes_the_token_at_each_start_and_each_clean_close():
     assert "close" in calls.get("lifespan", []), calls
     src = (_ROOT / "src/api/main.py").read_text(encoding="utf-8")
     assert src.index('_refresh_segment_run_token("close")') < src.index("checkpoint_before_dispose()"), "before the write-back"
+
+
+def test_a_busy_write_gate_is_not_waited_for(data, session, shared, monkeypatch):
+    """Security read of part 2a: at a clean close a job past its deadline may still hold the gate; the refresh gives up."""
+    import threading
+    import time
+
+    from src.database import writer
+
+    _two_segments(shared)
+    took, release = threading.Event(), threading.Event()
+
+    def holder():
+        with writer.write_lock():
+            took.set()
+            release.wait(10)
+
+    t = threading.Thread(target=holder, daemon=True)
+    t.start()
+    assert took.wait(5)
+    try:
+        began = time.monotonic()
+        assert segment_delete.refresh_run_token(session, wait=0.2) is False
+        assert time.monotonic() - began < 5
+        assert _file_token(shared) is None
+    finally:
+        release.set()
+        t.join(5)

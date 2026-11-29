@@ -455,7 +455,11 @@ def pending_delete_nonces(main: Path) -> frozenset[str]:
 #: back in place, even over the same inode, carries a token the record no longer holds. ``cur`` is the token both hold;
 #: ``next`` is one a refresh is writing (a crash between the two writes leaves the file holding either, and both match). The
 #: token is random, never page-1 bytes or a salt (R828); like the rest of the record it never travels (:data:`NEVER_CARRIED`)
-#: and goes when the corpus file is replaced (:func:`forget`).
+#: and goes when the corpus file is replaced (:func:`forget`). LIMITS: a copy taken and put back within one run is accepted
+#: (R862 (1)); so is one from the run before, for one more run, when the record's second write of a refresh failed (it then
+#: still holds that run's token as ``cur`` beside ``next``); and the record sits in the data folder beside the corpus, so a
+#: MANUAL copy of the whole folder put back over the live one brings its own record back, and only the generation check (b)
+#: can then tell (the app's backups never carry the record).
 RUN_TOKEN_FIELD = "run_token"
 
 

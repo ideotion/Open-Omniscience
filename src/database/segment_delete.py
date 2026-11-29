@@ -738,15 +738,22 @@ def _has_intents(session: Any) -> bool:
     return session.query(DerivedMeta.key).filter(DerivedMeta.key.startswith(INTENT_PREFIX, autoescape=True)).first() is not None
 
 
-def refresh_run_token(session: Any) -> bool:
+#: How long a refresh waits for the write gate (and SQLite for its lock) before it gives up: a refresh is never worth a stalled
+#: start or a shutdown that a service manager kills before the write-back (security read of part 2a).
+REFRESH_WAIT_S = 2.0
+
+
+def refresh_run_token(session: Any, *, wait: float = REFRESH_WAIT_S) -> bool:
     """R862 (1): give the shared file and the at-rest record a new run token, together. Called at each clean close and at each
     start (the start-up upkeep), so a copy of the shared file from an earlier run, put back in place, no longer matches (check
     (e) of :func:`_bound_here`). Only on a corpus that has a corpus identity (segments were made): a corpus without segment
     files has no intent to protect, and gets no write at all. Refused, writing nothing, when the two tokens no longer match
     and the file holds an open delete: refreshing then would make a put-back file's delete look current. With no open delete
-    the two are set in step again, so one put-back file does not send every later delete to a click. Order: the record notes the new token as ``next``, the file
-    commits it, the record makes it current; a crash between leaves both matching. Returns whether a new token was written.
-    Never raises."""
+    the two are set in step again, so one put-back file does not send every later delete to a click. Order: the record notes
+    the new token as ``next``, the file commits it, the record makes it current; a crash between leaves both matching. Waits at most ``wait`` seconds for the
+    write gate (a busy gate is "not refreshed"; under the gate no writer of this process holds SQLite's lock, so its busy wait
+    is not reached in practice, and the connection's own busy timeout is left as the pool set it). Returns whether a new token was written. Never
+    raises."""
     from src.database import at_rest_state
     from src.database.models import DerivedMeta
     from src.database.segments import CORPUS_ID_KEY, is_corpus_id
@@ -757,7 +764,7 @@ def refresh_run_token(session: Any) -> bool:
         if path is None:
             return False
         connection_first(session)
-        with write_lock():
+        with write_lock(timeout=wait):
             if not is_corpus_id(_shared_meta(session, CORPUS_ID_KEY)):
                 session.rollback()
                 return False
@@ -771,7 +778,7 @@ def refresh_run_token(session: Any) -> bool:
             session.merge(DerivedMeta(key=RUN_TOKEN_KEY, value=new, updated_at=datetime.now(UTC)))
             session.commit()
         return at_rest_state.commit_run_token(path, new)
-    except Exception as exc:  # noqa: BLE001 - a missed refresh only lengthens the run a put-back copy is accepted within
+    except Exception as exc:  # noqa: BLE001 - a missed refresh (WriteGateBusy included) only lengthens the run a put-back copy is accepted within
         with contextlib.suppress(Exception):
             session.rollback()
         log_failure(_LOG, "the run token could not be refreshed", exc, level=logging.DEBUG)
