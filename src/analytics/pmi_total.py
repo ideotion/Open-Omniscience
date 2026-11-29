@@ -13,8 +13,10 @@ reads can have changed. A reuse needs every one of these to be unchanged since t
 * the write gate's count of ENDED holds (``writer.write_gate.holds_ended``). Every write the gate serialises (each ORM flush,
   bulk DML, each ``write_lock`` block) commits or rolls back before its hold ends, so a write the counting statement did not see
   ends a hold after the number was read, and moves it;
-* the count of pooled connections given back after a write statement (this module's own pool listener). This covers a write
-  through the engine that never took the gate (start-up maintenance, ``engine.begin()``);
+* the count of commits by connections that ran a write statement (this module's engine listeners, which read a statement
+  as the write gate does): each is counted at the engine's ``commit`` and once more at that connection's next statement or
+  when it goes back to the pool. This covers a write through the engine that never took the gate (start-up maintenance,
+  ``engine.begin()``, a Core connection committing several times);
 * the library generation (``library_generation.current()``): a restore, repair or encrypt-in-place swap of the file;
 * the size, modification time and inode of the database file and of its ``-wal``, read with ``os.stat``: a commit by ANY
   connection, this process's or another program's (a script run beside the app), writes one of the two;
@@ -33,7 +35,9 @@ It is never reused, and never kept:
 * on any database that is not SQLite;
 * for a different engine than the one that produced it (compared by identity, never by ``id()``).
 
-The file marks are the net under the other three: they see a write by another program or by a raw driver connection that
+One case none of the in-process keys covers: a count run on a connection whose EARLIER statement is still being stepped
+(a result not yet read to its end) runs inside that statement's older read snapshot. No caller does this today (they read
+the count on a fresh statement). The file marks are the net under the other keys: they see a write by another program or by a raw driver connection that
 bypasses the app's engine. Their one blind spot is two commits by another program inside one tick of the filesystem's
 clock that leave the ``-wal`` the same size (a log restarted from its start); the next commit of anyone moves them again.
 """
@@ -51,7 +55,8 @@ from sqlalchemy.pool import Pool
 _LOCK = threading.Lock()
 #: Writes noticed on a pooled connection, counted when the connection goes back to the pool.
 _WROTE = "oo_pmi_total_wrote"
-_WRITE_HEADS = ("INSERT", "UPDATE", "DELETE", "REPLACE", "CREATE", "DROP", "ALTER")
+#: Set by the engine's ``commit`` on a connection that wrote; counted again at its next statement or check-in.
+_COMMITTED = "oo_pmi_total_committed"
 _checkins_after_write = 0
 _era = 0
 _CACHE: dict[tuple[Any, Any], _Entry] = {}
@@ -66,27 +71,60 @@ class _Entry:
     value: int
 
 
+def _bump() -> None:
+    global _checkins_after_write
+    with _LOCK:
+        _checkins_after_write += 1
+
+
 def _note_write(conn, cursor, statement, parameters, context, executemany) -> None:  # pragma: no cover - event
-    """``before_cursor_execute``: mark the pooled connection when it runs a write statement. One dict read when it is already
-    marked; never raises."""
+    """``before_cursor_execute``: mark the pooled connection when it runs a write statement, with the write gate's own
+    reading of a statement (its first word after whitespace and comments, or a ``WITH`` that carries a write). A connection
+    that committed a write since its last statement counts once more here, so a connection held across several commits
+    moves the count at its next statement, not only when it is given back. Never raises."""
     try:
         info = conn.info
-        if info.get(_WROTE):
+        if info.pop(_COMMITTED, False):
+            _bump()
+        if info.get(_WROTE) or not isinstance(statement, str):
             return
-        head = statement[:32].lstrip().upper() if isinstance(statement, str) else ""
-        if head.startswith(_WRITE_HEADS):
+        from src.database.writer import (
+            _SQL_FIRST_WORD,
+            _SQL_LEADING,
+            _SQL_WRITE_ANYWHERE,
+            _SQL_WRITES,
+        )
+
+        head = _SQL_LEADING.match(statement)
+        word = _SQL_FIRST_WORD.match(statement, head.end() if head else 0)
+        first = word.group(0).upper() if word else ""
+        if first in _SQL_WRITES or (first == "WITH" and _SQL_WRITE_ANYWHERE.search(statement) is not None):
             info[_WROTE] = True
     except Exception:  # noqa: BLE001 - an event on every statement must never fail it
         return
 
 
+def _on_commit(conn) -> None:  # pragma: no cover - event
+    """The engine's ``commit``, BEFORE the driver commits: counted now, and once more at the connection's next statement or
+    when it is given back (whichever comes first), since a reader may have read the count during the commit itself."""
+    try:
+        if conn.info.get(_WROTE):
+            _bump()
+            conn.info[_COMMITTED] = True
+    except Exception:  # noqa: BLE001
+        return
+
+
 def _on_checkin(dbapi_connection, connection_record) -> None:  # pragma: no cover - event
     """A connection that wrote is given back: its commit (or rollback) is over, so the count moves."""
-    global _checkins_after_write
     try:
-        if connection_record is not None and connection_record.info.pop(_WROTE, False):
-            with _LOCK:
-                _checkins_after_write += 1
+        if connection_record is None:
+            return
+        info = connection_record.info
+        wrote = info.pop(_WROTE, False)
+        committed = info.pop(_COMMITTED, False)
+        if wrote or committed:
+            _bump()
     except Exception:  # noqa: BLE001
         return
 
@@ -102,6 +140,7 @@ def register() -> None:
     from sqlalchemy.engine import Engine
 
     event.listen(Engine, "before_cursor_execute", _note_write)
+    event.listen(Engine, "commit", _on_commit)
     event.listen(Pool, "checkin", _on_checkin)
     _REGISTERED = True
 

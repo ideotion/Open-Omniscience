@@ -288,9 +288,58 @@ def test_a_file_put_in_place_of_the_library_moves_the_file_marks(corpus, tmp_pat
     import shutil
 
     engine, Session, counts = corpus
-    before = pmi_total._file_marks(engine)
     with engine.connect() as conn:
         conn.exec_driver_sql("PRAGMA wal_checkpoint(TRUNCATE)")
     shutil.copyfile(tmp_path / "c.db", tmp_path / "copy.db")
+    before = pmi_total._file_marks(engine)  # after the checkpoint, so only the replace can move it
     os.replace(tmp_path / "copy.db", tmp_path / "c.db")
-    assert pmi_total._file_marks(engine)[0] != before[0]
+    after = pmi_total._file_marks(engine)
+    assert after[0][2] != before[0][2], "the inode alone tells the two files apart"
+
+
+def test_a_write_that_opens_with_a_comment_or_a_with_is_seen(corpus, monkeypatch):
+    engine, Session, counts = corpus
+    _only(monkeypatch, "checkins")
+    assert _total(Session) == 3
+    with engine.begin() as conn:
+        conn.execute(text("/* tidy */ -- one line\n DELETE FROM keyword_mentions WHERE article_id = 1"))
+    assert _total(Session) == 2
+    with engine.begin() as conn:
+        conn.execute(text("WITH gone AS (SELECT 2 AS id) DELETE FROM keyword_mentions WHERE article_id IN (SELECT id FROM gone)"))
+    assert _total(Session) == 1
+
+
+def test_a_connection_held_across_two_commits_is_seen_after_each(corpus, monkeypatch):
+    engine, Session, counts = corpus
+    _only(monkeypatch, "checkins")
+    with engine.connect() as conn:
+        assert _total(Session) == 3
+        conn.execute(text("DELETE FROM keyword_mentions WHERE article_id = 1"))
+        conn.commit()
+        assert _total(Session) == 2  # counted at the commit, the connection still held
+        conn.execute(text("DELETE FROM keyword_mentions WHERE article_id = 2"))
+        conn.commit()
+        assert _total(Session) == 1
+
+
+def test_a_session_on_the_gate_moves_the_gate_key_through_its_own_release(corpus, monkeypatch):
+    """The app's sessions take the gate at the first write and give it back when the transaction ends, after the commit:
+    the same hooks attached to this test's sessions, with the other keys frozen."""
+    engine, Session, counts = corpus
+    from src.database import writer
+
+    for name, fn in (("before_flush", writer._on_before_flush), ("do_orm_execute", writer._on_orm_execute),
+                     ("after_transaction_end", writer._on_after_transaction_end)):
+        event.listen(Session, name, fn)
+    try:
+        _only(monkeypatch, "gate")
+        assert _total(Session) == 3
+        with Session() as s:
+            s.execute(text("UPDATE articles SET quarantined = 1 WHERE id = 3"))
+            s.commit()
+        assert not writer.write_gate.held_by_current_thread()
+        assert _total(Session) == 2
+    finally:
+        for name, fn in (("before_flush", writer._on_before_flush), ("do_orm_execute", writer._on_orm_execute),
+                         ("after_transaction_end", writer._on_after_transaction_end)):
+            event.remove(Session, name, fn)
