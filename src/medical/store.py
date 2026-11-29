@@ -485,7 +485,7 @@ def papers_cited_by(session: Session, cited: dict[int, Wanted]) -> dict:
             "has_abstract": r.abstract_json is not None,
             "source_file": r.source_file,
             "cited_by": len(citing),
-            "article_ids": citing[:50],
+            "article_ids": citing,  # every citing article (row 523): the button opens what "Cited by {n}" counts
         })
     papers.sort(key=lambda p: (-p["cited_by"], p["pmid"]))
     found = sum(len(union._set(k) & found_ids[k]) for k in WANTED_KINDS)
