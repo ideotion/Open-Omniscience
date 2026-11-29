@@ -388,7 +388,8 @@ def result_ordering(
     order rather than the one asked for.
 
     ``capped_at`` (R864, row 508): the query matched more than the ``capped_at`` candidates search
-    ranks, so a sort other than relevance ordered those only; ``cap_statement`` says so."""
+    ranks, so a sort other than relevance ordered those only; ``cap_statement`` says so. (A query with no
+    ranked part never reaches the cap: field filters alone are a browse, and a negative alone searches nothing.)"""
     if ids:
         return {"by": "request", "direction": None, "statement": _ORDER_STATEMENTS["request"]}
     by = sort_by or ("relevance" if query else "date")

@@ -2455,6 +2455,9 @@ def _query_articles(
 
     if _hits is not None and coverage is not None:
         coverage.update(_hits.coverage.to_dict())
+    if _hits is not None and _hits.coverage.capped and capped is not None:
+        # R864 (4): the segment search's own cap (it calls the merged list capped when it reaches it) -- a lower bound too.
+        capped["cap"] = int(_hits.coverage.cap or _MAX_FTS_CANDIDATES)
     if fts_ids is not None:
         # A text query was given. fts_ids is relevance-ordered (best first).
         if not fts_ids:

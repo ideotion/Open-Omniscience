@@ -144,3 +144,22 @@ def test_the_export_says_what_the_list_says(client):
     assert j["ordering"]["cap_statement"] == _CAP_STATEMENTS["date"]
     plain = client.get("/api/articles/export", params={"query": "exact", "format": "csv"})
     assert "X-OO-Candidate-Cap" not in plain.headers and "X-OO-Ordering-Note" not in plain.headers
+
+
+def test_a_query_with_no_ranked_part_never_reaches_the_cap(client):
+    """``NOT exact`` searches nothing (a negative alone), and field filters alone are a browse: neither takes the
+    capped candidate list, so neither is called a lower bound."""
+    for q in ("NOT exact", "author:nobody NOT exact"):
+        d = _get(client, query=q)
+        assert d["total_exact"] is True and "candidate_cap" not in d, q
+
+def test_the_analysis_list_and_the_synthesis_pool_say_at_least_past_the_cap():
+    """The two other places the list's total is drawn read ``total_exact`` too (the independent read's finding)."""
+    from pathlib import Path
+
+    js = (Path(__file__).resolve().parent.parent / "src" / "static" / "app-analysis.js").read_text(encoding="utf-8")
+    total_line = js[js.index('id="an-art-total"'):][:400]
+    assert "total_exact === false" in total_line and "At least {n} articles" in total_line
+    assert "totalExact: data.total_exact !== false" in js
+    matched = js[js.index('t("Matched")'):][:300]
+    assert "totalExact === false" in matched and "At least {n} articles" in matched

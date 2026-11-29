@@ -2518,7 +2518,10 @@
         // `an-art-total` is the ONE number a reader takes away from this list, and it
         // had no anchor: a walk trying to read it had to guess which `.hint` on the
         // surface it was, and the expansion rail above carries that class too.
-        + `<div class="hint" id="an-art-total"><b>${fmtNum(total, 0)}</b> ${esc(t("Articles"))} <span class="muted">· ${esc(t("Open an article to read it, see its original source, and summarize or translate it."))}</span></div>`
+        // R864 (1), row 508: past the candidate cap this is a lower bound, said as one (never a plain count).
+        + `<div class="hint" id="an-art-total">${d.total_exact === false
+            ? `<b>${esc(TFW("At least {n} articles", {n: fmtNum(total, 0)}))}</b>`
+            : `<b>${fmtNum(total, 0)}</b> ${esc(t("Articles"))}`} <span class="muted">· ${esc(t("Open an article to read it, see its original source, and summarize or translate it."))}</span></div>`
         + _anSegmentsNote(d.segments, t, TFW)
         // Q618: the ORDER the list is in, stated on the list itself -- a ranked list is
         // not a sample of the corpus, and the reader should not have to infer which it is.
@@ -3324,7 +3327,7 @@
       cp.set("limit", "60");
       try {
         const data = await api("/api/articles?" + cp.toString());
-        _synthCandidates = { total: data.total, results: data.results || [] };
+        _synthCandidates = { total: data.total, totalExact: data.total_exact !== false, results: data.results || [] };
         _synthRenderSelect();
       } catch (e) {
         const msg = e.message;   // the server's words are data, kept as they are
@@ -3372,7 +3375,7 @@
       return `
         <div class="hint" style="margin-bottom:10px">${esc(t("A synthesis reads a bounded set of articles with a local model and writes what they agree on, where they disagree, and what they leave open — citing each source by number. It is reading assistance, never a verdict."))}</div>
         <div class="card" style="margin-bottom:12px">
-          <div>${ooLabelHtml(esc(t("Matched")), `<b>${c.total}</b>`)}${c.total > shown ? ` <span class="muted">(${esc(_tfn("showing the top {n} by search relevance", {n: shown}))})</span>` : ""}</div>
+          <div>${ooLabelHtml(esc(t("Matched")), c.totalExact === false ? `<b>${esc(_tfn("At least {n} articles", {n: c.total}))}</b>` : `<b>${c.total}</b>`)}${c.total > shown ? ` <span class="muted">(${esc(_tfn("showing the top {n} by search relevance", {n: shown}))})</span>` : ""}</div>
           <div class="muted" style="font-size:12px;margin-top:4px">${esc(_tfn("Pick up to {n} articles. The most relevant are pre-selected — refine your search to change the pool. (A small local model can only synthesize a bounded set well.)", {n: _SYNTH_MAX}))}</div>
         </div>`;
     }
