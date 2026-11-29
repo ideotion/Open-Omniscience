@@ -213,6 +213,15 @@ def undated_pairs(session, pair_select, *, limit: int) -> list[tuple[int, int]] 
     return [(int(g), int(a)) for g, a in rows]
 
 
+def block_for_counts(kind: str, n: int, feed_dated: int) -> dict[str, Any]:
+    """The block for a chart with ``n`` undated articles, ``feed_dated`` of them carrying a feed date, both already
+    counted: the same block :func:`undated_in_select` gives for that set (past :data:`FEED_COUNT_CAP`, ``n`` and no
+    feed-date count)."""
+    if n > FEED_COUNT_CAP:
+        return _block(kind, n, None, "over_cap")
+    return _block(kind, n, feed_dated, None)
+
+
 def block_for_undated_set(session, kind: str, undated_ids: set[int]) -> dict[str, Any]:
     """The block for a set of undated article ids already found (the trending cards' per-term sets)."""
     try:
