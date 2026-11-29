@@ -229,6 +229,26 @@ def list_sources(
     from src.database.segment_delete import pending_deletions
 
     pending = pending_deletions(db)
+    # R856 (2): what remains of each pending source on this page. The shared file's articles are counted now; the segments'
+    # are what the intent recorded when the delete started, less the segments it noted finished (an upper bound).
+    shared_left: dict[int, int] = {}
+    here = [int(s.id) for s in sources if int(s.id) in pending]
+    if here:
+        for sid, n in db.query(Article.source_id, func.count(Article.id)).filter(Article.source_id.in_(here)).group_by(Article.source_id):
+            shared_left[int(sid)] = int(n)
+
+    def _pending_payload(sid: int) -> dict:
+        p = pending[sid]
+        seg_left = p.seg_remaining
+        return {
+            "seg_no": p.seg_no,
+            "reason": p.reason,
+            "not_reached": p.not_reached,
+            "dismissed": p.dismissed,
+            "remaining": None if seg_left is None else shared_left.get(sid, 0) + seg_left,
+            # exact when nothing of it is in a segment; otherwise "up to" (a segment finished but not noted counts)
+            "remaining_exact": seg_left == 0,
+        }
     pairs: dict[int, list[str]] = {}
     page_ids = [int(s.id) for s in sources]
     if page_ids:
@@ -262,10 +282,7 @@ def list_sources(
                 "article_count": None if int(s.id) in pending else _count(s),
                 # exact (fresh) | estimated (stale) | live (NULL) | not_read (a delete is pending)
                 "count_basis": "not_read" if int(s.id) in pending else _basis(s),
-                "deletion_pending": (
-                    {"seg_no": pending[int(s.id)].seg_no, "reason": pending[int(s.id)].reason}
-                    if int(s.id) in pending else None
-                ),
+                "deletion_pending": _pending_payload(int(s.id)) if int(s.id) in pending else None,
                 "tags": [t.strip() for t in (s.tags or "").split(",") if t.strip()],
                 "hold": holds.get(int(s.id)),
                 "confirmed_sites": pairs.get(int(s.id), []),

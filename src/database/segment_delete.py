@@ -111,6 +111,11 @@ class Pending:
     # (R862: this installation's own delete, in a file put back from an earlier run). The last two wait for a person.
     reason: str
     not_reached: int = 0  # how many segments the last attempt could not open (R856 (5): "N segments not reached")
+    # R856 (2): the source's articles still in segments, as the intent recorded them when the delete started, less the
+    # segments a later attempt finished. None when the intent records no readable count. An UPPER bound: an attempt that
+    # stopped after finishing a segment it could not note (a failed step 4) leaves that segment counted.
+    seg_remaining: int | None = None
+    dismissed: bool = False  # a person dismissed the prompt: shown "partly deleted", finished only by their delete
 
 
 # --- the registry and the segments ----------------------------------------------------------------------------------------
@@ -394,7 +399,8 @@ def _ours(session: Any, source_id: int, rec: dict, cons: list[tuple[Segment, Any
 
 
 def _write_intent(
-    session: Any, source_id: int, shifts: dict[int, list[int]], segs: list[Segment], seg_top: int = 0
+    session: Any, source_id: int, shifts: dict[int, list[int]], segs: list[Segment], seg_top: int = 0,
+    counts: dict[int, int] | None = None,
 ) -> None:
     """The intent, in the caller's shared-file transaction, with what R856 (1) checks: a fresh nonce noted in the
     installation's record first, the delete generation raised, and the corpus identity."""
@@ -432,6 +438,8 @@ def _write_intent(
         "nonce": nonce,
         "g": g,
         "corpus": _shared_meta(session, CORPUS_ID_KEY),
+        # The source's article count per segment holding any, for the sources list (R856 (2)); never checked, never acted on.
+        "counts": {str(k): int(v) for k, v in sorted((counts or {}).items())},
     }
     session.merge(DerivedMeta(key=_intent_key(source_id), value=json.dumps(rec), updated_at=now))
 
@@ -485,15 +493,36 @@ def pending_deletions(session: Any) -> dict[int, Pending]:
             rec = json.loads(raw)
         except (TypeError, ValueError):
             rec = {}
-        if not isinstance(rec, dict) or not _bound_here(session, sid, rec) or not _still_registered(session, rec):
-            put_back = isinstance(rec, dict) and _still_registered(session, rec) and _put_back(session, sid, rec)
-            out[sid] = Pending(sid, None, "put_back" if put_back else "other_copy")
+        if not isinstance(rec, dict):
+            out[sid] = Pending(sid, None, "other_copy")
+            continue
+        left = _segment_remaining(rec)
+        dismissed = rec.get("dismissed") is True
+        if not _bound_here(session, sid, rec) or not _still_registered(session, rec):
+            put_back = _still_registered(session, rec) and _put_back(session, sid, rec)
+            out[sid] = Pending(sid, None, "put_back" if put_back else "other_copy", 0, left, dismissed)
             continue
         last = rec.get("unavailable")
         seg_no = last if isinstance(last, int) and not isinstance(last, bool) else None
         missed = _int(rec.get("not_reached")) or (1 if seg_no is not None else 0)
-        out[sid] = Pending(sid, seg_no, "unavailable" if seg_no is not None else "interrupted", missed)
+        out[sid] = Pending(sid, seg_no, "unavailable" if seg_no is not None else "interrupted", missed, left, dismissed)
     return out
+
+
+def _segment_remaining(rec: dict) -> int | None:
+    """The source's articles the intent recorded per segment, less the segments noted finished; None when unreadable."""
+    counts = rec.get("counts")
+    done = rec.get("done", [])
+    if not isinstance(counts, dict) or not isinstance(done, list):
+        return None
+    finished = {d for d in done if isinstance(d, int) and not isinstance(d, bool)}
+    total = 0
+    for k, v in counts.items():
+        if not _is_id(k) or not isinstance(v, int) or isinstance(v, bool) or v < 0:
+            return None
+        if int(k) not in finished:
+            total += v
+    return total
 
 
 def _still_registered(session: Any, rec: dict) -> bool:
@@ -506,9 +535,11 @@ def _still_registered(session: Any, rec: dict) -> bool:
         return False
 
 
-def _note_unavailable(session: Any, source_id: int, seg_no: int, missed: int = 1) -> None:
-    """Record, in the intent, which segment stopped the delete and how many could not be reached (for the sources list).
-    Best effort."""
+def _note_unavailable(
+    session: Any, source_id: int, seg_no: int, missed: int = 1, done: Iterable[int] = ()
+) -> None:
+    """Record, in the intent, which segment stopped the delete, how many could not be reached, and which segments this
+    attempt finished (for the sources list's remaining count). Best effort."""
     from src.database.models import DerivedMeta
 
     try:
@@ -518,6 +549,8 @@ def _note_unavailable(session: Any, source_id: int, seg_no: int, missed: int = 1
         rec = json.loads(row.value)
         rec["unavailable"] = int(seg_no)
         rec["not_reached"] = max(1, int(missed))
+        prior = rec.get("done") if isinstance(rec.get("done"), list) else []
+        rec["done"] = sorted({int(d) for d in prior if isinstance(d, int) and not isinstance(d, bool)} | {int(d) for d in done})
         row.value = json.dumps(rec)
         session.commit()
     except Exception as exc:  # noqa: BLE001 - only the sources list's wording depends on it
@@ -583,6 +616,7 @@ def delete_source_everywhere(
             session.rollback()
             raise SourceDeletePending(None, "other_copy")
         generations: list[tuple[int, int]] = []
+        finished: list[int] = []
         # The stamp is the intent's generation, never above the shared file's (an adopted intent from another copy may carry
         # any number: stamping it would put every segment above the shared value and stop each later automatic finish).
         g_rec = min(_int(rec.get("g")) or 0, _shared_generation(session) or 0)
@@ -592,8 +626,9 @@ def delete_source_everywhere(
                     g = _delete_in_segment(seg, con, source_id, g_rec)
                 except Exception as exc:  # noqa: BLE001 - that segment rolled back: it still holds all the source's rows
                     log_failure(_LOG, "a corpus segment's rows could not be deleted", exc, level=logging.DEBUG)
-                    _note_unavailable(session, source_id, seg.seg_no)
+                    _note_unavailable(session, source_id, seg.seg_no, done=finished)
                     raise SourceDeletePending(seg.seg_no, "unreadable") from None
+                finished.append(seg.seg_no)
                 if g is None:
                     continue  # the file records no generation: the registry has nothing to catch up to
                 generations.append((seg.seg_no, g))
@@ -639,10 +674,16 @@ def _start(session: Any, source_id: int, segs: list[Segment], key: str | None) -
     reading = 0
     try:
         shifts: dict[int, list[int]] = {}
+        counts: dict[int, int] = {}
         seg_top = 0
         for seg, con in cons:
             reading = seg.seg_no
             con.execute("BEGIN IMMEDIATE")
+            # Under the lock, so the number is the one the delete removes (no segment write adds a row of a source with an
+            # intent, :func:`deleting_source_ids`): what the sources list says remains (R856 (2)).
+            n = int(con.execute("SELECT COUNT(*) FROM articles WHERE source_id = ?", (source_id,)).fetchone()[0] or 0)
+            if n:
+                counts[seg.seg_no] = n
             for kid, (men, arts) in _segment_shifts(con, source_id).items():
                 d = shifts.setdefault(kid, [0, 0])
                 d[0] += men
@@ -652,7 +693,7 @@ def _start(session: Any, source_id: int, segs: list[Segment], key: str | None) -
                 continue
             seg_top = max(seg_top, min(ev[1], _GEN_MAX - 1))
         reading = 0
-        _write_intent(session, source_id, shifts, segs, seg_top)
+        _write_intent(session, source_id, shifts, segs, seg_top, counts)
         session.commit()  # step 2: from here the delete is finished, never refused
         # R856 (4): from the intent on, the source's articles leave every aggregate (quarantine_scope), so the persisted
         # rollups rebuild without them. Best-effort, like every bump: a missed one only lags the rollup by one mutation.
@@ -726,9 +767,12 @@ def finish_pending(session: Any, *, key: str | None = None) -> dict[str, int]:
     """Finish every pending delete bound to this copy of the corpus. Stage 4's write wiring must call it before any ingest
     (a writes-on condition; while the switch is off nothing calls it, and a person's delete finishes a pending one). One
     that cannot finish yet stays pending; one written for another copy is left for a person. Returns counts only."""
-    done = still = left = put_back = 0
+    done = still = left = put_back = dismissed = 0
     _drop_orphan_notes(session)
     for sid, p in sorted(pending_deletions(session).items()):
+        if p.dismissed:
+            dismissed += 1  # a person set it aside: only their delete finishes it (R856 (2))
+            continue
         if p.reason == "put_back":
             put_back += 1
             continue
@@ -740,7 +784,35 @@ def finish_pending(session: Any, *, key: str | None = None) -> dict[str, int]:
             done += 1
         except SourceDeletePending:
             still += 1
-    return {"finished": done, "pending": still, "other_copy": left, "put_back": put_back}
+    return {"finished": done, "pending": still, "other_copy": left, "put_back": put_back, "dismissed": dismissed}
+
+
+def dismiss_pending(session: Any, source_id: int) -> bool:
+    """A person dismisses the prompt for a delete that is not this copy's own (R856 (2)). The intent stays: the source is
+    shown "partly deleted" with what remains, its articles stay out of search and every aggregate (the stored shifts still
+    belong to the counters), nothing is deleted and nothing is restored, and only the person's own delete finishes it.
+    Refused (False) for a delete this copy finishes by itself, and for a source with no intent."""
+    from src.database.models import DerivedMeta
+    from src.database.writer import connection_first, write_lock
+
+    connection_first(session)
+    with write_lock():
+        p = pending_deletions(session).get(int(source_id))
+        if p is None or p.reason not in ("other_copy", "put_back"):
+            session.rollback()
+            return False
+        row = session.get(DerivedMeta, _intent_key(source_id))
+        try:
+            rec = json.loads(row.value) if row is not None else None
+        except (TypeError, ValueError):
+            rec = None
+        if not isinstance(rec, dict):
+            session.rollback()
+            return False  # an unreadable intent is left exactly as it is; a person's delete starts it over
+        rec["dismissed"] = True
+        row.value = json.dumps(rec)
+        session.commit()
+    return True
 
 
 def _has_intents(session: Any) -> bool:
