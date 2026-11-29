@@ -12,6 +12,7 @@ articles AND that the copy's index lists exactly the articles left.
 
 from __future__ import annotations
 
+import re
 import sqlite3
 from datetime import UTC, datetime
 
@@ -129,6 +130,9 @@ def test_the_left_articles_are_still_found_by_the_copy_index(tmp_path):
 
 
 
+_ON = re.compile(r"^\s*PRAGMA\s+(main\.)?trusted_schema\s*=\s*['\"]?(on|1|true|yes)['\"]?\s*;?\s*$", re.IGNORECASE)
+
+
 def _traced_open(monkeypatch):
     """Record every statement the filter's own connection runs (the trace sees each one as SQLite runs it)."""
     from src.backup import staged_key
@@ -163,7 +167,7 @@ def test_a_foreign_trigger_calling_the_search_function_is_refused_before_trusted
     seen = _traced_open(monkeypatch)
     with pytest.raises(StagedSchemaRefused):
         _drop_newsletter_articles(path)
-    assert not any(s.strip().upper() == "PRAGMA TRUSTED_SCHEMA = ON" for s in seen), seen
+    assert not any(_ON.match(s) for s in seen), seen
     assert not any(s.lstrip().upper().startswith("DELETE") for s in seen), seen
     con = sqlite3.connect(str(path))
     try:
@@ -174,20 +178,28 @@ def test_a_foreign_trigger_calling_the_search_function_is_refused_before_trusted
 
 
 def test_the_export_path_turns_trusted_schema_on_right_after_the_schema_check(tmp_path, monkeypatch):
-    """On the export's own connection, the statement after the schema check's reads is the trusted_schema switch, and
-    the deletes come after it."""
+    """On the export's own connection, the statement right after the schema check's last statement is the
+    trusted_schema switch, and the deletes come after it."""
+    from src.backup import staged_key
     from src.backup.artifact import _drop_newsletter_articles
 
     path = tmp_path / "corpus.db"
     _store(path)
     seen = _traced_open(monkeypatch)
+    real_check = staged_key.check_staged_schema
+    ends: list[int] = []
+
+    def _check(con, *a, **kw):
+        out = real_check(con, *a, **kw)
+        ends.append(len(seen))
+        return out
+
+    monkeypatch.setattr(staged_key, "check_staged_schema", _check)
     assert _drop_newsletter_articles(path) == 3
-    on = [i for i, s in enumerate(seen) if s.strip().upper() == "PRAGMA TRUSTED_SCHEMA = ON"]
-    assert len(on) == 1
+    on = [i for i, s in enumerate(seen) if _ON.match(s)]
+    assert ends and on == [ends[0]], (ends, seen[: ends[0] + 2] if ends else seen)
     first_delete = next(i for i, s in enumerate(seen) if s.lstrip().upper().startswith("DELETE"))
     assert on[0] < first_delete
-    master = [i for i, s in enumerate(seen) if "sqlite_master" in s and i < on[0]]
-    assert master, "the schema check read the schema before the switch"
 
 
 def test_only_the_export_path_switches_trusted_schema_on():
@@ -203,3 +215,18 @@ def test_only_the_export_path_switches_trusted_schema_on():
     k = next(i for i, ln in enumerate(lines) if "trusted_schema = ON" in ln)
     assert lines[k - 2].startswith("check_staged_schema(con)")
     assert lines[k - 1] == "if not foreign:"
+
+
+def test_no_import_or_restore_module_turns_trusted_schema_on():
+    """Repo-wide: only the export filter and the segment writer (which checks the exact schema it made) turn it on.
+    Any other module doing so, the import, restore, merge and staged-copy code among them, fails here."""
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1] / "src"
+    pat = re.compile(r"trusted_schema\s*=\s*['\"]?(on|1|true|yes)\b", re.IGNORECASE)
+    hits = {}
+    for f in sorted(root.rglob("*.py")):
+        n = len(pat.findall(f.read_text(encoding="utf-8")))
+        if n:
+            hits[f.relative_to(root).as_posix()] = n
+    assert hits == {"backup/artifact.py": 1, "database/segment_write.py": 2}, hits
