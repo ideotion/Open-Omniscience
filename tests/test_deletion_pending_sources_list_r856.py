@@ -216,3 +216,22 @@ def test_a_non_canonical_intent_key_names_no_source(data, session, shared):
     assert [r[0] for r in session.execute(qs.deleting_sources_select())] == []
     assert shared.execute(qs._DELETING_SOURCES_SQL).fetchall() == []
     assert 8 not in segment_delete.pending_deletions(session)
+
+
+def test_open_intents_lists_each_open_delete_for_a_backup_and_writes_nothing(data, session, shared, monkeypatch):
+    """R871 (stage 7, R856 (3)): what a backup records as pending."""
+    _two_segments(shared)
+    assert segment_delete.open_intents(session) == []
+    r856._pending_7(monkeypatch, session)
+    session.expire_all()
+
+    def state():
+        return [tuple(r) for r in shared.execute("SELECT key, value FROM derived_meta ORDER BY key")]
+
+    before = state()
+    got = segment_delete.open_intents(session)
+    assert got == [{"source_id": 7, "readable": True, "dismissed": False, "counts": {"1": 3, "2": 2}}]
+    assert state() == before, "a read: nothing written"
+    shared.execute("UPDATE derived_meta SET value = 'not json' WHERE key = ?", (segment_delete.INTENT_PREFIX + "7",))
+    session.expire_all()
+    assert segment_delete.open_intents(session) == [{"source_id": 7, "readable": False, "dismissed": False, "counts": None}]

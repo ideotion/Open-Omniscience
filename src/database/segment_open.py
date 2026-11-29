@@ -124,6 +124,7 @@ REASONS = (
     "recovery_unavailable",  # a crash's journal is beside a file that cannot be read as it lies, and this system cannot
     #                          make the recovery copy (Windows, R855 (3)): the file and its journal are left untouched
     "unreadable",  # anything else: damaged, held by another program, I/O, or a page 1 that fails its check
+    "files_busy",  # R871: a backup, restore or encrypt is working on the segment files (:func:`exclusive_files`)
 )
 #: A diagnostic beside a reason, naming what failed and never why (R855 (2)): a page 1 that fails its check under the corpus
 #: key is a wrong key OR a damaged page, and nothing here can tell which, so neither is named.
@@ -144,9 +145,14 @@ class SegmentUnavailable(Exception):
 
 def require_writes() -> None:
     """Refuse unless :data:`SEGMENT_WRITES_ENABLED`: the first statement of every function that writes a segment file,
-    here and in ``segment_write``, so the one switch stays in this module (and stays False until R826's stages allow)."""
+    here and in ``segment_write``, so the one switch stays in this module (and stays False until R826's stages allow).
+    While :func:`frozen_files` is held (a backup reading the files) it waits until the hold ends: no segment file changes
+    under a backup's read."""
     if not SEGMENT_WRITES_ENABLED:
         raise SegmentError("segment files are not written by this build yet")
+    with _FROZEN_COND:
+        while _FROZEN_BY:
+            _FROZEN_COND.wait()
 
 
 def corpus_folder() -> Path:
@@ -310,10 +316,16 @@ def _shared_is_encrypted() -> bool | None:
     return None if main is None else is_encrypted_file(main)
 
 
-def open_segment(seg: Segment, *, key: str | None = None):
+def open_segment(seg: Segment, *, key: str | None = None, plaintext_pin: tuple[int, int] | None = None):
     """Open one registered segment for reading, checked as the module text says. Returns the connection (the caller
-    closes it) or raises :class:`SegmentUnavailable`. ``key`` defaults to the process passphrase."""
-    path, before, shared_encrypted = _prechecked(seg)
+    closes it) or raises :class:`SegmentUnavailable`. ``key`` defaults to the process passphrase.
+
+    ``plaintext_pin`` (R871, stage 8's resume only, through :func:`rewrite_segment`): a PLAINTEXT segment beside an
+    encrypted corpus is read, with every other check kept, only when the file at the name is the very file ``(device,
+    inode)`` names; without it such a file is refused ("encryption_differs"), the refusal that keeps a planted file out.
+    While :func:`exclusive_files` is held, only the thread holding it opens a segment ("files_busy" for any other)."""
+    _refuse_while_busy(seg)
+    path, before, shared_encrypted = _prechecked(seg, plaintext_pin=plaintext_pin)
     encrypted = bool(shared_encrypted)
     # A journal beside the file is either a live writer's (it holds the lock, and the read-only open below reads the last
     # committed state or waits) or a crash's: a HOT journal, which SQLite itself detects and refuses to roll back through a
@@ -326,6 +338,8 @@ def open_segment(seg: Segment, *, key: str | None = None):
         # Rolling a journal back writes the file, and this build writes no segment (the switch stays off): such a
         # segment is unreadable here, and its file and journal are left exactly as they are.
         raise SegmentUnavailable(seg.seg_no, "unreadable")
+    if _FROZEN_BY:
+        raise SegmentUnavailable(seg.seg_no, "files_busy")  # R871: a backup is reading the files; a rollback is a write
     journal = _journal_identity(path)
     if journal is None:
         raise SegmentUnavailable(seg.seg_no, "unreadable")
@@ -395,10 +409,12 @@ def _open_and_check(seg: Segment, path: Path, before: tuple[int, int], key: str 
     return con
 
 
-def _prechecked(seg: Segment) -> tuple[Path, tuple[int, int], bool]:
+def _prechecked(seg: Segment, *, plaintext_pin: tuple[int, int] | None = None) -> tuple[Path, tuple[int, int], bool]:
     """Everything checked before any driver sees the file: the name, a regular single-named file in the corpus folder,
     plain sidecars, the header's encryption and journal mode against the shared file's. Returns (path, identity,
-    shared_encrypted) or raises :class:`SegmentUnavailable`."""
+    shared_encrypted) or raises :class:`SegmentUnavailable`. With ``plaintext_pin`` (see :func:`open_segment`) a plaintext
+    file whose identity is the pin is accepted beside an encrypted corpus, and the third value is False: the encryption
+    every later check expects is the file's."""
     if seg.implicit or seg.file_name is None or seg.seg_no < 1:
         raise SegmentError("segment 0 is the shared file itself; it is not opened here")
     if SEGMENT_NAME_RE.match(seg.file_name) is None:
@@ -420,6 +436,8 @@ def _prechecked(seg: Segment) -> tuple[Path, tuple[int, int], bool]:
     if on_disk is None:
         raise SegmentUnavailable(seg.seg_no, "not_a_segment_file")
     shared_encrypted = _shared_is_encrypted()
+    if plaintext_pin is not None and on_disk is False and shared_encrypted is True and tuple(plaintext_pin) == before:
+        return path, before, False
     if shared_encrypted is None or on_disk != shared_encrypted:
         raise SegmentUnavailable(seg.seg_no, "encryption_differs")
     return path, before, shared_encrypted
@@ -864,7 +882,14 @@ def _roll_back_journal(
 
 
 def _checked_connect(
-    seg: Segment, path: Path, key: str | None, shared_encrypted: bool, *, read_only: bool, immutable: bool = False
+    seg: Segment,
+    path: Path,
+    key: str | None,
+    shared_encrypted: bool,
+    *,
+    read_only: bool,
+    immutable: bool = False,
+    sqlcipher_host: bool = False,
 ):
     """The factory's open of a prechecked segment, its failures named with the fixed reasons."""
     from src.database.connect import (
@@ -883,6 +908,7 @@ def _checked_connect(
             existing_no_follow=not read_only,  # a read-write open never creates the file and never follows a link (3b)
             check_same_thread=False,
             cipher_page_size=SEGMENT_PAGE_SIZE,
+            sqlcipher_host=sqlcipher_host,
         )
     except StoreHeldError:
         raise SegmentUnavailable(seg.seg_no, "in_use") from None
@@ -1354,6 +1380,8 @@ def current_set() -> SegmentSet | None:
 def current_status() -> dict:
     """The live set's :meth:`SegmentSet.status`; :data:`REGISTRY_UNREADABLE` when the last start could not read the
     registry; an empty set's (``total`` 0) when none is registered or nothing was started."""
+    if _FILES_LOCK.locked():
+        return dict(FILES_BUSY_STATUS)
     with _CURRENT_LOCK:
         cur, unread = _CURRENT, _REGISTRY_UNREAD
     if cur is None:
@@ -1368,10 +1396,16 @@ def start_background_open(shared_con_factory: Any = None) -> SegmentSet | None:
     global _CURRENT, _REGISTRY_UNREAD
     if shared_con_factory is None and not _shared_is_sqlite():
         return None  # segments are SQLite files beside a SQLite corpus; another backend has none
+    if _FILES_LOCK.locked():
+        return None  # R871: the files are being backed up, restored or encrypted; the holder reopens them when it is done
     try:
         sweep_recovery_leftovers()  # R854 (5): a copy a crash left is removed, never used; makes nothing when none is there
     except Exception as exc:  # noqa: BLE001 - a leftover that cannot be removed now is tried again at the next unlock
         log_failure(_LOG, "the corpus recovery folder could not be swept", exc, level=logging.DEBUG)
+    try:
+        sweep_rewrite_leftovers()  # R871: a rewrite a crash interrupted, removed while the segment's own file is in place
+    except Exception as exc:  # noqa: BLE001 - tried again at the next unlock
+        log_failure(_LOG, "an interrupted segment rewrite could not be removed", exc, level=logging.DEBUG)
     with _CURRENT_LOCK:
         epoch = _EPOCH
     try:
@@ -1414,6 +1448,432 @@ def close_all() -> None:
         _FAILED_RECOVERIES.clear()
     if old is not None:
         old.close()
+
+
+# --- R871 (stages 7 and 8): the segment files worked on as files -----------------------------------------------------
+
+#: R872 (amended): the ONLY names besides ``seg-<n>.db`` (and its ``-wal``/``-shm``/``-journal``) and the R854 ``recovery``
+#: folder that the corpus folder ever holds, defined here once and imported by the erase, the uninstall, the recovery and the
+#: backup. A rewrite in progress (``.rw-``, with the journal SQLite keeps beside it while the copy is written) is a segment's
+#: whole content under the corpus key or under the key it is being moved to; a retired file (``.old-``) is the segment as it
+#: was before an encrypt, so possibly PLAINTEXT, which the erase overwrites in full and words "overwritten" (R815).
+REWRITE_RE = re.compile(r"\A(seg-[1-9][0-9]{0,3}\.db)\.rw-[0-9a-f]{16}(-journal)?\Z")
+RETIRED_RE = re.compile(r"\A(seg-[1-9][0-9]{0,3}\.db)\.old-[0-9a-f]{16}\Z")
+LEFTOVER_PATTERNS: tuple[re.Pattern[str], ...] = (REWRITE_RE, RETIRED_RE)
+
+#: R871: the threads holding :func:`frozen_files` (a backup's read); every segment write waits while any does.
+_FROZEN_COND = threading.Condition()
+_FROZEN_BY: list[int] = []
+
+
+@contextlib.contextmanager
+def frozen_files():
+    """R871 (stage 7): no segment file of this process changes while this is held. Every write waits at
+    :func:`require_writes` (writer transactions, a bulk load and its seal, a delete's steps, a rewrite and a replace), and a
+    hot journal is not rolled back ("files_busy"); readers keep their connections, so search goes on. A backup holds it
+    inside the app's write gate, so each registered file it reads is a complete committed image. Reentrant across threads
+    (each hold counts); never held while writing a segment, which would wait forever."""
+    me = threading.get_ident()
+    with _FROZEN_COND:
+        _FROZEN_BY.append(me)
+    try:
+        yield
+    finally:
+        with _FROZEN_COND:
+            _FROZEN_BY.remove(me)
+            _FROZEN_COND.notify_all()
+
+
+#: Held while the segment files are worked on as files (a restore, an encrypt or decrypt).
+_FILES_LOCK = threading.Lock()
+_FILES_OWNER: int | None = None
+
+#: What the status says while :func:`exclusive_files` is held: how many segments are open is not known (R775), never 0.
+FILES_BUSY_STATUS: dict[str, Any] = {"total": None, "opened": None, "opening": False, "unavailable": [], "paused": "file_work"}
+
+
+def _refuse_while_busy(seg: Segment) -> None:
+    if _FILES_LOCK.locked() and threading.get_ident() != _FILES_OWNER:
+        raise SegmentUnavailable(seg.seg_no, "files_busy")
+
+
+def _require_exclusive() -> None:
+    if not (_FILES_LOCK.locked() and threading.get_ident() == _FILES_OWNER):
+        raise SegmentError("the segment files are worked on only inside exclusive_files()")
+
+
+@contextlib.contextmanager
+def exclusive_files(*, reopen: bool = True):
+    """R871: the segment files, held for this thread alone while they are worked on as files. Every segment connection of
+    this process is closed (:func:`close_all`, which interrupts readers and waits for them), no new one opens on another
+    thread ("files_busy"), the background opener does not start, and the status says "paused for file work". On leaving,
+    the opener starts again in the background unless ``reopen`` is False. Refused, never waited for, while another thread
+    holds it. Within this process only: another process is kept out by the corpus lease, which the caller holds."""
+    global _FILES_OWNER
+    if not _FILES_LOCK.acquire(blocking=False):
+        raise SegmentError("another operation is working on the segment files")
+    _FILES_OWNER = threading.get_ident()
+    try:
+        close_all()
+        yield
+    finally:
+        _FILES_OWNER = None
+        _FILES_LOCK.release()
+        if reopen:
+            try:
+                start_background_open()
+            except Exception as exc:  # noqa: BLE001 - the next unlock opens them; the status says what it found
+                log_failure(_LOG, "the corpus segments could not be reopened", exc, level=logging.DEBUG)
+
+
+@dataclass(frozen=True)
+class Rewritten:
+    """A segment's whole content in a new file beside it, checked (:func:`rewrite_segment`), not yet in its place."""
+
+    seg: Segment
+    path: Path  # corpus/seg-<n>.db.rw-<16 hex>
+    ident: tuple[int, int]  # the new file's (device, inode)
+    encrypted: bool
+    source_ident: tuple[int, int]  # the (device, inode) of the segment file the copy was read from
+
+
+def _table_counts(con: Any) -> dict[str, int]:
+    """Rows in every table of the file that is not virtual and not SQLite's own (the search indexes' shadow tables count)."""
+    rows = con.execute(
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' "
+        "AND coalesce(sql, '') NOT LIKE 'CREATE VIRTUAL%' ORDER BY name"
+    ).fetchall()
+    out = {}
+    for (name,) in rows:
+        quoted = '"' + str(name).replace('"', '""') + '"'
+        out[str(name)] = int(con.execute(f"SELECT count(*) FROM {quoted}").fetchone()[0])  # noqa: S608 - a name the file holds, quoted
+    return out
+
+
+def _folder_fd(folder: Path) -> int | None:
+    if not (os.rename in os.supports_dir_fd and os.lstat in os.supports_dir_fd and hasattr(os, "O_DIRECTORY")):
+        return None
+    return os.open(folder, os.O_RDONLY | os.O_DIRECTORY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0))
+
+
+def _plain_at(name: str, dfd: int | None, folder: Path) -> tuple[int, int] | None:
+    """(device, inode) of the regular, single-named file at ``name`` in the corpus folder (through its descriptor where
+    there is one), else None."""
+    try:
+        st = os.lstat(name, dir_fd=dfd) if dfd is not None else os.lstat(folder / name)
+    except OSError:
+        return None
+    if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1:
+        return None
+    return (st.st_dev, st.st_ino)
+
+
+def _take_rewrite_name(seg: Segment) -> tuple[Path, tuple[int, int]]:
+    """A new, empty ``seg-<n>.db.rw-<16 hex>`` in the corpus folder, made O_EXCL|O_NOFOLLOW at 0600; its (device, inode)."""
+    import secrets
+
+    from src.paths import refuse_if_erased
+
+    folder = corpus_folder()
+    refuse_if_erased(folder)
+    st = os.lstat(folder)
+    if not stat.S_ISDIR(st.st_mode):
+        raise SegmentError("the corpus folder is not a folder")
+    name = f"{seg.file_name}.rw-{secrets.token_hex(8)}"
+    assert REWRITE_RE.match(name), name
+    path = folder / name
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
+    fd = os.open(path, flags, 0o600)
+    try:
+        made = os.fstat(fd)
+    finally:
+        os.close(fd)
+    return path, (made.st_dev, made.st_ino)
+
+
+def _sqlcipher_host(seg: Segment, path: Path, before: tuple[int, int]) -> Any:
+    """The plaintext segment ``before`` names, opened read-only through the encrypting driver (keyless), so it can export
+    into an encrypted file; checked again (same file, rollback-journal mode, plaintext header, schema, identity)."""
+    con = _checked_connect(seg, path, None, False, read_only=True, sqlcipher_host=True)
+    try:
+        if _identity_of_name(path) != before:
+            raise SegmentUnavailable(seg.seg_no, "changed_while_opening")
+        header = _header_of(path, before)
+        if header is None or _header_encrypted(header) is not False:
+            raise SegmentUnavailable(seg.seg_no, "encryption_differs")
+        mode = con.execute("PRAGMA journal_mode").fetchone()
+        if mode is None or str(mode[0]).lower() != "delete":
+            raise SegmentUnavailable(seg.seg_no, "not_a_segment_file")
+        harden(con, closed=True)
+        if not check_schema(con) or segment_identity(con) != (seg.seg_no, seg.id_lo, seg.id_hi):
+            raise SegmentUnavailable(seg.seg_no, "schema")
+    except BaseException:
+        con.close()
+        raise
+    return con
+
+
+def rewrite_segment(
+    seg: Segment, *, key_from: str | None = None, key_to: str | None, plaintext_pin: tuple[int, int] | None = None
+) -> Rewritten:
+    """R871: the whole content of registered segment ``seg`` copied into a NEW file beside it, under ``key_to`` (None: a
+    plaintext copy, for a decrypt). Only inside :func:`exclusive_files`, and refused unless :data:`SEGMENT_WRITES_ENABLED`.
+
+    The source is opened with every reader check (:func:`open_segment`, ``key_from``; ``plaintext_pin`` for a plaintext file
+    beside an encrypted corpus, stage 8's resume). The copy is ``sqlcipher_export`` from that checked connection into
+    ``seg-<n>.db.rw-<16 hex>``, made by this call O_EXCL|O_NOFOLLOW at 0600 (an encrypted copy gets SQLCipher's fresh random
+    salt and the segment page size); temporary storage is memory only on both sides (R825). Before it is returned the copy
+    is read back under ``key_to`` and must show: the expected encryption, rollback-journal mode, the exact schema, the same
+    identity and counters, ``quick_check`` ok and the same row count in every table. The source file is never written. Any
+    failure removes the new file (only while its name still leads to it) and raises. The caller puts it in place with
+    :func:`replace_segment`."""
+    from src.database.connect import _export, _is_sqlcipher_conn, sqlite_opening
+
+    require_writes()
+    _require_exclusive()
+    if seg.implicit or seg.file_name is None or SEGMENT_NAME_RE.match(seg.file_name) is None:
+        raise SegmentError("only a registered segment file is rewritten")
+    src = open_segment(seg, key=key_from, plaintext_pin=plaintext_pin)
+    path = corpus_folder() / seg.file_name
+    before = _identity_of_name(path)
+    try:
+        if before is None:
+            raise SegmentUnavailable(seg.seg_no, "changed_while_opening")
+        if not _is_sqlcipher_conn(src):
+            if key_to is None:
+                raise SegmentError("a plaintext segment is not rewritten as plaintext")
+            src.close()
+            src = _sqlcipher_host(seg, path, before)
+        counts = _table_counts(src)
+        ident0, counters0 = segment_identity(src), segment_counters(src)
+        dest, dest_ident = _take_rewrite_name(seg)
+        folder = dest.parent
+        try:
+            if _identity_of_name(dest) != dest_ident:
+                raise SegmentError("the rewrite's name led to another file; nothing was written")
+            with sqlite_opening():  # R789: an ATTACH opens a file the audit hook does not see
+                src.execute("ATTACH DATABASE ? AS rw KEY ?", (str(dest), key_to if key_to is not None else ""))
+            try:
+                if key_to is not None:
+                    src.execute(f"PRAGMA rw.cipher_page_size = {int(SEGMENT_PAGE_SIZE)}")
+                src.execute("PRAGMA rw.journal_mode = DELETE")
+                _export(src, "rw")
+            finally:
+                src.execute("DETACH DATABASE rw")
+            if _identity_of_name(path) != before or _identity_of_name(dest) != dest_ident:
+                raise SegmentError("a segment file or its rewrite changed during the copy; the rewrite was removed")
+            _verify_rewrite(seg, dest, dest_ident, key_to, counts, ident0, counters0)
+        except BaseException:
+            if not _remove_failed_create(folder, dest.name, dest_ident):
+                _LOG.warning("a failed segment rewrite could not be removed; it is removed at the next unlock")
+            raise
+    finally:
+        src.close()
+    return Rewritten(seg=seg, path=dest, ident=dest_ident, encrypted=key_to is not None, source_ident=before)
+
+
+def open_staged_segment(path: Path | str, identity: tuple[int, int, int], *, key: str | None, encrypted: bool):
+    """R871 (stage 7): a segment file OUTSIDE the corpus folder (a restore's staging), opened read-only with the reader's
+    checks, against the identity ``(seg_no, id_lo, id_hi)`` a backup's manifest names rather than a registry row: a
+    regular single-named file in a real folder, plain sidecars, its header's encryption read through the handle equal to
+    ``encrypted``, the keyed open, then the same file still, rollback-journal mode, the driver ``encrypted`` asks for, the
+    hardening, the exact schema and that identity. Returns the connection (the caller closes it) or raises
+    :class:`SegmentUnavailable`."""
+    from src.database.connect import _is_sqlcipher_conn
+
+    p = Path(path)
+    seg_no, id_lo, id_hi = identity
+    seg = Segment(seg_no=int(seg_no), file_name=None, state="closed", id_lo=int(id_lo), id_hi=id_hi)
+
+    def plain_file() -> tuple[int, int] | None:
+        try:
+            fst = os.lstat(p.parent)
+            st = os.lstat(p)
+        except OSError:
+            return None
+        if not stat.S_ISDIR(fst.st_mode) or not stat.S_ISREG(st.st_mode) or st.st_nlink != 1:
+            return None
+        return (st.st_dev, st.st_ino)
+
+    before = plain_file()
+    if before is None or not _sidecars_are_plain(p):
+        raise SegmentUnavailable(seg.seg_no, "not_a_segment_file")
+    header = _header_of(p, before)
+    if header is None:
+        raise SegmentUnavailable(seg.seg_no, "changed_while_opening")
+    on_disk = _header_encrypted(header)
+    if on_disk is None:
+        raise SegmentUnavailable(seg.seg_no, "not_a_segment_file")
+    if on_disk != bool(encrypted):
+        raise SegmentUnavailable(seg.seg_no, "encryption_differs")
+    absent_before = _absent_sidecars(p)
+    con = _checked_connect(seg, p, key, bool(encrypted), read_only=True)
+    try:
+        if plain_file() != before:
+            raise SegmentUnavailable(seg.seg_no, "changed_while_opening")
+        mode = con.execute("PRAGMA journal_mode").fetchone()
+        if mode is None or str(mode[0]).lower() != "delete":
+            raise SegmentUnavailable(seg.seg_no, "not_a_segment_file")
+        if _is_sqlcipher_conn(con) != bool(encrypted):
+            raise SegmentUnavailable(seg.seg_no, "encryption_differs")
+        harden(con, closed=True)
+        if not check_schema(con):
+            raise SegmentUnavailable(seg.seg_no, "schema")
+        if segment_identity(con) != (seg.seg_no, seg.id_lo, seg.id_hi) or segment_counters(con) is None:
+            raise SegmentUnavailable(seg.seg_no, "identity")
+    except SegmentUnavailable:
+        con.close()
+        _remove_sidecars_made(p, absent_before)
+        raise
+    except Exception as exc:  # noqa: BLE001 - damaged or held: one fixed reason, the text in the debug log
+        con.close()
+        _remove_sidecars_made(p, absent_before)
+        log_failure(_LOG, "a staged corpus segment could not be checked", exc, level=logging.DEBUG)
+        raise SegmentUnavailable(seg.seg_no, _held_or_unreadable(exc)) from None
+    return con
+
+
+def _verify_rewrite(
+    seg: Segment, dest: Path, ident: tuple[int, int], key: str | None, counts: dict, ident0: Any, counters0: Any
+) -> None:
+    from src.database.connect import _is_sqlcipher_conn
+
+    want_encrypted = key is not None
+    header = _header_of(dest, ident)
+    if header is None or _header_encrypted(header) is not want_encrypted:
+        raise SegmentError("the rewritten segment is not encrypted as asked; it was removed")
+    con = _checked_connect(seg, dest, key, want_encrypted, read_only=True)
+    try:
+        if _identity_of_name(dest) != ident or _is_sqlcipher_conn(con) != want_encrypted:
+            raise SegmentError("the rewritten segment changed while it was checked; it was removed")
+        mode = con.execute("PRAGMA journal_mode").fetchone()
+        if mode is None or str(mode[0]).lower() != "delete":
+            raise SegmentError("the rewritten segment is not in rollback-journal mode; it was removed")
+        harden(con, closed=True)
+        ok = con.execute("PRAGMA quick_check").fetchall()
+        if ok != [("ok",)]:
+            raise SegmentError("the rewritten segment failed its integrity check; it was removed")
+        if not check_schema(con):
+            raise SegmentError("the rewritten segment's schema differs; it was removed")
+        if segment_identity(con) != ident0 or segment_counters(con) != counters0:
+            raise SegmentError("the rewritten segment's identity differs; it was removed")
+        if _table_counts(con) != counts:
+            raise SegmentError("the rewritten segment's row counts differ; it was removed")
+    finally:
+        con.close()
+
+
+def replace_segment(rw: Rewritten, *, key: str | None = None, retire: bool = False) -> str | None:
+    """R871: put a checked rewrite in its segment's place, inside :func:`exclusive_files`. Both names must still lead to
+    the files :func:`rewrite_segment` read and made (refused otherwise, nothing moved).
+
+    ``retire=False`` (a rekey or a decrypt): the rewrite is renamed over the segment's name in one step. ``retire=True`` (an
+    encrypt, R872 (3)): the segment's file is first renamed to ``seg-<n>.db.old-<16 hex>`` and the folder synced, then the
+    rewrite renamed to ``seg-<n>.db`` and the folder synced again, so the old file has one name at all times and is never
+    unlinked here: the caller overwrites it in full after its own keyed reopen (R872 (4)), and the unlock sweep never
+    touches a ``.old-`` name. Returns that name, or None. Then the at-rest entry of the old file goes and, for an encrypted
+    rewrite, the new file is named in the record while a keyed read of it is open (R872 (5), R828)."""
+    import secrets
+
+    from src.database.at_rest_state import forget_segment
+
+    require_writes()
+    _require_exclusive()
+    folder = corpus_folder()
+    name = rw.seg.file_name
+    assert name is not None
+    dfd = _folder_fd(folder)
+    try:
+        if _plain_at(name, dfd, folder) != rw.source_ident or _plain_at(rw.path.name, dfd, folder) != rw.ident:
+            raise SegmentError("the segment or its rewrite changed since the rewrite; nothing was replaced")
+        retired = None
+        if retire:
+            retired = f"{name}.old-{secrets.token_hex(8)}"
+            assert RETIRED_RE.match(retired), retired
+            if _plain_at(retired, dfd, folder) is not None or os.path.lexists(folder / retired):
+                raise SegmentError("a file already has the retired name; nothing was replaced")
+            _rename(name, retired, dfd, folder)
+            _sync_folder(dfd, folder)
+            _rename(rw.path.name, name, dfd, folder)
+        else:
+            _replace(rw.path.name, name, dfd, folder)
+        _sync_folder(dfd, folder)
+    finally:
+        if dfd is not None:
+            os.close(dfd)
+    path = folder / name
+    forget_segment(path)
+    if rw.encrypted:
+        record_keyed(rw.seg, path, key)
+    return retired
+
+
+def _rename(old: str, new: str, dfd: int | None, folder: Path) -> None:
+    if os.path.lexists(folder / new):
+        raise SegmentError("a file already has the name a segment is moved to; nothing was moved")
+    if dfd is not None:
+        os.rename(old, new, src_dir_fd=dfd, dst_dir_fd=dfd)
+    else:
+        os.rename(folder / old, folder / new)
+
+
+def _replace(old: str, new: str, dfd: int | None, folder: Path) -> None:
+    if dfd is not None:
+        os.replace(old, new, src_dir_fd=dfd, dst_dir_fd=dfd)
+    else:
+        os.replace(folder / old, folder / new)
+
+
+def _sync_folder(dfd: int | None, folder: Path) -> None:
+    if dfd is not None:
+        os.fsync(dfd)
+        return
+    if os.name == "posix":
+        fd = os.open(folder, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+
+
+def sweep_rewrite_leftovers() -> int:
+    """R871: a ``seg-<n>.db.rw-<16 hex>`` (and its ``-journal``) that an interrupted rewrite left, removed at unlock, but only
+    while ``seg-<n>.db`` itself is a regular single-named file: with no file at the segment's name, a crash fell between an
+    encrypt's two renames, and the rewrite is the stage 8 recovery's to use. A ``.old-`` name is never touched here (the
+    encrypt's recovery overwrites it in full). Not while :func:`exclusive_files` is held. Makes nothing; returns how many
+    files were removed."""
+    if _FILES_LOCK.locked():
+        return 0
+    folder = corpus_folder()
+    try:
+        fst = os.lstat(folder)
+    except OSError:
+        return 0
+    if not stat.S_ISDIR(fst.st_mode):
+        return 0
+    try:
+        dfd = _folder_fd(folder)
+    except OSError:
+        return 0
+    removed = 0
+    try:
+        names = os.listdir(dfd) if dfd is not None and os.listdir in os.supports_fd else os.listdir(folder)
+        for n in sorted(names):
+            m = REWRITE_RE.match(n)
+            if m is None or _plain_at(m.group(1), dfd, folder) is None or _plain_at(n, dfd, folder) is None:
+                continue
+            with contextlib.suppress(OSError):
+                if dfd is not None:
+                    os.unlink(n, dir_fd=dfd)
+                else:
+                    os.unlink(folder / n)
+                removed += 1
+    except OSError:
+        pass
+    finally:
+        if dfd is not None:
+            os.close(dfd)
+    return removed
 
 
 class _PooledShared:

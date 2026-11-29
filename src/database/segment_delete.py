@@ -567,6 +567,19 @@ def _note_unavailable(
 # --- the delete -----------------------------------------------------------------------------------------------------------
 
 
+def open_intents(session: Any) -> list[dict[str, Any]]:
+    """R871 (stage 7, R856 (3)): every open source-delete intent, read-only, for a backup to record as pending: the source,
+    whether the intent could be read, whether a person dismissed it, and the per-segment counts it recorded (None when not
+    readable). Writes nothing."""
+    out = []
+    for sid, p in sorted(pending_deletions(session).items()):
+        rec = read_intent(session, sid) if p.readable else None
+        counts = rec.get("counts") if isinstance(rec, dict) else None
+        out.append({"source_id": sid, "readable": bool(p.readable), "dismissed": bool(p.dismissed),
+                    "counts": dict(counts) if isinstance(counts, dict) else None})
+    return out
+
+
 def delete_source_everywhere(
     session: Any, source_id: int, *, key: str | None = None, adopt: bool = False, shared_only: Any = None
 ) -> bool:
