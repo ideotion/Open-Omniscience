@@ -5229,7 +5229,7 @@
         // right-to-left line cannot reorder it (R835), and the caveat never says "encrypted" or "destroyed" in advance.
         const tfp = (window.OOI18N && OOI18N.tf) ? OOI18N.tf : ((tpl, v) => tpl.replace(/\{(\w+)\}/g, (_m, k) => v[k]));
         const withPath = (key, path) => esc(tfp(key, { path: "\u0000" })).replace("\u0000",
-          `<bdi translate="no" dir="ltr"><code>${esc(String(path || ""))}</code></bdi>`);
+          () => `<bdi translate="no" dir="ltr"><code>${esc(String(path || ""))}</code></bdi>`);  // a function: "$&" in a folder name stays text
         const nL = (p.launchers || []).length;
         const lines = [
           esc(p.venv ? t("Will remove the virtualenv.") : t("No virtualenv found.")),

@@ -121,7 +121,8 @@ def test_every_shown_sentence_is_translated_in_every_language():
     from pathlib import Path
 
     keys = [U.NOTE_NOTHING_TO_REMOVE, U.NOTE_STOP, U.NOTE_STOP_AND_FOLDER, U.NOTE_DATA_WILL_BE_OVERWRITTEN,
-            U.NOTE_DATA_ERASED_EARLIER, U.NOTE_DATA_KEPT, U.NOTE_LOG_PATH, U.OVERWRITE_LIMIT_PLAINTEXT, U.OVERWRITE_LIMIT_KEYED]
+            U.NOTE_DATA_ERASED_EARLIER, U.NOTE_DATA_KEPT, U.NOTE_LOG_PATH, U.OVERWRITE_LIMIT_PLAINTEXT, U.OVERWRITE_LIMIT_KEYED,
+            U.OVERWRITE_LIMIT_DATA_FOLDER]
     root = Path(__file__).resolve().parents[1]
     for p in sorted((root / "src" / "static" / "locales").glob("*.json")):
         d = json.loads(p.read_text(encoding="utf-8"))
@@ -142,6 +143,30 @@ def test_the_preview_endpoint_carries_the_keyed_limit(monkeypatch):
     from src.api import safety
 
     monkeypatch.setattr("src.safety.uninstall.plan_uninstall", lambda **_: {"wipe_data_dir": "/x", "audit_log": "/l"})
-    monkeypatch.setattr("src.safety.uninstall._overwrite_note", lambda: U.OVERWRITE_LIMIT_KEYED)
+    monkeypatch.setattr("src.safety.uninstall._overwrite_note", lambda wipe_dir=None: U.OVERWRITE_LIMIT_KEYED)
     out = safety.uninstall_plan(mode="secure")
     assert out["overwrite_limit_parts"] == [{"i18n": U.OVERWRITE_LIMIT_KEYED}]
+
+
+@pytest.mark.parametrize("case", ["outside", "missing", "none"])
+def test_no_local_main_database_gets_the_data_folder_wording(monkeypatch, tmp_path, case):
+    """Second security read: a non-SQLite backend, a missing file or a database outside the wiped folder never reads as the
+    corpus or its key being overwritten."""
+    wipe = tmp_path / "data"
+    wipe.mkdir()
+    db = {"outside": tmp_path / "elsewhere.db", "missing": wipe / "gone.db", "none": None}[case]
+    if case == "outside":
+        db.write_bytes(bytes(range(16)) + b"\0" * 4096)
+    monkeypatch.setattr("src.api.unlock.main_db_path", lambda **_: db)
+    assert U._overwrite_note(wipe) == U.OVERWRITE_LIMIT_DATA_FOLDER
+
+
+def test_a_database_inside_the_wiped_folder_is_named(monkeypatch, tmp_path):
+    wipe = tmp_path / "data"
+    wipe.mkdir()
+    db = wipe / "open_omniscience.db"
+    db.write_bytes(b"SQLite format 3\0" + b"\0" * 4096)
+    monkeypatch.setattr("src.api.unlock.main_db_path", lambda **_: db)
+    assert U._overwrite_note(wipe) == U.OVERWRITE_LIMIT_PLAINTEXT
+    db.write_bytes(bytes(range(16)) + b"\0" * 4096)
+    assert U._overwrite_note(wipe) == U.OVERWRITE_LIMIT_KEYED

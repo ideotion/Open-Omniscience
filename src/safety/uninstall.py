@@ -1011,33 +1011,44 @@ OVERWRITE_LIMIT_PLAINTEXT = (
     "Your corpus is stored unencrypted, so its files will be overwritten in place and deleted once the app has stopped. "
     "Overwriting in place cannot guarantee erasure on SSD/flash or copy-on-write disks: a copy may survive there. For a "
     "guaranteed wipe, use full-disk encryption (LUKS/Qubes/Tails) and destroy its key.")
+OVERWRITE_LIMIT_DATA_FOLDER = (
+    "Once the app has stopped, the files in your data folder will be overwritten in place and deleted. Overwriting in place "
+    "cannot guarantee erasure on SSD/flash or copy-on-write disks. For a guaranteed wipe, use full-disk encryption "
+    "(LUKS/Qubes/Tails) and destroy its key.")
 OVERWRITE_LIMIT_KEYED = (
     "Once the app has stopped, the corpus's key material will be overwritten first, then its files overwritten in place and "
     "deleted. Overwriting in place cannot guarantee erasure on SSD/flash or copy-on-write disks. For a guaranteed wipe, use "
     "full-disk encryption (LUKS/Qubes/Tails) and destroy its key.")
 
 
-def _overwrite_note() -> str:
+def _overwrite_note(wipe_dir: str | Path | None = None) -> str:
     """R861 (e), row 499: the honest limit, worded for the moment the erase is SCHEDULED (the watcher runs it after this process
     has gone), so nothing here says "destroyed" before it happened. "Encrypted" needs the R820/R821 evidence, which a header
     read is not (only a keyed open is), so this never says the corpus was encrypted: a plaintext main database (a positive
-    header read) is worded "overwritten" (R815), and anything else says only what will be done."""
-    plaintext = False
+    header read) is worded "overwritten" (R815). The corpus is named only when its main database is a file INSIDE the folder
+    the erase wipes (``wipe_dir``): a non-SQLite backend, a missing or empty file, a file elsewhere or no reading at all gets the
+    neutral wording about the data folder, which claims nothing about the corpus or its key."""
+    state = None
     try:
         from src.api.unlock import main_db_path
         from src.database.connect import is_encrypted_file
 
         db = main_db_path()
-        plaintext = db is not None and is_encrypted_file(db) is False
+        inside = db is not None and (wipe_dir is None or Path(db).resolve().is_relative_to(Path(wipe_dir).resolve()))
+        state = is_encrypted_file(db) if (db is not None and inside) else None
     except Exception:  # noqa: BLE001 - no reading means no claim either way
-        plaintext = False
-    return OVERWRITE_LIMIT_PLAINTEXT if plaintext else OVERWRITE_LIMIT_KEYED
+        state = None
+    if state is False:
+        return OVERWRITE_LIMIT_PLAINTEXT
+    if state is True:
+        return OVERWRITE_LIMIT_KEYED
+    return OVERWRITE_LIMIT_DATA_FOLDER
 
 
-def overwrite_limit_fields() -> dict:
+def overwrite_limit_fields(wipe_dir: str | Path | None = None) -> dict:
     """The honest limit for a data wipe: ``overwrite_limit`` in English for API callers, ``overwrite_limit_parts`` keyed for the
     page (the uninstall preview and the scheduled note both show it)."""
-    key = _overwrite_note()
+    key = _overwrite_note(wipe_dir)
     return {"overwrite_limit": key, "overwrite_limit_parts": [_part(key)]}
 
 
@@ -1072,7 +1083,7 @@ def request_uninstall(*, confirm: bool, remove_folder: bool = False, wipe_data: 
     _LOG.warning("uninstall scheduled: mode=%s venv=%s launchers=%d folder=%s data=%s",
                  plan["mode"], bool(plan["venv"]), len(plan["launchers"]),   # R734/R736: no path in the app's log
                  bool(plan.get("app_folder")), bool(plan.get("wipe_data_dir")))
-    limit = overwrite_limit_fields() if plan.get("wipe_data_dir") else {"overwrite_limit": None, "overwrite_limit_parts": []}
+    limit = overwrite_limit_fields(plan["wipe_data_dir"]) if plan.get("wipe_data_dir") else {"overwrite_limit": None, "overwrite_limit_parts": []}
     # R861 (e), row 499: said when the erase is SCHEDULED, so it says what will be done, never the outcome (the erase can still end
     # partly overwritten or INCOMPLETE; the uninstall log says which). Sent as keyed sentences the page translates.
     parts = [_part(NOTE_STOP_AND_FOLDER if plan.get("app_folder") else NOTE_STOP)]

@@ -242,7 +242,7 @@ def uninstall_plan(mode: str = "minimal", remove_folder: bool = False,
 
     plan = plan_uninstall(remove_folder=rf, wipe_data=wd)
     # Row 499 (R861 e): the preview's caveat is the same keyed limit the scheduled note carries, never a claim made in advance.
-    return {**plan, **(overwrite_limit_fields() if plan.get("wipe_data_dir") else {})}
+    return {**plan, **(overwrite_limit_fields(plan["wipe_data_dir"]) if plan.get("wipe_data_dir") else {})}
 
 
 @router.post("/uninstall")
