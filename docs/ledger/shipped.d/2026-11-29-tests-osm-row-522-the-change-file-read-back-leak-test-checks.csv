@@ -1,0 +1,2 @@
+date,area,item,status,refs,key_paths,summary
+2026-11-29,tests/osm,row 522: the change-file read-back leak test checks every fixture coordinate and tag value,shipped,row 522; row 512; row 263; PR #2483,tests/test_osm_change_files_readback_row263.py,"The leak check looked only for the coordinate 0.12. It now reads every lat/lon and tag value out of the two applied change files and looks for each as a whole token after masking measured times; a test plants each token in four forms (all must fail) and timings (must pass), and a mutation run on the real report agrees."
