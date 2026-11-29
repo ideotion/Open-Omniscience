@@ -8503,6 +8503,7 @@
   "too large (use folder import)": "كبيرة جدًا (استخدم الاستيراد من مجلد)",
   "took {wall}, {gate} with writes paused": "استغرق ⁨{wall}⁩، منها ⁨{gate}⁩ مع إيقاف الكتابة",
   "top 3 sources hold {pct}% of articles": "أعلى 3 مصادر تحتوي {pct}% من المقالات",
+  "top {n} of at least {total}": "أعلى {n} من {total} على الأقل",
   "top {n} of {total}": "أعلى {n} من {total}",
   "total": "الإجمالي",
   "total mentions": "إجمالي الإشارات",
