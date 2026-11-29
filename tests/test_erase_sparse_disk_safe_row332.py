@@ -239,7 +239,8 @@ def test_the_watcher_never_fills_a_hole(tmp_path, monkeypatch):
     out = tmp_path / "blocks.txt"
     monkeypatch.setenv("OO_T_OUT", str(out))
     text = _watch(tmp_path, {"wipe_data_dir": str(data), "audit_log": str(tmp_path / "audit.log")}, _MEASURE)
-    assert "partially overwritten" not in text and "salt pages destroyed" in text, text
+    # row 515: no record was read, so the clean line says it could not determine the encryption, never "destroyed"
+    assert "partially overwritten" not in text and "INCOMPLETE" not in text and "encryption could not be determined" in text, text
     assert int(out.read_text(encoding="utf-8")) <= before + 64, (before, out.read_text(encoding="utf-8"))  # measured after its rewrite, before its delete
 
 
