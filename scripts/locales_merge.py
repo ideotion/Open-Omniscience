@@ -120,7 +120,7 @@ def check() -> list[str]:
             problems.append(f"{p.name}: duplicate keys")
         if raw != _canonical(json.loads(raw)):
             problems.append(f"{p.name}: not in canonical sorted order (run scripts/locales_merge.py)")
-    if not problems and en_plurals.OUT.exists() and en_plurals.OUT.read_text(encoding="utf-8") != en_plurals.render():
+    if not problems and (not en_plurals.OUT.exists() or en_plurals.OUT.read_text(encoding="utf-8") != en_plurals.render()):
         problems.append(f"{en_plurals.OUT.name}: out of date with en.json (run scripts/locales_merge.py)")
     return problems
 
@@ -147,7 +147,8 @@ def main(argv: list[str]) -> int:
         want = en_plurals.render()
     except ValueError:  # en.json still broken: check() below names it
         want = None
-    if want is not None and en_plurals.OUT.read_text(encoding="utf-8") != want:
+    have = en_plurals.OUT.read_text(encoding="utf-8") if en_plurals.OUT.exists() else None
+    if want is not None and have != want:
         en_plurals.OUT.write_text(want, encoding="utf-8")
         print(f"rewrote {en_plurals.OUT.name}")
     problems = check()

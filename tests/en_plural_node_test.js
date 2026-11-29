@@ -61,7 +61,9 @@ assert.strictEqual(E.tf(conv, { n: 1 }), "1 more space-time convergences are cou
 
 // Wiring: English loads the plural values on boot and on a switch, and nothing else reads them.
 assert.ok(/if \(code === "en"\) \{ map = \{\}; meta = \{\}; await loadEnPlurals\(\); \}/.test(I18N), "setLang('en') loads them");
-assert.ok(/else \{ loadEnPlurals\(\); \}/.test(extract("init")), "init loads them for English without waiting");
+assert.ok(/else \{ loadEnPlurals\(\)\.then\(_enPluralsArrived\); \}/.test(extract("init")), "init loads them for English without waiting");
+assert.ok(/lang: "en", boot: true/.test(extract("_enPluralsArrived")) && /current\(\) !== "en"/.test(extract("_enPluralsArrived")),
+  "when they arrive, an English boot sends the boot langchange so early surfaces repaint");
 assert.ok(!/await loadEnPlurals/.test(extract("init")), "an English first paint never waits for en.json");
 assert.strictEqual((I18N.match(/enPlural\(/g) || []).length, 2, "one definition, one reader (tf)");
 assert.ok(extract("tf").includes("enPlural(s)") && !extract("t").includes("enPl"), "tf reads them, t does not");

@@ -100,7 +100,6 @@ def test_total_leaves_out_what_the_list_leaves_out(client):
 _NODE = r"""
 const store = {};
 global.window = {}; global.$ = (id) => (store[id] = store[id] || { innerHTML: "" }); global.esc = (s) => String(s);
-global.fmtNum = (n) => new Intl.NumberFormat("en").format(n);
 global._tfn = (s, v) => String(s).replace(/\{(\w+)\}/g, (m, k) => (v && v[k] != null) ? String(v[k]) : m);
 SRC
 const rows = (n) => Array.from({ length: n }, (_, i) => ({ id: i + 1, article_id: i + 1, title: "A" + i, status: "candidate", precision: "day" }));
@@ -118,6 +117,7 @@ console.log(JSON.stringify(out));
 def test_the_dialog_prints_the_total_and_says_when_it_lists_fewer():
     js = read_static("app-agenda.js")
     src = "\n".join(function_source(js, n) for n in ("_agStatusLabel", "_agMentionRow", "_agRenderMentions"))
+    src += "\n" + function_source(read_static("app-markets.js"), "fmtNum")  # the app's own formatter, not a stand-in
     consts = (
         "const AG_MENTIONS_LIMIT = 200;\n"
         "const _agMentions = { date: '2025-03-14', rows: [], total: 0, prev: {}, changed: false, gen: 1, busy: new Set() };\n"
@@ -125,7 +125,7 @@ def test_the_dialog_prints_the_total_and_says_when_it_lists_fewer():
     out = subprocess.run(["node", "-e", _NODE.replace("SRC", consts + src)], capture_output=True, text=True, timeout=60, check=True)
     got = json.loads(out.stdout.strip().splitlines()[-1])
     first = "Showing the first 200 mentions."
-    assert "1,234 mentions" in got["capped"], "the total is digit-grouped like every other count"
+    assert "1\u202f234 mentions" in got["capped"], "the total is digit-grouped by fmtNum like every other count"
     assert first in got["capped"]
     assert "200 mentions" in got["exact"] and first not in got["exact"], "200 of 200 is the whole set"
     assert "3 mentions" in got["short"] and "Showing the first" not in got["short"]

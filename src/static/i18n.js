@@ -107,6 +107,11 @@
   }
   function schedule() { if (pending) return; pending = true; setTimeout(() => { pending = false; apply(); }, 120); }
 
+  function _enPluralsArrived() {
+    if (current() !== "en" || !Object.keys(enPl).length) return;
+    try { document.dispatchEvent(new CustomEvent("oo:langchange", { detail: { lang: "en", boot: true } })); }
+    catch (_e) { /* CustomEvent unsupported -> the next render reads them */ }
+  }
   async function loadEnPlurals() {
     try {
       const r = await fetch("/static/en-plurals.json");
@@ -159,9 +164,10 @@
   async function init() {
     const c = current();
     document.documentElement.lang = c;
-    // English does NOT wait for its plural values (row 510): first paint is never delayed by en.json, and until it
-    // arrives tf() reads exactly as before.
-    if (c && c !== "en") { await load(c); setDir(); } else { loadEnPlurals(); }
+    // English does NOT wait for its plural values (row 510): first paint is never delayed by them, and until they
+    // arrive tf() reads exactly as before. When they arrive, the boot event below is sent for English too, so a
+    // surface drawn before them ("1 more ... convergences") repaints in the right form.
+    if (c && c !== "en") { await load(c); setDir(); } else { loadEnPlurals().then(_enPluralsArrived); }
     const sel = document.getElementById(SELECT_ID);
     if (sel) { sel.value = c; sel.addEventListener("change", () => setLang(sel.value)); }
     if ("MutationObserver" in window) observer = new MutationObserver(schedule);
