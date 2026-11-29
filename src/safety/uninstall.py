@@ -1047,8 +1047,7 @@ def request_uninstall(*, confirm: bool, remove_folder: bool = False, wipe_data: 
     if plan.get("app_folder"):
         note += ", the app folder is deleted"
     if plan.get("wipe_data_dir"):
-        # R861 (e): said at scheduling time, so it says what WILL be done; the uninstall log says what was.
-        note += ", and your data and keys will be overwritten and deleted (irreversible)"
+        note += ", and your data and keys are wiped (irreversible)"
     elif plan.get("data_erased_earlier"):
         note += "; your data was already erased by the wipe earlier in this session"
     else:
