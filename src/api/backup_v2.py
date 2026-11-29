@@ -1385,6 +1385,7 @@ def _reindex_resume_worker(ctx, **_kw) -> dict:
     out: dict = {"batches": [], "articles_reindexed": 0, "articles_failed": 0, "stopped": False}
     walked = 0
     first_total: dict[int, int] = {}  # per batch, the total its first pass reported (row 534, below)
+    high_water: dict[int, int] = {}  # per batch, the highest position the bar has shown (row 534, below)
     # The measured split, accumulated ACROSS batches and republished after each one, so a
     # drain that runs for days says what it is spending the time on WHILE it runs rather
     # than only in the result nobody waits for (F3, 2026-09-21 audit docs/audit/15). The
@@ -1608,12 +1609,16 @@ def _reindex_resume_worker(ctx, **_kw) -> dict:
             # cursor), so a batch the storage guard ended and ran again restarted that count from 1, and the bar fell back (row 534,
             # measured: "2,000 of 10,000" read "500 of 10,000" again after each pass). The first total a batch reports is what it
             # owed; a later pass's smaller total says how many its earlier passes finished, added back, so the bar counts each
-            # article once and never moves backwards. A batch's first pass reads exactly as before.
+            # article once. A failed article is counted by the pass that tried it but never stamped, so the next pass owes it again
+            # and the sum could step back by the failures: the bar keeps its high-water mark per batch, so it never moves backwards.
+            # A batch's first pass reads exactly as before.
             def _progress(
                 done: int, _total: int, _base: int = walked, _bid: int = bid, _sampler: _StoreRateSampler = sampler
             ) -> None:
                 first = first_total.setdefault(_bid, int(_total))
-                ctx.set_progress(done=_base + max(0, first - int(_total)) + done)
+                shown_done = max(high_water.get(_bid, 0), _base + max(0, first - int(_total)) + done)
+                high_water[_bid] = shown_done
+                ctx.set_progress(done=shown_done)
                 _sampler.observe(done)
 
             # Re-read per batch, never once at the top: a drain measured in days must follow

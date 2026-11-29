@@ -985,6 +985,41 @@ def test_the_bar_never_moves_back_when_the_guard_ends_a_pass_and_the_call_counts
     assert out[0]["articles_reindexed"] == 6
 
 
+def test_the_bar_never_moves_back_when_articles_the_guard_ended_pass_counted_had_failed(drain, monkeypatch):
+    """Row 534 (review): a failed article is counted by the pass that tried it but never stamped, so the next pass owes it again and
+    reports a larger total than the stamps alone would give. Pass 1 of batch 7 counts 3 of 4 (2 of them failed, 1 stamped); pass 2
+    owes 3 and counts from 1: the sum alone reads 2 after 3. The bar keeps its high-water mark and only moves forward."""
+    g, readings = healthy_guard(monkeypatch)
+    install(monkeypatch, g)
+    calls: dict[int, int] = {}
+
+    def _reindex(batch_id, *, should_stop=None, stats=None, progress_cb=None, **_extra):
+        calls[batch_id] = calls.get(batch_id, 0) + 1
+        first_pass = batch_id == 7 and calls[batch_id] == 1
+        owed = 4 if first_pass else 3
+        for i in range(owed):
+            if should_stop is not None and should_stop():
+                return {"reindexed": 1, "failed": 2}
+            if progress_cb is not None:
+                progress_cb(i + 1, owed)
+            if first_pass and i == 2:
+                engage(g, readings)  # the guard engages after the third article; the next poll ends the pass
+        return {"reindexed": owed, "failed": 0}
+
+    monkeypatch.setattr("src.backup.merge.reindex_imported_articles", _reindex)
+    ctx = _Ctx()
+
+    t, _out = _start(ctx)
+    assert wait_until(lambda: _says(ctx, sg.FRAME_STAND_ASIDE_LOG))
+    healthy(readings)
+    t.join(HANG_GUARD_S)
+    assert not t.is_alive()
+    assert calls == {7: 2, 9: 1}
+    done = [c["done"] for c in ctx.progress if "done" in c]
+    assert done == sorted(done), f"the bar moved back: {done}"
+    assert done[:4] == [0, 1, 2, 3] and 2 not in done[4:], done
+
+
 def test_the_drain_holds_no_corpus_lease_while_it_stands_aside(drain, monkeypatch, tmp_path):
     """The REAL lease, asked the way a restore's swap asks (``wait_for_quiescence``): a drain parked inside its lease would make the
     swap refuse after hours of work, for a holder that is doing nothing for as long as the latch lasts."""
