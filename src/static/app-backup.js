@@ -5227,6 +5227,7 @@
         const p = await api(`/api/safety/uninstall/plan?${qs}`);
         // Rows 499/501 (R861 e): every sentence is keyed and says what WILL be done; a folder rides as a value, isolated so a
         // right-to-left line cannot reorder it (R835), and the caveat never says "encrypted" or "destroyed" in advance.
+        const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
         const tfp = (window.OOI18N && OOI18N.tf) ? OOI18N.tf : ((tpl, v) => tpl.replace(/\{(\w+)\}/g, (_m, k) => v[k]));
         const withPath = (key, path) => esc(tfp(key, { path: "\u0000" })).replace("\u0000",
           () => `<bdi translate="no" dir="ltr"><code>${esc(String(path || ""))}</code></bdi>`);  // a function: "$&" in a folder name stays text
