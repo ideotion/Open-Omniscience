@@ -1839,6 +1839,7 @@ Os **números** oficiais não ficam aqui de jeito nenhum — eles são dados, po
   | **Diagnóstico dos cartões iniciais (.json)** | cada Pista do Início abre o seu corpus exato ou um substituto aproximado? |
   | **Registro de extração de datas (.json)** | cobertura da marcação de datas |
   | **Ocupação de meses (.json) [Month occupancy (.json)]** | dos nomes de meses que o filtro de palavras-chave descarta, quantos de fato faziam parte de uma data — a evidência para decidir se esse filtro deveria passar a reconhecer datas |
+  | **Dispersão de palavras-chave (.json) [Keyword fan-out (.json)]** | quantas linhas de palavras-chave compartilham um mesmo termo normalizado: o número de termos e de linhas, depois os percentis 50, 90 e 99 e o maior número de linhas de um termo, sem ponderação e com cada termo ponderado por suas menções. Apenas contagens, nunca um termo; não é lido enquanto uma importação está em andamento; o botão **Dados de campo** também o salva |
   | **Registro de rede (.json)** | resultados das obtenções com veredictos sensíveis ao transporte |
   | **Relatório de desempenho / Benchmark de escalabilidade / Benchmark do rollup (.json)** | tempos e verificações de escalabilidade |
   | **Pacote de depuração (.json)** | um pacote de suporte consolidado |
