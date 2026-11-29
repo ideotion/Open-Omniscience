@@ -757,9 +757,97 @@ if sd and os.path.isdir(sd):
                                        % sd_linked if sd_linked else ", THE ERASE MAY BE INCOMPLETE"))
         if sd_bad else ""))
 af = plan.get("app_folder")
+# Row 524 (R867): a data folder or columnar store inside the app folder (a source checkout keeps its data in <repo>/data) is
+# never removed with it. Each is named in the plan with the identity it had then; the rest of the app folder is removed around
+# it by folder handle, and the app folder and the folders on the way down to it stay. When it cannot be established whether a
+# kept folder is inside (it cannot be looked at, it is not the folder planned, or this system has no folder handles), the app
+# folder is not removed at all, and the log says so.
+def inside_af(real, af_real): return real == af_real or real.startswith(af_real.rstrip(os.sep) + os.sep)
+def kept_in_app(af_real):   # [(what, path, real, ident)] inside the app folder, or a reason string when it cannot be told
+    out = []
+    for k in plan.get("keep_dirs") or ():
+        try: what, p, ident = k[0], k[1], (int(k[2]), int(k[3]))
+        except (TypeError, ValueError, IndexError): return "not established"
+        try: os.lstat(p)
+        except FileNotFoundError: continue              # gone (wiped whole): nothing of it to keep
+        except OSError: return "not established"
+        try: real = os.path.realpath(p); s_ = os.stat(real)
+        except OSError: return "not established"
+        if (s_.st_dev, s_.st_ino) != ident: return "not established"   # not the folder planned: where it is proves nothing
+        if inside_af(real, af_real): out.append((what, p, real, ident))
+    return out
+def remove_around(af_real, keeps):   # (items removed, items that could not be removed), or None without folder handles
+    if not (os.open in os.supports_dir_fd and os.stat in os.supports_dir_fd and os.unlink in os.supports_dir_fd
+            and os.rmdir in os.supports_dir_fd and os.listdir in os.supports_fd and shutil.rmtree.avoids_symlink_attacks):
+        return None
+    dirf = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
+    keep_ids = {k[3] for k in keeps}; on_way = set()
+    for _w, _p, real, _i in keeps:
+        cur = af_real
+        for part in os.path.relpath(real, af_real).split(os.sep)[:-1]:
+            cur = os.path.join(cur, part); s_ = os.lstat(cur)
+            if not stat.S_ISDIR(s_.st_mode): return None
+            on_way.add((s_.st_dev, s_.st_ino))
+    cnt = {"gone": 0, "failed": 0}
+    def failed(*_a): cnt["failed"] += 1
+    def walk(dfd):
+        for nm in os.listdir(dfd):
+            try: s_ = os.stat(nm, dir_fd=dfd, follow_symlinks=False)
+            except FileNotFoundError: continue
+            except OSError: cnt["failed"] += 1; continue
+            ident = (s_.st_dev, s_.st_ino)
+            if stat.S_ISDIR(s_.st_mode) and ident in keep_ids: continue   # the kept folder itself: never entered
+            if stat.S_ISDIR(s_.st_mode) and ident in on_way:              # a folder on the way down to it: kept, entered by handle
+                try: cfd = os.open(nm, dirf, dir_fd=dfd)
+                except OSError: cnt["failed"] += 1; continue
+                try:
+                    f_ = os.fstat(cfd)
+                    if (f_.st_dev, f_.st_ino) == ident: walk(cfd)
+                    else: cnt["failed"] += 1
+                finally: os.close(cfd)
+                continue
+            n0 = cnt["failed"]
+            try:
+                if stat.S_ISDIR(s_.st_mode): shutil.rmtree(nm, dir_fd=dfd, onerror=failed)   # never follows a link inside it
+                else: os.unlink(nm, dir_fd=dfd)                                             # a link goes as a link
+            except FileNotFoundError: pass
+            except OSError: cnt["failed"] += 1
+            if cnt["failed"] == n0: cnt["gone"] += 1
+    fd = os.open(af_real, dirf)
+    try:
+        f_ = os.fstat(fd); s_ = os.lstat(af_real)
+        if (f_.st_dev, f_.st_ino) != (s_.st_dev, s_.st_ino): return None
+        walk(fd)
+    finally: os.close(fd)
+    return cnt["gone"], cnt["failed"]
+KEPT_WHAT = {"data": "data folder", "store": "columnar store"}
 if af and os.path.isdir(af):
-    shutil.rmtree(af, ignore_errors=True)
-    rec(("removed app folder " if not os.path.exists(af) else "app folder KEPT ") + tok(af))
+    try: af_real = os.path.realpath(af)
+    except OSError: af_real = None
+    keeps = kept_in_app(af_real) if af_real else "not established"
+    if isinstance(keeps, str):
+        rec("app folder KEPT %s: it could not be established whether your data folder or columnar store is inside it, so the app "
+            "folder was not removed" % tok(af))
+    elif not keeps:
+        shutil.rmtree(af, ignore_errors=True)
+        rec(("removed app folder " if not os.path.exists(af) else "app folder KEPT ") + tok(af))
+    elif any(k[2] == af_real for k in keeps):
+        rec("app folder KEPT %s: it is your data folder or columnar store itself, so it was not removed" % tok(af))
+    else:
+        try: res = remove_around(af_real, keeps)
+        except OSError: res = None
+        if res is None:
+            rec("app folder KEPT %s: your data folder or columnar store is inside it and could not be held by folder handle to remove "
+                "the rest around it, so the app folder was not removed" % tok(af))
+        else:
+            for what, p, real, ident in keeps:
+                try: s_ = os.stat(real); still = (s_.st_dev, s_.st_ino) == ident
+                except OSError: still = False
+                rec(("kept the %s %s inside the app folder: it is not removed with the app folder" if still else
+                     "the %s %s inside the app folder could not be found after the app folder was removed around it; THE "
+                     "UNINSTALL MAY HAVE REMOVED IT") % (KEPT_WHAT.get(what, what), tok(p)))
+            rec("removed app folder %s around the folder(s) kept inside it (%d item(s) removed%s)" % (
+                tok(af), res[0], "; %d item(s) could not be removed" % res[1] if res[1] else ""))
 rec("uninstall watcher done")
 lp = plan.get("audit_log")
 if lp:
@@ -871,6 +959,13 @@ def plan_uninstall(src_dir: Path | None = None, *, remove_folder: bool = False,
     removable = bool(
         venv.exists() or launchers or (remove_folder and root.exists()) or wipe_data_dir
     )
+    # Row 524 (R867): what is kept inside the app folder (a source checkout keeps its data in <repo>/data): named in the preview
+    # before the user confirms, and never removed with the folder.
+    kept_inside = []
+    if app_folder:
+        for what, p, wiped in (("data", data if data_exists else None, wipe_data_dir), ("store", store, wipe_store_dir)):
+            if p and not wiped and Path(p).is_dir() and _inside(p, app_folder):
+                kept_inside.append({"what": what, "path": p})
     return {
         "mode": _mode_label(remove_folder=remove_folder, wipe_data=wipe_data),
         "src_dir": str(root),
@@ -886,9 +981,38 @@ def plan_uninstall(src_dir: Path | None = None, *, remove_folder: bool = False,
         "data_erased_earlier": bool(erased_earlier and not data_exists),
         "wipe_store_dir": wipe_store_dir,       # OO_COLUMNAR_DIR override, wiped in secure
         "data_scope": data_scope,               # R711: a broad folder keeps everything but the app's own files
+        "store_dir": store,                     # the columnar store when it is outside the data folder (wiped or not)
+        "kept_inside": kept_inside,             # row 524: data folder / store inside the app folder and not wiped: kept
         "audit_log": str(AUDIT_LOG),
         "removable": removable,
     }
+
+
+def _inside(path: str, folder: str) -> bool:
+    """True when ``path`` resolves to ``folder`` or a place under it (links followed)."""
+    try:
+        p, f = os.path.realpath(path), os.path.realpath(folder)
+    except OSError:
+        return True  # cannot be told: treated as inside, so it is named as kept and never removed with the folder
+    return p == f or p.startswith(f.rstrip(os.sep) + os.sep)
+
+
+def _keep_dirs(plan: dict) -> list:
+    """Row 524 (R867): the data folder and the columnar store with their identity now, for the watcher, which keeps either one
+    that is inside the app folder and still there after the wipe (kept on purpose, or left by the erase)."""
+    out = []
+    for what, p in (("data", plan.get("data_dir")), ("store", plan.get("store_dir"))):
+        if not p:
+            continue
+        try:
+            st = os.stat(p)
+        except FileNotFoundError:
+            continue
+        except OSError:
+            st = None
+        # a folder that cannot be looked at now is handed with an identity no folder has, so the watcher keeps the app folder
+        out.append([what, p, st.st_dev if st else -1, st.st_ino if st else -1])
+    return out
 
 
 def _system_python() -> str:
@@ -946,6 +1070,7 @@ def _default_spawn(plan: dict, server_pid: int) -> None:
         "files": plan["launchers"],
         "venv": plan["venv"],
         "app_folder": plan.get("app_folder"),
+        "keep_dirs": _keep_dirs(plan) if plan.get("app_folder") else [],  # row 524: never removed with the app folder
         "wipe_data_dir": plan.get("wipe_data_dir"),
         "wipe_store_dir": plan.get("wipe_store_dir"),  # OO_COLUMNAR_DIR override, if set
         "passes": plan.get("passes"),  # optional defence-in-depth free-space scrub (1/3/8)
@@ -995,6 +1120,11 @@ NOTE_DATA_WILL_BE_OVERWRITTEN = ("Your data and keys will be overwritten (irreve
 NOTE_DATA_ERASED_EARLIER = "Your data was already erased by the wipe earlier in this session."
 NOTE_DATA_KEPT = "Your data is KEPT (use Secure mode, or Panic wipe, to erase it)."
 NOTE_LOG_PATH = "An uninstall log is written to {path}."
+#: Row 524 (R867): a data folder or columnar store inside the app folder is kept, said before the user confirms and again here.
+NOTE_KEPT_INSIDE = {
+    "data": "Your data at {path} is inside the app folder and is kept: the rest of the app folder is deleted around it.",
+    "store": "Your columnar store at {path} is inside the app folder and is kept: the rest of the app folder is deleted around it.",
+}
 
 
 def _part(key: str, **values: str) -> dict:
@@ -1093,6 +1223,8 @@ def request_uninstall(*, confirm: bool, remove_folder: bool = False, wipe_data: 
         parts.append(_part(NOTE_DATA_ERASED_EARLIER))
     else:
         parts.append(_part(NOTE_DATA_KEPT))
+    for k in plan.get("kept_inside") or ():
+        parts.append(_part(NOTE_KEPT_INSIDE[k["what"]], path=str(k["path"])))
     parts.append(_part(NOTE_LOG_PATH, path=str(plan["audit_log"])))
     return {**plan, "scheduled": True, "data_kept": not (plan.get("wipe_data_dir") or plan.get("data_erased_earlier")),
             **limit, **_note_fields(parts)}
