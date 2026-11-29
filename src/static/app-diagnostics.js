@@ -280,6 +280,7 @@
         if (budgetEl) budgetEl.addEventListener("input", _repaintThoroughLimit);   // the estimate is not fetched again per key
       }
       paintThoroughNote();
+      loadLibraryChangeNotice("diag");   // row 553: read on open, cached server-side, never polled
       try {
         const s = await api("/api/diagnostics/all-job/status");
         _paintDiagAgain(s && s.last_archive);
@@ -296,6 +297,89 @@
         _searchReindexStatusText, $("fts-reindex-status"), t, true);
     }
 
+
+    // ROW 553 (R880 point 4 as ruled 2026-11-29): THE TEXT-ANALYSIS LIBRARIES CHANGED.
+    // On the live store a library change re-extracts nothing, so older articles keep the
+    // earlier analysis while new ones get the current one, and the counts mix both. This
+    // says so, with the real count (or that it could not be read), in Diagnostics for as
+    // long as the mix exists and once on Home (dismissible). It STARTS NOTHING: the one
+    // button runs the re-analysis only on the user's click. The wording opens with what was
+    // observed, never with a cause the app cannot know (an installer rerun or a pip
+    // upgrade is not "an update"), and names only the counts the changed libraries feed.
+    function ooLibraryChangeLibs(libs, t) {
+      const v = (x) => (x == null ? t("not installed") : String(x));
+      return (libs || []).map((d) => `${d.name} ${v(d.before)} → ${v(d.after)}`).join(", ");
+    }
+    // Literal t() calls, so the i18n report finds each word.
+    function _libFeedWord(f, t) {
+      if (f === "keywords") return t("keywords");
+      if (f === "sentiment") return t("sentiment");
+      if (f === "languages") return t("deduced languages");
+      return null;
+    }
+    // Pure: the notice's lines and the button's scope, from the endpoint's payload. Null when
+    // there is nothing to say (unread, unchanged, or a count of 0 -- the mix is gone).
+    function ooLibraryChangeNotice(lc, t, tf) {
+      if (!lc || lc.available === false || !lc.changed) return null;
+      if (lc.articles != null && Number(lc.articles) <= 0) return null;
+      const libs = ooLibraryChangeLibs(lc.libraries, t);
+      const feeds = (lc.feeds || []).filter((f) => _libFeedWord(f, t) != null);
+      const counts = feeds.map((f) => _libFeedWord(f, t)).join(", ");
+      const lines = [lc.articles == null
+        ? tf("The text-analysis libraries on this computer changed ({libs}). How many articles were analysed with the earlier versions could not be read, so these counts may mix both: {counts}.", { libs, counts })
+        : tf("The text-analysis libraries on this computer changed ({libs}). {n} articles were analysed with the earlier versions and newer ones with the current versions, so these counts mix both: {counts}.", { libs, counts, n: fmtNum(Number(lc.articles), 0) })];
+      if (feeds.indexOf("languages") !== -1) {
+        lines.push(t("Analysing again keeps the language already deduced for each article, so deduced languages stay mixed."));
+      }
+      // Sentiment is only recomputed by a FULL pass; keywords alone by the keyword pass.
+      const scope = feeds.indexOf("sentiment") !== -1 ? "full" : "keywords";
+      return { lines, scope, sig: libs };
+    }
+    const _LIB_CHANGE_DISMISSED = "oo.libchange.dismissed";
+    function _libChangeDismissed(sig) {
+      try { return localStorage.getItem(_LIB_CHANGE_DISMISSED) === sig; } catch (_e) { return false; }
+    }
+    let _libChangeScope = "keywords";
+    // where = "home" | "diag". Home shows it once per change (dismissible); Diagnostics
+    // shows it for as long as the count is above 0. Read on the panel's open / Home's load
+    // only: the endpoint is cached server-side, and nothing here polls.
+    async function loadLibraryChangeNotice(where, fresh) {
+      const host = $(where === "home" ? "home-lib-change" : "diag-lib-change");
+      if (!host) return;
+      const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((x) => x);
+      const tf = (window.OOI18N && OOI18N.tf) ? OOI18N.tf
+        : ((x, vars) => String(x).replace(/\{(\w+)\}/g, (m, k) => (vars && k in vars ? String(vars[k]) : m)));
+      let lc = null;
+      try { lc = await api("/api/insights/library-change" + (fresh ? "?fresh=true" : "")); } catch (_e) { lc = null; }
+      const note = ooLibraryChangeNotice(lc, t, tf);
+      if (!note || (where === "home" && _libChangeDismissed(note.sig))) { host.hidden = true; host.textContent = ""; return; }
+      _libChangeScope = note.scope;
+      const text = note.lines.map((l) => `<div>${esc(l)}</div>`).join("");
+      const act = where === "home"
+        ? `<button class="ghost tiny" data-on-click="dismissLibraryChange(this)">${esc(t("Dismiss"))}</button>`
+        : `<div class="row" style="margin-top:4px"><button class="secondary" data-on-click="reanalyseForLibraryChange(this)">${esc(t("Analyse every article again"))}</button></div>`
+          + `<div>${esc(t("This analyses every article again, not only those analysed with the earlier versions. It runs in the background and can be paused from the task manager; collection keeps running beside it, and both are slower while they share the database."))}</div>`;
+      host.innerHTML = text + act;
+      host.dataset.sig = note.sig;
+      host.hidden = false;
+    }
+    function dismissLibraryChange(btn) {
+      const host = $("home-lib-change");
+      try { if (host && host.dataset.sig) localStorage.setItem(_LIB_CHANGE_DISMISSED, host.dataset.sig); } catch (_e) { /* per device, best effort */ }
+      if (host) { host.hidden = true; host.textContent = ""; }
+    }
+    async function reanalyseForLibraryChange(btn) {
+      const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((x) => x);
+      if (!confirm(t("Analyse every article again now? Every article is analysed again, not only those analysed with the earlier versions."))) return;
+      if (btn) btn.disabled = true;
+      const st = $("reindex-all-status");
+      try {
+        await _startReindexJob(false, _libChangeScope);
+        await _pollReindexJob(st, t);
+        loadLibraryChangeNotice("diag", true);
+      } catch (e) { _jobLineError(st, e); }
+      finally { if (btn) btn.disabled = false; }
+    }
 
     // One-click "Clean up keywords": re-index the whole corpus (drains markup junk)
     // THEN prune the now-orphaned keywords — the recommended order in one action, so

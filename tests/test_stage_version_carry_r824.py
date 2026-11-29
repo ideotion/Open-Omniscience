@@ -140,6 +140,8 @@ def test_the_report_names_every_component_that_differs_with_counts(backup, tmp_p
     assert diff == {
         "available": True, "articles": _N, "could_not_be_read": 0,
         "components": {"indexer": _N, "distributions:simplemma": _N},
+        # Row 553 B: of them, those whose difference is in a text-analysis library their extractor reads, by library NAME only.
+        "libraries": {"articles": _N, "names": ["simplemma"]},
     }
     assert counts["_derived_carry"]["www_differences"]["articles"] == 0
     assert "2.0" not in json.dumps(diff), "a component's value never rides the report, only its name"

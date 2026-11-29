@@ -332,6 +332,9 @@
       <!-- The Wikipedia run is chosen and the app is offline (it always starts offline): one
            visible line saying so and how to resume. Painted by _paintWikiLane (app-sources.js). -->
       <div id="home-wiki-wait" class="hint card-caveat" role="status" hidden></div>
+      <!-- Row 553: the text-analysis libraries on this computer changed and the corpus mixes two analyses.
+           Painted by loadLibraryChangeNotice("home") (app-diagnostics.js); dismissible, once per change. -->
+      <div id="home-lib-change" class="hint card-caveat" role="status" data-i18n-dyn hidden></div>
 
       <!-- Severity alert layer (info / watch / urgent) — GET /api/signals/alerts, LOCAL,
            no network. 'Urgent' is ONLY ever a provider-declared RED hazard alert (never a
@@ -3625,6 +3628,9 @@
         <button data-on-click="cleanupKeywords(this)" title="Re-index every article with the current engine, then remove the keywords left with no mentions — the recommended order in one action.">Clean up keywords (re-index, then prune)</button>
         <span id="reindex-all-status" class="muted small"></span>
       </div>
+      <!-- Row 553: the library-change notice, beside the button, for as long as the mix exists.
+           Painted by loadLibraryChangeNotice("diag") when this panel opens. -->
+      <div id="diag-lib-change" class="hint card-caveat" role="status" data-i18n-dyn hidden></div>
       <div class="hint">Re-indexing recomputes keywords, dates/places/entities and sentiment for every article with the current engine — use it after an upgrade to refresh older articles (for example to drain stale CSS/markup keywords from newsletters imported before the markup-stripping fix). Heavy on a large corpus; it runs as a background job you can pause and resume from the task manager — it keeps going if you close this tab and continues where it left off (no more restarting from the beginning). Summaries and translations are left untouched.</div>
       <div class="hint">Pruning removes keywords that no view references any more — terms left with zero mentions after a re-index drains markup junk or a merge. Pure cleanup that shrinks the keyword count; a keyword with any mention, and any term you curated into a family or group, is never touched. Run it after re-indexing for the biggest effect.</div>
       <!-- Q416 = a: the fold job re-keys keywords written before lemmatisation, the way a

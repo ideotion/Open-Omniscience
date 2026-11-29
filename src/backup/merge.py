@@ -5474,6 +5474,25 @@ def _engine_differences_read(con, plan: dict, key: str, table: str, accepted: tu
                 continue
             for name in differing:
                 counts[name] = counts.get(name, 0) + n
+            if stage == "kw" and theirs is not None:
+                _count_library_change(out, differing, theirs.get("extractor"), n)
+
+
+def _count_library_change(out: dict, differing: list[str], extractor: object, n: int) -> None:
+    """Row 553 B: of the incoming articles whose keyword engine differs, those that differ in a text-analysis library that feeds
+    something for that engine's extractor (``engine_change.LIBRARY_FEEDS``), and which libraries. The names are THIS machine's (from
+    ``component_differences``); no version from the backup is copied. ``out["libraries"]`` = ``{"articles", "names"}``."""
+    from src.analytics.engine_change import feeds_for
+
+    names = sorted(
+        {d.partition(":")[2] for d in differing if d.startswith("distributions:") and feeds_for(d.partition(":")[2], extractor)}
+        - {"unrecognised"}
+    )
+    if not names:
+        return
+    lib = out.setdefault("libraries", {"articles": 0, "names": []})
+    lib["articles"] += n
+    lib["names"] = sorted(set(lib["names"]) | set(names))
 
 
 def _plan_derived_carry(con, batch_id, results) -> None:
@@ -10442,6 +10461,39 @@ def reindex_backlog() -> dict:
             "import (R24) or re-indexed by an interrupted run -- is not counted as owed"
         ),
     }
+
+
+#: Row 553 (ruling point 3): the keyword stamps of pending imports' articles that name an engine this machine no longer runs, per engine.
+#: A carry stamps with the engine current AT THE IMPORT, so a library change before the drain turns those carried articles back into
+#: owed work; this is what boot reads to say so. The same joins as :data:`_BACKLOG_SQL`, so its cost follows the pending articles too.
+_BACKLOG_OLD_ENGINES_SQL = (
+    "SELECT st.engine, COUNT(*) FROM merge_batches b"
+    " JOIN merged_rows m ON m.batch_id = b.id AND m.table_name = 'articles'"
+    " JOIN article_index_stamps st ON st.article_id = m.row_id"
+    " WHERE b.status = :s AND st.engine NOT IN (:engine, :kw_legacy)"
+    " GROUP BY st.engine"
+)
+
+
+def pending_library_change() -> dict:
+    """Of the pending imports' articles, how many the drain will extract again because the text-analysis libraries changed since they
+    were carried, and which libraries (``engine_change.classify``). ``{"available": False}`` when it cannot be read. Reads only."""
+    from sqlalchemy import text
+
+    from src.analytics.engine_change import library_change_for
+    from src.database.session import session_scope
+
+    try:
+        engine_id, engine_legacy = _backlog_engines()
+        with session_scope() as session:
+            rows = session.execute(
+                text(_BACKLOG_OLD_ENGINES_SQL), {"s": _STATUS_MERGED, "engine": engine_id, "kw_legacy": engine_legacy}
+            ).fetchall()
+            out = library_change_for(session, [(r[0] if isinstance(r[0], str) else None, int(r[1])) for r in rows])
+    except Exception as exc:  # noqa: BLE001 - a statement must degrade, never block the drain
+        _LOG.warning("could not read whether the pending imports owe work to a library change: %s", record_text(exc, typed=True))
+        return {"available": False}
+    return {"available": True, **out}
 
 
 def reindex_imported_articles(
