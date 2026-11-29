@@ -1,0 +1,2 @@
+date,area,item,status,refs,key_paths,summary
+2026-11-29,i18n,row 510 English plural forms,SHIPPED,PR #2482,src/static/i18n.js;src/static/en-plurals.json;scripts/en_plurals.py;scripts/locales_merge.py,"English tf() reads the en.json plural forms from a generated 2 KB en-plurals.json (1 result, not 1 results); locales_merge keeps it in step; row 503 total digit-grouped and its test gives every filter a row to drop"

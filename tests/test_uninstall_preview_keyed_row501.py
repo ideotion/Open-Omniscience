@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+from tests.js_source_helper import function_source, read_static
+
 ROOT = Path(__file__).resolve().parents[1]
 KEYS = ["Will remove the virtualenv.", "No virtualenv found.", "Will remove {n} desktop launcher.",
         "Will remove {n} desktop launchers.", "No desktop launchers found.", "Will delete the app folder {path}.",
@@ -12,9 +14,12 @@ KEYS = ["Will remove the virtualenv.", "No virtualenv found.", "Will remove {n} 
 
 
 def _preview_body() -> str:
-    js = (ROOT / "src" / "static" / "app-backup.js").read_text(encoding="utf-8")
-    start = js.index("async function onUninstallMode()")
-    return js[start:js.index("\n    }\n", start)]
+    # The fetch and the drawing: the preview is drawn through ooLiveHtml from _uninstallPreviewHtml, so a
+    # language switch redraws it (row 352's frozen-renderer scan).
+    js = read_static("app-backup.js")
+    fetch = function_source(js, "onUninstallMode")
+    assert "ooLiveHtml(box, () => _uninstallPreviewHtml(p))" in fetch
+    return function_source(js, "_uninstallPreviewHtml")
 
 
 def test_the_preview_is_keyed_and_the_old_fragments_are_gone():

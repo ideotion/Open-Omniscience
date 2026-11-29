@@ -5225,29 +5225,46 @@
       try {
         const qs = `mode=${encodeURIComponent(sel.mode)}&remove_folder=${sel.remove_folder}&wipe_data=${sel.wipe_data}`;
         const p = await api(`/api/safety/uninstall/plan?${qs}`);
-        // Rows 499/501 (R861 e): every sentence is keyed and says what WILL be done; a folder rides as a value, isolated so a
-        // right-to-left line cannot reorder it (R835), and the caveat never says "encrypted" or "destroyed" in advance.
-        const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
-        const tfp = (window.OOI18N && OOI18N.tf) ? OOI18N.tf : ((tpl, v) => tpl.replace(/\{(\w+)\}/g, (_m, k) => v[k]));
-        const withPath = (key, path) => esc(tfp(key, { path: "\u0000" })).replace("\u0000",
-          () => `<bdi translate="no" dir="ltr"><code>${esc(String(path || ""))}</code></bdi>`);  // a function: "$&" in a folder name stays text
-        const nL = (p.launchers || []).length;
-        const lines = [
-          esc(p.venv ? t("Will remove the virtualenv.") : t("No virtualenv found.")),
-          esc(nL === 0 ? t("No desktop launchers found.")
-            : nL === 1 ? tfp("Will remove {n} desktop launcher.", { n: fmtNum(1, 0) })
-              : tfp("Will remove {n} desktop launchers.", { n: fmtNum(nL, 0) })),
-        ];
-        if (p.app_folder) lines.push(withPath("Will delete the app folder {path}.", p.app_folder));
-        if (p.wipe_data_dir) lines.push(`<strong>${withPath("Will overwrite and delete your data and keys at {path}.", p.wipe_data_dir)}</strong>`);
-        if (!p.wipe_data_dir && p.data_dir) lines.push(withPath("Your data at {path} is kept.", p.data_dir));
-        let html = lines.join(" ");
-        if (p.wipe_data_dir && Array.isArray(p.overwrite_limit_parts)) {
-          html += ` <span class="muted">${esc(p.overwrite_limit_parts.map((x) => tfp(x.i18n, x.vars || {})).join(" "))}</span>`;
-        }
-        html += ` <span class="muted">${withPath("An uninstall log is written to {path}.", p.audit_log)}</span>`;
-        box.innerHTML = html;
-      } catch (e) { box.textContent = ""; }
+        // Row 501: drawn through ooLiveHtml from the SAME plan, so a language switch redraws it (no re-fetch).
+        ooLiveHtml(box, () => _uninstallPreviewHtml(p));
+      } catch (e) { ooLiveHtml(box, null); box.textContent = ""; }
+    }
+
+    function _uninstallPreviewHtml(p) {
+      // Rows 499/501 (R861 e): every sentence is keyed and says what WILL be done; a folder rides as a value, isolated so a
+      // right-to-left line cannot reorder it (R835), and the caveat never says "encrypted" or "destroyed" in advance.
+      const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
+      const tfp = (window.OOI18N && OOI18N.tf) ? OOI18N.tf : ((tpl, v) => tpl.replace(/\{(\w+)\}/g, (_m, k) => v[k]));
+      const withPath = (key, path) => esc(tfp(key, { path: "\u0000" })).replace("\u0000",
+        () => `<bdi translate="no" dir="ltr"><code>${esc(String(path || ""))}</code></bdi>`);  // a function: "$&" in a folder name stays text
+      const nL = (p.launchers || []).length;
+      const lines = [
+        esc(p.venv ? t("Will remove the virtualenv.") : t("No virtualenv found.")),
+        esc(nL === 0 ? t("No desktop launchers found.")
+          : nL === 1 ? tfp("Will remove {n} desktop launcher.", { n: fmtNum(1, 0) })
+            : tfp("Will remove {n} desktop launchers.", { n: fmtNum(nL, 0) })),
+      ];
+      if (p.app_folder && p.app_folder_kept) {   // row 524 (R867 c): no folder handle can remove the rest around the data
+        lines.push(`<strong>${withPath("The app folder {path} is kept: your data is inside it, and this system cannot delete the rest of it safely.", p.app_folder)}</strong>`);
+      } else if (p.app_folder) lines.push(withPath("Will delete the app folder {path}.", p.app_folder));
+      if (p.wipe_data_dir) lines.push(`<strong>${withPath("Will overwrite and delete your data and keys at {path}.", p.wipe_data_dir)}</strong>`);
+      // Row 524 (R867): a data folder or columnar store inside the app folder is kept, and the line says where, before confirming.
+      const inside = Array.isArray(p.kept_inside) && !p.app_folder_kept ? p.kept_inside : [];
+      const dataInside = inside.some((k) => k.what === "data");
+      if (!p.wipe_data_dir && p.data_dir && !dataInside) lines.push(withPath("Your data at {path} is kept.", p.data_dir));
+      for (const k of inside) {
+        lines.push(`<strong>${withPath(k.wiped
+          ? "The folder {path} inside the app folder is kept after the wipe, with anything in it the app did not write: the rest of the app folder is deleted around it."
+          : k.what === "store"
+          ? "Your columnar store at {path} is inside the app folder and is kept: the rest of the app folder is deleted around it."
+          : "Your data at {path} is inside the app folder and is kept: the rest of the app folder is deleted around it.", k.path)}</strong>`);
+      }
+      let html = lines.join(" ");
+      if (p.wipe_data_dir && Array.isArray(p.overwrite_limit_parts)) {
+        html += ` <span class="muted">${esc(p.overwrite_limit_parts.map((x) => tfp(x.i18n, x.vars || {})).join(" "))}</span>`;
+      }
+      html += ` <span class="muted">${withPath("An uninstall log is written to {path}.", p.audit_log)}</span>`;
+      return html;
     }
 
     // Offer a backup before a destructive uninstall (maintainer-asked). Reuses the

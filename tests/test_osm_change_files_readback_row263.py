@@ -10,6 +10,7 @@ numbers and dates only: no object, tag, coordinate, path or address.
 
 from __future__ import annotations
 
+import gzip
 import importlib.util
 import json
 import re
@@ -82,6 +83,52 @@ REASONS_ONLY = {
 }
 
 
+def _fixture_tokens() -> list[str]:
+    """Row 522: every coordinate and every tag value the two applied change files carry, read from the files themselves."""
+    toks: set[str] = set()
+    for blob in (DAY1, DAY2):
+        xml = gzip.decompress(blob).decode("utf-8")
+        toks.update(re.findall(r'\b(?:lat|lon)="([^"]+)"', xml))
+        toks.update(re.findall(r'<tag k="[^"]+" v="([^"]+)"', xml))
+    return sorted(toks)
+
+
+def _assert_no_change_file_content(text: str) -> None:
+    """No tag value, coordinate, address or file name from the change files reaches the read-back.
+
+    Measured times ("total 0.122 s") are the read-back's own numbers and can start with a coordinate's digits by chance
+    (row 512: a macOS run measured 0.122 s), so they are masked first. Each fixture coordinate and tag value is then looked
+    for as a whole token (row 522), so "0.15" is caught but "10.152" or "0.5 s" is not mistaken for it.
+    """
+    untimed = re.sub(r"\d+(?:\.\d+)? s\b", "<time>", text)
+    for tok in _fixture_tokens():
+        # A number ends where its digits end ("0.12s" is caught, "0.123" is another number); a word at a word boundary.
+        after = r"(?!\d|\.\d)" if re.fullmatch(r"[\d.]+", tok) else r"(?!\w)"
+        assert not re.search(rf"(?<![\w.]){re.escape(tok)}{after}", untimed), f"{tok!r} reached the read-back"
+    for content in ("amenity", "http", "/", "osm.pbf"):
+        assert content not in untimed, f"{content!r} reached the read-back"
+
+
+def test_the_fixture_tokens_are_the_change_files_own():
+    toks = _fixture_tokens()
+    for expected in ("0.12", "0.15", "0.5", "bench", "bakery", "New Road", "Fixture Cafe", "Mo-Su 07:00-19:00"):
+        assert expected in toks
+    assert len(toks) >= 20
+
+
+def test_the_content_check_ignores_timings_but_still_catches_a_coordinate():
+    """Rows 512 and 522: the timing mask must not weaken the leak check, and no timing may ever trip it."""
+    timings = "apply: 2 files measured, total 0.122 s, mean per file 0.12 s, largest 0.5 s; fetch 0.15 s, 0.16 s"
+    _assert_no_change_file_content(timings)
+    for tok in _fixture_tokens():
+        for leak in (f"node at {tok}", f"value={tok};", f"({tok})", f"{tok},x"):
+            with pytest.raises(AssertionError, match="reached the read-back"):
+                _assert_no_change_file_content(f"{timings}; {leak}")
+    for leak in ("lat=0.12 lon=0.18", "0.12,0.18", "position 0.12s", "street New Road"):
+        with pytest.raises(AssertionError, match="reached"):
+            _assert_no_change_file_content(f"total 0.1 s; {leak}")
+
+
 def test_two_applied_files_are_read_back_with_their_cost_and_nothing_but_counts_codes_and_dates(applied):
     text_in = _route_file(applied).read_text(encoding="utf-8")
     lines = R.report(R.load(applied / "oo-field-20261121-1500-p8000-osm-change-files.json"))
@@ -95,8 +142,7 @@ def test_two_applied_files_are_read_back_with_their_cost_and_nothing_but_counts_
     assert "gaps: 0 (re-baselines 0, hand re-cuts 0)" in text
     assert "cut to fit the member's budget: nothing" in text
     assert "not in the member's fixed words" not in text, "every reason the member writes is printed"
-    for content in ("amenity", "bench", "0.12", "http", "/", "osm.pbf"):
-        assert content not in text, f"{content!r} reached the read-back"
+    _assert_no_change_file_content(text)
     assert "bench" not in text_in, "the Field data file itself carries no tag value"
 
 

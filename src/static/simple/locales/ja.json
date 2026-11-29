@@ -69,6 +69,7 @@
   "Articles read": "読んだ記事",
   "Computed": "算出日時",
   "No article matches. Try fewer or different words.": "一致する記事はありません。語を減らすか、別の語をお試しください。",
+  "At least {n} articles": "{n} 件以上の記事",
   "{n} articles": "{n} 件の記事",
   "showing the first {n}": "最初の {n} 件を表示",
   "Open the full analysis": "完全な分析を開く",

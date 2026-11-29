@@ -174,7 +174,7 @@ def test_the_first_surviving_interpreter_that_walks_by_handle_is_chosen(tmp_path
     venv.mkdir(parents=True)
     in_venv, old, good = venv / "python3", tmp_path / "old-python3", tmp_path / "good-python3"
     for p in (in_venv, old, good):
-        p.write_text("")
+        p.write_text("", encoding="utf-8")
     monkeypatch.setattr(u, "_python_candidates", lambda: [str(in_venv), str(old), str(good)])
     monkeypatch.setattr(u, "_walks_by_handle", lambda c: c != str(old))
     assert u._watcher_python({"venv": str(tmp_path / "venv")}) == os.path.realpath(good)
@@ -189,7 +189,7 @@ def test_with_none_that_walks_by_handle_one_that_survives_is_kept(tmp_path, monk
     venv.mkdir(parents=True)
     in_venv, old = venv / "python3", tmp_path / "old-python3"
     for p in (in_venv, old):
-        p.write_text("")
+        p.write_text("", encoding="utf-8")
     monkeypatch.setattr(u, "_python_candidates", lambda: [str(in_venv), str(old)])
     monkeypatch.setattr(u, "_walks_by_handle", lambda c: False)
     monkeypatch.setattr(u, "_system_python", lambda: str(in_venv))   # the system choice would be removed with the venv
@@ -204,11 +204,11 @@ def test_a_link_into_a_removed_folder_is_never_chosen(tmp_path, monkeypatch):
     app = tmp_path / "app"
     app.mkdir()
     inside = app / "python3"
-    inside.write_text("")
+    inside.write_text("", encoding="utf-8")
     link = tmp_path / "python3-link"
     os.symlink(inside, link)
     good = tmp_path / "good"
-    good.write_text("")
+    good.write_text("", encoding="utf-8")
     monkeypatch.setattr(u, "_python_candidates", lambda: [str(link), str(good)])
     monkeypatch.setattr(u, "_walks_by_handle", lambda c: True)
     assert u._watcher_python({"app_folder": str(app)}) == os.path.realpath(good)
@@ -289,7 +289,7 @@ def test_a_data_folder_swapped_before_its_removal_is_never_removed(tmp_path):
     data.mkdir()
     (data / "last.bin").write_bytes(b"L" * 100)
     text = _watch(tmp_path, {"wipe_data_dir": str(data), "base_idents": {str(data): _ident(data)}}, _SWAP_BASE_LATE)
-    assert (data / "FOREIGN.txt").read_text() == "the operator's", text
+    assert (data / "FOREIGN.txt").read_text(encoding="utf-8") == "the operator's", text
     assert "is not the folder the uninstall was planned for" in text and "MAY BE INCOMPLETE" in text.splitlines()[-2], text
 
 
@@ -314,7 +314,7 @@ def test_a_data_folder_swapped_after_the_first_look_is_never_entered(tmp_path):
     data.mkdir()
     (data / "a.bin").write_bytes(b"A" * 100)
     text = _watch(tmp_path, {"wipe_data_dir": str(data), "base_idents": {str(data): _ident(data)}}, _SWAP_BEFORE_WALK)
-    assert (data / "FOREIGN.txt").read_text() == "the operator's", text
+    assert (data / "FOREIGN.txt").read_text(encoding="utf-8") == "the operator's", text
     assert (tmp_path / "oo-data.moved" / "a.bin").read_bytes() == b"A" * 100, text
     assert "is not the folder the uninstall was planned for" in text, text
     assert "wiped data" not in text or "MAY BE INCOMPLETE" in text, text
@@ -331,14 +331,17 @@ def test_a_folder_that_could_not_be_pinned_is_never_wiped(tmp_path):
 
 def test_a_data_folder_left_inside_the_app_folder_keeps_the_app_folder(tmp_path):
     """Security reads of row 521: a source checkout keeps its data in the app folder; a data folder the erase left is never
-    removed by path with the app folder."""
+    removed with the app folder (row 524's keep_dirs, which the spawn always hands over, keep it by its identity)."""
     app = tmp_path / "app"
     data = app / "data"
     data.mkdir(parents=True)
     (data / "a.bin").write_bytes(b"A" * 100)
-    text = _watch(tmp_path, {"wipe_data_dir": str(data), "app_folder": str(app), "base_idents": {str(data): _other_ident(data)}})
+    (app / "README.md").write_text("readme\n", encoding="utf-8")
+    text = _watch(tmp_path, {"wipe_data_dir": str(data), "app_folder": str(app), "base_idents": {str(data): _other_ident(data)},
+                             "keep_dirs": [["data", str(data), *_ident(data)]]})
     assert (data / "a.bin").read_bytes() == b"A" * 100, text
-    assert "app folder KEPT" in text, text
+    assert not (app / "README.md").exists(), text
+    assert "kept the data folder" in text, text
 
 
 def test_a_wiped_data_folder_inside_the_app_folder_goes_with_it(tmp_path):

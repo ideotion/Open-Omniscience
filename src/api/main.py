@@ -81,6 +81,7 @@ from src.catalog.provenance import (
 )
 from src.config.kv_store import KvWriteRefused
 from src.database.file_identity import REPLACED_WORDS, StoreReplacedError
+from src.database.fts import MAX_CANDIDATES as _MAX_FTS_CANDIDATES
 from src.database.fts import SearchQueryError, has_ranked_part, search_ids
 from src.database.models import Article, Source
 from src.database.session import dispose_engine, get_db, init_db, session_scope
@@ -299,6 +300,27 @@ def _ends_the_check_wait(fn):
     return wrapper
 
 
+def _refresh_segment_run_token(when: str) -> None:
+    """R862 (1): a new run token for the shared file and the at-rest record, at each start and each clean close, so a pending
+    source delete is finished without a click only in the file of this run. Writes nothing on a corpus without segment files.
+    Best-effort: a missed refresh only lengthens the run a put-back copy is accepted within."""
+    try:
+        from src.database.connect import locked_state
+        from src.database.drive_pin import on_frozen_drive
+        from src.database.segment_delete import refresh_run_token
+        from src.database.session import DB_FILE
+
+        # Only on a store this process has open: a locked, fresh or gone-drive store is never connected to here (the shutdown
+        # write-back's own guards, src/database/shutdown_checkpoint.py).
+        db = Path(DB_FILE) if DB_FILE and DB_FILE != ":memory:" else None
+        if db is None or not db.exists() or on_frozen_drive(db) or locked_state(db) not in ("unlocked-plaintext", "unlocked-encrypted"):
+            return
+        with session_scope() as s:
+            refresh_run_token(s)
+    except Exception as exc:  # noqa: BLE001 - never blocks a start or a close
+        log_failure(logger, f"the corpus run token was not refreshed at {when}", exc, level=logging.DEBUG)
+
+
 @_ends_the_check_wait
 def _run_startup_upkeep() -> None:
     """The post-``init_db`` startup work (planner stats, error log, janitor, seeds,
@@ -323,6 +345,7 @@ def _run_startup_upkeep() -> None:
             at_rest_state.finish_pending(_key)
     except Exception as exc:  # noqa: BLE001 - upkeep must never block startup
         log_failure(logger, "finishing the at-rest encryption of the other stores failed", exc, _key, level=logging.WARNING)
+    _refresh_segment_run_token("start")
     mark_phase("refreshing search statistics")
     # Query-planner statistics (performance batch 2026-06-12): bounded ANALYZE
     # on first boot at a schema, PRAGMA optimize after — best-effort, never
@@ -907,6 +930,7 @@ async def lifespan(app: FastAPI):
     # and SQLite writes the log back when the LAST connection on the file closes, so one still checked out (a pass the scheduler's
     # stop gave up on) leaves the whole log for the next open to pay for (measured: 100 % left, plain and encrypted). Never waits for
     # a reader, takes no time cap, and records what it did either way (``src/database/shutdown_checkpoint.py``).
+    _refresh_segment_run_token("close")  # R862 (1): a clean close starts a new run, before the write-back folds the log
     shutdown_checkpoint: dict | None = None
     try:
         # its own phase: the step can take as long as the write-back (about 90 s for 1.4 GB, where a service manager's stop timeout is about
@@ -2340,6 +2364,8 @@ def _query_articles(
     time_browse: bool = False,
     coverage: dict | None = None,
     shared_only: bool = False,
+    ids_only: bool = False,
+    capped: dict | None = None,
 ) -> tuple[list, int]:
     """Return ``(articles, total)`` applying full-text search + structured filters.
 
@@ -2367,6 +2393,19 @@ def _query_articles(
     ``coverage`` (a dict the caller passes in) is filled when a TEXT search ran over corpus
     segment files (R826 stage 4c): ``searched`` of ``total`` segments, and ``capped``. With no
     segment registered it stays empty and this function runs exactly as before segments.
+
+    ``ids_only`` (row 505) returns ``(ids, total)``: the page's article ids, in the order the
+    rows would have come back, without loading the rows. The analysis tabs need only the ids,
+    and loading 900 full rows (bodies decrypted) to read their ``id`` was most of an Overview
+    call. The ids are the same by construction: every id on the page was read from the
+    article table moments earlier in the same read transaction, and the row load only keeps
+    the ids it finds. A segmented search still loads its page (a segment that fails while
+    its rows load leaves the set, which only a load can tell), then returns the ids.
+
+    ``capped`` (a dict the caller passes in) gets ``{"cap": N}`` when a text query matched MORE
+    articles than the N candidates full-text search ranks (R864, row 508): the total is then the
+    count among those N only, a lower bound, and a sort other than relevance ordered those N only.
+    It is asked for one candidate past the cap, so a query matching exactly N is not called capped.
     """
     from sqlalchemy import and_
 
@@ -2431,10 +2470,16 @@ def _query_articles(
                 )
                 fts_ids = None if _hits is None else _hits.ids
             else:
+                # One past the cap (R864): whether more articles match than are ranked is then known, at no
+                # extra query. The extra id is dropped, so the list and its order are the cap's as before.
                 fts_ids = search_ids(
-                    session, query, expand=expand,  # type: ignore[arg-type]
+                    session, query, _MAX_FTS_CANDIDATES + 1, expand=expand,  # type: ignore[arg-type]
                     near_default=adv.near, exact=adv.exact,
                 )
+                if fts_ids is not None and len(fts_ids) > _MAX_FTS_CANDIDATES:
+                    fts_ids = fts_ids[:_MAX_FTS_CANDIDATES]
+                    if capped is not None:
+                        capped["cap"] = _MAX_FTS_CANDIDATES
         except SearchQueryError as exc:
             raise HTTPException(status_code=400, detail=http_detail(exc, "Invalid search query: ")) from exc
         if _timer is not None:
@@ -2442,16 +2487,20 @@ def _query_articles(
 
     if _hits is not None and coverage is not None:
         coverage.update(_hits.coverage.to_dict())
+    if _hits is not None and _hits.coverage.capped and capped is not None:
+        # R864 (4): the segment search's own cap (it calls the merged list capped when it reaches it) -- a lower bound too.
+        capped["cap"] = int(_hits.coverage.cap or _MAX_FTS_CANDIDATES)
     if fts_ids is not None:
         # A text query was given. fts_ids is relevance-ordered (best first).
         if not fts_ids:
             _record_search_timing(_timer)
             return [], 0
         if _hits is not None and _hits.where:
-            return _query_segmented(
+            seg_rows, seg_total = _query_segmented(
                 session, _segs, _hits, id_q_filters=(_q_gate, filters), sort_by=sort_by, descending=descending,
                 keyword_id=keyword_id, limit=limit, offset=offset, timer=_timer, coverage=coverage,
             )
+            return ([a.id for a in seg_rows] if ids_only else seg_rows), seg_total
         # OVER-FETCH BOUND (S2.5): resolve the surviving ids (fts ∩ filters) in the FINAL
         # order via an id-only (+ sort-column) query — NEVER load the whole matched set of
         # FULL Article rows. The old code did `session.query(Article)...all()`, dragging
@@ -2459,31 +2508,15 @@ def _query_articles(
         # broad match on the field corpus) only to sort + paginate. Now content is decrypted
         # for the PAGE only (<= limit rows) — the whole-match work is an index/id-column scan.
         id_q = _fts_id_query(session, sort_by)
-        # Audit finding 2026-07-17: fts_ids can carry up to search_ids's own
-        # _MAX_CANDIDATES (20000, src/database/fts.py) -- well past SQLite's
-        # historical ~999 bound-variable ceiling used everywhere else in this
-        # codebase (see src/analytics/queries.py's _IN_CHUNK/GRAPH_ARTICLE_CAP,
-        # src/api/search_omni.py's inline 900-chunk loop). This is the CORE
-        # article search/browse endpoint (GET /api/articles), so an unchunked
-        # .in_(fts_ids) here is a direct "OperationalError: too many SQL
-        # variables" 500 on any query matching more than a few hundred
-        # articles -- entirely plausible on the multi-hundred-thousand-article
-        # corpora this app targets. Chunked below, merging rows across chunks
-        # (the base id_q carries only the column selection at this point, so
-        # each chunk's filtered query is independent and safe to concatenate).
-        id_rows = []
-        for _i in range(0, len(fts_ids), _FTS_ID_CHUNK):
-            chunk = fts_ids[_i : _i + _FTS_ID_CHUNK]
-            # S3.2 (2026-07-23 field-feedback workflow): quarantined articles are
-            # EXCLUDED BY DEFAULT from search results -- an ALWAYS-ON condition
-            # (never gated on `if filters:`, unlike the optional structured filters
-            # below), so an FTS match on a quarantined article's text still never
-            # surfaces it. `.isnot(True)` also keeps a pre-migration NULL row (never
-            # judged) -- treated identically to quarantined=False.
-            cq = id_q.filter(Article.id.in_(chunk), *_q_gate)
-            if filters:
-                cq = cq.filter(and_(*filters))
-            id_rows.extend(cq.all())
+        # Row 504: ONE statement over json_each(:ids) (fts_ids can carry search_ids's 20,000 candidates, past
+        # SQLite's bound-variable ceiling, which once meant a statement per 900 ids), answered from the sort
+        # column's index when the matches are many for the size of the store. The quarantine gate is always on
+        # (S3.2: an FTS match on a quarantined article's text never surfaces it; a never-judged NULL is kept).
+        from src.api.fts_resolve import resolve_rows
+
+        id_rows, _resolve_form = resolve_rows(
+            session, id_q, fts_ids, _q_gate, filters, sort_by, plain_gate=not adv.include_quarantined
+        )
         if _timer is not None:
             _timer.phase("resolve")
 
@@ -2512,7 +2545,7 @@ def _query_articles(
             ordered_ids = [i for i in fts_ids if i in keep]
         total = len(ordered_ids)
         page_ids = ordered_ids[offset : offset + limit] if limit is not None else ordered_ids
-        result = _load_articles_in_order(session, page_ids), total
+        result = (list(page_ids) if ids_only else _load_articles_in_order(session, page_ids)), total
         if _timer is not None:
             _timer.phase("load")
         _record_search_timing(_timer)
@@ -2578,7 +2611,14 @@ def _query_articles(
     q = q.order_by(order_col.desc() if descending else order_col.asc(), Article.id.desc())
     if limit is not None:
         q = q.offset(offset).limit(limit)
-    rows = _load_articles_in_order(session, [r[0] for r in q.all()]) if paged else q.all()
+    if ids_only and paged:
+        rows = [r[0] for r in q.all()]  # row 505: the ordered page ids, not their rows
+    elif paged:
+        rows = _load_articles_in_order(session, [r[0] for r in q.all()])
+    else:
+        rows = q.all()
+        if ids_only:
+            rows = [a.id for a in rows]
     if _timer is not None:
         _timer.phase("rows")
     _record_search_timing(_timer)
@@ -2754,6 +2794,7 @@ def search_articles(  # plain def -> Starlette threadpool (S2.5): the synchronou
         cap=-1 if literal_cap else None,
     )
     seg_coverage: dict = {}  # R826 stage 4c: filled only when a text search ran over corpus segment files
+    capped: dict = {}  # R864: filled when more articles match than the search ranks
     articles, total = _query_articles(
         db,
         query=query,
@@ -2773,6 +2814,7 @@ def search_articles(  # plain def -> Starlette threadpool (S2.5): the synchronou
         adv=adv,
         time_browse=True,
         coverage=seg_coverage,
+        capped=capped,
     )
 
     # Per-article keyword count for the displayed page only (a cheap mentions-only
@@ -2786,14 +2828,20 @@ def search_articles(  # plain def -> Starlette threadpool (S2.5): the synchronou
 
     payload = {
         "total": total,
+        # R864 (1), row 508: never shown as exact unless it is. At the cap the total counts the most
+        # relevant matches only, a lower bound ("At least N results"); ``candidate_cap`` names the cap.
+        "total_exact": not capped,
         "limit": limit,
         "offset": offset,
         "results": results,
         "keyword_for_count": kw_term,
         "ordering": result_ordering(
-            query if has_ranked_part(query) else None, sort_by, sort_dir, keyword_resolved=kw_id is not None
+            query if has_ranked_part(query) else None, sort_by, sort_dir, keyword_resolved=kw_id is not None,
+            capped_at=capped.get("cap"),
         ),
     }
+    if capped:
+        payload["candidate_cap"] = capped["cap"]
     if not adv.is_default:
         payload["advanced"] = adv.to_dict()
     if seg_coverage:
@@ -2906,6 +2954,7 @@ def export_articles(  # plain def -> threadpool (S2.5): export uses limit=None, 
            for k, v in adv.to_dict().items()},
     }
     ordering_label = str(ordering["by"]) + (f" {ordering['direction']}" if ordering["direction"] else "")
+    export_capped: dict = {}  # R864: filled when more articles match than the search ranks
 
     if ids:
         # An explicit id set bypasses the filter query entirely, exactly as
@@ -2948,7 +2997,20 @@ def export_articles(  # plain def -> threadpool (S2.5): export uses limit=None, 
             keyword_id=kw_id,
             expand=expander,
             adv=adv,
+            capped=export_capped,
         )
+        if export_capped:
+            # R864 (3): the file says what the list says -- the rows are the most relevant matches only,
+            # and a sort other than relevance ordered those only.
+            ordering = result_ordering(
+                query if has_ranked_part(query) else None, sort_by, sort_dir,
+                keyword_resolved=kw_id is not None, capped_at=export_capped["cap"],
+            )
+    cap_note = (
+        f"More articles match than the {export_capped['cap']} most relevant listed here."
+        + (" " + str(ordering["cap_statement"]).replace("{n}", str(export_capped["cap"])) if ordering.get("cap_statement") else "")
+        if export_capped else None
+    )
 
     if format == "csv":
         stream = io.StringIO()
@@ -3004,6 +3066,8 @@ def export_articles(  # plain def -> threadpool (S2.5): export uses limit=None, 
                 **envelope_headers(kind="articles", query=envelope_query),
                 # The file's order, stated where the provenance travels (S05-01 S5).
                 "X-OO-Ordering": ordering_label,
+                # R864 (3): only when the matches passed the cap; absent otherwise, so the header set is as before.
+                **({"X-OO-Candidate-Cap": str(export_capped["cap"]), "X-OO-Ordering-Note": cap_note} if cap_note else {}),
             },
         )
 
@@ -3031,6 +3095,9 @@ def export_articles(  # plain def -> threadpool (S2.5): export uses limit=None, 
     ]
     body = envelope(kind="articles", query=envelope_query, count=len(rows), payload=rows)
     body["ordering"] = ordering
+    if cap_note:
+        body["candidate_cap"] = export_capped["cap"]
+        body["cap_note"] = cap_note
     return JSONResponse(content=body)
 
 

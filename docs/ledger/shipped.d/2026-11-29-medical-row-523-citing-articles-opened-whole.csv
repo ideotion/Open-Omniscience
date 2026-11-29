@@ -1,0 +1,2 @@
+date,area,item,status,refs,key_paths,summary
+2026-11-29,medical,row 523 citing articles opened whole,SHIPPED,PR #2486,src/medical/store.py;tests/test_medical_papers.py,"Papers subtab: Open the citing articles opens every article Cited by {n} counts (the list was cut at 50); bounded by the 900-article route cap, pinned below the opener's 5,000"

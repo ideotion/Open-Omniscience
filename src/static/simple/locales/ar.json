@@ -69,6 +69,7 @@
   "Articles read": "المقالات المقروءة",
   "Computed": "وقت الحساب",
   "No article matches. Try fewer or different words.": "لا مقالة مطابقة. جرّب كلمات أقل أو مختلفة.",
+  "At least {n} articles": "{n} مقالة على الأقل",
   "{n} articles": "{n} مقالة",
   "showing the first {n}": "عرض أول {n}",
   "Open the full analysis": "فتح التحليل الكامل",
