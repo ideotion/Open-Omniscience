@@ -29,7 +29,12 @@ every payload this module returns).
 
 from __future__ import annotations
 
+import logging
 from datetime import date, timedelta
+
+from src.monitoring.secret_scrub import log_failure
+
+logger = logging.getLogger(__name__)
 
 _IN_CHUNK = 600
 
@@ -306,6 +311,76 @@ def undated_block(db, keyword_ids, *, days: int, today: date | None = None) -> d
         not_counted(KeywordMentionRead.article_id),
     )
     return u.undated_in_select(db, sel, kind=u.KIND_COLLECTION)
+
+
+def undated_blocks(db, id_sets: list[set[int]], *, days: int, today: date | None = None) -> list[dict]:
+    """Row 474: :func:`undated_block` for several groups at once, one block per id set and in the same order, with the
+    same output. The sparkline groups used to cost two reads each (their undated articles, then those with a feed
+    date). Here ONE windowed read counts every group's distinct undated articles, and one more counts how many of them
+    carry a feed date, for the groups within :data:`~src.analytics.undated.FEED_COUNT_CAP` only (the feed date is read
+    from the article row, as before never past the cap). The groups' ``(group, keyword)`` pairs travel as literal
+    integers in a VALUES list (no bound variables, so no bound-list limit), and the per-group deduplication happens in
+    SQL, so nothing grows in memory with the corpus. A set past one bound list stays "not counted" and an empty one
+    stays 0, as before. When a read fails, every group is counted on its own by :func:`undated_block`, which says "not
+    counted" for whatever cannot be read."""
+    from sqlalchemy import Integer, column, func, select, values
+
+    from src.analytics import undated as u
+    from src.analytics.quarantine_scope import not_counted
+    from src.database.derived_views import KeywordMentionRead
+    from src.database.maintenance import StatementTimeout
+    from src.database.models import Article
+
+    pairs = [(g, int(k)) for g, ids in enumerate(id_sets) if ids and len(ids) <= _IN_CHUNK for k in ids]
+    counted: dict[int, tuple[int, int]] = {}
+    if pairs:
+        lo = (today or date.today()) - timedelta(days=days)
+        # A CTE, because SQLite has no ``(VALUES ...) AS name (columns)`` alias but does take ``WITH name(columns) AS``.
+        groups = (
+            values(column("gid", Integer), column("kid", Integer), name="sg_keywords", literal_binds=True)
+            .data(pairs)
+            .cte("sg_keywords")
+        )
+        undated = (
+            select(groups.c.gid, KeywordMentionRead.article_id)
+            .join(KeywordMentionRead, KeywordMentionRead.keyword_id == groups.c.kid)
+            .where(
+                KeywordMentionRead.observed_on >= lo,
+                not_counted(KeywordMentionRead.article_id),
+                KeywordMentionRead.article_id.in_(u.undated_ids_select()),
+            )
+            .distinct()
+            .subquery()
+        )
+        # Two statements, never one join for every group: an article's feed date has no index and is read from its
+        # row (through the codec), so it is read only for a group whose count is within FEED_COUNT_CAP, as before.
+        sizes = select(undated.c.gid, func.count()).group_by(undated.c.gid)
+        try:
+            n_by_group = {int(g): int(n) for g, n in db.execute(sizes)}
+            small = sorted(g for g, n in n_by_group.items() if n <= u.FEED_COUNT_CAP)
+            feed_by_group: dict[int, int] = {}
+            if small:
+                feeds = (
+                    select(undated.c.gid, func.count(Article.feed_entry_published_at))
+                    .join(Article, Article.id == undated.c.article_id)
+                    .where(undated.c.gid.in_(small))
+                    .group_by(undated.c.gid)
+                )
+                feed_by_group = {int(g): int(f) for g, f in db.execute(feeds)}
+            counted = {g: (n, feed_by_group.get(g, 0)) for g, n in n_by_group.items()}
+        except StatementTimeout:  # the request's deadline is the caller's to handle
+            raise
+        except Exception as exc:  # noqa: BLE001 - each group on its own, as before, never a partial count
+            log_failure(logger, "batched undated count failed; counting each group on its own", exc, level=logging.WARNING)
+            return [undated_block(db, ids, days=days, today=today) for ids in id_sets]
+    out: list[dict] = []
+    for g, ids in enumerate(id_sets):
+        if not ids or len(ids) > _IN_CHUNK:
+            out.append(undated_block(db, ids, days=days, today=today))
+            continue
+        n, feed = counted.get(g, (0, 0))
+        out.append(u.block_for_counts(u.KIND_COLLECTION, n, feed))
+    return out
 
 
 def series_window(days: int, today: date | None = None) -> dict[str, str]:

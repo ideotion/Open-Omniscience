@@ -1460,7 +1460,7 @@ def finish_plaintext_rewrite(report: dict, generation: int, own_open: int | None
 # Descriptors the erase keeps on the files it unlinked, as (fd, kind), one list per wipe (its GENERATION): a transaction
 # already under way when the erase ran still holds the unlinked file and, on commit, writes page 1 -- salt included -- into it.
 # ``kind`` is "whole" (a -wal or -journal, rewritten whole), "head" (a main file, its salt page) or "shm" (a log index, its
-# head zeroed); ``cap`` bounds every later rewrite of it (its size when kept plus :data:`_HELD_GROWTH`), so a holder that grows
+# head zeroed) or "shm_whole" (a recovery copy's log index, R854: rewritten whole, in zeros); ``cap`` bounds every later rewrite of it (its size when kept plus :data:`_HELD_GROWTH`), so a holder that grows
 # the file it shares with the erase (a sparse ``ftruncate`` to hundreds of GiB) cannot make a rewrite fill the disk. Per wipe (row 36), so the late pass of one wipe closes its own descriptors and never a second wipe's, whose own
 # late pass then comes its full delay after that second erase.
 _HELD: dict[int, list[tuple[int, str, int]]] = {}
@@ -1604,6 +1604,8 @@ def shut_out_held(generation: int) -> None:
     for fd, kind, _cap in list(_HELD.get(generation, ())):
         if kind in ("head", "shm"):
             _shut_out(fd, kind)
+        elif kind == "shm_whole":
+            _shut_out(fd, "shm")  # a recovery copy's log index, rewritten whole in zeros (R854): a log index's lock bytes
         elif kind == "whole" and fd in whole_heads:
             _shut_out(fd, "head")  # a segment's main file rewritten whole (no evidence): its lock bytes are a main file's
 
@@ -1718,17 +1720,20 @@ def _rewrite_held(held: list[tuple[int, str, int]], *, close: bool, deadline: fl
                   bodies: set[int] | None = None, gen_of: dict[int, int] | None = None) -> int:
     done = 0
     # The salt-bearing heads first, as the watcher's rewrite_kept does: a long log must not use the whole bound before a main
-    # file's first page is reached.
-    for fd, kind, cap in sorted(held, key=lambda e: e[1] == "whole"):
+    # file's first page is reached; a recovery copy's log index (no page data, no salt) last of all (security read, R854).
+    for fd, kind, cap in sorted(held, key=lambda e: {"whole": 1, "shm_whole": 2}.get(e[1], 0)):
         try:
             if kind in ("keep", "park"):
                 continue  # a descriptor kept only so that closing it never drops the pool's locks (R789): never written, let go below
             if deadline is not None and time.monotonic() >= deadline:
                 raise TimeoutError  # not rewritten this pass; a closing pass still closes it below
-            if kind == "whole":
+            if kind in ("whole", "shm_whole"):
                 # R797 (row 332): only what holds data, never a hole; a log holds copies of the salt page, so it is never held to the
-                # disk reserve (a); a segment's body rewritten whole (no evidence) is data, held to it like any other (b)
-                w_done, w_total, w_stop = _rewrite_fd(fd, capped=fd in (bodies or ()), limit=cap, deadline=deadline)
+                # disk reserve (a); a segment's body rewritten whole (no evidence) is data, held to it like any other (b). A recovery
+                # copy's log index (R854) is rewritten whole in ZEROS: a random frame count grows a reader's mapped file. It holds no
+                # page data and no salt, so it is held to the disk reserve like a body.
+                w_done, w_total, w_stop = _rewrite_fd(fd, zeros=kind == "shm_whole", capped=fd in (bodies or ()) or kind == "shm_whole", limit=cap,
+                                                      deadline=deadline)
                 if w_stop == "deadline":
                     raise TimeoutError
                 g = (gen_of or {}).get(fd, -1)
@@ -2398,12 +2403,13 @@ def _db_copies(folder: Path, base: Path, dbs: list[Path], unlisted=None, dfd: in
 CORPUS_DIR = "corpus"
 _SEGMENT_RE = re.compile(r"^(seg-[1-9][0-9]{0,3})\.db(-wal|-shm|-journal)?\Z")  # \Z: "seg-1.db\n" is never a segment's name
 #: R854: the one folder inside ``corpus`` where a torn segment's recovery copy is made (``<data>/corpus/recovery``), and the only
-#: names in it that are the app's: a copy ``seg-<n>.check.db`` and its rollback journal. A copy of a plaintext segment is
+#: names in it that are the app's: a copy ``seg-<n>.check.db``, its rollback journal, and the ``-wal``/``-shm`` pair a crash can leave
+#: (opening a copy whose journal holds a crafted WAL header creates them before the copy is refused; lane S, 4d). A copy of a plaintext segment is
 #: plaintext, and nothing names a copy in the at-rest record, so the sweep handles each one as a segment WITHOUT evidence: its
 #: page 1 in the key-material pass (never capped, R797), then the whole file rewritten (R815/R820: neither the name nor the
 #: folder is evidence, R823). Anything else in the folder is not the app's: left, counted, never named (R806).
 RECOVERY_DIR = "recovery"
-_RECOVERY_RE = re.compile(r"^(seg-[1-9][0-9]{0,3})\.check\.db(-journal)?\Z")
+_RECOVERY_RE = re.compile(r"^(seg-[1-9][0-9]{0,3})\.check\.db(-journal|-wal|-shm)?\Z")
 
 
 def _corpus_open(base: Path, generation: int, named_by: list[bytes] | None = None, records: list[bytes] | None = None) -> dict:
@@ -2635,7 +2641,10 @@ def _recovery_open(out: dict, dfd: int, generation: int, named: set[str] | None)
             _HELD.setdefault(generation, []).append((fd, "park", 0))  # app-only scope: beside no segment a record named
             out["foreign"] += 1
             continue
-        _HELD.setdefault(generation, []).append((fd, kind, fs.st_size + _HELD_GROWTH))
+        # A copy's -shm is the app's log index: rewritten whole like the journal, but in zeros, and its lock bytes taken as a log
+        # index's (security read of the -wal/-shm widening): a random frame count would grow a live reader's mapped file.
+        is_shm = m.group(2) == "-shm"
+        _HELD.setdefault(generation, []).append((fd, "shm_whole" if is_shm else kind, fs.st_size + _HELD_GROWTH))
         head_ok = True
         if kind == "head":
             try:
@@ -2647,7 +2656,7 @@ def _recovery_open(out: dict, dfd: int, generation: int, named: set[str] | None)
                 head_ok = False
         out["files"].append({"name": name, "seg": "recovery:" + m.group(1), "fd": fd, "kind": kind,
                              "ident": (fs.st_dev, fs.st_ino), "head16": b"", "head_ok": head_ok, "dir_fd": rfd,
-                             "rel": f"{RECOVERY_DIR}/{name}", "copy": True})
+                             "rel": f"{RECOVERY_DIR}/{name}", "copy": True, "zeros": is_shm})
         out["recovery_ours"] = True
 
 
@@ -2670,8 +2679,11 @@ def _corpus_logs(sweep: dict) -> None:
     if dfd is None:
         return
     for f in sweep["files"]:
-        if f["kind"] == "whole":
-            written, _total, stop = _rewrite_fd(f["fd"], capped=False)  # R797 (a): a log holds copies of the salt page
+        if f["kind"] == "whole":  # a recovery copy's -shm is "whole" here and "shm_whole" in _HELD (its lock bytes, zeros)
+            # R797 (a): a log holds copies of the salt page, never held to the disk reserve; a recovery copy's -shm holds neither
+            # page data nor salt, so it is written in zeros (R854, never random) and held to the reserve like a body
+            zeros = bool(f.get("zeros"))
+            written, _total, stop = _rewrite_fd(f["fd"], capped=zeros, zeros=zeros)
             # "Overwritten" until :func:`_corpus_settle` finds its segment proven: a settle that never runs (the drive changed)
             # never leaves a log, or a recovery copy's journal, said "destroyed" (security reads, R854)
             f["state"] = "overwritten" if stop is None else ("partially_overwritten" if written else "not_overwritten")
