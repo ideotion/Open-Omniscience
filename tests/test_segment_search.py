@@ -428,3 +428,74 @@ def test_a_segment_whose_counts_cannot_be_read_is_not_searched_never_sorted_as_z
     monkeypatch.setattr(segment_search, "keyword_counts", fail_one)
     rows, total, cov = _search(session, "harbour", sort_by="keyword_count", keyword_id=3)
     assert one[0] not in {r.id for r in rows} and total == 3 and cov["searched"] == 1
+
+
+def test_over_segments_every_column_orders_as_sqlite_orders_a_browse(data, session, shared):
+    """Rows 471, 480, 486: the merged order over the shared file and two segments is the order SQLite itself gives the same
+    values (NULL its own group, NOCASE folding for title and source, binary for the rest, ties newest id first), in both
+    directions. The reference is SQLite's ORDER BY, not the app's Python key."""
+    import random
+    from datetime import datetime
+
+    from src.database.models import Article, KeywordMention
+
+    shared.execute(
+        "INSERT INTO sources (id, name, domain, tags) VALUES (9, 'ALPHA', 'a1.test', ''), (10, 'alpha', 'a2.test', ''),"
+        " (11, 'Éclair', 'e.test', ''), (12, '中文', 'z.test', '')"
+    )
+    rng = random.Random(409)
+    titles = [None, "", "harbour", "Harbour", "HARBOUR b", "Écluse", "zebra", "中文"]
+    langs = [None, "", "en", "EN", "fr"]
+    words = [None, 0, 5, 5, 100]
+    dates = [None, datetime(2024, 1, 1), datetime(2024, 1, 1), datetime(2025, 6, 1)]
+    sources = [7, 8, 9, 10, 11, 12]
+
+    def values() -> dict:
+        return {
+            "title": rng.choice(titles), "language": rng.choice(langs), "word_count": rng.choice(words),
+            "published_at": rng.choice(dates), "source_id": rng.choice(sources),
+        }
+
+    for _ in range(12):
+        v = values()
+        u = f"https://s.test/{os.urandom(4).hex()}"
+        a = Article(url=u, canonical_url=u, content="harbour news", hash=os.urandom(8).hex(), **v)
+        session.add(a)
+        session.flush()
+        session.add(KeywordMention(keyword_id=3, article_id=a.id, source_id=v["source_id"], count=1))
+    session.commit()
+    w = segment_write.open_writer(shared)
+    for n in range(2):
+        if n:
+            w = segment_write.rollover(w)
+        with w.transaction() as t:
+            batch = [values() for _ in range(12)]
+            t.add_articles([
+                {"url": (u := f"https://g.test/{os.urandom(4).hex()}"), "canonical_url": u, "content": "harbour news",
+                 "hash": os.urandom(8).hex(), **v}
+                for v in batch
+            ])
+    w.close()
+    _open(data)
+
+    ref = sqlite3.connect(":memory:")
+    columns = {"title": "title", "source": "source", "language": "language", "words": "word_count", "date": "published_at"}
+    nocase = {"title", "source"}
+    for sort_by, col in columns.items():
+        for direction in ("asc", "desc"):
+            rows, total, cov = _search(session, "harbour", sort_by=sort_by, sort_dir=direction, limit=None)
+            assert total == 36 and cov["searched"] == 2, (sort_by, direction)
+
+            def value(r):
+                if col == "source":
+                    return r.source.name
+                got = getattr(r, col)
+                return got.replace(tzinfo=None).isoformat(" ") if isinstance(got, datetime) else got
+
+            ref.execute("DROP TABLE IF EXISTS t")
+            ref.execute("CREATE TABLE t (id INTEGER, v)")
+            ref.executemany("INSERT INTO t VALUES (?, ?)", [(r.id, value(r)) for r in rows])
+            collate = " COLLATE NOCASE" if sort_by in nocase else ""
+            want = [i for (i,) in ref.execute(f"SELECT id FROM t ORDER BY v{collate} {direction.upper()}, id DESC")]  # nosec B608 # fixed test strings
+            assert [r.id for r in rows] == want, (sort_by, direction)
+    ref.close()
