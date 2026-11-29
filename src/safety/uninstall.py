@@ -317,8 +317,15 @@ def rm(p):   # removes the name p, never through a link on the way; True when it
 def rmtree_at(p):
     try:
         h = at(p)
-        if h is None: shutil.rmtree(p, ignore_errors=True); return
-        try: shutil.rmtree(h[1], ignore_errors=True, dir_fd=h[0])
+        if h is None:
+            shutil.rmtree(p, ignore_errors=True)
+            if os.path.lexists(p): rm_failed["n"] += 1
+            return
+        try:
+            shutil.rmtree(h[1], ignore_errors=True, dir_fd=h[0])
+            # rmtree's own errors are ignored: whether the name is gone is looked up afterwards, through the same handle
+            try: os.stat(h[1], dir_fd=h[0], follow_symlinks=False); rm_failed["n"] += 1
+            except FileNotFoundError: pass
         finally: os.close(h[0])
     except ParentLink: parent_links["n"] += 1
     except FileNotFoundError: pass
@@ -331,7 +338,11 @@ def overwrite(p, head_only, keyed=False, own_dir=None):   # True once every byte
     try:
         try: st = lstat_at(p)
         except ParentLink: return "parent"                             # row 520: a folder on the way is a link: never entered
-        except FileNotFoundError: return True                          # gone already: nothing left to overwrite
+        except FileNotFoundError:
+            # gone already: nothing left to overwrite -- unless the name is still there by path, when the held folder and the
+            # folder the name leads to have parted: never reached (security reads of row 520)
+            if BY_HANDLE and base_of(p)[0] is not None and os.path.lexists(p): return "parent"
+            return True
         except OSError: unreached(p); return False                     # could not be looked at: never counted as handled
         if stat.S_ISLNK(st.st_mode): return "link"   # a link is never written through: removed as a link by the caller
         if not stat.S_ISREG(st.st_mode): return "other"   # a FIFO, a socket, a device, a junction: never opened
@@ -864,7 +875,9 @@ if wd and os.path.isdir(wd):
                     rec("kept the data folder %s because it holds items the app did not create (count: %d) (in its keys folder); "
                         "the app's own files in it were wiped" % (tok(wd), left))
             shaped_note()
-    else:
+    elif not (BY_HANDLE and bases.get(os.path.abspath(wd), 0) is None):
+        # a data folder whose handle could not be held had nothing under it written; its files are not removed by path either,
+        # so they are what the log says, "not overwritten or removed" (security reads of row 520)
         shutil.rmtree(wd, ignore_errors=True)
     removed_now = not only and not there(wd)   # R802: measured right after the wipe's own removal
     gone = list(dict.fromkeys(unlisted_dirs))
@@ -906,6 +919,9 @@ if wd and os.path.isdir(wd):
     if nonreg["link"]:
         rec("link removed, its target was not touched: %d link(s) in %s were removed as links and never followed, so what they "
             "pointed to is still there; THE ERASE MAY BE INCOMPLETE" % (nonreg["link"], tok(wd)))
+    if not BY_HANDLE:   # said, never assumed (security reads of row 520): the handle walk needs folder handles and Python 3.11+
+        rec("the wipe of %s went by path, not by folder handle (this system or its Python cannot remove a folder by handle): a "
+            "folder swapped for a link while it ran would have been followed" % tok(wd))
     if parent_links["n"]:
         rec("%d item(s) in %s were not reached because a folder on the way had become a link, which the wipe never follows, or "
             "could not be held open: they were not overwritten or removed; THE ERASE MAY BE INCOMPLETE" % (parent_links["n"], tok(wd)))
@@ -959,6 +975,7 @@ if sd and os.path.isdir(sd):
             elif r is not True: sd_failed += 1
             if r is True and nm == DUCK_KDF and sd_ident(fp) in linked["keyed"]: sd_keyed += 1
             if rm(fp): sd_wiped += 1
+            elif r is True: sd_failed += 1   # overwritten, but its name is still there: never "wiped" (security reads of row 520)
     if sd_keyed:
         rec("the columnar store %s: the salt file of the app's own also had another name in its folder and was overwritten all the "
             "same (count: %d)" % (tok(sd), sd_keyed))

@@ -22,7 +22,7 @@ posix_only = pytest.mark.skipif(os.name != "posix", reason="links, FIFOs and har
 _MAGIC = b"SQLite format 3\x00"
 
 
-def _watch(tmp_path: Path, plan: dict) -> str:
+def _watch(tmp_path: Path, plan: dict, prelude: str = "") -> str:
     from src.safety.uninstall import _WATCHER_SRC
 
     dead = subprocess.Popen([sys.executable, "-c", "pass"])
@@ -34,7 +34,7 @@ def _watch(tmp_path: Path, plan: dict) -> str:
     # row 519: the evidence goes over stdin, as _default_spawn sends it, never in the command line
     secret = {"db_evidence": plan.pop("db_evidence")} if "db_evidence" in plan else {}
     plan["evidence_on_stdin"] = True
-    subprocess.run([sys.executable, "-c", _WATCHER_SRC, str(dead.pid), json.dumps(plan)], timeout=120, check=True, env=env,
+    subprocess.run([sys.executable, "-c", prelude + _WATCHER_SRC, str(dead.pid), json.dumps(plan)], timeout=120, check=True, env=env,
                    input=json.dumps(secret).encode("ascii"))
     return (tmp_path / "audit.log").read_text(encoding="utf-8")
 
@@ -433,3 +433,53 @@ def test_a_data_folder_that_is_a_link_is_still_walked_by_handle(tmp_path):
     text = _watch(tmp_path, {"wipe_data_dir": str(link)})
     assert not (real / "sub" / "a.bin").exists(), text
     assert "could not be held open" not in text and "had become a link" not in text, text
+
+
+_OLD_RMTREE = """
+import shutil as _sh
+_r = _sh.rmtree
+def _rt(path, ignore_errors=False, onerror=None):   # an rmtree with no dir_fd, as before Python 3.11
+    return _r(path, ignore_errors=ignore_errors, onerror=onerror)
+_rt.avoids_symlink_attacks = True
+_sh.rmtree = _rt
+"""
+
+
+def test_a_walk_by_path_is_said_never_assumed(tmp_path):
+    """Security reads of row 520: where the folder handles cannot be used, the log says the wipe went by path."""
+    data = _data(tmp_path)
+    (data / "sub").mkdir()
+    (data / "sub" / "a.bin").write_bytes(b"a" * 100)
+    text = _watch(tmp_path, {"wipe_data_dir": str(data)}, prelude=_OLD_RMTREE)
+    assert not (data / "sub" / "a.bin").exists(), text
+    assert "went by path, not by folder handle" in text, text
+
+
+def test_a_handle_walk_never_says_it_went_by_path(tmp_path):
+    data = _data(tmp_path)
+    (data / "a.bin").write_bytes(b"a" * 100)
+    text = _watch(tmp_path, {"wipe_data_dir": str(data)})
+    if os.name == "posix" and sys.version_info >= (3, 11):
+        assert "went by path" not in text, text
+
+
+_STUCK_UNLINK = """
+import os as _os
+_u = _os.unlink
+def _unlink(p, *a, **k):   # the store's database name cannot be removed (a held file, a read-only folder)
+    if str(p).endswith("analytics.duckdb"): raise PermissionError(13, "held")
+    return _u(p, *a, **k)
+_os.unlink = _unlink
+_os.remove = _unlink
+"""
+
+
+def test_a_store_file_whose_name_could_not_be_removed_is_never_wiped(tmp_path):
+    data = _data(tmp_path)
+    store = tmp_path / "store"
+    store.mkdir()
+    (store / "analytics.duckdb").write_bytes(b"D" * 8192)
+    text = _watch(tmp_path, {"wipe_data_dir": str(data), "wipe_store_dir": str(store)}, prelude=_STUCK_UNLINK)
+    assert (store / "analytics.duckdb").exists()
+    assert "wiped columnar store" not in text and "MAY BE INCOMPLETE" in text, text
+
