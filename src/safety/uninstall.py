@@ -850,7 +850,6 @@ if af and os.path.isdir(af):
     elif planned and handles():
         # by handle whenever a folder is to be kept, wherever it is: a bind mount of the data inside the app folder, or a
         # folder moved there, is skipped by its identity (rmtree by path would cross into it)
-        # by handle whenever a folder is to be kept, inside or not: one moved elsewhere inside the app folder is kept as well
         cnt = {"gone": 0, "failed": 0, "seen": set()}; stopped = None; clean = False
         try: clean = remove_around(af_real, af_id, planned, cnt)
         except Exception as e: stopped = type(e).__name__   # noqa: BLE001 - said in the log, never a lost log
