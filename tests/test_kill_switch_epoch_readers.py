@@ -277,7 +277,9 @@ def test_a_feed_pass_with_no_stop_records_the_feed_as_before_the_control(db, tmp
     row = _source(db, seed=True)
     tally = ingest_source(db, row, fetcher=_fetcher(tmp_path, [], feed=True, down_on="/story-1", retries=0))
     st = _state(db, row.id)
-    assert st.etag == "v1" and st.consecutive_unchanged == 5, "a pass with no Stop no longer records the feed"
+    # Row 526 (R869): the entry got no answer, so the feed keeps its old validator (the next pass asks for the entry again); the
+    # back-off still climbs (4 -> 5), which is what a stopped pass never does.
+    assert st.etag == "old" and st.consecutive_unchanged == 5, "a pass with no Stop no longer records the feed"
     assert tally.get("ff:connect") == 1 and "ff:offline" not in tally, tally
 
 

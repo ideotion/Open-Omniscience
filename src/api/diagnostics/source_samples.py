@@ -182,8 +182,9 @@ def _newsletter_source_ids(db: Session) -> set[int]:
 #: compact list could not say why). Each never-collected row carries an index into ``classes``: whether collection may
 #: take it (``enabled``, ``status``), where it came from (its ``via:`` tag), whether it has a feed address to try,
 #: the last qualification verdict recorded for it, the last HTTP status its feed answered (null = never fetched), and
-#: whether the crawl supplement ever read its pages (``crawled``: ``last_crawled_at`` set; row 462, #2418 OPEN-QUESTIONS
-#: Q7, which could see a crawl only for sources that already had an article).
+#: whether the crawl supplement ever took its turn at it (``crawled``: ``last_crawled_at`` set; row 462, #2418 OPEN-QUESTIONS
+#: Q7, which could see a crawl only for sources that already had an article). A turn is an attempt, not a page read: a step
+#: that read no page was always stamped, and since row 526 so is a step that raised, so the rotation moves past it.
 #: Booleans and short codes only: never an address (R734), never free text, so a row grows by a few bytes.
 #: Row 465 adds ``recent_outcome``: the one code that sums up the feed's last passes (``outcome_history.main_outcome``: the entry
 #: outcome counted most, or ``feed:<code>`` when no entry was counted; null = no pass recorded yet).
