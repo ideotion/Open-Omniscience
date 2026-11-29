@@ -69,6 +69,34 @@ def test_total_follows_the_same_filters(client):
         assert _count_for_date(s, date_str="1999-01-01", precision=None, status=None) == 0
 
 
+def test_total_leaves_out_what_the_list_leaves_out(client):
+    """Each filter is exercised by a row it must drop: a stand-in article, a rejected tag, a month-precision row."""
+    from datetime import date as _d
+
+    from src.database.models import Article, ArticleMentionedDate
+    from src.database.stand_in import ARTICLE_REASON
+
+    _, Sess = client
+    with Sess() as s:
+        ghost = Article(url="https://wire.test/g", canonical_url="https://wire.test/g", source_id=1, title="Ghost",
+                        hash="hg", language="en", content="x", quarantined=1, quarantine_reason=ARTICLE_REASON)
+        s.add(ghost)
+        s.flush()
+        on = _d(2025, 3, 14)
+        s.add(ArticleMentionedDate(article_id=ghost.id, mentioned_on=on, precision="day", status="candidate"))
+        s.add(ArticleMentionedDate(article_id=1, mentioned_on=on, precision="month", status="candidate"))
+        s.query(ArticleMentionedDate).filter_by(article_id=2, mentioned_on=on, precision="day").update({"status": "rejected"})
+        s.commit()
+        seen = {}
+        for kw in ({}, {"status": "candidate"}, {"status": "rejected"}, {"precision": "day"}, {"precision": "month"}):
+            listed = datestore.articles_for_date(s, date_str="2025-03-14", limit=1000, **kw)
+            assert all(r["article_id"] != ghost.id for r in listed), "a stand-in article is never listed"
+            seen[str(kw)] = len(listed)
+            assert _count_for_date(s, date_str="2025-03-14", precision=kw.get("precision"), status=kw.get("status")) == len(listed), kw
+        # Each filter had something to drop, so a count that skipped one would differ from its list.
+        assert seen["{}"] == 3 and seen[str({"status": "rejected"})] == 1 and seen[str({"precision": "month"})] == 1
+
+
 _NODE = r"""
 const store = {};
 global.window = {}; global.$ = (id) => (store[id] = store[id] || { innerHTML: "" }); global.esc = (s) => String(s);
