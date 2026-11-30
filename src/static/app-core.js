@@ -101,9 +101,10 @@
       const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
       return [ooWindowNoteText(rb || {}), t("These figures were not read yet.")].filter(Boolean).join(" ");
     }
-    function ooNotReadError(rb) {
+    function ooNotReadError(rb, skipped) {
       const err = new Error(ooNotReadText(rb));
       err.notRead = true;
+      err.skipped = !!skipped;  // true: api() sent no request (a polled read while the window is open)
       err.rebuilding = rb || {};
       err.status = 503;
       return err;
@@ -4138,7 +4139,7 @@
       const {polled, ...init} = opts;
       const kwView = OO_KW_VIEW_RE.test(path);
       // Row 546 (R879 (3)): while the window is open nothing refreshes a keyword view on its own.
-      if (kwView && polled && _ooKwWindowSeenOpen) throw ooNotReadError({});
+      if (kwView && polled && _ooKwWindowSeenOpen) throw ooNotReadError({}, true);
       const maxRetries = (kwView && _ooKwWindowSeenOpen) ? 0 : (polled ? _API_MAX_RETRIES_POLLED : _API_MAX_RETRIES);
       _bumpInflight(1);
       try {

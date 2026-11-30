@@ -426,7 +426,9 @@ def _deadlined(db: Session, key: str, compute, *, on_timeout=None, on_busy=None,
     bkey = _bind_key(db, key)  # D5: bind-qualify the TTL cache key (never cross-corpus)
 
     def _run():
-        with statement_deadline(db, window_note.deadline_seconds(None)):
+        limit = window_note.deadline_seconds(None)
+        # Outside the window (and for the clicked read) the call is exactly the one of before.
+        with (statement_deadline(db) if limit is None else statement_deadline(db, limit)):
             out = compute()
         if wmode == "window" and isinstance(out, dict) and out.get("partial"):
             # Partial figures are not shown while the window bounds the read: "not read yet" instead (R879).

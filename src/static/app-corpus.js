@@ -78,13 +78,13 @@
       document.querySelectorAll("#mm-levels button").forEach(b =>
         b.classList.toggle("active", b.dataset.level === level));
       const host = $("ins-mindmap");
-      const P = (p) => ooReadNowPath(p, !!now);
+      const kwP = (p) => (now ? ooReadNowPath(p) : p);  // row 546: the not-read button's one read
       if (level === "keyword") {
         if (!_mmTerm) { host.innerHTML = '<div class="muted">Pick a keyword above to see its relatives (two hops).</div>'; return; }
         host.innerHTML = '<div class="muted">Loading…</div>';
         ooWindowNoteInto($("ins-window-note"));
         try {
-          const g = await api(P(`/api/insights/graph?level=keyword&term=${encodeURIComponent(_mmTerm)}&hops=2${_mmWindowQS()}` + tgtLangParam()));
+          const g = await api(kwP(`/api/insights/graph?level=keyword&term=${encodeURIComponent(_mmTerm)}&hops=2${_mmWindowQS()}` + tgtLangParam()));
           ooWindowNotePaint($("ins-window-note"), g && g.rebuilding);
           renderGraph(g);
         } catch (e) { _mmFailed(host, e, () => mmLevel(level, true)); }
@@ -93,7 +93,7 @@
       host.innerHTML = '<div class="muted">Loading…</div>';
       ooWindowNoteInto($("ins-window-note"));
       try {
-        const g = await api(P(`/api/insights/graph?level=${level}${_mmWindowQS()}` + tgtLangParam()));
+        const g = await api(kwP(`/api/insights/graph?level=${level}${_mmWindowQS()}` + tgtLangParam()));
         ooWindowNotePaint($("ins-window-note"), g && g.rebuilding);
         renderGraph(g);
       } catch (e) { _mmFailed(host, e, () => mmLevel(level, true)); }
@@ -109,11 +109,12 @@
     }
     // Adapter: the keyword view comes from the layered endpoint (2 hops + window).
     async function renderMindmap(center, _pairs, now) {
+      const kwP = (p) => (now ? ooReadNowPath(p) : p);  // row 546: the not-read button's one read
       _mmTerm = center; _mmLevel = "keyword";
       document.querySelectorAll("#mm-levels button").forEach(b =>
         b.classList.toggle("active", b.dataset.level === "keyword"));
       try {
-        const g = await api(ooReadNowPath(`/api/insights/graph?level=keyword&term=${encodeURIComponent(center)}&hops=2${_mmWindowQS()}` + tgtLangParam(), !!now));
+        const g = await api(kwP(`/api/insights/graph?level=keyword&term=${encodeURIComponent(center)}&hops=2${_mmWindowQS()}` + tgtLangParam()));
         renderGraph(g);
       } catch (e) { _mmFailed($("ins-mindmap"), e, () => renderMindmap(center, _pairs, true)); }
     }
@@ -435,14 +436,14 @@
       $("ins-trend").innerHTML = '<div class="muted">Loading…</div>';
       $("ins-mindmap").innerHTML = ""; $("ins-context").innerHTML = ""; $("ins-framing").innerHTML = "";
       ooWindowNoteInto($("ins-window-note"));  // row 534: the note at once, before the figures
-      const P = (p) => ooReadNowPath(p, !!(opts && opts.now));  // row 546: the button's one read
+      const kwP = (p) => ((opts && opts.now) ? ooReadNowPath(p) : p);  // row 546: the not-read button's one read
       try {
         let tr, assoc, ctx;
         try {
           [tr, assoc, ctx] = await Promise.all([
-            api(P("/api/insights/trend?bucket=week&term=" + encodeURIComponent(term) + tgtLangParam())),
-            api(P("/api/insights/associations?term=" + encodeURIComponent(term))),
-            api(P("/api/insights/context?term=" + encodeURIComponent(term))),
+            api(kwP("/api/insights/trend?bucket=week&term=" + encodeURIComponent(term) + tgtLangParam())),
+            api(kwP("/api/insights/associations?term=" + encodeURIComponent(term))),
+            api(kwP("/api/insights/context?term=" + encodeURIComponent(term))),
           ]);
         } catch (e) {
           if (!(e && e.notRead)) throw e;
@@ -1561,13 +1562,13 @@
     async function loadTrends(now) {
       const wd = $("trd-window").value, bd = $("trd-base").value, kind = $("trd-kind").value, cc = $("trd-country").value.trim();
       const qp = (extra) => `kind=${encodeURIComponent(kind)}${cc?"&country="+encodeURIComponent(cc):""}${tgtLangParam()}${extra||""}`;
-      const P = (p) => ooReadNowPath(p, !!now);  // row 546: the button's one read
+      const kwP = (p) => (now ? ooReadNowPath(p) : p);  // row 546: the not-read button's one read
       try {
         let rising, top;
         try {
           [rising, top] = await Promise.all([
-            api(P(`/api/insights/trending?window_days=${wd}&baseline_days=${bd}&${qp()}`)),
-            api(P(`/api/insights/top?days=${wd}&${qp()}`)),
+            api(kwP(`/api/insights/trending?window_days=${wd}&baseline_days=${bd}&${qp()}`)),
+            api(kwP(`/api/insights/top?days=${wd}&${qp()}`)),
           ]);
         } catch (e) {
           if (!(e && e.notRead)) throw e;
@@ -1591,7 +1592,7 @@
         $("trd-method").textContent = rising.method ? _kwTf("Rising = {method}", {method: T(rising.method)}) : "";
         const bc = $("trd-basis"); if (bc) bc.innerHTML = basisChip(top.counts, top.basis || rising.basis);
       } catch (e) { toast(_failMsg("Trends failed: {error}", e), "err"); }
-      loadTrendWindows(now);
+      if (now) loadTrendWindows(true); else loadTrendWindows();
     }
 
     // The three preset windows side by side (24h · week · month) — the ruled
@@ -1600,6 +1601,7 @@
     // early-corpus caveat travel from the API. Additive to the single-window view.
     let _trendWindowsData = null;  // last /trending-windows payload (the enlarge dialog reads its series)
     async function loadTrendWindows(now) {
+      const kwP = (p) => (now ? ooReadNowPath(p) : p);  // row 546: the not-read button's one read
       const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
       const box = $("trd-windows"); if (!box) return;
       const LABELS = {"24h": t("Past 24h"), "7d": t("Past week"), "30d": t("Past month")};
@@ -1610,7 +1612,7 @@
         // raw table row — the field ask: see the top trending keywords AS small graphs
         // over time (e.g. the past-week column). Kept to 6/window: glanceable + bounds
         // the per-term day-bucket queries at scale.
-        const d = await api(ooReadNowPath("/api/insights/trending-windows?limit=6&series_top=6" + tgtLangParam(), !!now));
+        const d = await api(kwP("/api/insights/trending-windows?limit=6&series_top=6" + tgtLangParam()));
         _trendWindowsData = d;  // stash so enlargeTrend(wi,ti) needs no extra fetch
         box.innerHTML = (d.windows || []).map((w, wi) => {
           const head = `<h2 style="font-size:13px">${esc(LABELS[w.label] || w.label)} <span class="muted">· n=${w.count}</span></h2>`;

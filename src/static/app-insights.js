@@ -119,7 +119,9 @@
       {key: "term",     label: "Themes",  match: k => k === "term"},
     ];
     let _landscapeLoaded = false;
-    async function loadLandscape(force, now) {
+    async function loadLandscape(force) {
+      const kwP = (p) => (now ? ooReadNowPath(p) : p);  // row 546: the not-read button's one read
+      const now = force === "now";  // row 546: the not-read block's one read (a forced reload too)
       if (_landscapeLoaded && !force) return;
       // insights-landscape-headers-hardcoded (P1): _KIND_GROUPS' labels
       // (People/Orgs/Places/Other entities/Themes) were injected with no t()
@@ -129,7 +131,7 @@
       const box = $("ins-landscape");
       box.innerHTML = '<div class="muted" style="margin-top:8px">Loading…</div>';
       try {
-        const d = await api(ooReadNowPath("/api/insights/top?group=true&limit=200" + tgtLangParam(), !!now));
+        const d = await api(kwP("/api/insights/top?group=true&limit=200" + tgtLangParam()));
         _landscapeLoaded = true;
         const fams = d.terms || [];
         if (!fams.length) { box.innerHTML = '<div class="muted" style="margin-top:8px">No families yet. Articles are indexed on their own as they arrive.</div>'; return; }
@@ -154,7 +156,7 @@
         }).join("");
         box.innerHTML = `<div class="ls-grid">${cols}</div>`;
       } catch (e) {
-        if (ooKwNotRead(box, e, () => loadLandscape(true, true))) return;
+        if (e && e.notRead && ooKwNotRead(box, e, () => loadLandscape("now"))) return;
         box.innerHTML = `<div class="muted" style="margin-top:8px">Could not load: ${esc(e.message)}</div>`;
       }
     }
@@ -168,6 +170,7 @@
     }
 
     async function loadFamilies(now) {
+      const kwP = (p) => (now ? ooReadNowPath(p) : p);  // row 546: the not-read button's one read
       const list = $("fam-list");
       list.innerHTML = '<div class="muted">Loading…</div>';
       const kind = $("fam-kind").value;
@@ -177,7 +180,7 @@
         // response already contains only non-term rows. NO client-side re-filter: a
         // filter-after-limit trim is exactly the bug this replaces (it silently starved
         // the entity view down to whatever stray rows survived a term-dominated top-N).
-        const top = await api(ooReadNowPath(`/api/insights/top?group=true&limit=80&kind=${encodeURIComponent(kind)}` + tgtLangParam(), !!now));
+        const top = await api(kwP(`/api/insights/top?group=true&limit=80&kind=${encodeURIComponent(kind)}` + tgtLangParam()));
         const fams = top.terms || [];
         list.innerHTML = fams.length ? fams.map(f => `<div class="fam-row">
             <div class="fam-body"><div><b>${kwLabelHtml(f)}</b> <span class="pill">${esc(kwKindLabel(f.kind))}</span>
@@ -187,7 +190,7 @@
               <div class="fam-chips muted">${_famMemberList(f)}</div></div></div>`
           ).join("") : '<div class="muted">No entity families yet. Articles are indexed on their own as they arrive.</div>';
       } catch (e) {
-        if (ooKwNotRead(list, e, () => loadFamilies(true))) return;
+        if (e && e.notRead && ooKwNotRead(list, e, () => loadFamilies(true))) return;
         list.innerHTML = `<div class="muted">Could not load families: ${esc(e.message)}</div>`;
       }
     }
@@ -197,12 +200,13 @@
     // (ring_id), or a family carrying a manual override -- never thousands of single-member
     // rows with nothing to do (§0 row 6).
     async function loadFamilyCuration(now) {
+      const kwP = (p) => (now ? ooReadNowPath(p) : p);  // row 546: the not-read button's one read
       const list = $("famc-list");
       if (!list) return;
       list.innerHTML = '<div class="muted">Loading…</div>';
       try {
         const [top, ov] = await Promise.all([
-          api(ooReadNowPath(`/api/insights/top?group=true&limit=200&kind=non_term` + tgtLangParam(), !!now)),
+          api(kwP(`/api/insights/top?group=true&limit=200&kind=non_term` + tgtLangParam())),
           api("/api/insights/family/overrides"),
         ]);
         const overridden = new Set((ov.families || []).flatMap(f => f.members || []));
@@ -235,7 +239,7 @@
         }).join("") : '<div class="muted">No families with a decision to review — grouping is fully automatic so far.</div>';
         renderFamOverrides(ov);
       } catch (e) {
-        if (ooKwNotRead(list, e, () => loadFamilyCuration(true))) return;
+        if (e && e.notRead && ooKwNotRead(list, e, () => loadFamilyCuration(true))) return;
         list.innerHTML = `<div class="muted">Could not load families: ${esc(e.message)}</div>`;
       }
     }
@@ -617,6 +621,7 @@
       } catch (e) { toast(t("Drill failed: ") + (e && e.message || e), "err"); }
     }
     async function loadSuperGroups(now) {
+      const kwP = (p) => (now ? ooReadNowPath(p) : p);  // row 546: the not-read button's one read
       const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
       const box = $("sg-list");
       // Row 367: the list, its basis chip and its loading and failure lines are held, so they follow a language switch.
@@ -626,7 +631,7 @@
         // (S1.5, bounded — never all ~77 groups on every load).
         const [sgs, top, rings] = await Promise.all([
           api("/api/insights/supergroups?series_top=12&window_days=7&target_lang=" + encodeURIComponent(uiLangCode())),
-          api(ooReadNowPath("/api/insights/top?group=true&limit=200" + tgtLangParam(), !!now)),
+          api(kwP("/api/insights/top?group=true&limit=200" + tgtLangParam())),
           api("/api/insights/rings"),
         ]);
         // (S5: the add-family/add-ring datalists moved to the Settings curation
@@ -646,7 +651,7 @@
           : `<div class="muted">${esc(t("No super-groups yet. Create one above, then add families or groups to it."))}</div>`));
         const bc = $("sg-basis"); if (bc) ooLiveHtml(bc, () => basisChip(sgs.counts));
       } catch (e) {
-        if (ooKwNotRead(box, e, () => loadSuperGroups(true))) return;
+        if (e && e.notRead && ooKwNotRead(box, e, () => loadSuperGroups(true))) return;
         const msg = e.message;
         ooLiveHtml(box, () => `<div class="muted">${esc(t("Could not load") + ": " + msg)}</div>`);
       }
@@ -769,13 +774,14 @@
     // -- Super-group CURATION (Settings -> Keywords; the interactive counterpart of
     // the read-only sgCard data view in Insights -> Groups) ------------------------
     async function loadSupergroupCuration(now) {
+      const kwP = (p) => (now ? ooReadNowPath(p) : p);  // row 546: the not-read button's one read
       const box = $("sgc-list");
       if (!box) return;
       box.innerHTML = '<div class="muted">Loading…</div>';
       try {
         const [sgs, top, rings] = await Promise.all([
           api("/api/insights/supergroups"),  // no series_top -- curation needs no rate/sparkline
-          api(ooReadNowPath("/api/insights/top?group=true&limit=200" + tgtLangParam(), !!now)),
+          api(kwP("/api/insights/top?group=true&limit=200" + tgtLangParam())),
           api("/api/insights/rings"),
         ]);
         $("sg-family-options").innerHTML = (top.terms || []).map(f =>
@@ -785,7 +791,7 @@
         box.innerHTML = sgs.supergroups.length ? sgs.supergroups.map(sgCurationCard).join("")
           : '<div class="muted">No super-groups yet. Create one above, then add families or groups to it.</div>';
       } catch (e) {
-        if (ooKwNotRead(box, e, () => loadSupergroupCuration(true))) return;
+        if (e && e.notRead && ooKwNotRead(box, e, () => loadSupergroupCuration(true))) return;
         box.innerHTML = `<div class="muted">Could not load: ${esc(e.message)}</div>`;
       }
     }

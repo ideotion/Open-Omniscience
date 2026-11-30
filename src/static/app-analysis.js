@@ -569,6 +569,7 @@
       }
     }
     async function renderAnPrice(now) {
+      const kwP = (p) => (now ? ooReadNowPath(p) : p);  // row 546: the not-read button's one read
       const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
       const el = $("an-price"); if (!el || !_anCommodity) return;
       const c = _anCommodity;
@@ -582,7 +583,7 @@
         // volume over time). Either may be absent — degrade loudly, never fake.
         const [pd, td] = await Promise.all([
           api(`/api/commodities/${encodeURIComponent(c.symbol)}/prices`).catch(() => null),
-          api(ooReadNowPath(`/api/insights/trend?bucket=week&term=${encodeURIComponent(term)}`, !!now)).catch(_anKwNull),
+          api(kwP(`/api/insights/trend?bucket=week&term=${encodeURIComponent(term)}`)).catch((e) => { if (e && e.notRead) throw e; return null; })  /* row 546: not read is passed on */,
         ]);
         if (stale()) return;
         const prices = (pd && pd.prices) || [];
@@ -593,7 +594,7 @@
         _anPriceHtml(el, _anPriceLast);
       } catch (e) {
         if (stale()) return; _anPriceLast = null;
-        if (ooKwNotRead(el, e, () => renderAnPrice(true))) return;
+        if (e && e.notRead && ooKwNotRead(el, e, () => renderAnPrice(true))) return;
         el.innerHTML = `<div class="note err">${esc(e.message)}</div>`;
       }
     }
@@ -751,6 +752,7 @@
       return qs ? "&" + qs : "";
     }
     async function renderAnTrend(p, now) {
+      const kwP = (p) => (now ? ooReadNowPath(p) : p);  // row 546: the not-read button's one read
       const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
       const host = $("an-trend"); if (!host) return;
       const term = (p && p.get && p.get("query")) || anQuery() || "";
@@ -765,8 +767,8 @@
       _anTrend.key = key; _anTrend.term = term; _anTrend.counts = []; _anTrend.suggested = []; _anTrend.picked = {}; _anTrend.mode = "counts"; _anTrend.autoIndexed = false;
       try {
         const [main, assoc] = await Promise.all([
-          api(ooReadNowPath("/api/insights/trend?bucket=week&term=" + encodeURIComponent(term) + lens, !!now)).catch(_anKwNull),
-          api(ooReadNowPath("/api/insights/associations?term=" + encodeURIComponent(term) + "&limit=8" + lens, !!now)).catch(_anKwNull),
+          api(kwP("/api/insights/trend?bucket=week&term=" + encodeURIComponent(term) + lens)).catch((e) => { if (e && e.notRead) throw e; return null; }),
+          api(kwP("/api/insights/associations?term=" + encodeURIComponent(term) + "&limit=8" + lens)).catch((e) => { if (e && e.notRead) throw e; return null; }),
         ]);
         if (_anTrend.key !== key) return;   // row 394: a newer term or lens owns the chart
         const series = [];
@@ -786,7 +788,7 @@
           .filter(x => x && x.toLowerCase() !== term.toLowerCase()).slice(0, 4);
         const palette = ["var(--ok)", "var(--warn)", "#6ea8fe", "#c084fc"];
         const relTrends = await Promise.all(rel.map(rt =>
-          api(ooReadNowPath("/api/insights/trend?bucket=week&term=" + encodeURIComponent(rt) + lens, !!now)).catch(_anKwNull)));
+          api(kwP("/api/insights/trend?bucket=week&term=" + encodeURIComponent(rt) + lens)).catch((e) => { if (e && e.notRead) throw e; return null; })));
         if (_anTrend.key !== key) return;
         relTrends.forEach((rd, i) => {
           if (rd && rd.resolved && (rd.points || []).length)
@@ -815,9 +817,7 @@
       }
       drawAnTrend();
     }
-    // Row 546: a keyword read the open window stopped is passed on (the view says "not read yet"); any other failure
-    // is the absent line it always was.
-    function _anKwNull(e) { if (e && e.notRead) throw e; return null; }
+
     // Row 459 (R853): under the trend chart, one line per drawn keyword whose articles include some with no
     // date of their own (drawn at their collection date), the keyword named, the method on hover.
     function _anTrendUndated(chart, counts) {
@@ -1513,7 +1513,7 @@
         const g = await api("/api/insights/graph?" + gp.toString());
         renderAnMindmap(g, host);
       } catch (_e) {
-        if (!ooKwNotRead(host, _e, () => _anMindmapReadNow(host))) renderAnMindmap(null, host);
+        if (!(_e && _e.notRead && ooKwNotRead(host, _e, () => _anMindmapReadNow(host)))) renderAnMindmap(null, host);
       }
     }
     // Row 546 (R879): the not-read block's one read of the map, for the scope the analysis kept.
@@ -1524,7 +1524,7 @@
       try {
         renderAnMindmap(await api(ooReadNowPath("/api/insights/graph?" + gp.toString())), host);
       } catch (e) {
-        if (!ooKwNotRead(host, e, () => _anMindmapReadNow(host))) host.innerHTML = `<div class="note err">${esc(e.message)}</div>`;
+        if (!(e && e.notRead && ooKwNotRead(host, e, () => _anMindmapReadNow(host)))) host.innerHTML = `<div class="note err">${esc(e.message)}</div>`;
       }
     }
     // Inline near-dup annotation (maintainer-ruled: "1 voice" inline in lists, PR 3):
@@ -2719,7 +2719,7 @@
         }
       } catch (e) {
         if (stale()) return;
-        if (!ooKwNotRead(mm, e, () => _anMindmapReadNow(mm))) mm.innerHTML = `<div class="note err">${esc(e.message)}</div>`;
+        if (!(e && e.notRead && ooKwNotRead(mm, e, () => _anMindmapReadNow(mm)))) mm.innerHTML = `<div class="note err">${esc(e.message)}</div>`;
       }
       _anLoadArticles(p, 0, run);   // paginated Articles list — Prev/Next + "Page X of Y", above + below
       _anLoadArtFacets(p, run);   // sources/languages present in this corpus, with counts (item 3 facet controls)

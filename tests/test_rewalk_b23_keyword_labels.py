@@ -286,7 +286,8 @@ def test_the_review_sends_story_terms_as_rows() -> None:
 # --------------------------------------------------------------------------- #
 def test_the_mind_map_fetches_in_the_readers_language_and_repaints_on_a_switch() -> None:
     corpus = read_static("app-corpus.js")
-    fetches = re.findall(r"api\(`/api/insights/graph\?[^\n]*", corpus)
+    # Row 546: a fetch may pass through kwP(), the not-read button's read_now wrapper.
+    fetches = re.findall(r"api\((?:kwP\()?`/api/insights/graph\?[^\n]*", corpus)
     assert len(fetches) >= 3, fetches
     for f in fetches:
         assert "tgtLangParam()" in f, "a graph fetched without the reader's language: " + f

@@ -966,16 +966,21 @@
     function homeTrendsBackoff() {   // for the node harness and diagnostics; no score
       return {fails: _homeTrendsFails, next_at: _homeTrendsNextAt, base_ms: _HOME_TRENDS_BASE_MS, max_ms: _HOME_TRENDS_MAX_MS};
     }
-    // `now` (row 546): the one read the not-read block's button asks for. `fromPoll`: the Home refresh tick, the only
-    // caller that is a poll; while the re-index window is open api() issues no polled keyword read (R879 (3)).
-    async function loadHomeTrends(now, fromPoll) {
+    // Row 546 (R879): how the NEXT loadHomeTrends() call reads, taken and cleared by it: "now" is the one read the
+    // not-read block's button asks for, the one call here that is not marked polled (while the re-index window is
+    // open api() issues no polled keyword read, R879 (3)); null is the ordinary, polled read.
+    let _homeTrendsMode = null;
+    function loadHomeTrendsNow() { _homeTrendsMode = "now"; return loadHomeTrends(); }
+    async function loadHomeTrends() {
+      const mode = _homeTrendsMode; _homeTrendsMode = null;
+      const now = mode === "now";
       const panel = $("home-trends-panel"), box = $("home-trends");
       if (!box) return;
       const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
       try {
         const lang = uiLangCode();
-        const d = await api(ooReadNowPath("/api/insights/trending-windows?limit=4&series_top=4" + tgtLangParam(), !!now),
-                            {polled: !!fromPoll});
+        const path = "/api/insights/trending-windows?limit=4&series_top=4" + tgtLangParam();
+        const d = await api(now ? ooReadNowPath(path) : path, {polled: !now});
         homeTrendsNoteResult(!d.partial, Date.now(), "partial");
         const wk = (d.windows || []).find(w => w.label === "7d") || (d.windows || [])[0];
         // "Trending" means RISING. The server ranks by growth but does not cut at 1, so on a
@@ -1036,11 +1041,12 @@
         _syncHomeSubtabs();
       } catch (e) {
         if (e && e.notRead) {
-          // Row 546 (R879): the note, the not-read line and one button; a poll that was not issued leaves it as it is.
-          if (fromPoll && box.querySelector(".oo-not-read")) return;
+          // Row 546 (R879): the note, the not-read line and one button; a read that was not issued (the window open)
+          // leaves a block already drawn as it is, so a read its button started is never offered twice.
+          if (e.skipped && box.querySelector(".oo-not-read")) return;
           _homeTrendTerms = []; _homeTrendCaveat = "";
           if (panel) panel.hidden = false;
-          ooNotReadPaint(box, e.rebuilding, () => loadHomeTrends(true));
+          ooNotReadPaint(box, e.rebuilding, () => loadHomeTrendsNow());
           _renderOverviewTrends(); _syncHomeSubtabs();
           return;
         }
@@ -1258,7 +1264,7 @@
         const stamp = _briefStamp(data);
         if (stamp !== _lastBriefGen) renderBriefing(data);
       } catch (e) {}
-      if (homeTrendsDue(Date.now())) { try { await loadHomeTrends(false, true); } catch (e) {} }
+      if (homeTrendsDue(Date.now())) { try { await loadHomeTrends(); } catch (e) {} }
       try { await loadHomeAlerts(); } catch (e) {}
     }
 
