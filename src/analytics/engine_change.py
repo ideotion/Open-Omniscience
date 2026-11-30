@@ -135,9 +135,9 @@ def _read_records(conn, engines: list[str]) -> dict[str, str]:
         rows = conn.execute(
             text(
                 "SELECT engine, components FROM index_engines WHERE stage = 'kw' AND engine IN :ids"
-                f" AND typeof(components) = 'text' AND length(CAST(components AS BLOB)) <= {_RECORD_MAX_BYTES}"
+                " AND typeof(components) = 'text' AND length(CAST(components AS BLOB)) <= :cap"
             ).bindparams(bindparam("ids", expanding=True)),
-            {"ids": part},
+            {"ids": part, "cap": _RECORD_MAX_BYTES},
         ).fetchall()
         for e, blob in rows:
             if isinstance(e, str) and isinstance(blob, str):
@@ -204,9 +204,9 @@ def live_library_change(*, fresh: bool = False) -> dict:
             with session_scope() as session:
                 value = read_live_library_change(session)
         except Exception as exc:  # noqa: BLE001 - a notice must degrade, never 500
-            from src.monitoring.secret_scrub import record_text
+            from src.monitoring.secret_scrub import log_failure
 
-            _LOG.warning("could not read whether the text-analysis libraries changed: %s", record_text(exc, typed=True))
+            log_failure(_LOG, "could not read whether the text-analysis libraries changed", exc, level=logging.WARNING)
             return {"available": False}
         _cache["v"] = (time.monotonic(), value)
         return dict(value)

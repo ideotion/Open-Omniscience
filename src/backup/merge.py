@@ -10494,7 +10494,9 @@ def pending_library_change() -> dict:
             ).fetchall()
             out = library_change_for(session, [(r[0] if isinstance(r[0], str) else None, int(r[1])) for r in rows])
     except Exception as exc:  # noqa: BLE001 - a statement must degrade, never block the drain
-        _LOG.warning("could not read whether the pending imports owe work to a library change: %s", record_text(exc, typed=True))
+        from src.monitoring.secret_scrub import log_failure
+
+        log_failure(_LOG, "could not read whether the pending imports owe work to a library change", exc, level=logging.WARNING)
         return {"available": False}
     return {"available": True, **out}
 

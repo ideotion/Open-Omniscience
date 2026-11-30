@@ -363,13 +363,21 @@
       const note = ooLibraryChangeNotice(lc, t, tf);
       if (!note || (where === "home" && _libChangeDismissed(note.sig))) { host.hidden = true; host.textContent = ""; return; }
       _libChangeScope = note.scope;
-      const text = note.lines.map((l) => `<div>${esc(l)}</div>`).join("");
-      const act = where === "home"
-        ? `<button class="ghost tiny" data-on-click="dismissLibraryChange(this)">${esc(t("Dismiss"))}</button>`
-        : !note.scope ? ""
-        : `<div class="row" style="margin-top:4px"><button class="secondary" data-on-click="reanalyseForLibraryChange(this)">${esc(t("Analyse every article again"))}</button></div>`
-          + `<div>${esc(t("This analyses every article again, not only those analysed with the earlier versions. It runs in the background and can be paused from the task manager; collection keeps running beside it, and both are slower while they share the database."))}</div>`;
-      host.innerHTML = text + act;
+      // Built as nodes, never as markup: the lines carry library names and versions read from a stored record.
+      const div = (txt) => { const d = document.createElement("div"); d.textContent = txt; return d; };
+      const button = (cls, handler, label) => {
+        const b = document.createElement("button");
+        b.className = cls; b.setAttribute("data-on-click", handler); b.textContent = label; return b;
+      };
+      const nodes = note.lines.map(div);
+      if (where === "home") nodes.push(button("ghost tiny", "dismissLibraryChange(this)", t("Dismiss")));
+      else if (note.scope) {
+        const row = document.createElement("div");
+        row.className = "row"; row.style.marginTop = "4px";
+        row.appendChild(button("secondary", "reanalyseForLibraryChange(this)", t("Analyse every article again")));
+        nodes.push(row, div(t("This analyses every article again, not only those analysed with the earlier versions. It runs in the background and can be paused from the task manager; collection keeps running beside it, and both are slower while they share the database.")));
+      }
+      host.replaceChildren(...nodes);
       host.dataset.sig = note.sig;
       host.hidden = false;
     }
