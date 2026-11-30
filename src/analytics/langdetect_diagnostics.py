@@ -100,11 +100,15 @@ def measure(rng: random.Random | None = None) -> dict[str, Any]:
 
     t0 = time.monotonic()
     out: dict[str, Any] = {
-        "method": (
-            "a random sample of stored articles read by id, classified as the app does (first 5000 characters, "
-            "200 at least); the gate accepts a supported language at 0.90 or more"
-        ),
-        "detector": {"py3langid": _version(), "min_prob": ld._MIN_PROB, "min_chars": ld._MIN_CHARS},
+        # An identifier, not a sentence (the member is data, row 206): random ids, read by primary key, classified as
+        # detect_language does -- the first ``max_chars`` of a text of ``min_chars`` or more, accepted at ``min_prob``.
+        "method": "random_ids_read_by_primary_key",
+        "detector": {
+            "py3langid": _version(),
+            "min_prob": ld._MIN_PROB,
+            "min_chars": ld._MIN_CHARS,
+            "max_chars": ld._MAX_CHARS,
+        },
         "sample_max": SAMPLE_MAX,
         "seconds_max": SECONDS_MAX,
     }
@@ -189,7 +193,7 @@ def diagnostics_member(max_bytes: int = DEFAULT_MAX_BYTES) -> dict[str, Any]:
         # The class only: the engine's own words can quote a stored value.
         return {
             "error": type(exc).__name__,
-            "reason": "the sample could not be read; the error's own words are withheld",
+            "error_words": "withheld",
         }
 
     def size() -> int:

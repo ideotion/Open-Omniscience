@@ -114,7 +114,7 @@ class Slot:
 #:     many (``dropped_to_fit``); ``total`` and ``dropped`` never change by that cut. ``test_the_storage_events_budget_holds_a_full_journal``
 #:     rebuilds both measurements and holds them to this number.
 #:   * ``language-detection`` 3,000: MEASURED at its ceiling (row 560): twelve languages and ``other``, every count at the sample's 400,
-#:     every histogram a comma string of twenty 3-digit counts, written indented as the bundle writes it: 2,759 bytes. Over it the
+#:     every histogram a comma string of twenty 3-digit counts, written indented as the bundle writes it: 2,656 bytes. Over it the
 #:     histograms go first, then the least frequent languages, and the member says so (``cut``).
 #:   * ``keyword-pipeline`` 60,000, the one not built yet, is its owner's FIRST ESTIMATE, to be replaced by a
 #:     measurement when it lands (the budget is one line here, never in ``bundle.py``).

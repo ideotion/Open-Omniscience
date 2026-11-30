@@ -140,7 +140,7 @@ def test_the_member_never_raises_and_withholds_the_error_words(monkeypatch):
 
     monkeypatch.setattr(m, "measure", boom)
     out = m.diagnostics_member(3000)
-    assert out["error"] == "RuntimeError" and "secret" not in json.dumps(out)
+    assert out == {"error": "RuntimeError", "error_words": "withheld"} and "secret" not in json.dumps(out)
 
 
 def _ceiling() -> dict:
@@ -150,8 +150,8 @@ def _ceiling() -> dict:
     }
     langs["other"] = {"n": 400, "under_min_prob": 400, "hist": h, "languages": 128}
     return {
-        "method": "x" * 170,
-        "detector": {"py3langid": "10.10.10", "min_prob": 0.9, "min_chars": 200},
+        "method": "random_ids_read_by_primary_key",
+        "detector": {"py3langid": "10.10.10", "min_prob": 0.9, "min_chars": 200, "max_chars": 5000},
         "sample_max": 400,
         "seconds_max": 20.0,
         "read": 400,
