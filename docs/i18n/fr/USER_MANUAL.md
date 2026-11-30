@@ -1942,6 +1942,7 @@ Les **chiffres** officiels ne sont pas du tout ici — ce sont des données, ils
   | **Diagnostic des cartes d'accueil (.json)** | chaque piste de l'Accueil ouvre-t-elle son corpus exact ou un repli approximatif ? |
   | **Journal d'extraction de dates (.json)** | couverture de l'étiquetage des dates |
   | **Occupation des mois (.json) (Month occupancy (.json))** | parmi les noms de mois que le filtre de mots-clés écarte, combien faisaient réellement partie d'une date — l'élément de preuve pour décider si ce filtre devrait tenir compte des dates |
+  | **Éventail des mots-clés (.json) (Keyword fan-out (.json))** | combien de lignes de mots-clés partagent un même terme normalisé : le nombre de termes et de lignes, puis les 50e, 90e et 99e centiles et le plus grand nombre de lignes d'un terme, tels quels et en pondérant chaque terme par ses mentions. Des comptes seulement, jamais un terme ; pas lu pendant une importation ; le bouton **Données de terrain** l'enregistre aussi |
   | **Journal réseau (.json)** | résultats des récupérations avec des verdicts tenant compte du transport |
   | **Rapport de performance / Test de montée en charge / Test du rollup (.json)** | mesures de temps et vérifications de montée en charge |
   | **Lot de débogage (.json)** | un lot d'assistance consolidé |

@@ -1,6 +1,6 @@
 {
   "version": 3,
-  "digest": "62acd67c45797541c7d8fc1ba4d69d080204a6b86e66bcee2b60010262b34649",
+  "digest": "162e39070bb58560fff7a315bcb172b9e6281fba59284bd0ac0c2fa79993b3d8",
   "log": [
     {
       "version": 1,
@@ -169,6 +169,48 @@
       "digest": "62acd67c45797541c7d8fc1ba4d69d080204a6b86e66bcee2b60010262b34649",
       "kind": "same",
       "note": "Row 462 adds an outcome counter in extract.py (a thread-local label read by lock_stats, never by the extraction) and a new function detect_any_language in langdetect.py that index_article never calls; detect_language and every row index_article writes are unchanged"
+    },
+    {
+      "version": 3,
+      "digest": "46799f82b495230e666c79606eb6682adb8d6186fb38a0bee4f67dea800bbd31",
+      "kind": "same",
+      "note": "Row 533: three output-identical speed cuts. The n-gram drop test is taken once per token instead of once per window, lemma_key takes the opt-out the caller already read, and the month-narrowing regex cache holds 8192 entries instead of 256. Each is a pure function of the same inputs, and the output digest over a 3,000-article slice is unchanged."
+    },
+    {
+      "version": 3,
+      "digest": "c05b77a3108fc103d2fbc55df1d62576f05e571417ff5bc63b0d6d9bbd7398b3",
+      "kind": "same",
+      "note": "Row 533: two output-identical speed cuts. The n-gram drop test is taken once per token instead of once per window, and lemma_key takes the opt-out the caller already read. Each is a pure function of the same inputs, and the output digest over a 3,000-article slice is unchanged. (The month-cache resize is dropped: no gain under 5 MB.)"
+    },
+    {
+      "version": 3,
+      "digest": "66e77b3882fe3d7ec343ef2be18b2ac3508598d3115e3b8f240b15af3cca57c7",
+      "kind": "same",
+      "note": "Row 533 K3: the extraction stoplist and lemma keys are kept between articles. Both are pure functions of the same inputs; the kept stoplist is rebuilt whenever the ring exemptions, the union or the custom set change, and the lemma memo is keyed on the stoplist object. The output digest over a 3,000-article slice is unchanged."
+    },
+    {
+      "version": 3,
+      "digest": "2f1998375c342b6081cc54384e95cfb7df67f7115277e8c76862c7da4522ffc0",
+      "kind": "same",
+      "note": "Row 533 D2: the weekday and relative-word date scans are skipped when none of their names occurs in the scanned text, by a pre-check built from the same tables over the same lowered slice; a name a token pass cannot see takes a substring check. A skipped scan could not have produced a date, and the output digest over a 3,000-article slice is unchanged."
+    },
+    {
+      "version": 3,
+      "digest": "93e6e78308827f36660da3a7ab70d99e935af2979a50a16107ddca679ddc3526",
+      "kind": "same",
+      "note": "Row 533 D2 fix from the independent read: the weekday and relative-word pre-check now folds the Greek final sigma on both sides, the one context-dependent rule of str.lower(), so capitals before a case-ignorable mark (ΧΘΕΣ.Αθήνα) are still scanned. With the fold the pre-check skips a scan only when that scan could not have produced a date; the output digest over a 3,000-article slice is unchanged."
+    },
+    {
+      "version": 3,
+      "digest": "3edbe094c0ab7147ba1bad6489b9c1c5a92aef7e5bade28a44c593f6d3f33b97",
+      "kind": "same",
+      "note": "Row 533 K3 per R874: the lemma memo keeps only real lemmatiser answers (a fallback after a lemmatiser exception is used once and never kept), and extraction reaches the lemmatiser through lemma.lemmatize_reporting looked up on the module. Steady-state output is the same function of the same inputs; the output digest over a 3,000-article slice is unchanged."
+    },
+    {
+      "version": 3,
+      "digest": "162e39070bb58560fff7a315bcb172b9e6281fba59284bd0ac0c2fa79993b3d8",
+      "kind": "same",
+      "note": "row 529 changes only when and how keyword counter totals are written inside the re-index window (staged per batch, one executemany before the commit) and skips a mention read for articles with none; index_article writes the same rows, and the golden corpus output digest is unchanged (77c6016f6649 in the recorded environment)"
     }
   ]
 }

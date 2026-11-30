@@ -306,8 +306,12 @@ def test_one_source_failing_does_not_abort_the_rest(monkeypatch):
 
     result = _lane_step_crawl(session, _no_sitemap_fetcher(), settings)
     assert result["sources_crawled"] == 1  # only b succeeded
-    assert a.last_crawled_at is None  # the failed one is NOT stamped -- retried next pass
+    # Row 526 (R869): the failed one is stamped too, so it rotates to the back instead of holding the front every pass, and the
+    # failure is counted by its kind (the class name, never the words).
+    assert a.last_crawled_at is not None
     assert b.last_crawled_at is not None
+    assert result["sources_failed"] == 1
+    assert result["failed_kinds"] == {"RuntimeError": 1}
 
 
 def test_the_supplement_uses_a_tight_crawl_config(monkeypatch):

@@ -1866,6 +1866,7 @@ Las **cifras** oficiales no están aquí en absoluto: son datos, así que viven 
   | **Diagnóstico de tarjetas de inicio (.json)** | ¿cada Pista de Inicio abre su corpus exacto o una alternativa aproximada? |
   | **Registro de extracción de fechas (.json)** | cobertura del etiquetado de fechas |
   | **Ocupación de meses (.json)** (Month occupancy (.json)) | de los nombres de mes que descarta el filtro de palabras clave, cuántos formaban realmente parte de una fecha: las pruebas para decidir si ese filtro debería tener en cuenta las fechas |
+  | **Dispersión de palabras clave (.json)** (Keyword fan-out (.json)) | cuántas filas de palabras clave comparten un mismo término normalizado: el número de términos y de filas, y luego los percentiles 50, 90 y 99 y el mayor número de filas de un término, sin ponderar y ponderando cada término por sus menciones. Solo recuentos, nunca un término; no se lee mientras hay una importación en curso; el botón **Datos de campo** también lo guarda |
   | **Registro de red (.json)** | resultados de las obtenciones con veredictos según el transporte |
   | **Informe de rendimiento / Prueba de escalado / Banco de la acumulación (.json)** | tiempos y comprobaciones de escalado |
   | **Paquete de depuración (.json)** | un paquete de soporte consolidado |

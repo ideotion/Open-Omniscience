@@ -68,6 +68,7 @@ _ADDED_AFTER_THE_SPLIT: tuple[str, ...] = (
     "field_run_journal",  # row 414 (2026-11-24): the import's run journal, numbers only, for the Field data button
     "field_import_reports",  # row 414: the import reports, numbers only
     "field_drain_status",  # row 414: the re-index drain's metrics, numbers only
+    "field_keyword_fanout",  # row 531 (R870, 2026-11-29): keyword rows per normalized term, counts only
     # 2026-11-08, R459: what a Thorough build is expected to cost, before the release run.
     "all_diagnostics_estimate",
     # 2026-09-18, the 0.4 release acceptance run (gate rows A-E, K, P, Q, T): one job,
