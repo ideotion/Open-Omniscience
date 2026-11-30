@@ -1602,8 +1602,8 @@ def _mention_pair_unique(session) -> bool:
 
 class _MentionsFirstJoin(Join):
     """An inner join that SQLite must run left table first (row 561): compiled as ``CROSS JOIN ... ON`` there, which
-    SQLite's planner never reorders (https://sqlite.org/optoverview.html#crossjoin); any other dialect gets the plain
-    ``JOIN``. Same rows, same meaning: only the loop order is pinned."""
+    SQLite's planner never reorders (its query-planner documentation, "Manual Control Of Query Plans Using CROSS
+    JOIN"); any other dialect gets the plain ``JOIN``. Same rows, same meaning: only the loop order is pinned."""
 
     inherit_cache = True
 

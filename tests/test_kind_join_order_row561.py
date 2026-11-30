@@ -82,7 +82,8 @@ def test_the_kind_path_loops_the_mentions_first_under_stats_that_tempt_the_flip(
     with engine.connect() as conn:
         pinned = _outer_loop(_plan(conn, _kind_statement(kind, ids, pinned=True)))
         plain = _outer_loop(_plan(conn, _kind_statement(kind, ids, pinned=False)))
-    assert pinned.startswith("SEARCH keyword_mentions USING COVERING INDEX ix_mention_article_count"), pinned
+    # the outer loop is the mentions side; which mentions index SQLite names may differ between versions
+    assert pinned.startswith("SEARCH keyword_mentions "), pinned
     if n == 5000:
         # the statistics really do tempt the flip: the unpinned join drives from the keywords side
         assert plain.startswith("SEARCH keywords"), plain
