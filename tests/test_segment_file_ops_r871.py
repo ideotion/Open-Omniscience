@@ -206,13 +206,15 @@ def test_the_unlock_sweep_removes_a_rewrite_only_beside_its_segment(data, monkey
     segment_open.create_segment(_res(1))
     folder = data / "corpus"
     for n in ("seg-1.db.rw-" + "a" * 16, "seg-1.db.rw-" + "a" * 16 + "-journal", "seg-2.db.rw-" + "b" * 16,
-              "seg-1.db.old-" + "c" * 16, "seg-1.db.rw-" + "A" * 16):
+              # Upper-case hex that no lower-case name here shares: on a case-insensitive file system (macOS APFS) an
+              # "A" * 16 name IS the "a" * 16 file, so the sweep removed it with its twin.
+              "seg-1.db.old-" + "c" * 16, "seg-1.db.rw-" + "D" * 16):
         (folder / n).write_bytes(b"x")
     assert segment_open.sweep_rewrite_leftovers() == 1, "the rewrite beside seg-1.db, its journal with it"
     left = _names(data)
     assert "seg-1.db.rw-" + "a" * 16 not in left and "seg-1.db.rw-" + "a" * 16 + "-journal" not in left
     assert "seg-2.db.rw-" + "b" * 16 in left, "no seg-2.db: a crash between an encrypt's two renames keeps it"
-    assert "seg-1.db.old-" + "c" * 16 in left and "seg-1.db.rw-" + "A" * 16 in left
+    assert "seg-1.db.old-" + "c" * 16 in left and "seg-1.db.rw-" + "D" * 16 in left
     with segment_open.exclusive_files(reopen=False):
         assert segment_open.sweep_rewrite_leftovers() == 0
 
