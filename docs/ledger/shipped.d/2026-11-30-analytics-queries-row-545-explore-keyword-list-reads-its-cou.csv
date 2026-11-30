@@ -1,0 +1,2 @@
+date,area,item,status,refs,key_paths,summary
+2026-11-30,analytics/queries,Row 545: Explore keyword list reads its counts in article order,shipped,PR #2507; row 545,src/analytics/queries.py; tests/test_corpus_keyword_shape_row544.py,"_corpus_keyword_rows slices the de-duplicated ids in ascending order so neighbouring ids read neighbouring index pages; 1M encrypted, warm, 100k articles: no kind 17.3 -> 14.1 s, term 20.5 -> 16.9-18.2 s; output identical (order-independence test)"
