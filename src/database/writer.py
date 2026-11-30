@@ -141,6 +141,10 @@ class WriterGate:
         self._cond = threading.Condition(self._lock)
         self._owner: int | None = None  # thread ident holding the write window
         self._depth = 0  # reentrant depth for the owner thread
+        # Row 543: how many holds have ENDED (outermost release). Every write this gate serialises commits or rolls back before its
+        # hold ends, so a reader that read this number before its statement began knows that any write its statement did not see
+        # ends a hold after it, and moves the number on. It only ever counts up.
+        self._holds_ended = 0
         # Observability (feeds the task-manager System view later; proves
         # serialisation in tests). Plain counters under the condition lock.
         self._grants = 0  # total acquisitions granted
@@ -335,6 +339,9 @@ class WriterGate:
                 self._holder = None
                 self._held_since = None
                 self._wake_head()
+                # Row 543: after the free (an int can allocate), still under the lock and before the measuring below, so a failure there
+                # cannot skip it.
+                self._holds_ended += 1
                 if started is not None:
                     held = time.monotonic() - started
                     # Outermost release only (``_depth == 0``), so a reentrant nested write
@@ -407,6 +414,11 @@ class WriterGate:
         """
         if self._queue:
             self._queue[0].notify()
+
+    def holds_ended(self) -> int:
+        """How many holds have ended so far (row 543). Read without the lock: one int read, and a stale read only sends a reader
+        to recompute."""
+        return self._holds_ended
 
     def held_by_current_thread(self) -> bool:
         with self._lock:

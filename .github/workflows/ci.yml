@@ -75,7 +75,8 @@ jobs:
       - name: Install (core only)
         run: |
           python -m pip install --upgrade pip
-          python -m pip install -e .
+          python scripts/lock_constraints.py "${{ runner.temp }}/lock-constraints.txt"  # row 550: CI installs what a release installs
+          python -m pip install -e . -c "${{ runner.temp }}/lock-constraints.txt"
       - name: SAST (bandit, medium+ severity)
         run: |
           python -m pip install bandit==1.9.4  # pinned: unpinned SAST drift reddens PRs with no code change
@@ -138,7 +139,8 @@ jobs:
       - name: Install (core + analysis + dev)
         run: |
           python -m pip install --upgrade pip
-          python -m pip install -e ".[analysis,dev]"
+          python scripts/lock_constraints.py "${{ runner.temp }}/lock-constraints.txt"  # row 550: CI installs what a release installs
+          python -m pip install -e ".[analysis,dev]" -c "${{ runner.temp }}/lock-constraints.txt"
 
       - name: Planned-work index — blocked or forbidden paths (BLOCKING)
         run: |
@@ -247,7 +249,8 @@ jobs:
           # [geo] adds pyosmium (0.5 row D, Q808) so the OSM lane's ingest runs through
           # BOTH readers here and their rows are compared; the Core-only job has no [geo],
           # so the pure-Python small-country path is the one it proves.
-          python -m pip install -e ".[analysis,dev,segmentation,pdf,ocr,geo]"
+          python scripts/lock_constraints.py "${{ runner.temp }}/lock-constraints.txt"  # row 550: CI installs what a release installs
+          python -m pip install -e ".[analysis,dev,segmentation,pdf,ocr,geo]" -c "${{ runner.temp }}/lock-constraints.txt"
 
       # WHICH FILES THIS LEG RUNS. scripts/ci_shard.py writes `--ignore=<file>` for every test file that belongs to ANOTHER shard, one per line, to the file the pytest
       # step reads as `@FILE` (pytest >= 8.2), and prints how many of the suite's test files this leg runs, what the cost table predicts for them and how many the table
@@ -351,7 +354,8 @@ jobs:
       - name: Install (core + analysis + dev + segmentation + pdf + ocr + geo)
         run: |
           python -m pip install --upgrade pip
-          python -m pip install -e ".[analysis,dev,segmentation,pdf,ocr,geo]"
+          python scripts/lock_constraints.py "${{ runner.temp }}/lock-constraints.txt"  # row 550: CI installs what a release installs
+          python -m pip install -e ".[analysis,dev,segmentation,pdf,ocr,geo]" -c "${{ runner.temp }}/lock-constraints.txt"
 
       # BLOCKING correctness lint (audit PR D): F (pyflakes — undefined names,
       # used-before-assignment, unused imports/vars) + B (bugbear — likely bugs).
@@ -653,7 +657,8 @@ jobs:
       - name: Install (core + dev only)
         run: |
           python -m pip install --upgrade pip
-          python -m pip install -e ".[dev]"
+          python scripts/lock_constraints.py "${{ runner.temp }}/lock-constraints.txt"  # row 550: CI installs what a release installs
+          python -m pip install -e ".[dev]" -c "${{ runner.temp }}/lock-constraints.txt"
 
       - name: Boot check
         run: python -c "from src.api.main import app; print(sum(1 for _ in app.routes), 'routes')"
@@ -740,7 +745,8 @@ jobs:
       - name: Install (core + analysis + dev + pqc + timestamping)
         run: |
           python -m pip install --upgrade pip
-          python -m pip install -e ".[analysis,dev,pqc,timestamping]"
+          python scripts/lock_constraints.py "${{ runner.temp }}/lock-constraints.txt"  # row 550: CI installs what a release installs
+          python -m pip install -e ".[analysis,dev,pqc,timestamping]" -c "${{ runner.temp }}/lock-constraints.txt"
 
       # test_dependency_ceilings.py rides THIS lane deliberately. Its first two guards
       # read pyproject and pass anywhere, but the third compares the DECLARED ceiling
@@ -769,7 +775,8 @@ jobs:
           python -m venv "$RUNNER_TEMP/urllib3-floor"
           . "$RUNNER_TEMP/urllib3-floor/bin/activate"
           python -m pip install --upgrade pip
-          python -m pip install -e ".[dev]"
+          python scripts/lock_constraints.py "${{ runner.temp }}/lock-constraints.txt"  # row 550: CI installs what a release installs
+          python -m pip install -e ".[dev]" -c "${{ runner.temp }}/lock-constraints.txt"
           python -m pip install --no-deps "urllib3==2.8.0"
           python -c "import urllib3; print('urllib3', urllib3.__version__)"
 
@@ -805,7 +812,8 @@ jobs:
       - name: Install (core + analysis + dev + columnar)
         run: |
           python -m pip install --upgrade pip
-          python -m pip install -e ".[analysis,dev,columnar]"
+          python scripts/lock_constraints.py "${{ runner.temp }}/lock-constraints.txt"  # row 550: CI installs what a release installs
+          python -m pip install -e ".[analysis,dev,columnar]" -c "${{ runner.temp }}/lock-constraints.txt"
 
       # 2026-10-28 (R392): the list below grew by the nineteen DuckDB-gated files the rollup work had added since it was
       # written; each skipped in every other job (no other job installs [columnar]) and so had never run in CI. A new
@@ -855,7 +863,8 @@ jobs:
           python -m venv "$RUNNER_TEMP/duckdb1"
           . "$RUNNER_TEMP/duckdb1/bin/activate"
           python -m pip install --upgrade pip
-          python -m pip install -e ".[analysis,dev,columnar]" "duckdb<2"
+          python scripts/lock_constraints.py "${{ runner.temp }}/lock-constraints.txt"  # row 550: CI installs what a release installs
+          python -m pip install -e ".[analysis,dev,columnar]" "duckdb<2" -c "${{ runner.temp }}/lock-constraints.txt"
           python -c "import sys, duckdb; print('duckdb', duckdb.__version__); sys.exit(0 if duckdb.__version__.startswith('1.') else 1)"
 
       - name: Columnar rollup + D1 loader on DuckDB 1.x (in-memory + fixture verify)
@@ -915,7 +924,8 @@ jobs:
       - name: Install (core + analysis + dev)
         run: |
           python -m pip install --upgrade pip
-          python -m pip install -e ".[analysis,dev]"
+          python scripts/lock_constraints.py "${{ runner.temp }}/lock-constraints.txt"  # row 550: CI installs what a release installs
+          python -m pip install -e ".[analysis,dev]" -c "${{ runner.temp }}/lock-constraints.txt"
 
       - name: Boot check
         run: python -c "from src.api.main import app; print(sum(1 for _ in app.routes), 'routes')"
@@ -1012,7 +1022,8 @@ jobs:
       - name: Install (core + analysis + dev)
         run: |
           python -m pip install --upgrade pip
-          python -m pip install -e ".[analysis,dev]"
+          python scripts/lock_constraints.py "${{ runner.temp }}/lock-constraints.txt"  # row 550: CI installs what a release installs
+          python -m pip install -e ".[analysis,dev]" -c "${{ runner.temp }}/lock-constraints.txt"
 
       - name: Boot check
         run: python -c "from src.api.main import app; print(sum(1 for _ in app.routes), 'routes')"
@@ -1176,7 +1187,8 @@ jobs:
       - name: Install (core + dev), then force the engine under test
         run: |
           python -m pip install --upgrade pip
-          python -m pip install -e ".[dev]"
+          python scripts/lock_constraints.py "${{ runner.temp }}/lock-constraints.txt"  # row 550: CI installs what a release installs
+          python -m pip install -e ".[dev]" -c "${{ runner.temp }}/lock-constraints.txt"
           python -m pip install --no-deps --upgrade "${{ matrix.spec }}"
           python - <<'PY'
           import importlib.metadata as md

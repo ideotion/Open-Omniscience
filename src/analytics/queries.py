@@ -24,6 +24,7 @@ from typing import Any
 
 from sqlalchemy import func, select
 
+from src.analytics import pmi_total
 from src.analytics.quarantine_scope import (
     deleting_ids_select,
     not_counted,
@@ -3431,21 +3432,8 @@ def associations(
     seed_ids = _concept_seed_ids(concept, kw) if kw is not None else (concept.ids if concept else [])
     if not seed_ids:
         return {"term": term, "resolved": None, "pairs": []}
-    total = (
-        corpus_total
-        if corpus_total is not None
-        else (
-            _window_filter(
-                session.query(func.count(func.distinct(KeywordMentionRead.article_id))).filter(
-                    not_a_stand_in_article_id(KeywordMentionRead.article_id),
-                    not_counted(KeywordMentionRead.article_id),  # R831
-                ),
-                start,
-                end,
-            ).scalar()
-            or 0
-        )
-    )
+    # Row 543: the same count, reused while nothing it reads can have changed (src/analytics/pmi_total.py).
+    total = corpus_total if corpus_total is not None else pmi_total.corpus_article_total(session, start, end)
     target_articles = [
         a
         for (a,) in _window_filter(
@@ -4428,17 +4416,7 @@ def layered_graph(
         if days and not start:
             start = date.today() - timedelta(days=days)
         # The PMI corpus denominator, computed ONCE (was recomputed inside every call).
-        corpus_total = (
-            _window_filter(
-                session.query(func.count(func.distinct(KeywordMentionRead.article_id))).filter(
-                    not_a_stand_in_article_id(KeywordMentionRead.article_id),
-                    not_counted(KeywordMentionRead.article_id),  # R831
-                ),
-                start,
-                end,
-            ).scalar()
-            or 0
-        )
+        corpus_total = pmi_total.corpus_article_total(session, start, end)  # row 543: the same count, reused while unchanged
         base = associations(
             session, term, limit=12, group=True, days=days, start=start, end=end,
             corpus_total=corpus_total, article_cap=article_cap,
