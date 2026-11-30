@@ -1689,6 +1689,7 @@
   "Default model": "النموذج الافتراضي",
   "Default search results": "نتائج البحث الافتراضية",
   "Defender real-time scanning is on and your data folder is not excluded.": "الحماية الآنية لـ Defender مفعّلة ومجلد البيانات لديك غير مستثنى.",
+  "Deferred: the site asks for a longer wait than a pass allows": "مؤجَّل: يطلب الموقع انتظارًا أطول مما تسمح به الجولة",
   "Delete": "حذف",
   "Delete every entry of your search history?": "حذف كل إدخالات سجل البحث؟",
   "Delete every imported-newsletter article (.eml + mailbox) from your corpus — for replacing a faulty set with a cleaned re-import. Restoring a backup is additive, so leaving newsletters out of a backup never removes them from the live corpus; this does.": "احذف من مجموعتك كل مقالة نشرة مستوردة (.eml + صندوق بريد) — لاستبدال مجموعة معيبة بإعادة استيراد نظيفة. استعادة النسخة الاحتياطية تراكمية، لذا فإن ترك النشرات خارج النسخة لا يزيلها أبدًا من المجموعة قيد الاستخدام؛ هذا يزيلها.",
