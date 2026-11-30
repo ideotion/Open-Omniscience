@@ -206,6 +206,13 @@ def _generation(key: str) -> tuple[int, int]:
         return _GEN_ALL[0], _GEN_KEYS.get(key, 0)
 
 
+def invalidation_count() -> int:
+    """How many times :func:`invalidate` has dropped every entry: a caller that keeps a result beside the cache keys on it,
+    so a swap, a VACUUM or the panic wipe changes its key as well as running its hook (row 513 A)."""
+    with _LOCK:
+        return _GEN_ALL[0]
+
+
 def _store(key: str, payload: dict, bind: object | None, probe: int | None, generation: tuple[int, int] | None = None) -> None:
     """Cache ``payload``. An entry with no bind is not stored: it could never pass
     the bind gate, so it would occupy a slot that can never be served.
