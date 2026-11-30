@@ -96,10 +96,28 @@ def test_associations_reads_the_reused_count_and_says_the_live_one(corpus):
     engine, Session, counts = corpus
     with Session() as s:
         first = q.associations(s, "sanctions", min_cooccur=1)
+        seen = [_why(s, engine)]
         second = q.associations(s, "sanctions", min_cooccur=1)
+        seen.append(_why(s, engine))
         assert first == second
         assert first["corpus_articles"] == _live(s) == 3
-    assert len(counts) == 1
+    # The two readings name what moved when the reuse misses (a macOS-only miss on the R856 branches, row 559).
+    assert len(counts) == 1, seen
+
+
+def _why(s, engine):
+    """What decides a reuse, read now: whether this session may reuse at all, and the stamp it would be filed under."""
+    from src.database.writer import gate_enabled, write_gate
+
+    dbapi = s.connection().connection.dbapi_connection
+    return {
+        "reusable": pmi_total._reusable_here(s) is not None,
+        "gate": gate_enabled(),
+        "held": write_gate.held_by_current_thread(),
+        "in_tx": getattr(dbapi, "in_transaction", None),
+        "stamp": pmi_total._stamp(engine),
+        "cache": {k: v.stamp for k, v in pmi_total._CACHE.items()},
+    }
 
 
 def test_an_indexed_article_between_two_calls_changes_the_answer(corpus):
