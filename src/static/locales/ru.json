@@ -1689,6 +1689,7 @@
   "Default model": "Модель по умолчанию",
   "Default search results": "Результатов поиска по умолчанию",
   "Defender real-time scanning is on and your data folder is not excluded.": "Защита Defender в реальном времени включена, а папка данных не исключена.",
+  "Deferred: the site asks for a longer wait than a pass allows": "Отложено: сайт просит ждать дольше, чем позволяет один проход",
   "Delete": "Удалить",
   "Delete every entry of your search history?": "Удалить все записи истории поиска?",
   "Delete every imported-newsletter article (.eml + mailbox) from your corpus — for replacing a faulty set with a cleaned re-import. Restoring a backup is additive, so leaving newsletters out of a backup never removes them from the live corpus; this does.": "Удалить из вашего корпуса каждую статью импортированной рассылки (.eml + почтовый ящик) — чтобы заменить ошибочный набор очищенным повторным импортом. Восстановление копии аддитивно, поэтому отсутствие рассылок в копии никогда не удаляет их из рабочего корпуса; это — удаляет.",

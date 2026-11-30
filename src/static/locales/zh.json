@@ -1689,6 +1689,7 @@
   "Default model": "默认模型",
   "Default search results": "默认搜索结果数",
   "Defender real-time scanning is on and your data folder is not excluded.": "Defender 实时扫描已开启，且您的数据文件夹未被排除。",
+  "Deferred: the site asks for a longer wait than a pass allows": "已推迟：网站要求的等待时间比一轮所允许的更长",
   "Delete": "删除",
   "Delete every entry of your search history?": "删除搜索历史中的所有条目？",
   "Delete every imported-newsletter article (.eml + mailbox) from your corpus — for replacing a faulty set with a cleaned re-import. Restoring a backup is additive, so leaving newsletters out of a backup never removes them from the live corpus; this does.": "从你的语料库中删除每一篇已导入的简报文章（.eml + 邮箱）——用于以干净的重新导入替换有缺陷的集合。恢复备份是累加式的，因此把简报排除在备份之外绝不会将它们从使用中的语料库移除；而此操作会。",

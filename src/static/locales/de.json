@@ -1689,6 +1689,7 @@
   "Default model": "Standardmodell",
   "Default search results": "Standard-Suchergebnisse",
   "Defender real-time scanning is on and your data folder is not excluded.": "Der Echtzeitschutz von Defender ist aktiv und Ihr Datenordner ist nicht ausgeschlossen.",
+  "Deferred: the site asks for a longer wait than a pass allows": "Zurückgestellt: Die Website verlangt eine längere Wartezeit, als ein Durchlauf zulässt",
   "Delete": "Löschen",
   "Delete every entry of your search history?": "Alle Einträge Ihres Suchverlaufs löschen?",
   "Delete every imported-newsletter article (.eml + mailbox) from your corpus — for replacing a faulty set with a cleaned re-import. Restoring a backup is additive, so leaving newsletters out of a backup never removes them from the live corpus; this does.": "Jeden importierten Newsletter-Artikel (.eml + Postfach) aus Ihrem Korpus löschen — um einen fehlerhaften Satz durch einen bereinigten Reimport zu ersetzen. Das Wiederherstellen einer Sicherung ist additiv; Newsletter aus einer Sicherung wegzulassen entfernt sie also nie aus dem laufenden Korpus — dies schon.",

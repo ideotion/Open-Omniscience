@@ -3677,6 +3677,8 @@
         `<div class="vr"><span>${esc(t("Fresh in the last N hours"))}</span><b title="${esc(ooLabelText(t("Freshness window (hours)"), d.fresh_window_hours))}">${tot.fresh || 0} · ${Math.round(100 * (tot.fresh_pct || 0))}%</b></div>` +
         (tot.failed ? `<div class="vr"><span>${esc(t("Failed on their last check"))}</span><b title="${esc(_covFailedHover(tot.failed_by_reason))}">${tot.failed}</b></div>` : "") +
         (tot.backed_off ? `<div class="vr"><span>${esc(t("Backed off (de-churn, not failures)"))}</span><b>${tot.backed_off}</b></div>` : "") +
+        // Row 532: read, but the newest pass deferred entries to the site's own Crawl-delay and stored nothing.
+        (tot.deferred ? `<div class="vr"><span>${esc(t("Deferred: the site asks for a longer wait than a pass allows"))}</span><b>${tot.deferred}</b></div>` : "") +
         (d.crawl_sources ? `<div class="vr"><span>${esc(t("Crawl sources (reach not tracked)"))}</span><b>${d.crawl_sources}</b></div>` : "");
       // Per-tag rows, least-reached first (the backend already sorts them so —
       // the honest worklist of what still needs a pass).
@@ -3685,6 +3687,7 @@
         if (x.failed) badges.push(`<span class="muted" title="${esc(_covFailedHover(x.failed_by_reason))}">${x.failed} ${esc(t("failed"))}</span>`);
         if (x.not_read) badges.push(`<span class="muted">${x.not_read} ${esc(t("not read"))}</span>`);
         if (x.backed_off) badges.push(`<span class="muted">${x.backed_off} ${esc(t("backed off"))}</span>`);
+        if (x.deferred) badges.push(`<span class="muted">${x.deferred} ${esc(t("deferred"))}</span>`);
         if (x.crawl) badges.push(`<span class="muted">${x.crawl} ${esc(t("crawl"))}</span>`);
         return `<div class="cov-row" style="padding:4px 0">` +
           `<div style="display:flex;justify-content:space-between;gap:8px">` +

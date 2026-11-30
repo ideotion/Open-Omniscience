@@ -1689,6 +1689,7 @@
   "Default model": "Model bawaan",
   "Default search results": "Hasil pencarian bawaan",
   "Defender real-time scanning is on and your data folder is not excluded.": "Pemindaian waktu-nyata Defender aktif dan folder data Anda tidak dikecualikan.",
+  "Deferred: the site asks for a longer wait than a pass allows": "Ditunda: situs meminta jeda lebih lama daripada yang diizinkan satu putaran",
   "Delete": "Hapus",
   "Delete every entry of your search history?": "Hapus setiap entri riwayat pencarian Anda?",
   "Delete every imported-newsletter article (.eml + mailbox) from your corpus — for replacing a faulty set with a cleaned re-import. Restoring a backup is additive, so leaving newsletters out of a backup never removes them from the live corpus; this does.": "Hapus dari korpus Anda setiap artikel buletin yang diimpor (.eml + kotak surat) — untuk mengganti kumpulan yang cacat dengan impor ulang yang bersih. Memulihkan cadangan bersifat aditif, jadi membiarkan buletin keluar dari cadangan tidak pernah menghapusnya dari korpus yang dipakai; ini menghapusnya.",
