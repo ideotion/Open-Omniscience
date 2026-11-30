@@ -705,8 +705,20 @@
         if (cache.has(term)) { const v = cache.get(term); if (v) applyTo(el, fmt(v), true); return; }
         cache.set(term, null);                              // in-flight guard (no dup fetch)
         applyTo(el, t("Loading keyword stats…"), false);    // live bubble only — never persisted
+        // Row 534 (R877): while the re-index window is open the hover says so at once, before its figures.
+        if (typeof ooWindowNoteInto === "function") {
+          ooWindowNoteInto(null).then((rb) => {
+            if (rb && cache.get(term) === null) applyTo(el, t("Loading keyword stats…") + " " + ooWindowNoteText(rb), false);
+          });
+        }
         try {
           const d = await api("/api/insights/keyword-stats?term=" + encodeURIComponent(term));
+          if (d && d.rebuilding && typeof ooWindowNoteText === "function") {
+            // Not kept: the note goes when the window closes, so the next hover asks again.
+            cache.delete(term);
+            applyTo(el, fmt(d) + " " + ooWindowNoteText(d.rebuilding), false);
+            return;
+          }
           cache.set(term, d || {});
           applyTo(el, fmt(d), true);
         } catch (_e) {

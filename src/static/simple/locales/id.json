@@ -170,6 +170,8 @@
   "Stored": "Tersimpan",
   "Nothing stored was changed: the values counted here are kept as they were.": "Tidak ada yang tersimpan yang berubah: nilai yang dihitung di sini disimpan apa adanya.",
   "{n} of {m} series": "{n} dari {m} seri",
-  "Most recent failure": "Kegagalan terbaru"
+  "Most recent failure": "Kegagalan terbaru",
+  "Keyword figures are being rebuilt after an import; this view may take longer until that finishes.": "Angka kata kunci sedang dibangun ulang setelah impor; tampilan ini mungkin lebih lama hingga selesai.",
+  "{done} of {total} imported articles analysed.": "{done} dari {total} artikel yang diimpor telah dianalisis."
  }
 }
