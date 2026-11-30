@@ -53,6 +53,7 @@ rather than guessing.
 from __future__ import annotations
 
 import logging
+import math
 import os
 import threading
 from collections.abc import Callable, Iterable, Iterator
@@ -549,21 +550,32 @@ def _room_reason(room: dict) -> str:
     return "disk" if "database" in short else "memory"
 
 
-def _import_running() -> bool:
-    """An import holds the machine: the queue runs, or a restore's exclusive window is open. Unreadable reads as no."""
+def _import_running(*, unreadable: bool = False) -> bool:
+    """An import holds the machine: the queue runs, a restore's exclusive window is open, or a committing restore holds job
+    starts (row 383). ``unreadable`` is the answer when a reading fails: False for a note (a view never fails), True for the
+    retry's gate, which must not start a writer on a guess (lane D's read of row 567)."""
+    try:
+        from src.jobs.background import restore_hold_open
+
+        if restore_hold_open():
+            return True
+    except Exception:  # noqa: BLE001
+        if unreadable:
+            return True
     try:
         from src.backup.import_queue import get_import_queue
 
         if get_import_queue().status().get("state") == "running":
             return True
     except Exception:  # noqa: BLE001
-        pass
+        if unreadable:
+            return True
     try:
         from src.scheduler.runner import exclusive_window_open
 
         return bool(exclusive_window_open())
     except Exception:  # noqa: BLE001
-        return False
+        return unreadable
 
 
 def _guard_holds() -> bool:
@@ -886,9 +898,12 @@ def start_heal(engine: Engine | None = None) -> str:
     return outcome
 
 
-def _start_heal(engine: Engine | None = None) -> str:
+def _start_heal(engine: Engine | None = None, *, gated: bool = False, stop_seq: int | None = None) -> str:
     """Start the background heal when a marker is open. Returns ``started``, ``running``, ``drain`` (the
-    re-index drain runs and rebuilds them at its end), ``none`` (no marker) or ``failed``. Never raises, never builds in the calling thread."""
+    re-index drain runs and rebuilds them at its end), ``none`` (no marker) or ``failed``. Never raises, never builds in the calling thread.
+
+    ``gated`` (the retry loop's start): ``import`` while an import or a committing restore holds the machine, checked again at
+    the start, and ``stopped`` when a shutdown asked every job to stop since ``stop_seq``."""
     try:
         if engine is None:
             from src.database import session as _s
@@ -911,8 +926,16 @@ def _start_heal(engine: Engine | None = None) -> str:
             # The drain rebuilds an open window's indexes at its own end (it adopts a marker it finds at its
             # start, and asks the store again at its end): two rebuilds at once would only contend.
             return "drain"
-        HEAL_JOB.start()
-        return "started"
+        if not gated:
+            HEAL_JOB.start()
+            return "started"
+        # The retry (row 567): the gate is asked again at the start itself, the restore's hold under its own lock.
+        if _import_running(unreadable=True):
+            return "import"
+        from src.jobs.background import start_unless_restore_held
+
+        out = start_unless_restore_held(HEAL_JOB, stop_seq=stop_seq)
+        return "import" if out == "restore" else out
     except Exception as exc:  # noqa: BLE001 - the marker stays; the next start asks again
         log_failure(_LOG, "could not start the keyword index heal", exc, level=logging.WARNING)
         return "failed"
@@ -928,15 +951,35 @@ def _start_heal(engine: Engine | None = None) -> str:
 # the marker and of ``sqlite_master`` plus the same two room readings the heal takes; it starts the heal only when
 # nothing else rebuilds, the guard does not hold and the room reads sufficient, and it ends itself once no marker is
 # left. It never builds in its own thread: ``start_heal`` starts the task-manager job, which shows its progress.
+#
+# Lane D's read (2026-11-30): the heal is a writer a restore can neither hold nor stop, so a pass never starts it while an import
+# or a committing restore holds the machine, asked again at the start under the restore's own lock; the shutdown ends the loop
+# before it stops the jobs, an erased data folder or a marker naming nothing ends it, and the interval is never under a minute.
 
 #: Seconds between two passes. Ten minutes: the rebuild itself takes minutes on a large store, and a pass costs one
 #: primary-key read, one schema read and two system readings.
-HEAL_RETRY_S = float(os.environ.get("OO_KEYWORD_INDEX_RETRY_S", "600") or 600)
+HEAL_RETRY_MIN_S = 60.0
+
+
+def _retry_interval(raw: str | None) -> float:
+    """The env value as seconds: unparsable, not finite or not positive reads as the default 600; anything shorter than
+    :data:`HEAL_RETRY_MIN_S` is raised to it (a 0 would spin a core on store reads)."""
+    try:
+        v = float(raw) if raw not in (None, "") else 600.0
+    except (TypeError, ValueError):
+        return 600.0
+    if not math.isfinite(v) or v <= 0:
+        return 600.0
+    return max(HEAL_RETRY_MIN_S, v)
+
+
+HEAL_RETRY_S = _retry_interval(os.environ.get("OO_KEYWORD_INDEX_RETRY_S"))
 
 _RETRY_LOCK = threading.Lock()
 #: The loop's own state, read by the drain-status file (``retry_state``): never a figure from another process.
 _RETRY: dict = {"running": False, "passes": 0, "last_pass_at": None, "last_outcome": None, "started": 0}
 _RETRY_STOP = threading.Event()
+_RETRY_THREAD: list[threading.Thread | None] = [None]
 
 
 def retry_state() -> dict:
@@ -947,11 +990,27 @@ def retry_state() -> dict:
         }
 
 
-def retry_once(engine: Engine | None = None) -> str:
-    """One pass: ``closed`` (no marker: the loop ends), ``rebuilding`` (the heal or the drain runs), ``guard``,
-    ``waiting`` (room short), ``unreadable`` (the store could not be read: locked, swapped, failing), or what
-    ``start_heal`` answered. Never raises, never builds."""
+#: Outcomes that end the loop: no marker left, the data folder erased (R802: nothing reopens it), a shutdown, or a marker
+#: that names nothing to build (a heal could only find it unusable again, every pass).
+RETRY_FINAL = ("closed", "erased", "stopped", "unusable")
+
+
+def retry_once(engine: Engine | None = None, *, stop_seq: int | None = None) -> str:
+    """One pass: ``closed`` (no marker), ``erased``, ``stopped`` (a shutdown asked), ``import`` (an import or a restore holds
+    the machine), ``unusable`` (the marker names no index), ``rebuilding`` (the heal or the drain runs), ``guard``,
+    ``waiting`` (room short), ``unreadable`` (the store could not be read: locked, swapped, failing), or what the gated
+    ``_start_heal`` answered. Never raises, never builds."""
     try:
+        from src.jobs.background import stop_all_count
+
+        if _RETRY_STOP.is_set() or (stop_seq is not None and stop_all_count() != stop_seq):
+            return "stopped"
+        from src.paths import data_dir_path, erased_folder_of
+
+        if erased_folder_of(data_dir_path()):
+            return "erased"
+        if _import_running(unreadable=True):
+            return "import"
         if engine is None:
             from src.database import session as _s
 
@@ -965,8 +1024,10 @@ def retry_once(engine: Engine | None = None) -> str:
             state = read_state(s)
             if state is None:
                 return "closed"
-            if not state["planned"] and state["since"] == "unknown":
-                return "unreadable"  # the marker could not be read: never start a rebuild on a guess
+            if not state["planned"]:
+                # "unknown" is a read that failed (asked again next pass); a marker read whole that names nothing is unusable,
+                # and the heal would only find it so again (heal_bulk_build invents no plan).
+                return "unreadable" if state["since"] == "unknown" else "unusable"
             missing = bool([n for n in state["planned"] if n not in _existing_indexes(s.connection())])
             if _running_rebuilder() is not None:
                 return "rebuilding"
@@ -980,25 +1041,38 @@ def retry_once(engine: Engine | None = None) -> str:
         finally:
             s.close()
         # Every index present with the marker still open is closed by the heal too (finish_window builds nothing).
-        return _start_heal(engine)
+        return _start_heal(engine, gated=True, stop_seq=stop_seq)
     except Exception as exc:  # noqa: BLE001 - a pass that fails is asked again at the next one
         log_failure(_LOG, "keyword index retry pass failed", exc, level=logging.INFO)
         return "unreadable"
 
 
 def _retry_loop() -> None:
+    from src.jobs.background import stop_all_count
+
+    seq = stop_all_count()  # a shutdown after this point ends the loop at its next pass, and refuses its start (R689)
     try:
         while not _RETRY_STOP.wait(HEAL_RETRY_S):
-            outcome = retry_once()
+            outcome = retry_once(stop_seq=seq)
             with _RETRY_LOCK:
                 _RETRY["passes"] += 1
                 _RETRY["last_pass_at"] = datetime.now(UTC).isoformat(timespec="seconds")
                 _RETRY["last_outcome"] = outcome
-            if outcome == "closed":
+            if outcome in RETRY_FINAL:
                 return
     finally:
         with _RETRY_LOCK:
             _RETRY["running"] = False
+
+
+def stop_heal_retry(timeout: float = 2.0) -> bool:
+    """For the app's shutdown, BEFORE ``stop_all_jobs`` and the disposal: the loop ends, and a pass already under way is waited
+    for up to ``timeout`` so it never reads the store after the engine is disposed. True when no loop thread is left."""
+    _RETRY_STOP.set()
+    t = _RETRY_THREAD[0]
+    if t is not None and t.is_alive() and t is not threading.current_thread():
+        t.join(max(0.0, timeout))
+    return t is None or not t.is_alive()
 
 
 def ensure_heal_retry() -> bool:
@@ -1012,7 +1086,9 @@ def ensure_heal_retry() -> bool:
             _RETRY["running"] = True
             _RETRY["started"] += 1
         _RETRY_STOP.clear()
-        threading.Thread(target=_retry_loop, name="keyword-index-retry", daemon=True).start()
+        t = threading.Thread(target=_retry_loop, name="keyword-index-retry", daemon=True)
+        _RETRY_THREAD[0] = t
+        t.start()
         return True
     except Exception as exc:  # noqa: BLE001
         with _RETRY_LOCK:

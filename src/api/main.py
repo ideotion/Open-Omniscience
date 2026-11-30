@@ -936,6 +936,13 @@ async def lifespan(app: FastAPI):
     # before this wait (its copy ends at the next batch); this wait then covers it like any other job, and a repair still running past
     # the deadline stops before its swap once the database is closed to jobs below (R689).
     try:
+        # Row 567: the keyword-index retry ends first, so no pass reopens the store or starts the heal after this point.
+        from src.analytics.bulk_build import stop_heal_retry
+
+        stop_heal_retry(2.0)
+    except Exception as exc:  # noqa: BLE001 - best-effort shutdown
+        log_failure(logger, "Error stopping the keyword index retry on shutdown", exc, level=logging.WARNING)
+    try:
         from src.jobs.background import stop_all_jobs
 
         jobs_left = stop_all_jobs(5.0)
