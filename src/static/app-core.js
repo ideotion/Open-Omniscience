@@ -87,6 +87,66 @@
       ooWindowNotePaint(host, rb);
       return rb;
     }
+    // Row 546 (R879): while the window is open a keyword view reads for at most 5 s. A read that did not finish comes
+    // back as a 503 whose detail says `not_read`; api() turns it into an error marked `notRead` (with `rebuilding`).
+    // The view then shows the note, "These figures were not read yet." and ONE button that asks the same view once
+    // with read_now=1: never partial figures, zeros, an earlier answer or a generic error, and nothing re-asks on its own.
+    const OO_KW_VIEW_RE = /^\/api\/insights\/(top|trending|trending-windows|trend|associations|keyword-stats|context|graph)(\?|$)/;
+    // Seen open: the last keyword answer carried the note (or was not read). A keyword read that answers without the note
+    // clears it. While it is set, api() issues no POLLED keyword read and retries no keyword read (R879 (3)).
+    let _ooKwWindowSeenOpen = false;
+    function ooKwWindowSeenOpen() { return _ooKwWindowSeenOpen; }
+    function _ooKwSeen(path, rb) { if (OO_KW_VIEW_RE.test(path)) _ooKwWindowSeenOpen = !!rb; }
+    function ooNotReadText(rb) {
+      const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
+      return [ooWindowNoteText(rb || {}), t("These figures were not read yet.")].filter(Boolean).join(" ");
+    }
+    function ooNotReadError(rb) {
+      const err = new Error(ooNotReadText(rb));
+      err.notRead = true;
+      err.rebuilding = rb || {};
+      err.status = 503;
+      return err;
+    }
+    // The same path with read_now=1 (the button's one read); `now` false gives the path unchanged.
+    function ooReadNowPath(path, now) {
+      if (now === false) return path;
+      return path + (path.indexOf("?") === -1 ? "?" : "&") + "read_now=1";
+    }
+    // Draws the not-read block into `host` (text nodes only): the note, the line and the button. `readNow` is called
+    // ONCE per click and must return a promise; the button stays disabled until it settles, so a second click while
+    // the read runs starts nothing (the server also shares identical clicks as one read).
+    function ooNotReadPaint(host, rb, readNow) {
+      if (!host) return;
+      const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
+      host.textContent = "";
+      const box = document.createElement("div");
+      box.className = "note oo-not-read";
+      box.setAttribute("role", "status");
+      box.setAttribute("data-i18n-dyn", "");
+      const line = document.createElement("div");
+      line.textContent = ooNotReadText(rb);
+      box.appendChild(line);
+      if (typeof readNow === "function") {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "tiny secondary oo-read-now";
+        b.textContent = t("Read them now (this slows the import's analysis while it runs)");
+        b.addEventListener("click", () => {
+          if (b.disabled) return;
+          b.disabled = true;
+          Promise.resolve().then(readNow).catch(() => {}).finally(() => { b.disabled = false; });
+        });
+        box.appendChild(b);
+      }
+      host.appendChild(box);
+    }
+    // The catch-side helper: true (and the block drawn into `host`) when `e` is a read the open window stopped.
+    function ooKwNotRead(host, e, readNow) {
+      if (!(e && e.notRead)) return false;
+      ooNotReadPaint(host, e.rebuilding, readNow);
+      return true;
+    }
     // Row 496: a moment the SERVER wrote, as a Date. Many columns are a plain DateTime that SQLite gives back
     // with no zone although the app wrote datetime.now(UTC), and new Date() reads a zone-less date-time as the
     // reader's LOCAL time, so "N ago" and the shown clock were off by the reader's UTC offset. Only the exact
@@ -4076,7 +4136,10 @@
       // the request init, so a background refresh can ask for the shorter retry
       // budget without a stray property riding along on the wire.
       const {polled, ...init} = opts;
-      const maxRetries = polled ? _API_MAX_RETRIES_POLLED : _API_MAX_RETRIES;
+      const kwView = OO_KW_VIEW_RE.test(path);
+      // Row 546 (R879 (3)): while the window is open nothing refreshes a keyword view on its own.
+      if (kwView && polled && _ooKwWindowSeenOpen) throw ooNotReadError({});
+      const maxRetries = (kwView && _ooKwWindowSeenOpen) ? 0 : (polled ? _API_MAX_RETRIES_POLLED : _API_MAX_RETRIES);
       _bumpInflight(1);
       try {
         for (let attempt = 0; ; attempt++) {
@@ -4171,6 +4234,11 @@
             data = text;
           }
           if (res.status === 503 && data && data.locked) { location.replace("/unlock"); throw new Error(data.detail); }
+          if (kwView && res.status === 503 && data && data.detail && data.detail.not_read === true) {
+            _ooKwSeen(path, true);
+            throw ooNotReadError(data.detail.rebuilding);
+          }
+          if (kwView && res.ok && data && typeof data === "object") _ooKwSeen(path, data.rebuilding);
           if (!res.ok) {
             // ADDITIVE (2026-07-29): the message is unchanged; the STRUCTURED detail
             // and status ride along so a caller that can act on a machine-readable

@@ -177,6 +177,8 @@
   "Keyword figures are not rebuilt yet: the last rebuild did not finish; the app tries again within a few minutes. This view may take longer until then.": "Angka kata kunci belum dibangun ulang: pembangunan ulang terakhir tidak selesai; aplikasi mencoba lagi dalam beberapa menit. Tampilan ini mungkin lebih lama sampai saat itu.",
   "Keyword figures are not rebuilt yet: there is not enough free memory or disk space to rebuild them. This view may take longer until then.": "Angka kata kunci belum dibangun ulang: memori atau ruang disk yang kosong tidak cukup untuk membangunnya ulang. Tampilan ini mungkin lebih lama sampai saat itu.",
   "Keyword figures are not rebuilt yet: they wait for the running import to finish. This view may take longer until then.": "Angka kata kunci belum dibangun ulang: indeks menunggu impor yang sedang berjalan selesai. Tampilan ini mungkin lebih lama sampai saat itu.",
-  "Keyword figures are not rebuilt yet: writing to the database is paused because its storage needs attention. This view may take longer until then.": "Angka kata kunci belum dibangun ulang: penulisan ke basis data dijeda karena penyimpanannya perlu diperhatikan. Tampilan ini mungkin lebih lama sampai saat itu."
+  "Keyword figures are not rebuilt yet: writing to the database is paused because its storage needs attention. This view may take longer until then.": "Angka kata kunci belum dibangun ulang: penulisan ke basis data dijeda karena penyimpanannya perlu diperhatikan. Tampilan ini mungkin lebih lama sampai saat itu.",
+  "These figures were not read yet.": "Angka-angka ini belum dibaca.",
+  "Read them now (this slows the import's analysis while it runs)": "Baca sekarang (ini memperlambat analisis impor selama pembacaan berlangsung)"
  }
 }

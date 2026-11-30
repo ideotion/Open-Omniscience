@@ -177,6 +177,8 @@
   "Keyword figures are not rebuilt yet: the last rebuild did not finish; the app tries again within a few minutes. This view may take longer until then.": "Les chiffres des mots-clés ne sont pas encore reconstruits : la dernière reconstruction ne s'est pas terminée ; l'application réessaie dans quelques minutes. Cette vue peut être plus lente d'ici là.",
   "Keyword figures are not rebuilt yet: there is not enough free memory or disk space to rebuild them. This view may take longer until then.": "Les chiffres des mots-clés ne sont pas encore reconstruits : il n'y a pas assez de mémoire ou d'espace disque libre pour les reconstruire. Cette vue peut être plus lente d'ici là.",
   "Keyword figures are not rebuilt yet: they wait for the running import to finish. This view may take longer until then.": "Les chiffres des mots-clés ne sont pas encore reconstruits : ils attendent la fin de l'importation en cours. Cette vue peut être plus lente d'ici là.",
-  "Keyword figures are not rebuilt yet: writing to the database is paused because its storage needs attention. This view may take longer until then.": "Les chiffres des mots-clés ne sont pas encore reconstruits : l'écriture dans la base de données est en pause car son stockage demande votre attention. Cette vue peut être plus lente d'ici là."
+  "Keyword figures are not rebuilt yet: writing to the database is paused because its storage needs attention. This view may take longer until then.": "Les chiffres des mots-clés ne sont pas encore reconstruits : l'écriture dans la base de données est en pause car son stockage demande votre attention. Cette vue peut être plus lente d'ici là.",
+  "These figures were not read yet.": "Ces chiffres n'ont pas encore été lus.",
+  "Read them now (this slows the import's analysis while it runs)": "Les lire maintenant (cela ralentit l'analyse de l'importation pendant la lecture)"
  }
 }

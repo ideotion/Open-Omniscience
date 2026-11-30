@@ -497,10 +497,22 @@
 
   function Trending() {
     var note = useLoad(function () { return apiCall("/api/insights/window-note"); }, []);
-    var r = useLoad(function () { return apiCall("/api/insights/trending-windows?limit=8"); }, []);
+    // Row 546 (R879): `now` is the not-read block's one button; it is the only thing that asks again.
+    var nowS = useState(0), now = nowS[0], setNow = nowS[1];
+    var r = useLoad(function () {
+      var path = "/api/insights/trending-windows?limit=8" + (now ? "&read_now=1" : "");
+      return Promise.resolve(apiCall(path)).catch(function (e) {
+        if (e && e.notRead) return { notRead: true, rebuilding: e.rebuilding || {} };
+        throw e;
+      });
+    }, [now]);
     var rb = (r.data && !r.loading) ? r.data.rebuilding : (note.data && note.data.rebuilding);
     if (r.loading) return html`<${WindowNote} rb=${rb}/><${Loading}/>`;
     if (r.error) return html`<${ErrorLine} msg=${r.error}/>`;
+    if (r.data && r.data.notRead) {
+      return html`<${WindowNote} rb=${rb}/><p class="s-caveat" role="status">${t("These figures were not read yet.")}</p>
+        <button type="button" class="s-btn oo-read-now" onClick=${function () { setNow(now + 1); }}>${t("Read them now (this slows the import's analysis while it runs)")}</button>`;
+    }
     var wins = (r.data && r.data.windows) || [];
     var w = wins.filter(function (x) { return x.window_days === 7 && !x.skipped && (x.terms || []).length; })[0]
       || wins.filter(function (x) { return !x.skipped && (x.terms || []).length; })[0];

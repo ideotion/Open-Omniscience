@@ -17,11 +17,20 @@ that can be slow adds ``"rebuilding": {"done": n, "total": m}`` while the window
   (``bulk_build.read_state`` degrades the other way, toward OPEN, because its caller heals indexes.)
 * The read is one primary-key lookup of a one-row table, through the request's own pooled session. It takes no write
   lock and opens no write transaction, so a keyword view polling during the drain never holds the drain's writer.
+
+Row 546 (R879): while the marker is set, a keyword view's read is given 5 seconds (:data:`WINDOW_READ_DEADLINE_S`).
+A read that does not finish in them answers "not read yet" (:class:`WindowNotRead`, a 503 whose detail says
+``not_read``) with the note: never partial figures, never zeros, never an earlier answer. The page then offers ONE
+button that asks the same view with ``read_now=1``: that read runs under the ordinary statement deadline, as it would
+outside the window, and identical button reads share one compute. Outside the window nothing here changes anything.
 """
 
 from __future__ import annotations
 
 import logging
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from typing import Any
 
 from sqlalchemy import text
@@ -31,6 +40,55 @@ _LOG = logging.getLogger(__name__)
 
 #: The drain job's kind (src/api/backup_v2.py ``_REINDEX_RESUME_JOB``).
 DRAIN_JOB = "reindex-resume"
+
+#: Row 546 (R879): how long a keyword view may read while the window is open before it answers "not read yet".
+WINDOW_READ_DEADLINE_S = 5.0
+
+#: The English of the "not read" line (x12 in the locale files; the page draws its own translation).
+NOT_READ_TEXT = "These figures were not read yet."
+
+#: The read mode of the keyword view running on this thread: None outside the window, "window" for a read the window
+#: bounds to WINDOW_READ_DEADLINE_S, "now" for the one read a click asked for. A ContextVar, so it is the request's own
+#: and never leaks into another request on a reused worker thread (the setter resets it on the way out).
+_MODE: ContextVar[str | None] = ContextVar("oo_window_read_mode", default=None)
+
+
+class WindowNotRead(Exception):  # noqa: N818 - named for what the reader is told, like StatementTimeout
+    """A keyword read the open window bounded did not finish in time (or could not start): its figures were not read."""
+
+
+def read_mode() -> str | None:
+    """``None`` (outside the window), ``"window"`` or ``"now"``."""
+    return _MODE.get()
+
+
+@contextmanager
+def window_read(now: bool) -> Iterator[None]:
+    """Mark the keyword read running inside this block as a window read (bounded) or the clicked read (``now``)."""
+    token = _MODE.set("now" if now else "window")
+    try:
+        yield
+    finally:
+        _MODE.reset(token)
+
+
+def deadline_seconds(default: float | None) -> float | None:
+    """The statement deadline for a keyword read: ``default`` (the caller's, None meaning the process default) unless
+    this is a bounded window read, which gets at most WINDOW_READ_DEADLINE_S, even where the process default is off."""
+    if _MODE.get() != "window":
+        return default
+    if default is None:
+        from src.database.maintenance import _deadline_seconds
+
+        default = _deadline_seconds()
+    if not default or default <= 0:
+        return WINDOW_READ_DEADLINE_S
+    return min(float(default), WINDOW_READ_DEADLINE_S)
+
+
+def not_read_detail(note: dict[str, int] | None) -> dict[str, Any]:
+    """The 503 detail of a read the window stopped: the line, the flag the page keys on, and the note's counts."""
+    return {"error": NOT_READ_TEXT, "not_read": True, "rebuilding": note or {}}
 
 
 def _drain_counts() -> dict[str, int]:
