@@ -325,8 +325,17 @@
   // also means a second hover never stacks a second line on the first.
   var _KW_TITLE = "Analyse this keyword across your corpus ↗";
   // Row 534 (R877): while the re-index window is open the endpoint adds `rebuilding`, and the hover says so.
+  // Row 567 (R886): the window is open and nothing rebuilds it: the reason, never that a rebuild runs.
+  function _kwWindowWait(w) {
+    if (w === "import") return T("Keyword figures are not rebuilt yet: they wait for the running import to finish. This view may take longer until then.");
+    if (w === "guard") return T("Keyword figures are not rebuilt yet: writing to the database is paused because its storage needs attention. This view may take longer until then.");
+    if (w === "memory" || w === "disk" || w === "memory_and_disk") return T("Keyword figures are not rebuilt yet: there is not enough free memory or disk space to rebuild them. This view may take longer until then.");
+    if (w === "failed") return T("Keyword figures are not rebuilt yet: the last rebuild did not finish; the app tries again within a few minutes. This view may take longer until then.");
+    return T("Keyword figures are not rebuilt yet: the app starts rebuilding them within a few minutes. This view may take longer until then.");
+  }
   function _kwWindowNote(rb) {
     if (!rb || typeof rb !== "object") return "";
+    if (typeof rb.waiting === "string" && rb.waiting) return _kwWindowWait(rb.waiting);
     var s = T("Keyword figures are being rebuilt after an import; this view may take longer until that finishes.");
     if (typeof rb.total === "number" && rb.total > 0 && typeof rb.done === "number") {
       s += " " + TF("{done} of {total} imported articles analysed.", {done: num(rb.done), total: num(rb.total)});

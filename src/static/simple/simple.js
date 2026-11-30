@@ -478,9 +478,18 @@
 
   // Row 534 (R877): while the re-index window is open a keyword view says so, before its figures arrive. `rb` is the
   // endpoints' `rebuilding` field ({done, total}, or {} when no drain runs); the progress line only with real counts.
+  // Row 567 (R886): the window is open and nothing rebuilds it: the reason, never that a rebuild runs.
+  function windowWaitText(w) {
+    if (w === "import") return t("Keyword figures are not rebuilt yet: they wait for the running import to finish. This view may take longer until then.");
+    if (w === "guard") return t("Keyword figures are not rebuilt yet: writing to the database is paused because its storage needs attention. This view may take longer until then.");
+    if (w === "memory" || w === "disk" || w === "memory_and_disk") return t("Keyword figures are not rebuilt yet: there is not enough free memory or disk space to rebuild them. This view may take longer until then.");
+    if (w === "failed") return t("Keyword figures are not rebuilt yet: the last rebuild did not finish; the app tries again within a few minutes. This view may take longer until then.");
+    return t("Keyword figures are not rebuilt yet: the app starts rebuilding them within a few minutes. This view may take longer until then.");
+  }
   function WindowNote(props) {
     var rb = props.rb;
     if (!rb || typeof rb !== "object") return null;
+    if (typeof rb.waiting === "string" && rb.waiting) return html`<p class="s-caveat" role="status">${windowWaitText(rb.waiting)}</p>`;
     var known = typeof rb.total === "number" && rb.total > 0 && typeof rb.done === "number";
     return html`<p class="s-caveat" role="status">${t("Keyword figures are being rebuilt after an import; this view may take longer until that finishes.")}
       ${known ? " " + t("{done} of {total} imported articles analysed.", { done: fmtInt(rb.done), total: fmtInt(rb.total) }) : null}</p>`;

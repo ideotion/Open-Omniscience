@@ -39,7 +39,8 @@
       return (v && document.documentElement.dir === "rtl") ? "\u2068" + v + "\u2069" : v;
     }
     // Row 534 (R877): while the re-index window is open, a keyword view says so before its figures arrive.
-    // `rb` is the endpoints' `rebuilding` field: {done, total} from the drain, {} when no drain runs, absent otherwise.
+    // `rb` is the endpoints' `rebuilding` field: {done, total} from the drain, {} while the heal rebuilds, {waiting} when
+    // nothing rebuilds (row 567), absent when the window is closed.
     // Text only (the progress line only when the counts are known): never a zero, never a figure from another time.
     function ooWindowNoteText(rb) {
       if (!rb || typeof rb !== "object") return "";
@@ -47,6 +48,15 @@
       const tf = (s, v) => (window.OOI18N && OOI18N.tf) ? OOI18N.tf(s, v)
         : String(s).replace(/\{(\w+)\}/g, (m, k) => (v && v[k] != null) ? String(v[k]) : m);
       const num = (x) => (typeof fmtNum === "function") ? fmtNum(x, 0) : String(x);
+      // Row 567 (R886): the window is open and nothing rebuilds: say why it waits, never that a rebuild runs.
+      if (typeof rb.waiting === "string" && rb.waiting) {
+        const w = rb.waiting;
+        if (w === "import") return t("Keyword figures are not rebuilt yet: they wait for the running import to finish. This view may take longer until then.");
+        if (w === "guard") return t("Keyword figures are not rebuilt yet: writing to the database is paused because its storage needs attention. This view may take longer until then.");
+        if (w === "memory" || w === "disk" || w === "memory_and_disk") return t("Keyword figures are not rebuilt yet: there is not enough free memory or disk space to rebuild them. This view may take longer until then.");
+        if (w === "failed") return t("Keyword figures are not rebuilt yet: the last rebuild did not finish; the app tries again within a few minutes. This view may take longer until then.");
+        return t("Keyword figures are not rebuilt yet: the app starts rebuilding them within a few minutes. This view may take longer until then.");
+      }
       let s = t("Keyword figures are being rebuilt after an import; this view may take longer until that finishes.");
       if (typeof rb.total === "number" && rb.total > 0 && typeof rb.done === "number") {
         s += " " + tf("{done} of {total} imported articles analysed.", {done: num(rb.done), total: num(rb.total)});

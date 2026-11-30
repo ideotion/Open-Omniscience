@@ -54,6 +54,7 @@ from __future__ import annotations
 
 import logging
 import os
+import threading
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
@@ -496,7 +497,7 @@ HEAL_LABEL = "Rebuilding the keyword indexes"
 #: The task-manager line while the indexes are rebuilt (keyed x12).
 FRAME_REBUILDING = "rebuilding the keyword indexes: {index} of {total}"
 #: The line when the rebuild waits, naming only what was short (keyed x12; whole MB).
-_WAIT_TAIL = " Search stays correct but slower; the app tries again at its next start."
+_WAIT_TAIL = " Search stays correct but slower; the app tries again every few minutes and at its next start."
 FRAME_WAITING_MEMORY = (
     "The keyword indexes were not rebuilt yet: there is not enough free memory ({free} MB free, about {needed} MB needed)."
     + _WAIT_TAIL
@@ -514,7 +515,114 @@ FRAME_WAITING_GUARD = (
     "The keyword indexes were not rebuilt yet: writing to the database is paused because its storage needs attention."
     + _WAIT_TAIL
 )
-FRAMES_WAITING = (FRAME_WAITING_MEMORY, FRAME_WAITING_DISK, FRAME_WAITING_BOTH, FRAME_WAITING_GUARD)
+#: Row 567: the window is open and nothing rebuilds it now, for a reason the lines above do not name (keyed x12).
+FRAME_WAITING_IMPORT = "The keyword indexes were not rebuilt yet: they wait for the running import to finish." + _WAIT_TAIL
+FRAME_WAITING_FAILED = "The keyword indexes were not rebuilt yet: the last rebuild did not finish." + _WAIT_TAIL
+FRAME_WAITING_RETRY = "The keyword indexes were not rebuilt yet: the rebuild starts again within a few minutes."
+FRAMES_WAITING = (
+    FRAME_WAITING_MEMORY, FRAME_WAITING_DISK, FRAME_WAITING_BOTH, FRAME_WAITING_GUARD,
+    FRAME_WAITING_IMPORT, FRAME_WAITING_FAILED, FRAME_WAITING_RETRY,
+)
+
+# --- why an open window is not being rebuilt now (row 567) ------------------------------------------------------ #
+
+#: The reasons :func:`window_status` gives, in the order they are asked.
+WAIT_REASONS = ("import", "guard", "memory", "disk", "memory_and_disk", "failed", "retry")
+
+_WAIT_LOCK = threading.Lock()
+#: The last reason a rebuild in THIS process stopped short (``finish_window``, the retry loop): never read from a file,
+#: so after a restart it starts empty and the window reads "retry" until the first pass says otherwise.
+_LAST_WAIT: dict = {"reason": None, "at": None}
+
+
+def note_wait(reason: str | None) -> None:
+    """Record why the last rebuild stopped short (``None`` when it finished). Never raises."""
+    with _WAIT_LOCK:
+        _LAST_WAIT["reason"] = reason
+        _LAST_WAIT["at"] = datetime.now(UTC).isoformat(timespec="seconds") if reason else None
+
+
+def _room_reason(room: dict) -> str:
+    short = set(room.get("short_on", []))
+    if short >= {"memory", "database"}:
+        return "memory_and_disk"
+    return "disk" if "database" in short else "memory"
+
+
+def _import_running() -> bool:
+    """An import holds the machine: the queue runs, or a restore's exclusive window is open. Unreadable reads as no."""
+    try:
+        from src.backup.import_queue import get_import_queue
+
+        if get_import_queue().status().get("state") == "running":
+            return True
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        from src.scheduler.runner import exclusive_window_open
+
+        return bool(exclusive_window_open())
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _guard_holds() -> bool:
+    """The storage guard's latch as it stands, WITHOUT taking new readings (a keyword view asks this per request)."""
+    try:
+        from src.scheduler.storage_guard import storage_guard
+
+        return bool(storage_guard.enabled() and storage_guard.engaged)
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _running_rebuilder() -> str | None:
+    """``"drain"`` or ``"heal"`` when one of them runs now, else None."""
+    try:
+        from src.jobs.background import get_job
+
+        for kind, name in (("reindex-resume", "drain"), (HEAL_JOB_KIND, "heal")):
+            job = get_job(kind)
+            if job is not None and job.status().get("state") == "running":
+                return name
+    except Exception:  # noqa: BLE001
+        pass
+    return None
+
+
+def waiting_reason() -> str:
+    """Why an open window is not being rebuilt right now: one of :data:`WAIT_REASONS`. Cheap (job states, the guard's
+    latch, the in-memory record), so a keyword view may ask it per request."""
+    if _import_running():
+        return "import"
+    if _guard_holds():
+        return "guard"
+    with _WAIT_LOCK:
+        last = _LAST_WAIT["reason"]
+    return last if last in ("memory", "disk", "memory_and_disk", "failed") else "retry"
+
+
+def window_status(session: Session) -> dict | None:
+    """The window as counts and a reason, or None when no window is open. Never raises; never a path or a name.
+
+    ``{"since", "planned", "absent", "rebuilding": "drain"|"heal"|None, "waiting": reason|None}``; ``absent`` is None
+    when the schema could not be read, and an unusable marker reads as open with ``planned`` 0."""
+    state = read_state(session)
+    if state is None:
+        return None
+    planned = list(state["planned"])
+    absent: int | None
+    try:
+        have = _existing_indexes(session.connection())
+        absent = sum(1 for n in planned if n not in have)
+    except Exception:  # noqa: BLE001
+        absent = None
+    rebuilder = _running_rebuilder()
+    return {
+        "since": state["since"], "planned": len(planned), "absent": absent,
+        "rebuilding": rebuilder, "waiting": None if rebuilder else waiting_reason(),
+    }
+
 
 
 def guard_waiting_line():
@@ -656,23 +764,28 @@ def finish_window(session: Session, *, on_progress: Callable[[int, int], None] |
             return {"complete": True, "created": []}
         planned = list(state["planned"])
         if not planned:
+            note_wait("failed")
             return {"complete": False, "created": [], "reason": "marker_unusable"}
         missing = [n for n in planned if n not in _existing_indexes(session.connection())]
         if missing:
             room = rebuild_preflight(session, mention_rows_bound(session))
             if room.get("sufficient") is False:
                 _LOG.warning("keyword indexes not rebuilt yet: short on %s; the marker stays", ", ".join(room["short_on"]))
+                note_wait(_room_reason(room))
                 return {"complete": False, "created": [], "missing": missing, "waiting": room}
             if on_progress is not None:
                 on_progress(len(planned) - len(missing), len(planned))  # the line shows from the first index, not after it
         created = _rebuild_missing(session, planned, on_progress=on_progress)
         left = [n for n in planned if n not in _existing_indexes(session.connection())]
         if left:
+            note_wait("failed")
             return {"complete": False, "created": created, "missing": left}
         close_state(session)
+        note_wait(None)
         return {"complete": True, "created": created}
     except Exception as exc:  # noqa: BLE001 - the marker outliving us is the recovery path
         log_failure(_LOG, "keyword index rebuild failed; the marker stays for the heal", exc, level=logging.WARNING)
+        note_wait("failed")
         return {"complete": False, "created": [], "reason": type(exc).__name__}
 
 
@@ -716,7 +829,14 @@ def owed_waiting_line(engine: Engine | None = None):
             room = rebuild_preflight(s, mention_rows_bound(s))
         finally:
             s.close()
-        return waiting_line(room) if room.get("sufficient") is False else None
+        if room.get("sufficient") is False:
+            return waiting_line(room)
+        # Row 567: the window is open, indexes are missing and nothing rebuilds them: say why, never nothing (a missing
+        # line read as "nothing owed" while the keyword views were still slow).
+        from src.jobs.background import Framed
+
+        frame = {"import": FRAME_WAITING_IMPORT, "failed": FRAME_WAITING_FAILED}.get(waiting_reason(), FRAME_WAITING_RETRY)
+        return Framed(frame, frame)
     except Exception as exc:  # noqa: BLE001 - the task manager never fails for a row
         log_failure(_LOG, "could not read the keyword index window for the task manager", exc, level=logging.INFO)
         return None
@@ -759,6 +879,14 @@ HEAL_JOB = _heal_job()
 
 
 def start_heal(engine: Engine | None = None) -> str:
+    """:func:`_start_heal`, then (row 567) the retry loop while a window stays open, whatever the answer. Never raises."""
+    outcome = _start_heal(engine)
+    if outcome != "none":
+        ensure_heal_retry()
+    return outcome
+
+
+def _start_heal(engine: Engine | None = None) -> str:
     """Start the background heal when a marker is open. Returns ``started``, ``running``, ``drain`` (the
     re-index drain runs and rebuilds them at its end), ``none`` (no marker) or ``failed``. Never raises, never builds in the calling thread."""
     try:
@@ -788,3 +916,106 @@ def start_heal(engine: Engine | None = None) -> str:
     except Exception as exc:  # noqa: BLE001 - the marker stays; the next start asks again
         log_failure(_LOG, "could not start the keyword index heal", exc, level=logging.WARNING)
         return "failed"
+
+
+# --- asking again while the process runs (row 567) -------------------------------------------------------------- #
+#
+# A window can stay open after its drain: the storage guard held writes, the memory or the disk for the sort was short,
+# or the rebuild raised (backup_v2's finally, ``finish_window``). Until row 567 the only retry was the next process
+# start, so an instance left running for days kept its keyword indexes missing for days, and once the guard released or
+# room freed nothing showed it (``owed_waiting_line`` answers None then). This loop asks again every
+# ``HEAL_RETRY_S`` while a marker stays open, in a daemon thread of its own, one per process. Each pass is one read of
+# the marker and of ``sqlite_master`` plus the same two room readings the heal takes; it starts the heal only when
+# nothing else rebuilds, the guard does not hold and the room reads sufficient, and it ends itself once no marker is
+# left. It never builds in its own thread: ``start_heal`` starts the task-manager job, which shows its progress.
+
+#: Seconds between two passes. Ten minutes: the rebuild itself takes minutes on a large store, and a pass costs one
+#: primary-key read, one schema read and two system readings.
+HEAL_RETRY_S = float(os.environ.get("OO_KEYWORD_INDEX_RETRY_S", "600") or 600)
+
+_RETRY_LOCK = threading.Lock()
+#: The loop's own state, read by the drain-status file (``retry_state``): never a figure from another process.
+_RETRY: dict = {"running": False, "passes": 0, "last_pass_at": None, "last_outcome": None, "started": 0}
+_RETRY_STOP = threading.Event()
+
+
+def retry_state() -> dict:
+    """The retry loop's state for the field diagnostics: running, passes, the last pass's time and outcome."""
+    with _RETRY_LOCK:
+        return {k: _RETRY[k] for k in ("running", "passes", "last_pass_at", "last_outcome", "started")} | {
+            "interval_s": HEAL_RETRY_S
+        }
+
+
+def retry_once(engine: Engine | None = None) -> str:
+    """One pass: ``closed`` (no marker: the loop ends), ``rebuilding`` (the heal or the drain runs), ``guard``,
+    ``waiting`` (room short), ``unreadable`` (the store could not be read: locked, swapped, failing), or what
+    ``start_heal`` answered. Never raises, never builds."""
+    try:
+        if engine is None:
+            from src.database import session as _s
+
+            engine = _s.engine
+        if engine is None:
+            return "unreadable"
+        from sqlalchemy.orm import sessionmaker
+
+        s = sessionmaker(bind=engine, future=True)()
+        try:
+            state = read_state(s)
+            if state is None:
+                return "closed"
+            if not state["planned"] and state["since"] == "unknown":
+                return "unreadable"  # the marker could not be read: never start a rebuild on a guess
+            missing = bool([n for n in state["planned"] if n not in _existing_indexes(s.connection())])
+            if _running_rebuilder() is not None:
+                return "rebuilding"
+            if _storage_guard_engaged():
+                return "guard"
+            if missing:
+                room = rebuild_preflight(s, mention_rows_bound(s))
+                if room.get("sufficient") is False:
+                    note_wait(_room_reason(room))
+                    return "waiting"
+        finally:
+            s.close()
+        # Every index present with the marker still open is closed by the heal too (finish_window builds nothing).
+        return _start_heal(engine)
+    except Exception as exc:  # noqa: BLE001 - a pass that fails is asked again at the next one
+        log_failure(_LOG, "keyword index retry pass failed", exc, level=logging.INFO)
+        return "unreadable"
+
+
+def _retry_loop() -> None:
+    try:
+        while not _RETRY_STOP.wait(HEAL_RETRY_S):
+            outcome = retry_once()
+            with _RETRY_LOCK:
+                _RETRY["passes"] += 1
+                _RETRY["last_pass_at"] = datetime.now(UTC).isoformat(timespec="seconds")
+                _RETRY["last_outcome"] = outcome
+            if outcome == "closed":
+                return
+    finally:
+        with _RETRY_LOCK:
+            _RETRY["running"] = False
+
+
+def ensure_heal_retry() -> bool:
+    """Start the retry loop once per process when it is not running. True when this call started it. Never raises.
+
+    The loop reads the marker at each pass and ends when none is left, so starting it without one costs one pass."""
+    try:
+        with _RETRY_LOCK:
+            if _RETRY["running"]:
+                return False
+            _RETRY["running"] = True
+            _RETRY["started"] += 1
+        _RETRY_STOP.clear()
+        threading.Thread(target=_retry_loop, name="keyword-index-retry", daemon=True).start()
+        return True
+    except Exception as exc:  # noqa: BLE001
+        with _RETRY_LOCK:
+            _RETRY["running"] = False
+        log_failure(_LOG, "could not start the keyword index retry", exc, level=logging.INFO)
+        return False

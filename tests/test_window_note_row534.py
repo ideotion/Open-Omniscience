@@ -108,6 +108,10 @@ def _drain(monkeypatch, *, running: bool, done: int = 0, total: int = 0) -> None
         return {"done": done, "total": total} if running and total > 0 else {}
 
     monkeypatch.setattr(window_note, "_drain_counts", fake)
+    # Row 567: the note asks who rebuilds before it reads counts; the drain job is not really running in these tests.
+    from src.analytics import bulk_build
+
+    monkeypatch.setattr(bulk_build, "_running_rebuilder", lambda: "drain" if running else None)
 
 
 @pytest.mark.parametrize("route", ROUTES)
@@ -130,13 +134,26 @@ def test_marker_with_a_running_drain_carries_its_counts(env, monkeypatch, route)
 
 
 @pytest.mark.parametrize("route", ROUTES)
-def test_marker_without_a_drain_says_so_with_no_figures(env, monkeypatch, route):
+def test_marker_without_a_drain_says_why_it_waits_with_no_figures(env, monkeypatch, route):
+    """Row 567 (R886): nothing rebuilds, so the note names the reason and never says "being rebuilt"."""
+    from src.analytics import bulk_build
+
     c, TS = env
     _set_marker(TS, True)
     _drain(monkeypatch, running=False)
+    monkeypatch.setattr(bulk_build, "waiting_reason", lambda: "import")
     r = c.get(route)
     assert r.status_code == 200, r.text
-    assert r.json()["rebuilding"] == {}
+    assert r.json()["rebuilding"] == {"waiting": "import"}
+
+
+def test_marker_with_the_heal_running_carries_no_figures(env, monkeypatch):
+    from src.analytics import bulk_build
+
+    c, TS = env
+    _set_marker(TS, True)
+    monkeypatch.setattr(bulk_build, "_running_rebuilder", lambda: "heal")
+    assert c.get("/api/insights/window-note").json() == {"rebuilding": {}}
 
 
 def test_the_light_endpoint_answers_from_the_marker_alone(env, monkeypatch):

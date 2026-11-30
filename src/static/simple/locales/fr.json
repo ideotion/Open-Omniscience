@@ -172,6 +172,11 @@
   "{n} of {m} series": "{n} séries sur {m}",
   "Most recent failure": "Échec le plus récent",
   "Keyword figures are being rebuilt after an import; this view may take longer until that finishes.": "Les chiffres des mots-clés sont en cours de reconstruction après une importation ; cette vue peut être plus lente jusqu'à ce que ce soit terminé.",
-  "{done} of {total} imported articles analysed.": "{done} articles importés analysés sur {total}."
+  "{done} of {total} imported articles analysed.": "{done} articles importés analysés sur {total}.",
+  "Keyword figures are not rebuilt yet: the app starts rebuilding them within a few minutes. This view may take longer until then.": "Les chiffres des mots-clés ne sont pas encore reconstruits : l'application recommence à les reconstruire dans quelques minutes. Cette vue peut être plus lente d'ici là.",
+  "Keyword figures are not rebuilt yet: the last rebuild did not finish; the app tries again within a few minutes. This view may take longer until then.": "Les chiffres des mots-clés ne sont pas encore reconstruits : la dernière reconstruction ne s'est pas terminée ; l'application réessaie dans quelques minutes. Cette vue peut être plus lente d'ici là.",
+  "Keyword figures are not rebuilt yet: there is not enough free memory or disk space to rebuild them. This view may take longer until then.": "Les chiffres des mots-clés ne sont pas encore reconstruits : il n'y a pas assez de mémoire ou d'espace disque libre pour les reconstruire. Cette vue peut être plus lente d'ici là.",
+  "Keyword figures are not rebuilt yet: they wait for the running import to finish. This view may take longer until then.": "Les chiffres des mots-clés ne sont pas encore reconstruits : ils attendent la fin de l'importation en cours. Cette vue peut être plus lente d'ici là.",
+  "Keyword figures are not rebuilt yet: writing to the database is paused because its storage needs attention. This view may take longer until then.": "Les chiffres des mots-clés ne sont pas encore reconstruits : l'écriture dans la base de données est en pause car son stockage demande votre attention. Cette vue peut être plus lente d'ici là."
  }
 }
