@@ -102,6 +102,9 @@ const src = [
   extract("function _uxImAnalyticsStatement("),
   extract("function _uxImStageLines("),
   extract("function _uxImNothingMerged("),
+  // Row 553: the statements open with the library-change lines.
+  extract("function _uxImLibraryLines("),
+  extract("function ooLibraryChangeLibs("),
   extract("function _uxImRenderStatements("),
   extract("function _uxImRenderStages("),
   extract("function _uxImRenderQueue("),

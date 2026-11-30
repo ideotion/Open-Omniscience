@@ -1411,6 +1411,17 @@ def insights_reindex_all(
     return reindex_all_batch(db, extractor=get_extractor("baseline"), limit=limit, after_id=after_id)
 
 
+@router.get("/library-change")
+def insights_library_change(fresh: bool = Query(False)) -> dict:
+    """Row 553 (R880 point 4 as ruled): whether the text-analysis libraries on this computer changed since part of the corpus was
+    analysed, how many articles carry the earlier analysis (or ``articles: null`` when that could not be read), which libraries and
+    which counts they feed. READS ONLY and starts nothing: the re-analysis is the user's click on ``/reindex-job``. Cached ten
+    minutes (``engine_change._TTL_S``); ``available: false`` when it could not be read."""
+    from src.analytics.engine_change import live_library_change
+
+    return live_library_change(fresh=fresh)
+
+
 @router.post("/reindex-job")
 def insights_reindex_job(
     scope: str = Query("full"),

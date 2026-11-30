@@ -73,6 +73,8 @@ function load(page, opts) {
     extract("_partsReady"), extract("_partsShow"), extract("downloadKeywordParts"), extract("downloadDiagnosticsVolumes"),
     extract("runAllDiagnostics"), extract("_paintDiagAgain"), extract("_repaintDiagAgain"),
     "let _thoroughNoteBound = false;", "let _thoroughEst = null;", extract("_thoroughNoteText"), extract("paintThoroughNote"),
+    // row 553: the panel also asks for the library-change notice; its paint is tested in library_change_node_test.js
+    "function loadLibraryChangeNotice() {}",
     extract("_repaintThoroughLimit"), extract("diagnosticsPanelOpened"),
     "return {_thoroughNoteText, _repaintThoroughLimit, paintThoroughNote, _paintDiagAgain, _repaintDiagAgain, diagnosticsPanelOpened, _partsReady, _partsFiles, _partsWindow, _partsNextLabel, _partsOffer, _partsSave, _partsShow, partsSaveNext," +
     " partsSaveRest, partsSaveFrom, downloadKeywordParts, downloadDiagnosticsVolumes, runAllDiagnostics," +

@@ -1949,10 +1949,14 @@ def reindex_backlog_resume_status() -> dict:
     statements return the same counts: the probe compared them row for row before the first version was
     dropped.
     """
+    from src.analytics.engine_change import boot_library_change
     from src.backup.merge import reindex_backlog
 
     st = _REINDEX_RESUME_JOB.status()
     st["backlog"] = reindex_backlog()
+    # Row 553 (ruling point 3): what boot found before it asked for this drain -- carried articles whose libraries changed since --
+    # held for the process, so the drain's first statement says it however late the screen opens. None when boot found none.
+    st["library_change"] = boot_library_change()
     return st
 
 

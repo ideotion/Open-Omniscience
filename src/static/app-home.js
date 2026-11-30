@@ -632,6 +632,8 @@
       try { const sc = await api("/api/scheduler/status"); renderHomeStatus(sc.running); }
       catch (e) { renderHomeStatus(false); }
       loadBriefing();
+      // Row 553: the text-analysis libraries changed and the corpus mixes two analyses (once, dismissible).
+      if (typeof loadLibraryChangeNotice === "function") loadLibraryChangeNotice("home");
       loadHomeAlerts();
       loadHomeTrends();
       // Each panel decides its OWN visibility (it hides when it has nothing), and the
