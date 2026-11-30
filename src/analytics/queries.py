@@ -1622,7 +1622,10 @@ def _corpus_keyword_rows(session, article_ids, kind, take: int) -> list[tuple[An
     (the connection can change between slices)."""
     from src.database.query import release_between_pieces
 
-    ids = list(dict.fromkeys(int(a) for a in article_ids))
+    # ascending ids (row 545): a slice of neighbouring ids reads neighbouring pages of the covering index, so each page is
+    # decrypted and read once rather than once per slice that reaches it (1M, warm: 17.3 -> 14.1 s with no kind, 20.5 ->
+    # 16.9-18.2 s for term). Output identical: the slices' sums add the same whatever order the articles come in.
+    ids = sorted({int(a) for a in article_ids})
     totals: dict[int, list[int]] = {}
     if session.autoflush:
         # the ORM query this replaced autoflushed; the Core read below does not, so a session with pending rows flushes
