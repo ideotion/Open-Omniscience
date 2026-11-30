@@ -113,6 +113,9 @@ class Slot:
 #:     ``MAX_EVENT_BYTES`` (3,000), 300 KB, and a member over its budget drops the OLDEST events of its largest kind (one kept as a longest goes last) and says how
 #:     many (``dropped_to_fit``); ``total`` and ``dropped`` never change by that cut. ``test_the_storage_events_budget_holds_a_full_journal``
 #:     rebuilds both measurements and holds them to this number.
+#:   * ``language-detection`` 3,000: MEASURED at its ceiling (row 560): twelve languages and ``other``, every count at the sample's 400,
+#:     every histogram a comma string of twenty 3-digit counts, written indented as the bundle writes it: 2,656 bytes. Over it the
+#:     histograms go first, then the least frequent languages, and the member says so (``cut``).
 #:   * ``keyword-pipeline`` 60,000, the one not built yet, is its owner's FIRST ESTIMATE, to be replaced by a
 #:     measurement when it lands (the budget is one line here, never in ``bundle.py``).
 SLOTS: tuple[Slot, ...] = (
@@ -134,12 +137,14 @@ SLOTS: tuple[Slot, ...] = (
     Slot("osm-change-files.json", "src.osm.diagnostics:diagnostics_member", "OSM", 20_000, "osm"),
     # The dossier's rail-availability counter (S08-01 S3, row 178): which joined rails had rows per opening, never the item's id.
     Slot("dossier-rails.json", "src.entities.dossier_diagnostics:diagnostics_member", "dossier", 2_400, "interface"),
+    # How sure the language detector is on this store (row 560): a bounded random sample, counts and 0.05-bin histograms only.
+    Slot("language-detection.json", "src.analytics.langdetect_diagnostics:diagnostics_member", "language", 3_000, "keywords"),
 )
 
-#: The most the slot members can add together, in raw JSON. A cap on the budgets (their sum is 618,120 at
+#: The most the slot members can add together, in raw JSON. A cap on the budgets (their sum is 621,120 at
 #: this head), not a size of any zip: at the first measure's 4.6 to 1 it is about 130 KB zipped of a part
 #: of 4,000,000 bytes, which is what it protects (room for the members that are not slots).
-TOTAL_BUDGET_BYTES = 620_000
+TOTAL_BUDGET_BYTES = 621_120
 
 #: THE ROOM THE BUDGETS MUST LEAVE (R119: one file, or parts, each under 4,000,000 bytes), as three
 #: figures a test adds to the budgets, worst case (every slot and every new member incompressible, so
@@ -163,7 +168,9 @@ TOTAL_BUDGET_BYTES = 620_000
 #: mapped libraries and every reason at its clip: oom_counters 2,145 + previous_session_native_libs 6,437 (its name list has
 #: its own 6,000-byte budget) + can_answer 1,747 = 10,329 bytes, typically about 2.5 KB. All of it is counted here, whole:
 #: 1,194,000 + 10,329 = 1,204,329, LESS 20,000 that two members now PROVE below their plan figures (R423-R426, when the OSM change-file slot
-#: of 20,000 went in and the table had only 2,415 free): 1,204,329 - 20,000 = 1,184,329.
+#: of 20,000 went in and the table had only 2,415 free): 1,204,329 - 20,000 = 1,184,329 ROW 560 (the language-detection slot, 3,000): the native-library name list
+#: went from 5,500 to 2,500 bytes, so that reading counts 3,437 where it counted 6,437 (test_native_libs pins it): 1,184,329 - 3,000 =
+#: 1,181,329, and the slot spends exactly that, so the free room below is unchanged.
 #: (1) THE MACHINE RECORD, 20,000 -> 10,000 (a manifest block, ``bundle._machine_record_block``): fixed fields measured 2,091 bytes compact,
 #: about 2,400 as the manifest writes them (``indent=2``). Its one variable field is ``environment.set_names``, and it is now CAPPED: at most
 #: ``machine_record.ENV_NAMES_SHOWN`` (100) names are listed, in sorted order, and the rest are counted in ``names_not_shown``. The longest real
@@ -176,10 +183,10 @@ TOTAL_BUDGET_BYTES = 620_000
 #: real one is never cut;
 #: ``HEADROOM_AT_LEAST_BYTES``: what the test requires to stay free of a part after the two above and
 #: the sum of the budgets, and what a budget raised carelessly would eat. At this head the sum is
-#: 618,120 with all nine rows and the free room 1,500,015 bytes (15 over the 1,500,000 floor; the dossier counter took 2,400 of the 2,415), so a row can grow by that much before
+#: 621,120 with all ten rows and the free room 1,500,015 bytes (15 over the 1,500,000 floor; the dossier counter took 2,400 of the 2,415, and row 560's 3,000 came out of the native-library list), so a row can grow by that much before
 #: the pin fails (and the failure is a reason to measure again, never to raise the pin).
 LARGEST_ZIP_MEASURED_BYTES = 632_000
-OTHER_NEW_MEMBERS_BYTES = 1_184_329
+OTHER_NEW_MEMBERS_BYTES = 1_181_329
 HEADROOM_AT_LEAST_BYTES = 1_500_000
 
 
