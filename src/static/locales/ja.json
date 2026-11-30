@@ -1693,6 +1693,7 @@
   "Default model": "既定のモデル",
   "Default search results": "検索結果の既定数",
   "Defender real-time scanning is on and your data folder is not excluded.": "Defender のリアルタイムスキャンが有効で、データフォルダーが除外されていません。",
+  "Deferred: the site asks for a longer wait than a pass allows": "延期：サイトが 1 回の巡回で取れる時間より長い待ち時間を求めています",
   "Delete": "削除",
   "Delete every entry of your search history?": "検索履歴のすべての項目を削除しますか？",
   "Delete every imported-newsletter article (.eml + mailbox) from your corpus — for replacing a faulty set with a cleaned re-import. Restoring a backup is additive, so leaving newsletters out of a backup never removes them from the live corpus; this does.": "インポートしたニュースレター記事（.eml + メールボックス）をコーパスからすべて削除します——不具合のあるセットをクリーンな再インポートで置き換えるためです。バックアップの復元は加算的なので、ニュースレターをバックアップから除外しても使用中のコーパスからは削除されません。この操作は削除します。",

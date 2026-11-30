@@ -248,3 +248,21 @@ def test_duplicate_and_empty_id_lists(corpus):
         ids = [3, 3, 1, 2, 1]
         assert _slices(s, ids, None, 50) == _corpus_keywords_reference(s, [1, 2, 3], None, 50)
         assert _slices(s, ids, "term", 50) == _corpus_keywords_reference(s, [1, 2, 3], "term", 50)
+
+
+@pytest.mark.parametrize("slice_size", [1, 7, 100])
+def test_the_rows_do_not_depend_on_the_order_of_the_ids(corpus, monkeypatch, slice_size):
+    """Row 545: the ids are read in ascending order; any order of the same set (and any repeats) gives the same rows."""
+    monkeypatch.setattr(q, "CORPUS_KEYWORD_SLICE", slice_size)
+    _engine, Sess, _ = corpus
+    rng = random.Random(545)
+    with Sess() as s:
+        for kind in (None, "term", "entity"):
+            base = rng.sample(range(1, ARTICLES + 1), 60)
+            want = _slices(s, sorted(base), kind, 40)
+            assert want == _corpus_keywords_reference(s, base, kind, 40)
+            for _ in range(3):
+                shuffled = base + rng.sample(base, 10)
+                rng.shuffle(shuffled)
+                assert _slices(s, shuffled, kind, 40) == want, kind
+            assert _slices(s, list(reversed(base)), kind, 40) == want

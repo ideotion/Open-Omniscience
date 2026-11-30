@@ -1693,6 +1693,7 @@
   "Default model": "Default model",
   "Default search results": "Default search results",
   "Defender real-time scanning is on and your data folder is not excluded.": "Defender real-time scanning is on and your data folder is not excluded.",
+  "Deferred: the site asks for a longer wait than a pass allows": "Deferred: the site asks for a longer wait than a pass allows",
   "Delete": "Delete",
   "Delete every entry of your search history?": "Delete every entry of your search history?",
   "Delete every imported-newsletter article (.eml + mailbox) from your corpus — for replacing a faulty set with a cleaned re-import. Restoring a backup is additive, so leaving newsletters out of a backup never removes them from the live corpus; this does.": "Delete every imported-newsletter article (.eml + mailbox) from your corpus — for replacing a faulty set with a cleaned re-import. Restoring a backup is additive, so leaving newsletters out of a backup never removes them from the live corpus; this does.",
