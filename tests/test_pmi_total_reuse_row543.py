@@ -102,7 +102,22 @@ def test_associations_reads_the_reused_count_and_says_the_live_one(corpus):
         assert first == second
         assert first["corpus_articles"] == _live(s) == 3
     # The two readings name what moved when the reuse misses (a macOS-only miss on the R856 branches, row 559).
-    assert len(counts) == 1, seen
+    assert len(counts) == 1, _diff(seen, counts)
+
+
+def _diff(seen, counts) -> str:
+    """One short line per stamp part that differs between the two readings, and where each count statement starts and ends."""
+    a, b = seen
+    names = ("holds_ended", "checkins_after_write", "library_generation", "era", "files")
+    lines = [f"flags {[{k: r[k] for k in ('reusable', 'gate', 'held', 'in_tx')} for r in seen]}"]
+    sa, sb = a["stamp"], b["stamp"]
+    if sa is None or sb is None:
+        lines.append(f"stamp None: {sa is None} {sb is None}")
+    else:
+        lines += [f"{n}: {x!r} -> {y!r}" for n, x, y in zip(names, sa, sb, strict=True) if x != y]
+    lines.append(f"cache after first {list(a['cache'].values())!r}")
+    lines += [f"count {i}: {c[:60]!r} ... {c[-160:]!r}" for i, c in enumerate(counts)]
+    return "\n".join(lines)
 
 
 def _why(s, engine):
