@@ -580,6 +580,61 @@ def _apply_keyword_counter_deltas(
         kw.article_count = max(0, (kw.article_count or 0) + d_art)
 
 
+def _stage_keyword_counter_deltas(
+    staged: dict[int, list[int]], old_contrib: dict[int, int], new_contrib: dict[int, int]
+) -> None:
+    """Add ONE article's net counter change to a commit window's ``staged`` deltas (row 529), instead of writing it now.
+
+    The same arithmetic as :func:`_apply_keyword_counter_deltas`, kept per keyword id as ``[mention delta, article
+    delta]``; :func:`_write_staged_counter_deltas` writes the window's sum once, before the window commits. Pure."""
+    for kid in set(old_contrib) | set(new_contrib):
+        d_men = new_contrib.get(kid, 0) - old_contrib.get(kid, 0)
+        d_art = (1 if kid in new_contrib else 0) - (1 if kid in old_contrib else 0)
+        if d_men or d_art:
+            held = staged.setdefault(kid, [0, 0])
+            held[0] += d_men
+            held[1] += d_art
+
+
+#: Row 529: the most keywords a re-index batch stages counter deltas for before writing them early, inside the same
+#: transaction. One entry is an int key and a two-int list, about 150 bytes with the dict slot, so the cap bounds the
+#: staging at about 7.5 MB whatever the batch width or the articles' keyword counts.
+STAGED_COUNTER_CAP = 50_000
+
+
+def _write_staged_counter_deltas(session: Session, staged: dict[int, list[int]]) -> int:
+    """Write a commit window's summed counter deltas (row 529): ONE executemany over the keywords table, in keyword id
+    order, inside the window's transaction (it never commits). Returns the rows it asked to change.
+
+    Per article the drain loaded every keyword the article touched as an ORM object, changed two attributes on each,
+    and the unit of work wrote them back one UPDATE per keyword at the next flush (the savepoint that opens the
+    when/where/who pass), about a hundred statements an article. A window's articles share most of their keywords, so
+    the sum is far fewer rows, and the statement is one. The ``MAX(0, ...)`` is the same defensive floor, taken once on
+    the window's sum: correct maintenance never reaches it, so the counters are the ones the article-by-article path
+    writes. A keyword object this session already holds has its two counters expired, so nothing reads the old values
+    from memory before the window's commit expires everything anyway."""
+    rows = [{"_kid": kid, "_dm": d[0], "_da": d[1]} for kid, d in sorted(staged.items()) if d[0] or d[1]]
+    if not rows:
+        return 0
+    kt = cast(Table, Keyword.__table__)
+    session.execute(
+        update(kt)
+        .where(kt.c.id == bindparam("_kid"))
+        .values(
+            mention_count=func.max(0, func.coalesce(kt.c.mention_count, 0) + bindparam("_dm")),
+            article_count=func.max(0, func.coalesce(kt.c.article_count, 0) + bindparam("_da")),
+        ),
+        rows,
+    )
+    # Decided from the identity key, never from ``obj.id``: after a commit an expired object's attribute read is a
+    # refresh SELECT per held keyword, and on a row deleted since it raises.
+    for state in list(session.identity_map.all_states()):
+        key, obj = state.key, state.obj()
+        if obj is not None and key is not None and key[0] is Keyword and key[1] and key[1][0] in staged:
+            session.expire(obj, ["mention_count", "article_count"])
+    return len(rows)
+
+
 def _is_quarantined(session: Session, article: Article, inserted_in_this_transaction: bool) -> bool:
     """Whether ``article`` is quarantined right now (R101), unless the caller just inserted it, in which case the
     object's own value is the stored one. Answered from ``idx_article_quarantined`` alone: a primary-key read of
@@ -959,6 +1014,8 @@ def index_article(
     maintain_counters: bool = True,
     timings: dict | None = None,
     inserted_in_this_transaction: bool = False,
+    staged_counters: dict[int, list[int]] | None = None,
+    mentions_known_absent: bool = False,
 ) -> dict:
     """Extract + store mentions for one article (idempotent). Returns a small tally.
 
@@ -969,6 +1026,16 @@ def index_article(
     tally gains ``mentions_kept`` / ``mentions_updated`` / ``mentions_removed`` /
     ``mentions_added`` (see ``_write_mention_diff``); ``mentions`` keeps meaning "rows
     the article now has".
+
+    ``staged_counters`` (default ``None``: the counters are written now, as for every caller before): a batched
+    re-index window's per-keyword deltas (row 529). The article's counter change is added to it instead of written,
+    and the window writes the sum with :func:`_write_staged_counter_deltas` before it commits. Ignored when
+    ``maintain_counters`` is off.
+
+    ``mentions_known_absent`` (default ``False``: the rows are read): the caller asked the database, inside the write
+    window it still holds, whether the article has any mention row, and it has none (row 529,
+    :func:`articles_with_stored_mentions`). Only the read of the article's rows is skipped; everything else, the
+    quarantine read included, is as for a re-index. A caller without that positive answer leaves it off.
 
     ``inserted_in_this_transaction`` (default ``False``: the article's mention rows are read, as for every
     caller before): the caller INSERTED this article in the transaction it is still inside (its flush gave
@@ -1094,7 +1161,7 @@ def index_article(
     hold_write_window(session)  # its wait for the window is not read time
     _t_read = time.monotonic() if timings is not None else 0.0
     # ``{}`` and not ``None``: ``None`` is "two rows share a keyword", the legacy delete-then-insert shape.
-    old_rows = {} if inserted_in_this_transaction else _read_mention_rows(session, article.id)
+    old_rows = {} if inserted_in_this_transaction or mentions_known_absent else _read_mention_rows(session, article.id)
     # R101: a quarantined article contributes NOTHING to the keyword counters, before or after this pass, so
     # its re-index moves none of them (its mention rows are still written: quarantine is reversible, and
     # un-quarantining adds them back through ``shift_keyword_counters_for_quarantine``). Read from the
@@ -1255,7 +1322,10 @@ def index_article(
     # without that marker a corpus reconciled an hour ago would report `exact` over
     # counters that are drifting right now. reindex_articles owns opening it.
     _t_cnt = time.monotonic() if timings is not None else 0.0
-    if maintain_counters:
+    if maintain_counters and staged_counters is not None:
+        # Row 529: a batched drain window writes the counters once for all its articles, before it commits.
+        _stage_keyword_counter_deltas(staged_counters, old_contrib, new_contrib)
+    elif maintain_counters:
         _apply_keyword_counter_deltas(session, old_contrib, new_contrib)
     if timings is not None:
         timings["counters_s"] = timings.get("counters_s", 0.0) + time.monotonic() - _t_cnt
@@ -1774,6 +1844,16 @@ def _reindex_articles_impl(
         from src.database.writer import hold_write_window
 
         pending: list[tuple[Article, ArticleDerivatives | None]] = []
+        # Row 529: the batch's keyword counter deltas, written once by _flush before its commit. A rollback discards them with
+        # the batch, and the per-article redo writes each article's own as before.
+        staged_counters: dict[int, list[int]] = {}
+        known_absent: set[int] = set()  # the open batch's articles found with no mention row when it took the gate
+
+        def _take(ids: set[int], aid: int | None) -> bool:
+            if aid in ids:
+                ids.discard(aid)
+                return True
+            return False
         staged_mentions = 0  # this batch's mentions, banked only if the commit lands
         staged_diff = dict.fromkeys(mention_diff, 0)  # likewise, mutated in place
         # When the batch in flight took the gate: stamped at the first article of every batch, after ``hold_write_window`` has
@@ -1806,10 +1886,17 @@ def _reindex_articles_impl(
             _longest_batch_s = held if _longest_batch_s is None else max(_longest_batch_s, held)
 
         def _flush() -> None:
-            nonlocal reindexed, _apply_commit_s, mentions_written, staged_mentions, _batch_commits, _early_batch_commits
+            nonlocal reindexed, _apply_commit_s, _apply_index_s, mentions_written, staged_mentions, _batch_commits, _early_batch_commits
             if not pending:
                 return
             try:
+                if staged_counters:
+                    # Timed as index work, beside the per-article counters it replaces, so apply_split keeps adding up.
+                    _t_cw = time.monotonic()
+                    _write_staged_counter_deltas(session, staged_counters)
+                    _cw = time.monotonic() - _t_cw
+                    _split["counters_s"] = _split.get("counters_s", 0.0) + _cw
+                    _apply_index_s += _cw
                 _t_c = time.monotonic()
                 session.commit()
                 _apply_commit_s += time.monotonic() - _t_c
@@ -1834,10 +1921,11 @@ def _reindex_articles_impl(
                 _redo_committed(list(pending))
             staged_mentions = 0
             staged_diff.update(dict.fromkeys(staged_diff, 0))
+            staged_counters.clear()
             pending.clear()
             _report()
 
-        for art in articles:
+        for _pos, art in enumerate(articles):
             deriv = derivs.get(art.id)
             terms, sentiment, www = _derived_args(deriv)
             _t_i = time.monotonic()
@@ -1851,6 +1939,12 @@ def _reindex_articles_impl(
                     held_gate = hold_write_window(session)
                     batch_opened = time.monotonic()
                     hold_open = bool(held_gate)
+                    # Row 529: which of the batch's articles have no mention row at all, asked once inside the hold the batch
+                    # keeps until its commit (nothing else writes an article's mention rows), so each of those skips its own
+                    # read. A first index after an import is the common case; a re-index finds rows and reads them as before.
+                    _left = [a.id for a in articles[_pos : _pos + commit_batch] if a.id is not None]
+                    with_rows = articles_with_stored_mentions(session, _left)
+                    known_absent = set(_left) - with_rows
                 _res = index_article(
                     session,
                     art,
@@ -1864,7 +1958,17 @@ def _reindex_articles_impl(
                     precomputed_www=www,
                     maintain_counters=not _deferring,
                     timings=_split,
+                    staged_counters=staged_counters,
+                    # Taken, not just read: an id listed twice is absent only the first time, so its second pass reads.
+                    mentions_known_absent=_take(known_absent, art.id),
                 )
+                if len(staged_counters) >= STAGED_COUNTER_CAP:
+                    # Bounded memory: past the cap the staged deltas are written now, in the batch's own transaction (a
+                    # rollback still undoes them), and staging starts again empty.
+                    _t_cw = time.monotonic()
+                    _write_staged_counter_deltas(session, staged_counters)
+                    _split["counters_s"] = _split.get("counters_s", 0.0) + time.monotonic() - _t_cw
+                    staged_counters.clear()
                 pending.append((art, deriv))
                 staged_mentions += int((_res or {}).get("mentions", 0) or 0)
                 for _k in staged_diff:
@@ -1880,6 +1984,7 @@ def _reindex_articles_impl(
                 _note_hold()
                 staged_mentions = 0  # rolled away with the batch
                 staged_diff.update(dict.fromkeys(staged_diff, 0))
+                staged_counters.clear()  # likewise: the redo writes each article's own
                 redo = list(pending)
                 pending.clear()
                 _redo_committed(redo)
