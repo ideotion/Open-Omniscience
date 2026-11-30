@@ -33,6 +33,7 @@ def test_the_name_list_stops_at_its_byte_budget_and_says_how_many_matched(tmp_pa
     f = _maps(tmp_path, [f"/usr/lib/libxml{i}.so.{i}" for i in range(2000)])
     got = nl._mapped(f)
     assert got["matched"] == 2000 and got["listed"] < 2000 and got["listed"] == len(got["files"])
+    assert nl._FILES_BYTES == 5500  # row 558's budget: the cut is stated by matched vs listed, never a list that reads as whole
     assert len(json.dumps(got["files"], separators=(",", ":"))) <= nl._FILES_BYTES
     # the worst case of the whole reading, every family present at the budget: well under 8 KB
     assert len(json.dumps({"runtime": nl._runtime_versions(), "installed": dict.fromkeys(nl._DISTRIBUTIONS, "9.9.9"), "engine": nl._engine_versions(), "mapped": got}, separators=(",", ":"))) < 8000
