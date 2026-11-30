@@ -227,6 +227,12 @@ def _remove(p, *a, **k):
         with open(os.environ["OO_T_OUT"], "w") as f: f.write(str(os.stat(p).st_blocks))
     return _rm(p, *a, **k)
 os.remove = _remove
+_ul = os.unlink
+def _unlink(p, *a, dir_fd=None, **k):   # row 520: the watcher removes by name from the folder's handle
+    if os.path.basename(p) == "dump.bin":
+        with open(os.environ["OO_T_OUT"], "w") as f: f.write(str(os.stat(p, dir_fd=dir_fd).st_blocks))
+    return _ul(p, *a, dir_fd=dir_fd, **k)
+os.unlink = _unlink
 """
 
 
@@ -403,6 +409,15 @@ def _remove2(p, *a, **k):
         with open(os.environ["OO_T_HEAD"], "wb") as f: f.write(head)
     return _rm2(p, *a, **k)
 os.remove = _remove2
+_ul2 = os.unlink
+def _unlink2(p, *a, dir_fd=None, **k):   # row 520: the watcher removes by name from the folder's handle
+    if os.path.basename(p) == "seg-1.db":
+        fd = os.open(p, os.O_RDONLY, dir_fd=dir_fd)
+        try: head = os.read(fd, 16)
+        finally: os.close(fd)
+        with open(os.environ["OO_T_HEAD"], "wb") as f: f.write(head)
+    return _ul2(p, *a, dir_fd=dir_fd, **k)
+os.unlink = _unlink2
 """
 
 

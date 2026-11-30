@@ -157,6 +157,10 @@ _ROUTES: dict[str, tuple[frozenset[str], frozenset[str], str]] = {
         frozenset({"search_timing_browse.jsonl"}), frozenset(),
         "appends one timing line to the local search-timing log (bounded, never transmitted)",
     ),
+    "/api/articles/count": (
+        frozenset(), frozenset({"oo-count-supersede"}),
+        "row 509: a daemon watcher that lives only while its count runs, re-sending the interrupt to that count's own read once a newer count supersedes it; joined before the request answers",
+    ),
     "/api/briefing": (frozenset(), frozenset({"oo-briefing-refresh"}), "starts the briefing refresh in a daemon thread: derived data, de-duplicated by its slot"),
     "/api/scheduler/activity": (frozenset(), frozenset({"oo-plan-preview"}), "computes the plan preview in a daemon thread: derived, cached by its key"),
     "/api/diagnostics/keyword-engine": (

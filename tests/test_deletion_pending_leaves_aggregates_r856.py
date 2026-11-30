@@ -170,6 +170,12 @@ def test_user_facing_text_search_leaves_the_source_out(db):
     assert sorted(r[0] for r in db.execute(text("SELECT a.id FROM articles a WHERE " + where))) == [1, 2, 3, 4, 5]
     _open_delete(db, 2)
     assert sorted(r[0] for r in db.execute(text("SELECT a.id FROM articles a WHERE " + where))) == [1, 2, 5]
+    # The gate itself, run as the ranked query runs it (a stand-in index table keyed by rowid), in row 541's id-list form:
+    db.execute(text("CREATE TEMP TABLE article_fts (x INTEGER)"))
+    db.execute(text("INSERT INTO article_fts (rowid, x) VALUES (1, 0), (2, 0), (3, 0), (4, 0), (5, 0)"))
+    hits = "SELECT article_fts.rowid FROM article_fts WHERE 1" + gate
+    assert sorted(r[0] for r in db.execute(text(hits))) == [1, 2, 5]
+    assert gate.startswith(fts._QUARANTINE_GATE) and "EXISTS" not in gate, "no article row is read per match (row 541)"
     fwhere, _p = fts._field_only_sql("author:x", exclude_quarantined=True, expand=None, near_default=10, exact=False, neg=None)
     assert qs._DELETING_SOURCES_SQL in fwhere
     raw, _p = fts._field_only_sql("author:x", exclude_quarantined=False, expand=None, near_default=10, exact=False, neg=None)
@@ -230,3 +236,16 @@ def test_instant_title_search_leaves_the_source_out():
 
     assert "_deleting_sources_sql()" in inspect.getsource(fts_title)
     assert qs._DELETING_SOURCES_SQL == fts_title._deleting_sources_sql()
+
+
+def test_the_exact_count_of_a_capped_search_is_taken_after_the_gated_resolve():
+    # Row 509's count (count_all=True) returns the resolve's length: the deletion gate rides in that resolve's filters,
+    # so a source with a delete open is out of the exact total as it is out of the list.
+    import inspect
+
+    from src.api import main
+
+    src = inspect.getsource(main._query_articles)
+    resolve = src.index("resolve_rows(\n            session, id_q, fts_ids, _q_gate, [*filters, *_dgate]")
+    counted = src.index("return [], len(id_rows)")
+    assert resolve < counted

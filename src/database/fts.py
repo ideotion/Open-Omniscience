@@ -1512,14 +1512,33 @@ _MAX_CANDIDATES = 20000
 MAX_CANDIDATES = _MAX_CANDIDATES
 
 #: The quarantine gate, shared by :func:`search_ids` and :func:`search_total` so the two
-#: can never describe different sets. A correlated EXISTS on the articles PK: one index
-#: probe per matched row, no chunking around SQLite's ~999-variable ceiling, and (verified
-#: against a real FTS5 table) it leaves the bm25 ordering byte-identical. ``IS NOT 1``
-#: keeps a NULL (never judged) row, exactly like ``Article.quarantined.isnot(True)``.
-_QUARANTINE_GATE = (
-    " AND EXISTS (SELECT 1 FROM articles a WHERE a.id = article_fts.rowid"
-    " AND a.quarantined IS NOT 1)"
-)
+#: can never describe different sets. ``rowid NOT IN (the quarantined ids)``, the form browse
+#: uses (``_not_quarantined_by_index`` in ``src/api/main.py``): the subquery is answered by
+#: ``idx_article_quarantined`` once per statement, so no ARTICLE ROW is read to apply it.
+#: Leaving rows out never reorders the rows kept (bm25 scores one document at a time).
+#: ``IS 1`` excludes exactly what ``IS NOT 1`` keeps out, so a NULL (never judged) row is kept,
+#: exactly like ``Article.quarantined.isnot(True)``.
+#:
+#: Row 541 (R875) measured the old form, a correlated EXISTS reading ``a.quarantined`` per
+#: matched row: on 100,000 encrypted articles with field-size bodies (3% quarantined), a
+#: 63,000-match term took 2,390-2,800 ms gated against 70-127 ms ungated, and 80-130 ms in this
+#: form, the same ids in the same order (/mnt/project-files/lane-u/row541/gate.jsonl, gate2.jsonl).
+#: The cost is the row probe itself, not the column: an EXISTS on the article id alone costs the
+#: same 2.4-2.9 s, one leaf page read and decrypted per match.
+#:
+#: ONE DIFFERENCE, deliberate: the old form also dropped an index entry whose article row is gone
+#: (``article_fts`` is external-content, so that happens only when the index is out of step with
+#: its rows: damage, or a delete that bypassed the sync triggers, which boot re-creates). This
+#: form keeps such an id. The article list drops it when it resolves its ids against
+#: ``articles``, exactly as the ungated list always has; a count could include it: ``search_total``
+#: or ``len(search_ids(...))`` (the omnibar's total, the insights concept chips, card diagnostics),
+#: off by the number of such entries, on a store whose index is out of step. Paying 2.4 s on every broad search to hide a damaged index's symptom is the wrong trade:
+#: the damage is reported by the reads that touch the rows, and by the index's own checks: the
+#: integrity report's ``fts.delta`` (``monitoring.integrity``, articles minus the index's own
+#: document count) reads below 0 for each such entry. Every ordinary delete takes the entry with
+#: the row, in the same statement (the ``article_fts_ad`` trigger): tests/test_fts_follows_deletes_row541.py.
+_QUARANTINE_GATE = " AND article_fts.rowid NOT IN (SELECT id FROM articles WHERE quarantined IS 1)"
+
 
 
 def _user_gate() -> str:
@@ -1529,9 +1548,11 @@ def _user_gate() -> str:
     ``exclude_quarantined=False`` and its caller filters the merged ids, ``main._deletion_pending_gate``)."""
     from src.analytics.quarantine_scope import _DELETING_SOURCES_SQL
 
+    # Row 541's form for both halves: each is an id list answered once per statement (idx_article_quarantined,
+    # idx_article_source_id), so no article row is read per match; with no delete open the second list is empty.
     return (
-        " AND EXISTS (SELECT 1 FROM articles a WHERE a.id = article_fts.rowid"
-        f" AND a.quarantined IS NOT 1 AND a.source_id NOT IN ({_DELETING_SOURCES_SQL}))"  # nosec B608 # module constants only
+        _QUARANTINE_GATE
+        + f" AND article_fts.rowid NOT IN (SELECT id FROM articles WHERE source_id IN ({_DELETING_SOURCES_SQL}))"  # nosec B608 # module constants only
     )
 
 
@@ -1729,6 +1750,7 @@ def search_ids(
     grammar: bool = True,
     near_default: int = NEAR_DEFAULT,
     exact: bool = False,
+    ranked: bool = True,
 ) -> list[int] | None:
     """Return article ids matching ``query``, ranked best-first (BM25F).
 
@@ -1765,6 +1787,9 @@ def search_ids(
     FTS part; it returns the matching ids newest first, since there is nothing to rank by.
     ``exact`` is Q610's toggle (see :func:`exact_where`); ``near_default`` the distance a
     ``NEAR`` without one takes.
+
+    ``ranked=False`` (R864 (2), row 509) leaves the order out: the SAME matches in no particular order, with no
+    bm25 score computed, for a caller that only COUNTS them. ``limit=-1`` is no limit (SQLite's own reading).
     """
     from src.database.fts_norm import query_variants
 
@@ -1787,7 +1812,7 @@ def search_ids(
                 expand=expand, near_default=near_default, exact=exact, neg=neg,
             )
     sql, bound = _ranked_sql(match, extra, params, weights=weights, exclude_quarantined=exclude_quarantined,
-                             limit=limit, with_score=False)
+                             limit=limit, with_score=False, ranked=ranked)
     rows = session.execute(text(sql), bound).fetchall()
     return [r[0] for r in rows]
 
@@ -1801,10 +1826,13 @@ def _ranked_sql(
     exclude_quarantined: bool,
     limit: int,
     with_score: bool,
+    ranked: bool = True,
 ) -> tuple[str, dict]:
     """The ranked index query :func:`search_ids` runs, as ``(sql, params)``: the SAME statement runs on the shared file and
     on each corpus segment (R826 stage 4c), whose ``articles`` and ``article_fts`` have the shared file's schema.
-    ``with_score`` also selects the bm25 score, which the segment merge orders by."""
+    ``with_score`` also selects the bm25 score, which the segment merge orders by. A segment is searched only once its
+    schema matches the shared file's exactly, ``idx_article_quarantined`` included (``segment_open.check_schema``), so
+    the quarantine gate is answered by that index in every file."""
     wt, wb = weights if weights is not None else _bm25_weights()
     gate = _user_gate() if exclude_quarantined else ""
     # `gate` is one of the two constant fragments chosen just above -- never a
@@ -1818,9 +1846,13 @@ def _ranked_sql(
         + " FROM article_fts WHERE article_fts MATCH :q"
         + gate
         + (" AND " + extra if extra else "")
-        + " ORDER BY bm25(article_fts, :wt, :wb) LIMIT :lim"
+        + (" ORDER BY bm25(article_fts, :wt, :wb)" if ranked else "")
+        + " LIMIT :lim"
     )
-    return sql, {"q": match, "wt": wt, "wb": wb, "lim": limit, **params}
+    bound = {"q": match, "lim": limit, **params}
+    if ranked or with_score:
+        bound.update(wt=wt, wb=wb)
+    return sql, bound
 
 
 def _field_only_sql(

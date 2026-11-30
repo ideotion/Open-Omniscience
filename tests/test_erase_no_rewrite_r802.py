@@ -282,17 +282,26 @@ def test_a_minimal_uninstall_latches_nothing(tmp_path, monkeypatch):
 
 _PRELUDE_BACK = r"""
 import os, shutil
-_rt, _ls, _armed = shutil.rmtree, os.lstat, []
+_rt, _rd, _ls, _armed = shutil.rmtree, os.rmdir, os.lstat, []
 def _again(p, *a, **k):
     _rt(p, *a, **k)
     if os.path.basename(os.fspath(p)) == "oo-data":
-        _armed.append(os.fspath(p))
+        _armed.append(True)
+def _rmdir(p, *a, **k):   # row 521: the data folder itself goes by its parent's handle, not by rmtree
+    _rd(p, *a, **k)
+    if os.path.basename(os.fspath(p)) == "oo-data":
+        _armed.append(True)
 def _lstat(p, *a, **k):
-    if _armed and os.fspath(p) == _armed[0]:
-        os.mkdir(_armed.pop())   # what a server still running would do, just after the wipe looked
-        raise FileNotFoundError(p)
+    q = os.fspath(p)
+    if _armed and os.path.isabs(q) and os.path.basename(q) == "oo-data" and not k.get("dir_fd"):
+        _armed.clear()
+        os.mkdir(q)   # what a server still running would do, just after the wipe looked
+        raise FileNotFoundError(q)
     return _ls(p, *a, **k)
-shutil.rmtree, os.lstat = _again, _lstat
+shutil.rmtree, os.rmdir, os.lstat = _again, _rmdir, _lstat
+for _s in (os.supports_dir_fd, os.supports_follow_symlinks):
+    if _rd in _s: _s.add(_rmdir)
+    if _ls in _s: _s.add(_lstat)
 """
 
 

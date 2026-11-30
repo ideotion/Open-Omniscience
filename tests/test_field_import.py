@@ -314,7 +314,7 @@ def test_the_button_saves_the_three_files():
         for line in block.splitlines()
         if 'url: "' in line
     ]
-    assert urls[-3:] == [
+    assert urls[-4:-1] == [  # the keyword fan-out line (row 531) follows them
         "/api/diagnostics/field-run-journal",
         "/api/diagnostics/field-import-reports",
         "/api/diagnostics/field-drain-status",

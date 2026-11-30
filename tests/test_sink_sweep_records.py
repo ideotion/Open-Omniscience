@@ -105,6 +105,12 @@ NOT_RECORDS: dict[str, dict[str, int]] = {
         "pool_entry.info is kept as a name, a log call the scan cannot read": 4,
         "record.info is kept as a name, a log call the scan cannot read": 1,
     },
+    # Row 543: the pooled connection's own ``info`` dict (and its pool record's), holding two booleans: this connection ran a
+    # write statement, and it committed one. They move the PMI-total write counter; never words, and nothing is logged
+    "src/analytics/pmi_total.py": {
+        "conn.info is kept as a name, a log call the scan cannot read": 3,
+        "connection_record.info is kept as a name, a log call the scan cannot read": 1,
+    },
     "src/analytics/day_counts.py": {"session.info is kept as a name, a log call the scan cannot read": 1},  # the session's own info dict: one request's memo of the live per-day sums (R625)
     # R695: ``_deadline_stopped(exc)`` answers whether a caught error is a statement deadline's stop: an isinstance test, then the
     # driver text compared to the one fixed word ``interrupted``; it stores nothing and logs nothing, and the two callers only re-raise
@@ -805,7 +811,12 @@ _API_CLASSIFIED: dict[str, dict[tuple[str, str], int]] = {
 }
 _API_NOT_RECORDS: dict[str, dict[str, int]] = {
     'src/api/diagnostics_slots.py': {'getattr reaches function, a way round the scan of the log calls': 1},  # a module's function name
-    'src/api/main.py': {'getattr reaches name, a way round the scan of the log calls': 1},  # a signal's name
+    'src/api/main.py': {
+        'getattr reaches name, a way round the scan of the log calls': 1,  # a signal's name
+        # row 509: ``_is_interrupt(exc)`` walks the exception's ``orig``/``__cause__``/``__context__`` chain for SQLite's interrupt
+        # CODE (9) to tell a superseded count from a real failure, which is raised again; it reads no text, stores and logs nothing
+        "the caught exception 'exc' is used outside a scrubbing call": 2,
+    },
     'src/api/search_filters.py': {'getattr reaches name, a way round the scan of the log calls': 1},  # a model field name
     'src/api/source_io.py': {'getattr reaches sort_key, a way round the scan of the log calls': 1},  # a model column name
 }

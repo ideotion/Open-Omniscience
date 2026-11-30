@@ -1,0 +1,2 @@
+date,area,item,status,refs,key_paths,summary
+2026-11-29,analytics/extract,Row 533 K3: extraction stoplist and lemma keys kept between articles,SHIPPED,PR #2491,src/analytics/extract.py,"Keywords 3.72 to about 3.0 ms/article; stoplist rebuilt on ring reload or custom-set change, lemma memo 4,096 words per context (about 2 MB); kept-pool worker invalidation test; digest unchanged; indexer_pin --same."
