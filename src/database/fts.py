@@ -1827,14 +1827,25 @@ def _ranked_sql(
     limit: int,
     with_score: bool,
     ranked: bool = True,
+    leaving: Sequence[int] | None = None,
 ) -> tuple[str, dict]:
     """The ranked index query :func:`search_ids` runs, as ``(sql, params)``: the SAME statement runs on the shared file and
     on each corpus segment (R826 stage 4c), whose ``articles`` and ``article_fts`` have the shared file's schema.
     ``with_score`` also selects the bm25 score, which the segment merge orders by. A segment is searched only once its
     schema matches the shared file's exactly, ``idx_article_quarantined`` included (``segment_open.check_schema``), so
-    the quarantine gate is answered by that index in every file."""
+    the quarantine gate is answered by that index in every file.
+
+    ``leaving`` (the segment search, R856 (4)): the sources whose delete is open, read once from the shared file and
+    written into the gate as a literal list of integers, since a segment has no ``derived_meta`` for the subquery the
+    shared file's gate reads. Only with ``exclude_quarantined``."""
     wt, wb = weights if weights is not None else _bm25_weights()
-    gate = _user_gate() if exclude_quarantined else ""
+    if not exclude_quarantined:
+        gate = ""
+    elif leaving is None:
+        gate = _user_gate()
+    else:
+        ids = ",".join(str(int(i)) for i in sorted(set(leaving)))  # integers only, never text
+        gate = _QUARANTINE_GATE + (f" AND article_fts.rowid NOT IN (SELECT id FROM articles WHERE source_id IN ({ids}))" if ids else "")  # nosec B608 # integers only
     # `gate` is one of the two constant fragments chosen just above -- never a
     # caller-supplied value, and every value is bound. `extra` is built by field_where /
     # exact_where from module literals and bound :params only. bandit attributes B608 to

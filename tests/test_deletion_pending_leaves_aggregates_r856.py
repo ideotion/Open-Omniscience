@@ -249,3 +249,25 @@ def test_the_exact_count_of_a_capped_search_is_taken_after_the_gated_resolve():
     resolve = src.index("resolve_rows(\n            session, id_q, fts_ids, _q_gate, [*filters, *_dgate]")
     counted = src.index("return [], len(id_rows)")
     assert resolve < counted
+
+
+def test_the_segment_ranking_takes_the_leaving_sources_as_a_literal_integer_list():
+    # Row 541 gates the ranking in every file; a segment has no derived_meta, so its gate names the leaving sources.
+    from src.database import fts
+
+    sql, _p = fts._ranked_sql("x", "", {}, weights=(1.0, 1.0), exclude_quarantined=True, limit=5, with_score=True, leaving=[7, 3, 7])
+    assert fts._QUARANTINE_GATE in sql and "derived_meta" not in sql
+    assert "source_id IN (3,7)" in sql
+    none, _p = fts._ranked_sql("x", "", {}, weights=(1.0, 1.0), exclude_quarantined=True, limit=5, with_score=True, leaving=[])
+    assert "source_id IN" not in none and "derived_meta" not in none
+    shared, _p = fts._ranked_sql("x", "", {}, weights=(1.0, 1.0), exclude_quarantined=True, limit=5, with_score=True)
+    assert "derived_meta" in shared, "the shared file reads the open intents itself"
+
+
+def test_the_segment_search_reads_the_leaving_sources_for_its_gate():
+    import inspect
+
+    from src.database import segment_search
+
+    src = inspect.getsource(segment_search.search_everywhere)
+    assert "deleting_sources_select()" in src and "leaving=leaving" in src
