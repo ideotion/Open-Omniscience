@@ -508,7 +508,9 @@ def _fts_out_of_step(session: Session, fts: dict[str, Any]) -> dict[str, Any]:
 
     if fts.get("present") is False:
         return {"out_of_step": None, "verdict": False, "reason": "no search index: nothing to compare"}
-    if not fts.get("present") or fts.get("indexed_status") == "unprobeable":
+    if fts.get("present") is None:
+        return {"out_of_step": None, "verdict": None, "reason": "could not check: whether a search index exists could not be read"}
+    if fts.get("indexed_status") == "unprobeable":
         return {"out_of_step": None, "verdict": None, "reason": "could not check: the search index has no document count"}
     try:
         with statement_deadline(session, seconds=15):
@@ -516,9 +518,13 @@ def _fts_out_of_step(session: Session, fts: dict[str, Any]) -> dict[str, Any]:
                 text("SELECT (SELECT count(1) FROM articles), (SELECT count(*) FROM article_fts_docsize)")
             ).one()
     except Exception:  # noqa: BLE001 - a slow or failed count is "could not check", never "in step"
-        return {"out_of_step": None, "verdict": None, "reason": "could not check: the counts could not be read in time"}
+        return {"out_of_step": None, "verdict": None, "reason": "could not check: the counts could not be read (timed out or failed)"}
     n = int(arts or 0) - int(docs or 0)
     if n == 0:
+        # Equal counts say nothing about damage inside the index: next to an unhealthy probe, say only that they match.
+        if fts.get("healthy") is False:
+            return {"out_of_step": 0, "verdict": False,
+                    "reason": "counts match, but the index is reported unhealthy (read fts.healthy); a search re-index rebuilds it"}
         return {"out_of_step": 0, "verdict": False, "reason": "in step: the search index holds one document per article"}
     what = (f"the search index holds {-n} document(s) whose article is gone" if n < 0
             else f"{n} article(s) are missing from the search index")

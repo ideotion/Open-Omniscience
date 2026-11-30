@@ -126,3 +126,14 @@ def test_an_index_without_a_document_count_reads_could_not_check(db):
     out = integrity._fts_out_of_step(db, {"present": True, "indexed_status": "unprobeable"})
     assert out == {"out_of_step": None, "verdict": None,
                    "reason": "could not check: the search index has no document count"}
+
+
+def test_presence_unknown_reads_could_not_check_with_its_own_reason(db):
+    out = integrity._fts_out_of_step(db, {"present": None})
+    assert out["verdict"] is None and out["reason"] == "could not check: whether a search index exists could not be read"
+
+
+def test_matching_counts_beside_an_unhealthy_index_do_not_say_in_step(db):
+    out = integrity._fts_out_of_step(db, {"present": True, "indexed_status": "ok", "healthy": False})
+    assert out["out_of_step"] == 0 and out["verdict"] is False
+    assert out["reason"].startswith("counts match, but the index is reported unhealthy")
