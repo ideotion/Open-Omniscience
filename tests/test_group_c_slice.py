@@ -167,7 +167,8 @@ def test_the_agenda_dates_say_they_may_include_unscreened_articles():
 SLICED = {
     "src/analytics/queries.py": ["keyword_frequency", "ring_country_split", "unlocated_language_breakdown",
                                  "source_country_counts", "server_locations", "associations", "map_data",
-                                 "who_aggregate", "where_aggregate", "_article_set", "layered_graph"],
+                                 "who_aggregate", "where_aggregate", "_article_set"],
+    "src/analytics/pmi_total.py": ["corpus_article_total"],
     "src/analytics/conjunction.py": ["corpus_algebra", "conditional_trend"],
     "src/analytics/columnar.py": ["build_source_coverage"],
     "src/analytics/link_furniture.py": ["source_article_totals", "source_furniture", "outlet_link_shares"],
@@ -207,6 +208,7 @@ EXCEPTIONS = {
     ("src/analytics/observatory.py", "observatory_payload"): "its figures come through supergroup_stats, which takes the slice",
     ("src/analytics/group_stats.py", "group_stats"): "its figures come through supergroup_stats, which takes the slice",
     ("src/analytics/passport.py", "corpus_passport"): "counts the set it is given; the dossier hands it the counted set",
+    ("src/analytics/queries.py", "layered_graph"): "its PMI denominator comes through pmi_total.corpus_article_total, which takes the slice (row 543)",
 }
 
 

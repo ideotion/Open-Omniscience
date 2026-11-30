@@ -514,15 +514,16 @@ def test_the_seeks_leave_nothing_behind_in_a_session_whose_executes_are_wrapped(
 # --------------------------------------------------------------------------- #
 #  the pool slot goes back between pieces (deep read B1), except on a snapshot session
 # --------------------------------------------------------------------------- #
-def _checkouts_and_statements(engine):
-    """Listen on ``engine``: one entry per pool checkout, the number of statements it ran before it went back."""
+def _checkouts_and_statements(engine, skip=None):
+    """Listen on ``engine``: one entry per pool checkout, the number of statements it ran before it went back
+    (a statement ``skip`` answers True for is not counted)."""
     per_checkout: list[int] = []
 
     def out(*_a):  # noqa: ANN002
         per_checkout.append(0)
 
     def stmt(conn, cur, st, params, ctx, many):  # noqa: ANN001
-        if per_checkout:
+        if per_checkout and not (skip and skip(st)):
             per_checkout[-1] += 1
 
     event.listen(engine, "checkout", out)
@@ -831,11 +832,18 @@ def test_each_slice_is_its_own_checkout_so_no_slot_is_held_across_slices(corpus,
     """deep read B1 for ``corpus_keywords``: the ORM session held one connection across every slice."""
     engine, Sess, _ = corpus
     monkeypatch.setattr(q, "CORPUS_KEYWORD_SLICE", 10)
-    per_checkout = _checkouts_and_statements(engine)
+    per_checkout = _checkouts_and_statements(engine, skip=_PAIR_PROBE)
     with Sess() as s:
         _slices(s, list(range(1, ARTICLES + 1)), None, 20)
     assert len(per_checkout) >= ARTICLES // 10, per_checkout
     assert max(per_checkout) <= 2, per_checkout  # one slice (the last also loads the ORM rows it returns)
+
+
+def _PAIR_PROBE(st: str) -> bool:  # noqa: N802 - a predicate passed by name
+    """The read-only probe row 544's count(*) shortcut runs on the slice's own connection (schema version, the
+    view's text, the index list): part of the slice, not a second piece of work held across slices."""
+    head = st.lstrip().upper()
+    return head.startswith("PRAGMA") or "SQLITE_MASTER" in head
 
 
 def test_under_the_apps_own_engine_settings_a_checkpoint_passes_between_statements(tmp_path, monkeypatch):
