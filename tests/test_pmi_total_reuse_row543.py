@@ -92,8 +92,20 @@ def test_a_second_call_reuses_the_count(corpus):
     assert len(counts) == 1, "the second call counted again"
 
 
-def test_associations_reads_the_reused_count_and_says_the_live_one(corpus):
+def test_associations_reads_the_reused_count_and_says_the_live_one(corpus, monkeypatch):
     engine, Session, counts = corpus
+    import threading
+    import traceback
+
+    bumps: list[str] = []
+    real_bump = pmi_total._bump
+
+    def _traced_bump() -> None:
+        frames = [f"{f.filename.rsplit('/', 2)[-1]}:{f.lineno} {f.name}" for f in traceback.extract_stack(limit=12)[:-1]]
+        bumps.append(f"{threading.current_thread().name}: " + " < ".join(reversed(frames)))
+        real_bump()
+
+    monkeypatch.setattr(pmi_total, "_bump", _traced_bump)
     with Session() as s:
         first = q.associations(s, "sanctions", min_cooccur=1)
         seen = [_why(s, engine)]
@@ -102,7 +114,7 @@ def test_associations_reads_the_reused_count_and_says_the_live_one(corpus):
         assert first == second
         assert first["corpus_articles"] == _live(s) == 3
     # The two readings name what moved when the reuse misses (a macOS-only miss on the R856 branches, row 559).
-    assert len(counts) == 1, _diff(seen, counts)
+    assert len(counts) == 1, _diff(seen, counts) + "\nbumps " + "\n".join(bumps) + f"\nthreads {[t.name for t in threading.enumerate()]}"
 
 
 def _diff(seen, counts) -> str:
@@ -116,6 +128,7 @@ def _diff(seen, counts) -> str:
     else:
         lines += [f"{n}: {x!r} -> {y!r}" for n, x, y in zip(names, sa, sb, strict=True) if x != y]
     lines.append(f"cache after first {list(a['cache'].values())!r}")
+    lines.append(f"stamp after first {sa!r}")
     lines += [f"count {i}: {c[:60]!r} ... {c[-160:]!r}" for i, c in enumerate(counts)]
     return "\n".join(lines)
 
