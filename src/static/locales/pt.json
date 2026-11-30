@@ -2919,6 +2919,7 @@
   "Keyword explorer": "Explorador de palavras-chave",
   "Keyword extraction splits on spaces and punctuation; it does NOT segment Chinese, Japanese or Korean, so the CJK keyword aggregates shown here are unreliable.": "A extração de palavras-chave divide por espaços e pontuação; NÃO segmenta chinês, japonês nem coreano, por isso os agregados de palavras-chave CJK aqui apresentados são pouco fiáveis.",
   "Keyword families": "Famílias de palavras-chave",
+  "Keyword figures are being rebuilt after an import; this view may take longer until that finishes.": "Os números das palavras-chave estão sendo reconstruídos após uma importação; esta visualização pode demorar mais até que isso termine.",
   "Keyword filter saved.": "Filtro de palavras-chave salvo.",
   "Keyword filtering": "Filtragem de palavras-chave",
   "Keyword mentions": "Menções de palavras-chave",
@@ -8657,6 +8658,7 @@
   "{done} of {total} files": "{done} de {total} ficheiros",
   "{done} of {total} files erased.": "{done} de {total} ficheiros apagados.",
   "{done} of {total} import steps": "{done} de {total} etapas da importação",
+  "{done} of {total} imported articles analysed.": "{done} de {total} artigos importados analisados.",
   "{done} of {total} step": "{done} de {total} passo",
   "{done} of {total} steps": "{done} de {total} passos",
   "{done} of {total} volume": "{done} de {total} volume",
@@ -9216,7 +9218,5 @@
   "＋ zoom": "＋ zoom",
   "－ zoom": "－ zoom",
   "📍 places": "📍 locais",
-  "🛒 Draft (": "🛒 Rascunho (",
-  "Keyword figures are being rebuilt after an import; this view may take longer until that finishes.": "Os números das palavras-chave estão sendo reconstruídos após uma importação; esta visualização pode demorar mais até que isso termine.",
-  "{done} of {total} imported articles analysed.": "{done} de {total} artigos importados analisados."
+  "🛒 Draft (": "🛒 Rascunho ("
 }

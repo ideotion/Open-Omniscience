@@ -2919,6 +2919,7 @@
   "Keyword explorer": "Обзор ключевых слов",
   "Keyword extraction splits on spaces and punctuation; it does NOT segment Chinese, Japanese or Korean, so the CJK keyword aggregates shown here are unreliable.": "Извлечение ключевых слов разбивает текст по пробелам и пунктуации; оно НЕ сегментирует китайский, японский и корейский, поэтому показанные здесь агрегаты ключевых слов CJK ненадёжны.",
   "Keyword families": "Семейства ключевых слов",
+  "Keyword figures are being rebuilt after an import; this view may take longer until that finishes.": "Показатели ключевых слов перестраиваются после импорта; до завершения этот раздел может загружаться дольше.",
   "Keyword filter saved.": "Фильтр ключевых слов сохранён.",
   "Keyword filtering": "Фильтрация ключевых слов",
   "Keyword mentions": "Упоминания ключевых слов",
@@ -8657,6 +8658,7 @@
   "{done} of {total} files": "{done} из {total} файлов",
   "{done} of {total} files erased.": "Стёрто файлов: {done} из {total}.",
   "{done} of {total} import steps": "{done} из {total} шагов импорта",
+  "{done} of {total} imported articles analysed.": "Проанализировано {done} из {total} импортированных статей.",
   "{done} of {total} step": "{done} из {total} шага",
   "{done} of {total} steps": "{done} из {total} шагов",
   "{done} of {total} volume": "{done} из {total} тома",
@@ -9216,7 +9218,5 @@
   "＋ zoom": "＋ увеличить",
   "－ zoom": "－ уменьшить",
   "📍 places": "📍 места",
-  "🛒 Draft (": "🛒 Черновик (",
-  "Keyword figures are being rebuilt after an import; this view may take longer until that finishes.": "Показатели ключевых слов перестраиваются после импорта; до завершения этот раздел может загружаться дольше.",
-  "{done} of {total} imported articles analysed.": "Проанализировано {done} из {total} импортированных статей."
+  "🛒 Draft (": "🛒 Черновик ("
 }

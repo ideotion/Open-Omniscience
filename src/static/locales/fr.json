@@ -2919,6 +2919,7 @@
   "Keyword explorer": "Explorateur de mots-clés",
   "Keyword extraction splits on spaces and punctuation; it does NOT segment Chinese, Japanese or Korean, so the CJK keyword aggregates shown here are unreliable.": "L'extraction de mots-clés découpe sur les espaces et la ponctuation ; elle ne segmente PAS le chinois, le japonais ni le coréen, de sorte que les agrégats de mots-clés CJC affichés ici sont peu fiables.",
   "Keyword families": "Familles de mots-clés",
+  "Keyword figures are being rebuilt after an import; this view may take longer until that finishes.": "Les chiffres des mots-clés sont en cours de reconstruction après une importation ; cette vue peut être plus lente jusqu'à ce que ce soit terminé.",
   "Keyword filter saved.": "Filtre de mots-clés enregistré.",
   "Keyword filtering": "Filtrage des mots-clés",
   "Keyword mentions": "Mentions de mots-clés",
@@ -8657,6 +8658,7 @@
   "{done} of {total} files": "{done} fichiers sur {total}",
   "{done} of {total} files erased.": "{done} fichiers effacés sur {total}.",
   "{done} of {total} import steps": "{done} étapes d'importation sur {total}",
+  "{done} of {total} imported articles analysed.": "{done} articles importés analysés sur {total}.",
   "{done} of {total} step": "{done} étape sur {total}",
   "{done} of {total} steps": "{done} étapes sur {total}",
   "{done} of {total} volume": "{done} volume sur {total}",
@@ -9216,7 +9218,5 @@
   "＋ zoom": "＋ zoom",
   "－ zoom": "－ zoom",
   "📍 places": "📍 lieux",
-  "🛒 Draft (": "🛒 Brouillon (",
-  "Keyword figures are being rebuilt after an import; this view may take longer until that finishes.": "Les chiffres des mots-clés sont en cours de reconstruction après une importation ; cette vue peut être plus lente jusqu'à ce que ce soit terminé.",
-  "{done} of {total} imported articles analysed.": "{done} articles importés analysés sur {total}."
+  "🛒 Draft (": "🛒 Brouillon ("
 }

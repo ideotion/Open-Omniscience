@@ -2919,6 +2919,7 @@
   "Keyword explorer": "关键词探索",
   "Keyword extraction splits on spaces and punctuation; it does NOT segment Chinese, Japanese or Korean, so the CJK keyword aggregates shown here are unreliable.": "关键词提取按空格和标点切分；它不对中文、日文或韩文进行分词，因此这里显示的中日韩关键词聚合结果不可靠。",
   "Keyword families": "关键词族",
+  "Keyword figures are being rebuilt after an import; this view may take longer until that finishes.": "导入后正在重建关键词数据；在完成之前，此视图可能需要更长时间。",
   "Keyword filter saved.": "关键词筛选器已保存。",
   "Keyword filtering": "关键词过滤",
   "Keyword mentions": "关键词提及",
@@ -8657,6 +8658,7 @@
   "{done} of {total} files": "{total} 个文件中的 {done} 个",
   "{done} of {total} files erased.": "已擦除 {total} 个文件中的 {done} 个。",
   "{done} of {total} import steps": "已完成 {done}/{total} 个导入步骤",
+  "{done} of {total} imported articles analysed.": "已分析 {total} 篇导入文章中的 {done} 篇。",
   "{done} of {total} step": "{total} 个步骤中的 {done} 个",
   "{done} of {total} steps": "{total} 个步骤中的 {done} 个",
   "{done} of {total} volume": "{total} 个卷中的 {done} 个",
@@ -9216,7 +9218,5 @@
   "＋ zoom": "＋ 放大",
   "－ zoom": "－ 缩小",
   "📍 places": "📍 地点",
-  "🛒 Draft (": "🛒 草稿 (",
-  "Keyword figures are being rebuilt after an import; this view may take longer until that finishes.": "导入后正在重建关键词数据；在完成之前，此视图可能需要更长时间。",
-  "{done} of {total} imported articles analysed.": "已分析 {total} 篇导入文章中的 {done} 篇。"
+  "🛒 Draft (": "🛒 草稿 ("
 }

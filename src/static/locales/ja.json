@@ -2919,6 +2919,7 @@
   "Keyword explorer": "キーワード探索",
   "Keyword extraction splits on spaces and punctuation; it does NOT segment Chinese, Japanese or Korean, so the CJK keyword aggregates shown here are unreliable.": "キーワード抽出は空白と句読点で区切ります。中国語・日本語・韓国語の分かち書きは行わないため、ここに表示される CJK キーワードの集計は信頼できません。",
   "Keyword families": "キーワードファミリー",
+  "Keyword figures are being rebuilt after an import; this view may take longer until that finishes.": "インポート後、キーワードの数値を再構築しています。完了するまで、この表示には時間がかかることがあります。",
   "Keyword filter saved.": "キーワードフィルターを保存しました。",
   "Keyword filtering": "キーワードのフィルタリング",
   "Keyword mentions": "キーワード言及",
@@ -8657,6 +8658,7 @@
   "{done} of {total} files": "ファイル {total} 件中 {done} 件",
   "{done} of {total} files erased.": "ファイル {total} 件中 {done} 件を消去しました。",
   "{done} of {total} import steps": "インポートステップ {total} 件中 {done} 件",
+  "{done} of {total} imported articles analysed.": "インポートした記事 {total} 件中 {done} 件を分析済み。",
   "{done} of {total} step": "ステップ {total} 件中 {done} 件",
   "{done} of {total} steps": "ステップ {total} 件中 {done} 件",
   "{done} of {total} volume": "ボリューム {total} 個中 {done} 個",
@@ -9216,7 +9218,5 @@
   "＋ zoom": "＋ 拡大",
   "－ zoom": "－ 縮小",
   "📍 places": "📍 場所",
-  "🛒 Draft (": "🛒 草稿 (",
-  "Keyword figures are being rebuilt after an import; this view may take longer until that finishes.": "インポート後、キーワードの数値を再構築しています。完了するまで、この表示には時間がかかることがあります。",
-  "{done} of {total} imported articles analysed.": "インポートした記事 {total} 件中 {done} 件を分析済み。"
+  "🛒 Draft (": "🛒 草稿 ("
 }
