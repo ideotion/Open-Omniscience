@@ -234,8 +234,16 @@ def search_everywhere(
     cap = fts._MAX_CANDIDATES
     # One past the cap in each file (R864, as the single-file path): a file holding exactly ``cap`` matches is then known to be
     # complete, and is not called capped (row 541's independent read).
+    leaving = None
+    if exclude_quarantined:
+        # R856 (4): the sources whose delete is open, read from the shared file (a segment has no derived_meta) and
+        # left out of the ranking in every file, so the cap counts only what the list can show.
+        from src.analytics.quarantine_scope import deleting_sources_select
+
+        leaving = sorted({int(i) for (i,) in session.execute(deleting_sources_select()) if i})
     sql, bound_params = fts._ranked_sql(
-        match, extra, params, weights=None, exclude_quarantined=exclude_quarantined, limit=cap + 1, with_score=True
+        match, extra, params, weights=None, exclude_quarantined=exclude_quarantined, limit=cap + 1, with_score=True,
+        leaving=leaving,
     )
     mirror = source_rows(session) if "sources" in extra else None
 
