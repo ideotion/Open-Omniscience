@@ -13,6 +13,10 @@ versions of the extension packages) and the BASE NAMES of the mapped shared obje
 the user's home directory and name, so no directory is ever kept; the whole maps file is never copied). Every other mapped file is
 counted, never listed, so the cut is stated: ``mapped_total`` against ``listed``. A version that cannot be read is named with its reason,
 never left out silently.
+
+THE EXTRACTION ENGINE'S LIBRARIES (row 558). ``engine`` names each library in ``ENGINE_DISTRIBUTIONS`` (simplemma, py3langid,
+janome ...) with its installed version, or "not installed". Their versions move keyword extraction (row 552), and without them a
+field bundle could not say which set an instance runs. Name and version only, read from the package metadata, no import, no path.
 """
 
 from __future__ import annotations
@@ -37,7 +41,9 @@ _FAMILY = re.compile(
 _NAME_CLIP = 80
 #: the serialised bytes the NAME LIST may take. It protects the size of the session sentinel (rewritten at each phase) and of the forensics
 #: member (R119's 4 MB part limit): a process that maps hundreds of matching files lists the first of them and says how many it matched.
-_FILES_BYTES = 6000
+#: Row 558 took it from 6,000 to 5,500 to pay for the ``engine`` versions (at most about 450 bytes, every library "not installed",
+#: indented), so the whole reading still fits the 6,437 bytes ``diagnostics_slots`` counts for it (test_native_libs pins that).
+_FILES_BYTES = 5500
 
 
 def _dist_version(name: str) -> str | dict[str, str]:
@@ -90,12 +96,22 @@ def _mapped(maps: Path) -> dict[str, Any]:
     return {"mapped_total": len(names), "matched": len(matched), "listed": len(listed), "files": listed}
 
 
+def _engine_versions() -> dict[str, Any]:
+    """Row 558: the installed version of each library the keyword engine's stamp keys on. Never raises."""
+    try:
+        from src.analytics.engine_identity import ENGINE_DISTRIBUTIONS
+    except Exception as exc:  # noqa: BLE001
+        return {"unreadable": f"unreadable ({type(exc).__name__})"}
+    return {name: _dist_version(name) for name in ENGINE_DISTRIBUTIONS}
+
+
 def read(*, maps: Path | None = None) -> dict[str, Any]:
     """The native-library facts of this process now. Never raises."""
     try:
         return {
             "runtime": _runtime_versions(),
             "installed": {name: _dist_version(name) for name in _DISTRIBUTIONS},
+            "engine": _engine_versions(),
             "mapped": _mapped(maps or Path("/proc/self/maps")),
         }
     except Exception as exc:  # noqa: BLE001 - evidence-gathering never raises into a boot
