@@ -33,7 +33,7 @@ def test_the_name_list_stops_at_its_byte_budget_and_says_how_many_matched(tmp_pa
     f = _maps(tmp_path, [f"/usr/lib/libxml{i}.so.{i}" for i in range(2000)])
     got = nl._mapped(f)
     assert got["matched"] == 2000 and got["listed"] < 2000 and got["listed"] == len(got["files"])
-    assert nl._FILES_BYTES == 5500  # row 558's budget: the cut is stated by matched vs listed, never a list that reads as whole
+    assert nl._FILES_BYTES == 2500  # rows 558/560's budget: the cut is stated by matched vs listed, never a list that reads as whole
     assert len(json.dumps(got["files"], separators=(",", ":"))) <= nl._FILES_BYTES
     # the worst case of the whole reading, every family present at the budget: well under 8 KB
     assert len(json.dumps({"runtime": nl._runtime_versions(), "installed": dict.fromkeys(nl._DISTRIBUTIONS, "9.9.9"), "engine": nl._engine_versions(), "mapped": got}, separators=(",", ":"))) < 8000
@@ -101,7 +101,8 @@ def test_every_engine_library_is_named_with_its_version_or_not_installed(monkeyp
 
 
 def test_the_engine_versions_are_paid_for_by_the_name_list_budget(tmp_path, monkeypatch):
-    """Row 558: adding ``engine`` must not grow the reading past what diagnostics_slots counts (previous_session_native_libs 6,437).
+    """Rows 558 and 560: with ``engine`` added, the reading stays 3,000 bytes under what it was before row 558 (the name list at 6,000
+    and no engine, the 6,437 diagnostics_slots used to count), so the 3,437 it counts now holds.
 
     Worst case before: the name list at 6,000 bytes and no engine. Worst case now: the list at its budget and every engine library
     "not installed" (the longest form). Measured both ways the report could write it, compact and indented."""
@@ -114,4 +115,4 @@ def test_the_engine_versions_are_paid_for_by_the_name_list_budget(tmp_path, monk
     monkeypatch.setattr(nl, "_FILES_BYTES", 6000)
     before = {"runtime": nl._runtime_versions(), "installed": installed, "mapped": nl._mapped(f)}
     for kw in ({"separators": (",", ":")}, {"indent": 2}):
-        assert len(json.dumps(now, **kw)) <= len(json.dumps(before, **kw)), kw
+        assert len(json.dumps(now, **kw)) <= len(json.dumps(before, **kw)) - 3000, kw

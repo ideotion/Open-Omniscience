@@ -42,8 +42,10 @@ _NAME_CLIP = 80
 #: the serialised bytes the NAME LIST may take. It protects the size of the session sentinel (rewritten at each phase) and of the forensics
 #: member (R119's 4 MB part limit): a process that maps hundreds of matching files lists the first of them and says how many it matched.
 #: Row 558 took it from 6,000 to 5,500 to pay for the ``engine`` versions (at most about 450 bytes, every library "not installed",
-#: indented), so the whole reading still fits the 6,437 bytes ``diagnostics_slots`` counts for it (test_native_libs pins that).
-_FILES_BYTES = 5500
+#: indented); row 560 took it to 2,500 to pay for the language-detection member (``diagnostics_slots``, 3,000): a full app process maps
+#: about 40 matching files, roughly 1,400 bytes of names, so 2,500 still lists a real session whole and a cut says matched vs listed.
+#: The whole reading is then at most 3,437 bytes, the figure ``diagnostics_slots`` counts for it (test_native_libs pins that).
+_FILES_BYTES = 2500
 
 
 def _dist_version(name: str) -> str | dict[str, str]:
