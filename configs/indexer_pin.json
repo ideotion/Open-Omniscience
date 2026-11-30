@@ -1,6 +1,6 @@
 {
   "version": 3,
-  "digest": "3edbe094c0ab7147ba1bad6489b9c1c5a92aef7e5bade28a44c593f6d3f33b97",
+  "digest": "162e39070bb58560fff7a315bcb172b9e6281fba59284bd0ac0c2fa79993b3d8",
   "log": [
     {
       "version": 1,
@@ -205,6 +205,12 @@
       "digest": "3edbe094c0ab7147ba1bad6489b9c1c5a92aef7e5bade28a44c593f6d3f33b97",
       "kind": "same",
       "note": "Row 533 K3 per R874: the lemma memo keeps only real lemmatiser answers (a fallback after a lemmatiser exception is used once and never kept), and extraction reaches the lemmatiser through lemma.lemmatize_reporting looked up on the module. Steady-state output is the same function of the same inputs; the output digest over a 3,000-article slice is unchanged."
+    },
+    {
+      "version": 3,
+      "digest": "162e39070bb58560fff7a315bcb172b9e6281fba59284bd0ac0c2fa79993b3d8",
+      "kind": "same",
+      "note": "row 529 changes only when and how keyword counter totals are written inside the re-index window (staged per batch, one executemany before the commit) and skips a mention read for articles with none; index_article writes the same rows, and the golden corpus output digest is unchanged (77c6016f6649 in the recorded environment)"
     }
   ]
 }

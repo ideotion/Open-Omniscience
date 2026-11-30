@@ -99,11 +99,13 @@ def test_the_race_no_drain_runs_between_the_restores_check_and_its_end(registry)
     either running at the check, and stopped by it, or held; it never runs after the check while the restore goes on."""
     job, release = _drain()
     stop_hammer = threading.Event()
+    attempted = threading.Event()  # row 551: set after every start attempt, so a round proves one came inside the hold
 
     def hammer():
         while not stop_hammer.is_set():
             with contextlib.suppress(RuntimeError):
                 job.start()
+            attempted.set()
 
     try:
         for _ in range(15):
@@ -114,9 +116,20 @@ def test_the_race_no_drain_runs_between_the_restores_check_and_its_end(registry)
             bg.hold_starts_for_restore()  # where run_restore opens it: before its first check
             bg.stop_jobs_for_restore(5.0)  # the check's stop (R659)
             assert bg.running_writer_jobs() == [], "the check finds nothing still writing"
-            deadline = time.monotonic() + 0.1  # the rest of the restore: the hammer keeps asking
-            while time.monotonic() < deadline:
+            # The rest of the restore: the hammer keeps asking. At least 0.1 s, and (row 551) until one start attempt has
+            # come inside the hold, bounded at 5 s: a round where the scheduler gave the hammer no turn proved nothing and
+            # once failed below on macOS ('drain' in {}). No attempt in 5 s fails loudly; it never skips. Two rounds of the
+            # event: the first may be an attempt begun before the hold, the second began after it.
+            floor = time.monotonic() + 0.1
+            bound = time.monotonic() + 5.0
+            for _phase in range(2):
+                attempted.clear()
+                while not attempted.is_set() and time.monotonic() < bound:
+                    assert not job._alive(), "a drain started after the restore's check"
+                assert attempted.is_set(), "the hammer made no start attempt inside the hold within 5 s; the round proves nothing"
+            while time.monotonic() < floor:
                 assert not job._alive(), "a drain started after the restore's check"
+            assert not job._alive(), "a drain started after the restore's check"
             stop_hammer.set()
             t.join(5)
             held = bg.release_restore_hold()
