@@ -367,14 +367,14 @@
       const div = (txt) => { const d = document.createElement("div"); d.textContent = txt; return d; };
       const button = (cls, handler, label) => {
         const b = document.createElement("button");
-        b.className = cls; b.setAttribute("data-on-click", handler); b.textContent = label; return b;
+        b.className = cls; b.textContent = label; b.addEventListener("click", () => handler(b)); return b;
       };
       const nodes = note.lines.map(div);
-      if (where === "home") nodes.push(button("ghost tiny", "dismissLibraryChange(this)", t("Dismiss")));
+      if (where === "home") nodes.push(button("ghost tiny", dismissLibraryChange, t("Dismiss")));
       else if (note.scope) {
         const row = document.createElement("div");
         row.className = "row"; row.style.marginTop = "4px";
-        row.appendChild(button("secondary", "reanalyseForLibraryChange(this)", t("Analyse every article again")));
+        row.appendChild(button("secondary", reanalyseForLibraryChange, t("Analyse every article again")));
         nodes.push(row, div(t("This analyses every article again, not only those analysed with the earlier versions. It runs in the background and can be paused from the task manager; collection keeps running beside it, and both are slower while they share the database.")));
       }
       host.replaceChildren(...nodes);
