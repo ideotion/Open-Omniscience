@@ -43,6 +43,8 @@ def bench(monkeypatch, tmp_path):
     spec = importlib.util.spec_from_file_location("run_scale_bench_under_test", _SCRIPT)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
+    # Row 566's store guard opens the store; these fake files are headers only, and the guard has its own tests.
+    monkeypatch.setattr(mod, "_store_guard", lambda corpus_db, args: {"label": "healed"})
 
     def corpus(encrypted: bool) -> Path:
         d = tmp_path / ("enc" if encrypted else "plain")
