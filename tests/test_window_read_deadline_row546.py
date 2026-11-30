@@ -126,7 +126,7 @@ def test_the_button_reads_past_the_window_deadline(env, monkeypatch):
     monkeypatch.setattr(q, "keyword_stats", fake)
     r = c.get(STATS + "&read_now=1")
     assert r.status_code == 200, r.text
-    assert r.json()["mentions"] == 3 and r.json()["rebuilding"] == {}
+    assert r.json()["mentions"] == 3 and "done" not in r.json()["rebuilding"]  # row 567: {"waiting": ...} when nothing rebuilds
     assert seen[0][0] == "now" and seen[0][1] is None, "the clicked read runs under the ordinary deadline"
 
 
