@@ -37,6 +37,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 import textwrap
 import threading
 import time
@@ -58,6 +59,13 @@ AUDIT_LOG = Path.home() / ".open-omniscience-uninstall.log"
 # ever remove exactly what plan_uninstall decided in-process).
 _WATCHER_SRC = r"""
 import os, re, sys, json, time, shutil, datetime, stat, struct, tempfile, errno, hmac, hashlib
+# Row 587: started from a file in its own private folder (never ``-c``: Windows caps a command line at 32,767 characters); the
+# interpreter has read and compiled the whole file, so the file and its folder go first, before anything else is done
+if os.path.basename(sys.argv[0]) == "oo_uninstall_watcher.py" and os.path.basename(os.path.dirname(sys.argv[0])).startswith(".oo-uninstall-"):
+    try: os.unlink(sys.argv[0])
+    except OSError: pass
+    try: os.rmdir(os.path.dirname(sys.argv[0]))
+    except OSError: pass
 pid = int(sys.argv[1]); plan = json.loads(sys.argv[2])
 plan.pop("db_evidence", None)               # row 519: never taken from the command line
 if plan.get("evidence_on_stdin"):           # read once, held in memory only; anything unreadable is no evidence
@@ -1612,6 +1620,51 @@ def _base_idents(payload: dict) -> dict:
     return out
 
 
+#: Row 587: the watcher's source (about 86,000 characters) never rides in the command line. Windows caps a command line at
+#: 32,767 characters (CreateProcess), so ``-c <source>`` failed there with WinError 206 every time and no uninstall mode could
+#: start. The source is written whole to this file name in a private folder made for this one uninstall (mkdtemp: 0700 on POSIX,
+#: the user's own temporary folder on Windows), synced and closed before the watcher starts, and the watcher removes the file
+#: and the folder as its first act (the interpreter has read and compiled the whole file by then). ``python -m`` cannot do it:
+#: the watcher runs a base or system interpreter that cannot import ``src`` under ``-I``, and ``src`` lives in the app folder
+#: the watcher removes. The file holds the watcher's own (public) code only: never the evidence, which still goes over stdin.
+WATCHER_SCRIPT_NAME = "oo_uninstall_watcher.py"
+WATCHER_DIR_PREFIX = ".oo-uninstall-"
+#: CreateProcess's limit on the whole command line (Windows); every platform is held to it, so a payload that grows past it
+#: fails here, before anything is started, on the platform the tests run on too.
+_COMMAND_LINE_MAX = 32767
+
+
+def _command_line_length(argv: list[str]) -> int:
+    """An upper bound of the command line Windows builds from ``argv`` (list2cmdline quotes and escapes each argument)."""
+    return len(subprocess.list2cmdline(argv))
+
+
+def _write_watcher_script() -> Path:
+    """The watcher's source in a new private folder: written whole, synced, closed. Raises :class:`OSError` with nothing left."""
+    folder = Path(tempfile.mkdtemp(prefix=WATCHER_DIR_PREFIX))
+    script = folder / WATCHER_SCRIPT_NAME
+    try:
+        fd = os.open(script, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0), 0o600)
+        try:
+            data = _WATCHER_SRC.encode("utf-8")
+            if os.write(fd, data) != len(data):
+                raise OSError("the uninstall watcher's source was not written in full")
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+    except OSError:
+        _remove_watcher_script(script)
+        raise
+    return script
+
+
+def _remove_watcher_script(script: Path) -> None:
+    with contextlib.suppress(OSError):
+        os.unlink(script)
+    with contextlib.suppress(OSError):
+        os.rmdir(script.parent)
+
+
 def _default_spawn(plan: dict, server_pid: int) -> None:
     """Launch the detached watcher that removes the planned paths after the server exits."""
     payload = {
@@ -1644,12 +1697,22 @@ def _default_spawn(plan: dict, server_pid: int) -> None:
     # The watcher outlives the app and has no use for the passphrase: it is not handed the server's copy (``child_env``).
     from src.llm.model_store import child_env
 
-    proc = subprocess.Popen(
-        [_watcher_python(plan), "-I", "-c", _WATCHER_SRC, str(server_pid), json.dumps(payload)],
-        stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-        start_new_session=True,           # detach: surviving our own shutdown
-        env=child_env(),
-    )
+    python = _watcher_python(plan)
+    script = _write_watcher_script()
+    argv = [python, "-I", str(script), str(server_pid), json.dumps(payload)]
+    try:
+        if _command_line_length(argv) >= _COMMAND_LINE_MAX:
+            # Row 587: refused before anything starts, on every platform, never a spawn that fails on Windows alone
+            raise RuntimeError("the uninstall watcher cannot be started: its command line is longer than Windows allows")
+        proc = subprocess.Popen(
+            argv,
+            stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            start_new_session=True,           # detach: surviving our own shutdown
+            env=child_env(),
+        )
+    except BaseException:
+        _remove_watcher_script(script)   # nothing started: nothing left behind either
+        raise
     pipe = getattr(proc, "stdin", None)
     try:   # a few hundred bytes: the pipe's buffer takes them at once, and the watcher reads them before it waits for the server
         if pipe is not None:
