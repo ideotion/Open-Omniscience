@@ -1814,7 +1814,7 @@ def _default_spawn(plan: dict, server_pid: int) -> None:
     except OSError:
         # a watcher that did not get its plan removes nothing: the uninstall fails here, before the latch, and says so
         with contextlib.suppress(OSError):
-            pipe.close()
+            pipe.close()  # type: ignore[union-attr]
         with contextlib.suppress(OSError):
             proc.kill()
         with contextlib.suppress(Exception):
