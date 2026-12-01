@@ -21,9 +21,8 @@ Two forms, chosen per call, and the same rows either way:
 index), so the schema is asked FIRST and a missing index takes the row form; a statement that fails
 is raised, never retried with the other plan (``source_article_counts``'s rule).
 
-Segment search (R826) does NOT call this yet: it still resolves each segment's ids in its own chunk loop
-(``_query_segmented``), and lane S wires it here after row 504. :func:`resolve_rows` takes the connection
-it runs on so that it can. The index is looked
+Segment search (R826 stage 4f) calls this too: ``_query_segmented`` resolves the shared file's ids and
+each segment's in one statement each, on that file's own connection. The index is looked
 up in that connection's own schema, and the source sort's unqualified ``sources`` resolves to the
 segment's TEMP mirror (``segment_search``), which shadows any table of that name in the file.
 """
