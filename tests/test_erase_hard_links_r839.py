@@ -21,6 +21,7 @@ import pytest
 from src.database import at_rest_state
 from src.database.connect import connect, have_driver
 from src.safety import crypto_erase
+from tests._watcher_script import watcher_file
 
 posix_only = pytest.mark.skipif(os.name != "posix", reason="hard links and folder handles (POSIX)")
 sqlcipher_only = pytest.mark.skipif(not have_driver(), reason="sqlcipher3 not installed")
@@ -417,7 +418,7 @@ def _run_watcher(tmp_path: Path, data: Path) -> str:
             "hf_token_files": list(uninstall._hf_token_files()), "shaped_spec": uninstall._shaped_spec({"broad": False}),
             "audit_log": str(log)}
     src = uninstall._WATCHER_SRC.replace("__PID_PROBE__", "def pid_alive(p): return False")
-    subprocess.run([sys.executable, "-I", "-c", src, "999999999", json.dumps(plan)], check=True, timeout=60, cwd=tmp_path)
+    subprocess.run([sys.executable, "-I", watcher_file(src), "999999999"], input=(json.dumps(plan) + "\n").encode("ascii"), check=True, timeout=60, cwd=tmp_path)
     return log.read_text(encoding="utf-8") if log.exists() else ""
 
 
