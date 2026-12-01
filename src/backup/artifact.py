@@ -1265,6 +1265,8 @@ def _finalize_staged(
     was_encrypted: bool,
     *,
     verified_absent: frozenset[str] = frozenset(),
+    segment_checksums: dict[str, tuple[str, int]] | None = None,
+    segments_allowed: bool = False,
 ) -> StagedArtifact:
     """Validate the manifest, verify its signature + member hashes, and build the
     StagedArtifact for an ALREADY-EXTRACTED oo-backup-2 staging dir. Shared by the
@@ -1274,7 +1276,12 @@ def _finalize_staged(
     checksum-verified and then removed or converted (an encrypted corpus/custody
     member becomes the plaintext copy the merge reads; keeping both would double
     the staging disk at corpus scale) — they are exempt from the missing/hash
-    check here, having passed the equivalent check upstream."""
+    check here, having passed the equivalent check upstream.
+
+    R873: ``segment_checksums`` names the corpus segment members the streamed reassembly hashed, with the digest and
+    size it found. One is not hashed again only when the SIGNED manifest lists it as a segment with that very digest and
+    size (the reassembly read an unsigned index). ``segments_allowed``: only a volume backup carries segment members;
+    any other artifact that lists one is refused, so a segment member is never left unchecked or unfolded."""
     envelope = _read_staged_manifest(staging)
     manifest = envelope.get("manifest") or {}
     schema = manifest.get("backup_schema")
@@ -1304,11 +1311,24 @@ def _finalize_staged(
         except (InvalidSignature, ValueError):
             signature_state = "bad-signature"
 
+    if not segments_allowed and (
+        "segments" in manifest or any(isinstance(m, dict) and m.get("role") == "corpus-segment" for m in manifest.get("members", []))
+    ):
+        raise ArtifactError("corpus segment members are only read from a volume backup; this artifact lists them")
+    checked = segment_checksums or {}
     hash_failures: list[str] = []
     segment_problems: dict[str, str] = {}
     for m in manifest.get("members", []):
         if m["name"] in verified_absent:
             continue  # checksum-verified during streamed reassembly, then converted
+        found = checked.get(m["name"])
+        if (
+            found is not None
+            and m.get("role") == "corpus-segment"
+            and found[0] == m.get("sha256")
+            and found[1] == m.get("bytes")
+        ):
+            continue  # R873: hashed during the streamed reassembly, and the signed entry agrees
         p = member_path(staging, m["name"])
         if p is None:
             hash_failures.append(f"{m['name']}: unsafe member name")

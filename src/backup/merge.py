@@ -11768,6 +11768,8 @@ def run_restore(
         from src.backup.segment_restore import notes as _segment_notes
 
         report["corpus_segments"] = {**seg_report, "notes": _segment_notes(seg_report)}
+        if seg_report.get("complete") is False:
+            report["incomplete"] = True  # said by the server, so every reader of the report sees it (R778)
     if collector_exit is not None:
         # What the wait before the copy found. ``confirmed`` False means a collection pass was still running when
         # the corpus was copied: what it saved to the live corpus after that is not in the restored one.

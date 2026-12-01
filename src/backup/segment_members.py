@@ -7,11 +7,14 @@ read is listed "not backed up" with its reason and, where it could be counted, i
 ``abandoned`` registry row is not corpus and is named by number only.
 
 The inventory is taken INSIDE :func:`segment_open.frozen_files` (no segment write of this process runs or starts while it is
-held, readers carry on), which the backup holds inside its corpus window, so the files streamed are the files counted.
+held, readers carry on), which the backup takes inside the write gate and holds until the shared file's image is taken
+(streamed, or copied), so the files streamed are the files counted and the same moment as the shared file. When the
+backup copies the shared file, the segments are copied under that same freeze (:func:`copy_files`, into the backup's
+private temporary folder) and the copies are streamed.
 The open source-delete intents are recorded as pending, counts only (R856 (3), R862 (3)); the at-rest record (nonce, run
 token, R820/R828 evidence) is never carried (R828).
 
-Nothing here writes, opens a file for writing, or builds a segment path by hand: a path is
+Nothing here writes in the corpus folder, opens a file there for writing, or builds a segment path by hand: a path is
 ``segment_open.corpus_folder() / segments.segment_file_name(n)``, and a registry ``file_name`` that disagrees with it is
 refused, never followed."""
 
@@ -20,6 +23,8 @@ from __future__ import annotations
 import logging
 import os
 import stat
+from collections.abc import Iterator
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -108,13 +113,31 @@ class Inventory:
         return not self.registry_unread and not self.not_backed_up
 
 
-def _registry_rows() -> list[dict[str, Any]] | None:
-    """The registry's file rows (every state), read from the shared file; None when it could not be read."""
-    from src.database import segments
+#: ``take_inventory``'s default: open a session of its own. A backup inside the write gate passes the session it took
+#: BEFORE the gate instead (the connection first, then the gate: ``writer.connection_first``), or None when that could not
+#: be had, which reads as "could not be read", never as "no segments".
+OWN_SESSION: Any = object()
+
+
+@contextmanager
+def _session(session: Any) -> Iterator[Any]:
+    if session is not OWN_SESSION:
+        if session is None:
+            raise RuntimeError("no database connection was available before the write gate")
+        yield session
+        return
     from src.database.session import SessionLocal
 
+    with SessionLocal() as s:
+        yield s
+
+
+def _registry_rows(session: Any = OWN_SESSION) -> list[dict[str, Any]] | None:
+    """The registry's file rows (every state), read from the shared file; None when it could not be read."""
+    from src.database import segments
+
     try:
-        with SessionLocal() as s:
+        with _session(session) as s:
             con = s.connection().connection.driver_connection
             return segments.file_manifest(con)
     except Exception as exc:  # noqa: BLE001 - an unread registry is said in the backup, never taken as "no segments"
@@ -122,12 +145,12 @@ def _registry_rows() -> list[dict[str, Any]] | None:
         return None
 
 
-def _open_intents() -> list[dict[str, Any]] | None:
+def open_intents(session: Any = OWN_SESSION) -> list[dict[str, Any]] | None:
+    """The open source-delete intents, counts only (R856 (3), R862 (3)); None when they could not be read."""
     from src.database import segment_delete
-    from src.database.session import SessionLocal
 
     try:
-        with SessionLocal() as s:
+        with _session(session) as s:
             return segment_delete.open_intents(s)
     except Exception as exc:  # noqa: BLE001 - said as not read, never as "none pending"
         log_failure(_LOG, "backup: the pending source deletions could not be read", exc, level=logging.WARNING)
@@ -158,13 +181,12 @@ def _header_encrypted(path: Path) -> bool | None:
     return head != _SQLITE_MAGIC
 
 
-def _newsletter_sources() -> list[int] | None:
+def _newsletter_sources(session: Any = OWN_SESSION) -> list[int] | None:
     """The shared file's newsletter bucket source ids (the same domains the shared file's filter drops); None when unread."""
     from src.backup.artifact import _NEWSLETTER_DOMAINS
-    from src.database.session import SessionLocal
 
     try:
-        with SessionLocal() as s:
+        with _session(session) as s:
             con = s.connection().connection.driver_connection
             if con is None:
                 return None
@@ -206,24 +228,27 @@ def _article_count(seg_no: int, newsletter_sources: list[int] | None = None) -> 
             return None, "unreadable"
 
 
-def take_inventory(*, include_newsletters: bool = True) -> Inventory | None:
+def take_inventory(*, include_newsletters: bool = True, session: Any = OWN_SESSION) -> Inventory | None:
     """The live corpus's segments, taken inside :func:`segment_open.frozen_files`. None when no segment file is registered
     and the registry was read (every corpus before the segment switch): the backup is then exactly as before.
 
     A backup that excludes newsletters cannot filter a segment file it streams as it is on disk, so a segment holding any
-    newsletter article is listed "not backed up" (``holds_newsletters``) with its count, never carried with them."""
+    newsletter article is listed "not backed up" (``holds_newsletters``) with its count, never carried with them.
+
+    ``session``: the one the backup checked out before it took the write gate (the connection first, then the gate), so
+    nothing here waits for the pool while the gate is held; by default a session of its own."""
     from src.database import segment_open, segments
 
-    rows = _registry_rows()
+    rows = _registry_rows(session)
     if rows is None:
-        return Inventory(registry_unread=True, pending_deletes=_open_intents())
+        return Inventory(registry_unread=True, pending_deletes=open_intents(session))
     if not rows:
         return None
-    inv = Inventory(pending_deletes=_open_intents())
+    inv = Inventory(pending_deletes=open_intents(session))
     nl_sources: list[int] | None = None
     nl_unread = False
     if not include_newsletters:
-        nl_sources = _newsletter_sources()
+        nl_sources = _newsletter_sources(session)
         nl_unread = nl_sources is None
     folder = segment_open.corpus_folder()
     for r in rows:
@@ -297,3 +322,48 @@ def estimated_sizes() -> list[int]:
         if stat.S_ISREG(st.st_mode):
             out.append(st.st_size)
     return out
+
+
+_COPY_CHUNK = 4 * 1024 * 1024
+
+
+class CopyStopped(Exception):  # noqa: N818 - named for what happened, like VolumeStopped
+    """The person stopped the backup while the segment files were copied."""
+
+
+def copy_files(inv: Inventory, into: Path, should_stop: Any = None) -> int:
+    """Copy each listed segment file into the private folder ``into`` (owner only, 0700; each copy 0600, created new,
+    never through a link), read through the descriptor kept for a file SQLite may hold (R789), and point the inventory at
+    the copies. Used when the backup copies the shared file (a reader held the log, or newsletters are filtered): the
+    segments are copied under the same freeze, so the two are one moment of the corpus, and the backup then streams the
+    copies after the freeze is released. Bytes as on disk (ciphertext for an encrypted corpus). A file that could not be
+    copied is listed "not backed up" (``unreadable``) with its count; a stop raises :class:`CopyStopped`. Returns the
+    bytes copied."""
+    from src.backup.regular_file import create_new
+    from src.database import connect
+
+    into.mkdir(mode=0o700, exist_ok=False)
+    total = 0
+    kept: list[SegmentFile] = []
+    for f in inv.files:
+        dst = into / f.entry["member"]
+        try:
+            with connect.store_file(f.path) as src, create_new(dst, mode=0o600) as out:
+                src.seek(0)
+                while True:
+                    if should_stop is not None and should_stop():
+                        raise CopyStopped("the corpus segment copy was stopped")
+                    b = src.read(_COPY_CHUNK)
+                    if not b:
+                        break
+                    out.write(b)
+                    total += len(b)
+        except OSError as exc:
+            log_failure(_LOG, "backup: a corpus segment could not be copied", exc, level=logging.WARNING)
+            with suppress(OSError):
+                dst.unlink()
+            inv.not_backed_up.append({"seg_no": f.seg_no, "reason": "unreadable", "articles": f.entry.get("articles")})
+            continue
+        kept.append(SegmentFile(f.seg_no, dst, f.entry))
+    inv.files = kept
+    return total

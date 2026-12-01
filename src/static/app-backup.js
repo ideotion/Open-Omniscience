@@ -4450,7 +4450,7 @@
       // R873 / R887: the backup's corpus segment files. Counts are the restore's own measurements (what it left out or
       // could not read), never the manifest's figures; a pending-delete list it could not read is said, never guessed.
       const segLines = [];
-      let segK = 0, segN = 0, segUnread = 0, segUnchecked = false;
+      let segK = 0, segN = 0, segUnread = 0, segUnchecked = false, segUnlisted = false;
       for (const s2 of summaries) {
         if (!_uxOutcome(s2.state).ok) continue;
         const sr = _segRep(s2);
@@ -4460,6 +4460,7 @@
         segN += Number(lp.sources) || 0;
         segUnread += (Array.isArray(sr.unread) ? sr.unread.length : 0) + (Array.isArray(sr.not_in_backup) ? sr.not_in_backup.length : 0);
         if (sr.pending_deletes_checked === false) segUnchecked = true;
+        if (sr.registry_read === false) segUnlisted = true;
       }
       if (segN > 0) {
         segLines.push(tf("Articles left out, as the delete asked: {k} (from sources that were being deleted when the backup was made: {n}).",
@@ -4467,6 +4468,9 @@
       }
       if (segUnchecked) {
         segLines.push(t("The backup's pending source deletions could not be checked: articles of a source that was being deleted may have been restored."));
+      }
+      if (segUnlisted) {
+        segLines.push(t("The backup could not list the parts of its corpus: it may not hold every article."));
       }
       if (segUnread > 0) {
         segLines.push(tf("Parts of the corpus in the backup that were not restored: {n}. The import is incomplete.", { n: fmtNum(segUnread, 0) }));

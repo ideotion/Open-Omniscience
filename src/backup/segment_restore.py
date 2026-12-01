@@ -46,6 +46,14 @@ PENDING_NOT_CHECKED = (
 #: Rows copied per statement batch: bounds the memory of the fold, never its result.
 _BATCH = 2000
 
+#: R887: the most pending source deletions a backup's list is read with. A real list holds a few; a longer one is not
+#: followed (it would build statements of any size from foreign input) and reads as "could not be checked" (R887 (4)).
+PENDING_MAX = 10_000
+
+#: How deep the leave-out follows declared foreign keys from an article or a source (the schema has two levels:
+#: ``article_source_relationships.link_id`` names an ``article_links`` row). A cycle stops here, never loops.
+_FK_DEPTH = 4
+
 _IDENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,63}$")
 _REASON = re.compile(r"^[a-z_]{1,40}$")
 
@@ -183,23 +191,41 @@ def _leave_out_shared(dst: Any, leaving: list[int]) -> tuple[dict[int, int], set
     per = {int(a): int(b) for a, b in dst.execute(
         f"SELECT source_id, count(*) FROM main.articles WHERE source_id IN ({ids}) GROUP BY source_id")}  # noqa: S608  # nosec B608 # whole numbers only
     rows = {int(r[0]) for r in dst.execute(f"SELECT id FROM main.sources WHERE id IN ({ids})")}  # noqa: S608  # nosec B608
-    tables = [str(r[0]) for r in dst.execute("SELECT name FROM main.sqlite_master WHERE type = 'table'")]
-    gone_articles = f"SELECT id FROM main.articles WHERE source_id IN ({ids})"  # nosec B608 # whole numbers only
-    for t in tables:
-        if t in ("articles", "sources") or not _IDENT.match(t):
+    children = _children(dst)
+    _drop(dst, children, "articles", f"source_id IN ({ids})", 0)
+    _drop(dst, children, "sources", f"id IN ({ids})", 0)
+    return per, rows
+
+
+def _children(dst: Any) -> dict[str, list[tuple[str, str, str, str]]]:
+    """Every declared foreign key of the staged shared file, by the table it points at: ``{parent: [(child table, child
+    column, parent column, on delete)]}``. Names that are not plain identifiers are never used."""
+    out: dict[str, list[tuple[str, str, str, str]]] = {}
+    for (t,) in dst.execute("SELECT name FROM main.sqlite_master WHERE type = 'table'").fetchall():
+        t = str(t)
+        if not _IDENT.match(t):
             continue
         for fk in dst.execute(f'PRAGMA main.foreign_key_list("{t}")').fetchall():
-            parent, col, on_delete = str(fk[2]), str(fk[3]), str(fk[6] or "").upper()
-            if not _IDENT.match(col) or parent not in ("articles", "sources"):
-                continue
-            which = gone_articles if parent == "articles" else ids
+            parent, col, to = str(fk[2]), str(fk[3]), str(fk[4] or "id")
+            if _IDENT.match(parent) and _IDENT.match(col) and _IDENT.match(to):
+                out.setdefault(parent, []).append((t, col, to, str(fk[6] or "").upper()))
+    return out
+
+
+def _drop(dst: Any, children: dict[str, list[tuple[str, str, str, str]]], table: str, where: str, depth: int) -> None:
+    """Delete the rows of ``table`` matching ``where`` and, first, every row a declared key ties to them, at any depth up
+    to ``_FK_DEPTH``; a ``SET NULL`` key is set to NULL and its row kept. ``where`` is built here from checked names and
+    whole numbers only."""
+    if depth < _FK_DEPTH:
+        for child, col, to, on_delete in children.get(table, []):
+            if child == table:
+                continue  # a row naming another of its own table is not followed (the schema has none to these tables)
+            sub = f'SELECT "{to}" FROM main."{table}" WHERE {where}'  # nosec B608 # checked names
             if on_delete == "SET NULL":
-                dst.execute(f'UPDATE main."{t}" SET "{col}" = NULL WHERE "{col}" IN ({which})')  # noqa: S608  # nosec B608 # checked names
+                dst.execute(f'UPDATE main."{child}" SET "{col}" = NULL WHERE "{col}" IN ({sub})')  # noqa: S608  # nosec B608 # checked names
             else:
-                dst.execute(f'DELETE FROM main."{t}" WHERE "{col}" IN ({which})')  # noqa: S608  # nosec B608 # checked names
-    dst.execute(f"DELETE FROM main.articles WHERE source_id IN ({ids})")  # noqa: S608  # nosec B608
-    dst.execute(f"DELETE FROM main.sources WHERE id IN ({ids})")  # noqa: S608  # nosec B608
-    return per, rows
+                _drop(dst, children, child, f'"{col}" IN ({sub})', depth + 1)
+    dst.execute(f'DELETE FROM main."{table}" WHERE {where}')  # noqa: S608  # nosec B608 # checked names
 
 
 class _Refused(Exception):
@@ -225,20 +251,29 @@ def fold_segments(staged: Any, keys: list[str | None]) -> dict[str, Any] | None:
 
     manifest = staged.manifest or {}
     block = manifest.get("segments")
+    has_members = any(isinstance(mm, dict) and mm.get("role") == "corpus-segment" for mm in manifest.get("members") or [])
     if not isinstance(block, dict):
-        return None
+        if not has_members:
+            return None
+        block = {}  # segment members with no list: each is named and removed, and the restore says it is incomplete
     files, left_out, not_corpus = _listed(block)
     pend = block.get("pending_deletes")
     # R887: a source whose delete was pending when the backup was made has every row left out (segment files and shared
     # file, and the source row), as the person asked; the restore writes no intent (derived_meta is never merged). A list
     # that cannot be read is said, never guessed at: what it names well is still applied.
-    entries = pend if isinstance(pend, list) else []
+    entries = pend if isinstance(pend, list) and len(pend) <= PENDING_MAX else []
     leaving = sorted({
         sid for sid in (_whole(e.get("source_id"), 1) for e in entries if isinstance(e, dict)) if sid is not None
     })
-    checked = isinstance(pend, list) and all(
+    checked = isinstance(pend, list) and len(pend) <= PENDING_MAX and all(
         isinstance(e, dict) and _whole(e.get("source_id"), 1) is not None for e in entries
     )
+    # The members the SIGNED manifest calls segments: only these are read as one, and every one of them goes from the
+    # staging here, listed or not (a member the list does not name is named "not_a_segment_file" and never read).
+    signed = {
+        str(mm["name"]) for mm in manifest.get("members") or []
+        if isinstance(mm, dict) and mm.get("role") == "corpus-segment" and isinstance(mm.get("name"), str)
+    }
     left_by_source: dict[int, int] = {}
     left_rows: set[int] = set()
     report: dict[str, Any] = {
@@ -258,6 +293,11 @@ def fold_segments(staged: Any, keys: list[str | None]) -> dict[str, Any] | None:
         _check_staged_schema_file(staged.corpus_path)  # checked and disarmed before a row is written into it
         dst = open_staged(staged.corpus_path, read_only=False, check_same_thread=False)
         dst.isolation_level = None
+        if leaving:
+            # Only a source the backup holds can have rows left out; the rest of the list is never put in a statement.
+            present = {int(r[0]) for r in dst.execute("SELECT id FROM main.sources")}
+            leaving = [sid for sid in leaving if sid in present]
+    seen: set[str] = set()
     try:
         for f in files:
             n = f["seg_no"]
@@ -266,8 +306,15 @@ def fold_segments(staged: Any, keys: list[str | None]) -> dict[str, Any] | None:
             def unread(reason: str, _f: dict[str, Any] = f, _n: int | None = n) -> None:
                 report["unread"].append({"seg_no": _n, "reason": reason, "articles": _f["articles"]})
 
-            if path is None or f["identity"] is None or f["encrypted"] is None:
+            if f["member"] is not None and f["member"] in seen:  # listed twice: read once
                 unread("not_a_segment_file")
+                continue
+            if f["member"] in signed:
+                seen.add(f["member"])
+            if path is None or f["identity"] is None or f["encrypted"] is None or f["member"] not in signed:
+                unread("not_a_segment_file")
+                if path is not None and f["member"] in signed:
+                    _remove(path)
                 continue
             if f["member"] in problems or not path.exists():
                 unread(problems.get(f["member"], "damaged"))
@@ -308,6 +355,12 @@ def fold_segments(staged: Any, keys: list[str | None]) -> dict[str, Any] | None:
                     with suppress(Exception):
                         seg.close()
                 _remove(path)  # folded or refused, the staged file goes now
+        for name in sorted(signed - seen):
+            # A member the signed manifest calls a segment that its list does not carry as one: never read, and gone.
+            report["unread"].append({"seg_no": None, "reason": "not_a_segment_file", "articles": None})
+            stray = member_path(staging, name)
+            if stray is not None:
+                _remove(stray)
         if leaving and dst is not None:
             dst.execute("BEGIN IMMEDIATE")
             try:

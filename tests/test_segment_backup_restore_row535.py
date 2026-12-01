@@ -519,7 +519,8 @@ def test_an_encrypted_segment_is_read_with_the_key_that_opens_it_and_no_key_appe
     staged = SimpleNamespace(
         manifest={"segments": {"files": [{"seg_no": 1, "member": "corpus-seg-1", "state": "closed", "id_lo": 1000,
                                           "id_hi": 1999, "identity": [1, 1000, 1999], "encrypted": True, "articles": 1}],
-                               "not_backed_up": [], "not_corpus": [], "pending_deletes": [], "registry_read": True}},
+                               "not_backed_up": [], "not_corpus": [], "pending_deletes": [], "registry_read": True},
+                  "members": [{"name": "corpus-seg-1", "role": "corpus-segment"}]},
         staging_dir=staging, corpus_path=staging / "corpus.db", hash_failures=[], segment_problems={},
         segment_report=None,
     )
@@ -543,3 +544,216 @@ def test_an_encrypted_segment_is_read_with_the_key_that_opens_it_and_no_key_appe
     staged.manifest["segments"]["files"][0]["encrypted"] = True
     rep = segment_restore.fold_segments(staged, ["row535-a-wrong-passphrase"])
     assert [(e["seg_no"], e["reason"]) for e in rep["unread"]] == [(1, "unreadable")]
+
+
+# --------------------------------------------------------------------------- #
+#  Review fixes: the signed role decides, strays, the list's bounds, nested keys, the window on every path
+# --------------------------------------------------------------------------- #
+def test_the_volume_index_alone_never_exempts_a_member_from_the_signed_check(tmp_path, data, shared, monkeypatch):
+    """The streamed reassembly hashes a member the (unsigned) volume index calls a segment. That spares it the second
+    hash only when the SIGNED manifest also calls it a segment with that digest and size: a corpus member presented as a
+    checked segment is still hashed, and a bad one still refuses the restore."""
+    from src.backup.artifact import _finalize_staged
+
+    _two_segments(shared)
+    _open_set(data)
+    dest = _backup(tmp_path)
+    staged = _staged_without_fold(tmp_path, dest, monkeypatch)
+    signed = {m["name"]: m for m in staged.manifest["members"]}
+    corpus = next(n for n, m in signed.items() if m["role"] == "corpus")
+    (staged.staging_dir / corpus).write_bytes(b"\x00" * 4096)
+    claim = {corpus: (signed[corpus]["sha256"], signed[corpus]["bytes"])}
+    again = _finalize_staged(staged.staging_dir, True, segment_checksums=claim, segments_allowed=True)
+    assert any(f.startswith(f"{corpus}:") for f in again.hash_failures)
+    # a segment whose claimed digest is not the signed one is hashed too (its bytes are intact here, so it passes)
+    seg = "corpus-seg-1"
+    again = _finalize_staged(
+        staged.staging_dir, True, segment_checksums={seg: ("0" * 64, signed[seg]["bytes"])}, segments_allowed=True,
+        verified_absent=frozenset({corpus}),
+    )
+    assert not again.hash_failures and not again.segment_problems
+
+
+def test_only_a_volume_backup_may_carry_segment_members(tmp_path, data, shared, monkeypatch):
+    from src.backup.artifact import ArtifactError, _finalize_staged
+
+    _two_segments(shared)
+    _open_set(data)
+    dest = _backup(tmp_path)
+    staged = _staged_without_fold(tmp_path, dest, monkeypatch)
+    with pytest.raises(ArtifactError, match="only read from a volume backup"):
+        _finalize_staged(staged.staging_dir, True)
+
+
+@pytest.mark.parametrize("how", ["unlisted", "no_block"])
+def test_a_segment_member_its_list_does_not_carry_is_named_and_removed(tmp_path, data, shared, monkeypatch, how):
+    one, two = _two_segments(shared)
+    _open_set(data)
+    dest = _backup(tmp_path)
+    staged = _staged_without_fold(tmp_path, dest, monkeypatch)
+    if how == "unlisted":
+        staged.manifest["segments"]["files"] = [f for f in staged.manifest["segments"]["files"] if f["seg_no"] == 1]
+    else:
+        del staged.manifest["segments"]
+    assert sb.segment_restore_needed(staged.manifest)
+    rep = segment_restore.fold_segments(staged, [PW])
+    assert rep is not None and rep["complete"] is False
+    assert {"seg_no": None, "reason": "not_a_segment_file", "articles": None} in rep["unread"]
+    assert not any(n.startswith("corpus-seg-") for n in os.listdir(staged.staging_dir)), "no segment file stays"
+    got = {r[0] for r in _staged_rows(staged, "SELECT id FROM articles")}
+    assert not set(two) & got
+    assert (set(one) <= got) is (how == "unlisted")
+
+
+def test_a_pending_list_past_its_bound_is_not_followed_and_said(tmp_path, data, shared, monkeypatch):
+    one, two = _two_segments(shared)
+    _open_set(data)
+    dest = _backup(tmp_path)
+    staged = _staged_without_fold(tmp_path, dest, monkeypatch)
+    monkeypatch.setattr(segment_restore, "PENDING_MAX", 1)
+    staged.manifest["segments"]["pending_deletes"] = [
+        {"source_id": 8, "readable": True, "dismissed": False, "counts": None},
+        {"source_id": 9, "readable": True, "dismissed": False, "counts": None},
+    ]
+    rep = segment_restore.fold_segments(staged, [PW])
+    assert rep["pending_deletes_checked"] is False and rep["left_for_pending_delete"] == {"sources": 0, "articles": 0}
+    assert set(two) <= {r[0] for r in _staged_rows(staged, "SELECT id FROM articles")}
+
+
+def test_a_row_tied_to_a_left_out_row_at_the_second_level_goes_too(tmp_path, data, shared, monkeypatch):
+    """``article_source_relationships.link_id`` names an ``article_links`` row: a relationship of a kept article that
+    points at a link of a left-out one goes with that link, as the app's own delete removes it."""
+    _shared_article_of(data, 8, "Shared pilots")
+    _two_segments(shared)
+    _open_set(data)
+    dest = _backup(tmp_path)
+    staged = _staged_without_fold(tmp_path, dest, monkeypatch)
+    con = staged_key.open_staged(staged.corpus_path, read_only=False)
+    (aid,) = con.execute("SELECT id FROM articles WHERE source_id = 8").fetchone()
+    con.execute("INSERT INTO article_links (id, article_id, url, normalized_url) VALUES (50, ?, 'https://x.test', 'x.test')",
+                (aid,))
+    con.execute("INSERT INTO article_source_relationships (id, article_id, source_id, link_id) VALUES (60, 1, 1, 50)")
+    con.execute("INSERT INTO article_source_relationships (id, article_id, source_id, link_id) VALUES (61, 1, 1, NULL)")
+    con.commit()
+    con.close()
+    staged.manifest["segments"]["pending_deletes"] = [{"source_id": 8, "readable": True, "dismissed": False, "counts": None}]
+    segment_restore.fold_segments(staged, [PW])
+    assert _staged_rows(staged, "SELECT id FROM article_links") == []
+    assert _staged_rows(staged, "SELECT id FROM article_source_relationships") == [(61,)]
+    assert _staged_rows(staged, "SELECT id FROM articles WHERE id = 1") == [(1,)]
+
+
+def _spy_window(monkeypatch) -> list[str]:
+    """The order of the backup's window: the registry session, the gate, the segment freeze, the shared file's copy and
+    the segment inventory, each with how many freezes were held when it ran."""
+    from contextlib import contextmanager
+
+    import src.database.connect as connect_mod
+    import src.database.writer as writer
+    from src.backup import segment_members as smod
+
+    log: list[str] = []
+    depth = [0]
+    real_frozen, real_wl, real_rs = segment_open.frozen_files, writer.write_lock, sb._registry_session
+    real_snap, real_inv, real_copy = connect_mod.snapshot_preserving, smod.take_inventory, smod.copy_files
+
+    @contextmanager
+    def frozen():
+        with real_frozen():
+            depth[0] += 1
+            log.append("freeze")
+            try:
+                yield
+            finally:
+                depth[0] -= 1
+                log.append("thaw")
+
+    @contextmanager
+    def wl(*a, **k):
+        log.append("gate")
+        with real_wl(*a, **k):
+            yield
+        log.append("ungate")
+
+    @contextmanager
+    def rs():
+        log.append("session")
+        with real_rs() as s:
+            yield s
+
+    def snap(*a, **k):
+        log.append(f"snapshot@{depth[0]}")
+        return real_snap(*a, **k)
+
+    def inv(**k):
+        log.append(f"inventory@{depth[0]}")
+        return real_inv(**k)
+
+    def copy(*a, **k):
+        log.append(f"copy@{depth[0]}")
+        return real_copy(*a, **k)
+
+    monkeypatch.setattr(segment_open, "frozen_files", frozen)
+    monkeypatch.setattr(writer, "write_lock", wl)
+    monkeypatch.setattr(sb, "_registry_session", rs)
+    monkeypatch.setattr(connect_mod, "snapshot_preserving", snap)
+    monkeypatch.setattr(smod, "take_inventory", inv)
+    monkeypatch.setattr(smod, "copy_files", copy)
+    return log
+
+
+@pytest.mark.parametrize("path", ["clean", "early", "late", "newsletters"])
+def test_the_segments_are_taken_at_the_shared_file_s_moment_on_every_path(tmp_path, data, shared, monkeypatch, path):
+    """The connection first, then the gate, then the freeze inside it; the freeze is held until the shared file's image
+    is fixed (streamed, or copied) and the segments are listed (and copied, on a copy path) under it."""
+    one, two = _two_segments(shared)
+    _open_set(data)
+    wal = data / "open_omniscience.db-wal"
+    if path == "early":
+        monkeypatch.setattr(sb, "_wal_complete", lambda *a, **k: False)
+        monkeypatch.setattr(sb, "_drain_wal", lambda live: wal)
+    elif path == "late":
+        monkeypatch.setattr(sb, "_wal_complete", lambda *a, **k: True)
+        monkeypatch.setattr(sb, "_drain_wal", lambda live: wal)
+    else:
+        monkeypatch.setattr(sb, "_wal_complete", lambda *a, **k: True)
+        monkeypatch.setattr(sb, "_drain_wal", lambda live: None)
+    log = _spy_window(monkeypatch)
+    dest = _backup(tmp_path, include_newsletters=path != "newsletters")
+    i_session, i_freeze = log.index("session"), log.index("freeze")
+    assert i_session < log.index("gate", i_session) < i_freeze, log
+    assert log.index("ungate", i_freeze) > i_freeze, "the freeze is taken inside the gate"
+    if path != "clean":
+        (snapshot,) = [e for e in log if e.startswith("snapshot@")]
+        assert snapshot == "snapshot@1", "the shared copy is taken while the segments are frozen"
+        assert log.index(snapshot) < log.index("thaw", log.index(snapshot))
+    inventory = next(e for e in log if e.startswith("inventory@"))
+    assert inventory != "inventory@0", "the segments are listed under the freeze"
+    if path in ("early", "newsletters"):
+        assert "copy@1" in log, "copied under the same freeze, then streamed after it"
+    else:
+        assert not any(e.startswith("copy@") for e in log)
+    monkeypatch.undo()
+    staged = sb.read_stream_backup(dest, PW, staging_root=tmp_path / "st")
+    assert [e["seg_no"] for e in staged.segment_report["restored"]] == [1, 2]
+    got = {r[0] for r in _staged_rows(staged, "SELECT id FROM articles")}
+    assert set(one) | set(two) <= got
+    assert not (dest / ".bak-build").exists() and not any(p.name.startswith(".bak-build-") for p in dest.iterdir())
+
+
+def test_a_copy_s_space_check_asks_for_the_segments_still_to_be_written_and_their_copies(tmp_path, monkeypatch):
+    """The segment files are written after the corpus member, never before a late copy, so the check never takes them as
+    already on the drive; a copy path also holds their copies until the end."""
+    import src.backup.artifact as artifact
+
+    asked: list[int] = []
+    monkeypatch.setattr(artifact, "preflight_free_space", lambda dest, needed, what="": asked.append(needed))
+    mib = 1024 * 1024
+    sb._preflight_snapshot(tmp_path, 100 * mib, 50 * mib, 0.1, side_written=True)
+    sb._preflight_snapshot(tmp_path, 100 * mib, 50 * mib, 0.1, side_written=True, segment_bytes=200 * mib)
+    sb._preflight_snapshot(
+        tmp_path, 100 * mib, 50 * mib, 0.1, side_written=True, segment_bytes=200 * mib, segment_copies=True
+    )
+    base, late, copied = asked
+    assert late - base >= int(200 * mib * 1.1), "their volumes, parity included"
+    assert copied - late == 200 * mib, "and their copies beside the shared copy"

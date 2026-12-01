@@ -676,6 +676,105 @@ class CorpusSource:
     #: The corpus volumes are re-emitted in full whatever the destination already holds (a copy
     #: re-encrypts an encrypted store with fresh IVs), so they earn no reuse credit in the check.
     rewrites_corpus: bool = False
+    #: R873: how the live corpus's segment files are taken (:class:`_SegmentHold`); None for an injected source.
+    segments: Any = None
+
+
+@dataclass
+class _SegmentHold:
+    """R873: the corpus segment files of a live backup, taken at the same moment as the shared file.
+
+    The rule is one order, as everywhere (``writer.connection_first``): the pooled connection the inventory reads the
+    registry with is checked out FIRST, then the write gate is taken, then the segment files are frozen
+    (``segment_open.frozen_files``: no segment write of this process runs or starts) inside it. The freeze is then held
+    until the shared file's image is fixed: to the end of the gate window when the live file streams (the inventory is
+    taken and the files streamed inside it), or across the copy when the shared file is copied (a reader held the log,
+    a late copy, or newsletters are filtered). In a copy, the segments are copied too, under the same freeze, and the
+    copies stream later (``inventory`` is then set and ``taken`` True). The pending source deletions are read after the
+    shared copy, still frozen, so a delete that began meanwhile is listed (a delete clears the shared file first and its
+    segment step waits on the freeze)."""
+
+    session: Any = None
+    inventory: Any = None
+    taken: bool = False
+    copied_bytes: int = 0
+
+
+@contextmanager
+def _registry_session() -> Iterator[Any]:
+    """A session whose pooled connection is checked out now, before any write gate (connection first); None when none
+    could be had (the inventory then says the segment list could not be read)."""
+    from src.database.session import SessionLocal
+    from src.database.writer import connection_first
+
+    s = SessionLocal()
+    try:
+        try:
+            connection_first(s)
+        except Exception as exc:  # noqa: BLE001 - said as "could not be read" in the backup, never as "no segments"
+            log_failure(_LOG, "backup: no database connection for the corpus segment list", exc, level=logging.WARNING)
+            yield None
+            return
+        yield s
+    finally:
+        s.close()
+
+
+@contextmanager
+def _segments_frozen(hold: _SegmentHold | None, stack: ExitStack) -> Iterator[None]:
+    """Check the registry session out, take the write gate, freeze the segment files inside it and release the gate:
+    the freeze (and the session) stay on ``stack`` until it closes. Nothing when ``hold`` is None."""
+    if hold is not None and not _segments_may_exist():
+        # The off switch is down and no segment file is registered: none can appear while the copy runs, so the window
+        # stays exactly what it was before segments existed (one gate, for the drain).
+        hold.taken = True
+        hold = None
+    if hold is not None:
+        from src.database import segment_open
+        from src.database.writer import write_lock
+
+        hold.session = stack.enter_context(_registry_session())
+        with write_lock():
+            stack.enter_context(segment_open.frozen_files())
+    yield
+
+
+def _segments_may_exist() -> bool:
+    """Whether the live corpus may hold a segment file during this backup: segment writing is switched on, or the
+    registry lists a file (or could not be read, which is never taken as "none")."""
+    from src.backup import segment_members
+    from src.database import segment_open
+
+    try:
+        segment_open.require_writes()
+        return True
+    except segment_open.SegmentError:
+        return segment_members._registry_rows() != []
+
+
+def _copy_segments(hold: _SegmentHold | None, tmp_dir: Path, include_newsletters: bool, hooks: _LiveHooks) -> None:
+    """Under the freeze :func:`_segments_frozen` holds: list the segment files and copy them into the backup's private
+    temporary folder, then read the pending deletions (after the shared copy, see :class:`_SegmentHold`)."""
+    if hold is None or hold.taken:
+        return
+    from src.backup import segment_members
+
+    inv = segment_members.take_inventory(include_newsletters=include_newsletters, session=hold.session)
+    if inv is not None and inv.files:
+        try:
+            hold.copied_bytes = segment_members.copy_files(inv, tmp_dir / "corpus-segments", hooks.should_stop)
+        except segment_members.CopyStopped:
+            hooks.on_stopped()
+            raise VolumeStopped("volume backup stopped") from None
+    if inv is not None:
+        inv.pending_deletes = segment_members.open_intents(hold.session)
+    hold.inventory = inv
+    hold.taken = True
+
+
+def _segment_space(segment_bytes: int, copies: bool) -> dict[str, Any]:
+    """The segment part of a copy's space check, empty when there are no segment files."""
+    return {"segment_bytes": segment_bytes, "segment_copies": copies} if segment_bytes else {}
 
 
 def _noop(*_a: Any, **_k: Any) -> None:
@@ -693,6 +792,9 @@ class _LiveHooks:
     make ``_live_corpus_source`` callable on its own (tests, benches)."""
 
     side_bytes: int = 0
+    #: R873: the live corpus's segment files (estimated), apart from ``side_bytes``: they are written AFTER the corpus
+    #: member, so a late copy's check asks for them still, and a copy path also copies them (they count twice there).
+    segment_bytes: int = 0
     parity_fraction: float = 0.1
     should_stop: Callable[[], bool] | None = None
     set_phase: Callable[[str], None] = _noop
@@ -899,6 +1001,7 @@ def _take_snapshot(
     *,
     gate_held_s: float,
     side_written: bool = False,
+    segment_copies: bool = False,
 ) -> SnapshotCopy:
     """Copy the live corpus into ``tmp_dir`` (on the DESTINATION drive), after refusing for lack
     of room BEFORE a byte is written. Runs under the collection pause the caller already holds
@@ -917,6 +1020,8 @@ def _take_snapshot(
         hooks.parity_fraction,
         side_written=side_written,
         credit=hooks.reuse_credit(member),
+        # R873: only when there are segment files, so the check of a corpus without them is the call it always was
+        **_segment_space(hooks.segment_bytes, segment_copies),
     )
     remember_snapshot_destination(tmp_dir.parent)
     hooks.set_phase("snapshot")
@@ -944,6 +1049,7 @@ def _clean_source(
     notes: list[str],
     hooks: _LiveHooks,
     logical_bytes: int,
+    segments: _SegmentHold | None = None,
 ) -> CorpusSource:
     """The live file, streamed under the pause and the gate once the drain says the main file
     alone is a complete image: today's sequence. If the drain finds frames only in the log (a
@@ -955,9 +1061,18 @@ def _clean_source(
     def freeze() -> Iterator[Path | SnapshotCopy | None]:
         from src.database.writer import gate_enabled, write_lock
 
-        with _collection_paused(notes), ExitStack() as gate:
+        with _collection_paused(notes), ExitStack() as held, ExitStack() as gate:
+            if segments is not None:
+                # R873: the connection first, then the gate, then the segment freeze inside it, held to the end of the
+                # window (the inventory and the segment members are taken inside it, after the corpus member), and
+                # across a late copy too, so the segments are the moment the shared file is (see _SegmentHold).
+                segments.session = held.enter_context(_registry_session())
             gate_t0 = time.monotonic()
             gate.enter_context(write_lock())
+            if segments is not None:
+                from src.database import segment_open
+
+                held.enter_context(segment_open.frozen_files())
             if _drain_wal(live) is None:
                 if not gate_enabled():
                     # The write gate IS the snapshot-consistency guarantee: collection
@@ -978,7 +1093,7 @@ def _clean_source(
             yield copy
 
     return CorpusSource(
-        path=live, member_name=member, encrypted=enc, freeze=freeze, logical_bytes=logical_bytes
+        path=live, member_name=member, encrypted=enc, freeze=freeze, logical_bytes=logical_bytes, segments=segments
     )
 
 
@@ -997,7 +1112,7 @@ def _live_corpus_source(
     member = "corpus.db.sqlcipher" if enc else "corpus.db"
     if include_newsletters:
         logical = _logical_db_bytes(live)
-        clean = _clean_source(live, tmp_dir, member, enc, notes, hooks, logical)
+        clean = _clean_source(live, tmp_dir, member, enc, notes, hooks, logical, _SegmentHold())
         # THE PROBE: one PASSIVE row, no pause and no gate (PASSIVE waits for nobody). A main
         # file that is already a complete image takes today's sequence, unchanged.
         if _wal_complete(live, _wal_row("PASSIVE")):
@@ -1010,13 +1125,19 @@ def _live_corpus_source(
 
         early_notes: list[str] = []
         copy: SnapshotCopy | None = None
+        early_segments = _SegmentHold()
         with _collection_paused(early_notes):
             gate_t0 = time.monotonic()
             with write_lock():
                 residual = _drain_wal(live)
             gate_s = time.monotonic() - gate_t0
             if residual is not None:
-                copy = _take_snapshot(live, tmp_dir, member, hooks, gate_held_s=gate_s)
+                # R873: the segment files are frozen (inside the gate) before the copy begins and stay frozen until
+                # they are copied after it, so the copy and the segments are one moment of the corpus.
+                with ExitStack() as frozen, _segments_frozen(early_segments, frozen):
+                    copy = _take_snapshot(live, tmp_dir, member, hooks, gate_held_s=gate_s, segment_copies=True)
+                    _copy_segments(early_segments, tmp_dir, True, hooks)
+                    early_segments.session = None
         if copy is None:
             return clean
         notes.extend(early_notes)
@@ -1028,6 +1149,7 @@ def _live_corpus_source(
             freeze=_no_freeze,
             snapshot=copy,
             rewrites_corpus=True,
+            segments=early_segments,
         )
 
     # Newsletter exclusion needs a modifiable copy: a DISPOSABLE snapshot that
@@ -1049,21 +1171,27 @@ def _live_corpus_source(
         hooks.parity_fraction,
         credit=hooks.reuse_credit(member),
         transient_bytes=2 * _logical_db_bytes(live) if enc else 0,
+        **_segment_space(hooks.segment_bytes, True),
     )
     snap = tmp_dir / member
     # The copy is one read transaction (``snapshot_preserving`` without ``allow_file_copy``
     # takes NO write gate), so it gets the collection pause only. The filtering below works
     # on the private copy.
     remember_snapshot_destination(tmp_dir.parent)  # a crash's leftover is swept at the next boot
-    with _collection_paused(notes):
+    nl_segments = _SegmentHold()
+    with _collection_paused(notes), ExitStack() as frozen, _segments_frozen(nl_segments, frozen):
         snapshot_preserving(live, snap)
+        # R873: copied under the freeze taken before the copy began (see _SegmentHold); a segment holding a
+        # newsletter article cannot be filtered as a file and is listed "not backed up".
+        _copy_segments(nl_segments, tmp_dir, False, hooks)
+        nl_segments.session = None
     _drop_newsletters_in_file(snap, notes)
     notes.append(
         "newsletters excluded: the corpus was copied and filtered"
         + (" (an encrypted corpus is re-encrypted by the copy, so its volumes are rewritten)" if enc else "")
     )
     return CorpusSource(
-        path=snap, member_name=member, encrypted=enc, freeze=_no_freeze, rewrites_corpus=enc
+        path=snap, member_name=member, encrypted=enc, freeze=_no_freeze, rewrites_corpus=enc, segments=nl_segments
     )
 
 
@@ -1170,15 +1298,22 @@ def _emit_segment_members(
     members_out: list[dict[str, Any]],
     include_newsletters: bool,
     ms: Callable[..., None],
+    hold: _SegmentHold | None = None,
 ) -> Any:
-    """R873: inside the corpus window, freeze the segment files (no segment write of this process runs or starts; readers
-    carry on), list them and stream each one as it is on disk. Returns the inventory, or None when the corpus has no
-    segment file (the backup is then exactly as before)."""
+    """R873: stream the corpus's segment files. When they were copied with the shared file (``hold.taken``) the copies
+    stream; otherwise, inside the corpus window and the freeze the window already holds (taken again here, which nests),
+    they are listed and streamed as they are on disk, through the session checked out before the gate. Returns the
+    inventory, or None when the corpus has no segment file (the backup is then exactly as before)."""
     from src.backup import segment_members
     from src.database import segment_open
 
-    with segment_open.frozen_files():
-        inv = segment_members.take_inventory(include_newsletters=include_newsletters)
+    with ExitStack() as frozen:
+        if hold is not None and hold.taken:
+            inv = hold.inventory
+        else:
+            frozen.enter_context(segment_open.frozen_files())
+            session = hold.session if hold is not None else segment_members.OWN_SESSION
+            inv = segment_members.take_inventory(include_newsletters=include_newsletters, session=session)
         if inv is None:
             return None
         ms("stage_begin", "export:segment_members", durable=False, n=len(inv.files))
@@ -1781,14 +1916,17 @@ def write_stream_backup(
             # hold -- a refusal after 20 GB of writing is not a refusal.
             side_sizes = [*side_sizes, *blob_sizes]
             # R873: the live corpus's segment files ride beside the shared file. Their sizes enter the sizing and the
-            # free-space check here; the files themselves are listed and streamed inside the freeze. An injected source
-            # (tests, benches) is a file of its own and carries no segments.
+            # free-space checks, kept apart from the side members (they are written after the corpus member, and a copy
+            # path copies them too); the files themselves are taken with the shared file (_SegmentHold). An injected
+            # source (tests, benches) is a file of its own and carries no segments.
             live_corpus = corpus_source is None
+            segment_sizes: list[int] = []
             if live_corpus:
                 from src.backup import segment_members
 
-                side_sizes = [*side_sizes, *segment_members.estimated_sizes()]
+                segment_sizes = segment_members.estimated_sizes()
             side_bytes = sum(side_sizes)
+            segment_bytes = sum(segment_sizes)
 
             def _set_phase(label: str) -> None:
                 st.phase = label
@@ -1827,6 +1965,7 @@ def write_stream_backup(
                     notes,
                     _LiveHooks(
                         side_bytes=side_bytes,
+                        segment_bytes=segment_bytes,
                         parity_fraction=parity_fraction,
                         should_stop=should_stop,
                         set_phase=_set_phase,
@@ -1851,14 +1990,14 @@ def write_stream_backup(
                 # ceil(total/size), which undercounts by up to one volume per member. Update
                 # BOTH vsize (recorded in the manifest) and st.volume_size (drives the slicing)
                 # BEFORE the first _emit_member, so a torn manifest can never mislabel the size.
-                adaptive = _adaptive_volume_size([*side_sizes, corpus_bytes], parity_fraction)
+                adaptive = _adaptive_volume_size([*side_sizes, *segment_sizes, corpus_bytes], parity_fraction)
                 if adaptive != vsize:
                     prev_vsize = _previous_volume_size(dest)
                     vsize = st.volume_size = adaptive
                     notes.append(
                         f"adaptive volume sizing: {adaptive // (1024 * 1024)} MiB volumes so the "
                         f"Reed-Solomon N+M stays under the GF(2^8) 255-volume ceiling at "
-                        f"{(corpus_bytes + side_bytes) / (1024 ** 3):.1f} GiB "
+                        f"{(corpus_bytes + side_bytes + segment_bytes) / (1024 ** 3):.1f} GiB "
                         f"(target ~{_target_volume_count()} data volumes)"
                     )
                     if prev_vsize is not None and prev_vsize != adaptive:
@@ -1871,7 +2010,7 @@ def write_stream_backup(
             _preflight_dest(
                 dest,
                 corpus_bytes,
-                side_bytes,
+                side_bytes + segment_bytes,
                 parity_fraction,
                 # After a copy the corpus volumes earn no credit (an encrypted copy re-encrypts
                 # with fresh IVs, and the previous set stays on disk until the final swap), but
@@ -1965,7 +2104,7 @@ def write_stream_backup(
                 stats, arev = _corpus_facts(corpus_path, key=src.facts_key)
                 _ms("stage_end", "export:corpus_facts", durable=False)
                 if live_corpus:
-                    seg_inv = _emit_segment_members(st, members_out, include_newsletters, _ms)
+                    seg_inv = _emit_segment_members(st, members_out, include_newsletters, _ms, src.segments)
             gate_held_s = time.monotonic() - gate_t0
             # A copy was made (before the sizing, or late inside the freeze): the gate was held
             # only by the window that decided to copy, not for the copy or the stream, so say
@@ -2097,6 +2236,8 @@ def _preflight_snapshot(
     side_written: bool = False,
     credit: int = 0,
     transient_bytes: int = 0,
+    segment_bytes: int = 0,
+    segment_copies: bool = False,
 ) -> None:
     """Refuse loudly BEFORE the temporary copy of the corpus is made, so a drive that cannot hold
     it is told so now and not after twelve minutes of copying. The copy and the volume set exist
@@ -2112,7 +2253,9 @@ def _preflight_snapshot(
     free and where, and what to do (free space or choose another location)."""
     from src.backup.artifact import preflight_free_space
 
-    need = _volumes_need(copy_bytes, side_bytes, parity_fraction)
+    # R873: the segment files are written after the corpus member, never before a late copy, so they are asked for like
+    # the corpus; where they are copied too (``segment_copies``) the copies sit beside the shared copy until the end.
+    need = _volumes_need(copy_bytes + segment_bytes, side_bytes, parity_fraction)
     side_part = int(side_bytes * 1.02)
     # The side members and blobs are either already on the drive (a LATE copy: their bytes are
     # written, and the old volumes that ``credit`` counts are those same bytes) or, early, are
@@ -2122,7 +2265,7 @@ def _preflight_snapshot(
     # ``transient_bytes`` is room used beside the copy BEFORE the volumes exist (the encrypted
     # newsletter filter's journal, merged index and rewrite), so the peak is the larger of the two
     # moments, not their sum.
-    needed = copy_bytes + max(need, transient_bytes)
+    needed = copy_bytes + (segment_bytes if segment_copies else 0) + max(need, transient_bytes)
     preflight_free_space(
         dest, needed, what="volume backup (it first makes a temporary copy of your data)"
     )
@@ -2710,7 +2853,10 @@ def read_stream_backup(
 
             vol_by_name = {v["name"]: v for v in m.get("volumes") or []}
             left_to_write = [_staging_bytes(m)]
-            segment_ok: set[str] = set()
+            # R873: a corpus segment member checksum-verified here, with the digest and size it was found to have. The
+            # staged artifact's check skips it only when the SIGNED manifest also calls it a segment with that digest and
+            # size; the volume index read here is not signed, so its word alone never exempts a member.
+            segment_ok: dict[str, tuple[str, int]] = {}
             for mm in m.get("members") or []:
                 if mm.get("name") in (segment_lost or ()):
                     # R873: a corpus segment whose volumes could not be recovered is not staged; the restore goes on and
@@ -2757,7 +2903,7 @@ def read_stream_backup(
                         )
                 if h.hexdigest() == mm.get("plaintext_sha256"):  # a guard clause keeps the loop's back-edge inside the try (src/utils/interrupts.py)
                     if mm.get("role") == "corpus-segment":
-                        segment_ok.add(str(mm["name"]))
+                        segment_ok[str(mm["name"])] = (h.hexdigest(), int(mm.get("plaintext_bytes") or 0) - budget[0])
                     continue
                 if mm.get("role") == "corpus-segment":
                     out_path.unlink(missing_ok=True)  # R873: named as damaged when the staged artifact is checked
@@ -2770,18 +2916,17 @@ def read_stream_backup(
             if should_stop is not None and should_stop():
                 raise VolumeStopped("the restore staging was stopped")
             t2 = time.monotonic()
-            verified_absent = _prepare_staged_corpus_files(
-                staging, m, passphrase, corpus_passphrase
-            ) | frozenset(segment_ok)  # checksum-verified above, not hashed a second time
+            verified_absent = _prepare_staged_corpus_files(staging, m, passphrase, corpus_passphrase)
             stage_a_timings["prepare_corpus_files"] = round(time.monotonic() - t2, 3)
             from src.backup.artifact import _finalize_staged
 
             t3 = time.monotonic()
             staged = _finalize_staged(
-                staging, was_encrypted=True, verified_absent=verified_absent
+                staging, was_encrypted=True, verified_absent=verified_absent, segment_checksums=segment_ok,
+                segments_allowed=True,
             )
             stage_a_timings["finalize"] = round(time.monotonic() - t3, 3)
-            if isinstance((staged.manifest or {}).get("segments"), dict):
+            if segment_restore_needed(staged.manifest):
                 # R873: each corpus segment of the backup, checked and folded into the staged shared file (or named as
                 # not restored), before a plaintext corpus is sealed, so no segment file stays in the staging.
                 from src.backup.segment_restore import fold_segments
@@ -2814,6 +2959,15 @@ def read_stream_backup(
 
             forget_under(staging)  # its keys go with the folder (R829 A)
             raise
+
+
+def segment_restore_needed(manifest: dict[str, Any] | None) -> bool:
+    """Whether the signed manifest lists corpus segments or carries any member it calls a segment: either way the fold
+    runs, so a segment member is folded, refused or removed, and never left in the staging (R873)."""
+    m = manifest or {}
+    return isinstance(m.get("segments"), dict) or any(
+        isinstance(mm, dict) and mm.get("role") == "corpus-segment" for mm in m.get("members") or []
+    )
 
 
 def _segment_members_only(m: dict[str, Any], volumes: Iterable[str]) -> frozenset[str] | None:
