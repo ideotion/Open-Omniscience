@@ -628,11 +628,14 @@ def remove_copy(name: str, busy: list[str] | Callable[[], list[str]] | None = No
             fd_open = True
             try:
                 held = os.fstat(fd)
-                if not stat.S_ISREG(held.st_mode) or _file_id(held) != tuple(got[0]):
-                    return {**out, "message": NOT_IDENTIFIED}
                 # The name must still lead to the held file just before the delete; the gap between this and the unlink is
                 # the one R833's removal accepts (there is no unlink by inode, and nothing in the app renames onto this name).
                 at = folder.lstat(name)
+                # The record's whole identity is compared with a stat by NAME, as it was taken (note_made) and as the list
+                # compares it: on Windows a stat by name and a stat of an open handle can disagree on the times (row 591,
+                # seen on windows-2025 runners), so the handle is matched to the name by device and file number only.
+                if not stat.S_ISREG(at.st_mode) or not stat.S_ISREG(held.st_mode) or _file_id(at) != tuple(got[0]):
+                    return {**out, "message": NOT_IDENTIFIED}
                 if (at.st_dev, at.st_ino) != (held.st_dev, held.st_ino):
                     return {**out, "message": NOT_IDENTIFIED}
                 before = _free_bytes(folder)
