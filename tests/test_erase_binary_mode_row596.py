@@ -1,7 +1,12 @@
 """Row 596 (lane F's Windows sweep, after #2528's connect._copy_fd): on Windows ``os.open`` opens in TEXT mode unless the flags carry
-``O_BINARY``, and the C runtime then writes every LF byte as CR LF, through ``os.write`` and through ``os.fdopen(fd, "wb")`` alike
-(the file object wraps the descriptor; it does not change its mode). An overwrite of random bytes through such a descriptor writes
-more than it counts and runs past the region it means to cover; a read collapses CR LF and stops at a Ctrl-Z byte.
+``O_BINARY``. Measured on windows-latest, CPython 3.13 (run 46670868285): ``os.write`` of 1,121 bytes holding 1,010 LF bytes RETURNED
+1,121 and put 2,131 on disk, every LF written as CR LF; ``os.read`` of that file returned 1,020 bytes, CR LF collapsed and stopped at a
+Ctrl-Z byte. ``os.fdopen(fd, "wb")`` wrote the bytes exactly: the file object sets the descriptor binary, so only the raw ``os.write``
+and ``os.read`` paths carry the hazard. An overwrite of random bytes through ``os.write`` on such a descriptor writes more than it
+counts and runs past the region it means to cover, and a header read through ``os.read`` is not the header. No such path runs on
+Windows today: the raw ``os.write``/``os.read`` sites are POSIX-only by an explicit guard, and the one opened site that does run
+there (the watcher's free-space scrub) writes through ``os.fdopen``. The flag is defence in depth, and the guard keeps a future
+Windows path from inheriting the hazard.
 
 Every regular file the erase, the panic wipe and the uninstall watcher open by descriptor carries ``O_BINARY`` (0, so nothing, off
 Windows). The guard reads the sources, so it holds on every platform; the Windows tests show the hazard and the fix on a real
@@ -85,16 +90,48 @@ def test_the_guard_sees_the_opens_it_is_about():
 
 @pytest.mark.skipif(os.name != "nt", reason="the C runtime's text mode exists only on Windows")
 @pytest.mark.parametrize("binary", [False, True])
-def test_on_windows_a_descriptor_writes_exactly_what_it_is_given_only_when_binary(tmp_path, binary):
-    """The hazard on a real descriptor, the watcher's own pattern (``os.open`` then ``os.fdopen(fd, "wb")``): without O_BINARY
-    each LF becomes CR LF; with it, the file holds exactly the bytes written."""
+def test_on_windows_os_write_puts_on_disk_exactly_what_it_counts_only_when_binary(tmp_path, binary):
+    """The held-file rewrite pattern (``os.open`` then ``os.write`` of random bytes): without O_BINARY the call reports
+    every byte written while each LF lands as CR LF, so the file grows past the region; with it, the file holds exactly the bytes."""
     data = b"\n" * 1000 + os.urandom(3000)
-    p = tmp_path / "scrub.bin"
+    p = tmp_path / "held.bin"
     fd = os.open(p, os.O_WRONLY | os.O_CREAT | os.O_EXCL | (os.O_BINARY if binary else 0))
-    with os.fdopen(fd, "wb", buffering=0) as f:
-        f.write(data)
+    try:
+        assert os.write(fd, data) == len(data)   # the count is the same either way: the hazard is silent
+    finally:
+        os.close(fd)
     got = p.read_bytes()
     if binary:
         assert got == data
     else:
         assert len(got) == len(data) + data.count(b"\n"), "text mode: every LF written as CR LF"
+
+
+@pytest.mark.skipif(os.name != "nt", reason="the C runtime's text mode exists only on Windows")
+@pytest.mark.parametrize("binary", [False, True])
+def test_on_windows_os_read_returns_the_bytes_on_disk_only_when_binary(tmp_path, binary):
+    """A header read (the watcher reads 16 bytes to bind the evidence): without O_BINARY CR LF collapses and a Ctrl-Z byte ends it."""
+    data = b"SQLite\r\nfo\x1armat 3\x00" + os.urandom(64)
+    p = tmp_path / "head.db"
+    p.write_bytes(data)
+    fd = os.open(p, os.O_RDONLY | (os.O_BINARY if binary else 0))
+    try:
+        got = os.read(fd, len(data))
+    finally:
+        os.close(fd)
+    if binary:
+        assert got == data
+    else:
+        assert got == b"SQLite\nfo", "text mode: CR LF collapsed, Ctrl-Z ends the read"
+
+
+@pytest.mark.skipif(os.name != "nt", reason="the C runtime's text mode exists only on Windows")
+def test_on_windows_a_file_object_is_binary_whatever_the_descriptor(tmp_path):
+    """Measured, so the guard's reason stays honest: ``os.fdopen(fd, "wb")`` writes exactly even without O_BINARY. The free-space
+    scrub writes this way, so its O_BINARY is consistency, not a fix; the ``os.write``/``os.read`` sites above are the fix."""
+    data = b"\n" * 1000 + os.urandom(3000)
+    p = tmp_path / "scrub.bin"
+    fd = os.open(p, os.O_WRONLY | os.O_CREAT | os.O_EXCL)
+    with os.fdopen(fd, "wb", buffering=0) as f:
+        f.write(data)
+    assert p.read_bytes() == data

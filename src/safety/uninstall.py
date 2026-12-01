@@ -959,7 +959,7 @@ elif wd and os.path.isdir(wd):
                 for i in range(passes):
                     fp = os.path.join(sd, "scrub_%d.bin" % i)
                     try:
-                        # row 596: binary, or Windows writes each LF of the random fill as CR LF (more written than counted)
+                        # row 596: binary like every descriptor here (fdopen 'wb' is binary anyway; a raw os.write would turn LF into CR LF)
                         fd = open_at(fp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
                                      | getattr(os, "O_BINARY", 0))
                         with os.fdopen(fd, "wb", buffering=0) as f:
