@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 
 from src.database import at_rest_state
-from src.database.connect import connect, have_driver
+from src.database.connect import connect, have_driver, read_at
 from src.safety import crypto_erase
 from tests.os_scope import scope_os
 
@@ -51,7 +51,7 @@ class _Kept:
         self.before = path.read_bytes()
 
     def read(self) -> bytes:
-        return os.pread(self.fd, len(self.before), 0)
+        return read_at(self.fd, len(self.before), 0)
 
     def close(self) -> None:
         os.close(self.fd)

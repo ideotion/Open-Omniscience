@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 
 from src.database import at_rest_state
-from src.database.connect import connect, have_driver
+from src.database.connect import connect, have_driver, read_at
 from src.safety import crypto_erase
 
 _PW = "row-402-r826-segment-test-passphrase"
@@ -84,7 +84,7 @@ def test_a_keyed_segment_is_named_and_an_erase_then_destroys_only_its_page_one(d
     before = seg.read_bytes()
     try:
         report = crypto_erase.quick_crypto_erase(confirm=True, data_dir=data)
-        after = os.pread(fd, len(before), 0)
+        after = read_at(fd, len(before), 0)
     finally:
         os.close(fd)
     assert report["corpus_segments"]["destroyed"] == 1 and report["corpus_segments"]["overwritten"] == 0

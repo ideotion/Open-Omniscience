@@ -12,7 +12,7 @@ import pytest
 
 from src.database import at_rest_state
 from src.database import connect as connect_module
-from src.database.connect import connect, have_driver
+from src.database.connect import connect, have_driver, read_at
 from src.safety import crypto_erase
 from tests.os_scope import scope_os
 
@@ -55,7 +55,7 @@ class _Kept:
         self.fd = os.open(path, os.O_RDONLY)
 
     def read(self) -> bytes:
-        return os.pread(self.fd, os.fstat(self.fd).st_size, 0)
+        return read_at(self.fd, os.fstat(self.fd).st_size, 0)
 
     def __del__(self) -> None:
         with contextlib.suppress(OSError):

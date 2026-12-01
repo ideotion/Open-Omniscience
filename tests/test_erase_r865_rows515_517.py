@@ -18,6 +18,7 @@ from pathlib import Path
 
 import pytest
 
+from src.database.connect import read_at
 from tests._watcher_script import watcher_file
 
 posix_only = pytest.mark.skipif(os.name != "posix", reason="links, FIFOs and hard links (POSIX)")
@@ -112,7 +113,7 @@ def test_a_plaintext_store_is_rewritten_past_its_first_page(tmp_path):
     fd = os.open(db, os.O_RDONLY)
     try:
         text = _watch(tmp_path, {"wipe_data_dir": str(data), "main_db_name": db.name})
-        after = os.pread(fd, len(body), 0)
+        after = read_at(fd, len(body), 0)
     finally:
         os.close(fd)
     assert b"secret-article-text" not in after, "every page rewritten, not only the first"

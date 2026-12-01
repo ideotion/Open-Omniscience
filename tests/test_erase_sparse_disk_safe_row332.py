@@ -30,7 +30,7 @@ from pathlib import Path
 
 import pytest
 
-from src.database.connect import have_driver
+from src.database.connect import have_driver, read_at
 from src.safety import crypto_erase
 from tests._watcher_script import watcher_file
 
@@ -82,7 +82,7 @@ def test_a_sparse_file_s_data_is_overwritten_and_its_hole_never_filled(tmp_path)
     try:
         blocks = os.fstat(fd).st_blocks
         assert crypto_erase._overwrite(blob, keyed=False) is True
-        assert os.pread(fd, MiB, 0) != head and os.pread(fd, MiB, MiB + _HOLE) != tail
+        assert read_at(fd, MiB, 0) != head and read_at(fd, MiB, MiB + _HOLE) != tail
         assert os.fstat(fd).st_blocks <= blocks + 64  # (e): nothing grew beyond what it held (64 blocks of slack for metadata)
         assert _regions_kept(fd)
     finally:
@@ -352,7 +352,7 @@ def test_on_a_full_disk_a_capped_rewrite_still_writes_the_first_page(tmp_path, m
     fd = _held(blob)
     try:
         assert crypto_erase._overwrite(blob, keyed=False) is False  # stopped: partially overwritten, never True
-        after = os.pread(fd, 2 * MiB, 0)
+        after = read_at(fd, 2 * MiB, 0)
     finally:
         os.close(fd)
     assert after[:4096] != body[:4096] and after[4096:] == body[4096:]
@@ -372,7 +372,7 @@ def test_a_held_segment_body_stays_held_to_the_reserve_in_the_closing_pass(tmp_p
     probe = os.open(blob, os.O_RDONLY)
     try:
         crypto_erase.rescrub_held(close=True, generation=generation, settle=False)
-        after = os.pread(probe, 2 * MiB, 0)
+        after = read_at(probe, 2 * MiB, 0)
     finally:
         os.close(probe)
     assert after[:4096] != body[:4096] and after[4096:] == body[4096:]  # page 1 only: the body kept the reserve
@@ -523,7 +523,7 @@ def test_a_plaintext_store_s_log_is_written_whole_in_the_late_rewrite_on_a_full_
     rec = {"state": None, "reason": None, "_held": held}
     try:
         crypto_erase._rewrite_plain(rec, may_write=True)
-        body, log = os.pread(fds[0], 2 * MiB, 0), os.pread(fds[1], 2 * MiB, 0)
+        body, log = read_at(fds[0], 2 * MiB, 0), read_at(fds[1], 2 * MiB, 0)
     finally:
         for fd in fds:
             os.close(fd)

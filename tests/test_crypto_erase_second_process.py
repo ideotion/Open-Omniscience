@@ -27,7 +27,7 @@ from pathlib import Path
 
 import pytest
 
-from src.database.connect import have_driver
+from src.database.connect import have_driver, read_at
 
 pytestmark = [
     pytest.mark.skipif(not have_driver(), reason="sqlcipher3 not installed"),
@@ -103,7 +103,7 @@ def _store(tmp_path: Path, *, hold: bool = True) -> tuple[Path, bytes]:
     # Read with os.pread on a descriptor no SQLite connection of this process shares (nothing of this process holds the store).
     fd = os.open(db, os.O_RDONLY)
     try:
-        salt = os.pread(fd, 16, 0)
+        salt = read_at(fd, 16, 0)
     finally:
         os.close(fd)
     return data, salt

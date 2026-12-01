@@ -21,6 +21,7 @@ from pathlib import Path
 import pytest
 
 from src.api import _panic_precheck
+from src.database.connect import read_at
 from src.safety import crypto_erase, data_volume
 
 WITNESS = b"R815-WITNESS-ROW-" * 64
@@ -367,7 +368,7 @@ def _store_with_log(tmp_path: Path) -> tuple[Path, Path, int, bytes]:
 
 def _read_fd(fd: int) -> bytes:
     try:
-        return os.pread(fd, os.fstat(fd).st_size, 0)
+        return read_at(fd, os.fstat(fd).st_size, 0)
     finally:
         os.close(fd)
 

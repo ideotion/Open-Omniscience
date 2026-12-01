@@ -20,6 +20,7 @@ from pathlib import Path
 
 import pytest
 
+from src.database.connect import read_at
 from src.safety import crypto_erase
 from tests.os_scope import scope_os
 
@@ -207,7 +208,7 @@ def test_another_name_of_a_refused_copy_is_still_rewritten(tmp_path):
     fd = os.open(other, os.O_RDONLY)
     try:
         crypto_erase.quick_crypto_erase(confirm=True, data_dir=data)
-        body = os.pread(fd, 30000, 0)
+        body = read_at(fd, 30000, 0)
     finally:
         os.close(fd)
     assert b"PLAINTEXTSECRET" not in body

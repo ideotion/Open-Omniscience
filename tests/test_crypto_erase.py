@@ -34,6 +34,7 @@ from src.database.connect import (
     get_passphrase,
     have_driver,
     is_encrypted_file,
+    read_at,
     set_passphrase,
 )
 from src.safety import crypto_erase
@@ -192,7 +193,7 @@ class _Kept:
         self.name = "kept-" + p.name
 
     def read_bytes(self) -> bytes:
-        return os.pread(self.fd, os.fstat(self.fd).st_size, 0)
+        return read_at(self.fd, os.fstat(self.fd).st_size, 0)
 
     def __del__(self) -> None:
         with contextlib.suppress(OSError):
@@ -701,7 +702,7 @@ def test_copies_beside_a_corpus_kept_outside_the_data_folder_are_destroyed(tmp_p
 
     for p in (salvage, damaged, sidecar, plain):
         assert not p.exists(), p
-    after = {p: os.pread(fd, n, 0) for p, (fd, n) in kept.items()}
+    after = {p: read_at(fd, n, 0) for p, (fd, n) in kept.items()}
     for fd, _n in kept.values():
         os.close(fd)
     for p in (salvage, damaged):
@@ -758,7 +759,7 @@ def test_an_encrypted_looking_copy_with_no_record_is_rewritten_in_full(tmp_path,
     before = snap.read_bytes()
     try:
         report = crypto_erase.quick_crypto_erase(confirm=True, data_dir=tmp_path)
-        after = os.pread(keep, len(before), 0)
+        after = read_at(keep, len(before), 0)
     finally:
         os.close(keep)
     assert report["copies_overwritten"] == {"pre-restore": 1} and not report["copies_destroyed"]
@@ -862,7 +863,7 @@ def test_a_damaged_copy_of_a_plaintext_store_is_rewritten_whole(tmp_path):
     size = damaged.stat().st_size
     try:
         report = crypto_erase.quick_crypto_erase(confirm=True, data_dir=folder)
-        after = os.pread(kept, size, 0)
+        after = read_at(kept, size, 0)
     finally:
         os.close(kept)
     assert report["encrypted_corpus"] is False
@@ -1096,8 +1097,8 @@ def test_in_a_shared_folder_every_copy_of_the_salt_and_every_key_of_the_app_s_is
 
         try:
             report = crypto_erase.quick_crypto_erase(confirm=True, data_dir=shared)
-            salvage_after = os.pread(salvage_fd, salvage_size, 0)
-            key_after = os.pread(key_fd, key_size, 0)
+            salvage_after = read_at(salvage_fd, salvage_size, 0)
+            key_after = read_at(key_fd, key_size, 0)
         finally:
             os.close(salvage_fd)
             os.close(key_fd)

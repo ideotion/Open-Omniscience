@@ -19,7 +19,7 @@ from pathlib import Path
 import pytest
 
 from src.database import at_rest_state
-from src.database.connect import connect, have_driver
+from src.database.connect import connect, have_driver, read_at
 from src.safety import crypto_erase
 from tests._watcher_script import watcher_file
 
@@ -205,7 +205,7 @@ def test_an_own_key_with_a_second_name_in_its_pending_folder_is_overwritten_thro
     fd = os.open(key, os.O_RDONLY)  # the inode itself, whichever name the erase writes it through
     try:
         report = _erase(data)
-        assert os.pread(fd, 64, 0) != b"K" * 64, "overwritten"
+        assert read_at(fd, 64, 0) != b"K" * 64, "overwritten"
     finally:
         os.close(fd)
     assert not (data / "keys").exists()
@@ -239,8 +239,8 @@ def test_the_verify_read_is_on_the_descriptor_that_is_then_written(tmp_path, mon
     try:
         _erase(data)
         assert swapped, "the verification ran"
-        assert os.pread(held, 64, 0) != b"K" * 64, "the file verified is the file written"
-        assert os.pread(swapped[0], 64, 0) == b"S" * 64, "the file swapped in is never written"
+        assert read_at(held, 64, 0) != b"K" * 64, "the file verified is the file written"
+        assert read_at(swapped[0], 64, 0) == b"S" * 64, "the file swapped in is never written"
     finally:
         os.close(held)
         for f in swapped:
@@ -474,7 +474,7 @@ def test_the_watcher_overwrites_the_app_s_store_whatever_its_other_name_and_a_ve
     fd = os.open(key, os.O_RDONLY)
     try:
         log = _run_watcher(tmp_path, data)
-        assert os.pread(fd, 64, 0) != b"K" * 64, "the app's own key (every name in keys): overwritten"
+        assert read_at(fd, 64, 0) != b"K" * 64, "the app's own key (every name in keys): overwritten"
     finally:
         os.close(fd)
     assert s2.read_bytes()[:4096] != b"S" * 4096
