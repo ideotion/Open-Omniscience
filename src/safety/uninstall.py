@@ -1635,8 +1635,9 @@ _COMMAND_LINE_MAX = 32767
 
 
 def _command_line_length(argv: list[str]) -> int:
-    """An upper bound of the command line Windows builds from ``argv`` (list2cmdline quotes and escapes each argument)."""
-    return len(subprocess.list2cmdline(argv))
+    """An upper bound of the command line Windows builds from ``argv`` (list2cmdline quotes and escapes each argument), counted
+    as Windows counts it: in UTF-16 code units, so a character outside the BMP in a path counts twice."""
+    return len(subprocess.list2cmdline(argv).encode("utf-16-le", "surrogatepass")) // 2
 
 
 def _write_watcher_script() -> Path:
@@ -1698,9 +1699,13 @@ def _default_spawn(plan: dict, server_pid: int) -> None:
     from src.llm.model_store import child_env
 
     python = _watcher_python(plan)
-    script = _write_watcher_script()
-    argv = [python, "-I", str(script), str(server_pid), json.dumps(payload)]
     try:
+        script = _write_watcher_script()
+    except OSError:
+        # the temp folder full, read-only or missing: said without its path (R734/R736), and nothing was started or latched
+        raise RuntimeError("the uninstall watcher cannot be started: its file could not be written to the temporary folder") from None
+    try:
+        argv = [python, "-I", str(script), str(server_pid), json.dumps(payload)]
         if _command_line_length(argv) >= _COMMAND_LINE_MAX:
             # Row 587: refused before anything starts, on every platform, never a spawn that fails on Windows alone
             raise RuntimeError("the uninstall watcher cannot be started: its command line is longer than Windows allows")

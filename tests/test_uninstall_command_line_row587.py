@@ -96,7 +96,7 @@ def test_an_interpreter_that_cannot_start_leaves_no_file_and_the_uninstall_fails
     monkeypatch.setattr(U, "plan_uninstall", lambda *a, **k: {**_plan(tmp_path, False), "removable": True, "mode": "secure",
                                                              "wipe_data_dir": None})
     armed: list = []
-    with pytest.raises(OSError):
+    with pytest.raises(OSError):  # the interpreter's own failure (the write succeeded)
         U.request_uninstall(confirm=True, wipe_data=True, _arm_shutdown=lambda: armed.append(1))
     assert armed == [] and made and not made[0].parent.exists()
 
@@ -127,13 +127,46 @@ def test_an_uninstall_really_starts_its_watcher_which_removes_its_own_file_first
     assert U.WATCHER_SCRIPT_NAME not in text and U.WATCHER_DIR_PREFIX not in text, "never named in the log"
 
 
-def test_a_watcher_started_another_way_removes_nothing_of_its_own(tmp_path):
-    """The tests (and any caller) that run the source with ``-c`` or from another file name: the self-removal never fires."""
-    other = tmp_path / ".oo-uninstall-x" / "something_else.py"
-    other.parent.mkdir()
-    other.write_text("pass\n", encoding="utf-8")
+def _run_head_from(script: Path) -> subprocess.CompletedProcess:
     src = U._WATCHER_SRC
-    head = src[: src.index("pid = int(sys.argv[1])")]
-    r = subprocess.run([sys.executable, "-I", "-c", head + "print('ok')\n", "1", "{}"],  # noqa: S603 - fixed argv
-                       capture_output=True, timeout=60, cwd=other.parent)
-    assert r.returncode == 0 and b"ok" in r.stdout and other.exists()
+    script.write_text(src[: src.index("pid = int(sys.argv[1])")] + "print('ok')\n", encoding="utf-8")
+    return subprocess.run([sys.executable, "-I", str(script), "1", "{}"],  # noqa: S603 - fixed argv
+                          capture_output=True, timeout=60)
+
+
+@pytest.mark.parametrize("folder, name", [("plain-folder", U.WATCHER_SCRIPT_NAME), (U.WATCHER_DIR_PREFIX + "x", "other_name.py")])
+def test_a_watcher_started_from_any_other_file_removes_nothing_of_its_own(tmp_path, folder, name):
+    """MUTATION TARGET: the guard (both the file's name and its folder's prefix) dropped or halved: the file would go."""
+    script = tmp_path / folder / name
+    script.parent.mkdir()
+    r = _run_head_from(script)
+    assert r.returncode == 0 and b"ok" in r.stdout and script.exists() and script.parent.exists()
+
+
+def test_a_watcher_started_from_its_own_file_removes_it_and_its_folder(tmp_path):
+    script = tmp_path / (U.WATCHER_DIR_PREFIX + "x") / U.WATCHER_SCRIPT_NAME
+    script.parent.mkdir()
+    r = _run_head_from(script)
+    assert r.returncode == 0 and b"ok" in r.stdout and not script.parent.exists()
+
+
+def test_a_watcher_run_with_dash_c_removes_nothing(tmp_path):
+    src = U._WATCHER_SRC
+    r = subprocess.run([sys.executable, "-I", "-c", src[: src.index("pid = int(sys.argv[1])")] + "print('ok')\n", "1", "{}"],  # noqa: S603
+                       capture_output=True, timeout=60, cwd=tmp_path)
+    assert r.returncode == 0 and b"ok" in r.stdout
+
+
+def test_a_temporary_folder_that_cannot_be_written_fails_without_naming_it(tmp_path, monkeypatch):
+    started: list = []
+    monkeypatch.setattr(U.subprocess, "Popen", lambda *a, **k: started.append(a))
+    monkeypatch.setattr(U, "_watcher_python", lambda plan: sys.executable)
+    secret_dir = tmp_path / "private-name-xyz"
+    monkeypatch.setattr(U.tempfile, "mkdtemp", lambda **k: (_ for _ in ()).throw(OSError(28, "No space left", str(secret_dir))))
+    with pytest.raises(RuntimeError) as e:
+        U._default_spawn(_plan(tmp_path, False), 4242)
+    assert "private-name-xyz" not in str(e.value) and e.value.__cause__ is None and started == []
+
+
+def test_the_length_is_counted_in_utf16_units():
+    assert U._command_line_length(["a\U0001F600b"]) == 4
