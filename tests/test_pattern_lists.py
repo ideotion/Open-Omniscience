@@ -163,6 +163,6 @@ def test_no_item_frame_carries_a_verdict_word():
 @pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
 def test_the_renderers_run_as_real_code():
     proc = subprocess.run(["node", str(Path(__file__).with_name("pattern_lists_node_test.js"))],
-                          capture_output=True, text=True, timeout=60)
+                          capture_output=True, text=True, encoding="utf-8", timeout=60)
     assert proc.returncode == 0, proc.stdout + proc.stderr
     assert "checks passed" in proc.stdout

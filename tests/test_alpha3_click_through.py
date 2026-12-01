@@ -73,7 +73,7 @@ def test_the_front_end_fixes_hold_when_run():
     proc = subprocess.run(
         ["node", str(_ROOT / "tests" / "alpha3_click_through_node_test.js")],
         capture_output=True,
-        text=True,
+        text=True, encoding="utf-8",
         timeout=60,
     )
     assert proc.returncode == 0, proc.stdout + proc.stderr

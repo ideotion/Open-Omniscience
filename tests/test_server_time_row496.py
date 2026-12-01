@@ -26,7 +26,7 @@ ROOT = Path(__file__).resolve().parents[1]
 def test_the_time_helpers_run_as_real_code(tz):
     env = dict(os.environ, TZ=tz)
     proc = subprocess.run(
-        ["node", str(ROOT / "tests" / "server_time_node_test.js")], capture_output=True, text=True, check=False, env=env
+        ["node", str(ROOT / "tests" / "server_time_node_test.js")], capture_output=True, text=True, encoding="utf-8", check=False, env=env
     )
     assert proc.returncode == 0, proc.stdout + proc.stderr
 

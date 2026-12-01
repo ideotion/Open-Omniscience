@@ -23,7 +23,7 @@ def test_osmpbf_parser_decodes_a_fixture():
     r = subprocess.run(
         ["node", str(test_js)],
         capture_output=True,
-        text=True,
+        text=True, encoding="utf-8",
         timeout=60,
         cwd=str(_ROOT),
     )

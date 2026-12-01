@@ -137,7 +137,7 @@ def test_the_legend_names_the_projection_and_offers_no_toggle():
 def test_the_node_suite_executes_the_real_seam():
     proc = subprocess.run(
         ["node", str(_ROOT / "tests" / "map_projection_node_test.js")],
-        capture_output=True, text=True, timeout=180, check=False,
+        capture_output=True, text=True, encoding="utf-8", timeout=180, check=False,
     )
     assert proc.returncode == 0, f"{proc.stdout}\n{proc.stderr}"
     assert "14 passed" in proc.stdout, proc.stdout

@@ -123,7 +123,7 @@ def _run_canvas_harness() -> dict:
     try:
         proc = subprocess.run(
             ["node", script, str(_OOSKY)],
-            capture_output=True, text=True, cwd=str(_ROOT), check=False,
+            capture_output=True, text=True, encoding="utf-8", cwd=str(_ROOT), check=False,
         )
         assert proc.returncode == 0, (
             f"the drawSky harness crashed:\nstdout:\n{proc.stdout}\nstderr:\n{proc.stderr}"
@@ -203,7 +203,7 @@ def test_oosky_node_suite_still_passes() -> None:
     """
     proc = subprocess.run(
         ["node", str(_ROOT / "tests" / "oosky_node_test.js")],
-        capture_output=True, text=True, cwd=str(_ROOT), check=False,
+        capture_output=True, text=True, encoding="utf-8", cwd=str(_ROOT), check=False,
     )
     assert proc.returncode == 0, f"oosky_node_test.js failed:\n{proc.stdout}\n{proc.stderr}"
 

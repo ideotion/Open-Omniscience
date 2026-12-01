@@ -37,7 +37,7 @@ def _node() -> list[str]:
     proc = subprocess.run(
         ["node", str(ROOT / "tests" / "raw_constants_row322_node_test.js")],
         capture_output=True,
-        text=True,
+        text=True, encoding="utf-8",
         check=False,
     )
     assert proc.returncode == 0, proc.stdout + proc.stderr

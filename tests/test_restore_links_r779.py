@@ -223,7 +223,7 @@ def test_the_page_says_it_as_real_code():
     if not node:
         pytest.skip("node is not installed")
     r = subprocess.run([node, str(ROOT / "tests" / "restore_links_r779_node_test.js")],
-                       capture_output=True, text=True, timeout=120)
+                       capture_output=True, text=True, encoding="utf-8", timeout=120)
     assert r.returncode == 0, r.stdout + r.stderr
 
 

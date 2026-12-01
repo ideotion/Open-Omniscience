@@ -239,6 +239,10 @@ def test_an_erase_reads_the_markers_as_the_apps_own_and_leaves_none(tmp_path, mo
     keys = data / "keys"
     assert {f"{w}_ed25519.pem{SUFFIX}" for w in ("custody", "annotations", "evidence")} <= set(os.listdir(keys))
     assert data_scope.keys_folder_state(keys) == "app"
+    import src.database.session as session
+
+    # Row 592: with no data_dir the erase names the store from the engine's DATABASE_URL, the suite's own: point it here.
+    monkeypatch.setattr(session, "DATABASE_URL", f"sqlite:///{(data / 'open_omniscience.db').as_posix()}")
     out = crypto_erase.quick_crypto_erase(confirm=True)
     assert out["keys_folder"] == "app" and out["folder_kept_foreign"] is False and out["kept_items"] == 0, out
     assert out["removed"] is True and not data.exists(), out  # nothing left, markers included

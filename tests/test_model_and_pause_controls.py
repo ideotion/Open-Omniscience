@@ -235,7 +235,7 @@ def test_the_backlog_resume_is_refused_under_an_exclusive_hold_and_starts_the_jo
 @pytest.mark.skipif(shutil.which("node") is None, reason="node not available")
 def test_the_ui_halves():
     r = subprocess.run(["node", str(_ROOT / "tests" / "model_and_pause_controls_node_test.js")],
-                       capture_output=True, text=True, timeout=60, cwd=str(_ROOT))
+                       capture_output=True, text=True, encoding="utf-8", timeout=60, cwd=str(_ROOT))
     assert r.returncode == 0, r.stdout + r.stderr
     assert "MODEL AND PAUSE CONTROLS OK" in r.stdout
 

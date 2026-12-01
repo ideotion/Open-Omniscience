@@ -402,7 +402,7 @@ def test_a_connection_waiting_longer_than_the_hold_allows_is_refused_by_name(dat
 def test_the_route_is_the_only_caller_of_start():
     root = Path(__file__).resolve().parents[1] / "src"
     callers = sorted(
-        str(p.relative_to(root)) for p in root.rglob("*.py")
+        p.relative_to(root).as_posix() for p in root.rglob("*.py")
         if re.search(r"\brebuild\.start\(|\bREBUILD_JOB\.start\(", p.read_text(encoding="utf-8"))
     )
     assert callers == ["api/database.py", "database/rebuild.py"], callers

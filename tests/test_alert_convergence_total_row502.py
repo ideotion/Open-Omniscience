@@ -92,6 +92,6 @@ def test_briefing_card_counts_the_total(session, monkeypatch, tmp_path):
 def test_strip_names_the_convergences_it_does_not_list():
     out = subprocess.run(  # noqa: S603
         ["node", str(_ROOT / "tests" / "alert_convergence_total_node_test.js")],  # noqa: S607
-        capture_output=True, text=True, timeout=60, check=False,
+        capture_output=True, text=True, encoding="utf-8", timeout=60, check=False,
     )
     assert out.returncode == 0, out.stdout + out.stderr

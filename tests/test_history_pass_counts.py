@@ -73,5 +73,5 @@ def test_every_phrase_the_page_uses_is_one_the_locale_test_knows():
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
 def test_the_node_suite_passes():
-    p = subprocess.run(["node", str(_ROOT / "tests" / "history_pass_counts_node_test.js")], capture_output=True, text=True, timeout=120, cwd=_ROOT)
+    p = subprocess.run(["node", str(_ROOT / "tests" / "history_pass_counts_node_test.js")], capture_output=True, text=True, encoding="utf-8", timeout=120, cwd=_ROOT)
     assert p.returncode == 0, p.stdout + p.stderr

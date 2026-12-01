@@ -29,7 +29,7 @@ def test_custody_late_line_node_suite() -> None:
     proc = subprocess.run(
         ["node", str(_ROOT / "tests" / "custody_late_line_node_test.js")],
         capture_output=True,
-        text=True,
+        text=True, encoding="utf-8",
         check=False,
     )
     assert proc.returncode == 0, proc.stdout + proc.stderr

@@ -661,6 +661,10 @@ def test_the_default_dir_crypto_erase_still_overwrites_when_forgetting_the_store
         raise RuntimeError("bookkeeping broke")
 
     monkeypatch.setattr(kv_store, "forget_stores", boom)
+    import src.database.session as session
+
+    # Row 592: with no data_dir the erase names the store from the engine's DATABASE_URL, the suite's own: point it here.
+    monkeypatch.setattr(session, "DATABASE_URL", f"sqlite:///{(tmp_path / 'open_omniscience.db').as_posix()}")
     report = quick_crypto_erase(confirm=True)  # data_dir=None: the default store (OO_DATA_DIR)
     assert not side.exists(), "the overwrite was skipped"
     assert report is not None

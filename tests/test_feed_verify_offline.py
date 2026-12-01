@@ -192,7 +192,7 @@ def test_the_check_button_in_node():
     proc = subprocess.run(
         ["node", str(_ROOT / "tests" / "feed_verify_offline_node_test.js")],  # noqa: S607
         capture_output=True,
-        text=True,
+        text=True, encoding="utf-8",
         check=False,
         timeout=120,
     )

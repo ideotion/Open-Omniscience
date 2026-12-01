@@ -456,7 +456,7 @@ def test_the_storage_renderers_node_suite():
     button quotes its arguments the way the XSS lesson requires."""
     proc = subprocess.run(
         ["node", str(_ROOT / "tests" / "lane_storage_node_test.js")],
-        capture_output=True, text=True, check=False,
+        capture_output=True, text=True, encoding="utf-8", check=False,
     )
     assert proc.returncode == 0, proc.stdout + proc.stderr
     assert "lane storage: all assertions passed" in proc.stdout

@@ -13,7 +13,7 @@ _ROOT = Path(__file__).resolve().parents[1]
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node not available")
 def test_the_log_notes_say_what_the_view_leaves_out():
-    r = subprocess.run(["node", str(_ROOT / "tests" / "vllm_log_notes_node_test.js")], capture_output=True, text=True, timeout=60, cwd=str(_ROOT))
+    r = subprocess.run(["node", str(_ROOT / "tests" / "vllm_log_notes_node_test.js")], capture_output=True, text=True, encoding="utf-8", timeout=60, cwd=str(_ROOT))
     assert r.returncode == 0, f"{r.stdout}\n{r.stderr}"
     assert "VLLM LOG NOTES OK" in r.stdout
 

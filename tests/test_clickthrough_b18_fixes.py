@@ -72,7 +72,7 @@ def _keyed_everywhere(keys, *, translated: bool = False) -> None:
 ])
 def test_the_behaviour_runs_as_real_code_under_node(suite):
     proc = subprocess.run(
-        ["node", str(_ROOT / "tests" / suite)], capture_output=True, text=True, check=False,
+        ["node", str(_ROOT / "tests" / suite)], capture_output=True, text=True, encoding="utf-8", check=False,
     )
     assert proc.returncode == 0, proc.stdout + proc.stderr
 

@@ -29,6 +29,7 @@ import pytest
 
 from src import paths
 from src.safety import crypto_erase
+from tests._watcher_script import watcher_file
 
 
 def _fill(data: Path) -> None:
@@ -207,10 +208,19 @@ def test_the_journal_lock_is_never_made_without_its_folder(tmp_path):
 
 
 def test_a_second_erase_in_the_process_never_makes_the_folder_again(tmp_path, monkeypatch):
+    from src.database.session import init_db
+
+    init_db()  # the suite's own store is there, so its survival at the end means something (row 592)
     data = tmp_path / "OOS data"
     _fill(data)
     monkeypatch.setenv("OO_DATA_DIR", str(data))
     monkeypatch.setattr(paths, "_memo", None)
+    import src.database.session as session
+
+    suite_db = Path(session.DATABASE_URL.removeprefix("sqlite:///"))
+    # Row 592: the default resolution names the store from the engine's DATABASE_URL, bound to the SUITE's own store at its first
+    # import; without this the second erase below erased the suite's database (unlinked on POSIX, page 1 left random on Windows).
+    monkeypatch.setattr(session, "DATABASE_URL", f"sqlite:///{(data / 'open_omniscience.db').as_posix()}")
     first = crypto_erase.quick_crypto_erase(confirm=True, data_dir=data)
     assert first["removed"] is True
     from src.api import unlock
@@ -219,6 +229,7 @@ def test_a_second_erase_in_the_process_never_makes_the_folder_again(tmp_path, mo
     second = crypto_erase.quick_crypto_erase(confirm=True)  # the default folder: the latched one, named, never made
     assert unlock and signing  # imported so the default resolution has what it needs
     assert second["removed"] is True and not data.exists(), second
+    assert suite_db.exists() and suite_db.read_bytes()[:16] == b"SQLite format 3\x00", "the suite's own store is never the default"
 
 
 def test_the_free_space_scrub_never_makes_the_erased_folder_again(tmp_path, monkeypatch):
@@ -319,7 +330,7 @@ def test_the_watcher_says_when_the_data_folder_is_there_again(tmp_path):
     dead.wait()
     env = {**os.environ, "HOME": str(tmp_path / "home"), "USERPROFILE": str(tmp_path / "home")}
     plan = {"wipe_data_dir": str(data), "audit_log": str(tmp_path / "audit.log")}
-    subprocess.run([sys.executable, "-c", _PRELUDE_BACK + _WATCHER_SRC, str(dead.pid), json.dumps(plan)], timeout=60, check=True,
+    subprocess.run([sys.executable, watcher_file(_PRELUDE_BACK + _WATCHER_SRC), str(dead.pid)], input=(json.dumps(plan) + "\n").encode("ascii"), timeout=60, check=True,
                    env=env)
     text = (tmp_path / "audit.log").read_text(encoding="utf-8")
     assert "existed again after the wipe had removed it" in text and "salt pages destroyed" not in text, text
@@ -743,7 +754,7 @@ def test_the_watcher_scrub_keeps_the_reserve_and_writes_in_a_private_folder(tmp_
     dead.wait()
     env = {**os.environ, "HOME": str(tmp_path / "home"), "USERPROFILE": str(tmp_path / "home")}
     plan = {"wipe_data_dir": str(data), "audit_log": str(tmp_path / "audit.log"), "passes": 1}
-    subprocess.run([sys.executable, "-c", _PRELUDE_DISK + _WATCHER_SRC, str(dead.pid), json.dumps(plan)], timeout=60, check=True,
+    subprocess.run([sys.executable, watcher_file(_PRELUDE_DISK + _WATCHER_SRC), str(dead.pid)], input=(json.dumps(plan) + "\n").encode("ascii"), timeout=60, check=True,
                    env=env)
     text = (tmp_path / "audit.log").read_text(encoding="utf-8")
     assert "free disk space overwritten: 1000 bytes" in text and "left unwritten" in text, text

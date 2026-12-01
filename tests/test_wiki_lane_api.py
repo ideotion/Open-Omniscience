@@ -289,7 +289,7 @@ def test_the_node_driver_runs_the_real_map_layer():
     proc = subprocess.run(
         ["node", str(root / "tests" / "wiki_map_layer_node_test.js")],
         capture_output=True,
-        text=True,
+        text=True, encoding="utf-8",
     )
     sys.stdout.write(proc.stdout)
     sys.stderr.write(proc.stderr)

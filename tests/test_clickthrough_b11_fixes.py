@@ -44,7 +44,7 @@ def _locales() -> dict[str, dict]:
 def test_the_behaviour_runs_as_real_code_under_node():
     proc = subprocess.run(
         ["node", str(_ROOT / "tests" / "clickthrough_b11_node_test.js")],
-        capture_output=True, text=True, check=False,
+        capture_output=True, text=True, encoding="utf-8", check=False,
     )
     assert proc.returncode == 0, proc.stdout + proc.stderr
     assert "all assertions passed" in proc.stdout
