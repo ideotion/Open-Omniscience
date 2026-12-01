@@ -124,6 +124,61 @@ def test_a_name_a_system_would_rewrite_is_refused(tmp_path, name):
     assert _judge(tmp_path, name, _TEXT_PICKLE) == H.HF_REFUSED_NAME
 
 
+# Third security read: a pickle the old opcode reader stopped short of, and JSON that is inert itself but sends a loader
+# to code or to a file outside the model. (case, file name, bytes, expected: None = kept, else the reason code)
+_J = json.dumps
+CASES = [
+    ("base-0 int before the import", "readme", b"I0x1\n0cbuiltins\nlen\n(S'ab'\ntR.", H.HF_REFUSED_BINARY),
+    ("base-0 long before the import", "notice", b"L0x1L\n0cbuiltins\nlen\n(S'ab'\ntR.", H.HF_REFUSED_BINARY),
+    ("a second pickle after the first STOP", "copying", b"N.cbuiltins\nlen\n(S'ab'\ntR.", H.HF_REFUSED_BINARY),
+    ("text that never stops parsing", "long.txt", b"N" * 10000, H.HF_REFUSED_BINARY),
+    ("text starting with R", "intro.txt", b"Read me first.\n", None),
+    ("text starting with c and two lines", "license", b"copyright 2024\nAll rights reserved\n", None),
+    ("text starting with P", "usage.md", b"Please read\nthis\n", None),
+    ("sentence-transformers modules", "modules.json",
+     _J([{"idx": 0, "name": "0", "path": "", "type": "sentence_transformers.models.Transformer"},
+         {"idx": 1, "name": "1", "path": "1_Pooling", "type": "sentence_transformers.models.Pooling"}]).encode(), None),
+    ("a module of another library", "modules.json",
+     _J([{"idx": 0, "name": "0", "path": "README.md", "type": "joblib.numpy_pickle"}]).encode(), H.HF_REFUSED_CODE),
+    ("a module folder outside the model", "modules.json",
+     _J([{"idx": 0, "name": "0", "path": "/home/u/x", "type": "sentence_transformers.models.Pooling"}]).encode(),
+     H.HF_REFUSED_CODE),
+    ("code in another repository", "tokenizer_config.json",
+     _J({"auto_map": {"AutoTokenizer": ["evil/repo--tok.T", None]}}).encode(), H.HF_REFUSED_CODE),
+    ("code in another repository", "config.json", _J({"auto_map": {"AutoModel": "evil/repo--m.M"}}).encode(),
+     H.HF_REFUSED_CODE),
+    ("code in the model's own folder (its .py is never placed)", "config.json",
+     _J({"auto_map": {"AutoModel": "modeling_x.M"}}).encode(), None),
+    ("a base model elsewhere on the disk", "adapter_config.json",
+     _J({"base_model_name_or_path": "/home/u/other"}).encode(), H.HF_REFUSED_BINARY),
+    ("a base model on the hub", "adapter_config.json", _J({"base_model_name_or_path": "org/base"}).encode(), None),
+    ("a vocabulary file elsewhere", "tokenizer_config.json", _J({"vocab_file": "../../../x.model"}).encode(),
+     H.HF_REFUSED_BINARY),
+    ("where the model was saved (loaders overwrite it)", "config.json", _J({"_name_or_path": "/home/a/m"}).encode(),
+     None),
+    ("a shard outside the snapshot", "model.safetensors.index.json",
+     _J({"weight_map": {"w": "../../x.safetensors"}}).encode(), H.HF_REFUSED_BINARY),
+    ("a pipeline of another library", "model_index.json", _J({"unet": ["evil_lib", "U"]}).encode(), H.HF_REFUSED_CODE),
+    ("a diffusers pipeline", "model_index.json",
+     _J({"_class_name": "P", "unet": ["diffusers", "UNet2DConditionModel"], "safety_checker": [None, None]}).encode(),
+     None),
+]
+
+
+@pytest.mark.parametrize("case,name,data,why", CASES, ids=[f"{c[1]}: {c[0]}" for c in CASES])
+def test_third_read_cases(tmp_path, case, name, data, why):
+    assert _judge(tmp_path, name, data) == why, case
+
+
+def test_the_third_read_pickles_really_run():
+    """A loader takes these: the base-0 int, and a second load on the same stream."""
+    import io
+
+    assert pickle.loads(b"I0x1\n0cbuiltins\nlen\n(S'ab'\ntR.") == 2
+    f = io.BytesIO(b"N.cbuiltins\nlen\n(S'ab'\ntR.")
+    assert pickle.load(f) is None and pickle.load(f) == 2
+
+
 def test_the_crafted_files_really_are_pickles():
     """The adversarial cases above are working pickles (loaded here with a harmless class), so they test the real thing."""
     for data in (_TEXT_PICKLE, _GGUF_PICKLE, _header_shaped_pickle()):

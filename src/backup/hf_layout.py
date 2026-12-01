@@ -59,7 +59,7 @@ _CODE_EXTS = frozenset({".py", ".pyc", ".pyo", ".pyd", ".so", ".dll", ".dylib", 
 _TEXT_EXTS = frozenset({".txt", ".md", ".jinja"})
 _TEXT_NAMES = frozenset({".gitattributes", "license", "notice", "readme", "copying"})  # exactly these names
 _JSON_MAX = 64 * 1024 * 1024  # a real tokenizer.json is tens of MB
-_TEXT_MAX = 64 * 1024 * 1024
+_TEXT_MAX = 16 * 1024 * 1024  # a real vocab.txt or merges.txt is about 1 MB
 _SAFETENSORS_MAX_HEADER = 64 * 1024 * 1024
 _CHUNK = 1024 * 1024
 
@@ -83,27 +83,80 @@ def _utf8_text(data: bytes) -> str | None:
         return None
 
 
-_PICKLE_CALLS = frozenset({"GLOBAL", "STACK_GLOBAL", "REDUCE", "INST", "OBJ", "NEWOBJ", "NEWOBJ_EX", "BUILD", "EXT1", "EXT2",
-                           "EXT4"})
+#: The opcodes that import or look up something callable. Nothing in a pickle can call anything unless one of these
+#: ran first (REDUCE, BUILD, OBJ and NEWOBJ only call what one of them put on the stack), so a load that never reaches
+#: one runs no code; text that happens to start with ``R`` (REDUCE on an empty stack) is not refused for it.
+_PICKLE_SOURCES = frozenset({"GLOBAL", "INST", "STACK_GLOBAL", "EXT1", "EXT2", "EXT4"})
+
+
+#: Real text stops parsing as pickle opcodes within a few bytes; a file that keeps parsing this long is refused unread.
+_PICKLE_SCAN_OPS = 4096
+
+
+def _int_base0(line: bytes, long: bool) -> bool:
+    """Whether the unpickler would accept ``line`` (an ``I``/``L`` argument): it reads it with ``int(x, 0)``, which
+    takes ``0x``/``0o``/``0b`` and underscores that :mod:`pickletools` refuses."""
+    s = line[:-1] if long and line.endswith(b"L") else line
+    if not long and s in (b"00", b"01"):
+        return True
+    try:
+        int(s, 0)
+    except ValueError:
+        return False
+    return True
 
 
 def _is_pickle_stream(data: bytes) -> bool:
-    """Whether ``data`` begins with a complete pickle program that imports or calls something (read with
-    :mod:`pickletools`, never run). A protocol-0 pickle is plain ASCII, so a text name alone would not refuse it; a
-    README that happens to start ``1.`` is a complete pickle too, but one that calls nothing, so it is kept."""
+    """Whether a pickle loader reading ``data`` from its first byte -- once, or again and again as a loader that reads
+    several pickles in a row does -- would reach an opcode that imports something callable (read, never run).
+
+    Each opcode is read as the unpickler reads it, not as :mod:`pickletools` does (an ``I``/``L`` argument the
+    unpickler takes in base 0 would stop :func:`pickletools.genops` early); a global's names must be importable
+    names, since anything else stops the load before it runs. Text that keeps parsing as opcodes past
+    ``_PICKLE_SCAN_OPS`` is treated as a pickle: no real text does."""
     import io
     import pickletools
 
-    calls = False
-    try:
-        for op, _arg, _pos in pickletools.genops(io.BytesIO(data)):
-            if op.name in _PICKLE_CALLS:
-                calls = True
+    code2op = {op.code: op for op in pickletools.opcodes}
+    ident = _ident_re()
+    stream = io.BytesIO(data)
+    ops = 0
+    while stream.tell() < len(data):
+        while True:  # one pickle
+            c = stream.read(1)
+            if not c:
+                return False
+            op = code2op.get(c.decode("latin-1"))
+            if op is None:
+                return False
+            ops += 1
+            if ops > _PICKLE_SCAN_OPS:
+                return True
+            if op.name in ("INT", "LONG"):
+                line = stream.readline()
+                if not line.endswith(b"\n") or not _int_base0(line[:-1], op.name == "LONG"):
+                    return False
+                continue
+            if op.name in ("GLOBAL", "INST"):
+                mod, name = stream.readline(), stream.readline()
+                return bool(mod.endswith(b"\n") and name.endswith(b"\n") and ident.fullmatch(mod[:-1])
+                            and ident.fullmatch(name[:-1]))
+            if op.name in _PICKLE_SOURCES:
+                return True
+            if op.arg is not None:
+                try:
+                    op.arg.reader(stream)
+                except Exception:  # noqa: BLE001 - the loader stops here too
+                    return False
             if op.name == "STOP":
-                return calls
-    except Exception:  # noqa: BLE001 - not a pickle program
-        return False
+                break
     return False
+
+
+def _ident_re():  # noqa: ANN202
+    import re
+
+    return re.compile(rb"[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*")
 
 
 def _safetensors_ok(fh, size: int) -> bool:  # noqa: ANN001
@@ -138,6 +191,66 @@ def _safetensors_ok(fh, size: int) -> bool:  # noqa: ANN001
 def _gguf_ok(fh) -> bool:  # noqa: ANN001
     head = fh.read(8)
     return len(head) == 8 and head[:4] == b"GGUF" and int.from_bytes(head[4:8], "little") in (1, 2, 3)
+
+
+#: Keys whose value names another file or folder a loader then opens (``vocab_file``, ``base_model_name_or_path``,
+#: ``cache_dir`` ...). ``_name_or_path`` is left out: it records where the model was saved and loaders overwrite it.
+_PATH_KEY_SUFFIXES = ("_file", "_path", "_dir", "name_or_path")
+_DIFFUSERS_LIBRARIES = frozenset({"diffusers", "transformers"})
+
+
+def _plain_rel(v: str) -> bool:
+    """A relative path that stays inside the folder it is read from: no root, drive, home, ``..`` or backslash."""
+    if not v or v.startswith(("/", "~")) or "\\" in v or ":" in v:
+        return False
+    return all(x not in ("", ".", "..") for x in v.split("/"))
+
+
+def _json_redirect_refusal(base: str, doc) -> str | None:  # noqa: ANN001
+    """Row 607: JSON that is inert by itself but makes a loader run code or open a file outside the model's folder.
+
+    * ``modules.json`` (sentence-transformers) names, per module, a class to import and a folder to load it from:
+      only ``sentence_transformers.`` classes and relative folders inside the model are kept, since any other class
+      is imported and its own ``load`` (``joblib``, ``torch.load`` ...) is called on that folder.
+    * ``auto_map`` / ``custom_pipeline`` naming code in another repository (``org/repo--module.Class``).
+    * ``model_index.json`` naming a library other than diffusers or transformers.
+    * A path-valued key (see ``_PATH_KEY_SUFFIXES``) holding an absolute path or one that climbs out (``..``)."""
+    if base == "modules.json":
+        if not isinstance(doc, list):
+            return HF_REFUSED_CODE
+        for m in doc:
+            if not isinstance(m, dict):
+                return HF_REFUSED_CODE
+            typ, path = m.get("type"), m.get("path", "")
+            if not isinstance(typ, str) or not typ.startswith("sentence_transformers."):
+                return HF_REFUSED_CODE
+            if not isinstance(path, str) or (path and not _plain_rel(path)):
+                return HF_REFUSED_CODE
+    if base == "model_index.json" and isinstance(doc, dict):
+        for v in doc.values():
+            if isinstance(v, list) and v and v[0] is not None and v[0] not in _DIFFUSERS_LIBRARIES:
+                return HF_REFUSED_CODE
+    stack = [doc]
+    while stack:
+        node = stack.pop()
+        if isinstance(node, list):
+            stack.extend(node)
+            continue
+        if not isinstance(node, dict):
+            continue
+        for k, v in node.items():
+            if k in ("auto_map", "custom_pipeline"):
+                vals = v.values() if isinstance(v, dict) else (v if isinstance(v, list) else [v])
+                flat: list = []
+                for x in vals:
+                    flat.extend(x if isinstance(x, list) else [x])
+                if any(not isinstance(x, (str, type(None))) or (isinstance(x, str) and ("--" in x or "/" in x)) for x in flat):
+                    return HF_REFUSED_CODE
+            elif (isinstance(k, str) and k != "_name_or_path" and k.endswith(_PATH_KEY_SUFFIXES) and isinstance(v, str)
+                  and v and not _plain_rel(v) and ("/" in v or "\\" in v or v.startswith("~") or ":" in v or v == "..")):
+                return HF_REFUSED_BINARY
+            stack.append(v)
+    return None
 
 
 def hf_file_refusal(path, rel: str) -> str | None:  # noqa: ANN001 - a str or a Path
@@ -191,6 +304,11 @@ def hf_file_refusal(path, rel: str) -> str | None:  # noqa: ANN001 - a str or a 
         if wm is not None and (
                 not isinstance(wm, dict) or not all(isinstance(v, str) and v.endswith(".safetensors") for v in wm.values())):
             return HF_REFUSED_PICKLE
+        if wm is not None and not all(_plain_rel(v) for v in wm.values()):
+            return HF_REFUSED_BINARY
+        why = _json_redirect_refusal(base.lower(), doc)
+        if why is not None:
+            return why
     if in_refs and not ext:
         # A ref names the snapshot folder a loader opens: only a commit hash, never a path (``../``) elsewhere.
         import re
@@ -198,3 +316,163 @@ def hf_file_refusal(path, rel: str) -> str | None:  # noqa: ANN001 - a str or a 
         if re.fullmatch(r"[0-9a-f]{40}", text.strip()) is None:
             return HF_REFUSED_BINARY
     return None
+
+
+# -- Row 612 (R903(2)): a model a restore left files out of never reads as cached ---------------------------------------
+# The restore records, in the model's own folder of the live cache, which of its files it left out and why. The record's
+# name is not one the backup writes or a restore places (hf_member_allowed refuses it), so it never travels between
+# computers; loaders read snapshots/ and refs/ and never this file. The cache check reads it back: a listed file that is
+# still not on the disk keeps the model incomplete, and once a download has put every listed file there the model reads
+# as complete again with no step of its own.
+
+#: The record's name inside ``<hub cache>/models--<org>--<name>/``.
+HF_INCOMPLETE_NAME = ".oo-restore-incomplete.json"
+HF_CORRUPT = "checksum"  # its bytes did not match the backup's recorded checksum
+HF_MISSING = "missing"  # a file the model's own index names is not in the snapshot
+HF_RECORD_UNREADABLE = "record-unreadable"  # the record is there but cannot be read: never read as complete
+_RECORD_MAX = 4 * 1024 * 1024
+_INDEX_MAX = 64 * 1024 * 1024
+
+
+def _read_record(repo_root) -> list[dict] | None:  # noqa: ANN001
+    """The entries of a repo's record (``[]`` when there is none), or ``None`` when it is there but unreadable."""
+    import json
+    import os
+
+    p = os.path.join(str(repo_root), HF_INCOMPLETE_NAME)
+    try:
+        st = os.lstat(p)
+    except FileNotFoundError:
+        return []
+    except OSError:
+        return None
+    import stat as _stat
+
+    if not _stat.S_ISREG(st.st_mode) or st.st_size > _RECORD_MAX:
+        return None
+    try:
+        with open(p, "rb") as fh:
+            doc = json.loads(fh.read(_RECORD_MAX + 1).decode("utf-8"))
+    except (OSError, UnicodeDecodeError, ValueError, RecursionError):
+        return None
+    files = doc.get("files") if isinstance(doc, dict) else None
+    if not isinstance(files, list):
+        return None
+    out = []
+    for e in files:
+        if isinstance(e, dict) and isinstance(e.get("rel"), str) and isinstance(e.get("why"), str):
+            out.append({"rel": e["rel"], "why": e["why"]})
+    return out
+
+
+def _on_disk(repo_root, rel: str) -> bool:  # noqa: ANN001
+    import os
+
+    parts = rel.split("/")
+    if not parts or any(x in ("", ".", "..") for x in parts):
+        return False
+    return os.path.isfile(os.path.join(str(repo_root), *parts))
+
+
+def record_hf_left_out(cache_root, left_out: list[tuple[str, str]]) -> int:  # noqa: ANN001
+    """Row 612: add ``left_out`` (``(rel inside the hf_models category, reason code)``) to each model's record in the
+    live cache at ``cache_root``. Entries whose file is now on the disk are dropped. Only a model folder that already
+    exists as a real folder (never a link) gets a record; a model with no config on the disk still reads as absent,
+    not incomplete. Returns how many records could not be written (each is logged by the caller)."""
+    import contextlib
+    import json
+    import os
+    import stat as _stat
+
+    by_repo: dict[str, list[dict]] = {}
+    for rel, why in left_out:
+        live = hf_live_rel(rel)
+        if live is None:
+            continue
+        repo, inner = live.split("/", 1)
+        by_repo.setdefault(repo, []).append({"rel": inner, "why": why})
+    failed = 0
+    for repo, new in sorted(by_repo.items()):
+        root = os.path.join(str(cache_root), repo)
+        try:
+            if not _stat.S_ISDIR(os.lstat(root).st_mode):
+                continue
+        except OSError:
+            continue
+        old = _read_record(root) or []
+        seen: set[str] = set()
+        keep: list[dict] = []
+        for e in [*new, *old]:
+            if e["rel"] in seen or _on_disk(root, e["rel"]):
+                continue
+            seen.add(e["rel"])
+            keep.append(e)
+        dst = os.path.join(root, HF_INCOMPLETE_NAME)
+        tmp = dst + f".{os.getpid()}.tmp"
+        try:
+            if not keep:
+                try:
+                    if _stat.S_ISREG(os.lstat(dst).st_mode):
+                        os.unlink(dst)
+                except FileNotFoundError:
+                    pass
+                continue
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o644)
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                json.dump({"files": keep}, fh, sort_keys=True)
+                fh.flush()
+                os.fsync(fh.fileno())
+            os.replace(tmp, dst)
+        except OSError:
+            failed += 1
+            with contextlib.suppress(OSError):
+                os.unlink(tmp)
+    return failed
+
+
+def hf_revision_gaps(repo_root, rev_dir) -> list[dict]:  # noqa: ANN001
+    """Row 612: the files a snapshot revision lacks, as ``[{"file", "why"}]`` (``file`` relative to the revision):
+    each file a restore left out and that is still not there (with the restore's reason), and each shard a
+    ``*.safetensors.index.json`` in the revision names that is not there (``missing``). An unreadable record is one
+    gap (``record-unreadable``): a model is never called complete on a record that could not be read."""
+    import json
+    import os
+
+    rev = os.path.basename(os.path.normpath(str(rev_dir)))
+    gaps: list[dict] = []
+    seen: set[str] = set()
+    rec = _read_record(repo_root)
+    if rec is None:
+        gaps.append({"file": HF_INCOMPLETE_NAME, "why": HF_RECORD_UNREADABLE})
+    else:
+        prefix = f"snapshots/{rev}/"
+        for e in rec:
+            if e["rel"].startswith(prefix) and not _on_disk(repo_root, e["rel"]):
+                f = e["rel"][len(prefix):]
+                if f not in seen:
+                    seen.add(f)
+                    gaps.append({"file": f, "why": e["why"]})
+    for dirpath, _dirs, names in os.walk(str(rev_dir)):
+        for name in names:
+            if not name.endswith(".safetensors.index.json"):
+                continue
+            here = os.path.relpath(dirpath, str(rev_dir)).replace(os.sep, "/")
+            base = "" if here == "." else here + "/"
+            try:
+                p = os.path.join(dirpath, name)
+                if os.path.getsize(p) > _INDEX_MAX:
+                    continue
+                with open(p, "rb") as fh:
+                    wm = json.loads(fh.read().decode("utf-8")).get("weight_map")
+            except (OSError, UnicodeDecodeError, ValueError, RecursionError, AttributeError):
+                continue
+            if not isinstance(wm, dict):
+                continue
+            for shard in sorted({v for v in wm.values() if isinstance(v, str)}):
+                f = base + shard
+                if f in seen:
+                    continue
+                if not _on_disk(rev_dir, f):
+                    seen.add(f)
+                    gaps.append({"file": f, "why": HF_MISSING})
+    return gaps
