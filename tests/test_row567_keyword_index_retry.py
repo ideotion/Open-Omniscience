@@ -26,6 +26,7 @@ import src.analytics.bulk_build as bb
 from src.analytics.bulk_build import DRAIN_KEEP, open_window, read_state
 from src.database.models import Base
 from tests._app_engine import app_sqlite_engine
+from tests.js_source_helper import function_body
 
 ROOT = Path(__file__).resolve().parents[1]
 LANGS = ("en", "fr", "de", "es", "id", "pt", "ru", "ar", "hi", "bn", "ja", "zh")
@@ -351,8 +352,7 @@ def test_window_status_is_counts_and_a_reason(tmp_path, nothing_runs, monkeypatc
 
 def test_the_client_maps_every_reason_and_never_says_being_rebuilt():
     core = (ROOT / "src/static/app-core.js").read_text(encoding="utf-8")
-    body = core.split("function ooWindowNoteText(rb)", 1)[1].split("\n    }\n", 1)[0]
-    head = body.split("let s = t(", 1)[0]
+    head = function_body(core, "ooWindowNoteText").split(" s = t(", 1)[0]
     for note in NOTES.values():
         assert note in head, note
     assert "being rebuilt" not in head
@@ -363,7 +363,7 @@ def test_the_client_maps_every_reason_and_never_says_being_rebuilt():
 @pytest.mark.parametrize(("path", "fn"), [("src/static/simple/simple.js", "windowWaitText"), ("src/static/reader.js", "_kwWindowWait")])
 def test_the_simple_view_and_the_reader_hover_name_the_reason_too(path, fn):
     js = (ROOT / path).read_text(encoding="utf-8")
-    body = js.split(f"function {fn}(w)", 1)[1].split("\n  }\n", 1)[0]
+    body = function_body(js, fn)
     for note in NOTES.values():
         assert note in body, note
     assert f"{fn}(rb.waiting)" in js
