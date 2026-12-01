@@ -3254,14 +3254,19 @@
         // a corpus file that could not be read is said on the line itself, and no count over segment files can fix it.
         const _capped = _atLeast && typeof data.candidate_cap === "number";
         const _unread = _segUnreadText(data, stf);
+        // A kind of search that does not reach the segment files yet (a field-only browse) leaves their matches out too:
+        // a lower bound with its own reason, said on the line, as the analysis list says it.
+        const _notCovered = _atLeast && !_capped && !_unread && data.segments && Number(data.segments.not_covered) > 0
+          ? stf("This kind of search does not cover the other parts of your corpus yet.") : "";
         const _capHover = _capped ? stf("Only the {n} most relevant matches are listed and sorted; the full count was not made.",
           {n: data.candidate_cap}) : "";
-        $("search-meta").innerHTML = (_atLeast ? `<span id="search-total" title="${esc(_capHover)}">` : "") + esc(_atLeast
+        $("search-meta").innerHTML = (_atLeast ? `<span id="search-total"${_capHover ? ` title="${esc(_capHover)}"` : ""}>` : "") + esc(_atLeast
           ? stf("At least {n} results (showing {shown})", {n: data.total, shown: data.results.length})
           : (data.total > data.results.length)
           ? stf("{n} result(s) (showing {shown})", {n: data.total, shown: data.results.length})
           : stf("{n} result(s)", {n: data.total})) + (_atLeast ? "</span>" : "")
           + (_unread ? `<span id="search-unread" class="card-caveat"> · ${esc(_unread)}</span>` : "")
+          + (_notCovered ? `<span id="search-not-covered" class="card-caveat"> · ${esc(_notCovered)}</span>` : "")
           // R864 (2), row 509: the exact count follows in a second request; until it answers, say so.
           + (_capped && !_unread ? `<span id="search-count-state" class="muted"> · ${esc(stf("counting all…"))}</span>` : "")
           // Q618: relevance is the default order for a query, and a ranked list is not a

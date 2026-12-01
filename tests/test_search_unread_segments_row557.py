@@ -159,6 +159,10 @@ def test_the_search_line_says_the_unread_files_and_asks_no_count_it_cannot_make(
     assert 'id="search-unread"' in body
     # The exact count over segment files answers "segments" and can never fix an unread file: it is asked only at the cap.
     assert "if (_capped && !_unread) _fillExactTotal(" in body
+    # A field-only browse that does not reach the segment files is a lower bound too, with its own reason on the line, and
+    # the total's hover is left off when there is no cap to name (never an empty title).
+    assert 'id="search-not-covered"' in body and "Number(data.segments.not_covered) > 0" in body
+    assert '_capHover ? ` title="${esc(_capHover)}"` : ""' in body
 
 
 def test_the_analysis_list_says_the_unread_files_beside_its_total():
