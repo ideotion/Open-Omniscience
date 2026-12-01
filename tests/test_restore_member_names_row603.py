@@ -113,6 +113,27 @@ def test_a_state_name_that_is_not_a_known_settings_file_is_refused(tmp_path, liv
     assert _files(live) == {}
 
 
+@pytest.mark.parametrize(
+    "name",
+    [
+        "vllm_venv/lib/python3.12/site-packages/zz_restored.pth",  # Python runs a .pth's import lines at every start of that venv
+        "vllm_venv/lib/python3.12/site-packages/sitecustomize.py",
+        "cache/inductor/ab/cdef.py",  # the vLLM server's compute caches: generated modules and compiled kernels it loads
+        "cache/triton/key/kernel.so",
+        "cache/vllm/torch_compile_cache/hash/rank_0_0/model.py",
+    ],
+)
+def test_a_member_cannot_place_a_file_the_vllm_server_would_run(tmp_path, live, name):
+    """R899: before row 603 a settings member created any path that did not exist, so a backup could add a ``.pth`` to the vLLM
+    server's own Python environment (shown end to end on main: the venv's next start ran it) or an entry in its compute caches."""
+    from src.backup.merge import merge_side_files
+
+    report = merge_side_files(_stage(tmp_path, [(name, "state", b"import os\n"), (name, "logs", b"import os\n")]))
+    assert report["state"][name]["action"] == "refused"
+    assert report["logs"] == {} and report["logs_refused"] == {name: "not_an_app_file"}
+    assert _files(live) == {}
+
+
 def test_the_import_report_lists_what_was_not_restored():
     from src.backup.import_reports import _refused_side_files
 
