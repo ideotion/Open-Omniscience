@@ -144,3 +144,91 @@ def test_the_page_names_the_files_and_keeps_the_download_button():
     for f in sorted((Path(__file__).resolve().parents[1] / "src/static/locales").glob("*.json")):
         d = json.loads(f.read_text(encoding="utf-8"))
         assert d.get(key) and d.get("Incomplete"), f.name
+
+
+# -- Fourth security read ---------------------------------------------------------------------------------------------
+
+
+def test_a_stopped_restore_leaves_what_it_never_reached_on_the_record(tmp_path, cache):
+    bk = _backup(tmp_path, {"tokenizer.json": b"{}"})
+    calls = {"n": 0}
+
+    def stop() -> bool:
+        calls["n"] += 1
+        return calls["n"] > 2  # a few files in, then the person presses Stop
+
+    res = restore_folder_backup(bk, categories=["hf_models"], targets={"hf_models": cache}, should_stop=stop)
+    assert res["stopped"] is True
+    st = vl.model_cache_state(_MODEL)
+    assert st["cached"] is not True
+    assert all(g["why"] == H.HF_NOT_RESTORED for g in st.get("incomplete_files") or [{"why": H.HF_NOT_RESTORED}])
+
+
+def test_a_restore_that_dies_part_way_is_never_complete(tmp_path, cache):
+    """The plan is recorded before anything is placed: a config that landed before the process died is not enough."""
+    H.record_hf_left_out(cache, [(f"hub/{_SNAP}/config.json", H.HF_NOT_RESTORED),
+                                 (f"hub/{_SNAP}/model.safetensors", H.HF_NOT_RESTORED)], create=True)
+    _touch(cache / _SNAP / "config.json", b"{}")
+    st = vl.model_cache_state(_MODEL)
+    assert st["cached"] is False
+    assert st["incomplete_files"] == [{"file": "model.safetensors", "why": H.HF_NOT_RESTORED}]
+
+
+def test_a_linked_member_is_recorded_too(tmp_path, cache):
+    import os
+
+    if not hasattr(os, "symlink") or os.name == "nt":
+        pytest.skip("needs POSIX symlinks")
+    bk = _backup(tmp_path, {})
+    (bk / "hf_models" / "hub" / _SNAP / "model.safetensors").unlink()
+    _touch(tmp_path / "elsewhere", _safetensors())
+    os.symlink(tmp_path / "elsewhere", bk / "hf_models" / "hub" / _SNAP / "model.safetensors")
+    _restore(bk, cache)
+    st = vl.model_cache_state(_MODEL)
+    assert st["cached"] is False and {g["file"] for g in st["incomplete_files"]} == {"model.safetensors"}
+
+
+def test_a_complete_older_revision_never_hides_a_newer_gap(tmp_path, cache):
+    old = cache / _REPO / "snapshots" / ("f" * 40)
+    _touch(old / "config.json", b"{}")
+    _touch(old / "model.safetensors", _safetensors())
+    _restore(_backup(tmp_path, {"tokenizer.model": b"\x0a\x05sp"}), cache)
+    assert vl.model_cache_state(_MODEL)["cached"] is False
+
+
+def test_a_complete_legacy_copy_is_never_offered_over_an_incomplete_app_copy(tmp_path, cache, monkeypatch):
+    legacy = tmp_path / "legacy"
+    _touch(legacy / "hub" / _SNAP / "config.json", b"{}")
+    monkeypatch.setattr("src.llm.model_store.legacy_hf_home", lambda: legacy)
+    _restore(_backup(tmp_path, {"tokenizer.model": b"\x0a\x05sp"}), cache)
+    st = vl.model_cache_state(_MODEL)
+    assert st["cached"] is False and st["location"] == "app"
+
+
+def test_a_leftover_temp_file_is_never_deleted_and_the_record_is_written(tmp_path, cache):
+    import os
+
+    _touch(cache / _SNAP / "config.json", b"{}")
+    stray = cache / _REPO / f"{H.HF_INCOMPLETE_NAME}.{os.getpid()}.tmp"
+    stray.write_bytes(b"mine")
+    assert H.record_hf_left_out(cache, [(f"hub/{_SNAP}/tokenizer.model", "x")]) == 0
+    assert stray.read_bytes() == b"mine"
+    assert vl.model_cache_state(_MODEL)["cached"] is False
+
+
+def test_an_unreadable_record_is_never_overwritten(tmp_path, cache):
+    _touch(cache / _SNAP / "config.json", b"{}")
+    rec = cache / _REPO / H.HF_INCOMPLETE_NAME
+    rec.write_bytes(b"\xff")
+    assert H.record_hf_left_out(cache, [(f"hub/{_SNAP}/tokenizer.model", "x")]) == 1
+    assert rec.read_bytes() == b"\xff" and vl.model_cache_state(_MODEL)["cached"] is False
+
+
+def test_an_index_that_is_not_a_regular_file_is_never_opened(tmp_path, cache):
+    import os
+
+    if not hasattr(os, "mkfifo"):
+        pytest.skip("needs FIFOs")
+    _touch(cache / _SNAP / "config.json", b"{}")
+    os.mkfifo(cache / _SNAP / "model.safetensors.index.json")  # opening it for reading would block
+    assert vl.model_cache_state(_MODEL)["cached"] is True

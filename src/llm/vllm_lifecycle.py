@@ -3712,16 +3712,24 @@ def model_cache_state(model: str) -> dict:
             with_config = [rev for rev in revisions if any((rev / name).is_file() for name in _LOADER_CONFIG_FILES)]
             # Row 612 (R903(2)): a revision is loadable only when nothing it needs is missing -- no file a restore left
             # out (the restore's record in the model's folder) and no shard its own index names. A model with such a
-            # gap is never called cached or ready; it reads as incomplete, with the files and why.
+            # gap is never called cached or ready; it reads as incomplete, with the files and why. EVERY revision
+            # counts, not any one: a complete older revision must not hide a newer one a restore left files out of,
+            # since which one the loader opens (refs/main or the pin) is not this check's to guess.
             gaps = {rev: hf_revision_gaps(root, rev) for rev in with_config}
-            loadable = any(not g for g in gaps.values())
+            loadable = bool(with_config) and all(not g for g in gaps.values())
             populated = any(any(rev.iterdir()) for rev in revisions)
         except OSError:
             unreadable = True
             continue
         if not loadable:
             if with_config and lacking is None:
-                lacking = (where, root, min(gaps.values(), key=len))
+                merged: dict[tuple[str, str], dict] = {}
+                for gap in gaps.values():
+                    for g in gap:
+                        merged.setdefault((g["file"], g["why"]), g)
+                lacking = (where, root, list(merged.values()))
+                if where == "app":
+                    break  # where the server looks is incomplete: a complete legacy copy must not be offered over it
             elif populated and partial is None:
                 partial = (where, root)
             continue

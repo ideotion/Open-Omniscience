@@ -89,6 +89,7 @@ def _utf8_text(data: bytes) -> str | None:
 _PICKLE_SOURCES = frozenset({"GLOBAL", "INST", "STACK_GLOBAL", "EXT1", "EXT2", "EXT4"})
 
 
+_STRTOL0 = __import__("re").compile(rb"[ \t\n\v\f\r]*[+-]?(0[xX][0-9a-fA-F]+|0[0-7]*|[1-9][0-9]*)")
 #: Real text stops parsing as pickle opcodes within a few bytes; a file that keeps parsing this long is refused unread.
 _PICKLE_SCAN_OPS = 4096
 
@@ -98,6 +99,10 @@ def _int_base0(line: bytes, long: bool) -> bool:
     takes ``0x``/``0o``/``0b`` and underscores that :mod:`pickletools` refuses."""
     s = line[:-1] if long and line.endswith(b"L") else line
     if not long and s in (b"00", b"01"):
+        return True
+    # The C unpickler tries ``strtol(s, &end, 0)`` first for INT, which also takes a leading-zero octal (``012``),
+    # leading white space and a sign; only when that fails does it fall back to Python's base-0 parse.
+    if not long and _STRTOL0.fullmatch(s):
         return True
     try:
         int(s, 0)
@@ -329,6 +334,7 @@ def hf_file_refusal(path, rel: str) -> str | None:  # noqa: ANN001 - a str or a 
 HF_INCOMPLETE_NAME = ".oo-restore-incomplete.json"
 HF_CORRUPT = "checksum"  # its bytes did not match the backup's recorded checksum
 HF_MISSING = "missing"  # a file the model's own index names is not in the snapshot
+HF_NOT_RESTORED = "not-restored"  # the restore meant to place it and did not (stopped, refused, or never reached)
 HF_RECORD_UNREADABLE = "record-unreadable"  # the record is there but cannot be read: never read as complete
 _RECORD_MAX = 4 * 1024 * 1024
 _INDEX_MAX = 64 * 1024 * 1024
@@ -374,14 +380,21 @@ def _on_disk(repo_root, rel: str) -> bool:  # noqa: ANN001
     return os.path.isfile(os.path.join(str(repo_root), *parts))
 
 
-def record_hf_left_out(cache_root, left_out: list[tuple[str, str]]) -> int:  # noqa: ANN001
+def record_hf_left_out(cache_root, left_out: list[tuple[str, str]], *, create: bool = False) -> int:  # noqa: ANN001
     """Row 612: add ``left_out`` (``(rel inside the hf_models category, reason code)``) to each model's record in the
-    live cache at ``cache_root``. Entries whose file is now on the disk are dropped. Only a model folder that already
-    exists as a real folder (never a link) gets a record; a model with no config on the disk still reads as absent,
-    not incomplete. Returns how many records could not be written (each is logged by the caller)."""
+    live cache at ``cache_root``; an entry listed twice keeps its first reason. Entries whose file is now on the disk
+    are dropped, and a record left with none is removed.
+
+    A restore calls this twice: BEFORE it places anything, with every model file it means to place (``create``: the
+    model's folder is made if missing, so a restore that stops or dies part-way leaves each file it never reached
+    recorded), and AFTER, with the files it left out and why followed by the same plan again (each placed or already
+    present file then drops out). Only a real folder (never a link) gets a record. A record already there that cannot
+    be read is never overwritten: it keeps the model incomplete. Returns how many model folders could not be recorded
+    (each is logged by the caller)."""
     import contextlib
     import json
     import os
+    import secrets
     import stat as _stat
 
     by_repo: dict[str, list[dict]] = {}
@@ -395,11 +408,18 @@ def record_hf_left_out(cache_root, left_out: list[tuple[str, str]]) -> int:  # n
     for repo, new in sorted(by_repo.items()):
         root = os.path.join(str(cache_root), repo)
         try:
+            if create:
+                os.makedirs(root, exist_ok=True)
             if not _stat.S_ISDIR(os.lstat(root).st_mode):
+                failed += create
                 continue
         except OSError:
+            failed += create
             continue
-        old = _read_record(root) or []
+        old = _read_record(root)
+        if old is None:  # unreadable: left as it is, so the model stays incomplete rather than losing what it listed
+            failed += 1
+            continue
         seen: set[str] = set()
         keep: list[dict] = []
         for e in [*new, *old]:
@@ -408,7 +428,8 @@ def record_hf_left_out(cache_root, left_out: list[tuple[str, str]]) -> int:  # n
             seen.add(e["rel"])
             keep.append(e)
         dst = os.path.join(root, HF_INCOMPLETE_NAME)
-        tmp = dst + f".{os.getpid()}.tmp"
+        tmp = dst + f".{secrets.token_hex(8)}.tmp"
+        made = False
         try:
             if not keep:
                 try:
@@ -418,6 +439,7 @@ def record_hf_left_out(cache_root, left_out: list[tuple[str, str]]) -> int:  # n
                     pass
                 continue
             fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o644)
+            made = True
             with os.fdopen(fd, "w", encoding="utf-8") as fh:
                 json.dump({"files": keep}, fh, sort_keys=True)
                 fh.flush()
@@ -425,8 +447,9 @@ def record_hf_left_out(cache_root, left_out: list[tuple[str, str]]) -> int:  # n
             os.replace(tmp, dst)
         except OSError:
             failed += 1
-            with contextlib.suppress(OSError):
-                os.unlink(tmp)
+            if made:  # only the file this call created: never one that was there before
+                with contextlib.suppress(OSError):
+                    os.unlink(tmp)
     return failed
 
 
@@ -437,6 +460,7 @@ def hf_revision_gaps(repo_root, rev_dir) -> list[dict]:  # noqa: ANN001
     gap (``record-unreadable``): a model is never called complete on a record that could not be read."""
     import json
     import os
+    import stat as _stat
 
     rev = os.path.basename(os.path.normpath(str(rev_dir)))
     gaps: list[dict] = []
@@ -460,10 +484,11 @@ def hf_revision_gaps(repo_root, rev_dir) -> list[dict]:  # noqa: ANN001
             base = "" if here == "." else here + "/"
             try:
                 p = os.path.join(dirpath, name)
-                if os.path.getsize(p) > _INDEX_MAX:
+                st = os.stat(p)  # a snapshot entry is a link into blobs/, so the file it names is what is judged
+                if not _stat.S_ISREG(st.st_mode) or st.st_size > _INDEX_MAX:
                     continue
                 with open(p, "rb") as fh:
-                    wm = json.loads(fh.read().decode("utf-8")).get("weight_map")
+                    wm = json.loads(fh.read(_INDEX_MAX + 1).decode("utf-8")).get("weight_map")
             except (OSError, UnicodeDecodeError, ValueError, RecursionError, AttributeError):
                 continue
             if not isinstance(wm, dict):

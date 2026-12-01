@@ -172,6 +172,7 @@ def test_a_tilde_cache_path_is_the_person_s_home_folder_on_both_ends(tmp_path, n
     """``~/x`` left unexpanded is RELATIVE: the backup read, and a restore wrote, a folder named "~"
     under whatever folder the app started in, while the check looked at the home folder."""
     no_hf_env.setenv("HOME", str(tmp_path / "me"))
+    no_hf_env.setenv("USERPROFILE", str(tmp_path / "me"))  # what ``~`` expands to on Windows
     no_hf_env.setenv("HF_HUB_CACHE", "~/hf-cache")
     assert hf_hub_cache() == tmp_path / "me" / "hf-cache"
     assert hf_restore_target() == {"path": str(tmp_path / "me" / "hf-cache"), "refused": None}

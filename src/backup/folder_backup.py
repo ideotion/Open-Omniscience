@@ -50,6 +50,7 @@ from src.backup.bounded_hash import LongerThanListed, sha256_read
 from src.backup.hf_layout import (
     HF_CORRUPT,
     HF_LAYOUT,
+    HF_NOT_RESTORED,
     HF_REFUSED_BINARY,
     HF_REFUSED_NAME,
     HF_REFUSED_UNREAD,
@@ -815,6 +816,13 @@ def place_artifact_file_members(
     refused_format = 0  # row 607: model-cache files in a format a restore does not place
     refused_targets: dict[str, str] = {}
     hf_left: list[tuple[str, str]] = []  # row 612: as in restore_folder_backup
+    file_members = list(file_members)
+    hf_plan: list[tuple[str, str]] = []
+    hf_record_failed = 0
+    if place_hf and tgt.get("hf_models") is not None and not hf_target_refusal(tgt["hf_models"]):
+        hf_plan = [(r, HF_NOT_RESTORED) for fm in file_members
+                   if str(fm.get("category") or "") == "hf_models" and hf_live_rel(r := str(fm.get("rel") or ""))]
+        hf_record_failed += _record_hf_left(tgt, hf_plan, create=True)
     for fm in file_members:
         if should_stop is not None and should_stop():
             stopped = True
@@ -914,7 +922,7 @@ def place_artifact_file_members(
             break
         placed += 1
         placed_bytes += src_path.stat().st_size
-    hf_record_failed = _record_hf_left(tgt, hf_left)
+    hf_record_failed += _record_hf_left(tgt, hf_left + hf_plan)
     return {
         "placed": placed,
         "hf_record_failed": hf_record_failed,  # row 612
@@ -995,20 +1003,20 @@ def _hf_accept(rel: str, why: list[str | None], tmp: Path) -> str | None:
     return why[0]
 
 
-def _record_hf_left(tgt: dict[str, Path], hf_left: list[tuple[str, str]]) -> int:
-    """Row 612 (R903): write each model's record of the files this restore left out (see
-    :func:`~src.backup.hf_layout.record_hf_left_out`). A record that cannot be written is logged and counted; the
-    restore result lists those files either way."""
+def _record_hf_left(tgt: dict[str, Path], hf_left: list[tuple[str, str]], *, create: bool = False) -> int:
+    """Row 612 (R903): write each model's record of the files this restore means to place (``create``, before) or
+    left out (after; see :func:`~src.backup.hf_layout.record_hf_left_out`). A record that cannot be written is logged
+    and counted per model folder; the restore result lists the files either way."""
     import logging
 
     root = tgt.get("hf_models")
     if not hf_left or root is None:
         return 0
     try:
-        failed = record_hf_left_out(root, hf_left)
-    except Exception as exc:  # noqa: BLE001 - the restore itself is done; say so rather than fail it now
+        failed = record_hf_left_out(root, hf_left, create=create)
+    except Exception as exc:  # noqa: BLE001 - a record must never fail the restore; say so instead
         log_failure(logging.getLogger(__name__), "model cache record: not written", exc, level=logging.WARNING)
-        return 1
+        return len({(hf_live_rel(r) or "").split("/", 1)[0] for r, _w in hf_left})
     if failed:
         log_failure(logging.getLogger(__name__), "model cache record: not written", OSError(f"{failed} model folder(s)"),
                     level=logging.WARNING)
@@ -1271,7 +1279,7 @@ def _category_swapped(cat_root: Path, cat_real: str) -> bool:
 
 
 def _category_members(
-    cat_root: Path, unread: list[tuple[str, str]] | None = None
+    cat_root: Path, unread: list[tuple[str, str]] | None = None, linked_files: list[str] | None = None
 ) -> tuple[list[tuple[Path, os.stat_result]], int]:
     """The regular files a restore may copy from one category folder, each with the ``lstat`` it was
     checked by, sorted, and the number of links met on the way (R779).
@@ -1283,7 +1291,8 @@ def _category_members(
 
     R778: what could not be looked at is appended to ``unread`` as ``(relative path, reason code)`` --
     a folder that could not be listed (its files are unknown, so it is one entry), a sub-folder or a
-    file whose own look was refused -- and the walk goes on."""
+    file whose own look was refused -- and the walk goes on. Row 612: ``linked_files`` receives the relative
+    path of each FILE that is a link (never followed, never copied), so a restore can name what it left out."""
     members: list[tuple[Path, os.stat_result]] = []
     links = 0
 
@@ -1349,6 +1358,8 @@ def _category_members(
                     continue
                 if is_link_stat(st):
                     links += 1
+                    if linked_files is not None:
+                        linked_files.append(Path(fp).relative_to(cat_root).as_posix())
                 elif stat.S_ISREG(st.st_mode):
                     members.append((Path(fp), st))
     finally:
@@ -1474,6 +1485,8 @@ def restore_folder_backup(
     # Row 612 (R903): model-cache files that were meant to come back and did not, recorded in each model's folder so
     # the cache check never calls that model complete.
     hf_left: list[tuple[str, str]] = []
+    hf_plan: list[tuple[str, str]] = []  # every model file this restore means to place, recorded before it starts
+    hf_record_failed = 0
     for cat in _CATEGORIES:
         if cat not in cats:
             continue
@@ -1526,13 +1539,21 @@ def restore_folder_backup(
             refused_categories.append(cat)
             continue
         not_listed: list[tuple[str, str]] = []
-        members, linked_here = _category_members(cat_root, not_listed)
+        linked_files: list[str] = []
+        members, linked_here = _category_members(cat_root, not_listed, linked_files)
         if _category_swapped(cat_root, cat_real):
             refused_categories.append(cat)
             continue
         refused_symlinks += linked_here
         for rel_s, why in not_listed:
             _unread(cat, rel_s, why)
+        if cat == "hf_models":
+            # Row 612: recorded BEFORE anything is placed, so a restore that is stopped, refuses a file for any
+            # reason, or dies part-way leaves each file it did not place on its model's record.
+            planned = [p.relative_to(cat_root).as_posix() for p, _s in members]
+            planned += linked_files + [r for r, why in not_listed if why != UNREAD_FOLDER]
+            hf_plan = [(r, HF_NOT_RESTORED) for r in planned if hf_member_allowed(r)]
+            hf_record_failed += _record_hf_left(tgt, hf_plan, create=True)
         for p, seen in members:
             rel = p.relative_to(cat_root)
             if cat == "hf_models" and not hf_member_allowed(rel.as_posix()):
@@ -1641,7 +1662,7 @@ def restore_folder_backup(
                 progress_cb({"restored": restored, "skipped": skipped})
         if stopped:
             break
-    hf_record_failed = _record_hf_left(tgt, hf_left)
+    hf_record_failed += _record_hf_left(tgt, hf_left + hf_plan)
     return {
         "src": str(src),
         # Row 612: models whose folder could not be told which files are missing (each logged).

@@ -130,6 +130,11 @@ _J = json.dumps
 CASES = [
     ("base-0 int before the import", "readme", b"I0x1\n0cbuiltins\nlen\n(S'ab'\ntR.", H.HF_REFUSED_BINARY),
     ("base-0 long before the import", "notice", b"L0x1L\n0cbuiltins\nlen\n(S'ab'\ntR.", H.HF_REFUSED_BINARY),
+    ("an octal int before the import (strtol base 0)", "vocab.txt", b"I012\n0cbuiltins\nlen\n(S'ab'\ntR.",
+     H.HF_REFUSED_BINARY),
+    ("a signed octal int before the import", "merges.txt", b"I-007\n0cbuiltins\nlen\n(S'ab'\ntR.",
+     H.HF_REFUSED_BINARY),
+    ("a spaced int before the import", "added.txt", b"I 010\n0cbuiltins\nlen\n(S'ab'\ntR.", H.HF_REFUSED_BINARY),
     ("a second pickle after the first STOP", "copying", b"N.cbuiltins\nlen\n(S'ab'\ntR.", H.HF_REFUSED_BINARY),
     ("text that never stops parsing", "long.txt", b"N" * 10000, H.HF_REFUSED_BINARY),
     ("text starting with R", "intro.txt", b"Read me first.\n", None),
@@ -175,6 +180,8 @@ def test_the_third_read_pickles_really_run():
     import io
 
     assert pickle.loads(b"I0x1\n0cbuiltins\nlen\n(S'ab'\ntR.") == 2
+    for head in (b"I012\n", b"I-007\n", b"I 010\n"):
+        assert pickle.loads(head + b"0cbuiltins\nlen\n(S'ab'\ntR.") == 2
     f = io.BytesIO(b"N.cbuiltins\nlen\n(S'ab'\ntR.")
     assert pickle.load(f) is None and pickle.load(f) == 2
 
