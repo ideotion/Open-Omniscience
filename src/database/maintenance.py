@@ -2096,6 +2096,59 @@ def deadline_left_s(session) -> float | None:
     return None if at is None else at - time.monotonic()
 
 
+class OtherConnectionWatch:
+    """The deadline and memory stop of an enclosing :func:`statement_deadline`, for statements that run on OTHER
+    connections than the session's, on any thread: a corpus segment's (R826 stage 4f, row 509's exact count over
+    segments). :meth:`check` is a progress handler; once it has stopped a statement, ``stopped`` names why
+    (``"timeout"`` or ``"memory"``) and :meth:`raise_if_stopped` raises the same typed error the session's own
+    handler would."""
+
+    def __init__(self, deadline_at: float, floor: float | None, cancel: threading.Event | None = None) -> None:
+        self._at = deadline_at
+        self._floor = floor
+        self._cancel = cancel
+        self.stopped: str | None = None
+        self._avail: float | None = None
+
+    def check(self) -> int:
+        if self.stopped is not None:
+            return 1
+        if self._cancel is not None and self._cancel.is_set():
+            self.stopped = "cancelled"  # the caller's own reason (a superseded count); raise_if_stopped leaves it to it
+            return 1
+        if time.monotonic() > self._at:
+            self.stopped = "timeout"
+            return 1
+        if self._floor is not None:
+            avail = _available_mb()
+            if avail is not None and avail <= self._floor:
+                self._avail = avail
+                self.stopped = "memory"
+                return 1
+        return 0
+
+    def raise_if_stopped(self) -> None:
+        """The session's typed error for a deadline or memory stop; nothing for a cancel, which the caller reports."""
+        if self.stopped == "cancelled":
+            return
+        if self.stopped == "memory" and self._floor is not None and self._avail is not None:
+            raise MemoryShort(_memory_short_message(self._avail, self._floor, elapsed=None))
+        if self.stopped is not None:
+            raise StatementTimeout("a statement on a corpus segment exceeded the deadline and was aborted")
+
+
+def other_connection_watch(session, cancel: threading.Event | None = None) -> OtherConnectionWatch | None:
+    """An :class:`OtherConnectionWatch` for the session's enclosing :func:`statement_deadline` (and ``cancel``, set by the
+    caller to stop the statements at once), or ``None`` when there is neither (then nothing is bounded here either, exactly
+    as on the session)."""
+    left = deadline_left_s(session)
+    if left is None:
+        if cancel is None:
+            return None
+        return OtherConnectionWatch(float("inf"), None, cancel)
+    return OtherConnectionWatch(time.monotonic() + left, _read_memory_floor_mb(), cancel)
+
+
 def deadline_expired(session) -> bool:
     """Has an enclosing :func:`statement_deadline` already elapsed?
 

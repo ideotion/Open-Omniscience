@@ -2346,24 +2346,26 @@ def _fts_id_query(session, sort_by: str | None):
 
 
 def _query_segmented(
-    session, segs, hits, *, id_q_filters, sort_by, descending, keyword_id, limit, offset, timer, coverage
+    session, segs, hits, *, id_q_filters, sort_by, descending, keyword_id, limit, offset, timer, coverage,
+    plain_gate: bool = True, count_only: bool = False, watch=None,
 ) -> tuple[list, int]:
     """The text path's resolve, order and page when the matches come from corpus segment files too (R826 stage 4c).
 
     The same id query (the filters, the quarantine gate and the sort column) runs in the shared file for its ids and in each
     segment for that segment's, as the app's own statements on the segment's connection; the order is then made exactly as
     the path without segments makes it. A segment that cannot answer a step is counted as not searched and its matches are
-    left out, never guessed. Page rows come from their own file."""
-    from sqlalchemy import and_
+    left out, never guessed. Page rows come from their own file.
 
+    Row 504 (stage 4f): each file's resolve is ONE statement over ``json_each(:ids)`` (``fts_resolve.resolve_rows``, the
+    single-file path's), not one per 900 ids. ``plain_gate`` is that path's: the reader has not asked for quarantined items.
+
+    ``count_only`` (R864 (2), row 509): the exact count over every file, ``([], total)``, no order and no rows. A segment that
+    could not be counted makes no count at all (``CountOverSegments``, or the ``watch``'s own stop), never a lower bound."""
+    from src.api.fts_resolve import resolve_rows
     from src.database import segment_search as ss
 
     q_gate, filters = id_q_filters
     id_q = _fts_id_query(session, sort_by)
-
-    def chunk_query(chunk: list[int]):
-        cq = id_q.filter(Article.id.in_(chunk), *q_gate)
-        return cq.filter(and_(*filters)) if filters else cq
 
     by_seg: dict[int, list[int]] = {}
     shared_ids: list[int] = []
@@ -2373,27 +2375,28 @@ def _query_segmented(
             shared_ids.append(i)
         else:
             by_seg.setdefault(seg, []).append(i)
-    id_rows: list = []
-    for _i in range(0, len(shared_ids), _FTS_ID_CHUNK):
-        id_rows.extend(chunk_query(shared_ids[_i : _i + _FTS_ID_CHUNK]).all())
+    id_rows: list = list(resolve_rows(session, id_q, shared_ids, q_gate, filters, sort_by, plain_gate=plain_gate)[0])
     mirror = ss.source_rows(session) if sort_by == "source" else None
 
     def resolve(seg_no: int, con) -> list:
         if mirror is not None:
             ss.ensure_mirror(con, *mirror)
-        ids = by_seg[seg_no]
-        out: list = []
         with ss.bound(segs, con) as c:
-            for _j in range(0, len(ids), _FTS_ID_CHUNK):
-                ss._go_on(segs, con)  # closed between chunks: this segment is not searched
-                out.extend(tuple(r) for r in c.execute(chunk_query(ids[_j : _j + _FTS_ID_CHUNK]).statement))
-        return out
+            ss._go_on(segs, con)  # closed before its statement: this segment is not searched
+            return resolve_rows(c, id_q, by_seg[seg_no], q_gate, filters, sort_by, plain_gate=plain_gate)[0]
 
-    got, missed = ss.fan_out(segs, resolve, segs=list(by_seg))
+    got, missed = ss.fan_out(segs, resolve, segs=list(by_seg), watch=watch)
     for rows in got.values():
         id_rows.extend(rows)
     if timer is not None:
         timer.phase("resolve")
+    if count_only:
+        if missed:
+            if watch is not None:
+                watch.raise_if_stopped()
+            raise CountOverSegments("a corpus segment could not be counted")
+        _record_search_timing(timer)
+        return [], len(id_rows)
 
     if sort_by == _KEYWORD_COUNT_SORT and keyword_id:
         surviving = sorted((r[0] for r in id_rows), reverse=True)  # row 480: ties keep browse's order, newest id first
@@ -2458,6 +2461,7 @@ def _query_articles(
     time_browse: bool = False,
     coverage: dict | None = None,
     shared_only: bool = False,
+    count_cancel: threading.Event | None = None,
     ids_only: bool = False,
     capped: dict | None = None,
     count_all: bool = False,
@@ -2565,11 +2569,29 @@ def _query_articles(
     # ``shared_only``: the caller reads the main file alone and says so (the analysis tabs until stage 4f).
     _segs = _segsearch.active() if query and not shared_only else None
     _hits = None
+    # Row 509 over segments (stage 4f): the count's deadline and memory stop, for the statements it runs on segment files.
+    _watch = None
+    if _segs is not None and count_all:
+        from src.database.maintenance import other_connection_watch
+
+        _watch = other_connection_watch(session, cancel=count_cancel)
     if query:
         try:
             if _segs is not None and count_all:
-                raise CountOverSegments("count_all is not answered over corpus segments")
-            if _segs is not None:
+                # Every match of every file, unranked and uncapped (R864 (2), row 509), through the same gates as the list.
+                _hits = _segsearch.search_everywhere(
+                    session, _segs, query, expand=expand, near_default=adv.near, exact=adv.exact,
+                    exclude_quarantined=not adv.include_quarantined, exclude_stand_ins=adv.include_quarantined,
+                    unranked=True, watch=_watch,
+                )
+                if _hits is not None and not _hits.coverage.complete():
+                    if _watch is not None:
+                        _watch.raise_if_stopped()
+                    # A segment that could not be read (or a query with no positive term, which no segment answers):
+                    # the count is not made, never a lower bound called exact.
+                    raise CountOverSegments("a corpus segment could not be counted")
+                fts_ids = None if _hits is None else _hits.ids
+            elif _segs is not None:
                 _hits = _segsearch.search_everywhere(
                     session, _segs, query, expand=expand, near_default=adv.near, exact=adv.exact,
                     exclude_quarantined=not adv.include_quarantined,  # R875, row 541: as the single-file path below
@@ -2615,8 +2637,9 @@ def _query_articles(
         if _hits is not None and _hits.where:
             # The segments get the gate as the same literal list (they have no ``derived_meta``).
             seg_rows, seg_total = _query_segmented(
-                session, _segs, _hits, id_q_filters=(_q_gate, [*filters, *_dgate]), sort_by=sort_by, descending=descending,
-                keyword_id=keyword_id, limit=limit, offset=offset, timer=_timer, coverage=coverage,
+                session, _segs, _hits, id_q_filters=(_q_gate, [*filters, *_dgate]), sort_by=None if count_all else sort_by,
+                descending=descending, keyword_id=keyword_id, limit=limit, offset=offset, timer=_timer, coverage=coverage,
+                plain_gate=not adv.include_quarantined, count_only=count_all, watch=_watch,
             )
             return ([a.id for a in seg_rows] if ids_only else seg_rows), seg_total
         # OVER-FETCH BOUND (S2.5): resolve the surviving ids (fts ∩ filters) in the FINAL
@@ -3022,6 +3045,9 @@ def search_articles(  # plain def -> Starlette threadpool (S2.5): the synchronou
 _COUNTS_LOCK = threading.Lock()
 _COUNTS_IN_FLIGHT: dict[int, object] = {}
 _COUNTS_SUPERSEDED: set[int] = set()
+#: Stage 4f: each count's stop for the statements it runs on corpus segment files (an interrupt reaches the main file's
+#: connection only). Set with the supersede, read by the count's ``OtherConnectionWatch``.
+_COUNT_CANCELS: dict[int, threading.Event] = {}
 _COUNT_TOKENS = itertools.count(1)
 _MAX_COUNTS_IN_FLIGHT = 1
 
@@ -3032,6 +3058,8 @@ def _supersede_older_counts(raw: object, token: int) -> None:
         for older, conn in _COUNTS_IN_FLIGHT.items():
             _COUNTS_SUPERSEDED.add(older)
             _interrupt_quietly(conn)
+            if older in _COUNT_CANCELS:
+                _COUNT_CANCELS[older].set()
         _COUNTS_IN_FLIGHT[token] = raw
 
 
@@ -3051,7 +3079,8 @@ def _count_watch(token: int, done: threading.Event) -> None:
 
 
 class CountOverSegments(RuntimeError):
-    """``_query_articles(count_all=True)`` met segment files (they appeared after the endpoint's own check)."""
+    """``_query_articles(count_all=True)`` could not count a corpus segment file (unreadable, closed, or a query no segment
+    answers): the count is not made, never a lower bound called exact (stage 4f)."""
 
 
 def _is_interrupt(exc: BaseException) -> bool:
@@ -3108,9 +3137,10 @@ def count_articles(  # plain def -> threadpool, as the search it completes
     The list ranks at most the 20,000 most relevant matches and says "At least N" past them; the screen then asks
     this, a second request off the page's path, for the real figure: every match, unranked and uncapped, through
     the same quarantine gate and filters as the list. ``total_exact: false`` with a ``reason`` means the count was
-    not made (``timeout`` past the deadline, ``memory`` when the memory guard stopped it, ``segments`` when the
-    corpus has segment files, whose count lane S's stage gives, ``superseded`` when a newer count replaced it: at
-    most one count runs at a time), and the screen keeps the lower bound."""
+    not made (``timeout`` past the deadline, ``memory`` when the memory guard stopped it, ``segments`` when a corpus
+    segment file could not be counted, ``superseded`` when a newer count replaced it: at most one count runs at a
+    time), and the screen keeps the lower bound. With segment files the count covers every file (R826 stage 4f), each
+    segment's statements under the same deadline and memory stop as the main file's."""
     provenance = (provenance or "").strip().lower() or None
     if provenance == "all":
         provenance = None
@@ -3121,11 +3151,8 @@ def count_articles(  # plain def -> threadpool, as the search it completes
         raise HTTPException(status_code=400, detail=f"provenance must be one of {sorted(PROVENANCE_CLASSES)}")
     _validate_date(start_date, "start_date")
     _validate_date(end_date, "end_date")
-    from src.database import segment_search as _segsearch
     from src.database.maintenance import MemoryShort, StatementTimeout, statement_deadline
 
-    if query and _segsearch.active() is not None:
-        return {"total": None, "total_exact": False, "reason": "segments"}
     expander = _query_expander(
         query, enabled=expand and not adv.exact, ui_lang=ui_lang, senses=sense,
         cap=-1 if literal_cap else None,
@@ -3136,6 +3163,9 @@ def count_articles(  # plain def -> threadpool, as the search it completes
     except Exception:  # noqa: BLE001 - no raw connection (a test stub): the count runs, it just cannot be superseded
         raw = None
     token = next(_COUNT_TOKENS)
+    cancel = threading.Event()
+    with _COUNTS_LOCK:
+        _COUNT_CANCELS[token] = cancel
     done = threading.Event()
     watch = threading.Thread(target=_count_watch, args=(token, done), name="oo-count-supersede", daemon=True)
     superseded = False
@@ -3150,14 +3180,17 @@ def count_articles(  # plain def -> threadpool, as the search it completes
             _rows, total = _query_articles(
                 db, query=query, source=source, start_date=start_date, end_date=end_date, language=language,
                 tags=tags, limit=1, offset=0, provenance=provenance, source_type=source_type,
-                expand=expander, adv=adv, count_all=True,
+                expand=expander, adv=adv, count_all=True, count_cancel=cancel,
             )
     except MemoryShort:
         return {"total": None, "total_exact": False, "reason": "memory"}
     except StatementTimeout:
         return {"total": None, "total_exact": False, "reason": "timeout", "deadline_s": seconds}
     except CountOverSegments:
-        return {"total": None, "total_exact": False, "reason": "segments"}
+        with _COUNTS_LOCK:
+            superseded = token in _COUNTS_SUPERSEDED  # a segment stopped by the supersede, not one that could not be read
+        if not superseded:
+            return {"total": None, "total_exact": False, "reason": "segments"}
     except Exception as exc:
         with _COUNTS_LOCK:
             superseded = token in _COUNTS_SUPERSEDED and _is_interrupt(exc)
@@ -3170,6 +3203,7 @@ def count_articles(  # plain def -> threadpool, as the search it completes
         with _COUNTS_LOCK:
             _COUNTS_IN_FLIGHT.pop(token, None)
             _COUNTS_SUPERSEDED.discard(token)
+            _COUNT_CANCELS.pop(token, None)
         if started:
             watch.join(1.0)
     if superseded:
