@@ -4894,6 +4894,7 @@
   "Restore from an encrypted backup": "Restaurer depuis une sauvegarde chiffrée",
   "Restore from folder": "Restaurer depuis le dossier",
   "Restore incomplete — files in the model folder outside the model cache's own layout, never placed in your data folders": "Restauration incomplète — fichiers du dossier des modèles hors de la structure du cache de modèles, jamais placés dans vos dossiers de données",
+  "Restore incomplete — Hugging Face model files in a format a restore never places (only safetensors, GGUF and text files are restored)": "Restauration incomplète — fichiers de modèles Hugging Face dans un format qu’une restauration ne place jamais (seuls les fichiers safetensors, GGUF et texte sont restaurés)",
   "Restore incomplete — folders in the backup that could not be listed, so whatever they hold was not restored": "Restauration incomplète — dossiers de la sauvegarde qui n'ont pas pu être listés, donc leur contenu n'a pas été restauré",
   "Restore incomplete — not restored, because a link stands on the way to their place in your data folder, and a restore never writes through a link": "Restauration incomplète — non restaurés, car un lien se trouve sur le chemin de leur emplacement dans votre dossier de données, et une restauration n’écrit jamais à travers un lien",
   "Restore incomplete — the Hugging Face model cache was not restored": "Restauration incomplète — le cache de modèles Hugging Face n'a pas été restauré",

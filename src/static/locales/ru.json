@@ -4894,6 +4894,7 @@
   "Restore from an encrypted backup": "Восстановить из зашифрованной копии",
   "Restore from folder": "Восстановить из папки",
   "Restore incomplete — files in the model folder outside the model cache's own layout, never placed in your data folders": "Восстановление не завершено — файлы в папке моделей вне структуры кэша моделей, никогда не помещаются в ваши папки данных",
+  "Restore incomplete — Hugging Face model files in a format a restore never places (only safetensors, GGUF and text files are restored)": "Восстановление неполное — файлы моделей Hugging Face в формате, который восстановление никогда не размещает (восстанавливаются только файлы safetensors, GGUF и текстовые файлы)",
   "Restore incomplete — folders in the backup that could not be listed, so whatever they hold was not restored": "Восстановление не завершено — папки резервной копии, содержимое которых не удалось получить, поэтому оно не восстановлено",
   "Restore incomplete — not restored, because a link stands on the way to their place in your data folder, and a restore never writes through a link": "Восстановление неполное — не восстановлены, потому что на пути к их месту в вашей папке данных стоит ссылка, а восстановление никогда не записывает через ссылку",
   "Restore incomplete — the Hugging Face model cache was not restored": "Восстановление не завершено — кэш моделей Hugging Face не восстановлен",
