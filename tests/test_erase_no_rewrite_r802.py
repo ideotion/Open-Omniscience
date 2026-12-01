@@ -382,7 +382,8 @@ def test_stdlib_sqlite_and_sqlite_uris_are_refused_in_a_latched_folder(tmp_path)
     with pytest.raises(paths.DataFolderErased):
         sqlite3.connect(f"file:{data / 'u.db'}?mode=rwc", uri=True)
     with pytest.raises(paths.DataFolderErased):
-        sqlite3.connect(f"file://localhost{data / 'h%20x.db'}", uri=True)  # an authority and an escape are read as SQLite reads them
+        # an authority and an escape are read as SQLite reads them; a URI path starts with "/", also before a Windows drive letter
+        sqlite3.connect(f"file://localhost/{(data / 'h%20x.db').as_posix().lstrip('/')}", uri=True)
     from src.database.connect import connect
 
     with pytest.raises(paths.DataFolderErased):
