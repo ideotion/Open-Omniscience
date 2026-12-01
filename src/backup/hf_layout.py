@@ -188,9 +188,9 @@ def hf_file_refusal(path, rel: str) -> str | None:  # noqa: ANN001 - a str or a 
         except (ValueError, RecursionError):
             return HF_REFUSED_BINARY
         wm = doc.get("weight_map") if isinstance(doc, dict) else None
-        if wm is not None:
-            if not isinstance(wm, dict) or not all(isinstance(v, str) and v.endswith(".safetensors") for v in wm.values()):
-                return HF_REFUSED_PICKLE
+        if wm is not None and (
+                not isinstance(wm, dict) or not all(isinstance(v, str) and v.endswith(".safetensors") for v in wm.values())):
+            return HF_REFUSED_PICKLE
     if in_refs and not ext:
         # A ref names the snapshot folder a loader opens: only a commit hash, never a path (``../``) elsewhere.
         import re

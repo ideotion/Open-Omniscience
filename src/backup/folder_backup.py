@@ -47,7 +47,13 @@ from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 
 from src.backup.bounded_hash import LongerThanListed, sha256_read
-from src.backup.hf_layout import HF_LAYOUT, HF_REFUSED_BINARY, hf_file_refusal, hf_live_rel, hf_member_allowed
+from src.backup.hf_layout import (
+    HF_LAYOUT,
+    HF_REFUSED_BINARY,
+    hf_file_refusal,
+    hf_live_rel,
+    hf_member_allowed,
+)
 from src.backup.links import is_link, is_link_stat, link_on_the_way, stays_inside
 from src.backup.manifest_file import read_manifest_json
 from src.backup.regular_file import NotARegularFile, adopt_fd, create_new, open_regular
