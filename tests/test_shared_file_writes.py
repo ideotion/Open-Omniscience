@@ -73,6 +73,8 @@ _ALLOWED: dict[str, tuple[int, str]] = {
     "src/database/maintenance.py": (1, "WAL"),
     "src/database/rebuild.py": (1, "WAL"),  # row 256: a lane's switch moves the rebuilt copy over the lane file (the library's goes through merge.swap_in_corpus)
     "src/database/repair.py": (6, "WAL"),
+    # lane S (R872): replace_segment's one-name swap of a corpus segment, run inside exclusive_files and write_section; the segment is one process's file
+    "src/database/segment_open.py": (2, "S"),
     "src/entities/gazetteer_build.py": (1, "Plan J"),
     "src/events/feeds.py": (4, "Plan J"),  # the third and fourth: R397 (b) moves a damaged store to .damaged (where a drive has no hard links) and gives back a file that replaced it
     "src/geo/osm_downloads.py": (1, "OSM"),

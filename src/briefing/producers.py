@@ -246,6 +246,8 @@ def _articles_for_term(session, keyword_id: int, *, days: int, limit: int, end=N
     ``end=None`` is BYTE-IDENTICAL to the previous behaviour, including the open
     upper bound: Home passes nothing and must keep exactly the cards it had.
     """
+    from src.analytics.quarantine_scope import deleting_sources_select
+
     anchor = end or date.today()
     cutoff = anchor - timedelta(days=days)
     q = (
@@ -255,6 +257,7 @@ def _articles_for_term(session, keyword_id: int, *, days: int, limit: int, end=N
         .filter(KeywordMentionRead.keyword_id == keyword_id)
         .filter(KeywordMentionRead.observed_on >= cutoff)
         .filter(Article.quarantined.isnot(True))
+        .filter(Article.source_id.not_in(deleting_sources_select()))  # R856 (4)
     )
     if end is not None:
         q = q.filter(KeywordMentionRead.observed_on < end)

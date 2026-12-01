@@ -161,7 +161,10 @@ _EXEMPT_GROUPS: dict[str, tuple[str, ...]] = {
         "briefing.restore_card", "diagnostics.qualification_merge.source_qualification_merge",
         "signals.signals_record_dismiss_reason",
     ),
-    _DECISION: ("source_management.dismiss_feed_proposal",),  # R852: a dismissed feed proposal is kept, never re-proposed
+    _DECISION: (
+        "source_management.dismiss_feed_proposal",  # R852: a dismissed feed proposal is kept, never re-proposed
+        "source_management.dismiss_pending_deletion",  # R856 (2): only the prompt goes; the intent, the articles and the counts stay
+    ),
     _REVERSIBLE: (
         "article_dates.reset",  # puts one date tag back to candidate; confirm and reject set it again (the Agenda's Undo)
         "briefing.dismiss_card",  # briefing.restore_card
@@ -284,6 +287,8 @@ _REQUEST_EXEMPT = {
     "_stopServerRun": "the bulk/extractor Cancel's helper: the task manager's own Stop of a detached AI run (job control; finished "
     "articles stay stored, the run is started again from the same panel)",
     "dismissRetiredMode": "clears one informational 'retired mode' notice flag in the scheduler config",
+    "dismissDeletion": "R856 (2): sets aside the prompt for a deletion this copy did not start; nothing is deleted or restored, "
+    "the intent stays, and the source reads 'partly deleted' until the person's own Delete (which confirms) finishes it",
     "dismissSettingsRepair": "clears one informational 'settings were repaired' notice in the scheduler config (row 94)",
     "ooKeywordUndoButton": "the UNDO of a hidden keyword (R685): it shows the keyword again (/api/insights/include); Hide hides it again",
     "ooPaintBriefDismissed": "brings every dismissed Lead BACK (R685, /api/briefing/dismissed/clear): it removes nothing, it un-hides",

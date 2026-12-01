@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import contextlib
 import heapq
+import itertools
 import logging
 import math
 import os
@@ -24,9 +25,12 @@ from datetime import date, timedelta
 from typing import Any
 
 from sqlalchemy import func, select
+from sqlalchemy.ext.compiler import compiles
+from sqlalchemy.sql.selectable import Join
 
 from src.analytics import pmi_total
 from src.analytics.quarantine_scope import (
+    deleting_ids_select,
     not_counted,
     pending_ids_select,
     pending_keyword_contributions,
@@ -1291,6 +1295,8 @@ def trend_range_article_ids(
         # R830: an article still queued for screening is out of the bars' total (``not_counted`` above), so it is out of
         # the selection too; it is counted with the excluded ones.
         held |= {int(r[0]) for r in session.execute(pending_ids_select().where(ScreeningPending.article_id.in_(chunk)))}
+        # R856 (4): so is an article of a source whose delete is open.
+        held |= {int(r[0]) for r in session.execute(deleting_ids_select().where(Article.id.in_(chunk)))}
         openable.extend(aid for aid in chunk if aid not in held)
 
     excluded = len(ids) - len(openable)
@@ -1333,6 +1339,26 @@ def _counter_rows_without_pending(session, q, want: int) -> list:
     share is summed once per keyword (their own mention rows, through the ``article_id`` index) and the counters are
     ordered by what is left: one pass over the keywords, never a page walk that a queue covering the top of the list
     would stretch to the whole table."""
+    from src.analytics.quarantine_scope import _deleting_contributions, any_deleting
+
+    # R856 (4): a source whose delete is open holds a share of the counters (its shared mentions, and its segment rows'
+    # stored shifts). It names a bounded set of keywords, so the first ``want`` + that many rows are read and its share
+    # taken off here: no keyword outside that set changes, and at most that many fall below the ``want``-th.
+    leaving = _deleting_contributions(session) if any_deleting(session) else {}
+    rows = _counter_rows_without_queued(session, q, want + len(leaving))
+    if not leaving:
+        return rows[:want]
+    out = []
+    for k, mm, aa in rows:
+        dm, da = leaving.get(int(k.id), (0, 0))
+        if int(mm or 0) - dm > 0:
+            out.append((k, int(mm or 0) - dm, max(0, int(aa or 0) - da)))
+    out.sort(key=lambda r: -r[1])  # stable: equal counts keep the index order the read gave them
+    return out[:want]
+
+
+def _counter_rows_without_queued(session, q, want: int) -> list:
+    """:func:`_counter_rows_without_pending`'s read with the articles queued for screening taken off (R830)."""
     from sqlalchemy import func as _f
 
     from src.analytics.quarantine_scope import any_pending, quarantined_ids_select
@@ -1597,6 +1623,39 @@ def _mention_pair_unique(session) -> bool:
         return False
 
 
+class _MentionsFirstJoin(Join):
+    """An inner join that SQLite must run left table first (row 561): compiled as ``CROSS JOIN ... ON`` there, which
+    SQLite's planner never reorders (its query-planner documentation, "Manual Control Of Query Plans Using CROSS
+    JOIN"); any other dialect gets the plain ``JOIN``. Same rows, same meaning: only the loop order is pinned."""
+
+    inherit_cache = True
+
+
+@compiles(_MentionsFirstJoin, "sqlite")
+def _compile_mentions_first_join(join, compiler, **kw):  # noqa: ANN001, ANN201 - SQLAlchemy's compiler hook
+    kw.pop("asfrom", None)
+    linter = kw.get("from_linter")
+    if linter is not None:
+        linter.edges.update(itertools.product(join.left._from_objects, join.right._from_objects))
+    return (
+        join.left._compiler_dispatch(compiler, asfrom=True, **kw)
+        + " CROSS JOIN "
+        + join.right._compiler_dispatch(compiler, asfrom=True, **kw)
+        + " ON "
+        + join.onclause._compiler_dispatch(compiler, **kw)
+    )
+
+
+def _mentions_then_keywords():
+    """``keyword_mentions_all`` joined to ``keywords``, mentions looped first on SQLite (row 561). With a kind filter and
+    a large IN list of article ids the planner otherwise flips to the keywords side: every keyword of the kind through
+    ``idx_keyword_is_entity``, then one probe of ``ix_mention_covering`` per keyword per id (measured at 1M: 18 s became
+    21 min at 10,000 ids a slice, and the threshold depends on the store's own statistics)."""
+    km = KeywordMentionRead.__table__
+    kw = Keyword.__table__
+    return _MentionsFirstJoin(km, kw, kw.c.id == km.c.keyword_id)
+
+
 def _corpus_keyword_rows(session, article_ids, kind, take: int) -> list[tuple[Any, int, int]]:
     """``[(Keyword, mentions, articles)]`` for the top ``take`` keywords of an article set, ordered by
     how many of the set's articles mention the keyword, then by mentions, then by keyword id.
@@ -1622,7 +1681,10 @@ def _corpus_keyword_rows(session, article_ids, kind, take: int) -> list[tuple[An
     (the connection can change between slices)."""
     from src.database.query import release_between_pieces
 
-    ids = list(dict.fromkeys(int(a) for a in article_ids))
+    # ascending ids (row 545): a slice of neighbouring ids reads neighbouring pages of the covering index, so each page is
+    # decrypted and read once rather than once per slice that reaches it (1M, warm: 17.3 -> 14.1 s with no kind, 20.5 ->
+    # 16.9-18.2 s for term). Output identical: the slices' sums add the same whatever order the articles come in.
+    ids = sorted({int(a) for a in article_ids})
     totals: dict[int, list[int]] = {}
     if session.autoflush:
         # the ORM query this replaced autoflushed; the Core read below does not, so a session with pending rows flushes
@@ -1636,7 +1698,7 @@ def _corpus_keyword_rows(session, article_ids, kind, take: int) -> list[tuple[An
         )
         q = select(KeywordMentionRead.keyword_id, func.sum(KeywordMentionRead.count), spread)
         if kind:
-            q = _apply_kind(q.join(Keyword, Keyword.id == KeywordMentionRead.keyword_id), kind)
+            q = _apply_kind(q.select_from(_mentions_then_keywords()), kind)
         q = q.where(KeywordMentionRead.article_id.in_(part)).group_by(KeywordMentionRead.keyword_id)
         # a Core read on the session's own connection: plain tuples, no ORM row loading for ~40 rows an article
         for kid, m, a in session.connection().execute(q).fetchall():

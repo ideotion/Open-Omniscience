@@ -84,7 +84,10 @@ WWW_INDEXER_VERSION = 1
 
 #: R824 (row 405): the output version of each extraction stage, the carry key a stamp records beside its engine id. Read from the two
 #: hand-bumped constants above, never a third number: ``kw`` is keywords, sentiment and dates (:data:`INDEXER_VERSION`), ``www`` is places
-#: and entities (:data:`WWW_INDEXER_VERSION`). Bumping one re-queues that stage for every article, in the background (R824 addition 1).
+#: and entities (:data:`WWW_INDEXER_VERSION`). Bumping one makes every stamp of that stage stale: a restore no longer carries it, and
+#: the articles of imports still pending are owed it again, which the boot drain extracts. On the LIVE store nothing re-extracts by itself
+#: (row 553): older articles keep the earlier output until the user's own re-index ("Clean up keywords", or the library-change notice's
+#: button, :mod:`src.analytics.engine_change`).
 STAGE_VERSIONS: dict[str, int] = {"kw": INDEXER_VERSION, "www": WWW_INDEXER_VERSION}
 
 #: The prefix every stamp carries. A stamp is ``e1-`` + 32 hex digits = 35 characters,

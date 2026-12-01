@@ -1,0 +1,2 @@
+date,area,item,status,refs,key_paths,summary
+2026-11-30,analytics/queries,Row 561: Explore keyword list kind path loops the mentions first,shipped,PR #2509; row 561,src/analytics/queries.py; tests/test_kind_join_order_row561.py,"the kind path joins keywords with SQLite CROSS JOIN (never reordered) so ix_mention_article_count stays the outer loop; removes a planner flip that took 21 min at 10k-id slices on 1M; clean 1.19M encrypted reruns: speed unchanged within noise (entity@100 +0.5%), digests identical; planted sqlite_stat1 EXPLAIN guard"

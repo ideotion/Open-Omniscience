@@ -324,7 +324,19 @@
   // sentence both link kinds carry, in the language on screen at that moment -- which
   // also means a second hover never stacks a second line on the first.
   var _KW_TITLE = "Analyse this keyword across your corpus ↗";
-  function _kwStatTitle(el, d) { el.title = kwStatLine(d) + "\n" + T(_KW_TITLE); }
+  // Row 534 (R877): while the re-index window is open the endpoint adds `rebuilding`, and the hover says so.
+  function _kwWindowNote(rb) {
+    if (!rb || typeof rb !== "object") return "";
+    var s = T("Keyword figures are being rebuilt after an import; this view may take longer until that finishes.");
+    if (typeof rb.total === "number" && rb.total > 0 && typeof rb.done === "number") {
+      s += " " + TF("{done} of {total} imported articles analysed.", {done: num(rb.done), total: num(rb.total)});
+    }
+    return s;
+  }
+  function _kwStatTitle(el, d) {
+    var note = _kwWindowNote(d && d.rebuilding);
+    el.title = kwStatLine(d) + (note ? "\n" + note : "") + "\n" + T(_KW_TITLE);
+  }
   function enrichKwStat(el) {
     var term = el.getAttribute("data-kwstat");
     if (!term) return;
@@ -334,7 +346,11 @@
     _kwStatCache[term] = null;
     fetch("/api/insights/keyword-stats?term=" + encodeURIComponent(term), { headers: { Accept: "application/json" } })
       .then(function (r) { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); })
-      .then(function (d) { _kwStatCache[term] = d || {}; _kwStatTitle(el, _kwStatCache[term]); })
+      .then(function (d) {
+        _kwStatTitle(el, d || {});
+        // A payload carrying the note is not kept: the note goes when the window closes, so the next hover asks again.
+        if (d && d.rebuilding) delete _kwStatCache[term]; else _kwStatCache[term] = d || {};
+      })
       .catch(function () { delete _kwStatCache[term]; });   // allow a later retry
   }
   document.addEventListener("mouseover", function (e) {

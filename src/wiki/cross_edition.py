@@ -320,13 +320,16 @@ def _press_count(corpus: Any, match: str, start: datetime, end: datetime) -> int
     publication date is not counted in either window: the date is the only thing placing it
     on the day.
     """
+    from src.analytics.quarantine_scope import _DELETING_SOURCES_SQL
+
     row = corpus.execute(
         text(
             "SELECT count(*) FROM article_fts f JOIN articles a ON a.id = f.rowid "
             "WHERE article_fts MATCH :q AND a.published_at >= :s AND a.published_at < :e "
             "AND a.source_id NOT IN (SELECT id FROM sources WHERE lower(domain) = 'wikipedia.org' OR lower(domain) LIKE '%.wikipedia.org') "
             "AND a.quarantined IS NOT 1 "
-            "AND a.id NOT IN (SELECT article_id FROM screening_pending)"
+            "AND a.id NOT IN (SELECT article_id FROM screening_pending) "
+            f"AND a.source_id NOT IN ({_DELETING_SOURCES_SQL})"  # nosec B608 # R856 (4); a module constant
         ),
         {"q": match, "s": start.isoformat(" "), "e": end.isoformat(" ")},
     ).scalar()

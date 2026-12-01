@@ -215,3 +215,34 @@ def test_a_failure_with_a_2xx_or_3xx_status_is_failed_not_read(db, status):
     news = next(t for t in tag_coverage(db)["tags"] if t["tag"] == "news")
     assert news["reached"] == 0 and news["fresh"] == 0 and news["failed"] == 1
     assert news["failed_by_reason"]["other"] == 1
+
+
+def test_a_read_feed_whose_newest_pass_was_deferred_is_counted_as_deferred(db):
+    """Row 532: a feed READ whose newest pass deferred entries to the site's Crawl-delay and stored nothing is reached AND
+    counted under "deferred"; an older deferral followed by a pass that stored, a failed check, or a not-modified answer is
+    not."""
+    from src.ingest import outcome_history as oh
+
+    now = datetime.now(UTC)
+    deferred = [0] * len(oh.ENTRY_OUTCOMES)
+    deferred[oh.ENTRY_OUTCOMES.index("deferred")] = 2
+    stored = list(deferred)
+    stored[oh.ENTRY_OUTCOMES.index("stored")] = 1
+    cases = {
+        "d": (200, oh.appended(None, "read", deferred)),  # deferred now
+        "s": (200, oh.appended(oh.appended(None, "read", deferred), "read", stored)),  # stored since
+        "n": (304, oh.appended(oh.appended(None, "read", deferred), "not_modified")),  # a 304 since
+        "f": (503, oh.appended(None, "read", deferred)),  # the last check failed: never "deferred"
+        "e": (200, None),  # no pass history recorded
+        "m": (200, "[[0, 1"),  # a history that is not valid JSON reads as none, and the panel still answers
+    }
+    for name, (status, raw) in cases.items():
+        s = _src(db, name, tags="news")
+        db.add(FeedFetchState(source_id=s.id, last_checked_at=now - timedelta(hours=1), last_status=status,
+                              recent_outcomes=raw))
+    db.commit()
+    out = tag_coverage(db)
+    assert out["totals"]["deferred"] == 1 and out["totals"]["reached"] == 5
+    (news,) = [t for t in out["tags"] if t["tag"] == "news"]
+    assert news["deferred"] == 1
+    assert "Deferred = read" in out["method"]
