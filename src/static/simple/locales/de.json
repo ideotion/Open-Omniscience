@@ -179,6 +179,8 @@
   "Keyword figures are not rebuilt yet: they wait for the running import to finish. This view may take longer until then.": "Die Schlagwortzahlen wurden noch nicht neu aufgebaut: sie warten, bis der laufende Import abgeschlossen ist. Diese Ansicht kann bis dahin länger dauern.",
   "Keyword figures are not rebuilt yet: writing to the database is paused because its storage needs attention. This view may take longer until then.": "Die Schlagwortzahlen wurden noch nicht neu aufgebaut: Das Schreiben in die Datenbank ist angehalten, weil ihr Speicher Aufmerksamkeit braucht. Diese Ansicht kann bis dahin länger dauern.",
   "These figures were not read yet.": "Diese Zahlen wurden noch nicht gelesen.",
-  "Read them now (this slows the import's analysis while it runs)": "Jetzt lesen (das verlangsamt die Analyse des Imports, solange es läuft)"
+  "Read them now (this slows the import's analysis while it runs)": "Jetzt lesen (das verlangsamt die Analyse des Imports, solange es läuft)",
+  "{n} of {m} corpus files could not be searched.": "{n} von {m} Korpusdateien konnten nicht durchsucht werden.",
+  "This kind of search does not cover the other parts of your corpus yet.": "Diese Art der Suche erfasst die anderen Teile Ihres Korpus noch nicht."
  }
 }

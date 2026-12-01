@@ -179,6 +179,8 @@
   "Keyword figures are not rebuilt yet: they wait for the running import to finish. This view may take longer until then.": "कीवर्ड के आँकड़े अभी फिर से नहीं बने: वे चल रहे आयात के पूरा होने का इंतज़ार कर रहे हैं। तब तक यह दृश्य धीमा हो सकता है।",
   "Keyword figures are not rebuilt yet: writing to the database is paused because its storage needs attention. This view may take longer until then.": "कीवर्ड के आँकड़े अभी फिर से नहीं बने: डेटाबेस में लिखना रुका हुआ है, क्योंकि उसके स्टोरेज पर ध्यान देने की ज़रूरत है। तब तक यह दृश्य धीमा हो सकता है।",
   "These figures were not read yet.": "ये आँकड़े अभी पढ़े नहीं गए हैं।",
-  "Read them now (this slows the import's analysis while it runs)": "अभी पढ़ें (पढ़ते समय यह आयात के विश्लेषण को धीमा करता है)"
+  "Read them now (this slows the import's analysis while it runs)": "अभी पढ़ें (पढ़ते समय यह आयात के विश्लेषण को धीमा करता है)",
+  "{n} of {m} corpus files could not be searched.": "{m} में से {n} कॉर्पस फ़ाइलों में खोज नहीं हो सकी।",
+  "This kind of search does not cover the other parts of your corpus yet.": "इस तरह की खोज अभी आपके संग्रह के बाकी भागों तक नहीं पहुँचती।"
  }
 }

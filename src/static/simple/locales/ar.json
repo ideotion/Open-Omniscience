@@ -179,6 +179,8 @@
   "Keyword figures are not rebuilt yet: they wait for the running import to finish. This view may take longer until then.": "لم يُعَد بناء أرقام الكلمات المفتاحية بعد: إنها تنتظر انتهاء عملية الاستيراد الجارية. قد يستغرق هذا العرض وقتًا أطول حتى ذلك الحين.",
   "Keyword figures are not rebuilt yet: writing to the database is paused because its storage needs attention. This view may take longer until then.": "لم يُعَد بناء أرقام الكلمات المفتاحية بعد: الكتابة في قاعدة البيانات متوقفة مؤقتًا لأن وحدة تخزينها تحتاج إلى انتباه. قد يستغرق هذا العرض وقتًا أطول حتى ذلك الحين.",
   "These figures were not read yet.": "لم تُقرأ هذه الأرقام بعد.",
-  "Read them now (this slows the import's analysis while it runs)": "اقرأها الآن (يُبطئ هذا تحليل الاستيراد أثناء القراءة)"
+  "Read them now (this slows the import's analysis while it runs)": "اقرأها الآن (يُبطئ هذا تحليل الاستيراد أثناء القراءة)",
+  "{n} of {m} corpus files could not be searched.": "تعذّر البحث في {n} من {m} من ملفات مجموعتك.",
+  "This kind of search does not cover the other parts of your corpus yet.": "هذا النوع من البحث لا يشمل الأجزاء الأخرى من مجموعتك بعد."
  }
 }

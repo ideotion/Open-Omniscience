@@ -179,6 +179,8 @@
   "Keyword figures are not rebuilt yet: they wait for the running import to finish. This view may take longer until then.": "Angka kata kunci belum dibangun ulang: indeks menunggu impor yang sedang berjalan selesai. Tampilan ini mungkin lebih lama sampai saat itu.",
   "Keyword figures are not rebuilt yet: writing to the database is paused because its storage needs attention. This view may take longer until then.": "Angka kata kunci belum dibangun ulang: penulisan ke basis data dijeda karena penyimpanannya perlu diperhatikan. Tampilan ini mungkin lebih lama sampai saat itu.",
   "These figures were not read yet.": "Angka-angka ini belum dibaca.",
-  "Read them now (this slows the import's analysis while it runs)": "Baca sekarang (ini memperlambat analisis impor selama pembacaan berlangsung)"
+  "Read them now (this slows the import's analysis while it runs)": "Baca sekarang (ini memperlambat analisis impor selama pembacaan berlangsung)",
+  "{n} of {m} corpus files could not be searched.": "{n} dari {m} berkas korpus tidak dapat dicari.",
+  "This kind of search does not cover the other parts of your corpus yet.": "Jenis pencarian ini belum mencakup bagian lain korpus Anda."
  }
 }

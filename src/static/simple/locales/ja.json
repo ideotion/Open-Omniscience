@@ -179,6 +179,8 @@
   "Keyword figures are not rebuilt yet: they wait for the running import to finish. This view may take longer until then.": "キーワードの数値はまだ再構築されていません：実行中のインポートの完了を待っています。それまでこの表示には時間がかかることがあります。",
   "Keyword figures are not rebuilt yet: writing to the database is paused because its storage needs attention. This view may take longer until then.": "キーワードの数値はまだ再構築されていません：データベースのストレージに対応が必要なため、データベースへの書き込みが一時停止しています。それまでこの表示には時間がかかることがあります。",
   "These figures were not read yet.": "これらの数値はまだ読み込まれていません。",
-  "Read them now (this slows the import's analysis while it runs)": "今すぐ読み込む（読み込み中はインポートの分析が遅くなります）"
+  "Read them now (this slows the import's analysis while it runs)": "今すぐ読み込む（読み込み中はインポートの分析が遅くなります）",
+  "{n} of {m} corpus files could not be searched.": "コーパスの {m} 個のファイルのうち {n} 個を検索できませんでした。",
+  "This kind of search does not cover the other parts of your corpus yet.": "この種類の検索は、まだコーパスのほかの部分を対象にしていません。"
  }
 }

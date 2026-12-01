@@ -179,6 +179,8 @@
   "Keyword figures are not rebuilt yet: they wait for the running import to finish. This view may take longer until then.": "Показатели ключевых слов ещё не перестроены: они ждут завершения текущего импорта. До тех пор этот раздел может загружаться дольше.",
   "Keyword figures are not rebuilt yet: writing to the database is paused because its storage needs attention. This view may take longer until then.": "Показатели ключевых слов ещё не перестроены: запись в базу данных приостановлена, потому что её хранилище требует внимания. До тех пор этот раздел может загружаться дольше.",
   "These figures were not read yet.": "Эти показатели ещё не прочитаны.",
-  "Read them now (this slows the import's analysis while it runs)": "Прочитать сейчас (пока идёт чтение, анализ импорта замедляется)"
+  "Read them now (this slows the import's analysis while it runs)": "Прочитать сейчас (пока идёт чтение, анализ импорта замедляется)",
+  "{n} of {m} corpus files could not be searched.": "Не удалось выполнить поиск в {n} из {m} файлов корпуса.",
+  "This kind of search does not cover the other parts of your corpus yet.": "Этот вид поиска пока не охватывает другие части вашего корпуса."
  }
 }
