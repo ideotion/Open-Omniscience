@@ -2690,6 +2690,7 @@
   "Idle": "निष्क्रिय",
   "Idle-time maintenance: counters reconciled and storage tidied": "खाली समय का रखरखाव: काउंटर मिलाए गए और भंडारण व्यवस्थित किया गया",
   "If this copy is not encrypted, its data may remain recoverable on the disk after it is deleted.": "यदि यह प्रति एन्क्रिप्ट नहीं है, तो हटाने के बाद भी इसका डेटा डिस्क पर पुनर्प्राप्त किया जा सकता है।",
+  "If this store was erased, no passphrase will open it.": "यदि यह स्टोर मिटा दिया गया है, तो कोई भी पासफ़्रेज़ इसे नहीं खोलेगा।",
   "If you deleted this folder on purpose, remove the OO_DATA_DIR and OO_DATA_VOLUME_ID lines from {env} to start with a new, empty corpus.": "अगर आपने यह फ़ोल्डर जानबूझकर हटाया है, तो नए, खाली कॉर्पस से शुरू करने के लिए {env} से OO_DATA_DIR और OO_DATA_VOLUME_ID वाली पंक्तियाँ हटा दें।",
   "Implausible capacity": "अविश्वसनीय क्षमता",
   "Import": "आयात",

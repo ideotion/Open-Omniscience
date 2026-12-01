@@ -330,6 +330,48 @@ def _clean_note(encrypted: bool | None) -> str:
     return _LIMIT_NOTE if encrypted is True else _plain_sentence(encrypted) + _DEFENCE_TAIL
 
 
+def _open_names_stay() -> bool:
+    """Row 590: this platform refuses to unlink a file some handle holds open (Windows: SQLite and ``os.open`` open without share-
+    delete)."""
+    return os.name == "nt"
+
+
+#: Row 590 (Windows): per erase (its hold generation), what it meant to remove: retried by :func:`retry_names_left`.
+_RETRY_NAMES: dict[int, dict] = {}
+
+
+def retry_names_left(generation: int | None, *, last: bool = False) -> int:
+    """Row 590: on Windows a name the app's own pool or the erase's kept descriptors held could not be unlinked (no open file is
+    removed there), so a destroyed store kept its name and the next start showed a lock screen for it. Once those are closed (after
+    the pool's disposal, and again after the late pass lets the descriptors go), the same removal the erase made is made again: the
+    whole data folder when the erase was to remove it, else only the app's names it could not remove; nothing when the drive was
+    absent, lost or changed (no entry is recorded then) or the folder is no longer a plain folder. The report keeps what was
+    measured when the erase returned; this logs a count, never a name (R734/R736). ``last`` forgets the entry. Never raises."""
+    if not _open_names_stay() or generation is None:
+        return 0
+    entry = _RETRY_NAMES.pop(generation, None) if last else _RETRY_NAMES.get(generation)
+    if not entry:
+        return 0
+    try:
+        base = Path(entry["base"])
+        if _kind(base) != "dir":
+            return 0  # gone, or a link now: nothing is removed through it
+        if entry["whole"]:
+            before = len(_listing(base, None))
+            gone = before if _remove_base(base, None) else before - len(_listing(base, None))
+        else:
+            names = [n for n in entry["names"] if n and n not in (".", "..") and not any(c in n for c in "/\\:")]
+            gone = 0
+            for n in names:
+                _remove_app_folders([base / n], None, files=True)
+                gone += _kind(base / n) == "absent"
+        if gone:
+            _LOG.warning("crypto-erase: %d name(s) the app's own handles had kept were removed once they were closed", gone)
+        return gone
+    except Exception:  # noqa: BLE001 - the erase is done; this is tidying
+        return 0
+
+
 def settle_removed(report: dict) -> bool:
     """R802 (5): measure ``removed`` again, AFTER the erase's last log line, and say so truthfully. A data folder the erase removed whole
     that is there again makes ``removed`` False, sets ``folder_back`` and puts the "may be incomplete" sentence first in ``limit``.
@@ -3729,6 +3771,7 @@ def quick_crypto_erase(
         _PARTIALS.reset(partials_token)
         if own:
             rescrub_held(close=True, generation=generation, settle=False)
+            retry_names_left(generation, last=True)  # row 590 (Windows): its pool and its descriptors are closed now
 
 
 def _fold_held_shorts(report: dict, generation: int) -> None:
@@ -4675,6 +4718,11 @@ def _quick_crypto_erase(*, data_dir: Path | None, generation: int, missed: list[
     partial_paths = {e[0] for e in partials}
     failed_only = [f for f in dict.fromkeys(failed_writes) if f not in partial_paths and f not in unreached_files]
     shorts = {"partially_overwritten": len(partial_paths), "not_overwritten": len(failed_only)}
+    if _open_names_stay() and not off_now and not drive_lost and not drive_absent and not folder_moved:
+        # Row 590: what this erase meant to remove and a handle of its own may have kept (Windows unlinks no open file): the whole
+        # folder, or only the app's names it could not remove; retried once its pool and its kept descriptors are closed.
+        whole = not app_only and not (keys_foreign and _kind(keys_dir) != "absent" or corpus_kept or shaped_keep)
+        _RETRY_NAMES[generation] = {"base": str(base), "whole": whole, "names": list(left["not_removed"])}
     return {
         "phase": "crypto-erase",
         "data_dir": str(base),

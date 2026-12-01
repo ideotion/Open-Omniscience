@@ -2690,6 +2690,7 @@
   "Idle": "Inactivo",
   "Idle-time maintenance: counters reconciled and storage tidied": "Mantenimiento en reposo: contadores conciliados y almacenamiento ordenado",
   "If this copy is not encrypted, its data may remain recoverable on the disk after it is deleted.": "Si esta copia no está cifrada, sus datos pueden seguir siendo recuperables en el disco después de eliminarla.",
+  "If this store was erased, no passphrase will open it.": "Si este almacén fue borrado, ninguna frase de contraseña lo abrirá.",
   "If you deleted this folder on purpose, remove the OO_DATA_DIR and OO_DATA_VOLUME_ID lines from {env} to start with a new, empty corpus.": "Si borraste esta carpeta a propósito, quita las líneas OO_DATA_DIR y OO_DATA_VOLUME_ID de {env} para empezar con un corpus nuevo y vacío.",
   "Implausible capacity": "Capacidad inverosímil",
   "Import": "Importar",

@@ -2690,6 +2690,7 @@
   "Idle": "アイドル",
   "Idle-time maintenance: counters reconciled and storage tidied": "アイドル時のメンテナンス: カウンターを照合し、ストレージを整理",
   "If this copy is not encrypted, its data may remain recoverable on the disk after it is deleted.": "このコピーが暗号化されていない場合、削除後もそのデータがディスクから復元できる可能性があります。",
+  "If this store was erased, no passphrase will open it.": "このストアが消去されている場合、どのパスフレーズでも開けません。",
   "If you deleted this folder on purpose, remove the OO_DATA_DIR and OO_DATA_VOLUME_ID lines from {env} to start with a new, empty corpus.": "このフォルダーを意図的に削除した場合は、{env} から OO_DATA_DIR と OO_DATA_VOLUME_ID の行を削除すると、新しい空のコーパスで始められます。",
   "Implausible capacity": "あり得ない発信量",
   "Import": "インポート",

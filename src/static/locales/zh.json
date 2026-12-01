@@ -2690,6 +2690,7 @@
   "Idle": "空闲",
   "Idle-time maintenance: counters reconciled and storage tidied": "空闲时维护：已核对计数器并整理存储",
   "If this copy is not encrypted, its data may remain recoverable on the disk after it is deleted.": "如果此副本未加密，删除后其数据可能仍可从磁盘恢复。",
+  "If this store was erased, no passphrase will open it.": "如果此存储已被擦除，任何密码短语都无法打开它。",
   "If you deleted this folder on purpose, remove the OO_DATA_DIR and OO_DATA_VOLUME_ID lines from {env} to start with a new, empty corpus.": "如果您是有意删除了此文件夹，请从 {env} 中删除 OO_DATA_DIR 和 OO_DATA_VOLUME_ID 两行，以一个全新的空语料库重新开始。",
   "Implausible capacity": "不合理的产能",
   "Import": "导入",
