@@ -766,6 +766,14 @@ def _resolve_corpus(
     ids, total, capped_items = _memoised_resolution(db, key, resolve)
     if capped is not None:
         capped.update(dict(capped_items))
+        # Row 569: the segment files this main-file-only read left out (``total_flags`` then says the total is a lower
+        # bound). Read here, outside the id memo, so a segment file registered after a resolution was memoised is still named
+        # (a route's whole-payload cache, ``_CACHE_TTL_S``, can still serve its earlier answer until it expires).
+        from src.database import segment_search as _segsearch
+
+        _segs = _segsearch.active()
+        if _segs is not None:
+            capped["segments_not_covered"] = len(_segs.segments)
     return ids, total
 
 
@@ -774,9 +782,15 @@ def total_flags(capped: dict | None) -> dict:
 
     ``total_exact: False`` means ``total_matched`` counts the most relevant matches only (a lower bound, said on
     screen as "At least N"); ``candidate_cap`` is the number full-text search ranks."""
-    out: dict = {"total_exact": not capped}
-    if capped:
+    capped = capped or {}
+    # Row 569 (557's rule): a query corpus is read from the main file alone while segment files exist (stage 4f), so their
+    # matches are left out and the total is a lower bound then too. ``segments_not_covered`` counts those files.
+    not_covered = int(capped.get("segments_not_covered", 0) or 0)
+    out: dict = {"total_exact": "cap" not in capped and not not_covered}
+    if "cap" in capped:
         out["candidate_cap"] = int(capped["cap"])
+    if not_covered:
+        out["segments_not_covered"] = not_covered
     return out
 
 
