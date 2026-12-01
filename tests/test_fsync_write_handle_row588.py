@@ -133,7 +133,7 @@ def test_fsync_file_flushes_through_a_writable_handle(tmp_path, windows_fsync):
     assert windows_fsync
 
 
-_FAKE_O_BINARY = 0x40000000  # a bit no POSIX open flag uses here: stands in for Windows' O_BINARY where the platform has none
+_FAKE_O_BINARY = 0x40000000  # stands in for Windows' O_BINARY where the platform has none; the recording open strips it again
 
 
 def test_the_safety_net_copy_is_written_in_binary_mode(tmp_path, monkeypatch):
