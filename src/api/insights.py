@@ -767,7 +767,8 @@ def _resolve_corpus(
     if capped is not None:
         capped.update(dict(capped_items))
         # Row 569: the segment files this main-file-only read left out (``total_flags`` then says the total is a lower
-        # bound). Read here, outside the memo, so a segment file registered after a resolution was memoised is still named.
+        # bound). Read here, outside the id memo, so a segment file registered after a resolution was memoised is still named
+        # (a route's whole-payload cache, ``_CACHE_TTL_S``, can still serve its earlier answer until it expires).
         from src.database import segment_search as _segsearch
 
         _segs = _segsearch.active()

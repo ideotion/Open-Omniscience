@@ -57,7 +57,7 @@ def test_a_query_set_while_segment_files_exist_is_a_lower_bound(client, monkeypa
 
 
 @pytest.mark.parametrize(("route", "key"), _TOTAL_ROUTES)
-def test_a_memoised_resolution_still_names_segment_files_registered_after_it(client, monkeypatch, route, key):  # noqa: F811
+def test_a_memoised_id_resolution_still_names_segment_files_registered_after_it(client, monkeypatch, route, key):  # noqa: F811
     assert client.get(route, params={"query": "exact"}).json()["total_exact"] is True
     _two_segments(monkeypatch)
     d = client.get(route, params={"query": "exact"}).json()
@@ -155,7 +155,9 @@ def test_simple_mode_reason_is_empty_when_every_file_was_read():
 def test_simple_mode_says_the_reason_on_every_surface_that_says_at_least():
     js = read_static("simple/simple.js")
     # The article count: the ◐ mark and the reason behind ⓘ.
-    assert 'segReason(r.data) ? html`<${Mark} kind="partial"/><${Details}' in js and 'id="s-seg-reason"' in js
+    # Only beside "At least N": a total the server calls exact never carries a partial mark.
+    assert 'r.data.total_exact === false && segReason(r.data) ? html`<${Mark} kind="partial"/><${Details}' in js
+    assert 'id="s-seg-reason"' in js
     # At a glance: the mark and the reason.
     assert "|| srcCapped || segReason(www) ?" in js and "segReason(www) ? html`<p class=\"s-caveat\">" in js
     # The language counts: the mark and the reason.
