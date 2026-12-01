@@ -168,7 +168,7 @@ class KeywordStatsResponse(_CacheEnvelopeFields):
     method: str
     caveat: str
     #: Row 534 (R877): present while the re-index window is open; ``{"done", "total"}`` of the drain, or ``{}``.
-    rebuilding: dict[str, int] | None = None
+    rebuilding: dict[str, int | str] | None = None
 
 # ---------------------------------------------------------------------------- #
 # Whole-corpus read cache (perf, field report 2026-06-18).

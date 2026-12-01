@@ -173,6 +173,11 @@
   "Most recent failure": "Fallo más reciente",
   "Keyword figures are being rebuilt after an import; this view may take longer until that finishes.": "Las cifras de palabras clave se están reconstruyendo tras una importación; esta vista puede tardar más hasta que termine.",
   "{done} of {total} imported articles analysed.": "{done} de {total} artículos importados analizados.",
+  "Keyword figures are not rebuilt yet: the app starts rebuilding them within a few minutes. This view may take longer until then.": "Las cifras de palabras clave aún no se han reconstruido: la aplicación empezará a reconstruirlas en unos minutos. Esta vista puede tardar más hasta entonces.",
+  "Keyword figures are not rebuilt yet: the last rebuild did not finish; the app tries again within a few minutes. This view may take longer until then.": "Las cifras de palabras clave aún no se han reconstruido: la última reconstrucción no terminó; la aplicación lo vuelve a intentar en unos minutos. Esta vista puede tardar más hasta entonces.",
+  "Keyword figures are not rebuilt yet: there is not enough free memory or disk space to rebuild them. This view may take longer until then.": "Las cifras de palabras clave aún no se han reconstruido: no hay suficiente memoria o espacio en disco libre para reconstruirlas. Esta vista puede tardar más hasta entonces.",
+  "Keyword figures are not rebuilt yet: they wait for the running import to finish. This view may take longer until then.": "Las cifras de palabras clave aún no se han reconstruido: esperan a que termine la importación en curso. Esta vista puede tardar más hasta entonces.",
+  "Keyword figures are not rebuilt yet: writing to the database is paused because its storage needs attention. This view may take longer until then.": "Las cifras de palabras clave aún no se han reconstruido: la escritura en la base de datos está en pausa porque su almacenamiento requiere atención. Esta vista puede tardar más hasta entonces.",
   "{n} of {m} corpus files could not be searched.": "No se pudieron buscar {n} de {m} archivos del corpus.",
   "This kind of search does not cover the other parts of your corpus yet.": "Este tipo de búsqueda todavía no abarca las otras partes de su corpus."
  }

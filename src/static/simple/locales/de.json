@@ -173,6 +173,11 @@
   "Most recent failure": "Jüngster Fehlschlag",
   "Keyword figures are being rebuilt after an import; this view may take longer until that finishes.": "Die Schlagwortzahlen werden nach einem Import neu aufgebaut; diese Ansicht kann bis zum Abschluss länger dauern.",
   "{done} of {total} imported articles analysed.": "{done} von {total} importierten Artikeln analysiert.",
+  "Keyword figures are not rebuilt yet: the app starts rebuilding them within a few minutes. This view may take longer until then.": "Die Schlagwortzahlen wurden noch nicht neu aufgebaut: die App beginnt in wenigen Minuten, sie neu aufzubauen. Diese Ansicht kann bis dahin länger dauern.",
+  "Keyword figures are not rebuilt yet: the last rebuild did not finish; the app tries again within a few minutes. This view may take longer until then.": "Die Schlagwortzahlen wurden noch nicht neu aufgebaut: der letzte Neuaufbau wurde nicht abgeschlossen; die App versucht es in wenigen Minuten erneut. Diese Ansicht kann bis dahin länger dauern.",
+  "Keyword figures are not rebuilt yet: there is not enough free memory or disk space to rebuild them. This view may take longer until then.": "Die Schlagwortzahlen wurden noch nicht neu aufgebaut: es gibt nicht genug freien Arbeitsspeicher oder Speicherplatz, um sie neu aufzubauen. Diese Ansicht kann bis dahin länger dauern.",
+  "Keyword figures are not rebuilt yet: they wait for the running import to finish. This view may take longer until then.": "Die Schlagwortzahlen wurden noch nicht neu aufgebaut: sie warten, bis der laufende Import abgeschlossen ist. Diese Ansicht kann bis dahin länger dauern.",
+  "Keyword figures are not rebuilt yet: writing to the database is paused because its storage needs attention. This view may take longer until then.": "Die Schlagwortzahlen wurden noch nicht neu aufgebaut: Das Schreiben in die Datenbank ist angehalten, weil ihr Speicher Aufmerksamkeit braucht. Diese Ansicht kann bis dahin länger dauern.",
   "{n} of {m} corpus files could not be searched.": "{n} von {m} Korpusdateien konnten nicht durchsucht werden.",
   "This kind of search does not cover the other parts of your corpus yet.": "Diese Art der Suche erfasst die anderen Teile Ihres Korpus noch nicht."
  }
