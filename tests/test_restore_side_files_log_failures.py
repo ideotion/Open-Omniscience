@@ -77,14 +77,14 @@ def test_the_stage_goes_on_after_a_log_it_could_not_write(tmp_path):
         tmp_path,
         [
             ("logs/app_errors.jsonl", "logs", b'{"at": 1}\n'),
-            ("logs/runs.jsonl", "logs", b'{"run": 7}\n'),
+            ("logs/scheduler_runs.jsonl", "logs", b'{"run": 7}\n'),
         ],
     )
     (live / "app_errors.jsonl").mkdir()
     report = merge_side_files(staged)
     assert "write_failed" in report["logs"]["app_errors.jsonl"]
-    assert report["logs"]["runs.jsonl"] == {"appended": 1, "duplicate": 0}, "the next log is merged as if nothing had happened"
-    assert '{"run": 7}' in (live / "runs.jsonl").read_text("utf-8")
+    assert report["logs"]["scheduler_runs.jsonl"] == {"appended": 1, "duplicate": 0}, "the next log is merged as if nothing had happened"
+    assert '{"run": 7}' in (live / "scheduler_runs.jsonl").read_text("utf-8")
     assert "documents" in report and "keys" in report and "rings" in report, "the steps after the logs ran"
 
 
@@ -188,13 +188,16 @@ def test_a_read_error_with_no_words_still_reads_as_a_failure(tmp_path, monkeypat
     assert entry["read_failed"] == "OSError" and entry["appended"] == 0, entry
 
 
-def test_the_failure_text_has_a_held_passphrase_taken_out(tmp_path):
+def test_the_failure_text_has_a_held_passphrase_taken_out(tmp_path, monkeypatch):
     """Written through ``exception_text`` like its siblings: an exception's words can carry a path, and a path can carry anything the file was
     named. The held key is in the log's NAME here, which the exception repeats. What this pins is the TEXT of ``write_failed``; the report's dict KEY is
     the log's file name and is not scrubbed here (it is the same key the happy path has always used, and a real artifact's log names are fixed)."""
+    from src.backup import merge
     from src.backup.merge import merge_side_files
 
     fname = f"{_KEY}.jsonl"
+    # row 603 refuses a log name the app does not write before any read or write; admitted here, the scrub is still pinned
+    monkeypatch.setattr(merge, "_LOG_NAMES", merge._LOG_NAMES | {f"logs/{fname}"})
     staged, live = _stage(tmp_path, [(f"logs/{fname}", "logs", b'{"at": 1}\n')])
     (live / fname).mkdir()
     logs = merge_side_files(staged)["logs"]
@@ -206,7 +209,7 @@ def test_the_failure_text_has_a_held_passphrase_taken_out(tmp_path):
 def test_a_member_that_cannot_be_read_is_reported_not_skipped_in_silence(tmp_path):
     from src.backup.merge import merge_side_files
 
-    staged, live = _stage(tmp_path, [("logs/app_errors.jsonl", "logs", b'{"at": 1}\n'), ("logs/runs.jsonl", "logs", b'{"run": 7}\n')])
+    staged, live = _stage(tmp_path, [("logs/app_errors.jsonl", "logs", b'{"at": 1}\n'), ("logs/scheduler_runs.jsonl", "logs", b'{"run": 7}\n')])
     member = tmp_path / "staging" / "logs" / "app_errors.jsonl"
     member.unlink()
     member.mkdir()  # a directory where the staged file was: reading it raises an OSError
@@ -214,15 +217,17 @@ def test_a_member_that_cannot_be_read_is_reported_not_skipped_in_silence(tmp_pat
     assert report["logs"]["app_errors.jsonl"]["read_failed"], report["logs"]
     assert report["logs"]["app_errors.jsonl"]["appended"] == 0
     assert report["logs"]["app_errors.jsonl"]["duplicate"] is None, "a log that was never read has no duplicate count, not a zero"
-    assert report["logs"]["runs.jsonl"] == {"appended": 1, "duplicate": 0}, "the next log is merged as if nothing had happened"
+    assert report["logs"]["scheduler_runs.jsonl"] == {"appended": 1, "duplicate": 0}, "the next log is merged as if nothing had happened"
     assert not (live / "app_errors.jsonl").exists(), "a log that could not be read left nothing behind"
 
 
-def test_the_read_failure_text_has_a_held_passphrase_taken_out(tmp_path):
+def test_the_read_failure_text_has_a_held_passphrase_taken_out(tmp_path, monkeypatch):
     """The same rule for the other half: the words of a read that failed are written through ``exception_text`` too."""
+    from src.backup import merge
     from src.backup.merge import merge_side_files
 
     fname = f"{_KEY}.jsonl"
+    monkeypatch.setattr(merge, "_LOG_NAMES", merge._LOG_NAMES | {f"logs/{fname}"})  # see the write-failure twin above
     staged, _live = _stage(tmp_path, [(f"logs/{fname}", "logs", b'{"at": 1}\n')])
     member = tmp_path / "staging" / "logs" / fname
     member.unlink()
