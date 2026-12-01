@@ -22,21 +22,27 @@ from tests.os_scope import scope_os
 def _sparse(path: Path, size: int) -> Path:
     with open(path, "wb") as fh:
         if os.name == "nt":
-            _mark_sparse(fh)  # NTFS allocates a file extended by truncate unless it is marked sparse first
-        fh.truncate(size)
+            _sparse_on_windows(fh, size)
+        else:
+            fh.truncate(size)
     return path
 
 
-def _mark_sparse(fh) -> None:
-    """FSCTL_SET_SPARSE on the open file (Windows): 64 GiB of holes, never 64 GiB of disk on the test runner."""
+def _sparse_on_windows(fh, size: int) -> None:
+    """A file of ``size`` bytes of holes on NTFS: marked sparse (FSCTL_SET_SPARSE), then extended by SetEndOfFile. Python's
+    truncate goes through the C runtime's _chsize, which writes the zeros out, so 64 GiB would be 64 GiB of the runner's disk."""
     import ctypes
     import msvcrt
     from ctypes import wintypes
 
     k = ctypes.WinDLL("kernel32", use_last_error=True)
-    returned = wintypes.DWORD()
     handle = wintypes.HANDLE(msvcrt.get_osfhandle(fh.fileno()))
+    returned = wintypes.DWORD()
     if not k.DeviceIoControl(handle, 0x000900C4, None, 0, None, 0, ctypes.byref(returned), None):
+        raise ctypes.WinError(ctypes.get_last_error())
+    if not k.SetFilePointerEx(handle, ctypes.c_longlong(size), None, 0):  # FILE_BEGIN
+        raise ctypes.WinError(ctypes.get_last_error())
+    if not k.SetEndOfFile(handle):
         raise ctypes.WinError(ctypes.get_last_error())
 
 
