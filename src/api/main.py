@@ -2183,13 +2183,14 @@ def _browse_total_with_source(session) -> tuple[int, str]:
     dv = _data_version(bind) if bind is not None else None
     if dv is None:
         # no probe -> live, never a wrong hit
-        return int(session.query(Article).filter(Article.quarantined.isnot(True)).count()), "count_recomputed"
+        return int(session.query(Article).filter(Article.quarantined.isnot(True), *_deletion_pending_gate(session)).count()), "count_recomputed"
     # _cached persists DICT payloads only, so wrap the scalar in a dict (else it is a
     # silent no-op that recomputes COUNT(*) every page — the skeptic finding). The value
     # stays EXACT: data_version invalidates the key on any write.
     cached = _cached(
         f"articles-total|{id(bind)}|{dv}",
-        lambda: {"count": int(session.query(Article).filter(Article.quarantined.isnot(True)).count())},
+        # R856 (4): the same articles the list leaves out. Starting or finishing a delete commits, so the key moves with it.
+        lambda: {"count": int(session.query(Article).filter(Article.quarantined.isnot(True), *_deletion_pending_gate(session)).count())},
     )
     # `cached` is True only for a hit; a miss (or a TTL of 0, which returns the bare payload) is a
     # count that was just made.
@@ -2268,6 +2269,48 @@ def _query_expander(
         pinned=parse_sense_pins(senses),
         cap=CONCEPT_LITERAL_CAP if cap == -1 else cap,
     )
+
+
+def _deletion_pending_gate(session) -> list:
+    """R856 (4): the condition that leaves out the articles of a source whose delete has started and not finished, as a
+    literal id list (it runs on a segment's connection too, which has no ``derived_meta``; and a subquery would make the
+    default browse read every article row for its ``source_id``, where the index answers it now). None at all while no
+    delete is open. The ids are read once per data version (``PRAGMA data_version``, the browse total's cache key): starting
+    or finishing a delete commits, so the key moves with it, and an unchanged corpus reads nothing. A store whose intent keys
+    cannot be read raises: the list is refused rather than shown with the source in it."""
+    from src.analytics.quarantine_scope import deleting_sources_select
+    from src.api.insights import _cached, _data_version
+
+    def read() -> dict:
+        return {"ids": sorted({int(i) for (i,) in session.execute(deleting_sources_select()) if i})}
+
+    try:
+        bind = session.get_bind()
+    except Exception:  # noqa: BLE001 - no bind: read now
+        bind = None
+    # Cached only when this read starts its own snapshot AFTER the version was taken: a session already in a read
+    # transaction may predate a delete's commit that the probe already counts, and would store a list without it under the
+    # new version (security re-read of part 2b). The store's (device, inode) is in the key, so an engine id reused after an
+    # unlock or a restore's swap never meets an old entry.
+    dv = _data_version(bind) if bind is not None and not session.in_transaction() else None
+    store = _store_identity(bind) if dv is not None else None
+    if dv is None or store is None:
+        ids = read()["ids"]
+    else:
+        ids = list(_cached(f"deleting-sources|{id(bind)}|{store}|{dv}", read)["ids"])
+    return [Article.source_id.not_in(ids)] if ids else []
+
+
+def _store_identity(bind) -> str | None:
+    """``dev:inode`` of the store file ``bind`` opens ("memory" for an in-memory one), or None when it cannot be read."""
+    try:
+        path = bind.url.database
+        if not path or path == ":memory:":
+            return "memory"  # one engine's own store, never swapped under it: its id is the identity
+        st = os.stat(path)
+        return f"{st.st_dev}:{st.st_ino}"
+    except Exception:  # noqa: BLE001 - no identity: the caller reads live
+        return None  # ``source_id`` is NOT NULL: NOT IN drops no row by its NULL
 
 
 def _quarantine_gate(include_quarantined: bool) -> list:
@@ -2466,6 +2509,9 @@ def _query_articles(
 
     adv = adv if isinstance(adv, AdvancedSearch) else AdvancedSearch()
     filters.extend(adv.conditions(session))
+    # R856 (4): a source whose delete is open is out of every list and search, whatever the reader includes. A gate beside
+    # the quarantine one rather than a structured filter, so an unfiltered browse keeps its cached total (which leaves the same
+    # articles out, ``_browse_total_with_source``). Read after the timer starts (below): nothing is looked up before the clock.
     # Q617: quarantined items are EXCLUDED unless the reader includes them, advanced-only.
     _q_gate = _quarantine_gate(adv.include_quarantined)
     descending = (sort_dir or "desc").lower() != "asc"
@@ -2498,6 +2544,7 @@ def _query_articles(
     fts_ids: list | None = None
     # S5: per-phase search timing (best-effort, near-zero); a browse only when asked for
     _timer = _new_search_timer(query, browse=time_browse, limit=limit, offset=offset)
+    _dgate = _deletion_pending_gate(session)
     # R826 stage 4c: the segment set when a segment file is registered, else None (and every line below runs as before).
     from src.database import segment_search as _segsearch
 
@@ -2552,8 +2599,9 @@ def _query_articles(
             _record_search_timing(_timer)
             return [], 0
         if _hits is not None and _hits.where:
+            # The segments get the gate as the same literal list (they have no ``derived_meta``).
             seg_rows, seg_total = _query_segmented(
-                session, _segs, _hits, id_q_filters=(_q_gate, filters), sort_by=sort_by, descending=descending,
+                session, _segs, _hits, id_q_filters=(_q_gate, [*filters, *_dgate]), sort_by=sort_by, descending=descending,
                 keyword_id=keyword_id, limit=limit, offset=offset, timer=_timer, coverage=coverage,
             )
             return ([a.id for a in seg_rows] if ids_only else seg_rows), seg_total
@@ -2572,8 +2620,10 @@ def _query_articles(
         # (S3.2: an FTS match on a quarantined article's text never surfaces it; a never-judged NULL is kept).
         from src.api.fts_resolve import resolve_rows
 
+        # R856 (4): the deletion gate rides with the filters, never the gate list: the index form reads no condition of
+        # q_gate, and any filter sends the resolve to the row form, which applies it. With no delete open it is empty.
         id_rows, _resolve_form = resolve_rows(
-            session, id_q, fts_ids, _q_gate, filters, sort_by, plain_gate=not adv.include_quarantined
+            session, id_q, fts_ids, _q_gate, [*filters, *_dgate], sort_by, plain_gate=not adv.include_quarantined
         )
         if _timer is not None:
             _timer.phase("resolve")
@@ -2630,10 +2680,10 @@ def _query_articles(
         # default view leaves it out through the same list, and a reader that opts in to quarantined items
         # still gets the stand-in condition (``_quarantine_gate``'s second form).
         q = session.query(Article.id).filter(
-            *(_quarantine_gate(True) if adv.include_quarantined else [_not_quarantined_by_index()])
+            *(_quarantine_gate(True) if adv.include_quarantined else [_not_quarantined_by_index()]), *_dgate
         )
     else:
-        q = session.query(Article).filter(*_q_gate)
+        q = session.query(Article).filter(*_q_gate, *_dgate)
     count_phase = "count_live"
     if filters or adv.include_quarantined:
         if filters:
@@ -2804,7 +2854,7 @@ def search_articles(  # plain def -> Starlette threadpool (S2.5): the synchronou
             a.id: a
             for a in (
                 db.query(Article)
-                .filter(Article.id.in_(id_list), *_quarantine_gate(adv.include_quarantined))
+                .filter(Article.id.in_(id_list), *_quarantine_gate(adv.include_quarantined), *_deletion_pending_gate(db))
                 .all()
                 if id_list
                 else []
@@ -3191,7 +3241,7 @@ def export_articles(  # plain def -> threadpool (S2.5): export uses limit=None, 
             a.id: a
             for a in (
                 db.query(Article)
-                .filter(Article.id.in_(id_list), *_quarantine_gate(adv.include_quarantined))
+                .filter(Article.id.in_(id_list), *_quarantine_gate(adv.include_quarantined), *_deletion_pending_gate(db))
                 .all()
                 if id_list
                 else []

@@ -1275,6 +1275,23 @@ def delete_source(
         return {"message": f"Source {source_id} deleted successfully"}
 
 
+@router.post("/{source_id:int}/deletion/dismiss", response_model=dict)
+@limiter.limit("60/hour")
+def dismiss_pending_deletion(request: Request, source_id: int, db: Session = Depends(get_db)):
+    """R856 (2): set aside the prompt for a deletion this copy of the corpus did not start (another copy's, or one found in a
+    file that was put back). Nothing is deleted and nothing comes back: the source is shown "partly deleted" with what
+    remains, its articles stay out of search and every count, and only its Delete button finishes it."""
+    from src.database.segment_delete import dismiss_pending
+
+    if not dismiss_pending(db, source_id):
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "not_dismissable",
+                    "message": "Nothing to dismiss: no deletion of this source waits for you."},
+        )
+    return {"dismissed": True, "source_id": source_id}
+
+
 # ==================== BATCH SOURCE OPERATIONS ====================
 
 

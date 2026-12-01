@@ -513,7 +513,7 @@
         <td class="muted">${s.language ? ooLangCell(s.language) : "—"}</td>
         <td><select class="tiny" style="width:auto;padding:3px"
               data-on-change="updateSourcePriority(${s.id}, this.value)">${prio}</select></td>
-        <td class="muted">${s.count_basis === "not_read" ? esc(t("not read")) : (s.article_count!=null?s.article_count:'—')}</td>
+        <td class="muted">${s.deletion_pending ? esc(t(s.deletion_pending.dismissed ? "partly deleted" : "deletion pending")) : s.count_basis === "not_read" ? esc(t("not read")) : (s.article_count!=null?s.article_count:'—')}</td>
         <td><input type="checkbox" style="width:auto" ${s.enabled?"checked":""}
               data-on-change="updateSourceEnabled(${s.id}, this.checked)"></td>
         <td><button class="tiny ghost" data-on-click="toggleSourceTrail(${s.id})" title="${esc(t("Discovery"))}">${esc(t("Trail"))}</button>
@@ -530,14 +530,44 @@
       const tf = (window.OOI18N && OOI18N.tf) ? OOI18N.tf : ((x, v) => String(x).replace(/\{(\w+)\}/g, (m, k) => (v && k in v ? v[k] : m)));
       let html = "";
       // R826 stage 4b: a delete that started and has not finished. The source is neither deleted nor intact, and says so.
+      // R856 (2): a deletion this copy did not start (another copy's, or one found in a file that was put back) waits for a
+      // click: "Finish deleting" or "Dismiss"; a dismissed one reads "partly deleted", never deleted, never intact.
       const dp = s.deletion_pending;
       if (dp) {
-        const line = dp.seg_no != null
-          ? tf("Deletion pending: segment {n} unavailable.", {n: dp.seg_no})
-          : (dp.reason === "other_copy"
-            ? t("Deletion pending: started in another copy of this corpus. Delete it again to finish.")
-            : t("Deletion pending: delete it again to finish."));
-        html += `<div class="note warn" style="font-size:12px;margin-top:4px">${esc(line)}</div>`;
+        const name = s.display_name || s.name;
+        const notOurs = dp.reason === "other_copy" || dp.reason === "put_back";
+        let line;
+        if (dp.dismissed) line = t("Partly deleted. Its remaining articles stay out of search and counts until you finish deleting it.");
+        else if (dp.reason === "put_back") line = t("A deletion started earlier is pending. It was found unfinished in a file that was put back.");
+        else if (dp.reason === "other_copy") line = t("A deletion started earlier is pending. It was started in another copy of this corpus.");
+        else if (dp.seg_no != null) line = tf("Deletion pending: segment {n} unavailable.", {n: dp.seg_no});
+        else line = t("Deletion pending: delete it again to finish.");
+        // Counts without a plural form (one wording fits 1 and 5 in every language). This copy's own delete gives the remaining
+        // count it read here; another copy's (or a put-back file's) gives the main file's count now and, apart, what was
+        // recorded for its parts where the delete started, never presented as a count of the parts on this computer.
+        let left;
+        if (dp.reason === "interrupted" || dp.reason === "unavailable") {
+          left = dp.remaining == null
+            ? t("How many of its articles remain could not be read.")
+            : (dp.remaining_exact
+              ? tf("Articles of {name} still to delete: {n}.", {n: dp.remaining, name: name})
+              : tf("Articles of {name} still to delete: up to {n}.", {n: dp.remaining, name: name}));
+        } else {
+          left = tf("Articles of {name} still in the main file: {n}.", {n: dp.main_file_remaining, name: name});
+          if (dp.recorded_in_parts != null && dp.recorded_in_parts > 0)
+            left += " " + tf("Recorded in its parts when the deletion started: {n} (not counted on this computer).", {n: dp.recorded_in_parts});
+        }
+        const missed = (dp.not_reached || 0) > 1 ? " " + tf("Segments not reached: {n}.", {n: dp.not_reached}) : "";
+        let btns = "";
+        if (notOurs || dp.dismissed) {
+          btns += ` <button class="tiny danger" title="${esc(t("Deletes this source's remaining articles everywhere. This cannot be undone."))}"`
+            + ` data-on-click="deleteSource(${s.id}, ${esc(JSON.stringify(s.name))})">${esc(t("Finish deleting"))}</button>`;
+        }
+        if (notOurs && !dp.dismissed && dp.readable !== false) {
+          btns += ` <button class="tiny ghost" title="${esc(t("Hides this prompt. Nothing is deleted and nothing comes back: the source is shown as partly deleted."))}"`
+            + ` data-on-click="dismissDeletion(${s.id})">${esc(t("Dismiss"))}</button>`;
+        }
+        html += `<div class="note warn" style="font-size:12px;margin-top:4px">${esc(line)} ${esc(left)}${esc(missed)}${btns}</div>`;
       }
       const h = s.hold;
       if (h && h.other_site) {
@@ -809,6 +839,19 @@
             : tf("Deletion pending: it finishes when every segment can be read.", {}), "err");
           loadManagedSources();
         } else toast(_failMsg("Delete failed: {error}", e), "err");
+      }
+    }
+
+    // R856 (2): set the prompt aside. The server refuses a deletion this copy finishes by itself (409 not_dismissable).
+    async function dismissDeletion(id) {
+      const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((x) => x);
+      try { await api("/api/sources/" + id + "/deletion/dismiss", {method: "POST"});
+        toast(t("Dismissed. The source is shown as partly deleted.")); loadManagedSources(); }
+      catch (e) {
+        const code = e && e.detail && e.detail.code;
+        toast(code === "not_dismissable" ? t("Nothing to dismiss: no deletion of this source waits for you.")
+          : _failMsg("Dismiss failed: {error}", e), "err");
+        loadManagedSources();
       }
     }
 
