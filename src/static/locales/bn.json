@@ -8941,6 +8941,7 @@
   "{n} of your {total} sources: discovered candidates, not enabled, awaiting review. Collection does not reach them.": "আপনার {total}টি উৎসের মধ্যে {n}টি: আবিষ্কৃত প্রার্থী, সক্রিয় নয়, পর্যালোচনার অপেক্ষায়। সংগ্রহ এগুলোতে পৌঁছায় না।",
   "{n} of {m}": "{m}টির মধ্যে {n}টি",
   "{n} of {m} addresses located": "{m}টির মধ্যে {n}টি ঠিকানার অবস্থান নির্ধারিত",
+  "{n} of {m} corpus files could not be searched.": "{m}টি কর্পাস-ফাইলের মধ্যে {n}টিতে খোঁজা যায়নি।",
   "{n} of {m} pages seen": "{m}-এর মধ্যে {n} পৃষ্ঠা দেখা হয়েছে",
   "{n} of {total} collecting sources are not accounted for here.": "সংগৃহীত {total} টি উৎসের মধ্যে {n} টির হিসাব এখানে নেই।",
   "{n} of {total} editions": "{total}-এর মধ্যে {n}টি সংস্করণ",
