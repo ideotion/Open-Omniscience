@@ -626,18 +626,95 @@ def test_the_recovery_mode_is_by_descriptor_on_posix_by_path_on_windows_and_none
 
 def test_a_junction_or_a_link_is_never_a_folder_or_a_file_here():
     """On Windows ``lstat`` reports a junction as a folder with the reparse-point attribute: never taken as the folder, and a
-    file with that attribute is never taken as a copy."""
+    link is never taken as a copy. A reparse point that is the file itself (a cloud placeholder) is not a link."""
     from types import SimpleNamespace
 
     reparse = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)
-    folder = SimpleNamespace(st_mode=stat.S_IFDIR | 0o700, st_file_attributes=0)
-    assert segment_open._plain_dir(folder)
-    assert not segment_open._plain_dir(SimpleNamespace(st_mode=stat.S_IFDIR | 0o700, st_file_attributes=reparse))
+    junction, symlink, cloud = 0xA0000003, 0xA000000C, 0x9000001A
+
+    def d(**kw):
+        return SimpleNamespace(st_mode=stat.S_IFDIR | 0o700, **kw)
+
+    assert segment_open._plain_dir(d(st_file_attributes=0))
+    assert segment_open._plain_dir(d())  # POSIX: no such attribute
+    assert not segment_open._plain_dir(d(st_file_attributes=reparse, st_reparse_tag=junction))
+    assert not segment_open._plain_dir(d(st_file_attributes=reparse, st_reparse_tag=symlink))
+    assert not segment_open._plain_dir(d(st_file_attributes=reparse))  # a tag that cannot be read: taken as a link
+    assert segment_open._plain_dir(d(st_file_attributes=reparse, st_reparse_tag=cloud))
     assert not segment_open._plain_dir(SimpleNamespace(st_mode=stat.S_IFLNK | 0o700, st_file_attributes=0))
     f = {"st_mode": stat.S_IFREG | 0o600, "st_nlink": 1}
     assert segment_open._plain_file(SimpleNamespace(**f, st_file_attributes=0))
-    assert not segment_open._plain_file(SimpleNamespace(**f, st_file_attributes=reparse))
+    assert not segment_open._plain_file(SimpleNamespace(**f, st_file_attributes=reparse, st_reparse_tag=symlink))
+    assert segment_open._plain_file(SimpleNamespace(**f, st_file_attributes=reparse, st_reparse_tag=cloud))
     assert not segment_open._plain_file(SimpleNamespace(**{**f, "st_nlink": 2}, st_file_attributes=0))
+
+
+@posix_only
+def test_by_path_a_folder_renamed_and_made_again_is_never_written_into(data, shared, tmp_path, monkeypatch, recovery_mode):
+    """Row 470: reached by path, the folder's identity is checked again before each step; renamed away and replaced by a new
+    real folder after it was found (Windows refuses the rename while the recovery holds its handle; here nothing holds it),
+    nothing is written into either and the real file and its journal are untouched."""
+    if recovery_mode != "path":
+        pytest.skip("the descriptor holds the folder itself: a swap of the name is never followed")
+    segment_write.open_writer(shared).close()
+    p = _hot_journal(data, tmp_path)
+    _tear(p, 100)
+    before = _files(p.parent)
+    moved = tmp_path / "moved"
+    real_copy = segment_open._copy_through
+
+    def swap_then_copy(src_fd, d, name, size):
+        folder = segment_open.recovery_folder()
+        if not moved.exists():
+            os.rename(folder, moved)
+            os.mkdir(folder, 0o700)
+        return real_copy(src_fd, d, name, size)
+
+    monkeypatch.setattr(segment_open, "_copy_through", swap_then_copy)
+    with pytest.raises(segment_open.SegmentUnavailable):
+        segment_open.open_segment(_row(shared, 1))
+    assert list(moved.iterdir()) == [], "nothing written into the folder found first, now elsewhere"
+    folder = segment_open.recovery_folder()
+    assert not folder.exists() or list(folder.iterdir()) == [], "nor into the new one at its name"
+    assert _files(p.parent) == before
+    segment_open.close_all()
+
+
+def test_by_path_a_volume_without_file_identities_makes_no_copy(data, shared, tmp_path, monkeypatch):
+    """Row 470: a network share may give every file the index 0, which no identity check can rely on: no copy is made."""
+    segment_write.open_writer(shared).close()
+    p = _hot_journal(data, tmp_path)
+    _tear(p, 100)
+    before = _files(p.parent)
+    monkeypatch.setattr(segment_open, "_recovery_mode", lambda: "path")
+    real_lstat = os.lstat
+
+    def no_ino(path, *a, **k):
+        st = real_lstat(path, *a, **k)
+        if Path(path) == p:
+            return os.stat_result((st.st_mode, 0) + tuple(st)[2:])
+        return st
+
+    scope_os(monkeypatch, segment_open, lstat=no_ino)
+    with pytest.raises(segment_open.SegmentUnavailable) as e:
+        segment_open._confirm_on_a_copy(_row(shared, 1), p, (real_lstat(p).st_dev, real_lstat(p).st_ino), None, False)
+    assert e.value.reason == "recovery_unavailable"
+    assert _files(p.parent) == before and not segment_open.recovery_folder().exists()
+
+
+@pytest.mark.skipif(os.name != "nt", reason="the Windows handle (row 470)")
+def test_on_windows_the_folder_cannot_be_renamed_while_a_recovery_holds_it(data, tmp_path):
+    (data / "corpus").mkdir(exist_ok=True)
+    d = segment_open._open_recovery_folder(create=True)
+    assert d is not None and d.held is not None
+    try:
+        with pytest.raises(OSError):
+            os.rename(segment_open.recovery_folder(), tmp_path / "moved")
+        with pytest.raises(OSError):
+            os.rename(data / "corpus", tmp_path / "moved-corpus")
+    finally:
+        d.close()
+    os.rename(segment_open.recovery_folder(), tmp_path / "moved")  # released: the rename goes through
 
 
 @posix_only

@@ -39,6 +39,7 @@ A segment that fails any step is "segment N unavailable" with a fixed reason cod
 from __future__ import annotations
 
 import contextlib
+import importlib
 import logging
 import os
 import re
@@ -122,7 +123,8 @@ REASONS = (
     "changed_while_opening",  # the name led to another file by the end of the open
     "older_copy",  # the file records an older generation than the registry: an earlier copy put back in its place
     "recovery_unavailable",  # a crash's journal is beside a file that cannot be read as it lies, and this system cannot
-    #                          make the recovery copy (Windows, R855 (3)): the file and its journal are left untouched
+    #                          make the recovery copy (no descriptor-relative calls and not Windows, or on Windows a volume
+    #                          whose files have no stable identity, row 470): the file and its journal are left untouched
     "unreadable",  # anything else: damaged, held by another program, I/O, or a page 1 that fails its check
     "files_busy",  # R871: a backup, restore or encrypt is working on the segment files (:func:`exclusive_files`)
 )
@@ -592,26 +594,55 @@ def _recovery_mode() -> str | None:
     return "path" if _RECOVERY_BY_PATH else None
 
 
-def _plain_dir(st: os.stat_result) -> bool:
-    """A real folder: never a link, and on Windows never a junction or any other reparse point (``lstat`` reports a junction
-    as a folder with that attribute set)."""
-    attrs = getattr(st, "st_file_attributes", 0)
-    return stat.S_ISDIR(st.st_mode) and not attrs & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)
+#: A reparse tag whose target is another name (a junction, a symbolic link): bit 29 of the tag (Microsoft's IsReparseTagNameSurrogate).
+_NAME_SURROGATE = 0x20000000
 
 
-def _plain_file(st: os.stat_result) -> bool:
-    """A regular file with one name, never a reparse point."""
-    attrs = getattr(st, "st_file_attributes", 0)
-    return stat.S_ISREG(st.st_mode) and st.st_nlink == 1 and not attrs & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)
+def _redirects(st: Any) -> bool:
+    """On Windows, an entry that points at another name: a junction or a symbolic link (``lstat`` reports a junction as a folder
+    with the reparse-point attribute set). Other reparse points (a cloud placeholder, a deduplicated file) are the file itself.
+    A reparse point whose tag cannot be read counts as one that redirects."""
+    if not getattr(st, "st_file_attributes", 0) & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400):
+        return False
+    tag = getattr(st, "st_reparse_tag", None)
+    return tag is None or bool(tag & _NAME_SURROGATE)
+
+
+def _plain_dir(st: Any) -> bool:
+    """A real folder: never a link, never a junction."""
+    return stat.S_ISDIR(st.st_mode) and not _redirects(st)
+
+
+def _plain_file(st: Any) -> bool:
+    """A regular file with one name, never a link."""
+    return stat.S_ISREG(st.st_mode) and st.st_nlink == 1 and not _redirects(st)
+
+
+def _hold_windows_folder(folder: Path) -> Any:
+    """Row 470 (security reads): on Windows, a handle on the folder itself (the reparse point if it is one, never its target),
+    shared for reading and writing but NOT for deletion, held for the whole recovery. While it is open the folder, and any
+    folder above it, cannot be renamed, moved or removed (each needs delete access, which the missing share refuses), so the
+    path the recovery reaches its files by keeps naming this folder from the identity check to the last unlink."""
+    _winapi: Any = importlib.import_module("_winapi")  # Windows only
+
+    access = 0x0001 | 0x0080  # FILE_LIST_DIRECTORY | FILE_READ_ATTRIBUTES: a data access, so the share mode is enforced
+    share = 0x00000001 | 0x00000002  # FILE_SHARE_READ | FILE_SHARE_WRITE: no FILE_SHARE_DELETE
+    flags = 0x02000000 | 0x00200000  # FILE_FLAG_BACKUP_SEMANTICS (a folder) | FILE_FLAG_OPEN_REPARSE_POINT (never followed)
+    return _winapi.CreateFile(str(folder), access, share, 0, 3, flags, 0)  # 3 = OPEN_EXISTING
+
+
+def _release_windows_folder(handle: Any) -> None:
+    _winapi: Any = importlib.import_module("_winapi")
+    _winapi.CloseHandle(handle)
 
 
 class _RecoveryDir:
-    """``corpus/recovery`` as it was found: held by a descriptor (POSIX), or by path with its identity (Windows, row 470),
-    which :meth:`confirm` checks again before each step on a file in it, so a folder swapped for a junction or another
-    folder is never written into or read from."""
+    """``corpus/recovery`` as it was found: held by a descriptor (POSIX), or on Windows (row 470) reached by path while a
+    handle that refuses deletion keeps the folder, and every folder above it, from being renamed or replaced. :meth:`confirm`
+    also checks the folder's identity again before each step on a file in it."""
 
-    def __init__(self, fd: int | None, ident: tuple[int, int]) -> None:
-        self.fd, self.ident = fd, ident
+    def __init__(self, fd: int | None, ident: tuple[int, int], held: Any = None) -> None:
+        self.fd, self.ident, self.held = fd, ident, held
 
     def where(self, name: str) -> str:
         return name if self.fd is not None else str(recovery_folder() / name)
@@ -634,6 +665,9 @@ class _RecoveryDir:
         if self.fd is not None:
             os.close(self.fd)
             self.fd = None
+        if self.held is not None:
+            held, self.held = self.held, None
+            _release_windows_folder(held)
 
 
 def _open_recovery_folder(create: bool) -> _RecoveryDir | None:
@@ -657,7 +691,16 @@ def _open_recovery_folder(create: bool) -> _RecoveryDir | None:
     if not _plain_dir(st) or (os.name == "posix" and (st.st_uid != os.getuid() or st.st_mode & 0o077)):
         raise OSError("the recovery folder is not this app's private folder")
     if mode == "path":
-        return _RecoveryDir(None, (st.st_dev, st.st_ino))
+        if not st.st_ino:
+            raise OSError("this volume gives its folders no stable identity")
+        held = _hold_windows_folder(folder) if os.name == "nt" else None
+        d = _RecoveryDir(None, (st.st_dev, st.st_ino), held)
+        try:
+            d.confirm()  # the handle is on the folder that was checked: nothing could replace it once the handle was open
+        except BaseException:
+            d.close()
+            raise
+        return d
     flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
     fd = os.open(folder, flags)
     got = os.fstat(fd)
@@ -796,9 +839,11 @@ def _confirm_on_a_copy(
     from src.database.connect import _is_sqlcipher_conn, connect, store_reader
 
     require_writes()
-    if _recovery_mode() is None:
-        # The folder is held by a descriptor (POSIX) or reached by path with its identity checked before each step (Windows,
-        # row 470); a platform that can do neither makes no copy, and a torn segment stays unavailable, its file untouched.
+    mode = _recovery_mode()
+    if mode is None or (mode == "path" and not os.lstat(path).st_ino):
+        # The folder is held by a descriptor (POSIX) or, on Windows, by a handle that refuses its renaming, its identity
+        # checked before each step (row 470). A platform that can do neither makes no copy, nor does a volume whose files
+        # have no stable identity (a network share may give none): a torn segment stays unavailable, its file untouched.
         raise SegmentUnavailable(seg.seg_no, "recovery_unavailable")
     jpath = Path(f"{path}-journal")
     try:
