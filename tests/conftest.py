@@ -377,32 +377,42 @@ _SUITE_DB = (Path(src.database.session.DATABASE_URL.removeprefix("sqlite:///"))
              if src.database.session.DATABASE_URL.startswith("sqlite") else None)
 
 
+from src.database.connect import read_at as _read_at, store_reader as _store_reader  # noqa: E402 - bound now: a test may replace them
+
+
 def _suite_db_head_is_foreign(path: Path | None) -> bool:
     """Row 592: True when the suite's store is there, not empty, and its first 16 bytes are not SQLite's header."""
     if path is None:
         return False
     # Through the app's lock-safe reader, never the builtin open: closing a plain descriptor on the store would drop the suite pool's
-    # POSIX locks on it (R789), and a test may still have ``open`` replaced when this teardown runs.
-    from src.database.connect import read_at, store_reader
-
+    # POSIX locks on it (R789).
     try:
-        with store_reader(path) as fd:
-            head = read_at(fd, 16, 0)
-    except OSError:  # gone, or held: not this check's to judge
+        with _store_reader(path) as fd:
+            head = _read_at(fd, 16, 0)
+    except Exception:  # gone, held, or a module-scoped replacement still in place: not this check's to judge
         return False
     return bool(head) and head != b"SQLite format 3\x00"
 
 
-@pytest.fixture(autouse=True)
-def _suite_db_header_kept(request):
+class _SuiteDbGuard:
     """Row 592: a test that leaves the suite's own store with a header that is not SQLite's (an erase that named it, an encryption
-    of it) fails here, by name. On Windows such a file cannot be unlinked while the suite's pool holds it, so its overwritten page 1
-    stayed and every later test read the store as encrypted (389 failures in one shard, all after the one test that did it)."""
-    before = _suite_db_head_is_foreign(_SUITE_DB)  # already so: an earlier test did it, and that one was named
-    yield
-    if not before and _suite_db_head_is_foreign(_SUITE_DB):
-        raise AssertionError(f"{request.node.nodeid} left the suite's own store ({_SUITE_DB.name}) with a header that is not "
-                             "SQLite's: a test erases or encrypts only a store in its own temporary folder")
+    of it) fails at its teardown, by name. On Windows such a file cannot be unlinked while the suite's pool holds it, so its
+    overwritten page 1 stayed and every later test read the store as encrypted (389 failures in one shard, all after the one test
+    that did it). Hooks, not a fixture: the read comes after EVERY fixture of the test is finalized, so a test's monkeypatch (a
+    replaced clock, a replaced module) is undone first. A plugin object because this file already defines the two hook names."""
+
+    @pytest.hookimpl(wrapper=True)
+    def pytest_runtest_setup(self, item):
+        item._oo_suite_db_foreign_before = _suite_db_head_is_foreign(_SUITE_DB)  # already so: an earlier test did it, and was named
+        return (yield)
+
+    @pytest.hookimpl(wrapper=True)
+    def pytest_runtest_teardown(self, item, nextitem):
+        result = yield
+        if not getattr(item, "_oo_suite_db_foreign_before", True) and _suite_db_head_is_foreign(_SUITE_DB):
+            raise AssertionError(f"{item.nodeid} left the suite's own store ({_SUITE_DB.name}) with a header that is not "
+                                 "SQLite's: a test erases or encrypts only a store in its own temporary folder")
+        return result
 
 
 @pytest.fixture(autouse=True)
@@ -1195,6 +1205,7 @@ def pytest_configure_node(node):
 
 
 def pytest_configure(config):
+    config.pluginmanager.register(_SuiteDbGuard(), "oo-suite-db-guard")
     workerinput = getattr(config, "workerinput", None)
     if workerinput is not None:
         _arm_reports(workerinput.get(_REPORT_WORKERINPUT_KEY) or {}, "." + str(workerinput.get("workerid", "gw")))
