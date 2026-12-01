@@ -2690,7 +2690,7 @@
   "Idle": "Idle",
   "Idle-time maintenance: counters reconciled and storage tidied": "Idle-time maintenance: counters reconciled and storage tidied",
   "If this copy is not encrypted, its data may remain recoverable on the disk after it is deleted.": "If this copy is not encrypted, its data may remain recoverable on the disk after it is deleted.",
-  "If this store was erased, no passphrase will open it.": "If this store was erased, no passphrase will open it.",
+  "If this database was erased, no passphrase will open it.": "If this database was erased, no passphrase will open it.",
   "If you deleted this folder on purpose, remove the OO_DATA_DIR and OO_DATA_VOLUME_ID lines from {env} to start with a new, empty corpus.": "If you deleted this folder on purpose, remove the OO_DATA_DIR and OO_DATA_VOLUME_ID lines from {env} to start with a new, empty corpus.",
   "Implausible capacity": "Implausible capacity",
   "Import": "Import",

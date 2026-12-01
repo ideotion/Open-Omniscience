@@ -1,4 +1,4 @@
-"""Row 590 (R889, the coordinator's wording ruling): beside every failed unlock the screen says "If this store was erased, no
+"""Row 590 (R889, the coordinator's wording ruling): beside every failed unlock the screen says "If this database was erased, no
 passphrase will open it." The line carries no marker (R820/R823): (1) it is shown on every failed unlock, the same text in the same
 place, and it reads nothing from the store, the folder, the response or an earlier session; (2) it is added beside the failure
 message, never in its place; (3) nothing records that it was shown. The server half of (1): a wrong passphrase on a healthy store and
@@ -16,7 +16,7 @@ import pytest
 from src.database.connect import have_driver
 
 _ROOT = Path(__file__).resolve().parent.parent
-_LINE = "If this store was erased, no passphrase will open it."
+_LINE = "If this database was erased, no passphrase will open it."
 
 
 def _catch_block() -> str:

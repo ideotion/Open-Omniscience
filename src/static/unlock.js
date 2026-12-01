@@ -445,7 +445,7 @@
         // it reads nothing from the store or the response, so seeing it tells nobody whether an erase happened (R820/R823).
         if (btn.id === "btn-unlock") {
           const erased = $("msg-erased");
-          erased.textContent = t("If this store was erased, no passphrase will open it.");
+          erased.textContent = t("If this database was erased, no passphrase will open it.");
           erased.classList.remove("hidden");
         }
         btn.disabled = false;

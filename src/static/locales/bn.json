@@ -2690,7 +2690,7 @@
   "Idle": "নিষ্ক্রিয়",
   "Idle-time maintenance: counters reconciled and storage tidied": "বিশ্রামের সময়ের রক্ষণাবেক্ষণ: কাউন্টার মেলানো হয়েছে ও সঞ্চয়স্থান গোছানো হয়েছে",
   "If this copy is not encrypted, its data may remain recoverable on the disk after it is deleted.": "এই কপিটি এনক্রিপ্ট করা না থাকলে, মোছার পরেও এর ডেটা ডিস্ক থেকে পুনরুদ্ধারযোগ্য থাকতে পারে।",
-  "If this store was erased, no passphrase will open it.": "এই স্টোরটি মুছে ফেলা হয়ে থাকলে, কোনো পাসফ্রেজ এটি খুলবে না।",
+  "If this database was erased, no passphrase will open it.": "এই ডেটাবেসটি মুছে ফেলা হয়ে থাকলে, কোনো পাসফ্রেজ এটি খুলবে না।",
   "If you deleted this folder on purpose, remove the OO_DATA_DIR and OO_DATA_VOLUME_ID lines from {env} to start with a new, empty corpus.": "আপনি ইচ্ছাকৃতভাবে এই ফোল্ডার মুছে থাকলে, নতুন, খালি কর্পাস দিয়ে শুরু করতে {env} থেকে OO_DATA_DIR ও OO_DATA_VOLUME_ID লাইন দুটি সরিয়ে দিন।",
   "Implausible capacity": "অবিশ্বাস্য সক্ষমতা",
   "Import": "আমদানি",
