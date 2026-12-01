@@ -22,8 +22,13 @@ from tests.os_scope import scope_os
 
 # The writer tests' fixtures and helpers, shared rather than copied.
 data, shared, _no_writer_left = _w.data, _w.shared, _w._no_writer_left
-_PW, _row, posix_only, sqlcipher_only = _w._PW, _w._row, _w.posix_only, _w.sqlcipher_only
+_PW, _row, sqlcipher_only = _w._PW, _w._row, _w.sqlcipher_only
 
+# Row 470: the recovery runs on Windows too, so these tests run there; only making a symbolic link is left to POSIX,
+# because Windows allows it only with administrator rights or developer mode. Windows' own refusal of links and junctions
+# is tested by test_a_junction_or_a_link_is_never_a_folder_or_a_file_here and
+# test_by_path_a_data_folder_under_a_junction_or_on_fat_makes_no_copy.
+needs_symlinks = pytest.mark.skipif(os.name != "posix", reason="making a symbolic link needs administrator rights on Windows")
 PAGE = segment_open.SEGMENT_PAGE_SIZE
 _REAL_MODE = segment_open._recovery_mode
 
@@ -159,7 +164,6 @@ def test_the_copy_names_are_exactly_the_ones_the_erase_sweeps():
         assert not any(crypto_erase._RECOVERY_RE.match(x) for x in segment_open._copy_names(n))
 
 
-@posix_only
 def test_a_segment_number_the_erase_would_not_sweep_is_never_copied(data, shared, tmp_path, monkeypatch):
     segment_write.open_writer(shared).close()
     p = _hot_journal(data, tmp_path)
@@ -175,7 +179,6 @@ def test_a_segment_number_the_erase_would_not_sweep_is_never_copied(data, shared
 # --- a torn segment is recovered ----------------------------------------------------------------------------------------
 
 
-@posix_only
 def test_a_torn_page_one_beside_a_hot_journal_is_recovered_through_a_copy(data, shared, tmp_path, seen):
     segment_write.open_writer(shared).close()
     next_id = _committed_next_id(shared)
@@ -192,7 +195,6 @@ def test_a_torn_page_one_beside_a_hot_journal_is_recovered_through_a_copy(data, 
     assert not segment_open.recovery_folder().exists(), "the copy and its folder are gone after a success"
 
 
-@posix_only
 def test_a_torn_counters_page_beside_a_hot_journal_is_recovered_through_a_copy(data, shared, tmp_path, seen):
     segment_write.open_writer(shared).close()
     next_id = _committed_next_id(shared)
@@ -209,7 +211,6 @@ def test_a_torn_counters_page_beside_a_hot_journal_is_recovered_through_a_copy(d
 
 
 @sqlcipher_only
-@posix_only
 def test_an_encrypted_torn_page_one_is_recovered_and_a_wrong_key_rolls_nothing_back(data, shared, tmp_path, monkeypatch):
     monkeypatch.setattr(segment_open, "_shared_is_encrypted", lambda: True)
     segment_write.open_writer(shared, key=_PW).close()
@@ -425,7 +426,6 @@ def test_a_folder_above_that_redirects_is_seen(monkeypatch, tmp_path):
 # --- a copy that fails leaves the real file untouched -------------------------------------------------------------------
 
 
-@posix_only
 def test_a_copy_that_does_not_recover_leaves_the_real_file_and_journal_byte_identical(data, shared, tmp_path, monkeypatch):
     segment_write.open_writer(shared).close()
     p = _hot_journal(data, tmp_path)
@@ -444,7 +444,6 @@ def test_a_copy_that_does_not_recover_leaves_the_real_file_and_journal_byte_iden
     assert not segment_open.recovery_folder().exists(), "a failed recovery removes its own copy (R794)"
 
 
-@posix_only
 def test_no_room_for_the_copy_makes_nothing(data, shared, tmp_path, monkeypatch):
     segment_write.open_writer(shared).close()
     p = _hot_journal(data, tmp_path)
@@ -460,7 +459,6 @@ def test_no_room_for_the_copy_makes_nothing(data, shared, tmp_path, monkeypatch)
     got.close()
 
 
-@posix_only
 def test_a_copy_that_cannot_be_removed_after_its_check_passed_rolls_nothing_back(data, shared, tmp_path, monkeypatch):
     segment_write.open_writer(shared).close()
     p = _hot_journal(data, tmp_path)
@@ -483,7 +481,6 @@ def test_a_copy_that_cannot_be_removed_after_its_check_passed_rolls_nothing_back
     assert rolled == [] and _files(p.parent) == before, "R854: destroyed first, only then rolled back"
 
 
-@posix_only
 def test_a_check_is_never_run_on_another_file_than_the_copy_written(data, shared, tmp_path, monkeypatch):
     segment_write.open_writer(shared).close()
     p = _hot_journal(data, tmp_path)
@@ -499,7 +496,7 @@ def test_a_check_is_never_run_on_another_file_than_the_copy_written(data, shared
     assert not segment_open.recovery_folder().exists()
 
 
-@posix_only
+@needs_symlinks
 def test_a_recovery_folder_that_is_a_link_is_never_followed(data, shared, tmp_path):
     segment_write.open_writer(shared).close()
     p = _hot_journal(data, tmp_path)
@@ -538,7 +535,6 @@ def _plant_leftover(data: Path) -> Path:
     return copy
 
 
-@posix_only
 def test_a_leftover_copy_is_overwritten_then_removed_at_unlock_and_foreign_names_are_left(data, shared):
     copy = _plant_leftover(data)
     page_one = copy.read_bytes()[:PAGE]
@@ -553,13 +549,11 @@ def test_a_leftover_copy_is_overwritten_then_removed_at_unlock_and_foreign_names
     assert sorted(x.name for x in folder.iterdir()) == ["notes.txt"]
 
 
-@posix_only
 def test_the_sweep_makes_nothing_when_there_is_no_folder(data, shared):
     assert segment_open.sweep_recovery_leftovers() == 0
     assert not segment_open.recovery_folder().exists()
 
 
-@posix_only
 def test_a_leftover_copy_is_never_used_the_recovery_starts_again_from_the_real_file(data, shared, tmp_path):
     segment_write.open_writer(shared).close()
     next_id = _committed_next_id(shared)
@@ -576,7 +570,6 @@ def test_a_leftover_copy_is_never_used_the_recovery_starts_again_from_the_real_f
     assert not folder.exists()
 
 
-@posix_only
 def test_a_crash_between_the_check_and_the_removal_leaves_a_copy_the_erase_destroys(data, shared, tmp_path, monkeypatch):
     """R854 (8): the copy passed (step 3) and could not be removed (step 4). The real file is NOT rolled back while the copy
     exists (destroyed first, R854), the leftover is never used, and the erase destroys it (R854 (3)) under the name this
@@ -614,7 +607,6 @@ def test_a_crash_between_the_check_and_the_removal_leaves_a_copy_the_erase_destr
 # --- the security reads' findings -----------------------------------------------------------------------------------------
 
 
-@posix_only
 def test_a_journal_swapped_in_after_the_copy_passed_is_never_replayed(data, shared, tmp_path, monkeypatch):
     segment_write.open_writer(shared).close()
     p = _hot_journal(data, tmp_path)
@@ -636,7 +628,6 @@ def test_a_journal_swapped_in_after_the_copy_passed_is_never_replayed(data, shar
     assert p.read_bytes() == before["seg-1.db"], "the real file was never rolled back"
 
 
-@posix_only
 def test_the_unlock_sweep_never_removes_a_copy_a_recovery_is_checking(data, shared, tmp_path, monkeypatch):
     segment_write.open_writer(shared).close()
     next_id = _committed_next_id(shared)
@@ -661,7 +652,6 @@ def test_the_unlock_sweep_never_removes_a_copy_a_recovery_is_checking(data, shar
     assert swept == [0, 0]
 
 
-@posix_only
 def test_a_wal_or_shm_left_beside_a_copy_is_swept_at_unlock(data, shared):
     _plant_leftover(data)
     folder = segment_open.recovery_folder()
@@ -671,7 +661,6 @@ def test_a_wal_or_shm_left_beside_a_copy_is_swept_at_unlock(data, shared):
     assert sorted(x.name for x in folder.iterdir()) == ["notes.txt"]
 
 
-@posix_only
 def test_a_copy_is_never_made_on_another_filesystem(data, shared, tmp_path, monkeypatch):
     segment_write.open_writer(shared).close()
     p = _hot_journal(data, tmp_path)
@@ -691,7 +680,6 @@ def test_a_copy_is_never_made_on_another_filesystem(data, shared, tmp_path, monk
     assert _files(p.parent) == before and not segment_open.recovery_folder().exists()
 
 
-@posix_only
 def test_a_copy_whose_page_one_cannot_be_overwritten_in_full_is_left_for_the_sweep(data, shared, monkeypatch):
     copy = _plant_leftover(data)
     real_write = os.write
@@ -707,7 +695,6 @@ def test_a_copy_whose_page_one_cannot_be_overwritten_in_full_is_left_for_the_swe
 
 
 @sqlcipher_only
-@posix_only
 def test_a_wrong_key_without_a_journal_never_makes_a_copy(data, shared, monkeypatch):
     monkeypatch.setattr(segment_open, "_shared_is_encrypted", lambda: True)
     segment_write.open_writer(shared, key=_PW).close()
@@ -720,7 +707,6 @@ def test_a_wrong_key_without_a_journal_never_makes_a_copy(data, shared, monkeypa
     assert copies == [] and not segment_open.recovery_folder().exists()
 
 
-@posix_only
 def test_a_failed_recovery_is_not_repeated_on_every_open_this_session(data, shared, tmp_path, monkeypatch):
     segment_write.open_writer(shared).close()
     p = _hot_journal(data, tmp_path)
@@ -744,7 +730,6 @@ def test_a_failed_recovery_is_not_repeated_on_every_open_this_session(data, shar
     segment_open.close_all()
 
 
-@posix_only
 def test_where_no_copy_can_be_made_the_reason_says_so_and_the_file_is_untouched(data, shared, tmp_path, monkeypatch):
     segment_write.open_writer(shared).close()
     p = _hot_journal(data, tmp_path)
@@ -762,7 +747,6 @@ def test_where_no_copy_can_be_made_the_reason_says_so_and_the_file_is_untouched(
 
 
 @sqlcipher_only
-@posix_only
 def test_the_key_never_reaches_a_log_an_exception_or_a_traceback(data, shared, tmp_path, monkeypatch, caplog):
     """R855 (1): the key goes only through the app's keyed-open helper. Planted, it is searched for in every log record
     (at DEBUG, the level the recovery's failures are logged at), in every exception's text and in its formatted traceback,
@@ -834,7 +818,6 @@ def test_a_junction_or_a_link_is_never_a_folder_or_a_file_here():
     assert not segment_open._plain_file(SimpleNamespace(**{**f, "st_nlink": 2}, st_file_attributes=0))
 
 
-@posix_only
 def test_by_path_a_folder_renamed_and_made_again_is_never_written_into(data, shared, tmp_path, monkeypatch, recovery_mode):
     """Row 470: reached by path, the folder's identity is checked again before each step; renamed away and replaced by a new
     real folder after it was found (Windows refuses the rename while the recovery holds its handle; here nothing holds it),
@@ -902,7 +885,7 @@ def test_on_windows_the_folder_cannot_be_renamed_while_a_recovery_holds_it(data,
     os.rename(segment_open.recovery_folder(), tmp_path / "moved")  # released: the rename goes through
 
 
-@posix_only
+@needs_symlinks
 def test_by_path_a_folder_swapped_for_a_link_is_never_written_into(data, shared, tmp_path, monkeypatch, recovery_mode):
     """Row 470: reached by path, the folder's identity is checked again before each step; swapped for a link to another
     folder after it was found, nothing is written into the link's target and the real file and its journal are untouched."""
