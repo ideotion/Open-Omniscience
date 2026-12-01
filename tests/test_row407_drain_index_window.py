@@ -525,7 +525,9 @@ def test_a_storage_guard_wait_shows_in_the_task_manager(tmp_path, monkeypatch, r
 
     monkeypatch.setattr(storage_guard, "engaged_now", lambda: False)
     monkeypatch.setitem(jobs_api._kw_index_cache, "at", 0.0)
-    assert jobs_api._keyword_index_rows() == [], "memory and disk suffice once the guard lets go: no waiting row"
+    rows = jobs_api._keyword_index_rows()
+    # Row 567 (R886): the window is still open and nothing rebuilds it, so the row says the retry comes, never nothing.
+    assert len(rows) == 1 and rows[0]["detail_i18n"] == bb.FRAME_WAITING_RETRY, "the guard let go: the retry is named"
     eng.dispose()
 
 

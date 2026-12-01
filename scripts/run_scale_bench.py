@@ -144,7 +144,36 @@ def build_parser() -> argparse.ArgumentParser:
         help="gate in OFFICIAL mode: requires this run to be a fresh-process "
         "--phases backup run (other phases inflate process-lifetime RSS)",
     )
+    # Row 566 (R886): every speed figure states the store's condition, and a store without its keyword indexes or with
+    # the bulk-build window open is refused unless the run says it measures the import window.
+    p.add_argument(
+        "--text", choices=("real", "synthetic"), default=None,
+        help="whether the corpus's text is real or generated (required: nothing in a store says so)",
+    )
+    p.add_argument(
+        "--import-window", action="store_true",
+        help="measure a store whose keyword indexes are absent or whose bulk-build window is open; the report "
+        "then says IMPORT-WINDOW STATE",
+    )
     return p
+
+
+def _store_guard(corpus_db: Path, args: argparse.Namespace) -> dict | None:
+    """Row 566 (R886): the store's condition, printed as the STORE line; None (after saying why) when it is refused."""
+    from src.testing.bench_store import BenchStoreRefused, require_measurable, store_condition, store_line
+
+    try:
+        from src.database.session import session_scope
+
+        with session_scope() as s:
+            condition = require_measurable(
+                store_condition(s, corpus_db, text_kind=args.text), import_window=args.import_window
+            )
+    except BenchStoreRefused as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return None
+    print(store_line(condition), file=sys.stderr)
+    return condition
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -214,6 +243,10 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 2
 
+    condition = _store_guard(corpus_db, args)
+    if condition is None:
+        return 3
+
     report = run_full(
         corpus_dir,
         backup_passphrase=backup_passphrase or "",
@@ -224,6 +257,7 @@ def main(argv: list[str] | None = None) -> int:
         parity_fraction=args.parity_fraction,
         interrupt_volumes=args.interrupt_volumes,
     )
+    report["store_condition"] = condition
     gate = None
     if args.gate:
         gate = acceptance_gate(

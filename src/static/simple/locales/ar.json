@@ -172,6 +172,11 @@
   "{n} of {m} series": "{n} من {m} سلاسل",
   "Most recent failure": "أحدث إخفاق",
   "Keyword figures are being rebuilt after an import; this view may take longer until that finishes.": "يُعاد بناء أرقام الكلمات المفتاحية بعد عملية استيراد؛ قد يستغرق هذا العرض وقتًا أطول حتى تنتهي.",
-  "{done} of {total} imported articles analysed.": "تم تحليل {done} من أصل {total} من المقالات المستوردة."
+  "{done} of {total} imported articles analysed.": "تم تحليل {done} من أصل {total} من المقالات المستوردة.",
+  "Keyword figures are not rebuilt yet: the app starts rebuilding them within a few minutes. This view may take longer until then.": "لم يُعَد بناء أرقام الكلمات المفتاحية بعد: سيبدأ التطبيق في إعادة بنائها خلال بضع دقائق. قد يستغرق هذا العرض وقتًا أطول حتى ذلك الحين.",
+  "Keyword figures are not rebuilt yet: the last rebuild did not finish; the app tries again within a few minutes. This view may take longer until then.": "لم يُعَد بناء أرقام الكلمات المفتاحية بعد: لم تكتمل آخر عملية إعادة بناء؛ سيعيد التطبيق المحاولة خلال بضع دقائق. قد يستغرق هذا العرض وقتًا أطول حتى ذلك الحين.",
+  "Keyword figures are not rebuilt yet: there is not enough free memory or disk space to rebuild them. This view may take longer until then.": "لم يُعَد بناء أرقام الكلمات المفتاحية بعد: لا توجد ذاكرة أو مساحة قرص حرة كافية لإعادة بنائها. قد يستغرق هذا العرض وقتًا أطول حتى ذلك الحين.",
+  "Keyword figures are not rebuilt yet: they wait for the running import to finish. This view may take longer until then.": "لم يُعَد بناء أرقام الكلمات المفتاحية بعد: إنها تنتظر انتهاء عملية الاستيراد الجارية. قد يستغرق هذا العرض وقتًا أطول حتى ذلك الحين.",
+  "Keyword figures are not rebuilt yet: writing to the database is paused because its storage needs attention. This view may take longer until then.": "لم يُعَد بناء أرقام الكلمات المفتاحية بعد: الكتابة في قاعدة البيانات متوقفة مؤقتًا لأن وحدة تخزينها تحتاج إلى انتباه. قد يستغرق هذا العرض وقتًا أطول حتى ذلك الحين."
  }
 }

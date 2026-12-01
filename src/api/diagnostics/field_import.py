@@ -309,8 +309,32 @@ def build_drain_status() -> dict[str, Any]:
     st.pop("backlog", None)
     entries = [projected(st, counts=counts)]
     return _fi_envelope(
-        "drain-status", entries, counts, backlog="not read here: counting it reads the corpus"
+        "drain-status",
+        entries,
+        counts,
+        backlog="not read here: counting it reads the corpus",
+        keyword_index_window=projected(keyword_index_window_status(), counts=counts),
     )
+
+
+def keyword_index_window_status() -> dict[str, Any]:
+    """Row 567 (R886): the keyword-index retry loop's own state, counts and one-word tokens only. No database is opened
+    (the module docstring's rule), so whether a window is open is the loop's last pass, never a fresh read: ``running``
+    is true while the process still asks, ``outcome`` is that pass's answer and ``reason`` why nothing rebuilds now."""
+    from src.analytics import bulk_build
+
+    st = bulk_build.retry_state()
+    rebuilder = bulk_build._running_rebuilder()
+    return {
+        "running": st["running"],
+        "passes": st["passes"],
+        "interval_s": st["interval_s"],
+        "at": st["last_pass_at"],
+        "outcome": st["last_outcome"],
+        "state": rebuilder or ("waiting" if st["running"] else "idle"),
+        # A reason's shape has no underscore (``_FI_REASON``): "memory_and_disk" leaves as "memory and disk".
+        "reason": None if (rebuilder or not st["running"]) else bulk_build.waiting_reason().replace("_", " "),
+    }
 
 
 @router.get("/field-run-journal")

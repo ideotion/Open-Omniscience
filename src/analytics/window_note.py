@@ -8,9 +8,11 @@ R877 keeps it that way (keeping the covering index cost the drain 11.6%). So tho
 that can be slow adds ``"rebuilding": {"done": n, "total": m}`` while the window marker (``derived_meta``
 ``bulk_build_open``) is set, and the page shows a note before the figures arrive.
 
-* ``done`` and ``total`` are the drain job's own article counts, the ones the task manager shows. When no drain is
-  running (the window left open for an import, or for the storage guard) the field is ``{}``: the note without a
-  progress line, never a zero or a figure from an earlier run.
+* ``done`` and ``total`` are the drain job's own article counts, the ones the task manager shows. While the background
+  heal rebuilds the indexes the field is ``{}``: the note without a progress line, never a zero or a figure from an
+  earlier run. While NOTHING rebuilds them (row 567: an import holds the machine, the storage guard holds, the room
+  was short, the last rebuild failed, or the next retry has not come) the field is ``{"waiting": reason}`` with one of
+  ``bulk_build.WAIT_REASONS``, and the page says why it waits, never that figures are being rebuilt.
 * An unreadable marker shows no note: a read that failed cannot support the claim that figures are being rebuilt.
   (``bulk_build.read_state`` degrades the other way, toward OPEN, because its caller heals indexes.)
 * The read is one primary-key lookup of a one-row table, through the request's own pooled session. It takes no write
@@ -49,7 +51,7 @@ def _drain_counts() -> dict[str, int]:
     return {"done": done, "total": int(total)}
 
 
-def rebuilding(session: Session) -> dict[str, int] | None:
+def rebuilding(session: Session) -> dict[str, int | str] | None:
     """The ``rebuilding`` value while the window marker is set, else None. Never raises."""
     from src.analytics.bulk_build import BULK_BUILD_KEY
 
@@ -64,7 +66,16 @@ def rebuilding(session: Session) -> dict[str, int] | None:
         return None
     if row is None:
         return None
-    return _drain_counts()
+    # Row 567: "being rebuilt" only while something rebuilds. The drain gives its counts; the background heal gives no
+    # counts ({}); with nothing running the note says why it waits, never that it is being rebuilt.
+    from src.analytics import bulk_build
+
+    who = bulk_build._running_rebuilder()
+    if who == "drain":
+        return dict(_drain_counts())
+    if who == "heal":
+        return {}
+    return {"waiting": bulk_build.waiting_reason()}
 
 
 def with_note(session: Session, payload: Any) -> Any:

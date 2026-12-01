@@ -745,6 +745,13 @@ async def lifespan(app: FastAPI):
         arm_exit_disposal()  # a stop that skips the lifespan's shutdown still closes the jobs out and disposes, at exit
     except Exception as exc:  # noqa: BLE001 - never blocks a start
         log_failure(logger, "could not reset the shutdown's job refusal", exc, level=logging.WARNING)
+    # Row 567: the keyword-index retry's shutdown latch is the same kind of thing: an earlier shutdown set it, and this is a new app.
+    try:
+        from src.analytics.bulk_build import allow_heal_retry
+
+        allow_heal_retry()
+    except Exception as exc:  # noqa: BLE001 - never blocks a start
+        log_failure(logger, "could not reset the keyword index retry's shutdown latch", exc, level=logging.WARNING)
     # The same for the repair's stop flag: an earlier shutdown in this process raised it, and from here on a stop is THIS start's. Done
     # here, before the boot thread exists, and never at the repair step: a quit during the start-up check must still stop the repair.
     try:
@@ -935,6 +942,13 @@ async def lifespan(app: FastAPI):
     # halfway and a late finish must not read as cancelled. It is stopped by its own flag, which ``_stop_database_check`` above raised
     # before this wait (its copy ends at the next batch); this wait then covers it like any other job, and a repair still running past
     # the deadline stops before its swap once the database is closed to jobs below (R689).
+    try:
+        # Row 567: the keyword-index retry ends first, so no pass reopens the store or starts the heal after this point.
+        from src.analytics.bulk_build import stop_heal_retry
+
+        stop_heal_retry(2.0)
+    except Exception as exc:  # noqa: BLE001 - best-effort shutdown
+        log_failure(logger, "Error stopping the keyword index retry on shutdown", exc, level=logging.WARNING)
     try:
         from src.jobs.background import stop_all_jobs
 
