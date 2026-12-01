@@ -12,6 +12,7 @@ one.
 
 from __future__ import annotations
 
+import gc
 from datetime import UTC, datetime
 
 import pytest
@@ -70,6 +71,11 @@ def corpus(tmp_path):
             counts.append(statement)
 
     event.listen(engine, "before_cursor_execute", _count)
+    # Row 559: a connection left unclosed (an earlier test's, or this setup's) is given back to its pool when the garbage
+    # collector reaches it, and one that wrote moves the process-wide write count then. On macOS that collection landed inside
+    # a test's first call (traced: ``_on_checkin`` < ``_finalize_fairy``), so its second call rightly counted again. Collect it
+    # before the test starts.
+    gc.collect()
     yield engine, Session, counts
     event.remove(engine, "before_cursor_execute", _count)
     engine.dispose()
@@ -92,60 +98,14 @@ def test_a_second_call_reuses_the_count(corpus):
     assert len(counts) == 1, "the second call counted again"
 
 
-def test_associations_reads_the_reused_count_and_says_the_live_one(corpus, monkeypatch):
+def test_associations_reads_the_reused_count_and_says_the_live_one(corpus):
     engine, Session, counts = corpus
-    import threading
-    import traceback
-
-    bumps: list[str] = []
-    real_bump = pmi_total._bump
-
-    def _traced_bump() -> None:
-        frames = [f"{f.filename.rsplit('/', 2)[-1]}:{f.lineno} {f.name}" for f in traceback.extract_stack(limit=12)[:-1]]
-        bumps.append(f"{threading.current_thread().name}: " + " < ".join(reversed(frames)))
-        real_bump()
-
-    monkeypatch.setattr(pmi_total, "_bump", _traced_bump)
     with Session() as s:
         first = q.associations(s, "sanctions", min_cooccur=1)
-        seen = [_why(s, engine)]
         second = q.associations(s, "sanctions", min_cooccur=1)
-        seen.append(_why(s, engine))
         assert first == second
         assert first["corpus_articles"] == _live(s) == 3
-    # The two readings name what moved when the reuse misses (a macOS-only miss on the R856 branches, row 559).
-    assert len(counts) == 1, _diff(seen, counts) + "\nbumps " + "\n".join(bumps) + f"\nthreads {[t.name for t in threading.enumerate()]}"
-
-
-def _diff(seen, counts) -> str:
-    """One short line per stamp part that differs between the two readings, and where each count statement starts and ends."""
-    a, b = seen
-    names = ("holds_ended", "checkins_after_write", "library_generation", "era", "files")
-    lines = [f"flags {[{k: r[k] for k in ('reusable', 'gate', 'held', 'in_tx')} for r in seen]}"]
-    sa, sb = a["stamp"], b["stamp"]
-    if sa is None or sb is None:
-        lines.append(f"stamp None: {sa is None} {sb is None}")
-    else:
-        lines += [f"{n}: {x!r} -> {y!r}" for n, x, y in zip(names, sa, sb, strict=True) if x != y]
-    lines.append(f"cache after first {list(a['cache'].values())!r}")
-    lines.append(f"stamp after first {sa!r}")
-    lines += [f"count {i}: {c[:60]!r} ... {c[-160:]!r}" for i, c in enumerate(counts)]
-    return "\n".join(lines)
-
-
-def _why(s, engine):
-    """What decides a reuse, read now: whether this session may reuse at all, and the stamp it would be filed under."""
-    from src.database.writer import gate_enabled, write_gate
-
-    dbapi = s.connection().connection.dbapi_connection
-    return {
-        "reusable": pmi_total._reusable_here(s) is not None,
-        "gate": gate_enabled(),
-        "held": write_gate.held_by_current_thread(),
-        "in_tx": getattr(dbapi, "in_transaction", None),
-        "stamp": pmi_total._stamp(engine),
-        "cache": {k: v.stamp for k, v in pmi_total._CACHE.items()},
-    }
+    assert len(counts) == 1
 
 
 def test_an_indexed_article_between_two_calls_changes_the_answer(corpus):
