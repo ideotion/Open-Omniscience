@@ -741,6 +741,16 @@ def _unsafe_placement_reason(name: str, rel: str) -> str | None:
 #: The errors that say a member's NAME cannot exist here, not that writing failed (R787 reads).
 _NAME_ERRNOS = frozenset({errno.ENAMETOOLONG, errno.ENOTDIR, errno.EEXIST, errno.EISDIR})
 
+#: Row 591: Windows says the same through its own codes, whose errno is the generic ENOENT or EINVAL: ERROR_PATH_NOT_FOUND (3, a
+#: path past the length limit, inside folders this placement has just made), ERROR_INVALID_NAME (123, a character or a reserved
+#: name such as CON), ERROR_BAD_PATHNAME (161) and ERROR_FILENAME_EXCED_RANGE (206). A full disk (112) is none of them.
+_NAME_WINERRORS = frozenset({3, 123, 161, 206})
+
+
+def _is_name_error(exc: OSError) -> bool:
+    """Whether ``exc`` says a member's name cannot exist on this system (R787 reads; row 591 adds Windows' codes)."""
+    return exc.errno in _NAME_ERRNOS or getattr(exc, "winerror", None) in _NAME_WINERRORS
+
 
 def place_artifact_file_members(
     staging_dir: str | os.PathLike,
@@ -874,7 +884,7 @@ def place_artifact_file_members(
         except OSError as exc:
             # R787 reads: a NAME this system cannot hold (too long, or a file where the artifact needs a
             # folder) refuses that one member; any other failure (a full disk) still stops, as before.
-            if exc.errno not in _NAME_ERRNOS:
+            if not _is_name_error(exc):
                 raise
             refused.append({"category": category, "rel": rel, "why": "a name that cannot be used here"})
             continue

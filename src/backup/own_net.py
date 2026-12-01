@@ -46,11 +46,13 @@ it made it; :func:`remove_copy` deletes one, and only one the record names:
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import hmac
 import json
 import os
 import secrets
+import shutil
 import stat
 import threading
 import time
@@ -116,10 +118,10 @@ def _mac(b: bytes) -> str:
 def _head_of(path: Path, n: int, ident: tuple[int, int]) -> str | None:
     """HMAC of the first ``n`` bytes of the file at ``path``, only if the bytes read are of the file ``ident`` names. R789: through
     the lock-safe reader."""
-    from src.database.connect import store_reader
+    from src.database.connect import read_at, store_reader
 
     with store_reader(path) as fd:
-        head = os.pread(fd, n, 0)
+        head = read_at(fd, n, 0)  # row 591: Windows has no os.pread
         after = os.fstat(fd)
     if (after.st_dev, after.st_ino) != ident:
         return None
@@ -283,16 +285,17 @@ def remove_if_refused_before_activation(net: Path) -> dict:
         folder = data_dir()
         if net.parent != folder:
             return {**out, "message": KEPT_NOT_THE_FILE}
-        dfd = os.open(folder, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0))
+        held = _open_folder()
         try:
-            st = os.stat(net.name, dir_fd=dfd, follow_symlinks=False)
+            st = held.lstat(net.name)
             if not stat.S_ISREG(st.st_mode) or _file_id(st) != own.file:
                 return {**out, "message": KEPT_NOT_THE_FILE}
-            # By name through the folder handle, right after the identity check: there is no unlink-by-inode, and nothing in
-            # the app renames a file onto a pre-restore name, so the gap between the stat and the unlink is accepted.
-            os.unlink(net.name, dir_fd=dfd)
+            # By name through the folder handle (by path on Windows: row 591), right after the identity check: there is no
+            # unlink-by-inode, and nothing in the app renames a file onto a pre-restore name, so the gap between the stat and
+            # the unlink is accepted.
+            held.unlink(net.name)
         finally:
-            os.close(dfd)
+            held.close()
     except FileNotFoundError:
         return {**out, "message": KEPT_NOT_THE_FILE}
     except OSError:
@@ -441,18 +444,20 @@ def _held_back(record: dict, name: str) -> bool:
     return not (isinstance(covers, int) and not isinstance(covers, bool) and covers >= got[2])
 
 
-def _plaintext(dfd: int, name: str, ident: tuple[int, int]) -> bool | None:
+def _plaintext(folder: _Folder, name: str, ident: tuple[int, int]) -> bool | None:
     """True when the file's first 16 bytes are SQLite's own header (a plaintext copy), False when they are not, None when they
     could not be read from that very file. Never says "encrypted": a header that is not SQLite's is not evidence (R821)."""
+    from src.database.connect import read_at
+
     try:
-        fd = os.open(name, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0), dir_fd=dfd)
+        fd = folder.open_ro(name)
     except OSError:
         return None
     try:
         st = os.fstat(fd)
         if (st.st_dev, st.st_ino) != ident or not stat.S_ISREG(st.st_mode):
             return None
-        head = os.pread(fd, 16, 0)
+        head = read_at(fd, 16, 0)  # row 591: Windows has no os.pread
     except OSError:
         return None
     finally:
@@ -462,8 +467,69 @@ def _plaintext(dfd: int, name: str, ident: tuple[int, int]) -> bool | None:
     return head == b"SQLite format 3\x00"
 
 
-def _open_folder() -> int:
-    return os.open(data_dir(), os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0))
+class _Folder:
+    """Row 591: the data folder the copies live in, reached through a held handle where the platform has ``dir_fd`` (POSIX), and
+    by path where it has not (Windows, where ``os.supports_dir_fd`` is empty and a folder cannot be opened as a descriptor).
+    The by-path form makes the same identity checks; what it cannot have is the handle's pin on the folder itself, so a folder
+    swapped between two calls is not seen there. Raises OSError on open like the ``os.open`` it replaces."""
+
+    def __init__(self) -> None:
+        self.path = data_dir()
+        self.dfd: int | None = None
+        if os.open in os.supports_dir_fd and os.stat in os.supports_dir_fd and os.unlink in os.supports_dir_fd:
+            self.dfd = os.open(self.path, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0))
+        elif not os.path.isdir(self.path) or os.path.islink(self.path) or os.path.isjunction(self.path):
+            raise NotADirectoryError(f"{self.path.name} is not a folder")
+
+    def close(self) -> None:
+        if self.dfd is not None:
+            os.close(self.dfd)
+            self.dfd = None
+
+    def listdir(self) -> list[str]:
+        return os.listdir(self.dfd) if self.dfd is not None else os.listdir(self.path)
+
+    def lstat(self, name: str) -> os.stat_result:
+        if self.dfd is not None:
+            return os.stat(name, dir_fd=self.dfd, follow_symlinks=False)
+        return os.stat(self.path / name, follow_symlinks=False)
+
+    def open_ro(self, name: str) -> int:
+        """A read-only descriptor on the file ``name``, never through a link. By path, a name that is a link (or another reparse
+        point) is refused before the open, and the caller compares the descriptor's identity with the record's anyway."""
+        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
+        if self.dfd is not None:
+            return os.open(name, flags, dir_fd=self.dfd)
+        from src.backup.links import is_link_stat
+
+        if is_link_stat(self.lstat(name)):
+            raise OSError(errno.ELOOP, "a link is never followed", name)
+        return os.open(self.path / name, flags)
+
+    def unlink(self, name: str) -> None:
+        if self.dfd is not None:
+            os.unlink(name, dir_fd=self.dfd)
+        else:
+            os.unlink(self.path / name)
+
+    def free_bytes(self) -> int | None:
+        """The free space the user can write on the folder's drive; None when not readable."""
+        try:
+            if self.dfd is not None:
+                v = os.statvfs(self.dfd)
+                return int(v.f_bavail) * int(v.f_frsize)
+            return int(shutil.disk_usage(self.path).free)
+        except (OSError, AttributeError, TypeError, ValueError):
+            return None
+
+
+def _open_folder() -> _Folder:
+    return _Folder()
+
+
+def _free_bytes(folder: _Folder) -> int | None:
+    """The free space the user can write on the data folder's drive; None when not readable."""
+    return folder.free_bytes()
 
 
 def list_copies() -> dict:
@@ -477,15 +543,15 @@ def list_copies() -> dict:
     record = read_record() or {}
     out: dict = {"copies": [], "unrecorded": 0, "count": 0, "bytes": 0}
     try:
-        dfd = _open_folder()
+        folder = _open_folder()
     except OSError:
         return {"copies": [], "unrecorded": None, "count": None, "bytes": None}
     try:
-        for name in sorted(os.listdir(dfd)):
+        for name in sorted(folder.listdir()):
             if not shape.match(name):
                 continue
             try:
-                st = os.stat(name, dir_fd=dfd, follow_symlinks=False)
+                st = folder.lstat(name)
             except OSError:
                 continue
             if not stat.S_ISREG(st.st_mode):
@@ -502,22 +568,13 @@ def list_copies() -> dict:
                 "made_at": datetime.fromtimestamp(got[1] / 1e9, UTC).isoformat(timespec="seconds"),
                 "deletable": not _held_back(record, name),
                 "reason": _hold_reason(record, name) if _held_back(record, name) else None,
-                "plaintext": _plaintext(dfd, name, (st.st_dev, st.st_ino)),
+                "plaintext": _plaintext(folder, name, (st.st_dev, st.st_ino)),
             })
     except OSError:
         return {"copies": [], "unrecorded": None, "count": None, "bytes": None}
     finally:
-        os.close(dfd)
+        folder.close()
     return out
-
-
-def _free_bytes(dfd: int) -> int | None:
-    """The free space the user can write on the data folder's drive, read through its handle; None when not readable."""
-    try:
-        v = os.statvfs(dfd)
-    except (OSError, AttributeError, TypeError):
-        return None
-    return int(v.f_bavail) * int(v.f_frsize)
 
 
 def remove_copy(name: str, busy: list[str] | Callable[[], list[str]] | None = None) -> dict:
@@ -559,34 +616,40 @@ def remove_copy(name: str, busy: list[str] | Callable[[], list[str]] | None = No
         if now_busy:
             return {**out, "message": BUSY, "busy": now_busy}
         try:
-            dfd = _open_folder()
+            folder = _open_folder()
         except OSError as exc:
             return {**out, "message": NOT_DELETED, "reason": exc.strerror or type(exc).__name__}
         try:
             try:
                 # The kept handle: the very file the name leads to, never through a link, checked against the record.
-                fd = os.open(name, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0), dir_fd=dfd)
+                fd = folder.open_ro(name)
             except OSError:
                 return {**out, "message": NOT_IDENTIFIED}
+            fd_open = True
             try:
                 held = os.fstat(fd)
                 if not stat.S_ISREG(held.st_mode) or _file_id(held) != tuple(got[0]):
                     return {**out, "message": NOT_IDENTIFIED}
                 # The name must still lead to the held file just before the delete; the gap between this and the unlink is
                 # the one R833's removal accepts (there is no unlink by inode, and nothing in the app renames onto this name).
-                at = os.stat(name, dir_fd=dfd, follow_symlinks=False)
+                at = folder.lstat(name)
                 if (at.st_dev, at.st_ino) != (held.st_dev, held.st_ino):
                     return {**out, "message": NOT_IDENTIFIED}
-                before = _free_bytes(dfd)
+                before = _free_bytes(folder)
+                if os.name != "posix":
+                    # Row 591: Windows refuses to delete a file this process holds open (no share-delete): let it go first.
+                    os.close(fd)
+                    fd_open = False
                 try:
-                    os.unlink(name, dir_fd=dfd)
+                    folder.unlink(name)
                 except OSError as exc:
                     return {**out, "message": NOT_DELETED, "reason": exc.strerror or type(exc).__name__}
             finally:
-                os.close(fd)
-            after = _free_bytes(dfd)
+                if fd_open:
+                    os.close(fd)
+            after = _free_bytes(folder)
         finally:
-            os.close(dfd)
+            folder.close()
         with _LOCK:
             _OWN.pop(str(data_dir() / name), None)
         with suppress(Exception):
