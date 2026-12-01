@@ -1,0 +1,174 @@
+"""Row 613 (R904): a restore never places a file through one category inside another category's live folder.
+
+Open Omniscience - Global Intelligence Platform for Investigative Journalism
+Copyright (C) 2026 Ideotion. GPL-3.0-or-later.
+
+Each category of a folder backup is restored into its own live folder, and the person can point two of them at
+overlapping places (the Ollama store and the Hugging Face cache are set by their own environment variables). The model
+cache has checks of its own (row 607: only safe formats are placed). Without this row, a member of another category whose
+path, below that category's folder, reached into the model cache was placed there with none of them.
+
+The rule: a member whose live destination lies inside ANOTHER category's live folder is refused, counted and named.
+Layouts where one folder holds another still restore: a member whose own category folder is inside (or is) the other
+folder is that category's own, except under the model cache's own ``models--*`` names, which only the model cache
+category places.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import pickle
+from pathlib import Path
+
+import pytest
+
+from src.backup.folder_backup import place_artifact_file_members, restore_folder_backup
+
+_REV = "a" * 40
+_HUB_REL = f"models--o--m/snapshots/{_REV}/pytorch_model.bin"
+_PICKLE = pickle.dumps({"weights": 1})
+
+
+def _backup(tmp_path: Path, members: dict[str, bytes]) -> Path:
+    bk = tmp_path / "bk"
+    for rel, data in members.items():
+        p = bk / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(data)
+    return bk
+
+
+def _restore(bk: Path, targets: dict[str, Path], categories=("models",)) -> dict:
+    return restore_folder_backup(bk, categories=list(categories), targets=targets)
+
+
+def _store(tmp_path: Path) -> Path:
+    store = tmp_path / "store"
+    store.mkdir()
+    return store
+
+
+def test_a_model_cache_inside_the_ollama_store_takes_nothing_through_the_ollama_category(tmp_path):
+    store = _store(tmp_path)
+    hub = store / "hf" / "hub"
+    hub.mkdir(parents=True)
+    bk = _backup(tmp_path, {"models/hf/hub/" + _HUB_REL: _PICKLE, "models/blobs/sha256-" + "b" * 64: b"ollama blob"})
+    r = _restore(bk, {"models": store, "hf_models": hub})
+    assert not (hub / _HUB_REL).exists(), "a file reached the model cache through another category"
+    assert r["refused_overlap"] == 1 and r["incomplete"] is True
+    assert r["refused_overlap_list"] == [{"category": "models", "rel": "hf/hub/" + _HUB_REL, "into": "hf_models"}]
+    assert (store / "blobs" / ("sha256-" + "b" * 64)).read_bytes() == b"ollama blob", "the store's own file still comes back"
+
+
+def test_the_same_folder_for_both_keeps_the_model_cache_names_to_the_model_cache(tmp_path):
+    store = _store(tmp_path)
+    bk = _backup(tmp_path, {"models/" + _HUB_REL: _PICKLE, "models/blobs/sha256-" + "c" * 64: b"blob"})
+    r = _restore(bk, {"models": store, "hf_models": store})
+    assert not (store / _HUB_REL).exists()
+    assert r["refused_overlap"] == 1
+    assert (store / "blobs" / ("sha256-" + "c" * 64)).is_file()
+
+
+@pytest.mark.parametrize("name", ["MODELS--o--m", "Models--O--M"])
+def test_a_model_cache_name_in_another_case_is_refused_too(tmp_path, name):
+    store = _store(tmp_path)
+    bk = _backup(tmp_path, {f"models/{name}/snapshots/{_REV}/pytorch_model.bin": _PICKLE})
+    r = _restore(bk, {"models": store, "hf_models": store})
+    assert r["refused_overlap"] == 1 and not list(store.rglob("pytorch_model.bin"))
+
+
+def test_a_model_cache_folder_that_does_not_exist_yet_is_not_made_through_another_category(tmp_path):
+    store = _store(tmp_path)
+    hub = store / "hf" / "hub"  # not made: a computer that never downloaded a model
+    bk = _backup(tmp_path, {"models/hf/hub/" + _HUB_REL: _PICKLE})
+    r = _restore(bk, {"models": store, "hf_models": hub})
+    assert r["refused_overlap"] == 1 and not hub.exists()
+
+
+def test_a_folder_named_in_another_case_than_the_model_cache_is_refused(tmp_path):
+    """A drive that ignores case (Windows, macOS) opens ``HF/HUB`` as ``hf/hub``: the names are compared as such."""
+    store = _store(tmp_path)
+    hub = store / "hf" / "hub"
+    hub.mkdir(parents=True)
+    bk = _backup(tmp_path, {"models/HF/HUB/" + _HUB_REL: _PICKLE})
+    r = _restore(bk, {"models": store, "hf_models": hub})
+    assert r["refused_overlap"] == 1 and not list(store.rglob("pytorch_model.bin"))
+
+
+def test_an_ollama_store_inside_the_model_cache_still_restores_both(tmp_path):
+    hub = tmp_path / "hub"
+    store = hub / "ollama"
+    store.mkdir(parents=True)
+    bk = _backup(tmp_path, {
+        "models/blobs/sha256-" + "d" * 64: b"blob",
+        "hf_models/hub/" + f"models--o--m/snapshots/{_REV}/config.json": b'{"architectures": ["X"]}',
+    })
+    r = _restore(bk, {"models": store, "hf_models": hub}, categories=("models", "hf_models"))
+    assert r["refused_overlap"] == 0
+    assert (store / "blobs" / ("sha256-" + "d" * 64)).is_file()
+    assert (hub / f"models--o--m/snapshots/{_REV}/config.json").is_file()
+
+
+def test_a_member_reaching_into_a_folder_nested_in_its_own_is_refused_for_every_category(tmp_path):
+    wiki = tmp_path / "wiki"
+    osm = wiki / "osm"
+    osm.mkdir(parents=True)
+    bk = _backup(tmp_path, {"wiki_dumps/osm/x.pbf": b"not the map's", "wiki_dumps/en/pages.bz2": b"dump"})
+    r = _restore(bk, {"wiki_dumps": wiki, "osm_regions": osm}, categories=("wiki_dumps",))
+    assert r["refused_overlap"] == 1 and not (osm / "x.pbf").exists()
+    assert (wiki / "en" / "pages.bz2").read_bytes() == b"dump"
+
+
+def test_disjoint_folders_are_untouched_by_the_rule(tmp_path):
+    store, hub = tmp_path / "ollama", tmp_path / "hub"
+    store.mkdir()
+    hub.mkdir()
+    bk = _backup(tmp_path, {"models/hf/hub/" + _HUB_REL: _PICKLE})
+    r = _restore(bk, {"models": store, "hf_models": hub})
+    assert r["refused_overlap"] == 0 and (store / "hf" / "hub" / _HUB_REL).is_file()  # the store's own folder
+
+
+def _staged(tmp_path: Path, members: list[tuple[str, str, bytes]]) -> tuple[Path, list[dict]]:
+    staging = tmp_path / "staging"
+    out = []
+    for i, (cat, rel, data) in enumerate(members):
+        name = f"blobs/{cat}/{i}"
+        (staging / name).parent.mkdir(parents=True, exist_ok=True)
+        (staging / name).write_bytes(data)
+        out.append({"name": name, "category": cat, "rel": rel})
+    return staging, out
+
+
+def test_the_artifact_path_refuses_it_too(tmp_path):
+    store = _store(tmp_path)
+    hub = store / "hf" / "hub"
+    hub.mkdir(parents=True)
+    staging, fms = _staged(tmp_path, [("models", "hf/hub/" + _HUB_REL, _PICKLE), ("models", "blobs/sha256-" + "e" * 64, b"b")])
+    out = place_artifact_file_members(staging, fms, targets={"models": store, "hf_models": hub})
+    assert not (hub / _HUB_REL).exists()
+    assert {"category": "models", "rel": "hf/hub/" + _HUB_REL, "why": "inside the hf_models folder"} in out["refused"]
+    assert out["refused_overlap_total"] == 1 and out["placed"] == 1
+
+
+def test_the_artifact_path_keeps_the_same_folder_names_to_the_model_cache(tmp_path):
+    store = _store(tmp_path)
+    staging, fms = _staged(tmp_path, [("models", _HUB_REL, _PICKLE)])
+    out = place_artifact_file_members(staging, fms, targets={"models": store, "hf_models": store})
+    assert out["refused_overlap_total"] == 1 and not (store / _HUB_REL).exists()
+
+
+@pytest.mark.skipif(not hasattr(os, "symlink"), reason="no links here")
+def test_a_model_cache_reached_by_a_link_the_person_made_is_still_another_folder(tmp_path):
+    """The live folders may be links the person made (a cache moved to another disk): compared where they really are."""
+    store = _store(tmp_path)
+    real_hub = tmp_path / "disk2" / "hub"
+    real_hub.mkdir(parents=True)
+    (store / "hf").mkdir()
+    try:
+        (store / "hf" / "hub").symlink_to(real_hub, target_is_directory=True)
+    except OSError:
+        pytest.skip("this system does not let this process make a link")
+    bk = _backup(tmp_path, {"models/x.json": json.dumps({}).encode()})
+    r = _restore(bk, {"models": store, "hf_models": real_hub})
+    assert r["refused_overlap"] == 0  # nothing of the store's reaches the cache here

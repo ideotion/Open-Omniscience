@@ -41,6 +41,7 @@ import os
 import re
 import shutil
 import stat
+import unicodedata
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -763,6 +764,72 @@ def _unsafe_placement_reason(name: str, rel: str) -> str | None:
 _NAME_ERRNOS = frozenset({errno.ENAMETOOLONG, errno.ENOTDIR, errno.EEXIST, errno.EISDIR})
 
 
+def _name_key(name: str) -> str:
+    """A folder name as a drive that ignores case and trailing dots or spaces (Windows, macOS) opens it."""
+    return unicodedata.normalize("NFC", os.path.normcase(name)).casefold().rstrip(". ") or name
+
+
+def _place_id(path: str) -> tuple[int, int] | None:
+    try:
+        st = os.stat(path)
+    except (OSError, ValueError):
+        return None
+    return (st.st_dev, st.st_ino)
+
+
+class _Territories:
+    """Row 613 (R904): every category's live folder, so that no member of one category is placed inside another's.
+
+    The person can point two categories at overlapping places (the Ollama store and the Hugging Face cache each
+    follow their own environment variable), and only the model cache's own category runs the model cache's checks
+    (R777's layout, row 607's formats). So a member whose destination lies inside ANOTHER category's live folder is
+    refused. A layout where one folder holds another still restores: when the member's own category folder is
+    inside (or is) the other folder, the member is that category's own -- except under the model cache's
+    ``models--*`` names, which only the model cache category places.
+
+    Folders are compared where they really are (``realpath``), by their names as a drive that ignores case opens
+    them, and by identity (device and number) where they exist, so a folder reached by two names is one folder.
+    Every category with a live folder counts, whether this restore places it or not."""
+
+    def __init__(self, tgt: dict[str, Path]) -> None:
+        self._homes: list[tuple[str, tuple[str, ...], tuple[int, int] | None]] = []
+        for cat in _CATEGORIES:
+            root = tgt.get(cat)
+            if root is None:
+                continue
+            real = os.path.realpath(root)
+            self._homes.append((cat, tuple(_name_key(s) for s in Path(real).parts), _place_id(real)))
+
+    def into(self, cat: str, dst: Path) -> str | None:
+        """The other category whose live folder ``dst`` (a member of ``cat``) would land in, or None."""
+        parts = Path(os.path.realpath(dst)).parts
+        keys = tuple(_name_key(s) for s in parts)
+        found: dict[str, int] = {}  # category -> how many leading parts its folder takes
+        for n in range(len(parts), 0, -1):
+            here_id: tuple[int, int] | None = None
+            looked = False
+            for home_cat, home_keys, home_id in self._homes:
+                if home_cat in found:
+                    continue
+                if keys[:n] == home_keys:
+                    found[home_cat] = n
+                    continue
+                if home_id is not None:
+                    if not looked:
+                        here_id, looked = _place_id(os.path.join(*parts[:n])), True
+                    if here_id == home_id:
+                        found[home_cat] = n
+        own = found.get(cat)
+        for other, n in found.items():
+            if other == cat:
+                continue
+            if own is None or n > own:
+                return other  # inside another category's folder that is not around this category's own
+            if other == "hf_models" and n < len(keys) and keys[n].startswith("models--"):
+                return other  # the model cache's own names, which only its own category places
+        return None
+
+
 def place_artifact_file_members(
     staging_dir: str | os.PathLike,
     file_members: Iterable[dict],
@@ -821,6 +888,8 @@ def place_artifact_file_members(
     file_members = list(file_members)
     hf_plan: list[tuple[str, str]] = []
     hf_record_failed = 0
+    territories = _Territories(tgt)
+    refused_overlap = 0  # row 613
     if place_hf and tgt.get("hf_models") is not None and not hf_target_refusal(tgt["hf_models"]):
         hf_plan = [(r, HF_NOT_RESTORED) for fm in file_members
                    if str(fm.get("category") or "") == "hf_models" and hf_live_rel(r := str(fm.get("rel") or ""))]
@@ -871,6 +940,12 @@ def place_artifact_file_members(
             contained = False
         if not contained:
             refused.append({"category": category, "rel": rel, "why": "outside its category"})
+            continue
+        into = territories.into(category, dst)
+        if into is not None:
+            # Row 613 (R904): never through one category into another's live folder.
+            refused_overlap += 1
+            refused.append({"category": category, "rel": rel, "why": f"inside the {into} folder"})
             continue
         # R779's destination rule, on this path too (R784 security read): a link anywhere between the live
         # folder and the file is never written through. A real Hugging Face cache is made of links, and a
@@ -937,6 +1012,8 @@ def place_artifact_file_members(
         "refused_total": len(refused),
         # Row 607 (R899): of those, model-cache files left out for their format (each listed in ``refused``).
         "refused_format_total": refused_format,
+        # Row 613 (R904): of those, members whose place lies inside another category's live folder.
+        "refused_overlap_total": refused_overlap,
         "missing": missing[:_PROBLEM_CAP],
         "missing_total": len(missing),
         "stopped": stopped,
@@ -1524,6 +1601,9 @@ def restore_folder_backup(
     plan_by_repo: dict[str, list[tuple[str, str]]] = {}
     planned_repos: set[str] = set()
     hf_record_failed = 0
+    territories = _Territories(tgt)
+    refused_overlap = 0  # row 613
+    refused_overlap_list: list[dict] = []
     for cat in _CATEGORIES:
         if cat not in cats:
             continue
@@ -1645,6 +1725,14 @@ def restore_folder_backup(
             if link_on_the_way(dest_dir, rel_live.parent) or not stays_inside(dst.parent, dest_real):
                 refused_dest_links += 1
                 continue
+            into = territories.into(cat, dst)
+            if into is not None:
+                # Row 613 (R904): never through one category into another's live folder. Checked before anything
+                # is made, so not even a folder of the other category is created.
+                refused_overlap += 1
+                if len(refused_overlap_list) < _PROBLEM_CAP:
+                    refused_overlap_list.append({"category": cat, "rel": _shown(rel.as_posix()), "into": into})
+                continue
             if os.path.islink(dst) or dst.exists():
                 skipped += 1  # never overwrite a local file
                 continue
@@ -1726,7 +1814,11 @@ def restore_folder_backup(
         # any link refusal means the restore did not bring back everything the folder showed.
         # Row 497 (R861, R778): a file refused for its checksum was not restored either, so it makes the restore incomplete.
         "incomplete": bool(refused_categories or refused_targets or refused_dest_links or refused_symlinks or unread_total or unread_folders
-                           or refused_layout or corrupt_total or refused_format_total),
+                           or refused_layout or corrupt_total or refused_format_total or refused_overlap),
+        # Row 613 (R904): members whose place lies inside ANOTHER category's live folder (the person pointed two of
+        # them at overlapping places). Never placed there; each named with the folder it would have entered.
+        "refused_overlap": refused_overlap,
+        "refused_overlap_list": refused_overlap_list,
         # R777: files in the model-cache folder outside the shape the backup writes there (hidden names,
         # anything outside hub/models--*/refs|snapshots). Never placed in the Hugging Face home.
         "refused_layout": refused_layout,
