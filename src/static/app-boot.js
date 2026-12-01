@@ -705,11 +705,16 @@
         if (cache.has(term)) { const v = cache.get(term); if (v) applyTo(el, fmt(v), true); return; }
         cache.set(term, null);                              // in-flight guard (no dup fetch)
         applyTo(el, t("Loading keyword stats…"), false);    // live bubble only — never persisted
-        // Row 534 (R877): while the re-index window is open the hover says so at once, before its figures.
+        // Row 546 (R879 (3)): while the re-index window is open a hover reads no keyword figures (no hover prefetch).
+        // It asks the one cheap marker read first and, with the window open, says so and that the figures were not
+        // read; the figures stay one click away, in the keyword's own view.
         if (typeof ooWindowNoteInto === "function") {
-          ooWindowNoteInto(null).then((rb) => {
-            if (rb && cache.get(term) === null) applyTo(el, t("Loading keyword stats…") + " " + ooWindowNoteText(rb), false);
-          });
+          const rb = await ooWindowNoteInto(null);
+          if (rb) {
+            cache.delete(term);
+            applyTo(el, ooNotReadText(rb), false);
+            return;
+          }
         }
         try {
           const d = await api("/api/insights/keyword-stats?term=" + encodeURIComponent(term));

@@ -1653,6 +1653,18 @@ class FilesFrozen(SegmentError):
     """A segment write that may not wait (it runs under ``segment_write``'s registry lock) met a backup's freeze."""
 
 
+class FreezeTimedOut(SegmentError):
+    """Row 576: :func:`frozen_files` waited its whole bound for the segment writes already running and was not taken.
+
+    The freeze is given up (writes go on) and nothing is held. A backup that meets this says it could not freeze the parts
+    of its corpus and stops or leaves them out, said as such (R873: complete, or says it is not); it never waits on."""
+
+
+#: Row 576: how long :func:`frozen_files` waits for the segment writes already running. A backup takes the freeze while it
+#: holds the app's write gate, so a write section that is itself waiting for that gate would otherwise keep it forever.
+FREEZE_WAIT_S = 60.0
+
+
 @contextlib.contextmanager
 def write_section(*, wait: bool = True):
     """R871: every write to a segment file runs inside this (a writer's or a bulk load's transaction, a seal, a create, a
@@ -1688,25 +1700,38 @@ def write_section(*, wait: bool = True):
 
 
 @contextlib.contextmanager
-def frozen_files():
+def frozen_files(*, timeout: float | None = None):
     """R871 (stage 7): no segment file of this process changes while this is held. It is taken once every running
     :func:`write_section` has finished, and every new one waits until it is released (writer and bulk-load transactions, a
     seal, a create, a delete's step, a rewrite and a replace); a hot journal is not rolled back ("files_busy"). Readers keep
     their connections, so search goes on. A backup holds it inside the app's write gate, so each registered file it reads is
     a complete committed image. The holder must not write a segment or take ``segment_write``'s registry lock (a writer
-    waiting here may hold it). Holds from several threads count."""
+    waiting here may hold it). Holds from several threads count.
+
+    Row 576: the wait for running writes is bounded by ``timeout`` seconds (:data:`FREEZE_WAIT_S` when None); past it the
+    freeze is given up (new writes go on unless another freeze is held), and :class:`FreezeTimedOut` is raised, so a caller
+    holding a gate never hangs."""
     me = threading.get_ident()
     added = False
     try:
+        limit = FREEZE_WAIT_S if timeout is None else float(timeout)
+        if not 0 <= limit <= threading.TIMEOUT_MAX:  # also refuses NaN and infinity, which Condition.wait cannot take
+            raise ValueError(f"the freeze's wait must be a finite number of seconds, not {timeout!r}")
         if getattr(_IN_SECTION, "depth", 0):
             raise SegmentError("a segment write is running on this thread; the files cannot be frozen inside it")
+        deadline = time.monotonic() + limit
         with _FROZEN_LOCK:
             _FROZEN_BY.append(me)
             added = True
             while True:  # the guard-clause form (R161)
                 if not _ACTIVE_WRITES:
                     break
-                _FROZEN_COND.wait()
+                left = deadline - time.monotonic()
+                if left <= 0:
+                    raise FreezeTimedOut(
+                        f"segment writes still running after {limit:g} s; the segment files could not be frozen"
+                    )
+                _FROZEN_COND.wait(left)
         yield
     finally:
         if added:

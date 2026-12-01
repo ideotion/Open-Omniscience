@@ -2409,6 +2409,15 @@ def list_article_analyses(
 
 SYNTHESIS_PROMPT_VERSION = "synthesis-v2"
 _SYNTHESIS_SYSTEM = _PROMPTS["synthesis"]["en"]
+def _leaving_now(s: Session, ids: list[int]) -> set[int]:
+    """Row 575 (R856 (4)): which of ``ids`` are, at this moment, articles of a source whose delete has started and not finished.
+    The session's open read (if any) is ended first, so a delete committed since is seen."""
+    if not ids:
+        return set()
+    s.commit()  # nothing is pending between batches (each result commits): this only ends the read snapshot
+    return {int(i) for (i,) in s.query(Article.id).filter(Article.id.in_(ids), Article.id.in_(deleting_ids_select()))}
+
+
 def _count_deleting(db: Session, ids) -> int:
     """Row 542 (R856 (4)): how many of ``ids`` are articles of a source whose delete has started and not finished (the
     explicit-id paths leave them out; the query path's search gate never returns them). A count only, never a name."""
@@ -3047,6 +3056,7 @@ def prepare_bulk_run(
             _bgtasks.finish(_tok)
             raise
         stored = skipped = failed = 0
+        left_now = 0  # row 575: dropped during the run, beside the start's left_out_deleting
         from src.database.session import SessionLocal
 
         # B3: vLLM gets several generations in flight at once; Ollama stays
@@ -3097,6 +3107,23 @@ def prepare_bulk_run(
                                     "article_id": aid, "title": title, "status": "skipped"})
                         continue
                     batch.append((pos, aid, title, content))
+                if batch:
+                    # Row 575 (R856 (4)): a delete opened since the run took its article set leaves out what is still to be
+                    # sent. Read in a fresh snapshot (the session's last read may predate the delete's commit); each one
+                    # dropped is a skipped item, counted in left_out_deleting, never named.
+                    leaving_now = _leaving_now(s, [b[1] for b in batch])
+                    if leaving_now:
+                        kept_batch: list[tuple[int, int, str, str]] = []
+                        for pos, aid, title, content in batch:
+                            if aid not in leaving_now:
+                                kept_batch.append((pos, aid, title, content))
+                                continue
+                            skipped += 1
+                            left_now += 1
+                            yield emit({"event": "item", "i": pos, "total": total, "article_id": aid, "title": title,
+                                        "status": "skipped", "source_deleting": True,
+                                        "left_out_deleting": left_out_deleting + left_now})
+                        batch = kept_batch
                 if not batch:
                     continue
 
@@ -3125,7 +3152,8 @@ def prepare_bulk_run(
                 if results is None:
                     # Stopped mid-generation: nothing of this batch is stored; the resume picks the article(s) up again.
                     yield emit({"event": "stopped", "total": total, "stored": stored,
-                                "skipped": skipped, "failed": failed})
+                                "skipped": skipped, "failed": failed,
+                                "left_out_deleting": left_out_deleting + left_now})
                     return
                 # Process/store STRICTLY IN ORDER, regardless of which generation
                 # actually finished first — a stored ArticleAnalysis always lines
@@ -3139,6 +3167,7 @@ def prepare_bulk_run(
                             # Ollama down / model missing / airplane mode — won't recover.
                             yield emit({"event": "done", "total": total, "stored": stored,
                                         "skipped": skipped, "failed": failed,
+                                        "left_out_deleting": left_out_deleting + left_now,
                                         "aborted": True, "reason": http_detail(res.error, limit=200)})
                             return
                         failed += 1
@@ -3161,7 +3190,8 @@ def prepare_bulk_run(
                                 "article_id": aid, "title": title, "status": "stored",
                                 "chars": len(text), "parts": method.get("parts", 1)})
           yield emit({"event": "done", "total": total, "stored": stored,
-                      "skipped": skipped, "failed": failed, "aborted": False})
+                      "skipped": skipped, "failed": failed, "aborted": False,
+                      "left_out_deleting": left_out_deleting + left_now})
         finally:
             _bgtasks.finish(_tok)
 

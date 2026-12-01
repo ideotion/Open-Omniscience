@@ -103,7 +103,9 @@ test("an error with no HTTP status (a dropped connection, a restart, a render ex
 
 const load = APP.slice(to, APP.indexOf("function enlargeHomeTrend"));
 test("the trends call is marked polled, records its outcome and hands over the HTTP status", () => {
-  assert.ok(/api\("\/api\/insights\/trending-windows[^"]*"\s*\+\s*tgtLangParam\(\),\s*\{polled: true\}\)/.test(load),
+  // Row 546: the path is built first and only the not-read block's one read (`now`) is not marked polled.
+  assert.ok(/const path = "\/api\/insights\/trending-windows[^"]*"\s*\+\s*tgtLangParam\(\);/.test(load)
+    && /api\(now \? ooReadNowPath\(path\) : path, \{polled: !now\}\)/.test(load),
     "the trending-windows call must be {polled: true}");
   assert.ok(/homeTrendsNoteResult\(!d\.partial, Date\.now\(\), "partial"\)/.test(load), "a success must be recorded, a partial one as degraded");
   assert.ok(/homeTrendsNoteResult\(false, Date\.now\(\), e && e\.status\)/.test(load), "a failure must carry its status");

@@ -58,7 +58,8 @@ def _region(src: str, start_marker: str, end_marker: str) -> str:
 def test_landscape_fetch_carries_target_lang(app: str) -> None:
     region = _region(app, "async function loadLandscape(", "async function loadFamilies(")
     # the fetch appends tgtLangParam() so the row gets a verified `translation`
-    assert 'api("/api/insights/top?group=true&limit=200" + tgtLangParam())' in region, (
+    # row 546: the fetch path goes through kwP (the read-now wrapper); the language param is unchanged
+    assert 'api(kwP("/api/insights/top?group=true&limit=200" + tgtLangParam()))' in region, (
         "loadLandscape must append tgtLangParam() to its /top?group=true fetch"
     )
 
@@ -139,7 +140,7 @@ def test_ring_map_language_split_still_wired(app: str) -> None:
         "loadSuperGroups must still index language_breakdown into _ringLangIndex"
     )
     # ...and its own grouped fetch stays language-aware (unchanged reference pattern)
-    assert 'api("/api/insights/top?group=true&limit=200" + tgtLangParam())' in sg
+    assert 'api(kwP("/api/insights/top?group=true&limit=200" + tgtLangParam()))' in sg
 
     ring = _region(app, "async function showRingMap(", "async function loadSuperGroups(")
     # showRingMap still reads the split it renders as "By language"

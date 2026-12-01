@@ -73,39 +73,50 @@
       if (_mmLevel === "keyword" && !_mmTerm) { if (_mmGraph) renderGraph(_mmGraph); return; }
       mmLevel(_mmLevel);
     }
-    async function mmLevel(level) {
+    async function mmLevel(level, now) {
       _mmLevel = level;
       document.querySelectorAll("#mm-levels button").forEach(b =>
         b.classList.toggle("active", b.dataset.level === level));
       const host = $("ins-mindmap");
+      const kwP = (p) => (now ? ooReadNowPath(p) : p);  // row 546: the not-read button's one read
       if (level === "keyword") {
         if (!_mmTerm) { host.innerHTML = '<div class="muted">Pick a keyword above to see its relatives (two hops).</div>'; return; }
         host.innerHTML = '<div class="muted">Loading…</div>';
         ooWindowNoteInto($("ins-window-note"));
         try {
-          const g = await api(`/api/insights/graph?level=keyword&term=${encodeURIComponent(_mmTerm)}&hops=2${_mmWindowQS()}` + tgtLangParam());
+          const g = await api(kwP(`/api/insights/graph?level=keyword&term=${encodeURIComponent(_mmTerm)}&hops=2${_mmWindowQS()}` + tgtLangParam()));
           ooWindowNotePaint($("ins-window-note"), g && g.rebuilding);
           renderGraph(g);
-        } catch (e) { host.innerHTML = `<div class="muted">${esc(e.message)}</div>`; }
+        } catch (e) { _mmFailed(host, e, () => mmLevel(level, true)); }
         return;
       }
       host.innerHTML = '<div class="muted">Loading…</div>';
       ooWindowNoteInto($("ins-window-note"));
       try {
-        const g = await api(`/api/insights/graph?level=${level}${_mmWindowQS()}` + tgtLangParam());
+        const g = await api(kwP(`/api/insights/graph?level=${level}${_mmWindowQS()}` + tgtLangParam()));
         ooWindowNotePaint($("ins-window-note"), g && g.rebuilding);
         renderGraph(g);
-      } catch (e) { host.innerHTML = `<div class="muted">${esc(e.message)}</div>`; }
+      } catch (e) { _mmFailed(host, e, () => mmLevel(level, true)); }
+    }
+    // Row 546 (R879): a read the open window stopped shows the note, the not-read line and the one button.
+    function _mmFailed(host, e, readNow) {
+      if (e && e.notRead) {
+        ooWindowNotePaint($("ins-window-note"), null);
+        ooNotReadPaint(host, e.rebuilding, readNow);
+        return;
+      }
+      host.innerHTML = `<div class="muted">${esc(e.message)}</div>`;
     }
     // Adapter: the keyword view comes from the layered endpoint (2 hops + window).
-    async function renderMindmap(center, _pairs) {
+    async function renderMindmap(center, _pairs, now) {
+      const kwP = (p) => (now ? ooReadNowPath(p) : p);  // row 546: the not-read button's one read
       _mmTerm = center; _mmLevel = "keyword";
       document.querySelectorAll("#mm-levels button").forEach(b =>
         b.classList.toggle("active", b.dataset.level === "keyword"));
       try {
-        const g = await api(`/api/insights/graph?level=keyword&term=${encodeURIComponent(center)}&hops=2${_mmWindowQS()}` + tgtLangParam());
+        const g = await api(kwP(`/api/insights/graph?level=keyword&term=${encodeURIComponent(center)}&hops=2${_mmWindowQS()}` + tgtLangParam()));
         renderGraph(g);
-      } catch (e) { $("ins-mindmap").innerHTML = `<div class="muted">${esc(e.message)}</div>`; }
+      } catch (e) { _mmFailed($("ins-mindmap"), e, () => renderMindmap(center, _pairs, true)); }
     }
     function mmLegend(g) {
       const sw = (c) => `<span style="display:inline-block;width:10px;height:10px;border-radius:2px;background:${c};vertical-align:-1px"></span>`;
@@ -425,12 +436,22 @@
       $("ins-trend").innerHTML = '<div class="muted">Loading…</div>';
       $("ins-mindmap").innerHTML = ""; $("ins-context").innerHTML = ""; $("ins-framing").innerHTML = "";
       ooWindowNoteInto($("ins-window-note"));  // row 534: the note at once, before the figures
+      const kwP = (p) => ((opts && opts.now) ? ooReadNowPath(p) : p);  // row 546: the not-read button's one read
       try {
-        const [tr, assoc, ctx] = await Promise.all([
-          api("/api/insights/trend?bucket=week&term=" + encodeURIComponent(term) + tgtLangParam()),
-          api("/api/insights/associations?term=" + encodeURIComponent(term)),
-          api("/api/insights/context?term=" + encodeURIComponent(term)),
-        ]);
+        let tr, assoc, ctx;
+        try {
+          [tr, assoc, ctx] = await Promise.all([
+            api(kwP("/api/insights/trend?bucket=week&term=" + encodeURIComponent(term) + tgtLangParam())),
+            api(kwP("/api/insights/associations?term=" + encodeURIComponent(term))),
+            api(kwP("/api/insights/context?term=" + encodeURIComponent(term))),
+          ]);
+        } catch (e) {
+          if (!(e && e.notRead)) throw e;
+          // Row 546 (R879): not read in the open window's 5 s: the note, the line and one button, no figures.
+          ooWindowNotePaint($("ins-window-note"), null);
+          ooNotReadPaint($("ins-trend"), e.rebuilding, () => exploreTerm({now: true}));
+          return;
+        }
         ooWindowNotePaint($("ins-window-note"), tr.rebuilding || assoc.rebuilding || ctx.rebuilding);
         if (!tr.resolved) {
           // Row 347: one keyed sentence (it was English-only, split across nodes so the
@@ -473,7 +494,7 @@
         // A language switch re-runs this; it must redraw the level the reader was on, not
         // drop them back to the keyword view (the map is re-fetched for the new language).
         if (opts && opts.repaint && _mmTerm === r.term && _mmLevel !== "keyword") mmLevel(_mmLevel);
-        else renderMindmap(r.term, assoc.pairs);
+        else renderMindmap(r.term, assoc.pairs, !!(opts && opts.now));
         loadFraming(r.term);
         $("ins-context").innerHTML = (ctx.mentions || []).length
           ? ctx.mentions.map(m => `<div class="note" style="max-width:none;margin-bottom:6px">
@@ -1538,14 +1559,26 @@
       const T = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
       return `${n} ${n === 1 ? T("mention") : T("mentions")} · ${m} ${m === 1 ? T("article") : T("articles")}`;
     }
-    async function loadTrends() {
+    async function loadTrends(now) {
       const wd = $("trd-window").value, bd = $("trd-base").value, kind = $("trd-kind").value, cc = $("trd-country").value.trim();
       const qp = (extra) => `kind=${encodeURIComponent(kind)}${cc?"&country="+encodeURIComponent(cc):""}${tgtLangParam()}${extra||""}`;
+      const kwP = (p) => (now ? ooReadNowPath(p) : p);  // row 546: the not-read button's one read
       try {
-        const [rising, top] = await Promise.all([
-          api(`/api/insights/trending?window_days=${wd}&baseline_days=${bd}&${qp()}`),
-          api(`/api/insights/top?days=${wd}&${qp()}`),
-        ]);
+        let rising, top;
+        try {
+          [rising, top] = await Promise.all([
+            api(kwP(`/api/insights/trending?window_days=${wd}&baseline_days=${bd}&${qp()}`)),
+            api(kwP(`/api/insights/top?days=${wd}&${qp()}`)),
+          ]);
+        } catch (e) {
+          if (!(e && e.notRead)) throw e;
+          // Row 546 (R879): not read in the open window's 5 s: no bars, the note, the line and one button.
+          $("trd-top").textContent = ""; $("trd-method").textContent = "";
+          const bc0 = $("trd-basis"); if (bc0) bc0.textContent = "";
+          ooNotReadPaint($("trd-rising"), e.rebuilding, () => loadTrends(true));
+          loadTrendWindows(now);
+          return;
+        }
         // #25: clickable horizontal bar graphs (rising by growth rate, top by mentions).
         // A row whose growth is the no-baseline sentinel is off the rate scale (null) and
         // says so in words, rather than drawing a count as the longest bar on the chart.
@@ -1559,7 +1592,7 @@
         $("trd-method").textContent = rising.method ? _kwTf("Rising = {method}", {method: T(rising.method)}) : "";
         const bc = $("trd-basis"); if (bc) bc.innerHTML = basisChip(top.counts, top.basis || rising.basis);
       } catch (e) { toast(_failMsg("Trends failed: {error}", e), "err"); }
-      loadTrendWindows();
+      if (now) loadTrendWindows(true); else loadTrendWindows();
     }
 
     // The three preset windows side by side (24h · week · month) — the ruled
@@ -1567,7 +1600,8 @@
     // controls; fixed presets); each column reuses termListHtml. Honest n + the
     // early-corpus caveat travel from the API. Additive to the single-window view.
     let _trendWindowsData = null;  // last /trending-windows payload (the enlarge dialog reads its series)
-    async function loadTrendWindows() {
+    async function loadTrendWindows(now) {
+      const kwP = (p) => (now ? ooReadNowPath(p) : p);  // row 546: the not-read button's one read
       const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
       const box = $("trd-windows"); if (!box) return;
       const LABELS = {"24h": t("Past 24h"), "7d": t("Past week"), "30d": t("Past month")};
@@ -1578,7 +1612,7 @@
         // raw table row — the field ask: see the top trending keywords AS small graphs
         // over time (e.g. the past-week column). Kept to 6/window: glanceable + bounds
         // the per-term day-bucket queries at scale.
-        const d = await api("/api/insights/trending-windows?limit=6&series_top=6" + tgtLangParam());
+        const d = await api(kwP("/api/insights/trending-windows?limit=6&series_top=6" + tgtLangParam()));
         _trendWindowsData = d;  // stash so enlargeTrend(wi,ti) needs no extra fetch
         box.innerHTML = (d.windows || []).map((w, wi) => {
           const head = `<h2 style="font-size:13px">${esc(LABELS[w.label] || w.label)} <span class="muted">· n=${w.count}</span></h2>`;
@@ -1619,7 +1653,15 @@
         // the fresh payload (visibility was already set by setTrendLens).
         if (_trdLens === "slope") renderTrendSlope();
         else if (_trdLens === "multiples") renderTrendMultiples();
-      } catch (e) { /* additive panel — leave the single-window view intact on error */ }
+      } catch (e) {
+        // Row 546 (R879): a read the open window stopped says so, with its one button; never the figures of before.
+        if (e && e.notRead) {
+          _trendWindowsData = null;
+          const note = $("trd-windows-note"); if (note) note.textContent = "";
+          ooNotReadPaint(box, e.rebuilding, () => loadTrendWindows(true));
+        }
+        /* any other error: additive panel — leave the single-window view intact */
+      }
     }
 
     // Click-to-enlarge a Trends sparkline into the interactive ooChart (invariant

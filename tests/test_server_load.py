@@ -188,7 +188,9 @@ def test_a_polled_call_spends_a_shorter_retry_budget_than_a_user_action():
     assert "const {polled, ...init} = opts;" in src, (
         "`polled` is ours, not fetch's -- it must not ride along in the request init"
     )
-    assert "const maxRetries = polled ? _API_MAX_RETRIES_POLLED : _API_MAX_RETRIES;" in src
+    # row 546 puts its own zero-retry case first (a keyword view while the re-index window is open); the polled budget
+    # is unchanged behind it.
+    assert "const maxRetries = (kwView && _ooKwWindowSeenOpen) ? 0 : (polled ? _API_MAX_RETRIES_POLLED : _API_MAX_RETRIES);" in src
 
 
 def test_the_live_polls_are_the_calls_marked_polled():
