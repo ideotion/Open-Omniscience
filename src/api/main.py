@@ -2573,6 +2573,7 @@ def _query_articles(
                 _hits = _segsearch.search_everywhere(
                     session, _segs, query, expand=expand, near_default=adv.near, exact=adv.exact,
                     exclude_quarantined=not adv.include_quarantined,  # R875, row 541: as the single-file path below
+                    exclude_stand_ins=adv.include_quarantined,  # row 547
                 )
                 fts_ids = None if _hits is None else _hits.ids
             elif count_all:
@@ -2590,6 +2591,7 @@ def _query_articles(
                 fts_ids = search_ids(
                     session, query, _MAX_FTS_CANDIDATES + 1, expand=expand,  # type: ignore[arg-type]
                     near_default=adv.near, exact=adv.exact, exclude_quarantined=not adv.include_quarantined,
+                    exclude_stand_ins=adv.include_quarantined,  # row 547: the list never shows one, so it ranks none
                 )
                 if fts_ids is not None and len(fts_ids) > _MAX_FTS_CANDIDATES:
                     fts_ids = fts_ids[:_MAX_FTS_CANDIDATES]
