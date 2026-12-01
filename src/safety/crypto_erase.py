@@ -4753,7 +4753,7 @@ def _quick_crypto_erase(*, data_dir: Path | None, generation: int, missed: list[
         "CRYPTO-ERASE executed on %s (encrypted=%s, %d/%d files, %d headers, %d keys, "
         "%d overwrite failures)",
         _masked([str(base)], base)[0],
-        encrypted,
+        None if page1_moved else encrypted,  # row 602: the log says what the report says
         wiped,
         seen,
         len(headers),
