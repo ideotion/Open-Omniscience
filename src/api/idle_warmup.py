@@ -158,6 +158,7 @@ class _Run:
         self._key0 = key_generation()
         self._stop0 = stop_all_count()
         self.active_s = 0.0
+        self._quiet_since: float | None = None
         self.waited_s = 0.0
         self.steps: dict[str, int] = {}  # step -> ms of active time, the steps that finished
         self.retries = 0
@@ -201,16 +202,18 @@ class _Run:
 
     # -- waiting for a quiet moment ----------------------------------------------------------------------------------------
     def wait_quiet(self) -> None:
-        """Return once nothing but the polls has been in flight, and no writer job has run, for ``quiet_s``."""
-        quiet_since: float | None = None
+        """Return once nothing but the polls has been in flight, and no writer job has run, for ``quiet_s``.
+
+        The quiet carries over from one step to the next: a step that ran without being interrupted saw no request,
+        so the next one starts at once rather than waiting ``quiet_s`` again (measured: three steps paid 6 s idle)."""
         while True:
             self.check()
             now = self._clock()
             if self.busy():
-                quiet_since = None
-            elif quiet_since is None:
-                quiet_since = now
-            elif now - quiet_since >= self.quiet_s:
+                self._quiet_since = None
+            elif self._quiet_since is None:
+                self._quiet_since = now
+            elif now - self._quiet_since >= self.quiet_s:
                 return
             t = self._clock()
             self._sleep(_TICK_S)
@@ -227,6 +230,7 @@ class _Run:
             except _Interrupted:
                 self.active_s += self._clock() - t
                 self.retries += 1
+                self._quiet_since = None  # someone used the app: wait for a fresh quiet spell
                 continue
             except _Stop:
                 self.active_s += self._clock() - t

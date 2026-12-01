@@ -161,6 +161,31 @@ def test_it_waits_two_quiet_seconds_and_pauses_while_a_writer_job_runs():
     assert seen and seen[0] >= 5.0 + W.QUIET_S - 1e-9
 
 
+def test_the_quiet_carries_over_between_steps_and_a_request_restarts_it():
+    """Two quiet seconds once, not before every step (the healed-store run paid 6 s idle for three steps); after an
+    interruption the warm-up waits for a fresh quiet spell."""
+    run, _ = _run()
+    W.STEPS = _steps(lambda r: None, lambda r: None, lambda r: None)
+    rec = W.run_warmup(run)
+    assert rec["stopped_by"] == "done" and abs(rec["waited_s"] - W.QUIET_S) < 0.2, rec
+
+    busy, tries = [0], []
+
+    def s1(r):
+        tries.append(1)
+        if len(tries) == 1:
+            busy[0] = 1
+            try:
+                r.between()
+            finally:
+                busy[0] = 0
+
+    run, _ = _run(requests=lambda: busy[0])
+    W.STEPS = _steps(lambda r: None, s1)
+    rec = W.run_warmup(run)
+    assert rec["retries"] == 1 and abs(rec["waited_s"] - 2 * W.QUIET_S) < 0.2, rec
+
+
 def test_a_request_during_a_step_interrupts_it_and_it_runs_again_later():
     tries = []
     busy = [0]
