@@ -77,7 +77,7 @@ one that matches what you need.
 - **[process/](process/)** — the standing recursive-improvement-cycle protocol
   ([`IMPROVEMENT_CYCLE.md`](process/IMPROVEMENT_CYCLE.md)) plus sequencing drafts awaiting a
   maintainer decision (never executed on their own say-so), and [`LOCAL_WORKSTATION.md`](process/LOCAL_WORKSTATION.md): the maintainer's
-  local session that holds the raw field data, and R889 (no app run there without written consent).
+  local session that holds the raw field data, and R893 (no app run there without written consent).
 
 ## Trust it
 - **[ETHICS.md](ETHICS.md)** — the principles (Munich Charter), plus GPLv3 compliance and

@@ -14,22 +14,26 @@ branches) know it exists and what it may and may not do. Nothing here names the 
   goes into this repository. Only aggregates and catalogue source names do, the rule the published report
   (`docs/field-analysis-2026-11/`, PR #2427) was written under.
 
-## Standing rule R889 (maintainer, 2026-12-01)
+## Standing rule R893 (maintainer, 2026-12-01)
 
 > "Please note that this is a personal computer that connects directly to the open web. It is not protected.
 > So running OOS on it should be only with my written consent, because it reaches unknown sources."
 
 So, on that workstation:
 
-1. **Open Omniscience is not started**, and nothing that contacts its sources (collectors, probes, fetch or
-   read-back scripts that go to the network) is run, **without the maintainer's written consent for that run**.
-   Consent for one run does not cover the next.
-2. **Offline work is allowed**: reading the exports and archives already on disk, running analysis scripts over
-   them, and running the test suite.
-3. A session elsewhere **must not ask for or plan** a network run there as a routine step. Name the run and why it
+1. **Anything that reaches a source needs the maintainer's written consent for that one run**: collection, fetches,
+   probes, the Climate, Wikidata and EuroVoc commands, calibration runs that fetch, the launch scripts or `make run`
+   on a real store. Consent for one run does not cover the next.
+2. **Offline runs have a standing written consent** (given 2026-12-01): the app started on a COPY of a store or on a
+   synthetic test store, with airplane mode engaged at boot and no collection started. Each such run is recorded
+   (date, store, purpose) in that session's task notes.
+3. **Offline work needs no consent**: reading the exports and archives already on disk, running analysis scripts
+   over them, and running the test suite.
+4. A session elsewhere **must not ask for or plan** a network run there as a routine step. Name the run and why it
    is needed, and leave the decision to the maintainer.
 
-Recorded as `R889` in `docs/ledger/RULINGS_INDEX.md`, with its entry in `docs/ledger/OPEN_QUEUE.md` (2026-12-01).
+The number was first written R889 in this PR. R889 was already a coordinator ruling (row 590) that the repo's index did
+not yet carry, so this ruling is R893. Recorded as `R893` in `docs/ledger/RULINGS_INDEX.md`, with its entry in `docs/ledger/OPEN_QUEUE.md` (2026-12-01).
 
 ## What other sessions can use it for
 
