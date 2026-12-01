@@ -30,6 +30,8 @@ class CorpusFiles:
     seg_set: Any
     where: dict[int, int] = field(default_factory=dict)
     missed: set[int] = field(default_factory=set)
+    # the stand-ins (salvage place-holders) among the located segment ids, read in their own file (``locate(stand_ins=True)``)
+    stand_ins: set[int] = field(default_factory=set)
 
     def groups(self, ids: Iterable[int]) -> dict[int | None, list[int]]:
         """``{file: ids}`` in the order given; ``None`` is the shared file."""
@@ -47,10 +49,12 @@ class CorpusFiles:
         return [int(i) for i in ids if self.where.get(int(i)) not in self.missed]
 
 
-def locate(seg_set: Any, ids: Iterable[int], *, watch: Any = None, chunk: int = 900) -> CorpusFiles:
+def locate(seg_set: Any, ids: Iterable[int], *, watch: Any = None, chunk: int = 900, stand_ins: bool = False) -> CorpusFiles:
     """The file of each id: an id inside a segment's range is that segment's when the segment holds it, else the shared
-    file's. A segment that cannot be read keeps every id of its range (their file is not known) and is ``missed``."""
-    from src.database.segment_search import _go_on, fan_out, segment_of
+    file's. A segment that cannot be read keeps every id of its range (their file is not known) and is ``missed``.
+    ``stand_ins``: also name the stand-ins among a segment's ids, read in that segment (``CorpusFiles.stand_ins``)."""
+    from src.database.segment_search import _go_on, bound, fan_out, segment_of
+    from src.database.stand_in import _stand_in_article_id_select
 
     by_seg: dict[int, list[int]] = {}
     for i in ids:
@@ -61,7 +65,7 @@ def locate(seg_set: Any, ids: Iterable[int], *, watch: Any = None, chunk: int = 
     if not by_seg:
         return files
 
-    def run(seg_no: int, con: Any) -> list[int]:
+    def run(seg_no: int, con: Any) -> tuple[list[int], set[int]]:
         want = by_seg[seg_no]
         held: list[int] = []
         for j in range(0, len(want), chunk):
@@ -69,10 +73,16 @@ def locate(seg_set: Any, ids: Iterable[int], *, watch: Any = None, chunk: int = 
             part = want[j : j + chunk]
             marks = ", ".join("?" for _ in part)
             held.extend(int(r[0]) for r in con.execute(f"SELECT id FROM articles WHERE id IN ({marks})", part))  # nosec B608 # only "?" marks are joined
-        return held
+        lost: set[int] = set()
+        if stand_ins and held:
+            with bound(seg_set, con) as c:
+                _go_on(seg_set, con)
+                lost = {int(r[0]) for r in c.execute(_stand_in_article_id_select())} & set(held)
+        return held, lost
 
     got, missed = fan_out(seg_set, run, segs=list(by_seg), watch=watch)
-    for seg_no, held in got.items():
+    for seg_no, (held, lost) in got.items():
+        files.stand_ins.update(lost)
         for i in held:
             files.where[i] = seg_no
     for seg_no in missed:

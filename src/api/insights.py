@@ -321,6 +321,10 @@ def _cached(key: str, compute, *, degraded_replay: bool = False):
     if degraded_replay and isinstance(out, dict) and out.get("partial"):
         _degraded_put(key, "partial", out)
         return {**out, "cached": False}
+    if isinstance(out, dict) and out.get("segments_not_read"):
+        # R826 stage 4f part 3: a segment file that could not be read is a passing fault; the lower bound it caused is
+        # returned as computed and never served again from here.
+        return {**out, "cached": False}
     if isinstance(out, dict):
         out = {
             **out,
@@ -385,7 +389,8 @@ def _end_read(db: Session) -> None:
         _LOG.debug("window read: rollback after a stopped read failed (%s)", type(exc).__name__)
 
 
-def _deadlined(db: Session, key: str, compute, *, on_timeout=None, on_busy=None, degraded_replay: bool = False):
+def _deadlined(db: Session, key: str, compute, *, on_timeout=None, on_busy=None, degraded_replay: bool = False,
+               segments_in_key: bool = False):
     """Cache + a bounded-concurrency guard + a statement DEADLINE around the heaviest reads.
 
     The per-keyword analysis subtabs (associations / graph / framing) and the polled
@@ -418,9 +423,11 @@ def _deadlined(db: Session, key: str, compute, *, on_timeout=None, on_busy=None,
     """
     from src.analytics import window_note
 
-    # R826 stage 4f part 3: a payload is read over the segment files registered when it was computed, so a file added or
-    # removed is another key (no earlier answer is served for a corpus that has changed shape). Nothing without segments.
-    _sk = _segment_key()
+    # R826 stage 4f part 3: a payload read over every corpus file is read over the segment files registered when it was
+    # computed, so a file added or removed is another key (no earlier answer is served for a corpus that has changed shape). Nothing without segments.
+    # Only for a payload read over every file (``segments_in_key``): the others read the shared file alone, and their warm
+    # keys (``warm_cache``) must keep matching.
+    _sk = _segment_key() if segments_in_key else None
     if _sk is not None:
         key = f"{key}|segments={_sk}"
     # Row 546 (R879): None outside the re-index window (everything below as before), "window" for a read the open
@@ -716,7 +723,8 @@ def _memoised_resolution(db: Session, key: tuple, resolve):
             ids, total, capped_items = resolve()
             with _IDS_MEMO_LOCK:
                 # stored under the generation read BEFORE the resolution: a write during it makes the entry stale at once
-                if _IDS_MEMO_EPOCH[0] == epoch:
+                # ... and never one a segment file could not be read for (R826 stage 4f part 3: a passing fault)
+                if _IDS_MEMO_EPOCH[0] == epoch and "segments_not_read" not in dict(capped_items):
                     _IDS_MEMO[key] = (bind, gen, now, tuple(ids), total, capped_items)
                     while len(_IDS_MEMO) > _IDS_MEMO_MAX:
                         _IDS_MEMO.pop(next(iter(_IDS_MEMO)))
@@ -800,13 +808,21 @@ def _resolve_corpus(
         # A stand-in (the place-holder a salvage copy writes at a lost id) is no article of the set it was named in: dropped before the cap and the
         # total, so every corpus-* analysis, the link graph and the source coverage leave it (and its "(lost sources N)" source) out.
         lost = stand_in_article_ids(db)
+        from src.database import segment_search as _ss
+
+        _esegs = _ss.active() if files_out is not None else None
+        if files_out is not None and _esegs is not None:
+            # R826 stage 4f part 3: each id is located first, so a stand-in is recognised in its own file (the shared
+            # file's at an id a segment holds is not this corpus's article, and a segment's own is read there).
+            files = _locate(db, _esegs, ids, capped, stand_ins=True)
+            ids = [v for v in ids if not (v in files.stand_ins if v in files.where else v in lost)]
+            total = len(ids)
+            ids = ids[:cap]
+            files_out.append(files)
+            return ids, total
         if lost:
             ids = [v for v in ids if v not in lost]
-        total = len(ids)
-        ids = ids[:cap]
-        if files_out is not None:
-            _locate_into(db, ids, files_out, capped)
-        return ids, total
+        return ids[:cap], len(ids)
     from src.api.main import _query_articles, _query_expander
     from src.database import segment_search as _segsearch
 
@@ -819,6 +835,7 @@ def _resolve_corpus(
         )
         mark: dict = {}
         cov: dict = {}
+        wh: dict = {}
         ids, total = _query_articles(
             db, query=query, source=source, start_date=start_date, end_date=end_date,
             language=language, tags=tags, limit=cap, offset=0, expand=expander, adv=adv,
@@ -830,7 +847,11 @@ def _resolve_corpus(
             # Row 505: the ids alone, in the same order -- not 900 full rows (bodies decrypted) read for their ids.
             ids_only=True,
             capped=mark,  # R864, row 511: past the candidate cap the total is a lower bound
+            where_out=wh if _all_files else None,
         )
+        if _all_files:
+            # the file the list read each id from rides with the memoised ids, under a key no flag uses
+            mark[_WHERE_ITEM] = tuple(sorted(wh.items()))
         if cov:
             # files the search could not read, or does not reach: their matches are not in the total (a lower bound)
             unread = max(0, int(cov.get("total", 0) or 0) - int(cov.get("searched", 0) or 0))
@@ -847,10 +868,23 @@ def _resolve_corpus(
         _segment_key() if _all_files else None,
     )
     ids, total, capped_items = _memoised_resolution(db, key, resolve)
+    items = dict(capped_items)
+    known = items.pop(_WHERE_ITEM, None)
     if capped is not None:
-        capped.update(dict(capped_items))
+        capped.update(items)
     if _all_files and files_out is not None:
-        _locate_into(db, ids, files_out, capped)
+        segs = _segsearch.active()
+        if known and segs is None and capped is not None:
+            # the segment set closed between the search and now: the ids it read there are in no figure, said as such
+            capped["segments_not_read"] = max(int(capped.get("segments_not_read", 0) or 0), len({s for _i, s in known}))
+        if known is not None and segs is not None:
+            # The search or browse that listed these ids named each one's file: the figures read the very article the list
+            # shows (a shared-file row that matched at a segment's id stays the shared file's, as the list has it).
+            from src.analytics.corpus_files import CorpusFiles
+
+            files_out.append(CorpusFiles(segs, where=dict(known)))
+        else:
+            _locate_into(db, ids, files_out, capped)
         return ids, total
     if capped is not None:
         # Row 569: the segment files this main-file-only read left out (``total_flags`` then says the total is a lower
@@ -862,6 +896,10 @@ def _resolve_corpus(
         if _segs is not None:
             capped["segments_not_covered"] = len(_segs.segments)
     return ids, total
+
+
+#: The ``capped`` item a resolution over every file stores its ``{id: segment}`` map under (never a flag: it is popped first).
+_WHERE_ITEM = "__where__"
 
 
 def _segment_key() -> tuple | None:
@@ -877,17 +915,23 @@ def _segment_key() -> tuple | None:
 def _locate_into(db: Session, ids: list[int], files_out: list, capped: dict | None) -> None:
     """Append where each id of ``ids`` lives (R826 stage 4f part 3) to ``files_out``; a segment that cannot be read makes
     the corpus's figures a lower bound (``segments_not_read`` in ``capped``). Nothing is appended without segments."""
-    from src.analytics.corpus_files import locate
     from src.database import segment_search as _segsearch
-    from src.database.maintenance import other_connection_watch
 
     segs = _segsearch.active()
-    if segs is None:
-        return
-    files = locate(segs, ids, watch=other_connection_watch(db))
-    files_out.append(files)
+    if segs is not None:
+        files_out.append(_locate(db, segs, ids, capped))
+
+
+def _locate(db: Session, segs, ids: list[int], capped: dict | None, *, stand_ins: bool = False):
+    """:func:`~src.analytics.corpus_files.locate` under the session's deadline; a segment it cannot read is named in
+    ``capped`` (``segments_not_read``)."""
+    from src.analytics.corpus_files import locate
+    from src.database.maintenance import other_connection_watch
+
+    files = locate(segs, ids, watch=other_connection_watch(db), stand_ins=stand_ins)
     if files.missed and capped is not None:
         capped["segments_not_read"] = max(int(capped.get("segments_not_read", 0) or 0), len(files.missed))
+    return files
 
 
 def corpus_files_flags(files_out: list, capped: dict) -> None:
@@ -1799,7 +1843,7 @@ def insights_corpus_keywords(
         res["not_counted_yet"] = not_yet
         return with_not_analysed(res, db, ids)  # R832: of the counted ids, those the re-index has not finished
 
-    return _deadlined(db, key, _compute)
+    return _deadlined(db, key, _compute, segments_in_key=True)  # R826 stage 4f part 3: read over every file
 
 
 @router.get("/corpus-www")
@@ -1884,7 +1928,7 @@ def insights_corpus_www(
             log_failure(_LOG, "entity spine annotation failed", exc, level=logging.WARNING)
         return out
 
-    return _deadlined(db, key, _compute)
+    return _deadlined(db, key, _compute, segments_in_key=True)  # R826 stage 4f part 3: read over every file
 
 
 @router.get("/corpus-facet-articles")
@@ -2256,7 +2300,7 @@ def insights_corpus_sentiment(
         res["not_counted_yet"] = not_yet
         return res
 
-    return _deadlined(db, key, _compute)
+    return _deadlined(db, key, _compute, segments_in_key=True)  # R826 stage 4f part 3: read over every file
 
 
 @router.get("/corpus-sources")
@@ -2329,7 +2373,7 @@ def insights_corpus_sources(
         res["not_counted_yet"] = not_yet
         return res
 
-    return _deadlined(db, key, _compute)
+    return _deadlined(db, key, _compute, segments_in_key=True)  # R826 stage 4f part 3: read over every file
 
 
 @router.get("/corpus-coordination")

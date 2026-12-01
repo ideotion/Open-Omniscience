@@ -277,3 +277,66 @@ def test_a_new_segment_file_is_another_payload(corpus, session, monkeypatch):
     monkeypatch.setattr(ins, "_bind_key", lambda db, key: keys.append(key) or key)
     _route(ins.insights_corpus_sentiment, session, query="harbour")
     assert keys and keys[-1].endswith(f"|segments={first}")
+
+
+def test_a_shared_copy_the_search_listed_is_counted_as_the_list_shows_it(corpus, session):
+    """A shared-file row at a segment's id that alone matched is listed as the shared file's; the figures count that row."""
+    from src.api.main import _query_articles
+    from src.database.models import Article
+
+    _main_id, _one, two = corpus
+    u = "https://7.test/copy"
+    session.add(Article(id=two[1], url=u, canonical_url=u, source_id=7, title="zebra copy", content="zebra zebra",
+                        hash="copyhash", language="en"))
+    session.commit()
+    ids, _t, files = _resolve(session, query="zebra")
+    rows, _n = _query_articles(session, query="zebra", source=None, start_date=None, end_date=None, language=None,
+                               tags=None, limit=50, offset=0)
+    assert ids == [two[1]] and [r.source_id for r in rows] == [7]
+    assert files is not None and files.where == {}
+    srcs = q.corpus_source_language_facets(session, article_ids=ids, files=files)["sources"]
+    assert [s["source_id"] for s in srcs] == [7]
+
+
+def test_a_stand_in_is_recognised_in_its_own_file(corpus, session, data):
+    import sqlite3
+
+    from src.database.stand_in import ARTICLE_HASH_PREFIX
+
+    main_id, one, _two = corpus
+    # the segment's second article becomes a stand-in (a salvage place-holder): out of an explicit set, like a shared one
+    con = sqlite3.connect(next(data.rglob("seg-1.db")))
+    con.execute("UPDATE articles SET hash = ? WHERE id = ?", (ARTICLE_HASH_PREFIX + "12)", one[1]))
+    con.commit()
+    con.close()
+    ids, total, files = _resolve(session, ids=[main_id, *one])
+    assert ids == [main_id, one[0]] and total == 2 and files is not None and files.stand_ins == {one[1]}
+
+
+def test_the_shared_file_routes_keep_their_warm_keys(corpus, session, monkeypatch):
+    import src.api.insights as ins
+
+    seen: list = []
+    monkeypatch.setattr(ins, "_cached", lambda bkey, fn, **k: seen.append(bkey) or {"ok": 1})
+    monkeypatch.setattr(ins, "_bind_key", lambda db, key: key)
+    k = ins.top_key(days=None, country=None, kind=None, limit=20, group=True, tl=None)
+    ins._deadlined(session, k, lambda: {})
+    assert seen == [k], "a route that reads the shared file alone keeps the key its warmer stores under"
+
+
+def test_a_lower_bound_from_an_unreadable_segment_is_not_cached(corpus, session, monkeypatch):
+    import src.api.insights as ins
+
+    ins._read_cache.clear()
+    real = segment_search.fan_out
+
+    def without_two(seg_set, fn, segs=None, *, watch=None):
+        got, missed = real(seg_set, fn, segs=[s for s in (segs if segs is not None else [1, 2]) if s != 2], watch=watch)
+        return got, sorted({*missed, *([2] if segs is None or 2 in segs else [])}, reverse=True)
+
+    monkeypatch.setattr(segment_search, "fan_out", without_two)
+    first = _route(ins.insights_corpus_sentiment, session, query="harbour")
+    assert first["total_exact"] is False and first["segments_not_read"] >= 1 and first["cached"] is False
+    monkeypatch.setattr(segment_search, "fan_out", real)
+    again = _route(ins.insights_corpus_sentiment, session, query="harbour")
+    assert again["total_exact"] is True and again["cached"] is False and again["total_matched"] == 4

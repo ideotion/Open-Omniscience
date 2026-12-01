@@ -38,7 +38,7 @@ _MAIN_ONLY_ROUTES = [r for r in _TOTAL_ROUTES if r[0] not in _EVERY_FILE]
 
 
 def test_the_every_file_routes_are_routes_this_file_knows():
-    assert _EVERY_FILE <= {r for r, _k in _TOTAL_ROUTES} and _MAIN_ONLY_ROUTES
+    assert _EVERY_FILE.issubset(r for r, _k in _TOTAL_ROUTES) and _MAIN_ONLY_ROUTES
 
 
 # --- total_flags -------------------------------------------------------------------------------------------------------
