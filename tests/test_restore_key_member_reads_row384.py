@@ -110,7 +110,7 @@ _CHILD = textwrap.dedent(
 
 @posix_only
 @pytest.mark.parametrize(
-    "make", [os.mkfifo, lambda p: os.symlink("/dev/zero", p)], ids=["fifo", "link-to-dev-zero"]
+    "make", [lambda p: os.mkfifo(p), lambda p: os.symlink("/dev/zero", p)], ids=["fifo", "link-to-dev-zero"]
 )
 def test_a_blocking_or_endless_member_fails_fast_in_a_child(tmp_path, make):
     """The cases that would hang (a FIFO) or eat memory (/dev/zero) on a plain read_bytes, run in a child with a
