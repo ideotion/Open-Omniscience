@@ -147,6 +147,8 @@ _opened_with_key: set[tuple[int, int]] = set()
 # The identities this process opened as plaintext (and has not opened under a key since): POSITIVE evidence of a plaintext open,
 # which is all the at-rest record's bookkeeping acts on. The absence of keyed evidence never is (delta security read, row 396).
 _opened_plain: set[tuple[int, int]] = set()
+# Row 594: where each identity in ``_opened_with_key`` was read under a key, for the Windows answer (see :func:`opened_with_key`).
+_keyed_path: dict[tuple[int, int], str] = {}
 
 
 def _note_open(p: Path, keyed: bool) -> None:
@@ -160,9 +162,11 @@ def _note_open(p: Path, keyed: bool) -> None:
     with _lock:
         if keyed:
             _opened_with_key.add(ident)
+            _keyed_path[ident] = os.path.abspath(p)
             _opened_plain.discard(ident)
         else:
             _opened_with_key.discard(ident)
+            _keyed_path.pop(ident, None)
             _opened_plain.add(ident)
 
 
@@ -178,16 +182,51 @@ def last_open_of(ident: tuple[int, int]) -> str | None:
 
 def opened_with_key(ident: tuple[int, int]) -> bool:
     """R819 (1): whether this process read the file with this (device, inode) under a key, has not since opened it as plaintext,
-    and (POSIX) still holds a descriptor on it. State the process already holds: no file is read. The descriptor matters: while
-    one is open the file system cannot hand that inode to another file, so the file at the erase's pin is the very one read under
-    the key; once every descriptor is closed the inode may be reused by a plaintext file the app never opened (security reads,
-    row 396). Where descriptors cannot be listed the answer is False, and the erase falls back to its record (R820)."""
+    and still holds a descriptor on it. State the process already holds: no file is read. The descriptor matters: while one is
+    open the file system cannot hand that inode to another file, so the file at the erase's pin is the very one read under the
+    key; once every descriptor is closed the inode may be reused by a plaintext file the app never opened (security reads, row
+    396). Where descriptors cannot be listed the answer is False, and the erase falls back to its record (R820).
+
+    Windows (row 594): descriptors cannot be listed, and a file index can be handed to another file (FAT and exFAT number a
+    file by its directory slot). The file at the path the key read is asked instead: it must still carry this identity, and an
+    open that shares nothing must be refused with a sharing violation, which means a handle is open on it. SQLite and
+    ``os.open`` hold files without delete sharing, so while that handle is open the file cannot be deleted or replaced. The
+    probe opens and closes a handle of its own; on Windows that never drops another handle's byte-range locks (R789 is POSIX)."""
     with _lock:
         if ident not in _opened_with_key:
             return False
+        path = _keyed_path.get(ident)
     if os.name == "nt":
-        return True  # an open file is never deleted or replaced on Windows here (no share-delete); the pool disposal forgets it
+        return path is not None and _held_open_nt(path, ident)
     return _holds_descriptor_on(ident)
+
+
+def _held_open_nt(path: str, ident: tuple[int, int]) -> bool:
+    """Windows: True when the file at ``path`` still has this identity and some handle is open on it (an open with no sharing
+    is refused, ERROR_SHARING_VIOLATION). False when it cannot be told: the erase then falls back to its record (R820)."""
+    try:
+        st = os.stat(path)
+    except OSError:
+        return False
+    if (st.st_dev, st.st_ino) != tuple(ident):
+        return False
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)  # type: ignore[attr-defined]
+        create = kernel32.CreateFileW
+        create.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, wintypes.LPVOID, wintypes.DWORD, wintypes.DWORD,
+                           wintypes.HANDLE]
+        create.restype = wintypes.HANDLE
+        generic_read, open_existing, sharing_violation = 0x80000000, 3, 32
+        handle = create(path, generic_read, 0, None, open_existing, 0, None)
+        if handle is None or handle == wintypes.HANDLE(-1).value:
+            return ctypes.get_last_error() == sharing_violation  # type: ignore[attr-defined]
+        kernel32.CloseHandle(handle)
+        return False  # nothing holds it: its identity may go to another file once it is deleted
+    except (OSError, AttributeError, ValueError):
+        return False
 
 
 def _holds_descriptor_on(ident: tuple[int, int]) -> bool:
@@ -212,6 +251,7 @@ def forget_keyed_reads() -> None:
     which the store at the path may be another file. The next keyed read records it again."""
     with _lock:
         _opened_with_key.clear()
+        _keyed_path.clear()
         _opened_plain.clear()
 
 
