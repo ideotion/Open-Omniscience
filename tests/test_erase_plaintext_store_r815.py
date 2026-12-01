@@ -479,7 +479,7 @@ def test_the_panic_late_pass_is_armed_only_after_the_last_use_of_the_kept_descri
     src = inspect.getsource(panic.panic_wipe)
     assert "_dispose_after_erase(generation, arm_late=not erased)" in src
     assert src.index("finish_plaintext_rewrite(report, generation, own_open)") < src.index("finish_holder_check(report, generation)") \
-        < src.rindex("_arm_late_rescrub(generation)")
+        < src.rindex("_arm_late_rescrub(generation")
 
 
 @pytest.mark.skipif(os.name != "posix", reason="Windows takes the first-page fallback (R817 (4))")
