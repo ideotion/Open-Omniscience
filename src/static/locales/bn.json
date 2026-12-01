@@ -6221,6 +6221,7 @@
   "The report of the last completed search re-index: articles checked and re-indexed, by script.": "সর্বশেষ সম্পূর্ণ অনুসন্ধান পুনঃইনডেক্সের প্রতিবেদন: যাচাই করা ও আবার ইনডেক্স করা নিবন্ধ, লিপি অনুযায়ী।",
   "The rest of the corpus's share": "বাকি কর্পাসের অংশ",
   "The rest was not overwritten.": "বাকি অংশ ওভাররাইট করা হয়নি।",
+  "On this system, the erase overwrites only the first page of an unencrypted main database; the rest of that file is deleted but not overwritten, so it may be recoverable from the disk.": "এই সিস্টেমে, মুছে ফেলা একটি এনক্রিপ্ট না করা প্রধান ডেটাবেসের কেবল প্রথম পৃষ্ঠাটি ওভাররাইট করে; সেই ফাইলের বাকি অংশ মুছে ফেলা হয় কিন্তু ওভাররাইট করা হয় না, তাই তা ডিস্ক থেকে পুনরুদ্ধারযোগ্য হতে পারে।",
   "The revisions this machine stored for this page, from the Wikipedia lane and from the page tracker, one row per edit, dated by each edit's own timestamp. Two revisions are compared line by line on this machine from their stored texts; only revisions whose full text is stored can be compared.": "এই যন্ত্র এই পৃষ্ঠার জন্য যে সংশোধনগুলি সংরক্ষণ করেছে, উইকিপিডিয়া লেন ও পৃষ্ঠা ট্র্যাকার থেকে, প্রতিটি সম্পাদনার জন্য একটি সারি, প্রতিটি সম্পাদনার নিজস্ব টাইমস্ট্যাম্প দিয়ে তারিখযুক্ত। দুটি সংশোধন এই যন্ত্রেই তাদের সংরক্ষিত পাঠ্য থেকে লাইন ধরে ধরে তুলনা করা হয়; কেবল যেসব সংশোধনের পূর্ণ পাঠ্য সংরক্ষিত আছে সেগুলিই তুলনা করা যায়।",
   "The row this differs from is gone.": "যে সারির সঙ্গে এটি ভিন্ন, সেটি আর নেই।",
   "The run at a glance, with every warning": "এক নজরে আমদানি, প্রতিটি সতর্কবার্তাসহ",

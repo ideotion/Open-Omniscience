@@ -6221,6 +6221,7 @@
   "The report of the last completed search re-index: articles checked and re-indexed, by script.": "The report of the last completed search re-index: articles checked and re-indexed, by script.",
   "The rest of the corpus's share": "The rest of the corpus's share",
   "The rest was not overwritten.": "The rest was not overwritten.",
+  "On this system, the erase overwrites only the first page of an unencrypted main database; the rest of that file is deleted but not overwritten, so it may be recoverable from the disk.": "On this system, the erase overwrites only the first page of an unencrypted main database; the rest of that file is deleted but not overwritten, so it may be recoverable from the disk.",
   "The revisions this machine stored for this page, from the Wikipedia lane and from the page tracker, one row per edit, dated by each edit's own timestamp. Two revisions are compared line by line on this machine from their stored texts; only revisions whose full text is stored can be compared.": "The revisions this machine stored for this page, from the Wikipedia lane and from the page tracker, one row per edit, dated by each edit's own timestamp. Two revisions are compared line by line on this machine from their stored texts; only revisions whose full text is stored can be compared.",
   "The row this differs from is gone.": "The row this differs from is gone.",
   "The run at a glance, with every warning": "The run at a glance, with every warning",

@@ -4691,6 +4691,13 @@ def _panic_cli(*, force: bool) -> None:
 
     target = data_dir_path()  # named, never made or checked: data_dir() raises when the marked drive is not there (R809)
     if not force:
+        try:
+            main_db = crypto_erase._resolve(None).get("main_db")
+        except Exception:  # noqa: BLE001 - the notice below is then said, never skipped on a doubt
+            main_db = None
+        notice = crypto_erase.first_page_only_notice(main_db, check=True)  # row 610: before the question, never only after
+        if notice:
+            print(notice)
         ans = input(f"Irreversibly wipe the app's data under {target}? Type 'wipe' to confirm: ")
         if ans.strip().lower() != "wipe":
             print("Aborted.")

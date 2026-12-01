@@ -6221,6 +6221,7 @@
   "The report of the last completed search re-index: articles checked and re-indexed, by script.": "Отчёт о последней завершённой переиндексации поиска: проверенные и переиндексированные статьи по письменностям.",
   "The rest of the corpus's share": "Доля в остальном корпусе",
   "The rest was not overwritten.": "Остальное не было перезаписано.",
+  "On this system, the erase overwrites only the first page of an unencrypted main database; the rest of that file is deleted but not overwritten, so it may be recoverable from the disk.": "В этой системе стирание перезаписывает только первую страницу незашифрованной основной базы данных; остальная часть этого файла удаляется, но не перезаписывается, поэтому её можно восстановить с диска.",
   "The revisions this machine stored for this page, from the Wikipedia lane and from the page tracker, one row per edit, dated by each edit's own timestamp. Two revisions are compared line by line on this machine from their stored texts; only revisions whose full text is stored can be compared.": "Версии этой страницы, сохранённые на этом компьютере, из полосы Википедии и из трекера страниц, по одной строке на правку, датированные собственной отметкой времени каждой правки. Две версии сравниваются построчно на этом компьютере по их сохранённым текстам; сравнивать можно только версии, полный текст которых сохранён.",
   "The row this differs from is gone.": "Строки, от которой это отличается, больше нет.",
   "The run at a glance, with every warning": "Импорт с первого взгляда, со всеми предупреждениями",

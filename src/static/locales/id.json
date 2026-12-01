@@ -6221,6 +6221,7 @@
   "The report of the last completed search re-index: articles checked and re-indexed, by script.": "Laporan indeks ulang pencarian terakhir yang selesai: artikel yang diperiksa dan diindeks ulang, per aksara.",
   "The rest of the corpus's share": "Porsi di sisa korpus",
   "The rest was not overwritten.": "Sisanya tidak ditimpa.",
+  "On this system, the erase overwrites only the first page of an unencrypted main database; the rest of that file is deleted but not overwritten, so it may be recoverable from the disk.": "Di sistem ini, penghapusan hanya menimpa halaman pertama dari basis data utama yang tidak terenkripsi; sisa berkas itu dihapus tetapi tidak ditimpa, sehingga mungkin masih dapat dipulihkan dari disk.",
   "The revisions this machine stored for this page, from the Wikipedia lane and from the page tracker, one row per edit, dated by each edit's own timestamp. Two revisions are compared line by line on this machine from their stored texts; only revisions whose full text is stored can be compared.": "Revisi yang disimpan mesin ini untuk halaman ini, dari jalur Wikipedia dan dari pelacak halaman, satu baris per suntingan, bertanggal menurut stempel waktu masing-masing suntingan. Dua revisi dibandingkan baris demi baris di mesin ini dari teks tersimpannya; hanya revisi yang teks lengkapnya tersimpan yang dapat dibandingkan.",
   "The row this differs from is gone.": "Baris yang menjadi pembandingnya sudah tidak ada.",
   "The run at a glance, with every warning": "Impor sekilas, dengan setiap peringatan",

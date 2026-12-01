@@ -6221,6 +6221,7 @@
   "The report of the last completed search re-index: articles checked and re-indexed, by script.": "最後に完了した検索再インデックスのレポート：確認した記事と再インデックスした記事（文字体系別）。",
   "The rest of the corpus's share": "コーパスの残りの割合",
   "The rest was not overwritten.": "残りは上書きされていません。",
+  "On this system, the erase overwrites only the first page of an unencrypted main database; the rest of that file is deleted but not overwritten, so it may be recoverable from the disk.": "このシステムでは、消去は暗号化されていないメインデータベースの最初のページだけを上書きします。そのファイルの残りは削除されますが上書きされないため、ディスクから復元できる可能性があります。",
   "The revisions this machine stored for this page, from the Wikipedia lane and from the page tracker, one row per edit, dated by each edit's own timestamp. Two revisions are compared line by line on this machine from their stored texts; only revisions whose full text is stored can be compared.": "このページについてこの端末が保存したリビジョン（Wikipedia レーンとページトラッカーから、編集ごとに 1 行）。各編集自体のタイムスタンプで日付を付けています。2 つのリビジョンは、保存された本文をもとにこの端末上で行ごとに比較されます。比較できるのは本文全体が保存されているリビジョンのみです。",
   "The row this differs from is gone.": "差分の対象だった行は既に存在しません。",
   "The run at a glance, with every warning": "インポートをひと目で、すべての警告付きで",

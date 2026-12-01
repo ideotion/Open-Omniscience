@@ -271,7 +271,7 @@ PLAIN_STORE_REASON = {
     "stopped": "The overwrite was stopped before it finished.",
     "pool": "The app's own connection to it could not be confirmed closed.",
 }
-#: R818 (b): after "had its first page overwritten" when the body rewrite did not run.
+#: R818 (b): after "had its first page overwritten", always (row 610: the first-page fallback on Windows never rewrites the rest either).
 PLAIN_STORE_REST = "The rest was not overwritten."
 #: R818 (a): information only, as the body rewrite starts (the CLI prints it; the page shows it before the request).
 PLAIN_STORE_NOTICE = ("Overwriting the unencrypted main database may take several minutes. Closing this page does not stop it; "
@@ -299,8 +299,8 @@ def plaintext_store_sentences(report: dict) -> list[str]:
     if not isinstance(st, dict) or st.get("state") not in PLAIN_STORE_STATE:
         return []
     out = [(PLAIN_STORE_STATE_UNKNOWN if st.get("form") == "unknown" else PLAIN_STORE_STATE)[st["state"]]]
-    if st["state"] == "first_page" and st.get("reason"):
-        out.append(PLAIN_STORE_REST)
+    if st["state"] == "first_page":
+        out.append(PLAIN_STORE_REST)  # row 610: always, the Windows first-page fallback (R817 (4)) included, which has no reason
     if st.get("reason") in PLAIN_STORE_REASON:
         out.append(PLAIN_STORE_REASON[st["reason"]])
     if st.get("touched"):
@@ -966,6 +966,25 @@ def _fast_destroy(fd: int, kind: str) -> tuple[int, bool]:
         return done, False
     except OSError:
         return 0, False
+
+
+#: Row 610 (R902): said BEFORE an erase is confirmed, where the erase cannot rewrite an unencrypted main database's body (the
+#: first-page fallback, R817 (4): Windows); the panic page says the same words, translated.
+FIRST_PAGE_ONLY_NOTICE = ("On this system, the erase overwrites only the first page of an unencrypted main database; the rest of that "
+                          "file is deleted but not overwritten, so it may be recoverable from the disk.")
+
+
+def first_page_only_notice(main_db: Path | None = None, *, check: bool = False) -> str | None:
+    """Row 610: :data:`FIRST_PAGE_ONLY_NOTICE` where the erase takes the first-page fallback, else None. With ``check``, also None
+    when ``main_db`` is known absent (nothing there for it to speak of). Never raises."""
+    try:
+        if plaintext_body_rewrite_supported():
+            return None
+        if check and main_db is not None and not os.path.lexists(main_db):
+            return None
+    except Exception:  # noqa: BLE001 - a notice never stops the question it precedes; said when in doubt
+        pass
+    return FIRST_PAGE_ONLY_NOTICE
 
 
 def plaintext_body_rewrite_supported() -> bool:
