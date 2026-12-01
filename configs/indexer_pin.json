@@ -1,6 +1,6 @@
 {
   "version": 3,
-  "digest": "162e39070bb58560fff7a315bcb172b9e6281fba59284bd0ac0c2fa79993b3d8",
+  "digest": "68534f2a638aedb38a270f40feda8174dc0f9f1a6287bdbf8b43465237353215",
   "log": [
     {
       "version": 1,
@@ -211,6 +211,12 @@
       "digest": "162e39070bb58560fff7a315bcb172b9e6281fba59284bd0ac0c2fa79993b3d8",
       "kind": "same",
       "note": "row 529 changes only when and how keyword counter totals are written inside the re-index window (staged per batch, one executemany before the commit) and skips a mention read for articles with none; index_article writes the same rows, and the golden corpus output digest is unchanged (77c6016f6649 in the recorded environment)"
+    },
+    {
+      "version": 3,
+      "digest": "68534f2a638aedb38a270f40feda8174dc0f9f1a6287bdbf8b43465237353215",
+      "kind": "same",
+      "note": "Row 584: src/analytics/equivalence.py keeps each ring file's parsed rings keyed on its size and mtime_ns, so shipped_rings and load_rings share one parse; the rings returned are the same frozen Ring values a fresh parse gives (tests/test_ring_parse_once_row584.py compares them), so no row index_article writes can change"
     }
   ]
 }
