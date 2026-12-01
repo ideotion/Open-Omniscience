@@ -497,3 +497,77 @@ def test_a_write_under_the_registry_lock_never_waits_for_a_freeze(data, monkeypa
     seal = inspect.getsource(segment_write.BulkLoad.seal)
     assert seal.index("section.close()  # before the registry lock") < seal.index("self._give_up()")
     assert seal.index("            section.close()\n            self._finish()") > 0
+
+
+def test_a_freeze_waits_a_bounded_time_and_never_holds_a_gate_forever(data, monkeypatch):
+    """Row 576: a backup takes the freeze inside the app's write gate; a running write that waits for that gate never ends,
+    so the freeze gives up after its bound, says so, and new writes go on (nothing is left held)."""
+    monkeypatch.setattr(segment_open, "FREEZE_WAIT_S", 0.3, raising=False)
+    gate = threading.Lock()  # stands in for the app's write gate the backup holds
+    started = threading.Event()
+    outcome: list[object] = []
+
+    def write():
+        with segment_open.write_section():
+            started.set()
+            with gate:  # waits for the backup's gate
+                pass
+
+    def backup():
+        try:
+            with segment_open.frozen_files():
+                outcome.append("frozen")
+        except SegmentError as exc:
+            outcome.append(exc)
+
+    gate.acquire()  # the backup holds the gate
+    try:
+        w = threading.Thread(target=write, daemon=True)
+        w.start()
+        assert started.wait(10)
+        b = threading.Thread(target=backup, daemon=True)
+        b.start()
+        b.join(5)
+        assert not b.is_alive(), "the freeze waited past its bound while the backup held the gate"
+    finally:
+        gate.release()
+    w.join(5)
+    assert not w.is_alive(), "the write went on once the backup let the gate go"
+    assert len(outcome) == 1 and isinstance(outcome[0], segment_open.FreezeTimedOut), outcome
+    with segment_open.write_section():  # nothing is left frozen
+        pass
+
+
+def test_a_freeze_bound_can_be_given_and_a_short_write_still_freezes(data):
+    """Row 576: a write that ends within the bound is waited for, as before; one that does not makes the freeze give up;
+    the default bound is finite and a bound that is not a finite number of seconds is refused."""
+    assert 0 < segment_open.FREEZE_WAIT_S < 3600
+    for bad in (float("inf"), float("nan"), -1):
+        with pytest.raises(ValueError), segment_open.frozen_files(timeout=bad):
+            pass
+    started, release = threading.Event(), threading.Event()
+
+    def write():
+        with segment_open.write_section():
+            started.set()
+            release.wait(10)
+
+    w = threading.Thread(target=write)
+    w.start()
+    assert started.wait(10)
+    threading.Timer(0.2, release.set).start()
+    with segment_open.frozen_files(timeout=5):
+        assert release.is_set(), "the freeze was taken only after the write ended"
+    w.join(10)
+
+    started.clear()
+    release.clear()
+    w = threading.Thread(target=write)
+    w.start()
+    assert started.wait(10)
+    try:
+        with pytest.raises(segment_open.FreezeTimedOut), segment_open.frozen_files(timeout=0.2):
+            pass
+    finally:
+        release.set()
+        w.join(10)
