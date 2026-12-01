@@ -172,6 +172,11 @@
   "{n} of {m} series": "{m} 系列中 {n} 系列",
   "Most recent failure": "直近の失敗",
   "Keyword figures are being rebuilt after an import; this view may take longer until that finishes.": "インポート後、キーワードの数値を再構築しています。完了するまで、この表示には時間がかかることがあります。",
-  "{done} of {total} imported articles analysed.": "インポートした記事 {total} 件中 {done} 件を分析済み。"
+  "{done} of {total} imported articles analysed.": "インポートした記事 {total} 件中 {done} 件を分析済み。",
+  "Keyword figures are not rebuilt yet: the app starts rebuilding them within a few minutes. This view may take longer until then.": "キーワードの数値はまだ再構築されていません：アプリは数分以内に再構築を始めます。それまでこの表示には時間がかかることがあります。",
+  "Keyword figures are not rebuilt yet: the last rebuild did not finish; the app tries again within a few minutes. This view may take longer until then.": "キーワードの数値はまだ再構築されていません：前回の再構築が完了しませんでした。アプリは数分以内に再試行します。それまでこの表示には時間がかかることがあります。",
+  "Keyword figures are not rebuilt yet: there is not enough free memory or disk space to rebuild them. This view may take longer until then.": "キーワードの数値はまだ再構築されていません：再構築に必要な空きメモリまたはディスク容量が足りません。それまでこの表示には時間がかかることがあります。",
+  "Keyword figures are not rebuilt yet: they wait for the running import to finish. This view may take longer until then.": "キーワードの数値はまだ再構築されていません：実行中のインポートの完了を待っています。それまでこの表示には時間がかかることがあります。",
+  "Keyword figures are not rebuilt yet: writing to the database is paused because its storage needs attention. This view may take longer until then.": "キーワードの数値はまだ再構築されていません：データベースのストレージに対応が必要なため、データベースへの書き込みが一時停止しています。それまでこの表示には時間がかかることがあります。"
  }
 }
