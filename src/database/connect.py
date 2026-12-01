@@ -2270,7 +2270,13 @@ def _copy_fd(src_p: Path, fd: int, dest_p: Path, *, chunk: int, use_sendfile: bo
         raise StoreCopyRefused("the store at its path is not the file this process holds; nothing was copied")
     size = os.fstat(fd).st_size
     # A new file only (the caller removed any old one), never through a link: 0o666 less the umask, as shutil.copyfile made it.
-    out = os.open(dest_p, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0), 0o666)
+    # O_BINARY (row 588): without it Windows opens the descriptor in TEXT mode and os.write turns every LF byte into CR LF,
+    # so the copy came out larger than the store and was refused ("does not match ... (size)"), failing every import there.
+    out = os.open(
+        dest_p,
+        os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0),
+        0o666,
+    )
     try:
         try:
             beside = _DigestBeside(digest) if digest is not None else None
@@ -2387,8 +2393,9 @@ def verified_store_copy(src_p: Path, dest_p: Path, *, read_back: bool = True) ->
 
 
 def _fsync_file(path: Path) -> None:
-    """Flush a file this process just wrote to the disk, opened without following a link."""
-    fd = os.open(path, os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0))
+    """Flush a file this process just wrote to the disk, opened without following a link. Opened for writing (row 588):
+    Windows refuses fsync on a read-only handle (EBADF), which failed every backup import there."""
+    fd = os.open(path, os.O_RDWR | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0))
     try:
         os.fsync(fd)
     finally:
