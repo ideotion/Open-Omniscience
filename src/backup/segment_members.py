@@ -339,6 +339,27 @@ def estimated_sizes() -> list[int]:
     return out
 
 
+def unfrozen_inventory(session: Any = OWN_SESSION) -> Inventory | None:
+    """R873 with row 576: the segment files could not be frozen (``segment_open.FreezeTimedOut``: a segment write ran past
+    the wait), so none of them is a fixed image and none rides. Every ``open``/``closed`` file is listed "not backed up"
+    (``not_frozen``) with its article count where the live set can count it, and the backup says it is incomplete. None
+    when no segment file is registered and the registry was read."""
+    rows = _registry_rows(session)
+    if rows is None:
+        return Inventory(registry_unread=True, pending_deletes=open_intents(session))
+    if not rows:
+        return None
+    inv = Inventory(pending_deletes=open_intents(session))
+    for r in rows:
+        n = int(r["seg_no"])
+        if r["state"] not in BACKED_UP_STATES:
+            inv.not_corpus.append(n)
+            continue
+        articles, why = _article_count(n)
+        inv.not_backed_up.append({"seg_no": n, "reason": "not_frozen", "articles": articles if why is None else None})
+    return inv
+
+
 _COPY_CHUNK = 4 * 1024 * 1024
 
 

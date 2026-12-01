@@ -848,3 +848,36 @@ def test_with_segment_writing_off_a_copy_takes_no_freeze_and_still_carries_the_s
     monkeypatch.undo()
     staged = sb.read_stream_backup(dest, PW, staging_root=tmp_path / "st")
     assert [e["seg_no"] for e in staged.segment_report["restored"]] == [1, 2]
+
+
+@pytest.mark.parametrize("path", ["clean", "early", "late"])
+def test_segments_that_could_not_be_frozen_are_listed_not_backed_up_and_none_rides(tmp_path, data, shared, monkeypatch,
+                                                                                   path):
+    """Row 576: the freeze gave up (a segment write ran past its wait). No segment file is a fixed image, so none rides:
+    each is listed "not backed up" (not_frozen) with its count, the backup says so, and the restore says it is
+    incomplete. The rest of the backup is as it always is."""
+    from contextlib import contextmanager
+
+    one, two = _two_segments(shared)
+    _open_set(data)
+    wal = data / "open_omniscience.db-wal"
+    monkeypatch.setattr(sb, "_wal_complete", lambda *a, **k: path != "early")
+    monkeypatch.setattr(sb, "_drain_wal", lambda live: None if path == "clean" else wal)
+
+    @contextmanager
+    def timed_out(*a, **k):
+        raise segment_open.FreezeTimedOut("the segment writes did not finish within the wait")
+        yield  # pragma: no cover
+
+    monkeypatch.setattr(segment_open, "frozen_files", timed_out)
+    dest = _backup(tmp_path)
+    monkeypatch.undo()
+    staged = _staged_without_fold(tmp_path, dest, monkeypatch)
+    block = staged.manifest["segments"]
+    assert block["files"] == [] and not any(m["role"] == "corpus-segment" for m in staged.manifest["members"])
+    assert sorted((e["seg_no"], e["reason"], e["articles"]) for e in block["not_backed_up"]) == [
+        (1, "not_frozen", 2), (2, "not_frozen", 3)]
+    rep = segment_restore.fold_segments(staged, [PW])
+    assert rep["complete"] is False and len(rep["not_in_backup"]) == 2
+    got = {r[0] for r in _staged_rows(staged, "SELECT id FROM articles")}
+    assert got == {1} and not set(one) & got and not set(two) & got

@@ -703,6 +703,9 @@ class _SegmentHold:
     inventory: Any = None
     taken: bool = False
     copied_bytes: int = 0
+    #: Row 576: the freeze gave up (a segment write ran past its wait), so no segment file is a fixed image: each is
+    #: listed "not backed up" (``not_frozen``) and none rides.
+    not_frozen: bool = False
 
 
 @contextmanager
@@ -742,7 +745,10 @@ def _segments_frozen(hold: _SegmentHold | None, stack: ExitStack) -> Iterator[No
 
         hold.session = stack.enter_context(_registry_session())
         with write_lock():
-            stack.enter_context(segment_open.frozen_files())
+            try:
+                stack.enter_context(segment_open.frozen_files())
+            except segment_open.FreezeTimedOut:
+                hold.not_frozen = True
     yield
 
 
@@ -764,6 +770,10 @@ def _copy_segments(hold: _SegmentHold | None, tmp_dir: Path, include_newsletters
         return
     from src.backup import segment_members
 
+    if hold.not_frozen:
+        hold.inventory = segment_members.unfrozen_inventory(hold.session)
+        hold.taken = True
+        return
     inv = segment_members.take_inventory(include_newsletters=include_newsletters, session=hold.session)
     if inv is not None and inv.files:
         try:
@@ -1078,7 +1088,10 @@ def _clean_source(
             if segments is not None:
                 from src.database import segment_open
 
-                held.enter_context(segment_open.frozen_files())
+                try:
+                    held.enter_context(segment_open.frozen_files())
+                except segment_open.FreezeTimedOut:
+                    segments.not_frozen = True  # row 576: the segments are listed "not backed up", none rides
             if _drain_wal(live) is None:
                 if not gate_enabled():
                     # The write gate IS the snapshot-consistency guarantee: collection
@@ -1321,12 +1334,18 @@ def _emit_segment_members(
     from src.database import segment_open
 
     with ExitStack() as frozen:
+        session = hold.session if hold is not None else segment_members.OWN_SESSION
         if hold is not None and hold.taken:
             inv = hold.inventory
+        elif hold is not None and hold.not_frozen:
+            inv = segment_members.unfrozen_inventory(session)
         else:
-            frozen.enter_context(segment_open.frozen_files())
-            session = hold.session if hold is not None else segment_members.OWN_SESSION
-            inv = segment_members.take_inventory(include_newsletters=include_newsletters, session=session)
+            try:
+                frozen.enter_context(segment_open.frozen_files())
+            except segment_open.FreezeTimedOut:
+                inv = segment_members.unfrozen_inventory(session)
+            else:
+                inv = segment_members.take_inventory(include_newsletters=include_newsletters, session=session)
         if inv is None:
             return None
         ms("stage_begin", "export:segment_members", durable=False, n=len(inv.files))
