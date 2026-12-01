@@ -28,8 +28,6 @@ ALLOWED: dict[str, str] = {
     "src/backup/folder_backup.py::_write_manifest_atomically": "opens the parent DIRECTORY to fsync the rename; no bytes",
     "src/backup/folder_backup.py::_process_can_open": "opens os.devnull to test for free handles; no bytes",
     # Live sites other open rows fix; each entry goes when its row lands (the twin test below fails while it stays).
-    "src/backup/own_net.py::remove_copy": "row 591 rewrites this read (O_BINARY on the by-path branch)",
-    "src/backup/own_net.py::_plaintext": "row 591 rewrites this read",
     "src/database/connect.py::_copy_fd": "#2528 (lane F) adds O_BINARY to the safety copy's destination",
 }
 #: The same, for the parts of ``src/safety/crypto_erase.py`` and the uninstall watcher that row 596 (lane D) fixes.
