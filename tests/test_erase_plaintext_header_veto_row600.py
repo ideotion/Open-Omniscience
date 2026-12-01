@@ -81,3 +81,28 @@ def test_an_encrypted_looking_head_with_keyed_evidence_keeps_the_encrypted_path(
     monkeypatch.setattr(crypto_erase, "_resolve", lambda d: {**real_resolve(d), "main_db": main})
     report = crypto_erase.quick_crypto_erase(confirm=True, data_dir=data)
     assert report["encrypted_corpus"] is True
+
+
+def test_the_panic_wipe_branch_asks_the_header_too(tmp_path, monkeypatch):
+    """The branch that still asks opened_with_key at the verdict (the panic wipe: the erase does not close the pool, so it takes no
+    evidence of its own beforehand, security read of row 600): a plaintext SQLite header there vetoes the keyed answer as well."""
+    data = tmp_path / "d"
+    data.mkdir()
+    main = data / crypto_erase._MAIN_DB
+    c = sqlite3.connect(main)
+    c.execute("create table t(x)")
+    c.execute("insert into t values ('SECRET-PLAINTEXT-MARKER')")
+    c.commit()
+    c.close()
+    asked: list[tuple] = []
+    monkeypatch.setattr(connect, "opened_with_key", lambda ident: asked.append(ident) or True)
+    real_resolve = crypto_erase._resolve
+    monkeypatch.setattr(crypto_erase, "_resolve", lambda d: {**real_resolve(d), "main_db": main})
+    generation = crypto_erase.new_hold_generation()
+    try:
+        report = crypto_erase.quick_crypto_erase(confirm=True, data_dir=data, hold_for_rescrub=True, hold_generation=generation,
+                                                 settle=False)
+    finally:
+        crypto_erase.rescrub_held(close=True, generation=generation)
+    assert asked, "the panic branch no longer asks opened_with_key: this test no longer covers it"
+    assert report["corpus_encryption"] != "encrypted" and report["encrypted_corpus"] is not True, report["corpus_encryption"]
