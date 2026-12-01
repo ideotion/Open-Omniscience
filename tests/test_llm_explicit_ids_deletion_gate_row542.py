@@ -128,7 +128,7 @@ def test_a_delete_opened_mid_run_leaves_out_what_is_still_to_be_sent(tmp_path, m
         assert events[0]["event"] == "start" and events[0]["left_out_deleting"] == 0, "nothing was leaving at the start"
         items = [e for e in events if e["event"] == "item"]
         assert [(i["article_id"], i["status"]) for i in items] == [(first, "stored"), (later[0], "skipped"), (later[1], "skipped")]
-        assert all(i["reason"] == "source being deleted" for i in items[1:])
+        assert all(i.get("source_deleting") is True and "reason" not in i for i in items[1:]), "a flag, never English text"
         assert len(fake.calls) == 1, "only the article sent before the delete opened reached the model"
         done = events[-1]
         assert done["event"] == "done" and done["stored"] == 1 and done["skipped"] == 2 and done["left_out_deleting"] == 2

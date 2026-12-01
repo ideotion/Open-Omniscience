@@ -3111,7 +3111,7 @@ def prepare_bulk_run(
                             skipped += 1
                             left_now += 1
                             yield emit({"event": "item", "i": pos, "total": total, "article_id": aid, "title": title,
-                                        "status": "skipped", "reason": "source being deleted",
+                                        "status": "skipped", "source_deleting": True,
                                         "left_out_deleting": left_out_deleting + left_now})
                         batch = kept_batch
                 if not batch:
