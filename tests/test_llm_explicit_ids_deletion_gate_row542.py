@@ -89,3 +89,49 @@ def test_a_bulk_run_of_picked_ids_leaves_out_a_source_with_an_open_delete(leavin
     items = [e for e in events if e["event"] == "item"]
     assert [i["article_id"] for i in items] == [kept]
     assert len(fake.calls) == 1
+
+
+# ---------------------------------------------------------------- row 575: a delete opened while a bulk run is going
+
+
+class _OpensADeleteOnFirstCall(_FakeOllama):
+    """Answers like the fake model, and on its first call opens a delete of ``source_id`` (as a user would mid-run)."""
+
+    def __init__(self, source_id: int):
+        super().__init__()
+        self._source_id = source_id
+
+    def generate(self, prompt, **kw):
+        if not self.calls:
+            with session_scope() as s:
+                s.add(DerivedMeta(key=segment_delete.INTENT_PREFIX + str(self._source_id),
+                                  value=json.dumps({"v": 2, "source": self._source_id, "segments": [], "shifts": {}})))
+        return super().generate(prompt, **kw)
+
+
+def test_a_delete_opened_mid_run_leaves_out_what_is_still_to_be_sent(tmp_path, monkeypatch):
+    import src.config.app_settings as aps
+
+    monkeypatch.setattr(aps, "_settings_path", lambda: tmp_path / "s.json")
+    first = _seed_article()
+    later = [_seed_article(), _seed_article()]
+    with session_scope() as s:
+        sid = s.get(Article, later[0]).source_id
+        s.query(Article).filter(Article.id == later[1]).update({"source_id": sid})
+    fake = _OpensADeleteOnFirstCall(sid)
+    _override(fake)
+    try:
+        with TestClient(app) as client:
+            r = client.post("/api/llm/bulk", json={"op": "summarize", "article_ids": [first, *later]})
+        assert r.status_code == 200, r.text
+        events = _ndjson(r.text)
+        assert events[0]["event"] == "start" and events[0]["left_out_deleting"] == 0, "nothing was leaving at the start"
+        items = [e for e in events if e["event"] == "item"]
+        assert [(i["article_id"], i["status"]) for i in items] == [(first, "stored"), (later[0], "skipped"), (later[1], "skipped")]
+        assert all(i.get("source_deleting") is True and "reason" not in i for i in items[1:]), "a flag, never English text"
+        assert len(fake.calls) == 1, "only the article sent before the delete opened reached the model"
+        done = events[-1]
+        assert done["event"] == "done" and done["stored"] == 1 and done["skipped"] == 2 and done["left_out_deleting"] == 2
+    finally:
+        with session_scope() as s:
+            s.query(DerivedMeta).filter(DerivedMeta.key == segment_delete.INTENT_PREFIX + str(sid)).delete()

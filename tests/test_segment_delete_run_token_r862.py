@@ -340,3 +340,48 @@ def test_the_app_never_connects_to_a_store_it_does_not_have_open(monkeypatch, tm
     monkeypatch.setattr(sess, "DB_FILE", str(db))
     main._refresh_segment_run_token("close")  # the control: an open store is refreshed
     assert called == [1]
+
+
+def test_a_delete_meeting_a_backups_freeze_is_pending_as_files_busy_and_lets_the_gate_go(data, session, shared, monkeypatch):
+    """Row 579: a source delete holds the app's write gate; a backup copying the segment files holds the freeze. The delete's
+    segment step waits only GATE_HOLDER_WAIT_S, then the delete is pending ("files_busy", never the file's own failure)
+    and the gate is free; it finishes once the freeze ends."""
+    import threading
+    import time
+
+    from src.database import segment_open
+    from src.database.writer import write_lock
+
+    monkeypatch.setattr(segment_open, "GATE_HOLDER_WAIT_S", 0.2)
+    _two_segments(shared)
+    held, release = threading.Event(), threading.Event()
+
+    def backup():
+        with segment_open.frozen_files():
+            held.set()
+            release.wait(30)
+
+    b = threading.Thread(target=backup, daemon=True)
+    b.start()
+    try:
+        assert held.wait(10)
+        t0 = time.monotonic()
+        with pytest.raises(segment_delete.SourceDeletePending) as e:
+            segment_delete.delete_source_everywhere(session, 7)
+        assert e.value.reason == "files_busy"
+        assert time.monotonic() - t0 < 10, "the delete gave up while the backup still held the freeze"
+        got: list[bool] = []
+
+        def other_writer():
+            with write_lock(timeout=5):
+                got.append(True)
+
+        t = threading.Thread(target=other_writer, daemon=True)
+        t.start()
+        t.join(10)
+        assert got == [True], "another thread takes the app's write gate while the backup still copies"
+    finally:
+        release.set()
+        b.join(10)
+    session.rollback()
+    assert segment_delete.finish_pending(session)["finished"] == 1
