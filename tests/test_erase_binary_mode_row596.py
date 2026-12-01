@@ -37,14 +37,18 @@ def _opens(tree: ast.AST, text: str) -> list[tuple[int, str]]:
     out = []
     for scope in scopes:
         for node in ast.walk(scope):
-            if not isinstance(node, ast.Call) or len(node.args) < 2:
+            if not isinstance(node, ast.Call):
                 continue
             fn = node.func
             name = fn.attr if isinstance(fn, ast.Attribute) and isinstance(fn.value, ast.Name) and fn.value.id == "os" else \
                 fn.id if isinstance(fn, ast.Name) else None
             if name not in ("open", "open_at") or (name == "open" and not isinstance(fn, ast.Attribute)):
                 continue
-            flags = node.args[1]
+            kw = [k.value for k in node.keywords if k.arg == "flags"]
+            flags = node.args[1] if len(node.args) > 1 else kw[0] if kw else None
+            if flags is None:
+                out.append((node.lineno, ""))   # no flags the guard can read: never taken as binary
+                continue
             src = ast.get_source_segment(text, flags) or ""
             if isinstance(flags, ast.Name):
                 src = assigned.get((id(scope), flags.id)) or assigned.get((id(tree), flags.id)) or flags.id
@@ -74,6 +78,9 @@ def test_the_guard_sees_the_opens_it_is_about():
     assert len(w) >= 3 and len(_opens(ast.parse(c), c)) >= 15
     assert _file_opens_without_binary("import os\nfd = os.open('x', os.O_RDWR)\n", "probe") == ["probe:2"]
     assert _file_opens_without_binary("import os\nfd = os.open('x', os.O_RDWR | getattr(os, 'O_BINARY', 0))\n", "probe") == []
+    assert _file_opens_without_binary("import os\nfd = os.open('x', flags=os.O_RDWR)\n", "probe") == ["probe:2"]
+    for rel in _MODULES:   # an aliased os would hide its opens from the guard
+        assert "import os as" not in (ROOT / rel).read_text(encoding="utf-8") and "from os import open" not in (ROOT / rel).read_text(encoding="utf-8")
 
 
 @pytest.mark.skipif(os.name != "nt", reason="the C runtime's text mode exists only on Windows")
