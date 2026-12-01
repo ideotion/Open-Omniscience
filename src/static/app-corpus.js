@@ -81,15 +81,19 @@
       if (level === "keyword") {
         if (!_mmTerm) { host.innerHTML = '<div class="muted">Pick a keyword above to see its relatives (two hops).</div>'; return; }
         host.innerHTML = '<div class="muted">Loading…</div>';
+        ooWindowNoteInto($("ins-window-note"));
         try {
           const g = await api(`/api/insights/graph?level=keyword&term=${encodeURIComponent(_mmTerm)}&hops=2${_mmWindowQS()}` + tgtLangParam());
+          ooWindowNotePaint($("ins-window-note"), g && g.rebuilding);
           renderGraph(g);
         } catch (e) { host.innerHTML = `<div class="muted">${esc(e.message)}</div>`; }
         return;
       }
       host.innerHTML = '<div class="muted">Loading…</div>';
+      ooWindowNoteInto($("ins-window-note"));
       try {
         const g = await api(`/api/insights/graph?level=${level}${_mmWindowQS()}` + tgtLangParam());
+        ooWindowNotePaint($("ins-window-note"), g && g.rebuilding);
         renderGraph(g);
       } catch (e) { host.innerHTML = `<div class="muted">${esc(e.message)}</div>`; }
     }
@@ -420,12 +424,14 @@
       if (!term) { if (!(opts && opts.repaint)) toast("Enter a keyword or entity.", "err"); return; }
       $("ins-trend").innerHTML = '<div class="muted">Loading…</div>';
       $("ins-mindmap").innerHTML = ""; $("ins-context").innerHTML = ""; $("ins-framing").innerHTML = "";
+      ooWindowNoteInto($("ins-window-note"));  // row 534: the note at once, before the figures
       try {
         const [tr, assoc, ctx] = await Promise.all([
           api("/api/insights/trend?bucket=week&term=" + encodeURIComponent(term) + tgtLangParam()),
           api("/api/insights/associations?term=" + encodeURIComponent(term)),
           api("/api/insights/context?term=" + encodeURIComponent(term)),
         ]);
+        ooWindowNotePaint($("ins-window-note"), tr.rebuilding || assoc.rebuilding || ctx.rebuilding);
         if (!tr.resolved) {
           // Row 347: one keyed sentence (it was English-only, split across nodes so the
           // walker never matched it, and sent the reader to an "Index" button invariant

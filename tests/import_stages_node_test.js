@@ -70,6 +70,9 @@ const src = [
   extract("function _uxImAnalyticsStatement("),
   extract("function _uxImStageLines("),
   extract("function _uxImNothingMerged("),
+  // Row 553: the library-change lines go first in the rendered statements.
+  extract("function _uxImLibraryLines("),
+  extract("function ooLibraryChangeLibs("),
   extract("function _uxImRenderStatements("),
   extract("function _uxImRenderStages("),
   extract("function _uxImLastLineHtml("),

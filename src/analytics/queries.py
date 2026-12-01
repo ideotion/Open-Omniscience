@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import contextlib
 import heapq
+import itertools
 import logging
 import math
 import os
@@ -24,6 +25,8 @@ from datetime import date, timedelta
 from typing import Any
 
 from sqlalchemy import func, select
+from sqlalchemy.ext.compiler import compiles
+from sqlalchemy.sql.selectable import Join
 
 from src.analytics import pmi_total
 from src.analytics.quarantine_scope import (
@@ -1597,6 +1600,39 @@ def _mention_pair_unique(session) -> bool:
         return False
 
 
+class _MentionsFirstJoin(Join):
+    """An inner join that SQLite must run left table first (row 561): compiled as ``CROSS JOIN ... ON`` there, which
+    SQLite's planner never reorders (its query-planner documentation, "Manual Control Of Query Plans Using CROSS
+    JOIN"); any other dialect gets the plain ``JOIN``. Same rows, same meaning: only the loop order is pinned."""
+
+    inherit_cache = True
+
+
+@compiles(_MentionsFirstJoin, "sqlite")
+def _compile_mentions_first_join(join, compiler, **kw):  # noqa: ANN001, ANN201 - SQLAlchemy's compiler hook
+    kw.pop("asfrom", None)
+    linter = kw.get("from_linter")
+    if linter is not None:
+        linter.edges.update(itertools.product(join.left._from_objects, join.right._from_objects))
+    return (
+        join.left._compiler_dispatch(compiler, asfrom=True, **kw)
+        + " CROSS JOIN "
+        + join.right._compiler_dispatch(compiler, asfrom=True, **kw)
+        + " ON "
+        + join.onclause._compiler_dispatch(compiler, **kw)
+    )
+
+
+def _mentions_then_keywords():
+    """``keyword_mentions_all`` joined to ``keywords``, mentions looped first on SQLite (row 561). With a kind filter and
+    a large IN list of article ids the planner otherwise flips to the keywords side: every keyword of the kind through
+    ``idx_keyword_is_entity``, then one probe of ``ix_mention_covering`` per keyword per id (measured at 1M: 18 s became
+    21 min at 10,000 ids a slice, and the threshold depends on the store's own statistics)."""
+    km = KeywordMentionRead.__table__
+    kw = Keyword.__table__
+    return _MentionsFirstJoin(km, kw, kw.c.id == km.c.keyword_id)
+
+
 def _corpus_keyword_rows(session, article_ids, kind, take: int) -> list[tuple[Any, int, int]]:
     """``[(Keyword, mentions, articles)]`` for the top ``take`` keywords of an article set, ordered by
     how many of the set's articles mention the keyword, then by mentions, then by keyword id.
@@ -1622,7 +1658,10 @@ def _corpus_keyword_rows(session, article_ids, kind, take: int) -> list[tuple[An
     (the connection can change between slices)."""
     from src.database.query import release_between_pieces
 
-    ids = list(dict.fromkeys(int(a) for a in article_ids))
+    # ascending ids (row 545): a slice of neighbouring ids reads neighbouring pages of the covering index, so each page is
+    # decrypted and read once rather than once per slice that reaches it (1M, warm: 17.3 -> 14.1 s with no kind, 20.5 ->
+    # 16.9-18.2 s for term). Output identical: the slices' sums add the same whatever order the articles come in.
+    ids = sorted({int(a) for a in article_ids})
     totals: dict[int, list[int]] = {}
     if session.autoflush:
         # the ORM query this replaced autoflushed; the Core read below does not, so a session with pending rows flushes
@@ -1636,7 +1675,7 @@ def _corpus_keyword_rows(session, article_ids, kind, take: int) -> list[tuple[An
         )
         q = select(KeywordMentionRead.keyword_id, func.sum(KeywordMentionRead.count), spread)
         if kind:
-            q = _apply_kind(q.join(Keyword, Keyword.id == KeywordMentionRead.keyword_id), kind)
+            q = _apply_kind(q.select_from(_mentions_then_keywords()), kind)
         q = q.where(KeywordMentionRead.article_id.in_(part)).group_by(KeywordMentionRead.keyword_id)
         # a Core read on the session's own connection: plain tuples, no ORM row loading for ~40 rows an article
         for kid, m, a in session.connection().execute(q).fetchall():

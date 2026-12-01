@@ -170,6 +170,8 @@
   "Stored": "Guardado",
   "Nothing stored was changed: the values counted here are kept as they were.": "Nada do que está guardado foi alterado: os valores contados aqui mantêm-se como estavam.",
   "{n} of {m} series": "{n} de {m} séries",
-  "Most recent failure": "Falha mais recente"
+  "Most recent failure": "Falha mais recente",
+  "Keyword figures are being rebuilt after an import; this view may take longer until that finishes.": "Os números das palavras-chave estão sendo reconstruídos após uma importação; esta visualização pode demorar mais até que isso termine.",
+  "{done} of {total} imported articles analysed.": "{done} de {total} artigos importados analisados."
  }
 }

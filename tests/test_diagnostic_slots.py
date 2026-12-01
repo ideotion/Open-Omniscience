@@ -772,7 +772,7 @@ def test_the_budgets_and_the_fixed_members_fit_one_part_with_the_headroom_the_ta
     free = cap - worst
     assert free >= slots.HEADROOM_AT_LEAST_BYTES, f"{free:,} bytes are left of a part, the table promises {slots.HEADROOM_AT_LEAST_BYTES:,}"
     # the stated figures are the ones the comment names, not drifted copies
-    assert slots.LARGEST_ZIP_MEASURED_BYTES == 632_000 and slots.OTHER_NEW_MEMBERS_BYTES == 1_204_329 - 20_000
+    assert slots.LARGEST_ZIP_MEASURED_BYTES == 632_000 and slots.OTHER_NEW_MEMBERS_BYTES == 1_204_329 - 20_000 - 3_000
     # the arithmetic beside the number: the plan's 919 KB with its +125 KB session-forensics estimate swapped for the crash
     # trace export's worst case, COMPUTED from the export's own constants so that a cut that grows fails here: the newest earlier
     # end keeps ``NEWEST_EARLIER_TRACE_LINES`` lines (the cut of the one export that has the constant; the others have no such
@@ -789,7 +789,8 @@ def test_the_budgets_and_the_fixed_members_fit_one_part_with_the_headroom_the_ta
     # not fail); the constant below is what binds.
     # ...less the 20,000 two members now prove below their plan figures: the machine record 20,000 -> 10,000 (its own test below) and the
     # release-run report 150,000 -> 140,000 (the bundle copy is capped, test_release_run.py)
-    assert slots.OTHER_NEW_MEMBERS_BYTES == 919_000 - 125_000 + 400_000 + 10_329 - 10_000 - 10_000
+    # ...less 3,000 that row 560 took off the native-library name list (6,437 -> 3,437, test_native_libs) for its language-detection slot
+    assert slots.OTHER_NEW_MEMBERS_BYTES == 919_000 - 125_000 + 400_000 + 10_329 - 10_000 - 10_000 - 3_000
     assert free == 1_500_015, "the comment on the table states the free room; move them together"
 
 

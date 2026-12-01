@@ -2896,13 +2896,58 @@
       return out;
     }
 
+    // Row 553 (R880 point 4 as ruled): the run's FIRST statements when part of its stage-4
+    // work is owed to a change in text-analysis libraries -- said before stage 4, not after.
+    // Two sources. (B) A backup whose articles were analysed with other libraries: the merge
+    // reads it from the backup's own engine records, so it exists once that item has merged,
+    // which is before stage 4 starts (the drain waits for the run). (Boot) Carried articles of
+    // an import still pending whose libraries changed on this computer since: boot reads it
+    // before it asks for the drain (rx.library_change). Library NAMES only from a backup (its
+    // versions are its own text, never copied); versions only from this machine's records.
+    // Pure: a function of the two payloads, so tests/library_change_node_test.js runs it.
+    function _uxImLibraryLines(st, rx, t, tf) {
+      const out = [];
+      let n = 0;
+      let unread = false;
+      const names = new Set();
+      for (const it of (st && st.items) || []) {
+        const s = it && it.summary;
+        const rep = s && typeof s === "object" ? (s.report || s) : null;
+        const carry = rep && rep.plan && rep.plan._derived_carry;
+        const lib = carry && carry.differences && carry.differences.libraries;
+        if (lib && Number(lib.articles) > 0) {
+          n += Number(lib.articles);
+          if (Number(lib.unread) > 0) unread = true;   // some of the backup's engines could not be read: n is not the count
+          for (const x of lib.names || []) names.add(String(x));
+        }
+      }
+      if (n > 0 && unread) {
+        out.push({ ok: false, text: tf(
+          "Articles in this backup were analysed with other text-analysis libraries ({libs}); their number could not be read. Those new to your corpus are analysed again here in stage 4. Keyword views can be slower until it finishes.",
+          { libs: [...names].sort().join(", ") }) });
+      } else if (n > 0) {
+        out.push({ ok: false, text: tf(
+          "{n} articles in this backup were analysed with other text-analysis libraries ({libs}); those new to your corpus are analysed again here in stage 4. Keyword views can be slower until it finishes.",
+          { n: fmtNum(n, 0), libs: [...names].sort().join(", ") }) });
+      }
+      const lc = rx && rx.library_change;
+      if (lc && lc.changed) {
+        const libs = ooLibraryChangeLibs(lc.libraries, t);
+        out.push({ ok: false, text: lc.articles == null
+          ? tf("The text-analysis libraries on this computer changed ({libs}) after part of a pending import was analysed, so the re-index analyses those articles again. Their number could not be read.", { libs })
+          : tf("The text-analysis libraries on this computer changed ({libs}) after {n} imported articles were analysed, so the re-index analyses them again.", { libs, n: fmtNum(Number(lc.articles), 0) }) });
+      }
+      return out;
+    }
+
     // `only` ("reindex") keeps the analytics statement alone -- the one of the three that
-    // is about stage 4 -- for the fresh page a reopen shows (_uxImFreshView).
+    // is about stage 4 -- for the fresh page a reopen shows (_uxImFreshView). The
+    // library-change lines (row 553) go FIRST either way.
     function _uxImRenderStatements(st, rx, t, tf, only) {
       const host = document.getElementById("ux-imp-statements");
       if (!host) return;
       const all = _uxImStatements(st, rx, t, tf);
-      const lines = only === "reindex" ? all.slice(2) : all;
+      const lines = _uxImLibraryLines(st, rx, t, tf).concat(only === "reindex" ? all.slice(2) : all);
       const html = lines.map((l) =>
         `<div><span aria-hidden="true">${l.ok ? "✓" : "•"}</span> ${esc(l.text)}</div>`
       ).join("");

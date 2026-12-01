@@ -170,6 +170,8 @@
   "Stored": "Сохранено",
   "Nothing stored was changed: the values counted here are kept as they were.": "Ничего из сохранённого не изменилось: учтённые здесь значения остаются прежними.",
   "{n} of {m} series": "{n} из {m} рядов",
-  "Most recent failure": "Последний сбой"
+  "Most recent failure": "Последний сбой",
+  "Keyword figures are being rebuilt after an import; this view may take longer until that finishes.": "Показатели ключевых слов перестраиваются после импорта; до завершения этот раздел может загружаться дольше.",
+  "{done} of {total} imported articles analysed.": "Проанализировано {done} из {total} импортированных статей."
  }
 }

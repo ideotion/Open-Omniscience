@@ -33,9 +33,10 @@ def test_the_name_list_stops_at_its_byte_budget_and_says_how_many_matched(tmp_pa
     f = _maps(tmp_path, [f"/usr/lib/libxml{i}.so.{i}" for i in range(2000)])
     got = nl._mapped(f)
     assert got["matched"] == 2000 and got["listed"] < 2000 and got["listed"] == len(got["files"])
+    assert nl._FILES_BYTES == 2500  # rows 558/560's budget: the cut is stated by matched vs listed, never a list that reads as whole
     assert len(json.dumps(got["files"], separators=(",", ":"))) <= nl._FILES_BYTES
     # the worst case of the whole reading, every family present at the budget: well under 8 KB
-    assert len(json.dumps({"runtime": nl._runtime_versions(), "installed": dict.fromkeys(nl._DISTRIBUTIONS, "9.9.9"), "mapped": got}, separators=(",", ":"))) < 8000
+    assert len(json.dumps({"runtime": nl._runtime_versions(), "installed": dict.fromkeys(nl._DISTRIBUTIONS, "9.9.9"), "engine": nl._engine_versions(), "mapped": got}, separators=(",", ":"))) < 8000
 
 
 def test_the_runtime_library_versions_are_read_from_the_loaded_library():
@@ -74,3 +75,44 @@ def test_the_name_budget_counts_serialised_bytes_not_characters(tmp_path):
     f.write_bytes(("\n".join(f"7f00-7f01 r-xp 00000000 08:01 1 /x/{n}" for n in names) + "\n").encode())
     got = nl._mapped(f)
     assert len(json.dumps(got["files"], separators=(",", ":"))) <= nl._FILES_BYTES and path
+
+
+def test_every_engine_library_is_named_with_its_version_or_not_installed(monkeypatch):
+    """Row 558: a field bundle says which extraction library set an instance runs (row 552: their versions move the output)."""
+    from importlib import metadata
+
+    from src.analytics.engine_identity import ENGINE_DISTRIBUTIONS
+
+    eng = nl.read()["engine"]
+    assert list(eng) == list(ENGINE_DISTRIBUTIONS)
+    for name, v in eng.items():
+        try:
+            assert v == metadata.version(name)
+        except metadata.PackageNotFoundError:
+            assert v == {"unreadable": "not installed"}
+    # name and version only: no path, no import of the libraries themselves
+    assert all(isinstance(v, str) and "/" not in v and "\\" not in v or isinstance(v, dict) for v in eng.values())
+
+    def boom(_name):
+        raise metadata.PackageNotFoundError
+
+    monkeypatch.setattr(nl.metadata, "version", boom)
+    assert nl._engine_versions() == dict.fromkeys(ENGINE_DISTRIBUTIONS, {"unreadable": "not installed"})
+
+
+def test_the_engine_versions_are_paid_for_by_the_name_list_budget(tmp_path, monkeypatch):
+    """Rows 558 and 560: with ``engine`` added, the reading stays 3,000 bytes under what it was before row 558 (the name list at 6,000
+    and no engine, the 6,437 diagnostics_slots used to count), so the 3,437 it counts now holds.
+
+    Worst case before: the name list at 6,000 bytes and no engine. Worst case now: the list at its budget and every engine library
+    "not installed" (the longest form). Measured both ways the report could write it, compact and indented."""
+    from src.analytics.engine_identity import ENGINE_DISTRIBUTIONS
+
+    f = _maps(tmp_path, [f"/usr/lib/libxml{i}.so.{i}" for i in range(2000)])
+    not_installed = dict.fromkeys(ENGINE_DISTRIBUTIONS, {"unreadable": "not installed"})
+    installed = dict.fromkeys(nl._DISTRIBUTIONS, {"unreadable": "not installed"})
+    now = {"runtime": nl._runtime_versions(), "installed": installed, "engine": not_installed, "mapped": nl._mapped(f)}
+    monkeypatch.setattr(nl, "_FILES_BYTES", 6000)
+    before = {"runtime": nl._runtime_versions(), "installed": installed, "mapped": nl._mapped(f)}
+    for kw in ({"separators": (",", ":")}, {"indent": 2}):
+        assert len(json.dumps(now, **kw)) <= len(json.dumps(before, **kw)) - 3000, kw

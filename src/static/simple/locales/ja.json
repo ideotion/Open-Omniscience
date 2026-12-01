@@ -170,6 +170,8 @@
   "Stored": "保存済み",
   "Nothing stored was changed: the values counted here are kept as they were.": "保存済みのものは何も変わっていません。ここで数えた値はそのまま保持されています。",
   "{n} of {m} series": "{m} 系列中 {n} 系列",
-  "Most recent failure": "直近の失敗"
+  "Most recent failure": "直近の失敗",
+  "Keyword figures are being rebuilt after an import; this view may take longer until that finishes.": "インポート後、キーワードの数値を再構築しています。完了するまで、この表示には時間がかかることがあります。",
+  "{done} of {total} imported articles analysed.": "インポートした記事 {total} 件中 {done} 件を分析済み。"
  }
 }

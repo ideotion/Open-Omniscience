@@ -170,6 +170,8 @@
   "Stored": "Stored",
   "Nothing stored was changed: the values counted here are kept as they were.": "Nothing stored was changed: the values counted here are kept as they were.",
   "{n} of {m} series": "{n} of {m} series",
-  "Most recent failure": "Most recent failure"
+  "Most recent failure": "Most recent failure",
+  "Keyword figures are being rebuilt after an import; this view may take longer until that finishes.": "Keyword figures are being rebuilt after an import; this view may take longer until that finishes.",
+  "{done} of {total} imported articles analysed.": "{done} of {total} imported articles analysed."
  }
 }

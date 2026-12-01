@@ -28,11 +28,12 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import Row
+from sqlalchemy import Row, case, func
 from sqlalchemy.orm import Session
 
 from src.catalog.qualification import STATUS_QUALIFIED
 from src.database.models import FeedFetchState, Source
+from src.ingest import outcome_history
 
 DEFAULT_FRESH_WINDOW_HOURS = 24
 _UNTAGGED = "·untagged"
@@ -69,6 +70,15 @@ def _failure_class(status: int | None) -> str:
     return "other"
 
 
+def _newest_pass_deferred(newest: str | None) -> bool:
+    """Whether a feed's newest recorded pass (the JSON SQLite cut out of ``recent_outcomes``) read the feed, deferred entries to
+    the site's Crawl-delay and stored nothing (row 526's deferral pass, :func:`outcome_history.is_deferral_pass`). Anything
+    unreadable is ``False``."""
+    if not newest:
+        return False
+    return outcome_history.trailing_deferral_passes(f"[{newest}]") > 0
+
+
 def _new_bucket() -> dict:
     return {
         "total": 0,  # enabled RSS sources carrying this tag
@@ -77,6 +87,7 @@ def _new_bucket() -> dict:
         "failed_by_reason": {"http_4xx": 0, "http_5xx": 0, "no_http_status": 0, "other": 0},
         "fresh": 0,  # read within the window (a failed check is never fresh)
         "backed_off": 0,  # currently in de-churn backoff (not a failure)
+        "deferred": 0,  # read, but its newest pass deferred entries to the site's Crawl-delay and stored nothing (row 532)
         "crawl": 0,  # crawl (non-RSS) sources — reach not tracked
         "_oldest": None,  # oldest last_checked_at among reached (datetime)
         "status": {"ok": 0, "unchanged": 0, "error": 0, "unknown": 0},
@@ -120,6 +131,13 @@ def tag_coverage(
             FeedFetchState.last_checked_at,
             FeedFetchState.skip_until,
             FeedFetchState.last_status,
+            # Row 532: the NEWEST recorded pass only (about 40 bytes), cut out by SQLite, never the whole history; a value that is
+            # not valid JSON reads as none rather than failing the panel.
+            case(
+                (func.json_valid(FeedFetchState.recent_outcomes) == 1,
+                 func.json_extract(FeedFetchState.recent_outcomes, "$[#-1]")),
+                else_=None,
+            ).label("newest_pass"),
         )
     }
 
@@ -163,6 +181,9 @@ def tag_coverage(
         failed = checked is not None and sbucket == "error"
         reason = _failure_class(st.last_status) if failed and st is not None else None
         fresh = read_ok and checked is not None and (now - checked) <= window
+        # Row 532: a feed READ whose newest recorded pass deferred entries to the site's own Crawl-delay and stored nothing
+        # (row 526's deferral pass) is reached, and is also counted here, so a site whose wait outlasts every pass is seen.
+        deferred = read_ok and st is not None and _newest_pass_deferred(st.newest_pass)
         skip_until = st.skip_until if st else None
         if skip_until is not None and skip_until.tzinfo is None:
             skip_until = skip_until.replace(tzinfo=UTC)
@@ -184,6 +205,8 @@ def tag_coverage(
                 target["fresh"] += 1
             if backed_off:
                 target["backed_off"] += 1
+            if deferred:
+                target["deferred"] += 1
             target["status"][sbucket] += 1
 
     out_tags = [
@@ -201,7 +224,8 @@ def tag_coverage(
             "per tag, from the collector's own fetch records. Failed = the last check "
             "failed, by reason class (HTTP 4xx, HTTP 5xx, or no HTTP status: a network "
             "error or a refusal). Not read = no check on record. Fresh = read within "
-            "the window above; a failed check is never fresh. A source counts under "
+            "the window above; a failed check is never fresh. Deferred = read, but its newest pass "
+            "deferred entries to the site's own Crawl-delay and stored nothing. A source counts under "
             "each of its tags. Counts only, no score. "
             "The population is ENABLED sources — not the headline 'enabled and "
             "qualified', so these totals are larger than what collection reaches."
