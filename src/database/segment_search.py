@@ -210,11 +210,13 @@ def fan_out(seg_set, fn: Callable[[int, Any], Any], segs: list[int] | None = Non
 
 
 def search_everywhere(
-    session, seg_set, query: str, *, expand: Any = None, near_default: int, exact: bool, exclude_quarantined: bool = False
+    session, seg_set, query: str, *, expand: Any = None, near_default: int, exact: bool, exclude_quarantined: bool = False,
+    exclude_stand_ins: bool = False,
 ) -> Hits | None:
     """The text search over the shared file and every segment, merged (module text). ``None``: the query has no text
     constraint (as :func:`fts.search_ids` answers it). ``exclude_quarantined`` leaves quarantined matches out of the ranking
-    query in every file (R875, row 541), so the cap and ``capped`` count only what the list can show."""
+    query in every file (R875, row 541), so the cap and ``capped`` count only what the list can show; ``exclude_stand_ins``
+    does the same for the stand-in rows when quarantined items are included (row 547)."""
     from sqlalchemy import text
 
     from src.database import fts
@@ -229,7 +231,8 @@ def search_everywhere(
         # A query with no positive term ranks nothing; its newest-first answer is a browse (stage 4f). The shared file is
         # searched as before and every segment is said to be not searched, never silently left out.
         ids = fts.search_ids(
-            session, query, expand=expand, near_default=near_default, exact=exact, exclude_quarantined=exclude_quarantined
+            session, query, expand=expand, near_default=near_default, exact=exact, exclude_quarantined=exclude_quarantined,
+            exclude_stand_ins=exclude_stand_ins,
         ) or []
         cov = Coverage(searched=0, total=total, cap=fts._MAX_CANDIDATES, not_covered=total, not_searched=sorted((s.seg_no for s in seg_set.segments), reverse=True))
         return Hits(ids=ids, where={}, coverage=cov)
@@ -237,7 +240,7 @@ def search_everywhere(
     # One past the cap in each file (R864, as the single-file path): a file holding exactly ``cap`` matches is then known to be
     # complete, and is not called capped (row 541's independent read).
     leaving = None
-    if exclude_quarantined:
+    if exclude_quarantined or exclude_stand_ins:
         # R856 (4): the sources whose delete is open, read from the shared file (a segment has no derived_meta) and
         # left out of the ranking in every file, so the cap counts only what the list can show.
         from src.analytics.quarantine_scope import deleting_sources_select
@@ -245,7 +248,7 @@ def search_everywhere(
         leaving = sorted({int(i) for (i,) in session.execute(deleting_sources_select()) if i is not None})
     sql, bound_params = fts._ranked_sql(
         match, extra, params, weights=None, exclude_quarantined=exclude_quarantined, limit=cap + 1, with_score=True,
-        leaving=leaving,
+        exclude_stand_ins=exclude_stand_ins, leaving=leaving,
     )
     mirror = source_rows(session) if "sources" in extra else None
 

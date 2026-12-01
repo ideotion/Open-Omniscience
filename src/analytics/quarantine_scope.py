@@ -400,6 +400,16 @@ def _queued_contributions(session: Session, keyword_ids: Any = None) -> dict[int
 
     from src.database.derived_views import KeywordMentionRead
 
+    ids: list[int] | None = None
+    if keyword_ids is not None:
+        ids = sorted({int(i) for i in keyword_ids})
+        if not ids:
+            return {}
+    # Row 570: nothing queued, nothing to take off. One primary-key probe instead of a statement per 900 keyword ids, each
+    # of which read every listed keyword's mention rows before it could find no queued article among them (76% of a
+    # keyword hover at 300k articles). The probe is not wrapped: a store without the table fails here as the read did.
+    if session.execute(pending_ids_select().limit(1)).first() is None:
+        return {}
     q = select(
         KeywordMentionRead.keyword_id,
         func.sum(KeywordMentionRead.count),
@@ -408,21 +418,27 @@ def _queued_contributions(session: Session, keyword_ids: Any = None) -> dict[int
         KeywordMentionRead.article_id.in_(pending_ids_select()),
         KeywordMentionRead.article_id.not_in(quarantined_ids_select()),
     )
-    if keyword_ids is not None:
-        ids = sorted({int(i) for i in keyword_ids})
-        if not ids:
-            return {}
-        out: dict[int, tuple[int, int]] = {}
-        for i in range(0, len(ids), 900):
+    if ids is not None and len(ids) <= _KEYWORD_SLICE:
+        # A short list: its keywords' own mention rows are the smaller read, in one statement.
+        return {
+            int(kid): (int(men or 0), int(arts or 0))
             for kid, men, arts in session.execute(
-                q.where(KeywordMentionRead.keyword_id.in_(ids[i : i + 900])).group_by(KeywordMentionRead.keyword_id)
-            ):
-                out[int(kid)] = (int(men or 0), int(arts or 0))
-        return out
+                q.where(KeywordMentionRead.keyword_id.in_(ids)).group_by(KeywordMentionRead.keyword_id)
+            )
+        }
+    # A long list (or none): one read driven from the queued articles' own mention rows, kept for the listed keywords. Each
+    # keyword's sums are over the same rows as a per-keyword statement's, so the figures are the same.
+    want = None if ids is None else set(ids)
     return {
         int(kid): (int(men or 0), int(arts or 0))
         for kid, men, arts in session.execute(q.group_by(KeywordMentionRead.keyword_id))
+        if want is None or int(kid) in want
     }
+
+
+#: Row 570: up to this many keyword ids are read keyword-first in one statement (under SQLite's 999 bound-variable floor);
+#: a longer list is read from the queued articles' side.
+_KEYWORD_SLICE = 900
 
 
 def any_pending(session: Session) -> bool:

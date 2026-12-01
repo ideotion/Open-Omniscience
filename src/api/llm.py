@@ -33,6 +33,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
+from src.analytics.quarantine_scope import deleting_ids_select
 from src.database.fts import MAX_CANDIDATES, SearchQueryError, search_ids
 from src.database.models import Article, ArticleAnalysis
 from src.database.session import get_db
@@ -2408,6 +2409,17 @@ def list_article_analyses(
 
 SYNTHESIS_PROMPT_VERSION = "synthesis-v2"
 _SYNTHESIS_SYSTEM = _PROMPTS["synthesis"]["en"]
+def _count_deleting(db: Session, ids) -> int:
+    """Row 542 (R856 (4)): how many of ``ids`` are articles of a source whose delete has started and not finished (the
+    explicit-id paths leave them out; the query path's search gate never returns them). A count only, never a name."""
+    from sqlalchemy import func
+
+    ids = [i for i in ids if isinstance(i, int)]
+    if not ids:
+        return 0
+    return int(db.query(func.count(Article.id)).filter(Article.id.in_(ids), Article.id.in_(deleting_ids_select())).scalar() or 0)
+
+
 _SYNTHESIS_MAX_ARTICLES = 20
 # Total prompt budget across all excerpts (keeps a small CPU model's context safe).
 _SYNTHESIS_BUDGET_CHARS = 24_000
@@ -2457,8 +2469,13 @@ def synthesize_articles(
     total_exact = True  # R864, row 511: False when the search matched more than it ranks (a lower bound)
     segments_not_covered = 0  # row 569: segment files a query synthesis did not read
     past_cap = False  # the cap's own reason, named by ``candidate_cap`` only when it applies
+    left_out_deleting = 0  # row 542 (R856 (4)): picked articles of a source whose delete is open, left out and counted
     if req.article_ids:
-        articles = db.query(Article).filter(Article.id.in_(req.article_ids)).filter(not_a_stand_in_article()).all()
+        # A selection made before a delete started (a Home card's ids, the members picked in the analysis window) still names
+        # the leaving source's articles: they never reach the model, as the query path's search gate already ensures.
+        articles = (db.query(Article).filter(Article.id.in_(req.article_ids)).filter(not_a_stand_in_article())
+                    .filter(Article.id.not_in(deleting_ids_select())).all())
+        left_out_deleting = _count_deleting(db, req.article_ids)
         total_matched = len(req.article_ids)
     elif req.query:
         try:
@@ -2565,6 +2582,7 @@ def synthesize_articles(
         "member_count": len(member_ids),
         "members": members,
         "total_matched": total_matched,
+        "left_out_deleting": left_out_deleting,
         "total_exact": total_exact,
         **({"candidate_cap": MAX_CANDIDATES} if past_cap else {}),
         **({"segments_not_covered": segments_not_covered} if segments_not_covered else {}),
@@ -2871,6 +2889,7 @@ def prepare_bulk_run(
     cap = req.limit if (req.limit and req.limit > 0) else None
 
     # Resolve the article set (the analysis window's own selection logic).
+    left_out_deleting = 0
     if req.article_ids:
         seen: set[int] = set()
         ordered: list[int] = []
@@ -2883,7 +2902,10 @@ def prepare_bulk_run(
         by_id: dict[int, Article] = {}
         for _i in range(0, len(ids), _BULK_ID_CHUNK):
             chunk = ids[_i : _i + _BULK_ID_CHUNK]
-            by_id.update({a.id: a for a in db.query(Article).filter(Article.id.in_(chunk)).filter(not_a_stand_in_article()).all()})
+            # Row 542 (R856 (4)): an article of a source whose delete is open never reaches the model; counted, never named
+            by_id.update({a.id: a for a in db.query(Article).filter(Article.id.in_(chunk)).filter(not_a_stand_in_article())
+                          .filter(Article.id.not_in(deleting_ids_select())).all()})
+            left_out_deleting += _count_deleting(db, chunk)
         articles = [by_id[i] for i in ids if i in by_id]
     elif any([req.query, req.source, req.language, req.start_date, req.end_date]):
         from src.api.main import _query_articles
@@ -3010,7 +3032,7 @@ def prepare_bulk_run(
         # would skip its finish and leave the task row behind with a Stop that does nothing: finish it on that path too.
         try:
           yield emit({
-            "event": "start", "op": op, "total": total, "requested": requested,
+            "event": "start", "op": op, "total": total, "requested": requested, "left_out_deleting": left_out_deleting,
             "to_process": to_process, "already_done": len(already | resumed),
             "same_language": len(same_lang), "capped": capped, "model": model,
             "target_language": target if op == "translate" else None,
