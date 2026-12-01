@@ -53,7 +53,7 @@ def _watch(tmp_path: Path, plan: dict, prelude: str = "") -> str:
     home = tmp_path / "home"
     home.mkdir(exist_ok=True)
     plan = {"files": [], "venv": None, "audit_log": str(tmp_path / "audit.log"), **plan}
-    subprocess.run([sys.executable, "-c", prelude + _WATCHER_SRC, str(dead.pid)], input=(json.dumps(plan) + "\n").encode("ascii"), timeout=120, check=True,
+    subprocess.run([sys.executable, watcher_file(prelude + _WATCHER_SRC), str(dead.pid)], input=(json.dumps(plan) + "\n").encode("ascii"), timeout=120, check=True,
                    env={**os.environ, "HOME": str(home), "USERPROFILE": str(home)})
     return (tmp_path / "audit.log").read_text(encoding="utf-8")
 

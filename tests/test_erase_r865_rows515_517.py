@@ -34,7 +34,7 @@ def _watch(tmp_path: Path, plan: dict, prelude: str = "") -> str:
     env = {**os.environ, "HOME": str(home), "USERPROFILE": str(home)}
     plan = {"audit_log": str(tmp_path / "audit.log"), **plan}
     # rows 519/587: the plan and its evidence go over stdin as one line, as _default_spawn sends them, never in the command line
-    subprocess.run([sys.executable, "-c", prelude + _WATCHER_SRC, str(dead.pid)], timeout=120, check=True, env=env,
+    subprocess.run([sys.executable, watcher_file(prelude + _WATCHER_SRC), str(dead.pid)], timeout=120, check=True, env=env,
                    input=(json.dumps(plan) + "\n").encode("ascii"))
     return (tmp_path / "audit.log").read_text(encoding="utf-8")
 
@@ -366,7 +366,7 @@ def test_a_folder_swapped_for_a_link_mid_walk_is_never_entered(tmp_path, monkeyp
     dead = subprocess.Popen([sys.executable, "-c", "pass"])
     dead.wait()
     plan = {"wipe_data_dir": str(data), "audit_log": str(tmp_path / "audit.log")}
-    subprocess.run([sys.executable, "-c", prelude + _WATCHER_SRC, str(dead.pid)], input=(json.dumps(plan) + "\n").encode("ascii"), timeout=120, check=True,
+    subprocess.run([sys.executable, watcher_file(prelude + _WATCHER_SRC), str(dead.pid)], input=(json.dumps(plan) + "\n").encode("ascii"), timeout=120, check=True,
                    env={**os.environ, "HOME": str(tmp_path)})
     text = (tmp_path / "audit.log").read_text(encoding="utf-8")
     assert (outside / "a.bin").read_bytes() == b"OP" * 50 and (outside / "b.bin").read_bytes() == b"OP" * 50, "never written"

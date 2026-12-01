@@ -29,6 +29,7 @@ import pytest
 
 from src import paths
 from src.safety import crypto_erase
+from tests._watcher_script import watcher_file
 
 
 def _fill(data: Path) -> None:
@@ -319,7 +320,7 @@ def test_the_watcher_says_when_the_data_folder_is_there_again(tmp_path):
     dead.wait()
     env = {**os.environ, "HOME": str(tmp_path / "home"), "USERPROFILE": str(tmp_path / "home")}
     plan = {"wipe_data_dir": str(data), "audit_log": str(tmp_path / "audit.log")}
-    subprocess.run([sys.executable, "-c", _PRELUDE_BACK + _WATCHER_SRC, str(dead.pid)], input=(json.dumps(plan) + "\n").encode("ascii"), timeout=60, check=True,
+    subprocess.run([sys.executable, watcher_file(_PRELUDE_BACK + _WATCHER_SRC), str(dead.pid)], input=(json.dumps(plan) + "\n").encode("ascii"), timeout=60, check=True,
                    env=env)
     text = (tmp_path / "audit.log").read_text(encoding="utf-8")
     assert "existed again after the wipe had removed it" in text and "salt pages destroyed" not in text, text
@@ -743,7 +744,7 @@ def test_the_watcher_scrub_keeps_the_reserve_and_writes_in_a_private_folder(tmp_
     dead.wait()
     env = {**os.environ, "HOME": str(tmp_path / "home"), "USERPROFILE": str(tmp_path / "home")}
     plan = {"wipe_data_dir": str(data), "audit_log": str(tmp_path / "audit.log"), "passes": 1}
-    subprocess.run([sys.executable, "-c", _PRELUDE_DISK + _WATCHER_SRC, str(dead.pid)], input=(json.dumps(plan) + "\n").encode("ascii"), timeout=60, check=True,
+    subprocess.run([sys.executable, watcher_file(_PRELUDE_DISK + _WATCHER_SRC), str(dead.pid)], input=(json.dumps(plan) + "\n").encode("ascii"), timeout=60, check=True,
                    env=env)
     text = (tmp_path / "audit.log").read_text(encoding="utf-8")
     assert "free disk space overwritten: 1000 bytes" in text and "left unwritten" in text, text

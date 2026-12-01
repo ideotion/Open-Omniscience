@@ -32,6 +32,7 @@ import pytest
 
 from src.database.connect import have_driver
 from src.safety import crypto_erase
+from tests._watcher_script import watcher_file
 
 MiB = 1024 * 1024
 _HOLE = 96 * MiB  # past the reserve, so filling it would cross (e)
@@ -201,7 +202,7 @@ def _watch(tmp_path: Path, plan: dict, prelude: str = "") -> str:
     home = tmp_path / "home" / "jane.doe"
     home.mkdir(parents=True, exist_ok=True)
     env = {**os.environ, "HOME": str(home), "USERPROFILE": str(home)}
-    subprocess.run([sys.executable, "-c", prelude + _WATCHER_SRC, str(dead.pid)], input=(json.dumps(plan) + "\n").encode("ascii"), timeout=120, check=True,
+    subprocess.run([sys.executable, watcher_file(prelude + _WATCHER_SRC), str(dead.pid)], input=(json.dumps(plan) + "\n").encode("ascii"), timeout=120, check=True,
                    env=env)
     return (tmp_path / "audit.log").read_text(encoding="utf-8")
 
