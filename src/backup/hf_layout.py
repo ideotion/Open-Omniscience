@@ -52,15 +52,15 @@ HF_REFUSED_BINARY = "not-a-safe-format"  # a name this list does not know, or co
 HF_REFUSED_NAME = "name"  # a name a system would change (a trailing dot or space, a stream suffix)
 HF_REFUSED_UNREAD = "unread"  # it could not be read to be checked: never placed unchecked
 
-_PICKLE_EXTS = frozenset({".bin", ".pt", ".pth", ".pkl", ".pickle", ".ckpt", ".joblib", ".npy", ".npz", ".th",
-                          ".tar", ".h5", ".keras", ".msgpack", ".onnx", ".model"})
+_PICKLE_EXTS = frozenset({".bin", ".pt", ".pth", ".pkl", ".pickle", ".ckpt", ".joblib", ".npy", ".npz", ".th", ".tar"})
 _CODE_EXTS = frozenset({".py", ".pyc", ".pyo", ".pyd", ".so", ".dll", ".dylib", ".exe", ".sh", ".bat", ".cmd", ".ps1",
                         ".js", ".ipynb"})
-_TEXT_EXTS = frozenset({".txt", ".md", ".jinja", ".yaml", ".yml"})
-_TEXT_NAMES = frozenset({".gitattributes", "license", "notice", "readme", "copying"})
-_JSON_MAX = 512 * 1024 * 1024
+#: YAML is left out: some loaders build objects from tags in it (``!new:``, ``!apply:``).
+_TEXT_EXTS = frozenset({".txt", ".md", ".jinja"})
+_TEXT_NAMES = frozenset({".gitattributes", "license", "notice", "readme", "copying"})  # exactly these names
+_JSON_MAX = 64 * 1024 * 1024  # a real tokenizer.json is tens of MB
 _TEXT_MAX = 64 * 1024 * 1024
-_SAFETENSORS_MAX_HEADER = 100 * 1024 * 1024
+_SAFETENSORS_MAX_HEADER = 64 * 1024 * 1024
 _CHUNK = 1024 * 1024
 
 
@@ -83,16 +83,24 @@ def _utf8_text(data: bytes) -> str | None:
         return None
 
 
+_PICKLE_CALLS = frozenset({"GLOBAL", "STACK_GLOBAL", "REDUCE", "INST", "OBJ", "NEWOBJ", "NEWOBJ_EX", "BUILD", "EXT1", "EXT2",
+                           "EXT4"})
+
+
 def _is_pickle_stream(data: bytes) -> bool:
-    """Whether ``data`` begins with a complete pickle program (read with :mod:`pickletools`, never run). Real text almost
-    never does; a protocol-0 pickle is plain ASCII, so a text name alone would not refuse it."""
+    """Whether ``data`` begins with a complete pickle program that imports or calls something (read with
+    :mod:`pickletools`, never run). A protocol-0 pickle is plain ASCII, so a text name alone would not refuse it; a
+    README that happens to start ``1.`` is a complete pickle too, but one that calls nothing, so it is kept."""
     import io
     import pickletools
 
+    calls = False
     try:
         for op, _arg, _pos in pickletools.genops(io.BytesIO(data)):
+            if op.name in _PICKLE_CALLS:
+                calls = True
             if op.name == "STOP":
-                return True
+                return calls
     except Exception:  # noqa: BLE001 - not a pickle program
         return False
     return False
@@ -111,7 +119,7 @@ def _safetensors_ok(fh, size: int) -> bool:  # noqa: ANN001
         return False
     try:
         header = json.loads(fh.read(n).decode("utf-8"))
-    except (UnicodeDecodeError, ValueError):
+    except (UnicodeDecodeError, ValueError, RecursionError):
         return False
     if not isinstance(header, dict):
         return False
@@ -139,7 +147,7 @@ def hf_file_refusal(path, rel: str) -> str | None:  # noqa: ANN001 - a str or a 
     Kept: ``*.safetensors`` that parse as a whole safetensors file; ``*.gguf`` with GGUF's magic and a known version;
     ``*.json`` that parse as JSON (an index's ``weight_map`` may name only ``*.safetensors`` files, since a loader
     reads every other shard it names with a pickle loader); and UTF-8 text under a text name (``.txt``, ``.md``,
-    ``.jinja``, ``.yaml``, a README or LICENSE, ``.gitattributes``) that is not a pickle program; a ``refs/`` entry
+    ``.jinja``, a file named exactly README, LICENSE, NOTICE or COPYING, ``.gitattributes``) that is not a pickle program; a ``refs/`` entry
     holds a 40-character commit hash and nothing else.
     Everything else is refused, whatever its bytes: pickle-based weights and code by name, and any name not on this
     list."""
@@ -155,8 +163,8 @@ def hf_file_refusal(path, rel: str) -> str | None:  # noqa: ANN001 - a str or a 
         return HF_REFUSED_PICKLE
     if ext in _CODE_EXTS:
         return HF_REFUSED_CODE
-    in_refs = "refs" in parts[:-1]
-    texty = ext in _TEXT_EXTS or base.lower() in _TEXT_NAMES or base.lower().split(".")[0] in _TEXT_NAMES or (in_refs and not ext)
+    in_refs = len(parts) == 4 and parts[2] == "refs"  # hub/models--<repo>/refs/<name>
+    texty = ext in _TEXT_EXTS or base.lower() in _TEXT_NAMES or (in_refs and not ext)
     if ext not in (".safetensors", ".gguf", ".json") and not texty:
         return HF_REFUSED_BINARY
     try:
@@ -177,7 +185,7 @@ def hf_file_refusal(path, rel: str) -> str | None:  # noqa: ANN001 - a str or a 
     if ext == ".json":
         try:
             doc = json.loads(text)
-        except ValueError:
+        except (ValueError, RecursionError):
             return HF_REFUSED_BINARY
         wm = doc.get("weight_map") if isinstance(doc, dict) else None
         if wm is not None:

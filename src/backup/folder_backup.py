@@ -47,7 +47,7 @@ from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 
 from src.backup.bounded_hash import LongerThanListed, sha256_read
-from src.backup.hf_layout import HF_LAYOUT, hf_file_refusal, hf_live_rel, hf_member_allowed
+from src.backup.hf_layout import HF_LAYOUT, HF_REFUSED_BINARY, hf_file_refusal, hf_live_rel, hf_member_allowed
 from src.backup.links import is_link, is_link_stat, link_on_the_way, stays_inside
 from src.backup.manifest_file import read_manifest_json
 from src.backup.regular_file import NotARegularFile, adopt_fd, create_new, open_regular
@@ -972,7 +972,10 @@ def _linked_way(root: Path, root_real: str, it: BackupItem) -> tuple[str, str] |
 def _hf_accept(rel: str, why: list[str | None], tmp: Path) -> str | None:
     """Row 607: the reason code a finished model-cache copy may not take its live name, or ``None`` (also kept in
     ``why[0]``, so the caller names it without reading the exception)."""
-    why[0] = hf_file_refusal(tmp, rel)
+    try:
+        why[0] = hf_file_refusal(tmp, rel)
+    except Exception:  # noqa: BLE001 - a crafted file (JSON nested past the recursion limit) refuses itself, never the restore
+        why[0] = HF_REFUSED_BINARY
     return why[0]
 
 

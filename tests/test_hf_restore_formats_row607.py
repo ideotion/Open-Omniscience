@@ -41,7 +41,7 @@ class _Inert:
 
 
 _PICKLE = pickle.dumps(_Inert(), protocol=2)
-_TEXT_PICKLE = b"(lp0\nI1\naI2\na."  # protocol 0: plain ASCII, a complete pickle program
+_TEXT_PICKLE = b"cbuiltins\nlen\n(S'ab'\ntR."  # protocol 0: plain ASCII, and it imports and calls (here a harmless len)
 _GGUF_PICKLE = b"GGUF" + b"\x00" * 5 + b"0" + _PICKLE  # G is BINFLOAT: it swallows 8 bytes, then the pickle runs
 _ZIP = b"PK\x03\x04" + b"\x00" * 60
 
@@ -63,6 +63,8 @@ KEPT = {
     "LICENSE": b"Apache 2.0\n",
     "chat_template.jinja": b"{{ messages }}\n",
     ".gitattributes": b"*.bin filter=lfs\n",
+    "README-numbered.md": b"1. Install\n2. Run\n",  # a complete pickle program too, but one that calls nothing
+    "notes.txt": b"0.5 is the threshold.\n",
 }
 REFUSED = {
     "pytorch_model.bin": (_PICKLE, H.HF_REFUSED_PICKLE),
@@ -73,7 +75,10 @@ REFUSED = {
     "arr.npz": (_GGUF_PICKLE, H.HF_REFUSED_PICKLE),
     "best.th": (_TEXT_PICKLE, H.HF_REFUSED_PICKLE),
     "checkpoint.pth.tar": (_TEXT_PICKLE, H.HF_REFUSED_PICKLE),
-    "tokenizer.model": (b"\x0a\x05\x00\x01\x02\xff\xfe", H.HF_REFUSED_PICKLE),
+    "tokenizer.model": (b"\x0a\x05\x00\x01\x02\xff\xfe", H.HF_REFUSED_BINARY),  # SentencePiece: not on the list
+    "hyperparams.yaml": (b"x: !new:os.getpid\n", H.HF_REFUSED_BINARY),  # YAML tags can build objects
+    "readme.pyw": (b"print(1)\n", H.HF_REFUSED_BINARY),
+    "LICENSE.cu": (b"int x;\n", H.HF_REFUSED_BINARY),
     "renamed-safetensors.bin": (_safetensors(), H.HF_REFUSED_PICKLE),  # a weight name is refused whatever its bytes
     "training_args.bin": (_TEXT_PICKLE, H.HF_REFUSED_PICKLE),
     "gguf-prefixed.bin": (_GGUF_PICKLE, H.HF_REFUSED_PICKLE),
@@ -89,7 +94,7 @@ REFUSED = {
     "pytorch_model.bin.index.json": (json.dumps({"weight_map": {"w": "weights.txt"}}).encode(), H.HF_REFUSED_PICKLE),
     "shard-00001": (_TEXT_PICKLE, H.HF_REFUSED_BINARY),  # a name this list does not know
     "weights": (_ZIP, H.HF_REFUSED_BINARY),
-    "model.msgpack": (_TEXT_PICKLE, H.HF_REFUSED_PICKLE),
+    "model.msgpack": (_TEXT_PICKLE, H.HF_REFUSED_BINARY),
     "x.pdparams": (_TEXT_PICKLE, H.HF_REFUSED_BINARY),
     "vocab-utf16.txt": ("vocab".encode("utf-16"), H.HF_REFUSED_BINARY),
 }
@@ -127,6 +132,7 @@ def test_the_crafted_files_really_are_pickles():
 
 def test_a_ref_holds_a_commit_hash_and_nothing_else(tmp_path):
     assert _judge(tmp_path, "main", (_HASH + "\n").encode(), folder="refs") is None
+    assert _judge(tmp_path, "main", _HASH.encode(), folder="snapshots/r1/refs") == H.HF_REFUSED_BINARY  # only the repo's refs/
     for bad in (b"r1", b"../../models--other--x/snapshots/abc", _TEXT_PICKLE):
         assert _judge(tmp_path, "main", bad, folder="refs") == H.HF_REFUSED_BINARY
 
@@ -137,6 +143,26 @@ def test_a_safetensors_file_must_parse_whole(tmp_path):
     assert _judge(tmp_path, "a.safetensors", good[:-1]) == H.HF_REFUSED_BINARY  # tensors past the end
     bad_json = struct.pack("<Q", 3) + b"{x}"
     assert _judge(tmp_path, "a.safetensors", bad_json) == H.HF_REFUSED_BINARY
+
+
+def test_json_nested_past_the_recursion_limit_is_refused_not_raised(tmp_path):
+    deep = b"[" * 100_000 + b"]" * 100_000
+    assert _judge(tmp_path, "config.json", deep) == H.HF_REFUSED_BINARY
+    st = struct.pack("<Q", len(deep)) + deep
+    assert _judge(tmp_path, "model.safetensors", st) == H.HF_REFUSED_BINARY
+
+
+def test_a_crafted_file_refuses_itself_and_the_restore_goes_on(tmp_path):
+    staging = tmp_path / "staging"
+    staging.mkdir()
+    (staging / "a").write_bytes(b"[" * 100_000 + b"]" * 100_000)
+    (staging / "b").write_bytes(b"{}")
+    out = place_artifact_file_members(
+        staging, [{"category": "hf_models", "rel": f"hub/{_SNAP}/config.json", "name": "a"},
+                  {"category": "hf_models", "rel": f"hub/{_SNAP}/generation_config.json", "name": "b"}],
+        targets={"hf_models": tmp_path / "cache"}, place_hf=True)
+    assert out["placed"] == 1 and out["refused_format_total"] == 1
+    assert (tmp_path / "cache" / _SNAP / "generation_config.json").read_bytes() == b"{}"
 
 
 def test_a_file_that_cannot_be_read_is_never_placed_unchecked(tmp_path):
