@@ -631,12 +631,14 @@ def test_a_write_not_holding_the_gate_still_waits_for_the_freeze_to_end(data, mo
 
     b = threading.Thread(target=backup, daemon=True)
     b.start()
-    assert held.wait(10)
-    w = threading.Thread(target=writer, daemon=True)
-    w.start()
-    time.sleep(0.5)  # well past the gate holder's bound
-    assert outcome == [], "a write without the gate is held until the freeze ends, never refused"
-    release.set()
+    try:
+        assert held.wait(10)
+        w = threading.Thread(target=writer, daemon=True)
+        w.start()
+        w.join(0.5)  # well past the gate holder's bound
+        assert w.is_alive() and outcome == [], "a write without the gate is held until the freeze ends, never refused"
+    finally:
+        release.set()
+        b.join(10)
     w.join(10)
-    b.join(10)
     assert outcome == ["written"]
