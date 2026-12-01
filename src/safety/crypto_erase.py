@@ -494,7 +494,12 @@ def _masked(paths: list[str], root: Path | None = None) -> list[str]:
         return ["(path withheld)"] * len(paths)
 
 
-def _overwrite(path: Path, *, keyed: bool | Callable[[os.stat_result], bool], refused: bool = False, head_bytes: int | None = None, zeros: bool = False, at: _At | None = None, unverified: str = "key", capped: bool = True) -> bool | None:
+class _NotThePinned(Exception):  # noqa: N818 - a refusal, not an error
+    """Row 602 (R895): the file :func:`_overwrite` opened is not the one ``pin`` names (another file was put at its name since the
+    verdict). Not an ``OSError``, so it reaches the caller, which decides what the store is said to be."""
+
+
+def _overwrite(path: Path, *, keyed: bool | Callable[[os.stat_result], bool], refused: bool = False, head_bytes: int | None = None, zeros: bool = False, at: _At | None = None, unverified: str = "key", capped: bool = True, pin: tuple[int, int] | None = None) -> bool | None:
     """Overwrite ``path`` in place with random data, then fsync. When ``head_bytes``
     is given only that prefix is overwritten (the crypto-erase salt-page case);
     otherwise the whole file is overwritten in bounded chunks (small files only —
@@ -518,7 +523,10 @@ def _overwrite(path: Path, *, keyed: bool | Callable[[os.stat_result], bool], re
     R797 (row 332): a whole rewrite (no ``head_bytes``) writes only the regions that hold data, never a hole, and stops before the
     drive's free space would fall under :data:`_DISK_RESERVE`; a stop is "partially overwritten" (:func:`_note_partial`) and
     returns False, never True. ``capped`` False (key files, and the logs that hold copies of the salt page, R797 (a)) is never
-    held to the reserve. A salt page (``head_bytes``) is written whole, never held to it."""
+    held to the reserve. A salt page (``head_bytes``) is written whole, never held to it.
+
+    Row 602 (R895): with ``pin`` (a ``(st_dev, st_ino)``), the descriptor about to be written must be that very file, by its own
+    ``fstat``; anything else is closed unwritten and :class:`_NotThePinned` is raised."""
     flags = os.O_RDWR | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOCTTY", 0) | getattr(os, "O_BINARY", 0)
     linked: os.stat_result | None = None  # a file with another name about to be written: noted as written only once it is (Opus read)
     try:
@@ -535,6 +543,9 @@ def _overwrite(path: Path, *, keyed: bool | Callable[[os.stat_result], bool], re
         except OSError:
             os.close(fd)
             raise
+        if pin is not None and (st.st_dev, st.st_ino) != tuple(pin):
+            os.close(fd)
+            raise _NotThePinned  # row 602 (R895): never a byte into a file the verdict did not judge
         if st.st_nlink != 1:  # row 380 (R810 (4)): a link count that cannot be read (0) counts as more than one
             if callable(keyed):
                 # R841 (row 438 / R810 (3)): a key file with another name is written only when verified, through this descriptor's
@@ -4091,6 +4102,20 @@ def _quick_crypto_erase(*, data_dir: Path | None, generation: int, missed: list[
     dbs = [_real(db) for db in (main_db, paths["custody_db"], *paths.get("lane_dbs", ())) if db is not None]
     if drive_absent:
         dbs = [db for db in dbs if not _under(db, base)]  # R809: a store reached through a link into the absent drive is not touched
+    head_ok: dict[Path, bool] = {}
+    # Row 602 (R895): the encrypted verdict was taken on the pinned file (main_pin); its page 1 is written through a descriptor that
+    # is that very file, by its own fstat, and first of all, as pass 1 would. Another file at the name since the verdict (a rename
+    # over it) is never given only its first page: the store's state is then not established (None), so the file at the name takes
+    # the plaintext path below, which finds it is not the pinned one and leaves it to the full overwrite of any other file.
+    page1_pin = (main_pin[0], main_pin[1]) if isinstance(main_pin, tuple) else None
+    pinned_main = _real(main_db) if encrypted is True and main_db is not None and page1_pin is not None else None
+    if pinned_main is not None and pinned_main in dbs and _present(pinned_main, _unreached):
+        try:
+            head_ok[pinned_main] = bool(_overwrite(pinned_main, keyed=True, head_bytes=_SQLCIPHER_PAGE1, pin=page1_pin))
+        except _NotThePinned:
+            _LOG.warning("CRYPTO-ERASE: the main database at its name was not the file judged encrypted; it is overwritten in full")
+            encrypted = None
+            pinned_main = None
     # R815 / R817: a main database KNOWN to be plaintext, in the data folder or outside it, has no salt to lose: it leaves the
     # passes below. Its identity is read now, before anything of it is opened (R802/R805); in pass 3's place each of its files is
     # opened no-follow, kept and unlinked (:func:`_open_and_unlink_plain`), and its contents are rewritten in full through the kept
@@ -4102,13 +4127,12 @@ def _quick_crypto_erase(*, data_dir: Path | None, generation: int, missed: list[
     plain_rec: dict | None = None
     plain_took = False  # whether the plaintext path took the record beside its store (through the pinned folder)
     record_state: str | None = None  # R828 (2): what became of the app's at-rest record (None: no place to look for it)
-    head_ok: dict[Path, bool] = {}
     # The -shm head is written with ZEROS, never random bytes: it holds no page data, and a connection that rolls back
     # after the erase reads its frame count from that header and grows the mapped file toward it -- a random count grew
     # it toward 32 GiB in the security read; a zeroed header reads as "rebuild from the log", which is already noise.
     # Page 1 of every store first; each -shm head after the record (the coordinator's order for R828 (2), security reads row 400).
     for db in dbs:
-        if db not in plain_parts and _present(db, _unreached):
+        if db not in plain_parts and db not in head_ok and _present(db, _unreached):
             head_ok[db] = bool(_overwrite(db, keyed=True, head_bytes=_SQLCIPHER_PAGE1))
     # R826: the split corpus's segments, page 1 first, in the same pass, through the folder's handle (their logs after the record).
     _on_drive = not (drive_absent or _off_drive())
@@ -4246,6 +4270,9 @@ def _quick_crypto_erase(*, data_dir: Path | None, generation: int, missed: list[
     salt_gone: set[tuple[int, int]] = set()
     for db in dbs if encrypted is True else []:
         if not head_ok.get(db):
+            continue
+        if db == pinned_main and page1_pin is not None:
+            salt_gone.add(page1_pin)  # row 602: the file whose page 1 was written, never whatever is at the name now
             continue
         with contextlib.suppress(OSError):
             st = os.stat(db)  # the file, also where the database is configured through a link
