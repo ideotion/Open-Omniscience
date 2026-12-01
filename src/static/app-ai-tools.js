@@ -2072,10 +2072,18 @@
             `${esc(busy ? t("Starting…") : t("Download"))}</button>` +
             (m.installed === null
               ? ` <span class="hint">${esc(t("already present? — could not read"))}</span>` : "");
+        // Row 612 (R903(2)): on the disk, but files it needs are not (a restore left them out, or a shard its index
+        // names is missing). Never "Downloaded"; the Download button above stays, and the files are named.
+        const gap = Array.isArray(m.incomplete_files) ? m.incomplete_files : [];
+        const gapNames = gap.slice(0, 5).map((g) => String((g && g.file) || "")).join(", ") + (gap.length > 5 ? ", …" : "");
+        const gapLine = gap.length
+          ? ` <span class="pill warn">${esc(t("Incomplete"))}</span>` +
+            `<div class="hint">${esc(_tf("{n} of its files are not on this computer ({files}): a restore left them out or they are missing. Download it again to complete it.", {n: gap.length, files: gapNames}))}</div>`
+          : "";
         return `<div class="row" id="${esc(id)}" style="gap:10px;align-items:flex-start;margin:8px 0;` +
           `padding:8px;border:1px solid var(--line);border-radius:8px">` +
           `<span style="flex:1"><b>${esc(m.label)}</b>` +
-          `${m.is_default ? ` <span class="pill">${esc(t("default"))}</span>` : ""}${only}` +
+          `${m.is_default ? ` <span class="pill">${esc(t("default"))}</span>` : ""}${only}${gapLine}` +
           `<div class="hint"><code>${esc(m.artifact)}</code>${bits ? " · " + bits : ""}</div>` +
           (m.summary ? `<div class="hint">${esc(m.summary)}</div>` : "") + `</span>` +
           `<span style="flex:0 0 auto;white-space:nowrap">${action}</span></div>`;

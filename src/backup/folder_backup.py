@@ -48,11 +48,15 @@ from pathlib import Path, PurePosixPath
 
 from src.backup.bounded_hash import LongerThanListed, sha256_read
 from src.backup.hf_layout import (
+    HF_CORRUPT,
     HF_LAYOUT,
     HF_REFUSED_BINARY,
+    HF_REFUSED_NAME,
+    HF_REFUSED_UNREAD,
     hf_file_refusal,
     hf_live_rel,
     hf_member_allowed,
+    record_hf_left_out,
 )
 from src.backup.links import is_link, is_link_stat, link_on_the_way, stays_inside
 from src.backup.manifest_file import read_manifest_json
@@ -810,6 +814,7 @@ def place_artifact_file_members(
     hf_not_chosen = 0  # R787
     refused_format = 0  # row 607: model-cache files in a format a restore does not place
     refused_targets: dict[str, str] = {}
+    hf_left: list[tuple[str, str]] = []  # row 612: as in restore_folder_backup
     for fm in file_members:
         if should_stop is not None and should_stop():
             stopped = True
@@ -893,6 +898,7 @@ def place_artifact_file_members(
         except RefusedFormat:
             refused_format += 1
             refused.append({"category": category, "rel": rel, "why": f"model file format: {fmt_why[0]}"})
+            hf_left.append((rel, str(fmt_why[0])))
             continue
         except OSError as exc:
             # R787 reads: a NAME this system cannot hold (too long, or a file where the artifact needs a
@@ -900,14 +906,18 @@ def place_artifact_file_members(
             if exc.errno not in _NAME_ERRNOS:
                 raise
             refused.append({"category": category, "rel": rel, "why": "a name that cannot be used here"})
+            if category == "hf_models":
+                hf_left.append((rel, HF_REFUSED_NAME))
             continue
         if not copied:
             stopped = True
             break
         placed += 1
         placed_bytes += src_path.stat().st_size
+    hf_record_failed = _record_hf_left(tgt, hf_left)
     return {
         "placed": placed,
+        "hf_record_failed": hf_record_failed,  # row 612
         "placed_bytes": placed_bytes,
         "skipped": skipped,
         "refused": refused[:_PROBLEM_CAP],
@@ -983,6 +993,26 @@ def _hf_accept(rel: str, why: list[str | None], tmp: Path) -> str | None:
     except Exception:  # noqa: BLE001 - a crafted file (JSON nested past the recursion limit) refuses itself, never the restore
         why[0] = HF_REFUSED_BINARY
     return why[0]
+
+
+def _record_hf_left(tgt: dict[str, Path], hf_left: list[tuple[str, str]]) -> int:
+    """Row 612 (R903): write each model's record of the files this restore left out (see
+    :func:`~src.backup.hf_layout.record_hf_left_out`). A record that cannot be written is logged and counted; the
+    restore result lists those files either way."""
+    import logging
+
+    root = tgt.get("hf_models")
+    if not hf_left or root is None:
+        return 0
+    try:
+        failed = record_hf_left_out(root, hf_left)
+    except Exception as exc:  # noqa: BLE001 - the restore itself is done; say so rather than fail it now
+        log_failure(logging.getLogger(__name__), "model cache record: not written", exc, level=logging.WARNING)
+        return 1
+    if failed:
+        log_failure(logging.getLogger(__name__), "model cache record: not written", OSError(f"{failed} model folder(s)"),
+                    level=logging.WARNING)
+    return failed
 
 
 class RefusedFormat(Exception):
@@ -1441,6 +1471,9 @@ def restore_folder_backup(
 
     unverifiable = 0
     stopped = False
+    # Row 612 (R903): model-cache files that were meant to come back and did not, recorded in each model's folder so
+    # the cache check never calls that model complete.
+    hf_left: list[tuple[str, str]] = []
     for cat in _CATEGORIES:
         if cat not in cats:
             continue
@@ -1574,14 +1607,19 @@ def restore_folder_backup(
                 refused_format_total += 1
                 if len(refused_format) < _PROBLEM_CAP:
                     refused_format.append({"category": cat, "rel": _shown(rel.as_posix()), "why": str(fmt_why[0])})
+                hf_left.append((rel.as_posix(), str(fmt_why[0])))
                 continue
             except SourceChanged:
                 refused_symlinks += 1  # swapped for something else after it was looked at: not read
+                if cat == "hf_models":
+                    hf_left.append((rel.as_posix(), HF_REFUSED_UNREAD))
                 continue
             except SourceUnreadable as exc:
                 # R778: this one file could not be read. Nothing of it reached the live folder (the
                 # temp is gone, the live name never appeared), so a later run restores exactly it.
                 _unread(cat, rel.as_posix(), UNREAD_WHY.get(type(exc), "read-failed"))
+                if cat == "hf_models":
+                    hf_left.append((rel.as_posix(), HF_REFUSED_UNREAD))
                 continue
             if not done:
                 stopped = True
@@ -1591,6 +1629,8 @@ def restore_folder_backup(
                 corrupt_total += 1
                 if len(corrupt) < _PROBLEM_CAP:
                     corrupt.append({"category": cat, "rel": _shown(rel.as_posix())})
+                if cat == "hf_models":
+                    hf_left.append((rel.as_posix(), HF_CORRUPT))
                 continue
             if want is None:
                 unverifiable += 1  # an unlisted file has no recorded checksum either, so it counts here too
@@ -1601,8 +1641,11 @@ def restore_folder_backup(
                 progress_cb({"restored": restored, "skipped": skipped})
         if stopped:
             break
+    hf_record_failed = _record_hf_left(tgt, hf_left)
     return {
         "src": str(src),
+        # Row 612: models whose folder could not be told which files are missing (each logged).
+        "hf_record_failed": hf_record_failed,
         "restored": restored,
         "skipped": skipped,
         "refused_symlinks": refused_symlinks,

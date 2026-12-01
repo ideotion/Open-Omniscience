@@ -3697,8 +3697,11 @@ def model_cache_state(model: str) -> dict:
     if (legacy := legacy_hf_home()) is not None:
         candidates.append(("legacy", legacy / "hub" / repo))
 
+    from src.backup.hf_layout import hf_revision_gaps
+
     unreadable = False
     partial: tuple[str, Path] | None = None
+    lacking: tuple[str, Path, list[dict]] | None = None  # row 612: a config, but files it needs are not there
     for where, root in candidates:
         snaps = root / "snapshots"
         try:
@@ -3706,15 +3709,20 @@ def model_cache_state(model: str) -> dict:
             # is_file() FOLLOWS symlinks, and a snapshot entry is a symlink into blobs/ --
             # so an aborted fetch that left the link but not the blob reads as absent here,
             # which is what we want.
-            loadable = any(
-                any((rev / name).is_file() for name in _LOADER_CONFIG_FILES) for rev in revisions
-            )
+            with_config = [rev for rev in revisions if any((rev / name).is_file() for name in _LOADER_CONFIG_FILES)]
+            # Row 612 (R903(2)): a revision is loadable only when nothing it needs is missing -- no file a restore left
+            # out (the restore's record in the model's folder) and no shard its own index names. A model with such a
+            # gap is never called cached or ready; it reads as incomplete, with the files and why.
+            gaps = {rev: hf_revision_gaps(root, rev) for rev in with_config}
+            loadable = any(not g for g in gaps.values())
             populated = any(any(rev.iterdir()) for rev in revisions)
         except OSError:
             unreadable = True
             continue
         if not loadable:
-            if populated and partial is None:
+            if with_config and lacking is None:
+                lacking = (where, root, min(gaps.values(), key=len))
+            elif populated and partial is None:
                 partial = (where, root)
             continue
         try:
@@ -3737,6 +3745,27 @@ def model_cache_state(model: str) -> dict:
             # everyone who downloaded before pinning, which is the recorded hazard of
             # letting a new floor override a value the field has already served.
             **_cached_revision_facts(model, revisions),
+        }
+
+    if lacking is not None:
+        where, root, gap = lacking
+        try:
+            size = sum(f.stat().st_size for f in root.rglob("*") if f.is_file())
+        except OSError:
+            size = None
+        shown = ", ".join(g["file"] for g in gap[:5]) + (f" and {len(gap) - 5} more" if len(gap) > 5 else "")
+        return {
+            "cached": False,
+            "path": str(root),
+            "bytes": size,
+            "location": where,
+            "expected": str(expected),
+            "incomplete": (
+                f"the model is on the disk but {len(gap)} of its files are not ({shown}): a restore left them out or "
+                "they are missing. Download it again to complete it."
+            ),
+            # Row 612: the same fact for the page to say in the reader's language, file by file with its reason code.
+            "incomplete_files": gap,
         }
 
     if partial is not None:
