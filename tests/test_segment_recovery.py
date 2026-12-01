@@ -623,7 +623,10 @@ def test_a_crash_between_the_check_and_the_removal_leaves_a_copy_the_erase_destr
         assert _read_at(keep, PAGE, 0) != page_one, "the copy's page 1 is destroyed"
     finally:
         os.close(keep)
-    assert report["corpus_segments"]["recovery_copies"] == 1, report["corpus_segments"]
+    if os.name == "posix":
+        assert report["corpus_segments"]["recovery_copies"] == 1, report["corpus_segments"]
+    # On Windows the erase's steps 5b and 6 rewrite the recovery folder's every byte by path (#2443) and the segment sweep
+    # that counts copies is POSIX-only, so the copy is destroyed (page 1 above) but not counted; that count is row 580.
     assert not folder.exists()
 
 
