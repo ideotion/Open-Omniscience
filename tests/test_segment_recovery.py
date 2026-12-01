@@ -25,6 +25,16 @@ data, shared, _no_writer_left = _w.data, _w.shared, _w._no_writer_left
 _PW, _row, posix_only, sqlcipher_only = _w._PW, _w._row, _w.posix_only, _w.sqlcipher_only
 
 PAGE = segment_open.SEGMENT_PAGE_SIZE
+_REAL_MODE = segment_open._recovery_mode
+
+
+@pytest.fixture(autouse=True, params=["fd", "path"])
+def recovery_mode(request, monkeypatch):
+    """Row 470: every test runs with the folder held by a descriptor (POSIX) and again reached BY PATH, its identity checked
+    before each step, as Windows does (R855 (3)). On Windows itself the path is the one there is."""
+    if request.param == "path":
+        monkeypatch.setattr(segment_open, "_recovery_mode", lambda: "path")
+    return request.param
 
 
 @pytest.fixture(autouse=True)
@@ -482,28 +492,17 @@ def test_a_copy_is_never_made_on_another_filesystem(data, shared, tmp_path, monk
     p = _hot_journal(data, tmp_path)
     _tear(p, 100)
     before = _files(p.parent)
-    real_fstat = os.fstat
-    folder_ino = []
-
-    def other_device(fd):
-        st = real_fstat(fd)
-        if stat.S_ISDIR(st.st_mode) and folder_ino and st.st_ino == folder_ino[0]:
-            return os.stat_result((st.st_mode, st.st_ino, st.st_dev + 1) + tuple(st)[3:])
-        return st
-
     real_open_folder = segment_open._open_recovery_folder
 
     def open_folder(create):
-        fd = real_open_folder(create)
-        if fd is not None:
-            folder_ino.append(real_fstat(fd).st_ino)
-        return fd
+        d = real_open_folder(create)
+        if d is not None:  # the folder as found reports another device than the segment's
+            d.ident = (d.ident[0] + 1, d.ident[1])
+        return d
 
     monkeypatch.setattr(segment_open, "_open_recovery_folder", open_folder)
-    scope_os(monkeypatch, segment_open, fstat=other_device)
     with pytest.raises(segment_open.SegmentUnavailable):
         segment_open.open_segment(_row(shared, 1))
-    scope_os(monkeypatch, segment_open, fstat=real_fstat)
     assert _files(p.parent) == before and not segment_open.recovery_folder().exists()
 
 
@@ -566,7 +565,9 @@ def test_where_no_copy_can_be_made_the_reason_says_so_and_the_file_is_untouched(
     p = _hot_journal(data, tmp_path)
     _tear(p, 100)
     before = _files(p.parent)
-    scope_os(monkeypatch, segment_open, supports_dir_fd=set())  # what Windows reports
+    scope_os(monkeypatch, segment_open, supports_dir_fd=set())  # no descriptor-relative calls,
+    monkeypatch.setattr(segment_open, "_RECOVERY_BY_PATH", False)  # and not Windows: no copy can be made
+    monkeypatch.setattr(segment_open, "_recovery_mode", _REAL_MODE)  # the real answer for this system, whatever the mode
     with pytest.raises(segment_open.SegmentUnavailable) as e:
         segment_open.open_segment(_row(shared, 1))
     monkeypatch.undo()
@@ -602,3 +603,91 @@ def test_the_key_never_reaches_a_log_an_exception_or_a_traceback(data, shared, t
     seen.extend(str(r.exc_info) for r in caplog.records if r.exc_info)
     assert seen, "something was logged or raised"
     assert not any(planted in text for text in seen)
+
+
+# --- row 470: the recovery on Windows, by path ---------------------------------------------------------------------------
+
+
+def test_the_recovery_mode_is_by_descriptor_on_posix_by_path_on_windows_and_none_elsewhere(monkeypatch):
+    monkeypatch.setattr(segment_open, "_recovery_mode", _REAL_MODE)
+    if os.name == "posix":
+        assert segment_open._recovery_mode() == "fd"
+    scope_os(monkeypatch, segment_open, supports_dir_fd=set(), name="nt")
+    monkeypatch.setattr(segment_open, "_RECOVERY_BY_PATH", True)
+    assert segment_open._recovery_mode() == "path"
+    monkeypatch.setattr(segment_open, "_RECOVERY_BY_PATH", False)
+    assert segment_open._recovery_mode() is None
+    with pytest.raises(OSError):
+        segment_open._open_recovery_folder(create=True)  # nothing is made where no copy can be
+    if os.name == "nt":
+        monkeypatch.undo()
+        assert segment_open._recovery_mode() == "path"
+
+
+def test_a_junction_or_a_link_is_never_a_folder_or_a_file_here():
+    """On Windows ``lstat`` reports a junction as a folder with the reparse-point attribute: never taken as the folder, and a
+    file with that attribute is never taken as a copy."""
+    from types import SimpleNamespace
+
+    reparse = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)
+    folder = SimpleNamespace(st_mode=stat.S_IFDIR | 0o700, st_file_attributes=0)
+    assert segment_open._plain_dir(folder)
+    assert not segment_open._plain_dir(SimpleNamespace(st_mode=stat.S_IFDIR | 0o700, st_file_attributes=reparse))
+    assert not segment_open._plain_dir(SimpleNamespace(st_mode=stat.S_IFLNK | 0o700, st_file_attributes=0))
+    f = {"st_mode": stat.S_IFREG | 0o600, "st_nlink": 1}
+    assert segment_open._plain_file(SimpleNamespace(**f, st_file_attributes=0))
+    assert not segment_open._plain_file(SimpleNamespace(**f, st_file_attributes=reparse))
+    assert not segment_open._plain_file(SimpleNamespace(**{**f, "st_nlink": 2}, st_file_attributes=0))
+
+
+@posix_only
+def test_by_path_a_folder_swapped_for_a_link_is_never_written_into(data, shared, tmp_path, monkeypatch, recovery_mode):
+    """Row 470: reached by path, the folder's identity is checked again before each step; swapped for a link to another
+    folder after it was found, nothing is written into the link's target and the real file and its journal are untouched."""
+    if recovery_mode != "path":
+        pytest.skip("the descriptor holds the folder itself: a swap of the name is never followed")
+    segment_write.open_writer(shared).close()
+    p = _hot_journal(data, tmp_path)
+    _tear(p, 100)
+    before = _files(p.parent)
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    real_copy = segment_open._copy_through
+
+    def swap_then_copy(src_fd, d, name, size):
+        folder = segment_open.recovery_folder()
+        if folder.is_dir() and not folder.is_symlink():
+            os.rmdir(folder)
+            os.symlink(elsewhere, folder)
+        return real_copy(src_fd, d, name, size)
+
+    monkeypatch.setattr(segment_open, "_copy_through", swap_then_copy)
+    with pytest.raises(segment_open.SegmentUnavailable):
+        segment_open.open_segment(_row(shared, 1))
+    assert list(elsewhere.iterdir()) == [], "nothing written through the swapped name"
+    assert _files(p.parent) == before
+    segment_open.close_all()
+
+
+@pytest.mark.skipif(os.name != "nt", reason="the Windows recovery itself (row 470)")
+def test_on_windows_a_torn_page_one_beside_a_hot_journal_is_recovered_through_a_copy(data, shared, tmp_path):
+    assert _REAL_MODE() == "path"
+    segment_write.open_writer(shared).close()
+    next_id = _committed_next_id(shared)
+    p = _hot_journal(data, tmp_path)
+    _tear(p, 100)
+    got = segment_open.open_segment(_row(shared, 1))
+    try:
+        assert sg.segment_counters(got)[1] == next_id, "the committed state, not the crashed write"
+    finally:
+        got.close()
+    assert not Path(f"{p}-journal").exists()
+    assert not segment_open.recovery_folder().exists(), "the copy and its folder are gone after a success"
+    segment_open.close_all()
+
+
+@pytest.mark.skipif(os.name != "nt", reason="the Windows sweep itself (row 470)")
+def test_on_windows_a_leftover_copy_is_removed_at_unlock_and_foreign_names_are_left(data, shared):
+    _plant_leftover(data)
+    assert segment_open.sweep_recovery_leftovers() == 2
+    assert sorted(x.name for x in segment_open.recovery_folder().iterdir()) == ["notes.txt"]
