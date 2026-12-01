@@ -104,6 +104,7 @@ def _kept(data: Path) -> dict[str, _Kept]:
 
 def _assert_rewritten_whole(name: str, kept: _Kept) -> None:
     after = kept.read()
+    assert len(after) == len(kept.before), (name, "rewritten in place, never truncated: a short read would prove nothing")
     for mark in _PLAIN_MARKS:
         assert mark not in after, (name, mark)
     pages = [i for i in range(0, len(after), 4096) if after[i:i + 4096] == kept.before[i:i + 4096] and any(after[i:i + 4096])]
@@ -155,7 +156,7 @@ def test_the_uninstall_at_every_crash_point(tmp_path, point):
         for k in kept.values():
             k.close()
     assert not data.exists(), "the record (and the pins in it), the leftovers and the folder all go"
-    assert _HEX not in log, "never a file name in the audit log"
+    assert _HEX not in log, "no file name in the audit log when nothing stops short (a reserve stop names the file by role, R734)"
 
 
 @posix_only

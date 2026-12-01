@@ -2570,10 +2570,11 @@ def _corpus_open(base: Path, generation: int, named_by: list[bytes] | None = Non
 
 
 def _leftover_match(name: str) -> tuple[str, str] | None:
-    """Row 537 (R871/R872): ``(segment, kind)`` when ``name`` is a file a segment's rewrite leaves beside it in the corpus folder,
+    """Row 537 (R871/R872): ``(kind, segment)`` when ``name`` is a file a segment's rewrite leaves beside it in the corpus folder,
     by the one definition of those names (``segment_open.LEFTOVER_PATTERNS``): ``("rewrite", "seg-<n>")`` for a rewrite in
-    progress (ciphertext, or its rollback journal) and ``("retired", "seg-<n>")`` for a retired segment (possibly PLAINTEXT, possibly
-    partly overwritten already); else None."""
+    progress or its rollback journal, and ``("retired", "seg-<n>")`` for a retired segment, possibly partly overwritten already;
+    else None. Either may hold PLAINTEXT pages (a retired segment of an encrypt, a rewrite of a decrypt), so neither is ever
+    head-only: each is rewritten whole."""
     from src.database.segment_open import LEFTOVER_PATTERNS, REWRITE_RE
 
     for rx in LEFTOVER_PATTERNS:
