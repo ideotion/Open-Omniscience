@@ -1551,10 +1551,13 @@ def frozen_files(*, timeout: float | None = None):
     waiting here may hold it). Holds from several threads count.
 
     Row 576: the wait for running writes is bounded by ``timeout`` seconds (:data:`FREEZE_WAIT_S` when None); past it the
-    freeze is given up, new writes go on, and :class:`FreezeTimedOut` is raised, so a caller holding a gate never hangs."""
+    freeze is given up (new writes go on unless another freeze is held), and :class:`FreezeTimedOut` is raised, so a caller
+    holding a gate never hangs."""
     me = threading.get_ident()
     added = False
     limit = FREEZE_WAIT_S if timeout is None else float(timeout)
+    if not 0 <= limit <= threading.TIMEOUT_MAX:  # also refuses NaN and infinity, which Condition.wait cannot take
+        raise ValueError(f"the freeze's wait must be a finite number of seconds, not {timeout!r}")
     try:
         if getattr(_IN_SECTION, "depth", 0):
             raise SegmentError("a segment write is running on this thread; the files cannot be frozen inside it")

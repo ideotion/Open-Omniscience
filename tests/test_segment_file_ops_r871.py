@@ -539,8 +539,12 @@ def test_a_freeze_waits_a_bounded_time_and_never_holds_a_gate_forever(data, monk
 
 
 def test_a_freeze_bound_can_be_given_and_a_short_write_still_freezes(data):
-    """Row 576: a write that ends within the bound is waited for, as before; the default bound is finite."""
+    """Row 576: a write that ends within the bound is waited for, as before; one that does not makes the freeze give up;
+    the default bound is finite and a bound that is not a finite number of seconds is refused."""
     assert 0 < segment_open.FREEZE_WAIT_S < 3600
+    for bad in (float("inf"), float("nan"), -1):
+        with pytest.raises(ValueError), segment_open.frozen_files(timeout=bad):
+            pass
     started, release = threading.Event(), threading.Event()
 
     def write():
@@ -550,19 +554,20 @@ def test_a_freeze_bound_can_be_given_and_a_short_write_still_freezes(data):
 
     w = threading.Thread(target=write)
     w.start()
-    started.wait(10)
+    assert started.wait(10)
     threading.Timer(0.2, release.set).start()
     with segment_open.frozen_files(timeout=5):
-        pass
+        assert release.is_set(), "the freeze was taken only after the write ended"
     w.join(10)
-    with pytest.raises(segment_open.FreezeTimedOut):
-        release.clear()
-        w = threading.Thread(target=write)
-        w.start()
-        started.wait(10)
-        try:
-            with segment_open.frozen_files(timeout=0.2):
-                pass
-        finally:
-            release.set()
-            w.join(10)
+
+    started.clear()
+    release.clear()
+    w = threading.Thread(target=write)
+    w.start()
+    assert started.wait(10)
+    try:
+        with pytest.raises(segment_open.FreezeTimedOut), segment_open.frozen_files(timeout=0.2):
+            pass
+    finally:
+        release.set()
+        w.join(10)
