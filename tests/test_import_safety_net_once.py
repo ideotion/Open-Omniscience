@@ -289,7 +289,7 @@ def test_the_hash_taken_beside_the_copy_is_of_every_byte_in_order(tmp_path):
     src = tmp_path / "src.bin"
     src.write_bytes(body)
     digest = hashlib.sha256()
-    fd = os.open(src, os.O_RDONLY)
+    fd = os.open(src, os.O_RDONLY | getattr(os, "O_BINARY", 0))  # binary (row 588): a text-mode read stops at 0x1A on Windows
     try:
         C._copy_fd(src, fd, tmp_path / "dst.bin", chunk=4096, use_sendfile=True, digest=digest)
     finally:

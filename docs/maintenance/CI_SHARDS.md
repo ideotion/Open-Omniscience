@@ -73,6 +73,18 @@ runs too). From the six reports of ONE run in which all six legs finished (a leg
 writes the Windows table (start the file as a copy of `configs/ci_shard_costs.json` with `"shards": 6`, since `costs` keeps the table's other fields). Where the artifacts cannot be downloaded (their address is a storage host, not the API), each leg also prints the same costs to its log as one JSON line between `windows-costs-shard-N begin` and `end`; merge the six lines' `costs` into the table instead. The
 Windows plan step then reads it with `--table`, and the cap comes back down to what the new legs measure. **Built (row 251)** from run 44876431425 (all six legs green, head 96cc85e40): 1,034 modules, 17,337 s in all. On the Linux table the six legs' measured sums were 3,656 / 3,000 / 1,679 / 2,627 / 2,814 / 3,561 s; on this table each predicted leg is about 2,890 s. The cap stays at 120 minutes until a run on this table measures the legs. `tests/test_ci_shards.py` pins the upload and the cap.
 
+## Proving a PR's own tests on Windows (row 588)
+
+While the six legs carry failures from before any open PR (row 586), a shard can stop before it reaches a PR's new test: in December 2026 shard 4
+died at about a quarter of its files, a cascade of errors that filled the runner's disk. So a dispatch can name the files to run instead:
+
+    gh api -X POST repos/ideotion/open-omniscience/actions/workflows/ci.yml/dispatches -f ref=<branch> -f 'inputs[windows_files]=tests/test_x.py tests/test_y.py::test_z'
+
+The `windows-files` job then runs only those files, in one windows-latest process, and is skipped on every other run. The input reaches the shell as an
+environment variable and is never evaluated; every word must be an existing `tests/**/test_*.py`, optionally with a `::` node id, or the job stops
+before pytest. Leave `windows` false to skip the six legs. The dispatch still runs the rest of the full line (Linux and macOS), and it
+shares the branch's concurrency group, so a push to the branch while it runs cancels it: dispatch again on the new head.
+
 ## Changing the number of shards
 
 `shards` in the table, `shard: [1, 2, 3]` in both matrices, `/3` in both plan steps and in the leg names must all change together; `tests/test_ci_shards.py`

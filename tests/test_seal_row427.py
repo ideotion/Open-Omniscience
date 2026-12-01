@@ -44,7 +44,12 @@ def _db(path: Path, n: int = 200, page_size: int = 4096) -> Path:
 @pytest.mark.parametrize("source_page", [1024, 4096, 16384, 65536])
 def test_the_sealed_copy_is_written_at_16_kib_whatever_the_source_page(tmp_path, source_page):
     p = _db(tmp_path / "s.db", page_size=source_page)
-    expected = sqlite3.connect(p).execute("SELECT hash, content FROM articles ORDER BY id").fetchall()
+    # Closed before the seal (row 588): an open connection holds the file on Windows, which then refuses the rename.
+    src = sqlite3.connect(p)
+    try:
+        expected = src.execute("SELECT hash, content FROM articles ORDER BY id").fetchall()
+    finally:
+        src.close()
     staged_key.seal_plaintext(p)
     try:
         assert staged_key.key_for(p).page_size == staged_key.SEAL_PAGE_SIZE == 16384

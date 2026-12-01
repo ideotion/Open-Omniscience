@@ -1,0 +1,2 @@
+date,area,item,status,refs,key_paths,summary
+2026-12-01,segments,Row 470: a torn segment is recovered on Windows too,shipped,PR #2524,src/database/segment_open.py;tests/test_segment_recovery.py,"R855 (3): the stage 4d recovery copy reaches corpus/recovery by path on Windows, its identity (device, file index) checked again before each step; links, junctions and reparse points are never the folder or a copy; the R854 checks, rollback, removal and unlock sweep are unchanged. Recovery tests run in both modes; a folder swapped for a link mid-recovery is never written into."

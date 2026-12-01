@@ -37,6 +37,7 @@ from src.database.connect import (
     set_passphrase,
 )
 from src.safety import crypto_erase
+from tests._watcher_script import watcher_file
 from tests.os_scope import scope_os
 
 sqlcipher_only = pytest.mark.skipif(not have_driver(), reason="sqlcipher3 not installed")
@@ -451,7 +452,7 @@ def test_uninstall_watcher_embedded_crypto_erase(tmp_path):
     }
 
     subprocess.run(
-        [sys.executable, "-c", _WATCHER_SRC, str(dead.pid), json.dumps(plan)],
+        [sys.executable, watcher_file(_WATCHER_SRC), str(dead.pid)], input=(json.dumps(plan) + "\n").encode("ascii"),
         check=True,
         timeout=60,
     )
@@ -478,7 +479,7 @@ def test_uninstall_watcher_overwrites_the_whole_write_ahead_log(tmp_path):
     kept = _Kept(wal)
     plan = {"files": [], "venv": None, "app_folder": None, "wipe_data_dir": str(data), "audit_log": str(tmp_path / "a.log")}
 
-    subprocess.run([sys.executable, "-c", _WATCHER_SRC, str(dead.pid), json.dumps(plan)], check=True, timeout=60)
+    subprocess.run([sys.executable, watcher_file(_WATCHER_SRC), str(dead.pid)], input=(json.dumps(plan) + "\n").encode("ascii"), check=True, timeout=60)
 
     assert salt not in kept.read_bytes()
 
@@ -896,7 +897,7 @@ def _run_watcher(plan):
 
     dead = subprocess.Popen([sys.executable, "-c", "pass"])
     dead.wait()
-    subprocess.run([sys.executable, "-c", _WATCHER_SRC, str(dead.pid), json.dumps(plan)], check=True, timeout=60)
+    subprocess.run([sys.executable, watcher_file(_WATCHER_SRC), str(dead.pid)], input=(json.dumps(plan) + "\n").encode("ascii"), check=True, timeout=60)
 
 
 def test_the_watcher_keeps_a_lane_database_header_only(tmp_path):
@@ -959,18 +960,16 @@ def test_the_watcher_in_a_folder_the_app_does_not_own_wipes_only_the_app_s_files
     assert "a folder it does not own (home)" in log and "thesis.odt" not in log
 
 
-def test_the_uninstall_plan_reads_the_scope_and_hands_the_watcher_the_app_s_names(tmp_path, monkeypatch):
+def test_the_uninstall_plan_reads_the_scope_and_hands_the_watcher_the_app_s_names(tmp_path, monkeypatch, watcher_popen):
     from src.safety import uninstall
 
     monkeypatch.setenv("OO_DATA_DIR", str(tmp_path))
     monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path))
     plan = uninstall.plan_uninstall(tmp_path / "src", wipe_data=True)
     assert plan["data_scope"]["broad"] is True and plan["data_scope"]["reason"] == "home"
-    spawned = {}
-    monkeypatch.setattr(uninstall.subprocess, "Popen", lambda argv, **_k: spawned.setdefault("payload", json.loads(argv[-1])))
     uninstall._default_spawn({**plan, "venv": None}, 1)
-    assert "open_omniscience.db" in spawned["payload"]["app_only"]["names"]
-    assert set(spawned["payload"]["enc_names"]) >= {"wiki.db", "law.db", "osm.db"}
+    assert "open_omniscience.db" in watcher_popen["plan"]["app_only"]["names"]
+    assert set(watcher_popen["plan"]["enc_names"]) >= {"wiki.db", "law.db", "osm.db"}
 
 
 def test_a_plaintext_database_step_one_could_not_unlink_is_rewritten_whole(tmp_path, monkeypatch):

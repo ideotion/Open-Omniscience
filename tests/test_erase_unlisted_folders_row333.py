@@ -21,6 +21,7 @@ from pathlib import Path
 import pytest
 
 from src.safety import crypto_erase
+from tests._watcher_script import watcher_file
 from tests.js_source_helper import python_function_source
 from tests.os_scope import scope_os
 
@@ -175,7 +176,7 @@ def _watch(tmp_path, plan: dict) -> str:
     home = tmp_path / "home" / "jane.doe"
     home.mkdir(parents=True, exist_ok=True)
     env = {**os.environ, "HOME": str(home), "USERPROFILE": str(home)}
-    subprocess.run([sys.executable, "-c", _PRELUDE + _WATCHER_SRC, str(dead.pid), json.dumps(plan)], timeout=60, check=True,
+    subprocess.run([sys.executable, watcher_file(_PRELUDE + _WATCHER_SRC), str(dead.pid)], input=(json.dumps(plan) + "\n").encode("ascii"), timeout=60, check=True,
                    env=env)
     return (tmp_path / "audit.log").read_text(encoding="utf-8")
 
@@ -336,7 +337,7 @@ def _watch_with(tmp_path, plan: dict, prelude: str) -> str:
     home = tmp_path / "home" / "jane.doe"
     home.mkdir(parents=True, exist_ok=True)
     env = {**os.environ, "HOME": str(home), "USERPROFILE": str(home)}
-    subprocess.run([sys.executable, "-c", prelude + _WATCHER_SRC, str(dead.pid), json.dumps(plan)], timeout=60, check=True,
+    subprocess.run([sys.executable, watcher_file(prelude + _WATCHER_SRC), str(dead.pid)], input=(json.dumps(plan) + "\n").encode("ascii"), timeout=60, check=True,
                    env=env)
     return (tmp_path / "audit.log").read_text(encoding="utf-8")
 
