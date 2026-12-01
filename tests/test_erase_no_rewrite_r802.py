@@ -208,10 +208,19 @@ def test_the_journal_lock_is_never_made_without_its_folder(tmp_path):
 
 
 def test_a_second_erase_in_the_process_never_makes_the_folder_again(tmp_path, monkeypatch):
+    from src.database.session import init_db
+
+    init_db()  # the suite's own store is there, so its survival at the end means something (row 592)
     data = tmp_path / "OOS data"
     _fill(data)
     monkeypatch.setenv("OO_DATA_DIR", str(data))
     monkeypatch.setattr(paths, "_memo", None)
+    import src.database.session as session
+
+    suite_db = Path(session.DATABASE_URL.removeprefix("sqlite:///"))
+    # Row 592: the default resolution names the store from the engine's DATABASE_URL, bound to the SUITE's own store at its first
+    # import; without this the second erase below erased the suite's database (unlinked on POSIX, page 1 left random on Windows).
+    monkeypatch.setattr(session, "DATABASE_URL", f"sqlite:///{(data / 'open_omniscience.db').as_posix()}")
     first = crypto_erase.quick_crypto_erase(confirm=True, data_dir=data)
     assert first["removed"] is True
     from src.api import unlock
@@ -220,6 +229,7 @@ def test_a_second_erase_in_the_process_never_makes_the_folder_again(tmp_path, mo
     second = crypto_erase.quick_crypto_erase(confirm=True)  # the default folder: the latched one, named, never made
     assert unlock and signing  # imported so the default resolution has what it needs
     assert second["removed"] is True and not data.exists(), second
+    assert suite_db.exists() and suite_db.read_bytes()[:16] == b"SQLite format 3\x00", "the suite's own store is never the default"
 
 
 def test_the_free_space_scrub_never_makes_the_erased_folder_again(tmp_path, monkeypatch):

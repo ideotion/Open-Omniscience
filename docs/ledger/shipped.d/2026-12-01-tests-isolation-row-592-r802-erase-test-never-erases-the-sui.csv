@@ -1,0 +1,2 @@
+date,area,item,status,refs,key_paths,summary
+2026-12-01,tests/isolation,row 592: r802 erase test never erases the suite store; suite-store header guard,shipped,PR #2530,tests/conftest.py;tests/test_erase_no_rewrite_r802.py,A default-folder erase in one test named the suite's own store through session.DATABASE_URL; on Windows its page 1 stayed random and 389 later tests read the store as encrypted. The test pins DATABASE_URL to its folder; a conftest guard fails the one test that leaves the suite store non-SQLite.
