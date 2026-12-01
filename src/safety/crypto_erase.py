@@ -2446,7 +2446,7 @@ def _corpus_open(base: Path, generation: int, named_by: list[bytes] | None = Non
         except OSError:
             out["state"] = "unreached"
             return out
-        foreign = sum(1 for n in names if _SEGMENT_RE.match(n) is None and n != RECOVERY_DIR)
+        foreign = sum(1 for n in names if _SEGMENT_RE.match(n) is None and n != RECOVERY_DIR and _leftover_match(n) is None)
         app_files = len(names) - foreign - (RECOVERY_DIR in names)
         if RECOVERY_DIR in names:
             # R854: the recovery copies' folder, looked at by path here as the rest is; a link or a file at its name is foreign
@@ -2484,12 +2484,16 @@ def _corpus_open(base: Path, generation: int, named_by: list[bytes] | None = Non
         out["state"] = "unreached"
         return out
     out.update(state="open", dfd=dfd)
+    leftovers: list[str] = []
     for name in names:
         if name == RECOVERY_DIR:
             continue  # R854: walked after the segments (below), so an app-only scope knows which segments are the app's first
         m = _SEGMENT_RE.match(name)
         if m is None:
-            out["foreign"] += 1
+            if _leftover_match(name) is not None:
+                leftovers.append(name)  # row 537: walked after the segments, as the recovery copies are
+            else:
+                out["foreign"] += 1
             continue
         suffix = m.group(2) or ""
         kind = "head" if suffix == "" else ("shm" if suffix == "-shm" else "whole")
@@ -2558,9 +2562,91 @@ def _corpus_open(base: Path, generation: int, named_by: list[bytes] | None = Non
                 head_ok = False
         out["files"].append({"name": name, "seg": m.group(1), "fd": fd, "kind": kind, "ident": (fs.st_dev, fs.st_ino),
                              "head16": head, "head_ok": head_ok})
+    if leftovers:
+        _leftover_open(out, dfd, generation, leftovers, named if named_by is not None else None)
     if RECOVERY_DIR in names:
         _recovery_open(out, dfd, generation, named if named_by is not None else None)
     return out
+
+
+def _leftover_match(name: str) -> tuple[str, str] | None:
+    """Row 537 (R871/R872): ``(kind, segment)`` when ``name`` is a file a segment's rewrite leaves beside it in the corpus folder,
+    by the one definition of those names (``segment_open.LEFTOVER_PATTERNS``): ``("rewrite", "seg-<n>")`` for a rewrite in
+    progress or its rollback journal, and ``("retired", "seg-<n>")`` for a retired segment, possibly partly overwritten already;
+    else None. Either may hold PLAINTEXT pages (a retired segment of an encrypt, a rewrite of a decrypt), so neither is ever
+    head-only: each is rewritten whole."""
+    from src.database.segment_open import LEFTOVER_PATTERNS, REWRITE_RE
+
+    for rx in LEFTOVER_PATTERNS:
+        m = rx.match(name)
+        if m is not None:
+            # any leftover but a rewrite in progress is taken as a retired one: possibly plaintext, rewritten whole either way
+            return ("rewrite" if rx is REWRITE_RE else "retired"), m.group(1)[: -len(".db")]
+    return None
+
+
+def _leftover_open(out: dict, dfd: int, generation: int, names: list[str], named: set[str] | None) -> None:
+    """Row 537 (R871/R872), in the key-material pass: each file a segment's rewrite left in the corpus folder
+    (``seg-<n>.db.rw-<hex>`` and its ``-journal``, ``seg-<n>.db.old-<hex>``), opened no-follow through the folder's handle, a
+    regular file with one name only (a second name is never written: left), kept with this wipe's descriptors (R789), its page 1
+    destroyed at once. No record names such a file, and a retired one may be plaintext, so each is a segment file WITHOUT
+    evidence: :func:`_corpus_settle` rewrites it whole and it is said "overwritten" (R815/R820: neither its name nor the folder is
+    evidence, R823). ``named`` (app-only scope, R711): a leftover is the app's only beside a segment a record named; else it is
+    counted, never written. Never raises."""
+    for name in names:
+        hit = _leftover_match(name)
+        if hit is None:
+            out["foreign"] += 1
+            continue
+        tag, seg = hit
+        kind = "whole" if name.endswith("-journal") else "head"
+        try:
+            pre = os.lstat(name, dir_fd=dfd)
+        except FileNotFoundError:
+            continue
+        except OSError:
+            pre = None
+        if pre is None or not stat.S_ISREG(pre.st_mode):
+            out["left"] += 1  # a link, a device, a FIFO at a leftover's name: never opened, never written
+            continue
+        try:
+            fd = os.open(name, os.O_RDWR | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOCTTY", 0),
+                         dir_fd=dfd)
+        except FileNotFoundError:
+            continue
+        except OSError:
+            out["left"] += 1
+            continue
+        try:
+            fs = os.fstat(fd)
+        except OSError:
+            fs = None
+        if fs is None or not stat.S_ISREG(fs.st_mode) or fs.st_nlink != 1:
+            # Another name holds it (writing would reach that file; no record names a leftover, so it is never the app's by
+            # evidence, R840), or not a regular file: never written, kept (R789), let go by the late pass.
+            _note_link(fs, refused=True)  # R840: may be the app's corpus data, not positively known (as a segment's, above)
+            if fs is not None and stat.S_ISREG(fs.st_mode):
+                _HELD.setdefault(generation, []).append((fd, "park", 0))
+            else:
+                os.close(fd)
+            out["left"] += 1
+            continue
+        if named is not None and seg not in named:
+            _HELD.setdefault(generation, []).append((fd, "park", 0))  # app-only scope: beside no segment a record named
+            out["foreign"] += 1
+            continue
+        _HELD.setdefault(generation, []).append((fd, kind, fs.st_size + _HELD_GROWTH))
+        head_ok = True
+        if kind == "head":
+            try:
+                n = min(fs.st_size, _SQLCIPHER_PAGE1)
+                if n:
+                    head_ok = _write_at(fd, os.urandom(n), 0) == n
+                os.fsync(fd)
+            except OSError:
+                head_ok = False
+        out["files"].append({"name": name, "seg": f"{tag}:{seg}", "fd": fd, "kind": kind, "ident": (fs.st_dev, fs.st_ino),
+                             "head16": b"", "head_ok": head_ok, "leftover": tag})
 
 
 def _recovery_open(out: dict, dfd: int, generation: int, named: set[str] | None) -> None:
@@ -2630,8 +2716,8 @@ def _recovery_open(out: dict, dfd: int, generation: int, named: set[str] | None)
         if fs is None or not stat.S_ISREG(fs.st_mode) or fs.st_nlink != 1:
             # Another name holds it (writing would reach that file; no record ever names a copy, so it is never the app's by
             # evidence, R840), or not a regular file: never written, kept (R789), let go by the late pass.
+            _note_link(fs, refused=True)  # R840: may be the app's corpus data, not positively known (as a segment's, above)
             if fs is not None and stat.S_ISREG(fs.st_mode):
-                _note_link(fs, refused=True)
                 _HELD.setdefault(generation, []).append((fd, "park", 0))
             else:
                 os.close(fd)
@@ -2713,8 +2799,8 @@ def _corpus_settle(sweep: dict, raws: list[bytes]) -> None:
 
     proven: set[str] = set()
     for f in sweep["files"]:
-        if f.get("copy"):
-            continue  # R854: a recovery copy is never named by a record; its name and folder are never evidence
+        if f.get("copy") or f.get("leftover"):
+            continue  # R854 / row 537: a recovery copy or a rewrite's leftover is never named by a record; nor its name or folder
         if f["kind"] == "head" and f["head_ok"] and any(
                 record_names_identity(raw, f["ident"], f["head16"], name=SEGMENT_PREFIX + f["seg"]) for raw in raws):
             proven.add(f["seg"])
@@ -2771,6 +2857,8 @@ def _corpus_report(sweep: dict) -> dict:
     out["corpus"] = worst
     # R854: of those files, how many were a torn segment's recovery copy (or its journal) left behind; counted, never named
     out["recovery_copies"] = sum(1 for f in sweep.get("files", []) if f.get("copy"))
+    # Row 537: of those files, how many a segment's rewrite left beside it (a rewrite or its journal, a retired segment)
+    out["rewrite_leftovers"] = sum(1 for f in sweep.get("files", []) if f.get("leftover"))
     return out
 
 

@@ -1751,6 +1751,10 @@ def _reindex_resume_worker(ctx, **_kw) -> dict:
                 except Exception as exc:  # noqa: BLE001 - the marker stays; the heal finishes it
                     log_failure(_LOG, "re-index drain: index rebuild failed; the marker stays for the heal", exc, level=logging.WARNING)
             out["index_window"] = {k: v for k, v in ix_window.items() if k != "waiting"}
+            if not ix_window.get("complete"):
+                # Row 567: a window this run leaves open (an import, the guard, short room, a failed rebuild) is asked about
+                # again while the process runs, not only at the next start. The loop starts nothing while this job runs.
+                _bb.ensure_heal_retry()
         # In a finally for the same reason as the bump below, and BEFORE it: whatever
         # ended the run -- a cancel, a crash on the last batch -- the counters it stopped
         # maintaining must be reconciled and the disclosure lifted. A run that ends early

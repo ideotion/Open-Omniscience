@@ -745,6 +745,13 @@ async def lifespan(app: FastAPI):
         arm_exit_disposal()  # a stop that skips the lifespan's shutdown still closes the jobs out and disposes, at exit
     except Exception as exc:  # noqa: BLE001 - never blocks a start
         log_failure(logger, "could not reset the shutdown's job refusal", exc, level=logging.WARNING)
+    # Row 567: the keyword-index retry's shutdown latch is the same kind of thing: an earlier shutdown set it, and this is a new app.
+    try:
+        from src.analytics.bulk_build import allow_heal_retry
+
+        allow_heal_retry()
+    except Exception as exc:  # noqa: BLE001 - never blocks a start
+        log_failure(logger, "could not reset the keyword index retry's shutdown latch", exc, level=logging.WARNING)
     # The same for the repair's stop flag: an earlier shutdown in this process raised it, and from here on a stop is THIS start's. Done
     # here, before the boot thread exists, and never at the repair step: a quit during the start-up check must still stop the repair.
     try:
@@ -935,6 +942,13 @@ async def lifespan(app: FastAPI):
     # halfway and a late finish must not read as cancelled. It is stopped by its own flag, which ``_stop_database_check`` above raised
     # before this wait (its copy ends at the next batch); this wait then covers it like any other job, and a repair still running past
     # the deadline stops before its swap once the database is closed to jobs below (R689).
+    try:
+        # Row 567: the keyword-index retry ends first, so no pass reopens the store or starts the heal after this point.
+        from src.analytics.bulk_build import stop_heal_retry
+
+        stop_heal_retry(2.0)
+    except Exception as exc:  # noqa: BLE001 - best-effort shutdown
+        log_failure(logger, "Error stopping the keyword index retry on shutdown", exc, level=logging.WARNING)
     try:
         from src.jobs.background import stop_all_jobs
 
@@ -2736,6 +2750,22 @@ def _query_articles(
     return rows, total
 
 
+def _coverage_complete(coverage: dict) -> bool:
+    """Row 557: whether a search read every corpus file (no segment files, or every one searched)."""
+    if not coverage:
+        return True
+    return int(coverage.get("searched", 0)) >= int(coverage.get("total", 0))
+
+
+def _segments_unread(coverage: dict) -> int:
+    """Row 557: the segment files a search could not read: not searched, less those this kind of search does not reach yet
+    (``not_covered``, which the page names with its own reason). 0 when there are none."""
+    if not coverage:
+        return 0
+    total, searched = int(coverage.get("total", 0)), int(coverage.get("searched", 0))
+    return max(0, total - searched - int(coverage.get("not_covered", 0)))
+
+
 # API Endpoints
 @app.get("/api/articles", response_model=dict)
 @limiter.limit("100/hour")
@@ -2937,11 +2967,14 @@ def search_articles(  # plain def -> Starlette threadpool (S2.5): the synchronou
     ]
     _attach_title_translations(db, results, ui_lang)
 
+    # Row 557: a corpus file this search could not read (or does not reach yet) leaves its matches out of the total, so the
+    # total is a lower bound then too, exactly as at the cap. ``segments_unread`` counts the files that could not be read.
+    seg_unread = _segments_unread(seg_coverage)
     payload = {
         "total": total,
         # R864 (1), row 508: never shown as exact unless it is. At the cap the total counts the most
         # relevant matches only, a lower bound ("At least N results"); ``candidate_cap`` names the cap.
-        "total_exact": not capped,
+        "total_exact": not capped and _coverage_complete(seg_coverage),
         "limit": limit,
         "offset": offset,
         "results": results,
@@ -2959,6 +2992,7 @@ def search_articles(  # plain def -> Starlette threadpool (S2.5): the synchronou
         # Only when segment files exist: how many were searched, and whether the merged matches passed the cap. The page
         # says "Searched N of M segments" only when N < M.
         payload["segments"] = seg_coverage
+        payload["segments_unread"] = seg_unread
     # Q605 = b: "did you mean", OFFERED beside the literal results -- the query above ran
     # exactly as typed, and this block only names a query the reader may click. Absent
     # when every word is a known keyword or the table has never been built.

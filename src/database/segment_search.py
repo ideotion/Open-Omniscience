@@ -189,7 +189,9 @@ def fan_out(seg_set, fn: Callable[[int, Any], Any], segs: list[int] | None = Non
             try:
                 return seg_no, True, fn(seg_no, con)
             except Exception as exc:  # noqa: BLE001 - one segment never fails the search; it is counted as not searched
-                log_failure(_LOG, "a corpus segment could not be searched", exc, level=logging.DEBUG)
+                # Row 557: WARNING, since the page now says the total is a lower bound because of it; log_failure scrubs
+                # the message (no path, no query text, no key).
+                log_failure(_LOG, "a corpus segment could not be searched", exc, level=logging.WARNING)
                 with contextlib.suppress(Exception):
                     con.rollback()
                 return seg_no, False, None
@@ -243,7 +245,7 @@ def search_everywhere(
         # left out of the ranking in every file, so the cap counts only what the list can show.
         from src.analytics.quarantine_scope import deleting_sources_select
 
-        leaving = sorted({int(i) for (i,) in session.execute(deleting_sources_select()) if i})
+        leaving = sorted({int(i) for (i,) in session.execute(deleting_sources_select()) if i is not None})
     sql, bound_params = fts._ranked_sql(
         match, extra, params, weights=None, exclude_quarantined=exclude_quarantined, limit=cap + 1, with_score=True,
         exclude_stand_ins=exclude_stand_ins, leaving=leaving,
