@@ -17101,10 +17101,10 @@ maintainer's go (2026-12-01), from the web project's handoff pack:
 
 1. **Rulings.** Every ruling file that exists is copied verbatim into `docs/ledger/rulings.d/`, and `RULINGS_INDEX.md`
    gains one line per ruling from R790 to R892 that the pack carries. Lines marked "full text" point at their file.
-   Lines marked "summary only" (R790–R829) come from the web project's memory summaries, because the full texts were
-   not carried over. Those are the web project's coordinator or Plan rulings, not the maintainer's words. **Numbers with
-   no text at all in the pack:** R801 R803 R804 R807 R808 R809 R810 R811 R812 R813 R816 R817 R818 R819 R824 R830 R831 R832. They are not invented here. A session that finds their text adds the line.
-   R890 is withdrawn and never reused. R893 is the local workstation ruling (PR #2537).
+   For R790–R832 the coordinator's original messages were never saved to a file; the web project
+   sent Plan's verbatim records of each instead (2026-12-01), now
+   [`rulings.d/rulings-R790-R832-plan-records.md`](rulings.d/rulings-R790-R832-plan-records.md), and those index lines
+   point there. All 43 numbers in that range were issued; none was withdrawn. R890 is withdrawn and never reused. R893 is the local workstation ruling (PR #2537).
 2. **Docket.** Plan's docket `open-on-main.md` (rows 1–600, as of 2026-12-01 16:20Z) is now
    [`docs/process/DOCKET.md`](../process/DOCKET.md). A session takes an item only from it and re-confirms it on fresh
    main before coding. The next row is 601.
@@ -17113,4 +17113,4 @@ maintainer's go (2026-12-01), from the web project's handoff pack:
    (rows that land together in one indexer bump after the maintainer's mass import) is
    [`docs/process/first-bump-list.md`](../process/first-bump-list.md).
 
-What stays open: the texts of the numbers listed above, and the full texts of R790–R829.
+What stays open: nothing for R790–R892. Rulings issued after the pack (R893 onward) land in the repo with their work; until the maintainer sets a cutover the web project numbers from R898–R949 and the local session from R950.
