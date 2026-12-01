@@ -420,6 +420,40 @@ class _SuiteDbGuard:
         return result
 
 
+class _DiskWatch:
+    """Row 592, CI only: name the test after which the temporary folder's drive lost 256 MiB or more. A Windows shard ran its
+    runner's disk full two thirds of the way through (NTFS allocates what a POSIX file system leaves as a hole), and a run that
+    dies of it prints no summary. Written to the worker's stderr, which the job log keeps; stdout is xdist's channel."""
+
+    _STEP = 256 * 1024 * 1024
+
+    def __init__(self) -> None:
+        self._last: int | None = None
+
+    def _free(self) -> int | None:
+        try:
+            return shutil.disk_usage(tempfile.gettempdir()).free
+        except OSError:
+            return None
+
+    @pytest.hookimpl(wrapper=True)
+    def pytest_runtest_setup(self, item):
+        self._last = self._free()  # before the test's own fixtures: what it takes is measured from here
+        return (yield)
+
+    @pytest.hookimpl(wrapper=True)
+    def pytest_runtest_teardown(self, item, nextitem):
+        result = yield
+        free = self._free()
+        if free is not None:
+            if self._last is not None and self._last - free >= self._STEP:
+                line = f"[disk] {item.nodeid}: -{(self._last - free) >> 20} MiB, {free >> 20} MiB free on the temporary folder's drive\n"
+                with contextlib.suppress(OSError):
+                    os.write(2, line.encode("utf-8", "replace"))
+            self._last = free
+        return result
+
+
 @pytest.fixture(autouse=True)
 def _write_gate_not_leaked(request):
     """Guard against the gate-leak HANG class of bug: a test must never leave the
@@ -1211,6 +1245,8 @@ def pytest_configure_node(node):
 
 def pytest_configure(config):
     config.pluginmanager.register(_SuiteDbGuard(), "oo-suite-db-guard")
+    if os.environ.get("GITHUB_ACTIONS") == "true":
+        config.pluginmanager.register(_DiskWatch(), "oo-disk-watch")
     workerinput = getattr(config, "workerinput", None)
     if workerinput is not None:
         _arm_reports(workerinput.get(_REPORT_WORKERINPUT_KEY) or {}, "." + str(workerinput.get("workerid", "gw")))
