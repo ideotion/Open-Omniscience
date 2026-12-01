@@ -789,3 +789,17 @@ def test_a_superseded_count_cancels_its_segment_statements():
                 main_mod._COUNTS_IN_FLIGHT.pop(t, None)
                 main_mod._COUNTS_SUPERSEDED.discard(t)
                 main_mod._COUNT_CANCELS.pop(t, None)
+
+
+def test_a_field_only_query_is_counted_over_every_file(data, session, shared):
+    """A query of field filters alone is a browse, which reads every file (stage 4f part 2), so its count is exact over them
+    (part 1's review: ``source:eight`` lives in segment 2 only); a segment it cannot read makes no count."""
+    import src.api.main as main_mod
+
+    _shared_article(session, 7, "Harbour report", "harbour figures")
+    _two_segments(shared)
+    sset = _open(data)
+    assert _count(session, "source:eight") == 2
+    sset.evict(2)
+    with pytest.raises(main_mod.CountOverSegments):
+        _count(session, "source:eight")

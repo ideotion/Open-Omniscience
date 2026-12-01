@@ -2507,8 +2507,9 @@ def _query_articles(
     It is asked for one candidate past the cap, so a query matching exactly N is not called capped.
 
     ``count_all`` (R864 (2), row 509) asks a TEXT query for its exact total instead: every match, unranked and
-    uncapped, through the same gate and filters as the list, and no rows (``([], total)``). It is not answered
-    over corpus segments (the caller says the count was not made there); a browse returns its usual total.
+    uncapped, through the same gate and filters as the list, and no rows (``([], total)``). Over corpus segments it
+    counts every file (stage 4f) and raises ``CountOverSegments`` when one cannot be counted; a query of field filters
+    alone is a browse, which counts every file the same way.
     """
     from sqlalchemy import and_
 
@@ -2731,7 +2732,8 @@ def _query_articles(
         return _browse_segmented(
             session, _bsegs, gate=[*(_quarantine_gate(True) if adv.include_quarantined else [_not_quarantined_by_index()]), *_dgate],
             filters=filters, sort_by=sort_by, descending=descending, limit=limit, offset=offset, ids_only=ids_only,
-            main_total=total, timer=_timer, coverage=coverage, mirror_needed=_fo_names_sources,
+            main_total=total, timer=_timer, coverage=coverage, mirror_needed=_fo_names_sources, count_all=count_all,
+            count_cancel=count_cancel,
         )
     if _bsegs is not None and coverage is not None:
         coverage.update(
@@ -2781,7 +2783,7 @@ def _query_articles(
 
 def _browse_segmented(
     session, segs, *, gate: list, filters: list, sort_by, descending: bool, limit: int, offset: int, ids_only: bool,
-    main_total: int, timer, coverage, mirror_needed: bool,
+    main_total: int, timer, coverage, mirror_needed: bool, count_all: bool = False, count_cancel=None,
 ) -> tuple[list, int]:
     """A paged browse over the main file and every corpus segment file (R826 stage 4f).
 
@@ -2793,7 +2795,8 @@ def _browse_segmented(
 
     An id both files hold is the segment's, as the text search counts it: the main copy leaves the page and the total. A
     segment that cannot answer, or whose page rows cannot be read, is not searched: its rows and its count leave, and the
-    coverage says so (row 557), never guessed."""
+    coverage says so (row 557), never guessed. For the exact count (``count_all``, a field-only query's) a segment not
+    searched makes no count at all (``CountOverSegments``), never a lower bound called exact."""
     from sqlalchemy import and_, func
 
     from src.database import segment_search as ss
@@ -2841,9 +2844,22 @@ def _browse_segmented(
                 both.update(int(r[0]) for r in c.execute(gated(session.query(Article.id)).filter(Article.id.in_(part)).statement))
         return n, rows, both
 
-    got, missed = ss.fan_out(segs, run)
+    watch = None
+    if count_all:  # the exact count's deadline, memory stop and supersede reach the segments' statements (part 1)
+        from src.database.maintenance import other_connection_watch
+
+        watch = other_connection_watch(session, cancel=count_cancel)
+    got, missed = ss.fan_out(segs, run, watch=watch)
     if timer is not None:
         timer.phase("segments")
+    if count_all:  # the count only: no page is made
+        if missed:
+            if watch is not None:
+                watch.raise_if_stopped()
+            raise CountOverSegments("a corpus segment could not be counted")
+        dup_all = set().union(*(b for _n, _r, b in got.values())) if got else set()
+        _record_search_timing(timer)
+        return [], main_total - len(dup_all) + sum(n for n, _r, _b in got.values())
     key_fn = _fts_id_sort_key(key)
     while True:
         dup = set().union(*(b for _n, _r, b in got.values())) if got else set()
@@ -3272,8 +3288,6 @@ def count_articles(  # plain def -> threadpool, as the search it completes
         raw = None
     token = next(_COUNT_TOKENS)
     cancel = threading.Event()
-    with _COUNTS_LOCK:
-        _COUNT_CANCELS[token] = cancel
     done = threading.Event()
     watch = threading.Thread(target=_count_watch, args=(token, done), name="oo-count-supersede", daemon=True)
     superseded = False
@@ -3281,6 +3295,8 @@ def count_articles(  # plain def -> threadpool, as the search it completes
     try:
         # Registered inside the try, after everything it needs exists: whatever fails from here on, the finally takes
         # the token out again (a thread that cannot start included).
+        with _COUNTS_LOCK:
+            _COUNT_CANCELS[token] = cancel
         _supersede_older_counts(raw, token)
         watch.start()
         started = True

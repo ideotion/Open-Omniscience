@@ -177,3 +177,23 @@ def test_the_ids_only_page_is_the_rows_page(data, session, shared):
     )
     assert ids == [r.id for r in rows] and total_ids == total == 5
 
+
+
+def test_a_field_only_counts_deadline_reaches_the_segments(data, session, shared, monkeypatch):
+    import time
+
+    from src.api.main import _query_articles
+    from src.database import maintenance
+
+    _shared_article(session, 7, "Harbour report", "harbour figures")
+    _two_segments(shared)
+    _open(data)
+    monkeypatch.setattr(segment_search, "PROGRESS_STEPS", 1)
+    monkeypatch.setattr(
+        maintenance, "other_connection_watch", lambda s, cancel=None: maintenance.OtherConnectionWatch(time.monotonic() - 1, None)
+    )
+    with pytest.raises(maintenance.StatementTimeout):
+        _query_articles(
+            session, query="source:eight", source=None, start_date=None, end_date=None, language=None, tags=None, limit=1,
+            offset=0, count_all=True,
+        )
