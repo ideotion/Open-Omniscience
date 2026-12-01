@@ -276,6 +276,7 @@ def test_only_the_segment_modules_reach_the_corpus_folder_and_they_build_only_th
         if any(r in text for r in reach):
             modules[f.relative_to(root).as_posix()] = text
     assert set(modules) == {
+        "src/backup/segment_members.py",  # R873: a backup lists and reads each registered file; it makes none, writes none
         "src/database/at_rest_state.py",  # SEGMENT_DIR itself, and the record's entries (never a file made there)
         "src/database/segment_open.py",  # every file made in the corpus folder is made here
         "src/database/segment_write.py",  # through segment_open's creators only (a failed load frees its name)

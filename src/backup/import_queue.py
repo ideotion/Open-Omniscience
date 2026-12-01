@@ -1784,6 +1784,8 @@ class ImportQueueManager:
         }
         if prestage_note:
             out["prestage"] = prestage_note
+        if rep.get("incomplete") is True:
+            out["incomplete"] = True  # R873: a corpus segment of the backup was not restored (the report names it)
         if isinstance(summary.get("held_lanes"), dict):
             out["held_lanes"] = summary["held_lanes"]
         # An artifact already merged completes in milliseconds with no report. Say so
