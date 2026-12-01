@@ -27,6 +27,7 @@ encrypted backup). Stated here, not hidden.
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import io
 import json
@@ -197,6 +198,13 @@ class StagedArtifact:
     #: Row 432: the fixed words of a custody log refused for its schema when it was staged (it is then left out, as the
     #: merge leaves out one it refuses itself); ``None`` when there was none or it was kept.
     custody_refused: str | None = None
+    #: R873: a corpus segment member that could not be staged or failed its checksum, by member name, with a fixed
+    #: reason ("damaged"). Never a hash failure of the artifact: a segment is not a critical member, so the restore goes
+    #: on without it and names it with its article count (``segment_report``).
+    segment_problems: dict[str, str] = field(default_factory=dict)
+    #: R873: what became of each corpus segment the backup lists, filled when the staged corpus is prepared
+    #: (``segment_restore.fold_segments``); ``None`` for a backup without segment files.
+    segment_report: dict | None = None
 
     def member_paths(self, role: str, *, keep_links: bool = False) -> list[tuple[str, Path]]:
         """``(name, staged path)`` of each member of ``role``, its name spelled with "/" whatever build wrote it (:func:`member_name`).
@@ -1297,16 +1305,27 @@ def _finalize_staged(
             signature_state = "bad-signature"
 
     hash_failures: list[str] = []
+    segment_problems: dict[str, str] = {}
     for m in manifest.get("members", []):
         if m["name"] in verified_absent:
             continue  # checksum-verified during streamed reassembly, then converted
         p = member_path(staging, m["name"])
         if p is None:
             hash_failures.append(f"{m['name']}: unsafe member name")
-        elif not os.path.lexists(p):  # a link is never followed to decide this: a dangling one is "not a regular file"
-            hash_failures.append(f"{m['name']}: missing from archive")
-        elif (problem := _staged_member_problem(p, m)) is not None:
-            hash_failures.append(f"{m['name']}: {problem}")
+            continue
+        missing = not os.path.lexists(p)  # a link is never followed to decide this: a dangling one is "not a regular file"
+        problem = "missing from archive" if missing else _staged_member_problem(p, m)
+        if problem is None:
+            continue
+        if m.get("role") == "corpus-segment":
+            # R873: not a critical member. The signed manifest's role decides, never the volume index's: a corpus member
+            # relabelled there is still the corpus here. The file goes, so nothing reads a member that failed its check.
+            segment_problems[str(m["name"])] = "damaged"
+            if not missing:
+                with contextlib.suppress(OSError):
+                    p.unlink()
+            continue
+        hash_failures.append(f"{m['name']}: {problem}")
 
     custody = staging / _CUSTODY_DB
     return StagedArtifact(
@@ -1325,6 +1344,7 @@ def _finalize_staged(
         members=manifest.get("members", []),
         hash_failures=hash_failures,
         encrypted=was_encrypted,
+        segment_problems=segment_problems,
     )
 
 

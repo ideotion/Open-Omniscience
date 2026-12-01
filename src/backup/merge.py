@@ -11761,6 +11761,13 @@ def run_restore(
         "verification": verification,
         "committed": False,
     }
+    seg_report = getattr(staged, "segment_report", None)
+    if isinstance(seg_report, dict):
+        # R873 / R887: what became of each corpus segment file of the backup; a segment not restored makes the restore
+        # incomplete and is named with its article count, and the rows left out for a pending delete are counted.
+        from src.backup.segment_restore import notes as _segment_notes
+
+        report["corpus_segments"] = {**seg_report, "notes": _segment_notes(seg_report)}
     if collector_exit is not None:
         # What the wait before the copy found. ``confirmed`` False means a collection pass was still running when
         # the corpus was copied: what it saved to the live corpus after that is not in the restored one.

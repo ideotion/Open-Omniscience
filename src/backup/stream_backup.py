@@ -1159,6 +1159,37 @@ def _corpus_facts(path: Path, key: str | None = None) -> tuple[dict[str, Any], s
     return {"tables": counts, "articles_commitment": commitment}, rev
 
 
+def _seg_prefix() -> str:
+    from src.backup.segment_members import MEMBER_PREFIX
+
+    return MEMBER_PREFIX
+
+
+def _emit_segment_members(
+    st: _EmitState,
+    members_out: list[dict[str, Any]],
+    include_newsletters: bool,
+    ms: Callable[..., None],
+) -> Any:
+    """R873: inside the corpus window, freeze the segment files (no segment write of this process runs or starts; readers
+    carry on), list them and stream each one as it is on disk. Returns the inventory, or None when the corpus has no
+    segment file (the backup is then exactly as before)."""
+    from src.backup import segment_members
+    from src.database import segment_open
+
+    with segment_open.frozen_files():
+        inv = segment_members.take_inventory(include_newsletters=include_newsletters)
+        if inv is None:
+            return None
+        ms("stage_begin", "export:segment_members", durable=False, n=len(inv.files))
+        for f in inv.files:
+            e = _emit_member(st, MemberFile(f.entry["member"], segment_members.ROLE, f.path))
+            e["sqlcipher"] = bool(f.entry["encrypted"])
+            members_out.append(e)
+        ms("stage_end", "export:segment_members", durable=False)
+    return inv
+
+
 # --------------------------------------------------------------------------- #
 #  Members
 # --------------------------------------------------------------------------- #
@@ -1749,6 +1780,14 @@ def write_stream_backup(
             # and omitting them from the preflight would promise a backup the drive cannot
             # hold -- a refusal after 20 GB of writing is not a refusal.
             side_sizes = [*side_sizes, *blob_sizes]
+            # R873: the live corpus's segment files ride beside the shared file. Their sizes enter the sizing and the
+            # free-space check here; the files themselves are listed and streamed inside the freeze. An injected source
+            # (tests, benches) is a file of its own and carries no segments.
+            live_corpus = corpus_source is None
+            if live_corpus:
+                from src.backup import segment_members
+
+                side_sizes = [*side_sizes, *segment_members.estimated_sizes()]
             side_bytes = sum(side_sizes)
 
             def _set_phase(label: str) -> None:
@@ -1893,6 +1932,7 @@ def write_stream_backup(
             _ms("stage_begin", "export:gate_window")
             gate_t0 = time.monotonic()
             wal_member: str | None = None
+            seg_inv = None
             with src.freeze() as frozen:
                 # A late copy (a reader appeared after the probe) replaces the live file as the
                 # stream; an old-format source still yields a residual WAL path (or None).
@@ -1924,6 +1964,8 @@ def write_stream_backup(
                 _ms("stage_begin", "export:corpus_facts", durable=False)
                 stats, arev = _corpus_facts(corpus_path, key=src.facts_key)
                 _ms("stage_end", "export:corpus_facts", durable=False)
+                if live_corpus:
+                    seg_inv = _emit_segment_members(st, members_out, include_newsletters, _ms)
             gate_held_s = time.monotonic() - gate_t0
             # A copy was made (before the sizing, or late inside the freeze): the gate was held
             # only by the window that decided to copy, not for the copy or the stream, so say
@@ -1936,7 +1978,9 @@ def write_stream_backup(
             _ms("stage_begin", "export:finalizing")
             st.phase = "finalizing"
             st.progress()
-            envelope = _build_envelope(members_out, src, stats, arev, notes)
+            if seg_inv is not None:
+                notes.extend(seg_inv.notes())
+            envelope = _build_envelope(members_out, src, stats, arev, notes, segments=seg_inv)
             env_path = tmp_dir / "manifest.json"
             env_path.write_text(
                 json.dumps(envelope, ensure_ascii=False, indent=1), encoding="utf-8"
@@ -2124,10 +2168,14 @@ def _build_envelope(
     stats: dict[str, Any],
     alembic_rev: str | None,
     notes: list[str],
+    *,
+    segments: Any = None,
 ) -> dict[str, Any]:
     """The signed oo-backup-2 manifest envelope, carried as the ``manifest.json``
     member — same schema as the zip artifact so the staging/merge path reads it
-    unchanged; ``container``/``corpus_encrypted`` are additive facts."""
+    unchanged; ``container``/``corpus_encrypted`` are additive facts. ``segments`` (R873)
+    is the corpus segment inventory; its block is added only when there is one, so a
+    corpus without segment files writes exactly the manifest it always did."""
     from src.backup.artifact import BACKUP_SCHEMA, _excluded_inventory
     from src.reporting.evidence import (
         canonical_bytes,
@@ -2161,6 +2209,13 @@ def _build_envelope(
         "corpus": stats,
         "notes": list(notes),
     }
+    if segments is not None:
+        emitted = {
+            int(m["name"][len(_seg_prefix()):]): m
+            for m in members_out
+            if m.get("role") == "corpus-segment"
+        }
+        manifest["segments"] = segments.manifest_block(emitted)
     return {
         "manifest": manifest,
         "signature": key.sign(canonical_bytes(manifest)).hex(),
@@ -2632,11 +2687,14 @@ def read_stream_backup(
         unrepaired = (
             recover_volumes(m, status["bad"], out_dir=src) if m.get("parity") else status["bad"]
         )
-        if unrepaired:
+        segment_lost = _segment_members_only(m, unrepaired) if unrepaired else frozenset()
+        if unrepaired and segment_lost is None:
             raise VolumeError(
                 "corrupt or missing volumes that could not be recovered: "
                 + ", ".join(sorted(unrepaired))
             )
+    else:
+        segment_lost = frozenset()
     stage_a_timings["verify_and_parity_recover"] = round(time.monotonic() - t0, 3)
 
     root = staging_root or data_dir()
@@ -2652,7 +2710,12 @@ def read_stream_backup(
 
             vol_by_name = {v["name"]: v for v in m.get("volumes") or []}
             left_to_write = [_staging_bytes(m)]
+            segment_ok: set[str] = set()
             for mm in m.get("members") or []:
+                if mm.get("name") in (segment_lost or ()):
+                    # R873: a corpus segment whose volumes could not be recovered is not staged; the restore goes on and
+                    # names it, with its article count, as not restored (the signed manifest's role is checked again).
+                    continue
                 out_path = member_path(staging, mm["name"])
                 if out_path is None:  # verify refused it already; never joined
                     raise VolumeError(f"unsafe member path in the volume manifest: {mm['name']!r}")
@@ -2693,6 +2756,11 @@ def read_stream_backup(
                             src / vname, _sink, passphrase, follow_links=False, **_volume_checked(m, vname)
                         )
                 if h.hexdigest() == mm.get("plaintext_sha256"):  # a guard clause keeps the loop's back-edge inside the try (src/utils/interrupts.py)
+                    if mm.get("role") == "corpus-segment":
+                        segment_ok.add(str(mm["name"]))
+                    continue
+                if mm.get("role") == "corpus-segment":
+                    out_path.unlink(missing_ok=True)  # R873: named as damaged when the staged artifact is checked
                     continue
                 raise VolumeError(
                     f"member {mm['name']} failed its plaintext checksum after reassembly"
@@ -2704,7 +2772,7 @@ def read_stream_backup(
             t2 = time.monotonic()
             verified_absent = _prepare_staged_corpus_files(
                 staging, m, passphrase, corpus_passphrase
-            )
+            ) | frozenset(segment_ok)  # checksum-verified above, not hashed a second time
             stage_a_timings["prepare_corpus_files"] = round(time.monotonic() - t2, 3)
             from src.backup.artifact import _finalize_staged
 
@@ -2713,6 +2781,15 @@ def read_stream_backup(
                 staging, was_encrypted=True, verified_absent=verified_absent
             )
             stage_a_timings["finalize"] = round(time.monotonic() - t3, 3)
+            if isinstance((staged.manifest or {}).get("segments"), dict):
+                # R873: each corpus segment of the backup, checked and folded into the staged shared file (or named as
+                # not restored), before a plaintext corpus is sealed, so no segment file stays in the staging.
+                from src.backup.segment_restore import fold_segments
+                from src.database.connect import get_passphrase
+
+                t4 = time.monotonic()
+                fold_segments(staged, [corpus_passphrase, get_passphrase(), passphrase])
+                stage_a_timings["corpus_segments"] = round(time.monotonic() - t4, 3)
             from src.backup.artifact import seal_staged_members
 
             if should_stop is not None and should_stop():
@@ -2737,6 +2814,22 @@ def read_stream_backup(
 
             forget_under(staging)  # its keys go with the folder (R829 A)
             raise
+
+
+def _segment_members_only(m: dict[str, Any], volumes: Iterable[str]) -> frozenset[str] | None:
+    """The members the lost ``volumes`` belong to when every one of them is a corpus segment (R873: a segment is not a
+    critical member, so the restore goes on without it), else None (the set is refused as before)."""
+    lost = set(volumes)
+    hit: set[str] = set()
+    for mm in m.get("members") or []:
+        if lost.intersection(mm.get("volumes") or ()):
+            if mm.get("role") != "corpus-segment":
+                return None
+            hit.add(str(mm.get("name")))
+    named = {v for mm in m.get("members") or [] for v in (mm.get("volumes") or ())}
+    if lost - named:  # a lost volume no member names: nothing to blame it on, refuse as before
+        return None
+    return frozenset(hit)
 
 
 def _volume_checked(m: dict[str, Any], name: str) -> dict[str, Any]:
@@ -2854,6 +2947,11 @@ def _staging_bytes(m: dict[str, Any]) -> int:
         corpus = next((mm for mm in members if mm.get("role") == "corpus"), None)
         if corpus:
             total += int(corpus.get("plaintext_bytes", 0))
+    # R873: each corpus segment's rows are folded into the staged shared file, which grows by about the segment while the
+    # segment file is still there (it goes once folded), and a plaintext corpus is then sealed with them in it.
+    segs = [int(mm.get("plaintext_bytes", 0)) for mm in members if mm.get("role") == "corpus-segment"]
+    if segs:
+        total += sum(segs) + (max(segs) if not m.get("corpus_encrypted") else 0)
     return total
 
 
