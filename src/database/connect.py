@@ -204,9 +204,10 @@ def opened_with_key(ident: tuple[int, int]) -> bool:
 def _held_open_nt(path: str, ident: tuple[int, int]) -> bool:
     """Windows: True when the file at ``path`` still has this identity and some handle is open on it (an open with no sharing
     is refused, ERROR_SHARING_VIOLATION), the identity read again after the refusal. False when it cannot be told: the erase then
-    falls back to its record (R820). Stated limit: the refusal shows that SOME process holds the file, not that this one does
-    (Windows gives no cheap list of a process's own handles); the residual case needs a deleted keyed store's identity handed to
-    a new file at the same path (FAT/exFAT) that another program holds open. The share-nothing probe is exclusive for its instant,
+    falls back to its record (R820). Stated limit (R894): some process holds it, not necessarily this one (Windows gives no cheap
+    list of a process's own handles). On FAT/exFAT a file's identity is its directory slot, so a keyed store deleted while this
+    process held nothing can hand its identity to a new plaintext file at the same path, and if another program holds that file
+    open the answer is True. The share-nothing probe is exclusive for its instant,
     so another open of the store at that moment is refused once."""
     try:
         st = os.stat(path)

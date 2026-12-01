@@ -41,10 +41,11 @@ def test_a_key_file_is_opened_binary(tmp_path, monkeypatch):
 @pytest.mark.parametrize("o_binary", ["present", "hidden"])
 def test_the_bytes_written_are_the_bytes_read(tmp_path, monkeypatch, o_binary):
     """On Windows the hidden case is the code before this row: it must read back exact too, or a key fault happened."""
-    if o_binary == "hidden":
-        hide_os(monkeypatch, kf, "O_BINARY")
-        assert getattr(kf.os, "O_BINARY", 0) == 0
-    kf.write_new(tmp_path / "k", KEY)
+    with pytest.MonkeyPatch.context() as mp:  # the write only: the read side asked for O_BINARY before this row
+        if o_binary == "hidden":
+            hide_os(mp, kf, "O_BINARY")
+            assert getattr(kf.os, "O_BINARY", 0) == 0
+        kf.write_new(tmp_path / "k", KEY)
     with open(tmp_path / "k", "rb") as fh:
         assert fh.read() == KEY
     assert kf.read_once(tmp_path / "k")[0] == KEY
