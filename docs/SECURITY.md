@@ -377,6 +377,14 @@ Open Omniscience targets a **single local user** on a **Qubes OS Debian AppVM**:
   wrong-passphrase rate-limiting: an attacker who can brute-force already has the file and
   works offline, so backoff would only punish the honest fat-finger user; the honest lever
   is passphrase length, which the create flow guides.
+- **A corpus segment's recovery copy (R854, R888).** When a crash leaves a segment file torn beside its journal, the app
+  confirms the repair on a byte copy of the file and its journal in `<data>/corpus/recovery`, inside the data folder on the
+  segment's own volume (never the system temp folder, the user profile or another volume), then removes the copy; a copy a
+  crash leaves is removed at the next unlock. The copy is the same bytes under the same key as the segment: no decrypted or
+  re-keyed form is ever written, and a copy is plaintext only when the corpus itself is plaintext. On POSIX the folder is
+  0700 and the copy 0600. On Windows the temporary recovery copy inherits the data folder's access rules, exactly like the
+  corpus files beside it. A data folder on a shared or FAT drive is readable by whoever can read that drive. On a volume that
+  gives files no stable identity (some network shares) no copy is made and a torn segment stays unavailable.
 - **Encrypting in place, or removing a file, is not wiping the disk** (open-on-main row 86). When a plaintext corpus is
   encrypted in place, the earlier plaintext file and the app's temporary files written while it was plaintext (the
   analytics offload folders under `duckdb_tmp`, SQLite's own temp files) are deleted, never overwritten: the app closes

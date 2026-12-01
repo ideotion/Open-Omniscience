@@ -237,6 +237,95 @@ def test_an_encrypted_torn_page_one_is_recovered_and_a_wrong_key_rolls_nothing_b
     assert rolled == [1] and not segment_open.recovery_folder().exists()
 
 
+# --- R888: where the copy lives, and what it holds ------------------------------------------------------------------------
+
+
+def _spy_on_the_copy(monkeypatch) -> list[tuple[Path, bytes, bytes]]:
+    """(the copy's path, its bytes and its journal's bytes) at the moment the check opens it, before SQLite rolls it back."""
+    import src.database.connect as connect_mod
+
+    got: list[tuple[Path, bytes, bytes]] = []
+    real = connect_mod.connect
+
+    def spy(path, *a, **kw):
+        if Path(path).name.endswith(segment_open._COPY_SUFFIX):
+            got.append((Path(path), Path(path).read_bytes(), Path(f"{path}-journal").read_bytes()))
+        return real(path, *a, **kw)
+
+    monkeypatch.setattr(connect_mod, "connect", spy)
+    return got
+
+
+def test_the_recovery_copy_is_made_inside_the_data_folder_never_in_temp_or_the_profile(data, shared, tmp_path, monkeypatch):
+    # R888 (1): on Windows the copy has no owner-only access rules of its own, so it must sit where the segment's do: inside
+    # the data folder, on the segment's volume (another volume is refused: test_a_copy_is_never_made_on_another_filesystem).
+    import tempfile
+
+    elsewhere = tmp_path / "elsewhere"
+    temp_dir, home = elsewhere / "temp", elsewhere / "home"
+    temp_dir.mkdir(parents=True)
+    home.mkdir()
+    for var in ("TMPDIR", "TEMP", "TMP"):
+        monkeypatch.setenv(var, str(temp_dir))
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
+    monkeypatch.setattr(tempfile, "tempdir", str(temp_dir))
+    assert segment_open.recovery_folder() == data / "corpus" / segment_open.RECOVERY_DIR
+    copies = _spy_on_the_copy(monkeypatch)
+    segment_write.open_writer(shared).close()
+    p = _hot_journal(data, tmp_path)
+    _tear(p, 100)
+    segment_open.open_segment(_row(shared, 1)).close()
+    assert [c[0] for c in copies] == [data / "corpus" / segment_open.RECOVERY_DIR / "seg-1.check.db"]
+    assert not [x for x in elsewhere.rglob("*") if not x.is_dir()], "nothing written to the temp folder or the profile"
+
+
+def test_the_copy_is_the_segments_own_bytes_never_a_decrypted_or_rekeyed_form(data, shared, tmp_path, monkeypatch):
+    # R888 (2): the copy is a byte copy of the file and its journal, opened with the segment's own key; nothing decrypts,
+    # re-keys or exports it, so it is plaintext only when the corpus is.
+    copies = _spy_on_the_copy(monkeypatch)
+    segment_write.open_writer(shared).close()
+    p = _hot_journal(data, tmp_path)
+    _tear(p, 100)
+    torn, journal = p.read_bytes(), Path(f"{p}-journal").read_bytes()
+    segment_open.open_segment(_row(shared, 1)).close()
+    assert len(copies) == 1 and copies[0][1:] == (torn, journal), "byte for byte the torn file and its journal"
+
+
+@sqlcipher_only
+@posix_only
+def test_an_encrypted_segments_copy_is_never_written_in_clear(data, shared, tmp_path, monkeypatch):
+    monkeypatch.setattr(segment_open, "_shared_is_encrypted", lambda: True)
+    copies = _spy_on_the_copy(monkeypatch)
+    at_removal: list[bytes] = []
+    real_remove = segment_open._remove_copies_of
+
+    def remove(dfd, seg_no):
+        c = segment_open.recovery_folder() / "seg-1.check.db"
+        if c.exists():
+            at_removal.append(c.read_bytes())
+        return real_remove(dfd, seg_no)
+
+    monkeypatch.setattr(segment_open, "_remove_copies_of", remove)
+    segment_write.open_writer(shared, key=_PW).close()
+    p = _hot_journal(data, tmp_path, key=_PW)
+    _tear(p, 200)
+    torn, journal = p.read_bytes(), Path(f"{p}-journal").read_bytes()
+    segment_open.open_segment(_row(shared, 1), key=_PW).close()
+    assert len(copies) == 1 and copies[0][1:] == (torn, journal)
+    rolled_back = at_removal[-1]
+    assert not rolled_back.startswith(b"SQLite format 3\x00"), "the rolled-back copy is still encrypted"
+    assert rolled_back[:16] == torn[:16], "the same salt: the same key, never re-keyed"
+
+
+def test_the_recovery_never_decrypts_rekeys_or_exports_its_copy():
+    import inspect
+
+    src = inspect.getsource(segment_open._confirm_on_a_copy).lower()
+    for word in ("rekey", "sqlcipher_export", "attach", "vacuum", "backup(", "key=none"):
+        assert word not in src, word
+
+
 # --- a copy that fails leaves the real file untouched -------------------------------------------------------------------
 
 
