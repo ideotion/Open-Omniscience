@@ -21,8 +21,23 @@ from tests.os_scope import scope_os
 
 def _sparse(path: Path, size: int) -> Path:
     with open(path, "wb") as fh:
+        if os.name == "nt":
+            _mark_sparse(fh)  # NTFS allocates a file extended by truncate unless it is marked sparse first
         fh.truncate(size)
     return path
+
+
+def _mark_sparse(fh) -> None:
+    """FSCTL_SET_SPARSE on the open file (Windows): 64 GiB of holes, never 64 GiB of disk on the test runner."""
+    import ctypes
+    import msvcrt
+    from ctypes import wintypes
+
+    k = ctypes.WinDLL("kernel32", use_last_error=True)
+    returned = wintypes.DWORD()
+    handle = wintypes.HANDLE(msvcrt.get_osfhandle(fh.fileno()))
+    if not k.DeviceIoControl(handle, 0x000900C4, None, 0, None, 0, ctypes.byref(returned), None):
+        raise ctypes.WinError(ctypes.get_last_error())
 
 
 def test_a_huge_sparse_volume_is_refused_from_its_size_without_a_read(tmp_path, monkeypatch):
