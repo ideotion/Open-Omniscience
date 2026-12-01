@@ -404,12 +404,15 @@ def test_a_segment_failing_while_its_rows_load_leaves_the_total(data, session, s
     assert cov["searched"] == 1
 
 
-def test_a_field_only_query_says_the_segments_were_not_searched(data, session, shared):
+def test_a_field_only_query_is_a_browse_of_every_file(data, session, shared):
+    """Stage 4f: a query of field filters alone is a browse, and a browse now reads every segment (through the sources mirror
+    when the filter names that table)."""
     _shared_article(session, 7, "Harbour report", "harbour figures")
-    _two_segments(shared)
+    _one, two = _two_segments(shared)
     _open(data)
-    _rows, _total, cov = _search(session, "source:eight")
-    assert cov["searched"] == 0 and cov["total"] == 2 and cov["not_covered"] == 2, "not reached by this kind of search"
+    rows, total, cov = _search(session, "source:eight")
+    assert total == 2 and {r.id for r in rows} == set(two)
+    assert cov["searched"] == 2 and cov["total"] == 2 and cov["not_covered"] == 0
 
 
 def test_a_segment_whose_counts_cannot_be_read_is_not_searched_never_sorted_as_zero(data, session, shared, monkeypatch):
@@ -788,13 +791,15 @@ def test_a_superseded_count_cancels_its_segment_statements():
                 main_mod._COUNT_CANCELS.pop(t, None)
 
 
-def test_a_field_only_query_is_not_counted_over_segments(data, session, shared):
-    """A query of field filters alone is a browse, which reads the main file only here: its total over segments would be a
-    lower bound called exact, so no count is made (found by the part 1 review: ``source:eight`` lives in segment 2 only)."""
+def test_a_field_only_query_is_counted_over_every_file(data, session, shared):
+    """A query of field filters alone is a browse, which reads every file (stage 4f part 2), so its count is exact over them
+    (part 1's review: ``source:eight`` lives in segment 2 only); a segment it cannot read makes no count."""
     import src.api.main as main_mod
 
     _shared_article(session, 7, "Harbour report", "harbour figures")
     _two_segments(shared)
-    _open(data)
+    sset = _open(data)
+    assert _count(session, "source:eight") == 2
+    sset.evict(2)
     with pytest.raises(main_mod.CountOverSegments):
         _count(session, "source:eight")
