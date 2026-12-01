@@ -24,7 +24,7 @@ _ROOT = Path(__file__).resolve().parents[1]
 def test_the_diagnostics_job_lines_repaint_under_node():
     proc = subprocess.run(
         ["node", str(_ROOT / "tests" / "fixcheck_n4_node_test.js")],
-        capture_output=True, text=True, check=False,
+        capture_output=True, text=True, encoding="utf-8", check=False,
     )
     assert proc.returncode == 0, proc.stdout + proc.stderr
 

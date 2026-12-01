@@ -116,7 +116,7 @@ def test_the_agenda_opens_the_full_set_in_node():
     proc = subprocess.run(
         ["node", str(_ROOT / "tests" / "ag_deduced_open_node_test.js")],  # noqa: S607
         capture_output=True,
-        text=True,
+        text=True, encoding="utf-8",
         check=False,
         timeout=120,
     )

@@ -201,5 +201,5 @@ def test_the_checklist_row_runs_as_real_code():
     if not node:
         pytest.skip("node is not installed")
     r = subprocess.run([node, str(ROOT / "tests" / "import_scan_unread_r293_node_test.js")],
-                       capture_output=True, text=True, timeout=60)
+                       capture_output=True, text=True, encoding="utf-8", timeout=60)
     assert r.returncode == 0, r.stdout + r.stderr

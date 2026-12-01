@@ -233,7 +233,7 @@ def test_the_dispatcher_refuses_what_it_should_in_the_real_code(script: str) -> 
     result = subprocess.run(  # noqa: S603
         ["node", str(_ROOT / "tests" / script)],  # noqa: S607
         capture_output=True,
-        text=True,
+        text=True, encoding="utf-8",
         timeout=60,
         check=False,
     )

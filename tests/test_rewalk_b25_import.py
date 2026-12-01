@@ -48,7 +48,7 @@ def _keyed_everywhere(key: str) -> None:
 def test_the_reopen_behaviour_runs_as_real_code_under_node():
     proc = subprocess.run(
         ["node", str(_ROOT / "tests" / "import_reopen_node_test.js")],
-        capture_output=True, text=True, timeout=120,
+        capture_output=True, text=True, encoding="utf-8", timeout=120,
     )
     assert proc.returncode == 0, proc.stdout + proc.stderr
     assert "3 passed" in proc.stdout, proc.stdout

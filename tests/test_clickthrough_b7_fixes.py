@@ -52,7 +52,7 @@ def _keyed_everywhere(*keys: str) -> None:
 
 def _node(name: str) -> str:
     proc = subprocess.run(
-        ["node", str(_ROOT / "tests" / name)], capture_output=True, text=True, check=False
+        ["node", str(_ROOT / "tests" / name)], capture_output=True, text=True, encoding="utf-8", check=False
     )
     assert proc.returncode == 0, proc.stdout + proc.stderr
     return proc.stdout

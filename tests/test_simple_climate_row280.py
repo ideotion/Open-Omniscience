@@ -32,7 +32,7 @@ def _words(src: str, name: str) -> set[str]:
 @pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
 def test_the_simple_climate_rows_and_words_behave():
     proc = subprocess.run(["node", str(_ROOT / "tests" / "simple_climate_node_test.js")],
-                          capture_output=True, text=True, timeout=60)
+                          capture_output=True, text=True, encoding="utf-8", timeout=60)
     assert proc.returncode == 0, proc.stdout + proc.stderr
 
 

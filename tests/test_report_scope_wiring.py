@@ -33,7 +33,7 @@ _AI_TOOLS = read_static("app-ai-tools.js")
 def test_the_resolver_behaviour_is_executed():
     proc = subprocess.run(
         ["node", str(Path(__file__).resolve().parent / "report_scope_node_test.js")],
-        capture_output=True, text=True,
+        capture_output=True, text=True, encoding="utf-8",
     )
     assert proc.returncode == 0, proc.stdout + proc.stderr
     assert "all assertions passed" in proc.stdout

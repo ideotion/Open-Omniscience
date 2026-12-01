@@ -34,7 +34,7 @@ def _read_with_node(path: Path) -> subprocess.CompletedProcess:
     return subprocess.run(
         ["node", str(_ROOT / "tests" / "osm_extract_node_test.js"), str(path)],
         capture_output=True,
-        text=True,
+        text=True, encoding="utf-8",
         check=False,
     )
 

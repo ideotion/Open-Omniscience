@@ -17,7 +17,7 @@ _KEY = "stopped because the machine was nearly out of memory"
 
 
 def test_library_kw_tile_node_suite() -> None:
-    proc = subprocess.run(["node", str(_ROOT / "tests" / "library_kw_tile_node_test.js")], capture_output=True, text=True, timeout=60)
+    proc = subprocess.run(["node", str(_ROOT / "tests" / "library_kw_tile_node_test.js")], capture_output=True, text=True, encoding="utf-8", timeout=60)
     assert proc.returncode == 0, proc.stdout + proc.stderr
 
 

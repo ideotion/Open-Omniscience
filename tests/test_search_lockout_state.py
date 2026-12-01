@@ -125,7 +125,7 @@ def test_the_helpers_are_hoisted_declarations_not_arrow_consts() -> None:
 
 
 def _run_node(js: str) -> dict:
-    r = subprocess.run(["node", "-e", js], capture_output=True, text=True, timeout=30)
+    r = subprocess.run(["node", "-e", js], capture_output=True, text=True, encoding="utf-8", timeout=30)
     assert r.returncode == 0, f"node failed:\n--- stdout ---\n{r.stdout}\n--- stderr ---\n{r.stderr}"
     return json.loads(r.stdout.strip())
 

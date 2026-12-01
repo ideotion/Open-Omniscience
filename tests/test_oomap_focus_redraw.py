@@ -104,7 +104,7 @@ def test_the_measurement_in_the_comment_matches_the_shipped_geometry():
 def test_the_node_suite_executes_the_real_functions():
     proc = subprocess.run(
         ["node", str(_ROOT / "tests" / "oomap_focus_redraw_node_test.js")],
-        capture_output=True, text=True, timeout=180, check=False,
+        capture_output=True, text=True, encoding="utf-8", timeout=180, check=False,
     )
     assert proc.returncode == 0, f"{proc.stdout}\n{proc.stderr}"
     assert "12 passed" in proc.stdout, proc.stdout

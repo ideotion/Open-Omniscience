@@ -137,7 +137,7 @@ def test_the_place_card_runs_as_real_code_under_node():
     out = subprocess.run(
         ["node", str(ROOT / "tests" / "gazetteer_date_row292_node_test.js")],
         capture_output=True,
-        text=True,
+        text=True, encoding="utf-8",
         timeout=60,
         check=False,
     )

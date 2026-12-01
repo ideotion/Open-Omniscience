@@ -248,6 +248,6 @@ def test_every_street_string_ships_in_twelve_languages():
 def test_the_drawing_runs_as_real_code():
     """tests/osm_streets_node_test.js: one path per class, labels placed and capped."""
     proc = subprocess.run(["node", str(ROOT / "tests" / "osm_streets_node_test.js")],
-                          capture_output=True, text=True, timeout=120)
+                          capture_output=True, text=True, encoding="utf-8", timeout=120)
     assert proc.returncode == 0, proc.stdout + proc.stderr
     assert "3 passed" in proc.stdout

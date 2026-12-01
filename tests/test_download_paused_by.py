@@ -237,7 +237,7 @@ def test_the_task_manager_line_runs_as_real_code():
     proc = subprocess.run(
         ["node", str(_ROOT / "tests" / "job_why_node_test.js")],
         capture_output=True,
-        text=True,
+        text=True, encoding="utf-8",
         check=False,
     )
     assert proc.returncode == 0, proc.stdout + proc.stderr

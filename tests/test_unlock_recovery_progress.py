@@ -416,7 +416,7 @@ def test_the_sentences_run_as_real_code_under_node_in_every_locale():
     sentences in all 12 locales (no placeholder left, no percent, an overrun stated)."""
     proc = subprocess.run(
         ["node", str(_ROOT / "tests" / "unlock_recovery_node_test.js")],
-        capture_output=True, text=True, check=False,
+        capture_output=True, text=True, encoding="utf-8", check=False,
     )
     assert proc.returncode == 0, proc.stdout + proc.stderr
     assert "unlock recovery node test OK" in proc.stdout

@@ -188,5 +188,5 @@ def test_the_legend_strings_run_as_real_code():
     node = shutil.which("node")
     if not node:
         pytest.skip("node is not installed")
-    r = subprocess.run([node, str(ROOT / "tests" / "map_vintage_r259_node_test.js")], capture_output=True, text=True, timeout=60)
+    r = subprocess.run([node, str(ROOT / "tests" / "map_vintage_r259_node_test.js")], capture_output=True, text=True, encoding="utf-8", timeout=60)
     assert r.returncode == 0, r.stdout + r.stderr

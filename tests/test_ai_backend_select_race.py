@@ -23,7 +23,7 @@ SRC = read_static("app-ai-tools.js")
 def test_the_select_behaves_in_every_ordering_of_picks_loads_and_saves():
     out = subprocess.run(
         ["node", str(ROOT / "tests" / "ai_backend_select_race_node_test.js")],
-        capture_output=True, text=True, timeout=60, check=False,
+        capture_output=True, text=True, encoding="utf-8", timeout=60, check=False,
     )
     assert out.returncode == 0 and "ai_backend_select_race: ok" in out.stdout, out.stdout + out.stderr
 
