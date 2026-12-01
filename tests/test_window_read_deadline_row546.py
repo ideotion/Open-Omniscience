@@ -25,7 +25,10 @@ from src.analytics import window_note
 from src.api.heavy import HeavyBusy
 from src.api.main import app
 from src.database.session import get_db
-from tests.test_window_note_row534 import ROUTES, _drain, _set_marker, env  # noqa: F401 - env is a fixture
+from tests import test_window_note_row534 as _row534
+from tests.test_window_note_row534 import ROUTES, _drain, _set_marker
+
+env = _row534.env  # the fixture, shared with row 534's tests
 
 STATS = "/api/insights/keyword-stats?term=budget"
 #: A read that runs far past any deadline this file sets (a counting CTE: many VM opcodes, no table).

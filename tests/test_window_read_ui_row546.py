@@ -21,6 +21,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.js_source_helper import function_body
+
 ROOT = Path(__file__).resolve().parents[1]
 STATIC = ROOT / "src" / "static"
 NOT_READ = "These figures were not read yet."
@@ -62,16 +64,14 @@ def test_raw_fetches_of_keyword_views_are_only_the_reader_paths_that_ask_the_mar
                     raw.append(f"{p.relative_to(ROOT)}:{n}")
     assert not raw, f"a keyword read outside api() escapes the window rules: {raw}"
     reader = (STATIC / "reader.js").read_text(encoding="utf-8")
-    body = reader.split("function enrichKwStat(", 1)[1].split("\n  }\n", 1)[0]
+    body = function_body(reader, "enrichKwStat")
     assert body.index("/api/insights/window-note") < body.index("/api/insights/keyword-stats"), (
         "the reader's hover must ask the marker before any keyword read")
-    lazy = reader.split("function _lazyFetch(", 1)[1].split("\n  }\n", 1)[0]
+    lazy = function_body(reader, "_lazyFetch")
     assert "not_read" in lazy and "_notReadPane" in lazy
 
 
 def test_api_refuses_polled_keyword_reads_and_retries_none_while_open():
-    from tests.js_source_helper import function_body
-
     core = (STATIC / "app-core.js").read_text(encoding="utf-8")
     body = function_body(core, "api")
     assert "if (kwView && polled && _ooKwWindowSeenOpen) throw ooNotReadError" in body
@@ -80,8 +80,7 @@ def test_api_refuses_polled_keyword_reads_and_retries_none_while_open():
 
 def test_the_app_hover_asks_the_marker_before_a_keyword_read():
     boot = (STATIC / "app-boot.js").read_text(encoding="utf-8")
-    seg = boot.split("async function load(el, term)", 1)[1]
-    seg = seg[: seg.index("function onHover(")]
+    seg = function_body(boot, "load")
     assert seg.index("await ooWindowNoteInto(null)") < seg.index("/api/insights/keyword-stats")
 
 

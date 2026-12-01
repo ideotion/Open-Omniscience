@@ -86,7 +86,7 @@ def deadline_seconds(default: float | None) -> float | None:
     return min(float(default), WINDOW_READ_DEADLINE_S)
 
 
-def not_read_detail(note: dict[str, int] | None) -> dict[str, Any]:
+def not_read_detail(note: dict[str, int | str] | None) -> dict[str, Any]:
     """The 503 detail of a read the window stopped: the line, the flag the page keys on, and the note's counts."""
     return {"error": NOT_READ_TEXT, "not_read": True, "rebuilding": note or {}}
 
