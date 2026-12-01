@@ -6,7 +6,7 @@ Copyright (C) 2026 Ideotion. GPL-3.0-or-later.
 On Windows, ``os.fsync`` on a descriptor opened read-only fails with EBADF (``FlushFileBuffers`` needs write access).
 Two flushes did exactly that, so every backup import failed there: the seal of a plaintext staged corpus
 (``staged_key.seal_plaintext``) and the import's safety-net copy (``connect.verified_store_copy`` through
-``_fsync_file``, R830). These tests replace ``os.fsync`` with one that refuses a read-only descriptor the way Windows
+``_fsync_file``, R830). These tests replace ``os.fsync``, as the two modules see it, with one that refuses a read-only descriptor the way Windows
 does, so they fail on Linux and macOS too when a flush goes back to a read-only handle. On Windows, where ``fcntl`` is
 missing, the real ``os.fsync`` makes the same refusal itself.
 """
@@ -18,6 +18,8 @@ import os
 import sqlite3
 
 import pytest
+
+from tests.os_scope import scope_os
 
 try:
     import fcntl
@@ -40,22 +42,30 @@ def _windows_like_fsync(real, seen: list[int]):  # noqa: ANN001, ANN202
 
 @pytest.fixture()
 def windows_fsync(monkeypatch):
+    """The Windows-like ``fsync`` as the two modules under test see it, never for the whole process (R351, ``scope_os``)."""
+    from src.backup import staged_key
+    from src.database import connect as connect_module
+
     seen: list[int] = []
-    monkeypatch.setattr(os, "fsync", _windows_like_fsync(os.fsync, seen))
+    fake = _windows_like_fsync(os.fsync, seen)
+    for module in (staged_key, connect_module):
+        scope_os(monkeypatch, module, fsync=fake)
     return seen
 
 
-def test_the_stand_in_refuses_a_read_only_handle_and_takes_a_writable_one(tmp_path, windows_fsync):
+def test_the_stand_in_refuses_a_read_only_handle_and_takes_a_writable_one(tmp_path):
     """The guard is not vacuous: a read-only flush fails under it, a read-write one passes."""
+    seen: list[int] = []
+    fsync = _windows_like_fsync(os.fsync, seen)
     f = tmp_path / "f.bin"
     f.write_bytes(b"x" * 10)
     with open(f, "r+b") as fh:
-        os.fsync(fh.fileno())
-    assert windows_fsync
+        fsync(fh.fileno())
+    assert seen
     if fcntl is None:
         pytest.skip("Windows: the real os.fsync is the refusal")
     with open(f, "rb") as fh, pytest.raises(OSError) as err:
-        os.fsync(fh.fileno())
+        fsync(fh.fileno())
     assert err.value.errno == errno.EBADF
 
 
