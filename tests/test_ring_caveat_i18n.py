@@ -50,7 +50,7 @@ def test_the_rendered_states_carry_the_caveat_in_every_locale():
     locales = sorted(p.stem for p in LOCALES.glob("*.json"))
     assert len(locales) >= 12
     proc = subprocess.run(["node", str(ROOT / "tests" / "ring_caveat_node_test.js")],
-                          capture_output=True, text=True, check=False,
+                          capture_output=True, text=True, encoding="utf-8", check=False,
                           env={**os.environ, "RING_COUNTRY_CAVEAT": queries._RING_COUNTRY_CAVEAT,
                                "RING_COUNTRY_METHOD": queries._RING_COUNTRY_METHOD})
     assert proc.returncode == 0, proc.stdout + proc.stderr

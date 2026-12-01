@@ -26,7 +26,7 @@ def test_home_stop_line_node_suite() -> None:
     proc = subprocess.run(
         ["node", str(_ROOT / "tests" / "home_stop_line_node_test.js")],
         capture_output=True,
-        text=True,
+        text=True, encoding="utf-8",
         timeout=120,
         check=False,
     )

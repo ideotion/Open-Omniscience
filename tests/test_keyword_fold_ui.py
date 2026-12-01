@@ -49,7 +49,7 @@ def test_fold_status_node_suite() -> None:
     proc = subprocess.run(
         ["node", str(_ROOT / "tests" / "keyword_fold_node_test.js")],
         capture_output=True,
-        text=True,
+        text=True, encoding="utf-8",
         check=False,
     )
     assert proc.returncode == 0, proc.stdout + proc.stderr
@@ -235,7 +235,7 @@ def test_the_task_manager_draws_the_folds_controls_in_both_renderers() -> None:
     proc = subprocess.run(
         ["node", str(_ROOT / "tests" / "job_row_local_node_test.js")],
         capture_output=True,
-        text=True,
+        text=True, encoding="utf-8",
         check=False,
     )
     assert proc.returncode == 0, proc.stdout + proc.stderr

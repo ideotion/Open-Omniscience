@@ -414,6 +414,6 @@ def test_the_size_line_states_redraw_in_node():
     from pathlib import Path
 
     js = Path(__file__).resolve().parent / "dump_estimate_node_test.js"
-    proc = subprocess.run(["node", str(js)], capture_output=True, text=True, check=False, timeout=120)  # noqa: S607
+    proc = subprocess.run(["node", str(js)], capture_output=True, text=True, encoding="utf-8", check=False, timeout=120)  # noqa: S607
     assert proc.returncode == 0, proc.stdout + proc.stderr
     assert "dump_estimate_node_test.js: OK" in proc.stdout

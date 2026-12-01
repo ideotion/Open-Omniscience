@@ -377,8 +377,8 @@ def test_an_id_both_files_answer_for_is_listed_once(data, session, shared, monke
     sset = _open(data)
     real = segment_search.fan_out
 
-    def plus_stray(seg_set, fn, segs=None):
-        out, missed = real(seg_set, fn, segs)
+    def plus_stray(seg_set, fn, segs=None, **kw):
+        out, missed = real(seg_set, fn, segs, **kw)
         if 1 in out and isinstance(out[1], list) and out[1] and isinstance(out[1][0], tuple):
             out[1] = out[1] + [(one[0], -99.0)]  # the same id again, as a second answer
         return out, missed
@@ -638,3 +638,163 @@ def test_a_file_holding_exactly_the_cap_is_not_called_capped(data, session, shar
     rows, total, cov = _search(session, "harbour")
     assert total == 3 and {r.id for r in rows} == set(three)
     assert cov["capped"] is False, cov
+
+
+# --- stage 4f: one statement per file (row 504) and the exact count over every file (row 509) ---------------------------
+
+
+def _count(session, query: str, **kw):
+    from src.api.main import _query_articles
+
+    rows, total = _query_articles(
+        session, query=query, source=None, start_date=None, end_date=None, language=kw.pop("language", None), tags=None,
+        limit=1, offset=0, count_all=True, **kw,
+    )
+    assert rows == []
+    return total
+
+
+def test_each_file_resolves_its_matches_in_one_statement(data, session, shared, monkeypatch):
+    """Row 504 over segments: the shared file and each segment answer their whole id list in ONE resolve, never one
+    statement per 900 ids (here forced to one id a chunk, which the old loop would have run per id)."""
+    import src.api.fts_resolve as fr
+    import src.api.main as main_mod
+
+    shared_id = _shared_article(session, 7, "Harbour report", "harbour figures")
+    one, two = _two_segments(shared)
+    _open(data)
+    monkeypatch.setattr(main_mod, "_FTS_ID_CHUNK", 1)
+    calls: list[list[int]] = []
+    real = fr.resolve_rows
+
+    def spy(conn, id_q, ids, *a, **k):
+        calls.append(sorted(ids))
+        return real(conn, id_q, ids, *a, **k)
+
+    monkeypatch.setattr(fr, "resolve_rows", spy)
+    rows, total, _cov = _search(session, "harbour")
+    assert total == 4 and {r.id for r in rows} == {shared_id, one[0], *two}
+    assert sorted(calls) == sorted([[shared_id], [one[0]], sorted(two)]), "one resolve per file, every id in it"
+
+
+def test_the_exact_count_covers_every_file_through_the_lists_filters(data, session, shared):
+    _shared_article(session, 7, "Harbour report", "harbour figures")
+    _two_segments(shared)
+    _open(data)
+    _rows, listed, _cov = _search(session, "harbour")
+    assert _count(session, "harbour") == listed == 4
+    assert _count(session, "harbour", language="fr") == 2, "a filter runs in each segment as in the list"
+    assert _count(session, "nothingmatchesthis") == 0
+
+
+def test_a_segment_that_cannot_be_counted_makes_no_count(data, session, shared):
+    import src.api.main as main_mod
+
+    _shared_article(session, 7, "Harbour report", "harbour figures")
+    _two_segments(shared)
+    sset = _open(data)
+    sset.evict(2)
+    with pytest.raises(main_mod.CountOverSegments):
+        _count(session, "harbour")  # never the three it could read, called exact
+
+
+def test_a_segment_failing_while_it_resolves_makes_no_count(data, session, shared, monkeypatch):
+    import src.api.main as main_mod
+
+    _shared_article(session, 7, "Harbour report", "harbour figures")
+    _two_segments(shared)
+    _open(data)
+    real = segment_search._go_on
+
+    def boom(seg_set, con):
+        if con.execute("PRAGMA database_list").fetchall()[0][2].endswith("seg-2.db"):
+            raise sqlite3.OperationalError("disk I/O error")
+        return real(seg_set, con)
+
+    monkeypatch.setattr(segment_search, "_go_on", boom)
+    with pytest.raises(main_mod.CountOverSegments):
+        _count(session, "harbour")
+
+
+def test_the_counts_deadline_stops_a_segments_statements_and_lets_them_go(data, session, shared, monkeypatch):
+    """The session's deadline reaches the segments' statements (an interrupt or a progress handler on the session's
+    connection never would): a segment past it stops, the count says timeout, and the handler is taken off again."""
+    import time
+
+    from src.database import maintenance
+
+    _shared_article(session, 7, "Harbour report", "harbour figures")
+    _two_segments(shared)
+    _open(data)
+    monkeypatch.setattr(segment_search, "PROGRESS_STEPS", 1)
+    monkeypatch.setattr(
+        maintenance, "other_connection_watch", lambda s, cancel=None: maintenance.OtherConnectionWatch(time.monotonic() - 1, None)
+    )
+    with pytest.raises(maintenance.StatementTimeout) as got:
+        _count(session, "harbour")
+    assert not isinstance(got.value, maintenance.MemoryShort)
+    monkeypatch.undo()
+    _rows, total, cov = _search(session, "harbour")
+    assert total == 4 and cov["searched"] == 2, "no handler is left on a segment's connection after the count"
+
+
+def test_the_memory_stop_reaches_a_segments_statements(data, session, shared, monkeypatch):
+    import time
+
+    from src.database import maintenance
+
+    _shared_article(session, 7, "Harbour report", "harbour figures")
+    _two_segments(shared)
+    _open(data)
+    monkeypatch.setattr(segment_search, "PROGRESS_STEPS", 1)
+    monkeypatch.setattr(maintenance, "_available_mb", lambda: 10.0)
+    monkeypatch.setattr(
+        maintenance, "other_connection_watch",
+        lambda s, cancel=None: maintenance.OtherConnectionWatch(time.monotonic() + 600, 100.0),
+    )
+    with pytest.raises(maintenance.MemoryShort):
+        _count(session, "harbour")
+
+
+def test_a_cancelled_count_stops_its_segments_and_reports_no_timeout(data, session, shared, monkeypatch):
+    import src.api.main as main_mod
+
+    _shared_article(session, 7, "Harbour report", "harbour figures")
+    _two_segments(shared)
+    _open(data)
+    monkeypatch.setattr(segment_search, "PROGRESS_STEPS", 1)
+    cancel = threading.Event()
+    cancel.set()
+    with pytest.raises(main_mod.CountOverSegments):
+        _count(session, "harbour", count_cancel=cancel)
+
+
+def test_a_superseded_count_cancels_its_segment_statements():
+    import src.api.main as main_mod
+
+    older, newer = threading.Event(), threading.Event()
+    with main_mod._COUNTS_LOCK:
+        main_mod._COUNTS_IN_FLIGHT.clear()
+        main_mod._COUNT_CANCELS.update({901: older, 902: newer})
+        main_mod._COUNTS_IN_FLIGHT[901] = object()
+    try:
+        main_mod._supersede_older_counts(object(), 902)
+        assert older.is_set() and not newer.is_set()
+    finally:
+        with main_mod._COUNTS_LOCK:
+            for t in (901, 902):
+                main_mod._COUNTS_IN_FLIGHT.pop(t, None)
+                main_mod._COUNTS_SUPERSEDED.discard(t)
+                main_mod._COUNT_CANCELS.pop(t, None)
+
+
+def test_a_field_only_query_is_not_counted_over_segments(data, session, shared):
+    """A query of field filters alone is a browse, which reads the main file only here: its total over segments would be a
+    lower bound called exact, so no count is made (found by the part 1 review: ``source:eight`` lives in segment 2 only)."""
+    import src.api.main as main_mod
+
+    _shared_article(session, 7, "Harbour report", "harbour figures")
+    _two_segments(shared)
+    _open(data)
+    with pytest.raises(main_mod.CountOverSegments):
+        _count(session, "source:eight")

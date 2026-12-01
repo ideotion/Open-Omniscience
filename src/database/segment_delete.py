@@ -65,7 +65,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from src.database.segment_open import SegmentUnavailable, _held_or_unreadable
+from src.database.segment_open import FilesFrozen, SegmentUnavailable, _held_or_unreadable
 from src.database.segments import Segment, SegmentError
 from src.monitoring.secret_scrub import log_failure
 
@@ -651,7 +651,9 @@ def delete_source_everywhere(
                 except Exception as exc:  # noqa: BLE001 - that segment rolled back: it still holds all the source's rows
                     log_failure(_LOG, "a corpus segment's rows could not be deleted", exc, level=logging.DEBUG)
                     _note_unavailable(session, source_id, seg.seg_no, done=finished)
-                    raise SourceDeletePending(seg.seg_no, "unreadable") from None
+                    # Row 579: a backup holding the files is a passing reason, never the file's own failure.
+                    reason = "files_busy" if isinstance(exc, FilesFrozen) else "unreadable"
+                    raise SourceDeletePending(seg.seg_no, reason) from None
                 finished.append(seg.seg_no)
                 if g is None:
                     continue  # the file records no generation: the registry has nothing to catch up to

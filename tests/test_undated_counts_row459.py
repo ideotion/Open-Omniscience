@@ -254,7 +254,7 @@ def test_the_endpoints_ask_for_the_block():
 @pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
 def test_the_page_helpers_run_as_real_code():
     proc = subprocess.run(
-        ["node", str(ROOT / "tests" / "undated_counts_node_test.js")], capture_output=True, text=True, check=False
+        ["node", str(ROOT / "tests" / "undated_counts_node_test.js")], capture_output=True, text=True, encoding="utf-8", check=False
     )
     assert proc.returncode == 0, proc.stdout + proc.stderr
 

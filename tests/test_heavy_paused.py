@@ -121,7 +121,7 @@ def test_other_errors_still_propagate_untouched(monkeypatch):
 def test_the_screens_show_the_named_pause_node_suite():
     root = Path(__file__).resolve().parents[1]
     proc = subprocess.run(["node", str(root / "tests" / "heavy_paused_ui_node_test.js")],
-                          capture_output=True, text=True, timeout=120)
+                          capture_output=True, text=True, encoding="utf-8", timeout=120)
     assert proc.returncode == 0, proc.stdout + proc.stderr
     assert "ok -" in proc.stdout
 

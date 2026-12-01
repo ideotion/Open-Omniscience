@@ -367,7 +367,7 @@ def test_the_tracked_changes_view_behaves(tmp_path):
     root = pathlib.Path(__file__).resolve().parents[1]
     r = subprocess.run(
         ["node", str(root / "tests" / "wiki_tracked_changes_node_test.js")],
-        capture_output=True, text=True, cwd=str(root),
+        capture_output=True, text=True, encoding="utf-8", cwd=str(root),
     )
     assert r.returncode == 0, r.stdout + r.stderr
     assert "all assertions passed" in r.stdout

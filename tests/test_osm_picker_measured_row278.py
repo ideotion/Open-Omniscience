@@ -155,7 +155,7 @@ def test_the_cell_runs_as_real_code_under_node():
     proc = subprocess.run(
         ["node", str(ROOT / "tests" / "osm_picker_measured_row278_node_test.js")],
         capture_output=True,
-        text=True,
+        text=True, encoding="utf-8",
         check=False,
     )
     assert proc.returncode == 0, proc.stdout + proc.stderr

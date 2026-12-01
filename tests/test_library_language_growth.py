@@ -563,7 +563,7 @@ def test_the_disclosure_node_suite_actually_runs():
     proc = subprocess.run(
         ["node", str(root / "tests" / "lang_growth_notes_node_test.js")],
         capture_output=True,
-        text=True,
+        text=True, encoding="utf-8",
         timeout=120,
     )
     assert proc.returncode == 0, proc.stdout + proc.stderr

@@ -276,6 +276,7 @@ def test_only_the_segment_modules_reach_the_corpus_folder_and_they_build_only_th
         if any(r in text for r in reach):
             modules[f.relative_to(root).as_posix()] = text
     assert set(modules) == {
+        "src/backup/segment_members.py",  # R873: a backup lists and reads each registered file; it makes none, writes none
         "src/database/at_rest_state.py",  # SEGMENT_DIR itself, and the record's entries (never a file made there)
         "src/database/segment_open.py",  # every file made in the corpus folder is made here
         "src/database/segment_write.py",  # through segment_open's creators only (a failed load frees its name)
@@ -571,3 +572,74 @@ def test_a_freeze_bound_can_be_given_and_a_short_write_still_freezes(data):
     finally:
         release.set()
         w.join(10)
+
+
+def test_a_write_holding_the_app_gate_gives_up_on_a_freeze_and_lets_the_gate_go(data, monkeypatch):
+    """Row 579: a segment write whose thread holds the app's write gate waits only GATE_HOLDER_WAIT_S for a backup's
+    freeze, then raises FilesFrozen with nothing written, so every other writer of the app is not queued behind the copy."""
+    from src.database.writer import write_lock
+
+    monkeypatch.setattr(segment_open, "GATE_HOLDER_WAIT_S", 0.3)
+    assert 0 < segment_open.GATE_HOLDER_WAIT_S < 60
+    held, release = threading.Event(), threading.Event()
+    outcome: list[object] = []
+
+    def backup():
+        with segment_open.frozen_files():
+            held.set()
+            release.wait(30)
+
+    def writer():
+        try:
+            with write_lock(), segment_open.write_section():
+                outcome.append("written")
+        except SegmentError as exc:
+            outcome.append(exc)
+
+    b = threading.Thread(target=backup, daemon=True)
+    b.start()
+    try:
+        assert held.wait(10)
+        t0 = time.monotonic()
+        w = threading.Thread(target=writer, daemon=True)
+        w.start()
+        w.join(5)
+        assert not w.is_alive(), "a gate holder waited on the backup's freeze without a bound"
+        assert time.monotonic() - t0 < 5
+        assert len(outcome) == 1 and isinstance(outcome[0], segment_open.FilesFrozen), outcome
+        with write_lock(timeout=5):  # the gate is free again while the backup still copies
+            pass
+    finally:
+        release.set()
+        b.join(10)
+    with write_lock(), segment_open.write_section():  # after the freeze, a gate holder writes as before
+        pass
+
+
+def test_a_write_not_holding_the_gate_still_waits_for_the_freeze_to_end(data, monkeypatch):
+    monkeypatch.setattr(segment_open, "GATE_HOLDER_WAIT_S", 0.1)
+    held, release = threading.Event(), threading.Event()
+    outcome: list[object] = []
+
+    def backup():
+        with segment_open.frozen_files():
+            held.set()
+            release.wait(30)
+
+    def writer():
+        with segment_open.write_section():
+            outcome.append("written")
+
+    b = threading.Thread(target=backup, daemon=True)
+    b.start()
+    try:
+        assert held.wait(10)
+        w = threading.Thread(target=writer, daemon=True)
+        w.start()
+        w.join(0.5)  # well past the gate holder's bound
+        assert w.is_alive() and outcome == [], "a write without the gate is held until the freeze ends, never refused"
+    finally:
+        release.set()
+        b.join(10)
+    w.join(10)
+    assert outcome == ["written"]

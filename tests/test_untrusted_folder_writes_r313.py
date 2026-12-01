@@ -368,7 +368,7 @@ def test_the_linked_folder_refusal_reads_in_the_page_language(tmp_path):
     )
     js = tmp_path / "t.js"
     js.write_text(script, encoding="utf-8")
-    out = json.loads(subprocess.run([node, str(js)], capture_output=True, text=True, check=True).stdout)
+    out = json.loads(subprocess.run([node, str(js)], capture_output=True, text=True, encoding="utf-8", check=True).stdout)
     for said, key in zip(out, sorted(keys), strict=True):
         assert said.startswith("La sauvegarde des données volumineuses"), said
         assert "\u2068wiki_dumps\u2069" in said and "\u2068/media/other drive\u2069" in said

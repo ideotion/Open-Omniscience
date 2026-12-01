@@ -98,7 +98,7 @@ def _caveats() -> dict[str, str]:
 @pytest.mark.parametrize("group", ["n3", "u6", "n2", "n4", "n5", "n6", "n7"])
 def test_the_node_group_passes(group: str) -> None:
     env = dict(os.environ, B24_CAVEATS=json.dumps(_caveats()))
-    proc = subprocess.run(["node", str(_NODE), group], capture_output=True, text=True, env=env)
+    proc = subprocess.run(["node", str(_NODE), group], capture_output=True, text=True, encoding="utf-8", env=env)
     assert proc.returncode == 0, proc.stdout + proc.stderr
     assert f"ok {group}" in proc.stdout
 

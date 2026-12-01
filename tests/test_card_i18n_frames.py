@@ -584,6 +584,6 @@ def test_the_served_cards_carry_the_ranking_frames():
 def test_card_frames_node_suite():
     proc = subprocess.run(
         ["node", str(_ROOT / "tests" / "card_frames_node_test.js")],
-        capture_output=True, text=True, timeout=60, cwd=_ROOT,
+        capture_output=True, text=True, encoding="utf-8", timeout=60, cwd=_ROOT,
     )
     assert proc.returncode == 0, proc.stdout + proc.stderr

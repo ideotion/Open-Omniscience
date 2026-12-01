@@ -1,0 +1,2 @@
+date,area,item,status,refs,key_paths,summary
+2026-12-01,segments,Row 579: a segment write holding the app's write gate waits at most 2 s for a backup's freeze,shipped,PR #2526,src/database/segment_open.py;src/database/segment_delete.py,"write_section refuses (FilesFrozen, nothing written) after GATE_HOLDER_WAIT_S when its thread holds the app's write gate, so a backup's copy never queues every writer behind it; a delete meeting it is pending as files_busy and finishes after the freeze. Dormant while segment writing is off."

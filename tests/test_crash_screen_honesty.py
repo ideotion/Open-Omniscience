@@ -73,7 +73,7 @@ def _harness() -> str:
 
 def _run(snippet: str) -> dict:
     proc = subprocess.run([NODE, "-e", _harness() + "\n" + snippet],
-                          capture_output=True, text=True, timeout=60)
+                          capture_output=True, text=True, encoding="utf-8", timeout=60)
     assert proc.returncode == 0, proc.stderr
     return json.loads(proc.stdout)
 

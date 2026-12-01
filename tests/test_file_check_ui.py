@@ -52,7 +52,7 @@ def test_the_renderers_behave():
     proc = subprocess.run(
         ["node", str(_ROOT / "tests" / "file_check_node_test.js")],
         capture_output=True,
-        text=True,
+        text=True, encoding="utf-8",
         check=False,
     )
     assert proc.returncode == 0, proc.stdout + proc.stderr
@@ -70,7 +70,7 @@ def test_the_source_trail_shows_observed_server_ips():
     proc = subprocess.run(
         ["node", str(_ROOT / "tests" / "source_ips_node_test.js")],
         capture_output=True,
-        text=True,
+        text=True, encoding="utf-8",
         check=False,
     )
     assert proc.returncode == 0, proc.stdout + proc.stderr

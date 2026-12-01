@@ -50,6 +50,10 @@ on:
         description: "Also run the six Windows observation legs on this ref (R743: they run nightly on main, and here only when a branch needs Windows proof)"
         type: boolean
         default: false
+      windows_files:
+        description: "Run ONLY these test files on one windows-latest job (space-separated tests/....py paths; row 588): a PR proves its own tests on Windows without the six shards"
+        type: string
+        default: ""
   # Weekly security cadence (RM-10 / 0.0.8 WP2): a freshly published CVE should
   # surface even in a quiet week, without waiting for a push.
   # NIGHTLY WINDOWS (R743, 2026-11-18): the Windows observation legs run once a night on main, in six shards, and nowhere else unless a dispatch
@@ -1106,6 +1110,68 @@ jobs:
         env:
           OO_TEST_SLOW_S: "20"
 
+
+  # ----------------------------------------------------------------------- #
+  # WINDOWS, NAMED FILES ONLY (row 588, ruled 2026-12-01 while the Windows backlog stands, row 586): a dispatch with `windows_files` set runs just those
+  # test files on one windows-latest job, so a PR proves its OWN new or changed tests on Windows without the six shards, whose pre-existing failures (a
+  # shard-4 cascade that fills the runner's disk) can stop a leg before it reaches them. Empty input (every push, PR, schedule and plain dispatch): skipped.
+  # The input reaches the shell only as an environment variable, is split on whitespace and never evaluated, and every word must be an existing file
+  # under tests/ named test_*.py (an optional ::node id allowed), so a dispatch cannot smuggle a pytest option or a path outside the suite.
+  # ----------------------------------------------------------------------- #
+  windows-files:
+    if: github.event_name == 'workflow_dispatch' && inputs.windows_files != ''
+    runs-on: windows-latest
+    name: Windows, named test files only
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Python 3.13
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+
+      - name: Install (core + analysis + dev)
+        run: |
+          python -m pip install --upgrade pip
+          python scripts/lock_constraints.py "${{ runner.temp }}/lock-constraints.txt"  # row 550: CI installs what a release installs
+          python -m pip install -e ".[analysis,dev]" -c "${{ runner.temp }}/lock-constraints.txt"
+
+      - name: Check the named files
+        env:
+          WINDOWS_FILES: ${{ inputs.windows_files }}
+        run: |
+          case "$WINDOWS_FILES" in *$'\n'*|*$'\r'*) echo "::error::windows_files holds a line break: name the files on one line"; exit 1;; esac
+          read -r -a files <<< "$WINDOWS_FILES"
+          ok='^tests/([A-Za-z0-9_]+/)*test_[A-Za-z0-9_]+[.]py(::[][A-Za-z0-9_:.-]+)?$'  # in a variable: bash reads a bracket set literally there
+          [ "${#files[@]}" -gt 0 ] || { echo "::error::windows_files names no file"; exit 1; }
+          : > files.args
+          for f in "${files[@]}"; do
+            path="${f%%::*}"
+            if ! [[ "$f" =~ $ok ]] || [[ "$f" == *..* ]] || [ ! -f "$path" ]; then
+              echo "::error::not an existing test file under tests/: $f"; exit 1
+            fi
+            printf '%s\n' "$f" >> files.args
+          done
+          echo "Running on Windows:"; cat files.args
+
+      - name: Test (pytest, the named files only)
+        env:
+          OO_TEST_HANG_LIMIT_S: "600"
+          OO_TEST_HANG_REPORT: test-hang-report.txt
+          OO_TEST_FAIL_REPORT: test-fail-report.txt
+        run: python -m pytest -q -rsfE -p no:cacheprovider @files.args
+
+      - name: Name a test that hung, and every failure
+        if: always()
+        run: |
+          shopt -s nullglob
+          for f in test-hang-report.txt* test-fail-report.txt*; do
+            if [ -s "$f" ]; then echo "--- $f"; cat "$f"; fi
+          done
 
   # SQLCipher driver proof on every OS (gate zero, executed for real): the
   # at-rest encryption batch (PR-E) must not land on wheel inspection alone.

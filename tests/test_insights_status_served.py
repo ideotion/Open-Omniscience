@@ -428,7 +428,7 @@ def test_the_header_paints_an_unknown_scan_as_unknown_under_node():
 
     proc = subprocess.run(
         ["node", str(Path(__file__).resolve().parent / "insights_status_pending_node_test.js")],
-        capture_output=True, text=True, check=False,
+        capture_output=True, text=True, encoding="utf-8", check=False,
     )
     assert proc.returncode == 0, proc.stdout + proc.stderr
 

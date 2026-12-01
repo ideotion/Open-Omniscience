@@ -66,7 +66,7 @@ _NOW = datetime(2026, 9, 18, tzinfo=UTC)
 def test_quality_gates_repaint_node_suite() -> None:
     proc = subprocess.run(
         ["node", str(_ROOT / "tests" / "quality_gates_repaint_node_test.js")],
-        capture_output=True, text=True, check=False,
+        capture_output=True, text=True, encoding="utf-8", check=False,
     )
     assert proc.returncode == 0, proc.stdout + proc.stderr
     assert "all assertions passed" in proc.stdout

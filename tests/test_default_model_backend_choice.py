@@ -351,7 +351,7 @@ def test_the_setup_chain_can_recognise_the_end_of_the_download():
     out = subprocess.run(  # noqa: S603
         [shutil.which("node"), str(_ROOT / "tests" / "default_model_follow_node_test.js")],
         capture_output=True,
-        text=True,
+        text=True, encoding="utf-8",
         timeout=60,
     )
     assert out.returncode == 0, out.stdout + out.stderr

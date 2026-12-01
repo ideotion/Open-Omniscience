@@ -44,7 +44,7 @@ def test_follow_job_reports_progress_and_distinguishes_failure_from_outage():
     out = subprocess.run(  # noqa: S603
         [shutil.which("node"), str(_ROOT / "tests" / "vllm_install_progress_node_test.js")],
         capture_output=True,
-        text=True,
+        text=True, encoding="utf-8",
         timeout=60,
     )
     assert out.returncode == 0, out.stdout + out.stderr

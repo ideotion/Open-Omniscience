@@ -552,7 +552,9 @@ def seal_plaintext(path: os.PathLike[str] | str) -> None:
             raise StagedKeyError(reason) from None
         raise
     src.close()
-    with open(sealed, "rb") as fh:  # the copy reaches the disk before the plaintext goes
+    # The copy reaches the disk before the plaintext goes. Opened for writing (row 588): Windows refuses fsync on a
+    # read-only handle (EBADF), which failed every backup import there.
+    with open(sealed, "r+b") as fh:
         os.fsync(fh.fileno())
     os.replace(sealed, p)
     register(p, StagedKey(secret=secret, page_size=page_size, origin="ephemeral"))  # before anything else can fail

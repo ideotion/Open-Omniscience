@@ -582,7 +582,7 @@ def test_the_page_reads_the_sentence_back_with_the_path_as_written(sentence):
         + function_source(core, "ooServerText")
         + "\nconsole.log(JSON.stringify(ooServerText(" + json.dumps(sentence.format(path=path)) + ")));\n"
     )
-    run = subprocess.run(["node", "-"], input=script, capture_output=True, text=True, timeout=60, check=False)
+    run = subprocess.run(["node", "-"], input=script, capture_output=True, text=True, encoding="utf-8", timeout=60, check=False)
     assert run.returncode == 0, run.stderr[-2000:]
     said = json.loads(run.stdout)
     assert said == fr[sentence.replace('"{path}"', "“{path}”")].replace("{path}", "⁨" + path + "⁩"), said
