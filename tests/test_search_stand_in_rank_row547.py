@@ -108,3 +108,55 @@ def test_the_stand_in_gate_reads_the_hash_index_and_binds_its_bounds(client):
     sql2, bound2 = fts._ranked_sql('"lost"', "", {}, weights=None, exclude_quarantined=True, limit=5, with_score=False,
                                    exclude_stand_ins=True)
     assert fts._STAND_IN_GATE not in sql2 and "oo_si_lo" not in bound2  # a stand-in is quarantined: one gate is enough
+
+
+def test_an_article_leaving_with_its_source_never_takes_a_ranked_place_in_the_quarantined_view(client):
+    # R856 (4) (Plan, on merging row 547 with lane S's gate): the view that includes quarantined items still never shows an
+    # article whose source's delete is open (main._deletion_pending_gate), so its ranking leaves those out too. Three
+    # articles of a leaving source rank above two kept ones; with a cap of 3 they filled the ranked places and the list
+    # showed fewer matches than it had.
+    import json
+
+    from src.database import segment_delete
+    from src.database.models import DerivedMeta
+    from src.database.session import get_db
+
+    db = next(app.dependency_overrides[get_db]())
+    gone, kept = Source(name="Gone", domain="gone.test"), Source(name="Kept", domain="kept.test")
+    db.add_all([gone, kept])
+    db.flush()
+    t0 = datetime(2026, 2, 1)
+    for i in range(3):
+        db.add(Article(url=f"https://gone/{i}", canonical_url=f"https://gone/{i}", source_id=gone.id, title=f"harbour {i}",
+                       content="harbour harbour harbour harbour", hash=f"g{i:063d}", published_at=t0))
+    for i in range(2):
+        db.add(Article(url=f"https://kept/{i}", canonical_url=f"https://kept/{i}", source_id=kept.id, title=f"quay {i}",
+                       content="a quiet harbour", hash=f"k{i:063d}", published_at=t0))
+    rec = {"v": 2, "source": gone.id, "segments": [], "shifts": {}}
+    db.add(DerivedMeta(key=segment_delete.INTENT_PREFIX + str(gone.id), value=json.dumps(rec)))
+    db.commit()
+    db.close()
+    d = _get(client, query="harbour", limit=50, include_quarantined="true")
+    assert sorted(r["title"] for r in d["results"]) == ["quay 0", "quay 1"], d["results"]
+    assert d["total"] == 2 and d["total_exact"] is True
+
+
+def test_the_quarantined_views_ranking_names_the_leaving_sources_in_each_file():
+    import inspect
+
+    import src.database.fts as fts
+    from src.database import segment_search
+
+    shared, _b = fts._ranked_sql('"x"', "", {}, weights=(1.0, 1.0), exclude_quarantined=False, limit=5, with_score=True,
+                                 exclude_stand_ins=True)
+    assert "derived_meta" in shared, "the shared file reads the open deletes itself"
+    seg, _b = fts._ranked_sql('"x"', "", {}, weights=(1.0, 1.0), exclude_quarantined=False, limit=5, with_score=True,
+                              exclude_stand_ins=True, leaving=[7, 3, 7])
+    assert "derived_meta" not in seg and "source_id IN (3,7)" in seg and fts._STAND_IN_GATE in seg
+    none, _b = fts._ranked_sql('"x"', "", {}, weights=(1.0, 1.0), exclude_quarantined=False, limit=5, with_score=True,
+                               exclude_stand_ins=True, leaving=[])
+    assert "source_id IN" not in none and "derived_meta" not in none
+    raw, _b = fts._ranked_sql('"x"', "", {}, weights=(1.0, 1.0), exclude_quarantined=False, limit=5, with_score=True)
+    assert "source_id IN" not in raw and fts._STAND_IN_GATE not in raw, "a raw caller keeps the raw match set"
+    src = inspect.getsource(segment_search.search_everywhere)
+    assert "if exclude_quarantined or exclude_stand_ins:" in src
