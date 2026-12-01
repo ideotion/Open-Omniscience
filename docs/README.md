@@ -76,7 +76,10 @@ one that matches what you need.
   articles still enter, and the rulings and slices that follow.
 - **[process/](process/)** — the standing recursive-improvement-cycle protocol
   ([`IMPROVEMENT_CYCLE.md`](process/IMPROVEMENT_CYCLE.md)) plus sequencing drafts awaiting a
-  maintainer decision (never executed on their own say-so).
+  maintainer decision (never executed on their own say-so). Also the docket
+  ([`DOCKET.md`](process/DOCKET.md): rows 1–600, from the web project's Plan, 2026-12-01), the 0.6.0 release lines
+  ([`release-notes-0.6.0-lines.md`](process/release-notes-0.6.0-lines.md)) and the
+  [`first-bump-list.md`](process/first-bump-list.md).
 
 ## Trust it
 - **[ETHICS.md](ETHICS.md)** — the principles (Munich Charter), plus GPLv3 compliance and

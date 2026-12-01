@@ -17091,3 +17091,26 @@ the panel and the 12 locales, and a test ties it to whether code outside the sto
    so again in all 12 locales, and the manual's section 3.6e gains the sentence.
 2. **The "You named {named} paper identifiers" status line** in `app-medical.js` draws only when the named count is above
    zero, which nothing can make true today; it stays for when (b) lands.
+
+## 2026-12-01 — The web project's rulings R790–R892, the docket and the 0.6.0 release lines come into the repo
+
+The web project kept its ruling register, its docket and its release-line file in its own shared folder, so the repo's
+`RULINGS_INDEX.md` stopped at R789 (plus R856 and R862). A session working from the repo alone could not see about a
+hundred rulings; that is how the local workstation's ruling was first numbered R889, a number already taken. At the
+maintainer's go (2026-12-01), from the web project's handoff pack:
+
+1. **Rulings.** Every ruling file that exists is copied verbatim into `docs/ledger/rulings.d/`, and `RULINGS_INDEX.md`
+   gains one line per ruling from R790 to R892 that the pack carries. Lines marked "full text" point at their file.
+   Lines marked "summary only" (R790–R829) come from the web project's memory summaries, because the full texts were
+   not carried over. Those are the web project's coordinator or Plan rulings, not the maintainer's words. **Numbers with
+   no text at all in the pack:** R801 R803 R804 R807 R808 R809 R810 R811 R812 R813 R816 R817 R818 R819 R824 R830 R831 R832. They are not invented here. A session that finds their text adds the line.
+   R890 is withdrawn and never reused. R893 is the local workstation ruling (PR #2537).
+2. **Docket.** Plan's docket `open-on-main.md` (rows 1–600, as of 2026-12-01 16:20Z) is now
+   [`docs/process/DOCKET.md`](../process/DOCKET.md). A session takes an item only from it and re-confirms it on fresh
+   main before coding. The next row is 601.
+3. **Release lines.** The 0.6.0 release-line file (R319: one line per fix) is now
+   [`docs/process/release-notes-0.6.0-lines.md`](../process/release-notes-0.6.0-lines.md), and the first-bump list
+   (rows that land together in one indexer bump after the maintainer's mass import) is
+   [`docs/process/first-bump-list.md`](../process/first-bump-list.md).
+
+What stays open: the texts of the numbers listed above, and the full texts of R790–R829.
