@@ -39,6 +39,7 @@ A segment that fails any step is "segment N unavailable" with a fixed reason cod
 from __future__ import annotations
 
 import contextlib
+import importlib
 import logging
 import os
 import re
@@ -122,7 +123,8 @@ REASONS = (
     "changed_while_opening",  # the name led to another file by the end of the open
     "older_copy",  # the file records an older generation than the registry: an earlier copy put back in its place
     "recovery_unavailable",  # a crash's journal is beside a file that cannot be read as it lies, and this system cannot
-    #                          make the recovery copy (Windows, R855 (3)): the file and its journal are left untouched
+    #                          make the recovery copy (no descriptor-relative calls and not Windows, or on Windows a volume
+    #                          whose files have no stable identity, row 470): the file and its journal are left untouched
     "unreadable",  # anything else: damaged, held by another program, I/O, or a page 1 that fails its check
     "files_busy",  # R871: a backup, restore or encrypt is working on the segment files (:func:`exclusive_files`)
 )
@@ -579,10 +581,152 @@ def _copy_names(seg_no: int) -> tuple[str, str]:
     return name, name + "-journal"
 
 
-def _open_recovery_folder(create: bool) -> int | None:
-    """A descriptor on ``corpus/recovery``, opened no-follow: a private folder (0700, this user's) or nothing. ``create``
-    makes it (0700) when absent; otherwise an absent folder answers None. Anything else at the name (a link, a file, a
-    folder open to others) raises :class:`OSError`, and nothing is made or followed."""
+#: Row 470 (R855 (3)): a platform without descriptor-relative file calls (Windows) reaches the recovery folder BY PATH, its
+#: identity checked again before every step on a file in it. Only Windows; any other such platform makes no copy.
+_RECOVERY_BY_PATH = os.name == "nt"
+
+
+def _recovery_mode() -> str | None:
+    """"fd" (the folder held by a descriptor, its files reached through it: POSIX), "path" (Windows, row 470) or None (no
+    copy can be made here: the segment stays unavailable, its file untouched)."""
+    if os.name == "posix" and os.open in os.supports_dir_fd:
+        return "fd"
+    return "path" if _RECOVERY_BY_PATH else None
+
+
+#: A reparse tag whose target is another name (a junction, a symbolic link): bit 29 of the tag (Microsoft's IsReparseTagNameSurrogate).
+_NAME_SURROGATE = 0x20000000
+
+
+def _redirects(st: Any) -> bool:
+    """On Windows, an entry that points at another name: a junction or a symbolic link (``lstat`` reports a junction as a folder
+    with the reparse-point attribute set). Other reparse points (a cloud placeholder, a deduplicated file) are the file itself.
+    A reparse point whose tag cannot be read counts as one that redirects."""
+    if not getattr(st, "st_file_attributes", 0) & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400):
+        return False
+    tag = getattr(st, "st_reparse_tag", None)
+    return tag is None or bool(tag & _NAME_SURROGATE)
+
+
+def _plain_dir(st: Any) -> bool:
+    """A real folder: never a link, never a junction."""
+    return stat.S_ISDIR(st.st_mode) and not _redirects(st)
+
+
+def _plain_file(st: Any) -> bool:
+    """A regular file with one name, never a link."""
+    return stat.S_ISREG(st.st_mode) and st.st_nlink == 1 and not _redirects(st)
+
+
+def _hold_windows_folder(folder: Path) -> Any:
+    """Row 470 (security reads): on Windows, a handle on the folder itself (the reparse point if it is one, never its target),
+    shared for reading and writing but NOT for deletion, held for the whole recovery. While it is open the folder, and any
+    folder above it, cannot be renamed, moved or removed (each needs delete access, which the missing share refuses), so the
+    path the recovery reaches its files by keeps naming this folder from the identity check to the last unlink."""
+    _winapi: Any = importlib.import_module("_winapi")  # Windows only
+
+    access = 0x0001 | 0x0080  # FILE_LIST_DIRECTORY | FILE_READ_ATTRIBUTES: a data access, so the share mode is enforced
+    share = 0x00000001 | 0x00000002  # FILE_SHARE_READ | FILE_SHARE_WRITE: no FILE_SHARE_DELETE
+    flags = 0x02000000 | 0x00200000  # FILE_FLAG_BACKUP_SEMANTICS (a folder) | FILE_FLAG_OPEN_REPARSE_POINT (never followed)
+    return _winapi.CreateFile(str(folder), access, share, 0, 3, flags, 0)  # 3 = OPEN_EXISTING
+
+
+#: Row 470 (security reads): the Windows file systems whose file index is a stable identity. FAT and exFAT give a number a
+#: new file can take after a delete, and a network share may give anything: no copy is made there (R888 (5)).
+_FILE_ID_FILE_SYSTEMS = frozenset({"NTFS", "REFS"})
+
+
+def _file_system_name(path: Path) -> str | None:
+    """The name of the file system ``path`` is on (Windows), or None when it cannot be read or ``path`` is on a network
+    share (whose reported name says nothing about the disk under it)."""
+    import ctypes
+
+    c: Any = ctypes  # WinDLL exists on Windows only
+    try:
+        k = c.WinDLL("kernel32", use_last_error=True)
+        vol = c.create_unicode_buffer(1024)
+        if not k.GetVolumePathNameW(str(path), vol, 1024):
+            return None
+        if str(vol.value).startswith("\\\\") or k.GetDriveTypeW(vol) == 4:  # a UNC path or DRIVE_REMOTE: a share names
+            return None  # whatever file system its server reports (NTFS from Samba over any disk), never trusted here
+        name = c.create_unicode_buffer(261)
+        if not k.GetVolumeInformationW(vol, None, 0, None, None, None, name, 261):
+            return None
+    except Exception:  # noqa: BLE001 - anything unexpected (ctypes.ArgumentError too) refuses the copy
+        return None
+    return str(name.value)
+
+
+def _redirect_above(folder: Path) -> bool:
+    """Whether a folder above ``folder`` is a junction or a link (Windows). Its target could be changed while the recovery
+    holds its folder, so the path would name another one; a real folder above cannot be renamed while the handle is held,
+    nor made a junction in place while it holds a folder (a junction is set only on an empty folder). Unreadable: True."""
+    try:
+        return any(_redirects(os.lstat(p)) for p in folder.parents)
+    except OSError:
+        return True
+
+
+def _path_mode_usable(path: Path) -> bool:
+    """Row 470 (R888 (5)): by path, a copy is made only where files keep a stable identity and nothing above the recovery
+    folder redirects. Elsewhere the segment stays unavailable ("recovery_unavailable"), its file untouched."""
+    try:
+        if not os.lstat(path).st_ino:
+            return False
+    except OSError:
+        return False
+    if _redirect_above(recovery_folder()):
+        return False
+    return not _RECOVERY_BY_PATH or str(_file_system_name(path) or "").upper() in _FILE_ID_FILE_SYSTEMS
+
+
+def _release_windows_folder(handle: Any) -> None:
+    _winapi: Any = importlib.import_module("_winapi")
+    _winapi.CloseHandle(handle)
+
+
+class _RecoveryDir:
+    """``corpus/recovery`` as it was found: held by a descriptor (POSIX), or on Windows (row 470) reached by path while a
+    handle that refuses deletion keeps the folder, and every folder above it, from being renamed or replaced. :meth:`confirm`
+    also checks the folder's identity again before each step on a file in it."""
+
+    def __init__(self, fd: int | None, ident: tuple[int, int], held: Any = None) -> None:
+        self.fd, self.ident, self.held = fd, ident, held
+
+    def where(self, name: str) -> str:
+        return name if self.fd is not None else str(recovery_folder() / name)
+
+    def kw(self) -> dict:
+        return {"dir_fd": self.fd} if self.fd is not None else {}
+
+    def confirm(self) -> None:
+        if self.fd is not None:
+            return
+        st = os.lstat(recovery_folder())
+        if not _plain_dir(st) or (st.st_dev, st.st_ino) != self.ident:
+            raise OSError("the recovery folder changed")
+
+    def listdir(self) -> list[str]:
+        self.confirm()
+        return os.listdir(self.fd if self.fd is not None else recovery_folder())
+
+    def close(self) -> None:
+        if self.fd is not None:
+            os.close(self.fd)
+            self.fd = None
+        if self.held is not None:
+            held, self.held = self.held, None
+            _release_windows_folder(held)
+
+
+def _open_recovery_folder(create: bool) -> _RecoveryDir | None:
+    """``corpus/recovery``: a private folder (0700, this user's, on POSIX; on Windows it has the data folder's own access
+    rules), held by a descriptor opened no-follow where the platform can, else by path (row 470). ``create`` makes it when
+    absent; otherwise an absent folder answers None. Anything else at the name (a link, a junction, a file, a folder open to
+    others) raises :class:`OSError`, and nothing is made or followed."""
+    mode = _recovery_mode()
+    if mode is None:
+        raise OSError("no recovery copy can be made on this system")
     folder = recovery_folder()
     if create:
         with contextlib.suppress(FileExistsError):
@@ -593,42 +737,49 @@ def _open_recovery_folder(create: bool) -> int | None:
         if create:
             raise
         return None
-    if not stat.S_ISDIR(st.st_mode) or (os.name == "posix" and (st.st_uid != os.getuid() or st.st_mode & 0o077)):
+    if not _plain_dir(st) or (os.name == "posix" and (st.st_uid != os.getuid() or st.st_mode & 0o077)):
         raise OSError("the recovery folder is not this app's private folder")
+    if mode == "path":
+        if not st.st_ino:
+            raise OSError("this volume gives its folders no stable identity")
+        held = _hold_windows_folder(folder) if os.name == "nt" else None
+        d = _RecoveryDir(None, (st.st_dev, st.st_ino), held)
+        try:
+            d.confirm()  # the handle is on the folder that was checked: nothing could replace it once the handle was open
+            if _redirect_above(folder):  # checked with the handle held: no real folder above can become a link after it
+                raise OSError("a folder above the recovery folder is a junction or a link")
+        except BaseException:
+            d.close()
+            raise
+        return d
     flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
     fd = os.open(folder, flags)
     got = os.fstat(fd)
     if (got.st_dev, got.st_ino) != (st.st_dev, st.st_ino):
         os.close(fd)
         raise OSError("the recovery folder changed while it was opened")
-    return fd
+    return _RecoveryDir(fd, (st.st_dev, st.st_ino))
 
 
-def _in(dfd: int, name: str) -> Any:
-    """``name`` inside the folder ``dfd`` is open on: through the descriptor where the platform can (POSIX)."""
-    return {"dir_fd": dfd} if os.open in os.supports_dir_fd else {}
-
-
-def _path_in(dfd: int, name: str) -> str:
-    return name if os.open in os.supports_dir_fd else str(recovery_folder() / name)
-
-
-def _remove_copy(dfd: int, name: str) -> bool:
+def _remove_copy(d: _RecoveryDir, name: str) -> bool:
     """R854 (4): a copy's page 1 (or a journal's header) overwritten with random bytes and synced, then the name unlinked.
-    Only a regular file with one name is touched; anything else is left. Returns whether it was removed."""
-    where = _path_in(dfd, name)
+    Only a regular file with one name is touched. Returns False when nothing is at the name; anything else there that cannot
+    be removed this way (a second name, a link, a file replaced meanwhile) is left and raises :class:`OSError`, so a copy
+    that is still there is never taken for a removed one (R854: the copy is destroyed BEFORE the real file is rolled back)."""
+    where = d.where(name)
+    d.confirm()
     try:
-        st = os.stat(where, follow_symlinks=False, **_in(dfd, name))
+        st = os.stat(where, follow_symlinks=False, **d.kw())
     except FileNotFoundError:
         return False
-    if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1:
-        return False
+    if not _plain_file(st):
+        raise OSError("a recovery copy name holds something that is not a plain file: left as it is")
     flags = os.O_WRONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
-    fd = os.open(where, flags, **_in(dfd, name))  # O_NONBLOCK: a pipe swapped in after the check never blocks the open
+    fd = os.open(where, flags, **d.kw())  # O_NONBLOCK: a pipe swapped in after the check never blocks the open
     try:
         got = os.fstat(fd)
         if (got.st_dev, got.st_ino) != (st.st_dev, st.st_ino):
-            return False
+            raise OSError("a recovery copy was replaced while it was being removed: left as it is")
         n = min(int(got.st_size), SEGMENT_PAGE_SIZE)
         if n:
             os.lseek(fd, 0, os.SEEK_SET)
@@ -637,16 +788,17 @@ def _remove_copy(dfd: int, name: str) -> bool:
             os.fsync(fd)
     finally:
         os.close(fd)
-    os.unlink(where, **_in(dfd, name))
+    d.confirm()
+    os.unlink(where, **d.kw())
     return True
 
 
-def _remove_copies_of(dfd: int, seg_no: int) -> None:
+def _remove_copies_of(d: _RecoveryDir, seg_no: int) -> None:
     """Both of a segment's copy names, each tried whatever happened to the other; the first failure is raised after."""
     failed: OSError | None = None
     for name in _copy_names(seg_no):
         try:
-            _remove_copy(dfd, name)
+            _remove_copy(d, name)
         except OSError as exc:
             failed = failed or exc
     if failed is not None:
@@ -662,7 +814,7 @@ def sweep_recovery_leftovers() -> int:
     """R854 (5): every recovery copy a crash left, removed as (4) says, at unlock. A leftover is never used as a segment
     and never put over the real file: a recovery always starts again from the real file. Makes nothing: an absent folder
     stays absent. Names that are not the app's are left. Returns how many files were removed."""
-    if os.name != "posix" or os.open not in os.supports_dir_fd:
+    if _recovery_mode() is None:
         return 0  # no copy is ever made there (:func:`_confirm_on_a_copy`)
     if not _RECOVERY_LOCK.acquire(blocking=False):
         return 0  # a recovery is running in this process: it removes its own copy, and the next unlock sweeps the rest
@@ -674,23 +826,24 @@ def sweep_recovery_leftovers() -> int:
 
 def _sweep_locked() -> int:
     try:
-        dfd = _open_recovery_folder(create=False)
+        d = _open_recovery_folder(create=False)
     except OSError:
         return 0
-    if dfd is None:
+    if d is None:
         return 0
     removed = 0
     try:
-        names = os.listdir(dfd) if os.listdir in os.supports_fd else os.listdir(recovery_folder())
-        for name in sorted(names):
+        for name in sorted(d.listdir()):
             if not (_COPY_RE.match(name) or _COPY_LOG_RE.match(name)):
                 continue
             try:
-                removed += _remove_copy(dfd, name)
+                removed += _remove_copy(d, name)
             except OSError as exc:
                 log_failure(_LOG, "a leftover recovery copy could not be removed", exc, level=logging.DEBUG)
+    except OSError as exc:
+        log_failure(_LOG, "the recovery folder could not be listed", exc, level=logging.DEBUG)
     finally:
-        os.close(dfd)
+        d.close()
     _drop_folder_if_empty()
     return removed
 
@@ -704,13 +857,14 @@ def _copy_bytes(read_at: Any, src_fd: int, out: int, size: int) -> None:
             raise OSError("the copy is not the file's size")
 
 
-def _copy_through(src_fd: int, dfd: int, name: str, size: int) -> tuple[int, int]:
+def _copy_through(src_fd: int, d: _RecoveryDir, name: str, size: int) -> tuple[int, int]:
     """``size`` bytes of ``src_fd`` (read at offsets, never moving a shared position) into a NEW file ``name`` in the
     recovery folder: created exclusively, no-follow, 0600, synced."""
     from src.database.connect import read_at
 
     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
-    out = os.open(_path_in(dfd, name), flags, 0o600, **_in(dfd, name))
+    d.confirm()
+    out = os.open(d.where(name), flags, 0o600, **d.kw())  # O_EXCL: never a file (or a link) already at the name
     try:
         _copy_bytes(read_at, src_fd, out, size)
         os.fsync(out)
@@ -738,27 +892,30 @@ def _confirm_on_a_copy(
     from src.database.connect import _is_sqlcipher_conn, connect, store_reader
 
     require_writes()
-    if os.name != "posix" or os.open not in os.supports_dir_fd:
-        # The folder is held by a descriptor and its files are reached through it (no-follow): a platform that cannot do
-        # that (Windows) makes no copy, and a torn segment stays unavailable there, its file untouched (R855 (3), row 470).
+    mode = _recovery_mode()
+    if mode is None or (mode == "path" and not _path_mode_usable(path)):
+        # The folder is held by a descriptor (POSIX) or, on Windows, by a handle that refuses its renaming, its identity
+        # checked before each step (row 470). A platform that can do neither makes no copy, nor does a volume whose files
+        # have no stable identity (FAT, exFAT, a network share) or a data folder reached through a junction or a link: a
+        # torn segment stays unavailable, its file untouched.
         raise SegmentUnavailable(seg.seg_no, "recovery_unavailable")
     jpath = Path(f"{path}-journal")
     try:
         jst = os.lstat(jpath)
     except OSError:
         raise SegmentUnavailable(seg.seg_no, "unreadable") from None
-    if not stat.S_ISREG(jst.st_mode) or jst.st_nlink != 1:
+    if not _plain_file(jst):
         raise SegmentUnavailable(seg.seg_no, "not_a_segment_file")
     if journal is not None and (jst.st_dev, jst.st_ino, jst.st_size, jst.st_mtime_ns) != journal:
         raise SegmentUnavailable(seg.seg_no, "changed_while_opening")
     copy_name, journal_name = _copy_names(seg.seg_no)
     if not (_COPY_RE.match(copy_name) and _COPY_RE.match(journal_name)):
         raise SegmentUnavailable(seg.seg_no, "unreadable")  # a name the erase would not sweep: no copy is made
-    dfd: int | None = None
+    dfd: _RecoveryDir | None = None
     try:
         dfd = _open_recovery_folder(create=True)
         assert dfd is not None
-        if os.fstat(dfd).st_dev != os.lstat(path).st_dev:
+        if dfd.ident[0] != os.lstat(path).st_dev:
             raise SegmentUnavailable(seg.seg_no, "unreadable")  # R854 (1): the copy is made on the corpus's own filesystem
         _remove_copies_of(dfd, seg.seg_no)  # a leftover is never used: the recovery starts again from the real file
         with store_reader(path) as fd, store_reader(jpath) as jfd:
@@ -777,11 +934,12 @@ def _confirm_on_a_copy(
             # The check opens the copy by NAME; the name must still lead to the file written above (a renamed or linked
             # folder would point the check at another file, and its pass would let the real rollback through).
             try:
-                st = os.stat(copy_name, dir_fd=dfd, follow_symlinks=False)
+                dfd.confirm()
+                st = os.stat(dfd.where(copy_name), follow_symlinks=False, **dfd.kw())
                 nst = os.lstat(copy)
             except OSError:
                 return False
-            return (st.st_dev, st.st_ino) == written == (nst.st_dev, nst.st_ino)
+            return _plain_file(nst) and (st.st_dev, st.st_ino) == written == (nst.st_dev, nst.st_ino)
 
         if not same_copy():
             raise SegmentUnavailable(seg.seg_no, "changed_while_opening")
@@ -844,7 +1002,7 @@ def _confirm_on_a_copy(
                 except OSError as exc:
                     removed = False
                     log_failure(_LOG, "a corpus segment's recovery copy could not be removed", exc, level=logging.DEBUG)
-            os.close(dfd)
+            dfd.close()
             _drop_folder_if_empty()
     if not removed:
         # R854: the copy is destroyed BEFORE the real file is rolled back. A copy that could not be removed (it waits for
