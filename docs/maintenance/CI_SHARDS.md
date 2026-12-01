@@ -82,7 +82,8 @@ died at about a quarter of its files, a cascade of errors that filled the runner
 
 The `windows-files` job then runs only those files, in one windows-latest process, and is skipped on every other run. The input reaches the shell as an
 environment variable and is never evaluated; every word must be an existing `tests/**/test_*.py`, optionally with a `::` node id, or the job stops
-before pytest. Leave `windows` false to skip the six legs.
+before pytest. Leave `windows` false to skip the six legs. The dispatch still runs the rest of the full line (Linux and macOS), and it
+shares the branch's concurrency group, so a push to the branch while it runs cancels it: dispatch again on the new head.
 
 ## Changing the number of shards
 

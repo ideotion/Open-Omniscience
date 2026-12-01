@@ -1144,6 +1144,7 @@ jobs:
         env:
           WINDOWS_FILES: ${{ inputs.windows_files }}
         run: |
+          case "$WINDOWS_FILES" in *$'\n'*|*$'\r'*) echo "::error::windows_files holds a line break: name the files on one line"; exit 1;; esac
           read -r -a files <<< "$WINDOWS_FILES"
           ok='^tests/([A-Za-z0-9_]+/)*test_[A-Za-z0-9_]+[.]py(::[][A-Za-z0-9_:.-]+)?$'  # in a variable: bash reads a bracket set literally there
           [ "${#files[@]}" -gt 0 ] || { echo "::error::windows_files names no file"; exit 1; }
@@ -1163,6 +1164,14 @@ jobs:
           OO_TEST_HANG_REPORT: test-hang-report.txt
           OO_TEST_FAIL_REPORT: test-fail-report.txt
         run: python -m pytest -q -rsfE -p no:cacheprovider @files.args
+
+      - name: Name a test that hung, and every failure
+        if: always()
+        run: |
+          shopt -s nullglob
+          for f in test-hang-report.txt* test-fail-report.txt*; do
+            if [ -s "$f" ]; then echo "--- $f"; cat "$f"; fi
+          done
 
   # SQLCipher driver proof on every OS (gate zero, executed for real): the
   # at-rest encryption batch (PR-E) must not land on wheel inspection alone.

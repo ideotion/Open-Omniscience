@@ -131,3 +131,38 @@ def test_fsync_file_flushes_through_a_writable_handle(tmp_path, windows_fsync):
     f.write_bytes(b"\0" * 4096)
     _fsync_file(f)
     assert windows_fsync
+
+
+_FAKE_O_BINARY = 0x40000000  # a bit no POSIX open flag uses here: stands in for Windows' O_BINARY where the platform has none
+
+
+def test_the_safety_net_copy_is_written_in_binary_mode(tmp_path, monkeypatch):
+    """On Windows a descriptor opened without O_BINARY is in text mode, and os.write turns each LF byte into CR LF: the
+    safety-net copy came out larger than the store and was refused on size (seen on windows-latest, run 46622723194). Off
+    Windows, the module under test is handed an O_BINARY of its own and the open that makes the copy must ask for it."""
+    import src.database.connect as connect_module
+
+    real_open = os.open
+    asked: list[tuple[str, int]] = []
+
+    def recording_open(path, flags, *a, **kw):  # noqa: ANN001, ANN002, ANN003, ANN202
+        asked.append((os.fspath(path), flags))
+        return real_open(path, flags & ~_FAKE_O_BINARY if not hasattr(os, "O_BINARY") else flags, *a, **kw)
+
+    if not hasattr(os, "O_BINARY"):
+        scope_os(monkeypatch, connect_module, O_BINARY=_FAKE_O_BINARY, open=recording_open)
+    else:
+        scope_os(monkeypatch, connect_module, open=recording_open)
+    binary = connect_module.os.O_BINARY
+    src = tmp_path / "store.db"
+    payload = bytes(range(256)) * 64 + b"\n\r\n\n"  # every byte value, LF and CR LF among them
+    src.write_bytes(payload)
+    dest = tmp_path / "copy.db"
+    fd = real_open(src, os.O_RDONLY | getattr(os, "O_BINARY", 0))
+    try:
+        connect_module._copy_fd(src, fd, dest, chunk=4096, use_sendfile=False)
+    finally:
+        os.close(fd)
+    made = [flags for path, flags in asked if path == os.fspath(dest)]
+    assert made and all(flags & binary for flags in made), "the copy was opened without O_BINARY"
+    assert dest.read_bytes() == payload
