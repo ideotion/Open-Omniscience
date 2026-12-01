@@ -210,3 +210,59 @@ def test_the_field_import_reports_file_carries_the_counts_and_no_name(client):
     body = json.loads(fi.bounded(fi.build_import_reports()))
     assert body["planted_check"]["settings_restores_outside_list"] >= 1
     assert "stray-row604b.txt" not in json.dumps(body["planted_check"])
+
+
+# --- the first security read's findings ---------------------------------------------------------------------------------
+
+
+def test_a_backslash_name_is_classified_as_the_path_it_reaches(dirs):
+    base, reports = dirs
+    (base / "vllm_venv" / "lib").mkdir(parents=True)
+    (base / "vllm_venv" / "lib" / "x.pth").write_text("import os\n", "utf-8")
+    (base / "Annotations" / "imported").mkdir(parents=True)
+    (base / "Annotations" / "imported" / "x.json").write_text("{}", "utf-8")
+    _report(reports, "r.json", state={"vllm_venv\\lib\\x.pth": {"action": "restored"},
+                                      "Annotations/imported/x.json": {"action": "restored"}})
+    got = {e["name"]: e["reads"] for e in pc.scan(base, reports)["created"]}
+    assert got == {"vllm_venv\\lib\\x.pth": pc.READS_RUNS, "Annotations/imported/x.json": pc.READS_CONTENT}
+    assert pc._reads("VLLM_VENV/lib/x.pth") == pc.READS_RUNS
+
+
+def test_the_apps_own_database_and_keys_are_never_offered_to_be_moved(dirs):
+    base, reports = dirs
+    (base / "keys").mkdir()
+    for rel in ("open_omniscience.db", "custody_log.db", "keys/custody_ed25519.pem", "keys/other.pem"):
+        (base / rel).write_bytes(b"x")
+    state = {rel: {"action": "restored"} for rel in ("open_omniscience.db", "custody_log.db", "keys/custody_ed25519.pem", "keys/other.pem")}
+    _report(reports, "r.json", state=state)
+    out = pc.scan(base, reports)
+    assert out["created"] == [] and out["counts"]["settings_restores_outside_list"] == 4
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="no FIFOs here")
+def test_a_fifo_or_a_link_is_never_read(dirs, tmp_path):
+    base, reports = dirs
+    reports.mkdir()
+    os.mkfifo(reports / "pipe.json")  # read would block forever
+    outside = tmp_path / "outside.json"
+    outside.write_text("{}\n" + _HEADER, "utf-8")
+    (base / "linked.json").symlink_to(outside)
+    (reports / "link.json").symlink_to(outside)
+    out = pc.scan(base, reports)
+    assert out["counts"]["reports_unreadable"] == 2 and out["appended"] == []
+
+
+def test_of_a_large_file_a_report_names_only_its_end_is_read(dirs, monkeypatch):
+    base, reports = dirs
+    monkeypatch.setattr(pc, "_WHOLE_READ_MAX", 10)
+    monkeypatch.setattr(pc, "_TAIL_READ_MAX", 100)
+    (base / "open_omniscience.db").write_bytes(_HEADER.encode() + b"y" * 500)  # a header only at the start, far before the end
+    _report(reports, "r.json", logs={"open_omniscience.db": {"appended": 1}})
+    assert pc.scan(base, reports)["counts"]["data_files_with_log_header"] == 0
+    (base / "open_omniscience.db").write_bytes(b"y" * 500 + _HEADER.encode() + b"x\n")
+    assert pc.scan(base, reports)["counts"]["data_files_with_log_header"] == 1
+
+
+def test_both_routes_refuse_a_cross_site_read(client):
+    for url in ("/api/backup/planted-check", "/api/backup/planted-check/files"):
+        assert client.get(url, headers={"Sec-Fetch-Site": "cross-site"}).status_code in (403, 400)

@@ -108,7 +108,7 @@ def import_reports_list() -> dict:
     return {"reports": list_import_reports()}
 
 
-@router.get("/planted-check")
+@router.get("/planted-check", dependencies=[Depends(refuse_cross_site_get)])
 def planted_check_counts() -> dict:
     """Row 604 (R897): the counts of files a restore before 0.6 wrote that the app does not write, read from the saved import
     reports and the data folder. Counts only: no name and no path. Changes nothing."""

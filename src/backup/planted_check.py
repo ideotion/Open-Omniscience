@@ -16,7 +16,9 @@ that was deleted, a key placed under one of this app's own key names by the keys
 from __future__ import annotations
 
 import json
+import os
 import re
+import stat
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -26,8 +28,10 @@ from src.backup.artifact import _LOG_FILES, _STATE_FILES
 _HEADER = re.compile(rb'\{"merged_from": "[0-9a-f]{16}", "lines": [0-9]+\}\n')
 _HEADER_MAX = 64  # bytes one header can take: the overlap kept between two chunks of a streamed read
 _CHUNK = 4 * 1024 * 1024
-#: A top-level file up to this size is read whole for a header; a larger one only when a saved report names it.
+#: A top-level file up to this size is read whole for a header; of a larger one a saved report names, only the LAST this many bytes
+#: (a log merge appended at the end; a report a backup carried could name a database of many GB, and the check runs on every visit).
 _WHOLE_READ_MAX = 64 * 1024 * 1024
+_TAIL_READ_MAX = 256 * 1024 * 1024
 #: A saved report larger than this is counted unreadable rather than parsed.
 _REPORT_MAX = 64 * 1024 * 1024
 
@@ -68,30 +72,65 @@ _CONSENT_FILE = "legal_consent.json"
 
 
 def _owned(name: str) -> bool:
+    """Whether a top-level name is one the app writes, compared case-folded too: on a case-insensitive drive (macOS, Windows)
+    ``VLLM_VENV`` IS the app's ``vllm_venv``."""
     from src.safety.data_scope import is_app_owned
 
-    return is_app_owned(name)
+    return is_app_owned(name) or is_app_owned(name.casefold())
+
+
+def _parts(rel: str) -> tuple[str, ...] | None:
+    """``rel`` as its segments, "\\" read as "/" (as on Windows), or ``None`` when it is not a plain relative path. The ONE reading
+    both the classification and the disk look-up use, so a name cannot be one thing to one and another to the other."""
+    p = PurePosixPath(rel.replace("\\", "/"))
+    if p.is_absolute() or not p.parts or any(seg in ("", ".", "..") or ":" in seg for seg in p.parts):
+        return None
+    return p.parts
+
+
+def _never_listed(parts: tuple[str, ...]) -> bool:
+    """The app's own database files and its keys folder are never offered to be moved: a report a backup carried can name them,
+    and nothing in a report tells such a report from this app's own (R898 (3)). They stay in the counts."""
+    from src.safety import data_scope
+
+    top = parts[0].casefold()
+    return top == "keys" or (len(parts) == 1 and (top in data_scope._DB_NAMES or top.rsplit("-", 1)[0] in data_scope._DB_NAMES))
 
 
 def _reads(rel: str) -> str:
-    """How the app reads a file the restore created at ``rel`` (a "/" path under the data folder)."""
-    parts = PurePosixPath(rel).parts
+    """How the app reads a file the restore created at ``rel`` (a path under the data folder), on the segments :func:`_parts`
+    gives, folder names compared case-folded."""
+    parts = _parts(rel)
     if not parts:
         return READS_NO
     if len(parts) == 1:
         return READS_FIXED if _owned(parts[0]) else READS_NO
-    if parts[0] in _RUNS_FOLDERS:
+    folded = tuple(seg.casefold() for seg in parts)
+    if folded[0] in _RUNS_FOLDERS:
         return READS_RUNS
     for folder in _CONTENT_FOLDERS:
-        if parts[: len(folder)] == folder and len(parts) == len(folder) + 1 and parts[-1].endswith(".json"):
+        if folded[: len(folder)] == folder and len(parts) == len(folder) + 1 and folded[-1].endswith(".json"):
             return READS_CONTENT
     return READS_MAYBE if _owned(parts[0]) else READS_NO
 
 
-def _has_header(path: Path) -> bool:
-    """Whether ``path`` holds a log merge header anywhere: read in chunks with an overlap, so a header across two chunks is found."""
+def _regular(path: Path) -> os.stat_result | None:
+    """``path``'s own status when it is a regular file, never following a link (a FIFO, a device or a link out of the folder is
+    not read)."""
+    try:
+        st = path.lstat()
+    except OSError:
+        return None
+    return st if stat.S_ISREG(st.st_mode) else None
+
+
+def _has_header(path: Path, size: int) -> bool:
+    """Whether ``path`` holds a log merge header: read in chunks with an overlap, so a header across two chunks is found. Of a file
+    larger than :data:`_TAIL_READ_MAX`, only its last that many bytes are read."""
     tail = b""
     with open(path, "rb") as fh:
+        if size > _TAIL_READ_MAX:
+            fh.seek(size - _TAIL_READ_MAX)
         while True:
             chunk = fh.read(_CHUNK)
             if not chunk:
@@ -127,10 +166,15 @@ def _kind(name: str) -> tuple[str, bool | None]:
 
 
 def _read_report(path: Path) -> dict | None:
+    st = _regular(path)
+    if st is None or st.st_size > _REPORT_MAX:
+        return None
     try:
-        if path.stat().st_size > _REPORT_MAX:
+        with open(path, "rb") as fh:
+            raw = fh.read(_REPORT_MAX + 1)
+        if len(raw) > _REPORT_MAX:
             return None
-        data = json.loads(path.read_text("utf-8"))
+        data = json.loads(raw.decode("utf-8"))
     except (OSError, ValueError):
         return None
     return data if isinstance(data, dict) else None
@@ -171,10 +215,8 @@ def _outside(report: dict) -> tuple[list[str], list[str]]:
 
 def _inside(base: Path, rel: str) -> Path | None:
     """``rel`` under ``base``, or ``None`` when it is not a plain relative path that stays there."""
-    p = PurePosixPath(rel.replace("\\", "/"))
-    if p.is_absolute() or not p.parts or any(seg in ("", ".", "..") or ":" in seg for seg in p.parts):
-        return None
-    return base.joinpath(*p.parts)
+    parts = _parts(rel)
+    return None if parts is None else base.joinpath(*parts)
 
 
 def scan(base: Path | None = None, reports: Path | None = None) -> dict[str, Any]:
@@ -210,13 +252,10 @@ def scan(base: Path | None = None, reports: Path | None = None) -> dict[str, Any
     candidates: set[str] = set(named_merges)
     try:
         for entry in base.iterdir():
-            if entry.name in _LOG_NAMES or not entry.is_file():
+            st = _regular(entry)
+            if entry.name in _LOG_NAMES or st is None:
                 continue
-            try:
-                small = entry.stat().st_size <= _WHOLE_READ_MAX
-            except OSError:
-                continue
-            if small:
+            if st.st_size <= _WHOLE_READ_MAX:
                 candidates.add(entry.name)
     except OSError:
         pass
@@ -224,8 +263,9 @@ def scan(base: Path | None = None, reports: Path | None = None) -> dict[str, Any
         path = _inside(base, name)
         if path is None or "/" in name or "\\" in name:
             continue
+        st = _regular(path)
         try:
-            if not path.is_file() or not _has_header(path):
+            if st is None or not _has_header(path, st.st_size):
                 continue
         except OSError:
             continue
@@ -237,12 +277,11 @@ def scan(base: Path | None = None, reports: Path | None = None) -> dict[str, Any
 
     present = {}
     for rel, reads in created.items():
-        path = _inside(base, rel)
-        try:
-            if path is not None and path.is_file():
-                present[rel] = reads
-        except OSError:
+        parts = _parts(rel)
+        if parts is None or _never_listed(parts):
             continue
+        if _regular(base.joinpath(*parts)) is not None:
+            present[rel] = reads
     return {
         "counts": {
             "reports_read": read,
