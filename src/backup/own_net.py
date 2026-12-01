@@ -638,6 +638,10 @@ def remove_copy(name: str, busy: list[str] | Callable[[], list[str]] | None = No
                     return {**out, "message": NOT_IDENTIFIED}
                 if (at.st_dev, at.st_ino) != (held.st_dev, held.st_ino):
                     return {**out, "message": NOT_IDENTIFIED}
+                # A second name given to the copy since it was made (someone keeping it) leaves it alone. POSIX also sees it in the
+                # change time; Windows' change time is the creation time, so the handle's link count says it there (row 591).
+                if held.st_nlink != 1:
+                    return {**out, "message": NOT_IDENTIFIED}
                 before = _free_bytes(folder)
                 if os.name != "posix":
                     # Row 591: Windows refuses to delete a file this process holds open (no share-delete): let it go first.
