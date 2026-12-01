@@ -415,9 +415,9 @@ def test_a_folder_above_that_redirects_is_seen(monkeypatch, tmp_path):
             return SimpleNamespace(st_mode=stat.S_IFDIR, st_file_attributes=0x400, st_reparse_tag=0xA0000003)
         return real_lstat(path, *a, **kw)
 
-    monkeypatch.setattr(segment_open.os, "lstat", lstat)
+    scope_os(monkeypatch, segment_open, lstat=lstat)
     assert segment_open._redirect_above(target) is True
-    monkeypatch.setattr(segment_open.os, "lstat", real_lstat)
+    scope_os(monkeypatch, segment_open, lstat=real_lstat)
     (tmp_path / "a" / "b" / "corpus").mkdir(parents=True)
     assert segment_open._redirect_above(target) is False
 
