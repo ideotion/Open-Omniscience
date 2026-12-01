@@ -414,7 +414,8 @@ def test_an_erase_of_another_folder_leaves_the_app_pool_alone(tmp_path, monkeypa
     _fill(data)
     monkeypatch.setattr(session, "dispose_engine", lambda: pytest.fail("the suite's own pool was closed"))
     report = crypto_erase.quick_crypto_erase(confirm=True, data_dir=data)
-    assert report["own_connections_open"] == 0 and report["other_holder"] == "none", report
+    # Windows has no probe for another program's hold on the store, so the holder is always "unknown" there (R805), never "none".
+    assert report["own_connections_open"] == 0 and report["other_holder"] == ("unknown" if os.name == "nt" else "none"), report
 
 
 def test_unknown_own_connections_are_never_clean(tmp_path, monkeypatch):
