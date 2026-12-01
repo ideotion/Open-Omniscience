@@ -637,7 +637,8 @@ _FILE_ID_FILE_SYSTEMS = frozenset({"NTFS", "REFS"})
 
 
 def _file_system_name(path: Path) -> str | None:
-    """The name of the file system ``path`` is on (Windows), or None when it cannot be read."""
+    """The name of the file system ``path`` is on (Windows), or None when it cannot be read or ``path`` is on a network
+    share (whose reported name says nothing about the disk under it)."""
     import ctypes
 
     c: Any = ctypes  # WinDLL exists on Windows only
@@ -646,10 +647,12 @@ def _file_system_name(path: Path) -> str | None:
         vol = c.create_unicode_buffer(1024)
         if not k.GetVolumePathNameW(str(path), vol, 1024):
             return None
+        if str(vol.value).startswith("\\\\") or k.GetDriveTypeW(vol) == 4:  # a UNC path or DRIVE_REMOTE: a share names
+            return None  # whatever file system its server reports (NTFS from Samba over any disk), never trusted here
         name = c.create_unicode_buffer(261)
         if not k.GetVolumeInformationW(vol, None, 0, None, None, None, name, 261):
             return None
-    except (OSError, AttributeError, ValueError):
+    except Exception:  # noqa: BLE001 - anything unexpected (ctypes.ArgumentError too) refuses the copy
         return None
     return str(name.value)
 
