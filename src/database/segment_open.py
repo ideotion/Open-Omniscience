@@ -1506,12 +1506,31 @@ class FreezeTimedOut(SegmentError):
 #: holds the app's write gate, so a write section that is itself waiting for that gate would otherwise keep it forever.
 FREEZE_WAIT_S = 60.0
 
+#: Row 579: how long a write section waits for a backup's freeze when its thread holds the app's write gate (a segment
+#: writer's transaction, a source delete's step). Every other write in the app queues behind that gate, and a backup copies
+#: whole segment files while it holds the freeze, so past this the write is refused (:class:`FilesFrozen`, "nothing was
+#: written") and the gate is let go. A write section whose thread does not hold the gate waits until the freeze ends.
+GATE_HOLDER_WAIT_S = 2.0
+
+
+def _holds_write_gate() -> bool:
+    """Whether this thread holds the app's write gate. Unknown counts as held, so the wait stays bounded."""
+    try:
+        from src.database.writer import gate_enabled, write_gate
+
+        return gate_enabled() and write_gate.held_by_current_thread()
+    except Exception:  # noqa: BLE001 - never a reason to wait without a bound
+        return True
+
 
 @contextlib.contextmanager
 def write_section(*, wait: bool = True):
     """R871: every write to a segment file runs inside this (a writer's or a bulk load's transaction, a seal, a create, a
     delete's step, a journal rollback, a rewrite and a replace). Refused unless :data:`SEGMENT_WRITES_ENABLED`; waits while a
     backup holds :func:`frozen_files`. Reentrant on one thread.
+
+    Row 579: a thread that holds the app's write gate waits at most :data:`GATE_HOLDER_WAIT_S` for a freeze to end, then
+    :class:`FilesFrozen` is raised and nothing was written, so a backup's copy never holds every writer of the app behind it.
 
     ``wait=False`` for a write made under ``segment_write``'s registry lock (a create, a rollback inside a writer's open):
     it raises :class:`FilesFrozen` instead of waiting, since a seal finishing inside its own section may need that lock
@@ -1522,13 +1541,19 @@ def write_section(*, wait: bool = True):
     try:
         require_writes()
         if depth == 0:
+            bounded = _holds_write_gate()  # read before the freeze lock: the gate's own lock is never taken inside it
+            deadline = time.monotonic() + GATE_HOLDER_WAIT_S
             with _FROZEN_LOCK:
                 while True:  # the guard-clause form: the back-edge stays inside the lock's cleanup (R161)
                     if not _FROZEN_BY:
                         break
                     if not wait:
                         raise FilesFrozen("the segment files are held for a backup; nothing was written")
-                    _FROZEN_COND.wait()
+                    left = deadline - time.monotonic()
+                    if bounded and left <= 0:
+                        raise FilesFrozen("the segment files are held for a backup and this write holds the app's write "
+                                          "gate; nothing was written")
+                    _FROZEN_COND.wait(left if bounded else None)
                 _ACTIVE_WRITES += 1
                 counted = True
         _IN_SECTION.depth = depth + 1
