@@ -34,3 +34,50 @@ def test_keyed_evidence_never_outvotes_a_plaintext_header(tmp_path, monkeypatch)
         os.close(keep)
     assert b"SECRET-PLAINTEXT-MARKER" not in body, "the plaintext body was left: keyed evidence outvoted the SQLite header"
     assert report["corpus_encryption"] != "encrypted", report["corpus_encryption"]
+
+
+def test_on_every_platform_a_plaintext_header_at_the_verdict_is_never_encrypted(tmp_path, monkeypatch):
+    """The Windows twin (lane I's security read of #2540): there the keyed answer is taken, the pool disposed and nothing pins the
+    file until the verdict's lstat, so a plaintext file put in the same slot (FAT/exFAT) could match it. Standing in for that window:
+    the keyed evidence says yes for whatever is at the pin, and the file there is a plaintext SQLite store. The report must not say
+    encrypted, on Windows as on POSIX."""
+    data = tmp_path / "d"
+    data.mkdir()
+    main = data / crypto_erase._MAIN_DB
+    c = sqlite3.connect(main)
+    c.execute("create table t(x)")
+    c.execute("insert into t values ('SECRET-PLAINTEXT-MARKER')")
+    c.commit()
+    c.close()
+    monkeypatch.setattr(connect, "opened_with_key", lambda ident: True)
+    real_resolve = crypto_erase._resolve
+    monkeypatch.setattr(crypto_erase, "_resolve", lambda d: {**real_resolve(d), "main_db": main})
+    report = crypto_erase.quick_crypto_erase(confirm=True, data_dir=data)
+    assert report["corpus_encryption"] != "encrypted" and report["encrypted_corpus"] is not True, report["corpus_encryption"]
+
+
+def test_an_unreadable_head_at_the_verdict_is_never_encrypted(tmp_path, monkeypatch):
+    """R891: evidence that cannot be confirmed is not established. A head the verdict cannot read takes the plaintext path."""
+    data = tmp_path / "d"
+    data.mkdir()
+    main = data / crypto_erase._MAIN_DB
+    main.write_bytes(os.urandom(8192))
+    monkeypatch.setattr(connect, "opened_with_key", lambda ident: True)
+    monkeypatch.setattr(crypto_erase, "_head_at_verdict", lambda path, pin: None)
+    real_resolve = crypto_erase._resolve
+    monkeypatch.setattr(crypto_erase, "_resolve", lambda d: {**real_resolve(d), "main_db": main})
+    report = crypto_erase.quick_crypto_erase(confirm=True, data_dir=data)
+    assert report["encrypted_corpus"] is not True
+
+
+def test_an_encrypted_looking_head_with_keyed_evidence_keeps_the_encrypted_path(tmp_path, monkeypatch):
+    """The other side: a head that is not SQLite's, with the keyed evidence, is still the encrypted path (salt page only)."""
+    data = tmp_path / "d"
+    data.mkdir()
+    main = data / crypto_erase._MAIN_DB
+    main.write_bytes(os.urandom(8192))
+    monkeypatch.setattr(connect, "opened_with_key", lambda ident: True)
+    real_resolve = crypto_erase._resolve
+    monkeypatch.setattr(crypto_erase, "_resolve", lambda d: {**real_resolve(d), "main_db": main})
+    report = crypto_erase.quick_crypto_erase(confirm=True, data_dir=data)
+    assert report["encrypted_corpus"] is True

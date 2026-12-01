@@ -3794,6 +3794,23 @@ def finish_holder_check(report: dict, generation: int) -> str:
     return state
 
 
+def _head_at_verdict(path: Path, pin: tuple) -> str | None:
+    """Row 600 (R892): the kind of the first 16 bytes of the very file pinned (``"sqlite"`` or ``"other"``), read now, at the
+    encrypted verdict, through :func:`src.database.connect.store_reader` (a read that never drops this process's locks: R789; on
+    Windows a private handle closed at once). None when the bytes cannot be read, are short, or the descriptor is not on the pinned
+    (device, inode). Never raises."""
+    try:
+        from src.database.connect import read_at, store_reader
+
+        with store_reader(path) as fd:
+            st = os.fstat(fd)
+            if (st.st_dev, st.st_ino) != tuple(pin[:2]):
+                return None
+            return _header_kind(read_at(fd, len(_SQLITE_MAGIC), 0))
+    except Exception:  # noqa: BLE001 - an unread head is "not established", never "encrypted"
+        return None
+
+
 def _keyed_evidence_kept(main_db: Path | None, generation: int) -> tuple[int, int] | None:
     """The (device, inode) of the main database when this process read it under a key (:func:`opened_with_key`), asked BEFORE
     anything is opened here: the descriptor test inside it must be met by the app's own pool, never by this function's descriptor
@@ -4042,6 +4059,12 @@ def _quick_crypto_erase(*, data_dir: Path | None, generation: int, missed: list[
     # store kept elsewhere (no pool disposal). In both the erase holds nothing on the store by now, so only a descriptor that
     # predates the erase can meet the test.
     evidence = isinstance(main_pin, tuple) and (keyed_before == main_pin[:2] if keyed_asked else opened_with_key(main_pin[:2]))
+    # Row 600 (R892): whatever the keyed evidence says, the file's own head, read now, vetoes it: SQLite's plaintext header (a
+    # once-keyed identity reused by a plaintext store, whichever descriptor of this process happened to be open on it, or a file put
+    # in the same slot after the evidence was taken where nothing pinned it: Windows), or a head that cannot be read here, sends the
+    # store down the plaintext path, overwritten whole, and the report then says what the header shows.
+    if evidence and main_db is not None and isinstance(main_pin, tuple) and _head_at_verdict(_real(main_db), main_pin) != "other":
+        evidence = False
     encrypted: bool | None = True if isinstance(main_pin, tuple) and evidence else None
     # 1) Destroy the salt/header page of each encrypted DB, then its sidecars. Head-only
     #    on the main file = instant even for a 100 GB corpus; the salt is what matters.
