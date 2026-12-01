@@ -340,3 +340,34 @@ def test_a_lower_bound_from_an_unreadable_segment_is_not_cached(corpus, session,
     monkeypatch.setattr(segment_search, "fan_out", real)
     again = _route(ins.insights_corpus_sentiment, session, query="harbour")
     assert again["total_exact"] is True and again["cached"] is False and again["total_matched"] == 4
+
+
+def test_a_segment_set_closing_after_the_search_leaves_its_ids_out_and_says_so(corpus, session, monkeypatch):
+    """The set closes between the search and the figures: the ids the list read in a segment are in no figure (never the
+    shared-file row at the same id), and the payload says the figures are a lower bound."""
+    import src.api.insights as ins
+    from src.database.models import Article, KeywordMention
+
+    main_id, one, two = corpus
+    u = "https://7.test/copy"
+    session.add(Article(id=two[0], url=u, canonical_url=u, source_id=7, title="copy", content="c", hash="copyhash",
+                        language="en"))
+    session.flush()
+    session.add(KeywordMention(keyword_id=3, article_id=two[0], source_id=7, count=50))
+    session.commit()
+    real_active = segment_search.active
+    closed = {"v": False}
+    monkeypatch.setattr(segment_search, "active", lambda: None if closed["v"] else real_active())
+    real_memo = ins._memoised_resolution
+
+    def memo(db, key, resolve):
+        out = real_memo(db, key, resolve)
+        closed["v"] = True
+        return out
+
+    monkeypatch.setattr(ins, "_memoised_resolution", memo)
+    capped: dict = {}
+    ids, _total, files = _resolve(session, query="harbour", capped=capped)
+    assert files is not None and files.missed and capped["segments_not_read"] == len(files.missed)
+    (term,) = q.corpus_keywords(session, article_ids=ids, files=files)["terms"]
+    assert term["mentions"] == 1 and term["articles"] == 1, "only the shared file's own match is counted"

@@ -5,8 +5,9 @@ Copyright (C) 2026 Ideotion. GPL-3.0-or-later.
 
 With segment files, an analysis corpus (at most ``_SQLITE_SAFE_IN_CAP`` ids) can hold articles from the shared file and
 from any segment. Each article lives in exactly ONE file: an id a segment holds is the segment's, even when the shared
-file has a row at the same id (the rule every search and browse follows). So each aggregate runs once per file over that
-file's ids only, and the partial results add up exactly: a sum adds across disjoint sets, and so does a count of DISTINCT
+file has a row at the same id (the rule every browse follows), except that a query corpus follows the list it came from
+(a text search lists a shared-file row at a segment's id when that row alone matched, and the figures count that row).
+So each aggregate runs once per file over that file's ids only, and the partial results add up exactly: a sum adds across disjoint sets, and so does a count of DISTINCT
 articles, because no article is in two of them. Rows of the shared tables (``keywords``, ``sources``) are read from the
 shared file after the merge, by id.
 

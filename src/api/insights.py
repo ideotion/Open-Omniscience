@@ -854,9 +854,12 @@ def _resolve_corpus(
             mark[_WHERE_ITEM] = tuple(sorted(wh.items()))
         if cov:
             # files the search could not read, or does not reach: their matches are not in the total (a lower bound)
-            unread = max(0, int(cov.get("total", 0) or 0) - int(cov.get("searched", 0) or 0))
+            not_covered = int(cov.get("not_covered", 0) or 0)
+            unread = max(0, int(cov.get("total", 0) or 0) - int(cov.get("searched", 0) or 0) - not_covered)
             if unread:
                 mark["segments_not_read"] = unread
+            if not_covered:  # files this kind of search does not reach: a lasting reason, said as such (row 569)
+                mark["segments_not_covered"] = not_covered
         return list(ids), total, tuple(sorted(mark.items()))
 
     # Row 513 A (R878): every argument the resolution reads is in the key; ``repr`` of the advanced-search dataclass
@@ -874,9 +877,16 @@ def _resolve_corpus(
         capped.update(items)
     if _all_files and files_out is not None:
         segs = _segsearch.active()
-        if known and segs is None and capped is not None:
-            # the segment set closed between the search and now: the ids it read there are in no figure, said as such
-            capped["segments_not_read"] = max(int(capped.get("segments_not_read", 0) or 0), len({s for _i, s in known}))
+        if known and segs is None:
+            # The segment set closed between the search and now: the ids the list read there are in no figure (never a
+            # shared-file row at the same id), and the payload says the figures are a lower bound.
+            from src.analytics.corpus_files import CorpusFiles
+
+            gone = {s for _i, s in known}
+            if capped is not None:
+                capped["segments_not_read"] = max(int(capped.get("segments_not_read", 0) or 0), len(gone))
+            files_out.append(CorpusFiles(None, where=dict(known), missed=gone))
+            return ids, total
         if known is not None and segs is not None:
             # The search or browse that listed these ids named each one's file: the figures read the very article the list
             # shows (a shared-file row that matched at a segment's id stays the shared file's, as the list has it).
