@@ -153,6 +153,12 @@ def _saved_in_the_log(live: Path, name: str, encrypted: bool):
         holder.close()
 
 
+def _link_target(link: Path) -> str:
+    """Where a symbolic link points, as it was made. Windows gives it back with the extended-length prefix ``\\\\?\\``."""
+    target = os.readlink(link)
+    return target[4:] if target.startswith("\\\\?\\") else target
+
+
 def _damaged_names(folder: Path) -> list[str]:
     return sorted(p.name for p in folder.glob("live.damaged-*"))
 
@@ -322,7 +328,7 @@ def test_a_file_under_the_damaged_log_name_is_left_in_place_and_the_repair_finis
     if what == "frames":
         assert log.read_bytes() == frames and not log.is_symlink()
     else:
-        assert log.is_symlink() and os.readlink(log) == str(other) and other.read_bytes() == b""
+        assert log.is_symlink() and _link_target(log) == str(other) and other.read_bytes() == b""
     assert not list(tmp_path.glob("live.salvage-*")), "the copy or its sidecar outlived the finished swap"
     notes = _repaired_frames(request)
     assert all(n["frame"] != damage.FRAME_REPAIR_FAILED for n in notes), notes
@@ -367,7 +373,7 @@ def test_the_free_name_search_is_bounded_and_claims_by_the_link(tmp_path, monkey
     assert refusal.value.code == "damaged-name-taken" and log.name in str(refusal.value)
     assert H.sha(live) == before and decoy.read_bytes() == b"decoy"
     taken = sorted(p.name for p in tmp_path.glob("live.damaged-*") if p.is_symlink())
-    assert len(taken) == 3 and all(os.readlink(tmp_path / n) == str(decoy) for n in taken), "a link was followed or overwritten"
+    assert len(taken) == 3 and all(_link_target(tmp_path / n) == str(decoy) for n in taken), "a link was followed or overwritten"
     (sidecar,) = tmp_path.glob("live.salvage-*.db.json")
     doc = json.loads(sidecar.read_text(encoding="utf-8"))
     assert doc["damaged"] == damaged.name and "name_left_in_place" not in doc, "the next start names the file that blocked this one"
@@ -539,7 +545,15 @@ def test_a_held_reader_over_a_folded_log_does_not_stop_the_repair(tmp_path, monk
         reader.close()
         holder.close()
     if not HELD_ACROSS_THE_SWAP:
-        _finishes(live, tmp_path, "folded under a reader")
+        # The next start, both closed. The log the reader kept from being truncated is removed at the last close, so the file may no
+        # longer be the one the sidecar recorded: the copy is then made again rather than resumed. Either way the repair finishes with
+        # the save, and only its own damaged name is left.
+        work = repair.plan()
+        assert work is not None and work["kind"] in ("resume", "repair"), work
+        report = repair.run(work)
+        assert report["outcome"] == "repaired" and _count_named(live, "folded under a reader") == 1
+        assert _damaged_names(tmp_path) == [report["kept_file"]]
+        assert not list(tmp_path.glob("live.salvage-*")), "the copy or its sidecar outlived the finished swap"
         return
     assert report["outcome"] == "repaired" and _count_named(live, "folded under a reader") == 1
     assert _damaged_names(tmp_path) == [report["kept_file"]]
