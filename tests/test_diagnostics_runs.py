@@ -18,6 +18,7 @@ from __future__ import annotations
 import json
 import os
 import sys
+import time
 
 import anyio
 import pytest
@@ -663,10 +664,26 @@ def test_an_end_line_that_does_not_say_how_is_not_read_as_a_success(_data):
 
 
 def test_a_seconds_figure_is_two_monotonic_readings_not_two_wall_stamps(_data, monkeypatch):
+    # Row 581: the fake clock replaces ``time`` INSIDE the module under test only. Patching the shared
+    # ``time.monotonic`` (as this test once did) handed the two ticks to every thread in the process, and the
+    # write-gate watchdog (src/database/writer.py) used them up on a macOS shard: StopIteration, test red.
     ticks = iter([100.0, 103.5])
-    monkeypatch.setattr(r.time, "monotonic", lambda: next(ticks))
+    real_monotonic = time.monotonic
+
+    class _ModuleClock:
+        """Everything is the real ``time`` module except ``monotonic``, which reads the two ticks."""
+
+        def __getattr__(self, name):
+            return getattr(time, name)
+
+        @staticmethod
+        def monotonic():
+            return next(ticks)
+
+    monkeypatch.setattr(r, "time", _ModuleClock())
     monkeypatch.setattr(r, "_now_iso", lambda: "2026-10-05T00:00:00Z")  # the same stamp twice: a wall difference reads 0
     r.serve_end(r.serve_begin("set.zip", 1))
+    assert time.monotonic is real_monotonic  # the rest of the process kept the real clock
     assert r.diagnostics_member()["serves"][0]["seconds"] == 3.5
 
 
