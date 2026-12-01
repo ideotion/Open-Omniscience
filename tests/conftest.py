@@ -1310,3 +1310,51 @@ def pytest_exception_interact(node, call, report):
     import time as _time
 
     _faulthandler.dump_traceback_later(max(1.0, _HANG_DEADLINE[0] - _time.monotonic()), exit=True, file=_HANG_REPORT)
+
+
+class _WatcherStdin:
+    """Row 587: what the uninstall hands its watcher over stdin (the whole plan, one line), kept for the test to read."""
+
+    def __init__(self, seen: dict) -> None:
+        self._seen, self.buf, self.closed = seen, b"", False
+
+    def write(self, b: bytes) -> int:
+        self.buf += b
+        return len(b)
+
+    def flush(self) -> None:
+        pass
+
+    def close(self) -> None:
+        self.closed = True
+        import json as _json
+
+        line = self.buf.split(b"\n", 1)[0]
+        self._seen["plan"] = _json.loads(line) if line else None
+
+
+@pytest.fixture
+def watcher_popen(monkeypatch):
+    """Replace the uninstall's Popen with a recorder: ``seen["argv"]`` is the command line, ``seen["plan"]`` the plan the
+    watcher would have read from stdin. Nothing is started."""
+    from src.safety import uninstall as _u
+
+    seen: dict = {}
+    real = _u.subprocess.Popen
+
+    class _Proc:
+        def __init__(self, argv, **kw) -> None:
+            seen["argv"], seen["kw"] = argv, kw
+            self.stdin = _WatcherStdin(seen)
+
+        def kill(self) -> None:
+            seen["killed"] = True
+
+    def _popen(argv, *a, **kw):
+        # only the watcher is recorded; anything else the uninstall runs first (an interpreter probe) runs as it would
+        if len(argv) > 2 and os.path.basename(str(argv[2])) == _u.WATCHER_SCRIPT_NAME:
+            return _Proc(argv, **kw)
+        return real(argv, *a, **kw)
+
+    monkeypatch.setattr(_u.subprocess, "Popen", _popen)
+    return seen

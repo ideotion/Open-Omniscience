@@ -283,17 +283,15 @@ def test_crypto_erase_destroys_an_encrypted_medical_db(tmp_path):
     assert not (data / "medical.db").exists()
 
 
-def test_the_uninstall_watcher_is_handed_medical_db_as_an_app_file(tmp_path, monkeypatch, fake_watcher_spawn):
+def test_the_uninstall_watcher_is_handed_medical_db_as_an_app_file(tmp_path, monkeypatch, fake_watcher_spawn, watcher_popen):
     from src.safety import uninstall
 
     monkeypatch.setenv("OO_DATA_DIR", str(tmp_path))
     monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path))
     plan = uninstall.plan_uninstall(tmp_path / "src", wipe_data=True)
-    spawned = {}
-    monkeypatch.setattr(uninstall.subprocess, "Popen", lambda argv, **_k: spawned.setdefault("payload", json.loads(argv[-1])))
     uninstall._default_spawn({**plan, "venv": None}, 1)
-    assert "medical.db" in spawned["payload"]["enc_names"]
-    assert "medical.db" in spawned["payload"]["app_only"]["names"]
+    assert "medical.db" in watcher_popen["plan"]["enc_names"]
+    assert "medical.db" in watcher_popen["plan"]["app_only"]["names"]
 
 
 def test_the_uninstall_watcher_wipes_a_medical_db_in_a_shared_folder_and_leaves_the_rest(tmp_path):
@@ -315,7 +313,7 @@ def test_the_uninstall_watcher_wipes_a_medical_db_in_a_shared_folder_and_leaves_
         "app_only": owned_spec(shared=True),
         "audit_log": str(audit),
     }
-    subprocess.run([sys.executable, "-c", _WATCHER_SRC, str(dead.pid), json.dumps(plan)], check=True, timeout=60)
+    subprocess.run([sys.executable, "-c", _WATCHER_SRC, str(dead.pid)], input=(json.dumps(plan) + "\n").encode("ascii"), check=True, timeout=60)
     assert not (shared / "medical.db").exists(), "the watcher left medical.db behind"
     assert (shared / "my-notes.txt").exists(), "the watcher took a file that was not the app's"
 

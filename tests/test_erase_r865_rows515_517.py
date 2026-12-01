@@ -31,11 +31,9 @@ def _watch(tmp_path: Path, plan: dict, prelude: str = "") -> str:
     home.mkdir(parents=True, exist_ok=True)
     env = {**os.environ, "HOME": str(home), "USERPROFILE": str(home)}
     plan = {"audit_log": str(tmp_path / "audit.log"), **plan}
-    # row 519: the evidence goes over stdin, as _default_spawn sends it, never in the command line
-    secret = {"db_evidence": plan.pop("db_evidence")} if "db_evidence" in plan else {}
-    plan["evidence_on_stdin"] = True
-    subprocess.run([sys.executable, "-c", prelude + _WATCHER_SRC, str(dead.pid), json.dumps(plan)], timeout=120, check=True, env=env,
-                   input=json.dumps(secret).encode("ascii"))
+    # rows 519/587: the plan and its evidence go over stdin as one line, as _default_spawn sends them, never in the command line
+    subprocess.run([sys.executable, "-c", prelude + _WATCHER_SRC, str(dead.pid)], timeout=120, check=True, env=env,
+                   input=(json.dumps(plan) + "\n").encode("ascii"))
     return (tmp_path / "audit.log").read_text(encoding="utf-8")
 
 
@@ -366,7 +364,7 @@ def test_a_folder_swapped_for_a_link_mid_walk_is_never_entered(tmp_path, monkeyp
     dead = subprocess.Popen([sys.executable, "-c", "pass"])
     dead.wait()
     plan = {"wipe_data_dir": str(data), "audit_log": str(tmp_path / "audit.log")}
-    subprocess.run([sys.executable, "-c", prelude + _WATCHER_SRC, str(dead.pid), json.dumps(plan)], timeout=120, check=True,
+    subprocess.run([sys.executable, "-c", prelude + _WATCHER_SRC, str(dead.pid)], input=(json.dumps(plan) + "\n").encode("ascii"), timeout=120, check=True,
                    env={**os.environ, "HOME": str(tmp_path)})
     text = (tmp_path / "audit.log").read_text(encoding="utf-8")
     assert (outside / "a.bin").read_bytes() == b"OP" * 50 and (outside / "b.bin").read_bytes() == b"OP" * 50, "never written"
@@ -374,8 +372,9 @@ def test_a_folder_swapped_for_a_link_mid_walk_is_never_entered(tmp_path, monkeyp
 
 
 
-def test_evidence_in_the_command_line_is_never_taken(tmp_path):
-    """Row 519: a db_evidence in the argv payload is ignored; only stdin carries it."""
+def test_a_plan_in_the_command_line_is_never_taken(tmp_path):
+    """Rows 519/587: a plan (evidence included) in the command line is ignored; with nothing on stdin the watcher removes nothing
+    and writes no log."""
     from src.safety.uninstall import _WATCHER_SRC
 
     data = _data(tmp_path)
@@ -384,9 +383,19 @@ def test_evidence_in_the_command_line_is_never_taken(tmp_path):
     dead = subprocess.Popen([sys.executable, "-c", "pass"])
     dead.wait()
     plan = {"wipe_data_dir": str(data), "main_db_name": db.name, "db_evidence": _ev(db), "audit_log": str(tmp_path / "audit.log")}
-    subprocess.run([sys.executable, "-c", _WATCHER_SRC, str(dead.pid), json.dumps(plan)], timeout=120, check=True,
-                   env={**os.environ, "HOME": str(tmp_path)}, stdin=subprocess.DEVNULL)
-    text = (tmp_path / "audit.log").read_text(encoding="utf-8")
+    for stdin in (subprocess.DEVNULL, b"not json\n", b"[1, 2]\n"):
+        kw = {"stdin": stdin} if stdin is subprocess.DEVNULL else {"input": stdin}
+        subprocess.run([sys.executable, "-c", _WATCHER_SRC, str(dead.pid), json.dumps(plan)], timeout=120, check=True,
+                       env={**os.environ, "HOME": str(tmp_path)}, **kw)
+        assert db.exists() and data.exists() and not (tmp_path / "audit.log").exists(), stdin
+
+
+def test_evidence_that_is_not_a_mapping_is_no_evidence(tmp_path):
+    """Row 519: evidence in a shape the watcher cannot read is dropped, and the log says the encryption was not determined."""
+    data = _data(tmp_path)
+    db = data / "open_omniscience.db"
+    db.write_bytes(os.urandom(16) + b"E" * 8176)
+    text = _watch(tmp_path, {"wipe_data_dir": str(data), "main_db_name": db.name, "db_evidence": "not a mapping"})
     assert "salt pages destroyed" not in text and "encryption could not be determined" in text, text
 
 
@@ -401,6 +410,7 @@ def test_the_watcher_command_line_holds_neither_the_key_nor_the_mac(monkeypatch,
     class _In:
         def __init__(self): self.buf = b""
         def write(self, b): self.buf += b
+        def flush(self): pass
         def close(self): seen["closed"] = True
 
     class _Proc:
@@ -418,7 +428,7 @@ def test_the_watcher_command_line_holds_neither_the_key_nor_the_mac(monkeypatch,
     assert seen["kw"]["stdin"] is uninstall.subprocess.PIPE and seen.get("closed")
     sent = json.loads(seen["stdin"].buf.split(b"\n")[0])
     assert sent["db_evidence"]["bind_key"] == key and sent["db_evidence"]["mac"] == mac
-    assert json.loads(seen["argv"][-1])["evidence_on_stdin"] is True
+    assert sent["wipe_data_dir"] == "/x/data" and seen["argv"][-1] == "12345", "the plan rides on stdin, the pid last in argv"
 
 
 @posix_only

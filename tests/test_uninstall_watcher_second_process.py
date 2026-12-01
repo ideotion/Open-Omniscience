@@ -77,7 +77,7 @@ def _run_watcher(tmp_path: Path, data: Path) -> list[str]:
     dead.wait()
     log = tmp_path / "audit.log"
     plan = {"files": [], "venv": None, "app_folder": None, "wipe_data_dir": str(data), "audit_log": str(log)}
-    subprocess.run([sys.executable, "-c", _WATCHER_SRC, str(dead.pid), json.dumps(plan)], check=True, timeout=120)
+    subprocess.run([sys.executable, "-c", _WATCHER_SRC, str(dead.pid)], input=(json.dumps(plan) + "\n").encode("ascii"), check=True, timeout=120)
     return log.read_text(encoding="utf-8").splitlines()
 
 

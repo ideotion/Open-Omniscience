@@ -52,7 +52,7 @@ def _watch(tmp_path: Path, plan: dict, prelude: str = "") -> str:
     home = tmp_path / "home"
     home.mkdir(exist_ok=True)
     plan = {"files": [], "venv": None, "audit_log": str(tmp_path / "audit.log"), **plan}
-    subprocess.run([sys.executable, "-c", prelude + _WATCHER_SRC, str(dead.pid), json.dumps(plan)], timeout=120, check=True,
+    subprocess.run([sys.executable, "-c", prelude + _WATCHER_SRC, str(dead.pid)], input=(json.dumps(plan) + "\n").encode("ascii"), timeout=120, check=True,
                    env={**os.environ, "HOME": str(home), "USERPROFILE": str(home)})
     return (tmp_path / "audit.log").read_text(encoding="utf-8")
 
@@ -144,21 +144,15 @@ def test_the_plan_names_what_is_kept_inside_and_the_note_says_it(tmp_path, monke
     assert any(x.get("i18n") == KEY_DATA and x["vars"]["path"] == str(data) for x in r["note_parts"]), r["note_parts"]
 
 
-def test_the_spawned_watcher_is_handed_the_folders_to_keep(tmp_path, monkeypatch, fake_watcher_spawn):
+def test_the_spawned_watcher_is_handed_the_folders_to_keep(tmp_path, monkeypatch, fake_watcher_spawn, watcher_popen):
     from src.safety import uninstall as u
 
     app, data, store = _checkout(tmp_path)
-    seen: dict = {}
-
-    class _P:
-        def __init__(self, argv, **kw):
-            seen["argv"] = argv
-
-    monkeypatch.setattr(u.subprocess, "Popen", _P)
+    seen = watcher_popen
     plan = {"launchers": [], "venv": None, "app_folder": str(app), "data_dir": str(data), "store_dir": str(store),
             "audit_log": str(tmp_path / "a.log")}
     u._default_spawn(plan, 1)
-    payload = json.loads(seen["argv"][-1])
+    payload = seen["plan"]
     st = os.stat(data)
     assert ["data", str(data), st.st_dev, st.st_ino] in payload["keep_dirs"]
     assert any(k[0] == "store" and k[1] == str(store) for k in payload["keep_dirs"])
@@ -356,7 +350,7 @@ def test_the_watcher_runs_to_its_log_on_an_older_system_python(tmp_path, python)
     home.mkdir()
     plan = {"files": [], "venv": None, "audit_log": str(tmp_path / "audit.log"), "app_folder": str(app),
             "wipe_data_dir": str(wiped), "keep_dirs": _keep(wiped, store)}
-    subprocess.run([python, "-I", "-c", _WATCHER_SRC, str(dead.pid), json.dumps(plan)], timeout=120, check=True,
+    subprocess.run([python, "-I", "-c", _WATCHER_SRC, str(dead.pid)], input=(json.dumps(plan) + "\n").encode("ascii"), timeout=120, check=True,
                    env={"PATH": os.environ.get("PATH", ""), "HOME": str(home)})
     text = (tmp_path / "audit.log").read_text(encoding="utf-8")
     assert "uninstall watcher done" in text, text
@@ -435,7 +429,7 @@ def test_a_secure_wipe_on_an_older_system_python_overwrites_the_keys(tmp_path, p
     home = tmp_path / "home"
     home.mkdir()
     plan = {"files": [], "venv": None, "audit_log": str(tmp_path / "audit.log"), **_secure_plan(tmp_path, data)}
-    subprocess.run([python, "-I", "-c", _WATCHER_SRC, str(dead.pid), json.dumps(plan)], timeout=120, check=True,
+    subprocess.run([python, "-I", "-c", _WATCHER_SRC, str(dead.pid)], input=(json.dumps(plan) + "\n").encode("ascii"), timeout=120, check=True,
                    env={"PATH": os.environ.get("PATH", ""), "HOME": str(home)})
     text = (tmp_path / "audit.log").read_text(encoding="utf-8")
     assert _overwritten(held, key) and not data.exists(), text
