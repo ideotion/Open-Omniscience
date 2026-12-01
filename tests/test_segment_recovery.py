@@ -49,6 +49,27 @@ def _no_remembered_failures():
     segment_open._FAILED_RECOVERIES.clear()
 
 
+def _keep_open(path) -> int:
+    """A read descriptor that still reads the file after its name is unlinked. Windows' ``os.open`` shares no delete, so
+    the recovery's own unlink would fail while it is open; there the handle is opened sharing read, write and delete."""
+    if os.name != "nt":
+        return os.open(path, os.O_RDONLY)
+    import _winapi
+    import msvcrt
+
+    share = 0x1 | 0x2 | 0x4  # FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE
+    handle = _winapi.CreateFile(str(path), _winapi.GENERIC_READ, share, 0, _winapi.OPEN_EXISTING, 0, 0)
+    return msvcrt.open_osfhandle(handle, os.O_RDONLY | os.O_BINARY)
+
+
+def _read_at(fd: int, n: int, offset: int) -> bytes:
+    """``os.pread`` where it exists; Windows has none, so seek then read there."""
+    if hasattr(os, "pread"):
+        return os.pread(fd, n, offset)
+    os.lseek(fd, offset, os.SEEK_SET)
+    return os.read(fd, n)
+
+
 def _committed_next_id(shared, key=None) -> int:
     con = segment_open.open_segment(_row(shared, 1), key=key)
     try:
@@ -190,8 +211,10 @@ def test_a_torn_page_one_beside_a_hot_journal_is_recovered_through_a_copy(data, 
     finally:
         got.close()
     assert not Path(f"{p}-journal").exists()
-    assert seen and seen[0]["dir_mode"] == 0o700
-    assert seen[0]["files"] == {"seg-1.check.db": 0o600}, "rolled back in rollback-journal mode: no -wal, no -shm"
+    assert seen and list(seen[0]["files"]) == ["seg-1.check.db"], "rolled back in rollback-journal mode: no -wal, no -shm"
+    if os.name == "posix":  # on Windows the folder keeps the data folder's own access rules (R888 (3))
+        assert seen[0]["dir_mode"] == 0o700
+        assert seen[0]["files"] == {"seg-1.check.db": 0o600}
     assert not segment_open.recovery_folder().exists(), "the copy and its folder are gone after a success"
 
 
@@ -538,10 +561,10 @@ def _plant_leftover(data: Path) -> Path:
 def test_a_leftover_copy_is_overwritten_then_removed_at_unlock_and_foreign_names_are_left(data, shared):
     copy = _plant_leftover(data)
     page_one = copy.read_bytes()[:PAGE]
-    keep = os.open(copy, os.O_RDONLY)  # still reads the inode after the unlink
+    keep = _keep_open(copy)  # still reads the file after the unlink
     try:
         segment_open.start_background_open(lambda: sqlite3.connect(data / "open_omniscience.db", check_same_thread=False))
-        assert os.pread(keep, PAGE, 0) != page_one, "page 1 overwritten before the name went (R854 (4))"
+        assert _read_at(keep, PAGE, 0) != page_one, "page 1 overwritten before the name went (R854 (4))"
     finally:
         os.close(keep)
         segment_open.close_all()
@@ -593,11 +616,11 @@ def test_a_crash_between_the_check_and_the_removal_leaves_a_copy_the_erase_destr
     assert _files(p.parent) == before, "no rollback while the checked copy still exists"
     folder = segment_open.recovery_folder()
     assert [x.name for x in folder.iterdir()] == ["seg-1.check.db"]
-    keep = os.open(folder / "seg-1.check.db", os.O_RDONLY)
+    keep = _keep_open(folder / "seg-1.check.db")
     try:
-        page_one = os.pread(keep, PAGE, 0)
+        page_one = _read_at(keep, PAGE, 0)
         report = crypto_erase.quick_crypto_erase(confirm=True, data_dir=data)
-        assert os.pread(keep, PAGE, 0) != page_one, "the copy's page 1 is destroyed"
+        assert _read_at(keep, PAGE, 0) != page_one, "the copy's page 1 is destroyed"
     finally:
         os.close(keep)
     assert report["corpus_segments"]["recovery_copies"] == 1, report["corpus_segments"]
@@ -820,7 +843,7 @@ def test_a_junction_or_a_link_is_never_a_folder_or_a_file_here():
 
 def test_by_path_a_folder_renamed_and_made_again_is_never_written_into(data, shared, tmp_path, monkeypatch, recovery_mode):
     """Row 470: reached by path, the folder's identity is checked again before each step; renamed away and replaced by a new
-    real folder after it was found (Windows refuses the rename while the recovery holds its handle; here nothing holds it),
+    real folder after it was found (Windows refuses the rename while the recovery holds its handle, which this checks there),
     nothing is written into either and the real file and its journal are untouched."""
     if recovery_mode != "path":
         pytest.skip("the descriptor holds the folder itself: a swap of the name is never followed")
@@ -831,17 +854,26 @@ def test_by_path_a_folder_renamed_and_made_again_is_never_written_into(data, sha
     moved = tmp_path / "moved"
     real_copy = segment_open._copy_through
 
+    refused = []
+
     def swap_then_copy(src_fd, d, name, size):
         folder = segment_open.recovery_folder()
-        if not moved.exists():
-            os.rename(folder, moved)
+        if not moved.exists() and not refused:
+            try:
+                os.rename(folder, moved)
+            except PermissionError:  # Windows: the recovery holds the folder's handle, which shares no delete
+                refused.append(True)
+                raise
             os.mkdir(folder, 0o700)
         return real_copy(src_fd, d, name, size)
 
     monkeypatch.setattr(segment_open, "_copy_through", swap_then_copy)
     with pytest.raises(segment_open.SegmentUnavailable):
         segment_open.open_segment(_row(shared, 1))
-    assert list(moved.iterdir()) == [], "nothing written into the folder found first, now elsewhere"
+    if os.name == "nt":
+        assert refused and not moved.exists(), "Windows refuses the rename while the recovery holds the folder"
+    else:
+        assert list(moved.iterdir()) == [], "nothing written into the folder found first, now elsewhere"
     folder = segment_open.recovery_folder()
     assert not folder.exists() or list(folder.iterdir()) == [], "nor into the new one at its name"
     assert _files(p.parent) == before
