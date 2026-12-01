@@ -8951,6 +8951,7 @@
   "{n} of your {total} sources: discovered candidates, not enabled, awaiting review. Collection does not reach them.": "{n} из {total} ваших источников: найденные кандидаты, не включены, ожидают проверки. Сбор до них не доходит.",
   "{n} of {m}": "{n} из {m}",
   "{n} of {m} addresses located": "Определено {n} из {m} адресов",
+  "{n} of {m} corpus files could not be searched.": "Не удалось выполнить поиск в {n} из {m} файлов корпуса.",
   "{n} of {m} pages seen": "{n} из {m} страниц просмотрено",
   "{n} of {total} collecting sources are not accounted for here.": "{n} из {total} собираемых источников здесь не объяснены.",
   "{n} of {total} editions": "{n} из {total} изданий",

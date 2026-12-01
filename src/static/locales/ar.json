@@ -8951,6 +8951,7 @@
   "{n} of your {total} sources: discovered candidates, not enabled, awaiting review. Collection does not reach them.": "{n} من مصادرك البالغ عددها {total}: مرشَّحون مكتشَفون، غير مفعّلين، في انتظار المراجعة. لا يصل إليهم الجمع.",
   "{n} of {m}": "{n} من {m}",
   "{n} of {m} addresses located": "تم تحديد موقع {n} من {m} عنوانًا",
+  "{n} of {m} corpus files could not be searched.": "تعذّر البحث في {n} من {m} من ملفات مجموعتك.",
   "{n} of {m} pages seen": "{n} من {m} صفحة شوهدت",
   "{n} of {total} collecting sources are not accounted for here.": "{n} من أصل {total} مصدرًا قيد الجمع غير مُفسّرة هنا.",
   "{n} of {total} editions": "{n} من {total} نسخة",

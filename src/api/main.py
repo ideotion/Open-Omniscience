@@ -2573,6 +2573,7 @@ def _query_articles(
                 _hits = _segsearch.search_everywhere(
                     session, _segs, query, expand=expand, near_default=adv.near, exact=adv.exact,
                     exclude_quarantined=not adv.include_quarantined,  # R875, row 541: as the single-file path below
+                    exclude_stand_ins=adv.include_quarantined,  # row 547
                 )
                 fts_ids = None if _hits is None else _hits.ids
             elif count_all:
@@ -2590,6 +2591,7 @@ def _query_articles(
                 fts_ids = search_ids(
                     session, query, _MAX_FTS_CANDIDATES + 1, expand=expand,  # type: ignore[arg-type]
                     near_default=adv.near, exact=adv.exact, exclude_quarantined=not adv.include_quarantined,
+                    exclude_stand_ins=adv.include_quarantined,  # row 547: the list never shows one, so it ranks none
                 )
                 if fts_ids is not None and len(fts_ids) > _MAX_FTS_CANDIDATES:
                     fts_ids = fts_ids[:_MAX_FTS_CANDIDATES]
@@ -2746,6 +2748,22 @@ def _query_articles(
         _timer.phase("rows")
     _record_search_timing(_timer)
     return rows, total
+
+
+def _coverage_complete(coverage: dict) -> bool:
+    """Row 557: whether a search read every corpus file (no segment files, or every one searched)."""
+    if not coverage:
+        return True
+    return int(coverage.get("searched", 0)) >= int(coverage.get("total", 0))
+
+
+def _segments_unread(coverage: dict) -> int:
+    """Row 557: the segment files a search could not read: not searched, less those this kind of search does not reach yet
+    (``not_covered``, which the page names with its own reason). 0 when there are none."""
+    if not coverage:
+        return 0
+    total, searched = int(coverage.get("total", 0)), int(coverage.get("searched", 0))
+    return max(0, total - searched - int(coverage.get("not_covered", 0)))
 
 
 # API Endpoints
@@ -2949,11 +2967,14 @@ def search_articles(  # plain def -> Starlette threadpool (S2.5): the synchronou
     ]
     _attach_title_translations(db, results, ui_lang)
 
+    # Row 557: a corpus file this search could not read (or does not reach yet) leaves its matches out of the total, so the
+    # total is a lower bound then too, exactly as at the cap. ``segments_unread`` counts the files that could not be read.
+    seg_unread = _segments_unread(seg_coverage)
     payload = {
         "total": total,
         # R864 (1), row 508: never shown as exact unless it is. At the cap the total counts the most
         # relevant matches only, a lower bound ("At least N results"); ``candidate_cap`` names the cap.
-        "total_exact": not capped,
+        "total_exact": not capped and _coverage_complete(seg_coverage),
         "limit": limit,
         "offset": offset,
         "results": results,
@@ -2971,6 +2992,7 @@ def search_articles(  # plain def -> Starlette threadpool (S2.5): the synchronou
         # Only when segment files exist: how many were searched, and whether the merged matches passed the cap. The page
         # says "Searched N of M segments" only when N < M.
         payload["segments"] = seg_coverage
+        payload["segments_unread"] = seg_unread
     # Q605 = b: "did you mean", OFFERED beside the literal results -- the query above ran
     # exactly as typed, and this block only names a query the reader may click. Absent
     # when every word is a known keyword or the table has never been built.

@@ -8951,6 +8951,7 @@
   "{n} of your {total} sources: discovered candidates, not enabled, awaiting review. Collection does not reach them.": "您的 {total} 个来源中有 {n} 个：发现的候选来源，未启用，等待审核。采集不会覆盖它们。",
   "{n} of {m}": "{n} / {m}",
   "{n} of {m} addresses located": "已定位 {n} / {m} 个地址",
+  "{n} of {m} corpus files could not be searched.": "{m} 个语料文件中有 {n} 个无法搜索。",
   "{n} of {m} pages seen": "已见 {n} / {m} 页",
   "{n} of {total} collecting sources are not accounted for here.": "正在采集的 {total} 个来源中，有 {n} 个在此无法追溯。",
   "{n} of {total} editions": "{n} / {total} 个版本",

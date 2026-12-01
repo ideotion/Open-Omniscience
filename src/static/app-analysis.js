@@ -2459,6 +2459,15 @@
       el.textContent = show ? t("This kind of search does not cover the other parts of your corpus yet.") : "";
       el.hidden = !show;
     }
+    // Row 557: the corpus files a search could not read leave their matches out of the total, which is then a lower bound
+    // ("At least N") said with this line beside it. m counts the main file too, as "Searched {n} of {m} parts" does. "" when
+    // every file was read.
+    function _segUnreadText(d, tf) {
+      const n = Math.max(0, Number(d && d.segments_unread) || 0);
+      const seg = d && d.segments;
+      if (!n || !seg || typeof seg.total !== "number") return "";
+      return tf("{n} of {m} corpus files could not be searched.", {n: fmtNum(n, 0), m: fmtNum(seg.total + 1, 0)});
+    }
     function _anSegmentsNote(seg, t, TFW) {
       if (!seg || typeof seg.total !== "number" || seg.total < 1) return "";
       const parts = [];
@@ -2550,7 +2559,7 @@
         // R864 (1), row 508: past the candidate cap this is a lower bound, said as one (never a plain count).
         + `<div class="hint" id="an-art-total">${d.total_exact === false
             ? `<b>${esc(TFW("At least {n} articles", {n: fmtNum(total, 0)}))}</b>`
-            : `<b>${fmtNum(total, 0)}</b> ${esc(t("Articles"))}`} <span class="muted">· ${esc(t("Open an article to read it, see its original source, and summarize or translate it."))}</span></div>`
+            : `<b>${fmtNum(total, 0)}</b> ${esc(t("Articles"))}`}${_segUnreadText(d, TFW) ? ` <span class="card-caveat" id="an-art-unread">· ${esc(_segUnreadText(d, TFW))}</span>` : ""} <span class="muted">· ${esc(t("Open an article to read it, see its original source, and summarize or translate it."))}</span></div>`
         + _anSegmentsNote(d.segments, t, TFW)
         // Q618: the ORDER the list is in, stated on the list itself -- a ranked list is
         // not a sample of the corpus, and the reader should not have to infer which it is.
@@ -3273,19 +3282,29 @@
           : ((s, v) => s.replace(/\{(\w+)\}/g, (m, k) => (v && v[k] != null ? String(v[k]) : m)));
         // R864 (1), row 508: a total counted among the most relevant matches only is a LOWER bound, said as one.
         const _atLeast = data.total_exact === false;
-        const _capHover = _atLeast ? stf("Only the {n} most relevant matches are listed and sorted; the full count was not made.",
+        // Row 557: a lower bound for two reasons, said apart. At the cap the hover names it and the exact count is asked for;
+        // a corpus file that could not be read is said on the line itself, and no count over segment files can fix it.
+        const _capped = _atLeast && typeof data.candidate_cap === "number";
+        const _unread = _segUnreadText(data, stf);
+        // A kind of search that does not reach the segment files yet (a field-only browse) leaves their matches out too:
+        // a lower bound with its own reason, said on the line, as the analysis list says it.
+        const _notCovered = _atLeast && !_capped && !_unread && data.segments && Number(data.segments.not_covered) > 0
+          ? stf("This kind of search does not cover the other parts of your corpus yet.") : "";
+        const _capHover = _capped ? stf("Only the {n} most relevant matches are listed and sorted; the full count was not made.",
           {n: data.candidate_cap}) : "";
-        $("search-meta").innerHTML = (_atLeast ? `<span id="search-total" title="${esc(_capHover)}">` : "") + esc(_atLeast
+        $("search-meta").innerHTML = (_atLeast ? `<span id="search-total"${_capHover ? ` title="${esc(_capHover)}"` : ""}>` : "") + esc(_atLeast
           ? stf("At least {n} results (showing {shown})", {n: data.total, shown: data.results.length})
           : (data.total > data.results.length)
           ? stf("{n} result(s) (showing {shown})", {n: data.total, shown: data.results.length})
           : stf("{n} result(s)", {n: data.total})) + (_atLeast ? "</span>" : "")
+          + (_unread ? `<span id="search-unread" class="card-caveat"> · ${esc(_unread)}</span>` : "")
+          + (_notCovered ? `<span id="search-not-covered" class="card-caveat"> · ${esc(_notCovered)}</span>` : "")
           // R864 (2), row 509: the exact count follows in a second request; until it answers, say so.
-          + (_atLeast ? `<span id="search-count-state" class="muted"> · ${esc(stf("counting all…"))}</span>` : "")
+          + (_capped && !_unread ? `<span id="search-count-state" class="muted"> · ${esc(stf("counting all…"))}</span>` : "")
           // Q618: relevance is the default order for a query, and a ranked list is not a
           // sample -- so the order is stated here too, not only in the analysis window.
           + _anOrderingHtml(data.ordering) + _advDymHtml(data.did_you_mean);
-        if (_atLeast) _fillExactTotal(p, data.results.length, seq);   // not awaited: the list never waits for it
+        if (_capped && !_unread) _fillExactTotal(p, data.results.length, seq);   // not awaited: the list never waits for it
         // Row 178: when the words name exactly one Wikidata item, the count line offers its dossier.
         if (typeof dossierSearchHint === "function") {
           dossierSearchHint(p.get("query") || "", $("search-meta"), () => seq === _searchSeq);
@@ -3401,7 +3420,8 @@
       cp.set("limit", "60");
       try {
         const data = await api("/api/articles?" + cp.toString());
-        _synthCandidates = { total: data.total, totalExact: data.total_exact !== false, results: data.results || [] };
+        _synthCandidates = { total: data.total, totalExact: data.total_exact !== false, results: data.results || [],
+          unread: _segUnreadText(data, _tfn) };
         _synthRenderSelect();
       } catch (e) {
         const msg = e.message;   // the server's words are data, kept as they are
@@ -3449,7 +3469,7 @@
       return `
         <div class="hint" style="margin-bottom:10px">${esc(t("A synthesis reads a bounded set of articles with a local model and writes what they agree on, where they disagree, and what they leave open — citing each source by number. It is reading assistance, never a verdict."))}</div>
         <div class="card" style="margin-bottom:12px">
-          <div>${ooLabelHtml(esc(t("Matched")), c.totalExact === false ? `<b>${esc(_tfn("At least {n} articles", {n: c.total}))}</b>` : `<b>${c.total}</b>`)}${c.total > shown ? ` <span class="muted">(${esc(_tfn("showing the top {n} by search relevance", {n: shown}))})</span>` : ""}</div>
+          <div>${ooLabelHtml(esc(t("Matched")), c.totalExact === false ? `<b>${esc(_tfn("At least {n} articles", {n: c.total}))}</b>` : `<b>${c.total}</b>`)}${c.unread ? ` <span class="card-caveat" id="synth-unread">· ${esc(c.unread)}</span>` : ""}${c.total > shown ? ` <span class="muted">(${esc(_tfn("showing the top {n} by search relevance", {n: shown}))})</span>` : ""}</div>
           <div class="muted" style="font-size:12px;margin-top:4px">${esc(_tfn("Pick up to {n} articles. The most relevant are pre-selected — refine your search to change the pool. (A small local model can only synthesize a bounded set well.)", {n: _SYNTH_MAX}))}</div>
         </div>`;
     }
