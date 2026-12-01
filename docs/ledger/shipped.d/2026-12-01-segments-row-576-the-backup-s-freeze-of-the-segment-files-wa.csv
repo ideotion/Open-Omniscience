@@ -1,0 +1,2 @@
+date,area,item,status,refs,key_paths,summary
+2026-12-01,segments,Row 576: the backup's freeze of the segment files waits a bounded time,shipped,PR #2521,src/database/segment_open.py;tests/test_segment_file_ops_r871.py,"frozen_files waits at most FREEZE_WAIT_S (60 s) or the caller's timeout for running segment writes; past it the freeze is given up, new writes go on, and FreezeTimedOut is raised so the backup (row 535) says it could not freeze the corpus parts and stops or leaves them out per R873, never hanging while it holds the write gate."

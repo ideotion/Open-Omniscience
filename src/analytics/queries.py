@@ -3508,6 +3508,7 @@ def associations(
     corpus_total: int | None = None,
     article_cap: int | None = None,
     concept: Any = None,
+    hidden_predicate: Any = None,
 ) -> dict:
     """Keywords that co-occur with ``term`` in the same articles, ranked by PMI.
 
@@ -3525,7 +3526,9 @@ def associations(
     bounded regardless of corpus size; when it truncates, ``articles_bounded`` is set and
     ``articles_sampled`` reports the sample size (never a silent cut). Both default to the
     un-bounded behaviour, so the /associations endpoint and every existing caller are
-    unchanged.
+    unchanged. ``hidden_predicate`` (row 578) is :func:`_hidden_predicate`'s answer, passed by a caller that runs
+    many associations() in one request (the layered graph) so the keyword-filter settings and the stoplist are read
+    once per request rather than once per call; ``None`` builds it here, as before.
     """
     if days and not start:
         start = date.today() - timedelta(days=days)
@@ -3602,11 +3605,13 @@ def associations(
             "pairs": [],
         }
 
+    # Row 578: ``count(*)``, not ``count(DISTINCT article_id)``. Grouped by keyword_id, the two are equal because the
+    # mention table declares one row per (keyword, article): ``ix_mention_keyword_article`` is UNIQUE (models.py,
+    # the mention table args), and the bulk window never drops it (bulk_build: "THE UNIQUE INDEXES ARE NEVER
+    # DROPPED"). The DISTINCT built a second B-tree per keyword: 28% of this statement on a 20k store.
     co_rows = (
         _window_filter(
-            session.query(
-                KeywordMentionRead.keyword_id, func.count(func.distinct(KeywordMentionRead.article_id))
-            ),
+            session.query(KeywordMentionRead.keyword_id, func.count()),
             start,
             end,
         )
@@ -3615,10 +3620,10 @@ def associations(
             KeywordMentionRead.keyword_id.notin_(seed_ids),
         )
         .group_by(KeywordMentionRead.keyword_id)
-        .having(func.count(func.distinct(KeywordMentionRead.article_id)) >= min_cooccur)
+        .having(func.count() >= min_cooccur)
         .all()
     )
-    is_hidden = _hidden_predicate()
+    is_hidden = hidden_predicate if hidden_predicate is not None else _hidden_predicate()
     # De-N+1 (Slice-4 PR-3, via the Slice-2 counters): the old loop ran TWO queries per
     # co-occurring keyword — a COUNT(DISTINCT article_id) for n_b AND a session.get(Keyword)
     # — which dominated this endpoint on a large corpus (field report: 76 s). Both are now
@@ -3637,8 +3642,16 @@ def associations(
     # for, on the query one step downstream of it).
     kids = [kid for kid, _ in co_rows]
     k2_by_id: dict[int, Any] = {}
+    # Row 578: only the columns the loop below reads, as rows, not a whole Keyword entity per co-occurring keyword
+    # (12% of a term mind map at 300k articles). ``kind_of`` reads is_entity and entity_type by name, as on the entity.
     for chunk in _chunked(kids):
-        k2_by_id.update({k.id: k for k in session.query(Keyword).filter(Keyword.id.in_(chunk))})
+        k2_by_id.update({
+            k.id: k
+            for k in session.query(
+                Keyword.id, Keyword.term, Keyword.normalized_term, Keyword.language, Keyword.article_count,
+                Keyword.is_entity, Keyword.entity_type,
+            ).filter(Keyword.id.in_(chunk))
+        })
     nb_by_id: dict[int, int] = {}
     if kids and (start or end):
         for chunk in _chunked(kids):
@@ -3646,10 +3659,7 @@ def associations(
                 {
                     int(kid): int(c)
                     for kid, c in _window_filter(
-                        session.query(
-                            KeywordMentionRead.keyword_id,
-                            func.count(func.distinct(KeywordMentionRead.article_id)),
-                        ),
+                        session.query(KeywordMentionRead.keyword_id, func.count()),  # row 578: unique per (keyword, article)
                         start,
                         end,
                     )
@@ -4526,9 +4536,10 @@ def layered_graph(
             start = date.today() - timedelta(days=days)
         # The PMI corpus denominator, computed ONCE (was recomputed inside every call).
         corpus_total = pmi_total.corpus_article_total(session, start, end)  # row 543: the same count, reused while unchanged
+        hidden_predicate = _hidden_predicate()  # row 578: the filter settings read once for every call below
         base = associations(
             session, term, limit=12, group=True, days=days, start=start, end=end,
-            corpus_total=corpus_total, article_cap=article_cap,
+            corpus_total=corpus_total, article_cap=article_cap, hidden_predicate=hidden_predicate,
         )
         bounded = bounded or bool(base.get("articles_bounded"))
         center = (base.get("resolved") or {}).get("term", term)
@@ -4567,7 +4578,7 @@ def layered_graph(
                     break
                 second = associations(
                     session, p["term"], limit=4, group=True, days=days, start=start, end=end,
-                    corpus_total=corpus_total, article_cap=article_cap,
+                    corpus_total=corpus_total, article_cap=article_cap, hidden_predicate=hidden_predicate,
                 )
                 bounded = bounded or bool(second.get("articles_bounded"))
                 for p2 in second.get("pairs", []):

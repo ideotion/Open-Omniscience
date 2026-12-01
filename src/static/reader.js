@@ -353,9 +353,22 @@
     if (d) { _kwStatTitle(el, d); return; }
     if (d === null) return;                      // in flight: one request per term
     _kwStatCache[term] = null;
-    fetch("/api/insights/keyword-stats?term=" + encodeURIComponent(term), { headers: { Accept: "application/json" } })
-      .then(function (r) { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); })
+    // Row 546 (R879 (3)): while the re-index window is open a hover reads no keyword figures (no hover prefetch):
+    // the one cheap marker read first, and with the window open the title says so and that they were not read.
+    fetch("/api/insights/window-note", { headers: { Accept: "application/json" } })
+      .then(function (r) { return r.ok ? r.json() : {rebuilding: null}; })
+      .catch(function () { return {rebuilding: null}; })
+      .then(function (w) {
+        if (w && w.rebuilding) {
+          delete _kwStatCache[term];
+          el.title = _kwWindowNote(w.rebuilding) + "\n" + T("These figures were not read yet.") + "\n" + T(_KW_TITLE);
+          return null;
+        }
+        return fetch("/api/insights/keyword-stats?term=" + encodeURIComponent(term), { headers: { Accept: "application/json" } });
+      })
+      .then(function (r) { if (r === null) return null; if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); })
       .then(function (d) {
+        if (d === null) return;  // the window was open: nothing was read
         _kwStatTitle(el, d || {});
         // A payload carrying the note is not kept: the note goes when the window closes, so the next hover asks again.
         if (d && d.rebuilding) delete _kwStatCache[term]; else _kwStatCache[term] = d || {};
@@ -416,12 +429,49 @@
       : key === "sentiment" ? renderSentiment
       : key === "subjectivity" ? renderSubjectivity
       : renderMindmap;
-    fetch(base + encodeURIComponent(aid), { headers: { Accept: "application/json" } })
-      .then(function (r) { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); })
+    _lazyFetch(base + encodeURIComponent(aid), pane, render);
+  }
+  function _lazyFetch(url, pane, render) {
+    fetch(url, { headers: { Accept: "application/json" } })
+      .then(function (r) {
+        if (r.status === 503) {
+          // Row 546 (R879): the mind map is a keyword view; a read the open re-index window stopped says so.
+          return r.json().catch(function () { return null; }).then(function (b) {
+            var dt = b && b.detail;
+            var e = new Error("HTTP 503");
+            if (dt && dt.not_read === true) e.notRead = dt.rebuilding || {};
+            throw e;
+          });
+        }
+        if (!r.ok) throw new Error("HTTP " + r.status);
+        return r.json();
+      })
       .then(function (d) { render(pane, d); })
       .catch(function (e) {
+        if (e && e.notRead) { _notReadPane(pane, e.notRead, url, render); return; }
         pane.innerHTML = '<p class="r-muted">Could not load this view (' + esc(e.message) + ").</p>";
       });
+  }
+  // The note, "These figures were not read yet." and the one button (text nodes only); the button asks once with
+  // read_now=1 and stays disabled while that read runs.
+  function _notReadPane(pane, rb, url, render) {
+    pane.textContent = "";
+    var p = document.createElement("p");
+    p.className = "r-muted oo-not-read";
+    p.setAttribute("role", "status");
+    p.textContent = [_kwWindowNote(rb), T("These figures were not read yet.")].filter(Boolean).join(" ");
+    var b = document.createElement("button");
+    b.type = "button";
+    b.className = "oo-read-now";
+    b.textContent = T("Read them now (this slows the import's analysis while it runs)");
+    b.addEventListener("click", function () {
+      if (b.disabled) return;
+      b.disabled = true;
+      pane.innerHTML = '<p class="r-muted">Loading…</p>';
+      _lazyFetch(url + (url.indexOf("?") === -1 ? "?" : "&") + "read_now=1", pane, render);
+    });
+    pane.appendChild(p);
+    pane.appendChild(b);
   }
 
   // One eager, loopback-only fetch of the article's indexed keywords, used to
