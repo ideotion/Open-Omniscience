@@ -293,7 +293,6 @@ def test_the_copy_is_the_segments_own_bytes_never_a_decrypted_or_rekeyed_form(da
 
 
 @sqlcipher_only
-@posix_only
 def test_an_encrypted_segments_copy_is_never_written_in_clear(data, shared, tmp_path, monkeypatch):
     monkeypatch.setattr(segment_open, "_shared_is_encrypted", lambda: True)
     copies = _spy_on_the_copy(monkeypatch)
@@ -324,6 +323,103 @@ def test_the_recovery_never_decrypts_rekeys_or_exports_its_copy():
     src = inspect.getsource(segment_open._confirm_on_a_copy).lower()
     for word in ("rekey", "sqlcipher_export", "attach", "vacuum", "backup(", "key=none"):
         assert word not in src, word
+
+
+# --- row 470's security reads: a copy still there is never taken for a removed one; where by path makes no copy --------
+
+
+def _when_the_copy_is_there(monkeypatch, act):
+    """Runs ``act(copy)`` just before the recovery removes a copy that exists (after its check, before any real rollback)."""
+    real = segment_open._remove_copies_of
+
+    def remove(dfd, seg_no):
+        copy = segment_open.recovery_folder() / "seg-1.check.db"
+        if copy.exists():
+            act(copy)
+        return real(dfd, seg_no)
+
+    monkeypatch.setattr(segment_open, "_remove_copies_of", remove)
+
+
+def test_a_copy_given_a_second_name_is_left_and_nothing_is_rolled_back(data, shared, tmp_path, monkeypatch):
+    segment_write.open_writer(shared).close()
+    p = _hot_journal(data, tmp_path)
+    _tear(p, 100)
+    before = _files(p.parent)
+    second = tmp_path / "second-name"
+    _when_the_copy_is_there(monkeypatch, lambda copy: second.exists() or os.link(copy, second))
+    with pytest.raises(segment_open.SegmentUnavailable):
+        segment_open.open_segment(_row(shared, 1))
+    assert second.exists() and (segment_open.recovery_folder() / "seg-1.check.db").exists(), "left, never unlinked"
+    assert _files(p.parent) == before, "a copy that is still there means no rollback of the real file"
+    segment_open.close_all()
+
+
+def test_by_path_a_folder_swapped_before_the_copy_is_removed_rolls_nothing_back(data, shared, tmp_path, monkeypatch,
+                                                                                 recovery_mode):
+    if recovery_mode != "path":
+        pytest.skip("the descriptor holds the folder itself: a swap of the name is never followed")
+    segment_write.open_writer(shared).close()
+    p = _hot_journal(data, tmp_path)
+    _tear(p, 100)
+    before = _files(p.parent)
+    moved = tmp_path / "moved"
+
+    def swap(copy):
+        if not moved.exists():
+            os.rename(copy.parent, moved)
+            os.mkdir(copy.parent, 0o700)
+
+    _when_the_copy_is_there(monkeypatch, swap)
+    with pytest.raises(segment_open.SegmentUnavailable):
+        segment_open.open_segment(_row(shared, 1))
+    assert _files(p.parent) == before, "the removal checks the folder again: nothing is rolled back"
+    segment_open.close_all()
+
+
+def test_by_path_a_data_folder_under_a_junction_or_on_fat_makes_no_copy(data, shared, tmp_path, monkeypatch, recovery_mode):
+    if recovery_mode != "path":
+        pytest.skip("by descriptor, the folder is held itself")
+    segment_write.open_writer(shared).close()
+    p = _hot_journal(data, tmp_path)
+    _tear(p, 100)
+    before = _files(p.parent)
+    for case in ("junction", "fat", "unreadable"):
+        segment_open.close_all()
+        with monkeypatch.context() as m:
+            if case == "junction":
+                m.setattr(segment_open, "_redirect_above", lambda folder: True)
+            else:
+                m.setattr(segment_open, "_RECOVERY_BY_PATH", True)
+                m.setattr(segment_open, "_file_system_name", lambda path, c=case: "FAT32" if c == "fat" else None)
+            with pytest.raises(segment_open.SegmentUnavailable) as e:
+                segment_open.open_segment(_row(shared, 1))
+        assert e.value.reason == "recovery_unavailable", case
+        assert _files(p.parent) == before and not segment_open.recovery_folder().exists(), case
+    segment_open.close_all()
+    with monkeypatch.context() as m:  # NTFS (any case) is a volume whose files keep their identity
+        m.setattr(segment_open, "_RECOVERY_BY_PATH", True)
+        m.setattr(segment_open, "_file_system_name", lambda path: "ntfs")
+        segment_open.open_segment(_row(shared, 1)).close()
+
+
+def test_a_folder_above_that_redirects_is_seen(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+
+    target = tmp_path / "a" / "b" / "corpus" / "recovery"
+    junction = tmp_path / "a"
+    real_lstat = os.lstat
+
+    def lstat(path, *a, **kw):
+        if Path(path) == junction:
+            return SimpleNamespace(st_mode=stat.S_IFDIR, st_file_attributes=0x400, st_reparse_tag=0xA0000003)
+        return real_lstat(path, *a, **kw)
+
+    monkeypatch.setattr(segment_open.os, "lstat", lstat)
+    assert segment_open._redirect_above(target) is True
+    monkeypatch.setattr(segment_open.os, "lstat", real_lstat)
+    (tmp_path / "a" / "b" / "corpus").mkdir(parents=True)
+    assert segment_open._redirect_above(target) is False
 
 
 # --- a copy that fails leaves the real file untouched -------------------------------------------------------------------
