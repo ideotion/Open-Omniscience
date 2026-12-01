@@ -1555,10 +1555,10 @@ def frozen_files(*, timeout: float | None = None):
     holding a gate never hangs."""
     me = threading.get_ident()
     added = False
-    limit = FREEZE_WAIT_S if timeout is None else float(timeout)
-    if not 0 <= limit <= threading.TIMEOUT_MAX:  # also refuses NaN and infinity, which Condition.wait cannot take
-        raise ValueError(f"the freeze's wait must be a finite number of seconds, not {timeout!r}")
     try:
+        limit = FREEZE_WAIT_S if timeout is None else float(timeout)
+        if not 0 <= limit <= threading.TIMEOUT_MAX:  # also refuses NaN and infinity, which Condition.wait cannot take
+            raise ValueError(f"the freeze's wait must be a finite number of seconds, not {timeout!r}")
         if getattr(_IN_SECTION, "depth", 0):
             raise SegmentError("a segment write is running on this thread; the files cannot be frozen inside it")
         deadline = time.monotonic() + limit
