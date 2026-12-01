@@ -27,7 +27,7 @@ def _run(tmp_path, plan: dict, home) -> tuple[str, int]:
     dead = subprocess.Popen([sys.executable, "-c", "pass"])
     dead.wait()
     env = {**os.environ, "HOME": str(home), "USERPROFILE": str(home)}
-    subprocess.run([sys.executable, "-c", _WATCHER_SRC, str(dead.pid), json.dumps(plan)], timeout=60, check=True, env=env)
+    subprocess.run([sys.executable, "-c", _WATCHER_SRC, str(dead.pid)], input=(json.dumps(plan) + "\n").encode("ascii"), timeout=60, check=True, env=env)
     return (tmp_path / "audit.log").read_text(encoding="utf-8"), dead.pid
 
 

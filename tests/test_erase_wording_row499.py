@@ -21,7 +21,7 @@ def _run(tmp_path, data, store):
             "hf_token_files": list(U._hf_token_files()), "shaped_spec": U._shaped_spec({"broad": False}),
             "audit_log": str(log)}
     src = U._WATCHER_SRC.replace("__PID_PROBE__", "def pid_alive(p): return False")
-    subprocess.run([sys.executable, "-I", "-c", src, "999999999", json.dumps(plan)], check=True, timeout=60, cwd=tmp_path)
+    subprocess.run([sys.executable, "-I", "-c", src, "999999999"], input=(json.dumps(plan) + "\n").encode("ascii"), check=True, timeout=60, cwd=tmp_path)
     return log.read_text(encoding="utf-8")
 
 

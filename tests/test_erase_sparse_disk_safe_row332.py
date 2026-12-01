@@ -201,7 +201,7 @@ def _watch(tmp_path: Path, plan: dict, prelude: str = "") -> str:
     home = tmp_path / "home" / "jane.doe"
     home.mkdir(parents=True, exist_ok=True)
     env = {**os.environ, "HOME": str(home), "USERPROFILE": str(home)}
-    subprocess.run([sys.executable, "-c", prelude + _WATCHER_SRC, str(dead.pid), json.dumps(plan)], timeout=120, check=True,
+    subprocess.run([sys.executable, "-c", prelude + _WATCHER_SRC, str(dead.pid)], input=(json.dumps(plan) + "\n").encode("ascii"), timeout=120, check=True,
                    env=env)
     return (tmp_path / "audit.log").read_text(encoding="utf-8")
 

@@ -54,7 +54,7 @@ APP_NAME = "open-omniscience"
 AUDIT_LOG = Path.home() / ".open-omniscience-uninstall.log"
 
 # The watcher runs after the server exits, with the SYSTEM Python (the venv is being
-# removed). Stdlib only. argv: <server_pid> <json plan>. The plan carries explicit
+# removed). Stdlib only. argv: <server_pid>; stdin: <json plan> on one line. The plan carries explicit
 # absolute paths + flags — the detached process computes NO paths itself (so it can only
 # ever remove exactly what plan_uninstall decided in-process).
 _WATCHER_SRC = r"""
@@ -66,15 +66,15 @@ if os.path.basename(sys.argv[0]) == "oo_uninstall_watcher.py" and os.path.basena
     except OSError: pass
     try: os.rmdir(os.path.dirname(sys.argv[0]))
     except OSError: pass
-pid = int(sys.argv[1]); plan = json.loads(sys.argv[2])
-plan.pop("db_evidence", None)               # row 519: never taken from the command line
-if plan.get("evidence_on_stdin"):           # read once, held in memory only; anything unreadable is no evidence
-    try:
-        _sec = json.loads(sys.stdin.read(65536) or "{}")
-        if isinstance(_sec, dict) and isinstance(_sec.get("db_evidence"), dict): plan["db_evidence"] = _sec["db_evidence"]
-    except Exception: pass
-    try: sys.stdin.close()
-    except Exception: pass
+pid = int(sys.argv[1])
+# Row 587: the plan (and row 519's evidence) comes over stdin as one line, never the command line, which other local processes can
+# read; read once, held in memory only. A plan that cannot be read is no plan, and no plan removes nothing.
+try: plan = json.loads(sys.stdin.readline() or "{}")
+except Exception: plan = {}
+try: sys.stdin.close()
+except Exception: pass
+if not isinstance(plan, dict) or not plan: sys.exit(0)
+if not isinstance(plan.get("db_evidence"), dict): plan.pop("db_evidence", None)   # anything unreadable is no evidence
 os.chdir(os.path.expanduser("~"))          # never sit inside a folder we may delete
 __PID_PROBE__
 for _ in range(240):                        # wait <=120s for the server to exit, then go
@@ -1684,12 +1684,9 @@ def _default_spawn(plan: dict, server_pid: int) -> None:
         "audit_log": plan.get("audit_log"),
     }
     # Row 515: what the last line may say. Row 519 (R866 08:33Z): the evidence (with its per-erase key and MAC) never rides in the
-    # command line, which other local processes can read for the watcher's whole life: it goes over the watcher's stdin, read
-    # once and held in memory only; the name of the main database stays in the payload.
-    ev = _db_evidence(plan["wipe_data_dir"]) if plan.get("wipe_data_dir") else {}
-    secret = {"db_evidence": ev.pop("db_evidence")} if "db_evidence" in ev else {}
-    payload.update(ev)
-    payload["evidence_on_stdin"] = True
+    # command line, which other local processes can read for the watcher's whole life. Row 587: nor does the rest of the plan
+    # (its paths come from the request): the whole plan goes over the watcher's stdin as one line, read once and held in memory.
+    payload.update(_db_evidence(plan["wipe_data_dir"]) if plan.get("wipe_data_dir") else {})
     payload["base_idents"] = _base_idents(payload)
     if "__PID_PROBE__" in _WATCHER_SRC:
         # Without the probe the watcher cannot wait for the server, and erasing while the server still writes is the one outcome
@@ -1705,7 +1702,7 @@ def _default_spawn(plan: dict, server_pid: int) -> None:
         # the temp folder full, read-only or missing: said without its path (R734/R736), and nothing was started or latched
         raise RuntimeError("the uninstall watcher cannot be started: its file could not be written to the temporary folder") from None
     try:
-        argv = [python, "-I", str(script), str(server_pid), json.dumps(payload)]
+        argv = [python, "-I", str(script), str(server_pid)]   # the plan goes over stdin, below
         if _command_line_length(argv) >= _COMMAND_LINE_MAX:
             # Row 587: refused before anything starts, on every platform, never a spawn that fails on Windows alone
             raise RuntimeError("the uninstall watcher cannot be started: its command line is longer than Windows allows")
@@ -1719,11 +1716,17 @@ def _default_spawn(plan: dict, server_pid: int) -> None:
         _remove_watcher_script(script)   # nothing started: nothing left behind either
         raise
     pipe = getattr(proc, "stdin", None)
-    try:   # a few hundred bytes: the pipe's buffer takes them at once, and the watcher reads them before it waits for the server
+    try:   # the watcher reads its plan first, before it waits for the server, so a plan past the pipe's buffer is taken as it goes
         if pipe is not None:
-            pipe.write(json.dumps(secret).encode("ascii"))
+            pipe.write((json.dumps(payload) + "\n").encode("ascii"))
+            pipe.flush()
     except OSError:
-        pass   # a watcher that cannot read it has no evidence, and says it could not determine the encryption
+        # a watcher that did not get its plan removes nothing: the uninstall fails here, before the latch, and says so
+        with contextlib.suppress(OSError):
+            proc.kill()
+        _remove_watcher_script(script)
+        raise RuntimeError("the uninstall watcher cannot be started: its plan could not be handed to it; nothing was erased or "
+                           "removed") from None
     finally:
         if pipe is not None:
             with contextlib.suppress(OSError):

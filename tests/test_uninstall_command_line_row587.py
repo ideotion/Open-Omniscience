@@ -4,7 +4,7 @@
 at 32,767 characters, so every uninstall (the secure wipe included) failed with WinError 206 before anything was latched or the
 server stopped: nothing erased, nothing said as done, but nothing possible either. The source is now written whole to a file in a
 private folder made for this one uninstall, the command line names that file, and the watcher removes the file and its folder as
-its first act; the evidence still goes over stdin (row 519). These tests hold the command line under the limit on every platform,
+its first act; the whole plan, row 519's evidence included, goes over stdin as one line and never in the command line. These tests hold the command line under the limit on every platform,
 start a real watcher (on the Windows leg too), and pin that nothing is left behind when nothing starts.
 """
 from __future__ import annotations
@@ -28,6 +28,9 @@ class _Pipe:
     def write(self, b: bytes) -> int:
         self.buf += b
         return len(b)
+
+    def flush(self) -> None:
+        pass
 
     def close(self) -> None:
         self.closed = True
@@ -67,9 +70,10 @@ def test_the_watcher_s_command_line_stays_under_the_windows_limit_on_every_platf
         assert script.is_absolute() and _Proc.seen["script_text"] == U._WATCHER_SRC, "the whole source, as it is"
         if os.name == "posix":
             assert (script.parent.stat().st_mode & 0o077) == 0 and (script.stat().st_mode & 0o077) == 0, "private to this user"
-        assert argv[3] == "4242" and json.loads(argv[-1])["evidence_on_stdin"] is True
-        assert "db_evidence" not in _Proc.seen["script_text"].split("plan.pop(", 1)[0], "the evidence never goes into the file"
-        assert isinstance(json.loads(_Proc.seen["proc"].stdin.buf), dict) and _Proc.seen["proc"].stdin.closed
+        assert argv[3:] == ["4242"], "the pid is the last thing in the command line: the plan rides on stdin"
+        sent = _Proc.seen["proc"].stdin.buf
+        assert sent.endswith(b"\n") and sent.count(b"\n") == 1 and _Proc.seen["proc"].stdin.closed, "one line, then closed"
+        assert json.loads(sent)["audit_log"] == _plan(tmp_path, broad)["audit_log"]
     finally:
         _drop(argv[2])
 
@@ -80,9 +84,10 @@ def test_a_command_line_past_the_limit_is_refused_before_anything_starts_and_lea
     real = U._write_watcher_script
     monkeypatch.setattr(U, "_write_watcher_script", lambda: made.append(real()) or made[-1])
     monkeypatch.setattr(U.subprocess, "Popen", lambda *a, **k: started.append(a))
-    monkeypatch.setattr(U, "_watcher_python", lambda plan: sys.executable)
+    # the plan rides on stdin, so only the interpreter's own path can make the command line long: one past the limit is refused
+    monkeypatch.setattr(U, "_watcher_python", lambda plan: str(tmp_path / ("x" * 33000)))
     plan = _plan(tmp_path, False)
-    plan["launchers"] = [str(tmp_path / ("x" * 200) / str(i)) for i in range(200)]
+    plan["launchers"] = [str(tmp_path / ("x" * 200) / str(i)) for i in range(200)]   # long, and no longer in the command line
     with pytest.raises(RuntimeError, match="longer than Windows allows"):
         U._default_spawn(plan, 4242)
     assert started == [] and made and not made[0].parent.exists(), "nothing started, nothing left behind"
@@ -170,3 +175,28 @@ def test_a_temporary_folder_that_cannot_be_written_fails_without_naming_it(tmp_p
 
 def test_the_length_is_counted_in_utf16_units():
     assert U._command_line_length(["a\U0001F600b"]) == 4
+
+
+def test_a_plan_that_cannot_be_handed_over_fails_the_uninstall_and_leaves_nothing(tmp_path, monkeypatch):
+    """The plan rides on stdin: a watcher that did not get it would remove nothing, so the uninstall fails before the latch,
+    the watcher is stopped and its file goes, and the message names no path."""
+    seen: dict = {}
+
+    class _Broken(_Pipe):
+        def write(self, b: bytes) -> int:
+            raise BrokenPipeError(32, "Broken pipe")
+
+    class _P:
+        def __init__(self, argv, **kw) -> None:
+            seen["script"] = Path(argv[2])
+            self.stdin = _Broken()
+
+        def kill(self) -> None:
+            seen["killed"] = True
+
+    monkeypatch.setattr(U.subprocess, "Popen", _P)
+    monkeypatch.setattr(U, "_watcher_python", lambda plan: sys.executable)
+    with pytest.raises(RuntimeError, match="plan could not be handed to it") as caught:
+        U._default_spawn(_plan(tmp_path, False), 4242)
+    assert seen.get("killed") and not seen["script"].parent.exists()
+    assert str(tmp_path) not in str(caught.value)

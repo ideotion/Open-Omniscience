@@ -267,7 +267,7 @@ def _watch(tmp_path: Path, data: Path, app_only: dict | None = None) -> str:
     log = tmp_path / "audit.log"
     plan = {"files": [], "venv": None, "app_folder": None, "wipe_data_dir": str(data), "audit_log": str(log),
             "keys_spec": _keys_spec(), "app_only": app_only}
-    subprocess.run([sys.executable, "-c", _WATCHER_SRC, str(dead.pid), json.dumps(plan)], check=True, timeout=120)
+    subprocess.run([sys.executable, "-c", _WATCHER_SRC, str(dead.pid)], input=(json.dumps(plan) + "\n").encode("ascii"), check=True, timeout=120)
     return log.read_text(encoding="utf-8")
 
 
@@ -399,7 +399,7 @@ def test_the_watcher_without_a_key_list_never_reads_clean(tmp_path):
     log = tmp_path / "audit.log"
     plan = {"files": [], "venv": None, "app_folder": None, "wipe_data_dir": str(data), "audit_log": str(log),
             "app_only": {**owned_spec(shared=True), "reason": "shared_folder"}}
-    subprocess.run([sys.executable, "-c", _WATCHER_SRC, str(dead.pid), json.dumps(plan)], check=True, timeout=120)
+    subprocess.run([sys.executable, "-c", _WATCHER_SRC, str(dead.pid)], input=(json.dumps(plan) + "\n").encode("ascii"), check=True, timeout=120)
     text = log.read_text(encoding="utf-8")
     assert "given no list of the app's key files" in text and "salt pages destroyed" not in text, text
 
