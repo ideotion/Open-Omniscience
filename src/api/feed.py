@@ -440,22 +440,32 @@ def feed(
 def _held_back(db: Session, Article: Any, Source: Any) -> dict:
     """Why the feed is shorter than the corpus -- counted, never estimated.
 
-    Both numbers are exact counts over indexed columns. They exist so that an empty feed
+    Both numbers are exact counts over indexed columns (the quarantined count reads the reason of each quarantined row
+    only, to leave the stand-ins out). They exist so that an empty feed
     on a corpus that has articles reads as "your sources have not been qualified yet",
     which is actionable, instead of as "you have nothing", which is false.
     """
     from src.analytics.quarantine_scope import deleting_sources_select
+    from src.analytics.source_article_counts import _have, unquarantined_counts_by_source
     from src.database.stand_in import not_a_stand_in_article
 
     # a stand-in a repair wrote for a lost article is quarantined so that no reader shows it, and is not one the app judged: not counted
     quarantined = db.query(func.count(Article.id)).filter(Article.quarantined.is_(True), not_a_stand_in_article()).scalar()
-    unqualified = (
-        db.query(func.count(Article.id))
-        .join(Source, Article.source_id == Source.id)
-        .filter(Source.status != "qualified", Article.quarantined.isnot(True),
-                Article.source_id.not_in(deleting_sources_select()))  # R856 (4)
-        .scalar()
-    )
+    # Row 571: counted per source from idx_article_feed_scan (quarantined, source_id, id) alone and folded onto the sources
+    # table, as #2030 did for Latest. The join it replaces read every article row through the codec for the quarantined
+    # flag (Home's feed took 9.9 s on every call at 300k encrypted articles). Same figure: a NULL status or a source_id
+    # with no source row is left out as the inner join left it out, and the queued articles are counted as they were.
+    if _have(db, "idx_article_feed_scan"):
+        per_source = unquarantined_counts_by_source(db, include_queued=True)
+        unqualified = sum(per_source.get(int(sid), 0) for (sid,) in db.query(Source.id).filter(Source.status != "qualified"))
+    else:
+        unqualified = (
+            db.query(func.count(Article.id))
+            .join(Source, Article.source_id == Source.id)
+            .filter(Source.status != "qualified", Article.quarantined.isnot(True),
+                    Article.source_id.not_in(deleting_sources_select()))  # R856 (4)
+            .scalar()
+        )
     return {
         "quarantined": int(quarantined or 0),
         "source_not_qualified": int(unqualified or 0),
