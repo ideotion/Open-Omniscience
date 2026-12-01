@@ -172,6 +172,11 @@
   "{n} of {m} series": "{m} में से {n} शृंखलाएँ",
   "Most recent failure": "सबसे हाल की विफलता",
   "Keyword figures are being rebuilt after an import; this view may take longer until that finishes.": "आयात के बाद कीवर्ड के आँकड़े फिर से बनाए जा रहे हैं; इसके पूरा होने तक यह दृश्य धीमा हो सकता है।",
-  "{done} of {total} imported articles analysed.": "आयात किए गए {total} लेखों में से {done} का विश्लेषण हो चुका है।"
+  "{done} of {total} imported articles analysed.": "आयात किए गए {total} लेखों में से {done} का विश्लेषण हो चुका है।",
+  "Keyword figures are not rebuilt yet: the app starts rebuilding them within a few minutes. This view may take longer until then.": "कीवर्ड के आँकड़े अभी फिर से नहीं बने: ऐप कुछ ही मिनटों में इन्हें फिर से बनाना शुरू करेगा। तब तक यह दृश्य धीमा हो सकता है।",
+  "Keyword figures are not rebuilt yet: the last rebuild did not finish; the app tries again within a few minutes. This view may take longer until then.": "कीवर्ड के आँकड़े अभी फिर से नहीं बने: पिछली बार फिर से बनाने का काम पूरा नहीं हुआ; ऐप कुछ मिनटों में फिर कोशिश करेगा। तब तक यह दृश्य धीमा हो सकता है।",
+  "Keyword figures are not rebuilt yet: there is not enough free memory or disk space to rebuild them. This view may take longer until then.": "कीवर्ड के आँकड़े अभी फिर से नहीं बने: इन्हें फिर से बनाने के लिए पर्याप्त खाली मेमोरी या डिस्क जगह नहीं है। तब तक यह दृश्य धीमा हो सकता है।",
+  "Keyword figures are not rebuilt yet: they wait for the running import to finish. This view may take longer until then.": "कीवर्ड के आँकड़े अभी फिर से नहीं बने: वे चल रहे आयात के पूरा होने का इंतज़ार कर रहे हैं। तब तक यह दृश्य धीमा हो सकता है।",
+  "Keyword figures are not rebuilt yet: writing to the database is paused because its storage needs attention. This view may take longer until then.": "कीवर्ड के आँकड़े अभी फिर से नहीं बने: डेटाबेस में लिखना रुका हुआ है, क्योंकि उसके स्टोरेज पर ध्यान देने की ज़रूरत है। तब तक यह दृश्य धीमा हो सकता है।"
  }
 }

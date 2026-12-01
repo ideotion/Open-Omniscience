@@ -541,6 +541,7 @@ from .field_import import (
     field_drain_status,
     field_import_reports,
     field_run_journal,
+    keyword_index_window_status,
     projected,
 )
 # Keyword rows per normalized term, counts only, for the Field data button (row 531, R870): the same slice position.
@@ -646,6 +647,7 @@ __all__ = [
     "field_keyword_fanout",
     "field_import_reports",
     "field_run_journal",
+    "keyword_index_window_status",
     "projected",
     "_MAX_MERGE_UPLOADS",
     "_MERGE_MEDIA_TYPES",

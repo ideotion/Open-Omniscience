@@ -172,6 +172,11 @@
   "{n} of {m} series": "{m}টির মধ্যে {n}টি সিরিজ",
   "Most recent failure": "সবচেয়ে সাম্প্রতিক ব্যর্থতা",
   "Keyword figures are being rebuilt after an import; this view may take longer until that finishes.": "আমদানির পরে কীওয়ার্ডের পরিসংখ্যান আবার তৈরি করা হচ্ছে; এটি শেষ না হওয়া পর্যন্ত এই দৃশ্যটি ধীর হতে পারে।",
-  "{done} of {total} imported articles analysed.": "আমদানি করা {total}টি নিবন্ধের মধ্যে {done}টি বিশ্লেষণ করা হয়েছে।"
+  "{done} of {total} imported articles analysed.": "আমদানি করা {total}টি নিবন্ধের মধ্যে {done}টি বিশ্লেষণ করা হয়েছে।",
+  "Keyword figures are not rebuilt yet: the app starts rebuilding them within a few minutes. This view may take longer until then.": "কীওয়ার্ডের পরিসংখ্যান এখনও আবার তৈরি হয়নি: অ্যাপ কয়েক মিনিটের মধ্যে এগুলো আবার তৈরি করা শুরু করবে। ততক্ষণ এই দৃশ্যটি ধীর হতে পারে।",
+  "Keyword figures are not rebuilt yet: the last rebuild did not finish; the app tries again within a few minutes. This view may take longer until then.": "কীওয়ার্ডের পরিসংখ্যান এখনও আবার তৈরি হয়নি: শেষবারের পুনর্গঠন শেষ হয়নি; অ্যাপ কয়েক মিনিটের মধ্যে আবার চেষ্টা করবে। ততক্ষণ এই দৃশ্যটি ধীর হতে পারে।",
+  "Keyword figures are not rebuilt yet: there is not enough free memory or disk space to rebuild them. This view may take longer until then.": "কীওয়ার্ডের পরিসংখ্যান এখনও আবার তৈরি হয়নি: এগুলো আবার তৈরি করার মতো যথেষ্ট ফাঁকা মেমরি বা ডিস্কের জায়গা নেই। ততক্ষণ এই দৃশ্যটি ধীর হতে পারে।",
+  "Keyword figures are not rebuilt yet: they wait for the running import to finish. This view may take longer until then.": "কীওয়ার্ডের পরিসংখ্যান এখনও আবার তৈরি হয়নি: এগুলো চলমান আমদানি শেষ হওয়ার অপেক্ষায় আছে। ততক্ষণ এই দৃশ্যটি ধীর হতে পারে।",
+  "Keyword figures are not rebuilt yet: writing to the database is paused because its storage needs attention. This view may take longer until then.": "কীওয়ার্ডের পরিসংখ্যান এখনও আবার তৈরি হয়নি: ডেটাবেসে লেখা থেমে আছে, কারণ এর স্টোরেজে মনোযোগ দরকার। ততক্ষণ এই দৃশ্যটি ধীর হতে পারে।"
  }
 }

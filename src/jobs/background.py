@@ -610,6 +610,32 @@ def hold_starts_for_restore() -> None:
         _RESTORE_HOLDS[0] += 1
 
 
+def restore_hold_open() -> bool:
+    """Is a committing restore's hold open now (row 383)? For a writer that is not ``stops_for_restore`` and must still stay out
+    of a restore's way (row 567's keyword-index retry). Never raises."""
+    try:
+        with _RESTORE_HOLD_LOCK:
+            return bool(_RESTORE_HOLDS[0])
+    except Exception:  # noqa: BLE001
+        return True
+
+
+def start_unless_restore_held(job: BackgroundJob, *, stop_seq: int | None = None, **kwargs: Any) -> str:
+    """Start ``job`` unless a committing restore's hold is open or a shutdown asked every job to stop since ``stop_seq``: the check
+    and the start under ONE hold of the restore's lock, so a restore cannot open its hold between them (row 567, lane D's read).
+    Returns ``started``, ``restore`` or ``stopped``; a refusal of ``start`` itself raises as ``start`` does. Only for a job that
+    is not ``stops_for_restore``: that one's own ``start`` takes the same lock, and holds itself."""
+    if job.stops_for_restore:
+        raise ValueError(f"{job.kind} holds itself for a restore; call start()")
+    with _RESTORE_HOLD_LOCK:
+        if _RESTORE_HOLDS[0]:
+            return "restore"
+        if stop_seq is not None and stop_all_count() != stop_seq:
+            return "stopped"
+        job.start(**kwargs)
+        return "started"
+
+
 def release_restore_hold() -> dict[str, int]:
     """Close one committing restore's hold. When it was the last, returns the kinds whose start it held, each with the shutdown count
     when it was asked (and forgets them), for :func:`start_held_jobs` or for dropping; otherwise an empty dict. Never raises."""
