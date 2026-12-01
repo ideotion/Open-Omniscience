@@ -28,22 +28,9 @@ SRC = ROOT / "src"
 ALLOWED: dict[str, str] = {
     "src/backup/folder_backup.py::_write_manifest_atomically": "opens the parent DIRECTORY to fsync the rename; no bytes",
     "src/backup/folder_backup.py::_process_can_open": "opens os.devnull to test for free handles; no bytes",
+    "src/safety/crypto_erase.py::_drop_one_temp": "opens with its caller's flags; _drop_record_temps, the one caller, asks for O_BINARY",
+    "src/safety/uninstall.py::_WATCHER_SRC::open_at": "opens with its caller's flags; every caller in the watcher asks for O_BINARY",
 }
-#: The same, for the parts of ``src/safety/crypto_erase.py`` and the uninstall watcher that row 596 (lane D) fixes.
-ALLOWED_ROW_596 = "row 596 (lane D) adds O_BINARY to the erase's and the watcher's opens"
-#: Those sites by name, zero-slack both ways: a new non-binary open in either file fails, and each one row 596 fixes leaves here.
-ROW_596_SITES = frozenset({
-    "src/safety/crypto_erase.py::_corpus_open",
-    "src/safety/crypto_erase.py::_drop_one_temp",
-    "src/safety/crypto_erase.py::_hold",
-    "src/safety/crypto_erase.py::_keyed_evidence_kept",
-    "src/safety/crypto_erase.py::_leftover_open",
-    "src/safety/crypto_erase.py::_open_and_unlink_plain_at",
-    "src/safety/crypto_erase.py::_recovery_open",
-    "src/safety/uninstall.py::_WATCHER_SRC::<module>",
-    "src/safety/uninstall.py::_WATCHER_SRC::keep",
-    "src/safety/uninstall.py::_WATCHER_SRC::open_at",
-})
 
 _EXEMPT_TOKENS = ("O_BINARY", "O_DIRECTORY", "DIR_FLAGS", "DIRF")
 
@@ -170,12 +157,8 @@ def _all_missing() -> list[str]:
     return missing
 
 
-def _allowed(site: str) -> bool:
-    return site in ALLOWED or site in ROW_596_SITES
-
-
 def test_every_os_open_in_src_asks_for_a_binary_descriptor():
-    bad = [s for s in _all_missing() if not _allowed(s)]
+    bad = [s for s in _all_missing() if s not in ALLOWED]
     assert not bad, (
         "these os.open calls give a TEXT-mode descriptor on Windows (each 0x0A written as 0D 0A, reads stop at 0x1A): add "
         f'getattr(os, "O_BINARY", 0) to their flags, or list them in ALLOWED with the reason: {bad}'
@@ -186,14 +169,6 @@ def test_the_allowed_list_has_no_entry_left_over():
     missing = set(_all_missing())
     stale = sorted(k for k in ALLOWED if k not in missing)
     assert not stale, f"these ALLOWED entries match no open any more: remove them (the list only shrinks): {stale}"
-
-
-def test_row_596s_sites_are_still_the_ones_it_names():
-    """While row 596 has not landed, the erase's and the watcher's opens are allowed as one group; once none is left, this
-    group (and this test) is removed, so the allowance cannot outlive the fix."""
-    left = {s for s in _all_missing() if s in ROW_596_SITES}
-    gone = sorted(ROW_596_SITES - left)
-    assert not gone, f"these row-596 sites ask for O_BINARY now: remove them from ROW_596_SITES (and the group once empty): {gone}"
 
 
 def test_the_guard_sees_what_it_must():
