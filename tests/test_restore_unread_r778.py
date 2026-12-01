@@ -343,6 +343,8 @@ def test_the_probe_itself_answers_false_at_the_file_limit():
 def test_an_unread_name_that_is_not_utf8_still_renders_as_json(tmp_path, monkeypatch):
     # A foreign drive can hold a name that is not valid UTF-8; it comes back with a lone surrogate, which
     # the status responses (UTF-8 JSON) cannot encode. The result must still encode, with the byte replaced.
+    if os.name == "nt":
+        pytest.skip("Windows names are UTF-16 and never come back surrogate-escaped; the walk test below covers the rule there")
     backup = _backup(tmp_path)
     bad = os.fsdecode(b"x\xff.bin")
     try:
@@ -363,7 +365,7 @@ def test_a_surrogate_escaped_name_from_the_walk_renders_as_json_on_every_platfor
     # The same rule without making the file: the walk hands back a name that is not valid UTF-8 (as the system
     # does for a foreign drive, with lone surrogates) and that name cannot be read. Every file system can run this.
     backup = _backup(tmp_path)
-    bad = os.fsdecode(b"x\xff.bin")
+    bad = b"x\xff.bin".decode("utf-8", "surrogateescape")  # what a POSIX walk hands back; os.fsdecode is strict on Windows
     monkeypatch.setattr(folder_backup, "_FD_RELATIVE", False)
     real_walk = os.walk
 

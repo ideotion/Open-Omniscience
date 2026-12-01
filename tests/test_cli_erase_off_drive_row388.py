@@ -76,7 +76,7 @@ def _tree(root: Path) -> dict:
     out: dict[str, tuple] = {".": (root.stat().st_mode, root.stat().st_mtime_ns)}
     for p in sorted(root.rglob("*")):
         st = p.lstat()
-        out[str(p.relative_to(root))] = (st.st_mode, st.st_mtime_ns, p.read_bytes() if p.is_file() else None)
+        out[p.relative_to(root).as_posix()] = (st.st_mode, st.st_mtime_ns, p.read_bytes() if p.is_file() else None)
     return out
 
 
@@ -217,7 +217,7 @@ def test_only_the_cli_precheck_limits_the_erase_to_what_is_outside_the_drive():
         assert "off_drive_only" not in Path(path).read_text(encoding="utf-8"), path
     assert "panic_wipe(confirm=True, off_drive_only=True)" in Path("src/api/_panic_precheck.py").read_text(encoding="utf-8")
     # and only the erase names the main store without the database module
-    users = sorted(str(p) for p in Path("src").rglob("*.py") if "without_the_database_module=True" in p.read_text(encoding="utf-8"))
+    users = sorted(p.as_posix() for p in Path("src").rglob("*.py") if "without_the_database_module=True" in p.read_text(encoding="utf-8"))
     assert users == ["src/safety/crypto_erase.py"], users
 
 

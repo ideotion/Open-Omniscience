@@ -532,10 +532,11 @@ def test_on_windows_a_copy_handle_is_let_go_before_its_unlink(tmp_path, monkeypa
     p = tmp_path / "f.bin"
     p.write_bytes(b"x")
     fd = os.open(p, os.O_RDONLY)
-    crypto_erase._let_go(fd)
-    os.fstat(fd)  # still open on POSIX
-    scope_os(monkeypatch, crypto_erase, name="nt")
-    crypto_erase._let_go(fd)
+    if os.name == "posix":
+        crypto_erase._let_go(fd)
+        os.fstat(fd)  # still open on POSIX
+        scope_os(monkeypatch, crypto_erase, name="nt")
+    crypto_erase._let_go(fd)  # Windows, real or stood in: let go
     with pytest.raises(OSError):
         os.fstat(fd)
     assert crypto_erase._copy_folder(tmp_path) is None
