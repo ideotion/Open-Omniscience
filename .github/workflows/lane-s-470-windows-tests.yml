@@ -1,0 +1,30 @@
+# TEMPORARY (row 470, coordinator's ruling 2026-12-01): runs only this PR's own new or changed test files on windows-latest, because
+# Windows shard 4 runs out of disk before it reaches them (rows 592/593). Removed before #2524 merges.
+name: Row 470 Windows tests (temporary)
+on:
+  push:
+    branches: [lane-s-470]
+permissions:
+  contents: read
+jobs:
+  row470-windows:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Set up Python 3.13
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - name: Install (core + analysis + dev)
+        run: |
+          python -m pip install --upgrade pip
+          python scripts/lock_constraints.py "${{ runner.temp }}/lock-constraints.txt"
+          python -m pip install -e ".[analysis,dev]" -c "${{ runner.temp }}/lock-constraints.txt"
+      - name: This PR's test files
+        env:
+          OO_TEST_HANG_LIMIT_S: "600"
+        run: python -m pytest -v -rA tests/test_segment_recovery.py tests/test_restore_key_member_reads_row384.py tests/test_checksum_reads_bounded_row336.py
