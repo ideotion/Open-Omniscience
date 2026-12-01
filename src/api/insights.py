@@ -335,18 +335,54 @@ def _cached(key: str, compute, *, degraded_replay: bool = False):
 def _window_noted(fn):
     """Row 534 (R877): the keyword view adds ``rebuilding`` while the re-index window is open. Read on every request,
     after the (possibly cached) answer, so a cached answer never carries a note from another time; one primary-key
-    read of ``derived_meta`` through the request's session, no write and no gate (src/analytics/window_note.py)."""
+    read of ``derived_meta`` through the request's session, no write and no gate (src/analytics/window_note.py).
+
+    Row 546 (R879): while the marker is set, the view's read runs as a WINDOW read: ``_deadlined`` gives it at most
+    5 s, and a read that does not finish (or comes back partial, or finds no free slot) answers a 503 whose detail
+    says ``not_read`` with the note, never partial figures, zeros or an earlier answer. Its read transaction is ended
+    before the answer goes, so the stopped read leaves no snapshot pinning the write-ahead log. ``read_now=1`` (the
+    page's one button) runs the read under the ordinary deadline instead. With the marker cleared, the view runs
+    exactly as before and ``read_now`` changes nothing."""
     import functools
+    import inspect
 
     from src.analytics import window_note
 
     @functools.wraps(fn)
-    def inner(*args, **kwargs):
-        out = fn(*args, **kwargs)
+    def inner(*args, read_now: bool = False, **kwargs):
         db = kwargs.get("db")
-        return window_note.with_note(db, out) if db is not None else out
+        if db is None:
+            return fn(*args, **kwargs)
+        note = window_note.rebuilding(db)
+        if note is None:
+            return window_note.with_note(db, fn(*args, **kwargs))
+        try:
+            with window_note.window_read(bool(read_now)):
+                out = fn(*args, **kwargs)
+        except window_note.WindowNotRead:
+            _end_read(db)
+            raise HTTPException(status_code=503, detail=window_note.not_read_detail(note)) from None
+        return window_note.with_note(db, out)
 
+    sig = inspect.signature(fn)
+    extra = inspect.Parameter(
+        "read_now", inspect.Parameter.KEYWORD_ONLY,
+        default=Query(False, description="Row 546: while the re-index window is open, read without its 5 s limit "
+                      "(the page's one button). No effect outside the window."),
+        annotation=bool,
+    )
+    params = list(sig.parameters.values())
+    inner.__signature__ = sig.replace(parameters=[*params, extra])  # type: ignore[attr-defined]
     return inner
+
+
+def _end_read(db: Session) -> None:
+    """End the request's read transaction now, so a read the window stopped holds no snapshot of the write-ahead log
+    while the answer goes out (the request's teardown would end it too, later)."""
+    try:
+        db.rollback()
+    except Exception as exc:  # noqa: BLE001 - the teardown ends it anyway; the answer is not lost to this
+        _LOG.debug("window read: rollback after a stopped read failed (%s)", type(exc).__name__)
 
 
 def _deadlined(db: Session, key: str, compute, *, on_timeout=None, on_busy=None, degraded_replay: bool = False):
@@ -380,14 +416,28 @@ def _deadlined(db: Session, key: str, compute, *, on_timeout=None, on_busy=None,
     ``Retry-After`` of what is left, or the partial payload marked ``replayed``) instead of starting another scan of
     the corpus. A full answer in the normal cache always wins; a partial is never stored there.
     """
-    fkey = flight_key(db, key)
+    from src.analytics import window_note
+
+    # Row 546 (R879): None outside the re-index window (everything below as before), "window" for a read the open
+    # window bounds to 5 s, "now" for the read the page's button asked for. Each mode flies on its own key, so a
+    # clicked read never shares (and inherits the 5 s stop of) a bounded one, and identical clicks share one read.
+    wmode = window_note.read_mode()
+    fkey = flight_key(db, key if wmode is None else f"{key}|window-read={wmode}")
     bkey = _bind_key(db, key)  # D5: bind-qualify the TTL cache key (never cross-corpus)
 
     def _run():
-        with statement_deadline(db):
-            return compute()
+        limit = window_note.deadline_seconds(None)
+        # Outside the window (and for the clicked read) the call is exactly the one of before.
+        with (statement_deadline(db) if limit is None else statement_deadline(db, limit)):
+            out = compute()
+        if wmode == "window" and isinstance(out, dict) and out.get("partial"):
+            # Partial figures are not shown while the window bounds the read: "not read yet" instead (R879).
+            raise window_note.WindowNotRead("partial")
+        return out
 
-    if degraded_replay and _CACHE_TTL_S > 0 and not isinstance(_read_cache.get(bkey), dict):
+    # Inside the window no earlier outcome is replayed: a bounded read answers for itself, and a click reads afresh.
+    if (degraded_replay and wmode is None and _CACHE_TTL_S > 0
+            and not isinstance(_read_cache.get(bkey), dict)):
         again = _degraded_get(bkey)
         if again is not None:
             left = int(again["left_s"]) + 1
@@ -401,14 +451,19 @@ def _deadlined(db: Session, key: str, compute, *, on_timeout=None, on_busy=None,
     try:
         return _cached(bkey, lambda: run_heavy(fkey, _run), degraded_replay=degraded_replay)
     except StatementTimeout as exc:
+        if wmode == "window":
+            raise window_note.WindowNotRead("deadline") from exc
         if on_timeout is not None:
             return on_timeout(exc)
         detail = http_detail(exc)
-        if degraded_replay:
+        if degraded_replay and wmode is None:
             _degraded_put(bkey, "failure", detail)
         raise HTTPException(status_code=503, detail=detail) from exc
     except HeavyBusy as exc:
         _raise_if_heavy_paused(type(exc), http_detail(exc))  # a pause may be typed as a kind of busy: it is still a named pause, not a 429
+        if wmode == "window":
+            # A 429 is retried by the page on its own; inside the window nothing re-issues a keyword read (R879).
+            raise window_note.WindowNotRead("busy") from exc
         if on_busy is not None:
             return on_busy(exc)
         raise HTTPException(
@@ -2451,7 +2506,12 @@ def _trending_live_budget_s() -> float | None:
     try:
         value = float(_os.environ.get("OO_TRENDING_LIVE_BUDGET_S", "20"))
     except (TypeError, ValueError):
-        return 20.0
+        value = 20.0
+    from src.analytics import window_note
+
+    if window_note.read_mode() == "window":
+        # Row 546: inside the window the whole read has 5 s; the budget cannot be longer than the read it bounds.
+        return min(value, window_note.WINDOW_READ_DEADLINE_S) if value > 0 else window_note.WINDOW_READ_DEADLINE_S
     return value if value > 0 else None
 
 

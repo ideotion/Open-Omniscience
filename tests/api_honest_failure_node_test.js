@@ -49,6 +49,14 @@ function extract(name, decl, src) {
   assert(false, "unbalanced braces extracting " + name);
 }
 
+// Row 546 (R879): api() reads the keyword-view window state. The REAL declarations are extracted beside it.
+function kwWindowSrc() {
+  const re = APP.match(/const OO_KW_VIEW_RE = [^\n]*\n/);
+  assert(re, "could not find OO_KW_VIEW_RE");
+  return re[0] + "let _ooKwWindowSeenOpen = false;\n" + extract("ooWindowNoteText") + "\n" + extract("_ooKwSeen") + "\n"
+    + extract("ooNotReadText") + "\n" + extract("ooNotReadError") + "\n";
+}
+
 function fakeRes({status, headers = {}, body = ""}) {
   return {
     status,
@@ -84,6 +92,7 @@ function makeApiSandbox(fetchImpl) {
     const _API_MAX_RETRIES_POLLED = 1;
     const _API_RETRY_MAX_MS = 8000;
     ${errSrc}
+    ${kwWindowSrc()}
     ${apiSrc}
     this.api = api;
   `;
@@ -415,6 +424,7 @@ function makeHomeSandbox(fetchImpl) {
     const _API_MAX_RETRIES_POLLED = 1;
     const _API_RETRY_MAX_MS = 8000;
     ${extract("_apiErrorMessage")}
+    ${kwWindowSrc()}
     ${apiSrc}
     // loadHome() unconditionally kicks off every OTHER Home panel too (not
     // under test here) -- stub them so extracting loadHome doesn't require

@@ -966,13 +966,21 @@
     function homeTrendsBackoff() {   // for the node harness and diagnostics; no score
       return {fails: _homeTrendsFails, next_at: _homeTrendsNextAt, base_ms: _HOME_TRENDS_BASE_MS, max_ms: _HOME_TRENDS_MAX_MS};
     }
+    // Row 546 (R879): how the NEXT loadHomeTrends() call reads, taken and cleared by it: "now" is the one read the
+    // not-read block's button asks for, the one call here that is not marked polled (while the re-index window is
+    // open api() issues no polled keyword read, R879 (3)); null is the ordinary, polled read.
+    let _homeTrendsMode = null;
+    function loadHomeTrendsNow() { _homeTrendsMode = "now"; return loadHomeTrends(); }
     async function loadHomeTrends() {
+      const mode = _homeTrendsMode; _homeTrendsMode = null;
+      const now = mode === "now";
       const panel = $("home-trends-panel"), box = $("home-trends");
       if (!box) return;
       const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
       try {
         const lang = uiLangCode();
-        const d = await api("/api/insights/trending-windows?limit=4&series_top=4" + tgtLangParam(), {polled: true});
+        const path = "/api/insights/trending-windows?limit=4&series_top=4" + tgtLangParam();
+        const d = await api(now ? ooReadNowPath(path) : path, {polled: !now});
         homeTrendsNoteResult(!d.partial, Date.now(), "partial");
         const wk = (d.windows || []).find(w => w.label === "7d") || (d.windows || [])[0];
         // "Trending" means RISING. The server ranks by growth but does not cut at 1, so on a
@@ -1032,6 +1040,16 @@
         _renderOverviewTrends();   // the compact row folded into Overview (ruling 7a)
         _syncHomeSubtabs();
       } catch (e) {
+        if (e && e.notRead) {
+          // Row 546 (R879): the note, the not-read line and one button; a read that was not issued (the window open)
+          // leaves a block already drawn as it is, so a read its button started is never offered twice.
+          if (e.skipped && box.querySelector(".oo-not-read")) return;
+          _homeTrendTerms = []; _homeTrendCaveat = "";
+          if (panel) panel.hidden = false;
+          ooNotReadPaint(box, e.rebuilding, () => loadHomeTrendsNow());
+          _renderOverviewTrends(); _syncHomeSubtabs();
+          return;
+        }
         homeTrendsNoteResult(false, Date.now(), e && e.status);
         if (e && e.status === 503 && e.message) {
           // A 503 is the server SAYING why it did not compute this (a scan paused on purpose, the statement deadline):
