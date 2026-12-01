@@ -1,11 +1,13 @@
-"""Row 607 (R899): a restore places only safetensors, GGUF and text in the Hugging Face model cache.
+"""Row 607 (R899): a restore places in the Hugging Face model cache only names it knows, each checked in full.
 
 Open Omniscience - Global Intelligence Platform for Investigative Journalism
 Copyright (C) 2026 Ideotion. GPL-3.0-or-later.
 
-Every other file a backup carries there is left out and listed as not restored, with its reason. The format is told
-by the file's bytes and by its name together, so a renamed file gains nothing. Both restore paths are pinned: a
-folder backup, and the files an encrypted artifact carries.
+Kept: whole safetensors files, GGUF files, JSON that parses (an index naming only safetensors shards), text under a
+text name that is not a pickle program, and refs holding a commit hash. Everything else is left out and listed as not
+restored with its reason. The cases below include the ones two security reads built to get a pickle or code through:
+a magic prefix, a header-shaped prefix, a plain-text pickle, a name a system would rewrite. Both restore paths are
+pinned: a folder backup, and the files an encrypted artifact carries.
 """
 
 from __future__ import annotations
@@ -26,6 +28,7 @@ from src.backup.folder_backup import (
 )
 
 _SNAP = "models--org--m/snapshots/r1"
+_HASH = "0123456789abcdef0123456789abcdef01234567"
 
 
 def _safetensors() -> bytes:
@@ -38,18 +41,27 @@ class _Inert:
 
 
 _PICKLE = pickle.dumps(_Inert(), protocol=2)
-_PICKLE_TEXT = b"(lp0\nI1\naI2\na."  # protocol 0: plain ASCII
-_ZIP = b"PK\x03\x04" + b"\x00" * 60  # the zip container a newer torch save writes
+_TEXT_PICKLE = b"(lp0\nI1\naI2\na."  # protocol 0: plain ASCII, a complete pickle program
+_GGUF_PICKLE = b"GGUF" + b"\x00" * 5 + b"0" + _PICKLE  # G is BINFLOAT: it swallows 8 bytes, then the pickle runs
+_ZIP = b"PK\x03\x04" + b"\x00" * 60
+
+
+def _header_shaped_pickle() -> bytes:
+    """8 bytes that read as a safetensors header length, byte 8 a '{', and a working pickle after it."""
+    body = b"X" + b"\x04\x00\x00\x00" + b"\x00\x00\x00{" + b"0" + _PICKLE
+    return body + b"\n" * (int.from_bytes(body[:8], "little") + 8 - len(body))
+
 
 KEPT = {
     "model.safetensors": _safetensors(),
-    "weights.bin.safetensors": _safetensors(),
-    "renamed-safetensors.bin": _safetensors(),  # the bytes decide: a safetensors file under a weight name is kept
     "model-q4.gguf": b"GGUF" + b"\x03\x00\x00\x00" + b"\x00" * 24,
     "config.json": b'{"architectures": ["X"]}',
     "tokenizer.json": '{"vocab": {"é": 1}}'.encode(),
+    "model.safetensors.index.json": json.dumps({"weight_map": {"w": "model-00001.safetensors"}}).encode(),
     "merges.txt": b"a b\nc d\n",
     "README.md": b"# model\n",
+    "LICENSE": b"Apache 2.0\n",
+    "chat_template.jinja": b"{{ messages }}\n",
     ".gitattributes": b"*.bin filter=lfs\n",
 }
 REFUSED = {
@@ -58,37 +70,77 @@ REFUSED = {
     "model.pth": (_PICKLE, H.HF_REFUSED_PICKLE),
     "x.pkl": (_PICKLE, H.HF_REFUSED_PICKLE),
     "last.ckpt": (_PICKLE, H.HF_REFUSED_PICKLE),
-    "training_args.bin": (_PICKLE_TEXT, H.HF_REFUSED_PICKLE),  # text bytes, weight name: refused
-    "config-not.json": (_PICKLE, H.HF_REFUSED_BINARY),  # pickle bytes under a text name: refused
+    "arr.npz": (_GGUF_PICKLE, H.HF_REFUSED_PICKLE),
+    "best.th": (_TEXT_PICKLE, H.HF_REFUSED_PICKLE),
+    "checkpoint.pth.tar": (_TEXT_PICKLE, H.HF_REFUSED_PICKLE),
+    "tokenizer.model": (b"\x0a\x05\x00\x01\x02\xff\xfe", H.HF_REFUSED_PICKLE),
+    "renamed-safetensors.bin": (_safetensors(), H.HF_REFUSED_PICKLE),  # a weight name is refused whatever its bytes
+    "training_args.bin": (_TEXT_PICKLE, H.HF_REFUSED_PICKLE),
+    "gguf-prefixed.bin": (_GGUF_PICKLE, H.HF_REFUSED_PICKLE),
+    "header-shaped.bin": (_header_shaped_pickle(), H.HF_REFUSED_PICKLE),
+    "modeling_x.py": (b"GGUF = 1\nimport os\n", H.HF_REFUSED_CODE),
+    "run.sh": (b"GGUF=1; true\n", H.HF_REFUSED_CODE),
+    "fake.gguf": (_PICKLE, H.HF_REFUSED_BINARY),
+    "header-shaped.safetensors": (_header_shaped_pickle(), H.HF_REFUSED_BINARY),
+    "gguf-prefixed.safetensors": (_GGUF_PICKLE, H.HF_REFUSED_BINARY),
+    "config-not.json": (_PICKLE, H.HF_REFUSED_BINARY),
+    "shard-1.json": (_TEXT_PICKLE, H.HF_REFUSED_BINARY),
+    "weights.txt": (_TEXT_PICKLE, H.HF_REFUSED_BINARY),
+    "pytorch_model.bin.index.json": (json.dumps({"weight_map": {"w": "weights.txt"}}).encode(), H.HF_REFUSED_PICKLE),
+    "shard-00001": (_TEXT_PICKLE, H.HF_REFUSED_BINARY),  # a name this list does not know
     "weights": (_ZIP, H.HF_REFUSED_BINARY),
-    "tokenizer.model": (b"\x0a\x05\x00\x01\x02\xff\xfe", H.HF_REFUSED_BINARY),
-    "modeling_x.py": (b"import os\n", H.HF_REFUSED_CODE),
+    "model.msgpack": (_TEXT_PICKLE, H.HF_REFUSED_PICKLE),
+    "x.pdparams": (_TEXT_PICKLE, H.HF_REFUSED_BINARY),
+    "vocab-utf16.txt": ("vocab".encode("utf-16"), H.HF_REFUSED_BINARY),
 }
+# Names a system would rewrite into a weight name (Windows drops a trailing dot or space; ':' opens a stream).
+BAD_NAMES = ["pytorch_model.bin.", "pytorch_model.bin ", "w.bin:s", "config.json::$DATA"]
+
+
+def _judge(tmp_path: Path, name: str, data: bytes, folder: str = "snapshots/r1") -> str | None:
+    p = tmp_path / "f"
+    p.write_bytes(data)
+    return H.hf_file_refusal(p, f"hub/models--org--m/{folder}/{name}")
 
 
 @pytest.mark.parametrize("name", sorted(KEPT))
-def test_safe_formats_are_kept(name):
-    data = KEPT[name]
-    assert H.hf_format_refusal(data, name, len(data)) is None
+def test_safe_files_are_kept(tmp_path, name):
+    assert _judge(tmp_path, name, KEPT[name]) is None
 
 
 @pytest.mark.parametrize("name", sorted(REFUSED))
-def test_everything_else_is_refused_with_its_reason(name):
+def test_everything_else_is_refused_with_its_reason(tmp_path, name):
     data, why = REFUSED[name]
-    assert H.hf_format_refusal(data, name, len(data)) == why
+    assert _judge(tmp_path, name, data) == why
 
 
-def test_a_bad_safetensors_header_is_not_safetensors():
-    bogus = struct.pack("<Q", 10**12) + b"{" + b"\x00" * 20
-    assert H.hf_format_refusal(bogus, "model.safetensors", len(bogus)) == H.HF_REFUSED_BINARY
-    claims_past_end = struct.pack("<Q", 500) + b'{"a":1}'
-    assert H.hf_format_refusal(claims_past_end, "x.bin", len(claims_past_end)) == H.HF_REFUSED_PICKLE
+@pytest.mark.parametrize("name", BAD_NAMES)
+def test_a_name_a_system_would_rewrite_is_refused(tmp_path, name):
+    assert _judge(tmp_path, name, _TEXT_PICKLE) == H.HF_REFUSED_NAME
 
 
-def test_a_long_text_file_cut_inside_a_character_is_still_text():
-    data = ("é" * 40_000).encode()  # 80,000 bytes; the sniff reads 64 KiB, and may cut a character in two
-    head = data[: H.HF_SNIFF_BYTES - 1]
-    assert H.hf_format_refusal(head, "vocab.txt", len(data)) is None
+def test_the_crafted_files_really_are_pickles():
+    """The adversarial cases above are working pickles (loaded here with a harmless class), so they test the real thing."""
+    for data in (_TEXT_PICKLE, _GGUF_PICKLE, _header_shaped_pickle()):
+        pickle.loads(data)
+
+
+def test_a_ref_holds_a_commit_hash_and_nothing_else(tmp_path):
+    assert _judge(tmp_path, "main", (_HASH + "\n").encode(), folder="refs") is None
+    for bad in (b"r1", b"../../models--other--x/snapshots/abc", _TEXT_PICKLE):
+        assert _judge(tmp_path, "main", bad, folder="refs") == H.HF_REFUSED_BINARY
+
+
+def test_a_safetensors_file_must_parse_whole(tmp_path):
+    good = _safetensors()
+    assert _judge(tmp_path, "a.safetensors", good + b"x") == H.HF_REFUSED_BINARY  # bytes past the tensors
+    assert _judge(tmp_path, "a.safetensors", good[:-1]) == H.HF_REFUSED_BINARY  # tensors past the end
+    bad_json = struct.pack("<Q", 3) + b"{x}"
+    assert _judge(tmp_path, "a.safetensors", bad_json) == H.HF_REFUSED_BINARY
+
+
+def test_a_file_that_cannot_be_read_is_never_placed_unchecked(tmp_path):
+    assert H.hf_file_refusal(tmp_path / "missing", "hub/models--o--m/snapshots/r/config.json") == H.HF_REFUSED_UNREAD
 
 
 @pytest.fixture
@@ -102,14 +154,14 @@ def _cache_with_everything(home: Path) -> None:
     snap = home / "hub" / _SNAP
     snap.mkdir(parents=True)
     (home / "hub" / "models--org--m" / "refs").mkdir(parents=True)
-    (home / "hub" / "models--org--m" / "refs" / "main").write_text("r1", encoding="utf-8")
+    (home / "hub" / "models--org--m" / "refs" / "main").write_text(_HASH, encoding="utf-8")
     for n, data in KEPT.items():
         (snap / n).write_bytes(data)
     for n, (data, _why) in REFUSED.items():
         (snap / n).write_bytes(data)
 
 
-def test_a_folder_restore_places_only_the_safe_formats_and_lists_the_rest(tmp_path, no_hf_env):
+def test_a_folder_restore_places_only_the_safe_files_and_lists_the_rest(tmp_path, no_hf_env):
     _cache_with_everything(tmp_path / "a")
     bk = tmp_path / "bk"
     write_folder_backup(bk, collect_hf_model_items(tmp_path / "a"))
@@ -127,7 +179,7 @@ def test_a_folder_restore_places_only_the_safe_formats_and_lists_the_rest(tmp_pa
     assert res["restored"] == len(KEPT) + 1  # the ref too
 
 
-def test_an_artifact_restore_places_only_the_safe_formats_and_lists_the_rest(tmp_path):
+def test_an_artifact_restore_places_only_the_safe_files_and_lists_the_rest(tmp_path):
     staging = tmp_path / "staging"
     staging.mkdir()
     members = []
@@ -140,13 +192,31 @@ def test_an_artifact_restore_places_only_the_safe_formats_and_lists_the_rest(tmp
         assert (live / _SNAP / n).read_bytes() == data, n
     for n in REFUSED:
         assert not (live / _SNAP / n).exists(), n
+        assert not (live / _SNAP / (n + ".oopart")).exists(), n
     listed = {(r["rel"].rsplit("/", 1)[-1], r["why"]) for r in out["refused"]}
     assert listed == {(n, f"model file format: {why}") for n, (_d, why) in REFUSED.items()}
     assert out["placed"] == len(KEPT) and out["incomplete"] is True
     assert out["refused_format_total"] == len(REFUSED)
 
 
-def test_other_categories_are_not_sniffed(tmp_path):
+def test_a_check_that_fails_refuses_the_file_and_the_restore_goes_on(tmp_path, monkeypatch):
+    import src.backup.folder_backup as FB
+
+    staging = tmp_path / "staging"
+    staging.mkdir()
+    (staging / "a").write_bytes(b"{}")
+    (staging / "b").write_bytes(b"dump")
+
+    monkeypatch.setattr(FB, "hf_file_refusal", lambda path, rel: H.HF_REFUSED_UNREAD)
+    out = place_artifact_file_members(
+        staging, [{"category": "hf_models", "rel": f"hub/{_SNAP}/config.json", "name": "a"},
+                  {"category": "wiki_dumps", "rel": "a.bz2", "name": "b"}],
+        targets={"hf_models": tmp_path / "cache", "wiki_dumps": tmp_path / "wiki"}, place_hf=True)
+    assert not (tmp_path / "cache" / _SNAP / "config.json").exists()
+    assert out["placed"] == 1 and out["refused_format_total"] == 1 and out["incomplete"] is True
+
+
+def test_other_categories_are_not_checked(tmp_path):
     staging = tmp_path / "staging"
     staging.mkdir()
     (staging / "w").write_bytes(_PICKLE)

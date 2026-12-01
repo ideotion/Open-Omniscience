@@ -47,7 +47,7 @@ def _cache(hub: Path) -> Path:
     (hub / "models--org--m" / "snapshots" / "r1").mkdir(parents=True)
     (hub / "models--org--m" / "refs").mkdir(parents=True)
     (hub / "models--org--m" / "snapshots" / "r1" / "config.json").write_bytes(b"{}")
-    (hub / "models--org--m" / "refs" / "main").write_text("r1", encoding="utf-8")
+    (hub / "models--org--m" / "refs" / "main").write_text("0123456789abcdef0123456789abcdef01234567", encoding="utf-8")  # a commit hash (row 607)
     return hub
 
 

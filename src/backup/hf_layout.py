@@ -40,70 +40,153 @@ def hf_live_rel(rel: str) -> str | None:
     return rel.split("/", 1)[1]
 
 
-# -- Row 607 (R899): what a restore may place in the model cache, by what the file IS --------------------------------
-#: The bytes read from the start of a file to decide what it is.
-HF_SNIFF_BYTES = 64 * 1024
-#: Weight formats a loader may unpickle. A file under one of these names is refused unless its bytes are safetensors or
-#: GGUF, whatever text it reads as (an old pickle protocol is plain ASCII).
-_PICKLE_EXTS = frozenset({".bin", ".pt", ".pth", ".pkl", ".pickle", ".ckpt", ".joblib", ".npy", ".npz"})
-#: Text a model repo can carry that some loaders RUN rather than read.
-_CODE_EXTS = frozenset({".py", ".pyc", ".pyo", ".pyd", ".so", ".dll", ".dylib", ".exe", ".sh", ".bat", ".cmd", ".ps1"})
+# -- Row 607 (R899): what a restore may place in the model cache -------------------------------------------------------
+# An ALLOW-list by name, each name with the content its loaders expect checked in full: no file is kept because of
+# what its first bytes look like (a 4-byte magic or an 8-byte length can open a pickle just as well), and nothing is
+# kept under a name this list does not know. Loaders pick files by name, so the name decides which check applies.
+
+#: The reason codes a refused model-cache file carries (the restore result lists each file with one).
+HF_REFUSED_PICKLE = "pickle-format"  # a weight-file name a loader may unpickle, or an index naming such a file
+HF_REFUSED_CODE = "code"  # a file a loader may run
+HF_REFUSED_BINARY = "not-a-safe-format"  # a name this list does not know, or content that is not what its name says
+HF_REFUSED_NAME = "name"  # a name a system would change (a trailing dot or space, a stream suffix)
+HF_REFUSED_UNREAD = "unread"  # it could not be read to be checked: never placed unchecked
+
+_PICKLE_EXTS = frozenset({".bin", ".pt", ".pth", ".pkl", ".pickle", ".ckpt", ".joblib", ".npy", ".npz", ".th",
+                          ".tar", ".h5", ".keras", ".msgpack", ".onnx", ".model"})
+_CODE_EXTS = frozenset({".py", ".pyc", ".pyo", ".pyd", ".so", ".dll", ".dylib", ".exe", ".sh", ".bat", ".cmd", ".ps1",
+                        ".js", ".ipynb"})
+_TEXT_EXTS = frozenset({".txt", ".md", ".jinja", ".yaml", ".yml"})
+_TEXT_NAMES = frozenset({".gitattributes", "license", "notice", "readme", "copying"})
+_JSON_MAX = 512 * 1024 * 1024
+_TEXT_MAX = 64 * 1024 * 1024
 _SAFETENSORS_MAX_HEADER = 100 * 1024 * 1024
-
-#: The fixed reason codes a refused model-cache file carries (the restore result lists each file with one).
-HF_REFUSED_PICKLE = "pickle-format"
-HF_REFUSED_CODE = "code"
-HF_REFUSED_BINARY = "not-a-safe-format"
+_CHUNK = 1024 * 1024
 
 
-def _is_safetensors(head: bytes, size: int | None) -> bool:
-    if len(head) < 10:
-        return False
-    n = int.from_bytes(head[:8], "little")
-    if n < 2 or n > _SAFETENSORS_MAX_HEADER or (size is not None and n + 8 > size):
-        return False
-    return head[8:9] == b"{"
+def _ext(base: str) -> str:
+    return "." + base.rsplit(".", 1)[-1].lower() if "." in base else ""
 
 
-def _is_text(head: bytes, truncated: bool) -> bool:
-    if b"\x00" in head:
-        return False
-    import codecs
+def _read_all(fh, size: int, cap: int) -> bytes | None:  # noqa: ANN001
+    if size > cap:
+        return None
+    return fh.read(size + 1)[:size + 1]
+
+
+def _utf8_text(data: bytes) -> str | None:
+    if b"\x00" in data:
+        return None
+    try:
+        return data.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+
+
+def _is_pickle_stream(data: bytes) -> bool:
+    """Whether ``data`` begins with a complete pickle program (read with :mod:`pickletools`, never run). Real text almost
+    never does; a protocol-0 pickle is plain ASCII, so a text name alone would not refuse it."""
+    import io
+    import pickletools
 
     try:
-        codecs.getincrementaldecoder("utf-8")("strict").decode(head, final=not truncated)
-    except UnicodeDecodeError:
+        for op, _arg, _pos in pickletools.genops(io.BytesIO(data)):
+            if op.name == "STOP":
+                return True
+    except Exception:  # noqa: BLE001 - not a pickle program
         return False
-    return True
+    return False
 
 
-def hf_format_refusal(head: bytes, name: str, size: int | None = None) -> str | None:
-    """Row 607 (R899): ``None`` when a model-cache file may be restored, else its reason code.
+def _safetensors_ok(fh, size: int) -> bool:  # noqa: ANN001
+    """A whole safetensors file: the 8-byte header length, a JSON object header of exactly that length, and tensors whose
+    byte ranges lie inside the file and reach its end."""
+    import json
 
-    Kept: safetensors and GGUF, told by their bytes whatever the file is called, and text (JSON, a tokenizer's
-    vocabulary, a README, a ref). Refused: anything else, which includes every pickle-based weight format. Decided by
-    content AND name: a pickle renamed ``config.json`` is not text and is refused for its bytes; a protocol-0 pickle
-    is text, so a weight-file name (``.bin``, ``.pt`` ...) is refused unless its bytes are safetensors or GGUF; and a
-    code file (``.py``) is refused though it is text, since a loader can run it. ``head`` is the file's first
-    :data:`HF_SNIFF_BYTES` bytes (or all of it), ``size`` its full size when known."""
-    if head[:4] == b"GGUF" or _is_safetensors(head, size):
-        return None
-    ext = "." + name.rsplit(".", 1)[-1].lower() if "." in name.rsplit("/", 1)[-1] else ""
+    first = fh.read(8)
+    if len(first) < 8:
+        return False
+    n = int.from_bytes(first, "little")
+    if n < 2 or n > _SAFETENSORS_MAX_HEADER or 8 + n > size:
+        return False
+    try:
+        header = json.loads(fh.read(n).decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
+        return False
+    if not isinstance(header, dict):
+        return False
+    end = 0
+    for key, val in header.items():
+        if key == "__metadata__":
+            continue
+        offs = val.get("data_offsets") if isinstance(val, dict) else None
+        if (not isinstance(offs, list) or len(offs) != 2 or not all(isinstance(x, int) for x in offs)
+                or not 0 <= offs[0] <= offs[1]):
+            return False
+        end = max(end, offs[1])
+    return 8 + n + end == size
+
+
+def _gguf_ok(fh) -> bool:  # noqa: ANN001
+    head = fh.read(8)
+    return len(head) == 8 and head[:4] == b"GGUF" and int.from_bytes(head[4:8], "little") in (1, 2, 3)
+
+
+def hf_file_refusal(path, rel: str) -> str | None:  # noqa: ANN001 - a str or a Path
+    """Row 607 (R899): ``None`` when the model-cache file at ``path`` (``rel`` inside the category, which names it) may
+    be restored, else its reason code.
+
+    Kept: ``*.safetensors`` that parse as a whole safetensors file; ``*.gguf`` with GGUF's magic and a known version;
+    ``*.json`` that parse as JSON (an index's ``weight_map`` may name only ``*.safetensors`` files, since a loader
+    reads every other shard it names with a pickle loader); and UTF-8 text under a text name (``.txt``, ``.md``,
+    ``.jinja``, ``.yaml``, a README or LICENSE, ``.gitattributes``) that is not a pickle program; a ``refs/`` entry
+    holds a 40-character commit hash and nothing else.
+    Everything else is refused, whatever its bytes: pickle-based weights and code by name, and any name not on this
+    list."""
+    import json
+    import os
+
+    parts = rel.replace("\\", "/").split("/")
+    base = parts[-1]
+    if not base or base[-1] in ". " or ":" in base or any(ord(c) < 32 for c in base):
+        return HF_REFUSED_NAME
+    ext = _ext(base)
     if ext in _PICKLE_EXTS:
         return HF_REFUSED_PICKLE
     if ext in _CODE_EXTS:
         return HF_REFUSED_CODE
-    truncated = size is None or size > len(head)
-    if not _is_text(head, truncated):
+    in_refs = "refs" in parts[:-1]
+    texty = ext in _TEXT_EXTS or base.lower() in _TEXT_NAMES or base.lower().split(".")[0] in _TEXT_NAMES or (in_refs and not ext)
+    if ext not in (".safetensors", ".gguf", ".json") and not texty:
         return HF_REFUSED_BINARY
+    try:
+        with open(path, "rb") as fh:
+            size = os.fstat(fh.fileno()).st_size
+            if ext == ".safetensors":
+                return None if _safetensors_ok(fh, size) else HF_REFUSED_BINARY
+            if ext == ".gguf":
+                return None if _gguf_ok(fh) else HF_REFUSED_BINARY
+            data = _read_all(fh, size, _JSON_MAX if ext == ".json" else _TEXT_MAX)
+    except OSError:
+        return HF_REFUSED_UNREAD
+    if data is None or len(data) != size:
+        return HF_REFUSED_BINARY if data is None else HF_REFUSED_UNREAD  # too large to check, or changed while read
+    text = _utf8_text(data)
+    if text is None or _is_pickle_stream(data):
+        return HF_REFUSED_BINARY
+    if ext == ".json":
+        try:
+            doc = json.loads(text)
+        except ValueError:
+            return HF_REFUSED_BINARY
+        wm = doc.get("weight_map") if isinstance(doc, dict) else None
+        if wm is not None:
+            if not isinstance(wm, dict) or not all(isinstance(v, str) and v.endswith(".safetensors") for v in wm.values()):
+                return HF_REFUSED_PICKLE
+    if in_refs and not ext:
+        # A ref names the snapshot folder a loader opens: only a commit hash, never a path (``../``) elsewhere.
+        import re
+
+        if re.fullmatch(r"[0-9a-f]{40}", text.strip()) is None:
+            return HF_REFUSED_BINARY
     return None
-
-
-def hf_file_refusal(path, name: str) -> str | None:  # noqa: ANN001 - a str or a Path
-    """:func:`hf_format_refusal` for a file on disk (read once, its first :data:`HF_SNIFF_BYTES` bytes)."""
-    import os
-
-    with open(path, "rb") as fh:
-        head = fh.read(HF_SNIFF_BYTES)
-        size = os.fstat(fh.fileno()).st_size
-    return hf_format_refusal(head, name, size)

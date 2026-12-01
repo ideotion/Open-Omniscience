@@ -875,22 +875,19 @@ def place_artifact_file_members(
             # that names a member the artifact does not carry -- reported, never invented.
             missing.append({"category": category, "rel": rel})
             continue
-        if category == "hf_models":
-            # Row 607 (R899): only safetensors, GGUF and text go into the model cache, told by the bytes and the
-            # name. The staged copy is the app's own (checksum-verified at reassembly), so it is read here once.
-            try:
-                fmt_why = hf_file_refusal(src_path, rel)
-            except OSError:
-                fmt_why = None  # unreadable here: the copy below meets the same failure and says it
-            if fmt_why is not None:
-                refused_format += 1
-                refused.append({"category": category, "rel": rel, "why": f"model file format: {fmt_why}"})
-                continue
         if dst.exists():
             skipped += 1  # never overwrite a local file
             continue
+        # Row 607 (R899): in the model cache, the COPIED bytes are judged before they take the live name (the same
+        # hook as the folder path), and a file that cannot be judged is never placed.
+        fmt_why: list[str | None] = [None]
+        accept = functools.partial(_hf_accept, rel, fmt_why) if category == "hf_models" else None
         try:
-            copied = _atomic_copy(src_path, dst, should_stop=should_stop)
+            copied = _atomic_copy(src_path, dst, should_stop=should_stop, accept=accept)
+        except RefusedFormat:
+            refused_format += 1
+            refused.append({"category": category, "rel": rel, "why": f"model file format: {fmt_why[0]}"})
+            continue
         except OSError as exc:
             # R787 reads: a NAME this system cannot hold (too long, or a file where the artifact needs a
             # folder) refuses that one member; any other failure (a full disk) still stops, as before.
