@@ -2476,6 +2476,8 @@ def synthesize_articles(
     truncated = False
     total_matched = 0
     total_exact = True  # R864, row 511: False when the search matched more than it ranks (a lower bound)
+    segments_not_covered = 0  # row 569: segment files a query synthesis did not read
+    past_cap = False  # the cap's own reason, named by ``candidate_cap`` only when it applies
     left_out_deleting = 0  # row 542 (R856 (4)): picked articles of a source whose delete is open, left out and counted
     if req.article_ids:
         # A selection made before a delete started (a Home card's ids, the members picked in the analysis window) still names
@@ -2499,8 +2501,15 @@ def synthesize_articles(
         # frontend lets the user pick the exact members (sent as article_ids) so this
         # silent truncation is no longer the only path.
         if len(ids) > MAX_CANDIDATES:
-            ids, total_exact = ids[:MAX_CANDIDATES], False
+            ids, total_exact, past_cap = ids[:MAX_CANDIDATES], False, True
         total_matched = len(ids)
+        # Row 569 (557's rule): this search reads the main file alone, so while segment files exist their matches are left
+        # out and the total is a lower bound, said with how many files were not read.
+        from src.database import segment_search as _segsearch
+
+        _segs = _segsearch.active()
+        if _segs is not None:
+            total_exact, segments_not_covered = False, len(_segs.segments)
         if len(ids) > _SYNTHESIS_MAX_ARTICLES:
             ids, truncated = ids[:_SYNTHESIS_MAX_ARTICLES], True
         articles = db.query(Article).filter(Article.id.in_(ids)).all()
@@ -2584,7 +2593,8 @@ def synthesize_articles(
         "total_matched": total_matched,
         "left_out_deleting": left_out_deleting,
         "total_exact": total_exact,
-        **({} if total_exact else {"candidate_cap": MAX_CANDIDATES}),
+        **({"candidate_cap": MAX_CANDIDATES} if past_cap else {}),
+        **({"segments_not_covered": segments_not_covered} if segments_not_covered else {}),
         "truncated": truncated,
         "max_articles": _SYNTHESIS_MAX_ARTICLES,
         "result": result.text,

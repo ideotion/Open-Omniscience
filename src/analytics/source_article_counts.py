@@ -61,6 +61,12 @@ _ALL_TIME_UNQUARANTINED = (
     f"AND source_id NOT IN ({_DELETING_SOURCES_SQL}) GROUP BY source_id"  # nosec B608 # R856 (4); module constants
 )
 
+# The same scan with the articles queued for screening counted (Home's feed "held back" line, row 571: it never left them out).
+_ALL_TIME_UNQUARANTINED_WITH_QUEUED = (
+    "SELECT source_id, count(*) FROM articles INDEXED BY idx_article_feed_scan "
+    f"WHERE quarantined IS NOT 1 AND source_id NOT IN ({_DELETING_SOURCES_SQL}) GROUP BY source_id"  # nosec B608 # R856 (4); module constants
+)
+
 # A created_at window, every article counted (the latest facets never filtered on quarantine; the articles still queued
 # for screening are not counted yet, R830, answered from the queue's own primary key).
 _SINCE = (
@@ -92,12 +98,14 @@ def _counts(rows) -> dict[int, int]:
     return {int(sid): int(n) for sid, n in rows if sid is not None}
 
 
-def unquarantined_counts_by_source(session: Session) -> dict[int, int]:
+def unquarantined_counts_by_source(session: Session, *, include_queued: bool = False) -> dict[int, int]:
     """``{source_id: articles}`` over the whole corpus, quarantined articles left out (``IS NOT 1``,
-    so NULL counts as not quarantined, as everywhere else), and the articles still queued for screening (R830)."""
+    so NULL counts as not quarantined, as everywhere else), and the articles still queued for screening (R830)
+    unless ``include_queued`` (row 571: the feed's "held back" count, which has always counted them)."""
     if _have(session, "idx_article_feed_scan"):
-        return _counts(session.execute(text(_ALL_TIME_UNQUARANTINED)).all())
-    return _counts(session.execute(_fallback_unquarantined()).all())
+        sql = _ALL_TIME_UNQUARANTINED_WITH_QUEUED if include_queued else _ALL_TIME_UNQUARANTINED
+        return _counts(session.execute(text(sql)).all())
+    return _counts(session.execute(_fallback_unquarantined(include_queued)).all())
 
 
 def counts_by_source_since(session: Session, since: datetime) -> dict[int, int]:
@@ -116,16 +124,15 @@ def counts_by_source_since(session: Session, since: datetime) -> dict[int, int]:
 # The fallbacks are built by the ORM, so another dialect gets its own spelling (``IS NOT true`` on PostgreSQL, where
 # ``IS NOT 1`` is a syntax error). On SQLite they compile to the plans the old joins ran, which the tests pin as the slow
 # twin of the forced ones.
-def _fallback_unquarantined():
+def _fallback_unquarantined(include_queued: bool = False):
     from src.analytics.quarantine_scope import deleting_sources_select, pending_ids_select
     from src.database.models import Article
 
-    return (
-        select(Article.source_id, func.count())
-        .where(Article.quarantined.isnot(True), Article.id.not_in(pending_ids_select()),
-               Article.source_id.not_in(deleting_sources_select()))
-        .group_by(Article.source_id)
-    )
+    q = select(Article.source_id, func.count()).where(Article.quarantined.isnot(True),
+                                                      Article.source_id.not_in(deleting_sources_select()))
+    if not include_queued:
+        q = q.where(Article.id.not_in(pending_ids_select()))
+    return q.group_by(Article.source_id)
 
 
 def _fallback_since(since: datetime):

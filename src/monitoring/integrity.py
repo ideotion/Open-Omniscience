@@ -491,6 +491,49 @@ _VERDICT_CHECKS = (
 )
 
 
+def _fts_out_of_step(session: Session, fts: dict[str, Any]) -> dict[str, Any]:
+    """Row 549 (option C, beside drift and never inside it): the articles' count minus the documents the search index holds,
+    both read in ONE statement, so one read snapshot: no ingest or delete can fall between them, unlike ``fts.delta`` (two
+    statements, a figure for the reader). Not 0 means the index is out of step with its rows: an entry whose article is gone
+    (the search gate keeps it since row 541, and a count could include it) or an article it misses. Only damage or a write
+    that bypassed the sync triggers does that (every delete path takes the entry with the row:
+    tests/test_fts_follows_deletes_row541.py). Equal counts can still hide an orphan beside a missing document; a key-by-key
+    walk would see that, at a row read per article, and is not made here.
+
+    Returns the count for the ``fts`` block (``out_of_step``) and the separate verdict ``fts_index_out_of_step``: True (out
+    of step), False (in step, or no index at all: nothing to compare) or None ("could not check", R798: no population
+    table, or the count failed or ran out of time). The drift verdict never reads it (the 11-13 reasons: drift routes to
+    reconcile/prune, keeps its meaning across collected bundles, and a slow count must not downgrade it).
+
+    ``reason`` is a fixed code, never a sentence (the report is read in any language; row 206): ``no_index`` (nothing to
+    compare), ``index_presence_unread``, ``no_document_count``, ``counts_unread`` (the three "could not check"),
+    ``in_step``, ``counts_match_index_unhealthy`` (equal counts beside an unhealthy probe: read ``fts.healthy``),
+    ``orphan_entries`` (the index holds documents whose article is gone) and ``missing_articles`` (articles the index
+    misses); for the last two ``out_of_step`` is the signed count. A search re-index rebuilds an index out of step."""
+    from src.database.maintenance import statement_deadline
+
+    if fts.get("present") is False:
+        return {"out_of_step": None, "verdict": False, "reason": "no_index"}
+    if fts.get("present") is None:
+        return {"out_of_step": None, "verdict": None, "reason": "index_presence_unread"}
+    if fts.get("indexed_status") == "unprobeable":
+        return {"out_of_step": None, "verdict": None, "reason": "no_document_count"}
+    try:
+        with statement_deadline(session, seconds=15):
+            arts, docs = session.execute(
+                text("SELECT (SELECT count(1) FROM articles), (SELECT count(*) FROM article_fts_docsize)")
+            ).one()
+    except Exception:  # noqa: BLE001 - a slow or failed count is "could not check", never "in step"
+        return {"out_of_step": None, "verdict": None, "reason": "counts_unread"}
+    n = int(arts or 0) - int(docs or 0)
+    if n == 0:
+        # Equal counts say nothing about damage inside the index: next to an unhealthy probe, say only that they match.
+        if fts.get("healthy") is False:
+            return {"out_of_step": 0, "verdict": False, "reason": "counts_match_index_unhealthy"}
+        return {"out_of_step": 0, "verdict": False, "reason": "in_step"}
+    return {"out_of_step": n, "verdict": True, "reason": "orphan_entries" if n < 0 else "missing_articles"}
+
+
 def _verdict(report: dict[str, Any]) -> tuple[bool | None, list[str], list[str]]:
     """``drift`` from the checks that COMPLETED, never from a blank (INT-1).
 
@@ -709,6 +752,7 @@ def corpus_integrity(
     except Exception:  # noqa: BLE001 - a slow/failed article count degrades only the delta
         arts = None
     fts = fts_status(session)
+    fts_step = _fts_out_of_step(session, fts)
     fts_rows = fts.get("rows")
     indexed = fts.get("indexed_documents")
     report["fts"] = {
@@ -722,6 +766,7 @@ def corpus_integrity(
         "count_status": fts.get("count_status"),
         "error": fts.get("error"),
         "delta": None if (arts is None or indexed is None) else arts - indexed,
+        "out_of_step": fts_step["out_of_step"],
         "note": (
             "fts_rows reads articles, not the index; indexed_documents is the index's own count; "
             "delta = articles - indexed_documents (large: rebuild); healthy=false: damaged, empty or partial (re-index heals)."
@@ -775,6 +820,10 @@ def corpus_integrity(
     report["verdict"] = ("drift" if drift else ("no drift" if drift is False else
                          "not established: " + ", ".join(incomplete) + " did not complete"
                          + ("; " + ", ".join(report["complete_checks"]) + " did" if report["complete_checks"] else "")))
+    # Row 549, option C: the search index's own verdict, beside drift and never folded into it (drift, drift_found_in and the
+    # verdict above are unchanged by it). True = out of step, False = in step or no index, None = could not check (R798).
+    report["fts_index_out_of_step"] = fts_step["verdict"]
+    report["fts_index_out_of_step_reason"] = fts_step["reason"]
     if "counter_drift" not in report:
         if deferred_since and deferred_since != "unknown":
             report["verdict"] += f"; the keyword counters are deferred since {deferred_since}; counter drift was not measured in this build"
