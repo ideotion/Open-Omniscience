@@ -70,7 +70,7 @@ pid = int(sys.argv[1]); plan = json.loads(sys.argv[2])
 plan.pop("db_evidence", None)               # row 519: never taken from the command line
 if plan.get("evidence_on_stdin"):           # read once, held in memory only; anything unreadable is no evidence
     try:
-        _sec = json.loads(sys.stdin.read(65536) or "{}")
+        _sec = json.loads(sys.stdin.readline(65536) or "{}")   # one line: the server keeps the pipe open for its "go" (row 595)
         if isinstance(_sec, dict) and isinstance(_sec.get("db_evidence"), dict): plan["db_evidence"] = _sec["db_evidence"]
     except Exception: pass
 def on_its_own():   # row 595: will this process outlive the server that started it?
@@ -82,6 +82,11 @@ def on_its_own():   # row 595: will this process outlive the server that started
         from ctypes import wintypes
         k32 = ctypes.WinDLL("kernel32", use_last_error=True)
         k32.GetCurrentProcess.restype = wintypes.HANDLE
+        k32.GetCurrentProcess.argtypes = []
+        k32.IsProcessInJob.argtypes = [wintypes.HANDLE, wintypes.HANDLE, ctypes.POINTER(wintypes.BOOL)]
+        k32.IsProcessInJob.restype = wintypes.BOOL
+        k32.QueryInformationJobObject.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD, ctypes.c_void_p]
+        k32.QueryInformationJobObject.restype = wintypes.BOOL
         injob = wintypes.BOOL()
         if not k32.IsProcessInJob(k32.GetCurrentProcess(), None, ctypes.byref(injob)): return False
         if not injob.value: return True
@@ -102,8 +107,11 @@ if plan.get("confirm_on_its_own"):          # row 595: said once on stdout, then
     try:
         _null = os.open(os.devnull, os.O_WRONLY); os.dup2(_null, 1); os.close(_null)
     except OSError: pass
-    try: sys.stdin.close()
-    except Exception: pass
+    try: _go = sys.stdin.read(1) == "G"     # row 595: the server's "go", sent only after the answer above was "on its own"
+    except Exception: _go = False
+    if not _go: sys.exit(0)                 # end-of-input without it: the server failed the uninstall; nothing is erased
+try: sys.stdin.close()
+except Exception: pass
 os.chdir(os.path.expanduser("~"))          # never sit inside a folder we may delete
 __PID_PROBE__
 for _ in range(240):                        # wait <=120s for the server to exit, then go
@@ -1707,12 +1715,19 @@ _CREATE_NEW_PROCESS_GROUP = 0x00000200
 _CREATE_BREAKAWAY_FROM_JOB = 0x01000000
 #: How long the server waits for the watcher to say whether it runs on its own (row 595); silence is "it does not".
 _ON_ITS_OWN_WAIT_S = 30.0
+#: The one byte that lets the watcher go on (row 595): sent after its "on its own"; end-of-input without it means erase nothing.
+_GO = b"G"
 
 
 def _popen_detached(argv: list[str], env: dict) -> subprocess.Popen:
     """Row 595: start the watcher detached from the server. POSIX: its own session. Windows: no console, its own process group and,
     where the app's job allows it, out of that job; a job that refuses the breakaway (access denied) is tried without it, and the
-    watcher then says itself whether that job would end it with the server (:func:`_confirm_on_its_own`)."""
+    watcher then says itself whether that job would end it with the server (:func:`_confirm_on_its_own`).
+
+    NOT seen by that check, stated: on POSIX a kill of the whole control group (a systemd service with KillMode=control-group, a
+    container whose first process is the server); on Windows an outer job with kill-on-close around an inner one (only the innermost
+    job is read), a launcher that ends its job explicitly, a "kill process tree", and a logoff or shutdown before the watcher is
+    done. In each the watcher can still end with the app; its audit log then has no "done" line."""
     common: dict = {"stdin": subprocess.PIPE, "stdout": subprocess.PIPE, "stderr": subprocess.DEVNULL, "env": env}
     if os.name != "nt":
         return subprocess.Popen(argv, start_new_session=True, **common)  # nosec B603
@@ -1795,22 +1810,35 @@ def _default_spawn(plan: dict, server_pid: int) -> None:
         _remove_watcher_script(script)   # nothing started: nothing left behind either
         raise
     pipe = getattr(proc, "stdin", None)
-    try:   # a few hundred bytes: the pipe's buffer takes them at once, and the watcher reads them before it waits for the server
+    try:   # a few hundred bytes, one line: the pipe's buffer takes them at once, and the watcher reads them before it answers
         if pipe is not None:
-            pipe.write(json.dumps(secret).encode("ascii"))
+            pipe.write(json.dumps(secret).encode("ascii") + b"\n")
+            getattr(pipe, "flush", lambda: None)()
     except OSError:
         pass   # a watcher that cannot read it has no evidence, and says it could not determine the encryption
+    on_its_own = _confirm_on_its_own(proc)
+    try:
+        # Row 595 (security read): the watcher erases nothing until it reads this "go", sent only once it has said it runs on its own.
+        # A kill that does not take, a server that dies here, a pipe that breaks: each is end-of-input without "go", and nothing is
+        # erased.
+        if on_its_own and pipe is not None:
+            pipe.write(_GO)
+            getattr(pipe, "flush", lambda: None)()
+    except OSError:
+        on_its_own = False
     finally:
         if pipe is not None:
             with contextlib.suppress(OSError):
                 pipe.close()
-    if not _confirm_on_its_own(proc):
+    if not on_its_own:
         # Row 595: a watcher that would end with the server erases nothing, after the page has said "will be overwritten". It is
         # stopped here, before the latch and the shutdown, and the uninstall fails: nothing erased, nothing said as done.
         with contextlib.suppress(OSError):
             proc.kill()
         with contextlib.suppress(Exception):
             proc.wait(timeout=10)
+        with contextlib.suppress(Exception):
+            getattr(proc, "stdout", None).close()  # type: ignore[union-attr]
         _remove_watcher_script(script)
         raise RuntimeError("the uninstall watcher cannot be started on its own here (it would stop with the app): nothing was "
                            "erased or removed")

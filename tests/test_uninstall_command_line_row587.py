@@ -69,7 +69,7 @@ def test_the_watcher_s_command_line_stays_under_the_windows_limit_on_every_platf
             assert (script.parent.stat().st_mode & 0o077) == 0 and (script.stat().st_mode & 0o077) == 0, "private to this user"
         assert argv[3] == "4242" and json.loads(argv[-1])["evidence_on_stdin"] is True
         assert "db_evidence" not in _Proc.seen["script_text"].split("plan.pop(", 1)[0], "the evidence never goes into the file"
-        assert isinstance(json.loads(_Proc.seen["proc"].stdin.buf), dict) and _Proc.seen["proc"].stdin.closed
+        assert isinstance(json.loads(_Proc.seen["proc"].stdin.buf.split(b"\n")[0]), dict) and _Proc.seen["proc"].stdin.closed
     finally:
         _drop(argv[2])
 

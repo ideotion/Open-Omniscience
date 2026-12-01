@@ -115,3 +115,51 @@ def test_the_watcher_outlives_the_process_that_started_it(tmp_path):
     text = log.read_text(encoding="utf-8") if log.exists() else ""
     assert "uninstall watcher done" in text, text
     assert not [p for p in tmp_path.iterdir() if p.name.startswith(U.WATCHER_DIR_PREFIX)]
+
+
+def test_a_watcher_whose_kill_did_not_take_still_erases_nothing_without_the_go(tmp_path, monkeypatch):
+    """Security read: the server refused the uninstall, and its kill did not take. The watcher reads end-of-input without the
+    server's "go" and ends, erasing nothing (MUTATION TARGET: the watcher going on without the "go")."""
+    victim = tmp_path / "launcher.desktop"
+    victim.write_text("x", encoding="utf-8")
+    log = tmp_path / "uninstall-audit.log"
+    monkeypatch.setattr(U, "_WATCHER_TMP_DIR", str(tmp_path))
+    monkeypatch.setattr(U, "_watcher_python", lambda plan: sys.executable)
+    monkeypatch.setattr(U, "_confirm_on_its_own", lambda proc, *a, **k: False)
+    procs: list = []
+    real_popen = subprocess.Popen
+
+    def popen(argv, **kw):
+        procs.append(real_popen(argv, **kw))
+        return procs[-1]
+
+    monkeypatch.setattr(real_popen, "kill", lambda self: None)
+    monkeypatch.setattr(U.subprocess, "Popen", popen)
+    dead = real_popen([sys.executable, "-c", "pass"])  # noqa: S603 - fixed argv
+    dead.wait()
+    plan = {"launchers": [str(victim)], "venv": None, "app_folder": None, "wipe_data_dir": None, "audit_log": str(log)}
+    with pytest.raises(RuntimeError, match="on its own"):
+        U._default_spawn(plan, dead.pid)
+    assert procs[0].wait(timeout=60) == 0, "it ended on its own, on end-of-input"
+    assert victim.exists() and not log.exists(), "nothing removed, nothing said as done"
+
+
+@pytest.mark.skipif(os.name != "posix", reason="a watcher left in the server's own session is a POSIX case")
+def test_a_real_watcher_left_in_the_server_s_session_says_so_and_the_uninstall_is_refused(tmp_path, monkeypatch):
+    """Security read: the real watcher's own answer, not a fake's. Started without its own session it answers "bound", and the
+    spawn is refused with nothing left behind (MUTATION TARGET: on_its_own always yes)."""
+    monkeypatch.setattr(U, "_WATCHER_TMP_DIR", str(tmp_path))
+    monkeypatch.setattr(U, "_watcher_python", lambda plan: sys.executable)
+    monkeypatch.setattr(U, "_popen_detached", lambda argv, env: subprocess.Popen(  # noqa: S603 - fixed argv
+        argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env))
+    victim = tmp_path / "launcher.desktop"
+    victim.write_text("x", encoding="utf-8")
+    dead = subprocess.Popen([sys.executable, "-c", "pass"])  # noqa: S603 - fixed argv
+    dead.wait()
+    plan = {"launchers": [str(victim)], "venv": None, "app_folder": None, "wipe_data_dir": None,
+            "audit_log": str(tmp_path / "uninstall-audit.log")}
+    with pytest.raises(RuntimeError, match="on its own"):
+        U._default_spawn(plan, dead.pid)
+    time.sleep(1.0)
+    assert victim.exists() and not (tmp_path / "uninstall-audit.log").exists()
+    assert not [p for p in tmp_path.iterdir() if p.name.startswith(U.WATCHER_DIR_PREFIX)]

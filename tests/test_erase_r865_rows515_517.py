@@ -416,7 +416,7 @@ def test_the_watcher_command_line_holds_neither_the_key_nor_the_mac(monkeypatch,
     argv = " ".join(seen["argv"])
     assert key not in argv and mac not in argv, "never in the command line"
     assert seen["kw"]["stdin"] is uninstall.subprocess.PIPE and seen.get("closed")
-    sent = json.loads(seen["stdin"].buf)
+    sent = json.loads(seen["stdin"].buf.split(b"\n")[0])
     assert sent["db_evidence"]["bind_key"] == key and sent["db_evidence"]["mac"] == mac
     assert json.loads(seen["argv"][-1])["evidence_on_stdin"] is True
 
