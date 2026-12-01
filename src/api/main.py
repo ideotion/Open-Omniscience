@@ -745,6 +745,13 @@ async def lifespan(app: FastAPI):
         arm_exit_disposal()  # a stop that skips the lifespan's shutdown still closes the jobs out and disposes, at exit
     except Exception as exc:  # noqa: BLE001 - never blocks a start
         log_failure(logger, "could not reset the shutdown's job refusal", exc, level=logging.WARNING)
+    # Row 567: the keyword-index retry's shutdown latch is the same kind of thing: an earlier shutdown set it, and this is a new app.
+    try:
+        from src.analytics.bulk_build import allow_heal_retry
+
+        allow_heal_retry()
+    except Exception as exc:  # noqa: BLE001 - never blocks a start
+        log_failure(logger, "could not reset the keyword index retry's shutdown latch", exc, level=logging.WARNING)
     # The same for the repair's stop flag: an earlier shutdown in this process raised it, and from here on a stop is THIS start's. Done
     # here, before the boot thread exists, and never at the repair step: a quit during the start-up check must still stop the repair.
     try:

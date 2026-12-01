@@ -980,6 +980,9 @@ _RETRY_LOCK = threading.Lock()
 _RETRY: dict = {"running": False, "passes": 0, "last_pass_at": None, "last_outcome": None, "started": 0}
 _RETRY_STOP = threading.Event()
 _RETRY_THREAD: list[threading.Thread | None] = [None]
+#: Set by the shutdown (:func:`stop_heal_retry`) and kept until the next app start (:func:`allow_heal_retry`): a drain whose
+#: ``finally`` asks for the loop after the shutdown's stop must not start a new one (lane D's re-read of row 567).
+_RETRY_SHUTDOWN: list[bool] = [False]
 
 
 def retry_state() -> dict:
@@ -1068,11 +1071,19 @@ def _retry_loop() -> None:
 def stop_heal_retry(timeout: float = 2.0) -> bool:
     """For the app's shutdown, BEFORE ``stop_all_jobs`` and the disposal: the loop ends, and a pass already under way is waited
     for up to ``timeout`` so it never reads the store after the engine is disposed. True when no loop thread is left."""
+    with _RETRY_LOCK:
+        _RETRY_SHUTDOWN[0] = True
     _RETRY_STOP.set()
     t = _RETRY_THREAD[0]
     if t is not None and t.is_alive() and t is not threading.current_thread():
         t.join(max(0.0, timeout))
     return t is None or not t.is_alive()
+
+
+def allow_heal_retry() -> None:
+    """For the app's start: forget an earlier shutdown's latch in this process (the tests' lifespans), so this app may retry."""
+    with _RETRY_LOCK:
+        _RETRY_SHUTDOWN[0] = False
 
 
 def ensure_heal_retry() -> bool:
@@ -1081,7 +1092,7 @@ def ensure_heal_retry() -> bool:
     The loop reads the marker at each pass and ends when none is left, so starting it without one costs one pass."""
     try:
         with _RETRY_LOCK:
-            if _RETRY["running"]:
+            if _RETRY["running"] or _RETRY_SHUTDOWN[0]:
                 return False
             _RETRY["running"] = True
             _RETRY["started"] += 1

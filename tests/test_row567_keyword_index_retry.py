@@ -236,6 +236,27 @@ def test_stop_heal_retry_ends_a_waiting_loop(monkeypatch):
     real._RETRY_STOP.clear()
 
 
+def test_a_drain_ending_after_the_shutdown_starts_no_new_loop(monkeypatch):
+    """Lane D's re-read: the stop is sticky until the next app start."""
+    import importlib
+
+    real = importlib.import_module("src.analytics.bulk_build")
+    monkeypatch.setitem(real._RETRY, "running", False)
+    saved = real._RETRY_THREAD[0]
+    real._RETRY_THREAD[0] = None
+    started: list[object] = []
+    monkeypatch.setattr(real.threading, "Thread", lambda **k: started.append(k) or pytest.fail("a loop after the shutdown"))
+    try:
+        assert real.stop_heal_retry(0.1) is True
+        assert real.ensure_heal_retry() is False and started == []
+    finally:
+        real.allow_heal_retry()
+        real._RETRY_STOP.clear()
+        real._RETRY_THREAD[0] = saved
+    src = (ROOT / "src/api/main.py").read_text(encoding="utf-8")
+    assert "allow_heal_retry()" in src
+
+
 def test_the_shutdown_stops_the_retry_before_the_jobs():
     src = (ROOT / "src/api/main.py").read_text(encoding="utf-8")
     assert src.index("stop_heal_retry(2.0)") < src.index("jobs_left = stop_all_jobs(5.0)")
