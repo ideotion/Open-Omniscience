@@ -2387,8 +2387,9 @@ def verified_store_copy(src_p: Path, dest_p: Path, *, read_back: bool = True) ->
 
 
 def _fsync_file(path: Path) -> None:
-    """Flush a file this process just wrote to the disk, opened without following a link."""
-    fd = os.open(path, os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0))
+    """Flush a file this process just wrote to the disk, opened without following a link. Opened for writing (row 588):
+    Windows refuses fsync on a read-only handle (EBADF), which failed every backup import there."""
+    fd = os.open(path, os.O_RDWR | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0))
     try:
         os.fsync(fd)
     finally:
