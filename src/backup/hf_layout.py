@@ -345,7 +345,9 @@ def _read_record(repo_root) -> list[dict] | None:  # noqa: ANN001
     import json
     import os
 
-    p = os.path.join(str(repo_root), HF_INCOMPLETE_NAME)
+    p = _inside(repo_root, HF_INCOMPLETE_NAME)
+    if p is None:
+        return None
     try:
         st = os.lstat(p)
     except FileNotFoundError:
@@ -377,7 +379,18 @@ def _on_disk(repo_root, rel: str) -> bool:  # noqa: ANN001
     parts = rel.split("/")
     if not parts or any(x in ("", ".", "..") for x in parts):
         return False
-    return os.path.isfile(os.path.join(str(repo_root), *parts))
+    p = _inside(repo_root, *parts)
+    return p is not None and os.path.isfile(p)
+
+
+def _inside(base, *parts: str) -> str | None:  # noqa: ANN001
+    """``base`` joined with ``parts``, or ``None`` when the result is not strictly inside ``base``. The callers already
+    refuse ``..`` and empty parts; this is the same rule said where the path is built."""
+    import os
+
+    root = os.path.normpath(str(base))
+    full = os.path.normpath(os.path.join(root, *parts))
+    return full if full.startswith(root + os.sep) else None
 
 
 def record_hf_left_out(cache_root, left_out: list[tuple[str, str]], *, create: bool = False) -> int:  # noqa: ANN001
@@ -406,7 +419,10 @@ def record_hf_left_out(cache_root, left_out: list[tuple[str, str]], *, create: b
         by_repo.setdefault(repo, []).append({"rel": inner, "why": why})
     failed = 0
     for repo, new in sorted(by_repo.items()):
-        root = os.path.join(str(cache_root), repo)
+        root = _inside(cache_root, repo)
+        if root is None:  # hf_live_rel never gives one, but a record is only ever written inside the cache
+            failed += 1
+            continue
         try:
             if create:
                 os.makedirs(root, exist_ok=True)
@@ -427,7 +443,7 @@ def record_hf_left_out(cache_root, left_out: list[tuple[str, str]], *, create: b
                 continue
             seen.add(e["rel"])
             keep.append(e)
-        dst = os.path.join(root, HF_INCOMPLETE_NAME)
+        dst = _inside(root, HF_INCOMPLETE_NAME) or ""
         tmp = dst + f".{secrets.token_hex(8)}.tmp"
         made = False
         try:
