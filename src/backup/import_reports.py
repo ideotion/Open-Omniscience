@@ -478,6 +478,21 @@ def render_import_report_markdown(report: dict[str, Any]) -> str:
             lines.extend(notes)
         lines.append("")
 
+    # Row 603: a settings or log file of the backup whose name is not one this app writes is not restored; said where the outcome is read
+    refused_side = _refused_side_files(side if isinstance(side, dict) else {})
+    if refused_side:
+        lines.append("## Backup files not restored")
+        lines.append("")
+        lines.append(
+            "These settings and log files in the backup do not have a name this app writes for them, so they were not "
+            "written on this install; each one stays in the backup."
+        )
+        lines.append("")
+        lines.extend(f"- {_md_code(n)}" for n in refused_side[:_REFUSED_SIDE_LISTED])
+        if len(refused_side) > _REFUSED_SIDE_LISTED:
+            lines.append(f"- and {_fmt_count(len(refused_side) - _REFUSED_SIDE_LISTED)} more, not listed one by one")
+        lines.append("")
+
     # R613: on an install that holds no passphrase a carried encrypted key is placed exactly as carried, never in the
     # clear, and it cannot sign here until it is unlocked; that is said where the outcome is read, with what stops
     # meanwhile, the backup export first (a backup is the operator's safety net, and every backup is signed).
@@ -888,3 +903,23 @@ def _living_sources_markdown(lines: list[str], living: dict[str, Any]) -> None:
         lines.append("")
         lines.append(f"_{method}_")
     lines.append("")
+
+
+#: Row 603: how many refused side files the report lists by name (the count covers every one).
+_REFUSED_SIDE_LISTED = 50
+
+
+def _refused_side_files(side: dict) -> list[str]:
+    """The names of the backup's settings (``state``) and log files a restore refused, as its report recorded them."""
+    out: list[str] = []
+    for role, key in (("state", "action"), ("logs", "refused")):
+        entries = side.get(role)
+        if not isinstance(entries, dict):
+            continue
+        for name, entry in entries.items():
+            if not isinstance(entry, dict) or not entry.get(key):
+                continue
+            if key == "action" and entry.get(key) != "refused":
+                continue
+            out.append(str(name))
+    return out

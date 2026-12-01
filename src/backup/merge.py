@@ -54,7 +54,7 @@ from itertools import groupby, islice
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from src.backup.artifact import StagedArtifact, member_segment_is_safe
+from src.backup.artifact import _LOG_FILES, _STATE_FILES, StagedArtifact, member_segment_is_safe
 from src.backup.fetch_history import resolve_trust_fetch_history
 from src.database import stmt_phases as _stmt_phases
 from src.database.fts import index_articles, rebuild_index
@@ -8466,12 +8466,25 @@ def _withheld_sentence(size: int) -> str:
     return f"[a line of {size:,} bytes is not merged: it is not valid UTF-8, so it cannot be checked for the passphrase]"
 
 
+#: Row 603: the only names a "state" or "logs" member may have, from the SAME tuples the writers read
+#: (``artifact._STATE_FILES``/``_LOG_FILES``, which never lose an entry): a backup's manifest is foreign input, and a member of
+#: either role is written into the data folder, so its role must never carry it anywhere else. Every other name is refused,
+#: reported as not restored, and stays in the backup; keys and annotations are placed only by their own handlers.
+_STATE_NAMES = frozenset(_STATE_FILES)
+_LOG_NAMES = frozenset(f"logs/{n}" for n in _LOG_FILES)
+#: The fixed code a refused member is reported with (the import report says it in words: ``import_reports``).
+_SIDE_NOT_APP = "not_an_app_file"
+
+
 def merge_side_files(staged: StagedArtifact) -> dict:
     report: dict = {}
     base = data_dir()
 
     state: dict = {}
     for name, path in staged.member_paths("state"):
+        if name not in _STATE_NAMES:
+            state[name] = {"action": "refused", "reason": _SIDE_NOT_APP}
+            continue
         local = base / name
         if name in ("calendar_feed_imports.json", "calendar_feed_checks.json"):
             try:
@@ -8584,6 +8597,9 @@ def merge_side_files(staged: StagedArtifact) -> dict:
 
     logs: dict = {}
     for name, path in staged.member_paths("logs"):
+        if name not in _LOG_NAMES:
+            logs[name] = {"refused": _SIDE_NOT_APP}
+            continue
         fname = Path(name).name
         if not member_segment_is_safe(fname):  # on Windows "C:x" joined to the data dir is a path on drive C:, outside it
             logs[fname] = {"refused": "unsafe member name"}
