@@ -267,7 +267,7 @@ def _write_kdf_sidecar(sidecar: Path, salt: bytes) -> None:
     tmp = sidecar.with_name(sidecar.name + ".tmp")
     tmp.unlink(missing_ok=True)  # a leftover of a crashed write must not keep its own mode
     try:
-        with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w", encoding="utf-8") as fh:
+        with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600), "w", encoding="utf-8") as fh:
             json.dump(record, fh)
             fh.flush()
             os.fsync(fh.fileno())

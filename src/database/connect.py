@@ -554,7 +554,7 @@ def _acquire(p: Path) -> tuple[tuple[int, int], int]:
             _hdr_names[key] = name
             _hdr_uses[key] = _hdr_uses.get(key, 0) + 1
             return key, fd
-    flags = os.O_RDONLY | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOCTTY", 0)
+    flags = os.O_RDONLY | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOCTTY", 0) | getattr(os, "O_BINARY", 0)
     fd = os.open(name, flags)
     got = os.fstat(fd)  # should this raise, the descriptor stays open: closing one we cannot place could drop a lock
     if not stat.S_ISREG(got.st_mode):
@@ -1702,7 +1702,8 @@ def _make_new(dest_p: Path) -> tuple[int, int]:
     """Create ``dest_p`` as a new, empty regular file (never through a link, never over a file already there) and return its
     device and inode: the identity :func:`_remove_made` removes by, so a failure removes the file this call made and nothing
     else. An empty file opens as a new database; the descriptor is closed before SQLite opens the name."""
-    fd = os.open(dest_p, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0), 0o644)
+    fd = os.open(dest_p, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_BINARY", 0),
+                 0o644)
     try:
         st = os.fstat(fd)
     finally:

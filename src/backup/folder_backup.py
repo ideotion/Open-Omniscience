@@ -1091,7 +1091,7 @@ def _open_member_fd(backup_root: Path, cat: str, cat_st: os.stat_result, rel: Pu
                 raise err from None
             os.close(cur)
             cur = nxt
-        flags = os.O_RDONLY | os.O_NOFOLLOW | getattr(os, "O_NONBLOCK", 0)
+        flags = os.O_RDONLY | os.O_NOFOLLOW | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
         try:
             return os.open(rel.name, flags, dir_fd=cur)
         except OSError as exc:

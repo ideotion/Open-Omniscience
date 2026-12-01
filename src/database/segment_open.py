@@ -1152,7 +1152,8 @@ def _take_name(r: Reservation) -> tuple[Path, Path, tuple[int, int], bool]:
         raise SegmentError("the shared file's encryption could not be read")
     path = folder / r.file_name
     try:
-        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0), 0o600)
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_BINARY", 0),
+                     0o600)
     except FileExistsError:
         raise SegmentError("a file already has this segment's name; it is never overwritten") from None
     try:
@@ -1874,7 +1875,7 @@ def _take_rewrite_name(seg: Segment) -> tuple[Path, tuple[int, int]]:
     name = f"{seg.file_name}.rw-{secrets.token_hex(8)}"
     assert REWRITE_RE.match(name), name
     path = folder / name
-    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_BINARY", 0)
     fd = os.open(path, flags, 0o600)
     try:
         made = os.fstat(fd)

@@ -209,7 +209,7 @@ def _open_replaced(path: Path, old: os.stat_result) -> int | None:
     if sys.platform == "win32":
         return None
     try:
-        fd = os.open(path, os.O_RDWR | getattr(os, "O_NOFOLLOW", 0))
+        fd = os.open(path, os.O_RDWR | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0))
     except OSError:
         return None
     try:

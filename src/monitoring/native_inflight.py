@@ -94,7 +94,7 @@ def _open_locked() -> mmap.mmap | None:
         path = _path()
         os.makedirs(os.path.dirname(path), exist_ok=True)
         _capture_previous(path)
-        fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
+        fd = os.open(path, os.O_RDWR | os.O_CREAT | getattr(os, "O_BINARY", 0), 0o600)
         try:
             os.ftruncate(fd, SIZE)
             mm = mmap.mmap(fd, SIZE)
