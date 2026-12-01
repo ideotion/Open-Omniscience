@@ -52,7 +52,7 @@ def _drop(script: str) -> None:
 
 
 @pytest.mark.parametrize("broad", [False, True])
-def test_the_watcher_s_command_line_stays_under_the_windows_limit_on_every_platform(tmp_path, monkeypatch, broad):
+def test_the_watcher_s_command_line_stays_under_the_windows_limit_on_every_platform(tmp_path, monkeypatch, broad, fake_watcher_spawn):
     """MUTATION TARGET: the source put back in the command line (``-c``, _WATCHER_SRC): 86,000 characters, refused by Windows."""
     _Proc.seen.clear()
     monkeypatch.setattr(U.subprocess, "Popen", _Proc)

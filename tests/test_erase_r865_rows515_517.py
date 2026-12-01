@@ -390,7 +390,7 @@ def test_evidence_in_the_command_line_is_never_taken(tmp_path):
     assert "salt pages destroyed" not in text and "encryption could not be determined" in text, text
 
 
-def test_the_watcher_command_line_holds_neither_the_key_nor_the_mac(monkeypatch):
+def test_the_watcher_command_line_holds_neither_the_key_nor_the_mac(monkeypatch, fake_watcher_spawn):
     from src.safety import uninstall
 
     key, mac = "ab" * 32, "cd" * 32

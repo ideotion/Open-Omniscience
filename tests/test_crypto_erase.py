@@ -959,7 +959,7 @@ def test_the_watcher_in_a_folder_the_app_does_not_own_wipes_only_the_app_s_files
     assert "a folder it does not own (home)" in log and "thesis.odt" not in log
 
 
-def test_the_uninstall_plan_reads_the_scope_and_hands_the_watcher_the_app_s_names(tmp_path, monkeypatch):
+def test_the_uninstall_plan_reads_the_scope_and_hands_the_watcher_the_app_s_names(tmp_path, monkeypatch, fake_watcher_spawn):
     from src.safety import uninstall
 
     monkeypatch.setenv("OO_DATA_DIR", str(tmp_path))
