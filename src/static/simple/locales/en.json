@@ -172,6 +172,8 @@
   "{n} of {m} series": "{n} of {m} series",
   "Most recent failure": "Most recent failure",
   "Keyword figures are being rebuilt after an import; this view may take longer until that finishes.": "Keyword figures are being rebuilt after an import; this view may take longer until that finishes.",
-  "{done} of {total} imported articles analysed.": "{done} of {total} imported articles analysed."
+  "{done} of {total} imported articles analysed.": "{done} of {total} imported articles analysed.",
+  "{n} of {m} corpus files could not be searched.": "{n} of {m} corpus files could not be searched.",
+  "This kind of search does not cover the other parts of your corpus yet.": "This kind of search does not cover the other parts of your corpus yet."
  }
 }

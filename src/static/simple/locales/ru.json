@@ -172,6 +172,8 @@
   "{n} of {m} series": "{n} из {m} рядов",
   "Most recent failure": "Последний сбой",
   "Keyword figures are being rebuilt after an import; this view may take longer until that finishes.": "Показатели ключевых слов перестраиваются после импорта; до завершения этот раздел может загружаться дольше.",
-  "{done} of {total} imported articles analysed.": "Проанализировано {done} из {total} импортированных статей."
+  "{done} of {total} imported articles analysed.": "Проанализировано {done} из {total} импортированных статей.",
+  "{n} of {m} corpus files could not be searched.": "Не удалось выполнить поиск в {n} из {m} файлов корпуса.",
+  "This kind of search does not cover the other parts of your corpus yet.": "Этот вид поиска пока не охватывает другие части вашего корпуса."
  }
 }

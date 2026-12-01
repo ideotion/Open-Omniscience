@@ -172,6 +172,8 @@
   "{n} of {m} series": "{n} من {m} سلاسل",
   "Most recent failure": "أحدث إخفاق",
   "Keyword figures are being rebuilt after an import; this view may take longer until that finishes.": "يُعاد بناء أرقام الكلمات المفتاحية بعد عملية استيراد؛ قد يستغرق هذا العرض وقتًا أطول حتى تنتهي.",
-  "{done} of {total} imported articles analysed.": "تم تحليل {done} من أصل {total} من المقالات المستوردة."
+  "{done} of {total} imported articles analysed.": "تم تحليل {done} من أصل {total} من المقالات المستوردة.",
+  "{n} of {m} corpus files could not be searched.": "تعذّر البحث في {n} من {m} من ملفات مجموعتك.",
+  "This kind of search does not cover the other parts of your corpus yet.": "هذا النوع من البحث لا يشمل الأجزاء الأخرى من مجموعتك بعد."
  }
 }

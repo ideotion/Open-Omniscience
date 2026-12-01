@@ -172,6 +172,8 @@
   "{n} of {m} series": "{n} dari {m} seri",
   "Most recent failure": "Kegagalan terbaru",
   "Keyword figures are being rebuilt after an import; this view may take longer until that finishes.": "Angka kata kunci sedang dibangun ulang setelah impor; tampilan ini mungkin lebih lama hingga selesai.",
-  "{done} of {total} imported articles analysed.": "{done} dari {total} artikel yang diimpor telah dianalisis."
+  "{done} of {total} imported articles analysed.": "{done} dari {total} artikel yang diimpor telah dianalisis.",
+  "{n} of {m} corpus files could not be searched.": "{n} dari {m} berkas korpus tidak dapat dicari.",
+  "This kind of search does not cover the other parts of your corpus yet.": "Jenis pencarian ini belum mencakup bagian lain korpus Anda."
  }
 }

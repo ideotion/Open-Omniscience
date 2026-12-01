@@ -172,6 +172,8 @@
   "{n} of {m} series": "{m} 系列中 {n} 系列",
   "Most recent failure": "直近の失敗",
   "Keyword figures are being rebuilt after an import; this view may take longer until that finishes.": "インポート後、キーワードの数値を再構築しています。完了するまで、この表示には時間がかかることがあります。",
-  "{done} of {total} imported articles analysed.": "インポートした記事 {total} 件中 {done} 件を分析済み。"
+  "{done} of {total} imported articles analysed.": "インポートした記事 {total} 件中 {done} 件を分析済み。",
+  "{n} of {m} corpus files could not be searched.": "コーパスの {m} 個のファイルのうち {n} 個を検索できませんでした。",
+  "This kind of search does not cover the other parts of your corpus yet.": "この種類の検索は、まだコーパスのほかの部分を対象にしていません。"
  }
 }

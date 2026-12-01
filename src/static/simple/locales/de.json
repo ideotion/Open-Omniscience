@@ -172,6 +172,8 @@
   "{n} of {m} series": "{n} von {m} Reihen",
   "Most recent failure": "Jüngster Fehlschlag",
   "Keyword figures are being rebuilt after an import; this view may take longer until that finishes.": "Die Schlagwortzahlen werden nach einem Import neu aufgebaut; diese Ansicht kann bis zum Abschluss länger dauern.",
-  "{done} of {total} imported articles analysed.": "{done} von {total} importierten Artikeln analysiert."
+  "{done} of {total} imported articles analysed.": "{done} von {total} importierten Artikeln analysiert.",
+  "{n} of {m} corpus files could not be searched.": "{n} von {m} Korpusdateien konnten nicht durchsucht werden.",
+  "This kind of search does not cover the other parts of your corpus yet.": "Diese Art der Suche erfasst die anderen Teile Ihres Korpus noch nicht."
  }
 }

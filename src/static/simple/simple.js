@@ -666,11 +666,12 @@
     if (!rows.length) return null;
     return html`<section class="s-card s-glance" aria-labelledby="s-glance-h">
       <div class="s-glance-head"><h2 id="s-glance-h" class="s-h3">${t("At a glance")}</h2>
-        ${(www && www.capped) || srcCapped ? html`<${Mark} kind="partial"/>` : null}
+        ${(www && www.capped) || srcCapped || segReason(www) ? html`<${Mark} kind="partial"/>` : null}
         <${Details} what=${t("At a glance")}>
           <p class="s-caveat">${t("Counts of articles, never a verdict. Places, people and years are deduced from the text and never confirmed.")}</p>
           <p>${t("Covered from: the country each source is catalogued under, never where a story happened.")}</p>
           ${www ? html`<${Row} k=${t("Articles read")} v=${fmtInt(www.n_articles) + " / " + matchedTotal(www.total_matched, www.total_exact)}/>` : null}
+          ${segReason(www) ? html`<p class="s-caveat">${segReason(www)}</p>` : null}
           ${www && www.computed_at ? html`<${Row} k=${t("Computed")} v=${fmtTime(www.computed_at)}/>` : null}
         <//>
       </div>
@@ -729,7 +730,9 @@
     if (!rows.length) return html`<${Empty}>${t("No article matches. Try fewer or different words.")}<//>`;
     return html`<div>
       <div class="s-count">${r.data.total_exact === false ? t("At least {n} articles", { n: fmtInt(total) }) : t("{n} articles", { n: fmtInt(total) })}
-        ${total > rows.length ? html`<span class="s-muted"> · ${t("showing the first {n}", { n: fmtInt(rows.length) })}</span>` : null}</div>
+        ${total > rows.length ? html`<span class="s-muted"> · ${t("showing the first {n}", { n: fmtInt(rows.length) })}</span>` : null}
+        ${segReason(r.data) ? html`<${Mark} kind="partial"/><${Details} what=${t("At least {n} articles", { n: fmtInt(total) })}>
+          <p class="s-caveat" id="s-seg-reason">${segReason(r.data)}</p><//>` : null}</div>
       <${Glance} s=${s}/>
       <div class="s-actions"><button type="button" class="s-btn" onClick=${function () { openFullAnalysis(s); }}>
         ${t("Open the full analysis")}</button></div>
@@ -752,6 +755,19 @@
   function matchedTotal(n, exact) {
     return exact === false ? t("At least {n} articles", { n: fmtInt(n) }) : fmtInt(n);
   }
+  // Rows 557/569: why a total is a lower bound when the cap is not the reason -- corpus files a search could not read
+  // (m counts the main file too), or segment files this kind of search does not reach yet. "" when neither applies.
+  function segReason(d) {
+    if (!d) return "";
+    var seg = d.segments, unread = Number(d.segments_unread) || 0;
+    if (unread > 0 && seg && typeof seg.total === "number") {
+      return t("{n} of {m} corpus files could not be searched.", { n: fmtInt(unread), m: fmtInt(seg.total + 1) });
+    }
+    if ((Number(d.segments_not_covered) || 0) > 0 || (seg && (Number(seg.not_covered) || 0) > 0)) {
+      return t("This kind of search does not cover the other parts of your corpus yet.");
+    }
+    return "";
+  }
   function Search() {
     var s = useStore();
     var q = useState(s.query || ""), text = q[0], setText = q[1];
@@ -760,7 +776,7 @@
     // The languages the corpus holds, with their article counts, for the language filter.
     var lr = useLoad(function () { return apiCall("/api/insights/corpus-source-language-facets").catch(function () { return null; }); }, []);
     var langs = (lr.data && lr.data.languages) || [];
-    var langPartial = !!(lr.data && lr.data.corpus_total > lr.data.corpus_n);
+    var langPartial = !!(lr.data && (lr.data.corpus_total > lr.data.corpus_n || segReason(lr.data)));
     var picked = s.langs && s.langs.length ? s.langs[0] : "";
     return html`<div class="s-view">
       <h1 class="s-h1">${t("Search")}</h1>
@@ -784,6 +800,7 @@
         <${Details} what=${t("Language")}>
           <p>${t("The counts use the language each source states, over the newest articles only. The filter also finds articles whose language was detected from their text, so a count can differ from the results.")}</p>
           ${lr.data ? html`<${Row} k=${t("Articles counted")} v=${fmtInt(lr.data.corpus_n) + " / " + matchedTotal(lr.data.corpus_total, lr.data.total_exact)}/>` : null}
+          ${segReason(lr.data) ? html`<p class="s-caveat">${segReason(lr.data)}</p>` : null}
         <//>
         ${langPartial ? html`<${Mark} kind="partial"/>` : null}
       </div>` : null}

@@ -172,6 +172,8 @@
   "{n} of {m} series": "{m} 个系列中的 {n} 个",
   "Most recent failure": "最近一次失败",
   "Keyword figures are being rebuilt after an import; this view may take longer until that finishes.": "导入后正在重建关键词数据；在完成之前，此视图可能需要更长时间。",
-  "{done} of {total} imported articles analysed.": "已分析 {total} 篇导入文章中的 {done} 篇。"
+  "{done} of {total} imported articles analysed.": "已分析 {total} 篇导入文章中的 {done} 篇。",
+  "{n} of {m} corpus files could not be searched.": "{m} 个语料文件中有 {n} 个无法搜索。",
+  "This kind of search does not cover the other parts of your corpus yet.": "这类搜索目前还不涵盖您语料库的其他部分。"
  }
 }
