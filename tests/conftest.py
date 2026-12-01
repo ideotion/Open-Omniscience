@@ -378,7 +378,7 @@ _SUITE_DB_READ: dict = {}
 
 
 def _suite_db_head_is_foreign() -> bool:
-    """Row 592: True when the suite's store is there, not empty, and its first 16 bytes are not SQLite's header."""
+    """Row 592: True when the suite's store is gone, or is there, not empty, and its first 16 bytes are not SQLite's header."""
     if not _SUITE_DB_READ:
         session = sys.modules.get("src.database.session")
         url = getattr(session, "DATABASE_URL", "") or ""
@@ -389,6 +389,8 @@ def _suite_db_head_is_foreign() -> bool:
     path = _SUITE_DB_READ["path"]
     if path is None:
         return False
+    if not path.exists():  # unlinked: on POSIX the pool reads on through its open descriptors, so only the name shows it
+        return True
     # Through the app's lock-safe reader, never the builtin open: closing a plain descriptor on the store would drop the suite pool's
     # POSIX locks on it (R789).
     try:
@@ -415,8 +417,8 @@ class _SuiteDbGuard:
     def pytest_runtest_teardown(self, item, nextitem):
         result = yield
         if not getattr(item, "_oo_suite_db_foreign_before", True) and _suite_db_head_is_foreign():
-            raise AssertionError(f"{item.nodeid} left the suite's own store ({_SUITE_DB_READ['path'].name}) with a header that is not "
-                                 "SQLite's: a test erases or encrypts only a store in its own temporary folder")
+            raise AssertionError(f"{item.nodeid} left the suite's own store ({_SUITE_DB_READ['path'].name}) gone or with a header that is "
+                                 "not SQLite's: a test erases or encrypts only a store in its own temporary folder")
         return result
 
 
