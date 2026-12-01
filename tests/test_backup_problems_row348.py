@@ -119,7 +119,7 @@ def test_the_panel_helper():
     r = subprocess.run(
         ["node", str(ROOT / "tests" / "backup_problems_row348_node_test.js")],
         capture_output=True,
-        text=True,
+        text=True, encoding="utf-8",
         timeout=60,
     )
     assert r.returncode == 0, r.stdout + r.stderr

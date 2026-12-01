@@ -26,7 +26,7 @@ _HTML = (_STATIC / "index.html").read_text(encoding="utf-8")
 
 def test_bulletin_evidence_node_suite() -> None:
     proc = subprocess.run(
-        ["node", str(_ROOT / "tests" / "bulletin_evidence_node_test.js")], capture_output=True, text=True, check=False
+        ["node", str(_ROOT / "tests" / "bulletin_evidence_node_test.js")], capture_output=True, text=True, encoding="utf-8", check=False
     )
     assert proc.returncode == 0, proc.stdout + proc.stderr
     assert "all assertions passed" in proc.stdout

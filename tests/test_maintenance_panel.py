@@ -90,7 +90,7 @@ def test_the_polling_stops_with_the_fold():
 
 def test_the_renderers_behave():
     proc = subprocess.run(
-        ["node", str(_ROOT / "tests" / "maintenance_node_test.js")], capture_output=True, text=True, check=False
+        ["node", str(_ROOT / "tests" / "maintenance_node_test.js")], capture_output=True, text=True, encoding="utf-8", check=False
     )
     assert proc.returncode == 0, proc.stdout + proc.stderr
     assert "all checks passed" in proc.stdout

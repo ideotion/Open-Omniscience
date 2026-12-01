@@ -347,7 +347,7 @@ def test_the_settings_panel_node_suite():
     """The panel's handler run as real code (tests/newsletter_remove_node_test.js): the note reaches the user although the panel
     hides once nothing is left, a stopped removal leaves the panel showing its words and what is left, nothing is re-sent."""
     proc = subprocess.run(
-        ["node", str(ROOT / "tests" / "newsletter_remove_node_test.js")], capture_output=True, text=True, check=False
+        ["node", str(ROOT / "tests" / "newsletter_remove_node_test.js")], capture_output=True, text=True, encoding="utf-8", check=False
     )
     assert proc.returncode == 0, proc.stdout + proc.stderr
     assert "all assertions passed" in proc.stdout

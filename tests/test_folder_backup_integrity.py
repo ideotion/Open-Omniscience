@@ -356,7 +356,7 @@ def test_the_folder_restore_refusal_node_suite() -> None:
             str(Path(__file__).resolve().parents[1] / "tests" / "folder_restore_refusal_node_test.js"),
         ],
         capture_output=True,
-        text=True,
+        text=True, encoding="utf-8",
         check=False,
     )
     assert proc.returncode == 0, proc.stdout + proc.stderr

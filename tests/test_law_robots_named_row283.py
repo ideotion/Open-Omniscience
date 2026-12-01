@@ -111,7 +111,7 @@ def test_no_robots_verdict_is_labelled_a_failure():
         + function_source(js, "lawVerdictLabel")
         + "\nconsole.log(JSON.stringify([lawVerdictLabel('robots_blocked'), lawVerdictLabel('robots_unread')]));"
     )
-    out = subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True).stdout  # noqa: S607
+    out = subprocess.run(["node", "-e", script], capture_output=True, text=True, encoding="utf-8", check=True).stdout  # noqa: S607
     blocked, unread = json.loads(out)
     assert blocked == "blocked by the site's robots.txt"
     assert unread == "robots.txt not readable"

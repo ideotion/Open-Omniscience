@@ -275,7 +275,7 @@ def test_the_module_makes_no_request_and_imports_no_socket_library():
 def test_the_page_states_the_source_and_asks_for_a_build_once_in_node():
     import subprocess
 
-    proc = subprocess.run(["node", str(ROOT / "tests" / "osm_prior_summary_node_test.js")], capture_output=True, text=True, check=False)
+    proc = subprocess.run(["node", str(ROOT / "tests" / "osm_prior_summary_node_test.js")], capture_output=True, text=True, encoding="utf-8", check=False)
     assert proc.returncode == 0, proc.stdout + proc.stderr
     assert "all checks passed" in proc.stdout
 

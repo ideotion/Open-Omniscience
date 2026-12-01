@@ -54,7 +54,7 @@ from itertools import groupby, islice
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from src.backup.artifact import StagedArtifact, member_segment_is_safe
+from src.backup.artifact import _LOG_FILES, _STATE_FILES, StagedArtifact, member_segment_is_safe
 from src.backup.fetch_history import resolve_trust_fetch_history
 from src.database import stmt_phases as _stmt_phases
 from src.database.fts import index_articles, rebuild_index
@@ -8466,12 +8466,27 @@ def _withheld_sentence(size: int) -> str:
     return f"[a line of {size:,} bytes is not merged: it is not valid UTF-8, so it cannot be checked for the passphrase]"
 
 
+#: Row 603: the only names a "state" or "logs" member may have, from the SAME tuples the writers read
+#: (``artifact._STATE_FILES``/``_LOG_FILES``, which never lose an entry): a backup's manifest is foreign input, and a member of
+#: either role is written into the data folder, so its role must never carry it anywhere else. Every other name is refused,
+#: reported as not restored, and stays in the backup; keys and annotations are placed only by their own handlers.
+_STATE_NAMES = frozenset(_STATE_FILES)
+_LOG_NAMES = frozenset(f"logs/{n}" for n in _LOG_FILES)
+#: The fixed code a refused member is reported with (the import report says it in words: ``import_reports``).
+_SIDE_NOT_APP = "not_an_app_file"
+
+
 def merge_side_files(staged: StagedArtifact) -> dict:
     report: dict = {}
     base = data_dir()
 
     state: dict = {}
     for name, path in staged.member_paths("state"):
+        if name in state:
+            continue  # listed twice (the single-file path allows it): merged once, and its entry says what that one did
+        if name not in _STATE_NAMES:
+            state[name] = {"action": "refused", "reason": _SIDE_NOT_APP}
+            continue
         local = base / name
         if name in ("calendar_feed_imports.json", "calendar_feed_checks.json"):
             try:
@@ -8583,8 +8598,16 @@ def merge_side_files(staged: StagedArtifact) -> dict:
     report["annotations"] = ann
 
     logs: dict = {}
+    logs_refused: dict[str, str] = {}
     for name, path in staged.member_paths("logs"):
+        if name not in _LOG_NAMES:
+            # kept apart from ``logs``, which is keyed by the log's file name: "app_errors.jsonl" refused must never take the
+            # entry of "logs/app_errors.jsonl" merged, nor the other way round
+            logs_refused[name] = _SIDE_NOT_APP
+            continue
         fname = Path(name).name
+        if fname in logs:
+            continue  # listed twice: appended once, and its entry says what that one did
         if not member_segment_is_safe(fname):  # on Windows "C:x" joined to the data dir is a path on drive C:, outside it
             logs[fname] = {"refused": "unsafe member name"}
             continue
@@ -8629,6 +8652,8 @@ def merge_side_files(staged: StagedArtifact) -> dict:
         if withheld:
             logs[fname]["undecodable_lines_withheld"] = len(withheld)  # not in appended or duplicate: each is a sentence in the log instead
     report["logs"] = logs
+    if logs_refused:
+        report["logs_refused"] = logs_refused
 
     # Generated, non-reconstructable JSON documents: persisted Bulletin editions and
     # the persisted import reports. Both are collected into the artifact by
@@ -8654,7 +8679,14 @@ def merge_side_files(staged: StagedArtifact) -> dict:
             # compared by parts: the name is spelled with "/" (member_paths), str() of it on Windows is spelled with "\\", which no
             # subdir matched (row 109); and parts never let "bulletin/editionsX" pass for "bulletin/editions"
             want = tuple(subdir.split("/"))
-            if rel.is_absolute() or ".." in rel.parts or rel.parts[: len(want)] != want or len(rel.parts) <= len(want):
+            # row 603 sweep: both stores write flat "<name>.json" files, so exactly one segment below the folder, a .json one
+            if (
+                rel.is_absolute()
+                or ".." in rel.parts
+                or rel.parts[: len(want)] != want
+                or len(rel.parts) != len(want) + 1
+                or not rel.name.endswith(".json")
+            ):
                 refused.append(name)
                 continue
             local = base / rel
@@ -9347,7 +9379,8 @@ def _restore_ring_members(staged: StagedArtifact, base: Path) -> dict:
             # An unknown ring-member shape: refused BY NAME rather than guessed at.
             out["refused"].append({"name": name, "reason": "unknown ring member prefix"})
             continue
-        target = _safe_ring_target(base, name[len(_RINGS_LOCAL_PREFIX):])
+        # row 603 sweep: the app writes ONE local ring file, so only that name is placed (any other stays in the backup)
+        target = _safe_ring_target(base, name[len(_RINGS_LOCAL_PREFIX):]) if name == _ring_local_member() else None
         if target is None:
             out["refused"].append({"name": name, "reason": "unsafe ring member name"})
             continue
@@ -9377,6 +9410,14 @@ def _restore_ring_members(staged: StagedArtifact, base: Path) -> dict:
             log_failure(_LOG, "ring cache invalidation after restore failed", exc, level=logging.WARNING)
             out["caches_invalidated"] = False
     return out
+
+
+def _ring_local_member() -> str:
+    """The one local ring member name the backup writers produce (``artifact._ring_members``)."""
+    from src.analytics.equivalence import local_rings_path
+    from src.backup.artifact import _RINGS_LOCAL_PREFIX
+
+    return f"{_RINGS_LOCAL_PREFIX}{local_rings_path().name}"
 
 
 def _safe_ring_target(base: Path, rel: str) -> Path | None:
@@ -11761,6 +11802,15 @@ def run_restore(
         "verification": verification,
         "committed": False,
     }
+    seg_report = getattr(staged, "segment_report", None)
+    if isinstance(seg_report, dict):
+        # R873 / R887: what became of each corpus segment file of the backup; a segment not restored makes the restore
+        # incomplete and is named with its article count, and the rows left out for a pending delete are counted.
+        from src.backup.segment_restore import notes as _segment_notes
+
+        report["corpus_segments"] = {**seg_report, "notes": _segment_notes(seg_report)}
+        if seg_report.get("complete") is False:
+            report["incomplete"] = True  # said by the server, so every reader of the report sees it (R778)
     if collector_exit is not None:
         # What the wait before the copy found. ``confirmed`` False means a collection pass was still running when
         # the corpus was copied: what it saved to the live corpus after that is not in the restored one.

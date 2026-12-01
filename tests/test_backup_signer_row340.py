@@ -134,7 +134,7 @@ def test_the_ui_helpers_and_the_words_x12():
     proc = subprocess.run(
         ["node", str(ROOT / "tests" / "backup_signer_row340_node_test.js")],
         capture_output=True,
-        text=True,
+        text=True, encoding="utf-8",
         check=False,
     )
     assert proc.returncode == 0, proc.stdout + proc.stderr

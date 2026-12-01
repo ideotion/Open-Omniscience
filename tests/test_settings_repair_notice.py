@@ -164,7 +164,7 @@ show({reset: ["wiki_lane_editions", "wiki_lane_budget_gb", "export_dir", "select
       written_off: ["continuous", "crawl_supplement", "wiki_lane_state"]});
 show({reset: ["export_dir"], written_off: []});
 """
-    out = subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True).stdout.splitlines()
+    out = subprocess.run(["node", "-e", script], capture_output=True, text=True, encoding="utf-8", check=True).stdout.splitlines()
     assert json.loads(out[0]) == []
     full = json.loads(out[1])
     assert full[0].startswith("Your collection settings could not be read")

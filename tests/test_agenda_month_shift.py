@@ -68,7 +68,7 @@ console.log(JSON.stringify(results));
 """
     script = tmp_path / "agMonthShift_test.js"
     script.write_text(harness, encoding="utf-8")
-    r = subprocess.run(["node", str(script)], capture_output=True, text=True, timeout=30)
+    r = subprocess.run(["node", str(script)], capture_output=True, text=True, encoding="utf-8", timeout=30)
     assert r.returncode == 0, f"node failed:\n{r.stdout}\n{r.stderr}"
     got = json.loads(r.stdout.strip())
     expected = [c[3] for c in _CASES]

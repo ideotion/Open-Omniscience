@@ -53,7 +53,7 @@ _NODE_SUITES = [
 @pytest.mark.parametrize("suite", _NODE_SUITES)
 def test_node_suite(suite: str) -> None:
     proc = subprocess.run(
-        ["node", str(_ROOT / "tests" / suite)], capture_output=True, text=True, check=False
+        ["node", str(_ROOT / "tests" / suite)], capture_output=True, text=True, encoding="utf-8", check=False
     )
     assert proc.returncode == 0, proc.stdout + proc.stderr
     assert "all assertions passed" in proc.stdout

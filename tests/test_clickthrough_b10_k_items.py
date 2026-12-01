@@ -58,7 +58,7 @@ def _assert_keyed_x12(keys, *, translated_in=("fr", "ar", "zh")):
 def test_the_bulletin_panel_repaints_and_speaks_the_ui_language_under_node():
     proc = subprocess.run(
         ["node", str(_ROOT / "tests" / "bulletin_repaint_node_test.js")],
-        capture_output=True, text=True, check=False,
+        capture_output=True, text=True, encoding="utf-8", check=False,
     )
     assert proc.returncode == 0, proc.stdout + proc.stderr
     assert "all assertions passed" in proc.stdout

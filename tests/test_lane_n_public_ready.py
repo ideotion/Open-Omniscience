@@ -67,7 +67,7 @@ def test_the_scale_bar_arithmetic_runs_as_real_code():
     proc = subprocess.run(
         ["node", str(_ROOT / "tests" / "map_scale_bar_node_test.js")],
         capture_output=True,
-        text=True,
+        text=True, encoding="utf-8",
         timeout=180,
         check=False,
     )

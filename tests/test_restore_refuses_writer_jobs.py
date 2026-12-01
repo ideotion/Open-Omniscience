@@ -374,7 +374,7 @@ def test_the_page_reads_the_refusal_back_in_the_operator_language():
         function_source(js, "ooServerText"),
         "process.stdout.write(JSON.stringify(ooServerText(" + json.dumps(message) + ")));",
     ])
-    proc = subprocess.run(["node", "-e", prog], capture_output=True, text=True, check=False)
+    proc = subprocess.run(["node", "-e", prog], capture_output=True, text=True, encoding="utf-8", check=False)
     assert proc.returncode == 0, proc.stderr
     out = json.loads(proc.stdout)
     frame, _, rest = out.partition(">")

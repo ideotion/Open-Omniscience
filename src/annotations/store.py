@@ -185,7 +185,7 @@ def adopt_imported_record(record: dict, *, allow_trusted: bool = False, withheld
             f"expected {STORE_VERSION!r})"
         )
     aid = record.get("author_id")
-    if not isinstance(aid, str) or not _SAFE_AUTHOR_ID.match(aid):
+    if not isinstance(aid, str) or not _SAFE_AUTHOR_ID.fullmatch(aid):
         raise ValueError("imported record author_id is missing or not a safe identifier")
     if not isinstance(record.get("annotations"), list):
         raise ValueError("imported record has no annotations list")

@@ -325,6 +325,7 @@ _RAW_WRITE_LOCK_SITES: dict[str, tuple[int, str]] = {
     "src/backup/country_migration.py": (6, "the app-stopped alpha-3 migration: it holds the file with locking_mode=EXCLUSIVE, the app cannot run"),
     "src/backup/lane_merge.py": (2, "R729's lane merge: one transaction on a lane file (wiki.db, law.db), and R739's one per country on osm.db; never the corpus file the repair swaps"),
     "src/backup/merge.py": (4, "the merge into the restore's disposable working copy, never the live file"),
+    "src/backup/segment_restore.py": (2, "row 535: fold_segments' BEGIN IMMEDIATE per segment and for the leave-out, on the restore's STAGED copy of the backup's shared file in the private staging folder; never the live corpus file the repair swaps"),
     "src/backup/staged_key.py": (1, "row 432: _held_now, a zero-timeout probe that asks whether another program holds a staged backup copy in the private staging folder, rolled back at once; never the corpus file the repair swaps"),
     "src/database/repair.py": (1, "the repair's own probe (_Probe.moved), the read this file tests"),
     "src/database/segment_delete.py": (2, "row 409 stage 4b: _start's (a lock only, rolled back) and _delete_in_segment's BEGIN IMMEDIATE on a SEGMENT file, never the shared corpus file the repair swaps; it runs inside write_lock() (delete_source_everywhere takes it), which the repair holds for its copy and swap, and only while SEGMENT_WRITES_ENABLED is on (require_writes)"),

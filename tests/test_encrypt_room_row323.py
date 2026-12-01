@@ -389,7 +389,7 @@ def test_the_page_reads_the_sentences_back_and_knows_the_partial_words():
         "console.log(JSON.stringify(ooServerText(" + json.dumps(" ".join(sentences)) + ")));\n"
     )
     run = subprocess.run(
-        ["node", "-"], input=script, capture_output=True, text=True, timeout=60, check=False
+        ["node", "-"], input=script, capture_output=True, text=True, encoding="utf-8", timeout=60, check=False
     )
     assert run.returncode == 0, run.stderr[-2000:]
     out = run.stdout

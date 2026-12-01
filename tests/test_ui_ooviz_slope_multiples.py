@@ -115,6 +115,6 @@ def test_the_node_suite_for_small_multiples_actually_runs():
 
         pytest.skip("node not available")
     js = Path(__file__).resolve().parents[1] / "tests" / "small_multiples_gaps_node_test.js"
-    proc = subprocess.run(["node", str(js)], capture_output=True, text=True, timeout=120)
+    proc = subprocess.run(["node", str(js)], capture_output=True, text=True, encoding="utf-8", timeout=120)
     assert proc.returncode == 0, proc.stdout + proc.stderr
     assert "passed" in proc.stdout

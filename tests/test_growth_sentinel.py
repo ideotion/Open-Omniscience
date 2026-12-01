@@ -241,7 +241,7 @@ def test_growth_sentinel_node_suite() -> None:
     proc = subprocess.run(
         ["node", str(_ROOT / "tests" / "growth_sentinel_node_test.js")],
         capture_output=True,
-        text=True,
+        text=True, encoding="utf-8",
         timeout=120,
     )
     assert proc.returncode == 0, proc.stdout + proc.stderr

@@ -103,7 +103,7 @@ const ids = [...html.matchAll(/<h[1-6] id="([^"]*)"/g)].map(m => m[1]);
 const links = [...md.matchAll(/\\]\\(#([a-z0-9-]+)\\)/g)].map(m => m[1]);
 console.log(JSON.stringify({{ids, links}}));
 """
-    r = subprocess.run(["node", "-e", harness], capture_output=True, text=True, timeout=30)
+    r = subprocess.run(["node", "-e", harness], capture_output=True, text=True, encoding="utf-8", timeout=30)
     assert r.returncode == 0, f"node failed:\n{r.stdout}\n{r.stderr}"
     return json.loads(r.stdout.strip().splitlines()[-1])
 
@@ -116,7 +116,7 @@ def _run_slugify_only(heading: str) -> str:
 {fn}
 console.log(slugifyHeading({json.dumps(heading)}));
 """
-    r = subprocess.run(["node", "-e", harness], capture_output=True, text=True, timeout=30)
+    r = subprocess.run(["node", "-e", harness], capture_output=True, text=True, encoding="utf-8", timeout=30)
     assert r.returncode == 0, f"node failed:\n{r.stdout}\n{r.stderr}"
     return r.stdout.strip()
 
@@ -183,7 +183,7 @@ function oldMdToHtmlHeading(text) {{
 }}
 console.log(oldMdToHtmlHeading("1. Install & first run"));
 """
-    r = subprocess.run(["node", "-e", old_style], capture_output=True, text=True, timeout=30)
+    r = subprocess.run(["node", "-e", old_style], capture_output=True, text=True, encoding="utf-8", timeout=30)
     assert r.returncode == 0
     assert 'id="' not in r.stdout, "sanity check itself is wrong: old-style heading unexpectedly carries an id"
     # and the FIXED extraction, on the same heading, DOES carry the id:
@@ -203,7 +203,7 @@ def test_a_drafts_leading_banner_comment_is_not_drawn(tmp_path):
 const html = mdToHtml(require('fs').readFileSync({json.dumps(str(doc))}, 'utf8'));
 console.log(JSON.stringify(html));
 """
-    r = subprocess.run(["node", "-e", harness], capture_output=True, text=True, timeout=30)
+    r = subprocess.run(["node", "-e", harness], capture_output=True, text=True, encoding="utf-8", timeout=30)
     assert r.returncode == 0, f"node failed:\n{r.stdout}\n{r.stderr}"
     html = json.loads(r.stdout.strip().splitlines()[-1])
     assert "&lt;!--" not in html and "AI-drafted" not in html, html

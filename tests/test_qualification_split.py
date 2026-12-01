@@ -156,7 +156,7 @@ def test_a_disabled_source_with_no_attempt_is_still_not_counted(db):
 def test_qual_split_node_suite() -> None:
     proc = subprocess.run(
         ["node", str(_ROOT / "tests" / "qual_split_node_test.js")],
-        capture_output=True, text=True, timeout=120,
+        capture_output=True, text=True, encoding="utf-8", timeout=120,
     )
     assert proc.returncode == 0, proc.stdout + proc.stderr
     assert "passed" in proc.stdout

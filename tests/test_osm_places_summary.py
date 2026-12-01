@@ -539,6 +539,6 @@ def test_only_the_cut_and_the_apply_write_osm_objects():
 def test_the_page_asks_for_a_build_once_for_each_part_in_node():
     import subprocess
 
-    proc = subprocess.run(["node", str(ROOT / "tests" / "osm_prior_summary_node_test.js")], capture_output=True, text=True, check=False)
+    proc = subprocess.run(["node", str(ROOT / "tests" / "osm_prior_summary_node_test.js")], capture_output=True, text=True, encoding="utf-8", check=False)
     assert proc.returncode == 0, proc.stdout + proc.stderr
     assert "all checks passed" in proc.stdout

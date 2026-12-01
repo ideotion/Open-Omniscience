@@ -139,5 +139,5 @@ def test_the_agenda_draws_the_age_in_the_caveat_colour():
             for ph in ("{days}", "{limit}", "{date}"):
                 assert (ph in tr) == (ph in k), (loc.name, ph)
     proc = subprocess.run(["node", "-e", _NODE, str(ROOT / "src" / "static" / "app-agenda.js")],
-                          capture_output=True, text=True, timeout=60)
+                          capture_output=True, text=True, encoding="utf-8", timeout=60)
     assert proc.returncode == 0, proc.stderr

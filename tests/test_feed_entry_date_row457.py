@@ -362,7 +362,7 @@ def test_the_reader_words_match_the_spa_and_are_keyed_in_every_locale():
 @pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
 def test_the_spa_helper_runs_as_real_code():
     proc = subprocess.run(
-        ["node", str(ROOT / "tests" / "feed_entry_date_node_test.js")], capture_output=True, text=True, check=False
+        ["node", str(ROOT / "tests" / "feed_entry_date_node_test.js")], capture_output=True, text=True, encoding="utf-8", check=False
     )
     assert proc.returncode == 0, proc.stdout + proc.stderr
 

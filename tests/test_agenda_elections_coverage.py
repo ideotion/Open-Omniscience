@@ -106,6 +106,6 @@ def test_the_renderer_draws_what_the_report_says():
     filter keeps full counts, a repaint never fetches, the RTL date is isolated, and a
     failure the user never saw is asked again on the way back."""
     proc = subprocess.run(["node", str(ROOT / "tests" / "agenda_coverage_node_test.js")],
-                          capture_output=True, text=True, check=False)
+                          capture_output=True, text=True, encoding="utf-8", check=False)
     assert proc.returncode == 0, proc.stdout + proc.stderr
     assert "agenda coverage node test: ok" in proc.stdout
