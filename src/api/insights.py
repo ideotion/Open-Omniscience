@@ -1912,14 +1912,13 @@ def insights_corpus_www(
         resolved = len(ids)
         ids, not_yet = split_not_screened(db, ids)  # R830 group D: the figure leaves queued results out, says how many
         _f = _files[0] if _files else None
-        who = q.corpus_who(db, article_ids=ids, limit=limit, files=_f)
-        where = q.corpus_where(db, article_ids=ids, limit=limit, files=_f)
-        when = q.corpus_when(db, article_ids=ids, limit=limit, files=_f)
-        corpus_files_flags(_files, _capped)
-        out = {
-            "who": who,
-            "where": where,
-            "when": when,
+        out: dict[str, Any] = {
+            "who": q.corpus_who(db, article_ids=ids, limit=limit, files=_f),
+            "where": q.corpus_where(db, article_ids=ids, limit=limit, files=_f),
+            "when": q.corpus_when(db, article_ids=ids, limit=limit, files=_f),
+        }
+        corpus_files_flags(_files, _capped)  # after the reads: a file they could not read joins the flags below
+        out |= {
             "n_articles": len(ids),
             "total_matched": total,
             **total_flags(_capped),  # R864, row 511: "At least N" past the candidate cap
