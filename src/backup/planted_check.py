@@ -71,12 +71,24 @@ _CONNECTION_ROW = "settings.safety"
 _CONSENT_FILE = "legal_consent.json"
 
 
+#: Names per role read from one report: a crafted report of a million names would otherwise make every visit to the screen slow.
+#: Every name is still COUNTED; past this many, a report's names are not classified or listed.
+_NAMES_PER_REPORT = 10_000
+
+_SPEC: dict[str, Any] | None = None  # data_scope's rules, built once per scan (they read the lane registry and the corpus path)
+
+
 def _owned(name: str) -> bool:
     """Whether a top-level name is one the app writes, compared case-folded too: on a case-insensitive drive (macOS, Windows)
     ``VLLM_VENV`` IS the app's ``vllm_venv``."""
-    from src.safety.data_scope import is_app_owned
+    from src.safety.data_scope import is_app_owned, owned_spec
 
-    return is_app_owned(name) or is_app_owned(name.casefold())
+    spec = _SPEC if _SPEC is not None else owned_spec()
+    return is_app_owned(name, spec=spec) or is_app_owned(name.casefold(), spec=spec)
+
+
+#: The endings of the app's database files and their side files: never offered to be moved, whatever the database is called.
+_DB_ENDINGS = (".db", ".db-wal", ".db-shm", ".db-journal", ".duckdb", ".duckdb.wal", ".duckdb.kdf")
 
 
 def _parts(rel: str) -> tuple[str, ...] | None:
@@ -85,16 +97,18 @@ def _parts(rel: str) -> tuple[str, ...] | None:
     p = PurePosixPath(rel.replace("\\", "/"))
     if p.is_absolute() or not p.parts or any(seg in ("", ".", "..") or ":" in seg for seg in p.parts):
         return None
+    # A segment Windows reads as ANOTHER name (a trailing dot or space is stripped; "~" spells an 8.3 short name) could reach an
+    # app file under a spelling no list knows: such a name is counted, never classified or listed.
+    if any(seg[-1] in ". " or "~" in seg for seg in p.parts):
+        return None
     return p.parts
 
 
 def _never_listed(parts: tuple[str, ...]) -> bool:
     """The app's own database files and its keys folder are never offered to be moved: a report a backup carried can name them,
     and nothing in a report tells such a report from this app's own (R898 (3)). They stay in the counts."""
-    from src.safety import data_scope
-
     top = parts[0].casefold()
-    return top == "keys" or (len(parts) == 1 and (top in data_scope._DB_NAMES or top.rsplit("-", 1)[0] in data_scope._DB_NAMES))
+    return top == "keys" or (len(parts) == 1 and top.endswith(_DB_ENDINGS))
 
 
 def _reads(rel: str) -> str:
@@ -175,7 +189,7 @@ def _read_report(path: Path) -> dict | None:
         if len(raw) > _REPORT_MAX:
             return None
         data = json.loads(raw.decode("utf-8"))
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):  # a report nested past the parser's depth is unreadable, never the end of the check
         return None
     return data if isinstance(data, dict) else None
 
@@ -197,7 +211,7 @@ def _outside(report: dict) -> tuple[list[str], list[str]]:
     settings: list[str] = []
     state = side.get("state")
     if isinstance(state, dict):
-        for name, entry in state.items():
+        for name, entry in list(state.items()):
             if name in _STATE_NAMES or not isinstance(entry, dict) or entry.get("action") != "restored":
                 continue
             settings.append(str(name))
@@ -222,6 +236,17 @@ def _inside(base: Path, rel: str) -> Path | None:
 def scan(base: Path | None = None, reports: Path | None = None) -> dict[str, Any]:
     """Read every saved import report and the data folder. Returns ``counts`` (for diagnostics) and ``created`` / ``appended``
     (names for the screen only, never for diagnostics, exports or logs). Changes nothing."""
+    global _SPEC
+    from src.safety.data_scope import owned_spec
+
+    _SPEC = owned_spec()
+    try:
+        return _scan(base, reports)
+    finally:
+        _SPEC = None
+
+
+def _scan(base: Path | None, reports: Path | None) -> dict[str, Any]:
     if base is None:
         from src.paths import data_dir
 
@@ -244,22 +269,23 @@ def scan(base: Path | None = None, reports: Path | None = None) -> dict[str, Any
             settings, merges = _outside(report)
             settings_n += len(settings)
             merges_n += len(merges)
-            for rel in settings:
-                created.setdefault(rel, _reads(rel))
-            named_merges.update(merges)
+            for rel in settings[:_NAMES_PER_REPORT]:
+                if rel not in created:
+                    created[rel] = _reads(rel)
+            named_merges.update(merges[:_NAMES_PER_REPORT])
 
     appended: dict[str, dict[str, Any]] = {}
-    candidates: set[str] = set(named_merges)
+    candidates: dict[str, str] = {n.casefold(): n for n in sorted(named_merges)}  # one read per file on a case-insensitive drive
     try:
         for entry in base.iterdir():
             st = _regular(entry)
             if entry.name in _LOG_NAMES or st is None:
                 continue
             if st.st_size <= _WHOLE_READ_MAX:
-                candidates.add(entry.name)
+                candidates[entry.name.casefold()] = entry.name
     except OSError:
         pass
-    for name in sorted(candidates):
+    for name in sorted(candidates.values()):
         path = _inside(base, name)
         if path is None or "/" in name or "\\" in name:
             continue

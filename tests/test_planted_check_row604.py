@@ -266,3 +266,48 @@ def test_of_a_large_file_a_report_names_only_its_end_is_read(dirs, monkeypatch):
 def test_both_routes_refuse_a_cross_site_read(client):
     for url in ("/api/backup/planted-check", "/api/backup/planted-check/files"):
         assert client.get(url, headers={"Sec-Fetch-Site": "cross-site"}).status_code in (403, 400)
+
+
+def test_a_windows_spelling_of_a_name_is_never_offered_to_be_moved(dirs):
+    base, reports = dirs
+    names = ("open_omniscience.db.", "keys /x.pem", "OPEN_O~1.DB", "x.json ")
+    _report(reports, "r.json", state={n: {"action": "restored"} for n in names})
+    out = pc.scan(base, reports)
+    assert out["created"] == [] and out["counts"]["settings_restores_outside_list"] == len(names)
+    assert all(pc._parts(n) is None for n in names)
+
+
+def test_a_lane_database_is_never_offered_to_be_moved(dirs):
+    base, reports = dirs
+    for rel in ("wiki.db", "Wiki.DB-wal", "corpus.duckdb"):
+        (base / rel).write_bytes(b"x")
+    _report(reports, "r.json", state={rel: {"action": "restored"} for rel in ("wiki.db", "Wiki.DB-wal", "corpus.duckdb")})
+    assert pc.scan(base, reports)["created"] == []
+
+
+def test_a_report_nested_past_the_parsers_depth_is_counted_unreadable(dirs):
+    base, reports = dirs
+    reports.mkdir()
+    (reports / "deep.json").write_text("[" * 100_000 + "]" * 100_000, "utf-8")
+    _report(reports, "ok.json")
+    counts = pc.scan(base, reports)["counts"]
+    assert counts["reports_unreadable"] == 1 and counts["reports_read"] == 1
+
+
+def test_names_past_the_cap_are_counted_but_not_listed(dirs, monkeypatch):
+    base, reports = dirs
+    monkeypatch.setattr(pc, "_NAMES_PER_REPORT", 2)
+    names = [f"extra{i}.txt" for i in range(5)]
+    for n in names:
+        (base / n).write_text("x", "utf-8")
+    _report(reports, "r.json", state={n: {"action": "restored"} for n in names})
+    out = pc.scan(base, reports)
+    assert out["counts"]["settings_restores_outside_list"] == 5 and len(out["created"]) == 2
+
+
+def test_one_file_named_twice_in_two_cases_is_listed_once(dirs):
+    base, reports = dirs
+    (base / "stray.json").write_text(_HEADER + "x\n", "utf-8")
+    _report(reports, "r.json", logs={"stray.json": {"appended": 1}, "STRAY.JSON": {"appended": 1}})
+    out = pc.scan(base, reports)
+    assert [e["name"] for e in out["created"]] == ["stray.json"]
