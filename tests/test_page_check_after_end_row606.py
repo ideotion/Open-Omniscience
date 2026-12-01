@@ -76,8 +76,9 @@ def test_the_engines_page_pass_does_not_judge_pages_after_the_end_of_the_databas
     path = _appended(tmp_path, base, nbytes)
     entry = verify.confirm_encrypted_damage(path)
     assert entry["verdict"] == verify.VERDICT_OK, entry
-    assert entry["pages_after_end"] == -(-nbytes // PAGE)  # every full page and the part one
+    assert entry.get("pages_after_end", 0) == nbytes // PAGE  # the whole pages, as page_auth counts them; a part page is not one
     assert "pages" not in entry and "pages_total" not in entry
+    assert "not part of it" in _words(entry)
     assert "verified" not in _words(entry) and "damaged" not in _words(entry)
 
 
@@ -88,6 +89,7 @@ def test_the_apps_own_tag_pass_does_not_judge_pages_after_the_end_of_the_databas
     assert entry["verdict"] == verify.VERDICT_OK, entry
     assert entry["method"] == verify._OWN_METHOD
     assert entry["pages_after_end"] == 41_000 // PAGE  # the part page is a trailing fragment, as it always was
+    assert "not part of it" in _words(entry)
     assert entry["pages_checked"] == _db_pages(path)
     assert "verified" not in _words(entry) and "damaged" not in _words(entry)
 
@@ -110,7 +112,7 @@ def test_a_damaged_page_inside_the_database_is_still_found_beside_the_added_byte
         fh.write(bytes([b[0] ^ 0xFF]))
     entry = verify.confirm_encrypted_damage(path)
     assert entry["verdict"] == verify.VERDICT_DAMAGED and entry["pages"] == [last] and entry["pages_total"] == 1
-    assert entry["pages_after_end"] == -(-41_000 // PAGE)
+    assert entry["pages_after_end"] == 41_000 // PAGE
 
 
 def test_a_store_with_nothing_after_its_end_says_nothing_about_it(tmp_path, base):

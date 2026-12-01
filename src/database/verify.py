@@ -161,8 +161,24 @@ _INVALID_SIZE_ROW = re.compile(r"page (\d+) has an invalid size of \d+ bytes")
 
 #: Row 606: a page past the database's own last page (``PRAGMA page_count``) is not a page of it. A restore before 0.6 could append
 #: a log's lines to the file; the engine ignores them and reads the store as whole, while both page checks counted pages by FILE size
-#: and failed every page of them. They are counted apart (``pages_after_end``), never judged: never failing and never passed.
-_AFTER_END = "{n} page(s) after the end of the database were not checked: they are not part of it"
+#: and failed every page of them. They are counted apart (``pages_after_end``: the WHOLE pages of the file after the last page of the
+#: database, the same count in both passes; a last part page stays ``trailing_bytes``), never as failing and never as passing.
+#: WHAT IT TRUSTS: the page count the open connection reads, which the engine has already held against the file. A genuine but OLD
+#: page 1 written back over a store could make that count too low (its tag proves it genuine, not current); the table reads still
+#: meet the pages it cut off and file the store damaged, so the damage is not hidden, but this line would then be wrong about them.
+_AFTER_END = "{n} page(s) after the end of the database are not part of it, so they are counted neither as failing nor as passing"
+
+
+def _whole_pages_after(path: Path, con: Any, last_page: int | None) -> int:
+    """The whole pages of the file at ``path`` after the database's last page, at the file's own page size (0 when unknown)."""
+    if last_page is None:
+        return 0
+    try:
+        row = con.execute("PRAGMA cipher_page_size").fetchone()
+        size = int(row[0]) if row and row[0] is not None else 0
+    except Exception:  # noqa: BLE001 - no page size, no count: the rows past the end are still left out
+        return 0
+    return max(0, _size_of(path) // size - last_page) if size > 0 else 0
 
 
 def _page_count(con: Any) -> int | None:
@@ -687,7 +703,7 @@ def _page_pass(path: Path, *, opener: Opener | None = None, cancel: threading.Ev
     try:
         con = (opener or _open)(path)
         last_page = _page_count(con)
-        after_end = 0  # rows for pages past the database's own last page (row 606): counted, never judged
+        after_end = _whole_pages_after(path, con, last_page)  # row 606: pages past the database's own last page, never judged
         failing = 0  # one row per failing page; the numbers kept are the lowest MAX_PAGES_LISTED (a max-heap, negated)
         lowest: list[int] = []
         other = _Kept(DETAIL_LINES)  # rows this app does not know: damage in their own words
@@ -698,7 +714,6 @@ def _page_pass(path: Path, *, opener: Opener | None = None, cancel: threading.Ev
             line = str(row[0])
             past = _HMAC_ROW.search(line) or _INVALID_SIZE_ROW.search(line)
             if past is not None and last_page is not None and int(past.group(1)) > last_page:
-                after_end += 1
                 continue
             if (m := _HMAC_ROW.search(line)) is not None:
                 failing += 1
