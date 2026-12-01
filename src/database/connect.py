@@ -203,7 +203,11 @@ def opened_with_key(ident: tuple[int, int]) -> bool:
 
 def _held_open_nt(path: str, ident: tuple[int, int]) -> bool:
     """Windows: True when the file at ``path`` still has this identity and some handle is open on it (an open with no sharing
-    is refused, ERROR_SHARING_VIOLATION). False when it cannot be told: the erase then falls back to its record (R820)."""
+    is refused, ERROR_SHARING_VIOLATION), the identity read again after the refusal. False when it cannot be told: the erase then
+    falls back to its record (R820). Stated limit: the refusal shows that SOME process holds the file, not that this one does
+    (Windows gives no cheap list of a process's own handles); the residual case needs a deleted keyed store's identity handed to
+    a new file at the same path (FAT/exFAT) that another program holds open. The share-nothing probe is exclusive for its instant,
+    so another open of the store at that moment is refused once."""
     try:
         st = os.stat(path)
     except OSError:
@@ -220,12 +224,18 @@ def _held_open_nt(path: str, ident: tuple[int, int]) -> bool:
                            wintypes.HANDLE]
         create.restype = wintypes.HANDLE
         generic_read, open_existing, sharing_violation = 0x80000000, 3, 32
+        close = kernel32.CloseHandle
+        close.argtypes = [wintypes.HANDLE]
+        close.restype = wintypes.BOOL
         handle = create(path, generic_read, 0, None, open_existing, 0, None)
         if handle is None or handle == wintypes.HANDLE(-1).value:
-            return ctypes.get_last_error() == sharing_violation  # type: ignore[attr-defined]
-        kernel32.CloseHandle(handle)
+            if ctypes.get_last_error() != sharing_violation:  # type: ignore[attr-defined]
+                return False
+            st2 = os.stat(path)  # the name may have been moved to another, held file between the two: the identity again
+            return (st2.st_dev, st2.st_ino) == tuple(ident)
+        close(handle)
         return False  # nothing holds it: its identity may go to another file once it is deleted
-    except (OSError, AttributeError, ValueError):
+    except Exception:  # noqa: BLE001 - any doubt (ctypes.ArgumentError included) is "cannot be told": the record decides (R820)
         return False
 
 

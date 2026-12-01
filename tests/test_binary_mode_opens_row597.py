@@ -31,6 +31,19 @@ ALLOWED: dict[str, str] = {
 }
 #: The same, for the parts of ``src/safety/crypto_erase.py`` and the uninstall watcher that row 596 (lane D) fixes.
 ALLOWED_ROW_596 = "row 596 (lane D) adds O_BINARY to the erase's and the watcher's opens"
+#: Those sites by name, zero-slack both ways: a new non-binary open in either file fails, and each one row 596 fixes leaves here.
+ROW_596_SITES = frozenset({
+    "src/safety/crypto_erase.py::_corpus_open",
+    "src/safety/crypto_erase.py::_drop_one_temp",
+    "src/safety/crypto_erase.py::_hold",
+    "src/safety/crypto_erase.py::_keyed_evidence_kept",
+    "src/safety/crypto_erase.py::_leftover_open",
+    "src/safety/crypto_erase.py::_open_and_unlink_plain_at",
+    "src/safety/crypto_erase.py::_recovery_open",
+    "src/safety/uninstall.py::_WATCHER_SRC::<module>",
+    "src/safety/uninstall.py::_WATCHER_SRC::keep",
+    "src/safety/uninstall.py::_WATCHER_SRC::open_at",
+})
 
 _EXEMPT_TOKENS = ("O_BINARY", "O_DIRECTORY", "DIR_FLAGS", "DIRF")
 
@@ -53,15 +66,32 @@ def _functions(tree: ast.AST) -> dict[ast.AST, str]:
     return owner
 
 
+def _names_exempt(expr: ast.AST) -> bool:
+    """Whether ``expr`` itself names O_BINARY or a directory flag: an attribute or name spelled so, or the string in a
+    ``getattr(os, "O_BINARY", 0)``. Never through a docstring or comment (the AST has none), and never under ``~`` (a mask
+    that takes the flag away)."""
+    if isinstance(expr, ast.UnaryOp) and isinstance(expr.op, ast.Invert):
+        return False
+    if isinstance(expr, ast.Attribute) and expr.attr in _EXEMPT_TOKENS:
+        return True
+    if isinstance(expr, ast.Name) and expr.id in _EXEMPT_TOKENS:
+        return True
+    if isinstance(expr, ast.Constant) and expr.value in _EXEMPT_TOKENS:
+        return True
+    return any(_names_exempt(c) for c in ast.iter_child_nodes(expr))
+
+
 def _resolves_binary(expr: ast.AST, text: str, scopes: list[ast.AST], defs: dict[str, ast.AST], depth: int = 0) -> bool:
     """Whether the flags expression ``expr`` names O_BINARY or a directory, directly or through the names and helper calls
-    it uses (assignments in the enclosing function or the module; a helper's body)."""
-    seg = ast.get_source_segment(text, expr) or ""
-    if any(tok in seg for tok in _EXEMPT_TOKENS):
+    it uses (assignments in the enclosing function or the module; what a helper returns). Flow-insensitive: a name counts when
+    any assignment to it in scope resolves, so a later reassignment without the flag is not seen (a stated limit)."""
+    if _names_exempt(expr):
         return True
     if depth > 4:
         return False
     for node in ast.walk(expr):
+        if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.Invert):
+            continue
         if isinstance(node, ast.Name):
             for scope in scopes:
                 body = scope.body if isinstance(scope, ast.Module) else [scope]  # the module's own statements, not its functions'
@@ -74,8 +104,9 @@ def _resolves_binary(expr: ast.AST, text: str, scopes: list[ast.AST], defs: dict
                     if targets and a.value is not None and _resolves_binary(a.value, text, scopes, defs, depth + 1):
                         return True
         if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in defs:
-            body = ast.get_source_segment(text, defs[node.func.id]) or ""
-            if any(tok in body for tok in _EXEMPT_TOKENS):
+            helper = defs[node.func.id]
+            returns = [r.value for r in ast.walk(helper) if isinstance(r, ast.Return) and r.value is not None]
+            if returns and all(_resolves_binary(r, text, [helper, *scopes], defs, depth + 1) for r in returns):
                 return True
     return False
 
@@ -140,7 +171,7 @@ def _all_missing() -> list[str]:
 
 
 def _allowed(site: str) -> bool:
-    return site in ALLOWED or site.startswith(("src/safety/crypto_erase.py::", "src/safety/uninstall.py::_WATCHER_SRC::"))
+    return site in ALLOWED or site in ROW_596_SITES
 
 
 def test_every_os_open_in_src_asks_for_a_binary_descriptor():
@@ -160,8 +191,9 @@ def test_the_allowed_list_has_no_entry_left_over():
 def test_row_596s_sites_are_still_the_ones_it_names():
     """While row 596 has not landed, the erase's and the watcher's opens are allowed as one group; once none is left, this
     group (and this test) is removed, so the allowance cannot outlive the fix."""
-    left = [s for s in _all_missing() if s.startswith(("src/safety/crypto_erase.py::", "src/safety/uninstall.py::_WATCHER_SRC::"))]
-    assert left, f"no erase or watcher open lacks O_BINARY any more: remove ALLOWED_ROW_596 and this test ({ALLOWED_ROW_596})"
+    left = {s for s in _all_missing() if s in ROW_596_SITES}
+    gone = sorted(ROW_596_SITES - left)
+    assert not gone, f"these row-596 sites ask for O_BINARY now: remove them from ROW_596_SITES (and the group once empty): {gone}"
 
 
 def test_the_guard_sees_what_it_must():
@@ -180,5 +212,10 @@ def test_the_guard_sees_what_it_must():
         "def ok4(p): return os.open(p, _g())\n"
         "def bad4(p): return os.open(p)\n"
         "def bad5(p):\n    import os as _o\n    return _o.open(p, _o.O_RDONLY)\n"
+        "def _h():\n    \"\"\"never O_BINARY\"\"\"\n    return os.O_RDONLY  # O_BINARY\n"
+        "def bad6(p): return os.open(p, _h())\n"
+        "def bad7(p): return os.open(p, os.O_RDONLY & ~getattr(os, 'O_BINARY', 0))\n"
     )
-    assert _opens_without_binary(src, "x.py") == ["x.py::bad1", "x.py::bad2", "x.py::bad3", "x.py::bad4", "x.py::bad5"]
+    assert _opens_without_binary(src, "x.py") == [
+        "x.py::bad1", "x.py::bad2", "x.py::bad3", "x.py::bad4", "x.py::bad5", "x.py::bad6", "x.py::bad7"
+    ]

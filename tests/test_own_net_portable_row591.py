@@ -106,6 +106,24 @@ def test_a_name_windows_cannot_use_refuses_that_member_only(tmp_path, monkeypatc
     assert out["placed"] == len(members) - 1, "the members after it are still placed"
 
 
+def test_a_destination_that_is_gone_stops_the_placement_on_windows(tmp_path, monkeypatch):
+    """Windows answers 3 (path not found) for a lost destination too (a drive pulled mid-restore): never a naming refusal."""
+    from src.backup import folder_backup
+
+    staging, members = _staged(tmp_path)
+    monkeypatch.setattr(folder_backup, "_drive_present", lambda root: False)  # the drive was pulled
+
+    def copy(src, dst, **kw):
+        exc = OSError(errno.ENOENT, "The system cannot find the path specified")
+        exc.winerror = 3
+        raise exc
+
+    monkeypatch.setattr(folder_backup, "_atomic_copy", copy)
+    tg = {"hf_models": tmp_path / "cache", "wiki_dumps": tmp_path / "wiki"}
+    with pytest.raises(OSError):
+        folder_backup.place_artifact_file_members(staging, members, targets=tg, place_hf=True)
+
+
 def test_a_full_disk_on_windows_still_stops_the_placement(tmp_path, monkeypatch):
     from src.backup import folder_backup
 

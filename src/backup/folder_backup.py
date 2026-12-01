@@ -747,9 +747,22 @@ _NAME_ERRNOS = frozenset({errno.ENAMETOOLONG, errno.ENOTDIR, errno.EEXIST, errno
 _NAME_WINERRORS = frozenset({3, 123, 161, 206})
 
 
-def _is_name_error(exc: OSError) -> bool:
-    """Whether ``exc`` says a member's name cannot exist on this system (R787 reads; row 591 adds Windows' codes)."""
-    return exc.errno in _NAME_ERRNOS or getattr(exc, "winerror", None) in _NAME_WINERRORS
+def _drive_present(root: Path) -> bool:
+    """Whether the drive (the anchor) the destination ``root`` is on is still there. Never raises."""
+    try:
+        return Path(root.anchor or ".").is_dir()
+    except OSError:
+        return False
+
+
+def _is_name_error(exc: OSError, root: Path) -> bool:
+    """Whether ``exc`` says a member's name cannot exist on this system (R787 reads; row 591 adds Windows' codes). Windows' 3
+    (path not found) is also what a destination whose drive is gone answers (pulled mid-restore), so it counts only while that
+    drive is still there; a lost destination stops the restore, as a missing folder does on POSIX."""
+    code = getattr(exc, "winerror", None)
+    if code == 3:
+        return _drive_present(root)
+    return exc.errno in _NAME_ERRNOS or code in _NAME_WINERRORS
 
 
 def place_artifact_file_members(
@@ -884,7 +897,7 @@ def place_artifact_file_members(
         except OSError as exc:
             # R787 reads: a NAME this system cannot hold (too long, or a file where the artifact needs a
             # folder) refuses that one member; any other failure (a full disk) still stops, as before.
-            if not _is_name_error(exc):
+            if not _is_name_error(exc, root):
                 raise
             refused.append({"category": category, "rel": rel, "why": "a name that cannot be used here"})
             continue
