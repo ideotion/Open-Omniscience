@@ -4038,7 +4038,9 @@ def _quick_crypto_erase(*, data_dir: Path | None, generation: int, missed: list[
     # asked, it has since kept the erase's OWN descriptor on this very file, and that descriptor would answer opened_with_key's
     # "a descriptor is held" test: a stale keyed identity on a reused inode would then read as "encrypted" and skip the body
     # rewrite. So its answer, taken before any descriptor of the erase's, is the only one asked; opened_with_key is asked here
-    # only when it was not (the panic wipe, whose pool is still open and whose erase holds nothing on the store by now).
+    # only when it was not: the panic wipe (its pool is disposed only after the erase) and an erase whose drive is away with the
+    # store kept elsewhere (no pool disposal). In both the erase holds nothing on the store by now, so only a descriptor that
+    # predates the erase can meet the test.
     evidence = isinstance(main_pin, tuple) and (keyed_before == main_pin[:2] if keyed_asked else opened_with_key(main_pin[:2]))
     encrypted: bool | None = True if isinstance(main_pin, tuple) and evidence else None
     # 1) Destroy the salt/header page of each encrypted DB, then its sidecars. Head-only
