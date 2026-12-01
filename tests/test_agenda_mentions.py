@@ -137,7 +137,7 @@ def test_undo_restores_the_status_the_mention_had():
         "const _agMentions = { date: '2025-03-14', rows: [], prev: {}, changed: false, gen: 1, busy: new Set() };\n"
         "const _AG_STATUS_ROUTE = { confirmed: 'confirm', rejected: 'reject', candidate: 'reset' };\n"
     )
-    out = subprocess.run(["node", "-e", _NODE.replace("SRC", consts + src)], capture_output=True, text=True, timeout=60, check=True)
+    out = subprocess.run(["node", "-e", _NODE.replace("SRC", consts + src)], capture_output=True, text=True, encoding="utf-8", timeout=60, check=True)
     got = json.loads(out.stdout.strip().splitlines()[-1])
     assert got["calls"] == [
         "/api/article-dates/7/reject", "/api/article-dates/7/reset",

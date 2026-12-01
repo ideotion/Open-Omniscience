@@ -126,7 +126,7 @@ def test_the_hover_runs_as_real_code_under_node():
     out = subprocess.run(
         ["node", str(ROOT / "tests" / "located_address_data_date_row291_node_test.js")],
         capture_output=True,
-        text=True,
+        text=True, encoding="utf-8",
         timeout=60,
         check=False,
     )

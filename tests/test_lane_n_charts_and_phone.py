@@ -42,7 +42,7 @@ def test_x_labels_sit_on_the_unit_they_name():
     js = read_static("app-markets.js")
     assert "const ms = _msTickSnap(t0 + (t1 - t0) * g / nTicks, Math.max(t1 - t0, 1));" in function_body(js, "ooChart")
     r = subprocess.run(["node", str(ROOT / "tests" / "chart_tick_snap_node_test.js")],
-                       capture_output=True, text=True, timeout=60)
+                       capture_output=True, text=True, encoding="utf-8", timeout=60)
     assert r.returncode == 0, r.stdout + r.stderr
 
 

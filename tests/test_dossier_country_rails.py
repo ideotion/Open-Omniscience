@@ -256,7 +256,7 @@ def test_the_country_rails_render_through_the_real_renderer():
 
     proc = subprocess.run(
         ["node", str(Path(__file__).resolve().parent / "dossier_country_node_test.js")],
-        capture_output=True, text=True, check=False,
+        capture_output=True, text=True, encoding="utf-8", check=False,
     )
     assert proc.returncode == 0, proc.stdout + proc.stderr
     assert "all checks passed" in proc.stdout

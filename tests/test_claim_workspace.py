@@ -382,7 +382,7 @@ def test_the_renderers_hold_their_refusals_in_node():
     if shutil.which("node") is None:
         pytest.skip("node is not installed")
     res = subprocess.run(["node", str(_ROOT / "tests" / "claim_workspace_node_test.js")],
-                         capture_output=True, text=True, timeout=120)
+                         capture_output=True, text=True, encoding="utf-8", timeout=120)
     assert res.returncode == 0, res.stdout + res.stderr
 
 

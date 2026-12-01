@@ -52,7 +52,7 @@ def test_the_law_table_badges_it_as_a_warning_with_its_own_words():
         + "\nconsole.log(lawVerdictBadge({verdict: 'robots_unread', last_status: 'fetch error: robots.txt for h could not be determined (unreachable); refusing to fetch'}));"
         + "\nconsole.log(lawVerdictBadge({verdict: 'robots_blocked', last_status: 'fetch error: robots.txt disallows h'}));"
     )
-    out = subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True).stdout.splitlines()  # noqa: S607
+    out = subprocess.run(["node", "-e", script], capture_output=True, text=True, encoding="utf-8", check=True).stdout.splitlines()  # noqa: S607
     assert 'class="pill warn"' in out[0] and ">robots.txt not readable<" in out[0]
     assert "could not be determined (unreachable)" in out[0], "the stored reason stays on hover"
     # Row 283: the site's own rule is named as such, never "robots-blocked" shorthand or a failure.

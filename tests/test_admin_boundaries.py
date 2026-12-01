@@ -302,7 +302,7 @@ def test_ranked_table_and_region_choropleth_node_suite():
     """The table is never capped and an unmeasured region is a gap: run as real code in node."""
     proc = subprocess.run(
         ["node", str(_ROOT / "tests" / "oomap_ranked_table_node_test.js")],
-        capture_output=True, text=True, check=False,
+        capture_output=True, text=True, encoding="utf-8", check=False,
     )
     assert proc.returncode == 0, proc.stdout + proc.stderr
     assert "all assertions passed" in proc.stdout
@@ -313,7 +313,7 @@ def test_borders_follow_the_view_node_suite():
     counts against the vertex budget (browser walk 2026-09-30): run as real code in node."""
     proc = subprocess.run(
         ["node", str(_ROOT / "tests" / "oomap_lod_node_test.js")],
-        capture_output=True, text=True, check=False,
+        capture_output=True, text=True, encoding="utf-8", check=False,
     )
     assert proc.returncode == 0, proc.stdout + proc.stderr
     assert "all assertions passed" in proc.stdout
@@ -423,7 +423,7 @@ def test_osm_convention_node_suite():
     """The default opens on OSM's convention only with the file; nothing is picked."""
     proc = subprocess.run(
         ["node", str(_ROOT / "tests" / "oomap_osm_convention_node_test.js")],
-        capture_output=True, text=True, check=False,
+        capture_output=True, text=True, encoding="utf-8", check=False,
     )
     assert proc.returncode == 0, proc.stdout + proc.stderr
     assert "all assertions passed" in proc.stdout

@@ -23,7 +23,7 @@ _LOCALES = sorted((_ROOT / "src" / "static" / "locales").glob("*.json"))
 
 def test_the_renderer_behaves():
     proc = subprocess.run(
-        ["node", str(_ROOT / "tests" / "ai_coordinator_state_node_test.js")], capture_output=True, text=True, check=False
+        ["node", str(_ROOT / "tests" / "ai_coordinator_state_node_test.js")], capture_output=True, text=True, encoding="utf-8", check=False
     )
     assert proc.returncode == 0, proc.stdout + proc.stderr
     assert "all checks passed" in proc.stdout

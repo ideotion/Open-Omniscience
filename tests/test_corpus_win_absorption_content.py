@@ -123,7 +123,7 @@ def test_the_catalogue_cell_is_executed_not_only_grepped():
     assert "_anSourceCatalogHtml" in js
     proc = subprocess.run(
         ["node", str(Path(__file__).resolve().parent / "an_source_catalog_node_test.js")],
-        capture_output=True, text=True,
+        capture_output=True, text=True, encoding="utf-8",
     )
     assert proc.returncode == 0, proc.stdout + proc.stderr
     assert "all assertions passed" in proc.stdout

@@ -36,7 +36,7 @@ def _markets() -> str:
 def test_stacked_series_node_suite() -> None:
     proc = subprocess.run(
         ["node", str(_ROOT / "tests" / "stacked_series_node_test.js")],
-        capture_output=True, text=True, check=False,
+        capture_output=True, text=True, encoding="utf-8", check=False,
     )
     assert proc.returncode == 0, proc.stdout + proc.stderr
     assert "all assertions passed" in proc.stdout
@@ -45,7 +45,7 @@ def test_stacked_series_node_suite() -> None:
 def test_term_bars_hover_node_suite() -> None:
     proc = subprocess.run(
         ["node", str(_ROOT / "tests" / "term_bars_hover_node_test.js")],
-        capture_output=True, text=True, check=False,
+        capture_output=True, text=True, encoding="utf-8", check=False,
     )
     assert proc.returncode == 0, proc.stdout + proc.stderr
     assert "all assertions passed" in proc.stdout

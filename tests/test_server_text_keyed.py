@@ -192,7 +192,7 @@ def test_said_builds_the_english_from_its_frame():
 @pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
 def test_the_page_helpers_run():
     proc = subprocess.run(["node", str(ROOT / "tests" / "server_text_node_test.js")],
-                          capture_output=True, text=True, timeout=60)
+                          capture_output=True, text=True, encoding="utf-8", timeout=60)
     assert proc.returncode == 0, proc.stdout + proc.stderr
     assert "all checks passed" in proc.stdout
 

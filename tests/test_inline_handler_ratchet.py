@@ -221,7 +221,7 @@ def test_the_dispatcher_loads_before_the_app_and_is_cached_offline():
 def test_the_dispatcher_runs_as_real_code():
     proc = subprocess.run(
         ["node", str(ROOT / "tests" / "oo_on_node_test.js")],
-        capture_output=True, text=True, timeout=60, check=False,
+        capture_output=True, text=True, encoding="utf-8", timeout=60, check=False,
     )
     assert proc.returncode == 0, proc.stdout + proc.stderr
     assert "oo_on_node_test.js: OK" in proc.stdout

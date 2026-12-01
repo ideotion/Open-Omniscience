@@ -286,7 +286,7 @@ def test_library_change_node_suite() -> None:
     import subprocess
 
     proc = subprocess.run(
-        ["node", str(_ROOT / "tests" / "library_change_node_test.js")], capture_output=True, text=True, timeout=120,
+        ["node", str(_ROOT / "tests" / "library_change_node_test.js")], capture_output=True, text=True, encoding="utf-8", timeout=120,
     )
     assert proc.returncode == 0, proc.stdout + proc.stderr
     assert "passed" in proc.stdout

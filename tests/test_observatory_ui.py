@@ -69,7 +69,7 @@ def test_oosky_node_suite_runs() -> None:
     """
     proc = subprocess.run(
         ["node", str(_ROOT / "tests" / "oosky_node_test.js")],
-        capture_output=True, text=True, cwd=str(_ROOT), check=False,
+        capture_output=True, text=True, encoding="utf-8", cwd=str(_ROOT), check=False,
     )
     assert proc.returncode == 0, f"oosky_node_test.js failed:\n{proc.stdout}\n{proc.stderr}"
     assert "ooSky checks passed" in proc.stdout

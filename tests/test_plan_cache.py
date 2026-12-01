@@ -264,7 +264,7 @@ def test_the_preview_label_runs_as_real_code_under_node_in_both_uis():
     root = Path(__file__).resolve().parent.parent
     proc = subprocess.run(
         ["node", str(root / "tests" / "plan_preview_node_test.js")],
-        capture_output=True, text=True, check=False,
+        capture_output=True, text=True, encoding="utf-8", check=False,
     )
     assert proc.returncode == 0, proc.stdout + proc.stderr
     assert "all checks ok" in proc.stdout

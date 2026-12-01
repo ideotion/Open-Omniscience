@@ -99,7 +99,7 @@ def test_the_json_form_survives_the_real_parser() -> None:
     result = subprocess.run(  # noqa: S603
         ["node", str(_ROOT / "tests" / "oo_on_arg_escape_node_test.js")],  # noqa: S607
         capture_output=True,
-        text=True,
+        text=True, encoding="utf-8",
         timeout=60,
         check=False,
     )

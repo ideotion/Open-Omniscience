@@ -742,7 +742,7 @@ def test_every_new_string_is_keyed_in_all_twelve_locales():
 
 def test_release_run_panel_node_suite() -> None:
     proc = subprocess.run(["node", str(_ROOT / "tests" / "release_run_panel_node_test.js")],
-                          capture_output=True, text=True, cwd=_ROOT, timeout=60)
+                          capture_output=True, text=True, encoding="utf-8", cwd=_ROOT, timeout=60)
     assert proc.returncode == 0, proc.stdout + proc.stderr
     assert "7 checks passed" in proc.stdout
 
