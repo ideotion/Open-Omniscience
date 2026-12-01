@@ -65,7 +65,7 @@ def test_a_clean_store_reads_in_step(db):
     r = integrity.corpus_integrity(db)
     assert r["fts"]["out_of_step"] == 0, r["fts"]
     assert r["fts_index_out_of_step"] is False
-    assert r["fts_index_out_of_step_reason"].startswith("in step")
+    assert r["fts_index_out_of_step_reason"] == "in_step"
     assert r["drift"] is False and r["verdict"] == "no drift"
 
 
@@ -76,8 +76,7 @@ def test_a_planted_orphan_sets_the_index_verdict_and_leaves_drift_alone(db):
     r = integrity.corpus_integrity(db)
     assert r["fts"]["out_of_step"] == -1, r["fts"]
     assert r["fts_index_out_of_step"] is True
-    reason = r["fts_index_out_of_step_reason"]
-    assert "1 document(s) whose article is gone" in reason and reason.endswith("a search re-index rebuilds it")
+    assert r["fts_index_out_of_step_reason"] == "orphan_entries"
     assert _drift_part(r) == before and "fts_index_out_of_step" not in r["drift_found_in"]
 
 
@@ -89,7 +88,7 @@ def test_an_article_missing_from_the_index_sets_the_index_verdict(db):
     r = integrity.corpus_integrity(db)
     assert r["fts"]["out_of_step"] == 1, r["fts"]
     assert r["fts_index_out_of_step"] is True
-    assert "1 article(s) are missing from the search index" in r["fts_index_out_of_step_reason"]
+    assert r["fts_index_out_of_step_reason"] == "missing_articles"
     assert r["drift"] is False
 
 
@@ -100,7 +99,7 @@ def test_a_store_without_a_search_index_has_nothing_to_compare(tmp_path):
         r = integrity.corpus_integrity(s)
         assert r["fts"]["present"] is False and r["fts"]["out_of_step"] is None
         assert r["fts_index_out_of_step"] is False
-        assert r["fts_index_out_of_step_reason"] == "no search index: nothing to compare"
+        assert r["fts_index_out_of_step_reason"] == "no_index"
     finally:
         s.close()
 
@@ -118,22 +117,22 @@ def test_a_failed_count_reads_could_not_check_and_drift_is_unchanged(db, monkeyp
     r = integrity.corpus_integrity(db)
     assert r["fts"]["out_of_step"] is None
     assert r["fts_index_out_of_step"] is None
-    assert r["fts_index_out_of_step_reason"].startswith("could not check")
+    assert r["fts_index_out_of_step_reason"] == "counts_unread"
     assert _drift_part(r) == before
 
 
 def test_an_index_without_a_document_count_reads_could_not_check(db):
     out = integrity._fts_out_of_step(db, {"present": True, "indexed_status": "unprobeable"})
     assert out == {"out_of_step": None, "verdict": None,
-                   "reason": "could not check: the search index has no document count"}
+                   "reason": "no_document_count"}
 
 
 def test_presence_unknown_reads_could_not_check_with_its_own_reason(db):
     out = integrity._fts_out_of_step(db, {"present": None})
-    assert out["verdict"] is None and out["reason"] == "could not check: whether a search index exists could not be read"
+    assert out["verdict"] is None and out["reason"] == "index_presence_unread"
 
 
 def test_matching_counts_beside_an_unhealthy_index_do_not_say_in_step(db):
     out = integrity._fts_out_of_step(db, {"present": True, "indexed_status": "ok", "healthy": False})
     assert out["out_of_step"] == 0 and out["verdict"] is False
-    assert out["reason"].startswith("counts match, but the index is reported unhealthy")
+    assert out["reason"] == "counts_match_index_unhealthy"

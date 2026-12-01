@@ -503,33 +503,35 @@ def _fts_out_of_step(session: Session, fts: dict[str, Any]) -> dict[str, Any]:
     Returns the count for the ``fts`` block (``out_of_step``) and the separate verdict ``fts_index_out_of_step``: True (out
     of step), False (in step, or no index at all: nothing to compare) or None ("could not check", R798: no population
     table, or the count failed or ran out of time). The drift verdict never reads it (the 11-13 reasons: drift routes to
-    reconcile/prune, keeps its meaning across collected bundles, and a slow count must not downgrade it)."""
+    reconcile/prune, keeps its meaning across collected bundles, and a slow count must not downgrade it).
+
+    ``reason`` is a fixed code, never a sentence (the report is read in any language; row 206): ``no_index`` (nothing to
+    compare), ``index_presence_unread``, ``no_document_count``, ``counts_unread`` (the three "could not check"),
+    ``in_step``, ``counts_match_index_unhealthy`` (equal counts beside an unhealthy probe: read ``fts.healthy``),
+    ``orphan_entries`` (the index holds documents whose article is gone) and ``missing_articles`` (articles the index
+    misses); for the last two ``out_of_step`` is the signed count. A search re-index rebuilds an index out of step."""
     from src.database.maintenance import statement_deadline
 
     if fts.get("present") is False:
-        return {"out_of_step": None, "verdict": False, "reason": "no search index: nothing to compare"}
+        return {"out_of_step": None, "verdict": False, "reason": "no_index"}
     if fts.get("present") is None:
-        return {"out_of_step": None, "verdict": None, "reason": "could not check: whether a search index exists could not be read"}
+        return {"out_of_step": None, "verdict": None, "reason": "index_presence_unread"}
     if fts.get("indexed_status") == "unprobeable":
-        return {"out_of_step": None, "verdict": None, "reason": "could not check: the search index has no document count"}
+        return {"out_of_step": None, "verdict": None, "reason": "no_document_count"}
     try:
         with statement_deadline(session, seconds=15):
             arts, docs = session.execute(
                 text("SELECT (SELECT count(1) FROM articles), (SELECT count(*) FROM article_fts_docsize)")
             ).one()
     except Exception:  # noqa: BLE001 - a slow or failed count is "could not check", never "in step"
-        return {"out_of_step": None, "verdict": None, "reason": "could not check: the counts could not be read (timed out or failed)"}
+        return {"out_of_step": None, "verdict": None, "reason": "counts_unread"}
     n = int(arts or 0) - int(docs or 0)
     if n == 0:
         # Equal counts say nothing about damage inside the index: next to an unhealthy probe, say only that they match.
         if fts.get("healthy") is False:
-            return {"out_of_step": 0, "verdict": False,
-                    "reason": "counts match, but the index is reported unhealthy (read fts.healthy); a search re-index rebuilds it"}
-        return {"out_of_step": 0, "verdict": False, "reason": "in step: the search index holds one document per article"}
-    what = (f"the search index holds {-n} document(s) whose article is gone" if n < 0
-            else f"{n} article(s) are missing from the search index")
-    return {"out_of_step": n, "verdict": True,
-            "reason": f"out of step: {what} (damage, or a write that bypassed the index); a search re-index rebuilds it"}
+            return {"out_of_step": 0, "verdict": False, "reason": "counts_match_index_unhealthy"}
+        return {"out_of_step": 0, "verdict": False, "reason": "in_step"}
+    return {"out_of_step": n, "verdict": True, "reason": "orphan_entries" if n < 0 else "missing_articles"}
 
 
 def _verdict(report: dict[str, Any]) -> tuple[bool | None, list[str], list[str]]:
