@@ -74,3 +74,34 @@ def test_the_pinned_store_keeps_the_encrypted_path(tmp_path, monkeypatch):
     monkeypatch.setattr(crypto_erase, "_resolve", lambda d: {**real_resolve(d), "main_db": main})
     report = crypto_erase.quick_crypto_erase(confirm=True, data_dir=data)
     assert report["corpus_encryption"] == "encrypted" and report["encrypted_corpus"] is True, report["corpus_encryption"]
+
+
+@pytest.mark.skipif(os.name != "posix", reason="renames over the store's name while the erase runs, and reads the body back")
+def test_a_plaintext_store_renamed_over_the_name_after_page_one_is_overwritten_in_full(tmp_path, monkeypatch):
+    """Both security reads of row 602: the window between the pinned page-1 write (pass 1) and pass 3's head write, which the -wal's
+    whole rewrite makes long. A plaintext file renamed in there is never given only its head, and the state is not established."""
+    data = tmp_path / "d"
+    data.mkdir()
+    main = data / crypto_erase._MAIN_DB
+    main.write_bytes(os.urandom(8192))
+    swap = tmp_path / "plain.db"
+    _plaintext_store(swap)
+    keep = os.open(swap, os.O_RDONLY)
+    monkeypatch.setattr(connect, "opened_with_key", lambda ident: True)
+    real_resolve = crypto_erase._resolve
+    monkeypatch.setattr(crypto_erase, "_resolve", lambda d: {**real_resolve(d), "main_db": main})
+    real_logs = crypto_erase._corpus_logs
+
+    def logs_then_rename(*a, **k):
+        os.replace(swap, main)  # after pass 1's pinned write, before pass 3
+        return real_logs(*a, **k)
+
+    monkeypatch.setattr(crypto_erase, "_corpus_logs", logs_then_rename)
+    try:
+        report = crypto_erase.quick_crypto_erase(confirm=True, data_dir=data)
+        body = os.pread(keep, 1 << 20, 0)
+    finally:
+        os.close(keep)
+    assert report["corpus_encryption"] != "encrypted" and report["encrypted_corpus"] is not True, report["corpus_encryption"]
+    assert b"SECRET-PLAINTEXT-MARKER" not in body, "the swapped-in plaintext body was left with only its first page destroyed"
+    assert not main.exists()
