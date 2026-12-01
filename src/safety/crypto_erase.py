@@ -3912,7 +3912,8 @@ def _quick_crypto_erase(*, data_dir: Path | None, generation: int, missed: list[
     # R819 (1), delta security read (row 396): disposing the app's own pool forgets every keyed read, so the evidence is taken
     # first, and a descriptor is kept on that very file (with this wipe's, never closed here: R789) so its inode cannot pass to
     # another file before the pin below is read.
-    keyed_before = _keyed_evidence_kept(paths.get("main_db"), generation) if close_own_pool and not drive_absent else None
+    keyed_asked = close_own_pool and not drive_absent   # row 598: whether the answer below is the only one the verdict may use
+    keyed_before = _keyed_evidence_kept(paths.get("main_db"), generation) if keyed_asked else None
     own_open = _close_own_pool() if close_own_pool else 0  # R805 (a): after the latch, so no new connection opens on the store
     links: dict[str, set] = {"keyed": set(), "left": set(), "refused": set(), "key": set()}
     _LINK_NOTES.set(links)  # R839/R840: put back by quick_crypto_erase when the erase ends
@@ -4033,8 +4034,13 @@ def _quick_crypto_erase(*, data_dir: Path | None, generation: int, missed: list[
     # and takes the plaintext path (R815 (3)'s note, fast destruction, unlink, then the body rewrite).
     main_db: Path | None = paths["main_db"]
     main_pin = _pin_file(_real(main_db)) if main_db is not None and not (drive_absent and _under(_real(main_db), base)) else None
-    encrypted: bool | None = True if isinstance(main_pin, tuple) and (opened_with_key(main_pin[:2])
-                                                                      or keyed_before == main_pin[:2]) else None
+    # Row 598 (R891): the verdict rests only on evidence that predates the erase's own actions. Where _keyed_evidence_kept was
+    # asked, it has since kept the erase's OWN descriptor on this very file, and that descriptor would answer opened_with_key's
+    # "a descriptor is held" test: a stale keyed identity on a reused inode would then read as "encrypted" and skip the body
+    # rewrite. So its answer, taken before any descriptor of the erase's, is the only one asked; opened_with_key is asked here
+    # only when it was not (the panic wipe, whose pool is still open and whose erase holds nothing on the store by now).
+    evidence = isinstance(main_pin, tuple) and (keyed_before == main_pin[:2] if keyed_asked else opened_with_key(main_pin[:2]))
+    encrypted: bool | None = True if isinstance(main_pin, tuple) and evidence else None
     # 1) Destroy the salt/header page of each encrypted DB, then its sidecars. Head-only
     #    on the main file = instant even for a 100 GB corpus; the salt is what matters.
     # The lane files join this loop rather than falling through to step 6: each is an
