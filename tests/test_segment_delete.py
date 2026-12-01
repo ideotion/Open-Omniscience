@@ -199,7 +199,7 @@ def test_a_segment_lost_midway_leaves_the_delete_pending_and_it_finishes_exactly
     finally:
         w.close()
     monkeypatch.setattr(segment_delete, "_delete_in_segment", real)
-    assert segment_delete.finish_pending(session) == {"finished": 1, "pending": 0, "other_copy": 0, "put_back": 0}
+    assert segment_delete.finish_pending(session) == {"finished": 1, "pending": 0, "other_copy": 0, "put_back": 0, "dismissed": 0}
     assert _rows(data, 2, 7) == (0, 0) and shared.execute("SELECT COUNT(*) FROM sources WHERE id = 7").fetchone()[0] == 0
     assert _counters(shared) == {3: (4, 2), 4: (0, 0), 5: (2, 1)}, "the same end state as a delete that never stopped"
     assert segment_delete.pending_deletions(session) == {}
@@ -212,7 +212,7 @@ def test_an_intent_from_another_copy_of_the_corpus_is_never_acted_on_without_a_p
     shared.execute("INSERT INTO derived_meta (key, value, updated_at) VALUES (?, ?, '2026-11-28 00:00:00')",
                    (segment_delete.INTENT_PREFIX + "7", json.dumps(rec)))
     seg1 = _seg_file(data, 1).read_bytes()
-    assert segment_delete.finish_pending(session) == {"finished": 0, "pending": 0, "other_copy": 1, "put_back": 0}
+    assert segment_delete.finish_pending(session) == {"finished": 0, "pending": 0, "other_copy": 1, "put_back": 0, "dismissed": 0}
     assert _seg_file(data, 1).read_bytes() == seg1 and _rows(data, 1, 7) == (3, 3)
     assert segment_delete.pending_deletions(session)[7].reason == "other_copy"
     with pytest.raises(segment_delete.SourceDeletePending):

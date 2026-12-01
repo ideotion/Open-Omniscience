@@ -12,6 +12,7 @@ one.
 
 from __future__ import annotations
 
+import gc
 from datetime import UTC, datetime
 
 import pytest
@@ -70,6 +71,11 @@ def corpus(tmp_path):
             counts.append(statement)
 
     event.listen(engine, "before_cursor_execute", _count)
+    # Row 559: a connection left unclosed (an earlier test's, or this setup's) is given back to its pool when the garbage
+    # collector reaches it, and one that wrote moves the process-wide write count then. On macOS that collection landed inside
+    # a test's first call (traced: ``_on_checkin`` < ``_finalize_fairy``), so its second call rightly counted again. Collect it
+    # before the test starts.
+    gc.collect()
     yield engine, Session, counts
     event.remove(engine, "before_cursor_execute", _count)
     engine.dispose()

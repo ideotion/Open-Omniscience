@@ -716,6 +716,9 @@ _UNAUDITED_OPENERS = {
     ("wrapped", "src/database/connect.py"): (5, "connect(), attach(), snapshot_to_plaintext, reencrypt_plain_to, "
         "copy_at_current_settings"),
     ("wrapped", "src/database/read_only_uri.py"): (1, "open_plain_read_only"),
+    ("attach", "src/database/segment_open.py"): (1, "rewrite_segment's ATTACH of its own new .rw- file (R871/R872), wrapped in "
+        "sqlite_opening; the key is a bound parameter"),
+    ("wrapped", "src/database/segment_open.py"): (1, "that ATTACH"),
     ("wrapped", "src/backup/lane_merge.py"): (2, "the two ATTACHes"),
     ("wrapped", "src/backup/staged_key.py"): (7, "every open and ATTACH of an import's staged copy, and the lock probe "
         "of a failed seal (R789)"),

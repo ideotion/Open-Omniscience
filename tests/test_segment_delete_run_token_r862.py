@@ -93,7 +93,7 @@ def test_a_copy_from_an_earlier_run_put_back_in_place_waits_for_a_person(data, s
         assert segment_delete.read_intent(s, 7) == rec
         assert at_rest_state.pending_delete_names(_main(data), rec["nonce"]), "(c) still holds: only (e) can tell"
         assert segment_delete.pending_deletions(s)[7].reason == "put_back"
-        assert segment_delete.finish_pending(s) == {"finished": 0, "pending": 0, "other_copy": 0, "put_back": 1}
+        assert segment_delete.finish_pending(s) == {"finished": 0, "pending": 0, "other_copy": 0, "put_back": 1, "dismissed": 0}
         assert segment_delete.refresh_run_token(s) is False, "a refresh never makes a put-back file's delete look current"
         assert segment_delete.pending_deletions(s)[7].reason == "put_back"
         assert _seg_file(data, 1).read_bytes() == seg1 and _seg_file(data, 2).read_bytes() == seg2

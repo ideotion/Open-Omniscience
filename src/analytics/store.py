@@ -3983,6 +3983,18 @@ def counter_envelope(session: Session, *, window_hours: int | None = None, now=N
     from src.database.models import DerivedMeta
 
     r101_owed = session.get(DerivedMeta, R101_PENDING_KEY)
+    # R856 (4): an open source delete whose stored shifts cannot be read: its segment rows' share of the counters cannot be
+    # taken off at query time, so the counters may still count them until the delete finishes.
+    from src.analytics.quarantine_scope import any_deleting, deleting_shifts_unreadable
+
+    if r101_owed is None and any_deleting(session) and deleting_shifts_unreadable(session):
+        return Envelope.estimated(
+            n,
+            as_of=now_iso(),
+            method=method + "; a source deletion is pending and its segment share could not be read: these counters may "
+            "still count that source's articles until the deletion finishes",
+            n=n,
+        )
     if r101_owed is not None:
         return Envelope.estimated(
             n,

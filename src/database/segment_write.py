@@ -55,6 +55,7 @@ from src.database.segment_open import (
     create_bulk_segment,
     create_segment,
     require_writes,
+    write_section,
 )
 from src.database.segment_schema import SEGMENT_TABLES, SHARED_REFERENCES
 from src.database.segments import (
@@ -351,7 +352,7 @@ class SegmentWriter:
         # Stage 4b: under the app's write gate (reentrant: a caller already holding it keeps its hold), the same gate a
         # source delete and the keyword prune hold, so the shared-file checks below (the rows' shared references and
         # the sources being deleted) cannot change between this transaction's check and its commit.
-        with write_lock(), self._lock:
+        with write_lock(), write_section(), self._lock:
             try:
                 self._owner = me
                 require_writes()
@@ -448,7 +449,10 @@ def _settle(shared_con: Any, key: str | None) -> list[Segment]:
             claimed = _claimed_elsewhere()
         if claimed.reserving or s.seg_no in claimed.seg_nos:
             continue
-        _on_shared(reconcile_one, shared_con, s, _identity_on_disk(by_name.get(s.file_name), key))
+        seen = _identity_on_disk(by_name.get(s.file_name), key)
+        if seen is _UNDECIDED:
+            continue  # the file could not be looked at just now (busy, held, locked): the next settle decides, never this one
+        _on_shared(reconcile_one, shared_con, s, seen)
     segs = _on_shared(registry, shared_con)
     opens = sorted((s for s in segs if not s.implicit and s.seg_no >= 1 and s.state == "open"), key=lambda s: s.seg_no)
     for s in opens[:-1]:
@@ -456,13 +460,23 @@ def _settle(shared_con: Any, key: str | None) -> list[Segment]:
     return _on_shared(registry, shared_con) if len(opens) > 1 else segs
 
 
-def _identity_on_disk(seg: Segment | None, key: str | None) -> tuple[int, int, int] | None:
-    """The identity ``seg``'s file records, read by the checked opener, or None when it proves nothing."""
+#: What :func:`_identity_on_disk` answers for a file it could not look at for a passing reason: never taken as "proves
+#: nothing", so a complete segment whose row a crash left reserved is never abandoned because it was busy at that moment.
+_UNDECIDED: Any = object()
+_PASSING = frozenset({"files_busy", "in_use", "locked"})
+
+
+def _identity_on_disk(seg: Segment | None, key: str | None) -> Any:
+    """The identity ``seg``'s file records, read by the checked opener; None when it proves nothing; :data:`_UNDECIDED`
+    when the file could not be looked at for a passing reason (R871: a restore or an encrypt holds the files, another
+    program holds a lock, the corpus is locked)."""
     if seg is None:
         return None
     try:
         con = segment_open.open_segment(seg, key=key)
-    except (SegmentUnavailable, SegmentError):
+    except SegmentUnavailable as exc:
+        return _UNDECIDED if exc.reason in _PASSING else None
+    except SegmentError:
         return None
     try:
         return segment_identity(con)
@@ -698,11 +712,14 @@ class BulkLoad:
     def transaction(self) -> Iterator[SegmentTransaction]:
         """One write transaction on the segment being loaded (BEGIN IMMEDIATE): ``add_articles`` takes ids from the
         segment's range and raises :class:`SegmentFull` when it cannot hold them; ``add_rows`` writes the other per-article
-        tables. An error before the commit rolls this transaction back and keeps the load usable."""
+        tables. An error before the commit rolls this transaction back and keeps the load usable. Runs inside
+        ``segment_open.write_section`` (R871: never under a backup's read)."""
         require_writes()
         if not self._lock.acquire(blocking=False):
             raise WriterBusy("a transaction is already open on this bulk load")
+        section = contextlib.ExitStack()
         try:
+            section.enter_context(write_section())
             if self._done:
                 raise SegmentError("this bulk load is sealed or abandoned")
             con = self._con
@@ -719,6 +736,7 @@ class BulkLoad:
                 raise
             self._next = tx.next_id
         finally:
+            section.close()
             self._lock.release()
 
     def seal(self) -> Segment:
@@ -731,7 +749,9 @@ class BulkLoad:
         require_writes()
         if not self._lock.acquire(blocking=False):
             raise WriterBusy("the bulk load is sealed outside its own transaction")
+        section = contextlib.ExitStack()
         try:
+            section.enter_context(write_section())  # R871: never under a backup's read
             if self._done:
                 raise SegmentError("this bulk load is sealed or abandoned")
             con = self._con
@@ -761,10 +781,13 @@ class BulkLoad:
                 _on_shared(record_generation, self._shared, self._r.seg_no, 1)
                 _on_shared(mark_sealed, self._shared, self._r)
             except BaseException:
+                section.close()  # before the registry lock: a write section never holds it (R871 lock order)
                 self._give_up()
                 raise
+            section.close()
             self._finish()
         finally:
+            section.close()
             self._lock.release()
         return next(s for s in _on_shared(registry, self._shared) if s.seg_no == self._r.seg_no)
 

@@ -2340,7 +2340,15 @@ def _coverage_slice_signature(session) -> str:
         p = session.execute(select(func.count()).select_from(pending_ids_select().subquery())).scalar() or 0
     except Exception:  # noqa: BLE001 - a store without the queue has nothing queued
         p = 0
-    return f"{int(q)}:{int(p)}"
+    # R856 (4): the articles of a source whose delete is open leave the slice too. Appended only when there are any, so a
+    # corpus with no delete open keeps the signature it had and no map is rebuilt for this change.
+    try:
+        from src.analytics.quarantine_scope import deleting_ids_select
+
+        d = session.execute(select(func.count()).select_from(deleting_ids_select().subquery())).scalar() or 0
+    except Exception:  # noqa: BLE001 - a store without the table has no delete open
+        d = 0
+    return f"{int(q)}:{int(p)}" + (f":{int(d)}" if d else "")
 
 
 def build_source_coverage(con, session) -> dict:
