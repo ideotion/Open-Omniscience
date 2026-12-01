@@ -1035,7 +1035,8 @@ def _open_and_unlink_plain_at(db: Path, pin: tuple[int, int, int, int, str] | st
             name = db.name + suffix
             kind = "head" if suffix == "" else ("shm" if suffix == "-shm" else "whole")
             try:
-                fd = os.open(name, os.O_RDWR | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOCTTY", 0),
+                fd = os.open(name, os.O_RDWR | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOCTTY", 0)
+                             | getattr(os, "O_BINARY", 0),
                              dir_fd=dfd)
             except FileNotFoundError:
                 if suffix == "":
@@ -1513,7 +1514,8 @@ def _hold(path: Path, *, whole: bool, generation: int = 0, kind: str | None = No
     if os.name != "posix":
         return False
     try:
-        fd = os.open(path, os.O_RDWR | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOCTTY", 0))
+        fd = os.open(path, os.O_RDWR | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOCTTY", 0)
+                     | getattr(os, "O_BINARY", 0))
     except FileNotFoundError:
         return None
     except OSError:
@@ -2507,7 +2509,8 @@ def _corpus_open(base: Path, generation: int, named_by: list[bytes] | None = Non
             out["left"] += 1  # a link, a device, a FIFO at a segment's name: never opened (security reads, row 402), never written
             continue
         try:
-            fd = os.open(name, os.O_RDWR | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOCTTY", 0),
+            fd = os.open(name, os.O_RDWR | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOCTTY", 0)
+                             | getattr(os, "O_BINARY", 0),
                          dir_fd=dfd)
         except FileNotFoundError:
             continue
@@ -2610,7 +2613,8 @@ def _leftover_open(out: dict, dfd: int, generation: int, names: list[str], named
             out["left"] += 1  # a link, a device, a FIFO at a leftover's name: never opened, never written
             continue
         try:
-            fd = os.open(name, os.O_RDWR | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOCTTY", 0),
+            fd = os.open(name, os.O_RDWR | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOCTTY", 0)
+                             | getattr(os, "O_BINARY", 0),
                          dir_fd=dfd)
         except FileNotFoundError:
             continue
@@ -2702,7 +2706,8 @@ def _recovery_open(out: dict, dfd: int, generation: int, named: set[str] | None)
             out["left"] += 1  # a link, a device, a FIFO at a copy's name: never opened, never written
             continue
         try:
-            fd = os.open(name, os.O_RDWR | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOCTTY", 0),
+            fd = os.open(name, os.O_RDWR | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOCTTY", 0)
+                             | getattr(os, "O_BINARY", 0),
                          dir_fd=rfd)
         except FileNotFoundError:
             continue
@@ -3817,7 +3822,8 @@ def _keyed_evidence_kept(main_db: Path | None, generation: int) -> tuple[int, in
     if os.name == "nt":
         return ident if keyed else None
     try:
-        fd = os.open(real, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOCTTY", 0))
+        fd = os.open(real, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOCTTY", 0)
+                     | getattr(os, "O_BINARY", 0))
     except OSError:
         return None
     # Kept whatever it is (a regular file this process's pool may hold: closing it would drop the pool's locks); never written.
