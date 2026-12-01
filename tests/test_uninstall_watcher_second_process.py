@@ -22,6 +22,7 @@ from pathlib import Path
 import pytest
 
 from src.database.connect import have_driver
+from tests._watcher_script import watcher_file
 from tests.js_source_helper import python_function_source
 from tests.test_crypto_erase_second_process import _KEY, _REPO, _line, _salt_in_held_files, _store
 
@@ -77,7 +78,7 @@ def _run_watcher(tmp_path: Path, data: Path) -> list[str]:
     dead.wait()
     log = tmp_path / "audit.log"
     plan = {"files": [], "venv": None, "app_folder": None, "wipe_data_dir": str(data), "audit_log": str(log)}
-    subprocess.run([sys.executable, "-c", _WATCHER_SRC, str(dead.pid)], input=(json.dumps(plan) + "\n").encode("ascii"), check=True, timeout=120)
+    subprocess.run([sys.executable, watcher_file(_WATCHER_SRC), str(dead.pid)], input=(json.dumps(plan) + "\n").encode("ascii"), check=True, timeout=120)
     return log.read_text(encoding="utf-8").splitlines()
 
 

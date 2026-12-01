@@ -12,6 +12,7 @@ from pathlib import Path
 
 import pytest
 
+from tests._watcher_script import watcher_file
 from tests.js_source_helper import function_source, read_static
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -350,7 +351,7 @@ def test_the_watcher_runs_to_its_log_on_an_older_system_python(tmp_path, python)
     home.mkdir()
     plan = {"files": [], "venv": None, "audit_log": str(tmp_path / "audit.log"), "app_folder": str(app),
             "wipe_data_dir": str(wiped), "keep_dirs": _keep(wiped, store)}
-    subprocess.run([python, "-I", "-c", _WATCHER_SRC, str(dead.pid)], input=(json.dumps(plan) + "\n").encode("ascii"), timeout=120, check=True,
+    subprocess.run([python, "-I", watcher_file(_WATCHER_SRC), str(dead.pid)], input=(json.dumps(plan) + "\n").encode("ascii"), timeout=120, check=True,
                    env={"PATH": os.environ.get("PATH", ""), "HOME": str(home)})
     text = (tmp_path / "audit.log").read_text(encoding="utf-8")
     assert "uninstall watcher done" in text, text
@@ -429,7 +430,7 @@ def test_a_secure_wipe_on_an_older_system_python_overwrites_the_keys(tmp_path, p
     home = tmp_path / "home"
     home.mkdir()
     plan = {"files": [], "venv": None, "audit_log": str(tmp_path / "audit.log"), **_secure_plan(tmp_path, data)}
-    subprocess.run([python, "-I", "-c", _WATCHER_SRC, str(dead.pid)], input=(json.dumps(plan) + "\n").encode("ascii"), timeout=120, check=True,
+    subprocess.run([python, "-I", watcher_file(_WATCHER_SRC), str(dead.pid)], input=(json.dumps(plan) + "\n").encode("ascii"), timeout=120, check=True,
                    env={"PATH": os.environ.get("PATH", ""), "HOME": str(home)})
     text = (tmp_path / "audit.log").read_text(encoding="utf-8")
     assert _overwritten(held, key) and not data.exists(), text

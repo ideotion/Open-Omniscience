@@ -37,6 +37,7 @@ from src.database.connect import (
     set_passphrase,
 )
 from src.safety import crypto_erase
+from tests._watcher_script import watcher_file
 from tests.os_scope import scope_os
 
 sqlcipher_only = pytest.mark.skipif(not have_driver(), reason="sqlcipher3 not installed")
@@ -451,7 +452,7 @@ def test_uninstall_watcher_embedded_crypto_erase(tmp_path):
     }
 
     subprocess.run(
-        [sys.executable, "-c", _WATCHER_SRC, str(dead.pid)], input=(json.dumps(plan) + "\n").encode("ascii"),
+        [sys.executable, watcher_file(_WATCHER_SRC), str(dead.pid)], input=(json.dumps(plan) + "\n").encode("ascii"),
         check=True,
         timeout=60,
     )
@@ -478,7 +479,7 @@ def test_uninstall_watcher_overwrites_the_whole_write_ahead_log(tmp_path):
     kept = _Kept(wal)
     plan = {"files": [], "venv": None, "app_folder": None, "wipe_data_dir": str(data), "audit_log": str(tmp_path / "a.log")}
 
-    subprocess.run([sys.executable, "-c", _WATCHER_SRC, str(dead.pid)], input=(json.dumps(plan) + "\n").encode("ascii"), check=True, timeout=60)
+    subprocess.run([sys.executable, watcher_file(_WATCHER_SRC), str(dead.pid)], input=(json.dumps(plan) + "\n").encode("ascii"), check=True, timeout=60)
 
     assert salt not in kept.read_bytes()
 
@@ -896,7 +897,7 @@ def _run_watcher(plan):
 
     dead = subprocess.Popen([sys.executable, "-c", "pass"])
     dead.wait()
-    subprocess.run([sys.executable, "-c", _WATCHER_SRC, str(dead.pid)], input=(json.dumps(plan) + "\n").encode("ascii"), check=True, timeout=60)
+    subprocess.run([sys.executable, watcher_file(_WATCHER_SRC), str(dead.pid)], input=(json.dumps(plan) + "\n").encode("ascii"), check=True, timeout=60)
 
 
 def test_the_watcher_keeps_a_lane_database_header_only(tmp_path):

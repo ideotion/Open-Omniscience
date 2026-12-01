@@ -12,6 +12,8 @@ from pathlib import Path
 
 import pytest
 
+from tests._watcher_script import watcher_file
+
 posix_only = pytest.mark.skipif(os.name != "posix", reason="folder handles (POSIX)")
 
 _NO_HANDLES = """
@@ -149,7 +151,7 @@ def test_python_3_9_and_3_10_walk_by_handle_and_the_watcher_reaches_its_log(tmp_
     home.mkdir()
     plan = {"audit_log": str(tmp_path / "audit.log"), "evidence_on_stdin": True, "wipe_data_dir": str(data),
             "base_idents": {str(data): _ident(data)}}
-    subprocess.run([python, "-I", "-c", _WATCHER_SRC, str(dead.pid)], input=(json.dumps(plan) + "\n").encode("ascii"), timeout=120, check=True,
+    subprocess.run([python, "-I", watcher_file(_WATCHER_SRC), str(dead.pid)], input=(json.dumps(plan) + "\n").encode("ascii"), timeout=120, check=True,
                    env={"PATH": os.environ.get("PATH", ""), "HOME": str(home)})
     text = (tmp_path / "audit.log").read_text(encoding="utf-8")
     assert "uninstall watcher done" in text and "went by path" not in text, text

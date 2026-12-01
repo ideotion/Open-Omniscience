@@ -12,6 +12,7 @@ import sys
 import pytest
 
 import src.safety.uninstall as U
+from tests._watcher_script import watcher_file
 
 
 def _fake_install(tmp_path, monkeypatch):
@@ -185,7 +186,7 @@ def test_watcher_wipes_columnar_store_override(tmp_path):
         "wipe_data_dir": str(data), "wipe_store_dir": str(store), "audit_log": str(audit),
     }
     dead = subprocess.Popen([sys.executable, "-c", "pass"]); dead.wait()
-    subprocess.run([sys.executable, "-c", U._WATCHER_SRC, str(dead.pid)], input=(json.dumps(payload) + "\n").encode("ascii"),
+    subprocess.run([sys.executable, watcher_file(U._WATCHER_SRC), str(dead.pid)], input=(json.dumps(payload) + "\n").encode("ascii"),
                    timeout=30, check=True)
     assert not data.exists()
     assert store.exists(), "an externally-configured store dir must not be rmtree'd wholesale"
@@ -229,7 +230,7 @@ def test_watcher_removes_exactly_the_planned_paths(tmp_path):
     }
     # a guaranteed-dead PID so the watcher's "wait for server exit" returns at once
     dead = subprocess.Popen([sys.executable, "-c", "pass"]); dead.wait()
-    subprocess.run([sys.executable, "-c", U._WATCHER_SRC, str(dead.pid)], input=(json.dumps(payload) + "\n").encode("ascii"),
+    subprocess.run([sys.executable, watcher_file(U._WATCHER_SRC), str(dead.pid)], input=(json.dumps(payload) + "\n").encode("ascii"),
                    timeout=30, check=True)
     assert not launcher.exists()
     assert not (app / ".venv").exists()

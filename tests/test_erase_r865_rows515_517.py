@@ -18,6 +18,8 @@ from pathlib import Path
 
 import pytest
 
+from tests._watcher_script import watcher_file
+
 posix_only = pytest.mark.skipif(os.name != "posix", reason="links, FIFOs and hard links (POSIX)")
 _MAGIC = b"SQLite format 3\x00"
 
@@ -385,7 +387,7 @@ def test_a_plan_in_the_command_line_is_never_taken(tmp_path):
     plan = {"wipe_data_dir": str(data), "main_db_name": db.name, "db_evidence": _ev(db), "audit_log": str(tmp_path / "audit.log")}
     for stdin in (subprocess.DEVNULL, b"not json\n", b"[1, 2]\n"):
         kw = {"stdin": stdin} if stdin is subprocess.DEVNULL else {"input": stdin}
-        subprocess.run([sys.executable, "-c", _WATCHER_SRC, str(dead.pid), json.dumps(plan)], timeout=120, check=True,
+        subprocess.run([sys.executable, watcher_file(_WATCHER_SRC), str(dead.pid), json.dumps(plan)], timeout=120, check=True,
                        env={**os.environ, "HOME": str(tmp_path)}, **kw)
         assert db.exists() and data.exists() and not (tmp_path / "audit.log").exists(), stdin
 

@@ -26,6 +26,7 @@ from src.medical.lane_models import MedicalClassChange, MedicalFile, MedicalPape
 from src.medical.pubmed_xml import ParseTally, parse_pubmed
 from src.versioned import store
 from src.versioned.lanes import lane
+from tests._watcher_script import watcher_file
 
 FIXTURE = Path(__file__).parent / "fixtures" / "medical" / "pubmed_update_sample.xml"
 PASSPHRASE = "a medical lane test passphrase"
@@ -313,7 +314,7 @@ def test_the_uninstall_watcher_wipes_a_medical_db_in_a_shared_folder_and_leaves_
         "app_only": owned_spec(shared=True),
         "audit_log": str(audit),
     }
-    subprocess.run([sys.executable, "-c", _WATCHER_SRC, str(dead.pid)], input=(json.dumps(plan) + "\n").encode("ascii"), check=True, timeout=60)
+    subprocess.run([sys.executable, watcher_file(_WATCHER_SRC), str(dead.pid)], input=(json.dumps(plan) + "\n").encode("ascii"), check=True, timeout=60)
     assert not (shared / "medical.db").exists(), "the watcher left medical.db behind"
     assert (shared / "my-notes.txt").exists(), "the watcher took a file that was not the app's"
 
