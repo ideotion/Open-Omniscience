@@ -822,7 +822,8 @@ def place_artifact_file_members(
     if place_hf and tgt.get("hf_models") is not None and not hf_target_refusal(tgt["hf_models"]):
         hf_plan = [(r, HF_NOT_RESTORED) for fm in file_members
                    if str(fm.get("category") or "") == "hf_models" and hf_live_rel(r := str(fm.get("rel") or ""))]
-        hf_record_failed += _record_hf_left(tgt, hf_plan, create=True)
+    plan_by_repo = _plan_by_repo(hf_plan)
+    planned_repos: set[str] = set()
     for fm in file_members:
         if should_stop is not None and should_stop():
             stopped = True
@@ -901,6 +902,8 @@ def place_artifact_file_members(
         # hook as the folder path), and a file that cannot be judged is never placed.
         fmt_why: list[str | None] = [None]
         accept = functools.partial(_hf_accept, rel, fmt_why) if category == "hf_models" else None
+        if category == "hf_models":
+            hf_record_failed += _record_plan_once(tgt, rel, plan_by_repo, planned_repos)
         try:
             copied = _atomic_copy(src_path, dst, should_stop=should_stop, accept=accept)
         except RefusedFormat:
@@ -922,7 +925,7 @@ def place_artifact_file_members(
             break
         placed += 1
         placed_bytes += src_path.stat().st_size
-    hf_record_failed += _record_hf_left(tgt, hf_left + hf_plan)
+    hf_record_failed += _record_hf_left(tgt, _for_repos(hf_left + hf_plan, planned_repos))
     return {
         "placed": placed,
         "hf_record_failed": hf_record_failed,  # row 612
@@ -1001,6 +1004,34 @@ def _hf_accept(rel: str, why: list[str | None], tmp: Path) -> str | None:
     except Exception:  # noqa: BLE001 - a crafted file (JSON nested past the recursion limit) refuses itself, never the restore
         why[0] = HF_REFUSED_BINARY
     return why[0]
+
+
+def _repo_of(rel: str) -> str:
+    live = hf_live_rel(rel)
+    return live.split("/", 1)[0] if live else ""
+
+
+def _plan_by_repo(plan: list[tuple[str, str]]) -> dict[str, list[tuple[str, str]]]:
+    out: dict[str, list[tuple[str, str]]] = {}
+    for rel, why in plan:
+        if repo := _repo_of(rel):
+            out.setdefault(repo, []).append((rel, why))
+    return out
+
+
+def _record_plan_once(tgt: dict[str, Path], rel: str, plan_by_repo: dict, planned_repos: set[str]) -> int:
+    """Row 612: before the first file of a model is copied, record every file of that model the restore means to
+    place (its folder is made if missing). Once per model; a model the restore never reaches is never touched."""
+    repo = _repo_of(rel)
+    if not repo or repo in planned_repos:
+        return 0
+    planned_repos.add(repo)
+    return _record_hf_left(tgt, plan_by_repo.get(repo) or [(rel, HF_NOT_RESTORED)], create=True)
+
+
+def _for_repos(entries: list[tuple[str, str]], repos: set[str]) -> list[tuple[str, str]]:
+    """Only the models this restore began to place: a model it never reached keeps its folder and record untouched."""
+    return [(r, w) for r, w in entries if _repo_of(r) in repos]
 
 
 def _record_hf_left(tgt: dict[str, Path], hf_left: list[tuple[str, str]], *, create: bool = False) -> int:
@@ -1485,7 +1516,11 @@ def restore_folder_backup(
     # Row 612 (R903): model-cache files that were meant to come back and did not, recorded in each model's folder so
     # the cache check never calls that model complete.
     hf_left: list[tuple[str, str]] = []
-    hf_plan: list[tuple[str, str]] = []  # every model file this restore means to place, recorded before it starts
+    # Every model file this restore means to place. A model's share is recorded just before its first file is copied
+    # (never for a model the restore does not reach), so a stop, a refusal or a crash part-way leaves it recorded.
+    hf_plan: list[tuple[str, str]] = []
+    plan_by_repo: dict[str, list[tuple[str, str]]] = {}
+    planned_repos: set[str] = set()
     hf_record_failed = 0
     for cat in _CATEGORIES:
         if cat not in cats:
@@ -1553,7 +1588,7 @@ def restore_folder_backup(
             planned = [p.relative_to(cat_root).as_posix() for p, _s in members]
             planned += linked_files + [r for r, why in not_listed if why != UNREAD_FOLDER]
             hf_plan = [(r, HF_NOT_RESTORED) for r in planned if hf_member_allowed(r)]
-            hf_record_failed += _record_hf_left(tgt, hf_plan, create=True)
+            plan_by_repo = _plan_by_repo(hf_plan)
         for p, seen in members:
             rel = p.relative_to(cat_root)
             if cat == "hf_models" and not hf_member_allowed(rel.as_posix()):
@@ -1622,6 +1657,8 @@ def restore_folder_backup(
                 # the backup drive, which could answer differently), before the copy takes its live name.
                 fmt_why: list[str | None] = [None]
                 accept = functools.partial(_hf_accept, rel.as_posix(), fmt_why) if cat == "hf_models" else None
+                if cat == "hf_models":
+                    hf_record_failed += _record_plan_once(tgt, rel.as_posix(), plan_by_repo, planned_repos)
                 done = _atomic_copy(p, dst, should_stop=should_stop, digest=h, nofollow_src=True, expect=seen,
                                     opener=opener, accept=accept)
             except RefusedFormat:
@@ -1662,7 +1699,7 @@ def restore_folder_backup(
                 progress_cb({"restored": restored, "skipped": skipped})
         if stopped:
             break
-    hf_record_failed += _record_hf_left(tgt, hf_left + hf_plan)
+    hf_record_failed += _record_hf_left(tgt, _for_repos(hf_left + hf_plan, planned_repos))
     return {
         "src": str(src),
         # Row 612: models whose folder could not be told which files are missing (each logged).

@@ -2078,7 +2078,7 @@
         const gapNames = gap.slice(0, 5).map((g) => String((g && g.file) || "")).join(", ") + (gap.length > 5 ? ", …" : "");
         const gapLine = gap.length
           ? ` <span class="pill warn">${esc(t("Incomplete"))}</span>` +
-            `<div class="hint">${esc(_tf("{n} of its files are not on this computer ({files}): a restore left them out or they are missing. Download it again to complete it.", {n: gap.length, files: gapNames}))}</div>`
+            `<div class="hint">${esc(_tf("{n} of its files are not on this computer ({files}): a restore left them out or they are missing. Download it again to complete it.", {n: m.incomplete_count || gap.length, files: gapNames}))}</div>`
           : "";
         return `<div class="row" id="${esc(id)}" style="gap:10px;align-items:flex-start;margin:8px 0;` +
           `padding:8px;border:1px solid var(--line);border-radius:8px">` +

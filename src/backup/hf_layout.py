@@ -201,6 +201,10 @@ def _gguf_ok(fh) -> bool:  # noqa: ANN001
 #: Keys whose value names another file or folder a loader then opens (``vocab_file``, ``base_model_name_or_path``,
 #: ``cache_dir`` ...). ``_name_or_path`` is left out: it records where the model was saved and loaders overwrite it.
 _PATH_KEY_SUFFIXES = ("_file", "_path", "_dir", "name_or_path")
+#: Of those, the keys whose value a loader opens as a file or model, where ``org/name`` would be ANOTHER repository.
+#: ``name_or_path`` and ``_name_or_path`` are left out: they record where a model was saved (``meta-llama/...`` in
+#: most tokenizer_config.json files) and loaders overwrite them on load, so refusing them would leave common models out.
+_REPO_KEY_SUFFIXES = ("_file", "_path", "_dir", "base_model_name_or_path")
 _DIFFUSERS_LIBRARIES = frozenset({"diffusers", "transformers"})
 
 
@@ -253,6 +257,12 @@ def _json_redirect_refusal(base: str, doc) -> str | None:  # noqa: ANN001
                     return HF_REFUSED_CODE
             elif (isinstance(k, str) and k != "_name_or_path" and k.endswith(_PATH_KEY_SUFFIXES) and isinstance(v, str)
                   and v and not _plain_rel(v) and ("/" in v or "\\" in v or v.startswith("~") or ":" in v or v == "..")):
+                return HF_REFUSED_BINARY
+            elif (isinstance(k, str) and k.endswith(_REPO_KEY_SUFFIXES) and isinstance(v, str) and "/" in v
+                  and (k == "base_model_name_or_path" or not k.endswith("name_or_path"))):
+                # A file, folder or base model named as ``org/name`` is another repository (or a folder off the
+                # model's own): a loader would open it from the cache or fetch it. These keys name a file of the
+                # model itself, so a slash never belongs in them.
                 return HF_REFUSED_BINARY
             stack.append(v)
     return None
@@ -337,6 +347,9 @@ HF_MISSING = "missing"  # a file the model's own index names is not in the snaps
 HF_NOT_RESTORED = "not-restored"  # the restore meant to place it and did not (stopped, refused, or never reached)
 HF_RECORD_UNREADABLE = "record-unreadable"  # the record is there but cannot be read: never read as complete
 _RECORD_MAX = 4 * 1024 * 1024
+#: A real sharded model names tens to hundreds of shards; an index naming more is a gap in itself, never walked.
+_INDEX_SHARDS_MAX = 10000
+HF_INDEX_TOO_LARGE = "index-too-large"
 _INDEX_MAX = 64 * 1024 * 1024
 
 
@@ -443,7 +456,11 @@ def record_hf_left_out(cache_root, left_out: list[tuple[str, str]], *, create: b
                 continue
             seen.add(e["rel"])
             keep.append(e)
-        dst = _inside(root, HF_INCOMPLETE_NAME) or ""
+        dst_or_none = _inside(root, HF_INCOMPLETE_NAME)
+        if dst_or_none is None:
+            failed += 1
+            continue
+        dst = dst_or_none
         tmp = dst + f".{secrets.token_hex(8)}.tmp"
         made = False
         try:
@@ -469,29 +486,52 @@ def record_hf_left_out(cache_root, left_out: list[tuple[str, str]], *, create: b
     return failed
 
 
+def hf_record_gaps(repo_root) -> list[dict]:  # noqa: ANN001
+    """Row 612: every file a model's record lists that is still not on the disk, whatever revision it belongs to
+    (refs included), as ``[{"file", "why"}]``; a file under ``snapshots/<revision>/`` is named by its path inside the
+    revision. An unreadable record is one gap. Any gap keeps the model incomplete: a config the restore left out
+    takes a revision out of the configs a check would look at, so the record is read for the whole model."""
+    rec = _read_record(repo_root)
+    if rec is None:
+        return [{"file": HF_INCOMPLETE_NAME, "why": HF_RECORD_UNREADABLE}]
+    gaps: list[dict] = []
+    seen: set[str] = set()
+    for e in rec:
+        if e["rel"] in seen or _on_disk(repo_root, e["rel"]):
+            continue
+        seen.add(e["rel"])
+        parts = e["rel"].split("/", 2)
+        shown = parts[2] if len(parts) == 3 and parts[0] == "snapshots" else e["rel"]
+        gaps.append({"file": shown.encode("utf-8", "surrogateescape").decode("utf-8", "replace"), "why": e["why"]})
+    return gaps
+
+
+def hf_clear_record(repo_root) -> None:  # noqa: ANN001
+    """Row 612: a download has just laid the model down from the hub, so its restore record is removed whole (a
+    record that cannot be read included: this is the one way out of it)."""
+    import os
+    import stat as _stat
+
+    dst = _inside(repo_root, HF_INCOMPLETE_NAME)
+    if dst is None:
+        return
+    try:
+        if _stat.S_ISREG(os.lstat(dst).st_mode):
+            os.unlink(dst)
+    except OSError:
+        pass
+
+
 def hf_revision_gaps(repo_root, rev_dir) -> list[dict]:  # noqa: ANN001
-    """Row 612: the files a snapshot revision lacks, as ``[{"file", "why"}]`` (``file`` relative to the revision):
-    each file a restore left out and that is still not there (with the restore's reason), and each shard a
-    ``*.safetensors.index.json`` in the revision names that is not there (``missing``). An unreadable record is one
-    gap (``record-unreadable``): a model is never called complete on a record that could not be read."""
+    """Row 612: the shards a ``*.safetensors.index.json`` in snapshot revision ``rev_dir`` names that are not there, as
+    ``[{"file", "why": "missing"}]`` (``file`` relative to the revision). ``repo_root`` is the model's folder; what a
+    restore left out is :func:`hf_record_gaps`' answer."""
     import json
     import os
     import stat as _stat
 
-    rev = os.path.basename(os.path.normpath(str(rev_dir)))
     gaps: list[dict] = []
     seen: set[str] = set()
-    rec = _read_record(repo_root)
-    if rec is None:
-        gaps.append({"file": HF_INCOMPLETE_NAME, "why": HF_RECORD_UNREADABLE})
-    else:
-        prefix = f"snapshots/{rev}/"
-        for e in rec:
-            if e["rel"].startswith(prefix) and not _on_disk(repo_root, e["rel"]):
-                f = e["rel"][len(prefix):]
-                if f not in seen:
-                    seen.add(f)
-                    gaps.append({"file": f, "why": e["why"]})
     for dirpath, _dirs, names in os.walk(str(rev_dir)):
         for name in names:
             if not name.endswith(".safetensors.index.json"):
@@ -509,11 +549,18 @@ def hf_revision_gaps(repo_root, rev_dir) -> list[dict]:  # noqa: ANN001
                 continue
             if not isinstance(wm, dict):
                 continue
-            for shard in sorted({v for v in wm.values() if isinstance(v, str)}):
+            shards = {v for v in wm.values() if isinstance(v, str)}
+            if len(shards) > _INDEX_SHARDS_MAX:
+                gaps.append({"file": base + name, "why": HF_INDEX_TOO_LARGE})
+                continue
+            for shard in sorted(shards):
                 f = base + shard
                 if f in seen:
                     continue
                 if not _on_disk(rev_dir, f):
                     seen.add(f)
                     gaps.append({"file": f, "why": HF_MISSING})
+    # A name from a foreign drive may not be valid text: shown with a replacement character, never a failure to send.
+    for g in gaps:
+        g["file"] = g["file"].encode("utf-8", "surrogateescape").decode("utf-8", "replace")
     return gaps

@@ -1923,6 +1923,7 @@ def llm_model_catalog(backend: str | None = None) -> dict:
                     m["incomplete"] = cache["incomplete"]
                 if cache.get("incomplete_files"):
                     m["incomplete_files"] = cache["incomplete_files"]  # row 612: which files, and why
+                    m["incomplete_count"] = cache.get("incomplete_count", len(cache["incomplete_files"]))
             except Exception:  # noqa: BLE001 - an unreadable cache is unknown, not absent
                 m["installed"] = None
         else:

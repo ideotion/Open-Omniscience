@@ -115,12 +115,13 @@ def test_the_record_never_travels_in_a_backup_or_comes_back_from_one(tmp_path, c
     assert res["refused_layout"] == 1 and not (cache / _REPO / H.HF_INCOMPLETE_NAME).exists()
 
 
-def test_a_model_none_of_whose_files_came_back_reads_absent_not_incomplete(tmp_path, cache):
+def test_a_model_none_of_whose_files_came_back_reads_incomplete_with_the_reason(tmp_path, cache):
     bk = tmp_path / "bk"
     _touch(bk / "hf_models" / "hub" / _SNAP / "pytorch_model.bin", b"x")
     _restore(bk, cache)
     st = vl.model_cache_state(_MODEL)
-    assert st["cached"] is False and not st.get("incomplete_files")
+    assert st["cached"] is False
+    assert st["incomplete_files"] == [{"file": "pytorch_model.bin", "why": H.HF_REFUSED_PICKLE}]
 
 
 def test_the_artifact_path_records_too(tmp_path, cache):
@@ -232,3 +233,101 @@ def test_an_index_that_is_not_a_regular_file_is_never_opened(tmp_path, cache):
     _touch(cache / _SNAP / "config.json", b"{}")
     os.mkfifo(cache / _SNAP / "model.safetensors.index.json")  # opening it for reading would block
     assert vl.model_cache_state(_MODEL)["cached"] is True
+
+
+# -- Fifth security read ----------------------------------------------------------------------------------------------
+
+
+def test_refs_main_names_the_revision_whose_index_is_judged(tmp_path, cache):
+    """A shard missing from an older revision does not hold back the one the loader opens."""
+    old = cache / _REPO / "snapshots" / _REV
+    _touch(old / "config.json", b"{}")
+    _touch(old / "model.safetensors.index.json", json.dumps({"weight_map": {"a": "gone.safetensors"}}).encode())
+    new = cache / _REPO / "snapshots" / ("e" * 40)
+    _touch(new / "config.json", b"{}")
+    _touch(cache / _REPO / "refs" / "main", b"e" * 40)
+    assert vl.model_cache_state(_MODEL)["cached"] is True
+    (cache / _REPO / "refs" / "main").write_bytes(_REV.encode())
+    assert vl.model_cache_state(_MODEL)["cached"] is False
+
+
+def test_any_recorded_file_not_on_the_disk_keeps_the_model_incomplete_whatever_its_revision(tmp_path, cache):
+    old = cache / _REPO / "snapshots" / ("f" * 40)
+    _touch(old / "config.json", b"{}")
+    _touch(old / "model.safetensors", _safetensors())
+    H.record_hf_left_out(cache, [(f"hub/{_REPO}/snapshots/{'e' * 40}/model.safetensors", "x")])
+    assert vl.model_cache_state(_MODEL)["cached"] is False
+
+
+def test_a_refused_config_of_a_newer_revision_keeps_the_model_incomplete(tmp_path, cache):
+    """Lane F (a): the config is the file left out, so its revision has no config for a per-revision look to find."""
+    old = cache / _REPO / "snapshots" / ("f" * 40)
+    _touch(old / "config.json", b"{}")
+    _touch(old / "model.safetensors", _safetensors())
+    bk = tmp_path / "bk"
+    hub = bk / "hf_models" / "hub" / _SNAP
+    _touch(hub / "config.json", b"\xff not json")
+    _touch(hub / "model.safetensors", _safetensors())
+    _touch(bk / "hf_models" / "hub" / _REPO / "refs" / "main", _REV.encode())
+    res = _restore(bk, cache)
+    assert res["refused_format_total"] == 1
+    st = vl.model_cache_state(_MODEL)
+    assert st["cached"] is False and {"file": "config.json", "why": H.HF_REFUSED_BINARY} in st["incomplete_files"]
+
+
+def test_a_restore_stopped_after_its_first_file_keeps_the_model_incomplete(tmp_path, cache):
+    """Lane F (b): an older complete revision is there, and the newer one stopped after one file."""
+    old = cache / _REPO / "snapshots" / ("f" * 40)
+    _touch(old / "config.json", b"{}")
+    _touch(old / "model.safetensors", _safetensors())
+    calls = {"n": 0}
+
+    def stop() -> bool:
+        calls["n"] += 1
+        return calls["n"] > 1
+
+    res = restore_folder_backup(_backup(tmp_path, {"tokenizer.json": b"{}"}), categories=["hf_models"],
+                                targets={"hf_models": cache}, should_stop=stop)
+    assert res["stopped"] is True
+    assert vl.model_cache_state(_MODEL)["cached"] is False
+
+
+def test_a_download_clears_the_record_an_unreadable_one_included(tmp_path, cache):
+    _restore(_backup(tmp_path, {"tokenizer.model": b"\x0a\x05sp"}), cache)
+    H.hf_clear_record(cache / _REPO)
+    assert not (cache / _REPO / H.HF_INCOMPLETE_NAME).exists()
+    (cache / _REPO / H.HF_INCOMPLETE_NAME).write_bytes(b"\xff")
+    assert vl.model_cache_state(_MODEL)["cached"] is False
+    H.hf_clear_record(cache / _REPO)
+    assert vl.model_cache_state(_MODEL)["cached"] is True
+
+
+def test_a_name_that_is_not_valid_text_is_shown_never_a_failure(tmp_path, cache):
+    _touch(cache / _SNAP / "config.json", b"{}")
+    H.record_hf_left_out(cache, [(f"hub/{_SNAP}/tok\udcff.model", "x")])
+    st = vl.model_cache_state(_MODEL)
+    json.dumps(st["incomplete_files"]).encode("utf-8")  # what the API sends
+    assert st["incomplete_files"][0]["file"] == "tok�.model"
+
+
+def test_the_list_is_capped_and_the_count_is_whole(tmp_path, cache):
+    _touch(cache / _SNAP / "config.json", b"{}")
+    H.record_hf_left_out(cache, [(f"hub/{_SNAP}/f{i}.txt", "x") for i in range(120)])
+    st = vl.model_cache_state(_MODEL)
+    assert len(st["incomplete_files"]) == 50 and st["incomplete_count"] == 120
+
+
+def test_an_index_naming_too_many_shards_is_one_gap(tmp_path, cache):
+    _touch(cache / _SNAP / "config.json", b"{}")
+    wm = {f"t{i}": f"s{i}.safetensors" for i in range(H._INDEX_SHARDS_MAX + 1)}
+    _touch(cache / _SNAP / "model.safetensors.index.json", json.dumps({"weight_map": wm}).encode())
+    st = vl.model_cache_state(_MODEL)
+    assert st["incomplete_files"] == [{"file": "model.safetensors.index.json", "why": H.HF_INDEX_TOO_LARGE}]
+
+
+def test_a_model_the_restore_never_reaches_gets_no_folder(tmp_path, cache):
+    staging = tmp_path / "staging"
+    members = [{"category": "hf_models", "rel": f"hub/models--x--{i}/snapshots/{_REV}/config.json", "name": f"m{i}"}
+               for i in range(50)]  # listed, but the artifact carries none of them
+    res = place_artifact_file_members(staging, members, targets={"hf_models": cache}, place_hf=True)
+    assert res["missing_total"] == 50 and not any(cache.iterdir())

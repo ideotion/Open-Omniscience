@@ -3697,7 +3697,7 @@ def model_cache_state(model: str) -> dict:
     if (legacy := legacy_hf_home()) is not None:
         candidates.append(("legacy", legacy / "hub" / repo))
 
-    from src.backup.hf_layout import hf_revision_gaps
+    from src.backup.hf_layout import hf_record_gaps, hf_revision_gaps
 
     unreadable = False
     partial: tuple[str, Path] | None = None
@@ -3710,20 +3710,31 @@ def model_cache_state(model: str) -> dict:
             # so an aborted fetch that left the link but not the blob reads as absent here,
             # which is what we want.
             with_config = [rev for rev in revisions if any((rev / name).is_file() for name in _LOADER_CONFIG_FILES)]
-            # Row 612 (R903(2)): a revision is loadable only when nothing it needs is missing -- no file a restore left
-            # out (the restore's record in the model's folder) and no shard its own index names. A model with such a
-            # gap is never called cached or ready; it reads as incomplete, with the files and why. EVERY revision
-            # counts, not any one: a complete older revision must not hide a newer one a restore left files out of,
-            # since which one the loader opens (refs/main or the pin) is not this check's to guess.
-            gaps = {rev: hf_revision_gaps(root, rev) for rev in with_config}
-            loadable = bool(with_config) and all(not g for g in gaps.values())
+            # Row 612 (R903(2)): a model is loadable only when nothing it needs is missing. Two sources: the restore's
+            # record in the model's folder, read for the WHOLE model (any listed file not on the disk, whatever its
+            # revision -- a config the restore left out takes its revision out of ``with_config``, so a per-revision
+            # look would never see it), and the shards a revision's own index names. A model with any gap is never
+            # called cached or ready; it reads as incomplete, with the files and why. For the index, the revision
+            # judged is the one refs/main names when it is on the disk (what the loader opens); without that, EVERY
+            # revision counts, so a complete older revision never hides a newer one with a shard missing.
+            record_gaps = hf_record_gaps(root)
+            judged = with_config
+            main_ref = root / "refs" / "main"
+            try:
+                head = main_ref.read_text(encoding="ascii").strip() if main_ref.is_file() else ""
+            except (OSError, UnicodeDecodeError):
+                head = ""
+            if head and any(rev.name == head for rev in with_config):
+                judged = [rev for rev in with_config if rev.name == head]
+            gaps = {rev: hf_revision_gaps(root, rev) for rev in judged}
+            loadable = bool(with_config) and not record_gaps and all(not g for g in gaps.values())
             populated = any(any(rev.iterdir()) for rev in revisions)
         except OSError:
             unreadable = True
             continue
         if not loadable:
-            if with_config and lacking is None:
-                merged: dict[tuple[str, str], dict] = {}
+            if (with_config or record_gaps) and lacking is None:
+                merged: dict[tuple[str, str], dict] = {(g["file"], g["why"]): g for g in record_gaps}
                 for gap in gaps.values():
                     for g in gap:
                         merged.setdefault((g["file"], g["why"]), g)
@@ -3762,6 +3773,7 @@ def model_cache_state(model: str) -> dict:
         except OSError:
             size = None
         shown = ", ".join(g["file"] for g in gap[:5]) + (f" and {len(gap) - 5} more" if len(gap) > 5 else "")
+        total = len(gap)
         return {
             "cached": False,
             "path": str(root),
@@ -3769,11 +3781,13 @@ def model_cache_state(model: str) -> dict:
             "location": where,
             "expected": str(expected),
             "incomplete": (
-                f"the model is on the disk but {len(gap)} of its files are not ({shown}): a restore left them out or "
+                f"the model is on the disk but {total} of its files are not ({shown}): a restore left them out or "
                 "they are missing. Download it again to complete it."
             ),
-            # Row 612: the same fact for the page to say in the reader's language, file by file with its reason code.
-            "incomplete_files": gap,
+            # Row 612: the same fact for the page to say in the reader's language, file by file with its reason code
+            # (the first 50; ``incomplete_count`` is the whole number).
+            "incomplete_files": gap[:50],
+            "incomplete_count": total,
         }
 
     if partial is not None:
@@ -3899,6 +3913,14 @@ def run_model_download_job(
     # Nothing is deleted: the refusal is about trust, and destroying several GB the
     # operator may want to inspect would be a second harm.
     integrity = _pin.check_downloaded_revision(model, path)
+    # Row 612: the hub has just laid the model down, so what a restore recorded as missing is no longer the answer;
+    # the check below reads the disk again (a shard the index names and the hub did not send still shows).
+    try:
+        from src.backup.hf_layout import hf_clear_record
+
+        hf_clear_record(Path(path).parent.parent)
+    except Exception as exc:  # noqa: BLE001 - the model is downloaded either way; the check below says what it sees
+        log_failure(_LOG, "model cache record: not cleared after the download", exc, level=logging.WARNING)
     return {
         "downloaded": True,
         "state": "downloaded",
