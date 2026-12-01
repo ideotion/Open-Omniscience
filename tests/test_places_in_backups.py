@@ -349,7 +349,7 @@ def test_a_places_kind_is_shown_in_the_interface_language():
 
     proc = subprocess.run(
         ["node", str(Path(__file__).with_name("place_kind_node_test.js"))],
-        capture_output=True, text=True,
+        capture_output=True, text=True, encoding="utf-8",
     )
     sys.stdout.write(proc.stdout)
     sys.stderr.write(proc.stderr)

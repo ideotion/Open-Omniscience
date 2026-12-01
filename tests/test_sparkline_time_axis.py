@@ -56,7 +56,7 @@ _ROOT = Path(__file__).resolve().parents[1]
 def test_the_renderer_places_a_gapped_series_on_real_time() -> None:
     proc = subprocess.run(
         ["node", str(_ROOT / "tests" / "sparkline_axis_node_test.js")],
-        capture_output=True, text=True, timeout=180, check=False,
+        capture_output=True, text=True, encoding="utf-8", timeout=180, check=False,
     )
     assert proc.returncode == 0, f"{proc.stdout}\n{proc.stderr}"
     assert "7 passed" in proc.stdout, proc.stdout
@@ -317,7 +317,7 @@ def test_the_indices_tile_sparkline_obeys_the_same_three_rules() -> None:
     """
     proc = subprocess.run(
         ["node", str(_ROOT / "tests" / "idx_spark_node_test.js")],
-        capture_output=True, text=True, timeout=180, check=False,
+        capture_output=True, text=True, encoding="utf-8", timeout=180, check=False,
     )
     assert proc.returncode == 0, f"{proc.stdout}\n{proc.stderr}"
     assert "8 passed" in proc.stdout, proc.stdout

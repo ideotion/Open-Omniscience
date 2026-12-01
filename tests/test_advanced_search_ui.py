@@ -35,7 +35,7 @@ _HISTORY_VIEW = _block(_UNLOCK, 'id="view-history"', "</div>\n\n")
 
 def test_node_suite() -> None:
     proc = subprocess.run(["node", str(_ROOT / "tests" / "advanced_search_node_test.js")],
-                          capture_output=True, text=True, timeout=120)
+                          capture_output=True, text=True, encoding="utf-8", timeout=120)
     assert proc.returncode == 0, proc.stdout + proc.stderr
     assert "passed" in proc.stdout
 

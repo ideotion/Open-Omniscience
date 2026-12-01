@@ -122,7 +122,7 @@ def test_every_import_report_kind_has_a_translation_in_all_twelve_locales():
 
 def test_the_label_functions_behave():
     proc = subprocess.run(
-        ["node", str(_ROOT / "tests" / "raw_token_labels_node_test.js")], capture_output=True, text=True, check=False
+        ["node", str(_ROOT / "tests" / "raw_token_labels_node_test.js")], capture_output=True, text=True, encoding="utf-8", check=False
     )
     assert proc.returncode == 0, proc.stdout + proc.stderr
     assert "all checks passed" in proc.stdout
@@ -131,7 +131,7 @@ def test_the_label_functions_behave():
 def test_a_date_tag_reads_the_same_on_investigate_and_in_the_agenda():
     """Row 316: /investigate printed a date tag's stored status raw; it now uses the agenda's three words."""
     proc = subprocess.run(
-        ["node", str(_ROOT / "tests" / "date_tag_status_node_test.js")], capture_output=True, text=True, check=False
+        ["node", str(_ROOT / "tests" / "date_tag_status_node_test.js")], capture_output=True, text=True, encoding="utf-8", check=False
     )
     assert proc.returncode == 0, proc.stdout + proc.stderr
     assert "all checks passed" in proc.stdout

@@ -35,7 +35,7 @@ def test_the_dossier_stays_a_dialog_so_explore_keeps_the_analysis():
 def test_the_tabs_render_through_the_real_functions():
     proc = subprocess.run(
         ["node", str(Path(__file__).resolve().parent / "dossier_tabs_node_test.js")],
-        capture_output=True, text=True, check=False,
+        capture_output=True, text=True, encoding="utf-8", check=False,
     )
     assert proc.returncode == 0, proc.stdout + proc.stderr
     assert "all checks passed" in proc.stdout

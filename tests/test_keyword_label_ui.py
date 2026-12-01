@@ -42,7 +42,7 @@ def test_keyword_label_node_suite() -> None:
     proc = subprocess.run(
         ["node", str(_ROOT / "tests" / "keyword_label_node_test.js")],
         capture_output=True,
-        text=True,
+        text=True, encoding="utf-8",
         check=False,
     )
     assert proc.returncode == 0, proc.stdout + proc.stderr
@@ -56,7 +56,7 @@ def test_the_reader_draws_the_same_label_m7() -> None:
     proc = subprocess.run(
         ["node", str(_ROOT / "tests" / "reader_label_node_test.js")],
         capture_output=True,
-        text=True,
+        text=True, encoding="utf-8",
         check=False,
     )
     assert proc.returncode == 0, proc.stdout + proc.stderr

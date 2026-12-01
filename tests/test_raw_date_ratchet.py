@@ -95,7 +95,7 @@ def test_the_pattern_finds_what_it_is_meant_to_find():
 
 def test_the_helpers_behave_under_both_directions():
     proc = subprocess.run(
-        ["node", str(_ROOT / "tests" / "oo_iso_date_node_test.js")], capture_output=True, text=True, check=False
+        ["node", str(_ROOT / "tests" / "oo_iso_date_node_test.js")], capture_output=True, text=True, encoding="utf-8", check=False
     )
     assert proc.returncode == 0, proc.stdout + proc.stderr
     assert "all checks passed" in proc.stdout

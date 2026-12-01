@@ -34,7 +34,7 @@ KW = re.compile(r"/api/insights/(?:top|trending|trending-windows|trend|associati
 @pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
 def test_node_suite():
     proc = subprocess.run(["node", str(ROOT / "tests" / "window_read_node_test.js")],
-                          capture_output=True, text=True, timeout=120)
+                          capture_output=True, text=True, encoding="utf-8", timeout=120)
     assert proc.returncode == 0, proc.stdout + proc.stderr
     assert "7 window-read checks passed" in proc.stdout
 

@@ -461,6 +461,9 @@ def test_the_record_goes_after_page_one_and_before_any_log_is_rewritten(tmp_path
 
 @posix_only
 def test_the_plaintext_path_takes_the_record_before_its_logs(tmp_path, monkeypatch):
+    # Row 592: no keyed read an earlier test of this process recorded may name the inode this test's store is handed (a reused inode
+    # read as "encrypted" skips the plaintext path this test is about; seen in CI).
+    _forget_evidence()
     data = tmp_path / "OOS data"
     data.mkdir()
     main = data / crypto_erase._MAIN_DB

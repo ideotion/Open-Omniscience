@@ -307,7 +307,7 @@ def test_the_node_driver_runs_the_real_painter():
     proc = subprocess.run(
         ["node", str(_ROOT / "tests" / "wiki_toggle_node_test.js")],
         capture_output=True,
-        text=True,
+        text=True, encoding="utf-8",
     )
     sys.stdout.write(proc.stdout)
     sys.stderr.write(proc.stderr)

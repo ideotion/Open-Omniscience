@@ -353,7 +353,7 @@ def test_the_toggle_node_suite():
     proc = subprocess.run(
         ["node", str(root / "tests" / "trust_history_toggle_node_test.js")],
         capture_output=True,
-        text=True,
+        text=True, encoding="utf-8",
         timeout=120,
     )
     assert proc.returncode == 0, proc.stdout + proc.stderr

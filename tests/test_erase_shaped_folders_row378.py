@@ -31,6 +31,7 @@ from src.safety.data_scope import (
     shaped_match,
     shaped_spec,
 )
+from tests._watcher_script import watcher_file
 
 _ROOT = Path(__file__).resolve().parents[1]
 
@@ -318,7 +319,7 @@ def _run_watcher(tmp_path: Path, data: Path, *, broad: bool) -> str:
             "keys_spec": uninstall._keys_spec(), "hf_token_files": list(uninstall._hf_token_files()),
             "shaped_spec": uninstall._shaped_spec({"broad": broad}), "audit_log": str(log)}
     src = uninstall._WATCHER_SRC.replace("__PID_PROBE__", "def pid_alive(p): return False")
-    subprocess.run([sys.executable, "-I", "-c", src, "999999999", json.dumps(plan)], check=True, timeout=60, cwd=tmp_path)
+    subprocess.run([sys.executable, "-I", watcher_file(src), "999999999"], input=(json.dumps(plan) + "\n").encode("ascii"), check=True, timeout=60, cwd=tmp_path)
     return log.read_text(encoding="utf-8") if log.exists() else ""
 
 

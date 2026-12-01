@@ -49,6 +49,6 @@ def test_the_english_plural_file_matches_en_json():
 def test_english_reader_gets_the_english_plural_form():
     out = subprocess.run(  # noqa: S603
         ["node", str(_ROOT / "tests" / "en_plural_node_test.js")],  # noqa: S607
-        capture_output=True, text=True, timeout=60, check=False,
+        capture_output=True, text=True, encoding="utf-8", timeout=60, check=False,
     )
     assert out.returncode == 0, out.stdout + out.stderr

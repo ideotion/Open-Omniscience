@@ -61,7 +61,7 @@ def _run_node(script: str) -> str:
         p = Path(d) / "harness.js"
         p.write_text(script, encoding="utf-8")
         proc = subprocess.run(
-            ["node", str(p)], capture_output=True, text=True, timeout=60, cwd=str(_ROOT)
+            ["node", str(p)], capture_output=True, text=True, encoding="utf-8", timeout=60, cwd=str(_ROOT)
         )
         assert proc.returncode == 0, (
             f"node harness failed:\nSTDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}"
@@ -306,7 +306,7 @@ def test_node_files_are_syntactically_valid() -> None:
     proc = subprocess.run(
         ["node", "--check", str(_ROOT / "src" / "static" / "app-shell.js")],
         capture_output=True,
-        text=True,
+        text=True, encoding="utf-8",
         timeout=30,
     )
     assert proc.returncode == 0, proc.stdout + proc.stderr

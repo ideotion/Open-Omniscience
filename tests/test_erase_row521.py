@@ -12,6 +12,8 @@ from pathlib import Path
 
 import pytest
 
+from tests._watcher_script import watcher_file
+
 posix_only = pytest.mark.skipif(os.name != "posix", reason="folder handles (POSIX)")
 
 _NO_HANDLES = """
@@ -28,8 +30,8 @@ def _watch(tmp_path: Path, plan: dict, prelude: str = "") -> str:
     home = tmp_path / "home"
     home.mkdir(exist_ok=True)
     plan = {"audit_log": str(tmp_path / "audit.log"), "evidence_on_stdin": True, **plan}
-    subprocess.run([sys.executable, "-c", prelude + _WATCHER_SRC, str(dead.pid), json.dumps(plan)], timeout=120, check=True,
-                   env={**os.environ, "HOME": str(home), "USERPROFILE": str(home)}, input=b"{}")
+    subprocess.run([sys.executable, watcher_file(prelude + _WATCHER_SRC), str(dead.pid)], input=(json.dumps(plan) + "\n").encode("ascii"), timeout=120, check=True,
+                   env={**os.environ, "HOME": str(home), "USERPROFILE": str(home)})
     return (tmp_path / "audit.log").read_text(encoding="utf-8")
 
 
@@ -92,28 +94,19 @@ def test_the_plan_pins_the_folder_a_link_leads_to(tmp_path):
     assert got == {str(link): _ident(real), str(tmp_path / "missing"): "absent"}
 
 
-def test_the_spawned_watcher_is_handed_the_pins(tmp_path, monkeypatch):
+def test_the_spawned_watcher_is_handed_the_pins(tmp_path, monkeypatch, watcher_popen):
     import src.safety.uninstall as u
 
     data = tmp_path / "oo-data"
     data.mkdir()
-    seen: dict = {}
-
-    class _P:
-        stdin = None
-
-    def fake_popen(argv, **kw):
-        seen["argv"] = argv
-        return _P()
-
-    monkeypatch.setattr(u.subprocess, "Popen", fake_popen)
+    seen = watcher_popen
     monkeypatch.setattr(u, "_watcher_python", lambda plan: sys.executable)
     plan = {"launchers": [], "venv": None, "app_folder": None, "wipe_data_dir": str(data), "audit_log": None}
     with contextlib.suppress(Exception):   # a part of the spawn this test does not stand up; the argv is what is read
         u._default_spawn(plan, os.getpid())
-    if "argv" not in seen:
+    if "plan" not in seen:
         pytest.skip("the spawn did not reach Popen in this environment")
-    payload = json.loads(seen["argv"][-1])
+    payload = seen["plan"]
     assert payload["base_idents"] == {str(data): _ident(data)}
 
 
@@ -158,8 +151,8 @@ def test_python_3_9_and_3_10_walk_by_handle_and_the_watcher_reaches_its_log(tmp_
     home.mkdir()
     plan = {"audit_log": str(tmp_path / "audit.log"), "evidence_on_stdin": True, "wipe_data_dir": str(data),
             "base_idents": {str(data): _ident(data)}}
-    subprocess.run([python, "-I", "-c", _WATCHER_SRC, str(dead.pid), json.dumps(plan)], timeout=120, check=True,
-                   env={"PATH": os.environ.get("PATH", ""), "HOME": str(home)}, input=b"{}")
+    subprocess.run([python, "-I", watcher_file(_WATCHER_SRC), str(dead.pid)], input=(json.dumps(plan) + "\n").encode("ascii"), timeout=120, check=True,
+                   env={"PATH": os.environ.get("PATH", ""), "HOME": str(home)})
     text = (tmp_path / "audit.log").read_text(encoding="utf-8")
     assert "uninstall watcher done" in text and "went by path" not in text, text
     assert not data.exists(), text
@@ -430,8 +423,8 @@ def _watch_any(tmp_path: Path, plan: dict, prelude: str = "") -> tuple[int, str]
     home = tmp_path / "home"
     home.mkdir(exist_ok=True)
     plan = {"audit_log": str(tmp_path / "audit.log"), "evidence_on_stdin": True, **plan}
-    r = subprocess.run([sys.executable, "-c", prelude + _WATCHER_SRC, str(dead.pid), json.dumps(plan)], timeout=120,
-                       env={**os.environ, "HOME": str(home), "USERPROFILE": str(home)}, input=b"{}", capture_output=True)
+    r = subprocess.run([sys.executable, watcher_file(prelude + _WATCHER_SRC), str(dead.pid)], input=(json.dumps(plan) + "\n").encode("ascii"), timeout=120,
+                       env={**os.environ, "HOME": str(home), "USERPROFILE": str(home)}, capture_output=True)
     log = tmp_path / "audit.log"
     return r.returncode, (log.read_text(encoding="utf-8") if log.exists() else "")
 

@@ -127,7 +127,7 @@ def test_the_three_entry_points_are_wired_in_the_shipped_sources():
 def test_the_entry_points_run_through_the_real_functions():
     proc = subprocess.run(
         ["node", str(Path(__file__).resolve().parent / "dossier_entry_node_test.js")],
-        capture_output=True, text=True, check=False,
+        capture_output=True, text=True, encoding="utf-8", check=False,
     )
     assert proc.returncode == 0, proc.stdout + proc.stderr
     assert "all checks passed" in proc.stdout

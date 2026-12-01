@@ -21,6 +21,7 @@ import pytest
 
 from src import paths
 from src.safety import crypto_erase, data_scope
+from tests._watcher_script import watcher_file
 
 
 def _app_folder(data: Path, *, keys: bool = True) -> None:
@@ -47,7 +48,15 @@ def app_data(tmp_path, monkeypatch):
 
 
 def _erase(data_dir=None) -> dict:
-    return crypto_erase.quick_crypto_erase(confirm=True, data_dir=data_dir)
+    # Row 592: with no data_dir the erase names the store from the engine's DATABASE_URL, which is bound to the SUITE's own store at
+    # its first import; left alone, these erases destroyed the suite's database (unlinked on POSIX, page 1 left random on Windows,
+    # where every later test in the shard then failed). Point it at the store of the folder this test set up, as the app would.
+    import src.database.session as session
+
+    folder = Path(data_dir) if data_dir is not None else Path(os.environ["OO_DATA_DIR"])
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(session, "DATABASE_URL", f"sqlite:///{(folder / 'open_omniscience.db').as_posix()}")
+        return crypto_erase.quick_crypto_erase(confirm=True, data_dir=data_dir)
 
 
 # --- (5) the four cases the ruling names ---------------------------------------------------------------------------------------- #
@@ -267,7 +276,7 @@ def _watch(tmp_path: Path, data: Path, app_only: dict | None = None) -> str:
     log = tmp_path / "audit.log"
     plan = {"files": [], "venv": None, "app_folder": None, "wipe_data_dir": str(data), "audit_log": str(log),
             "keys_spec": _keys_spec(), "app_only": app_only}
-    subprocess.run([sys.executable, "-c", _WATCHER_SRC, str(dead.pid), json.dumps(plan)], check=True, timeout=120)
+    subprocess.run([sys.executable, watcher_file(_WATCHER_SRC), str(dead.pid)], input=(json.dumps(plan) + "\n").encode("ascii"), check=True, timeout=120)
     return log.read_text(encoding="utf-8")
 
 
@@ -399,7 +408,7 @@ def test_the_watcher_without_a_key_list_never_reads_clean(tmp_path):
     log = tmp_path / "audit.log"
     plan = {"files": [], "venv": None, "app_folder": None, "wipe_data_dir": str(data), "audit_log": str(log),
             "app_only": {**owned_spec(shared=True), "reason": "shared_folder"}}
-    subprocess.run([sys.executable, "-c", _WATCHER_SRC, str(dead.pid), json.dumps(plan)], check=True, timeout=120)
+    subprocess.run([sys.executable, watcher_file(_WATCHER_SRC), str(dead.pid)], input=(json.dumps(plan) + "\n").encode("ascii"), check=True, timeout=120)
     text = log.read_text(encoding="utf-8")
     assert "given no list of the app's key files" in text and "salt pages destroyed" not in text, text
 

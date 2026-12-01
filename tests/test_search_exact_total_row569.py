@@ -144,7 +144,7 @@ def _seg_reason(d: dict) -> str:
         + function_source(js, "segReason")
         + f"\nprocess.stdout.write(JSON.stringify(segReason({json.dumps(d)})));\n"
     )
-    return json.loads(subprocess.run([node, "-e", prog], capture_output=True, text=True, check=True).stdout)
+    return json.loads(subprocess.run([node, "-e", prog], capture_output=True, text=True, encoding="utf-8", check=True).stdout)
 
 
 NOT_COVERED = "This kind of search does not cover the other parts of your corpus yet."

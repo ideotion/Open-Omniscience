@@ -143,7 +143,7 @@ def _unread_text(d: dict) -> str:
         + "\nconst tf = (s, v) => s.replace(/\\{(\\w+)\\}/g, (m, k) => (v && v[k] != null ? String(v[k]) : m));\n"
         + f"process.stdout.write(JSON.stringify(_segUnreadText({json.dumps(d)}, tf)));\n"
     )
-    return json.loads(subprocess.run([node, "-e", prog], capture_output=True, text=True, check=True).stdout)
+    return json.loads(subprocess.run([node, "-e", prog], capture_output=True, text=True, encoding="utf-8", check=True).stdout)
 
 
 def test_the_unread_line_counts_the_main_file_too():

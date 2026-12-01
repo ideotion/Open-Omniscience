@@ -69,7 +69,7 @@ def _keyed_everywhere(keys) -> None:
 def test_the_behaviour_runs_as_real_code_under_node():
     proc = subprocess.run(
         ["node", str(_ROOT / "tests" / "clickthrough_b26_node_test.js")],
-        capture_output=True, text=True, check=False, timeout=120,
+        capture_output=True, text=True, encoding="utf-8", check=False, timeout=120,
     )
     assert proc.returncode == 0, proc.stdout + proc.stderr
     assert "clickthrough b26 node suite" in proc.stdout

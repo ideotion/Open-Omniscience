@@ -105,7 +105,7 @@ def test_the_swapped_sites_use_the_helper():
 
 def test_the_helper_behaves_under_both_directions():
     proc = subprocess.run(
-        ["node", str(_ROOT / "tests" / "oo_ltr_isolate_node_test.js")], capture_output=True, text=True, check=False
+        ["node", str(_ROOT / "tests" / "oo_ltr_isolate_node_test.js")], capture_output=True, text=True, encoding="utf-8", check=False
     )
     assert proc.returncode == 0, proc.stdout + proc.stderr
     assert "all checks passed" in proc.stdout

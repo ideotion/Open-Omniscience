@@ -154,7 +154,7 @@ def test_the_strings_run_as_real_code_under_node():
     out = subprocess.run(
         ["node", str(ROOT / "tests" / "osm_data_date_row286_node_test.js")],
         capture_output=True,
-        text=True,
+        text=True, encoding="utf-8",
         timeout=60,
         check=False,
     )

@@ -316,5 +316,5 @@ def test_the_help_says_it_in_every_language():
 @pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
 def test_the_checklist_note_and_the_result_line_node():
     r = subprocess.run(["node", str(ROOT / "tests" / "hf_cache_folder_r784_node_test.js")],
-                       capture_output=True, text=True, timeout=60)
+                       capture_output=True, text=True, encoding="utf-8", timeout=60)
     assert r.returncode == 0, r.stdout + r.stderr

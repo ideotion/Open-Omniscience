@@ -199,9 +199,23 @@ _CARRIERS = [
 _REACHES_CORPUS = re.compile(r"SEGMENT_DIR|CORPUS_DIR|corpus_folder\(|[\"']corpus/|/ *[\"']corpus[\"']")
 
 
+#: The carriers taught to carry segments, and how each skips ``recovery``.
+_CARRIES_SEGMENTS = {
+    "segment_members.py": (
+        "row 535: reads only corpus_folder() / segment_file_name(n) for a registered open or closed segment (a registry name"
+        " that disagrees is refused), and never lists the folder, so recovery/ and the copies in it are never reached"
+    ),
+}
+_LISTS_A_FOLDER = re.compile(r"recovery|iterdir\(|glob\(|scandir\(|listdir\(|os\.walk\(|\.walk\(")
+
+
 @pytest.mark.parametrize("path", _CARRIERS, ids=lambda p: p.name)
 def test_no_backup_export_or_bundle_reaches_the_corpus_folder(path):
-    assert not _REACHES_CORPUS.search(path.read_text(encoding="utf-8")), path.name
+    text = path.read_text(encoding="utf-8")
+    if path.name in _CARRIES_SEGMENTS:
+        assert not _LISTS_A_FOLDER.search(text), f"{path.name}: {_CARRIES_SEGMENTS[path.name]}"
+        return
+    assert not _REACHES_CORPUS.search(text), path.name
 
 
 # ---------------------------------------------------------------- security reads on #2443

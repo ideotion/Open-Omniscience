@@ -37,6 +37,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 import textwrap
 import threading
 import time
@@ -53,20 +54,27 @@ APP_NAME = "open-omniscience"
 AUDIT_LOG = Path.home() / ".open-omniscience-uninstall.log"
 
 # The watcher runs after the server exits, with the SYSTEM Python (the venv is being
-# removed). Stdlib only. argv: <server_pid> <json plan>. The plan carries explicit
+# removed). Stdlib only. argv: <server_pid>; stdin: <json plan> on one line. The plan carries explicit
 # absolute paths + flags — the detached process computes NO paths itself (so it can only
 # ever remove exactly what plan_uninstall decided in-process).
 _WATCHER_SRC = r"""
 import os, re, sys, json, time, shutil, datetime, stat, struct, tempfile, errno, hmac, hashlib
-pid = int(sys.argv[1]); plan = json.loads(sys.argv[2])
-plan.pop("db_evidence", None)               # row 519: never taken from the command line
-if plan.get("evidence_on_stdin"):           # read once, held in memory only; anything unreadable is no evidence
-    try:
-        _sec = json.loads(sys.stdin.read(65536) or "{}")
-        if isinstance(_sec, dict) and isinstance(_sec.get("db_evidence"), dict): plan["db_evidence"] = _sec["db_evidence"]
-    except Exception: pass
-    try: sys.stdin.close()
-    except Exception: pass
+# Row 587: started from a file in its own private folder (never ``-c``: Windows caps a command line at 32,767 characters); the
+# interpreter has read and compiled the whole file, so the file and its folder go first, before anything else is done
+if os.path.basename(sys.argv[0]) == "oo_uninstall_watcher.py" and os.path.basename(os.path.dirname(sys.argv[0])).startswith(".oo-uninstall-"):
+    try: os.unlink(sys.argv[0])
+    except OSError: pass
+    try: os.rmdir(os.path.dirname(sys.argv[0]))
+    except OSError: pass
+pid = int(sys.argv[1])
+# Row 587: the plan (and row 519's evidence) comes over stdin as one line, never the command line, which other local processes can
+# read; read once, held in memory only. A plan that cannot be read is no plan, and no plan removes nothing.
+try: plan = json.loads(sys.stdin.readline() or "{}")
+except Exception: plan = {}
+try: sys.stdin.close()
+except Exception: pass
+if not isinstance(plan, dict) or not plan: sys.exit(0)
+if not isinstance(plan.get("db_evidence"), dict): plan.pop("db_evidence", None)   # anything unreadable is no evidence
 os.chdir(os.path.expanduser("~"))          # never sit inside a folder we may delete
 __PID_PROBE__
 for _ in range(240):                        # wait <=120s for the server to exit, then go
@@ -1612,6 +1620,52 @@ def _base_idents(payload: dict) -> dict:
     return out
 
 
+#: Row 587: the watcher's source (about 86,000 characters) never rides in the command line. Windows caps a command line at
+#: 32,767 characters (CreateProcess), so ``-c <source>`` failed there with WinError 206 every time and no uninstall mode could
+#: start. The source is written whole to this file name in a private folder made for this one uninstall (mkdtemp: 0700 on POSIX,
+#: the user's own temporary folder on Windows), synced and closed before the watcher starts, and the watcher removes the file
+#: and the folder as its first act (the interpreter has read and compiled the whole file by then). ``python -m`` cannot do it:
+#: the watcher runs a base or system interpreter that cannot import ``src`` under ``-I``, and ``src`` lives in the app folder
+#: the watcher removes. The file holds the watcher's own (public) code only: never the evidence, which still goes over stdin.
+WATCHER_SCRIPT_NAME = "oo_uninstall_watcher.py"
+WATCHER_DIR_PREFIX = ".oo-uninstall-"
+#: CreateProcess's limit on the whole command line (Windows); every platform is held to it, so a payload that grows past it
+#: fails here, before anything is started, on the platform the tests run on too.
+_COMMAND_LINE_MAX = 32767
+
+
+def _command_line_length(argv: list[str]) -> int:
+    """An upper bound of the command line Windows builds from ``argv`` (list2cmdline quotes and escapes each argument), counted
+    as Windows counts it: in UTF-16 code units, so a character outside the BMP in a path counts twice."""
+    return len(subprocess.list2cmdline(argv).encode("utf-16-le", "surrogatepass")) // 2
+
+
+def _write_watcher_script() -> Path:
+    """The watcher's source in a new private folder: written whole, synced, closed. Raises :class:`OSError` with nothing left."""
+    folder = Path(tempfile.mkdtemp(prefix=WATCHER_DIR_PREFIX))
+    script = folder / WATCHER_SCRIPT_NAME
+    try:
+        fd = os.open(script, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0), 0o600)
+        try:
+            data = _WATCHER_SRC.encode("utf-8")
+            if os.write(fd, data) != len(data):
+                raise OSError("the uninstall watcher's source was not written in full")
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+    except OSError:
+        _remove_watcher_script(script)
+        raise
+    return script
+
+
+def _remove_watcher_script(script: Path) -> None:
+    with contextlib.suppress(OSError):
+        os.unlink(script)
+    with contextlib.suppress(OSError):
+        os.rmdir(script.parent)
+
+
 def _default_spawn(plan: dict, server_pid: int) -> None:
     """Launch the detached watcher that removes the planned paths after the server exits."""
     payload = {
@@ -1630,12 +1684,9 @@ def _default_spawn(plan: dict, server_pid: int) -> None:
         "audit_log": plan.get("audit_log"),
     }
     # Row 515: what the last line may say. Row 519 (R866 08:33Z): the evidence (with its per-erase key and MAC) never rides in the
-    # command line, which other local processes can read for the watcher's whole life: it goes over the watcher's stdin, read
-    # once and held in memory only; the name of the main database stays in the payload.
-    ev = _db_evidence(plan["wipe_data_dir"]) if plan.get("wipe_data_dir") else {}
-    secret = {"db_evidence": ev.pop("db_evidence")} if "db_evidence" in ev else {}
-    payload.update(ev)
-    payload["evidence_on_stdin"] = True
+    # command line, which other local processes can read for the watcher's whole life. Row 587: nor does the rest of the plan
+    # (its paths come from the request): the whole plan goes over the watcher's stdin as one line, read once and held in memory.
+    payload.update(_db_evidence(plan["wipe_data_dir"]) if plan.get("wipe_data_dir") else {})
     payload["base_idents"] = _base_idents(payload)
     if "__PID_PROBE__" in _WATCHER_SRC:
         # Without the probe the watcher cannot wait for the server, and erasing while the server still writes is the one outcome
@@ -1644,18 +1695,38 @@ def _default_spawn(plan: dict, server_pid: int) -> None:
     # The watcher outlives the app and has no use for the passphrase: it is not handed the server's copy (``child_env``).
     from src.llm.model_store import child_env
 
-    proc = subprocess.Popen(
-        [_watcher_python(plan), "-I", "-c", _WATCHER_SRC, str(server_pid), json.dumps(payload)],
-        stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-        start_new_session=True,           # detach: surviving our own shutdown
-        env=child_env(),
-    )
-    pipe = getattr(proc, "stdin", None)
-    try:   # a few hundred bytes: the pipe's buffer takes them at once, and the watcher reads them before it waits for the server
-        if pipe is not None:
-            pipe.write(json.dumps(secret).encode("ascii"))
+    python = _watcher_python(plan)
+    try:
+        script = _write_watcher_script()
     except OSError:
-        pass   # a watcher that cannot read it has no evidence, and says it could not determine the encryption
+        # the temp folder full, read-only or missing: said without its path (R734/R736), and nothing was started or latched
+        raise RuntimeError("the uninstall watcher cannot be started: its file could not be written to the temporary folder") from None
+    try:
+        argv = [python, "-I", str(script), str(server_pid)]   # the plan goes over stdin, below
+        if _command_line_length(argv) >= _COMMAND_LINE_MAX:
+            # Row 587: refused before anything starts, on every platform, never a spawn that fails on Windows alone
+            raise RuntimeError("the uninstall watcher cannot be started: its command line is longer than Windows allows")
+        proc = subprocess.Popen(
+            argv,
+            stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            start_new_session=True,           # detach: surviving our own shutdown
+            env=child_env(),
+        )
+    except BaseException:
+        _remove_watcher_script(script)   # nothing started: nothing left behind either
+        raise
+    pipe = getattr(proc, "stdin", None)
+    try:   # the watcher reads its plan first, before it waits for the server, so a plan past the pipe's buffer is taken as it goes
+        if pipe is not None:
+            pipe.write((json.dumps(payload) + "\n").encode("ascii"))
+            pipe.flush()
+    except OSError:
+        # a watcher that did not get its plan removes nothing: the uninstall fails here, before the latch, and says so
+        with contextlib.suppress(OSError):
+            proc.kill()
+        _remove_watcher_script(script)
+        raise RuntimeError("the uninstall watcher cannot be started: its plan could not be handed to it; nothing was erased or "
+                           "removed") from None
     finally:
         if pipe is not None:
             with contextlib.suppress(OSError):

@@ -362,7 +362,7 @@ _STATIC = pathlib.Path(__file__).resolve().parents[1] / "src" / "static"
 
 def test_the_renderers_behave():
     proc = subprocess.run(["node", str(pathlib.Path(__file__).with_name("climate_node_test.js"))],
-                          capture_output=True, text=True, check=False)
+                          capture_output=True, text=True, encoding="utf-8", check=False)
     assert proc.returncode == 0, proc.stdout + proc.stderr
     assert "all checks passed" in proc.stdout
 

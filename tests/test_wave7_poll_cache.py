@@ -301,13 +301,24 @@ def test_same_bind_gate_is_identity_based():
 #  6) The endpoint is served through the memo (dependency_overrides[get_db]).
 # --------------------------------------------------------------------------- #
 def test_alerts_endpoint_served_through_memo_via_dependency_override(data_dir):
+    s = _fresh_session()
+    _seed_fired_watch(s, [11, 22])
+    # Row 592: hold the background build lock for the whole test. A refresh an earlier test kicked over the process store can still be
+    # running, and when it ends it stores its entry under this key with the process store's bind; this test's warmed entry is then
+    # gone and the endpoint answers "building" (seen in CI as KeyError 'tiers'). Held, no such refresh runs or starts until the end.
+    assert poll_cache._BUILD_LOCK.acquire(timeout=120), "a background alerts refresh did not end within 120 s"
+    try:
+        _served_through_the_memo(s)
+    finally:
+        poll_cache._BUILD_LOCK.release()
+
+
+def _served_through_the_memo(s) -> None:
     from fastapi.testclient import TestClient
 
     from src.api.main import app
     from src.database.session import get_db
 
-    s = _fresh_session()
-    _seed_fired_watch(s, [11, 22])
     poll_cache.clear()
     # S3.1: the endpoint no longer computes a cold POLLED payload on the request
     # thread, so warm it through the background path first. That is faithful to

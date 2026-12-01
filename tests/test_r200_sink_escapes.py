@@ -64,7 +64,7 @@ def test_reader_esc_behaviour_in_node() -> None:
     result = subprocess.run(  # noqa: S603
         ["node", str(_ROOT / "tests" / "reader_esc_node_test.js")],  # noqa: S607
         capture_output=True,
-        text=True,
+        text=True, encoding="utf-8",
         timeout=60,
         check=False,
     )

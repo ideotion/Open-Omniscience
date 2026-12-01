@@ -149,7 +149,7 @@ def test_the_row_is_driven_for_real_in_node() -> None:
     """
     proc = subprocess.run(
         ["node", str(_ROOT / "tests" / "agenda_span_node_test.js")],
-        capture_output=True, text=True, timeout=180, check=False,
+        capture_output=True, text=True, encoding="utf-8", timeout=180, check=False,
     )
     assert proc.returncode == 0, f"{proc.stdout}\n{proc.stderr}"
     assert "10 passed" in proc.stdout, proc.stdout
