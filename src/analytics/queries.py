@@ -3607,7 +3607,7 @@ def associations(
 
     # Row 578: ``count(*)``, not ``count(DISTINCT article_id)``. Grouped by keyword_id, the two are equal because the
     # mention table declares one row per (keyword, article): ``ix_mention_keyword_article`` is UNIQUE (models.py,
-    # KeywordMention.__table_args__), and the bulk window never drops it (bulk_build: "THE UNIQUE INDEXES ARE NEVER
+    # the mention table args), and the bulk window never drops it (bulk_build: "THE UNIQUE INDEXES ARE NEVER
     # DROPPED"). The DISTINCT built a second B-tree per keyword: 28% of this statement on a 20k store.
     co_rows = (
         _window_filter(
