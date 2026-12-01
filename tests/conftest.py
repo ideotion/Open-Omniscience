@@ -28,6 +28,7 @@ import tempfile
 import threading
 import time
 import weakref
+from pathlib import Path
 
 _ISOLATED = tempfile.mkdtemp(prefix="oo-tests-")
 # Audit finding 2026-07-17: this directory backs SQLite DBs, keys, caches, and
@@ -369,6 +370,39 @@ def _erase_latch_reset():
     from src import paths
 
     paths._reset_erased_for_tests()
+
+
+#: The suite's own store, as ``src.database.session`` bound it above (None on a non-SQLite backend).
+_SUITE_DB = (Path(src.database.session.DATABASE_URL.removeprefix("sqlite:///"))
+             if src.database.session.DATABASE_URL.startswith("sqlite") else None)
+
+
+def _suite_db_head_is_foreign(path: Path | None) -> bool:
+    """Row 592: True when the suite's store is there, not empty, and its first 16 bytes are not SQLite's header."""
+    if path is None:
+        return False
+    # Through the app's lock-safe reader, never the builtin open: closing a plain descriptor on the store would drop the suite pool's
+    # POSIX locks on it (R789), and a test may still have ``open`` replaced when this teardown runs.
+    from src.database.connect import read_at, store_reader
+
+    try:
+        with store_reader(path) as fd:
+            head = read_at(fd, 16, 0)
+    except OSError:  # gone, or held: not this check's to judge
+        return False
+    return bool(head) and head != b"SQLite format 3\x00"
+
+
+@pytest.fixture(autouse=True)
+def _suite_db_header_kept(request):
+    """Row 592: a test that leaves the suite's own store with a header that is not SQLite's (an erase that named it, an encryption
+    of it) fails here, by name. On Windows such a file cannot be unlinked while the suite's pool holds it, so its overwritten page 1
+    stayed and every later test read the store as encrypted (389 failures in one shard, all after the one test that did it)."""
+    before = _suite_db_head_is_foreign(_SUITE_DB)  # already so: an earlier test did it, and that one was named
+    yield
+    if not before and _suite_db_head_is_foreign(_SUITE_DB):
+        raise AssertionError(f"{request.node.nodeid} left the suite's own store ({_SUITE_DB.name}) with a header that is not "
+                             "SQLite's: a test erases or encrypts only a store in its own temporary folder")
 
 
 @pytest.fixture(autouse=True)
