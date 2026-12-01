@@ -2507,8 +2507,9 @@ def _query_articles(
     It is asked for one candidate past the cap, so a query matching exactly N is not called capped.
 
     ``count_all`` (R864 (2), row 509) asks a TEXT query for its exact total instead: every match, unranked and
-    uncapped, through the same gate and filters as the list, and no rows (``([], total)``). It is not answered
-    over corpus segments (the caller says the count was not made there); a browse returns its usual total.
+    uncapped, through the same gate and filters as the list, and no rows (``([], total)``). Over corpus segments it
+    counts every file (stage 4f) and raises ``CountOverSegments`` when one cannot be counted, or when the query is field
+    filters alone (a browse, which reads the main file only); a plain browse returns its usual total.
     """
     from sqlalchemy import and_
 
@@ -2547,6 +2548,12 @@ def _query_articles(
 
             filters.append(_sql_text(_fo[0]).bindparams(**_fo[1]))
             query = None
+            if count_all and not shared_only:
+                from src.database import segment_search as _segsearch_count
+
+                if _segsearch_count.active() is not None:
+                    # A browse reads the main file alone: its total over segments would be a lower bound called exact.
+                    raise CountOverSegments("a query of field filters alone is not counted over corpus segments")
             # A field-only query is a browse, and a browse reads the main file only until stage 4f: with segment files
             # present that is said ("searched 0 of M" of them), never left silent.
             from src.database import segment_search as _segsearch_fo
@@ -3164,8 +3171,6 @@ def count_articles(  # plain def -> threadpool, as the search it completes
         raw = None
     token = next(_COUNT_TOKENS)
     cancel = threading.Event()
-    with _COUNTS_LOCK:
-        _COUNT_CANCELS[token] = cancel
     done = threading.Event()
     watch = threading.Thread(target=_count_watch, args=(token, done), name="oo-count-supersede", daemon=True)
     superseded = False
@@ -3173,6 +3178,8 @@ def count_articles(  # plain def -> threadpool, as the search it completes
     try:
         # Registered inside the try, after everything it needs exists: whatever fails from here on, the finally takes
         # the token out again (a thread that cannot start included).
+        with _COUNTS_LOCK:
+            _COUNT_CANCELS[token] = cancel
         _supersede_older_counts(raw, token)
         watch.start()
         started = True

@@ -786,3 +786,15 @@ def test_a_superseded_count_cancels_its_segment_statements():
                 main_mod._COUNTS_IN_FLIGHT.pop(t, None)
                 main_mod._COUNTS_SUPERSEDED.discard(t)
                 main_mod._COUNT_CANCELS.pop(t, None)
+
+
+def test_a_field_only_query_is_not_counted_over_segments(data, session, shared):
+    """A query of field filters alone is a browse, which reads the main file only here: its total over segments would be a
+    lower bound called exact, so no count is made (found by the part 1 review: ``source:eight`` lives in segment 2 only)."""
+    import src.api.main as main_mod
+
+    _shared_article(session, 7, "Harbour report", "harbour figures")
+    _two_segments(shared)
+    _open(data)
+    with pytest.raises(main_mod.CountOverSegments):
+        _count(session, "source:eight")
