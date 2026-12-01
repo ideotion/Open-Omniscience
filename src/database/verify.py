@@ -156,6 +156,25 @@ _GENERIC_TEXT = "sql logic error"
 #: The answer of ``PRAGMA cipher_integrity_check`` for one failing page.
 _HMAC_ROW = re.compile(r"HMAC verification failed for page (\d+)")
 
+#: The row of the same pragma for a last part page of the FILE (a file that does not end on a page boundary).
+_INVALID_SIZE_ROW = re.compile(r"page (\d+) has an invalid size of \d+ bytes")
+
+#: Row 606: a page past the database's own last page (``PRAGMA page_count``) is not a page of it. A restore before 0.6 could append
+#: a log's lines to the file; the engine ignores them and reads the store as whole, while both page checks counted pages by FILE size
+#: and failed every page of them. They are counted apart (``pages_after_end``), never judged: never failing and never passed.
+_AFTER_END = "{n} page(s) after the end of the database were not checked: they are not part of it"
+
+
+def _page_count(con: Any) -> int | None:
+    """The database's own page count, or ``None`` when the connection cannot say (the check then judges the file as before)."""
+    try:
+        row = con.execute("PRAGMA page_count").fetchone()
+        n = int(row[0]) if row and row[0] is not None else 0
+    except Exception:  # noqa: BLE001 - an unread count only means every page of the file is judged, as before row 606
+        return None
+    return n if n > 0 else None
+
+
 #: The rows of the same pragma that say the PASS could not read a page or could not run, which is not a page that failed its
 #: authentication tag: a disk error on a page ("error reading 16384 bytes from file page 40 at offset 638976", measured with a
 #: ``pread`` that returned EIO: the pass ANSWERS this as a row, it does not raise), the crypto provider failing, a build without
@@ -580,9 +599,11 @@ def _tag_pass(
     and zeroes its key itself."""
     more: dict[str, Any] = {"method": _OWN_METHOD, "file_bytes": size}
     con = None
+    last_page: int | None = None
     try:
         con = (opener or _open)(path)
         page_size, why = page_auth.read_settings(con)
+        last_page = _page_count(con)
     except Exception as exc:  # noqa: BLE001 - the verdict IS the exception's class
         verdict, reason = classify_error(exc)
         return entry(verdict, [reason], **more)
@@ -592,8 +613,12 @@ def _tag_pass(
                 con.close()
     if page_size is None:
         return entry(VERDICT_UNCHECKED, [f"{why}, so its pages were not checked"], **more)
-    found = page_auth.check_path(path, page_size, cancel=cancel, keep=MAX_PAGES_LISTED)
+    found = page_auth.check_path(path, page_size, cancel=cancel, keep=MAX_PAGES_LISTED, last_page=last_page)
     more["file_bytes"] = found["file_bytes"] or size
+    after_end = int(found.get("pages_after_end") or 0)
+    if after_end:
+        more["pages_after_end"] = after_end
+    after_line = [_AFTER_END.format(n=after_end)] if after_end else []
     if found.get("lock_byte_page") is not None:
         more["lock_byte_page"] = found["lock_byte_page"]  # the one page SQLite never writes: not judged, and said (page_auth.PENDING_BYTE)
     state, failing, unread = found["state"], found["failing"], found["unread"]
@@ -614,6 +639,7 @@ def _tag_pass(
         if unread:
             lines.append(f"{unread} page(s) could not be read by the page check and are not counted above: {how}")
         lines.append(_TAG_ON_BIG_FILE)
+        lines.extend(after_line)
         return entry(VERDICT_DAMAGED, lines[:DETAIL_LINES], pages=pages, pages_total=failing, **counts, **more)
     if unread:
         return entry(
@@ -622,7 +648,7 @@ def _tag_pass(
             **counts,
             **more,
         )
-    return entry(VERDICT_OK, [_TAG_CLEAN], pages_checked=found["examined"], **more)
+    return entry(VERDICT_OK, [_TAG_CLEAN, *after_line], pages_checked=found["examined"], **more)
 
 
 def _page_pass(path: Path, *, opener: Opener | None = None, cancel: threading.Event | None = None) -> dict[str, Any]:
@@ -660,6 +686,8 @@ def _page_pass(path: Path, *, opener: Opener | None = None, cancel: threading.Ev
     con = None
     try:
         con = (opener or _open)(path)
+        last_page = _page_count(con)
+        after_end = 0  # rows for pages past the database's own last page (row 606): counted, never judged
         failing = 0  # one row per failing page; the numbers kept are the lowest MAX_PAGES_LISTED (a max-heap, negated)
         lowest: list[int] = []
         other = _Kept(DETAIL_LINES)  # rows this app does not know: damage in their own words
@@ -668,6 +696,10 @@ def _page_pass(path: Path, *, opener: Opener | None = None, cancel: threading.Ev
         for row in con.execute("PRAGMA cipher_integrity_check"):
             answered = True
             line = str(row[0])
+            past = _HMAC_ROW.search(line) or _INVALID_SIZE_ROW.search(line)
+            if past is not None and last_page is not None and int(past.group(1)) > last_page:
+                after_end += 1
+                continue
             if (m := _HMAC_ROW.search(line)) is not None:
                 failing += 1
                 number = int(m.group(1))
@@ -691,13 +723,15 @@ def _page_pass(path: Path, *, opener: Opener | None = None, cancel: threading.Ev
         # The file crossed 2^32 bytes WHILE the pass ran (an outside writer, a backup landing): what the pass answered is about wrong bytes
         # past that point, so its rows are dropped, exactly as if the file had been that long when it began, and the app's own check answers.
         return _tag_pass(path, size, opener=opener, cancel=cancel, entry=entry)
-    if not answered:
-        return entry(VERDICT_OK, ["no page of the file failed its authentication check"])
+    after = {"pages_after_end": after_end} if after_end else {}
+    after_line = [_AFTER_END.format(n=after_end)] if after_end else []
     unreadable, strange = unread.count, other.count
+    if not answered or not (failing or strange or unreadable):
+        return entry(VERDICT_OK, ["no page of the file failed its authentication check", *after_line], **after)
     unread_line = (
         f"{unreadable} page(s) could not be read by the page check and are not counted above: {unread.lines[0]}" if unreadable else None
     )
-    counts: dict[str, int] = {}  # what was COUNTED stays in the record whatever the detail shows
+    counts: dict[str, int] = dict(after)  # what was COUNTED stays in the record whatever the detail shows
     if unreadable:
         counts["pages_unread"] = unreadable
     if strange:
@@ -713,7 +747,7 @@ def _page_pass(path: Path, *, opener: Opener | None = None, cancel: threading.Ev
         )
     if not failing:
         # An answer this app does not know how to read is not a clean one (the check's own rule: anything but its clean answer).
-        lines = [*other.lines, *([unread_line] if unread_line else [])]
+        lines = [*other.lines, *([unread_line] if unread_line else []), *after_line]
         return entry(VERDICT_DAMAGED, lines[:DETAIL_LINES], pages=[], pages_total=0, **counts)
     pages = sorted(-n for n in lowest)
     shown = ", ".join(str(n) for n in pages[:8]) + (" and more" if failing > 8 else "")
@@ -721,6 +755,7 @@ def _page_pass(path: Path, *, opener: Opener | None = None, cancel: threading.Ev
     if unread_line:
         lines.append(unread_line)
     lines.extend(other.lines)
+    lines.extend(after_line)
     return entry(VERDICT_DAMAGED, lines[:DETAIL_LINES], pages=pages, pages_total=failing, **counts)
 
 
