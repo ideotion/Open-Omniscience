@@ -17091,3 +17091,14 @@ the panel and the 12 locales, and a test ties it to whether code outside the sto
    so again in all 12 locales, and the manual's section 3.6e gains the sentence.
 2. **The "You named {named} paper identifiers" status line** in `app-medical.js` draws only when the named count is above
    zero, which nothing can make true today; it stays for when (b) lands.
+
+## 2026-12-01 — R889: no Open Omniscience run on the maintainer's own computer without written consent
+
+`R889` is added to `RULINGS_INDEX.md`. The maintainer, in the local workstation session, verbatim: «Please note that this is
+a personal computer that connects directly to the open web. It is not protected. So running OOS on it should be only with
+my written consent, because it reaches unknown sources.» The session there holds the raw field data and works offline on it;
+it starts nothing that contacts a source without written consent for that one run. What that session is and what other
+sessions may ask of it: [`docs/process/LOCAL_WORKSTATION.md`](../process/LOCAL_WORKSTATION.md). What stays open:
+
+1. **Nothing pending.** It is a standing rule about where the app runs, not about the code. It changes no test, and no CI
+   job runs on that machine.
