@@ -97,6 +97,7 @@ if TYPE_CHECKING:  # runtime import stays lazy (artifact <-> stream_backup seam)
 from src.backup.hf_layout import HF_LAYOUT
 from src.backup.manifest_file import read_manifest_json
 from src.backup.regular_file import _NAME_SURROGATE, create_new, replace_with
+from src.backup.segment_members import is_segment_member
 from src.backup.volumes import (
     MANIFEST_MAX_BYTES as VOLUMES_MANIFEST_MAX_BYTES,
 )
@@ -691,8 +692,12 @@ class _SegmentHold:
     taken and the files streamed inside it), or across the copy when the shared file is copied (a reader held the log,
     a late copy, or newsletters are filtered). In a copy, the segments are copied too, under the same freeze, and the
     copies stream later (``inventory`` is then set and ``taken`` True). The pending source deletions are read after the
-    shared copy, still frozen, so a delete that began meanwhile is listed (a delete clears the shared file first and its
-    segment step waits on the freeze)."""
+    shared copy, still frozen, so a delete that began meanwhile is listed (a delete records its intent in the shared file
+    first, then its segment step waits on the freeze, and the source's shared rows go last).
+
+    Known cost, stated: a segment writer takes the write gate before it waits on the freeze, so while the segments are
+    frozen outside the gate (across a copy) a source delete or a segment write started then holds the gate until the
+    copies end, and other writes queue behind it. Collection is paused for the copy; the freeze never outlasts it."""
 
     session: Any = None
     inventory: Any = None
@@ -724,10 +729,12 @@ def _registry_session() -> Iterator[Any]:
 def _segments_frozen(hold: _SegmentHold | None, stack: ExitStack) -> Iterator[None]:
     """Check the registry session out, take the write gate, freeze the segment files inside it and release the gate:
     the freeze (and the session) stay on ``stack`` until it closes. Nothing when ``hold`` is None."""
-    if hold is not None and not _segments_may_exist():
-        # The off switch is down and no segment file is registered: none can appear while the copy runs, so the window
-        # stays exactly what it was before segments existed (one gate, for the drain).
-        hold.taken = True
+    if hold is not None and not _segment_writes_on():
+        # Segment writing is switched off in this build: no segment file can change or appear while the copy runs, so
+        # no freeze (and no second gate) is needed; the files are still listed and copied, through a session of their own.
+        from src.backup import segment_members
+
+        hold.session = segment_members.OWN_SESSION
         hold = None
     if hold is not None:
         from src.database import segment_open
@@ -739,23 +746,21 @@ def _segments_frozen(hold: _SegmentHold | None, stack: ExitStack) -> Iterator[No
     yield
 
 
-def _segments_may_exist() -> bool:
-    """Whether the live corpus may hold a segment file during this backup: segment writing is switched on, or the
-    registry lists a file (or could not be read, which is never taken as "none")."""
-    from src.backup import segment_members
+def _segment_writes_on() -> bool:
+    """Whether this build writes segment files (the one switch stays in ``segment_open``; read through its guard)."""
     from src.database import segment_open
 
     try:
         segment_open.require_writes()
-        return True
     except segment_open.SegmentError:
-        return segment_members._registry_rows() != []
+        return False
+    return True
 
 
 def _copy_segments(hold: _SegmentHold | None, tmp_dir: Path, include_newsletters: bool, hooks: _LiveHooks) -> None:
     """Under the freeze :func:`_segments_frozen` holds: list the segment files and copy them into the backup's private
     temporary folder, then read the pending deletions (after the shared copy, see :class:`_SegmentHold`)."""
-    if hold is None or hold.taken:
+    if hold is None:
         return
     from src.backup import segment_members
 
@@ -1064,8 +1069,9 @@ def _clean_source(
         with _collection_paused(notes), ExitStack() as held, ExitStack() as gate:
             if segments is not None:
                 # R873: the connection first, then the gate, then the segment freeze inside it, held to the end of the
-                # window (the inventory and the segment members are taken inside it, after the corpus member), and
-                # across a late copy too, so the segments are the moment the shared file is (see _SegmentHold).
+                # window (the inventory and the segment members are taken inside it, after the corpus member); on a
+                # late copy, held across the copy and the segments' own copies, then released before anything streams
+                # (see _SegmentHold).
                 segments.session = held.enter_context(_registry_session())
             gate_t0 = time.monotonic()
             gate.enter_context(write_lock())
@@ -1087,8 +1093,15 @@ def _clean_source(
             gate_s = time.monotonic() - gate_t0
             gate.close()  # collection stays paused; the copy is a read transaction
             copy = _take_snapshot(
-                live, tmp_dir, member, hooks, gate_held_s=gate_s, side_written=True
+                live, tmp_dir, member, hooks, gate_held_s=gate_s, side_written=True,
+                segment_copies=segments is not None,
             )
+            if segments is not None:
+                # The segments are copied under the same freeze, which then ends: a segment writer that took the gate
+                # waits on the freeze, so the freeze must not outlast the copies (the corpus streams for hours).
+                _copy_segments(segments, tmp_dir, True, hooks)
+                segments.session = None
+                held.close()
             notes.append(_SNAPSHOT_NOTE)
             yield copy
 
@@ -2853,10 +2866,10 @@ def read_stream_backup(
 
             vol_by_name = {v["name"]: v for v in m.get("volumes") or []}
             left_to_write = [_staging_bytes(m)]
-            # R873: a corpus segment member checksum-verified here, with the digest and size it was found to have. The
-            # staged artifact's check skips it only when the SIGNED manifest also calls it a segment with that digest and
-            # size; the volume index read here is not signed, so its word alone never exempts a member.
-            segment_ok: dict[str, tuple[str, int]] = {}
+            # Every member checksum-verified here, with the digest and size it was found to have. The volume index read
+            # here is not signed, so its word alone never exempts a member: the staged artifact's check holds each one
+            # to the SIGNED manifest (a converted corpus member, or a corpus segment not hashed twice, R873).
+            reassembled: dict[str, tuple[str, int]] = {}
             for mm in m.get("members") or []:
                 if mm.get("name") in (segment_lost or ()):
                     # R873: a corpus segment whose volumes could not be recovered is not staged; the restore goes on and
@@ -2902,10 +2915,9 @@ def read_stream_backup(
                             src / vname, _sink, passphrase, follow_links=False, **_volume_checked(m, vname)
                         )
                 if h.hexdigest() == mm.get("plaintext_sha256"):  # a guard clause keeps the loop's back-edge inside the try (src/utils/interrupts.py)
-                    if mm.get("role") == "corpus-segment":
-                        segment_ok[str(mm["name"])] = (h.hexdigest(), int(mm.get("plaintext_bytes") or 0) - budget[0])
+                    reassembled[str(mm["name"])] = (h.hexdigest(), int(mm.get("plaintext_bytes") or 0) - budget[0])
                     continue
-                if mm.get("role") == "corpus-segment":
+                if is_segment_member(mm):
                     out_path.unlink(missing_ok=True)  # R873: named as damaged when the staged artifact is checked
                     continue
                 raise VolumeError(
@@ -2922,7 +2934,7 @@ def read_stream_backup(
 
             t3 = time.monotonic()
             staged = _finalize_staged(
-                staging, was_encrypted=True, verified_absent=verified_absent, segment_checksums=segment_ok,
+                staging, was_encrypted=True, verified_absent=verified_absent, reassembled=reassembled,
                 segments_allowed=True,
             )
             stage_a_timings["finalize"] = round(time.monotonic() - t3, 3)
@@ -2977,7 +2989,7 @@ def _segment_members_only(m: dict[str, Any], volumes: Iterable[str]) -> frozense
     hit: set[str] = set()
     for mm in m.get("members") or []:
         if lost.intersection(mm.get("volumes") or ()):
-            if mm.get("role") != "corpus-segment":
+            if not is_segment_member(mm):
                 return None
             hit.add(str(mm.get("name")))
     named = {v for mm in m.get("members") or [] for v in (mm.get("volumes") or ())}

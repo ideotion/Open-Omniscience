@@ -563,12 +563,12 @@ def test_the_volume_index_alone_never_exempts_a_member_from_the_signed_check(tmp
     corpus = next(n for n, m in signed.items() if m["role"] == "corpus")
     (staged.staging_dir / corpus).write_bytes(b"\x00" * 4096)
     claim = {corpus: (signed[corpus]["sha256"], signed[corpus]["bytes"])}
-    again = _finalize_staged(staged.staging_dir, True, segment_checksums=claim, segments_allowed=True)
+    again = _finalize_staged(staged.staging_dir, True, reassembled=claim, segments_allowed=True)
     assert any(f.startswith(f"{corpus}:") for f in again.hash_failures)
     # a segment whose claimed digest is not the signed one is hashed too (its bytes are intact here, so it passes)
     seg = "corpus-seg-1"
     again = _finalize_staged(
-        staged.staging_dir, True, segment_checksums={seg: ("0" * 64, signed[seg]["bytes"])}, segments_allowed=True,
+        staged.staging_dir, True, reassembled={seg: ("0" * 64, signed[seg]["bytes"]), **claim}, segments_allowed=True,
         verified_absent=frozenset({corpus}),
     )
     assert not again.hash_failures and not again.segment_problems
@@ -729,10 +729,15 @@ def test_the_segments_are_taken_at_the_shared_file_s_moment_on_every_path(tmp_pa
         assert log.index(snapshot) < log.index("thaw", log.index(snapshot))
     inventory = next(e for e in log if e.startswith("inventory@"))
     assert inventory != "inventory@0", "the segments are listed under the freeze"
-    if path in ("early", "newsletters"):
-        assert "copy@1" in log, "copied under the same freeze, then streamed after it"
+    if path == "clean":
+        assert not any(e.startswith("copy@") for e in log), "the live files stream inside the gate window"
     else:
-        assert not any(e.startswith("copy@") for e in log)
+        assert "copy@1" in log, "copied under the same freeze, then streamed after it"
+        i_copy = log.index("copy@1")
+        assert log.index("thaw", i_copy) < len(log) and "inventory@0" not in log
+    if path == "late":
+        # the freeze ends with the copies: it never spans the corpus stream (a gated segment writer would wait on it)
+        assert log.count("freeze") == log.count("thaw") and log[log.index("copy@1"):].count("freeze") == 0
     monkeypatch.undo()
     staged = sb.read_stream_backup(dest, PW, staging_root=tmp_path / "st")
     assert [e["seg_no"] for e in staged.segment_report["restored"]] == [1, 2]
@@ -757,3 +762,88 @@ def test_a_copy_s_space_check_asks_for_the_segments_still_to_be_written_and_thei
     base, late, copied = asked
     assert late - base >= int(200 * mib * 1.1), "their volumes, parity included"
     assert copied - late == 200 * mib, "and their copies beside the shared copy"
+
+
+def test_a_segment_member_is_known_by_its_role_and_its_name_shape():
+    from src.backup.segment_members import is_segment_member
+
+    assert is_segment_member({"name": "corpus-seg-12", "role": "corpus-segment"})
+    for bad in ({"name": "custody_log.db", "role": "corpus-segment"}, {"name": "corpus-seg-0", "role": "corpus-segment"},
+                {"name": "corpus-seg-1/../x", "role": "corpus-segment"}, {"name": "corpus-seg-1", "role": "corpus"}):
+        assert not is_segment_member(bad), bad
+
+
+@pytest.mark.parametrize("renamed", [False, True])
+def test_a_corpus_member_presented_as_a_lost_segment_in_an_unsigned_index_still_refuses(tmp_path, data, shared,
+                                                                                         monkeypatch, renamed):
+    """The volume index is stripped of its signature and calls the corpus a segment (by role, or by role and a segment's
+    name), and its volume is lost. It is never forgiven as a lost segment: by its name, or, renamed, because a member
+    the corpus preparation exempts (as it does an encrypted corpus) must have been reassembled as the SIGNED manifest
+    lists it."""
+    import src.backup.parity as parity
+    from src.backup.artifact import ArtifactError
+
+    monkeypatch.setattr(parity, "parity_available", lambda: False)
+    _two_segments(shared)
+    _open_set(data)
+    dest = _backup(tmp_path)
+    vman = json.loads((dest / "volumes.json").read_text(encoding="utf-8"))
+    vman.pop("signature", None)
+    corpus = next(m for m in vman["members"] if m["role"] == "corpus")
+    signed_name = corpus["name"]
+    corpus["role"] = "corpus-segment"
+    if renamed:
+        corpus["name"] = "corpus-seg-9"
+    (dest / "volumes.json").write_text(json.dumps(vman), encoding="utf-8")
+    p = dest / corpus["volumes"][0]
+    p.write_bytes(b"\x00" * p.stat().st_size)
+    monkeypatch.setattr(sb, "_prepare_staged_corpus_files", lambda *a, **k: frozenset({signed_name}))
+    with pytest.raises((sb.VolumeError, ArtifactError)):
+        staged = sb.read_stream_backup(dest, PW, staging_root=tmp_path / "st")
+        assert staged.hash_failures, "a restore that stages it must refuse it"
+        raise ArtifactError("refused by its hash failures")
+
+
+def test_a_leave_out_that_fails_is_said_as_not_checked_and_the_restore_goes_on(tmp_path, data, shared, monkeypatch):
+    one, two = _two_segments(shared)
+    _open_set(data)
+    dest = _backup(tmp_path)
+    staged = _staged_without_fold(tmp_path, dest, monkeypatch)
+    staged.manifest["segments"]["pending_deletes"] = [{"source_id": 8, "readable": True, "dismissed": False, "counts": None}]
+
+    def boom(*a, **k):
+        raise sqlite3.IntegrityError("FOREIGN KEY constraint failed")
+
+    monkeypatch.setattr(segment_restore, "_leave_out_shared", boom)
+    rep = segment_restore.fold_segments(staged, [PW])
+    assert rep["pending_deletes_checked"] is False
+    assert segment_restore.PENDING_NOT_CHECKED in segment_restore.notes(rep)
+    assert [e["seg_no"] for e in rep["restored"]] == [1, 2]
+
+
+def test_a_file_named_like_a_segment_that_no_signed_member_is_does_not_stay(tmp_path, data, shared, monkeypatch):
+    _two_segments(shared)
+    _open_set(data)
+    dest = _backup(tmp_path)
+    staged = _staged_without_fold(tmp_path, dest, monkeypatch)
+    (staged.staging_dir / "corpus-seg-77").write_bytes(b"not signed")
+    segment_restore.fold_segments(staged, [PW])
+    assert not any(n.startswith("corpus-seg-") for n in os.listdir(staged.staging_dir))
+
+
+def test_with_segment_writing_off_a_copy_takes_no_freeze_and_still_carries_the_segments(tmp_path, data, shared,
+                                                                                        monkeypatch):
+    """Nothing can write a segment while the switch is off, so the copy keeps the window it always had (one gate, for
+    the drain) and the registered segment files are still listed, copied and carried."""
+    one, two = _two_segments(shared)
+    _open_set(data)
+    monkeypatch.setattr(segment_open, "SEGMENT_WRITES_ENABLED", False)
+    monkeypatch.setattr(sb, "_wal_complete", lambda *a, **k: False)
+    monkeypatch.setattr(sb, "_drain_wal", lambda live: data / "open_omniscience.db-wal")
+    log = _spy_window(monkeypatch)
+    dest = _backup(tmp_path)
+    assert "freeze" not in log[: log.index(next(e for e in log if e.startswith("snapshot@")))]
+    assert "copy@0" in log
+    monkeypatch.undo()
+    staged = sb.read_stream_backup(dest, PW, staging_root=tmp_path / "st")
+    assert [e["seg_no"] for e in staged.segment_report["restored"]] == [1, 2]

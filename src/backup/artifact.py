@@ -1265,7 +1265,7 @@ def _finalize_staged(
     was_encrypted: bool,
     *,
     verified_absent: frozenset[str] = frozenset(),
-    segment_checksums: dict[str, tuple[str, int]] | None = None,
+    reassembled: dict[str, tuple[str, int]] | None = None,
     segments_allowed: bool = False,
 ) -> StagedArtifact:
     """Validate the manifest, verify its signature + member hashes, and build the
@@ -1278,9 +1278,11 @@ def _finalize_staged(
     the staging disk at corpus scale) — they are exempt from the missing/hash
     check here, having passed the equivalent check upstream.
 
-    R873: ``segment_checksums`` names the corpus segment members the streamed reassembly hashed, with the digest and
-    size it found. One is not hashed again only when the SIGNED manifest lists it as a segment with that very digest and
-    size (the reassembly read an unsigned index). ``segments_allowed``: only a volume backup carries segment members;
+    ``reassembled`` (the volume path) names every member the streamed reassembly hashed, with the digest and size it
+    found; the reassembly read an UNSIGNED index, so its word is held to the signed manifest here. Given, a
+    ``verified_absent`` member is exempt only when it was reassembled with the signed digest and size (a member the
+    index dropped or lost is never exempt), and a corpus segment member (R873) is not hashed a second time only when
+    the signed manifest lists it as a segment with that very digest and size. ``segments_allowed``: only a volume backup carries segment members;
     any other artifact that lists one is refused, so a segment member is never left unchecked or unfolded."""
     envelope = _read_staged_manifest(staging)
     manifest = envelope.get("manifest") or {}
@@ -1315,19 +1317,20 @@ def _finalize_staged(
         "segments" in manifest or any(isinstance(m, dict) and m.get("role") == "corpus-segment" for m in manifest.get("members", []))
     ):
         raise ArtifactError("corpus segment members are only read from a volume backup; this artifact lists them")
-    checked = segment_checksums or {}
+    from src.backup.segment_members import is_segment_member
+
+    checked = reassembled or {}
     hash_failures: list[str] = []
     segment_problems: dict[str, str] = {}
     for m in manifest.get("members", []):
-        if m["name"] in verified_absent:
-            continue  # checksum-verified during streamed reassembly, then converted
         found = checked.get(m["name"])
-        if (
-            found is not None
-            and m.get("role") == "corpus-segment"
-            and found[0] == m.get("sha256")
-            and found[1] == m.get("bytes")
-        ):
+        agrees = found is not None and found[0] == m.get("sha256") and found[1] == m.get("bytes")
+        if m["name"] in verified_absent:
+            if reassembled is None or agrees:
+                continue  # checksum-verified during streamed reassembly, then converted
+            hash_failures.append(f"{m['name']}: not reassembled as the signed manifest lists it")
+            continue
+        if agrees and is_segment_member(m):
             continue  # R873: hashed during the streamed reassembly, and the signed entry agrees
         p = member_path(staging, m["name"])
         if p is None:
@@ -1337,7 +1340,7 @@ def _finalize_staged(
         problem = "missing from archive" if missing else _staged_member_problem(p, m)
         if problem is None:
             continue
-        if m.get("role") == "corpus-segment":
+        if is_segment_member(m):
             # R873: not a critical member. The signed manifest's role decides, never the volume index's: a corpus member
             # relabelled there is still the corpus here. The file goes, so nothing reads a member that failed its check.
             segment_problems[str(m["name"])] = "damaged"

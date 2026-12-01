@@ -30,6 +30,7 @@ from contextlib import suppress
 from pathlib import Path
 from typing import Any
 
+from src.backup.segment_members import is_segment_member
 from src.monitoring.secret_scrub import log_failure
 
 _LOG = logging.getLogger(__name__)
@@ -271,8 +272,7 @@ def fold_segments(staged: Any, keys: list[str | None]) -> dict[str, Any] | None:
     # The members the SIGNED manifest calls segments: only these are read as one, and every one of them goes from the
     # staging here, listed or not (a member the list does not name is named "not_a_segment_file" and never read).
     signed = {
-        str(mm["name"]) for mm in manifest.get("members") or []
-        if isinstance(mm, dict) and mm.get("role") == "corpus-segment" and isinstance(mm.get("name"), str)
+        str(mm["name"]) for mm in manifest.get("members") or [] if is_segment_member(mm)
     }
     left_by_source: dict[int, int] = {}
     left_rows: set[int] = set()
@@ -361,11 +361,22 @@ def fold_segments(staged: Any, keys: list[str | None]) -> dict[str, Any] | None:
             stray = member_path(staging, name)
             if stray is not None:
                 _remove(stray)
+        for stray in sorted(staging.glob("corpus-seg-*")):
+            # A file of a segment's name that no signed member is (an unsigned index can stage one): never read, gone.
+            if stray.name not in signed and stray.is_file():
+                _remove(stray)
         if leaving and dst is not None:
             dst.execute("BEGIN IMMEDIATE")
             try:
                 per, left_rows = _leave_out_shared(dst, leaving)
                 dst.execute("COMMIT")
+            except Exception as exc:  # noqa: BLE001 - said as not checked (R887 (4)), never the restore's end
+                with suppress(Exception):
+                    dst.execute("ROLLBACK")
+                log_failure(_LOG, "restore: the rows of a source being deleted could not be left out", exc,
+                            level=logging.WARNING)
+                per, left_rows = {}, set()
+                report["pending_deletes_checked"] = False
             except BaseException:
                 with suppress(Exception):
                     dst.execute("ROLLBACK")

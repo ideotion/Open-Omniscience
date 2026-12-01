@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import stat
 from collections.abc import Iterator
 from contextlib import contextmanager, suppress
@@ -41,6 +42,20 @@ MEMBER_PREFIX = "corpus-seg-"
 BACKED_UP_STATES = ("open", "closed")
 
 _SQLITE_MAGIC = b"SQLite format 3\x00"
+
+
+_MEMBER_NAME = re.compile(r"^corpus-seg-[1-9][0-9]{0,3}$")
+
+
+def is_segment_member(entry: Any) -> bool:
+    """Whether a manifest member entry is a corpus segment: the role AND a name of the segment shape, so a signed entry
+    naming another file (the corpus, the custody log) with this role is never treated as a non-critical segment."""
+    return (
+        isinstance(entry, dict)
+        and entry.get("role") == ROLE
+        and isinstance(entry.get("name"), str)
+        and bool(_MEMBER_NAME.match(entry["name"]))
+    )
 
 
 def member_name(seg_no: int) -> str:
