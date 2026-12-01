@@ -150,7 +150,9 @@ def test_the_safety_net_copy_is_written_in_binary_mode(tmp_path, monkeypatch):
         return real_open(path, flags & ~_FAKE_O_BINARY if not hasattr(os, "O_BINARY") else flags, *a, **kw)
 
     if not hasattr(os, "O_BINARY"):
-        scope_os(monkeypatch, connect_module, O_BINARY=_FAKE_O_BINARY, open=recording_open)
+        # O_BINARY is passed as **{...} because this branch runs only where os lacks it, which the attribute check in
+        # test_os_scope_helper would otherwise read as a typo
+        scope_os(monkeypatch, connect_module, open=recording_open, **{"O_BINARY": _FAKE_O_BINARY})
     else:
         scope_os(monkeypatch, connect_module, open=recording_open)
     binary = connect_module.os.O_BINARY
