@@ -2534,6 +2534,7 @@ def _query_articles(
     _q_gate = _quarantine_gate(adv.include_quarantined)
     descending = (sort_dir or "desc").lower() != "asc"
 
+    _fo_names_sources = False
     # A query of field filters only (``author:smith``) has nothing to rank: it is a
     # BROWSE with one more condition, so it takes the uncapped browse path below rather
     # than search_ids' bounded candidate list (the displayed total must never be a cap).
@@ -2546,18 +2547,10 @@ def _query_articles(
             from sqlalchemy import text as _sql_text
 
             filters.append(_sql_text(_fo[0]).bindparams(**_fo[1]))
+            # A field-only query is a browse with one more condition; over segment files (stage 4f) one that names the
+            # sources table reads it through each segment's mirror.
+            _fo_names_sources = "sources" in _fo[0]
             query = None
-            # A field-only query is a browse, and a browse reads the main file only until stage 4f: with segment files
-            # present that is said ("searched 0 of M" of them), never left silent.
-            from src.database import segment_search as _segsearch_fo
-
-            _fo_segs = None if shared_only else _segsearch_fo.active()
-            if _fo_segs is not None and coverage is not None:
-                coverage.update(
-                    _segsearch_fo.Coverage(
-                        searched=0, total=len(_fo_segs.segments), cap=0, not_covered=len(_fo_segs.segments)
-                    ).to_dict()
-                )
 
     fts_ids: list | None = None
     # S5: per-phase search timing (best-effort, near-zero); a browse only when asked for
@@ -2731,6 +2724,19 @@ def _query_articles(
         total, count_phase = _browse_total_with_source(session)
     if _timer is not None:
         _timer.phase(count_phase)
+    # Stage 4f: a browse reads every corpus segment file too. A paged browse merges each file's first ``offset + limit``
+    # rows in the browse's own order; the export (``limit=None``, every row) still reads the main file alone and says so.
+    _bsegs = None if shared_only else _segsearch.active()
+    if _bsegs is not None and limit is not None:  # paged
+        return _browse_segmented(
+            session, _bsegs, gate=[*(_quarantine_gate(True) if adv.include_quarantined else [_not_quarantined_by_index()]), *_dgate],
+            filters=filters, sort_by=sort_by, descending=descending, limit=limit, offset=offset, ids_only=ids_only,
+            main_total=total, timer=_timer, coverage=coverage, mirror_needed=_fo_names_sources,
+        )
+    if _bsegs is not None and coverage is not None:
+        coverage.update(
+            _segsearch.Coverage(searched=0, total=len(_bsegs.segments), cap=0, not_covered=len(_bsegs.segments)).to_dict()
+        )
     # Annotated because the branches are genuinely different SQLAlchemy types (a
     # CollationClause for the two text columns, a mapped attribute for the rest) and
     # inference takes whichever branch it reads first, then rejects every other one.
@@ -2771,6 +2777,108 @@ def _query_articles(
         _timer.phase("rows")
     _record_search_timing(_timer)
     return rows, total
+
+
+def _browse_segmented(
+    session, segs, *, gate: list, filters: list, sort_by, descending: bool, limit: int, offset: int, ids_only: bool,
+    main_total: int, timer, coverage, mirror_needed: bool,
+) -> tuple[list, int]:
+    """A paged browse over the main file and every corpus segment file (R826 stage 4f).
+
+    Each file answers its count and its first ``offset + limit`` rows in the browse's order (the same gate, filters and
+    order statement, run on the segment's connection as the app's own statements). The union of every file's first rows
+    holds the first rows of all of them, so the merge, made with the text path's sort key (rows 480 and 486: the order
+    SQLite gives a browse, ties newest id first), is the page a single file would give. ``main_total`` is the main file's
+    count as the browse made it (cached when unfiltered).
+
+    An id both files hold is the segment's, as the text search counts it: the main copy leaves the page and the total. A
+    segment that cannot answer, or whose page rows cannot be read, is not searched: its rows and its count leave, and the
+    coverage says so (row 557), never guessed."""
+    from sqlalchemy import and_, func
+
+    from src.database import segment_search as ss
+
+    key = sort_by if (sort_by == "source" or sort_by in _SORT_COLUMNS) else "date"
+    if key == "source":
+        sel = session.query(Article.id, Source.name).outerjoin(Source, Article.source_id == Source.id)
+        order_col: ColumnOperators = Source.name.collate("NOCASE")
+    else:
+        col = _SORT_COLUMNS[key]
+        sel = session.query(Article.id, col)
+        order_col = col.collate("NOCASE") if key == "title" else col
+
+    def gated(q):
+        q = q.filter(*gate)
+        return q.filter(and_(*filters)) if filters else q
+
+    want = offset + limit
+    top = gated(sel).order_by(order_col.desc() if descending else order_col.asc(), Article.id.desc())
+    count_stmt = gated(session.query(func.count(Article.id))).statement
+    # Main-file rows inside a segment's id range: none in a corpus the registry kept apart, so this is a primary-key range
+    # read that finds nothing. Any it finds may be the segment's own rows again, which the segment then answers for.
+    inside: dict[int, list[int]] = {}
+    for s in segs.segments:
+        cond = Article.id.between(s.id_lo, s.id_hi) if s.id_hi is not None else Article.id >= s.id_lo
+        found = [int(r[0]) for r in gated(session.query(Article.id)).filter(cond)]
+        if found:
+            inside[s.seg_no] = found
+    main_rows = [tuple(r) for r in top.limit(want + sum(len(v) for v in inside.values())).all()]
+    mirror = ss.source_rows(session) if (key == "source" or mirror_needed) else None
+
+    def run(seg_no: int, con) -> tuple[int, list, set]:
+        if mirror is not None:
+            ss.ensure_mirror(con, *mirror)
+        with ss.bound(segs, con) as c:
+            ss._go_on(segs, con)
+            n = int(c.execute(count_stmt).scalar() or 0)
+            ss._go_on(segs, con)
+            rows = [tuple(r) for r in c.execute(top.limit(want).statement)]
+            both: set = set()
+            mine = inside.get(seg_no) or []
+            for j in range(0, len(mine), _FTS_ID_CHUNK):
+                ss._go_on(segs, con)
+                part = mine[j : j + _FTS_ID_CHUNK]
+                both.update(int(r[0]) for r in c.execute(gated(session.query(Article.id)).filter(Article.id.in_(part)).statement))
+        return n, rows, both
+
+    got, missed = ss.fan_out(segs, run)
+    if timer is not None:
+        timer.phase("segments")
+    key_fn = _fts_id_sort_key(key)
+    while True:
+        dup = set().union(*(b for _n, _r, b in got.values())) if got else set()
+        total = main_total - len(dup) + sum(n for n, _r, _b in got.values())
+        where: dict[int, int] = {}
+        rows = [r for r in main_rows if r[0] not in dup]
+        for seg_no, (_n, srows, _b) in got.items():
+            for r in srows:
+                where[int(r[0])] = seg_no
+            rows.extend(srows)
+        rows.sort(key=lambda r: r[0], reverse=True)
+        rows.sort(key=key_fn, reverse=descending)
+        page_ids = [int(r[0]) for r in rows[offset : offset + limit]]
+        page_seg: dict[int, list[int]] = {}
+        for i in page_ids:
+            if i in where:
+                page_seg.setdefault(where[i], []).append(i)
+        seg_rows, load_missed = ss.load_rows(session, segs, page_seg) if page_seg else ({}, [])
+        if not load_missed:
+            break
+        for m in load_missed:  # its rows leave the page and its count the total; at most once per segment
+            got.pop(m, None)
+        missed = sorted(set(missed) | set(load_missed), reverse=True)
+    if coverage is not None:
+        n_segs = len(segs.segments)
+        coverage.update(ss.Coverage(searched=n_segs - len(missed), total=n_segs, cap=0, not_searched=missed).to_dict())
+    if ids_only:
+        result: list = page_ids
+    else:
+        shared_rows = {a.id: a for a in _load_articles_in_order(session, [i for i in page_ids if i not in where])}
+        result = [r for r in (shared_rows.get(i) or seg_rows.get(i) for i in page_ids) if r is not None]
+    if timer is not None:
+        timer.phase("rows")
+    _record_search_timing(timer)
+    return result, total
 
 
 def _coverage_complete(coverage: dict) -> bool:
