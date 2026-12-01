@@ -50,6 +50,9 @@ def _corpus(*, created_at=True):
     s.execute(text("CREATE INDEX idx_article_quarantined ON articles (quarantined)"))
     # R830: the screening queue the same filters read (empty: every article here has been screened).
     s.execute(text("CREATE TABLE screening_pending (article_id INTEGER PRIMARY KEY, queued_at TEXT)"))
+    # R856 (4): the open source deletes the same filters read (none here), and the source column they test.
+    s.execute(text("CREATE TABLE derived_meta (key TEXT PRIMARY KEY, value TEXT, updated_at TEXT)"))
+    s.execute(text("ALTER TABLE articles ADD COLUMN source_id INTEGER"))
     s.execute(text(
         "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 100) INSERT INTO articles (id) SELECT i FROM n"
     ))

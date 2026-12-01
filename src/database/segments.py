@@ -108,6 +108,25 @@ def registry(con: Any) -> list[Segment]:
     ]
 
 
+def file_manifest(con: Any) -> list[dict[str, Any]]:
+    """R871: every registered segment FILE (never the shared file's segment 0), in number order, in every state (reserved,
+    open, closed, abandoned: the caller chooses), with the identity the file must carry. The one list a backup, a restore
+    or an encrypt walks; a path is ``segment_open.corpus_folder() / file_name``, never built by hand. Read-only."""
+    return [
+        {
+            "seg_no": s.seg_no,
+            "file_name": s.file_name,
+            "state": s.state,
+            "id_lo": s.id_lo,
+            "id_hi": s.id_hi,
+            "generation": s.generation,
+            "identity": (s.seg_no, s.id_lo, s.id_hi),
+        }
+        for s in registry(con)
+        if not s.implicit and s.file_name is not None
+    ]
+
+
 def next_segment_size(segments: list[Segment]) -> int:
     """The size of the next segment file (R826 Q4): it doubles every :data:`SEGMENTS_PER_DOUBLING` files. Refused at
     :data:`MAX_SEGMENT_FILES` files (abandoned reservations made no file and are not counted)."""

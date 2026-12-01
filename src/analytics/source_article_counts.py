@@ -52,10 +52,13 @@ from datetime import datetime
 from sqlalchemy import bindparam, func, select, text
 from sqlalchemy.orm import Session
 
+from src.analytics.quarantine_scope import _DELETING_SOURCES_SQL
+
 # All time, quarantined articles left out: one covering-index scan.
 _ALL_TIME_UNQUARANTINED = (
     "SELECT source_id, count(*) FROM articles INDEXED BY idx_article_feed_scan "
-    "WHERE quarantined IS NOT 1 AND id NOT IN (SELECT article_id FROM screening_pending) GROUP BY source_id"
+    "WHERE quarantined IS NOT 1 AND id NOT IN (SELECT article_id FROM screening_pending) "
+    f"AND source_id NOT IN ({_DELETING_SOURCES_SQL}) GROUP BY source_id"  # nosec B608 # R856 (4); module constants
 )
 
 # A created_at window, every article counted (the latest facets never filtered on quarantine; the articles still queued
@@ -64,6 +67,7 @@ _SINCE = (
     "SELECT source_id, count(*) FROM articles INDEXED BY idx_article_source_id "
     "WHERE id IN (SELECT id FROM articles INDEXED BY idx_article_created_at WHERE created_at >= :since) "
     "AND id NOT IN (SELECT article_id FROM screening_pending) "
+    f"AND source_id NOT IN ({_DELETING_SOURCES_SQL}) "  # nosec B608 # R856 (4); module constants
     "GROUP BY source_id"
 )
 
@@ -113,22 +117,24 @@ def counts_by_source_since(session: Session, since: datetime) -> dict[int, int]:
 # ``IS NOT 1`` is a syntax error). On SQLite they compile to the plans the old joins ran, which the tests pin as the slow
 # twin of the forced ones.
 def _fallback_unquarantined():
-    from src.analytics.quarantine_scope import pending_ids_select
+    from src.analytics.quarantine_scope import deleting_sources_select, pending_ids_select
     from src.database.models import Article
 
     return (
         select(Article.source_id, func.count())
-        .where(Article.quarantined.isnot(True), Article.id.not_in(pending_ids_select()))
+        .where(Article.quarantined.isnot(True), Article.id.not_in(pending_ids_select()),
+               Article.source_id.not_in(deleting_sources_select()))
         .group_by(Article.source_id)
     )
 
 
 def _fallback_since(since: datetime):
-    from src.analytics.quarantine_scope import pending_ids_select
+    from src.analytics.quarantine_scope import deleting_sources_select, pending_ids_select
     from src.database.models import Article
 
     return (
         select(Article.source_id, func.count())
-        .where(Article.created_at >= since, Article.id.not_in(pending_ids_select()))
+        .where(Article.created_at >= since, Article.id.not_in(pending_ids_select()),
+               Article.source_id.not_in(deleting_sources_select()))
         .group_by(Article.source_id)
     )

@@ -230,11 +230,14 @@ def correlation(
                 )
             }
     else:
+        from src.analytics.quarantine_scope import _DELETING_SOURCES_SQL
+
         article_counts = {
             date.fromisoformat(d): int(c)
             for d, c in db.execute(text(
                 f"{base} AND id NOT IN (SELECT id FROM articles WHERE quarantined IS 1)"  # nosec B608 # a module constant and fixed SQL, never input
                 " AND id NOT IN (SELECT article_id FROM screening_pending)"
+                f" AND source_id NOT IN ({_DELETING_SOURCES_SQL})"  # R856 (4); a module constant
                 " GROUP BY substr(published_at, 1, 10)"
             ))
         }
