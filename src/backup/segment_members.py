@@ -44,7 +44,7 @@ BACKED_UP_STATES = ("open", "closed")
 _SQLITE_MAGIC = b"SQLite format 3\x00"
 
 
-_MEMBER_NAME = re.compile(r"^corpus-seg-[1-9][0-9]{0,3}$")
+_MEMBER_NAME = re.compile(r"corpus-seg-[1-9][0-9]{0,3}")
 
 
 def is_segment_member(entry: Any) -> bool:
@@ -54,7 +54,7 @@ def is_segment_member(entry: Any) -> bool:
         isinstance(entry, dict)
         and entry.get("role") == ROLE
         and isinstance(entry.get("name"), str)
-        and bool(_MEMBER_NAME.match(entry["name"]))
+        and bool(_MEMBER_NAME.fullmatch(entry["name"]))
     )
 
 

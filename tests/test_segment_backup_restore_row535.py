@@ -769,7 +769,8 @@ def test_a_segment_member_is_known_by_its_role_and_its_name_shape():
 
     assert is_segment_member({"name": "corpus-seg-12", "role": "corpus-segment"})
     for bad in ({"name": "custody_log.db", "role": "corpus-segment"}, {"name": "corpus-seg-0", "role": "corpus-segment"},
-                {"name": "corpus-seg-1/../x", "role": "corpus-segment"}, {"name": "corpus-seg-1", "role": "corpus"}):
+                {"name": "corpus-seg-1/../x", "role": "corpus-segment"},
+                {"name": "corpus-seg-1\n", "role": "corpus-segment"}, {"name": "corpus-seg-1", "role": "corpus"}):
         assert not is_segment_member(bad), bad
 
 
