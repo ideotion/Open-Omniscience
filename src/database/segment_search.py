@@ -44,6 +44,9 @@ _LOG = logging.getLogger(__name__)
 #: Threads the per-segment queries run on (R826 stage 4c).
 SEARCH_THREADS = 2
 
+#: VM steps between two calls of a watch's progress handler (as ``maintenance.statement_deadline``'s).
+PROGRESS_STEPS = 20_000
+
 #: The ``sources`` columns a segment query may read: the field filters' (``fts._FIELD_COLUMNS``), the source sort's and the
 #: source-level filters'.
 MIRROR_COLUMNS: tuple[str, ...] = ("id", "name", "domain", "tags", "language", "country", "region", "source_type")
@@ -177,24 +180,42 @@ def ensure_mirror(con: Any, rows: list[tuple], digest: str) -> None:
     con.commit()
 
 
-def fan_out(seg_set, fn: Callable[[int, Any], Any], segs: list[int] | None = None) -> tuple[dict[int, Any], list[int]]:
+def fan_out(
+    seg_set, fn: Callable[[int, Any], Any], segs: list[int] | None = None, *, watch: Any = None
+) -> tuple[dict[int, Any], list[int]]:
     """``fn(seg_no, con)`` for each open segment (``segs``, default every one), newest first, on :data:`SEARCH_THREADS`
-    threads. Returns ``({seg_no: result}, not_searched)``: a segment not open, or whose call raised, is not searched."""
+    threads. Returns ``({seg_no: result}, not_searched)``: a segment not open, or whose call raised, is not searched.
+
+    ``watch`` (a :class:`~src.database.maintenance.OtherConnectionWatch`): the enclosing deadline and memory stop, armed as
+    each borrowed connection's progress handler for the call and taken off after it, so a segment's statements stop when
+    the session's would. The caller asks ``watch.stopped`` afterwards: a segment it stopped is in ``not_searched`` too."""
     wanted = sorted(segs if segs is not None else [s.seg_no for s in seg_set.segments], reverse=True)
 
     def one(seg_no: int) -> tuple[int, bool, Any]:
         with seg_set.borrow(seg_no) as con:
             if con is None:
                 return seg_no, False, None
+            if watch is not None and watch.stopped is not None:
+                return seg_no, False, None  # stopped already: nothing more is started
             try:
+                if watch is not None:
+                    con.set_progress_handler(watch.check, PROGRESS_STEPS)
                 return seg_no, True, fn(seg_no, con)
             except Exception as exc:  # noqa: BLE001 - one segment never fails the search; it is counted as not searched
                 # Row 557: WARNING, since the page now says the total is a lower bound because of it; log_failure scrubs
                 # the message (no path, no query text, no key).
-                log_failure(_LOG, "a corpus segment could not be searched", exc, level=logging.WARNING)
+                if watch is None or watch.stopped is None:  # a stop the watch made is the caller's to report
+                    log_failure(_LOG, "a corpus segment could not be searched", exc, level=logging.WARNING)
+                if watch is not None:  # off before the rollback, which a stopped watch would interrupt too
+                    with contextlib.suppress(Exception):
+                        con.set_progress_handler(None, 0)
                 with contextlib.suppress(Exception):
                     con.rollback()
                 return seg_no, False, None
+            finally:
+                if watch is not None:
+                    with contextlib.suppress(Exception):
+                        con.set_progress_handler(None, 0)
 
     out: dict[int, Any] = {}
     missed: list[int] = []
@@ -211,12 +232,16 @@ def fan_out(seg_set, fn: Callable[[int, Any], Any], segs: list[int] | None = Non
 
 def search_everywhere(
     session, seg_set, query: str, *, expand: Any = None, near_default: int, exact: bool, exclude_quarantined: bool = False,
-    exclude_stand_ins: bool = False,
+    exclude_stand_ins: bool = False, unranked: bool = False, watch: Any = None,
 ) -> Hits | None:
     """The text search over the shared file and every segment, merged (module text). ``None``: the query has no text
     constraint (as :func:`fts.search_ids` answers it). ``exclude_quarantined`` leaves quarantined matches out of the ranking
     query in every file (R875, row 541), so the cap and ``capped`` count only what the list can show; ``exclude_stand_ins``
-    does the same for the stand-in rows when quarantined items are included (row 547)."""
+    does the same for the stand-in rows when quarantined items are included (row 547).
+
+    ``unranked`` (R864 (2), row 509, stage 4f): EVERY match of every file, in no order and with no cap, for a caller that
+    only counts them (``fts.search_ids(ranked=False)`` in each file). ``watch`` bounds the segments' statements by the
+    session's deadline (:func:`fan_out`)."""
     from sqlalchemy import text
 
     from src.database import fts
@@ -251,6 +276,8 @@ def search_everywhere(
         exclude_stand_ins=exclude_stand_ins, leaving=leaving,
     )
     mirror = source_rows(session) if "sources" in extra else None
+    if unranked:
+        return _every_match(session, seg_set, match, extra, params, mirror, exclude_quarantined, exclude_stand_ins, leaving, watch)
 
     def run(seg_no: int, con: Any) -> list[tuple[int, float]]:
         if mirror is not None:
@@ -260,7 +287,7 @@ def search_everywhere(
 
     # The shared file's query on this thread (its session is this thread's), the segments' on the pool meanwhile.
     with ThreadPoolExecutor(max_workers=1, thread_name_prefix="oo-segment-fanout") as outer:
-        pending = outer.submit(fan_out, seg_set, run)
+        pending = outer.submit(fan_out, seg_set, run, watch=watch)
         shared = [(int(r[0]), float(r[1])) for r in session.execute(text(sql), bound_params)]
         per_seg, missed = pending.result()
     capped = len(shared) > cap or any(len(v) > cap for v in per_seg.values())
@@ -283,6 +310,40 @@ def search_everywhere(
     where = {i: seg for _s, _t, i, seg in merged if seg}
     cov = Coverage(searched=total - len(missed), total=total, capped=capped, cap=cap, not_searched=missed)
     return Hits(ids=[i for _s, _t, i, _seg in merged], where=where, coverage=cov)
+
+
+def _every_match(
+    session, seg_set, match: str, extra: str, params: dict, mirror, exclude_quarantined: bool, exclude_stand_ins: bool,
+    leaving: list[int] | None, watch: Any,
+) -> Hits:
+    """:func:`search_everywhere`'s ``unranked`` form: each file's every match, unordered and uncapped, one entry per id (an
+    id both files answer for is the segment's, as the ranked merge counts it)."""
+    from sqlalchemy import text
+
+    from src.database import fts
+
+    sql, bound_params = fts._ranked_sql(
+        match, extra, params, weights=None, exclude_quarantined=exclude_quarantined, limit=-1, with_score=False,
+        ranked=False, exclude_stand_ins=exclude_stand_ins, leaving=leaving,
+    )
+
+    def run(seg_no: int, con: Any) -> list[int]:
+        if mirror is not None:
+            ensure_mirror(con, *mirror)
+        return [int(r[0]) for r in con.execute(sql, bound_params)]
+
+    with ThreadPoolExecutor(max_workers=1, thread_name_prefix="oo-segment-fanout") as outer:
+        pending = outer.submit(fan_out, seg_set, run, watch=watch)
+        shared = [int(r[0]) for r in session.execute(text(sql), bound_params)]
+        per_seg, missed = pending.result()
+    where: dict[int, int] = {}
+    for seg_no, ids in per_seg.items():
+        for i in ids:
+            where.setdefault(i, seg_no)
+    ids_out = [i for i in shared if i not in where] + list(where)
+    total = len(seg_set.segments)
+    cov = Coverage(searched=total - len(missed), total=total, capped=False, cap=0, not_searched=missed)
+    return Hits(ids=ids_out, where=where, coverage=cov)
 
 
 class SegmentClosed(RuntimeError):

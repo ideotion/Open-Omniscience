@@ -91,6 +91,12 @@ NOT_RECORDS: dict[str, dict[str, int]] = {
     "src/database/segment_open.py": {"the caught exception 'exc' is used outside a scrubbing call": 20},
     # R871: the settle reads a refusal's fixed reason code (``SegmentUnavailable.reason``) to tell a passing one from a real one.
     "src/database/segment_write.py": {"the caught exception 'exc' is used outside a scrubbing call": 2},
+    # Row 535 (R873/R887): the restore's fold of a backup's segments reads only fixed fields of its refusals: a failed open's
+    # ``SegmentUnavailable.reason`` (one of ``segment_open.REASONS``) to decide whether another passphrase is worth a try and
+    # to say why a segment was not restored (shape-checked again by ``_reason``), the module's own ``_Refused.reason`` code, and
+    # the exception CLASS NAME (``IntegrityError``) to choose between the fixed codes "conflict" and "unreadable". The driver's
+    # words go only to ``log_failure`` (scrubbed, debug level); no path, key or message is kept in the report.
+    "src/backup/segment_restore.py": {"the caught exception 'exc' is used outside a scrubbing call": 5},
     # Stage 4b: a segment refusal (``SegmentUnavailable``, ``SourceDeleteRefused``, ``SourceDeletePending``) carries only a
     # segment number and one of ``segment_open.REASONS``; the delete path re-raises those two fields, the sources route puts
     # them in its 409 (the words are the UI's, x12), and the keyword prune keeps the number. No driver text, path or key.
