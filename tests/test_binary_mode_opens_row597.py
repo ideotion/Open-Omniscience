@@ -1,8 +1,9 @@
 """Row 597: every ``os.open`` in ``src/`` asks for a binary descriptor, or is listed here with the reason it need not.
 
-Windows opens a descriptor in TEXT mode unless ``O_BINARY`` is given: ``os.write`` then writes each 0x0A as 0D 0A, and
-``os.read`` turns 0D 0A into 0A and stops at a 0x1A byte. ``os.fdopen(fd, "wb")`` does not change that. It damaged custody
-key files (``keyfile.write_new``, row 597), safety copies (``connect._copy_fd``, #2528) and the erase's overwrites (row 596).
+Windows opens a descriptor in TEXT mode unless ``O_BINARY`` is given: a raw ``os.write`` then writes each 0x0A as 0D 0A, and
+``os.read`` turns 0D 0A into 0A and stops at a 0x1A byte. A file object (``os.fdopen(fd, "wb")``) sets the descriptor binary
+itself, so the sites that write through one were exact (measured on Windows; tests/test_keyfile_binary_row597.py proves the key
+files); the flag makes every site exact by construction, whatever a later edit writes through.
 POSIX has no text mode, so no Linux test sees it happen; this guard reads the source instead.
 
 An ``os.open`` (or the uninstall watcher's ``open_at``, inside ``uninstall._WATCHER_SRC``, which an AST walk of the module cannot
@@ -27,8 +28,6 @@ SRC = ROOT / "src"
 ALLOWED: dict[str, str] = {
     "src/backup/folder_backup.py::_write_manifest_atomically": "opens the parent DIRECTORY to fsync the rename; no bytes",
     "src/backup/folder_backup.py::_process_can_open": "opens os.devnull to test for free handles; no bytes",
-    # Live sites other open rows fix; each entry goes when its row lands (the twin test below fails while it stays).
-    "src/database/connect.py::_copy_fd": "#2528 (lane F) adds O_BINARY to the safety copy's destination",
 }
 #: The same, for the parts of ``src/safety/crypto_erase.py`` and the uninstall watcher that row 596 (lane D) fixes.
 ALLOWED_ROW_596 = "row 596 (lane D) adds O_BINARY to the erase's and the watcher's opens"
