@@ -32,6 +32,7 @@ from typing import Any
 
 from src.backup.segment_members import is_segment_member
 from src.monitoring.secret_scrub import log_failure
+from src.utils.interrupts import kept, kept_items
 
 _LOG = logging.getLogger(__name__)
 
@@ -241,6 +242,29 @@ def _remove(path: Path) -> None:
             p.unlink()
 
 
+def _source_ids(entries: list[Any]) -> list[int]:
+    """The well-formed source ids of a pending-deletion list, sorted, each once (guard-clause form: see fold_segments)."""
+    out: set[int] = set()
+    for e in entries:
+        if not isinstance(e, dict):
+            continue
+        sid = _whole(e.get("source_id"), 1)
+        if sid is None:
+            continue
+        out.add(sid)
+    return sorted(out)
+
+
+def _given_keys(keys: list[str | None]) -> list[str]:
+    """The passphrases actually given (guard-clause form: see fold_segments)."""
+    out: list[str] = []
+    for k in keys:
+        if not k:
+            continue
+        out.append(k)
+    return out
+
+
 def fold_segments(staged: Any, keys: list[str | None]) -> dict[str, Any] | None:
     """Fold each checked segment member of ``staged`` into its staged shared file and set ``staged.segment_report``.
     None (and nothing done) for a backup whose manifest lists no segments. Never raises for one segment: a segment that
@@ -263,17 +287,16 @@ def fold_segments(staged: Any, keys: list[str | None]) -> dict[str, Any] | None:
     # file, and the source row), as the person asked; the restore writes no intent (derived_meta is never merged). A list
     # that cannot be read is said, never guessed at: what it names well is still applied.
     entries = pend if isinstance(pend, list) and len(pend) <= PENDING_MAX else []
-    leaving = sorted({
-        sid for sid in (_whole(e.get("source_id"), 1) for e in entries if isinstance(e, dict)) if sid is not None
-    })
+    # The loops of this function end on a statement, never a bare ``if`` (filters go through ``kept`` or a helper's guard
+    # clauses): a restore can run on the main thread (the release run's fresh-install restore), where a bare ``if`` ending
+    # a loop leaves its back-edge outside the try below and an interrupt there would skip closing the staged file.
+    leaving = _source_ids(entries)
     checked = isinstance(pend, list) and len(pend) <= PENDING_MAX and all(
         isinstance(e, dict) and _whole(e.get("source_id"), 1) is not None for e in entries
     )
     # The members the SIGNED manifest calls segments: only these are read as one, and every one of them goes from the
     # staging here, listed or not (a member the list does not name is named "not_a_segment_file" and never read).
-    signed = {
-        str(mm["name"]) for mm in manifest.get("members") or [] if is_segment_member(mm)
-    }
+    signed = {str(mm["name"]) for mm in kept(manifest.get("members") or [], is_segment_member)}
     left_by_source: dict[int, int] = {}
     left_rows: set[int] = set()
     report: dict[str, Any] = {
@@ -296,7 +319,7 @@ def fold_segments(staged: Any, keys: list[str | None]) -> dict[str, Any] | None:
         if leaving:
             # Only a source the backup holds can have rows left out; the rest of the list is never put in a statement.
             present = {int(r[0]) for r in dst.execute("SELECT id FROM main.sources")}
-            leaving = [sid for sid in leaving if sid in present]
+            leaving = kept(leaving, lambda sid: sid in present)
     seen: set[str] = set()
     try:
         for f in files:
@@ -326,7 +349,7 @@ def fold_segments(staged: Any, keys: list[str | None]) -> dict[str, Any] | None:
                 continue
             seg = None
             try:
-                seg = _check_and_open(path, f["identity"], f["encrypted"], [k for k in keys if k])
+                seg = _check_and_open(path, f["identity"], f["encrypted"], _given_keys(keys))
                 lo, hi = f["identity"][1], f["identity"][2]
                 if _outside_range(seg, lo, hi):
                     raise _Refused("identity")
@@ -359,12 +382,14 @@ def fold_segments(staged: Any, keys: list[str | None]) -> dict[str, Any] | None:
             # A member the signed manifest calls a segment that its list does not carry as one: never read, and gone.
             report["unread"].append({"seg_no": None, "reason": "not_a_segment_file", "articles": None})
             stray = member_path(staging, name)
-            if stray is not None:
-                _remove(stray)
+            if stray is None:
+                continue
+            _remove(stray)
         for stray in sorted(staging.glob("corpus-seg-*")):
             # A file of a segment's name that no signed member is (an unsigned index can stage one): never read, gone.
-            if stray.name not in signed and stray.is_file():
-                _remove(stray)
+            if stray.name in signed or not stray.is_file():
+                continue
+            _remove(stray)
         if leaving and dst is not None:
             dst.execute("BEGIN IMMEDIATE")
             try:
@@ -389,7 +414,7 @@ def fold_segments(staged: Any, keys: list[str | None]) -> dict[str, Any] | None:
                 dst.close()
     # Counted from what was actually left out (R887 (3)), never from the manifest; never counted as restored or failed.
     report["left_for_pending_delete"] = {
-        "sources": len({s for s, k in left_by_source.items() if k} | left_rows),
+        "sources": len(set(kept_items(left_by_source, lambda s, k: k)) | left_rows),
         "articles": sum(left_by_source.values()),
     }
     report["complete"] = bool(report["registry_read"] and not report["unread"] and not report["not_in_backup"])

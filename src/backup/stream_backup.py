@@ -715,8 +715,9 @@ def _registry_session() -> Iterator[Any]:
     from src.database.session import SessionLocal
     from src.database.writer import connection_first
 
-    s = SessionLocal()
+    s = None
     try:
+        s = SessionLocal()
         try:
             connection_first(s)
         except Exception as exc:  # noqa: BLE001 - said as "could not be read" in the backup, never as "no segments"
@@ -725,13 +726,14 @@ def _registry_session() -> Iterator[Any]:
             return
         yield s
     finally:
-        s.close()
+        if s is not None:
+            s.close()
 
 
-@contextmanager
-def _segments_frozen(hold: _SegmentHold | None, stack: ExitStack) -> Iterator[None]:
+def _freeze_segments(hold: _SegmentHold | None, stack: ExitStack) -> None:
     """Check the registry session out, take the write gate, freeze the segment files inside it and release the gate:
-    the freeze (and the session) stay on ``stack`` until it closes. Nothing when ``hold`` is None."""
+    the freeze (and the session) stay on ``stack``, which the caller's ``with`` closes. Nothing when ``hold`` is None.
+    A plain function and not a context manager, so everything it takes is on the caller's already-entered stack."""
     if hold is not None and not _segment_writes_on():
         # Segment writing is switched off in this build: no segment file can change or appear while the copy runs, so
         # no freeze (and no second gate) is needed; the files are still listed and copied, through a session of their own.
@@ -749,7 +751,6 @@ def _segments_frozen(hold: _SegmentHold | None, stack: ExitStack) -> Iterator[No
                 stack.enter_context(segment_open.frozen_files())
             except segment_open.FreezeTimedOut:
                 hold.not_frozen = True
-    yield
 
 
 def _segment_writes_on() -> bool:
@@ -764,7 +765,7 @@ def _segment_writes_on() -> bool:
 
 
 def _copy_segments(hold: _SegmentHold | None, tmp_dir: Path, include_newsletters: bool, hooks: _LiveHooks) -> None:
-    """Under the freeze :func:`_segments_frozen` holds: list the segment files and copy them into the backup's private
+    """Under the freeze :func:`_freeze_segments` holds: list the segment files and copy them into the backup's private
     temporary folder, then read the pending deletions (after the shared copy, see :class:`_SegmentHold`)."""
     if hold is None:
         return
@@ -1160,7 +1161,8 @@ def _live_corpus_source(
             if residual is not None:
                 # R873: the segment files are frozen (inside the gate) before the copy begins and stay frozen until
                 # they are copied after it, so the copy and the segments are one moment of the corpus.
-                with ExitStack() as frozen, _segments_frozen(early_segments, frozen):
+                with ExitStack() as frozen:
+                    _freeze_segments(early_segments, frozen)
                     copy = _take_snapshot(live, tmp_dir, member, hooks, gate_held_s=gate_s, segment_copies=True)
                     _copy_segments(early_segments, tmp_dir, True, hooks)
                     early_segments.session = None
@@ -1205,7 +1207,8 @@ def _live_corpus_source(
     # on the private copy.
     remember_snapshot_destination(tmp_dir.parent)  # a crash's leftover is swept at the next boot
     nl_segments = _SegmentHold()
-    with _collection_paused(notes), ExitStack() as frozen, _segments_frozen(nl_segments, frozen):
+    with _collection_paused(notes), ExitStack() as frozen:
+        _freeze_segments(nl_segments, frozen)
         snapshot_preserving(live, snap)
         # R873: copied under the freeze taken before the copy began (see _SegmentHold); a segment holding a
         # newsletter article cannot be filtered as a file and is listed "not backed up".
