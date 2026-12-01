@@ -110,7 +110,9 @@ _CHILD = textwrap.dedent(
 
 @posix_only
 @pytest.mark.parametrize(
-    "make", [os.mkfifo, lambda p: os.symlink("/dev/zero", p)], ids=["fifo", "link-to-dev-zero"]
+    # A lambda, never os.mkfifo itself: the list is built at collection, and Windows has no os.mkfifo, so the bare name stopped the
+    # whole Windows shard before one test ran (row 592).
+    "make", [lambda p: os.mkfifo(p), lambda p: os.symlink("/dev/zero", p)], ids=["fifo", "link-to-dev-zero"]
 )
 def test_a_blocking_or_endless_member_fails_fast_in_a_child(tmp_path, make):
     """The cases that would hang (a FIFO) or eat memory (/dev/zero) on a plain read_bytes, run in a child with a
