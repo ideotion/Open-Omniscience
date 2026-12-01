@@ -238,7 +238,7 @@ def search_everywhere(
     # One past the cap in each file (R864, as the single-file path): a file holding exactly ``cap`` matches is then known to be
     # complete, and is not called capped (row 541's independent read).
     leaving = None
-    if exclude_quarantined:
+    if exclude_quarantined or exclude_stand_ins:
         # R856 (4): the sources whose delete is open, read from the shared file (a segment has no derived_meta) and
         # left out of the ranking in every file, so the cap counts only what the list can show.
         from src.analytics.quarantine_scope import deleting_sources_select

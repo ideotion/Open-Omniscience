@@ -1569,6 +1569,17 @@ def _user_gate() -> str:
     )
 
 
+def _leaving_gate(leaving: Sequence[int] | None) -> str:
+    """R856 (4)'s half of :func:`_user_gate` on its own: the articles of a source whose delete is open. ``None`` on the shared
+    file (the subquery reads ``derived_meta``); on a segment, the ids the shared file listed, written as integers."""
+    if leaving is None:
+        from src.analytics.quarantine_scope import _DELETING_SOURCES_SQL
+
+        return f" AND article_fts.rowid NOT IN (SELECT id FROM articles WHERE source_id IN ({_DELETING_SOURCES_SQL}))"  # nosec B608 # module constants only
+    ids = ",".join(str(int(i)) for i in sorted(set(leaving)))  # integers only, never text
+    return f" AND article_fts.rowid NOT IN (SELECT id FROM articles WHERE source_id IN ({ids}))" if ids else ""  # nosec B608 # integers only
+
+
 def _bm25_weights() -> tuple[float, float]:
     """BM25F per-column weights (title, body) — keyword-engine P5.1. FTS5's bm25() weights
     each indexed column; a higher weight ranks that column's matches higher (verified:
@@ -1859,9 +1870,11 @@ def _ranked_sql(
     shared file's gate reads. Only with ``exclude_quarantined``."""
     wt, wb = weights if weights is not None else _bm25_weights()
     if not exclude_quarantined:
-        # A stand-in is quarantined, so the quarantine gate leaves it out already; the stand-in gate is for a reader who
-        # includes quarantined items (row 547).
-        gate = _STAND_IN_GATE if exclude_stand_ins else ""
+        # A stand-in is quarantined, so the quarantine gate leaves it out already; the stand-in gate is for the list's view
+        # that includes quarantined items (row 547). That view still never shows an article whose source is being deleted
+        # (R856 (4), ``main._deletion_pending_gate``), so its ranking leaves those out too, or they take ranked places the
+        # list then hides.
+        gate = (_STAND_IN_GATE + _leaving_gate(leaving)) if exclude_stand_ins else ""
     elif leaving is None:
         gate = _user_gate()
     else:
@@ -1882,7 +1895,7 @@ def _ranked_sql(
         + " LIMIT :lim"
     )
     bound = {"q": match, "lim": limit, **params}
-    if gate == _STAND_IN_GATE:
+    if exclude_stand_ins and not exclude_quarantined:
         bound.update(_stand_in_bounds())
     if ranked or with_score:
         bound.update(wt=wt, wb=wb)
