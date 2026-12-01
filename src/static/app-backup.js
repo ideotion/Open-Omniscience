@@ -3340,6 +3340,107 @@
         return;
       }
       host.innerHTML = _uxImHistoryHtml(reports, t, tf);
+      loadPlantedCheck();
+    }
+
+    // ── ROW 604 (R897, R898): FILES A RESTORE BEFORE 0.6 WROTE ──────────────
+    // Counts from the saved import reports and the data folder. "Nothing found" is never
+    // worded as clean: the line says what this check cannot see. The names come only on
+    // "Show which files", from a second read, and are never saved. Nothing is changed.
+    const _PLANTED_NOTICE = "Your saved import reports show that a backup restored before version 0.6 wrote files this app does not write: {settings} settings file(s) and {logs} log merge(s), and {files} file(s) in your data folder hold lines a log merge adds. Only import a backup you made or trust. This check reads only the saved import reports and the data folder: a report that was deleted, or a signing key placed under one of this app's own key names on an install that had none, leaves no trace here. A database file may no longer show the added lines after the app has written to it, so this count can be lower than the real one. A backup restored before version 0.6 can carry import reports of its own. This check cannot tell those from this app's reports, so such a backup could change these counts.";
+    const _PLANTED_ZERO = "No sign of this in the {n} saved import reports read. This check cannot see a deleted report, a signing key placed under one of this app's own key names, or a database file whose added lines were later written over. A backup restored before version 0.6 could carry import reports of its own that change this result.";
+    const _PLANTED_READS = {
+      runs: "Move this file out before using the vLLM server.",
+      content: "The app reads this file and shows what it holds as its own, though this app did not write it. Moving it out of the data folder removes that from the app.",
+      fixed: "The app reads this file, and what it holds was not written by this app. Moving it out of the data folder returns what it sets to the defaults.",
+      maybe: "This file is in a folder the app uses, and the app may read it. Moving it out of the data folder removes what it adds.",
+    };
+    const _PLANTED_READS_ORDER = ["runs", "content", "fixed", "maybe", "no"];
+
+    async function loadPlantedCheck() {
+      const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
+      const tf = (window.OOI18N && OOI18N.tf)
+        ? OOI18N.tf
+        : ((s, vars) => s.replace(/\{(\w+)\}/g, (m, k) => (vars && vars[k] != null) ? String(vars[k]) : m));
+      const host = document.getElementById("imp-planted");
+      if (!host) return;
+      let counts = null;
+      try {
+        counts = ((await api("/api/backup/planted-check")) || {}).counts || null;
+      } catch (_e) { counts = null; }
+      host.innerHTML = _plantedCountsHtml(counts, t, tf);
+      const btn = host.querySelector("[data-planted-show]");
+      if (btn) btn.addEventListener("click", () => _plantedShowFiles(host, t));
+    }
+
+    // Pure: what the counts line SAYS. A failed read is said as such, never as nothing found.
+    function _plantedCountsHtml(counts, t, tf) {
+      if (!counts) {
+        return `<span style="color:var(--err)">${esc(t("The check of saved import reports could not be run."))}</span>`;
+      }
+      const found = (counts.settings_restores_outside_list || 0) + (counts.log_merges_outside_list || 0)
+        + (counts.data_files_with_log_header || 0);
+      if (!found) {
+        return `<span class="muted">${esc(tf(_PLANTED_ZERO, { n: fmtNum(Number(counts.reports_read || 0), 0) }))}</span>`;
+      }
+      const text = tf(_PLANTED_NOTICE, {
+        settings: fmtNum(Number(counts.settings_restores_outside_list || 0), 0),
+        logs: fmtNum(Number(counts.log_merges_outside_list || 0), 0),
+        files: fmtNum(Number(counts.data_files_with_log_header || 0), 0),
+      });
+      return `<div class="card-caveat">${esc(text)}</div>`
+        + `<button type="button" class="btn" data-planted-show style="margin-top:6px">${esc(t("Show which files"))}</button>`
+        + `<div data-planted-files style="margin-top:6px"></div>`;
+    }
+
+    async function _plantedShowFiles(host, t) {
+      const out = host.querySelector("[data-planted-files]");
+      if (!out) return;
+      let data = null;
+      try { data = await api("/api/backup/planted-check/files"); } catch (_e) { data = null; }
+      out.innerHTML = data ? _plantedFilesHtml(data, t)
+        : `<span style="color:var(--err)">${esc(t("The check of saved import reports could not be run."))}</span>`;
+    }
+
+    // What one appended app file's line says: the measured effect for its kind (row 604 measurements).
+    function _plantedAppendedLine(e) {
+      if (e.kind === "database") {
+        return ["Database: it still opens and every row is there. The added lines sit after the end of the database, which ignores them.",
+          "On an encrypted database the page check counts each full page of these added lines as a failing page. Those pages are the added lines, not damage to your data."];
+      }
+      if (e.kind === "settings" && e.row_present === true) return ["Settings file: your settings are kept in the database, so the added lines are not read."];
+      if (e.kind === "settings" && e.row_present === false) return ["Settings file: the app still reads your settings from this file, and the added lines make it unreadable, so the app uses the default settings. Saving your settings again in the app stores them again in the database."];
+      if (e.kind === "connection" && e.row_present === true) return ["Connection settings file: your choice is kept in the database, so the added lines are not read."];
+      if (e.kind === "connection" && e.row_present === false) return ["Connection settings file: the app still reads your choice from this file, and the added lines make it unreadable, so connections stay closed until you choose again."];
+      if (e.kind === "consent") return ["Notice acceptance file: the added lines make it unreadable, so the app asks you to accept the notice again."];
+      return ["Other file: what the added lines do to it was not measured."];
+    }
+
+    // Pure: the two lists. Files that run with the vLLM server come first (R899).
+    function _plantedFilesHtml(data, t) {
+      const parts = [`<p class="hint" style="margin:0 0 6px">${esc(t("These names are shown on this screen only. They are not saved in diagnostics, exports or logs."))}</p>`];
+      const created = (data.created || []).slice().sort((a, b) =>
+        _PLANTED_READS_ORDER.indexOf(a.reads) - _PLANTED_READS_ORDER.indexOf(b.reads) || String(a.name).localeCompare(String(b.name)));
+      if (created.length) {
+        parts.push(`<h4 style="margin:6px 0 2px">${esc(t("Files a restore created under names this app does not write"))}</h4>`);
+        const rows = created.map((e) => {
+          const why = _PLANTED_READS[e.reads] || "You can move these out of the data folder; the app does not need them.";
+          return `<li><bdi style="overflow-wrap:anywhere"><code>${esc(e.name)}</code></bdi> · ${esc(t(why))}</li>`;
+        });
+        parts.push(`<ul style="margin:0 0 6px">${rows.join("")}</ul>`);
+      }
+      const appended = data.appended || [];
+      if (appended.length) {
+        parts.push(`<h4 style="margin:6px 0 2px">${esc(t("Files this app uses that a restore added lines to"))}</h4>`);
+        parts.push(`<p style="margin:0 0 4px">${esc(t("These are files the app uses, with added lines it did not write. Do not move them."))}</p>`);
+        const rows = appended.map((e) => `<li><bdi style="overflow-wrap:anywhere"><code>${esc(e.name)}</code></bdi> · `
+          + _plantedAppendedLine(e).map((s) => esc(t(s))).join(" ") + `</li>`);
+        parts.push(`<ul style="margin:0">${rows.join("")}</ul>`);
+      }
+      if (!created.length && !appended.length) {
+        parts.push(`<span class="muted">${esc(t("None of the files these reports name is still in the data folder."))}</span>`);
+      }
+      return parts.join("");
     }
 
     // Pure, so what the list SAYS is assertable rather than the identifiers appearing
