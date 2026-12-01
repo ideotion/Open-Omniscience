@@ -177,6 +177,8 @@
   "Keyword figures are not rebuilt yet: the last rebuild did not finish; the app tries again within a few minutes. This view may take longer until then.": "कीवर्ड के आँकड़े अभी फिर से नहीं बने: पिछली बार फिर से बनाने का काम पूरा नहीं हुआ; ऐप कुछ मिनटों में फिर कोशिश करेगा। तब तक यह दृश्य धीमा हो सकता है।",
   "Keyword figures are not rebuilt yet: there is not enough free memory or disk space to rebuild them. This view may take longer until then.": "कीवर्ड के आँकड़े अभी फिर से नहीं बने: इन्हें फिर से बनाने के लिए पर्याप्त खाली मेमोरी या डिस्क जगह नहीं है। तब तक यह दृश्य धीमा हो सकता है।",
   "Keyword figures are not rebuilt yet: they wait for the running import to finish. This view may take longer until then.": "कीवर्ड के आँकड़े अभी फिर से नहीं बने: वे चल रहे आयात के पूरा होने का इंतज़ार कर रहे हैं। तब तक यह दृश्य धीमा हो सकता है।",
-  "Keyword figures are not rebuilt yet: writing to the database is paused because its storage needs attention. This view may take longer until then.": "कीवर्ड के आँकड़े अभी फिर से नहीं बने: डेटाबेस में लिखना रुका हुआ है, क्योंकि उसके स्टोरेज पर ध्यान देने की ज़रूरत है। तब तक यह दृश्य धीमा हो सकता है।"
+  "Keyword figures are not rebuilt yet: writing to the database is paused because its storage needs attention. This view may take longer until then.": "कीवर्ड के आँकड़े अभी फिर से नहीं बने: डेटाबेस में लिखना रुका हुआ है, क्योंकि उसके स्टोरेज पर ध्यान देने की ज़रूरत है। तब तक यह दृश्य धीमा हो सकता है।",
+  "{n} of {m} corpus files could not be searched.": "{m} में से {n} कॉर्पस फ़ाइलों में खोज नहीं हो सकी।",
+  "This kind of search does not cover the other parts of your corpus yet.": "इस तरह की खोज अभी आपके संग्रह के बाकी भागों तक नहीं पहुँचती।"
  }
 }
