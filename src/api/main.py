@@ -192,6 +192,30 @@ def run_deferred_startup() -> None:
     set_startup("ready", "")
 
 
+def _say_boot_library_change() -> None:
+    """Row 553 (ruling point 3): when the pending imports' carried articles name an engine whose text-analysis libraries have changed
+    since, the drain about to start extracts them again. Said in the log, and kept for the drain's first statement on screen (x12,
+    ``/api/backup/reindex-backlog/resume/status``). Reads only; never starts anything, and never blocks boot."""
+    try:
+        from src.analytics.engine_change import libraries_text, record_boot_library_change
+        from src.backup.merge import pending_library_change
+
+        found = pending_library_change()
+        if not (found.get("available") and found.get("changed")):
+            # Unread or unchanged: nothing is claimed (the backlog's own lines still say what is owed).
+            record_boot_library_change(None)
+            return
+        record_boot_library_change(found)
+        n = found.get("articles")
+        logger.warning(
+            "the text-analysis libraries on this computer changed (%s): %s imported article(s) carried under the earlier versions "
+            "are extracted again by the re-index that starts now",
+            libraries_text(found.get("libraries") or []), "an unread number of" if n is None else n,
+        )
+    except Exception as exc:  # noqa: BLE001 - a statement must never block startup
+        log_failure(logger, "library-change check of the re-index backlog failed", exc, level=logging.WARNING)
+
+
 def _resume_reindex_backlog_at_boot(articles_pending: int) -> None:
     """AUTO-RESUME the deferred re-index at boot (Q205 = a, 2026-09-15).
 
@@ -388,6 +412,8 @@ def _run_startup_upkeep() -> None:
                 "re-indexed -- they carry no keywords until it finishes",
                 _bk.get("articles_pending"), _bk.get("batches_pending"),
             )
+            # Row 553 (ruling point 3): BEFORE the drain is asked for, so its first statement can say why it re-extracts.
+            _say_boot_library_change()
             _resume_reindex_backlog_at_boot(int(_bk.get("articles_pending") or 0))
         else:
             _resume_counter_sweep_at_boot()
@@ -2089,13 +2115,22 @@ def _load_articles_in_order(session, ids: list[int]) -> list:
     """Load ONLY these article ids as full rows, returned in the given order. Content is
     decrypted for these (<= page-size) rows only — the S2.5 over-fetch bound's phase 3.
     Chunked under SQLite's bound-variable ceiling (``_FTS_ID_CHUNK``) so a caller that asks
-    for a thousand rows or more never hits "too many SQL variables"."""
+    for a thousand rows or more never hits "too many SQL variables".
+
+    Row 506: each row's source comes with the page in ONE more statement (``selectinload``), where
+    ``_article_row`` reading ``a.source`` used to issue one statement per distinct source on the page
+    (an N+1, measured 3-128 ms for a 50-row page on an encrypted 1M-article file, row 492)."""
     if not ids:
         return []
+    from sqlalchemy.orm import selectinload
+
     by_id: dict = {}
     for i in range(0, len(ids), _FTS_ID_CHUNK):
         chunk = ids[i : i + _FTS_ID_CHUNK]
-        by_id.update({a.id: a for a in session.query(Article).filter(Article.id.in_(chunk)).all()})
+        by_id.update({
+            a.id: a
+            for a in session.query(Article).options(selectinload(Article.source)).filter(Article.id.in_(chunk)).all()
+        })
     return [by_id[i] for i in ids if i in by_id]
 
 

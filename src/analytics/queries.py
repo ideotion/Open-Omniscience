@@ -15,6 +15,8 @@ from __future__ import annotations
 
 import contextlib
 import heapq
+import itertools
+import logging
 import math
 import os
 import time
@@ -23,6 +25,8 @@ from datetime import date, timedelta
 from typing import Any
 
 from sqlalchemy import func, select
+from sqlalchemy.ext.compiler import compiles
+from sqlalchemy.sql.selectable import Join
 
 from src.analytics import pmi_total
 from src.analytics.quarantine_scope import (
@@ -46,6 +50,8 @@ from src.database.models import (
 from src.database.outlet import FEEDS_NOT_OUTLETS
 from src.database.stand_in import not_a_stand_in_article_id
 from src.shared_text import said
+
+_LOG = logging.getLogger(__name__)
 
 # Chunk size for id IN(...) queries -- stay under SQLite's historical ~999
 # bound-variable ceiling, the same repo-wide invariant as latest.py:_SQL_IN_CHUNK
@@ -1570,6 +1576,86 @@ def top_terms(
 CORPUS_KEYWORD_SLICE = 100
 
 
+#: The per-connection answer of :func:`_mention_pair_unique`, keyed by ``PRAGMA schema_version`` so a
+#: DROP or CREATE of any index (the row 407 window, a test) is seen on the next call.
+_PAIR_UNIQUE_INFO_KEY = "oo_mention_pair_unique"
+
+
+def _mention_pair_unique(session) -> bool:
+    """True only when SQLite itself says each (keyword_id, article_id) pair occurs once in what
+    ``keyword_mentions_all`` reads: a UNIQUE index on the view's one table over exactly those two columns,
+    and the view is the model's own single-table SELECT. Then a slice's ``count(DISTINCT article_id)``
+    per keyword equals its ``count(*)`` (row 544). Anything else, including another backend or a probe
+    that fails, answers False and the caller keeps ``count(DISTINCT)``: the shortcut is never assumed.
+
+    Cached on the DBAPI connection (``Connection.info``) under the schema version, so the cost per call is
+    one ``PRAGMA schema_version`` and the index walk runs again after any schema change."""
+    try:
+        conn = session.connection()
+        if conn.dialect.name != "sqlite":
+            return False
+        version = conn.exec_driver_sql("PRAGMA schema_version").scalar()
+        cached = conn.info.get(_PAIR_UNIQUE_INFO_KEY)
+        if cached is not None and cached[0] == version:
+            return bool(cached[1])
+        from src.database.derived_views import _norm
+        from src.database.models import MENTIONS_VIEW, mentions_view_sql
+
+        view_sql = conn.exec_driver_sql(
+            "SELECT sql FROM sqlite_master WHERE type='view' AND name=?", (MENTIONS_VIEW,)
+        ).scalar()
+        ok = view_sql is not None and _norm(view_sql) == _norm(mentions_view_sql())
+        if ok:
+            ok = False
+            for row in conn.exec_driver_sql("PRAGMA index_list(keyword_mentions)").fetchall():
+                # (seq, name, unique, origin, partial): a partial unique index does not cover every row
+                if not row[2] or (len(row) > 4 and row[4]):
+                    continue
+                cols = [r[2] for r in conn.exec_driver_sql(f'PRAGMA index_info("{row[1]}")').fetchall()]
+                # an expression column reads as None: such an index is not the pair index (and must not stop the walk)
+                if None not in cols and sorted(cols) == ["article_id", "keyword_id"]:
+                    ok = True
+                    break
+        conn.info[_PAIR_UNIQUE_INFO_KEY] = (version, ok)
+        return ok
+    except Exception as exc:  # noqa: BLE001 - a failed probe means the slower, always-correct count
+        _LOG.debug("mention pair-uniqueness probe failed (%s); counting DISTINCT", type(exc).__name__)
+        return False
+
+
+class _MentionsFirstJoin(Join):
+    """An inner join that SQLite must run left table first (row 561): compiled as ``CROSS JOIN ... ON`` there, which
+    SQLite's planner never reorders (its query-planner documentation, "Manual Control Of Query Plans Using CROSS
+    JOIN"); any other dialect gets the plain ``JOIN``. Same rows, same meaning: only the loop order is pinned."""
+
+    inherit_cache = True
+
+
+@compiles(_MentionsFirstJoin, "sqlite")
+def _compile_mentions_first_join(join, compiler, **kw):  # noqa: ANN001, ANN201 - SQLAlchemy's compiler hook
+    kw.pop("asfrom", None)
+    linter = kw.get("from_linter")
+    if linter is not None:
+        linter.edges.update(itertools.product(join.left._from_objects, join.right._from_objects))
+    return (
+        join.left._compiler_dispatch(compiler, asfrom=True, **kw)
+        + " CROSS JOIN "
+        + join.right._compiler_dispatch(compiler, asfrom=True, **kw)
+        + " ON "
+        + join.onclause._compiler_dispatch(compiler, **kw)
+    )
+
+
+def _mentions_then_keywords():
+    """``keyword_mentions_all`` joined to ``keywords``, mentions looped first on SQLite (row 561). With a kind filter and
+    a large IN list of article ids the planner otherwise flips to the keywords side: every keyword of the kind through
+    ``idx_keyword_is_entity``, then one probe of ``ix_mention_covering`` per keyword per id (measured at 1M: 18 s became
+    21 min at 10,000 ids a slice, and the threshold depends on the store's own statistics)."""
+    km = KeywordMentionRead.__table__
+    kw = Keyword.__table__
+    return _MentionsFirstJoin(km, kw, kw.c.id == km.c.keyword_id)
+
+
 def _corpus_keyword_rows(session, article_ids, kind, take: int) -> list[tuple[Any, int, int]]:
     """``[(Keyword, mentions, articles)]`` for the top ``take`` keywords of an article set, ordered by
     how many of the set's articles mention the keyword, then by mentions, then by keyword id.
@@ -1584,22 +1670,38 @@ def _corpus_keyword_rows(session, article_ids, kind, take: int) -> list[tuple[An
     ``corpus_keywords``, inside ``cursor.execute``). A re-index of an article between two slices is seen
     in whichever state the slice that reached it found; one article's rows never mix states. The session's
     connection goes back to the pool after each slice (``release_between_pieces``: not on a snapshot session),
-    so the call holds no pool slot across slices. Ties on both counts break by keyword id, which the single statement left to the sorter."""
+    so the call holds no pool slot across slices. Ties on both counts break by keyword id, which the single statement left to the sorter.
+
+    THE STATEMENT SHAPE (row 544, output identical, measured 1,025 -> 370 ms of SQL for 10k articles at a
+    slice of 100): with no ``kind`` the ``keywords`` join is left out, since only the kind filter needs it;
+    the join's other effect, dropping a mention whose keyword row is gone, is kept by the ranking below,
+    which walks the ordered totals and skips an id with no ``Keyword`` until ``take`` are found, exactly
+    what ranking only the joined rows gives. And ``count(*)`` stands in for ``count(DISTINCT article_id)``
+    only while :func:`_mention_pair_unique` confirms the unique (keyword_id, article_id) index, per slice
+    (the connection can change between slices)."""
     from src.database.query import release_between_pieces
 
-    ids = list(dict.fromkeys(int(a) for a in article_ids))
+    # ascending ids (row 545): a slice of neighbouring ids reads neighbouring pages of the covering index, so each page is
+    # decrypted and read once rather than once per slice that reaches it (1M, warm: 17.3 -> 14.1 s with no kind, 20.5 ->
+    # 16.9-18.2 s for term). Output identical: the slices' sums add the same whatever order the articles come in.
+    ids = sorted({int(a) for a in article_ids})
     totals: dict[int, list[int]] = {}
+    if session.autoflush:
+        # the ORM query this replaced autoflushed; the Core read below does not, so a session with pending rows flushes
+        # here as it did then (SessionLocal and get_db run with autoflush off, so the app's own reads do nothing here)
+        session.flush()
     for part in _chunked(ids, CORPUS_KEYWORD_SLICE):
-        q = (
-            session.query(
-                KeywordMentionRead.keyword_id,
-                func.sum(KeywordMentionRead.count),
-                func.count(func.distinct(KeywordMentionRead.article_id)),
-            )
-            .join(Keyword, Keyword.id == KeywordMentionRead.keyword_id)
-            .filter(KeywordMentionRead.article_id.in_(part))
+        spread = (
+            func.count()
+            if _mention_pair_unique(session)
+            else func.count(func.distinct(KeywordMentionRead.article_id))
         )
-        for kid, m, a in _apply_kind(q, kind).group_by(KeywordMentionRead.keyword_id).all():
+        q = select(KeywordMentionRead.keyword_id, func.sum(KeywordMentionRead.count), spread)
+        if kind:
+            q = _apply_kind(q.select_from(_mentions_then_keywords()), kind)
+        q = q.where(KeywordMentionRead.article_id.in_(part)).group_by(KeywordMentionRead.keyword_id)
+        # a Core read on the session's own connection: plain tuples, no ORM row loading for ~40 rows an article
+        for kid, m, a in session.connection().execute(q).fetchall():
             cur = totals.get(kid)
             if cur is None:
                 totals[kid] = [int(m or 0), int(a or 0)]
@@ -1607,13 +1709,20 @@ def _corpus_keyword_rows(session, article_ids, kind, take: int) -> list[tuple[An
                 cur[0] += int(m or 0)
                 cur[1] += int(a or 0)
         release_between_pieces(session)  # the slice is read whole: its connection goes back before the next
-    best = heapq.nsmallest(take, totals.items(), key=lambda kv: (-kv[1][1], -kv[1][0], kv[0]))
+    order = lambda kv: (-kv[1][1], -kv[1][0], kv[0])  # noqa: E731 - one total order, used twice
     by_id: dict[int, Any] = {}
-    wanted = [kid for kid, _ in best]
-    for part in _chunked(wanted, 500):
-        for k in session.query(Keyword).filter(Keyword.id.in_(part)).all():
-            by_id[k.id] = k
-    return [(by_id[kid], tot[0], tot[1]) for kid, tot in best if kid in by_id]
+    want = take
+    while True:
+        best = heapq.nsmallest(want, totals.items(), key=order)
+        missing = [kid for kid, _ in best if kid not in by_id]
+        for part in _chunked(missing, 500):
+            for k in session.query(Keyword).filter(Keyword.id.in_(part)).all():
+                by_id[k.id] = k
+        found = sum(1 for kid, _ in best if kid in by_id)
+        if found >= take or len(best) >= len(totals):
+            break
+        want += take - found  # orphans only (a mention whose keyword row is gone): read further down the order
+    return [(by_id[kid], tot[0], tot[1]) for kid, tot in best if kid in by_id][:take]
 
 
 def corpus_keywords(

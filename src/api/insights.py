@@ -167,6 +167,8 @@ class KeywordStatsResponse(_CacheEnvelopeFields):
     cooccurrences: list[KeywordCooccurrence]
     method: str
     caveat: str
+    #: Row 534 (R877): present while the re-index window is open; ``{"done", "total"}`` of the drain, or ``{}``.
+    rebuilding: dict[str, int] | None = None
 
 # ---------------------------------------------------------------------------- #
 # Whole-corpus read cache (perf, field report 2026-06-18).
@@ -328,6 +330,23 @@ def _cached(key: str, compute, *, degraded_replay: bool = False):
         _read_cache.set(key, out)
         return {**out, "cached": False}
     return out
+
+
+def _window_noted(fn):
+    """Row 534 (R877): the keyword view adds ``rebuilding`` while the re-index window is open. Read on every request,
+    after the (possibly cached) answer, so a cached answer never carries a note from another time; one primary-key
+    read of ``derived_meta`` through the request's session, no write and no gate (src/analytics/window_note.py)."""
+    import functools
+
+    from src.analytics import window_note
+
+    @functools.wraps(fn)
+    def inner(*args, **kwargs):
+        out = fn(*args, **kwargs)
+        db = kwargs.get("db")
+        return window_note.with_note(db, out) if db is not None else out
+
+    return inner
 
 
 def _deadlined(db: Session, key: str, compute, *, on_timeout=None, on_busy=None, degraded_replay: bool = False):
@@ -513,6 +532,141 @@ def _graph_degraded(exc, *, level, term=None, n_articles=None):
 _SQLITE_SAFE_IN_CAP = 900
 
 
+# --- the per-query id memo (row 513 A, R878) ---------------------------------------------------------------------- #
+#
+# Explore's Overview asks four endpoints about ONE search at once (keywords, when/where/who, sources, sentiment), and
+# each resolved the same query through ``_query_articles``: about 370 ms a call on a 1.1M-article store, four times.
+# The memo keeps the ANSWER of that resolution -- the ids, the total and the capped mark, nothing of any article --
+# so the other three reuse the first. The terms (R878): ids only, in memory only; keyed by every argument plus a
+# corpus GENERATION that any write, delete, quarantine change or restore moves; dropped on unlock (and lock); at most
+# ``_IDS_MEMO_MAX`` entries; output identical. The generation (:func:`_ids_memo_generation`) is SQLite's own
+# ``data_version`` on the pinned probe connection, the write gate's ``grants`` and ``served_cache``'s invalidation count
+# (a restore's swap, a VACUUM and the panic wipe call ``served_cache.invalidate``, which also clears the memo through its
+# hook; an engine dispose, which the unlock does, clears it through ``dispose_hooks``). A mover that cannot be read
+# means no memo, never "nothing changed". An entry also ages out after ``_IDS_MEMO_TTL_S``: the four calls land within
+# a second, so a short life costs nothing. Concurrent callers of one key wait for the first (single
+# flight), which is what lets the four parallel GETs share one resolution at all.
+
+_IDS_MEMO_MAX = 8
+_IDS_MEMO_TTL_S = 30.0
+_IDS_MEMO_WAIT_S = 60.0
+_IDS_MEMO_LOCK = _threading.Lock()
+#: key -> (bind, generation, stored_at monotonic, ids tuple, total, capped items tuple)
+_IDS_MEMO: dict = {}
+#: key -> Event set when the first caller's resolution finishes (stored or not)
+_IDS_MEMO_FLIGHT: dict = {}
+#: bumped by every clear, so a resolution that started before a clear never stores its answer after it
+_IDS_MEMO_EPOCH = [0]
+
+
+def _ids_memo_clear() -> None:
+    """Forget every remembered resolution: a corpus swap, the panic wipe, an unlock."""
+    with _IDS_MEMO_LOCK:
+        _IDS_MEMO.clear()
+        _IDS_MEMO_EPOCH[0] += 1
+
+
+served_cache.on_invalidate(_ids_memo_clear)
+
+
+def _ids_memo_clear_on_dispose(_engine) -> None:
+    """An engine dispose (the unlock opens the store on a fresh pool; a swap, a repair, a lock) forgets the memo too."""
+    _ids_memo_clear()
+
+
+_dispose_hooks.on_engine_disposed(_ids_memo_clear_on_dispose)
+
+
+def _ids_memo_generation(bind):
+    """The corpus generation the memo keys on, or ``None`` when it cannot be read (then nothing is remembered).
+
+    Three movers, each covering what another cannot see: ``PRAGMA data_version`` on the pinned probe connection
+    (:func:`_data_version`) moves on a commit by ANY other connection, gated or not, this process or another; the write
+    gate's ``grants`` moves on every gated write transaction; ``served_cache.invalidation_count`` moves on a swap,
+    a VACUUM or the panic wipe. Only for a pool of interchangeable connections (``_detachable``): on a single-
+    connection pool the probe IS the writer, and SQLite does not move ``data_version`` for a connection's own commits."""
+    if not _detachable(bind):
+        return None
+    version, probe = _data_version_read(bind)  # one lock hold: the number and the connection that read it
+    grants = served_cache.change_probe()
+    if version is None or grants is None or probe is None:
+        return None
+    from src.analytics import equivalence
+
+    # ``data_version`` restarts on a NEW connection (a fresh one reads 1 again), so a probe that was rebuilt after an error
+    # could read the number an entry was stored under: the probe's own identity is part of the generation. The concept
+    # rings that widen a query live in files, not the database, and a ring load or a ring-file restore replaces them through
+    # ``invalidate_ring_caches`` without a commit: the loaded ring tuple's identity is part of it too. Both are compared by
+    # identity (``_Same``), and the entry holds them, so a freed object's id can never be reused under it.
+    rings = equivalence.load_rings() if _os.environ.get("OO_KEYWORD_EQUIV", "1") != "0" else None
+    return (version, grants, served_cache.invalidation_count(), _Same(probe), _Same(rings))
+
+
+class _Same:
+    """An object compared by identity in a generation tuple (``==`` on the wrapped object could compare contents)."""
+
+    __slots__ = ("obj",)
+
+    def __init__(self, obj) -> None:
+        self.obj = obj
+
+    def __eq__(self, other) -> bool:
+        return isinstance(other, _Same) and other.obj is self.obj
+
+    def __hash__(self) -> int:
+        return id(self.obj)
+
+
+def _ids_memo_enabled() -> bool:
+    return _os.environ.get("OO_IDS_MEMO", "1") != "0"
+
+
+def _memoised_resolution(db: Session, key: tuple, resolve):
+    """``resolve()`` -> ``(ids, total, capped_items)``, shared by concurrent and back-to-back callers of ``key``."""
+    if not _ids_memo_enabled():
+        return resolve()
+    try:
+        bind = db.get_bind()
+    except Exception:  # noqa: BLE001 - no bind, no memo
+        return resolve()
+    while True:
+        gen = _ids_memo_generation(bind)
+        if gen is None:
+            return resolve()
+        now = _time.monotonic()
+        with _IDS_MEMO_LOCK:
+            hit = _IDS_MEMO.get(key)
+            if hit is not None:
+                if hit[0] is bind and hit[1] == gen and now - hit[2] <= _IDS_MEMO_TTL_S:
+                    return list(hit[3]), hit[4], hit[5]
+                del _IDS_MEMO[key]
+            flight = _IDS_MEMO_FLIGHT.get(key)
+            if flight is None:
+                flight = _IDS_MEMO_FLIGHT[key] = _threading.Event()
+                epoch = _IDS_MEMO_EPOCH[0]
+                leader = True
+            else:
+                leader = False
+        if not leader:
+            # another caller is resolving this key: wait for it, then look again (its answer, or our own turn)
+            if not flight.wait(_IDS_MEMO_WAIT_S):
+                return resolve()
+            continue
+        try:
+            ids, total, capped_items = resolve()
+            with _IDS_MEMO_LOCK:
+                # stored under the generation read BEFORE the resolution: a write during it makes the entry stale at once
+                if _IDS_MEMO_EPOCH[0] == epoch:
+                    _IDS_MEMO[key] = (bind, gen, now, tuple(ids), total, capped_items)
+                    while len(_IDS_MEMO) > _IDS_MEMO_MAX:
+                        _IDS_MEMO.pop(next(iter(_IDS_MEMO)))
+            return ids, total, capped_items
+        finally:
+            with _IDS_MEMO_LOCK:
+                _IDS_MEMO_FLIGHT.pop(key, None)
+            flight.set()
+
+
 def _resolve_corpus(
     db: Session,
     article_ids: str | None,
@@ -585,20 +739,33 @@ def _resolve_corpus(
         return ids[:cap], len(ids)
     from src.api.main import _query_articles, _query_expander
 
-    exact = bool(adv is not None and adv.exact)
-    expander = _query_expander(
-        query, enabled=expand and not exact, ui_lang=ui_lang, senses=sense, cap=literal_cap
+    def resolve():
+        exact = bool(adv is not None and adv.exact)
+        expander = _query_expander(
+            query, enabled=expand and not exact, ui_lang=ui_lang, senses=sense, cap=literal_cap
+        )
+        mark: dict = {}
+        ids, total = _query_articles(
+            db, query=query, source=source, start_date=start_date, end_date=end_date,
+            language=language, tags=tags, limit=cap, offset=0, expand=expander, adv=adv,
+            # R826 stage 4c: the tabs count over the main file, so the set they count is the main file's too (its ids and its
+            # total agree); the page says the other parts are not covered yet (stage 4f).
+            shared_only=True,
+            # Row 505: the ids alone, in the same order -- not 900 full rows (bodies decrypted) read for their ids.
+            ids_only=True,
+            capped=mark,  # R864, row 511: past the candidate cap the total is a lower bound
+        )
+        return list(ids), total, tuple(sorted(mark.items()))
+
+    # Row 513 A (R878): every argument the resolution reads is in the key; ``repr`` of the advanced-search dataclass
+    # names each of its fields.
+    key = (
+        "resolve", query, source, start_date, end_date, language, tags, cap, bool(expand), ui_lang,
+        tuple(sense) if sense is not None else None, literal_cap, repr(adv) if adv is not None else None,
     )
-    ids, total = _query_articles(
-        db, query=query, source=source, start_date=start_date, end_date=end_date,
-        language=language, tags=tags, limit=cap, offset=0, expand=expander, adv=adv,
-        # R826 stage 4c: the tabs count over the main file, so the set they count is the main file's too (its ids and its
-        # total agree); the page says the other parts are not covered yet (stage 4f).
-        shared_only=True,
-        # Row 505: the ids alone, in the same order -- not 900 full rows (bodies decrypted) read for their ids.
-        ids_only=True,
-        capped=capped,  # R864, row 511: past the candidate cap the total is a lower bound
-    )
+    ids, total, capped_items = _memoised_resolution(db, key, resolve)
+    if capped is not None:
+        capped.update(dict(capped_items))
     return ids, total
 
 
@@ -816,6 +983,12 @@ def _data_version(bind) -> str | None:
     (an Engine) — a value that bumps whenever ANY other connection commits, and is stable
     otherwise. Returns the value as a string, or ``None`` when unavailable (the caller then
     falls back to a per-call key — never a wrong cache hit)."""
+    return _data_version_read(bind)[0]
+
+
+def _data_version_read(bind) -> tuple[str | None, Any]:
+    """:func:`_data_version` and the probe connection it was read on, taken in ONE hold of ``_PROBE_LOCK``: a value
+    is only meaningful against the connection that produced it (``data_version`` restarts on a new one)."""
     eid = id(bind)
     with _PROBE_LOCK:
         for attempt in (0, 1):  # rebuild the pinned connection once if it went stale/disposed
@@ -836,7 +1009,7 @@ def _data_version(bind) -> str | None:
                     row = cur.fetchone()
                 finally:
                     cur.close()
-                return str(row[0]) if row and row[0] is not None else None
+                return (str(row[0]) if row and row[0] is not None else None), conn
             except Exception:  # noqa: BLE001 - stale/disposed conn -> drop + rebuild once, else give up
                 _PROBE_CONNS.pop(eid, None)
                 try:
@@ -845,8 +1018,8 @@ def _data_version(bind) -> str | None:
                 except Exception:  # noqa: BLE001 - best-effort cleanup
                     pass
                 if attempt == 1:
-                    return None
-        return None
+                    return None, None
+        return None, None
 
 
 def _close_probe(eid: int) -> bool:
@@ -1255,6 +1428,17 @@ def insights_reindex_all(
     from src.analytics.store import reindex_all_batch
 
     return reindex_all_batch(db, extractor=get_extractor("baseline"), limit=limit, after_id=after_id)
+
+
+@router.get("/library-change")
+def insights_library_change(fresh: bool = Query(False)) -> dict:
+    """Row 553 (R880 point 4 as ruled): whether the text-analysis libraries on this computer changed since part of the corpus was
+    analysed, how many articles carry the earlier analysis (or ``articles: null`` when that could not be read), which libraries and
+    which counts they feed. READS ONLY and starts nothing: the re-analysis is the user's click on ``/reindex-job``. Cached ten
+    minutes (``engine_change._TTL_S``); ``available: false`` when it could not be read."""
+    from src.analytics.engine_change import live_library_change
+
+    return live_library_change(fresh=fresh)
 
 
 @router.post("/reindex-job")
@@ -2152,6 +2336,7 @@ def insights_latest(
 
 
 @router.get("/top")
+@_window_noted
 def insights_top(
     days: int | None = Query(None, ge=1, le=3650),
     country: str | None = None,
@@ -2218,6 +2403,7 @@ def _warm_top_with_counter_basis(db: Session) -> dict:
 
 
 @router.get("/trending")
+@_window_noted
 def insights_trending(
     window_days: int = Query(7, ge=1, le=365),
     baseline_days: int = Query(30, ge=1, le=3650),
@@ -2256,6 +2442,7 @@ def _trending_live_budget_s() -> float | None:
 
 
 @router.get("/trending-windows")
+@_window_noted
 def insights_trending_windows(
     country: str | None = None,
     kind: str | None = None,
@@ -2490,7 +2677,19 @@ def insights_concept_map(
     return out
 
 
+@router.get("/window-note")
+def insights_window_note(db: Session = Depends(get_db)) -> dict:
+    """Row 534 (R877): ``{"rebuilding": {...}}`` while the re-index window is open, else ``{"rebuilding": null}``.
+
+    The keyword views ask this first so the note shows at once, before their own (possibly slow) figures arrive: it
+    is answered as soon as the marker is read."""
+    from src.analytics import window_note
+
+    return {"rebuilding": window_note.rebuilding(db)}
+
+
 @router.get("/trend")
+@_window_noted
 def insights_trend(
     term: str,
     bucket: str = Query("week", pattern="^(day|week|month)$"),
@@ -2611,6 +2810,7 @@ def insights_trend_articles(
 
 
 @router.get("/associations")
+@_window_noted
 def insights_associations(
     term: str,
     limit: int = Query(20, ge=1, le=100),
@@ -2692,6 +2892,7 @@ def insights_reading_diet_by_type(
 
 
 @router.get("/keyword-stats", response_model=KeywordStatsResponse)
+@_window_noted
 def insights_keyword_stats(
     term: str,
     window_days: int = Query(7, ge=1, le=365),
@@ -2743,6 +2944,7 @@ def insights_keyword_stats(
 
 
 @router.get("/context")
+@_window_noted
 def insights_context(
     term: str,
     limit: int = Query(10, ge=1, le=50),
@@ -4328,6 +4530,7 @@ def remove_supergroup_member(sg_id: int, normalized: str, db: Session = Depends(
 
 
 @router.get("/graph")
+@_window_noted
 def insights_graph(
     level: str = Query("keyword", description="keyword | family | supergroup"),
     term: str | None = Query(None, description="seed term (keyword level only)"),

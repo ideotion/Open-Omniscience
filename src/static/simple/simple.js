@@ -476,18 +476,30 @@
         ${t("All {n} leads in the full view", { n: cards.length })}</button>` : null}`;
   }
 
+  // Row 534 (R877): while the re-index window is open a keyword view says so, before its figures arrive. `rb` is the
+  // endpoints' `rebuilding` field ({done, total}, or {} when no drain runs); the progress line only with real counts.
+  function WindowNote(props) {
+    var rb = props.rb;
+    if (!rb || typeof rb !== "object") return null;
+    var known = typeof rb.total === "number" && rb.total > 0 && typeof rb.done === "number";
+    return html`<p class="s-caveat" role="status">${t("Keyword figures are being rebuilt after an import; this view may take longer until that finishes.")}
+      ${known ? " " + t("{done} of {total} imported articles analysed.", { done: fmtInt(rb.done), total: fmtInt(rb.total) }) : null}</p>`;
+  }
+
   function Trending() {
+    var note = useLoad(function () { return apiCall("/api/insights/window-note"); }, []);
     var r = useLoad(function () { return apiCall("/api/insights/trending-windows?limit=8"); }, []);
-    if (r.loading) return html`<${Loading}/>`;
+    var rb = (r.data && !r.loading) ? r.data.rebuilding : (note.data && note.data.rebuilding);
+    if (r.loading) return html`<${WindowNote} rb=${rb}/><${Loading}/>`;
     if (r.error) return html`<${ErrorLine} msg=${r.error}/>`;
     var wins = (r.data && r.data.windows) || [];
     var w = wins.filter(function (x) { return x.window_days === 7 && !x.skipped && (x.terms || []).length; })[0]
       || wins.filter(function (x) { return !x.skipped && (x.terms || []).length; })[0];
-    if (!w) return html`<${Empty}>${t("No topic is rising yet.")}<//>`;
+    if (!w) return html`<${WindowNote} rb=${rb}/><${Empty}>${t("No topic is rising yet.")}<//>`;
     var d = r.data || {};
     // Not the usual week: say so with a mark; the ⓘ names the window actually shown.
     var other = w.window_days !== 7;
-    return html`<div class="s-chips">
+    return html`<${WindowNote} rb=${rb}/><div class="s-chips">
       ${w.terms.map(function (x) {
         return html`<button type="button" class="s-chip s-term" onClick=${function () { go("search", { query: x.term, ids: null, countries: null, langs: null, label: "" }); }}>
           <span dir="auto">${x.term}</span> <span class="s-n">${x.recent}</span>

@@ -38,6 +38,45 @@
       const v = String(s == null ? "" : s).slice(0, 16).replace("T", " ");
       return (v && document.documentElement.dir === "rtl") ? "\u2068" + v + "\u2069" : v;
     }
+    // Row 534 (R877): while the re-index window is open, a keyword view says so before its figures arrive.
+    // `rb` is the endpoints' `rebuilding` field: {done, total} from the drain, {} when no drain runs, absent otherwise.
+    // Text only (the progress line only when the counts are known): never a zero, never a figure from another time.
+    function ooWindowNoteText(rb) {
+      if (!rb || typeof rb !== "object") return "";
+      const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
+      const tf = (s, v) => (window.OOI18N && OOI18N.tf) ? OOI18N.tf(s, v)
+        : String(s).replace(/\{(\w+)\}/g, (m, k) => (v && v[k] != null) ? String(v[k]) : m);
+      const num = (x) => (typeof fmtNum === "function") ? fmtNum(x, 0) : String(x);
+      let s = t("Keyword figures are being rebuilt after an import; this view may take longer until that finishes.");
+      if (typeof rb.total === "number" && rb.total > 0 && typeof rb.done === "number") {
+        s += " " + tf("{done} of {total} imported articles analysed.", {done: num(rb.done), total: num(rb.total)});
+      }
+      return s;
+    }
+    // Draws the note into `host` as a text node (never markup), or clears it when there is no note.
+    function ooWindowNotePaint(host, rb) {
+      if (!host) return;
+      const s = ooWindowNoteText(rb);
+      host.textContent = "";
+      if (!s) return;
+      const d = document.createElement("div");
+      d.className = "note oo-window-note";
+      d.setAttribute("role", "status");
+      d.setAttribute("data-i18n-dyn", "");
+      d.textContent = s;
+      host.appendChild(d);
+    }
+    // Asks the one cheap read (a primary-key lookup of the marker) and draws the note into `host`. Resolves to the
+    // `rebuilding` value (null when the window is closed or the read failed: then nothing is drawn).
+    async function ooWindowNoteInto(host) {
+      let rb = null;
+      try {
+        const r = await fetch("/api/insights/window-note", { headers: { Accept: "application/json" } });
+        if (r.ok) rb = (await r.json()).rebuilding || null;
+      } catch (_e) { rb = null; }
+      ooWindowNotePaint(host, rb);
+      return rb;
+    }
     // Row 496: a moment the SERVER wrote, as a Date. Many columns are a plain DateTime that SQLite gives back
     // with no zone although the app wrote datetime.now(UTC), and new Date() reads a zone-less date-time as the
     // reader's LOCAL time, so "N ago" and the shown clock were off by the reader's UTC offset. Only the exact
@@ -3638,6 +3677,8 @@
         `<div class="vr"><span>${esc(t("Fresh in the last N hours"))}</span><b title="${esc(ooLabelText(t("Freshness window (hours)"), d.fresh_window_hours))}">${tot.fresh || 0} · ${Math.round(100 * (tot.fresh_pct || 0))}%</b></div>` +
         (tot.failed ? `<div class="vr"><span>${esc(t("Failed on their last check"))}</span><b title="${esc(_covFailedHover(tot.failed_by_reason))}">${tot.failed}</b></div>` : "") +
         (tot.backed_off ? `<div class="vr"><span>${esc(t("Backed off (de-churn, not failures)"))}</span><b>${tot.backed_off}</b></div>` : "") +
+        // Row 532: read, but the newest pass deferred entries to the site's own Crawl-delay and stored nothing.
+        (tot.deferred ? `<div class="vr"><span>${esc(t("Deferred: the site asks for a longer wait than a pass allows"))}</span><b>${tot.deferred}</b></div>` : "") +
         (d.crawl_sources ? `<div class="vr"><span>${esc(t("Crawl sources (reach not tracked)"))}</span><b>${d.crawl_sources}</b></div>` : "");
       // Per-tag rows, least-reached first (the backend already sorts them so —
       // the honest worklist of what still needs a pass).
@@ -3646,6 +3687,7 @@
         if (x.failed) badges.push(`<span class="muted" title="${esc(_covFailedHover(x.failed_by_reason))}">${x.failed} ${esc(t("failed"))}</span>`);
         if (x.not_read) badges.push(`<span class="muted">${x.not_read} ${esc(t("not read"))}</span>`);
         if (x.backed_off) badges.push(`<span class="muted">${x.backed_off} ${esc(t("backed off"))}</span>`);
+        if (x.deferred) badges.push(`<span class="muted">${x.deferred} ${esc(t("deferred"))}</span>`);
         if (x.crawl) badges.push(`<span class="muted">${x.crawl} ${esc(t("crawl"))}</span>`);
         return `<div class="cov-row" style="padding:4px 0">` +
           `<div style="display:flex;justify-content:space-between;gap:8px">` +
