@@ -8949,6 +8949,7 @@
   "{n} of your {total} sources: discovered candidates, not enabled, awaiting review. Collection does not reach them.": "{n} de vos {total} sources : candidates découvertes, non activées, en attente d'examen. La collecte ne les atteint pas.",
   "{n} of {m}": "{n} sur {m}",
   "{n} of {m} addresses located": "{n} adresses localisées sur {m}",
+  "{n} of {m} corpus files could not be searched.": "{n} fichiers du corpus sur {m} n'ont pas pu être parcourus.",
   "{n} of {m} pages seen": "{n} pages vues sur {m}",
   "{n} of {total} collecting sources are not accounted for here.": "{n} des {total} sources collectées ne sont pas expliquées ici.",
   "{n} of {total} editions": "{n} sur {total} éditions",

@@ -8949,6 +8949,7 @@
   "{n} of your {total} sources: discovered candidates, not enabled, awaiting review. Collection does not reach them.": "आपके {total} स्रोतों में से {n}: खोजे गए उम्मीदवार, सक्रिय नहीं, समीक्षा की प्रतीक्षा में। संग्रह इन तक नहीं पहुँचता।",
   "{n} of {m}": "{m} में से {n}",
   "{n} of {m} addresses located": "{m} में से {n} पते स्थान-निर्धारित",
+  "{n} of {m} corpus files could not be searched.": "{m} में से {n} कॉर्पस फ़ाइलों में खोज नहीं हो सकी।",
   "{n} of {m} pages seen": "{m} में से {n} पृष्ठ देखे गए",
   "{n} of {total} collecting sources are not accounted for here.": "संग्रह में शामिल {total} स्रोतों में से {n} का लेखा यहाँ नहीं है।",
   "{n} of {total} editions": "{total} में से {n} संस्करण",

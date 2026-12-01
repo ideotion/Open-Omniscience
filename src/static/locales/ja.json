@@ -8949,6 +8949,7 @@
   "{n} of your {total} sources: discovered candidates, not enabled, awaiting review. Collection does not reach them.": "{total} 件の情報源のうち {n} 件：発見された候補で、無効のまま審査待ち。収集はこれらに到達しません。",
   "{n} of {m}": "{n} / {m}",
   "{n} of {m} addresses located": "{m} 件中 {n} 件の住所を特定",
+  "{n} of {m} corpus files could not be searched.": "コーパスの {m} 個のファイルのうち {n} 個を検索できませんでした。",
   "{n} of {m} pages seen": "{m} ページ中 {n} ページを確認",
   "{n} of {total} collecting sources are not accounted for here.": "収集中の {total} 件のうち {n} 件はここで説明できません。",
   "{n} of {total} editions": "{n}／{total} 版",
