@@ -387,7 +387,8 @@ def test_free_space_falls_back_to_the_folder_where_fstatvfs_is_missing(tmp_path,
     usage = collections.namedtuple("usage", "total used free")(10 ** 12, 10 ** 11, 123_456_789)
     asked: list[str] = []
     monkeypatch.setattr(crypto_erase.shutil, "disk_usage", lambda where: asked.append(where) or usage)
-    fd = os.open(tmp_path, os.O_RDONLY)
+    (tmp_path / "f").write_bytes(b"x")
+    fd = os.open(tmp_path / "f", os.O_RDONLY)  # a file, not the folder: Windows cannot open a folder (Errno 13); fd is only handed on
     try:
         assert crypto_erase._free_space(fd, str(tmp_path)) == 123_456_789 and asked == [str(tmp_path)]
         assert crypto_erase._free_space(fd, None) is None

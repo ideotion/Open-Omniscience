@@ -24,6 +24,7 @@ import shutil
 import sqlite3
 import stat
 import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -284,6 +285,8 @@ def test_a_private_folder_renamed_mid_copy_has_its_partial_removed_where_it_went
     assert not dest.exists() and _work_dirs(tmp_path) == []
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows refuses to move a folder while the copy holds a file in it open, so "
+                    "the move this test makes mid-copy cannot happen there; the handle-less branch is run here with _open_dir off")
 def test_a_folder_moved_without_a_handle_says_so(tmp_path, monkeypatch):
     # Windows (no handle on a folder): the files cannot be reached once it moved, so the error says the partial may still be on disk
     # and that the folder was moved, and never implies it was removed
