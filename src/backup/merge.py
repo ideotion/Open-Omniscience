@@ -8482,6 +8482,8 @@ def merge_side_files(staged: StagedArtifact) -> dict:
 
     state: dict = {}
     for name, path in staged.member_paths("state"):
+        if name in state:
+            continue  # listed twice (the single-file path allows it): merged once, and its entry says what that one did
         if name not in _STATE_NAMES:
             state[name] = {"action": "refused", "reason": _SIDE_NOT_APP}
             continue
@@ -8596,11 +8598,16 @@ def merge_side_files(staged: StagedArtifact) -> dict:
     report["annotations"] = ann
 
     logs: dict = {}
+    logs_refused: dict[str, str] = {}
     for name, path in staged.member_paths("logs"):
         if name not in _LOG_NAMES:
-            logs[name] = {"refused": _SIDE_NOT_APP}
+            # kept apart from ``logs``, which is keyed by the log's file name: "app_errors.jsonl" refused must never take the
+            # entry of "logs/app_errors.jsonl" merged, nor the other way round
+            logs_refused[name] = _SIDE_NOT_APP
             continue
         fname = Path(name).name
+        if fname in logs:
+            continue  # listed twice: appended once, and its entry says what that one did
         if not member_segment_is_safe(fname):  # on Windows "C:x" joined to the data dir is a path on drive C:, outside it
             logs[fname] = {"refused": "unsafe member name"}
             continue
@@ -8645,6 +8652,8 @@ def merge_side_files(staged: StagedArtifact) -> dict:
         if withheld:
             logs[fname]["undecodable_lines_withheld"] = len(withheld)  # not in appended or duplicate: each is a sentence in the log instead
     report["logs"] = logs
+    if logs_refused:
+        report["logs_refused"] = logs_refused
 
     # Generated, non-reconstructable JSON documents: persisted Bulletin editions and
     # the persisted import reports. Both are collected into the artifact by
@@ -8670,7 +8679,14 @@ def merge_side_files(staged: StagedArtifact) -> dict:
             # compared by parts: the name is spelled with "/" (member_paths), str() of it on Windows is spelled with "\\", which no
             # subdir matched (row 109); and parts never let "bulletin/editionsX" pass for "bulletin/editions"
             want = tuple(subdir.split("/"))
-            if rel.is_absolute() or ".." in rel.parts or rel.parts[: len(want)] != want or len(rel.parts) <= len(want):
+            # row 603 sweep: both stores write flat "<name>.json" files, so exactly one segment below the folder, a .json one
+            if (
+                rel.is_absolute()
+                or ".." in rel.parts
+                or rel.parts[: len(want)] != want
+                or len(rel.parts) != len(want) + 1
+                or not rel.name.endswith(".json")
+            ):
                 refused.append(name)
                 continue
             local = base / rel
@@ -9363,7 +9379,8 @@ def _restore_ring_members(staged: StagedArtifact, base: Path) -> dict:
             # An unknown ring-member shape: refused BY NAME rather than guessed at.
             out["refused"].append({"name": name, "reason": "unknown ring member prefix"})
             continue
-        target = _safe_ring_target(base, name[len(_RINGS_LOCAL_PREFIX):])
+        # row 603 sweep: the app writes ONE local ring file, so only that name is placed (any other stays in the backup)
+        target = _safe_ring_target(base, name[len(_RINGS_LOCAL_PREFIX):]) if name == _ring_local_member() else None
         if target is None:
             out["refused"].append({"name": name, "reason": "unsafe ring member name"})
             continue
@@ -9393,6 +9410,14 @@ def _restore_ring_members(staged: StagedArtifact, base: Path) -> dict:
             log_failure(_LOG, "ring cache invalidation after restore failed", exc, level=logging.WARNING)
             out["caches_invalidated"] = False
     return out
+
+
+def _ring_local_member() -> str:
+    """The one local ring member name the backup writers produce (``artifact._ring_members``)."""
+    from src.analytics.equivalence import local_rings_path
+    from src.backup.artifact import _RINGS_LOCAL_PREFIX
+
+    return f"{_RINGS_LOCAL_PREFIX}{local_rings_path().name}"
 
 
 def _safe_ring_target(base: Path, rel: str) -> Path | None:

@@ -912,14 +912,11 @@ _REFUSED_SIDE_LISTED = 50
 def _refused_side_files(side: dict) -> list[str]:
     """The names of the backup's settings (``state``) and log files a restore refused, as its report recorded them."""
     out: list[str] = []
-    for role, key in (("state", "action"), ("logs", "refused")):
-        entries = side.get(role)
-        if not isinstance(entries, dict):
+    state = side.get("state")
+    for name, entry in (state.items() if isinstance(state, dict) else ()):
+        if not isinstance(entry, dict) or entry.get("action") != "refused":
             continue
-        for name, entry in entries.items():
-            if not isinstance(entry, dict) or not entry.get(key):
-                continue
-            if key == "action" and entry.get(key) != "refused":
-                continue
-            out.append(str(name))
+        out.append(str(name))
+    refused_logs = side.get("logs_refused")
+    out.extend(str(n) for n in (refused_logs if isinstance(refused_logs, dict) else ()))
     return out

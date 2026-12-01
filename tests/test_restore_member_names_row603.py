@@ -76,8 +76,8 @@ def test_c_a_logs_member_cannot_append_to_another_file_of_the_data_folder(tmp_pa
     (live / target).write_bytes(b"ORIGINAL")
     name = f"elsewhere/{target}"
     staged = _stage(tmp_path, [(name, "logs", b'{"planted": 1}\n')])
-    logs = merge_side_files(staged)["logs"]
-    assert logs[name]["refused"]
+    report = merge_side_files(staged)
+    assert report["logs_refused"] == {name: "not_an_app_file"} and report["logs"] == {}
     assert (live / target).read_bytes() == b"ORIGINAL"
 
 
@@ -99,8 +99,8 @@ def test_every_name_the_app_writes_still_restores(tmp_path, live):
 def test_a_log_name_that_is_not_exactly_logs_slash_a_known_log_is_refused(tmp_path, live, name):
     from src.backup.merge import merge_side_files
 
-    logs = merge_side_files(_stage(tmp_path, [(name, "logs", b'{"at": 1}\n')]))["logs"]
-    assert logs == {name: {"refused": logs[name]["refused"]}}
+    report = merge_side_files(_stage(tmp_path, [(name, "logs", b'{"at": 1}\n')]))
+    assert report["logs"] == {} and report["logs_refused"] == {name: "not_an_app_file"}
     assert _files(live) == {}
 
 
@@ -118,7 +118,8 @@ def test_the_import_report_lists_what_was_not_restored():
 
     side = {
         "state": {"app_settings.json": {"action": "restored"}, "keys/x.pem": {"action": "refused", "reason": "r"}},
-        "logs": {"logs/app_errors.jsonl": {"appended": 1, "duplicate": 0}, "x/corpus.db": {"refused": "r"}},
+        "logs": {"app_errors.jsonl": {"appended": 1, "duplicate": 0}},
+        "logs_refused": {"x/corpus.db": "not_an_app_file"},
     }
     assert _refused_side_files(side) == ["keys/x.pem", "x/corpus.db"]
     assert _refused_side_files({}) == []
@@ -196,6 +197,90 @@ def test_a_crafted_signed_backup_plants_nothing_through_a_full_restore(tmp_path,
     assert report.get("committed") is True, report.get("error")
     side = report["side_files"]
     assert side["state"]["annotations/imported/planted.json"]["action"] == "refused"
-    assert side["logs"]["elsewhere/scheduler_settings.json"]["refused"]
+    assert side["logs_refused"] == {"elsewhere/scheduler_settings.json": "not_an_app_file"}
     assert not (base / "annotations" / "imported" / "planted.json").exists()
     assert (settings.read_bytes() if settings.exists() else None) == before
+
+
+# --- the sweep of the other roles (security read of row 603) ---------------------------------------------------------------
+
+
+@pytest.mark.parametrize("name", ["rings/local/evil/payload.sh", "rings/local/keyword_rings_local.yml.bak", "rings/local/x.yml"])
+def test_only_the_one_local_ring_file_is_placed(tmp_path, live, name):
+    from src.backup.merge import merge_side_files
+
+    rings = merge_side_files(_stage(tmp_path, [(name, "rings", b"rings: []\n")]))["rings"]
+    assert [r["name"] for r in rings["refused"]] == [name] and rings["restored"] == []
+    assert _files(live) == {}
+
+
+def test_the_local_ring_file_the_app_writes_is_still_placed(tmp_path, live):
+    from src.analytics.equivalence import local_rings_path
+    from src.backup.merge import merge_side_files
+
+    name = f"rings/local/{local_rings_path().name}"
+    rings = merge_side_files(_stage(tmp_path, [(name, "rings", b"rings: []\n")]))["rings"]
+    assert rings["restored"] == [name]
+    assert _files(live) == {f"rings/{local_rings_path().name}": b"rings: []\n"}
+
+
+@pytest.mark.parametrize(
+    ("role", "name"),
+    [
+        ("bulletin", "bulletin/editions/deep/er/run.sh"),
+        ("bulletin", "bulletin/editions/x.sh"),
+        ("import_reports", "import_reports/sub/a.json"),
+        ("import_reports", "import_reports/a.exe"),
+    ],
+)
+def test_a_document_member_is_placed_only_as_a_flat_json_file_of_its_folder(tmp_path, live, role, name):
+    from src.backup.merge import merge_side_files
+
+    docs = merge_side_files(_stage(tmp_path, [(name, role, b"{}")]))["documents"][role]
+    assert docs["refused"] == [name] and docs["restored"] == 0
+    assert _files(live) == {}
+
+
+@pytest.mark.parametrize(("role", "name"), [("bulletin", "bulletin/editions/20260101-OOS-weekly-ab12cd34.json"),
+                                            ("import_reports", "import_reports/restore-20260101T000000Z-ab.json")])
+def test_the_documents_the_app_writes_still_restore(tmp_path, live, role, name):
+    from src.backup.merge import merge_side_files
+
+    docs = merge_side_files(_stage(tmp_path, [(name, role, b"{}")]))["documents"][role]
+    assert docs["restored"] == 1
+    assert _files(live) == {name: b"{}"}
+
+
+def test_an_author_id_ending_in_a_line_break_is_refused():
+    """``$`` also matches before a final newline, so ``re.match`` let "abc\\n" name a file the app never writes."""
+    from src.annotations.store import adopt_imported_record
+
+    with pytest.raises(ValueError):
+        adopt_imported_record({"version": "oo-annotations-store-1", "author_id": "abc\n", "annotations": []}, allow_trusted=False)
+
+
+def test_a_merged_log_and_a_refused_one_of_the_same_file_name_keep_their_own_entries(tmp_path, live):
+    from src.backup.merge import merge_side_files
+
+    for order in ([("logs/app_errors.jsonl", "logs"), ("app_errors.jsonl", "logs")], [("app_errors.jsonl", "logs"), ("logs/app_errors.jsonl", "logs")]):
+        for f in live.iterdir():
+            f.unlink()
+        staging = tmp_path / "staging"
+        if staging.exists():
+            import shutil
+
+            shutil.rmtree(staging)
+        report = merge_side_files(_stage(tmp_path, [(n, r, b'{"at": 1}\n') for n, r in order]))
+        assert report["logs"]["app_errors.jsonl"]["appended"] == 1
+        assert report["logs_refused"] == {"app_errors.jsonl": "not_an_app_file"}
+
+
+def test_a_settings_or_log_member_listed_twice_is_merged_once_and_reported_as_it_was(tmp_path, live):
+    from src.backup.merge import merge_side_files
+
+    staged = _stage(tmp_path, [("app_settings.json", "state", b"{}"), ("logs/app_errors.jsonl", "logs", b'{"at": 1}\n')])
+    staged.members = staged.members + [dict(m) for m in staged.members]
+    report = merge_side_files(staged)
+    assert report["state"]["app_settings.json"]["action"] == "restored"
+    assert report["logs"]["app_errors.jsonl"] == {"appended": 1, "duplicate": 0}
+    assert (live / "app_errors.jsonl").read_text("utf-8").count('{"at": 1}') == 1
