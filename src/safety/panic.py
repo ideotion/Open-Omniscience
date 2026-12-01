@@ -118,6 +118,14 @@ def panic_wipe(data_dir: Path | None = None, *, confirm: bool = False, off_drive
             # R818 (b): a plaintext store's body is rewritten only now, its own pool disposed; not confirmed closed, it is left.
             finish_plaintext_rewrite(report, generation, own_open)
             finish_holder_check(report, generation)
+    except BaseException:
+        # no report is returned: the names its own handles kept are still removed, and the entry not left behind (row 590)
+        with contextlib.suppress(Exception):
+            from src.safety.crypto_erase import held_count, retry_names_left
+
+            if not held_count(generation):
+                retry_names_left(generation, last=True)
+        raise
     finally:
         _arm_late_rescrub(generation, retry_now=False)
     if failed:

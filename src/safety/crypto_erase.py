@@ -366,10 +366,10 @@ def retry_names_left(generation: int | None, *, last: bool = False) -> int:
         base = Path(entry["base"])
         if _dir_ident(base) != tuple(entry["ident"]):
             return 0  # gone, a link now, or another folder (or drive) at that path: nothing is removed
-        if entry["whole"]:
+        if entry["whole"] and {e.name for e in _listing(base, None)} <= set(entry["names"]):
             before = len(_listing(base, None))
             gone = before if _remove_base(base, None) else before - len(_listing(base, None))
-        else:
+        else:  # anything there now that was not when the erase returned stays: only the recorded names go
             names = [n for n in entry["names"] if n and n not in (".", "..") and not any(c in n for c in "/\\:")]
             gone = 0
             for n in names:
@@ -4735,7 +4735,10 @@ def _quick_crypto_erase(*, data_dir: Path | None, generation: int, missed: list[
         # folder, or only the app's names it could not remove; retried once its pool and its kept descriptors are closed. A shaped
         # folder is never among them (it may hold the operator's own files: row 378 removes it only entry by entry), and the
         # folder's identity is kept so that a different folder at the same path later (a sync client, another drive) is left alone.
-        names = [] if retry_whole else [n for n in left["not_removed"] if n not in shaped_left]
+        # a whole folder records the names still in it, so an entry added after the erase (a sync client, the operator) is never
+        # removed with it: the retry then takes only these names
+        names = sorted(e.name for e in _listing(base, None)) if retry_whole and _kind(base) == "dir" else \
+            [n for n in left["not_removed"] if n not in shaped_left]
         base_ident = _dir_ident(base)
         if base_ident is not None and (retry_whole or names):
             _RETRY_NAMES[generation] = {"base": str(base), "ident": base_ident, "whole": retry_whole, "names": names}

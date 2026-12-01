@@ -36,7 +36,8 @@ def _folder(tmp_path: Path) -> Path:
 def test_the_whole_folder_the_erase_was_to_remove_goes_once_its_handles_are_closed(tmp_path, windows_rule, caplog):
     """MUTATION TARGET: no retry (the names stay, and the next start shows a lock screen for a destroyed store)."""
     base = _folder(tmp_path)
-    ce._RETRY_NAMES[7] = {"base": str(base), "ident": ce._dir_ident(base), "whole": True, "names": []}
+    ce._RETRY_NAMES[7] = {"base": str(base), "ident": ce._dir_ident(base), "whole": True,
+                          "names": sorted(p.name for p in base.iterdir())}
     with caplog.at_level(logging.WARNING):
         assert ce.retry_names_left(7) > 0
     assert not base.exists()
@@ -85,7 +86,8 @@ def test_the_late_pass_lets_the_descriptors_go_and_then_retries(monkeypatch):
 def test_on_windows_a_name_held_open_stays_and_goes_once_it_is_closed(tmp_path):
     base = _folder(tmp_path)
     held = os.open(base / "open_omniscience.db", os.O_RDONLY)
-    ce._RETRY_NAMES[11] = {"base": str(base), "ident": ce._dir_ident(base), "whole": True, "names": []}
+    ce._RETRY_NAMES[11] = {"base": str(base), "ident": ce._dir_ident(base), "whole": True,
+                           "names": sorted(p.name for p in base.iterdir())}
     try:
         ce.retry_names_left(11)
         assert (base / "open_omniscience.db").exists(), "held open: Windows keeps the name"
@@ -108,6 +110,7 @@ def test_the_erase_records_what_it_meant_to_remove_and_retries_it_after_its_own_
     assert seen and seen[-1][1] is True
     entry = seen[-1][0]
     assert entry["base"] == str(data) and entry["whole"] is True and entry["ident"] == ce._dir_ident(data)
+    assert entry["names"] == sorted(p.name for p in data.iterdir()), "the names there when the erase returned"
 
 
 def test_another_folder_at_the_same_path_is_left_alone(tmp_path, windows_rule):
@@ -165,12 +168,25 @@ def test_a_folder_the_erase_could_not_reach_records_nothing(tmp_path, windows_ru
 
 
 def test_the_panic_wipe_retries_only_after_its_report_is_measured():
-    """Security read: the report says what the erase did when it returned; the retry comes after settle_removed, never before."""
+    """Security read: the report says what the erase did when it returned; on the path that returns it, the retry comes after
+    settle_removed, never before (the only earlier one is on the failure path, where no report is returned)."""
     import inspect
 
-    src = inspect.getsource(panic)
-    body = src[src.index("settle_removed(report)  # R802 (5)"):]
-    assert "retry_names_left(generation, last=True)" in body.split("return report", 1)[0]
-    head = src[:src.index("settle_removed(report)  # R802 (5)")]
-    wipe = head[head.rindex("finish_holder_check(report, generation)"):]
-    assert "retry_names_left(" not in wipe and "_arm_late_rescrub(generation, retry_now=False)" in wipe
+    src = inspect.getsource(panic.panic_wipe)
+    settle = src.index("settle_removed(report)  # R802 (5)")
+    assert "retry_names_left(generation, last=True)" in src[settle:src.index("return report", settle)]
+    wipe = src[src.rindex("finish_holder_check(report, generation)", 0, settle):settle]
+    before = wipe.split("except BaseException:", 1)
+    assert len(before) == 2 and "retry_names_left(" not in before[0], "no retry on the way to the report"
+    assert "raise" in before[1].split("finally:", 1)[0] and "_arm_late_rescrub(generation, retry_now=False)" in wipe
+
+
+def test_a_whole_folder_retry_leaves_what_arrived_after_the_erase(tmp_path, windows_rule):
+    """Security read (low): a sync client or the operator adds an entry to the same folder before the retry; the folder is no longer
+    removed whole, only the names that were there when the erase returned. MUTATION TARGET: the subset check."""
+    base = _folder(tmp_path)
+    ce._RETRY_NAMES[13] = {"base": str(base), "ident": ce._dir_ident(base), "whole": True,
+                           "names": sorted(p.name for p in base.iterdir())}
+    (base / "synced-back.txt").write_text("the operator's", encoding="utf-8")
+    assert ce.retry_names_left(13, last=True) == 3
+    assert [p.name for p in base.iterdir()] == ["synced-back.txt"]
