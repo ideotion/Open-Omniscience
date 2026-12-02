@@ -958,7 +958,7 @@ imply a protection we cannot deliver.
   page at 1 GiB). A window of zeros only (every byte zero; windows are 4 KiB-aligned, so a page of 512 to 4096 bytes lies whole in one, and a
   single data byte makes a window non-zero) is neutral and replaced by another draw. Every non-zero window examined must look like
   ciphertext (no run of 16 equal bytes, a byte histogram within chi-square 400 of uniform), and there must be at least N of them:
-  for a store of up to 96 windows every window is examined and N is half of them, rounded up; for a larger store N is 64, within a
+  for a store of up to 96 windows every window is examined and N is half of them, rounded up, and at least one; for a larger store N is 64, within a
   budget of 384 windows read (1.5 MiB). A failing non-zero window, too few non-zero windows within the budget, or any read error: the store is "not proven keyed": its body is overwritten in
   full and the state is not established. So a plaintext store whose page 1 an earlier, stopped erase (or an older build)
   destroyed is never taken for an encrypted one. Its stated limit: a plaintext store whose every examined non-zero window is

@@ -3951,7 +3951,8 @@ def _body_looks_keyed(fd: int) -> bool:
     only already-compressed or encrypted blobs in overflow pages, with no b-tree page, schema text, cell-pointer array or free space
     in any examined window. The app's article bodies ARE zlib blobs (``CompressedText``), but its stores also hold the schema,
     titles, URLs, dates and their indexes, whose pages sit among the first windows and fail the test (security read B measured 48
-    to 97 failing windows of 96 on app-like plaintext stores, at every page size). Luck cannot carry a structured plaintext page:
+    to 97 failing windows of 96 on app-like plaintext stores, at every page size). At page sizes under 4096 the destroyed first window
+    also takes SQLite pages 2 to 4 (early schema and root pages), so a store whose only other content is blob payload is that limit. Luck cannot carry a structured plaintext page:
     one run of 16 equal bytes, or a skewed byte histogram, fails its window, and N windows must all pass."""
     try:
         w = _SQLCIPHER_PAGE1
