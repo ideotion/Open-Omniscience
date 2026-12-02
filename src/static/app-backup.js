@@ -4867,6 +4867,21 @@
         lines.push(ooLabelText(tf("Restore incomplete: {n} files not restored, because they could not be read. The rest was restored; run the import again to bring back only these", { n: fmtNum(unreadN, 0) }),
           reasons + named(files, unreadN, (u) => `${u.category}/${u.rel} (${whyText[u.why] || whyText["read-failed"]})`)));
       }
+      // Row 730: the approved sentences are whole sentences, so the count follows them as its own one/many
+      // frame (never welded into the sentence), then the named few as on the lines above.
+      const filesN = (n) => (n === 1 ? tf("{n} file", { n: fmtNum(n, 0) }) : tf("{n} files", { n: fmtNum(n, 0) }));
+      // Placed, then found holding other bytes when read again, or not read again at all: left where they
+      // are, never counted in "restored" (the restore counts a file only after that second read matches).
+      const changedN = p.changed_after_placing || 0;
+      if (changedN) {
+        lines.push(t("Restore incomplete — some files were changed by another program after they were placed. They were left as found and are not counted as restored.")
+          + " " + filesN(changedN) + named(p.changed_after_placing_list || [], changedN, (u) => `${u.category}/${u.rel}`));
+      }
+      const notReadN = p.placed_not_read_back || 0;
+      if (notReadN) {
+        lines.push(t("Restore incomplete — some files were placed but could not be read again to check them. They were left in place and are not counted as restored.")
+          + " " + filesN(notReadN) + named(p.placed_not_read_back_list || [], notReadN, (u) => `${u.category}/${u.rel}`));
+      }
       // A folder that could not be listed is counted APART: how many files it holds is unknown, so it
       // is never added to the file count as if it were one file.
       const unreadDirs = p.unread_folders || 0;

@@ -1,0 +1,2 @@
+date,area,item,status,refs,key_paths,summary
+2026-12-02,backup/restore page,row 730: summary sentences for changed-after-placing and not-read-back,shipped,PR #2574,src/static/app-backup.js; src/static/locales; tests/test_restore_placed_row730.py; tests/restore_placed_row730_node_test.js,"The restore summary has a sentence, in 12 locales, for the result fields changed_after_placing and placed_not_read_back, with count and first names; the too-long-name sentence waits for its own reason code."
