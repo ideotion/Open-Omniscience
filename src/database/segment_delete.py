@@ -999,11 +999,27 @@ def _drop_orphan_notes(session: Any) -> None:
 EMPTY_SOURCE_RESULTS = ("deleted", "empty", "has_articles", "unknown", "gone")
 
 
+#: How long :func:`delete_sources_if_empty` waits for the shared file's write lock (another process's commit) before it
+#: gives up, every source "unknown" and nothing written: it holds the write gate and every segment's lock meanwhile, so it
+#: does not wait the connection's own 30 s.
+SHARED_LOCK_WAIT_MS = 3000
+
+
 def _hold_shared_write_lock(session: Any, source_id: int) -> None:
     """Take the shared file's write lock in the session's own transaction: a write that changes nothing (``enabled`` is
-    named by no trigger). From here until the commit or rollback no other connection, in this process or another, can
-    commit to the shared file, and every read the session makes sees the file as it is."""
-    session.connection().exec_driver_sql("UPDATE sources SET enabled = enabled WHERE id = ?", (int(source_id),))
+    named by no trigger; SQLite takes the lock even when no row matches). From here until the commit or rollback no other
+    connection, in this process or another, can commit to the shared file, and every read the session makes sees the file
+    as it is. The wait for the lock is bounded by :data:`SHARED_LOCK_WAIT_MS` for this statement only (the connection's
+    own busy timeout is put back after it, as ``repair.py``'s fold does); a timeout raises, which the caller takes as
+    "unknown"."""
+    con = session.connection()
+    previous = con.exec_driver_sql("PRAGMA busy_timeout").scalar()
+    try:
+        con.exec_driver_sql(f"PRAGMA busy_timeout={int(SHARED_LOCK_WAIT_MS)}")
+        con.exec_driver_sql("UPDATE sources SET enabled = enabled WHERE id = ?", (int(source_id),))
+    finally:
+        with contextlib.suppress(Exception):
+            con.exec_driver_sql(f"PRAGMA busy_timeout={int(previous) if previous is not None else 30000}")
 
 
 def delete_sources_if_empty(
@@ -1011,8 +1027,8 @@ def delete_sources_if_empty(
 ) -> dict[int, str]:
     """Delete each source that holds NO article in ANY corpus file (the shared file and every registered segment) and for
     which ``may_delete(source)`` is true. Returns source id -> one of :data:`EMPTY_SOURCE_RESULTS`: "deleted"; "empty"
-    (no article anywhere, kept by ``may_delete``); "has_articles"; "unknown" (not read, so kept: see below); "gone" (no
-    such source). Nothing is written anywhere unless some source is "deleted".
+    (no article anywhere, kept by ``may_delete``); "has_articles"; "unknown" (kept: whether it may go could not be
+    settled, see below); "gone" (no such source). Nothing is written anywhere unless some source is "deleted".
 
     "deleting a source reaches every segment, or nothing is deleted" (stage 4b). The locks, in the order a source delete
     takes them (segments, then the shared file, as ``_start`` does), all held until the shared commit:
@@ -1026,9 +1042,11 @@ def delete_sources_if_empty(
       registry that changed since the segments were opened (a bulk load reserves without the gate) makes every source
       "unknown".
 
-    A segment that cannot be opened or read, a bulk load's reserved one, the switch off with segments registered, or any
-    error makes every source "unknown", with nothing written. A source with a delete in progress (an intent) is "unknown"
-    and left to that delete. As a second guard, a flush that would delete any article is rolled back ("unknown"). No
+    "unknown" for EVERY source of the call (all or nothing: one failure keeps them all, with nothing written): a segment
+    that cannot be opened or read, a bulk load's reserved one, the switch off with segments registered, the shared lock
+    not had within :data:`SHARED_LOCK_WAIT_MS`, a registry that changed, the second guard below, a failed flush or commit,
+    or any other error. "unknown" for ONE source: a delete already in progress for it (an intent), left to that delete.
+    The second guard: a delete whose cascade would take any article is rolled back. No
     intent is written: no segment row names a deleted source, so nothing is deleted in a segment. The segments are opened
     once for all the sources (one key derivation each on an encrypted corpus)."""
     from src.database.models import Article, Source

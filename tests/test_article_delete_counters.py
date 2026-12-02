@@ -264,7 +264,8 @@ def test_the_attach_undo_checks_and_deletes_its_empty_sources_under_one_gate_hol
     # Row 409 (5): the check and the delete moved into segment_delete.delete_sources_if_empty, which the undo calls.
     undo = inspect.getsource(ingestion.newsletter_attach_undo)
     assert "delete_sources_if_empty(db, " in undo
-    assert "db.delete(" not in undo, "the undo deletes a source only through delete_sources_if_empty"
+    # no delete of any kind (a row, or a bulk query(...).delete()) in the undo itself; its .update() loop is the restore
+    assert ".delete(" not in undo, "the undo deletes a source only through delete_sources_if_empty"
     src = inspect.getsource(segment_delete.delete_sources_if_empty)
     gate = src.index("with write_lock():")
     tail = src[gate:]

@@ -260,6 +260,30 @@ def test_another_connection_cannot_commit_an_article_once_the_checks_start(data,
     assert not _source_exists(shared) and _race_rows(shared) == 0
 
 
+def test_a_shared_file_held_by_another_connection_ends_unknown_within_the_bounded_wait(data, session, shared, monkeypatch):
+    """Review fix 3: the wait for the shared lock is bounded (the gate and every segment lock are held meanwhile); past it
+    every source is "unknown", nothing is written, and the connection's own busy timeout is put back."""
+    import time
+
+    _add_import_source(shared)
+    _two_segments(shared)
+    monkeypatch.setattr(segment_delete, "SHARED_LOCK_WAIT_MS", 200)
+    before = session.connection().exec_driver_sql("PRAGMA busy_timeout").scalar()
+    session.rollback()
+    other = sqlite3.connect(data / "open_omniscience.db", isolation_level=None)
+    try:
+        other.execute("BEGIN IMMEDIATE")  # another process mid-commit holds the shared write lock
+        t0 = time.monotonic()
+        assert segment_delete.delete_sources_if_empty(session, [9]) == {9: "unknown"}
+        assert time.monotonic() - t0 < 5, "waited the connection's 30 s, not the bounded wait"
+        other.execute("ROLLBACK")
+    finally:
+        other.close()
+    assert _source_exists(shared)
+    assert session.connection().exec_driver_sql("PRAGMA busy_timeout").scalar() == before
+    session.rollback()
+
+
 def test_an_article_slipping_past_the_lock_is_never_deleted_with_the_source(data, session, shared, monkeypatch):
     """The reviewers' probe, with the lock taken away: an article committed between the check and the delete (as another
     process could, were the lock not held) is seen in the delete's cascade, and the whole delete is rolled back."""
