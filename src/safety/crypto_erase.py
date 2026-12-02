@@ -47,7 +47,7 @@ import sys
 import tempfile
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import NamedTuple
 
@@ -1127,6 +1127,8 @@ def _open_and_unlink_plain_at(db: Path, pin: tuple[int, int, int, int, str] | st
                 head16 = _head_of(fd)  # row 400: its first 16 bytes (the salt), matched against the record's
                 page_size = _page_size_of(fd)  # R840: what ties a log with another name to this store
                 rec["form"] = "plain" if rec["header"] == "sqlite" else "unknown"  # R819 (4): SQLite's own header, else not known
+                # row 617 (R905 as amended): the body's own evidence, read through the kept handle before any byte of it is written
+                rec["body_keyed"] = rec["header"] == "other" and _body_looks_keyed(fd)
             # Kept with this wipe's descriptors at once (R817 (3)): closed only by the late pass, after the app's own pool on the
             # store, and seen by the holder rule; never left open if the erase stops before the rewrite.
             _HELD.setdefault(generation, []).append((fd, kind, st.st_size + _HELD_GROWTH))
@@ -3883,6 +3885,175 @@ def _head_at_verdict(path: Path, pin: tuple) -> str | None:
         return None
 
 
+#: Row 617 (R905 as amended): the body sample. Windows of :data:`_SQLCIPHER_PAGE1` bytes at aligned offsets after page 1 (the page
+#: size need not be known: inside an encrypted store every window is ciphertext whatever the page size). Every window when the store
+#: has at most :data:`_BODY_ALL` of them; else the first :data:`_BODY_FIRST` (the schema and b-tree roots live early), the last
+#: :data:`_BODY_LAST` and :data:`_BODY_SPREAD` spread evenly between.
+_BODY_ALL = 96
+_BODY_FIRST = 32
+_BODY_LAST = 16
+_BODY_SPREAD = 48
+#: Pearson's chi-square of a window's byte histogram against uniform (255 degrees of freedom: mean 255, sd 22.6). Uniform bytes
+#: exceed 400 with a probability of the order of 1e-8 per window (Wilson-Hilferty, about 5.5 sd), and a failing window only costs
+#: a full overwrite; any SQLite page holding text, integers, cell pointers or free space is far above it.
+_BODY_CHI2_MAX = 400.0
+#: A run of this many equal bytes never occurs in ciphertext (about 4096 x 256^-15 per window) and is what free space, zeroed
+#: tails and padding look like in a plaintext page.
+_BODY_RUN_MAX = 16
+#: A tail window shorter than this cannot be judged (too few bytes per histogram bin) and fails.
+_BODY_TAIL_MIN = 1024
+
+
+def _window_looks_keyed(b: bytes) -> bool:
+    """Row 617: whether one window looks like ciphertext: long enough, no run of :data:`_BODY_RUN_MAX` equal bytes, and a byte
+    histogram close enough to uniform (:data:`_BODY_CHI2_MAX`). Anything else, a short read included, is "not ciphertext"."""
+    n = len(b)
+    if n < _BODY_TAIL_MIN:
+        return False
+    run, prev = 0, -1
+    for x in b:
+        run = run + 1 if x == prev else 1
+        if run >= _BODY_RUN_MAX:
+            return False
+        prev = x
+    counts = [0] * 256
+    for x in b:
+        counts[x] += 1
+    e = n / 256
+    return sum((c - e) * (c - e) for c in counts) / e <= _BODY_CHI2_MAX
+
+
+#: SQLite's lock-byte page, at 1 GiB, is never written by SQLite (zeros, or a hole), in a plaintext store as in an encrypted one,
+#: so it is never sampled; up to the largest page size, 64 KiB, as the page size is not known here (security read A).
+_LOCK_PAGE = (1 << 30, (1 << 30) + 65536)
+
+
+def _body_offsets(size: int) -> list[tuple[int, int]]:
+    """Row 617: the ``(offset, length)`` windows sampled from a file of ``size`` bytes, page 1 (the first window) and SQLite's
+    lock-byte page never among them; a tail shorter than a window is sampled as itself. Computed arithmetically, never by listing
+    every window (security read A: listing them at 100 GiB took a second and over a gigabyte, before the salt is destroyed)."""
+    w = _SQLCIPHER_PAGE1
+    full = size // w
+    count = full - 1  # windows 1 .. full-1
+    if count <= _BODY_ALL:
+        idx = list(range(1, full))
+    else:
+        first = list(range(1, 1 + _BODY_FIRST))
+        last = list(range(full - _BODY_LAST, full))
+        lo, hi = 1 + _BODY_FIRST, full - _BODY_LAST  # the windows between: lo .. hi-1
+        step = (hi - lo) / _BODY_SPREAD
+        idx = sorted(set(first + [lo + int(i * step) for i in range(_BODY_SPREAD)] + last))
+    out = [(i * w, w) for i in idx]
+    if size > full * w and full >= 1:
+        out.append((full * w, size - full * w))
+    return [(o, n) for o, n in out if o + n <= _LOCK_PAGE[0] or o >= _LOCK_PAGE[1]]
+
+
+#: Row 617 (R905 as amended again, 00:53Z): a store larger than :data:`_BODY_ALL` windows is proven keyed only once at least this many
+#: NON-ZERO windows were examined and every one passed; a window of zeros only is replaced by another draw.
+_BODY_NONZERO_MIN = 64
+#: ...within this many windows read in all (1.5 MiB), the base sample included; fewer non-zero windows within it: not proven keyed.
+_BODY_BUDGET = 384
+
+
+def _body_extra_offsets(size: int) -> Iterator[tuple[int, int]]:
+    """Row 617: the replacement windows of a store larger than :data:`_BODY_ALL` windows, in a fixed order (van der Corput, base 2)
+    over the windows between the first :data:`_BODY_FIRST` and the last :data:`_BODY_LAST`, each spread as far as possible from the
+    ones before it; lazily, a bounded number of candidates, never a list of every window; SQLite's lock-byte page skipped."""
+    w = _SQLCIPHER_PAGE1
+    full = size // w
+    lo, hi = 1 + _BODY_FIRST, full - _BODY_LAST
+    span = hi - lo
+    if span <= 0:
+        return
+    for k in range(1, 4 * _BODY_BUDGET):
+        f, denom, x = 0.0, 0.5, k
+        while x:
+            f += denom * (x & 1)
+            x >>= 1
+            denom /= 2
+        o = (lo + int(f * span)) * w
+        if o + w <= _LOCK_PAGE[0] or o >= _LOCK_PAGE[1]:
+            yield (o, w)
+
+
+def _body_looks_keyed(fd: int) -> bool:
+    """Row 617 (R905 as amended, then amended again 2026-12-02 00:53Z): the store's own evidence that its body is encrypted, read
+    through ``fd`` at explicit offsets. A window of zeros only (every byte zero) carries no data byte and is neutral: it is replaced
+    by another draw. Every NON-ZERO window examined must look like ciphertext (:func:`_window_looks_keyed`), and there must be at
+    least N of them within the budget: for a store of up to :data:`_BODY_ALL` windows after page 1, every window is examined and N
+    is half of them, rounded up, at least one; for a larger store N is :data:`_BODY_NONZERO_MIN` (64) within
+    :data:`_BODY_BUDGET` (384) windows read, the base sample (:func:`_body_offsets`) first, then :func:`_body_extra_offsets`. A
+    failing non-zero window, too few non-zero windows, a short read or any error is False: "not proven keyed", so the body is
+    overwritten in full and the state is not established. Never raises.
+
+    Page granularity: windows are 4 KiB, aligned to 4 KiB, so a page of 512 to 4096 bytes lies whole inside one window, and a window
+    with a single non-zero byte of any page is never zero. A window inside a larger page (8 to 64 KiB) that is all zeros holds no
+    data byte either; the page's other bytes lie in other windows, which are judged on their own.
+
+    What it cannot see, stated: a plaintext store whose every examined non-zero window is uniformly high-entropy, e.g. one holding
+    only already-compressed or encrypted blobs in overflow pages, with no b-tree page, schema text, cell-pointer array or free space
+    in any examined window. The app's article bodies ARE zlib blobs (``CompressedText``), but its stores also hold the schema,
+    titles, URLs, dates and their indexes, whose pages sit among the first windows and fail the test (security read B measured 48
+    to 97 failing windows of 96 on app-like plaintext stores, at every page size). At page sizes under 4096 the destroyed first window
+    also takes SQLite pages 2 to 4 (early schema and root pages), so a store whose only other content is blob payload is that limit. Luck cannot carry a structured plaintext page:
+    one run of 16 equal bytes, or a skewed byte histogram, fails its window, and N windows must all pass."""
+    try:
+        w = _SQLCIPHER_PAGE1
+        size = os.fstat(fd).st_size
+        base = _body_offsets(size)
+        small = size // w - 1 <= _BODY_ALL
+        need = max(1, (len(base) + 1) // 2) if small else _BODY_NONZERO_MIN
+        nonzero = 0
+
+        def judge(off: int, n: int) -> int:  # 1 passed, 0 zeros only (neutral), -1 failed or short
+            b = _read_at(fd, n, off)
+            if len(b) != n:
+                return -1
+            if b.count(0) == n:
+                return 0
+            return 1 if _window_looks_keyed(b) else -1
+
+        for off, n in base:  # the base sample is always read whole: the first, the spread and the last windows
+            v = judge(off, n)
+            if v < 0:
+                return False
+            nonzero += v
+        if not small:
+            seen = {o for o, _n in base}
+            read = len(base)
+            for off, n in _body_extra_offsets(size):  # zero windows replaced, until N non-zero windows or the budget
+                if nonzero >= need or read >= _BODY_BUDGET:
+                    break
+                if off in seen:
+                    continue
+                seen.add(off)
+                read += 1
+                v = judge(off, n)
+                if v < 0:
+                    return False
+                nonzero += v
+        return nonzero >= need
+    except Exception:  # noqa: BLE001 - an unread body is "not proven keyed", never "encrypted"
+        return False
+
+
+def _body_at_verdict(path: Path, pin: tuple) -> bool:
+    """Row 617: :func:`_body_looks_keyed` on the very file pinned, read now, at the encrypted verdict, as :func:`_head_at_verdict`
+    reads its head (:func:`src.database.connect.store_reader`, the descriptor checked to be on the pinned (device, inode)). False on
+    any doubt. Never raises."""
+    try:
+        from src.database.connect import store_reader
+
+        with store_reader(path) as fd:
+            st = os.fstat(fd)
+            if (st.st_dev, st.st_ino) != tuple(pin[:2]):
+                return False
+            return _body_looks_keyed(fd)
+    except Exception:  # noqa: BLE001 - an unread body is "not proven keyed", never "encrypted"
+        return False
+
+
 def _keyed_evidence_kept(main_db: Path | None, generation: int) -> tuple[int, int] | None:
     """The (device, inode) of the main database when this process read it under a key (:func:`opened_with_key`), asked BEFORE
     anything is opened here: the descriptor test inside it must be met by the app's own pool, never by this function's descriptor
@@ -4139,6 +4310,12 @@ def _quick_crypto_erase(*, data_dir: Path | None, generation: int, missed: list[
     # store down the plaintext path, overwritten whole, and the report then says what the header shows.
     if evidence and main_db is not None and isinstance(main_pin, tuple) and _head_at_verdict(_real(main_db), main_pin) != "other":
         evidence = False
+    # Row 617 (R905 as amended): and the store's own body must look encrypted. A plaintext store whose page 1 an earlier erase (or an
+    # older build) destroyed and then left at its name has a head of noise, which the check above reads as "not SQLite's"; its body
+    # still holds b-tree pages, text and free space. Unless every sampled window of the body looks like ciphertext, or on any read
+    # error, the keyed evidence does not stand: the plaintext path, the body overwritten in full, the state "not established".
+    if evidence and main_db is not None and isinstance(main_pin, tuple) and not _body_at_verdict(_real(main_db), main_pin):
+        evidence = False
     encrypted: bool | None = True if isinstance(main_pin, tuple) and evidence else None
     # 1) Destroy the salt/header page of each encrypted DB, then its sidecars. Head-only
     #    on the main file = instant even for a 100 GB corpus; the salt is what matters.
@@ -4246,7 +4423,7 @@ def _quick_crypto_erase(*, data_dir: Path | None, generation: int, missed: list[
         if plain_rec.get("header") == "sqlite":
             encrypted = False
         elif plain_rec.get("header") == "other" and plain_rec.get("record_ok") is True and plain_rec["touched"] \
-                and _fast_destruction_complete(plain_rec):
+                and _fast_destruction_complete(plain_rec) and plain_rec.get("body_keyed") is True:
             encrypted = True
             plain_rec["encrypted"] = True
             for _fd, kind, _ident, written, done in plain_rec.get("_held", []):
