@@ -582,7 +582,15 @@ def hf_clear_record(repo_root, revision: str | None = None) -> None:  # noqa: AN
                         out.flush()
                         os.fsync(out.fileno())
                     os.replace(tmp, dst)
-                except OSError:
+                except OSError as exc:
+                    # The old record stays (the model reads incomplete, the safe side). Only the record's own name and
+                    # the error's class are logged: never the exception's text or the model's folder.
+                    import logging
+
+                    logging.getLogger(__name__).warning(
+                        "model cache record %s: could not be rewritten after a download, so it was kept (%s)",
+                        HF_INCOMPLETE_NAME, type(exc).__name__,
+                    )
                     if made:
                         with contextlib.suppress(OSError):
                             os.unlink(tmp)

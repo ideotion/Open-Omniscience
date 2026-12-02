@@ -115,3 +115,51 @@ def test_an_unreadable_record_goes_when_the_download_is_what_refs_main_names(cac
     (cache / _REPO / H.HF_INCOMPLETE_NAME).write_bytes(b"\xff")
     out = vl.run_model_download_job(_Ctx(), model=MINISTRAL_VLLM_MODEL, runner=_hub(cache, _HEAD, moves_main=True))
     assert out["cached"] is True
+
+
+# -- Review fixes: the advice must be one that can work, and a failed rewrite is said --------------------------------
+
+_PLAIN = ": a restore left them out or they are missing. Download it again to complete it."
+
+
+def test_with_a_pin_on_another_revision_the_advice_is_to_clear_the_pin(cache, monkeypatch):
+    monkeypatch.setenv("OO_MODEL_REVISION", _PIN)
+    out = vl.run_model_download_job(_Ctx(), model=MINISTRAL_VLLM_MODEL, runner=_hub(cache, _PIN, moves_main=False))
+    msg = out["incomplete"]
+    assert _PLAIN not in msg
+    assert "OO_MODEL_REVISION" in msg and f"revision {_HEAD}, the one refs/main names" in msg
+    assert msg.endswith("Clear the pin, then download it again.")
+    # The same state reads the same way before any download, and an unreadable record too.
+    (cache / _REPO / H.HF_INCOMPLETE_NAME).write_bytes(b"\xff")
+    assert "Clear the pin" in vl.model_cache_state(MINISTRAL_VLLM_MODEL)["incomplete"]
+
+
+def test_without_a_pin_the_advice_is_unchanged(cache, monkeypatch):
+    monkeypatch.delenv("OO_MODEL_REVISION", raising=False)
+    msg = vl.model_cache_state(MINISTRAL_VLLM_MODEL)["incomplete"]
+    assert msg == "the model is on the disk but 1 of its files are not (tokenizer.json)" + _PLAIN
+
+
+def test_with_a_pin_whose_own_revision_is_all_that_is_missing_a_download_is_still_the_advice(cache, monkeypatch):
+    """A download of the pinned revision clears its own entries, so here "download it again" does work."""
+    monkeypatch.setenv("OO_MODEL_REVISION", _PIN)
+    _touch(cache / _REPO / "snapshots" / _HEAD / "tokenizer.json", b"{}")
+    msg = vl.model_cache_state(MINISTRAL_VLLM_MODEL)["incomplete"]
+    assert msg.endswith(_PLAIN)
+
+
+def test_a_record_that_cannot_be_rewritten_is_kept_and_said(cache, monkeypatch, caplog):
+    import logging
+    import os
+
+    def _no(*_a, **_k):
+        raise OSError("secret text from the disk")
+
+    before = (cache / _REPO / H.HF_INCOMPLETE_NAME).read_bytes()
+    monkeypatch.setattr(os, "replace", _no)
+    with caplog.at_level(logging.WARNING, logger="src.backup.hf_layout"):
+        H.hf_clear_record(cache / _REPO, _PIN)
+    assert (cache / _REPO / H.HF_INCOMPLETE_NAME).read_bytes() == before
+    assert "could not be rewritten" in caplog.text and "kept" in caplog.text
+    assert "secret text" not in caplog.text and str(cache) not in caplog.text
+    assert [p.name for p in (cache / _REPO).iterdir() if p.name.endswith(".tmp")] == []
