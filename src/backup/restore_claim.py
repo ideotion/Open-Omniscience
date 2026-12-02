@@ -61,9 +61,12 @@ _WARNED: list[str] = []
 class Claim:
     """One restore's hold. :meth:`release` is idempotent; a claim taken under another (``nested``) gives nothing back."""
 
-    def __init__(self, what: str, fd: int | None, *, nested: bool = False, locked: bool = False) -> None:
+    def __init__(self, what: str, fd: int | None, *, nested: bool = False, locked: bool = False,
+                 parent: Claim | None = None) -> None:
         self.what = what
         self.nested = nested
+        #: The claim a nested one was taken under (row 731): the hold it stands on.
+        self.parent = parent
         #: Whether the operating-system lock is held (False when nested, or when the filesystem could not lock).
         self.locked = locked
         self._fd = fd
@@ -144,7 +147,7 @@ def claim(what: str) -> Claim:
     with _LOCK:
         under: Claim | None = getattr(_TL, "under", None)
         if under is not None and under is _HELD and not under.released:
-            return Claim(what, None, nested=True)
+            return Claim(what, None, nested=True, parent=under)
         if _HELD is not None:
             raise RestoreBusy()
         fd, locked = _os_lock()
@@ -156,6 +159,19 @@ def held() -> bool:
     """Whether a restore in THIS process holds the claim (another process's is not seen here)."""
     with _LOCK:
         return _HELD is not None
+
+
+def os_locked(c: Claim | None) -> bool:
+    """Whether ``c`` is a live hold of the restore lock that keeps OTHER PROCESSES out too (row 731, R950: the only state
+    in which a restore removes a leftover temporary file). True only when ``c`` has not been given back, it is this
+    process's holder (or was taken under it and that one is still the holder), and the holder has the operating-system
+    lock. False for no claim, a released one, and a claim on a filesystem that could not lock (it holds in this process
+    only, so another process's restore is not kept out)."""
+    with _LOCK:
+        if c is None or c.released:
+            return False
+        top = c.parent if c.nested else c
+        return top is not None and top is _HELD and not top.released and top.locked
 
 
 @contextlib.contextmanager

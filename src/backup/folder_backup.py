@@ -1830,8 +1830,15 @@ def restore_folder_backup(
     targets: dict[str, Path] | None = None,
     progress_cb: Callable[[dict], None] | None = None,
     should_stop: Callable[[], bool] | None = None,
+    sweep_under: Any = None,
 ) -> dict:
     """Copy a folder backup BACK into the live locations, ADDITIVELY.
+
+    LEFTOVER TEMPORARY FILES (row 731, R950). ``sweep_under`` is the restore claim this call runs under
+    (:mod:`src.backup.restore_claim`). With it, and only while it holds the restore lock, each folder is swept once
+    before the first copy into it: a regular file there with one of the copy's two temporary names, last written more
+    than 24 hours ago, is removed (:func:`_sweep_leftover_temps` states every rule). Without it nothing is removed. The
+    result says what was found before, what was removed, what was kept and why, and what is there at the end.
 
     skip-if-present: a destination file that already EXISTS is never overwritten (so a
     differing local dump/blob is preserved). ``targets`` maps a category to its live
@@ -1945,7 +1952,8 @@ def restore_folder_backup(
     placed_not_read_back = 0  # placed (its bytes matched before the rename), but it could not be read again
     placed_not_read_back_list: list[dict] = []
     placed_not_read_back_by_why: dict[str, int] = {}
-    visited: set[Path] = set()  # the folders a copy was made into: where leftover temp files are counted
+    visited: set[Path] = set()  # the folders a copy was made into: where leftover temp files are swept and counted
+    leftovers = _new_leftover_tally()  # row 731: found, removed and kept by the sweeps of those folders
     hf_done: list[str] = []  # model files this restore placed (verified where it could) or found placed during the copy
     for cat in _CATEGORIES:
         if cat not in cats:
@@ -2113,7 +2121,10 @@ def restore_folder_backup(
                 accept = functools.partial(_hf_accept, rel.as_posix(), fmt_why) if cat == "hf_models" else None
                 if cat == "hf_models":
                     hf_record_failed += _record_plan_once(tgt, rel.as_posix(), plan_by_repo, planned_repos)
-                visited.add(dst.parent)
+                if dst.parent not in visited:
+                    visited.add(dst.parent)
+                    # Row 731 (R950): once per folder, before the first copy into it, so its own temp files are never met.
+                    _sweep_leftover_temps(dest_dir, dst.parent, sweep_under, leftovers)
                 done = _restore_copy(p, dst, name_root=dest_dir, should_stop=should_stop, digest=h, nofollow_src=True,
                                      expect=seen, opener=opener, accept=accept, want_digest=want, no_replace=True,
                                      made_dirs=made_dirs)
@@ -2274,10 +2285,18 @@ def restore_folder_backup(
         "placed_not_read_back": placed_not_read_back,
         "placed_not_read_back_list": placed_not_read_back_list,
         "placed_not_read_back_by_why": placed_not_read_back_by_why,
-        # Temp files (``*.oopart``) found at the end beside the files this restore copied: from a copy that was killed,
-        # a copy still running, or a temp name that could not be removed. Counted only; nothing is removed.
+        # Temp files (``*.oopart``) found at the END beside the files this restore copied: from a copy that was killed,
+        # a copy still running, or a temp name that could not be removed. A count of what is there after the sweep.
         "leftover_temps": leftover_temps,
         "leftover_temp_bytes": leftover_temp_bytes,
+        # Row 731 (R950): what the sweep found in those folders BEFORE the copies, what it removed (regular files with
+        # one of the copy's two temporary names, older than 24 hours, under the restore lock), and what it kept, by
+        # fixed reason (LEFTOVER_KEPT_WHY). Numbers and fixed words only, never a name.
+        "leftover_temps_before": leftovers["before"],
+        "leftover_temp_bytes_before": leftovers["before_bytes"],
+        "leftover_temps_removed": leftovers["removed"],
+        "leftover_temp_bytes_removed": leftovers["removed_bytes"],
+        "leftover_temps_kept_by_why": dict(leftovers["kept"]),
         "stopped": stopped,
     }
 
@@ -2429,15 +2448,15 @@ def _read_back(dst: Path, want: str, size: int, should_stop: Callable[[], bool] 
 
 
 def _count_leftover_temps(folders: Iterable[Path]) -> tuple[int, int]:
-    """How many temp files (``*.oopart``: the per-copy ones and the old fixed name) sit in ``folders``, and their
-    bytes. Regular files only, links never followed, nothing opened or removed: a count for the result, never a sweep.
-    A folder that cannot be listed is passed over."""
+    """How many temp files (the two name forms of :func:`_is_leftover_temp_name`) sit in ``folders``, and their
+    bytes. Regular files only, links never followed, nothing opened or removed: a count for the result, never a sweep
+    (the sweep is :func:`_sweep_leftover_temps`). A folder that cannot be listed is passed over."""
     count = size = 0
     for d in folders:
         try:
             with os.scandir(d) as it:
                 for e in it:
-                    if not e.name.endswith(_PART_SUFFIX):
+                    if not _is_leftover_temp_name(e.name):
                         continue
                     try:
                         if e.is_file(follow_symlinks=False):
@@ -2448,6 +2467,187 @@ def _count_leftover_temps(folders: Iterable[Path]) -> tuple[int, int]:
         except OSError:
             continue
     return count, size
+
+
+# --------------------------------------------------------------------------- #
+# Row 731 (R950): the leftover sweep. The ONLY removal a restore makes of a file it did not create in this run.
+#
+# WHAT MAY BE REMOVED, as rules. A directory entry is removed only when ALL of these hold; anything else is left as found:
+#   1. PLACE. It sits directly in a folder of a restore target that THIS restore is about to copy a file into (never
+#      the backup side, never a folder this restore copies nothing into, never deeper than that folder). The folder is
+#      reached from the target folder by handle, one name at a time, never through a link, and the entry is looked at
+#      and removed by its name RELATIVE TO THAT HANDLE: a folder swapped for a link during the sweep cannot lead the
+#      removal anywhere else. A target folder that is itself a link is not swept.
+#   2. NAME. Its whole name is one of the two forms the copy itself creates (:data:`_LEFTOVER_TEMP_RE`):
+#      ``<name>.<8 lowercase hex>.oopart`` (:func:`_temp_for`) or ``<name>.oopart`` (the fixed form of earlier versions).
+#   3. KIND. ``lstat`` says a regular file. A link, a folder, a pipe or a device with such a name is never a leftover:
+#      not counted, not touched.
+#   4. ONE NAME. Its link count is 1. A file that has a second name is kept: removing this name would free nothing, and
+#      the figure "bytes removed" would be false.
+#   5. AGE. Its own modification time is MORE than 24 hours before now. A time in the future is kept (a clock that
+#      moved says nothing about age).
+#   6. LOCK. This restore holds the restore lock (R907) with its operating-system half, so no other restore of this
+#      data folder runs, in this process or another. No lock, a lock given back, or a filesystem that cannot lock: no
+#      sweep.
+#   7. SAME FILE. Looked at again just before the removal, it is still that file (device, inode, size, time, one name).
+# A removal that fails is counted, never raised. Only numbers and the fixed words of :data:`LEFTOVER_KEPT_WHY` are
+# recorded: never a name or a path.
+#
+# WHAT PROTECTS A COPY THAT IS STILL RUNNING. The lock keeps every other restore of this data folder out. This
+# restore's own copies have not started in the folder when it is swept (the sweep runs once per folder, before the first
+# copy into it), and their names are new random ones. A copy by a process the lock does not reach (another data
+# folder that shares a model store) writes its temp file as it goes, so its modification time is fresh: rule 5 keeps
+# it. STATED LIMIT: such a copy that has written nothing for more than 24 hours and is still alive loses its temp
+# name on POSIX; it then fails at placing and places nothing (its file never takes a live name).
+#
+# Where a folder cannot be worked by handle (:data:`_SWEEP_BY_HANDLE`; Windows), nothing is removed: counted only.
+# --------------------------------------------------------------------------- #
+#: Rule 2: the two temporary name forms, matched against the WHOLE name (``fullmatch``), case as written.
+_LEFTOVER_TEMP_RE = re.compile(r"(?s).+(?:\.[0-9a-f]{8})?" + re.escape(_PART_SUFFIX))
+#: Rule 5: a leftover is removed only when last written more than this many seconds ago.
+_LEFTOVER_MIN_AGE_S = 24 * 3600
+#: Why a leftover temporary file was found and NOT removed: the only words the result carries about one.
+LEFTOVER_KEPT_WHY: tuple[str, ...] = (
+    "young",  # rule 5: written within the last 24 hours
+    "future-dated",  # rule 5: its time is ahead of the clock
+    "hard-linked",  # rule 4
+    "changed",  # rule 7: not the same file at the second look
+    "gone",  # no longer there when the sweep came to it (not removed by this restore)
+    "not-removed",  # the system refused the removal
+    "no-lock",  # rule 6
+    "not-supported",  # this system cannot work a folder by handle
+    "folder-not-opened",  # rule 1: the folder could not be reached by handle without a link
+)
+#: Whether the sweep can run here: the handle-relative walk of R783 plus a handle-relative removal.
+_SWEEP_BY_HANDLE = bool(_FD_RELATIVE and os.unlink in os.supports_dir_fd)
+
+
+def _is_leftover_temp_name(name: str) -> bool:
+    """Rule 2 of the leftover sweep: whether ``name`` is, in full, one of the copy's two temporary name forms."""
+    return _LEFTOVER_TEMP_RE.fullmatch(name) is not None
+
+
+def _sweep_now() -> float:
+    return time.time()
+
+
+def _new_leftover_tally() -> dict:
+    """What one restore's sweeps found (``before``), removed and kept (``{why: count}``): numbers and fixed words only."""
+    return {"before": 0, "before_bytes": 0, "removed": 0, "removed_bytes": 0, "kept": {}}
+
+
+def _leftover_kept_why(st: os.stat_result, now: float) -> str | None:
+    """Rules 4 and 5 for a regular file's ``lstat``: the reason it is kept, or ``None`` when it may be removed."""
+    if st.st_nlink != 1:
+        return "hard-linked"
+    if st.st_mtime > now:
+        return "future-dated"
+    if now - st.st_mtime <= _LEFTOVER_MIN_AGE_S:
+        return "young"
+    return None
+
+
+def _sweep_leftover_temps(target_root: Path, folder: Path, claim: Any, tally: dict) -> None:
+    """Row 731 (R950): remove the leftover temporary files in ``folder`` (``target_root`` or a folder below it) that
+    meet every rule in the block above, and add what was found, removed and kept to ``tally``. Never raises."""
+    from src.backup import restore_claim
+
+    def keep_all(why: str) -> None:
+        n, size = _count_leftover_temps([folder])
+        tally["before"] += n
+        tally["before_bytes"] += size
+        if n:
+            tally["kept"][why] = tally["kept"].get(why, 0) + n
+
+    if not _SWEEP_BY_HANDLE:
+        keep_all("not-supported")
+        return
+    if not restore_claim.os_locked(claim):  # rule 6
+        keep_all("no-lock")
+        return
+    try:
+        parts = folder.relative_to(target_root).parts
+    except ValueError:
+        keep_all("folder-not-opened")
+        return
+    if any(p in ("", ".", "..") or "/" in p or os.sep in p for p in parts):
+        keep_all("folder-not-opened")
+        return
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | getattr(os, "O_NONBLOCK", 0)
+    try:
+        root_fd = os.open(target_root, flags)  # rule 1: a target folder that is a link is not opened
+    except OSError:
+        keep_all("folder-not-opened")  # a folder that is not there yet holds nothing: counts 0
+        return
+    try:
+        fd = root_fd if not parts else _open_dir_chain(root_fd, parts)
+        if fd is None:
+            keep_all("folder-not-opened")
+            return
+        try:
+            removed, removed_bytes = _sweep_folder_by_handle(fd, tally)
+        finally:
+            if fd != root_fd:
+                os.close(fd)
+    finally:
+        os.close(root_fd)
+    if removed:
+        import logging
+
+        logging.getLogger(__name__).info(
+            "restore: %d leftover temporary file(s) older than 24 hours removed (%d bytes)", removed, removed_bytes)
+
+
+def _sweep_folder_by_handle(fd: int, tally: dict) -> tuple[int, int]:
+    """The sweep of ONE folder, open as ``fd``: every look and the removal go by name relative to that handle, never
+    by a path. Returns what it removed ``(count, bytes)``; ``tally`` takes the rest."""
+    now = _sweep_now()
+    try:
+        with os.scandir(fd) as it:
+            names = [e.name for e in it if _is_leftover_temp_name(e.name)]  # rule 2
+    except OSError:
+        return 0, 0
+    removed = removed_bytes = 0
+    for name in names:
+        try:
+            st = os.stat(name, dir_fd=fd, follow_symlinks=False)
+        except OSError:
+            continue
+        if not stat.S_ISREG(st.st_mode):  # rule 3
+            continue
+        tally["before"] += 1
+        tally["before_bytes"] += st.st_size
+        why = _leftover_kept_why(st, now)  # rules 4 and 5
+        if why is None:
+            # Rule 7. The window between this look and the removal is narrowed, not closed; what the removal can do
+            # in it is bounded by the call itself: it removes one NAME in this folder, never a folder and never what
+            # a link points at.
+            try:
+                again = os.stat(name, dir_fd=fd, follow_symlinks=False)
+            except FileNotFoundError:
+                why = "gone"
+            except OSError:
+                why = "changed"
+            else:
+                same = (stat.S_ISREG(again.st_mode) and (again.st_dev, again.st_ino) == (st.st_dev, st.st_ino)
+                        and again.st_size == st.st_size and again.st_mtime_ns == st.st_mtime_ns and again.st_nlink == 1)
+                if not same:
+                    why = "changed"
+        if why is None:
+            try:
+                os.unlink(name, dir_fd=fd)
+            except FileNotFoundError:
+                why = "gone"
+            except OSError:
+                why = "not-removed"  # counted, never raised; the system's words are not kept
+        if why is None:
+            removed += 1
+            removed_bytes += st.st_size
+        else:
+            tally["kept"][why] = tally["kept"].get(why, 0) + 1
+    tally["removed"] += removed
+    tally["removed_bytes"] += removed_bytes
+    return removed, removed_bytes
 
 
 def _blob_sha256_from_name(rel: str) -> str | None:
@@ -3018,6 +3218,7 @@ class FolderBackupManager:
             self._error = None
             self._progress = {}
             self._targets = _targets
+            self._restore_claim = claimed  # row 731: the restore sweeps leftover temp files only under this claim
             self._verify = None
             self._started_at = time.time()
             target = {
@@ -3093,6 +3294,7 @@ class FolderBackupManager:
                     targets=getattr(self, "_targets", None),
                     progress_cb=self._on_prog,
                     should_stop=self._stop.is_set,
+                    sweep_under=getattr(self, "_restore_claim", None),
                 )
                 with self._lock:
                     cancelled = self._cancelled  # read ONCE: the state, the run journal and the storage record must agree
@@ -3130,6 +3332,12 @@ class FolderBackupManager:
                     placed_not_read_back_by_why=dict(res.get("placed_not_read_back_by_why") or {}),
                     leftover_temps=res.get("leftover_temps"),
                     leftover_temp_bytes=res.get("leftover_temp_bytes"),
+                    # row 731: numbers and fixed reason codes only
+                    leftover_temps_before=res.get("leftover_temps_before"),
+                    leftover_temp_bytes_before=res.get("leftover_temp_bytes_before"),
+                    leftover_temps_removed=res.get("leftover_temps_removed"),
+                    leftover_temp_bytes_removed=res.get("leftover_temp_bytes_removed"),
+                    leftover_temps_kept_by_why=dict(res.get("leftover_temps_kept_by_why") or {}),
                 )
                 storage_events.run_ended(
                     note,

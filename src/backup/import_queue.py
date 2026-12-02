@@ -2126,7 +2126,7 @@ class ImportQueueManager:
             "unread_by_why": dict(p.get("unread_by_why") or {}),
             "unread": list(p.get("unread") or []),
             # Placed, but not called verified: changed when read again from the live name, or not read again (with a
-            # fixed reason code each); and the temp files counted beside the copies (never removed).
+            # fixed reason code each); and the temp files counted beside the copies (row 731: old ones are swept, see below).
             "changed_after_placing": p.get("changed_after_placing", 0),
             "changed_after_placing_list": list(p.get("changed_after_placing_list") or []),
             "placed_not_read_back": p.get("placed_not_read_back", 0),
@@ -2134,6 +2134,12 @@ class ImportQueueManager:
             "placed_not_read_back_by_why": dict(p.get("placed_not_read_back_by_why") or {}),
             "leftover_temps": p.get("leftover_temps", 0),
             "leftover_temp_bytes": p.get("leftover_temp_bytes", 0),
+            # Row 731 (R950): leftover temp files found before the copies, removed by the sweep, and kept by fixed reason.
+            "leftover_temps_before": p.get("leftover_temps_before", 0),
+            "leftover_temp_bytes_before": p.get("leftover_temp_bytes_before", 0),
+            "leftover_temps_removed": p.get("leftover_temps_removed", 0),
+            "leftover_temp_bytes_removed": p.get("leftover_temp_bytes_removed", 0),
+            "leftover_temps_kept_by_why": dict(p.get("leftover_temps_kept_by_why") or {}),
         }
 
     def _run_newsletters(self, item: dict) -> dict:
