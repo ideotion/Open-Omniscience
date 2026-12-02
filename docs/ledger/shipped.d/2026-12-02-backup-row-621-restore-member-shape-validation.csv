@@ -1,0 +1,2 @@
+date,area,item,status,refs,key_paths,summary
+2026-12-02,backup,row 621: restore member shape validation,shipped,PR #2560,src/backup/folder_backup.py; src/backup/member_shapes.py; src/backup/import_scan.py; tests/test_restore_member_shapes_row621.py,"a restore places in each kind of data's folder only the file shapes the app writes there; other members refused, counted, named; import scan counts the same; lane F's work"

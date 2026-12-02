@@ -1630,6 +1630,7 @@
       const UNREAD = t("Some files or folders here could not be read, so this count includes only the ones that could.");
       const LINKS = t("Links in this backup folder are not counted: a restore never follows a link, so they are never restored.");
       const LAYOUT = t("Files in the model folder outside the model cache's own layout are not counted and never restored: a restore places only what a backup writes there.");
+      const SHAPE = t("Files whose names are not ones the app writes for that kind of data are not counted and never restored: a restore places only the files the app itself makes there.");
       const LINKED = t("This folder in the backup is a link, and a restore never follows a link, so nothing in it will be restored. To restore it, copy the real folder into the backup in place of the link.");
       const UNLISTED = t("Some files here are not listed in this backup's current manifest; they may come from an earlier or interrupted backup pass. They are restored like the others, without a recorded checksum to check them against. Anyone who can write to this backup folder could also have placed them there, or listed files of their own: the manifest carries its own signing key.");
       const cat = (c, label) => {
@@ -1642,6 +1643,7 @@
         parts.push(ooLabelText(t(label), value + unlistedPart));
         if (c.unlisted && !why.includes(UNLISTED)) why.push(UNLISTED);
         if (c.refused_layout && !why.includes(LAYOUT)) why.push(LAYOUT);
+        if (c.refused_shape && !why.includes(SHAPE)) why.push(SHAPE);  // row 621
         if (c.linked && !why.includes(LINKED)) why.push(LINKED);
         if (c.unread_entries && !why.includes(UNREAD)) why.push(UNREAD);
         if (c.refused_links && !why.includes(LINKS)) why.push(LINKS);
@@ -1656,6 +1658,7 @@
         unlisted: (llm[0].unlisted || 0) + (llm[1].unlisted || 0),
         refused_links: (llm[0].refused_links || 0) + (llm[1].refused_links || 0),
         refused_layout: (llm[0].refused_layout || 0) + (llm[1].refused_layout || 0),
+        refused_shape: (llm[0].refused_shape || 0) + (llm[1].refused_shape || 0),
         linked: (llm[0].linked || 0) + (llm[1].linked || 0),
       }, "LLM models");
       const hover = why.length ? ` title="${esc(why.join(" "))}"` : "";
@@ -4770,6 +4773,19 @@
           fmtNum(overlapN, 0) + (names.length ? " — " + names.join(" · ") + (hidden > 0 ? " " + tf("+ {n} more (not shown)", { n: hidden }) : "") : "")));
         out.incomplete = true;
       }
+      // Row 621: members not of their category's own shape, and members whose place lay in a reserved folder.
+      for (const [n, prefix, label] of [
+        [fm.refused_shape_total || 0, "not a file this kind of data has", t("Restore incomplete — files whose names are not ones the app writes for that kind of data, never placed")],
+        [fm.refused_reserved_total || 0, "inside a reserved folder", t("Restore incomplete — files that would have landed in a folder other programs run code from (the Hugging Face home outside its model cache, or the vLLM install), never placed there")],
+      ]) {
+        if (!n) continue;
+        const names = (fm.refused || []).filter((r) => String(r.why || "").startsWith(prefix))
+          .slice(0, 6).map((r) => `${r.category}/${r.rel}`);
+        const hidden = n - names.length;
+        out.lines.push(ooLabelText(label,
+          fmtNum(n, 0) + (names.length ? " — " + names.join(" · ") + (hidden > 0 ? " " + tf("+ {n} more (not shown)", { n: hidden }) : "") : "")));
+        out.incomplete = true;
+      }
       if (fm.error) {
         out.lines.push(t("The corpus was restored; putting the large files this backup carries back in place did not work."));
         out.incomplete = true;
@@ -4873,6 +4889,17 @@
       if (overlapRefused) {
         lines.push(ooLabelText(t("Restore incomplete — files that would have landed inside another kind of data's folder (two of your data folders overlap), never placed there"),
           fmtNum(overlapRefused, 0) + named(p.refused_overlap_list || [], overlapRefused, (u) => `${u.category}/${u.rel}`)));
+      }
+      // Row 621: members not of their category's own shape, and members whose place lay in a reserved folder.
+      const shapeRefused = p.refused_shape || 0;
+      if (shapeRefused) {
+        lines.push(ooLabelText(t("Restore incomplete — files whose names are not ones the app writes for that kind of data, never placed"),
+          fmtNum(shapeRefused, 0) + named(p.refused_shape_list || [], shapeRefused, (u) => `${u.category}/${u.rel}`)));
+      }
+      const reservedRefused = p.refused_reserved || 0;
+      if (reservedRefused) {
+        lines.push(ooLabelText(t("Restore incomplete — files that would have landed in a folder other programs run code from (the Hugging Face home outside its model cache, or the vLLM install), never placed there"),
+          fmtNum(reservedRefused, 0) + named(p.refused_reserved_list || [], reservedRefused, (u) => `${u.category}/${u.rel}`)));
       }
       const memberLinks = p.refused_symlinks || 0;
       if (memberLinks) {

@@ -34,11 +34,18 @@ def _write(p, data=b"x"):
     return p
 
 
+# Row 621: a restore places only each category's own file shapes, so the fixtures carry real dump and
+# region names (``src.wiki.dumps.dump_filename`` / ``src.geo.osm_downloads.osm_filename``).
+WIKI_A = "enwiki-latest-pages-articles.xml.bz2"
+WIKI_B = "enwiki-latest-pages-articles-multistream.xml.bz2"
+OSM_C = "europe-latest.osm.pbf"
+
+
 def _items(root):
     return [
-        BackupItem("wiki_dumps", "enwiki/a.bz2", _write(root / "a.bz2", b"a" * 100), 100),
-        BackupItem("wiki_dumps", "enwiki/b.bz2", _write(root / "b.bz2", b"b" * 50), 50),
-        BackupItem("osm_regions", "europe.pbf", _write(root / "c.pbf", b"c" * 200), 200),
+        BackupItem("wiki_dumps", WIKI_A, _write(root / "a.bz2", b"a" * 100), 100),
+        BackupItem("wiki_dumps", WIKI_B, _write(root / "b.bz2", b"b" * 50), 50),
+        BackupItem("osm_regions", OSM_C, _write(root / "c.pbf", b"c" * 200), 200),
     ]
 
 
@@ -88,7 +95,7 @@ def test_write_copies_then_dedups_on_second_run(tmp_path):
     items = _items(src)
     r1 = write_folder_backup(dest, items)
     assert r1["copied"] == 3 and r1["skipped"] == 0 and r1["complete"]
-    assert (dest / "wiki_dumps" / "enwiki" / "a.bz2").read_bytes() == b"a" * 100
+    assert (dest / "wiki_dumps" / WIKI_A).read_bytes() == b"a" * 100
     assert (dest / MANIFEST_NAME).is_file()
     # Second run: everything is identical (same size) -> nothing re-copied.
     r2 = write_folder_backup(dest, items)
@@ -104,7 +111,7 @@ def test_changed_size_is_recopied(tmp_path):
     items[0].size = 250
     r = write_folder_backup(dest, items)
     assert r["copied"] == 1 and r["skipped"] == 2
-    assert (dest / "wiki_dumps" / "enwiki" / "a.bz2").stat().st_size == 250
+    assert (dest / "wiki_dumps" / WIKI_A).stat().st_size == 250
 
 
 # --------------------------------------------------------------------------- #
@@ -156,17 +163,17 @@ def test_restore_is_additive_and_never_overwrites_a_local_file(tmp_path):
     write_folder_backup(backup, _items(tmp_path / "src"))
     live_wiki = tmp_path / "live" / "wiki"
     live_osm = tmp_path / "live" / "osm"
-    # The user already has a DIFFERING local copy of a.bz2 — it must be preserved.
-    _write(live_wiki / "enwiki" / "a.bz2", b"LOCAL-DIFFERENT")
+    # The user already has a DIFFERING local copy of the articles dump — it must be preserved.
+    _write(live_wiki / WIKI_A, b"LOCAL-DIFFERENT")
     res = restore_folder_backup(
         backup,
         categories=["wiki_dumps", "osm_regions"],
         targets={"wiki_dumps": live_wiki, "osm_regions": live_osm},
     )
     assert res["restored"] == 2 and res["skipped"] == 1  # b + c restored, a skipped
-    assert (live_wiki / "enwiki" / "a.bz2").read_bytes() == b"LOCAL-DIFFERENT"  # untouched
-    assert (live_wiki / "enwiki" / "b.bz2").is_file()
-    assert (live_osm / "europe.pbf").is_file()
+    assert (live_wiki / WIKI_A).read_bytes() == b"LOCAL-DIFFERENT"  # untouched
+    assert (live_wiki / WIKI_B).is_file()
+    assert (live_osm / OSM_C).is_file()
 
 
 def test_restore_only_selected_categories(tmp_path):
@@ -245,7 +252,7 @@ def test_manager_backup_copies_injected_items_and_finishes(tmp_path):
     _join(mgr)
     s = mgr.status()
     assert s["state"] == "done" and s["progress"]["copied"] == 3
-    assert (tmp_path / "drive" / "wiki_dumps" / "enwiki" / "a.bz2").is_file()
+    assert (tmp_path / "drive" / "wiki_dumps" / WIKI_A).is_file()
 
 
 def test_manager_restore_with_injected_targets(tmp_path):
@@ -257,7 +264,7 @@ def test_manager_restore_with_injected_targets(tmp_path):
               _targets={"wiki_dumps": lw, "osm_regions": lo})
     _join(mgr)
     s = mgr.status()
-    assert s["state"] == "done" and (lw / "enwiki" / "b.bz2").is_file()
+    assert s["state"] == "done" and (lw / WIKI_B).is_file()
 
 
 def test_manager_refuses_concurrent_and_preflight_out_of_space(tmp_path, monkeypatch):
