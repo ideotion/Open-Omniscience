@@ -60,7 +60,7 @@ import contextlib
 import json
 import logging
 import os
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -991,6 +991,135 @@ def _drop_orphan_notes(session: Any) -> None:
             live.add(rec["nonce"])
         session.rollback()
         at_rest_state.drop_pending_delete(path, held - live)
+
+
+# --- the empty-source delete (row 409 writes-on condition (5)) -----------------------------------------------------------
+
+#: What :func:`delete_sources_if_empty` found for a source. Only "deleted" deleted anything.
+EMPTY_SOURCE_RESULTS = ("deleted", "empty", "has_articles", "unknown", "gone")
+
+
+#: How long :func:`delete_sources_if_empty` waits for the shared file's write lock (another process's commit) before it
+#: gives up, every source "unknown" and nothing written: it holds the write gate and every segment's lock meanwhile, so it
+#: does not wait the connection's own 30 s.
+SHARED_LOCK_WAIT_MS = 3000
+
+
+def _hold_shared_write_lock(session: Any, source_id: int) -> None:
+    """Take the shared file's write lock in the session's own transaction: a write that changes nothing (``enabled`` is
+    named by no trigger; SQLite takes the lock even when no row matches). From here until the commit or rollback no other
+    connection, in this process or another, can commit to the shared file, and every read the session makes sees the file
+    as it is. The wait for the lock is bounded by :data:`SHARED_LOCK_WAIT_MS` for this statement only (the connection's
+    own busy timeout is put back after it, as ``repair.py``'s fold does); a timeout raises, which the caller takes as
+    "unknown"."""
+    con = session.connection()
+    previous = con.exec_driver_sql("PRAGMA busy_timeout").scalar()
+    try:
+        con.exec_driver_sql(f"PRAGMA busy_timeout={int(SHARED_LOCK_WAIT_MS)}")
+        con.exec_driver_sql("UPDATE sources SET enabled = enabled WHERE id = ?", (int(source_id),))
+    finally:
+        with contextlib.suppress(Exception):
+            con.exec_driver_sql(f"PRAGMA busy_timeout={int(previous) if previous is not None else 30000}")
+
+
+def delete_sources_if_empty(
+    session: Any, source_ids: Iterable[int], *, may_delete: Callable[[Any], bool] | None = None, key: str | None = None
+) -> dict[int, str]:
+    """Delete each source that holds NO article in ANY corpus file (the shared file and every registered segment) and for
+    which ``may_delete(source)`` is true. Returns source id -> one of :data:`EMPTY_SOURCE_RESULTS`: "deleted"; "empty"
+    (no article anywhere, kept by ``may_delete``); "has_articles"; "unknown" (kept: whether it may go could not be
+    settled, see below); "gone" (no such source). Nothing is written anywhere unless some source is "deleted".
+
+    "deleting a source reaches every segment, or nothing is deleted" (stage 4b). The locks, in the order a source delete
+    takes them (segments, then the shared file, as ``_start`` does), all held until the shared commit:
+
+    - the app's write gate (in-process only): no writer of THIS process runs meanwhile;
+    - each segment a delete reaches, opened for writing with every check (:func:`_open_for_delete`) and locked with BEGIN
+      IMMEDIATE: no process can commit a segment row while its count is read and the shared delete commits;
+    - the shared file's write lock (:func:`_hold_shared_write_lock`), taken BEFORE any check: no process can commit a
+      shared row (an article for the source, a new segment reservation) between the checks and the delete. The source
+      row and the registry are read again under it (``populate_existing``: never the session's earlier copy), and a
+      registry that changed since the segments were opened (a bulk load reserves without the gate) makes every source
+      "unknown".
+
+    "unknown" for EVERY source of the call (all or nothing: one failure keeps them all, with nothing written): a segment
+    that cannot be opened or read, a bulk load's reserved one, the switch off with segments registered, the shared lock
+    not had within :data:`SHARED_LOCK_WAIT_MS`, a registry that changed, the second guard below, a failed flush or commit,
+    or any other error. "unknown" for ONE source: a delete already in progress for it (an intent), left to that delete.
+    The second guard: a delete whose cascade would take any article is rolled back. No
+    intent is written: no segment row names a deleted source, so nothing is deleted in a segment. The segments are opened
+    once for all the sources (one key derivation each on an encrypted corpus)."""
+    from src.database.models import Article, Source
+    from src.database.writer import connection_first, write_lock
+
+    ids = sorted({int(s) for s in source_ids})
+    unknown = dict.fromkeys(ids, "unknown")
+    if not ids:
+        return {}
+    connection_first(session)
+    with write_lock():
+        cons: list[tuple[Segment, Any]] = []
+        try:
+            segs = segments_to_reach(session)
+            cons = _open_all(segs, key)
+            for _seg, con in cons:
+                con.execute("BEGIN IMMEDIATE")
+            _hold_shared_write_lock(session, ids[0])
+            if [_shape(s) for s in segments_to_reach(session)] != [_shape(s) for s in segs]:
+                session.rollback()
+                return unknown
+            out: dict[int, str] = {}
+            doomed = []
+            for sid in ids:
+                source = session.get(Source, sid, populate_existing=True)
+                if source is None:
+                    out[sid] = "gone"
+                    continue
+                if read_intent(session, sid) is not None:
+                    out[sid] = "unknown"
+                    continue
+                if session.query(Article.id).filter(Article.source_id == sid).first() is not None or any(
+                    con.execute("SELECT 1 FROM articles WHERE source_id = ? LIMIT 1", (sid,)).fetchone()
+                    for _seg, con in cons
+                ):
+                    out[sid] = "has_articles"
+                    continue
+                if may_delete is not None and not may_delete(source):
+                    out[sid] = "empty"
+                    continue
+                out[sid] = "deleted"
+                doomed.append(source)
+            if not doomed:
+                session.rollback()
+                return out
+            for source in doomed:
+                session.delete(source)  # the delete-orphan cascade loads the articles it would take
+            if any(isinstance(obj, Article) for obj in session.deleted):
+                session.rollback()
+                return unknown
+            session.flush()
+            session.commit()
+            return out
+        except Exception as exc:  # noqa: BLE001 - unknown: every source kept, nothing written; the text in the debug log
+            with contextlib.suppress(Exception):
+                session.rollback()
+            log_failure(_LOG, "sources were kept: whether they are empty in every corpus file could not be read", exc,
+                        level=logging.DEBUG)
+            return unknown
+        finally:
+            for _seg, con in cons:  # the guard-clause form: the back-edge stays inside the write lock's cleanup (A-012)
+                if not getattr(con, "in_transaction", False):
+                    continue
+                with contextlib.suppress(Exception):
+                    con.execute("ROLLBACK")  # the lock only: nothing was written in it
+            _close_all(cons)
+
+
+def delete_source_if_empty(
+    session: Any, source_id: int, *, may_delete: Callable[[Any], bool] | None = None, key: str | None = None
+) -> bool:
+    """One source through :func:`delete_sources_if_empty`: True when it was deleted, False when it was kept."""
+    return delete_sources_if_empty(session, [source_id], may_delete=may_delete, key=key).get(int(source_id)) == "deleted"
 
 
 # --- the keyword prune ----------------------------------------------------------------------------------------------------

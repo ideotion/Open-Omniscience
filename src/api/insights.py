@@ -808,8 +808,10 @@ def _resolve_corpus(
         # A stand-in (the place-holder a salvage copy writes at a lost id) is no article of the set it was named in: dropped before the cap and the
         # total, so every corpus-* analysis, the link graph and the source coverage leave it (and its "(lost sources N)" source) out.
         lost = stand_in_article_ids(db)
+        from src.analytics import corpus_files as _cf
         from src.database import segment_search as _ss
 
+        _before = _cf.snapshot() if files_out is not None else None  # row 409: read before the set is looked up
         _esegs = _ss.active() if files_out is not None else None
         if files_out is not None and _esegs is not None:
             # R826 stage 4f part 3: each id is located first, so a stand-in is recognised in its own file (the shared
@@ -820,6 +822,8 @@ def _resolve_corpus(
             ids = ids[:cap]
             files_out.append(files)
             return ids, total
+        if _before is not None:
+            _closed_set_flag(capped, _before)
         if lost:
             ids = [v for v in ids if v not in lost]
         return ids[:cap], len(ids)
@@ -905,7 +909,23 @@ def _resolve_corpus(
         _segs = _segsearch.active()
         if _segs is not None:
             capped["segments_not_covered"] = len(_segs.segments)
+        else:
+            _closed_set_flag(capped, None)
     return ids, total
+
+
+def _closed_set_flag(capped: dict | None, before: tuple[int, bool] | None) -> None:
+    """Row 409 (R826 condition (1) follow-up): this corpus was read with no segment set open while segment files exist
+    (:func:`~src.analytics.corpus_files.segments_closed_with_files`; with ``before``, a snapshot taken before the set was
+    looked up, also a set that opened while the read ran: :func:`~src.analytics.corpus_files.read_missed_segments`). The
+    segments' articles are in no figure: a lower bound (``segments_not_read``; how many files is not known while the set is
+    closed, so at least one is said)."""
+    from src.analytics import corpus_files as _cf
+
+    if capped is None:
+        return
+    if _cf.read_missed_segments(before) if before is not None else _cf.segments_closed_with_files():
+        capped["segments_not_read"] = max(int(capped.get("segments_not_read", 0) or 0), 1)
 
 
 #: The ``capped`` item a resolution over every file stores its ``{id: segment}`` map under (never a flag: it is popped first).

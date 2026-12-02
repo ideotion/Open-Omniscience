@@ -8974,6 +8974,7 @@
   "{n} notable places from OpenStreetMap": "{n} notable places from OpenStreetMap",
   "{n} objects": "{n} objects",
   "{n} of an unknown total": "{n} of an unknown total",
+  "{n} of its files are not on this computer ({files}). A revision pin is set (OO_MODEL_REVISION), and a download of the pinned revision cannot complete it. Remove that setting, restart the app, then download it again.": "{n} of its files are not on this computer ({files}). A revision pin is set (OO_MODEL_REVISION), and a download of the pinned revision cannot complete it. Remove that setting, restart the app, then download it again.",
   "{n} of its files are not on this computer ({files}): a restore left them out or they are missing. Download it again to complete it.": "{n} of its files are not on this computer ({files}): a restore left them out or they are missing. Download it again to complete it.",
   "{n} of the {rows} sites in your list ({total} of them count as sources): enabled AND qualified — what collection actually reaches.": "{n} of the {rows} sites in your list ({total} of them count as sources): enabled AND qualified — what collection actually reaches.",
   "{n} of the {rows} sites in your list ({total} of them count as sources): enabled but not qualified — awaiting a verdict, or judged and refused. Collection does not reach them.": "{n} of the {rows} sites in your list ({total} of them count as sources): enabled but not qualified — awaiting a verdict, or judged and refused. Collection does not reach them.",

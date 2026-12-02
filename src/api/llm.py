@@ -1924,6 +1924,8 @@ def llm_model_catalog(backend: str | None = None) -> dict:
                 if cache.get("incomplete_files"):
                     m["incomplete_files"] = cache["incomplete_files"]  # row 612: which files, and why
                     m["incomplete_count"] = cache.get("incomplete_count", len(cache["incomplete_files"]))
+                    # Row 618: under a pin on another revision, "download it again" cannot work; the page says so.
+                    m["pin_blocks_completion"] = bool(cache.get("pin_blocks_completion"))
             except Exception:  # noqa: BLE001 - an unreadable cache is unknown, not absent
                 m["installed"] = None
         else:
@@ -2513,6 +2515,11 @@ def synthesize_articles(
         _segs = _segsearch.active()
         if _segs is not None:
             total_exact, segments_not_covered = False, len(_segs.segments)
+        else:
+            from src.analytics.corpus_files import segments_closed_with_files
+
+            if segments_closed_with_files():  # row 409: the set is closed while files exist; how many is not known here
+                total_exact, segments_not_covered = False, 1
         if len(ids) > _SYNTHESIS_MAX_ARTICLES:
             ids, truncated = ids[:_SYNTHESIS_MAX_ARTICLES], True
         articles = db.query(Article).filter(Article.id.in_(ids)).all()

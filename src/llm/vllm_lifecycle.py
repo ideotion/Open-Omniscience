@@ -3660,6 +3660,36 @@ def _cached_revision_facts(model: str, revisions: list[Path]) -> dict:
     return out
 
 
+def _pinned_elsewhere(model: str, root: Path, head: str, index_gaps: dict[str, list[dict]]) -> str:
+    """Row 618: the pin's basis when a revision pin is set, ``refs/main`` names another revision or is missing, and
+    something missing lies outside the pinned revision (an entry of the restore's record, ``refs/main`` itself
+    included, an unreadable record, or a shard another revision's index names); ``""`` otherwise. Then a download, which fetches only the pinned revision and leaves
+    ``refs/main`` where it is, cannot complete the model, so "download it again" would be advice that never works."""
+    from src.backup import hf_layout as _hf
+    from src.llm import weights_pin as _wp
+
+    try:
+        pin = _wp.hf_revision_pin(model)
+    except Exception:  # noqa: BLE001 - the plain advice stays; this only refines it
+        return ""
+    if not pin.pinned or head == pin.value:  # no refs/main (a restore stopped part-way) is judged the same way
+        return ""
+    if any(rev != pin.value for rev in index_gaps):
+        return pin.basis
+    rec = _hf._read_record(root)
+    if rec is None:
+        return pin.basis
+    inside = f"snapshots/{pin.value}/"
+    # An entry of another revision counts when its file is not here, or is here but was not verified there: a
+    # download of the pinned revision completes neither (the same rule as ``hf_record_gaps``).
+    if any(
+        not e["rel"].startswith(inside) and (e["why"] in _hf._KEPT_WHEN_ON_DISK or not _hf._on_disk(root, e["rel"]))
+        for e in rec
+    ):
+        return pin.basis
+    return ""
+
+
 def model_cache_state(model: str) -> dict:
     """Is ``model`` already downloaded? ``{cached, path, bytes}``.
 
@@ -3710,6 +3740,8 @@ def model_cache_state(model: str) -> dict:
     unreadable = False
     partial: tuple[str, Path] | None = None
     lacking: tuple[str, Path, list[dict]] | None = None  # row 612: a config, but files it needs are not there
+    lacking_head = ""  # row 618: what refs/main names in that copy, and which revisions' index names a missing shard
+    lacking_index: dict[str, list[dict]] = {}
     for where, root in candidates:
         snaps = root / "snapshots"
         try:
@@ -3747,6 +3779,7 @@ def model_cache_state(model: str) -> dict:
                     for g in gap:
                         merged.setdefault((g["file"], g["why"]), g)
                 lacking = (where, root, list(merged.values()))
+                lacking_head, lacking_index = head, {rev.name: g for rev, g in gaps.items() if g}  # row 618
                 if where == "app":
                     break  # where the server looks is incomplete: a complete legacy copy must not be offered over it
             elif populated and partial is None:
@@ -3782,20 +3815,38 @@ def model_cache_state(model: str) -> dict:
             size = None
         shown = ", ".join(g["file"] for g in gap[:5]) + (f" and {len(gap) - 5} more" if len(gap) > 5 else "")
         total = len(gap)
+        why_and_way = ": a restore left them out or they are missing. Download it again to complete it."
+        pin = _pinned_elsewhere(model, root, lacking_head, lacking_index)
+        if pin:
+            opens = (
+                f"but the server opens revision {lacking_head}, the one refs/main names"
+                if lacking_head
+                else "and the cache does not say which revision the server opens (refs/main is missing)"
+            )
+            from src.llm import weights_pin as _wp
+
+            way = (
+                "Remove that setting, restart the app, then download it again."
+                if _wp._HF_ENV in pin
+                else "This build pins that revision, so a download here cannot complete the model."
+            )
+            why_and_way = (
+                f". A revision pin is set ({pin}), so a download fetches only that revision, {opens}, and a download "
+                f"of the pinned revision cannot complete what is missing. {way}"
+            )
         return {
             "cached": False,
             "path": str(root),
             "bytes": size,
             "location": where,
             "expected": str(expected),
-            "incomplete": (
-                f"the model is on the disk but {total} of its files are not ({shown}): a restore left them out or "
-                "they are missing. Download it again to complete it."
-            ),
+            "incomplete": f"the model is on the disk but {total} of its files are not ({shown})" + why_and_way,
             # Row 612: the same fact for the page to say in the reader's language, file by file with its reason code
             # (the first 50; ``incomplete_count`` is the whole number).
             "incomplete_files": gap[:50],
             "incomplete_count": total,
+            # Row 618: a download of the pinned revision cannot complete this (the page says to clear the pin first).
+            "pin_blocks_completion": bool(pin),
         }
 
     if partial is not None:
@@ -3926,7 +3977,7 @@ def run_model_download_job(
     try:
         from src.backup.hf_layout import hf_clear_record
 
-        hf_clear_record(Path(path).parent.parent)
+        hf_clear_record(Path(path).parent.parent, Path(path).name)  # row 618: only what this revision fetched
     except Exception as exc:  # noqa: BLE001 - the model is downloaded either way; the check below says what it sees
         log_failure(_LOG, "model cache record: not cleared after the download", exc, level=logging.WARNING)
     return {

@@ -2076,9 +2076,15 @@
         // names is missing). Never "Downloaded"; the Download button above stays, and the files are named.
         const gap = Array.isArray(m.incomplete_files) ? m.incomplete_files : [];
         const gapNames = gap.slice(0, 5).map((g) => String((g && g.file) || "")).join(", ") + (gap.length > 5 ? ", …" : "");
+        // Row 618: under a revision pin on another revision than the one the server opens, a download cannot complete
+        // the model, so the line says what will work instead of "download it again".
+        const gapArgs = {n: m.incomplete_count || gap.length, files: gapNames};
+        const gapText = m.pin_blocks_completion
+          ? _tf("{n} of its files are not on this computer ({files}). A revision pin is set (OO_MODEL_REVISION), and a download of the pinned revision cannot complete it. Remove that setting, restart the app, then download it again.", gapArgs)
+          : _tf("{n} of its files are not on this computer ({files}): a restore left them out or they are missing. Download it again to complete it.", gapArgs);
         const gapLine = gap.length
           ? ` <span class="pill warn">${esc(t("Incomplete"))}</span>` +
-            `<div class="hint">${esc(_tf("{n} of its files are not on this computer ({files}): a restore left them out or they are missing. Download it again to complete it.", {n: m.incomplete_count || gap.length, files: gapNames}))}</div>`
+            `<div class="hint">${esc(gapText)}</div>`
           : "";
         return `<div class="row" id="${esc(id)}" style="gap:10px;align-items:flex-start;margin:8px 0;` +
           `padding:8px;border:1px solid var(--line);border-radius:8px">` +
