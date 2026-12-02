@@ -18,12 +18,14 @@ from types import SimpleNamespace
 import pytest
 
 import src.backup.folder_backup as fb
+from src.backup import hf_layout as H
 from src.backup.folder_backup import (
     BackupItem,
     _atomic_copy,
     restore_folder_backup,
     write_folder_backup,
 )
+from src.backup.import_queue import ImportQueueManager
 from src.safety.data_scope import shaped_match, shaped_spec
 from tests.os_scope import scope_os
 
@@ -43,8 +45,8 @@ def _parts(d: Path) -> list[Path]:
 
 
 class _TwoCopies:
-    """Two copies of one file at the same time, each with its own temporary file, run in a fixed order so the test
-    gives the same answer every time."""
+    """Runs two copies of one file in a fixed order, so the rules are checked the same way every time: each copy uses
+    its own temporary file, and a placed file is never overwritten."""
 
     def __init__(self, live: Path, *, second_finishes: bool) -> None:
         self.live = live
@@ -114,7 +116,7 @@ def small_chunks(monkeypatch):
 
 
 @pytest.mark.parametrize("second_finishes", [False, True])
-def test_two_copies_of_one_file_at_once_end_with_one_whole_file(tmp_path, small_chunks, second_finishes):
+def test_each_copy_uses_its_own_temporary_file_and_the_placed_file_is_whole(tmp_path, small_chunks, second_finishes):
     data = os.urandom(_CHUNK * 16)
     src = _touch(tmp_path / "src.bin", data)
     live = tmp_path / "live"
@@ -137,7 +139,7 @@ def _backup_with_one_dump(tmp_path: Path, data: bytes) -> Path:
 
 
 @pytest.mark.parametrize("second_finishes", [False, True])
-def test_two_restores_of_one_backup_at_once_place_one_whole_verified_file_and_never_overwrite(
+def test_a_restore_never_overwrites_a_placed_file_and_each_copy_uses_its_own_temporary_file(
         tmp_path, small_chunks, second_finishes):
     data = os.urandom(_CHUNK * 16)
     backup = _backup_with_one_dump(tmp_path, data)
@@ -209,7 +211,7 @@ def test_a_member_that_does_not_match_its_checksum_never_appears_at_the_live_nam
     assert list(live.iterdir()) == []
 
 
-def test_a_mismatching_member_is_refused_and_refused_again_when_the_read_again_cannot_open(tmp_path, monkeypatch):
+def test_a_member_that_does_not_match_is_refused_before_placing_on_every_run(tmp_path, monkeypatch):
     backup = _rotted_backup(tmp_path)
     live = tmp_path / "live" / "wiki_dumps"
 
@@ -233,7 +235,7 @@ def _after_placing(monkeypatch, after) -> None:
     def wrap(real):
         def call(a, b, *rest, **kw):
             out = real(a, b, *rest, **kw)
-            if not os.fspath(b).endswith((".json", ".oopart")):
+            if Path(b).name != fb.MANIFEST_NAME and not os.fspath(b).endswith(".oopart"):
                 after(Path(b))
             return out
         return call
@@ -402,3 +404,237 @@ def test_the_erase_scope_still_recognises_each_temporary_name(name):
 @pytest.mark.parametrize("name", [EN + ".0123abcd", EN + ".0123ABCD.oopart", EN + ".0123abc.oopart", EN + ".x.oopart"])
 def test_the_erase_scope_takes_no_other_ending(name):
     assert shaped_match(shaped_spec(shared=False)["wiki_dumps"], name, "file") is None
+
+
+# --------------------------------------------------------------------------- #
+# The model cache's record keeps a file that was placed but not verified
+# --------------------------------------------------------------------------- #
+_REPO = "models--org--m"
+_REV = "0123456789abcdef0123456789abcdef01234567"
+_SNAP = f"{_REPO}/snapshots/{_REV}"
+
+
+def _hf_backup(tmp_path: Path) -> Path:
+    """A model-cache backup written by the backup itself, so each file carries its recorded checksum."""
+    bk = tmp_path / "bk"
+    files = {f"hub/{_SNAP}/config.json": b'{"architectures": ["X"]}', f"hub/{_SNAP}/tokenizer.json": b"{}",
+             f"hub/{_REPO}/refs/main": _REV.encode()}
+    items = [BackupItem("hf_models", rel, _touch(tmp_path / "hf-src" / rel, data), len(data)) for rel, data in files.items()]
+    write_folder_backup(bk, items)
+    return bk
+
+
+@pytest.mark.parametrize(("after", "why"), [
+    (lambda p: p.write_bytes(b'{"other": 1}'), "changed-after-placing"),  # H.HF_CHANGED_AFTER_PLACING
+    (None, "not-read-back"),  # H.HF_NOT_READ_BACK
+])
+def test_a_model_file_placed_but_not_verified_stays_on_the_models_record(tmp_path, monkeypatch, after, why):
+    bk = _hf_backup(tmp_path)
+    live = tmp_path / "live-hub"
+    live.mkdir()
+    if after is not None:
+        def hook(p: Path) -> None:
+            if p.name == "tokenizer.json":
+                after(p)
+        _after_placing(monkeypatch, hook)
+    else:
+        real = fb.open_regular_fd
+
+        def refuse(path, *a, **k):
+            if Path(path).name == "tokenizer.json":
+                raise PermissionError(13, "in use")
+            return real(path, *a, **k)
+
+        monkeypatch.setattr(fb, "open_regular_fd", refuse)
+        monkeypatch.setattr(fb, "time", SimpleNamespace(sleep=lambda s: None))
+    res = restore_folder_backup(bk, categories=["hf_models"], targets={"hf_models": live})
+    assert res["incomplete"] is True and res["hf_record_failed"] == 0
+    assert (live / _SNAP / "tokenizer.json").is_file()  # on the disk, and still on the record
+    gaps = H.hf_record_gaps(live / _REPO)
+    assert gaps == [{"file": "tokenizer.json", "why": why}]
+    H.record_hf_left_out(live, [])  # a later write of the record keeps it while the file is on the disk
+    assert H.hf_record_gaps(live / _REPO) == gaps
+    H.hf_clear_record(live / _REPO)  # what a download of the model does
+    assert H.hf_record_gaps(live / _REPO) == []
+
+
+# --------------------------------------------------------------------------- #
+# Temporary names for long member names, and a name this system cannot hold
+# --------------------------------------------------------------------------- #
+@pytest.mark.parametrize("n", [240, 247, 255])
+@pytest.mark.parametrize("unit", ["c", "\u00e9", "\u20ac", "\U0001f600"])
+def test_the_temporary_name_fits_for_every_name_length(tmp_path, n, unit):
+    k = len(unit.encode("utf-8"))
+    name = unit * ((n - 5) // k) + "x" * ((n - 5) % k) + ".json"
+    assert len(name.encode("utf-8")) == n
+    tmp = fb._temp_for(tmp_path / name)
+    raw = tmp.name.encode("utf-8")  # decodes and encodes back: never cut inside a character
+    assert len(raw) <= 255 and re.fullmatch(r".*\.[0-9a-f]{8}\.oopart", tmp.name, flags=re.S)
+    assert name.startswith(tmp.name[: -len(".00000000.oopart")])
+    src = _touch(tmp_path / "src.bin", b"payload")
+    assert _atomic_copy(src, tmp_path / "live" / name, no_replace=True) is True
+    assert (tmp_path / "live" / name).read_bytes() == b"payload" and _parts(tmp_path / "live") == []
+
+
+@pytest.mark.parametrize("unit", ["c", "\u00e9"])
+def test_a_model_file_with_a_long_name_is_restored(tmp_path, unit):
+    stem = unit * (240 // len(unit.encode("utf-8")))
+    snap = tmp_path / "backup" / "hf_models" / "hub" / "models--a--b" / "snapshots" / ("0" * 40)
+    _touch(snap / (stem + ".json"), b"{}")
+    _touch(snap / "config.json", b"{}")
+    live = tmp_path / "live" / "hf_models"
+    res = restore_folder_backup(tmp_path / "backup", categories=["hf_models"], targets={"hf_models": live})
+    assert res["restored"] == 2 and res["unread_total"] == 0
+    assert (live / "models--a--b" / "snapshots" / ("0" * 40) / (stem + ".json")).read_bytes() == b"{}"
+
+
+def test_a_name_this_system_cannot_hold_leaves_that_member_out_and_the_restore_goes_on(tmp_path, monkeypatch):
+    backup = tmp_path / "drive"
+    src = tmp_path / "src"
+    other = "aawiki-latest-pages-articles.xml.bz2"
+    write_folder_backup(backup, [BackupItem("wiki_dumps", EN, _touch(src / "a", b"a" * 10), 10),
+                                 BackupItem("wiki_dumps", other, _touch(src / "b", b"b" * 10), 10)])
+    real = fb._temp_for
+
+    def too_long(dst: Path) -> Path:
+        return dst.with_name("n" * 300 + ".oopart") if dst.name == EN else real(dst)
+
+    monkeypatch.setattr(fb, "_temp_for", too_long)
+    live = tmp_path / "live" / "wiki_dumps"
+    res = restore_folder_backup(backup, targets={"wiki_dumps": live})
+    assert res["restored"] == 1 and res["unread_total"] == 1 and res["incomplete"] is True
+    assert res["unread"] == [{"category": "wiki_dumps", "rel": EN, "why": fb.UNREAD_NAME}]
+    assert (live / other).is_file() and not (live / EN).exists()
+
+
+# --------------------------------------------------------------------------- #
+# Leftover temporary files are counted, never removed
+# --------------------------------------------------------------------------- #
+def test_leftover_temporary_files_beside_the_copies_are_counted_and_kept(tmp_path):
+    backup = _backup_with_one_dump(tmp_path, b"d" * 100)
+    live = tmp_path / "live" / "wiki_dumps"
+    old = _touch(live / (EN + ".0123abcd.oopart"), b"x" * 7)
+    fixed = _touch(live / (EN + ".oopart"), b"y" * 3)
+    elsewhere = _touch(tmp_path / "live" / "unvisited" / "z.0123abcd.oopart", b"z")
+    os.symlink(elsewhere, live / "link.oopart")
+    res = restore_folder_backup(backup, targets={"wiki_dumps": live})
+    assert res["restored"] == 1
+    assert res["leftover_temps"] == 2 and res["leftover_temp_bytes"] == 10  # links never counted, nothing removed
+    assert old.exists() and fixed.exists() and (live / "link.oopart").is_symlink()
+
+
+def test_a_temporary_name_that_cannot_be_removed_after_placing_is_counted(tmp_path, monkeypatch):
+    backup = _backup_with_one_dump(tmp_path, b"d" * 100)
+    live = tmp_path / "live" / "wiki_dumps"
+    tries: list[str] = []
+    real = os.unlink
+
+    def stuck(path, *a, **k):
+        if os.fspath(path).endswith(".oopart"):
+            tries.append(os.fspath(path))
+            raise PermissionError(13, "in use")
+        return real(path, *a, **k)
+
+    scope_os(monkeypatch, fb, unlink=stuck)
+    monkeypatch.setattr(fb, "time", SimpleNamespace(sleep=lambda s: None))
+    res = restore_folder_backup(backup, targets={"wiki_dumps": live})
+    assert res["restored"] == 1 and len(tries) == 3
+    assert res["leftover_temps"] == 1 and res["leftover_temp_bytes"] == 100
+
+
+# --------------------------------------------------------------------------- #
+# Placement details
+# --------------------------------------------------------------------------- #
+@pytest.mark.skipif(os.name == "nt", reason="the hard-link placement is the POSIX path")
+def test_the_placement_link_never_follows_a_link(tmp_path, monkeypatch):
+    calls: list[dict] = []
+    real = os.link
+
+    def link(a, b, **kw):
+        calls.append(kw)
+        return real(a, b, **kw)
+
+    scope_os(monkeypatch, fb, link=link)
+    src = _touch(tmp_path / "src.bin", b"payload")
+    assert _atomic_copy(src, tmp_path / "live" / "f.bin", no_replace=True) is True
+    assert calls == [{"follow_symlinks": False}]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the hard-link placement is the POSIX path")
+def test_where_the_link_argument_is_not_available_the_plain_link_places_the_file(tmp_path, monkeypatch):
+    real = os.link
+
+    def link(a, b, **kw):
+        if kw:
+            raise NotImplementedError("follow_symlinks unavailable on this platform")
+        return real(a, b)
+
+    scope_os(monkeypatch, fb, link=link)
+    src = _touch(tmp_path / "src.bin", b"payload")
+    assert _atomic_copy(src, tmp_path / "live" / "f.bin", no_replace=True) is True
+    assert (tmp_path / "live" / "f.bin").read_bytes() == b"payload"
+
+
+def test_on_windows_a_folder_at_the_live_name_counts_as_present(tmp_path, monkeypatch):
+    def rename(a, b):
+        if os.path.lexists(b):
+            raise PermissionError(13, "access is denied")  # what Windows answers for a folder at the name
+        raise PermissionError(13, "in use")
+
+    scope_os(monkeypatch, fb, name="nt", rename=rename)
+    tmp = _touch(tmp_path / "f.bin.0123abcd.oopart", b"x")
+    (tmp_path / "f.bin").mkdir()
+    with pytest.raises(fb.AlreadyPresent):
+        fb._place_new(tmp, tmp_path / "f.bin")
+    with pytest.raises(PermissionError):  # nothing at the name: the failure is not taken for a present file
+        fb._place_new(tmp, tmp_path / "g.bin")
+
+
+def test_a_stop_during_the_read_again_is_placed_not_read_back_and_never_restored(tmp_path):
+    data = b"d" * (_CHUNK * 4)
+    backup = _backup_with_one_dump(tmp_path, data)
+    live = tmp_path / "live" / "wiki_dumps"
+
+    def stop() -> bool:
+        return (live / EN).exists()  # only once the file has its live name, i.e. during the read again
+
+    res = restore_folder_backup(backup, targets={"wiki_dumps": live}, should_stop=stop)
+    assert res["stopped"] is True and res["restored"] == 0
+    assert res["placed_not_read_back_list"] == [{"category": "wiki_dumps", "rel": EN, "why": "stopped"}]
+    assert res["placed_not_read_back_by_why"] == {"stopped": 1}
+    assert (live / EN).read_bytes() == data
+
+
+# --------------------------------------------------------------------------- #
+# The queue summary carries the new fields
+# --------------------------------------------------------------------------- #
+class _FakeJob:
+    def __init__(self, progress: dict) -> None:
+        self._st = {"state": "done", "progress": progress}
+
+    def start(self, *a, **kw):
+        return self._st
+
+    def status(self):
+        return dict(self._st)
+
+    def cancel(self):
+        pass
+
+
+def test_the_queue_summary_carries_what_was_placed_but_not_verified_and_the_leftovers(tmp_path, monkeypatch):
+    progress = {
+        "restored": 1, "skipped": 0, "incomplete": True,
+        "changed_after_placing": 1, "changed_after_placing_list": [{"category": "wiki_dumps", "rel": EN}],
+        "placed_not_read_back": 2,
+        "placed_not_read_back_list": [{"category": "wiki_dumps", "rel": "a", "why": "unreadable"},
+                                      {"category": "wiki_dumps", "rel": "b", "why": "stopped"}],
+        "placed_not_read_back_by_why": {"unreadable": 1, "stopped": 1},
+        "leftover_temps": 3, "leftover_temp_bytes": 30,
+    }
+    monkeypatch.setattr("src.backup.folder_backup.get_folder_manager", lambda: _FakeJob(progress))
+    out = ImportQueueManager(state_path=tmp_path / "q.json")._run_blobs({"path": str(tmp_path), "categories": []})
+    for k, v in progress.items():
+        if k not in ("restored", "skipped", "incomplete"):
+            assert out[k] == v, k
+    assert out["incomplete"] is True

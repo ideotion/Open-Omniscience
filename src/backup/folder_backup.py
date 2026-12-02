@@ -52,8 +52,10 @@ from typing import Any
 
 from src.backup.bounded_hash import LongerThanListed, sha256_read
 from src.backup.hf_layout import (
+    HF_CHANGED_AFTER_PLACING,
     HF_CORRUPT,
     HF_LAYOUT,
+    HF_NOT_READ_BACK,
     HF_NOT_RESTORED,
     HF_REFUSED_BINARY,
     HF_REFUSED_NAME,
@@ -402,7 +404,7 @@ def _atomic_copy(
     # Each copy uses its own temporary file, ``<name>.<random>.oopart`` (the shape of ``regular_file.replace_with``),
     # CREATED (never opened if it is there, never through a link: R779) and removed only by the copy that made it. A
     # name already there is never removed: it may be another copy's.
-    tmp = dst.with_name(f"{dst.name}.{secrets.token_hex(4)}{_PART_SUFFIX}")
+    tmp = _temp_for(dst)
     made = False
     binary = getattr(os, "O_BINARY", 0)
     try:
@@ -486,36 +488,75 @@ def _atomic_copy(
         raise
 
 
+#: A file name's limit on the common file systems (255 bytes; Windows counts 255 UTF-16 units, never fewer than the
+#: UTF-8 bytes), less the per-copy ending ``.<8 hex>.oopart`` (16 bytes): the longest name prefix a temp file keeps.
+_TEMP_PREFIX_MAX = 255 - 16
+
+
+def _temp_for(dst: Path) -> Path:
+    """This copy's own temp file beside ``dst``: ``<name>.<8 random hex>.oopart``, where ``<name>`` is ``dst``'s name
+    cut to at most :data:`_TEMP_PREFIX_MAX` bytes, never inside a multi-byte character, so any name that can exist
+    has a temp name that can too."""
+    raw = os.fsencode(dst.name)
+    if len(raw) > _TEMP_PREFIX_MAX:
+        cut = _TEMP_PREFIX_MAX
+        while cut > 0 and (raw[cut] & 0xC0) == 0x80:  # the first byte left out continues a character: cut before it
+            cut -= 1
+        raw = raw[:cut]
+    return dst.with_name(f"{os.fsdecode(raw)}.{secrets.token_hex(4)}{_PART_SUFFIX}")
+
+
 #: errno values with which ``os.link`` says the file system has no hard links (FAT, exFAT, some network and FUSE mounts).
 _NO_HARD_LINKS = frozenset({errno.EPERM, errno.EOPNOTSUPP, getattr(errno, "ENOTSUP", errno.EOPNOTSUPP), errno.ENOSYS})
+
+
+#: Pauses before the second and third try at removing the temp name after the file took its live name.
+_UNLINK_PAUSES = (0.05, 0.1)
 
 
 def _place_new(tmp: Path, dst: Path) -> None:
     """Give the finished temp file ``dst``'s name only if nothing is there: a file is never overwritten by a restore.
 
-    POSIX: ``os.link`` (refused when the name exists), then the temp name is removed. Windows: ``os.rename`` (refused
-    when the name exists). Where ``os.link`` answers one of :data:`_NO_HARD_LINKS`, the name is looked at first and the
-    temp then renamed with ``os.replace``: such a file system has no single step that refuses an existing name. A name
-    that is there raises :class:`AlreadyPresent`; the caller removes the temp."""
-    try:
-        if os.name == "nt":
-            os.rename(tmp, dst)
-            return
+    POSIX: ``os.link`` without following a link (``follow_symlinks=False``; where the platform cannot take that
+    argument, a plain ``os.link``, which is the same here since ``tmp`` is this copy's own regular file), refused when
+    the name exists; then the temp name is removed (three tries; a temp name that stays is counted with the leftovers).
+    Windows: ``os.rename``, refused when the name exists (a folder there answers PermissionError: counted as present
+    when something is at the name after the failure). Where ``os.link`` answers one of :data:`_NO_HARD_LINKS`, the name
+    is looked at first and the temp then renamed with ``os.replace``: such a file system has no single step that refuses
+    an existing name. A name that is there raises :class:`AlreadyPresent`; the caller removes the temp."""
+    if os.name == "nt":
         try:
-            os.link(tmp, dst)
+            os.rename(tmp, dst)
         except FileExistsError:
-            raise
-        except OSError as exc:
-            if exc.errno not in _NO_HARD_LINKS:
-                raise
+            raise AlreadyPresent() from None
+        except PermissionError:
             if os.path.lexists(dst):
-                raise FileExistsError(errno.EEXIST, "present") from None
-            os.replace(tmp, dst)
-            return
+                raise AlreadyPresent() from None
+            raise
+        return
+    try:
+        try:
+            os.link(tmp, dst, follow_symlinks=False)
+        except NotImplementedError:
+            os.link(tmp, dst)
     except FileExistsError:
         raise AlreadyPresent() from None
-    with contextlib.suppress(OSError):
-        os.unlink(tmp)  # the file keeps its live name; only the temp name goes
+    except OSError as exc:
+        if exc.errno not in _NO_HARD_LINKS:
+            raise
+        if os.path.lexists(dst):
+            raise AlreadyPresent() from None
+        os.replace(tmp, dst)
+        return
+    for attempt in range(len(_UNLINK_PAUSES) + 1):
+        try:
+            os.unlink(tmp)  # the file keeps its live name; only the temp name goes
+            return
+        except FileNotFoundError:
+            return
+        except OSError:
+            if attempt < len(_UNLINK_PAUSES):
+                time.sleep(_UNLINK_PAUSES[attempt])
 
 
 def _sign_folder_manifest(m: dict) -> dict:
@@ -1033,9 +1074,12 @@ def place_artifact_file_members(
     ``incomplete``, never complete.
 
     The counterpart of :func:`restore_folder_backup` for the files that rode INSIDE the
-    signed artifact (S6.2). Same additive rule -- an existing destination file is never
-    overwritten -- and the same atomic temp-then-rename, so an interrupted placement
-    leaves no half-written dump for the app to read as its own.
+    signed artifact (S6.2). Same additive rule -- an existing destination file is kept and
+    counted in ``skipped``; each copy uses its own temporary file and is placed without
+    overwriting (``_place_new``, with its stated fallback where there are no hard links), so an
+    interrupted placement leaves no half-written dump for the app to read as its own. There is
+    no recorded checksum here and no read again from the live name: ``placed`` counts files
+    placed, not files verified at their live name.
 
     IT DOES NOT RE-HASH, and that is a statement about where the check happened rather
     than a gap: ``read_stream_backup`` reassembles every member from its volumes and
@@ -1183,7 +1227,7 @@ def place_artifact_file_members(
         try:
             copied = _atomic_copy(src_path, dst, should_stop=should_stop, accept=accept, no_replace=True)
         except AlreadyPresent:
-            skipped += 1  # never overwrite a local file, even one that appeared during the copy
+            skipped += 1  # placed without overwriting (see ``_place_new`` for file systems without hard links)
             continue
         except RefusedFormat:
             refused_format += 1
@@ -1398,6 +1442,8 @@ UNREAD_WHY: dict[type, str] = {
     UnreadFailed: "read-failed",
 }
 UNREAD_FOLDER = "folder-unlisted"
+#: A member whose name this system cannot hold (too long, or a name the drive refuses): never placed, the restore goes on.
+UNREAD_NAME = "name"
 
 
 def _unread_of(cls: type) -> SourceUnreadable:
@@ -1840,6 +1886,8 @@ def restore_folder_backup(
     changed_after_placing_list: list[dict] = []
     placed_not_read_back = 0  # placed (its bytes matched before the rename), but it could not be read again
     placed_not_read_back_list: list[dict] = []
+    placed_not_read_back_by_why: dict[str, int] = {}
+    visited: set[Path] = set()  # the folders a copy was made into: where leftover temp files are counted
     for cat in _CATEGORIES:
         if cat not in cats:
             continue
@@ -2003,6 +2051,7 @@ def restore_folder_backup(
                 accept = functools.partial(_hf_accept, rel.as_posix(), fmt_why) if cat == "hf_models" else None
                 if cat == "hf_models":
                     hf_record_failed += _record_plan_once(tgt, rel.as_posix(), plan_by_repo, planned_repos)
+                visited.add(dst.parent)
                 done = _atomic_copy(p, dst, should_stop=should_stop, digest=h, nofollow_src=True, expect=seen,
                                     opener=opener, accept=accept, want_digest=want, no_replace=True)
             except AlreadyPresent:
@@ -2033,22 +2082,39 @@ def restore_folder_backup(
                 if cat == "hf_models":
                     hf_left.append((rel.as_posix(), HF_REFUSED_UNREAD))
                 continue
+            except OSError as exc:
+                # A NAME this system cannot hold refuses that one member, as in the artifact path; any other failure
+                # on the writing side (a full disk) still stops the restore.
+                if not _is_name_error(exc, dest_dir):
+                    raise
+                _unread(cat, rel.as_posix(), UNREAD_NAME)
+                if cat == "hf_models":
+                    hf_left.append((rel.as_posix(), HF_REFUSED_NAME))
+                continue
             if not done:
                 stopped = True
                 break
             if want is not None:
                 # A file is called verified only after it is read again from its live name. That read never removes
                 # anything: the bytes matched the recorded checksum before the file took its name.
-                status, why = _read_back(dst, want, seen.st_size)
+                status, why = _read_back(dst, want, seen.st_size, should_stop)
                 if status == "changed":
                     changed_after_placing += 1
                     if len(changed_after_placing_list) < _PROBLEM_CAP:
                         changed_after_placing_list.append({"category": cat, "rel": _shown(rel.as_posix())})
+                    if cat == "hf_models":
+                        hf_left.append((rel.as_posix(), HF_CHANGED_AFTER_PLACING))
                     continue
-                if status == "not-read":
+                if status in ("not-read", "stopped"):
                     placed_not_read_back += 1
+                    placed_not_read_back_by_why[why] = placed_not_read_back_by_why.get(why, 0) + 1
                     if len(placed_not_read_back_list) < _PROBLEM_CAP:
                         placed_not_read_back_list.append({"category": cat, "rel": _shown(rel.as_posix()), "why": why})
+                    if cat == "hf_models":
+                        hf_left.append((rel.as_posix(), HF_NOT_READ_BACK))
+                    if status == "stopped":
+                        stopped = True
+                        break
                     continue
             if want is None:
                 unverifiable += 1  # an unlisted file has no recorded checksum either, so it counts here too
@@ -2062,6 +2128,7 @@ def restore_folder_backup(
         if stopped:
             break
     hf_record_failed += _record_hf_left(tgt, _for_repos(hf_left + hf_plan, planned_repos))
+    leftover_temps, leftover_temp_bytes = _count_leftover_temps(sorted(visited))
     return {
         "src": str(src),
         # Row 612: models whose folder could not be told which files are missing (each logged).
@@ -2131,9 +2198,14 @@ def restore_folder_backup(
         "changed_after_placing": changed_after_placing,
         "changed_after_placing_list": changed_after_placing_list,
         # Placed (its bytes matched the recorded checksum before it took its name) but it could not be read again
-        # (``why``: vanished, not-a-file, unreadable); left in place, never counted as restored or verified.
+        # (``why``: vanished, not-a-file, unreadable, stopped); left in place, never counted as restored or verified.
         "placed_not_read_back": placed_not_read_back,
         "placed_not_read_back_list": placed_not_read_back_list,
+        "placed_not_read_back_by_why": placed_not_read_back_by_why,
+        # Temp files (``*.oopart``) found at the end beside the files this restore copied: from a copy that was killed,
+        # a copy still running, or a temp name that could not be removed. Counted only; nothing is removed.
+        "leftover_temps": leftover_temps,
+        "leftover_temp_bytes": leftover_temp_bytes,
         "stopped": stopped,
     }
 
@@ -2247,28 +2319,63 @@ def _safe_member_path(root: Path, category: str, rel: str) -> Path | None:
 _READ_BACK_PAUSES = (0.05, 0.1, 0.2)
 
 
-def _read_back(dst: Path, want: str, size: int) -> tuple[str, str]:
+def _read_back(dst: Path, want: str, size: int, should_stop: Callable[[], bool] | None = None) -> tuple[str, str]:
     """Read the file at its live name again and compare it with the sha256 the backup recorded: a file is called
-    verified only then. ``("verified", "")``; ``("changed", "")`` when it holds other bytes (or more than listed);
-    ``("not-read", why)`` when it cannot be read again: ``vanished``, ``not-a-file`` (a link is never followed), or
-    ``unreadable`` after one try and three more spaced by :data:`_READ_BACK_PAUSES`. Nothing is ever removed here."""
+    verified only then. ``("verified", "")``; ``("changed", "")`` when it holds other bytes (or more or fewer than
+    listed); ``("not-read", why)`` when it cannot be read again: ``vanished``, ``not-a-file`` (a link is never
+    followed), or ``unreadable`` after one try and three more spaced by :data:`_READ_BACK_PAUSES`; ``("stopped",
+    "stopped")`` when ``should_stop`` fires, which is looked at between chunks. Nothing is ever removed here."""
     for attempt in range(len(_READ_BACK_PAUSES) + 1):
+        if should_stop is not None and should_stop():
+            return "stopped", "stopped"
         try:
             fd = open_regular_fd(dst)  # never through a link
-            ok = _hash_fd(fd, size) == want  # the handle is closed by _hash_fd, whatever happens
+            with adopt_fd(fd, "rb") as f:  # closed exactly once, whatever happens
+                h = hashlib.sha256()
+                n = 0
+                while True:
+                    if should_stop is not None and should_stop():
+                        return "stopped", "stopped"
+                    chunk = f.read(_COPY_BUF)
+                    if not chunk:
+                        break
+                    n += len(chunk)
+                    if n > size:
+                        return "changed", ""
+                    h.update(chunk)
         except FileNotFoundError:
             return "not-read", "vanished"
         except NotARegularFile:
             return "not-read", "not-a-file"
-        except LongerThanListed:
-            return "changed", ""
         except OSError:
             if attempt < len(_READ_BACK_PAUSES):
                 time.sleep(_READ_BACK_PAUSES[attempt])
                 continue
             return "not-read", "unreadable"
-        return ("verified", "") if ok else ("changed", "")
+        return ("verified", "") if n == size and h.hexdigest() == want else ("changed", "")
     return "not-read", "unreadable"  # not reached
+
+
+def _count_leftover_temps(folders: Iterable[Path]) -> tuple[int, int]:
+    """How many temp files (``*.oopart``: the per-copy ones and the old fixed name) sit in ``folders``, and their
+    bytes. Regular files only, links never followed, nothing opened or removed: a count for the result, never a sweep.
+    A folder that cannot be listed is passed over."""
+    count = size = 0
+    for d in folders:
+        try:
+            with os.scandir(d) as it:
+                for e in it:
+                    if not e.name.endswith(_PART_SUFFIX):
+                        continue
+                    try:
+                        if e.is_file(follow_symlinks=False):
+                            count += 1
+                            size += e.stat(follow_symlinks=False).st_size
+                    except OSError:
+                        continue
+        except OSError:
+            continue
+    return count, size
 
 
 def _blob_sha256_from_name(rel: str) -> str | None:
@@ -2945,6 +3052,12 @@ class FolderBackupManager:
                     refused_shape=res.get("refused_shape"),  # row 621: counts, never a path
                     refused_reserved=res.get("refused_reserved"),
                     restored_unlisted=sum((res.get("restored_unlisted") or {}).values()),
+                    # counts and fixed reason codes only, never a name
+                    changed_after_placing=res.get("changed_after_placing"),
+                    placed_not_read_back=res.get("placed_not_read_back"),
+                    placed_not_read_back_by_why=dict(res.get("placed_not_read_back_by_why") or {}),
+                    leftover_temps=res.get("leftover_temps"),
+                    leftover_temp_bytes=res.get("leftover_temp_bytes"),
                 )
                 storage_events.run_ended(
                     note,
