@@ -1804,7 +1804,7 @@ _LABEL_FIELDS = (
 
 
 def article_graph(
-    session, *, article_ids: list[int], limit_nodes: int = 24, target_lang: str | None = None
+    session, *, article_ids: list[int], limit_nodes: int = 24, target_lang: str | None = None, files=None
 ) -> dict:
     """A radial keyword mind-map over a GIVEN article set (the reader / analysis
     "corpus of 1+").
@@ -1822,7 +1822,7 @@ def article_graph(
     instead of as a bare foreign word.
     """
     kw = corpus_keywords(
-        session, article_ids=article_ids, limit=max(1, limit_nodes), target_lang=target_lang
+        session, article_ids=article_ids, limit=max(1, limit_nodes), target_lang=target_lang, files=files
     )
     terms = kw.get("terms", [])
     n_articles = kw.get("n_articles", 0)
@@ -2856,7 +2856,7 @@ _COORD_CAVEAT = (
 
 
 def corpus_coordination(
-    session, *, article_ids: list[int], threshold: float = 0.7, min_members: int = 2
+    session, *, article_ids: list[int], threshold: float = 0.7, min_members: int = 2, files=None
 ) -> dict:
     """Near-duplicate clusters WITHIN the matched set -- "N near-identical copies across M
     sources = effectively one voice" (the anti-false-triangulation surface, ruled ambient
@@ -2867,25 +2867,47 @@ def corpus_coordination(
     if not article_ids:
         return {"clusters": [], "n_articles": 0, "n_clusters": 0,
                 "method": _COORD_METHOD, "caveat": _COORD_CAVEAT}
-    rows = (
-        session.query(Article, Source.name, Source.domain)
-        .join(Source, Source.id == Article.source_id)
-        .filter(Article.id.in_(article_ids))
-        .all()
-    )
+    # (id, title, text, source_id, source name, source domain, url, published_at) for each article that has a source
+    rows: list[tuple] = []
+    if files is not None and files.spans_segments(article_ids):
+        # R826 stage 4f part 3b: each article's text is read in its own file; its source row from the shared file.
+        from src.analytics.corpus_files import article_texts
+
+        texts = article_texts(session, files, article_ids)
+        sids = sorted({int(r["source_id"]) for r in texts if r.get("source_id") is not None})
+        src_rows: dict[int, tuple] = {}
+        for i in range(0, len(sids), 900):
+            for sid, sname, sdom in session.query(Source.id, Source.name, Source.domain).filter(
+                Source.id.in_(sids[i : i + 900])
+            ):
+                src_rows[int(sid)] = (sname, sdom)
+        for r in texts:
+            sid = r.get("source_id")
+            if sid is None or int(sid) not in src_rows:
+                continue  # the inner join of the single-file path below leaves an article without a source row out
+            sname, sdom = src_rows[int(sid)]
+            rows.append((int(r["id"]), r.get("title"), r["text"], int(sid), sname, sdom, r.get("url"), r.get("published_at")))
+    else:
+        for a, sname, sdom in (
+            session.query(Article, Source.name, Source.domain)
+            .join(Source, Source.id == Article.source_id)
+            .filter(Article.id.in_(article_ids))
+            .all()
+        ):
+            rows.append((a.id, a.title, a.get_content(), a.source_id, sname, sdom, a.url, a.published_at))
     from src.database.outlet import OutletMap
 
     outlets = OutletMap(session)  # a voice is an OUTLET: one site's several feeds are one (row J, R146)
     docs: dict[str, str] = {}
     meta: dict[str, dict] = {}
     outlet_of: dict[int, str] = {}
-    for a, sname, sdom in rows:
-        docs[str(a.id)] = ((a.title or "") + "\n" + (a.get_content() or "")).strip()
-        outlet_of[a.id] = outlets.key(a.source_id, sdom)
-        meta[str(a.id)] = {
-            "id": a.id, "title": a.title, "source": outlets.label(a.source_id, sname, sdom) or "?",
-            "domain": sdom, "url": a.url,
-            "published_at": a.published_at.isoformat() if a.published_at else None,
+    for aid, title, text, sid, sname, sdom, url, published in rows:
+        docs[str(aid)] = ((title or "") + "\n" + (text or "")).strip()
+        outlet_of[aid] = outlets.key(sid, sdom)
+        meta[str(aid)] = {
+            "id": aid, "title": title, "source": outlets.label(sid, sname, sdom) or "?",
+            "domain": sdom, "url": url,
+            "published_at": published.isoformat() if published else None,
         }
     from src.signals.near_dup import near_duplicate_clusters
 
