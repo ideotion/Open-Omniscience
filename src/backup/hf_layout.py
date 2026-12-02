@@ -373,6 +373,17 @@ HF_CORRUPT = "checksum"  # its bytes did not match the backup's recorded checksu
 HF_MISSING = "missing"  # a file the model's own index names is not in the snapshot
 HF_NOT_RESTORED = "not-restored"  # the restore meant to place it and did not (stopped, refused, or never reached)
 HF_RECORD_UNREADABLE = "record-unreadable"  # the record is there but cannot be read: never read as complete
+#: Placed by a restore, then found holding other bytes when it was read again from its live name.
+HF_CHANGED_AFTER_PLACING = "changed-after-placing"
+#: Placed by a restore (it matched the recorded checksum before it took its name), but it could not be read again.
+HF_NOT_READ_BACK = "not-read-back"
+#: Written for each file a restore means to place, before it places the model's first file; dropped at the end of that
+#: restore for the files it placed (read again where a checksum was recorded) or found placed during its copy. A restore
+#: that is killed in between leaves it, so a placed file nobody read again keeps the model incomplete.
+HF_NOT_YET_VERIFIED = "not-yet-verified"
+#: Reasons kept in the record even while the file is on the disk: the file there is not one a restore verified, so its
+#: presence does not complete the model. A download of the model (``hf_clear_record``) removes them with the record.
+_KEPT_WHEN_ON_DISK = frozenset({HF_CHANGED_AFTER_PLACING, HF_NOT_READ_BACK, HF_NOT_YET_VERIFIED})
 _RECORD_MAX = 4 * 1024 * 1024
 #: A real sharded model names tens to hundreds of shards; an index naming more is a gap in itself, never walked.
 _INDEX_SHARDS_MAX = 10000
@@ -439,10 +450,16 @@ def _inside(base, *parts: str) -> str | None:  # noqa: ANN001
     return full if full.startswith(root + os.sep) else None
 
 
-def record_hf_left_out(cache_root, left_out: list[tuple[str, str]], *, create: bool = False) -> int:  # noqa: ANN001
+def record_hf_left_out(cache_root, left_out: list[tuple[str, str]], *, create: bool = False,  # noqa: ANN001
+                       done: list[str] | tuple[str, ...] = ()) -> int:
     """Row 612: add ``left_out`` (``(rel inside the hf_models category, reason code)``) to each model's record in the
     live cache at ``cache_root``; an entry listed twice keeps its first reason. Entries whose file is now on the disk
-    are dropped, and a record left with none is removed.
+    are dropped (except the reasons in ``_KEPT_WHEN_ON_DISK``), and a record left with none is removed.
+
+    :data:`HF_NOT_YET_VERIFIED` is judged apart. A NEW entry with it is never written for a file already on the disk (it
+    was there before this restore placed anything) or named in ``done``; an entry with it already in the record stays
+    while its file is on the disk, until a restore names that file in ``done`` (the files it placed, or found placed
+    during its copy).
 
     A restore calls this twice: BEFORE it places anything, with every model file it means to place (``create``: the
     model's folder is made if missing, so a restore that stops or dies part-way leaves each file it never reached
@@ -463,6 +480,13 @@ def record_hf_left_out(cache_root, left_out: list[tuple[str, str]], *, create: b
             continue
         repo, inner = live.split("/", 1)
         by_repo.setdefault(repo, []).append({"rel": inner, "why": why})
+    done_by_repo: dict[str, set[str]] = {}
+    for rel in done:
+        live = hf_live_rel(rel)
+        if live is not None:
+            repo, inner = live.split("/", 1)
+            done_by_repo.setdefault(repo, set()).add(inner)
+            by_repo.setdefault(repo, [])
     failed = 0
     for repo, new in sorted(by_repo.items()):
         root = _inside(cache_root, repo)
@@ -484,8 +508,21 @@ def record_hf_left_out(cache_root, left_out: list[tuple[str, str]], *, create: b
             continue
         seen: set[str] = set()
         keep: list[dict] = []
-        for e in [*new, *old]:
-            if e["rel"] in seen or _on_disk(root, e["rel"]):
+        finished = done_by_repo.get(repo, set())
+        for e in new:
+            if e["rel"] in seen:
+                continue
+            on = _on_disk(root, e["rel"])
+            if e["why"] == HF_NOT_YET_VERIFIED and (on or e["rel"] in finished):
+                continue  # never written for a file already there; an older entry for it is judged below
+            if on and e["why"] not in _KEPT_WHEN_ON_DISK:
+                continue
+            seen.add(e["rel"])
+            keep.append(e)
+        for e in old:
+            if e["rel"] in seen or (e["why"] == HF_NOT_YET_VERIFIED and e["rel"] in finished):
+                continue
+            if e["why"] not in _KEPT_WHEN_ON_DISK and _on_disk(root, e["rel"]):
                 continue
             seen.add(e["rel"])
             keep.append(e)
@@ -520,7 +557,8 @@ def record_hf_left_out(cache_root, left_out: list[tuple[str, str]], *, create: b
 
 
 def hf_record_gaps(repo_root) -> list[dict]:  # noqa: ANN001
-    """Row 612: every file a model's record lists that is still not on the disk, whatever revision it belongs to
+    """Row 612: every file a model's record lists that is still not on the disk (or, for a reason in
+    ``_KEPT_WHEN_ON_DISK``, that is on it but was not verified there), whatever revision it belongs to
     (refs included), as ``[{"file", "why"}]``; a file under ``snapshots/<revision>/`` is named by its path inside the
     revision. An unreadable record is one gap. Any gap keeps the model incomplete: a config the restore left out
     takes a revision out of the configs a check would look at, so the record is read for the whole model."""
@@ -530,7 +568,7 @@ def hf_record_gaps(repo_root) -> list[dict]:  # noqa: ANN001
     gaps: list[dict] = []
     seen: set[str] = set()
     for e in rec:
-        if e["rel"] in seen or _on_disk(repo_root, e["rel"]):
+        if e["rel"] in seen or (e["why"] not in _KEPT_WHEN_ON_DISK and _on_disk(repo_root, e["rel"])):
             continue
         seen.add(e["rel"])
         parts = e["rel"].split("/", 2)

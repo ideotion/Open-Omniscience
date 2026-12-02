@@ -1,0 +1,2 @@
+date,area,item,status,refs,key_paths,summary
+2026-12-02,database/segments,row 409 condition (4): segment claims,shipped,PR #2564,src/database/segment_write.py; tests/test_segment_claims_409.py,_start_segment claims its reservation as a bulk load does (_STARTING; another process's settle never abandons it); a refused claim write is retried and the second write is best effort; a claim kept as unknown is named once per file per process in a WARNING with the delete-it-only-if rule; writes stay off

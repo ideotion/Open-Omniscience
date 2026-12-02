@@ -4,8 +4,9 @@ Open Omniscience - Global Intelligence Platform for Investigative Journalism
 Copyright (C) 2026 Ideotion. GPL-3.0-or-later.
 
 A segment holds the per-article tables (R826 §2): ``articles``, ``keyword_mentions``, the date, place and people rows
-(``article_mentioned_dates``, ``article_mentioned_places``, ``article_entities``) and the two stamp tables, with the
-article search index and the title index over its own ``articles``. Everything else stays in the shared file.
+(``article_mentioned_dates``, ``article_mentioned_places``, ``article_entities``), the two stamp tables and, since R906, the
+article's outbound links (``article_links``), with the article search index and the title index over its own ``articles``.
+Everything else stays in the shared file (its own ``article_links`` and that table's foreign key untouched, R906).
 
 THE STATEMENTS ARE DERIVED, NEVER TYPED. Each table and index comes from the app's own models (``src.database.models``)
 compiled for SQLite, the hot indexes from ``maintenance.HOT_INDEXES``, the two search indexes from ``fts._FTS_DDL`` and
@@ -17,6 +18,11 @@ file (``articles.source_id`` -> ``sources``, ``keyword_mentions.keyword_id`` -> 
 SQLite; :data:`SHARED_REFERENCES` lists every such column, and ``segment_write.insert_rows`` enforces it in code: the
 shared row must exist (committed before the segment rows that use it) or the segment write is refused. References inside
 the segment (``article_id`` -> ``articles``) stay constraints.
+
+A LINK NAMES NO SHARED ROW (R906). ``article_links.external_source_id`` and ``.source_article_id`` would name shared rows
+(``external_sources``, ``source_articles``) that no ingest path sets (every link is written with both NULL) and that no
+segment-aware delete follows. In a segment they stay NULL, and the file itself says so: :data:`NULL_IN_SEGMENTS` becomes a
+``CHECK (... IS NULL)`` in the table's statement, so no write can set one without a schema change.
 
 THE DELETE SIDE IS NOT COVERED YET. A shared-file delete (a source removed, a keyword pruned) cascades only inside the
 shared file and meets no constraint from segment rows, so it could leave segment rows naming nothing. Writes stay off
@@ -37,7 +43,15 @@ SEGMENT_TABLES: tuple[str, ...] = (
     "article_entities",
     "article_index_stamps",
     "article_www_stamps",
+    "article_links",  # R906: a segment article's links live in its own file
 )
+
+#: Columns of a segment table that would name a SHARED-file row and stay NULL in a segment instead (R906): enforced by a CHECK
+#: in the segment's own statement, so they need no cross-file check in ``segment_write`` and no remap in a restore.
+NULL_IN_SEGMENTS: frozenset[tuple[str, str]] = frozenset({
+    ("article_links", "external_source_id"),
+    ("article_links", "source_article_id"),
+})
 
 #: Every column of a segment table that names a row of the SHARED file, and that row's table. Enforced in code by
 #: ``segment_write.insert_rows``, since a constraint cannot span two files. A test pins this list against the models: a new
@@ -54,7 +68,7 @@ SHARED_REFERENCES: dict[tuple[str, str], str] = {
 def segment_table_ddl() -> tuple[str, ...]:
     """The table and index statements for :data:`SEGMENT_TABLES`, from the models, with every foreign key to a table outside
     the segment dropped. Cached: the models do not change while the process runs."""
-    from sqlalchemy import MetaData
+    from sqlalchemy import CheckConstraint, MetaData
     from sqlalchemy.dialects import sqlite
     from sqlalchemy.schema import CreateIndex, CreateTable
 
@@ -71,6 +85,8 @@ def segment_table_ddl() -> tuple[str, ...]:
                 table.constraints.discard(fk)
                 for col in fk.columns:
                     col.foreign_keys.clear()
+    for name, column in sorted(NULL_IN_SEGMENTS):
+        md.tables[name].append_constraint(CheckConstraint(f"{column} IS NULL", name=f"ck_segment_{name}_{column}_null"))
     dialect = sqlite.dialect()
     out: list[str] = []
     for name in SEGMENT_TABLES:
