@@ -24,6 +24,7 @@ from pathlib import Path
 import pytest
 
 from src.backup.folder_backup import place_artifact_file_members, restore_folder_backup
+from tests.os_scope import scope_os
 
 _REV = "a" * 40
 _HUB_REL = f"models--o--m/snapshots/{_REV}/pytorch_model.bin"
@@ -193,7 +194,7 @@ def test_a_drive_that_gives_every_folder_the_number_zero_does_not_switch_the_rul
 
     import src.backup.folder_backup as FB
 
-    monkeypatch.setattr(FB.os, "stat", zero_ino)
+    scope_os(monkeypatch, FB, stat=zero_ino)
     bk = _backup(tmp_path, {"wiki_dumps/osm/x.pbf": b"not the map's", "wiki_dumps/en/pages.bz2": b"dump"})
     r = _restore(bk, {"wiki_dumps": wiki, "osm_regions": osm}, categories=("wiki_dumps",))
     assert r["refused_overlap"] == 1 and not (osm / "x.pbf").exists()
