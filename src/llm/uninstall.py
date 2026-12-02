@@ -30,12 +30,17 @@ and finds it still serving next boot has been told something false about their m
 from __future__ import annotations
 
 import os
+import re
 import shutil
+import stat
+import time
+import unicodedata
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
 from src.monitoring.secret_scrub import record_text
+from src.safety.data_scope import _TEMP_ENDING
 
 #: The documented Linux removal for an Ollama installed by its own script. NOT run by
 #: this app — see the module docstring — and carried here so the UI can show the
@@ -124,6 +129,15 @@ _NOT_MODELS_SUFFIXES = (".db", ".sqlite", ".sqlite3", ".db-wal", ".db-shm", ".db
 #: a model a ``.pem``), so only the app's exact marker names count there.
 _HF_REPO_PREFIXES = ("models--", "datasets--", "spaces--")
 
+#: Row 732: a name the app gives one of its own temporary files, as (the name it stands for)(the temporary ending). The ending
+#: is the erase's one definition (``data_scope._TEMP_ENDING``), not a second copy of it.
+_TEMP_NAME = re.compile(rf"(.+?){_TEMP_ENDING}", re.ASCII)
+#: One trailing ``.<hex digits>`` part of any case and length: a near miss of the per-copy part, looked through (row 732).
+_HEX_PART = re.compile(r"\.[0-9A-Fa-f]+\Z")
+#: Row 732: how old (its own modification time, seconds) a temporary file must be to count as a leftover and not as a copy
+#: that may be running. It mirrors the age rule decided for the sweep of these files (docket row 731: older than 24 h).
+_LEFTOVER_MIN_AGE_S = 24 * 3600
+
 #: The prefix every guard refusal carries, so the page says WHY a folder is kept.
 _NOT_REMOVABLE = "not removable by the app: "
 
@@ -139,12 +153,51 @@ def _real(path: Path | str) -> Path | None:
         return None
 
 
+def _not_models(low: str) -> bool:
+    """Whether a lower-cased name outside a Hugging Face repo tree is a sign of the app's data, a backup or keys."""
+    return low in _NOT_MODELS_NAMES or low.endswith(_NOT_MODELS_SUFFIXES) or low == "keys"
+
+
+def _stands_for_models(base: str) -> bool:
+    """Whether ``base`` (a temporary file's name without its ending) is a name the app could have copied that is no sign of the
+    app's data, a backup or keys. No: an empty name or dots alone; a name with white space or a control or format character
+    (names the app's copies never carry, and which could hide an ending); a name that is such a sign as it is, without its
+    trailing dots, or without one further trailing ``.<hex digits>`` part (a near miss of the per-copy form: seven digits,
+    upper case) and the dots before it."""
+    if not base.strip(".") or any(unicodedata.category(ch)[0] == "Z" or unicodedata.category(ch) in ("Cc", "Cf") for ch in base):
+        return False
+    bare = base.rstrip(".")
+    return not any(_not_models(c.lower()) for c in (base, bare, _HEX_PART.sub("", bare).rstrip(".")))
+
+
+def _own_temp_file(folder: Path, name: str) -> bool:
+    """Row 732: whether the entry ``name`` of ``folder`` is a leftover temporary file of the app's own. All of these hold:
+
+    * the name ends in the app's temporary ending as the app writes it, lower case: ``.oopart``, with or without the per-copy
+      ``.<8 lower-case hex>`` before it (``folder_backup._temp_for``; the fixed form is the model move's and older copies');
+    * what is left without that ending passes :func:`_stands_for_models` (a temporary copy of a backup volume is still a backup);
+    * the entry is a regular file, looked at without following a link;
+    * its own modification time is more than :data:`_LEFTOVER_MIN_AGE_S` in the past: a copy may be writing a younger one right
+      now, and a time in the future says nothing.
+
+    Anything else is judged by its name as before, and a question that cannot be answered is answered no."""
+    fit = _TEMP_NAME.fullmatch(name) if name.endswith(".oopart") else None
+    if fit is None or fit.group(1) == name or not _stands_for_models(fit.group(1)):
+        return False
+    try:
+        st = os.lstat(folder / name)
+        return stat.S_ISREG(st.st_mode) and time.time() - st.st_mtime > _LEFTOVER_MIN_AGE_S
+    except (OSError, ValueError):
+        return False
+
+
 def _holds_more_than_models(root: Path, *, names_only: bool = False) -> str | None:
     """The first sign that ``root`` holds something other than model weights, or None. Walked
     without following links (a link cannot make a folder look clean), and a folder that cannot be
     walked fully is not called clean either: fail closed. ``names_only`` looks for the app's own
     marker names alone (the vLLM environment, whose packages legitimately carry ``.pem`` bundles,
-    ``.db`` fixtures and folders named ``keys``)."""
+    ``.db`` fixtures and folders named ``keys``). Row 732: a leftover temporary file of the app's own
+    (:func:`_own_temp_file`) is not such a sign."""
     failed: list[OSError] = []
     try:
         for cur, dirs, files in os.walk(root, onerror=failed.append, followlinks=False):
@@ -153,7 +206,7 @@ def _holds_more_than_models(root: Path, *, names_only: bool = False) -> str | No
             for name in [*dirs, *files]:
                 low = name.lower()
                 if low in _NOT_MODELS_NAMES or (
-                        not names_only and not in_repo and (low.endswith(_NOT_MODELS_SUFFIXES) or low == "keys")):
+                        not names_only and not in_repo and _not_models(low) and not _own_temp_file(Path(cur), name)):
                     return "it holds files that are not model weights (the app's data, a backup, or keys)"
     except OSError:
         return "it could not be looked through completely"

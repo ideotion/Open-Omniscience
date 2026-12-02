@@ -3108,13 +3108,16 @@ def _erase_roots(base: Path, *, app_only: bool, unlisted=None, unreached=None, d
 
 def _shaped_variant(name: str) -> bool:
     """Row 378 (security read): a name that is the app's only through an ending stripped from a shaped folder's name
-    (``wiki_dumps.tmp``, ``models.oopart``): the app never writes a folder or file so named, and taking it by name would remove a
+    (``wiki_dumps.tmp``, ``models.oopart``, ``models.<8 hex>.oopart``): the app never writes a folder or file so named, and taking it by name would remove a
     shaped folder's contents whole, never judged. In a folder the app does not own it is left, as any name that is not the app's."""
     from src.safety.data_scope import _SUFFIXES, STRIP_RE
 
     stem = re.sub(STRIP_RE, "", name)
     for suffix in _SUFFIXES:
-        stem = stem.removesuffix(suffix)
+        if stem.endswith(suffix):
+            stem = stem.removesuffix(suffix)
+            if suffix == ".oopart":  # row 733: a copy's own temp is <name>.<8 hex>.oopart (folder_backup._temp_for)
+                stem = re.sub(r"\.[0-9a-f]{8}\Z", "", stem)
     return stem != name and stem in _shaped_names()
 
 

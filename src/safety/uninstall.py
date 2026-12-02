@@ -812,7 +812,9 @@ def shaped(folder):   # (the app's entries in it, how many entries are left, sta
 def variant(nm):   # a shaped folder's name with an ending the app strips (wiki_dumps.tmp): never the app's in a shared folder
     c = re.sub(only["strip"], "", nm) if only else nm
     for suf in (only or {}).get("suffixes", ()):
-        if c.endswith(suf): c = c[:-len(suf)]
+        if c.endswith(suf):
+            c = c[:-len(suf)]
+            if suf == ".oopart": c = re.sub(r"\.[0-9a-f]{8}\Z", "", c)   # row 733: a copy's own temp, <name>.<8 hex>.oopart
     return c != nm and c in sh
 def shaped_roots():
     out = []
