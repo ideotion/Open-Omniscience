@@ -25,7 +25,8 @@ from typing import Any
 from src.backup.artifact import _LOG_FILES, _STATE_FILES
 
 #: The line a pre-0.6 log merge wrote ahead of the lines it appended (src/backup/merge.py, the logs role).
-_HEADER = re.compile(rb'\{"merged_from": "[0-9a-f]{16}", "lines": [0-9]+\}\n')
+#: The merge wrote in text mode, so on Windows its header line ends in "\r\n".
+_HEADER = re.compile(rb'\{"merged_from": "[0-9a-f]{16}", "lines": [0-9]+\}\r?\n')
 _HEADER_MAX = 64  # bytes one header can take: the overlap kept between two chunks of a streamed read
 _CHUNK = 4 * 1024 * 1024
 #: A top-level file up to this size is read whole for a header; of a larger one a saved report names, only the LAST this many bytes

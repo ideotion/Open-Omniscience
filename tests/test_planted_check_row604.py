@@ -311,3 +311,11 @@ def test_one_file_named_twice_in_two_cases_is_listed_once(dirs):
     _report(reports, "r.json", logs={"stray.json": {"appended": 1}, "STRAY.JSON": {"appended": 1}})
     out = pc.scan(base, reports)
     assert [e["name"] for e in out["created"]] == ["stray.json"]
+
+
+def test_a_header_the_merge_wrote_on_windows_is_found(dirs):
+    base, reports = dirs
+    (base / "stray.json").write_bytes(_HEADER.replace("\n", "\r\n").encode() + b"x\r\n")  # the merge appended in text mode
+    _report(reports, "r.json", logs={"stray.json": {"appended": 1}})
+    out = pc.scan(base, reports)
+    assert out["counts"]["data_files_with_log_header"] == 0 and [e["name"] for e in out["created"]] == ["stray.json"]
