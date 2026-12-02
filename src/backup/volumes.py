@@ -90,8 +90,12 @@ def _sha256_file(path: Path, max_bytes: int | None = None) -> str:
 def _plain_volume_name(name: object) -> bool:
     """Whether a name a manifest gives is one file directly in the set's folder: never a path (``../x``,
     ``sub/link/x``), a drive letter or a stream name. A crafted manifest is read before its names are checked
-    anywhere else, so a verify that hashed ``../x`` read outside the folder (row 312)."""
-    return isinstance(name, str) and name not in {"", ".", ".."} and not any(c in name for c in "/\\:\0")
+    anywhere else, so a verify that hashed ``../x`` read outside the folder (row 312). On Windows, also never a name Windows
+    reads as another file or a device (row 601)."""
+    from src.backup.windows_names import segment_unsafe_here
+
+    # row 601: on Windows a trailing dot or space ("report.pdf.") or a device name ("NUL") names another file or a device
+    return isinstance(name, str) and name not in {"", ".", ".."} and not any(c in name for c in "/\\:\0") and not segment_unsafe_here(name)
 
 
 def _digest_matches(path: Path, expected: object, *, max_bytes: int | None) -> bool:

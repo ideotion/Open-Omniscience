@@ -51,6 +51,7 @@ from src.backup.hf_layout import HF_LAYOUT, hf_live_rel, hf_member_allowed
 from src.backup.links import is_link, is_link_stat, link_on_the_way, stays_inside
 from src.backup.manifest_file import read_manifest_json
 from src.backup.regular_file import NotARegularFile, adopt_fd, create_new, open_regular
+from src.backup.windows_names import name_unsafe_here
 from src.monitoring.secret_scrub import log_failure, record_text
 from src.shared_text import said
 
@@ -733,6 +734,7 @@ def _unsafe_placement_reason(name: str, rel: str) -> str | None:
             or value.startswith("/")
             or "\\" in value
             or ":" in value.split("/", 1)[0]
+            or name_unsafe_here(value)  # row 601: on Windows, a ":" (a stream), a device name or a trailing dot in ANY segment
         ):
             return f"unsafe {label}"
     return None
@@ -1484,6 +1486,11 @@ def restore_folder_backup(
             _unread(cat, rel_s, why)
         for p, seen in members:
             rel = p.relative_to(cat_root)
+            if name_unsafe_here(rel.as_posix()):
+                # row 601: a drive another system wrote (ntfs-3g, a network share) can list "a:b" or "name." on Windows,
+                # which reads and writes a stream or another file there; said as not restored, never placed
+                _unread(cat, rel.as_posix(), "not-a-file")
+                continue
             if cat == "hf_models" and not hf_member_allowed(rel.as_posix()):
                 refused_layout += 1  # R777: only the model cache's own layout is ever placed
                 continue
@@ -1634,14 +1641,15 @@ _BLOB_SHA_RE = re.compile(r"^sha256[-:]([0-9a-fA-F]{64})$")
 
 def _plain_rel(rel: str) -> bool:
     """R791: whether a manifest ``rel`` is a plain member name, the only shape a folder backup writes: forward
-    slashes, no empty, ``.`` or ``..`` part, no backslash, no NUL, not absolute (and no colon on Windows). Anything else is refused by
+    slashes, no empty, ``.`` or ``..`` part, no backslash, no NUL, not absolute (and, on Windows, no segment Windows reads as another name: row 601). Anything else is refused by
     its name before any look, so a ``..`` that would resolve back inside the folder cannot lead a check, or a
     read, through a link on its way."""
     if not isinstance(rel, str) or not rel or "\x00" in rel or "\\" in rel or rel.startswith("/"):
         return False
     parts = rel.split("/")
-    # A drive or stream name (``C:x``, ``f:stream``) means something else on Windows; elsewhere a colon is a letter.
-    return all(p not in ("", ".", "..") for p in parts) and not (os.name == "nt" and ":" in rel)
+    # A drive or stream name (``C:x``, ``f:stream``), a device name (``NUL``, ``con.txt``) or a trailing dot or space means
+    # something else on Windows (row 601, :mod:`src.backup.windows_names`); elsewhere each is a plain name.
+    return all(p not in ("", ".", "..") for p in parts) and not name_unsafe_here(rel)
 
 
 def _member_link(root: Path, category: str, rel: str) -> str | None:
