@@ -471,7 +471,7 @@ def record_hf_left_out(cache_root, left_out: list[tuple[str, str]], *, create: b
                 except FileNotFoundError:
                     pass
                 continue
-            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o644)
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0), 0o644)
             made = True
             with os.fdopen(fd, "w", encoding="utf-8") as fh:
                 json.dump({"files": keep}, fh, sort_keys=True)

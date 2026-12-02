@@ -91,7 +91,9 @@ def write_new(path: Path, data: bytes) -> None:
     the creation, so there is no moment in which the key is readable by another account (the old
     ``write_bytes`` then ``chmod`` left one under a umask of 022).
     """
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    # O_BINARY (row 597): defence in depth. The fdopen below already writes exactly (CPython's file object puts the descriptor
+    # in binary mode; measured on Windows), but a raw os.write on this descriptor would turn each 0x0A into 0D 0A there.
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600)
     try:
         with os.fdopen(fd, "wb") as fh:
             fh.write(data)
@@ -207,7 +209,7 @@ def _open_replaced(path: Path, old: os.stat_result) -> int | None:
     if sys.platform == "win32":
         return None
     try:
-        fd = os.open(path, os.O_RDWR | getattr(os, "O_NOFOLLOW", 0))
+        fd = os.open(path, os.O_RDWR | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0))
     except OSError:
         return None
     try:
