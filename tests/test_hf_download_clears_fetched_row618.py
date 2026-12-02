@@ -205,3 +205,43 @@ def test_the_page_picks_the_pin_sentence_from_the_field_and_has_it_in_every_loca
     for f in sorted((root / "src/static/locales").glob("*.json")):
         d = json.loads(f.read_text(encoding="utf-8"))
         assert d.get(_PAGE_PIN) and "{n}" in d[_PAGE_PIN] and "{files}" in d[_PAGE_PIN], f.name
+
+
+# -- refs/main missing under a pin (a restore stopped part-way): never the advice that loops -------------------------
+
+def _no_main(cache: Path) -> None:
+    (cache / _REPO / "refs" / "main").unlink()
+    H.record_hf_left_out(cache, [(f"hub/{_REPO}/refs/main", H.HF_NOT_RESTORED)])
+
+
+def test_refs_main_missing_under_a_pin_says_so_and_two_downloads_never_loop_on_the_plain_advice(cache, monkeypatch):
+    monkeypatch.setenv("OO_MODEL_REVISION", _PIN)
+    _no_main(cache)
+    for _ in range(2):
+        out = vl.run_model_download_job(_Ctx(), model=MINISTRAL_VLLM_MODEL,
+                                        runner=_hub(cache, _PIN, moves_main=False))
+        assert out["cached"] is False and out["pin_blocks_completion"] is True
+        assert _PLAIN not in out["incomplete"]
+        assert "the cache does not say which revision the server opens (refs/main is missing)" in out["incomplete"]
+        assert out["incomplete"].endswith("Clear the pin, then download it again.")
+    m = _catalog(monkeypatch)
+    assert m["pin_blocks_completion"] is True
+
+
+def test_refs_main_missing_with_an_unreadable_record_under_a_pin_blocks_too(cache, monkeypatch):
+    monkeypatch.setenv("OO_MODEL_REVISION", _PIN)
+    (cache / _REPO / "refs" / "main").unlink()
+    (cache / _REPO / H.HF_INCOMPLETE_NAME).write_bytes(b"\xff")
+    out = vl.run_model_download_job(_Ctx(), model=MINISTRAL_VLLM_MODEL, runner=_hub(cache, _PIN, moves_main=False))
+    assert out["cached"] is False and out["pin_blocks_completion"] is True
+    assert "refs/main is missing" in out["incomplete"]
+
+
+def test_refs_main_missing_then_the_pin_cleared_one_download_completes_it(cache, monkeypatch):
+    """What the advice says works: an unpinned download writes refs/main and the record goes whole."""
+    monkeypatch.setenv("OO_MODEL_REVISION", _PIN)
+    _no_main(cache)
+    vl.run_model_download_job(_Ctx(), model=MINISTRAL_VLLM_MODEL, runner=_hub(cache, _PIN, moves_main=False))
+    monkeypatch.delenv("OO_MODEL_REVISION")
+    out = vl.run_model_download_job(_Ctx(), model=MINISTRAL_VLLM_MODEL, runner=_hub(cache, "c" * 40, moves_main=True))
+    assert out["cached"] is True

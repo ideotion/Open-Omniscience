@@ -3661,9 +3661,9 @@ def _cached_revision_facts(model: str, revisions: list[Path]) -> dict:
 
 
 def _pinned_elsewhere(model: str, root: Path, head: str, index_gaps: dict[str, list[dict]]) -> str:
-    """Row 618: the pin's basis when a revision pin is set, ``refs/main`` names another revision, and something missing
-    lies outside the pinned revision (an entry of the restore's record, an unreadable record, or a shard another
-    revision's index names); ``""`` otherwise. Then a download, which fetches only the pinned revision and leaves
+    """Row 618: the pin's basis when a revision pin is set, ``refs/main`` names another revision or is missing, and
+    something missing lies outside the pinned revision (an entry of the restore's record, ``refs/main`` itself
+    included, an unreadable record, or a shard another revision's index names); ``""`` otherwise. Then a download, which fetches only the pinned revision and leaves
     ``refs/main`` where it is, cannot complete the model, so "download it again" would be advice that never works."""
     from src.backup import hf_layout as _hf
     from src.llm import weights_pin as _wp
@@ -3672,7 +3672,7 @@ def _pinned_elsewhere(model: str, root: Path, head: str, index_gaps: dict[str, l
         pin = _wp.hf_revision_pin(model)
     except Exception:  # noqa: BLE001 - the plain advice stays; this only refines it
         return ""
-    if not pin.pinned or not head or head == pin.value:
+    if not pin.pinned or head == pin.value:  # no refs/main (a restore stopped part-way) is judged the same way
         return ""
     if any(rev != pin.value for rev in index_gaps):
         return pin.basis
@@ -3813,10 +3813,14 @@ def model_cache_state(model: str) -> dict:
         why_and_way = ": a restore left them out or they are missing. Download it again to complete it."
         pin = _pinned_elsewhere(model, root, lacking_head, lacking_index)
         if pin:
+            opens = (
+                f"but the server opens revision {lacking_head}, the one refs/main names"
+                if lacking_head
+                else "and the cache does not say which revision the server opens (refs/main is missing)"
+            )
             why_and_way = (
-                f". A revision pin is set ({pin}), so a download fetches only that revision, but the server opens "
-                f"revision {lacking_head}, the one refs/main names, and a download of the pinned revision cannot "
-                "complete what is missing. Clear the pin, then download it again."
+                f". A revision pin is set ({pin}), so a download fetches only that revision, {opens}, and a download "
+                "of the pinned revision cannot complete what is missing. Clear the pin, then download it again."
             )
         return {
             "cached": False,
