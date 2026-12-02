@@ -34,6 +34,15 @@ def _clean_claim():
     rc._reset_for_tests()
 
 
+@pytest.fixture(autouse=True)
+def _no_reindex_drain(monkeypatch):
+    """A queue run that ends starts the re-index drain, a background writer job; left running, it refuses the NEXT test's
+    restore ("a background job is writing to your corpus"). Windows CI met exactly that in tests/test_volume_job.py."""
+    import src.backup.volume_job as vj
+
+    monkeypatch.setattr(vj, "start_reindex_drain", lambda *a, **k: (False, "not in these tests"))
+
+
 def _blocking_folder_restore(monkeypatch, tmp_path):
     """A folder restore whose worker holds until ``gate`` is set, started on a fresh manager."""
     gate = threading.Event()
