@@ -237,3 +237,32 @@ def test_without_segments_the_four_routes_never_reach_a_segment(session, shared,
     assert _route(ins.insights_graph, session, query="harbour")["nodes"][0]["mentions"] == 1
     assert _route(corpus_links, session, query="harbour", min_citations=1)["items"][0]["citations"] == 1
     assert _route(medical_corpus_papers, session, query="harbour")["n_articles"] == 1
+
+
+def test_one_id_list_read_from_two_files_is_two_mind_maps(corpus, session, monkeypatch):
+    """A query follows the list it came from: an id a segment holds can be listed as the shared file's row at that id. The
+    map of that row is not the map of the segment's article, so the cache keeps them apart."""
+    import src.api.insights as ins
+    from src.analytics.corpus_files import CorpusFiles
+    from src.database.models import Article, KeywordMention
+
+    _main_id, _one, two = corpus
+    u = "https://7.test/copy"
+    session.add(Article(id=two[0], url=u, canonical_url=u, source_id=7, title="copy", content="c", hash="copyhash",
+                        language="en"))
+    session.flush()
+    session.add(KeywordMention(keyword_id=3, article_id=two[0], source_id=7, count=50))
+    session.commit()
+    segs = segment_search.active()
+
+    def resolved(where):
+        def fake(db, article_ids, *, files_out=None, **_kw):
+            files_out.append(CorpusFiles(segs, where=dict(where)))
+            return [two[0]], 1
+        return fake
+
+    ins._read_cache.clear()
+    monkeypatch.setattr(ins, "_resolve_corpus", resolved({}))
+    assert _route(ins.insights_graph, session, query="copy")["nodes"][0]["mentions"] == 50
+    monkeypatch.setattr(ins, "_resolve_corpus", resolved({two[0]: 2}))
+    assert _route(ins.insights_graph, session, query="harbour")["nodes"][0]["mentions"] == 1

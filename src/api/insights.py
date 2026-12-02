@@ -4829,8 +4829,12 @@ def insights_graph(
                 out["segments_not_read"] = len(_f.missed)
             return out
 
+        # Which file each segment id was read from: one id list can name a segment's article or a shared-file row at the
+        # same id (a query follows the list it came from), and the two are different maps.
+        _in_segs = ",".join(f"{i}:{_f.where[i]}" for i in sorted(ids) if i in _f.where) if _f is not None else ""
         graph = _deadlined(
-            db, _ckey("graph-articles", ids=",".join(map(str, ids)), tl=_tl), _graph,
+            db, _ckey("graph-articles", ids=",".join(map(str, ids)), tl=_tl, **({"files": _in_segs} if _in_segs else {})),
+            _graph,
             on_timeout=lambda exc: _graph_degraded(exc, level="article", n_articles=len(ids)),
             segments_in_key=True,  # R826 stage 4f part 3b: read over every file
         )
