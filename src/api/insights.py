@@ -820,6 +820,8 @@ def _resolve_corpus(
             ids = ids[:cap]
             files_out.append(files)
             return ids, total
+        if files_out is not None:
+            _closed_set_flag(capped)
         if lost:
             ids = [v for v in ids if v not in lost]
         return ids[:cap], len(ids)
@@ -905,7 +907,20 @@ def _resolve_corpus(
         _segs = _segsearch.active()
         if _segs is not None:
             capped["segments_not_covered"] = len(_segs.segments)
+        else:
+            _closed_set_flag(capped)
     return ids, total
+
+
+def _closed_set_flag(capped: dict | None) -> None:
+    """Row 409 (R826 condition (1) follow-up): no set is open but segment files may exist (held by a restore or encrypt,
+    closed and not yet opened again, or a registry that was not read: ``segment_open.segments_closed``). The corpus was
+    then read from the shared file alone and the segments' articles are in no figure: a lower bound
+    (``segments_not_read``; how many files is not known while closed, so at least one is said)."""
+    from src.database import segment_open as _segopen
+
+    if capped is not None and _segopen.segments_closed():
+        capped["segments_not_read"] = max(int(capped.get("segments_not_read", 0) or 0), 1)
 
 
 #: The ``capped`` item a resolution over every file stores its ``{id: segment}`` map under (never a flag: it is popped first).
