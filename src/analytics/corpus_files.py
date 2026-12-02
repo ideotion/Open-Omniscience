@@ -325,3 +325,49 @@ def source_spans(session: Any, files: CorpusFiles, ids: list[int]) -> dict[int, 
             if last is not None and (cur[4] is None or last > cur[4]):
                 cur[4] = last
     return out
+
+
+# --------------------------------------------------------------------------------------------------------------------
+# Part 3b: the rows the coordination clusters and the Links tab need from each article's own file.
+
+
+def article_texts(session: Any, files: CorpusFiles, ids: list[int]) -> list[dict]:
+    """Each readable article's ``id``, ``title``, ``text`` (the stored content, decompressed as ``Article.get_content``
+    does), ``source_id``, ``url`` and ``published_at``, read in its own file (an article of a segment that cannot be read
+    is in none)."""
+    from sqlalchemy import select
+
+    from src.database.models import Article
+
+    t = Article.__table__
+
+    def fn(conn: Any, part_ids: list[int], _seg: int | None) -> list[dict]:
+        q = select(t.c.id, t.c.title, t.c.content, t.c.compressed_content, t.c.source_id, t.c.url,
+                   t.c.published_at).where(t.c.id.in_(part_ids))
+        return [dict(r._mapping) for r in conn.execute(q).fetchall()]
+
+    out: list[dict] = []
+    for rows in per_file(session, files, ids, fn):
+        for r in rows:
+            packed = r.pop("compressed_content", None)
+            if packed:
+                from src.utils.compression import database_compressor
+
+                r["text"] = database_compressor.decompress_text_from_storage(packed)
+            else:
+                r["text"] = r.get("content") or ""
+            r.pop("content", None)
+            out.append(r)
+    return out
+
+
+def article_source_ids(session: Any, files: CorpusFiles, ids: list[int]) -> dict[int, int | None]:
+    """``{article_id: source_id}`` for every readable article, read in its own file."""
+    from sqlalchemy import select
+
+    from src.database.models import Article
+
+    def fn(conn: Any, part_ids: list[int], _seg: int | None) -> list[tuple]:
+        return [tuple(r) for r in conn.execute(select(Article.id, Article.source_id).where(Article.id.in_(part_ids)))]
+
+    return {int(a): (int(s) if s is not None else None) for rows in per_file(session, files, ids, fn) for a, s in rows}

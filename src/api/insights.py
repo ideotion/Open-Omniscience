@@ -2432,14 +2432,16 @@ def insights_corpus_coordination(
 
     def _compute() -> dict:
         _capped: dict = {}  # R864, row 511
+        _files: list = []  # R826 stage 4f part 3b: each article's text is read in its own corpus file
         ids, total = _resolve_corpus(
             db, article_ids, capped=_capped, query=query, source=source, start_date=start_date,
             end_date=end_date, language=language, tags=tags, cap=cap,
             expand=expand, ui_lang=ui_lang, sense=sense,
-            literal_cap=-1 if literal_cap else None, adv=adv)
+            literal_cap=-1 if literal_cap else None, adv=adv, files_out=_files)
         resolved = len(ids)
         ids, not_yet = split_not_screened(db, ids)  # R830 group D: the figure leaves queued results out, says how many
-        res = q.corpus_coordination(db, article_ids=ids)
+        res = q.corpus_coordination(db, article_ids=ids, files=_files[0] if _files else None)
+        corpus_files_flags(_files, _capped)
         res["total_matched"] = total
         res.update(total_flags(_capped))  # R864, row 511: "At least N" past the candidate cap
         _xl = _cross_language_block(
@@ -2452,7 +2454,7 @@ def insights_corpus_coordination(
         res["not_counted_yet"] = not_yet
         return res
 
-    return _deadlined(db, key, _compute)
+    return _deadlined(db, key, _compute, segments_in_key=True)  # R826 stage 4f part 3b: read over every file
 
 
 def _annotate_windows(payload, tl: str | None, db: Session | None = None, country: str | None = None):
@@ -4808,20 +4810,34 @@ def insights_graph(
     everywhere" use of this same endpoint, which passes none of them)."""
     if article_ids or query or source or language or start_date or end_date or tags:
         _capped: dict = {}  # R864, row 511
+        _files: list = []  # R826 stage 4f part 3b: the map's keywords are counted in every corpus file
         ids, _total = _resolve_corpus(
             db, article_ids, capped=_capped, query=query, source=source, start_date=start_date,
             end_date=end_date, language=language, tags=tags, cap=cap,
             expand=expand, ui_lang=ui_lang, sense=sense,
-            literal_cap=-1 if literal_cap else None, adv=adv)
+            literal_cap=-1 if literal_cap else None, adv=adv, files_out=_files)
         ids, _not_yet = split_not_screened(db, ids)  # R830 group D: the mind map is a figure, queued results stay out
         # Cache by the exact id set so re-opening the same analysis mindmap is instant --
         # and by the label language, whose translations the nodes now carry (M7).
         _tl = _tlang(target_lang)
+        _f = _files[0] if _files else None
+
+        def _graph() -> dict:
+            out = rm.article_graph(db, article_ids=ids, target_lang=_tl, files=_f)
+            if _f is not None and _f.missed and isinstance(out, dict):
+                # a segment the keyword read could not reach: a lower bound, never cached (``_cached``)
+                out["segments_not_read"] = len(_f.missed)
+            return out
+
         graph = _deadlined(
-            db, _ckey("graph-articles", ids=",".join(map(str, ids)), tl=_tl),
-            lambda: rm.article_graph(db, article_ids=ids, target_lang=_tl),
+            db, _ckey("graph-articles", ids=",".join(map(str, ids)), tl=_tl), _graph,
             on_timeout=lambda exc: _graph_degraded(exc, level="article", n_articles=len(ids)),
+            segments_in_key=True,  # R826 stage 4f part 3b: read over every file
         )
+        # A segment the corpus resolution could not read (or a file left out of a query) says so too (a copy: shared cache).
+        _flags = {k: v for k, v in total_flags(_capped).items() if k in ("segments_not_read", "segments_not_covered")}
+        if _flags and isinstance(graph, dict):
+            graph = {**graph, **{k: max(int(v), int(graph.get(k, 0) or 0)) for k, v in _flags.items()}}
         # Say how many results the map left out, so a corpus still queued for screening does not
         # read as one with too few keywords (a copy: the cached graph is shared across callers).
         if _not_yet and isinstance(graph, dict):

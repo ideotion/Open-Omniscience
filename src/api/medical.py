@@ -187,18 +187,22 @@ def medical_corpus_papers(
     never listed and never called missing from PubMed (R750)."""
     from sqlalchemy import or_, select
 
-    from src.api.insights import _resolve_corpus, total_flags
+    from src.api.insights import _resolve_corpus, corpus_files_flags, total_flags
     from src.database.models import ArticleLink
     from src.medical import store as M
     from src.medical.fetch import _LINK_HINTS, GAP, cited_ids
     from src.versioned import store
 
     _capped: dict = {}  # R864, row 511
+    # R826 stage 4f part 3b: the corpus is resolved over every file; the links it reads are the shared file's for every
+    # article (``article_links`` is not a segment table), so nothing more is read per file.
+    _files: list = []
     ids, total = _resolve_corpus(
         db, article_ids, capped=_capped, query=query, source=source, start_date=start_date, end_date=end_date,
         language=language, tags=tags, cap=cap, expand=expand, ui_lang=ui_lang, sense=sense,
-        literal_cap=-1 if literal_cap else None, adv=adv,
+        literal_cap=-1 if literal_cap else None, adv=adv, files_out=_files,
     )
+    corpus_files_flags(_files, _capped)
     urls: dict[int, list[str]] = {}
     if ids:
         hint = or_(*[ArticleLink.url.ilike(h) for h in _LINK_HINTS])
