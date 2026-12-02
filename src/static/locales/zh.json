@@ -8974,7 +8974,7 @@
   "{n} notable places from OpenStreetMap": "来自 OpenStreetMap 的 {n} 个重要地点",
   "{n} objects": "对象：{n}",
   "{n} of an unknown total": "{n} / 总数未知",
-  "{n} of its files are not on this computer ({files}). A revision pin is set, so a download fetches only the pinned revision, but the server opens another revision: downloading again cannot complete it. Clear the pin, then download it again.": "它有 {n} 个文件不在这台电脑上（{files}）。已设置固定版本：下载只会获取固定的版本，但服务器打开的是另一个版本，因此重新下载无法补全它。请先取消固定，再重新下载。",
+  "{n} of its files are not on this computer ({files}). A revision pin is set (OO_MODEL_REVISION), and a download of the pinned revision cannot complete it. Remove that setting, restart the app, then download it again.": "它有 {n} 个文件不在这台电脑上（{files}）。已设置固定版本（OO_MODEL_REVISION），下载固定的版本无法补全它。请删除该设置，重启应用，然后重新下载。",
   "{n} of its files are not on this computer ({files}): a restore left them out or they are missing. Download it again to complete it.": "它有 {n} 个文件不在这台电脑上（{files}）：恢复时未放回或已缺失。请重新下载以补全。",
   "{n} of the {rows} sites in your list ({total} of them count as sources): enabled AND qualified — what collection actually reaches.": "您列表中 {rows} 个网站里的 {n} 个（其中 {total} 个计为来源）：已启用且已合格——采集实际覆盖的范围。",
   "{n} of the {rows} sites in your list ({total} of them count as sources): enabled but not qualified — awaiting a verdict, or judged and refused. Collection does not reach them.": "您列表中 {rows} 个网站里的 {n} 个（其中 {total} 个计为来源）：已启用但未合格——等待判定，或经判定被拒。采集不会覆盖它们。",

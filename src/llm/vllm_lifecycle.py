@@ -3818,9 +3818,16 @@ def model_cache_state(model: str) -> dict:
                 if lacking_head
                 else "and the cache does not say which revision the server opens (refs/main is missing)"
             )
+            from src.llm import weights_pin as _wp
+
+            way = (
+                "Remove that setting, restart the app, then download it again."
+                if _wp._HF_ENV in pin
+                else "This build pins that revision, so a download here cannot complete the model."
+            )
             why_and_way = (
                 f". A revision pin is set ({pin}), so a download fetches only that revision, {opens}, and a download "
-                "of the pinned revision cannot complete what is missing. Clear the pin, then download it again."
+                f"of the pinned revision cannot complete what is missing. {way}"
             )
         return {
             "cached": False,

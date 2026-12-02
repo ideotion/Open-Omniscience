@@ -2080,7 +2080,7 @@
         // the model, so the line says what will work instead of "download it again".
         const gapArgs = {n: m.incomplete_count || gap.length, files: gapNames};
         const gapText = m.pin_blocks_completion
-          ? _tf("{n} of its files are not on this computer ({files}). A revision pin is set, so a download fetches only the pinned revision, but the server opens another revision: downloading again cannot complete it. Clear the pin, then download it again.", gapArgs)
+          ? _tf("{n} of its files are not on this computer ({files}). A revision pin is set (OO_MODEL_REVISION), and a download of the pinned revision cannot complete it. Remove that setting, restart the app, then download it again.", gapArgs)
           : _tf("{n} of its files are not on this computer ({files}): a restore left them out or they are missing. Download it again to complete it.", gapArgs);
         const gapLine = gap.length
           ? ` <span class="pill warn">${esc(t("Incomplete"))}</span>` +
