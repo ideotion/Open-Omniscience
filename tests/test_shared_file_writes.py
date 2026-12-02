@@ -50,7 +50,7 @@ _ALLOWED: dict[str, tuple[int, str]] = {
     # exclusive create; placing without overwriting: it moves only after checking the name is free). file_lock has no
     # primitive that never overwrites, and the live folder is the person's, outside the data folder
     "src/backup/folder_backup.py": (3, "WAL"),
-    "src/backup/hf_layout.py": (1, "O"),  # row 612 record in the model cache, outside the data folder; a lock would leave a sidecar in the model folder
+    "src/backup/hf_layout.py": (2, "O"),  # row 612 record in the model cache, outside the data folder; a lock would leave a sidecar in the model folder (row 618: its rewrite after a download, the same record)
     "src/backup/import_queue.py": (2, "WAL"),
     "src/backup/import_reports.py": (4, "WAL"),
     "src/backup/merge.py": (3, "export"),
