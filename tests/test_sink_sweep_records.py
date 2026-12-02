@@ -124,6 +124,11 @@ NOT_RECORDS: dict[str, dict[str, int]] = {
     # R695: ``_deadline_stopped(exc)`` answers whether a caught error is a statement deadline's stop: an isinstance test, then the
     # driver text compared to the one fixed word ``interrupted``; it stores nothing and logs nothing, and the two callers only re-raise
     "src/analytics/watches.py": {"the caught exception 'exc' is used outside a scrubbing call": 4},
+    # R826 condition (1), PR #2554: ``segment_search._stopped_by(watch, exc)`` answers whether a segment read's error is the
+    # interrupt a stopped watch caused: the class NAME ``OperationalError`` (stdlib or SQLCipher's own), then the driver text
+    # compared to the one fixed word ``interrupt``; it stores nothing and logs nothing, and the caller only decides whether to
+    # move the segment view
+    "src/database/segment_search.py": {"the caught exception 'exc' is used outside a scrubbing call": 3},
     "src/analytics/rollup_serve.py": {"the caught exception 'exc' is used outside a scrubbing call": 1},  # ``_library_replaced(exc)`` walks the exception's ``__cause__``/``__context__`` chain for the generation guard's class; it reads no text, stores nothing and logs nothing
     # RobotsUnavailable's own ``cause`` word, not an exception; and ``_carries_airplane_refusal(exc)`` (R620), which walks the exception's
     # ``__cause__``/``__context__``/``args``/``MaxRetryError.reason`` links for the guard's class: it reads no text, stores nothing and logs
