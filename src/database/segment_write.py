@@ -87,6 +87,9 @@ _REGISTRY_LOCK = threading.RLock()
 #: The reservations a live :class:`BulkLoad` of this process holds (changed only under :data:`_REGISTRY_LOCK`): settling the
 #: registry leaves them alone, since a file with no identity yet is a load in progress, not a crash's leftover.
 _BULK_LOADING: set[int] = set()
+#: The reservation :func:`_start_segment` of this process holds between its commit and ``mark_open`` (changed only under
+#: :data:`_REGISTRY_LOCK`; row 409 condition (4)): named in the claim file and left alone by settling, as a bulk load's is.
+_STARTING: set[int] = set()
 #: Held across every statement this module runs on the SHARED connection. The writer, a bulk load and the registry steps can
 #: run on different threads over ONE ``shared_con``; without it one thread's BEGIN could meet another's open transaction on
 #: the same connection (refused, or worse, a statement committed inside someone else's transaction), and the reference
@@ -440,7 +443,7 @@ def _settle(shared_con: Any, key: str | None) -> list[Segment]:
     around the registry's own statements."""
     segs = _on_shared(registry, shared_con)
     by_name = {s.file_name: s for s in segs if s.file_name is not None}
-    own = frozenset(_BULK_LOADING)
+    own = frozenset(_BULK_LOADING | _STARTING)
     claimed: _Claims | None = None
     for s in segs:
         if s.implicit or s.state != "reserved" or s.seg_no in own:
@@ -491,6 +494,10 @@ _CLAIM_PROCESS = uuid.uuid4().hex
 _CLAIM_SUFFIX = ".claim"
 #: How long a claim file that cannot be read still holds every reservation: ``corpus_lease``'s figure for a lease (10 s).
 _UNREADABLE_CLAIM_S = 10.0
+#: The waits between tries of a claim file's write when it fails with ``PermissionError`` (Windows refuses a replace or a
+#: removal while another process has the file open, as another process's settle does in :func:`_read_claim`): five tries,
+#: 0.37 s of waiting at most.
+_CLAIM_RETRY_WAITS_S: tuple[float, ...] = (0.02, 0.05, 0.1, 0.2)
 #: True between a load's claim and its reservation's commit (changed only under :data:`_REGISTRY_LOCK`).
 _RESERVING: list[bool] = [False]
 
@@ -508,23 +515,35 @@ def _claims_folder() -> Any:
 
 
 def _write_claim() -> None:
-    """Write (or remove, when it holds nothing) this process's claim: the reservations its live bulk loads hold, and
-    whether one is being reserved now. The caller holds :data:`_REGISTRY_LOCK`. Raises when it cannot be written: a load
-    that other processes cannot see could be abandoned under it, so it is refused before anything is reserved."""
+    """Write (or remove, when it holds nothing) this process's claim: the reservations its live bulk loads and the segment
+    being started hold, and whether one is being reserved now. The caller holds :data:`_REGISTRY_LOCK`. Raises when it
+    cannot be written: a reservation that other processes cannot see could be abandoned under it, so it is refused before
+    anything is reserved."""
     from src.safety import process_owner
     from src.safety.file_lock import atomic_replace
 
     path = _claims_folder() / f"segment-load.{_CLAIM_PROCESS}{_CLAIM_SUFFIX}"
-    if not _BULK_LOADING and not _RESERVING[0]:
-        path.unlink(missing_ok=True)
+    if not _BULK_LOADING and not _STARTING and not _RESERVING[0]:
+        _retrying(path.unlink, missing_ok=True)
         return
     owner = process_owner.owner_record()
     if not owner:  # psutil failed: a claim nobody can ever judge dead would hold every settle until it is deleted by hand
-        raise SegmentError("this process could not be recorded, so no bulk load is started")
+        raise SegmentError("this process could not be recorded, so no segment is reserved")
     path.parent.mkdir(mode=0o700, exist_ok=True)
-    record = {**owner, "process": _CLAIM_PROCESS, "seg_nos": sorted(_BULK_LOADING),
+    record = {**owner, "process": _CLAIM_PROCESS, "seg_nos": sorted(_BULK_LOADING | _STARTING),
               "reserving": _RESERVING[0]}
-    atomic_replace(path, json.dumps(record), fsync=True)
+    _retrying(atomic_replace, path, json.dumps(record), fsync=True)
+
+
+def _retrying(fn: Any, *args: Any, **kwargs: Any) -> Any:
+    """``fn(*args, **kwargs)``, tried again after each wait of :data:`_CLAIM_RETRY_WAITS_S` while it raises
+    ``PermissionError``; the last try's error is raised."""
+    for wait in _CLAIM_RETRY_WAITS_S:
+        try:
+            return fn(*args, **kwargs)
+        except PermissionError:
+            time.sleep(wait)
+    return fn(*args, **kwargs)
 
 
 def _rewrite_claim() -> None:
@@ -540,7 +559,9 @@ def _rewrite_claim() -> None:
 def _claimed_elsewhere() -> _Claims:
     """Every OTHER process's live claim on this data folder. A claim whose owner is alive, or cannot be judged (another
     host on a shared drive, an unreadable record), holds its reservations; a dead owner's claim is a leftover and is
-    removed. A claim file that cannot be read at all holds every reservation (fail closed: the next settle tries again)."""
+    removed. A claim file that cannot be read at all holds every reservation (fail closed: the next settle tries again).
+    A claim kept because its owner cannot be judged is held until the operator deletes it (R489's stated limit, as a
+    corpus lease): one WARNING per claim file per process names the file and that rule (row 409 condition (4))."""
     from src.safety import process_owner
 
     seg_nos: set[int] = set()
@@ -561,12 +582,34 @@ def _claimed_elsewhere() -> _Claims:
             continue
         if rec.get("process") == _CLAIM_PROCESS:
             continue
-        if process_owner.record_state(rec, machine=process_owner.machine_tag()) == "dead":
+        state = process_owner.record_state(rec, machine=process_owner.machine_tag())
+        if state == "dead":
             f.unlink(missing_ok=True)
             continue
+        if state == "unknown":
+            _warn_kept_claim(f.name)
         seg_nos.update(int(n) for n in rec.get("seg_nos", ()) if isinstance(n, int) and not isinstance(n, bool))
         reserving = reserving or bool(rec.get("reserving"))
     return _Claims(frozenset(seg_nos), reserving)
+
+
+#: The claim file names already warned about in this process (:func:`_warn_kept_claim`).
+_WARNED_CLAIMS: set[str] = set()
+
+
+def _warn_kept_claim(name: str) -> None:
+    """Once per claim file name per process: the file is held because its owner cannot be judged. Names only the file
+    (a random hex) and the rule, never a host, pid or path."""
+    if name in _WARNED_CLAIMS:
+        return
+    _WARNED_CLAIMS.add(name)
+    _LOG.warning(
+        "segment claim leases/%s is kept: its owner cannot be checked from here (a server on another computer or in "
+        "another container using this data folder, another user's program, or this computer under an earlier name), so "
+        "it may still be in use. While this file exists it holds the segments it names, and if it marks a reservation in "
+        "progress it holds back the recovery of every reserved segment. Delete it only if that server is not running.",
+        name,
+    )
 
 
 def _older_than(f: Any, seconds: float) -> bool:
@@ -585,10 +628,31 @@ def _read_claim(f: Any) -> dict | None:
 
 
 def _start_segment(shared_con: Any, segs: list[Segment], key: str | None) -> None:
-    """Reserve, make and open the next segment (stage 1's three durable steps)."""
-    r = _on_shared(reserve_segment, shared_con, next_segment_size(segs))
-    create_segment(r, key=key)
-    _on_shared(mark_open, shared_con, r)
+    """Reserve, make and open the next segment (stage 1's three durable steps). The caller holds :data:`_REGISTRY_LOCK`.
+    Row 409 condition (4): the reservation is claimed as a bulk load's is (the claim on disk before the reservation
+    commits, naming it until ``mark_open``), so another process's settle never abandons it while its file is made. A
+    create that fails leaves the row reserved and unclaimed: the next settle abandons it."""
+    _RESERVING[0] = True
+    try:
+        _write_claim()
+        r = _on_shared(reserve_segment, shared_con, next_segment_size(segs))
+        _STARTING.add(r.seg_no)
+    except BaseException:
+        _RESERVING[0] = False
+        _rewrite_claim()
+        raise
+    _RESERVING[0] = False
+    try:
+        # Best effort: when this rewrite fails, the claim already on disk says ``reserving: true``, so every other
+        # process's settle leaves EVERY reserved row alone (this one included) until a later rewrite, here or in the
+        # ``finally``, or this process's end (its owner is then dead and the file is removed); this process's own settles
+        # skip it through ``_STARTING``. The row is never left unclaimed.
+        _rewrite_claim()
+        create_segment(r, key=key)
+        _on_shared(mark_open, shared_con, r)
+    finally:
+        _STARTING.discard(r.seg_no)
+        _rewrite_claim()
 
 
 def _open_segments(segs: list[Segment]) -> list[Segment]:
@@ -668,8 +732,8 @@ class BulkLoad:
     EVERY PROCESS (stage 4a). This process's settles leave the reservation alone through ``_BULK_LOADING``; every other
     process's through the load's claim file in the leases folder (``segment-load.<uuid hex>.claim``), written before the
     reservation commits and read by a settle after its registry read. A claim whose owner is dead is a leftover and is
-    removed. NOT covered: the writer's own reservation (``_start_segment``) holds no claim; stage 4's write-site wiring
-    claims it, or runs every settle in the writer's process, before any write path is turned on.
+    removed. The writer's own reservation (``_start_segment``) is claimed the same way while its file is made (row 409
+    condition (4), ``_STARTING``).
 
     Temporary storage is memory only (R825), and nothing is read from the file before the seal checks it, so no sync
     trigger of anyone else's can run: the schema the load writes under is the one this call made, on a file name this call
