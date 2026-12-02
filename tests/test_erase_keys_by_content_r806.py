@@ -48,7 +48,15 @@ def app_data(tmp_path, monkeypatch):
 
 
 def _erase(data_dir=None) -> dict:
-    return crypto_erase.quick_crypto_erase(confirm=True, data_dir=data_dir)
+    # Row 592: with no data_dir the erase names the store from the engine's DATABASE_URL, which is bound to the SUITE's own store at
+    # its first import; left alone, these erases destroyed the suite's database (unlinked on POSIX, page 1 left random on Windows,
+    # where every later test in the shard then failed). Point it at the store of the folder this test set up, as the app would.
+    import src.database.session as session
+
+    folder = Path(data_dir) if data_dir is not None else Path(os.environ["OO_DATA_DIR"])
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(session, "DATABASE_URL", f"sqlite:///{(folder / 'open_omniscience.db').as_posix()}")
+        return crypto_erase.quick_crypto_erase(confirm=True, data_dir=data_dir)
 
 
 # --- (5) the four cases the ruling names ---------------------------------------------------------------------------------------- #

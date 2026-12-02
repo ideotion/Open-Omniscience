@@ -2517,6 +2517,8 @@
       const tf = (window.OOI18N && OOI18N.tf)
         ? OOI18N.tf
         : ((x, v) => x.replace(/\{(\w+)\}/g, (m, k) => (v && v[k] != null) ? String(v[k]) : m));
+      // Row 619 (R907): a restore refused because another one into this data folder runs (src/backup/restore_claim.py BUSY).
+      if (s === "Another restore is running; wait for it to finish.") return t("Another restore is running; wait for it to finish.");
       const U = { B: 0, KB: 1, MB: 2, GB: 3, TB: 4 };
       const size = (n, u) => _sizeText(Number(n) * Math.pow(1024, U[u]), (i) => (i ? 1 : 0));
       // A path is Latin text inside what may be a right-to-left sentence.
@@ -3408,7 +3410,7 @@
         const r = await api(`/api/jobs/${encodeURIComponent(id)}/resume`, {method: "POST"});
         toast(r.detail ? t(r.detail) : t("Resumed."));
         _renderJobs();
-      } catch (e) { toast(e.message, "err"); }
+      } catch (e) { toast(ooServerText(e.message), "err"); }
     }
     // R772: the queue's resume button says, BEFORE the click, which transport it resumes over (the server's reading).
     function _resumeQueueLabel(t, transport) {

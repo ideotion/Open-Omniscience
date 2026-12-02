@@ -168,6 +168,10 @@ _CEILING: dict[str, int] = {
     "src/analytics/article_lang_map.py": 1,
     # 4 since 2026-11-25 (row 415): the source-coverage rollup's per-country mention count reads through KeywordMentionRead.
     "src/analytics/columnar.py": 4,
+    # R826 stage 4f part 3 (row 409): the analysis keyword totals read every file. The shared file reads the view; a SEGMENT
+    # file has no keyword_mentions_all view (the view is the shared file's seam, as segment_delete/segment_search below), so
+    # on a segment connection the same SELECT names the table. Read only, never a write (the import and the one use).
+    "src/analytics/corpus_files.py": 2,
     "src/analytics/keyword_fold.py": 17,
     # 22 since 2026-10-16: ``backfill_keyword_counters`` walks the keywords in id slices so the write gate is held for one slice and not for
     # the table, and each slice's GROUP BY filters the mentions by the slice's id range (two more references to the columns the existing

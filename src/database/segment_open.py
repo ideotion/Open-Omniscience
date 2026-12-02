@@ -1152,7 +1152,8 @@ def _take_name(r: Reservation) -> tuple[Path, Path, tuple[int, int], bool]:
         raise SegmentError("the shared file's encryption could not be read")
     path = folder / r.file_name
     try:
-        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0), 0o600)
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_BINARY", 0),
+                     0o600)
     except FileExistsError:
         raise SegmentError("a file already has this segment's name; it is never overwritten") from None
     try:
@@ -1360,11 +1361,13 @@ class SegmentSet:
         except SegmentUnavailable as exc:
             with self._lock:
                 self._unavailable[seg.seg_no] = exc.reason
+            bump_view()
             return
         except Exception as exc:  # noqa: BLE001 - one segment never stops the others
             log_failure(_LOG, "a corpus segment could not be opened", exc, level=logging.DEBUG)
             with self._lock:
                 self._unavailable[seg.seg_no] = "unreadable"
+            bump_view()
             return
         warm_up(con)
         with self._lock:
@@ -1372,6 +1375,7 @@ class SegmentSet:
                 con.close()
                 return
             self._cons[seg.seg_no] = con
+        bump_view()  # opened late: a lower bound memoised while it was opening is not kept for the memo's whole TTL
 
     def connection(self, seg_no: int):
         with self._lock:
@@ -1460,6 +1464,7 @@ class SegmentSet:
             con = self._cons.pop(seg_no, None)
             if con is not None:
                 con = self._retire_or_close(con)
+        bump_view()  # R826 condition (1): an answer that read this segment is not served for the set without it
         if con is not None:
             _close_quietly(con)
 
@@ -1542,11 +1547,48 @@ _CURRENT_LOCK = threading.Lock()
 #: Bumped by every :func:`close_all` (each disposal: lock, erase, restore): a set built from a registry read that a disposal
 #: overtook is closed, never installed.
 _EPOCH = 0
+#: R826 condition (1) (docket row 409, Plan's condition from #2514's Opus read): bumped whenever what this process can read
+#: of the segment files may have changed: a set installed, replaced or closed, a segment that could not be opened, one taken
+#: out of the set, one that opened late, a read that failed in one during a search fan-out. Every payload cached over every corpus file carries it in its key
+#: (``src.api.insights._segment_key``), so an exact answer computed before a segment became unreadable is never served after.
+#: A key, not a clear: a store racing the bump lands under the old key and is never read again. Any later path that changes
+#: which segments are readable here (the write wiring's rollover, a new file added to a live set) calls :func:`bump_view`.
+_VIEW = 0
+_VIEW_LOCK = threading.Lock()
+#: What the last registry read here found: segment files registered (True) or none (False). Only a registry read changes
+#: it, so while a set is closed and not yet opened again (a lock, a restore or encrypt, the reopen after them) "no set
+#: open" is never read as "a corpus without segments".
+_LAST_HAD_SEGMENTS = False
 #: True when the last start could not read the registry: health then says so, never "no segments".
 _REGISTRY_UNREAD = False
 
 #: What the status says when the registry could not be read: the number of segments is unknown, never 0 (R775).
 REGISTRY_UNREADABLE: dict[str, Any] = {"total": None, "opened": None, "opening": False, "unavailable": [], "registry": "unreadable"}
+
+
+def bump_view() -> None:
+    """Say that what this process can read of the segment files may have changed (:data:`_VIEW`)."""
+    global _VIEW
+    with _VIEW_LOCK:
+        _VIEW += 1
+
+
+def view() -> int:
+    """The current :data:`_VIEW`: equal at two reads only if no segment became unreadable and no set changed between them."""
+    with _VIEW_LOCK:
+        return _VIEW
+
+
+def segments_closed() -> bool:
+    """True when segment files may exist but no set is open here: the registry could not be read, the files are held
+    (:func:`exclusive_files`), or the last registry read found segments and no set is open now (closed by a lock, a
+    restore or encrypt, and not yet opened again). A cache key then says so (R826 condition (1)), so an answer stored for a
+    corpus without segments is never served in that window."""
+    with _CURRENT_LOCK:
+        if _CURRENT is not None:
+            return False
+        closed = _REGISTRY_UNREAD or _LAST_HAD_SEGMENTS
+    return closed or _FILES_LOCK.locked()
 
 
 def current_set() -> SegmentSet | None:
@@ -1571,7 +1613,7 @@ def start_background_open(shared_con_factory: Any = None) -> SegmentSet | None:
     """Read the registry from the shared file and open its segments in a background thread, replacing (and closing) any
     set opened before. With no segment file registered (every corpus today) nothing starts and None is returned.
     ``shared_con_factory`` returns a DB-API connection to the shared file (default: one from the app's pool)."""
-    global _CURRENT, _REGISTRY_UNREAD
+    global _CURRENT, _REGISTRY_UNREAD, _LAST_HAD_SEGMENTS
     if shared_con_factory is None and not _shared_is_sqlite():
         return None  # segments are SQLite files beside a SQLite corpus; another backend has none
     if _FILES_LOCK.locked():
@@ -1599,6 +1641,7 @@ def start_background_open(shared_con_factory: Any = None) -> SegmentSet | None:
                 old, _CURRENT, _REGISTRY_UNREAD = _CURRENT, None, True
             else:
                 old = None
+        bump_view()
         if old is not None:
             old.close()
         return None
@@ -1608,6 +1651,8 @@ def start_background_open(shared_con_factory: Any = None) -> SegmentSet | None:
             # A disposal ran while the registry was read: that registry may be the old store's, and the key may be gone.
             return None
         old, _CURRENT, _REGISTRY_UNREAD = _CURRENT, new, False
+        _LAST_HAD_SEGMENTS = new is not None
+    bump_view()
     if old is not None:
         old.close()
     if new is None:
@@ -1622,6 +1667,7 @@ def close_all() -> None:
     with _CURRENT_LOCK:
         old, _CURRENT, _REGISTRY_UNREAD = _CURRENT, None, False
         _EPOCH += 1
+    bump_view()
     with _RECOVERY_LOCK:
         _FAILED_RECOVERIES.clear()
     if old is not None:
@@ -1874,7 +1920,7 @@ def _take_rewrite_name(seg: Segment) -> tuple[Path, tuple[int, int]]:
     name = f"{seg.file_name}.rw-{secrets.token_hex(8)}"
     assert REWRITE_RE.match(name), name
     path = folder / name
-    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_BINARY", 0)
     fd = os.open(path, flags, 0o600)
     try:
         made = os.fstat(fd)

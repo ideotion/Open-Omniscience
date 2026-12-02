@@ -1493,6 +1493,26 @@ artifacts:
       - "GPU-mode start()/install() are unverified in any sandbox without a GPU (A12) -- the maintainer's GPU VM is the live-validation gate"
     last_verified: "2026-07-24"
 
+  - id: vllm-jinja2-floor
+    title: Jinja2 security floor in the vLLM venv (chat-template sandbox)
+    kind: runtime-coupling
+    description: >
+      Row 620. vLLM renders each model's chat template through Jinja's sandbox on every
+      chat request, and a template is data in the model's files (a restored backup's
+      included). The install job resolves jinja2>=JINJA2_FLOOR beside vllm==VERSION in
+      ONE resolve. Floor from the published advisories, read 2026-12-02 on osv.dev and
+      the GitLab advisory database: GHSA-cpwx-vrp4-4pq7 / CVE-2025-27516 (fixed in
+      3.1.6) and GHSA-q2x7-8rv6-6q7h / CVE-2024-56326 (fixed in 3.1.5).
+    upstream: https://osv.dev/vulnerability/GHSA-cpwx-vrp4-4pq7 (https://github.com/pallets/jinja/security/advisories)
+    check_upstream: "osv.dev query for PyPI jinja2 — raise the floor to the newest fixed version"
+    license: BSD-3-Clause
+    pin: {file: src/llm/vllm_lifecycle.py, const: JINJA2_FLOOR_AS_OF}
+    refresh: "re-read the Jinja2 advisories; raise JINJA2_FLOOR and bump JINJA2_FLOOR_AS_OF"
+    freshness: {max_age_months: 6}
+    couplings:
+      - "_VENV_FLOORS rides in both resolver argvs (uv and pip) before vllm=={version}"
+    last_verified: "2026-12-02"
+
   # --- CI / supply-chain pins (Dependabot territory; recorded so they are not forgotten) --
   - id: ci-action-and-tool-pins
     title: CI action SHAs + pinned QA tools

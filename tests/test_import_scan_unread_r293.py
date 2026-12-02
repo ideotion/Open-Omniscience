@@ -43,6 +43,10 @@ def _touch(p: Path, data: bytes = b"x") -> Path:
     return p
 
 
+# Row 621: the scan counts only a real dump name, so the wiki fixtures carry one.
+LOCKED = "frwiki-latest-pages-articles.xml.bz2"
+
+
 def _refuse_lstat(monkeypatch, *names: str, exc=PermissionError, code=errno.EACCES) -> None:
     real = os.lstat
 
@@ -57,9 +61,9 @@ def _refuse_lstat(monkeypatch, *names: str, exc=PermissionError, code=errno.EACC
 def test_a_file_it_may_not_stat_no_longer_fails_the_scan(tmp_path, monkeypatch):
     _touch(tmp_path / "volumes.json", b"{}")
     _touch(tmp_path / "vol-00000.ooenc")
-    _touch(tmp_path / "wiki_dumps" / "a.bz2", b"aaa")
-    _touch(tmp_path / "wiki_dumps" / "locked.bz2", b"bbbbbb")
-    _refuse_lstat(monkeypatch, "locked.bz2")
+    _touch(tmp_path / "wiki_dumps" / "enwiki-latest-pages-articles.xml.bz2", b"aaa")
+    _touch(tmp_path / "wiki_dumps" / LOCKED, b"bbbbbb")
+    _refuse_lstat(monkeypatch, LOCKED)
     f = scan_import_folder(tmp_path)["found"]
     assert f["corpus"][0]["volumes"] == 1  # the rest of the scan is still there
     wiki = f["blobs"]["wiki"]
@@ -124,23 +128,26 @@ def test_a_file_that_vanished_mid_scan_is_gone_not_unread(tmp_path, monkeypatch)
 
 def test_the_scan_counts_what_restore_restores(tmp_path):
     """Links (to a file and to a folder) and copies in progress: the scan's count equals restore's."""
+    # Row 621: a restore places only each category's own shapes, and a wiki dump has no subfolder, so the file below a
+    # folder is an Ollama manifest (``manifests/...`` may be deep) and the top-level one an Ollama blob.
     src = tmp_path / "backup"
-    _touch(src / "wiki_dumps" / "a.bz2", b"aa")
-    _touch(src / "wiki_dumps" / "sub" / "b.bz2", b"bbb")
-    _touch(src / "wiki_dumps" / "c.bz2.oopart", b"partial")
+    blob = "sha256-" + "a" * 64
+    _touch(src / "models" / "blobs" / blob, b"aa")
+    _touch(src / "models" / "manifests" / "registry" / "library" / "m" / "latest", b"bbb")
+    _touch(src / "models" / "blobs" / ("sha256-" + "c" * 64 + ".oopart"), b"partial")
     outside = _touch(tmp_path / "outside" / "secret.txt", b"s" * 50)
     try:
-        (src / "wiki_dumps" / "file-link").symlink_to(outside)
-        (src / "wiki_dumps" / "dir-link").symlink_to(outside.parent, target_is_directory=True)
+        (src / "models" / "file-link").symlink_to(outside)
+        (src / "models" / "dir-link").symlink_to(outside.parent, target_is_directory=True)
     except OSError:
         pytest.skip("symlinks not permitted here")
-    tot = _dir_totals(src / "wiki_dumps")
+    tot = _dir_totals(src / "models")
     assert tot == {"count": 2, "bytes": 5, "refused_links": 2}
     live = tmp_path / "live"
-    got = restore_folder_backup(src, categories=["wiki_dumps"], targets={"wiki_dumps": live})
+    got = restore_folder_backup(src, categories=["models"], targets={"models": live})
     assert got["restored"] == tot["count"]
     assert got["refused_symlinks"] == tot["refused_links"]
-    assert sorted(p.name for p in live.rglob("*") if p.is_file()) == ["a.bz2", "b.bz2"]
+    assert sorted(p.name for p in live.rglob("*") if p.is_file()) == ["latest", blob]
 
 
 def test_folders_the_scan_walk_could_not_enter_are_counted(tmp_path, monkeypatch):
@@ -161,7 +168,7 @@ def test_folders_the_scan_walk_could_not_enter_are_counted(tmp_path, monkeypatch
 
 
 def test_a_clean_folder_carries_none_of_the_new_fields(tmp_path):
-    _touch(tmp_path / "wiki_dumps" / "a.bz2")
+    _touch(tmp_path / "wiki_dumps" / "enwiki-latest-pages-articles.xml.bz2")
     _touch(tmp_path / "open-omniscience-1.oobackup", b"12345")
     f = scan_import_folder(tmp_path)["found"]
     # This hand-built folder has no manifest, so its file is counted as not listed (R780).

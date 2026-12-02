@@ -39,6 +39,13 @@ def _targets(tmp: Path) -> dict[str, Path]:
     return {c: tmp / "live" / c for c in ("wiki_dumps", "osm_regions", "models", "hf_models")}
 
 
+# Row 621: a restore places only each category's own file shapes, so the members carry real names.
+EN = "enwiki-latest-pages-articles.xml.bz2"
+A = "aawiki-latest-pages-articles.xml.bz2"
+B = "abwiki-latest-pages-articles.xml.bz2"
+BLOB = "sha256-" + "a" * 64
+
+
 def _files(d: Path) -> list[str]:
     return sorted(p.relative_to(d).as_posix() for p in d.rglob("*") if p.is_file()) if d.exists() else []
 
@@ -47,13 +54,13 @@ def _files(d: Path) -> list[str]:
 def test_a_category_folder_that_is_a_link_is_refused_never_followed(tmp_path):
     secret = _touch(tmp_path / "elsewhere" / "private.txt", b"not yours")
     backup = tmp_path / "backup"
-    _touch(backup / "osm_regions" / "kenya.osm.pbf", b"map")
+    _touch(backup / "osm_regions" / "kenya-latest.osm.pbf", b"map")
     backup.mkdir(exist_ok=True)
     os.symlink(secret.parent, backup / "wiki_dumps")
     tgt = _targets(tmp_path)
     res = restore_folder_backup(backup, targets=tgt)
     assert _files(tgt["wiki_dumps"]) == []  # nothing from the other place reached the live folder
-    assert _files(tgt["osm_regions"]) == ["kenya.osm.pbf"]  # the rest still restores
+    assert _files(tgt["osm_regions"]) == ["kenya-latest.osm.pbf"]  # the rest still restores
     assert res["refused_categories"] == ["wiki_dumps"] and res["incomplete"] is True
     assert secret.read_bytes() == b"not yours"
 
@@ -61,32 +68,32 @@ def test_a_category_folder_that_is_a_link_is_refused_never_followed(tmp_path):
 @_posix
 def test_the_backup_folder_the_person_picked_may_itself_be_a_link(tmp_path):
     real = tmp_path / "drive" / "backup"
-    _touch(real / "wiki_dumps" / "en.xml.bz2", b"dump")
+    _touch(real / "wiki_dumps" / EN, b"dump")
     picked = tmp_path / "shortcut"
     os.symlink(real, picked)
     tgt = _targets(tmp_path)
     res = restore_folder_backup(picked, targets=tgt)
     assert res["restored"] == 1 and res["refused_categories"] == [] and res["incomplete"] is False
-    assert _files(tgt["wiki_dumps"]) == ["en.xml.bz2"]
+    assert _files(tgt["wiki_dumps"]) == [EN]
 
 
 @_posix
 def test_a_folder_link_below_a_category_is_not_followed(tmp_path):
     _touch(tmp_path / "elsewhere" / "private.txt")
     backup = tmp_path / "backup"
-    _touch(backup / "models" / "blobs" / "sha256-a", b"a")
+    _touch(backup / "models" / "blobs" / BLOB, b"a")
     os.symlink(tmp_path / "elsewhere", backup / "models" / "sneaky")
     tgt = _targets(tmp_path)
     res = restore_folder_backup(backup, targets=tgt)
-    assert _files(tgt["models"]) == ["blobs/sha256-a"]
+    assert _files(tgt["models"]) == ["blobs/" + BLOB]
     assert res["refused_symlinks"] == 1
 
 
 @_posix
 def test_the_restore_never_writes_through_a_link_in_the_live_folder(tmp_path):
     backup = tmp_path / "backup"
-    _touch(backup / "osm_regions" / "africa" / "kenya.osm.pbf", b"map")
-    _touch(backup / "osm_regions" / "chad.osm.pbf", b"map2")
+    _touch(backup / "osm_regions" / "africa" / "kenya-latest.osm.pbf", b"map")
+    _touch(backup / "osm_regions" / "chad-latest.osm.pbf", b"map2")
     outside = tmp_path / "outside"
     outside.mkdir()
     tgt = _targets(tmp_path)
@@ -101,7 +108,7 @@ def test_the_restore_never_writes_through_a_link_in_the_live_folder(tmp_path):
 @_posix
 def test_a_live_folder_the_person_moved_with_a_link_still_receives_files(tmp_path):
     backup = tmp_path / "backup"
-    _touch(backup / "wiki_dumps" / "en.xml.bz2", b"dump")
+    _touch(backup / "wiki_dumps" / EN, b"dump")
     moved = tmp_path / "big-drive" / "wiki_dumps"
     moved.mkdir(parents=True)
     tgt = _targets(tmp_path)
@@ -109,7 +116,7 @@ def test_a_live_folder_the_person_moved_with_a_link_still_receives_files(tmp_pat
     os.symlink(moved, tgt["wiki_dumps"])
     res = restore_folder_backup(backup, targets=tgt)
     assert res["restored"] == 1 and res["refused_dest_links"] == 0
-    assert _files(moved) == ["en.xml.bz2"]
+    assert _files(moved) == [EN]
 
 
 @_posix
@@ -147,8 +154,8 @@ def test_a_member_swapped_after_its_check_is_refused_not_read(tmp_path):
 def test_a_member_link_alone_makes_the_restore_incomplete(tmp_path):
     _touch(tmp_path / "elsewhere" / "s.txt")
     backup = tmp_path / "backup"
-    _touch(backup / "wiki_dumps" / "en.xml.bz2", b"dump")
-    os.symlink(tmp_path / "elsewhere" / "s.txt", backup / "wiki_dumps" / "fr.xml.bz2")
+    _touch(backup / "wiki_dumps" / EN, b"dump")
+    os.symlink(tmp_path / "elsewhere" / "s.txt", backup / "wiki_dumps" / "frwiki-latest-pages-articles.xml.bz2")
     res = restore_folder_backup(backup, targets=_targets(tmp_path))
     assert res["restored"] == 1 and res["refused_symlinks"] == 1 and res["incomplete"] is True
 
@@ -158,11 +165,12 @@ def test_the_scan_and_the_restore_count_the_same_links(tmp_path):
     _touch(tmp_path / "elsewhere" / "x" / "1")
     _touch(tmp_path / "elsewhere" / "x" / "2")
     backup = tmp_path / "backup"
-    _touch(backup / "models" / "blobs" / "sha256-a")
+    _touch(backup / "models" / "blobs" / BLOB)
     os.symlink(tmp_path / "elsewhere" / "x", backup / "models" / "dirlink")
     os.symlink(tmp_path / "elsewhere" / "x" / "1", backup / "models" / "filelink")
-    (backup / "models" / "work.oopart").mkdir()
-    _touch(backup / "models" / "work.oopart" / "inside")
+    # Row 621: a models file below a folder is a manifest, so the plain folder named .oopart sits in manifests/
+    (backup / "models" / "manifests" / "work.oopart").mkdir(parents=True)
+    _touch(backup / "models" / "manifests" / "work.oopart" / "inside")
     scan = scan_import_folder(backup)["found"]["blobs"]["models"]
     res = restore_folder_backup(backup, targets=_targets(tmp_path))
     assert scan["count"] == res["restored"] == 2  # a plain folder named .oopart is entered by both
@@ -173,7 +181,7 @@ def test_the_scan_and_the_restore_count_the_same_links(tmp_path):
 def test_the_scan_lists_a_linked_category_with_its_reason_and_counts_nothing(tmp_path):
     _touch(tmp_path / "elsewhere" / "a.bz2", b"aaaa")
     backup = tmp_path / "backup"
-    _touch(backup / "osm_regions" / "kenya.osm.pbf")
+    _touch(backup / "osm_regions" / "kenya-latest.osm.pbf")
     os.symlink(tmp_path / "elsewhere", backup / "wiki_dumps")
     f = scan_import_folder(backup)["found"]
     assert f["blobs"]["wiki"] == {"count": 0, "bytes": 0, "linked": 1}
@@ -259,7 +267,7 @@ def test_a_category_folder_swapped_for_a_link_after_its_check_restores_nothing(t
 
     _touch(tmp_path / "elsewhere" / "private.txt", b"not yours")
     backup = tmp_path / "backup"
-    _touch(backup / "wiki_dumps" / "a.bz2", b"a")
+    _touch(backup / "wiki_dumps" / A, b"a")
     real = os.path.realpath
 
     def swapping(path, *a, **k):
@@ -281,15 +289,15 @@ def test_a_member_on_another_device_than_its_category_folder_is_refused(tmp_path
     from src.backup import folder_backup
 
     backup = tmp_path / "backup"
-    _touch(backup / "wiki_dumps" / "a.bz2", b"a")
-    _touch(backup / "wiki_dumps" / "b.bz2", b"b")
+    _touch(backup / "wiki_dumps" / A, b"a")
+    _touch(backup / "wiki_dumps" / B, b"b")
     real = folder_backup._category_members
 
     def elsewhere(cat_root, *a, **k):
         members, links = real(cat_root, *a, **k)
         out = []
         for p, st in members:
-            if p.name == "a.bz2":
+            if p.name == A:
                 fake = list(st)
                 fake[2] = st.st_dev + 1  # st_dev
                 st = os.stat_result(fake)
@@ -299,7 +307,7 @@ def test_a_member_on_another_device_than_its_category_folder_is_refused(tmp_path
     monkeypatch.setattr(folder_backup, "_category_members", elsewhere)
     tgt = _targets(tmp_path)
     res = restore_folder_backup(backup, targets=tgt)
-    assert _files(tgt["wiki_dumps"]) == ["b.bz2"] and res["refused_symlinks"] == 1 and res["incomplete"] is True
+    assert _files(tgt["wiki_dumps"]) == [B] and res["refused_symlinks"] == 1 and res["incomplete"] is True
 
 
 def _with_ino(st: os.stat_result, ino: int) -> os.stat_result:

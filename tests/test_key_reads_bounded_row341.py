@@ -121,6 +121,8 @@ def test_a_link_to_a_device_is_refused_without_reading_it(tmp_path):
     assert done.returncode == 0, done.stderr[-2000:]
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows refuses to replace a file another handle holds open, so this swap "
+                    "during a read cannot happen there")
 def test_a_key_replaced_and_scrubbed_while_it_is_read_is_read_again(tmp_path, monkeypatch):
     """A wrap in place replaces the key and overwrites the old file's bytes with zeros; a reader that had it open
     must see the old file has no name any more (nlink 0, taken AFTER the read) and read the new one."""
@@ -133,7 +135,7 @@ def test_a_key_replaced_and_scrubbed_while_it_is_read_is_read_again(tmp_path, mo
         if not swapped:
             swapped.append(1)
             old_size = os.lstat(key).st_size
-            h = os.open(key, os.O_RDWR)
+            h = os.open(key, os.O_RDWR | getattr(os, "O_BINARY", 0))
             try:
                 (tmp_path / "new").write_bytes(b"WRAPPED-KEY!!")
                 os.replace(tmp_path / "new", key)

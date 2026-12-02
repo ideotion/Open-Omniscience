@@ -11,8 +11,6 @@ windows so each test stays a few seconds.
 
 from __future__ import annotations
 
-import os
-import signal
 from datetime import UTC, datetime
 
 import pytest
@@ -139,7 +137,7 @@ def test_a_worker_killed_mid_drain_costs_speed_only(db, monkeypatch):
             procs = [p for pool in pools for p in (getattr(pool, "_processes", None) or {}).values() if p.is_alive()]
             if procs:
                 state["killed"] = procs[0].pid
-                os.kill(procs[0].pid, signal.SIGKILL)
+                procs[0].kill()  # SIGKILL on POSIX, TerminateProcess on Windows (which has no SIGKILL): no cleanup on either
         return real_index(session, art, **kw)
 
     monkeypatch.setattr(S, "index_article", _index)

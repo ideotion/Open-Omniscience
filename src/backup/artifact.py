@@ -27,6 +27,7 @@ encrypted backup). Stated here, not hidden.
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import io
 import json
@@ -197,6 +198,13 @@ class StagedArtifact:
     #: Row 432: the fixed words of a custody log refused for its schema when it was staged (it is then left out, as the
     #: merge leaves out one it refuses itself); ``None`` when there was none or it was kept.
     custody_refused: str | None = None
+    #: R873: a corpus segment member that could not be staged or failed its checksum, by member name, with a fixed
+    #: reason ("damaged"). Never a hash failure of the artifact: a segment is not a critical member, so the restore goes
+    #: on without it and names it with its article count (``segment_report``).
+    segment_problems: dict[str, str] = field(default_factory=dict)
+    #: R873: what became of each corpus segment the backup lists, filled when the staged corpus is prepared
+    #: (``segment_restore.fold_segments``); ``None`` for a backup without segment files.
+    segment_report: dict | None = None
 
     def member_paths(self, role: str, *, keep_links: bool = False) -> list[tuple[str, Path]]:
         """``(name, staged path)`` of each member of ``role``, its name spelled with "/" whatever build wrote it (:func:`member_name`).
@@ -287,9 +295,14 @@ def member_path(staging: Path, name: str) -> Path | None:
 
 def member_segment_is_safe(seg: str) -> bool:
     """False for a path segment Windows reads as a drive or a root ("C:", "C:x", "\\server"): ANY segment, not only the first, since a
-    drive-relative segment after the first one still moves a join onto that drive. A ":" elsewhere ("ab:c") is a plain name; NUL never is."""
+    drive-relative segment after the first one still moves a join onto that drive. NUL never is safe. On Windows, also false for every
+    segment Windows reads as something other than its plain name (row 601, :mod:`src.backup.windows_names`): a ":" anywhere ("b:s"
+    writes the stream "s" of file "b"), a reserved device name ("NUL", "con.txt"), a trailing dot or space, a character no Windows
+    name holds. Elsewhere those are plain names."""
+    from src.backup.windows_names import segment_unsafe_here
+
     w = PureWindowsPath(seg)
-    return "\0" not in seg and not w.drive and not w.root
+    return "\0" not in seg and not w.drive and not w.root and not segment_unsafe_here(seg)
 
 
 def key_passphrases_for(corpus_passphrase: str | None, backup_passphrase: str | None) -> tuple[str, ...]:
@@ -1069,6 +1082,8 @@ def _safe_extract(zf: zipfile.ZipFile, staging: Path) -> None:
     So each member and each level of its path is charged ``_ENTRY_OVERHEAD`` too, and the member
     count and path depth are capped. Together these keep a crafted or damaged backup from filling
     the data disk the live store writes to."""
+    from src.backup.windows_names import name_unsafe_here
+
     root = staging.resolve()
     infos = zf.infolist()
     if len(infos) > _MAX_MEMBERS:
@@ -1081,7 +1096,9 @@ def _safe_extract(zf: zipfile.ZipFile, staging: Path) -> None:
         if len(parts) > _MAX_DEPTH:
             raise ArtifactError(f"member path in artifact is {len(parts)} levels deep, more than any backup carries")
         needed += max(0, info.file_size) + _ENTRY_OVERHEAD * len(parts)
-        if Path(name).is_absolute() or ".." in parts:
+        if Path(name).is_absolute() or ".." in parts or name_unsafe_here(name):
+            # row 601: on Windows a ":" in ANY segment ("a/b:stream") writes an alternate data stream, a device name opens the
+            # device, a trailing dot or space lands on another name; resolve() and the containment check below see none of it
             raise ArtifactError(f"unsafe member path in artifact: {name!r}")
         target = (staging / name).resolve()
         # Containment must be checked with ``is_relative_to``, never a string prefix
@@ -1257,6 +1274,8 @@ def _finalize_staged(
     was_encrypted: bool,
     *,
     verified_absent: frozenset[str] = frozenset(),
+    reassembled: dict[str, tuple[str, int]] | None = None,
+    segments_allowed: bool = False,
 ) -> StagedArtifact:
     """Validate the manifest, verify its signature + member hashes, and build the
     StagedArtifact for an ALREADY-EXTRACTED oo-backup-2 staging dir. Shared by the
@@ -1266,7 +1285,14 @@ def _finalize_staged(
     checksum-verified and then removed or converted (an encrypted corpus/custody
     member becomes the plaintext copy the merge reads; keeping both would double
     the staging disk at corpus scale) — they are exempt from the missing/hash
-    check here, having passed the equivalent check upstream."""
+    check here, having passed the equivalent check upstream.
+
+    ``reassembled`` (the volume path) names every member the streamed reassembly hashed, with the digest and size it
+    found; the reassembly read an UNSIGNED index, so its word is held to the signed manifest here. Given, a
+    ``verified_absent`` member is exempt only when it was reassembled with the signed digest and size (a member the
+    index dropped or lost is never exempt), and a corpus segment member (R873) is not hashed a second time only when
+    the signed manifest lists it as a segment with that very digest and size. ``segments_allowed``: only a volume backup carries segment members;
+    any other artifact that lists one is refused, so a segment member is never left unchecked or unfolded."""
     envelope = _read_staged_manifest(staging)
     manifest = envelope.get("manifest") or {}
     schema = manifest.get("backup_schema")
@@ -1296,17 +1322,42 @@ def _finalize_staged(
         except (InvalidSignature, ValueError):
             signature_state = "bad-signature"
 
+    if not segments_allowed and (
+        "segments" in manifest or any(isinstance(m, dict) and m.get("role") == "corpus-segment" for m in manifest.get("members", []))
+    ):
+        raise ArtifactError("corpus segment members are only read from a volume backup; this artifact lists them")
+    from src.backup.segment_members import is_segment_member
+
+    checked = reassembled or {}
     hash_failures: list[str] = []
+    segment_problems: dict[str, str] = {}
     for m in manifest.get("members", []):
+        found = checked.get(m["name"])
+        agrees = found is not None and found[0] == m.get("sha256") and found[1] == m.get("bytes")
         if m["name"] in verified_absent:
-            continue  # checksum-verified during streamed reassembly, then converted
+            if reassembled is None or agrees:
+                continue  # checksum-verified during streamed reassembly, then converted
+            hash_failures.append(f"{m['name']}: not reassembled as the signed manifest lists it")
+            continue
+        if agrees and is_segment_member(m):
+            continue  # R873: hashed during the streamed reassembly, and the signed entry agrees
         p = member_path(staging, m["name"])
         if p is None:
             hash_failures.append(f"{m['name']}: unsafe member name")
-        elif not os.path.lexists(p):  # a link is never followed to decide this: a dangling one is "not a regular file"
-            hash_failures.append(f"{m['name']}: missing from archive")
-        elif (problem := _staged_member_problem(p, m)) is not None:
-            hash_failures.append(f"{m['name']}: {problem}")
+            continue
+        missing = not os.path.lexists(p)  # a link is never followed to decide this: a dangling one is "not a regular file"
+        problem = "missing from archive" if missing else _staged_member_problem(p, m)
+        if problem is None:
+            continue
+        if is_segment_member(m):
+            # R873: not a critical member. The signed manifest's role decides, never the volume index's: a corpus member
+            # relabelled there is still the corpus here. The file goes, so nothing reads a member that failed its check.
+            segment_problems[str(m["name"])] = "damaged"
+            if not missing:
+                with contextlib.suppress(OSError):
+                    p.unlink()
+            continue
+        hash_failures.append(f"{m['name']}: {problem}")
 
     custody = staging / _CUSTODY_DB
     return StagedArtifact(
@@ -1325,6 +1376,7 @@ def _finalize_staged(
         members=manifest.get("members", []),
         hash_failures=hash_failures,
         encrypted=was_encrypted,
+        segment_problems=segment_problems,
     )
 
 

@@ -91,6 +91,12 @@ NOT_RECORDS: dict[str, dict[str, int]] = {
     "src/database/segment_open.py": {"the caught exception 'exc' is used outside a scrubbing call": 20},
     # R871: the settle reads a refusal's fixed reason code (``SegmentUnavailable.reason``) to tell a passing one from a real one.
     "src/database/segment_write.py": {"the caught exception 'exc' is used outside a scrubbing call": 2},
+    # Row 535 (R873/R887): the restore's fold of a backup's segments reads only fixed fields of its refusals: a failed open's
+    # ``SegmentUnavailable.reason`` (one of ``segment_open.REASONS``) to decide whether another passphrase is worth a try and
+    # to say why a segment was not restored (shape-checked again by ``_reason``), the module's own ``_Refused.reason`` code, and
+    # the exception CLASS NAME (``IntegrityError``) to choose between the fixed codes "conflict" and "unreadable". The driver's
+    # words go only to ``log_failure`` (scrubbed, debug level); no path, key or message is kept in the report.
+    "src/backup/segment_restore.py": {"the caught exception 'exc' is used outside a scrubbing call": 5},
     # Stage 4b: a segment refusal (``SegmentUnavailable``, ``SourceDeleteRefused``, ``SourceDeletePending``) carries only a
     # segment number and one of ``segment_open.REASONS``; the delete path re-raises those two fields, the sources route puts
     # them in its 409 (the words are the UI's, x12), and the keyword prune keeps the number. No driver text, path or key.
@@ -118,6 +124,11 @@ NOT_RECORDS: dict[str, dict[str, int]] = {
     # R695: ``_deadline_stopped(exc)`` answers whether a caught error is a statement deadline's stop: an isinstance test, then the
     # driver text compared to the one fixed word ``interrupted``; it stores nothing and logs nothing, and the two callers only re-raise
     "src/analytics/watches.py": {"the caught exception 'exc' is used outside a scrubbing call": 4},
+    # R826 condition (1), PR #2554: ``segment_search._stopped_by(watch, exc)`` answers whether a segment read's error is the
+    # interrupt a stopped watch caused: the class NAME ``OperationalError`` (stdlib or SQLCipher's own), then the driver text
+    # compared to the one fixed word ``interrupt``; it stores nothing and logs nothing, and the caller only decides whether to
+    # move the segment view
+    "src/database/segment_search.py": {"the caught exception 'exc' is used outside a scrubbing call": 3},
     "src/analytics/rollup_serve.py": {"the caught exception 'exc' is used outside a scrubbing call": 1},  # ``_library_replaced(exc)`` walks the exception's ``__cause__``/``__context__`` chain for the generation guard's class; it reads no text, stores nothing and logs nothing
     # RobotsUnavailable's own ``cause`` word, not an exception; and ``_carries_airplane_refusal(exc)`` (R620), which walks the exception's
     # ``__cause__``/``__context__``/``args``/``MaxRetryError.reason`` links for the guard's class: it reads no text, stores nothing and logs
@@ -151,12 +162,13 @@ NOT_RECORDS: dict[str, dict[str, int]] = {
     "src/ingest/urllib3_log.py": {"sys.exc_info() reads the exception being handled": 3},
     "src/database/corpus_lease.py": {"the caught exception 'exc' is used outside a scrubbing call": 2},  # the lease-file warning names the exception CLASS only (type(exc).__name__), never its words
     "src/safety/file_lock.py": {"the caught exception 'fault' is used outside a scrubbing call": 4},  # reads the errno of an OSError to tell a busy lock from a filesystem that cannot lock, a filesystem with no fsync from a failed one, and a folder that cannot be flushed from a failed flush (twice: the test and the errno name in the skip reason); its words are not used
+    "src/backup/restore_claim.py": {"the caught exception 'fault' is used outside a scrubbing call": 1},  # row 619: hands the OSError to file_lock._contended, which reads its errno to tell another holder (busy) from a filesystem that cannot lock; its words are not used
     "src/scheduler/settings.py": {"getattr reaches key, a way round the scan of the log calls": 1},
     "src/scheduler/storage_guard.py": {"_LOG.warning is kept as a name, a log call the scan cannot read": 1,
                                        "_LOG.info is kept as a name, a log call the scan cannot read": 1},
     "src/wiki/lane_search.py": {"getattr reaches how, a way round the scan of the log calls": 1},
     "src/backup/runlog.py": {"getattr reaches attr, a way round the scan of the log calls": 1},
-    "src/backup/folder_backup.py": {"the caught exception 'exc' is used outside a scrubbing call": 1},  # R787: reads the errno of the OSError from placing one artifact member to tell a name this system cannot hold (refused, that member only) from any other failure (raised); its words are not used
+    "src/backup/folder_backup.py": {"the caught exception 'exc' is used outside a scrubbing call": 3},  # R787: reads the errno of the OSError from placing one artifact member to tell a name this system cannot hold (refused, that member only) from any other failure (raised); row 591 moves that read into ``_is_name_error`` (the call hands it the exception, and it reads the errno) and adds its Windows code (``getattr(exc, "winerror", None)``); its words are not used
     "src/backup/staged_key.py": {"the caught exception 'exc' is used outside a scrubbing call": 3},  # R829 A, row 432: ``_seal_refusal``, the lock probe of a failed seal (``_held_now``) and the first read of ``disarm_staged`` (a lock is IN_USE, not "no database") read only the SQLite result code, to pick one of the module's fixed sentences; the words are read, stored and logged nowhere
     "src/backup/own_net.py": {"the caught exception 'exc' is used outside a scrubbing call": 2},  # row 428 (R835 (b)): a failed delete of one safety copy (opening the data folder, the unlink) says why with the OSError's ``strerror`` only -- the C library's fixed text for its errno, which never holds the path (that is ``filename``, read nowhere) -- or its class name when there is none; Plan-approved string 17
     "src/database/drive_pin.py": {"the caught exception 'exc' is used outside a scrubbing call": 2},  # row 390: reads whether a SQLite or DuckDB error says the connection is ALREADY closed (nothing left to close or delete) rather than not knowing (pinned); its words are stored and logged nowhere

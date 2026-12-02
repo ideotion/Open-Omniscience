@@ -274,7 +274,7 @@ def file_lock(path: Path, *, shared: bool = False, create_folder: bool = True) -
         try:
             if create_folder:
                 path.parent.mkdir(parents=True, exist_ok=True)
-            fd = os.open(sidecar, os.O_RDWR | os.O_CREAT, 0o600)  # not inheritable (PEP 446)
+            fd = os.open(sidecar, os.O_RDWR | os.O_CREAT | getattr(os, "O_BINARY", 0), 0o600)  # not inheritable (PEP 446)
         except OSError as fault:
             held = Held(locked=False, reason=f"the lock file could not be opened ({type(fault).__name__})")
             _warn_unlocked(path, held.reason or "")

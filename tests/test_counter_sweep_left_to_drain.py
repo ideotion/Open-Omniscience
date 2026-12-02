@@ -137,12 +137,14 @@ def test_a_process_killed_after_the_skip_leaves_the_marker_and_the_next_start_sw
         "import os, signal\n"
         "from src.backup.merge import _leave_counters_to_drain\n"
         "assert _leave_counters_to_drain() is not None\n"
-        "os.kill(os.getpid(), signal.SIGKILL)\n"
+        # Windows has no SIGKILL: os.kill there calls TerminateProcess, which ends the process just as abruptly (exit code = the number)
+        "os.kill(os.getpid(), getattr(signal, 'SIGKILL', signal.SIGTERM))\n"
     )
     proc = subprocess.run(
         [sys.executable, "-c", code], cwd=ROOT, env=dict(os.environ), capture_output=True, timeout=300, check=False
     )
-    assert proc.returncode == -signal.SIGKILL, proc.stderr.decode(errors="replace")[-2000:]
+    killed = -signal.SIGKILL if hasattr(signal, "SIGKILL") else signal.SIGTERM
+    assert proc.returncode == killed, proc.stderr.decode(errors="replace")[-2000:]
     assert _marker_open(), "the kill came after the commit: the marker must survive it"
     assert _basis() == "estimated"
 

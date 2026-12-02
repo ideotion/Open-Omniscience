@@ -39,6 +39,8 @@ from tests.test_storage_events_runs import (
 
 ROOT = Path(__file__).resolve().parents[1]
 MARKER = "MARKER-folder-4711-correct-horse"
+#: Row 621: a wiki member name holds a lowercase code of 32 characters at most, so the canary inside it is this part.
+CANARY = MARKER.lower()[len("marker-folder-"):]
 
 
 @pytest.fixture()
@@ -59,9 +61,12 @@ def _write(path: Path, data: bytes) -> Path:
 
 def _items(root: Path) -> list[BackupItem]:
     return [
-        BackupItem("wiki_dumps", f"enwiki/{MARKER}-a.bz2", _write(root / "a.bz2", b"a" * 100), 100),
-        BackupItem("wiki_dumps", "enwiki/b.bz2", _write(root / "b.bz2", b"b" * 50), 50),
-        BackupItem("osm_regions", "europe.pbf", _write(root / "c.pbf", b"c" * 200), 200),
+        # Row 621: a restore places only real dump and region names; each wiki name still carries "enwiki", the
+        # needle the journal checks below are run with, and the first one the marker too.
+        BackupItem("wiki_dumps", f"{CANARY}-enwiki-latest-pages-articles.xml.bz2",
+                   _write(root / "a.bz2", b"a" * 100), 100),
+        BackupItem("wiki_dumps", "enwiki-latest-pages-articles-multistream.xml.bz2", _write(root / "b.bz2", b"b" * 50), 50),
+        BackupItem("osm_regions", "europe-latest.osm.pbf", _write(root / "c.pbf", b"c" * 200), 200),
     ]
 
 
@@ -86,7 +91,7 @@ def test_a_folder_backup_that_finishes_is_an_ok_export_via_folder_with_its_figur
     assert (event["files"], event["copied"], event["skipped"], event["bytes"]) == (3, 3, 0, 350)
     assert isinstance(event["dest_free_bytes"], int) and event["seconds"] >= 0
     assert "error" not in event
-    _nothing_secret_anywhere(journal, MARKER, str(drive), "enwiki")
+    _nothing_secret_anywhere(journal, MARKER, CANARY, str(drive), "enwiki")
 
 
 def test_a_folder_backup_is_written_open_with_the_free_bytes_of_its_destination_before_it_copies(journal, tmp_path, monkeypatch):
@@ -147,7 +152,7 @@ def test_a_failing_backup_leaves_the_class_and_none_of_the_words(journal, tmp_pa
     assert mgr.status()["state"] == "error"
     event = _only("run_export")
     assert (event["via"], event["outcome"], event["error"], event["open"]) == ("folder", "error", "OSError", False)
-    _nothing_secret_anywhere(journal, MARKER, str(tmp_path), "no space left")
+    _nothing_secret_anywhere(journal, MARKER, CANARY, str(tmp_path), "no space left")
 
 
 def test_a_folder_restore_that_finishes_is_an_ok_import_via_folder_and_reads_no_free_space(journal, tmp_path):
@@ -162,7 +167,7 @@ def test_a_folder_restore_that_finishes_is_an_ok_import_via_folder_and_reads_no_
     assert (event["via"], event["outcome"], event["open"]) == ("folder", "ok", False)
     assert event["restored"] == 3 and event["skipped"] == 0
     assert "data_free_bytes" not in event and "dest_free_bytes" not in event, "the files go to the live folders of each category"
-    _nothing_secret_anywhere(journal, MARKER, str(lw), "enwiki")
+    _nothing_secret_anywhere(journal, MARKER, CANARY, str(lw), "enwiki")
 
 
 @pytest.mark.parametrize(("cancel", "outcome"), [(False, "paused"), (True, "cancelled")])
@@ -185,7 +190,7 @@ def test_a_failing_restore_leaves_the_class_and_none_of_the_words(journal, tmp_p
         mgr._run_restore(tmp_path, [], ["wiki_dumps"])
     event = _only("run_import")
     assert (event["via"], event["outcome"], event["error"], event["open"]) == ("folder", "error", "PermissionError", False)
-    _nothing_secret_anywhere(journal, MARKER, str(tmp_path))
+    _nothing_secret_anywhere(journal, MARKER, CANARY, str(tmp_path))
 
 
 def test_a_folder_verify_that_finishes_is_an_ok_verify_via_folder_with_what_it_checked(journal, tmp_path):
@@ -203,7 +208,7 @@ def test_a_folder_verify_that_finishes_is_an_ok_verify_via_folder_with_what_it_c
 def test_a_verify_that_finds_a_changed_file_is_still_an_ok_run_with_the_mismatch_counted_and_the_set_marked_not_ok(journal, tmp_path):
     backup = tmp_path / "drive"
     fb.write_folder_backup(backup, _items(tmp_path / "src"))
-    (backup / "osm_regions" / "europe.pbf").write_bytes(b"x")  # a file whose size no longer matches the manifest
+    (backup / "osm_regions" / "europe-latest.osm.pbf").write_bytes(b"x")  # a file whose size no longer matches the manifest
     mgr = FolderBackupManager()
     mgr.start(str(backup), [], mode="verify")
     _join(mgr)
@@ -253,7 +258,7 @@ def test_a_failing_verify_leaves_the_class_and_none_of_the_words(journal, tmp_pa
         mgr._run_verify(tmp_path, [], [])
     event = _only("run_verify")
     assert (event["via"], event["outcome"], event["error"], event["open"]) == ("folder", "error", "ValueError", False)
-    _nothing_secret_anywhere(journal, MARKER, str(tmp_path), "manifest of")
+    _nothing_secret_anywhere(journal, MARKER, CANARY, str(tmp_path), "manifest of")
 
 
 @pytest.mark.parametrize("worker", ["_run_backup", "_run_restore", "_run_verify"])
@@ -284,7 +289,7 @@ def test_a_backup_without_room_is_a_refusal_with_its_sentence_and_no_number_of_t
     event = _only("run_export")
     assert (event["outcome"], event["ran"], event["via"]) == ("refused", False, "folder")
     assert event["reason"] == se.RUN_REFUSALS["no-space"] and "open" not in event
-    _nothing_secret_anywhere(journal, MARKER, str(tmp_path))
+    _nothing_secret_anywhere(journal, MARKER, CANARY, str(tmp_path))
 
 
 @pytest.mark.parametrize("kind", ["missing-parent", "empty", "a-file"])
@@ -300,7 +305,7 @@ def test_a_destination_that_cannot_be_used_is_a_refusal_with_the_class_and_not_t
     event = _only("run_export")
     assert (event["outcome"], event["ran"], event["via"], event["error"]) == ("refused", False, "folder", "ValueError")
     assert event["reason"] == se.RUN_REFUSALS["destination-unusable"]
-    _nothing_secret_anywhere(journal, MARKER, str(tmp_path))
+    _nothing_secret_anywhere(journal, MARKER, CANARY, str(tmp_path))
 
 
 @pytest.mark.parametrize(("mode", "kind"), [("restore", "run_import"), ("verify", "run_verify")])
@@ -311,7 +316,7 @@ def test_a_source_that_is_not_a_folder_is_a_refusal_for_a_restore_and_for_a_veri
     event = _only(kind)
     assert (event["outcome"], event["ran"], event["via"]) == ("refused", False, "folder")
     assert event["reason"] == se.RUN_REFUSALS["not-a-folder"]
-    _nothing_secret_anywhere(journal, MARKER, str(tmp_path))
+    _nothing_secret_anywhere(journal, MARKER, CANARY, str(tmp_path))
 
 
 def test_a_start_while_a_job_runs_is_a_refusal_of_the_kind_that_asked_and_the_run_in_flight_still_ends_ok(journal, tmp_path, monkeypatch):
@@ -380,8 +385,9 @@ def test_every_refusing_raise_of_the_start_follows_its_record_and_only_the_unkno
                     without += 1
                     text = ast.unparse(stmt)
                     assert "unknown folder-backup mode" in text, f"{fn.name}:{stmt.lineno}: a raise with no record before it: {text}"
-    # R712 (Plan's ruling): the large-data restore's refusal while a backup export runs is the fifth, recorded.
-    assert (with_record, without) == (5, 1)
+    # R712 (Plan's ruling): the large-data restore's refusal while a backup export runs is the fifth, recorded; row 619's refusal
+    # while another restore holds the claim (R907) is the sixth.
+    assert (with_record, without) == (6, 1)
 
 
 @pytest.mark.parametrize("name", ["_run_backup", "_run_restore", "_run_verify"])
@@ -409,7 +415,7 @@ def test_the_manager_records_into_the_journal_this_module_reads_and_every_run_is
         for n in ast.walk(tree)
         if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr in {"run_started", "run_refused"}
     ]
-    assert len(started) == 3 + 4  # R712: the export-running refusal of a large-data restore
+    assert len(started) == 3 + 5  # R712: the export-running refusal of a large-data restore; row 619: the restore-running one
     for call in started:
         via = [kw for kw in call.keywords if kw.arg == "via"]
         assert len(via) == 1 and isinstance(via[0].value, ast.Constant) and via[0].value.value == "folder", call.lineno
@@ -472,7 +478,7 @@ def test_a_failure_of_the_copy_after_an_unexaminable_probe_is_an_error_state_wit
     assert mgr.status()["state"] == "error"
     event = _only("run_export")
     assert (event["outcome"], event["error"], event["open"]) == ("error", "OSError", False)
-    _nothing_secret_anywhere(journal, MARKER, "UNREADABLE")
+    _nothing_secret_anywhere(journal, MARKER, CANARY, "UNREADABLE")
 
 
 @pytest.mark.parametrize(("mode", "kind", "method"), [("backup", "run_export", "exists"), ("restore", "run_import", "is_dir"), ("verify", "run_verify", "is_dir")])
@@ -485,7 +491,7 @@ def test_a_folder_start_whose_path_the_system_cannot_examine_is_a_refusal_and_ra
     assert (event["outcome"], event["ran"], event["via"], event["error"]) == ("refused", False, "folder", "OSError")
     assert event["reason"] == se.RUN_REFUSALS["path-unreadable"]
     assert mgr.status()["state"] != "running", "the refusal left the manager idle"
-    _nothing_secret_anywhere(journal, MARKER, "UNREADABLE", str(tmp_path))
+    _nothing_secret_anywhere(journal, MARKER, CANARY, "UNREADABLE", str(tmp_path))
 
 
 def test_a_listing_of_the_sources_that_fails_is_a_refusal_too(journal, tmp_path, monkeypatch):
@@ -498,7 +504,7 @@ def test_a_listing_of_the_sources_that_fails_is_a_refusal_too(journal, tmp_path,
         mgr.start(str(tmp_path / "drive"), ["wiki_dumps"])
     event = _only("run_export")
     assert (event["outcome"], event["error"], event["reason"]) == ("refused", "PermissionError", se.RUN_REFUSALS["path-unreadable"])
-    _nothing_secret_anywhere(journal, MARKER, str(tmp_path))
+    _nothing_secret_anywhere(journal, MARKER, CANARY, str(tmp_path))
 
 
 def test_free_space_that_cannot_be_read_is_not_recorded_as_a_shortage(journal, tmp_path, monkeypatch):

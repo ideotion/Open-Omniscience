@@ -25,7 +25,20 @@ from tests.test_analysis_total_cap_row511 import _TOTAL_ROUTES, CAP, client  # n
 
 
 def _two_segments(monkeypatch):
-    monkeypatch.setattr(segsearch, "active", lambda: SimpleNamespace(segments=[object(), object()]))
+    # Ranges no test id reaches; a read still main-only (the synthesis) names them as files left out.
+    segs = [SimpleNamespace(seg_no=n, id_lo=10**9 * n, id_hi=10**9 * n + 9, generation=1) for n in (1, 2)]
+    monkeypatch.setattr(segsearch, "active", lambda: SimpleNamespace(segments=segs))
+
+
+# R826 stage 4f parts 3 and 3b: every analysis route reads every corpus file now (tests/test_segment_insights_4f.py,
+# tests/test_segment_analysis_4f3b.py), so none is left reading the main file alone; the synthesis below still does. A new route on this list reads every file too, or is listed apart.
+_EVERY_FILE = {"/api/insights/corpus-keywords", "/api/insights/corpus-www", "/api/insights/corpus-sentiment",
+               "/api/insights/corpus-sources", "/api/insights/corpus-source-language-facets",
+               "/api/insights/corpus-coordination", "/api/links/corpus", "/api/medical/corpus-papers"}
+
+
+def test_every_analysis_route_reads_every_file():
+    assert {r for r, _k in _TOTAL_ROUTES} == _EVERY_FILE
 
 
 # --- total_flags -------------------------------------------------------------------------------------------------------
@@ -46,22 +59,6 @@ def test_total_flags_with_segment_files_left_out_is_a_lower_bound_without_a_cap(
 
 
 # --- the analysis routes ------------------------------------------------------------------------------------------------
-
-
-@pytest.mark.parametrize(("route", "key"), _TOTAL_ROUTES)
-def test_a_query_set_while_segment_files_exist_is_a_lower_bound(client, monkeypatch, route, key):  # noqa: F811
-    _two_segments(monkeypatch)
-    d = client.get(route, params={"query": "exact"}).json()
-    assert d[key] == CAP
-    assert d["total_exact"] is False and d["segments_not_covered"] == 2 and "candidate_cap" not in d
-
-
-@pytest.mark.parametrize(("route", "key"), _TOTAL_ROUTES)
-def test_a_memoised_id_resolution_still_names_segment_files_registered_after_it(client, monkeypatch, route, key):  # noqa: F811
-    assert client.get(route, params={"query": "exact"}).json()["total_exact"] is True
-    _two_segments(monkeypatch)
-    d = client.get(route, params={"query": "exact"}).json()
-    assert d["total_exact"] is False and d["segments_not_covered"] == 2
 
 
 @pytest.mark.parametrize(("route", "key"), _TOTAL_ROUTES)

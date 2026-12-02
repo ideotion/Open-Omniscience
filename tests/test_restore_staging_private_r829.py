@@ -215,6 +215,15 @@ def test_an_uploaded_artifact_stages_owner_only(tmp_path, permissive_umask, monk
     assert "problem" not in seen, seen.get("problem")
 
 
+# Windows cannot set a link's own times (os.utime has no follow_symlinks there). Where it cannot, the cutoff is moved instead,
+# so every entry reads as old enough to sweep, which is what the aged link stands for on POSIX.
+_LINK_TIMES = os.utime in os.supports_follow_symlinks
+
+
+def _sweep_all_old(root):
+    return sb.sweep_stale_backup_temps(root) if _LINK_TIMES else sb.sweep_stale_backup_temps(root, max_age_hours=-1)
+
+
 def test_the_sweep_never_follows_or_removes_a_link_named_like_a_staging(tmp_path):
     target = tmp_path / "elsewhere"
     target.mkdir()
@@ -225,10 +234,11 @@ def test_the_sweep_never_follows_or_removes_a_link_named_like_a_staging(tmp_path
         link.symlink_to(target, target_is_directory=True)
     except (OSError, NotImplementedError):
         pytest.skip("cannot make a symbolic link here")
-    os.utime(link, (old, old), follow_symlinks=False)
+    if _LINK_TIMES:
+        os.utime(link, (old, old), follow_symlinks=False)
     os.utime(target / "precious.txt", (old, old))
     os.utime(target, (old, old))
-    assert sb.sweep_stale_backup_temps(tmp_path) == 0
+    assert _sweep_all_old(tmp_path) == 0
     assert link.is_symlink() and (target / "precious.txt").read_text(encoding="utf-8") == "keep"
 
 
@@ -267,8 +277,9 @@ def test_the_sweep_does_not_enter_a_link_inside_our_own_staging(tmp_path):
     (d / "corpus.db").write_bytes(b"x")
     for p in (d / "corpus.db", d):
         os.utime(p, (0, 0))
-    os.utime(d / "inner", (0, 0), follow_symlinks=False)
-    assert sb.sweep_stale_backup_temps(tmp_path) == 1
+    if _LINK_TIMES:
+        os.utime(d / "inner", (0, 0), follow_symlinks=False)
+    assert _sweep_all_old(tmp_path) == 1
     assert not d.exists()
     assert (target / "precious.txt").read_text(encoding="utf-8") == "keep"
 

@@ -356,12 +356,16 @@ def _wiki_group(
     content_total = 0
     if window:
         wiki_set: set[int] = set()
-        for i in range(0, len(window), 900):
+        # Row 584: the Wikipedia-edition source ids first (the small sources table), then the window filtered on
+        # ``source_id`` and ``id`` together, which idx_article_source_id answers on its own (covering): the join this
+        # replaces looked each hit up in the articles table by rowid, reading up to 2,000 whole article rows. Same
+        # predicate, same set: a NULL source_id or domain matches neither form, and no wiki source means no wiki hit.
+        wiki_sources = [sid for (sid,) in db.query(Source.id).filter(Source.domain.like(_WIKI_DOMAIN_LIKE)).all()]
+        for i in range(0, len(window) if wiki_sources else 0, 900):
             chunk = window[i : i + 900]
             for (aid,) in (
                 db.query(Article.id)
-                .join(Source, Article.source_id == Source.id)
-                .filter(Article.id.in_(chunk), Source.domain.like(_WIKI_DOMAIN_LIKE))
+                .filter(Article.source_id.in_(wiki_sources), Article.id.in_(chunk))
                 .all()
             ):
                 wiki_set.add(aid)

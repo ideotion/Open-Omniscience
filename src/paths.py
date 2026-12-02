@@ -176,7 +176,10 @@ def sqlite_target(name: str) -> str | None:
     if rest.startswith("//"):
         authority, _, tail = rest[2:].partition("/")
         rest = "/" + tail if authority in ("", "localhost") else rest
-    return unquote(rest)
+    rest = unquote(rest)
+    if os.name == "nt" and len(rest) > 2 and rest[0] == "/" and rest[1].isalpha() and rest[2] == ":":
+        rest = rest[1:]  # SQLite on Windows drops the "/" before a drive letter: "/C:/x.db" opens C:/x.db (row 593)
+    return rest
 
 
 def _erase_audit(event: str, args: tuple) -> None:

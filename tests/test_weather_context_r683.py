@@ -175,7 +175,9 @@ def test_a_panic_wipe_leaves_nothing_of_the_weather_slices(data_dir):
         clear_kill_switch()
     # (Clearing the switch afterwards may write its own state file back into the folder; that is not ours.)
     assert not (data_dir / "open_omniscience.db").exists(), "the store holding every slice is gone"
-    assert not list(Path(data_dir.parent).glob("**/" + openmeteo.LEGACY_CACHE_DIR))
+    # Under its own folder only: the parent is the worker's shared base folder under xdist, where another test's own data folder
+    # (tests/test_erase_shaped_folders_row378.py makes a weather_context in its tmp folder) is not this wipe's to remove.
+    assert not list(Path(data_dir).glob("**/" + openmeteo.LEGACY_CACHE_DIR))
 
 
 # --- the route ------------------------------------------------------------------------------ #

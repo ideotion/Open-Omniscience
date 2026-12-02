@@ -68,6 +68,14 @@ _LOG = logging.getLogger(__name__)
 # platform_support() below, added the same day this was caught).
 VLLM_VERIFIED_VERSION = "0.26.0"
 VLLM_VERIFIED_AS_OF = "2026-07-25"
+#: Row 620: the lowest Jinja2 the vLLM venv may resolve. vLLM renders a model's chat template (data in the model's own files,
+#: a restored backup's included) through Jinja's sandbox on every chat request, and the sandbox's known escapes are fixed only
+#: from here: GHSA-cpwx-vrp4-4pq7 / CVE-2025-27516 (``|attr`` reaching ``str.format``, fixed in 3.1.6) and
+#: GHSA-q2x7-8rv6-6q7h / CVE-2024-56326 (indirect ``str.format`` calls, fixed in 3.1.5). Read 2026-12-02 from osv.dev and the
+#: GitLab advisory database; nothing later than 3.1.6 was listed. Installed beside vLLM in the same resolve, never a second step.
+JINJA2_FLOOR = "3.1.6"
+JINJA2_FLOOR_AS_OF = "2026-12-02"
+_VENV_FLOORS: tuple[str, ...] = (f"jinja2>={JINJA2_FLOOR}",)
 
 DEFAULT_HOST = "127.0.0.1"
 
@@ -3697,8 +3705,11 @@ def model_cache_state(model: str) -> dict:
     if (legacy := legacy_hf_home()) is not None:
         candidates.append(("legacy", legacy / "hub" / repo))
 
+    from src.backup.hf_layout import hf_record_gaps, hf_revision_gaps
+
     unreadable = False
     partial: tuple[str, Path] | None = None
+    lacking: tuple[str, Path, list[dict]] | None = None  # row 612: a config, but files it needs are not there
     for where, root in candidates:
         snaps = root / "snapshots"
         try:
@@ -3706,15 +3717,39 @@ def model_cache_state(model: str) -> dict:
             # is_file() FOLLOWS symlinks, and a snapshot entry is a symlink into blobs/ --
             # so an aborted fetch that left the link but not the blob reads as absent here,
             # which is what we want.
-            loadable = any(
-                any((rev / name).is_file() for name in _LOADER_CONFIG_FILES) for rev in revisions
-            )
+            with_config = [rev for rev in revisions if any((rev / name).is_file() for name in _LOADER_CONFIG_FILES)]
+            # Row 612 (R903(2)): a model is loadable only when nothing it needs is missing. Two sources: the restore's
+            # record in the model's folder, read for the WHOLE model (any listed file not on the disk, whatever its
+            # revision -- a config the restore left out takes its revision out of ``with_config``, so a per-revision
+            # look would never see it), and the shards a revision's own index names. A model with any gap is never
+            # called cached or ready; it reads as incomplete, with the files and why. For the index, the revision
+            # judged is the one refs/main names when it is on the disk (what the loader opens); without that, EVERY
+            # revision counts, so a complete older revision never hides a newer one with a shard missing.
+            record_gaps = hf_record_gaps(root)
+            judged = with_config
+            main_ref = root / "refs" / "main"
+            try:
+                head = main_ref.read_text(encoding="ascii").strip() if main_ref.is_file() else ""
+            except (OSError, UnicodeDecodeError):
+                head = ""
+            if head and any(rev.name == head for rev in with_config):
+                judged = [rev for rev in with_config if rev.name == head]
+            gaps = {rev: hf_revision_gaps(root, rev) for rev in judged}
+            loadable = bool(with_config) and not record_gaps and all(not g for g in gaps.values())
             populated = any(any(rev.iterdir()) for rev in revisions)
         except OSError:
             unreadable = True
             continue
         if not loadable:
-            if populated and partial is None:
+            if (with_config or record_gaps) and lacking is None:
+                merged: dict[tuple[str, str], dict] = {(g["file"], g["why"]): g for g in record_gaps}
+                for gap in gaps.values():
+                    for g in gap:
+                        merged.setdefault((g["file"], g["why"]), g)
+                lacking = (where, root, list(merged.values()))
+                if where == "app":
+                    break  # where the server looks is incomplete: a complete legacy copy must not be offered over it
+            elif populated and partial is None:
                 partial = (where, root)
             continue
         try:
@@ -3737,6 +3772,30 @@ def model_cache_state(model: str) -> dict:
             # everyone who downloaded before pinning, which is the recorded hazard of
             # letting a new floor override a value the field has already served.
             **_cached_revision_facts(model, revisions),
+        }
+
+    if lacking is not None:
+        where, root, gap = lacking
+        try:
+            size = sum(f.stat().st_size for f in root.rglob("*") if f.is_file())
+        except OSError:
+            size = None
+        shown = ", ".join(g["file"] for g in gap[:5]) + (f" and {len(gap) - 5} more" if len(gap) > 5 else "")
+        total = len(gap)
+        return {
+            "cached": False,
+            "path": str(root),
+            "bytes": size,
+            "location": where,
+            "expected": str(expected),
+            "incomplete": (
+                f"the model is on the disk but {total} of its files are not ({shown}): a restore left them out or "
+                "they are missing. Download it again to complete it."
+            ),
+            # Row 612: the same fact for the page to say in the reader's language, file by file with its reason code
+            # (the first 50; ``incomplete_count`` is the whole number).
+            "incomplete_files": gap[:50],
+            "incomplete_count": total,
         }
 
     if partial is not None:
@@ -3862,6 +3921,14 @@ def run_model_download_job(
     # Nothing is deleted: the refusal is about trust, and destroying several GB the
     # operator may want to inspect would be a second harm.
     integrity = _pin.check_downloaded_revision(model, path)
+    # Row 612: the hub has just laid the model down, so what a restore recorded as missing is no longer the answer;
+    # the check below reads the disk again (a shard the index names and the hub did not send still shows).
+    try:
+        from src.backup.hf_layout import hf_clear_record
+
+        hf_clear_record(Path(path).parent.parent)
+    except Exception as exc:  # noqa: BLE001 - the model is downloaded either way; the check below says what it sees
+        log_failure(_LOG, "model cache record: not cleared after the download", exc, level=logging.WARNING)
     return {
         "downloaded": True,
         "state": "downloaded",
@@ -3978,7 +4045,7 @@ def _resolver_argv(
     (which becomes the journalled phase, so the field can tell the two apart) and its
     argv."""
     if os.environ.get("OO_VLLM_RESOLVER", "").lower() == "pip":
-        return "pip", [str(pip), "install", *_PIP_NET_FLAGS, f"vllm=={version}"]
+        return "pip", [str(pip), "install", *_PIP_NET_FLAGS, *_VENV_FLOORS, f"vllm=={version}"]
     ctx.set_progress(detail="installing uv (a fast resolver for vLLM's dependency graph)")
     exit_code: int | None = None
     try:
@@ -4002,9 +4069,9 @@ def _resolver_argv(
         # uv living in the managed venv could resolve against a different Python than
         # the one that will run the server.
         return "uv", [
-            str(uv), "pip", "install", "--python", str(venv_python()), f"vllm=={version}"
+            str(uv), "pip", "install", "--python", str(venv_python()), *_VENV_FLOORS, f"vllm=={version}"
         ]
-    return "pip", [str(pip), "install", *_PIP_NET_FLAGS, f"vllm=={version}"]
+    return "pip", [str(pip), "install", *_PIP_NET_FLAGS, *_VENV_FLOORS, f"vllm=={version}"]
 
 
 def run_install_job(

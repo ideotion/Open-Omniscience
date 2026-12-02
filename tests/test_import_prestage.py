@@ -71,7 +71,7 @@ def env(tmp_path, monkeypatch):
     def _read(src, pw, **kw):
         d = tmp_path / f"staged-{Path(src).name}"
         d.mkdir(exist_ok=True)
-        reads.append({"src": str(src), **kw})
+        reads.append({"src": Path(src).as_posix(), **kw})
         return SimpleNamespace(staging_dir=d, stage_a_timings={})
 
     monkeypatch.setattr(A, "read_volume_backup", _read)

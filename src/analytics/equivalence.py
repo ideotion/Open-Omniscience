@@ -81,7 +81,7 @@ def shipped_rings() -> tuple[Ring, ...]:
     # with the same stamp write different rows.
     by_id: dict[str, Ring] = {}
     for path in shipped_rings_paths():
-        for ring in _parse_rings(_read_yaml(path)):
+        for ring in _rings_in(path):
             by_id[ring.id] = ring
     return tuple(by_id.values())
 
@@ -124,6 +124,29 @@ def _enabled() -> bool:
 
 def _norm(term: str) -> str:
     return " ".join((term or "").split()).casefold()
+
+
+# Row 584: ``shipped_rings()`` and ``load_rings()`` read the same two shipped files, the generated one 566 KB, and each
+# parsed them itself, so a process paid that parse twice. The parsed rings of each file are kept here, keyed on what
+# the file IS at that moment (size and mtime_ns, read fresh on every call), so a file changed on disk is parsed again
+# and nothing stale is served; ``invalidate_ring_caches()`` empties it with the rest. Rings are frozen: sharing the
+# tuple between the two callers shares nothing either can change.
+_PARSED: dict[str, tuple[tuple[int, int], tuple[Ring, ...]]] = {}
+
+
+def _rings_in(path: Path) -> tuple[Ring, ...]:
+    """``_parse_rings(_read_yaml(path))``, parsed once per version of the file."""
+    try:
+        st = path.stat()
+    except OSError:
+        return tuple(_parse_rings(_read_yaml(path)))  # missing or unreadable: as before, nothing kept
+    mark = (st.st_size, st.st_mtime_ns)
+    hit = _PARSED.get(str(path))
+    if hit is not None and hit[0] == mark:
+        return hit[1]
+    rings = tuple(_parse_rings(_read_yaml(path)))
+    _PARSED[str(path)] = (mark, rings)
+    return rings
 
 
 def _read_yaml(path: Path) -> dict:
@@ -194,7 +217,7 @@ def load_rings() -> tuple[Ring, ...]:
         return ()
     by_id: dict[str, Ring] = {}
     for path in (local_rings_path(), _GENERATED_PATH, _PATH):
-        for ring in _parse_rings(_read_yaml(path)):
+        for ring in _rings_in(path):
             by_id[ring.id] = ring
     return tuple(by_id.values())
 
@@ -209,6 +232,7 @@ def invalidate_ring_caches() -> None:
     Clearing ``load_rings`` alone would leave the two indexes serving the old set,
     which is the shape where a term resolves through one surface and not another.
     """
+    _PARSED.clear()
     load_rings.cache_clear()
     shipped_rings.cache_clear()
     _index.cache_clear()
