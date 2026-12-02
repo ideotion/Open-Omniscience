@@ -4072,6 +4072,7 @@
   "On the horizon": "দিগন্তে",
   "On the horizon: {event}": "দিগন্তে: {event}",
   "On the topic": "বিষয়ে",
+  "On this system, the erase overwrites only the first page of an unencrypted main database; the rest of that file is deleted but not overwritten, so it may be recoverable from the disk.": "এই সিস্টেমে, মুছে ফেলা একটি এনক্রিপ্ট না করা প্রধান ডেটাবেসের কেবল প্রথম পৃষ্ঠাটি ওভাররাইট করে; সেই ফাইলের বাকি অংশ মুছে ফেলা হয় কিন্তু ওভাররাইট করা হয় না, তাই তা ডিস্ক থেকে পুনরুদ্ধারযোগ্য হতে পারে।",
   "On “{keyword}”, {high_source} reads positive (tone {high_value}) while {low_source} reads negative (tone {low_value}).": "“{keyword}” বিষয়ে {high_source}-এর সুর ইতিবাচক (টোন {high_value}), আর {low_source}-এর সুর নেতিবাচক (টোন {low_value})।",
   "On “{keyword}”, {high_source} reads {high_tone} (tone {high_value}) while {low_source} reads {low_tone} (tone {low_value}).": "“{keyword}” বিষয়ে {high_source}-এর সুর {high_tone} (টোন {high_value}), আর {low_source}-এর সুর {low_tone} (টোন {low_value})।",
   "Once ever, on the first pass": "শুধু একবার, প্রথম পর্বে",
