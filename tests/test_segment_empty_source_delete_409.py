@@ -199,11 +199,84 @@ def test_a_source_with_a_delete_in_progress_is_left_to_that_delete(data, session
     assert _source_exists(shared) and _shared_dump(shared) == dump
 
 
-def test_the_callers_own_condition_is_read_under_the_gate(data, session, shared):
+def test_an_empty_source_the_callers_condition_refuses_is_kept(data, session, shared):
     _add_import_source(shared)
     _two_segments(shared)
     assert segment_delete.delete_source_if_empty(session, 9, may_delete=lambda src: bool(src.enabled)) is False
     assert _source_exists(shared)
+    assert segment_delete.delete_sources_if_empty(session, [9], may_delete=lambda src: False) == {9: "empty"}
+
+
+def test_the_callers_condition_reads_the_row_as_the_file_holds_it_not_the_sessions_earlier_copy(session, shared):
+    """Review fix 2: the caller had the source in its session before the call; a person enables it meanwhile (another
+    connection). The condition must judge the row as the file holds it under the lock, so the source is kept."""
+    from src.database.models import Source
+
+    _add_import_source(shared)
+    # The caller's own copy, read before the gate and HELD (the identity map holds objects weakly: a copy nobody holds is
+    # dropped and read again anyway, which is why a probe that does not hold it sees a fresh read).
+    held = session.get(Source, 9)
+    assert held.enabled is False
+    shared.execute("UPDATE sources SET enabled = 1 WHERE id = 9")
+    assert segment_delete.delete_source_if_empty(session, 9, may_delete=lambda s: not s.enabled) is False
+    assert _source_exists(shared)
+    assert held.enabled  # the caller's copy now reads as the file holds it
+
+
+def _racing_article(path: Path, timeout: float):
+    con = sqlite3.connect(path, timeout=timeout)
+    try:
+        con.execute(
+            "INSERT INTO articles (url, canonical_url, title, content, source_id, hash)"
+            " VALUES ('https://race.test/x', 'https://race.test/x', 't', 'body', 9, 'hrace9')"
+        )
+        con.commit()
+    finally:
+        con.close()
+
+
+def _race_rows(shared) -> int:
+    return shared.execute("SELECT COUNT(*) FROM articles WHERE url = 'https://race.test/x'").fetchone()[0]
+
+
+def test_another_connection_cannot_commit_an_article_once_the_checks_start(data, session, shared):
+    """Review fix 1: the shared file's write lock is taken before any check and held to the commit. A second connection
+    (another process, for SQLite) trying to add an article for the source while the checks run is refused (busy), so
+    the delete can never take an article it did not see."""
+    _add_import_source(shared)
+    _two_segments(shared)
+    seen: list[str] = []
+
+    def condition(src) -> bool:  # runs under the locks, between the emptiness checks and the delete
+        try:
+            _racing_article(data / "open_omniscience.db", timeout=0.2)
+            seen.append("committed")
+        except sqlite3.OperationalError as e:
+            seen.append("locked" if "locked" in str(e) else str(e))
+        return True
+
+    assert segment_delete.delete_source_if_empty(session, 9, may_delete=condition) is True
+    assert seen == ["locked"], "the second connection's insert was not blocked by the shared write lock"
+    assert not _source_exists(shared) and _race_rows(shared) == 0
+
+
+def test_an_article_slipping_past_the_lock_is_never_deleted_with_the_source(data, session, shared, monkeypatch):
+    """The reviewers' probe, with the lock taken away: an article committed between the check and the delete (as another
+    process could, were the lock not held) is seen in the delete's cascade, and the whole delete is rolled back."""
+    _add_import_source(shared)
+    monkeypatch.setattr(segment_delete, "_hold_shared_write_lock", lambda *_a: None, raising=False)
+    orig = session.delete
+
+    def racing_delete(obj):
+        shared.execute(
+            "INSERT INTO articles (url, canonical_url, title, content, source_id, hash)"
+            " VALUES ('https://race.test/x', 'https://race.test/x', 't', 'body', 9, 'hrace9')"
+        )
+        return orig(obj)
+
+    monkeypatch.setattr(session, "delete", racing_delete)
+    assert segment_delete.delete_source_if_empty(session, 9) is False
+    assert _source_exists(shared) and _race_rows(shared) == 1, "the article and its source are kept"
 
 
 # --- the newsletter-attach undo -------------------------------------------------------------------------------------------
@@ -252,3 +325,40 @@ def test_the_undo_deletes_a_created_source_empty_in_every_file(data, session, sh
     assert out["restored"] == 1 and out["sources_deleted"] == ["letter9.test"]
     assert not _source_exists(shared)
     assert _seg_bytes(data) == segs
+
+
+def test_the_undo_answers_what_it_kept_and_why_and_what_it_did_not_read(data, session, shared):
+    """Review fix 3: "emptied" counts only sources empty in every file; a kept created source says why; the restore
+    reads the shared file only, and says how many segment files it did not read."""
+    _add_import_source(shared, 9)
+    _add_import_source(shared, 10)
+    _two_segments(shared)
+    _segment_article_of(shared, 9)
+    _attached_article(session, 9)
+    from src.database.models import Article
+
+    session.add(Article(url="https://letter.test/2", canonical_url="https://letter.test/2", title="Letter",
+                        content="body", source_id=10, hash="hletter2", newsletter_attached_via=_LADDER))
+    session.commit()
+    out = _undo(session)
+    assert out["restored"] == 2
+    assert out["sources_deleted"] == ["letter10.test"]
+    assert out["sources_kept"] == [{"id": 9, "reason": "has_articles"}]
+    assert out["sources_emptied"] == 1, "source 9 still holds a segment article: not emptied"
+    assert out["segments_not_read"] == 2
+
+
+def test_the_undo_says_unknown_when_a_segment_cannot_be_read(data, session, shared):
+    _add_import_source(shared)
+    _two_segments(shared)
+    _attached_article(session)
+    os.replace(_seg_file(data, 1), data / "away.db")
+    out = _undo(session)
+    assert out["sources_kept"] == [{"id": 9, "reason": "unknown"}] and out["sources_emptied"] == 0
+
+
+def test_without_segments_the_undo_reads_everything(session, shared):
+    _add_import_source(shared)
+    _attached_article(session)
+    out = _undo(session)
+    assert out["sources_deleted"] == ["letter9.test"] and out["sources_kept"] == [] and out["segments_not_read"] == 0

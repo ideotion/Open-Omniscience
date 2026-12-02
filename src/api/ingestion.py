@@ -336,16 +336,30 @@ def newsletter_attach_undo(db: Session = Depends(get_db)) -> dict:
 
     Local-only and reversible in the sense that matters: re-importing the same .eml files
     re-runs the ladder and re-attaches them.
+
+    SHARED FILE ONLY (row 409). The articles moved back are the shared file's. With corpus segment
+    files registered, an attached article inside a segment is neither moved nor counted, so the
+    restore is not exact then: ``segments_not_read`` says how many segment files were not read
+    (0: the restore is exact; None: the registry could not be read). A created source is deleted
+    only when no corpus file holds an article of it; one that is kept is listed in ``sources_kept``
+    with why ("has_articles", or "unknown": a segment could not be read).
     """
     from src.database.models import Article
+    from src.database.segment_delete import delete_sources_if_empty, segments_to_reach
     from src.database.writer import connection_first, write_lock
 
     bucket = _get_newsletter_source(db)
+    try:
+        segments_not_read: int | None = len(segments_to_reach(db))
+    except Exception:  # noqa: BLE001 - not known: said as None, never as 0
+        db.rollback()  # the failed read only: nothing was written
+        segments_not_read = None
     rows = db.query(Article.id, Article.source_id, Article.newsletter_attached_via).filter(
         Article.newsletter_attached_via.isnot(None)
     ).all()
     if not rows:
-        return {"restored": 0, "sources_emptied": 0, "sources_deleted": [], "bucket": bucket.domain}
+        return {"restored": 0, "sources_emptied": 0, "sources_deleted": [], "sources_kept": [],
+                "segments_not_read": segments_not_read, "bucket": bucket.domain}
 
     touched_source_ids = {int(sid) for _aid, sid, _via in rows if sid is not None}
     # A source is ours to delete only if EVERY article we are taking out of it got there by
@@ -368,26 +382,25 @@ def newsletter_attach_undo(db: Session = Depends(get_db)) -> dict:
             )
         db.commit()
 
-    from src.database.segment_delete import delete_source_if_empty
-
-    deleted: list[str] = []
     # Row 429: the "no article left" check and the delete run under ONE hold of the gate. Deleting a source cascades to its
     # articles and their keyword mentions without moving the keyword counters, so an import attaching an article between
     # an ungated check and the flush would have been deleted with the source and left the counters counting it.
-    # Row 409 (5): "no article left" means none in ANY corpus file; a segment that cannot be read keeps the source
-    # (delete_source_if_empty, one hold of the gate per source).
-    for sid in sorted(ladder_created - {int(bucket.id)}):
-        src = db.get(Source, sid)
-        if src is None:
-            continue
-        domain = src.domain
+    # Row 409 (5): "no article left" means none in ANY corpus file, read with every file locked (delete_sources_if_empty);
+    # a file that cannot be read keeps the source. Every touched source is checked, so "emptied" counts only the ones
+    # that are empty everywhere.
+    others = touched_source_ids - {int(bucket.id)}
+    domains = {int(i): d for i, d in db.query(Source.id, Source.domain).filter(Source.id.in_(sorted(others)))}
+
+    def _ours(s: Source) -> bool:
         # enabled / source_type are belt-and-braces beside the recorded fact above: if either
         # ever disagrees with `new-email-source`, something else has edited the source and it
-        # is no longer purely ours to remove. Read again under the gate.
-        if delete_source_if_empty(
-            db, sid, may_delete=lambda s: not s.enabled and s.source_type == _IMPORT_SOURCE_TYPE
-        ):
-            deleted.append(domain)
+        # is no longer purely ours to remove. Read under the locks.
+        return int(s.id) in ladder_created and not s.enabled and s.source_type == _IMPORT_SOURCE_TYPE
+
+    found = delete_sources_if_empty(db, others, may_delete=_ours)
+    deleted = [domains.get(sid, "") for sid in sorted(found) if found[sid] == "deleted"]
+    kept = [{"id": sid, "reason": found[sid]} for sid in sorted(found)
+            if sid in ladder_created and found[sid] in ("has_articles", "unknown")]
 
     # The bulk UPDATE bypassed index_article's per-source counter maintenance, so the
     # denormalised Source.article_count is now stale for both ends of every move.
@@ -396,8 +409,10 @@ def newsletter_attach_undo(db: Session = Depends(get_db)) -> dict:
     reconcile_source_counters(db)
     return {
         "restored": len(art_ids),
-        "sources_emptied": len(touched_source_ids - {int(bucket.id)}),
+        "sources_emptied": sum(1 for r in found.values() if r in ("deleted", "empty")),
         "sources_deleted": deleted,
+        "sources_kept": kept,
+        "segments_not_read": segments_not_read,
         "bucket": bucket.domain,
     }
 
