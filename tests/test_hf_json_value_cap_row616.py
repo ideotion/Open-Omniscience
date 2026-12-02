@@ -81,7 +81,7 @@ def test_an_index_too_large_to_read_is_a_gap_never_a_complete_model(tmp_path, mo
     rev = tmp_path / "models--o--m" / "snapshots" / _REV
     rev.mkdir(parents=True)
     wm = {f"t{i}": "model.safetensors" for i in range(1000)}
-    (rev / "model.safetensors.index.json").write_text(json.dumps({"weight_map": wm}))
+    (rev / "model.safetensors.index.json").write_text(json.dumps({"weight_map": wm}), encoding="utf-8")
     gaps = H.hf_revision_gaps(tmp_path / "models--o--m", rev)
     assert gaps == [{"file": "model.safetensors.index.json", "why": H.HF_INDEX_TOO_LARGE}]
 
@@ -90,7 +90,7 @@ def test_an_index_over_the_byte_cap_is_a_gap_too(tmp_path, monkeypatch):
     monkeypatch.setattr(H, "_INDEX_MAX", 100)
     rev = tmp_path / "models--o--m" / "snapshots" / _REV
     rev.mkdir(parents=True)
-    (rev / "model.safetensors.index.json").write_text(json.dumps({"weight_map": {f"t{i}": "model.safetensors" for i in range(50)}}))
+    (rev / "model.safetensors.index.json").write_text(json.dumps({"weight_map": {f"t{i}": "model.safetensors" for i in range(50)}}), encoding="utf-8")
     assert H.hf_revision_gaps(tmp_path / "models--o--m", rev) == [
         {"file": "model.safetensors.index.json", "why": H.HF_INDEX_TOO_LARGE}]
 
