@@ -1924,6 +1924,8 @@ def llm_model_catalog(backend: str | None = None) -> dict:
                 if cache.get("incomplete_files"):
                     m["incomplete_files"] = cache["incomplete_files"]  # row 612: which files, and why
                     m["incomplete_count"] = cache.get("incomplete_count", len(cache["incomplete_files"]))
+                    # Row 618: under a pin on another revision, "download it again" cannot work; the page says so.
+                    m["pin_blocks_completion"] = bool(cache.get("pin_blocks_completion"))
             except Exception:  # noqa: BLE001 - an unreadable cache is unknown, not absent
                 m["installed"] = None
         else:

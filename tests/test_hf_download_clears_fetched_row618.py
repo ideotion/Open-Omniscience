@@ -163,3 +163,45 @@ def test_a_record_that_cannot_be_rewritten_is_kept_and_said(cache, monkeypatch, 
     assert "could not be rewritten" in caplog.text and "kept" in caplog.text
     assert "secret text" not in caplog.text and str(cache) not in caplog.text
     assert [p.name for p in (cache / _REPO).iterdir() if p.name.endswith(".tmp")] == []
+
+
+# -- The page side: the catalogue passes the fact, the page says the way out that works -------------------------------
+
+_PAGE_PIN = ("{n} of its files are not on this computer ({files}). A revision pin is set, so a download fetches only the "
+             "pinned revision, but the server opens another revision: downloading again cannot complete it. Clear the "
+             "pin, then download it again.")
+
+
+def _catalog(monkeypatch) -> dict:
+    from src.api import llm as api
+
+    monkeypatch.setattr(api, "_provisioning_backend", lambda _r: {"backend": "vllm", "chosen_because": "t",
+                                                                  "prerequisite": None})
+    monkeypatch.setattr("src.llm.backend.resolve_backend", lambda: None)
+    monkeypatch.setattr(api, "active_model", lambda *_a: MINISTRAL_VLLM_MODEL)
+    monkeypatch.setattr("src.llm.model_catalog.catalog_for",
+                        lambda _b: {"models": [{"available": True, "artifact": MINISTRAL_VLLM_MODEL}]})
+    return api.llm_model_catalog(backend="vllm")["models"][0]
+
+
+def test_the_catalogue_says_when_a_pin_blocks_completion(cache, monkeypatch):
+    monkeypatch.setenv("OO_MODEL_REVISION", _PIN)
+    m = _catalog(monkeypatch)
+    assert m["installed"] is False and m["incomplete_files"] and m["pin_blocks_completion"] is True
+
+
+def test_the_catalogue_says_no_pin_block_without_a_pin(cache, monkeypatch):
+    monkeypatch.delenv("OO_MODEL_REVISION", raising=False)
+    m = _catalog(monkeypatch)
+    assert m["installed"] is False and m["incomplete_files"] and m["pin_blocks_completion"] is False
+
+
+def test_the_page_picks_the_pin_sentence_from_the_field_and_has_it_in_every_locale():
+    import json
+
+    root = Path(__file__).resolve().parents[1]
+    js = (root / "src/static/app-ai-tools.js").read_text(encoding="utf-8")
+    assert "m.pin_blocks_completion" in js and f'_tf("{_PAGE_PIN}", gapArgs)' in js
+    for f in sorted((root / "src/static/locales").glob("*.json")):
+        d = json.loads(f.read_text(encoding="utf-8"))
+        assert d.get(_PAGE_PIN) and "{n}" in d[_PAGE_PIN] and "{files}" in d[_PAGE_PIN], f.name

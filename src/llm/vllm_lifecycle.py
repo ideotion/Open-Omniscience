@@ -3829,6 +3829,8 @@ def model_cache_state(model: str) -> dict:
             # (the first 50; ``incomplete_count`` is the whole number).
             "incomplete_files": gap[:50],
             "incomplete_count": total,
+            # Row 618: a download of the pinned revision cannot complete this (the page says to clear the pin first).
+            "pin_blocks_completion": bool(pin),
         }
 
     if partial is not None:

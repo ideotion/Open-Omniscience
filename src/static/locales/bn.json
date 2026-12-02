@@ -8974,6 +8974,7 @@
   "{n} notable places from OpenStreetMap": "OpenStreetMap থেকে {n}টি উল্লেখযোগ্য স্থান",
   "{n} objects": "বস্তু: {n}",
   "{n} of an unknown total": "অজানা মোটের মধ্যে {n}টি",
+  "{n} of its files are not on this computer ({files}). A revision pin is set, so a download fetches only the pinned revision, but the server opens another revision: downloading again cannot complete it. Clear the pin, then download it again.": "এর {n}টি ফাইল এই কম্পিউটারে নেই ({files})। একটি রিভিশন পিন করা আছে: ডাউনলোড শুধু পিন করা রিভিশনটি আনে, কিন্তু সার্ভার অন্য একটি রিভিশন খোলে, তাই আবার ডাউনলোড করলে এটি সম্পূর্ণ হবে না। পিন সরান, তারপর আবার ডাউনলোড করুন।",
   "{n} of its files are not on this computer ({files}): a restore left them out or they are missing. Download it again to complete it.": "এর {n}টি ফাইল এই কম্পিউটারে নেই ({files}): কোনো রিস্টোর সেগুলো বাদ দিয়েছে বা সেগুলো হারিয়ে গেছে। সম্পূর্ণ করতে আবার ডাউনলোড করুন।",
   "{n} of the {rows} sites in your list ({total} of them count as sources): enabled AND qualified — what collection actually reaches.": "আপনার তালিকার {rows}টি সাইটের মধ্যে {n}টি (এর মধ্যে {total}টি উৎস হিসেবে গোনা হয়): সক্রিয় এবং যোগ্য — সংগ্রহ আসলে যেগুলোতে পৌঁছায়।",
   "{n} of the {rows} sites in your list ({total} of them count as sources): enabled but not qualified — awaiting a verdict, or judged and refused. Collection does not reach them.": "আপনার তালিকার {rows}টি সাইটের মধ্যে {n}টি (এর মধ্যে {total}টি উৎস হিসেবে গোনা হয়): সক্রিয় কিন্তু যোগ্য নয় — রায়ের অপেক্ষায়, অথবা যাচাই করে প্রত্যাখ্যাত। সংগ্রহ এগুলোতে পৌঁছায় না।",
