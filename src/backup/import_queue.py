@@ -904,6 +904,11 @@ class ImportQueueManager:
     def _run(self) -> None:
         from src.backup import restore_claim
 
+        # Row 619: this run's identity. Its end gives back the claim early (``_drive``), so a new start on this manager can begin
+        # while this thread still closes the exclusive window; the ``finally`` below then touches only what is still its own,
+        # never the next run's claim or keys.
+        with self._lock:
+            mine = self._run_id
         try:
             # row 111: the run's keys are held while it runs, so a third-party logger's record is scrubbed of them too.
             # Row 619: the items' restores are this run's own, so they run under its claim.
@@ -912,8 +917,9 @@ class ImportQueueManager:
         finally:
             # Whatever way the run ends, an error escaping it included, the keys go with it, and the claim.
             with self._lock:
-                self._drop_keys()
-                self._give_back_claim()
+                if self._run_id == mine:
+                    self._drop_keys()
+                    self._give_back_claim()
 
     def _run_with_keys(self) -> None:
         # ONE exclusive window for the WHOLE queue (ruling item 10): collection goes

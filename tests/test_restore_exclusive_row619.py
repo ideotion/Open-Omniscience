@@ -309,3 +309,56 @@ def test_the_queue_gives_the_claim_back_when_it_says_it_ended_not_when_collectio
         if q._thread is not None:
             q._thread.join(10)
     assert not rc.held()
+
+
+def test_a_run_ending_late_never_gives_back_the_next_runs_claim(monkeypatch, tmp_path):
+    """Security reads A and B of f5c804ec8: run 1 gives its claim back when it says it ended, then sits in the window's close; a
+    second start on the SAME manager begins (after its 5 s join); run 1's ``finally`` must not then free run 2's claim."""
+    import src.scheduler.runner as R
+    from src.backup import import_queue as iq
+
+    first_tail = threading.Event()
+    release_first = threading.Event()
+    second_in = threading.Event()
+    release_second = threading.Event()
+    calls = {"resume": 0}
+
+    def _resume(*_a, **_k):
+        calls["resume"] += 1
+        if calls["resume"] == 1:
+            first_tail.set()
+            release_first.wait(20)
+
+    monkeypatch.setattr(R, "pause_for_exclusive_operation", lambda *a, **k: True)
+    monkeypatch.setattr(R, "resume_after_exclusive_operation", _resume)
+    q = iq.ImportQueueManager(state_path=tmp_path / "q.json")
+    runs = {"n": 0}
+
+    def _item(item, *, hold=False):
+        runs["n"] += 1
+        if runs["n"] == 2:
+            second_in.set()
+            release_second.wait(20)
+        return {}
+
+    monkeypatch.setattr(q, "_run_corpus", _item)
+    monkeypatch.setattr(q, "_tune_after_run", lambda: None)
+    first = None
+    try:
+        q.start([{"kind": "corpus", "path": "/b/one"}])
+        first = q._thread
+        assert first_tail.wait(10), "run 1 is parked in the window's close"
+        q.start([{"kind": "corpus", "path": "/b/two"}])  # joins run 1 for 5 s, then goes ahead
+        assert second_in.wait(10), "run 2 is restoring"
+        release_first.set()
+        first.join(10)
+        assert not first.is_alive()
+        assert rc.held(), "run 1's end left run 2's claim in place"
+        with pytest.raises(rc.RestoreBusy):
+            rc.claim("anyone else")
+    finally:
+        release_first.set()
+        release_second.set()
+        if q._thread is not None:
+            q._thread.join(10)
+    assert not rc.held()
