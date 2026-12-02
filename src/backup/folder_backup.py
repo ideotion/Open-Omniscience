@@ -368,6 +368,21 @@ def _write_manifest_atomically(path: Path, text: str) -> None:
         os.close(fd)
 
 
+def _restore_copy(src: Path, dst: Path, *, name_root: Path, **kw: Any) -> bool:
+    """:func:`_atomic_copy` for a restore. A failure anywhere in the copy, its folders included, that says the
+    destination's NAME cannot exist on this system (:func:`_is_name_error`, judged against the live folder ``name_root``'s
+    drive) raises :class:`NameUnusable`, a fixed class that carries nothing of the failure, so the caller gives up that one
+    member; the source refusals and any other failure (a full disk) are raised as they were."""
+    try:
+        return _atomic_copy(src, dst, **kw)
+    except (SourceChanged, SourceUnreadable):
+        raise
+    except OSError as exc:
+        if not _is_name_error(exc.errno, getattr(exc, "winerror", None), name_root):
+            raise
+        raise NameUnusable() from None
+
+
 def _atomic_copy(
     src: Path,
     dst: Path,
@@ -908,14 +923,14 @@ def _drive_present(root: Path) -> bool:
         return False
 
 
-def _is_name_error(exc: OSError, root: Path) -> bool:
-    """Whether ``exc`` says a member's name cannot exist on this system (R787 reads; row 591 adds Windows' codes). Windows' 3
+def _is_name_error(num: int | None, code: int | None, root: Path) -> bool:
+    """Whether a failure's ``errno`` (``num``) and Windows code (``code``, ``winerror``) say a member's name cannot exist on
+    this system (R787 reads; row 591 adds Windows' codes). Handed the two numbers only, never the failure itself. Windows' 3
     (path not found) is also what a destination whose drive is gone answers (pulled mid-restore), so it counts only while that
     drive is still there; a lost destination stops the restore, as a missing folder does on POSIX."""
-    code = getattr(exc, "winerror", None)
     if code == 3:
         return _drive_present(root)
-    return exc.errno in _NAME_ERRNOS or code in _NAME_WINERRORS
+    return num in _NAME_ERRNOS or code in _NAME_WINERRORS
 
 
 def _name_key(name: str) -> str:
@@ -1257,7 +1272,7 @@ def place_artifact_file_members(
         if category == "hf_models":
             hf_record_failed += _record_plan_once(tgt, rel, plan_by_repo, planned_repos)
         try:
-            copied = _atomic_copy(src_path, dst, should_stop=should_stop, accept=accept, no_replace=True)
+            copied = _restore_copy(src_path, dst, name_root=root, should_stop=should_stop, accept=accept, no_replace=True)
         except AlreadyPresent:
             skipped += 1  # placed without overwriting (see ``_place_new`` for file systems without hard links)
             continue
@@ -1266,11 +1281,9 @@ def place_artifact_file_members(
             refused.append({"category": category, "rel": rel, "why": f"model file format: {fmt_why[0]}"})
             hf_left.append((rel, str(fmt_why[0])))
             continue
-        except OSError as exc:
+        except NameUnusable:
             # R787 reads: a NAME this system cannot hold (too long, or a file where the artifact needs a
             # folder) refuses that one member; any other failure (a full disk) still stops, as before.
-            if not _is_name_error(exc, root):
-                raise
             refused.append({"category": category, "rel": rel, "why": "a name that cannot be used here"})
             if category == "hf_models":
                 hf_left.append((rel, HF_REFUSED_NAME))
@@ -1431,6 +1444,11 @@ class RefusedFormat(Exception):
 
 class CopyMismatch(Exception):
     """The copied bytes do not hash to the sha256 the backup recorded: the copy is removed before it takes its name."""
+
+
+class NameUnusable(Exception):
+    """The destination's name cannot exist on this system (too long, or a name the drive refuses): that one member is
+    given up. Raised in place of the failure, so nothing of its words travels."""
 
 
 class TempNameTaken(Exception):
@@ -2096,9 +2114,9 @@ def restore_folder_backup(
                 if cat == "hf_models":
                     hf_record_failed += _record_plan_once(tgt, rel.as_posix(), plan_by_repo, planned_repos)
                 visited.add(dst.parent)
-                done = _atomic_copy(p, dst, should_stop=should_stop, digest=h, nofollow_src=True, expect=seen,
-                                    opener=opener, accept=accept, want_digest=want, no_replace=True,
-                                    made_dirs=made_dirs)
+                done = _restore_copy(p, dst, name_root=dest_dir, should_stop=should_stop, digest=h, nofollow_src=True,
+                                     expect=seen, opener=opener, accept=accept, want_digest=want, no_replace=True,
+                                     made_dirs=made_dirs)
             except AlreadyPresent:
                 skipped += 1  # never overwrite a local file, even one that appeared during the copy
                 if cat == "hf_models":
@@ -2134,11 +2152,9 @@ def restore_folder_backup(
                 if cat == "hf_models":
                     hf_left.append((rel.as_posix(), HF_REFUSED_UNREAD))
                 continue
-            except OSError as exc:
+            except NameUnusable:
                 # A NAME this system cannot hold refuses that one member, as in the artifact path; any other failure
                 # on the writing side (a full disk) still stops the restore.
-                if not _is_name_error(exc, dest_dir):
-                    raise
                 _remove_made_dirs(made_dirs)  # only the folders this member's copy created, and only while empty
                 _unread(cat, rel.as_posix(), UNREAD_NAME)
                 if cat == "hf_models":
