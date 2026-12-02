@@ -162,8 +162,8 @@ def held() -> bool:
 def acting_under(c: Claim | None) -> Iterator[None]:
     """Run the block as part of ``c``'s restore: a :func:`claim` on this thread inside it is nested, never refused."""
     before = getattr(_TL, "under", None)
-    _TL.under = c
     try:
+        _TL.under = c
         yield
     finally:
         _TL.under = before
@@ -172,11 +172,13 @@ def acting_under(c: Claim | None) -> Iterator[None]:
 @contextlib.contextmanager
 def holding(what: str) -> Iterator[Claim]:
     """Take the claim for the block (a synchronous restore), or raise :class:`RestoreBusy` before it runs."""
-    c = claim(what)
+    c: Claim | None = None
     try:
+        c = claim(what)
         yield c
     finally:
-        c.release()
+        if c is not None:
+            c.release()
 
 
 def _reset_for_tests() -> None:

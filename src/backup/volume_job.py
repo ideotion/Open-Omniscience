@@ -680,10 +680,12 @@ class VolumeBackupManager:
             from src.backup import restore_claim
 
             try:
-                claimed = restore_claim.claim("volume-set")
+                claimed: restore_claim.Claim | None = restore_claim.claim("volume-set")
             except restore_claim.RestoreBusy:
+                claimed = None  # a fresh refusal is raised below: nothing caught here is raised again as it is
+            if claimed is None:
                 storage_events.run_refused("import", "restore-running", via="volume-set")
-                raise
+                raise restore_claim.RestoreBusy()
             # Re-merge an artifact this corpus has already merged. Additive and
             # off by default: the skip exists because the redundant work is
             # expensive, not because re-merging is unsafe -- the merge is
