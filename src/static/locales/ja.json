@@ -4895,6 +4895,7 @@
   "Restore from an encrypted backup": "暗号化バックアップから復元",
   "Restore from folder": "フォルダーから復元",
   "Restore incomplete — Hugging Face model files in a format a restore never places (only safetensors, GGUF and text files are restored)": "復元は不完全です — 復元では配置されない形式の Hugging Face モデルファイル（復元されるのは safetensors、GGUF、テキストファイルのみ）",
+  "Restore incomplete — files that would have landed inside another kind of data's folder (two of your data folders overlap), never placed there": "復元は不完全です — 別の種類のデータのフォルダー内に入ってしまうファイル（データフォルダーのうち 2 つが重なっています）。そこには配置されません",
   "Restore incomplete — files in the model folder outside the model cache's own layout, never placed in your data folders": "復元が完了していません — モデルキャッシュの構成から外れたモデルフォルダー内のファイルは、データフォルダーに配置されません",
   "Restore incomplete — folders in the backup that could not be listed, so whatever they hold was not restored": "復元が完了していません — 一覧を取得できなかったバックアップ内のフォルダーがあり、その中身は復元されていません",
   "Restore incomplete — not restored, because a link stands on the way to their place in your data folder, and a restore never writes through a link": "復元は不完全です — データフォルダー内の配置先までの経路にリンクがあり、復元はリンクを通して書き込まないため、復元されませんでした",

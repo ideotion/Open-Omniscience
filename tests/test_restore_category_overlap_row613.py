@@ -172,3 +172,72 @@ def test_a_model_cache_reached_by_a_link_the_person_made_is_still_another_folder
     bk = _backup(tmp_path, {"models/x.json": json.dumps({}).encode()})
     r = _restore(bk, {"models": store, "hf_models": real_hub})
     assert r["refused_overlap"] == 0  # nothing of the store's reaches the cache here
+
+
+# --- the two security reads' findings ---------------------------------------------------------------------------------
+
+
+def test_a_drive_that_gives_every_folder_the_number_zero_does_not_switch_the_rule_off(tmp_path, monkeypatch):
+    """Some network and FAT drives report inode 0 for every folder: an identity they all share must only ever add a
+    refusal, never make the member's own folder look as deep as the other one."""
+    wiki = tmp_path / "wiki"
+    osm = wiki / "osm"
+    osm.mkdir(parents=True)
+    real_stat = os.stat
+
+    def zero_ino(path, *a, **k):
+        st = real_stat(path, *a, **k)
+        if not os.fspath(path).startswith(os.fspath(wiki)):  # only the live side: the backup's own checks stay real
+            return st
+        return os.stat_result((st.st_mode, 0, st.st_dev, *tuple(st)[3:]))
+
+    import src.backup.folder_backup as FB
+
+    monkeypatch.setattr(FB.os, "stat", zero_ino)
+    bk = _backup(tmp_path, {"wiki_dumps/osm/x.pbf": b"not the map's", "wiki_dumps/en/pages.bz2": b"dump"})
+    r = _restore(bk, {"wiki_dumps": wiki, "osm_regions": osm}, categories=("wiki_dumps",))
+    assert r["refused_overlap"] == 1 and not (osm / "x.pbf").exists()
+    assert (wiki / "en" / "pages.bz2").read_bytes() == b"dump", "the wiki's own files still come back"
+
+
+def test_a_dotless_i_is_read_as_a_drive_with_an_upper_case_table_reads_it(tmp_path):
+    """NTFS opens ``huggıngface`` (dotless i) as ``huggingface``; case folding alone keeps them apart."""
+    store = _store(tmp_path)
+    hub = store / "huggingface" / "hub"  # not made yet: only the name can tell
+    bk = _backup(tmp_path, {"models/huggıngface/hub/" + _HUB_REL: _PICKLE})
+    r = _restore(bk, {"models": store, "hf_models": hub})
+    assert r["refused_overlap"] == 1 and not list(store.rglob("pytorch_model.bin"))
+
+
+@pytest.mark.parametrize("top", ["datasets--o--d", "spaces--o--s", ".locks", "SPACES--O--S"])
+def test_every_name_the_hub_cache_reads_as_its_own_is_kept_to_the_model_cache(tmp_path, top):
+    store = _store(tmp_path)
+    bk = _backup(tmp_path, {f"models/{top}/x.pkl": _PICKLE, "models/blobs/sha256-" + "f" * 64: b"blob"})
+    r = _restore(bk, {"models": store, "hf_models": store})
+    assert r["refused_overlap"] == 1 and not (store / top / "x.pkl").exists()
+    assert (store / "blobs" / ("sha256-" + "f" * 64)).is_file()
+
+
+@pytest.mark.skipif(not hasattr(os, "symlink"), reason="no links here")
+def test_the_artifact_path_names_a_link_on_the_way_as_a_link(tmp_path):
+    store = _store(tmp_path)
+    hub = store / "hf" / "hub"
+    hub.mkdir(parents=True)
+    try:
+        (store / "via").symlink_to(hub, target_is_directory=True)
+    except OSError:
+        pytest.skip("this system does not let this process make a link")
+    staging, fms = _staged(tmp_path, [("models", "via/" + _HUB_REL, _PICKLE)])
+    out = place_artifact_file_members(staging, fms, targets={"models": store, "hf_models": hub})
+    assert out["refused"] == [{"category": "models", "rel": "via/" + _HUB_REL, "why": "a link on the way in your data folder"}]
+    assert not (hub / _HUB_REL).exists()
+
+
+def test_the_import_queue_hands_the_refusals_on_to_the_person():
+    import inspect
+
+    from src.backup import import_queue
+
+    src = inspect.getsource(import_queue)
+    for key in ("refused_overlap", "refused_overlap_list", "refused_format_total", "refused_format"):
+        assert f'"{key}": ' in src, key

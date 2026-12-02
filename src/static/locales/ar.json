@@ -4895,6 +4895,7 @@
   "Restore from an encrypted backup": "الاستعادة من نسخة مشفّرة",
   "Restore from folder": "الاستعادة من المجلد",
   "Restore incomplete — Hugging Face model files in a format a restore never places (only safetensors, GGUF and text files are restored)": "الاستعادة غير مكتملة — ملفات نماذج Hugging Face بتنسيق لا تضعه الاستعادة أبدًا (لا تُستعاد إلا ملفات safetensors وGGUF والملفات النصية)",
+  "Restore incomplete — files that would have landed inside another kind of data's folder (two of your data folders overlap), never placed there": "استعادة غير مكتملة — ملفات كانت ستقع داخل مجلد نوع آخر من البيانات (يتداخل اثنان من مجلدات بياناتك)، ولم توضع هناك أبدًا",
   "Restore incomplete — files in the model folder outside the model cache's own layout, never placed in your data folders": "الاستعادة غير مكتملة — ملفات في مجلد النماذج خارج بنية ذاكرة النماذج المؤقتة، لا توضع أبدًا في مجلدات بياناتك",
   "Restore incomplete — folders in the backup that could not be listed, so whatever they hold was not restored": "الاستعادة غير مكتملة — مجلدات في النسخة الاحتياطية تعذّر عرض محتواها، لذا لم تتم استعادة ما فيها",
   "Restore incomplete — not restored, because a link stands on the way to their place in your data folder, and a restore never writes through a link": "الاستعادة غير مكتملة — لم تُستعد، لأن رابطًا يقع في الطريق إلى مكانها في مجلد بياناتك، والاستعادة لا تكتب عبر رابط أبدًا",

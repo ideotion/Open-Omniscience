@@ -765,8 +765,12 @@ _NAME_ERRNOS = frozenset({errno.ENAMETOOLONG, errno.ENOTDIR, errno.EEXIST, errno
 
 
 def _name_key(name: str) -> str:
-    """A folder name as a drive that ignores case and trailing dots or spaces (Windows, macOS) opens it."""
-    return unicodedata.normalize("NFC", os.path.normcase(name)).casefold().rstrip(". ") or name
+    """A folder name as a drive that ignores case and trailing dots or spaces (Windows, macOS) opens it.
+
+    Upper-cased before it is folded: NTFS compares names through an upper-case table, so ``ı`` (dotless i) opens as
+    ``I`` there, which case folding alone keeps apart from ``i``. Folded on every system, so on a drive that tells
+    case apart two names differing only in case count as one: a refusal too many, never one too few."""
+    return unicodedata.normalize("NFC", os.path.normcase(name)).upper().casefold().rstrip(". ") or name
 
 
 def _place_id(path: str) -> tuple[int, int] | None:
@@ -774,7 +778,19 @@ def _place_id(path: str) -> tuple[int, int] | None:
         st = os.stat(path)
     except (OSError, ValueError):
         return None
+    if not st.st_ino:
+        return None  # some network and FAT drives give every folder the number 0: no identity at all
     return (st.st_dev, st.st_ino)
+
+
+#: The names right under a Hugging Face hub cache that its libraries read as their own (models, datasets, spaces,
+#: and the download locks). Only the model cache category places anything there.
+_HUB_OWN_NAMES = ("models--", "datasets--", "spaces--")
+_HUB_OWN_EXACT = frozenset({".locks"})
+
+
+def _hub_own_name(key: str) -> bool:
+    return key.startswith(_HUB_OWN_NAMES) or key in _HUB_OWN_EXACT
 
 
 class _Territories:
@@ -785,7 +801,7 @@ class _Territories:
     (R777's layout, row 607's formats). So a member whose destination lies inside ANOTHER category's live folder is
     refused. A layout where one folder holds another still restores: when the member's own category folder is
     inside (or is) the other folder, the member is that category's own -- except under the model cache's
-    ``models--*`` names, which only the model cache category places.
+    ``models--*``, ``datasets--*``, ``spaces--*`` and ``.locks`` names, which only the model cache category places.
 
     Folders are compared where they really are (``realpath``), by their names as a drive that ignores case opens
     them, and by identity (device and number) where they exist, so a folder reached by two names is one folder.
@@ -801,32 +817,38 @@ class _Territories:
             self._homes.append((cat, tuple(_name_key(s) for s in Path(real).parts), _place_id(real)))
 
     def into(self, cat: str, dst: Path) -> str | None:
-        """The other category whose live folder ``dst`` (a member of ``cat``) would land in, or None."""
+        """The other category whose live folder ``dst`` (a member of ``cat``) would land in, or None.
+
+        Measured twice, by name and by identity, and refused when EITHER says so: a wrong answer from one (an identity
+        that every folder of a drive shares, a name a drive opens as another) can then only add a refusal, never let
+        a category's folder look deeper than it is and so allow a placement."""
         parts = Path(os.path.realpath(dst)).parts
         keys = tuple(_name_key(s) for s in parts)
-        found: dict[str, int] = {}  # category -> how many leading parts its folder takes
+        by_name: dict[str, int] = {}  # category -> how many leading parts its folder takes
+        by_id: dict[str, int] = {}
         for n in range(len(parts), 0, -1):
             here_id: tuple[int, int] | None = None
             looked = False
             for home_cat, home_keys, home_id in self._homes:
-                if home_cat in found:
-                    continue
-                if keys[:n] == home_keys:
-                    found[home_cat] = n
-                    continue
-                if home_id is not None:
+                if home_cat not in by_name and keys[:n] == home_keys:
+                    by_name[home_cat] = n
+                if home_id is not None and home_cat not in by_id:
                     if not looked:
                         here_id, looked = _place_id(os.path.join(*parts[:n])), True
                     if here_id == home_id:
-                        found[home_cat] = n
+                        by_id[home_cat] = n
+        return self._other(cat, by_name, keys) or self._other(cat, by_id, keys)
+
+    @staticmethod
+    def _other(cat: str, found: dict[str, int], keys: tuple[str, ...]) -> str | None:
         own = found.get(cat)
         for other, n in found.items():
             if other == cat:
                 continue
             if own is None or n > own:
                 return other  # inside another category's folder that is not around this category's own
-            if other == "hf_models" and n < len(keys) and keys[n].startswith("models--"):
-                return other  # the model cache's own names, which only its own category places
+            if other == "hf_models" and n < len(keys) and _hub_own_name(keys[n]):
+                return other  # the hub cache's own names, which only the model cache category places
         return None
 
 
@@ -941,12 +963,6 @@ def place_artifact_file_members(
         if not contained:
             refused.append({"category": category, "rel": rel, "why": "outside its category"})
             continue
-        into = territories.into(category, dst)
-        if into is not None:
-            # Row 613 (R904): never through one category into another's live folder.
-            refused_overlap += 1
-            refused.append({"category": category, "rel": rel, "why": f"inside the {into} folder"})
-            continue
         # R779's destination rule, on this path too (R784 security read): a link anywhere between the live
         # folder and the file is never written through. A real Hugging Face cache is made of links, and a
         # DANGLING one (a deleted blob) reads as absent to ``exists()``, so it would have been replaced.
@@ -965,6 +981,13 @@ def place_artifact_file_members(
             continue
         if own_link:
             skipped += 1  # never overwrite a local file, and never write through a link
+            continue
+        # After the link checks, so a link on the way is refused with its own reason.
+        into = territories.into(category, dst)
+        if into is not None:
+            # Row 613 (R904): never through one category into another's live folder.
+            refused_overlap += 1
+            refused.append({"category": category, "rel": rel, "why": f"inside the {into} folder"})
             continue
         if not src_path.is_file():
             # The member is named in the index but its bytes are not in staging. The
@@ -2600,6 +2623,7 @@ class FolderBackupManager:
                     unread=res.get("unread_total"),
                     unread_folders=res.get("unread_folders"),
                     refused_layout=res.get("refused_layout"),
+                    refused_overlap=res.get("refused_overlap"),  # row 613: a count, never a path
                     restored_unlisted=sum((res.get("restored_unlisted") or {}).values()),
                 )
                 storage_events.run_ended(

@@ -4895,6 +4895,7 @@
   "Restore from an encrypted backup": "এনক্রিপ্টেড ব্যাকআপ থেকে পুনরুদ্ধার",
   "Restore from folder": "ফোল্ডার থেকে পুনরুদ্ধার করুন",
   "Restore incomplete — Hugging Face model files in a format a restore never places (only safetensors, GGUF and text files are restored)": "পুনরুদ্ধার অসম্পূর্ণ — Hugging Face মডেল ফাইল এমন ফরম্যাটে যা পুনরুদ্ধার কখনো রাখে না (শুধু safetensors, GGUF ও টেক্সট ফাইল পুনরুদ্ধার হয়)",
+  "Restore incomplete — files that would have landed inside another kind of data's folder (two of your data folders overlap), never placed there": "পুনরুদ্ধার অসম্পূর্ণ — যে ফাইলগুলো অন্য ধরনের ডেটার ফোল্ডারে গিয়ে পড়ত (আপনার দুটি ডেটা ফোল্ডার একটি আরেকটির মধ্যে পড়ে), সেগুলো কখনো সেখানে রাখা হয়নি",
   "Restore incomplete — files in the model folder outside the model cache's own layout, never placed in your data folders": "পুনরুদ্ধার অসম্পূর্ণ — মডেল ফোল্ডারে মডেল ক্যাশের কাঠামোর বাইরের ফাইল, যা কখনো আপনার ডেটা ফোল্ডারে রাখা হয় না",
   "Restore incomplete — folders in the backup that could not be listed, so whatever they hold was not restored": "পুনরুদ্ধার অসম্পূর্ণ — ব্যাকআপের যে ফোল্ডারগুলোর তালিকা পড়া যায়নি, তাই সেগুলোর ভেতরের কিছু পুনরুদ্ধার হয়নি",
   "Restore incomplete — not restored, because a link stands on the way to their place in your data folder, and a restore never writes through a link": "পুনরুদ্ধার অসম্পূর্ণ — পুনরুদ্ধার হয়নি, কারণ আপনার ডেটা ফোল্ডারে তাদের জায়গায় যাওয়ার পথে একটি লিংক আছে, এবং পুনরুদ্ধার কখনো লিংকের মধ্য দিয়ে লেখে না",

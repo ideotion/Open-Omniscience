@@ -4895,6 +4895,7 @@
   "Restore from an encrypted backup": "एन्क्रिप्टेड बैकअप से पुनर्स्थापित करें",
   "Restore from folder": "फ़ोल्डर से पुनर्स्थापित करें",
   "Restore incomplete — Hugging Face model files in a format a restore never places (only safetensors, GGUF and text files are restored)": "पुनर्स्थापन अधूरा — Hugging Face मॉडल फ़ाइलें ऐसे फ़ॉर्मेट में जिन्हें पुनर्स्थापन कभी नहीं रखता (केवल safetensors, GGUF और टेक्स्ट फ़ाइलें पुनर्स्थापित होती हैं)",
+  "Restore incomplete — files that would have landed inside another kind of data's folder (two of your data folders overlap), never placed there": "पुनर्स्थापन अधूरा — वे फ़ाइलें जो किसी दूसरी तरह के डेटा के फ़ोल्डर में पहुँच जातीं (आपके दो डेटा फ़ोल्डर एक-दूसरे में आते हैं), वहाँ कभी नहीं रखी गईं",
   "Restore incomplete — files in the model folder outside the model cache's own layout, never placed in your data folders": "पुनर्स्थापना अधूरी — मॉडल फ़ोल्डर में मॉडल कैश की संरचना से बाहर की फ़ाइलें, जो कभी आपके डेटा फ़ोल्डरों में नहीं रखी जातीं",
   "Restore incomplete — folders in the backup that could not be listed, so whatever they hold was not restored": "पुनर्स्थापना अधूरी — बैकअप के वे फ़ोल्डर जिनकी सूची नहीं बन सकी, इसलिए उनमें जो है वह पुनर्स्थापित नहीं हुआ",
   "Restore incomplete — not restored, because a link stands on the way to their place in your data folder, and a restore never writes through a link": "पुनर्स्थापना अधूरी — पुनर्स्थापित नहीं हुईं, क्योंकि आपके डेटा फ़ोल्डर में उनकी जगह तक के रास्ते में एक लिंक है, और पुनर्स्थापना कभी लिंक के माध्यम से नहीं लिखती",
