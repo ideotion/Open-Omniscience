@@ -121,3 +121,28 @@ def test_a_store_with_nothing_after_its_end_says_nothing_about_it(tmp_path, base
     entry = verify.confirm_encrypted_damage(path)
     assert entry["verdict"] == verify.VERDICT_OK and "pages_after_end" not in entry
     assert page_auth.check_path(path, PAGE, last_page=_db_pages(path))["pages_after_end"] == 0
+
+
+def test_a_part_page_after_the_end_is_recorded_as_trailing_bytes(tmp_path, base):
+    path = _appended(tmp_path, base, 100)
+    entry = verify.confirm_encrypted_damage(path)
+    assert entry["verdict"] == verify.VERDICT_OK and entry["trailing_bytes"] == 100 and "pages_after_end" not in entry
+
+
+def test_pages_left_out_are_counted_even_when_the_page_size_cannot_be_read(tmp_path, base, monkeypatch):
+    path = _appended(tmp_path, base, 41_000)
+    monkeypatch.setattr(verify, "_whole_pages_after", lambda *a: (0, 0))
+    entry = verify.confirm_encrypted_damage(path)
+    assert entry["verdict"] == verify.VERDICT_OK and entry["pages_after_end"] == 41_000 // PAGE
+
+
+def test_the_line_about_pages_after_the_end_survives_beside_damage(tmp_path, base):
+    path = _appended(tmp_path, base, 41_000)
+    last = _db_pages(path)
+    with open(path, "r+b") as fh:
+        fh.seek((last - 1) * PAGE + PAGE // 2)
+        b = fh.read(1)
+        fh.seek((last - 1) * PAGE + PAGE // 2)
+        fh.write(bytes([b[0] ^ 0xFF]))
+    entry = verify.confirm_encrypted_damage(path)
+    assert entry["verdict"] == verify.VERDICT_DAMAGED and "not part of it" in _words(entry)

@@ -162,23 +162,31 @@ _INVALID_SIZE_ROW = re.compile(r"page (\d+) has an invalid size of \d+ bytes")
 #: Row 606: a page past the database's own last page (``PRAGMA page_count``) is not a page of it. A restore before 0.6 could append
 #: a log's lines to the file; the engine ignores them and reads the store as whole, while both page checks counted pages by FILE size
 #: and failed every page of them. They are counted apart (``pages_after_end``: the WHOLE pages of the file after the last page of the
-#: database, the same count in both passes; a last part page stays ``trailing_bytes``), never as failing and never as passing.
+#: database, the same count in both passes; a last part page is recorded as ``trailing_bytes``), never as failing and never as passing.
 #: WHAT IT TRUSTS: the page count the open connection reads, which the engine has already held against the file. A genuine but OLD
-#: page 1 written back over a store could make that count too low (its tag proves it genuine, not current); the table reads still
-#: meet the pages it cut off and file the store damaged, so the damage is not hidden, but this line would then be wrong about them.
+#: page 1 written back over a store could make that count too low (its tag proves it genuine, not current). The table reads usually
+#: still meet the pages it cut off and file the store damaged (measured twice), but a table the old schema does not list is never
+#: read; that case is close to a whole-file rollback, which no tag check can see, and the page pass would then say ok about them.
 _AFTER_END = "{n} page(s) after the end of the database are not part of it, so they are counted neither as failing nor as passing"
 
 
-def _whole_pages_after(path: Path, con: Any, last_page: int | None) -> int:
-    """The whole pages of the file at ``path`` after the database's last page, at the file's own page size (0 when unknown)."""
+def _whole_pages_after(path: Path, con: Any, last_page: int | None) -> tuple[int, int]:
+    """The whole pages of the file at ``path`` after the database's last page, and the bytes of a last part page, at the file's own
+    page size ((0, 0) when unknown: the pass then counts the rows it leaves out instead)."""
     if last_page is None:
-        return 0
+        return 0, 0
     try:
         row = con.execute("PRAGMA cipher_page_size").fetchone()
         size = int(row[0]) if row and row[0] is not None else 0
-    except Exception:  # noqa: BLE001 - no page size, no count: the rows past the end are still left out
-        return 0
-    return max(0, _size_of(path) // size - last_page) if size > 0 else 0
+    except Exception:  # noqa: BLE001 - no page size: the pass counts the rows it leaves out
+        return 0, 0
+    if size <= 0:
+        return 0, 0
+    file_bytes = _size_of(path)
+    if file_bytes <= last_page * size:
+        return 0, 0
+    whole, part = divmod(file_bytes - last_page * size, size)
+    return whole, part
 
 
 def _page_count(con: Any) -> int | None:
@@ -654,8 +662,8 @@ def _tag_pass(
         lines = [f"{failing} page(s) failed their authentication check (HMAC verification): {shown}"]
         if unread:
             lines.append(f"{unread} page(s) could not be read by the page check and are not counted above: {how}")
+        lines[1:1] = after_line
         lines.append(_TAG_ON_BIG_FILE)
-        lines.extend(after_line)
         return entry(VERDICT_DAMAGED, lines[:DETAIL_LINES], pages=pages, pages_total=failing, **counts, **more)
     if unread:
         return entry(
@@ -703,7 +711,8 @@ def _page_pass(path: Path, *, opener: Opener | None = None, cancel: threading.Ev
     try:
         con = (opener or _open)(path)
         last_page = _page_count(con)
-        after_end = _whole_pages_after(path, con, last_page)  # row 606: pages past the database's own last page, never judged
+        after_end, trailing = _whole_pages_after(path, con, last_page)  # row 606: pages past the database's own last page, never judged
+        left_out = 0  # whole pages past the end the pass answered for and this check left out
         failing = 0  # one row per failing page; the numbers kept are the lowest MAX_PAGES_LISTED (a max-heap, negated)
         lowest: list[int] = []
         other = _Kept(DETAIL_LINES)  # rows this app does not know: damage in their own words
@@ -714,6 +723,7 @@ def _page_pass(path: Path, *, opener: Opener | None = None, cancel: threading.Ev
             line = str(row[0])
             past = _HMAC_ROW.search(line) or _INVALID_SIZE_ROW.search(line)
             if past is not None and last_page is not None and int(past.group(1)) > last_page:
+                left_out += 1 if _HMAC_ROW.search(line) else 0
                 continue
             if (m := _HMAC_ROW.search(line)) is not None:
                 failing += 1
@@ -738,7 +748,10 @@ def _page_pass(path: Path, *, opener: Opener | None = None, cancel: threading.Ev
         # The file crossed 2^32 bytes WHILE the pass ran (an outside writer, a backup landing): what the pass answered is about wrong bytes
         # past that point, so its rows are dropped, exactly as if the file had been that long when it began, and the app's own check answers.
         return _tag_pass(path, size, opener=opener, cancel=cancel, entry=entry)
-    after = {"pages_after_end": after_end} if after_end else {}
+    after_end = max(after_end, left_out)  # the rows themselves when the file's size could not be read in pages
+    after: dict[str, int] = {"pages_after_end": after_end} if after_end else {}
+    if trailing:
+        after["trailing_bytes"] = trailing
     after_line = [_AFTER_END.format(n=after_end)] if after_end else []
     unreadable, strange = unread.count, other.count
     if not answered or not (failing or strange or unreadable):
@@ -762,15 +775,14 @@ def _page_pass(path: Path, *, opener: Opener | None = None, cancel: threading.Ev
         )
     if not failing:
         # An answer this app does not know how to read is not a clean one (the check's own rule: anything but its clean answer).
-        lines = [*other.lines, *([unread_line] if unread_line else []), *after_line]
+        lines = [*other.lines[:1], *after_line, *other.lines[1:], *([unread_line] if unread_line else [])]
         return entry(VERDICT_DAMAGED, lines[:DETAIL_LINES], pages=[], pages_total=0, **counts)
     pages = sorted(-n for n in lowest)
     shown = ", ".join(str(n) for n in pages[:8]) + (" and more" if failing > 8 else "")
-    lines = [f"{failing} page(s) failed their authentication check (HMAC verification): {shown}"]
+    lines = [f"{failing} page(s) failed their authentication check (HMAC verification): {shown}", *after_line]
     if unread_line:
         lines.append(unread_line)
     lines.extend(other.lines)
-    lines.extend(after_line)
     return entry(VERDICT_DAMAGED, lines[:DETAIL_LINES], pages=pages, pages_total=failing, **counts)
 
 
