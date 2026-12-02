@@ -494,11 +494,11 @@ _CLAIM_PROCESS = uuid.uuid4().hex
 _CLAIM_SUFFIX = ".claim"
 #: How long a claim file that cannot be read still holds every reservation: ``corpus_lease``'s figure for a lease (10 s).
 _UNREADABLE_CLAIM_S = 10.0
-#: True between a load's claim and its reservation's commit (changed only under :data:`_REGISTRY_LOCK`).
 #: The waits between tries of a claim file's write when it fails with ``PermissionError`` (Windows refuses a replace or a
 #: removal while another process has the file open, as another process's settle does in :func:`_read_claim`): five tries,
 #: 0.37 s of waiting at most.
 _CLAIM_RETRY_WAITS_S: tuple[float, ...] = (0.02, 0.05, 0.1, 0.2)
+#: True between a load's claim and its reservation's commit (changed only under :data:`_REGISTRY_LOCK`).
 _RESERVING: list[bool] = [False]
 
 
