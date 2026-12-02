@@ -228,3 +228,76 @@ def test_medical_reads_a_segment_article_s_links_in_its_segment(linked, session,
     assert res["articles_citing"] == 0 and res["n_articles"] == 3 and res["segments_not_read"] == 1
     assert res["capped"] is False, "an unread segment is a lower bound, not the candidate cap"
 
+
+# ---------------------------------------------------------------------------------------------------------- step 3: delete
+
+
+def _seg_links(data, n: int) -> list[tuple[int, str]]:
+    con = sqlite3.connect(f"file:{data / 'corpus' / f'seg-{n}.db'}?mode=ro", uri=True)
+    try:
+        return [(int(a), str(u)) for a, u in con.execute("SELECT article_id, url FROM article_links ORDER BY article_id")]
+    finally:
+        con.close()
+
+
+@posix_only
+def test_a_source_delete_removes_its_links_from_every_segment_and_keeps_the_others(linked, data, session):
+    from src.database.source_manager import SourceManager
+
+    _main_id, (_a1, a2), (b1, _b2) = linked
+    segment_open.close_all()  # the delete opens each segment for writing itself
+    assert SourceManager(session=session).delete_source(7) is True
+    assert _seg_links(data, 1) == [(a2, _OTHER)] and _seg_links(data, 2) == [(b1, _REPORT)], "source 8's links stay"
+
+
+@posix_only
+def test_a_link_for_an_article_of_a_source_being_deleted_is_refused(linked, data, session, shared, monkeypatch):
+    from src.database import segment_delete
+    from src.database.segments import SegmentError
+
+    _main_id, _a, (b1, b2) = linked
+    segment_open.close_all()
+    assert segment_delete.refresh_run_token(session)
+    real = segment_delete._delete_in_segment
+
+    def segment_2_fails(seg, con, source_id, g=0):
+        if seg.seg_no == 2:
+            raise OSError("the disk went away")
+        return real(seg, con, source_id, g)
+
+    monkeypatch.setattr(segment_delete, "_delete_in_segment", segment_2_fails)
+    with pytest.raises(segment_delete.SourceDeletePending):
+        segment_delete.delete_source_everywhere(session, 7, adopt=True)
+    assert _seg_links(data, 1) == [(linked[1][1], _OTHER)], "segment 1's delete took source 7's links with its articles"
+    assert (b2, _PUBMED) in _seg_links(data, 2), "segment 2 untouched: never half"
+    w = segment_write.open_writer(shared)
+    try:
+        with pytest.raises(SegmentError, match="being deleted"), w.transaction() as t:
+            t.add_rows("article_links", [_link(b2, "https://late.test/")])
+    finally:
+        w.close()
+    assert (b2, "https://late.test/") not in _seg_links(data, 2)
+
+
+@posix_only
+def test_a_pending_delete_leaves_its_segment_links_out_of_a_query_s_links_and_papers(linked, data, session, monkeypatch):
+    """R856 (4): while source 7's delete is pending, its segment articles leave the query corpus, and their links with them."""
+    from src.api.link_analysis import corpus_links
+    from src.api.medical import medical_corpus_papers
+    from src.database import segment_delete
+
+    segment_open.close_all()
+    assert segment_delete.refresh_run_token(session)
+    real = segment_delete._delete_in_segment
+    monkeypatch.setattr(segment_delete, "_delete_in_segment",
+                        lambda seg, con, sid, g=0: (_ for _ in ()).throw(OSError("held")) if seg.seg_no == 2
+                        else real(seg, con, sid, g))
+    with pytest.raises(segment_delete.SourceDeletePending):
+        segment_delete.delete_source_everywhere(session, 7, adopt=True)
+    _open(data)
+    res = _route(corpus_links, session, query="harbour", min_citations=1)
+    by_url = {i["normalized_url"]: i for i in res["items"]}
+    assert _PUBMED not in by_url, "b2 (source 7, pending delete) is in no figure"
+    assert by_url[_REPORT]["citations"] == 1, "a1 went with segment 1's delete; b1 (source 8) stays"
+    papers = _route(medical_corpus_papers, session, query="harbour")
+    assert papers["articles_citing"] == 0
