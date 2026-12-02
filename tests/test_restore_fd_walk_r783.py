@@ -30,18 +30,27 @@ def _touch(p: Path, data: bytes) -> Path:
     return p
 
 
+# Row 621: a restore places only each category's own file shapes, and these tests need a folder inside the category
+# (swapped for a link, unlistable, or nested), which only the Ollama store's ``manifests/`` has. So the category is
+# ``models``: a blob at the top and the folder ``sub`` below ``manifests/`` (``SUB``), holding the manifest ``c``.
+CAT = "models"
+A = "blobs/sha256-" + "a" * 64
+SUB = "manifests/sub"
+C = SUB + "/c"
+
+
 def _setup(tmp: Path) -> tuple[Path, Path, dict[str, Path]]:
     backup = tmp / "backup"
-    _touch(backup / "wiki_dumps" / "a.bz2", b"aaa")
-    _touch(backup / "wiki_dumps" / "sub" / "c.bz2", b"ccc")
+    _touch(backup / CAT / A, b"aaa")
+    _touch(backup / CAT / C, b"ccc")
     outside = tmp / "outside"
-    _touch(outside / "c.bz2", b"SECRET")
+    _touch(outside / "c", b"SECRET")
     targets = {c: tmp / "live" / c for c in ("wiki_dumps", "osm_regions", "models", "hf_models")}
     return backup, outside, targets
 
 
 def _swap(backup: Path, outside: Path) -> None:
-    sub = backup / "wiki_dumps" / "sub"
+    sub = backup / CAT / SUB
     sub.rename(backup.parent / "moved_away")
     os.symlink(outside, sub)
 
@@ -88,7 +97,7 @@ def test_a_folder_swapped_for_a_link_after_the_checks_is_refused_at_the_open(tmp
     monkeypatch.setattr(folder_backup, "link_on_the_way", swapping)
     res = restore_folder_backup(backup, targets=tgt)
     assert done, "the swap never ran: the test did not reach the window it is about"
-    assert _live_bytes(tgt["wiki_dumps"]) == {"a.bz2": b"aaa"}
+    assert _live_bytes(tgt[CAT]) == {A: b"aaa"}
     assert res["refused_symlinks"] == 1 and res["incomplete"] is True and res["restored"] == 1
     assert res["unread_total"] == 0 and res["unread"] == []
 
@@ -126,7 +135,7 @@ def test_a_folder_swapped_for_a_link_mid_walk_is_never_entered(tmp_path, monkeyp
         scope_os(monkeypatch, folder_backup, walk=fake_walk)
     res = restore_folder_backup(backup, targets=tgt)
     assert swapped
-    assert _live_bytes(tgt["wiki_dumps"]) == {"a.bz2": b"aaa"}
+    assert _live_bytes(tgt[CAT]) == {A: b"aaa"}
     assert res["refused_symlinks"] == 1 and res["incomplete"] is True
 
 
@@ -135,22 +144,22 @@ def test_the_open_itself_refuses_a_link_on_the_way(tmp_path):
     if not folder_backup._FD_RELATIVE:
         pytest.skip("this system has no walk by folder handle")
     backup, outside, _ = _setup(tmp_path)
-    cat_st = os.lstat(backup / "wiki_dumps")
-    member = PurePosixPath("sub/c.bz2")
-    fd = folder_backup._open_member_fd(backup, "wiki_dumps", cat_st, member)
+    cat_st = os.lstat(backup / CAT)
+    member = PurePosixPath(C)
+    fd = folder_backup._open_member_fd(backup, CAT, cat_st, member)
     try:
         assert os.read(fd, 16) == b"ccc"
     finally:
         os.close(fd)
     _swap(backup, outside)
     with pytest.raises(SourceChanged):
-        folder_backup._open_member_fd(backup, "wiki_dumps", cat_st, member)
+        folder_backup._open_member_fd(backup, CAT, cat_st, member)
     # the file's own name a link: refused the same way
-    os.unlink(backup / "wiki_dumps" / "sub")
-    _touch(backup / "wiki_dumps" / "sub" / "x", b"")
-    os.symlink(outside / "c.bz2", backup / "wiki_dumps" / "sub" / "c.bz2")
+    os.unlink(backup / CAT / SUB)
+    _touch(backup / CAT / SUB / "x", b"")
+    os.symlink(outside / "c", backup / CAT / C)
     with pytest.raises(SourceChanged):
-        folder_backup._open_member_fd(backup, "wiki_dumps", cat_st, member)
+        folder_backup._open_member_fd(backup, CAT, cat_st, member)
 
 
 @needs_links
@@ -161,17 +170,17 @@ def test_a_category_folder_replaced_after_the_walk_is_refused(tmp_path):
     if not folder_backup._FD_RELATIVE:
         pytest.skip("this system has no walk by folder handle")
     backup, outside, tgt = _setup(tmp_path)
-    cat_st = os.lstat(backup / "wiki_dumps")
-    seen = os.lstat(backup / "wiki_dumps" / "a.bz2")
-    (backup / "wiki_dumps").rename(tmp_path / "old_cat")
-    os.symlink(outside, backup / "wiki_dumps")
+    cat_st = os.lstat(backup / CAT)
+    seen = os.lstat(backup / CAT / A)
+    (backup / CAT).rename(tmp_path / "old_cat")
+    os.symlink(outside, backup / CAT)
     with pytest.raises(SourceChanged):
-        folder_backup._open_member_fd(backup, "wiki_dumps", cat_st, PurePosixPath("a.bz2"))
-    os.unlink(backup / "wiki_dumps")
-    _touch(backup / "wiki_dumps" / "a.bz2", b"other")
-    opener = lambda: folder_backup._open_member_fd(backup, "wiki_dumps", cat_st, PurePosixPath("a.bz2"))  # noqa: E731
+        folder_backup._open_member_fd(backup, CAT, cat_st, PurePosixPath(A))
+    os.unlink(backup / CAT)
+    _touch(backup / CAT / A, b"other")
+    opener = lambda: folder_backup._open_member_fd(backup, CAT, cat_st, PurePosixPath(A))  # noqa: E731
     with pytest.raises(SourceChanged):
-        folder_backup._atomic_copy(backup / "wiki_dumps" / "a.bz2", tmp_path / "out.bz2", nofollow_src=True,
+        folder_backup._atomic_copy(backup / CAT / A, tmp_path / "out.bz2", nofollow_src=True,
                                    expect=seen, opener=opener)
     assert not (tmp_path / "out.bz2").exists()
 
@@ -187,7 +196,7 @@ def test_without_the_capability_the_path_checks_are_kept(tmp_path, monkeypatch):
     backup, _, tgt = _setup(tmp_path)
     res = restore_folder_backup(backup, targets=tgt)
     assert res["restored"] == 2 and res["incomplete"] is False
-    assert _live_bytes(tgt["wiki_dumps"]) == {"a.bz2": b"aaa", "sub/c.bz2": b"ccc"}
+    assert _live_bytes(tgt[CAT]) == {A: b"aaa", C: b"ccc"}
 
 
 def test_no_handle_is_left_open(tmp_path):
@@ -223,18 +232,18 @@ def test_a_category_folder_that_cannot_be_opened_is_one_unlisted_entry_and_the_r
     """Read finding: ``os.fwalk`` raised here and stopped the whole restore; R778 counts it and goes on."""
     _fd_only()
     backup, _, tgt = _setup(tmp_path)
-    _touch(backup / "osm_regions" / "x.pbf", b"xx")
+    _touch(backup / "osm_regions" / "kenya-latest.osm.pbf", b"xx")
     real_open = os.open
 
     def fake_open(path, flags, *a, **k):
-        if os.fspath(path) == os.fspath(backup / "wiki_dumps") and flags & os.O_DIRECTORY:
+        if os.fspath(path) == os.fspath(backup / CAT) and flags & os.O_DIRECTORY:
             raise PermissionError(13, "secret system words")
         return real_open(path, flags, *a, **k)
 
     scope_os(monkeypatch, folder_backup, open=fake_open)
     res = restore_folder_backup(backup, targets=tgt)
-    assert {"category": "wiki_dumps", "rel": "", "why": "folder-unlisted"} in res["unread"]
-    assert _live_bytes(tgt["osm_regions"]) == {"x.pbf": b"xx"} and res["incomplete"] is True
+    assert {"category": CAT, "rel": "", "why": "folder-unlisted"} in res["unread"]
+    assert _live_bytes(tgt["osm_regions"]) == {"kenya-latest.osm.pbf": b"xx"} and res["incomplete"] is True
     assert "secret" not in repr(res)
 
 
@@ -243,7 +252,7 @@ def test_a_folder_whose_listing_fails_is_one_unlisted_entry(tmp_path, monkeypatc
     """Read finding: a listing that fails (a damaged drive answering EIO) raised past the walk."""
     _fd_only()
     backup, _, tgt = _setup(tmp_path)
-    _touch(backup / "wiki_dumps" / "sub" / "d.bz2", b"ddd")
+    _touch(backup / CAT / SUB / "d", b"ddd")
     real_open, real_scandir = os.open, os.scandir
     sub_fds: set[int] = set()
 
@@ -275,8 +284,8 @@ def test_a_folder_whose_listing_fails_is_one_unlisted_entry(tmp_path, monkeypatc
     scope_os(monkeypatch, folder_backup, open=fake_open, scandir=fake_scandir)
     res = restore_folder_backup(backup, targets=tgt)
     assert sub_fds, "the sub-folder was never opened by handle"
-    assert {"category": "wiki_dumps", "rel": "sub", "why": "folder-unlisted"} in res["unread"]
-    assert _live_bytes(tgt["wiki_dumps"]) == {"a.bz2": b"aaa"} and res["incomplete"] is True
+    assert {"category": CAT, "rel": SUB, "why": "folder-unlisted"} in res["unread"]
+    assert _live_bytes(tgt[CAT]) == {A: b"aaa"} and res["incomplete"] is True
     assert "secret" not in repr(res)
 
 
@@ -301,10 +310,12 @@ def test_a_folder_nested_deeper_than_the_process_has_handles_restores_whole(tmp_
     import sys
 
     backup, _, _ = _setup(tmp_path)
-    deep = backup / "wiki_dumps"
+    # Row 621: an Ollama manifest is at most eight folders deep, so the deep file is a model-cache snapshot file
+    # (R777: any depth below ``snapshots/<revision>/``), of a name and content the model cache restores (row 607).
+    deep = backup / "hf_models" / "hub" / "models--org--m" / "snapshots" / ("0" * 40)
     for i in range(120):
         deep = deep / f"d{i}"
-    _touch(deep / "z.bz2", b"z")
+    _touch(deep / "notes.txt", b"z")
     out = subprocess.run([sys.executable, "-c", _DEEP, str(ROOT), str(backup), str(tmp_path / "live")],
                          capture_output=True, text=True, timeout=120)
     assert out.returncode == 0, out.stderr[-2000:]
@@ -317,7 +328,7 @@ def test_both_walks_agree_on_a_tricky_tree(tmp_path, monkeypatch):
     the walk by handle and the walk by path give the same members, counts and result."""
     _fd_only()
     backup, outside, _ = _setup(tmp_path)
-    w = backup / "wiki_dumps"
+    w = backup / CAT / "manifests"  # the folder that holds ``sub``, as the category folder did before row 621
     os.symlink(outside, w / "to_dir")
     os.symlink(outside, w / "x.oopart")
     os.symlink(tmp_path / "nowhere", w / "dangling")
@@ -326,16 +337,16 @@ def test_both_walks_agree_on_a_tricky_tree(tmp_path, monkeypatch):
     _touch(w / "dir.oopart" / "inside.bz2", b"in")
     os.mkfifo(w / "pipe")
     _touch(w / "sub" / "deeper" / "e.bz2", b"e")
-    os.symlink(outside / "c.bz2", w / "sub" / "deeper" / "link.bz2")
+    os.symlink(outside / "c", w / "sub" / "deeper" / "link.bz2")
     results = {}
     for fd in (True, False):
         monkeypatch.setattr(folder_backup, "_FD_RELATIVE", fd)
         unread: list = []
-        members, links = folder_backup._category_members(w, unread)
+        members, links = folder_backup._category_members(backup / CAT, unread)
         live = tmp_path / f"live{int(fd)}"
         res = restore_folder_backup(backup, targets={c: live / c for c in ("wiki_dumps", "osm_regions", "models", "hf_models")})
         results[fd] = ([(str(p), st.st_size) for p, st in members], links, unread,
-                       {k: v for k, v in res.items() if k not in ("src",)}, _live_bytes(live / "wiki_dumps"))
+                       {k: v for k, v in res.items() if k not in ("src",)}, _live_bytes(live / CAT))
     assert results[True] == results[False]
     assert results[True][1] == 3  # to_dir, dangling, link.bz2; the .oopart links are not counted
 
@@ -350,7 +361,7 @@ def test_a_category_folder_whose_inode_number_moved_is_still_the_folder(tmp_path
 
     def lstat_once_moved(path, *a, **k):
         st = real_lstat(path, *a, **k)
-        if os.fspath(path) == os.fspath(backup / "wiki_dumps") and not moved:
+        if os.fspath(path) == os.fspath(backup / CAT) and not moved:
             moved.append(True)  # the walk's look: an inode number the kernel will not give again
             vals = list(st)
             vals[1] = st.st_ino + 987654

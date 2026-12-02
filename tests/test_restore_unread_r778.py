@@ -80,12 +80,29 @@ def _files(d: Path) -> list[str]:
     return sorted(p.relative_to(d).as_posix() for p in d.rglob("*") if p.is_file()) if d.exists() else []
 
 
+# Row 621: a restore places only each category's own file shapes, so the members carry real dump and region names.
+A = "aawiki-latest-pages-articles.xml.bz2"
+B = "abwiki-latest-pages-articles.xml.bz2"
+MAP = "kenya-latest.osm.pbf"
+
+
 def _backup(tmp: Path) -> Path:
     b = tmp / "backup"
-    _touch(b / "wiki_dumps" / "a.bz2", b"aaa")
-    _touch(b / "wiki_dumps" / "b.bz2", b"bbb")
-    _touch(b / "osm_regions" / "kenya.osm.pbf", b"map")
+    _touch(b / "wiki_dumps" / A, b"aaa")
+    _touch(b / "wiki_dumps" / B, b"bbb")
+    _touch(b / "osm_regions" / MAP, b"map")
     return b
+
+
+def _refuse_lstat(monkeypatch, name: str) -> None:
+    real = os.lstat
+
+    def fake(path, *a, **k):
+        if os.fspath(path).endswith(name):
+            raise PermissionError(errno.EACCES, "Permission denied")
+        return real(path, *a, **k)
+
+    scope_os(monkeypatch, folder_backup, lstat=fake)
 
 
 def _refuse_open(monkeypatch, name: str, exc: OSError) -> None:
@@ -111,12 +128,12 @@ def _refuse_open(monkeypatch, name: str, exc: OSError) -> None:
 def test_one_unreadable_file_is_counted_and_the_restore_goes_on(tmp_path, monkeypatch, exc, why):
     backup = _backup(tmp_path)
     tgt = _targets(tmp_path)
-    _refuse_open(monkeypatch, "a.bz2", exc)
+    _refuse_open(monkeypatch, A, exc)
     res = restore_folder_backup(backup, targets=tgt)
-    assert _files(tgt["wiki_dumps"]) == ["b.bz2"]  # the rest of the category still restores
-    assert _files(tgt["osm_regions"]) == ["kenya.osm.pbf"]  # and the next category too
+    assert _files(tgt["wiki_dumps"]) == [B]  # the rest of the category still restores
+    assert _files(tgt["osm_regions"]) == [MAP]  # and the next category too
     assert res["unread_total"] == 1 and res["unread_by_why"] == {why: 1}
-    assert res["unread"] == [{"category": "wiki_dumps", "rel": "a.bz2", "why": why}]
+    assert res["unread"] == [{"category": "wiki_dumps", "rel": A, "why": why}]
     assert res["incomplete"] is True and res["stopped"] is False and res["restored"] == 2
     # the system's own words are never kept
     assert "Permission denied" not in json.dumps(res) and "Input/output" not in json.dumps(res)
@@ -152,7 +169,7 @@ def test_a_read_that_fails_part_way_leaves_no_partial_file(tmp_path, monkeypatch
 
     def _is_a(fd):
         try:
-            return os.readlink(f"/proc/self/fd/{fd}").endswith("a.bz2")
+            return os.readlink(f"/proc/self/fd/{fd}").endswith(A)
         except OSError:
             return False
 
@@ -160,18 +177,18 @@ def test_a_read_that_fails_part_way_leaves_no_partial_file(tmp_path, monkeypatch
         pytest.skip("needs /proc to tell the two files apart")
     scope_os(monkeypatch, folder_backup, fdopen=fake)
     res = restore_folder_backup(backup, targets=tgt)
-    assert res["unread"] == [{"category": "wiki_dumps", "rel": "a.bz2", "why": "read-failed"}]
+    assert res["unread"] == [{"category": "wiki_dumps", "rel": A, "why": "read-failed"}]
     # no live file and no temp file: nothing half-copied anywhere in the live folder
-    assert _files(tgt["wiki_dumps"]) == ["b.bz2"]
+    assert _files(tgt["wiki_dumps"]) == [B]
 
 
 def test_an_existing_live_file_is_never_touched_by_a_failed_read(tmp_path, monkeypatch):
     backup = _backup(tmp_path)
     tgt = _targets(tmp_path)
-    _touch(tgt["wiki_dumps"] / "b.bz2", b"mine")
-    _refuse_open(monkeypatch, "a.bz2", OSError(errno.EIO, "Input/output error"))
+    _touch(tgt["wiki_dumps"] / B, b"mine")
+    _refuse_open(monkeypatch, A, OSError(errno.EIO, "Input/output error"))
     res = restore_folder_backup(backup, targets=tgt)
-    assert (tgt["wiki_dumps"] / "b.bz2").read_bytes() == b"mine"
+    assert (tgt["wiki_dumps"] / B).read_bytes() == b"mine"
     assert res["skipped"] == 1 and res["unread_total"] == 1
 
 
@@ -179,13 +196,13 @@ def test_a_second_run_restores_exactly_the_files_the_first_could_not(tmp_path, m
     backup = _backup(tmp_path)
     tgt = _targets(tmp_path)
     with monkeypatch.context() as m:
-        _refuse_open(m, "a.bz2", PermissionError(errno.EACCES, "Permission denied"))
+        _refuse_open(m, A, PermissionError(errno.EACCES, "Permission denied"))
         first = restore_folder_backup(backup, targets=tgt)
     assert first["unread_total"] == 1 and first["restored"] == 2
     second = restore_folder_backup(backup, targets=tgt)
     assert second["restored"] == 1 and second["skipped"] == 2 and second["unread_total"] == 0
     assert second["incomplete"] is False
-    assert (tgt["wiki_dumps"] / "a.bz2").read_bytes() == b"aaa"
+    assert (tgt["wiki_dumps"] / A).read_bytes() == b"aaa"
 
 
 @_WALKS
@@ -196,7 +213,7 @@ def test_a_folder_that_cannot_be_listed_is_one_entry_and_the_walk_goes_on(tmp_pa
     _skip_sub(monkeypatch, kind)
     res = restore_folder_backup(backup, targets=tgt)
     assert {"category": "wiki_dumps", "rel": "sub", "why": "folder-unlisted"} in res["unread"]
-    assert _files(tgt["wiki_dumps"]) == ["a.bz2", "b.bz2"] and res["incomplete"] is True
+    assert _files(tgt["wiki_dumps"]) == [A, B] and res["incomplete"] is True
     # a folder is counted apart: its files are unknown, so it is never "1 file"
     assert res["unread_folders"] == 1 and res["unread_total"] == 0
 
@@ -214,7 +231,7 @@ def test_a_folder_that_vanishes_while_being_listed_is_not_counted(tmp_path, monk
 def test_a_process_out_of_file_handles_stops_instead_of_marking_every_file(tmp_path, monkeypatch):
     backup = _backup(tmp_path)
     tgt = _targets(tmp_path)
-    _refuse_open(monkeypatch, "a.bz2", OSError(errno.EMFILE, "Too many open files"))
+    _refuse_open(monkeypatch, A, OSError(errno.EMFILE, "Too many open files"))
     monkeypatch.setattr(folder_backup, "_process_can_open", lambda: False)
     with pytest.raises(OSError) as e:
         restore_folder_backup(backup, targets=tgt)
@@ -243,7 +260,7 @@ def test_a_category_folder_that_cannot_be_looked_at_is_counted_and_others_restor
     res = restore_folder_backup(backup, targets=tgt)
     assert res["unread"] == [{"category": "wiki_dumps", "rel": "", "why": "folder-unlisted"}]
     assert res["unread_folders"] == 1 and res["unread_total"] == 0 and res["incomplete"] is True
-    assert _files(tgt["wiki_dumps"]) == [] and _files(tgt["osm_regions"]) == ["kenya.osm.pbf"]
+    assert _files(tgt["wiki_dumps"]) == [] and _files(tgt["osm_regions"]) == [MAP]
 
 
 def test_a_failure_on_the_writing_side_still_stops_the_restore(tmp_path, monkeypatch):
@@ -263,7 +280,7 @@ def test_a_failure_on_the_writing_side_still_stops_the_restore(tmp_path, monkeyp
 def test_the_named_list_is_capped_but_every_reason_is_counted(tmp_path, monkeypatch):
     b = tmp_path / "backup"
     for i in range(7):
-        _touch(b / "wiki_dumps" / f"f{i}.bz2", b"z")
+        _touch(b / "wiki_dumps" / f"f{i}wiki-latest-pages-articles.xml.bz2", b"z")
     tgt = _targets(tmp_path)
     monkeypatch.setattr(folder_backup, "_PROBLEM_CAP", 3)
     _refuse_open(monkeypatch, ".bz2", PermissionError(errno.EACCES, "Permission denied"))
@@ -352,7 +369,10 @@ def test_an_unread_name_that_is_not_utf8_still_renders_as_json(tmp_path, monkeyp
             raise
         pytest.skip("this file system refuses a name that is not UTF-8 (APFS), so no such name can reach a restore here")
     tgt = _targets(tmp_path)
-    _refuse_open(monkeypatch, bad, PermissionError(errno.EACCES, "Permission denied"))
+    # Row 621: a name of no category's shape is refused before it is opened, and no such shape has a byte that is
+    # not UTF-8, so the name is made unreadable at its first look (the walk's lstat) instead, which comes first.
+    monkeypatch.setattr(folder_backup, "_FD_RELATIVE", False)
+    _refuse_lstat(monkeypatch, bad)
     res = restore_folder_backup(backup, targets=tgt)
     assert res["unread_total"] == 1 and res["incomplete"] is True
     json.dumps(res, ensure_ascii=False).encode("utf-8")  # raised UnicodeEncodeError before
@@ -370,17 +390,19 @@ def test_a_surrogate_escaped_name_from_the_walk_renders_as_json_on_every_platfor
     def fake_walk(top, topdown=True, onerror=None, followlinks=False):
         for dirpath, dirnames, names in real_walk(top, topdown=topdown, onerror=onerror, followlinks=followlinks):
             if os.path.basename(dirpath) == "wiki_dumps":
-                names = [bad if n == "a.bz2" else n for n in names]
+                names = [bad if n == A else n for n in names]
             yield dirpath, dirnames, names
 
     real_lstat = os.lstat
-    stand_in = backup / "wiki_dumps" / "a.bz2"  # the bad name looks like this real file; it is never opened
 
+    # Row 621: a name of no category's shape is refused before it is opened, and no such shape has a byte that is
+    # not UTF-8, so the name cannot be read at its first look (the walk's lstat) instead, which comes first.
     def fake_lstat(path, *a, **k):
-        return real_lstat(stand_in) if os.fspath(path).endswith(bad) else real_lstat(path, *a, **k)
+        if os.fspath(path).endswith(bad):
+            raise PermissionError(errno.EACCES, "Permission denied")
+        return real_lstat(path, *a, **k)
 
     scope_os(monkeypatch, folder_backup, walk=fake_walk, lstat=fake_lstat)
-    _refuse_open(monkeypatch, bad, PermissionError(errno.EACCES, "Permission denied"))
     res = restore_folder_backup(backup, targets=_targets(tmp_path))
     assert res["unread_total"] == 1 and res["incomplete"] is True
     json.dumps(res, ensure_ascii=False).encode("utf-8")

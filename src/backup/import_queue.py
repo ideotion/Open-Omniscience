@@ -2076,6 +2076,11 @@ class ImportQueueManager:
             "refused_format": list(p.get("refused_format") or []),
             "refused_overlap": p.get("refused_overlap", 0),
             "refused_overlap_list": list(p.get("refused_overlap_list") or []),
+            # Row 621: members not of their category's own shape, and members whose place lay in a reserved folder.
+            "refused_shape": p.get("refused_shape", 0),
+            "refused_shape_list": list(p.get("refused_shape_list") or []),
+            "refused_reserved": p.get("refused_reserved", 0),
+            "refused_reserved_list": list(p.get("refused_reserved_list") or []),
             "incomplete": bool(p.get("incomplete")) or part_way,
             # R778: members that could not be read, with a fixed reason code each; the restore went on.
             "unread_total": p.get("unread_total", 0),
