@@ -50,8 +50,10 @@ def test_without_segments_the_key_part_stays_none(data, session, monkeypatch):
     assert ins._segment_key() is None, "no segment file: every cache key is the one of before"
 
 
-def test_a_segment_registered_here_makes_the_next_read_fresh(data, corpus, session):
+def test_a_segment_registered_here_makes_the_next_read_fresh(data, corpus, session, monkeypatch):
     segment_open.close_all()  # the shared file alone, as before the first segment
+    # ... and a registry read that found none (closed segments instead make a lower bound, never cached: row 409)
+    monkeypatch.setattr(segment_open, "_LAST_HAD_SEGMENTS", False)
     first = _sentiment(session)
     assert _total(first) == 1 and first["cached"] is False
     assert _sentiment(session)["cached"] is True, "the payload is cached"
