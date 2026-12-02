@@ -29,16 +29,29 @@ def _sentences(text: str) -> list[str]:
     return [s.strip() for s in text.split(". ") if s.strip()]
 
 
+def _erase_under(monkeypatch, state: str, data: Path) -> tuple[dict, list[str]]:
+    """A real erase whose own holder check (the erase runs it itself, after closing its pool) sees ``state``. Returns the report
+    and the limit's own sentences as the erase built them, read just before the holder check."""
+    _force_holder(monkeypatch, state)
+    seen: list[str] = []
+    real = ce.finish_holder_check
+
+    def snap(report, generation):
+        seen.extend(report.get("limit_detail") or [])
+        return real(report, generation)
+
+    monkeypatch.setattr(ce, "finish_holder_check", snap)
+    return ce.quick_crypto_erase(confirm=True, data_dir=data), seen
+
+
 @pytest.mark.parametrize("state", HOLDER_STATES)
 def test_a_record_left_keeps_key_material_may_remain(tmp_path, monkeypatch, state):
     data = tmp_path / "OOS data"
     data.mkdir()
     (data / ce._MAIN_DB).write_bytes(os.urandom(8192))
     monkeypatch.setattr(ce, "_take_record", lambda folder, dfd=None: (None, "left"))
-    report = ce.quick_crypto_erase(confirm=True, data_dir=data)
-    assert ce._RECORD_LEFT_SENTENCE in report["limit"]
-    _force_holder(monkeypatch, state)
-    assert ce.finish_holder_check(report, 0) == state
+    report, _seen = _erase_under(monkeypatch, state, data)
+    assert report["other_holder"] == state
     assert ce._RECORD_LEFT_SENTENCE in report["limit"], "the holder check dropped 'key material may remain'"
     assert _holder_sentence(report) in report["limit"]
     assert "permanently unrecoverable" not in report["limit"]
@@ -56,12 +69,9 @@ def test_a_refused_linked_copy_is_still_said(tmp_path, monkeypatch, state):
     other = tmp_path.parent / f"{tmp_path.name}-victim.db"
     os.link(snap, other)
     try:
-        report = ce.quick_crypto_erase(confirm=True, data_dir=tmp_path)
-        said = ce._LINKED_REFUSED_SENTENCE.format(n=1)
-        assert said in report["limit"]
-        _force_holder(monkeypatch, state)
-        ce.finish_holder_check(report, 0)
-        assert said in report["limit"], "the holder check dropped the refused-copy sentence"
+        report, _seen = _erase_under(monkeypatch, state, tmp_path)
+        assert report["other_holder"] == state
+        assert ce._LINKED_REFUSED_SENTENCE.format(n=1) in report["limit"], "the holder check dropped the refused-copy sentence"
         assert _holder_sentence(report) in report["limit"]
     finally:
         other.unlink()
@@ -75,13 +85,32 @@ def test_every_sentence_of_a_real_limit_survives_except_the_closing_guarantee(tm
     data.mkdir()
     (data / ce._MAIN_DB).write_bytes(os.urandom(8192))
     monkeypatch.setattr(ce, "_take_record", lambda folder, dfd=None: (None, "left"))
-    report = ce.quick_crypto_erase(confirm=True, data_dir=data)
-    detail = "".join(report["limit_detail"])
+    report, seen = _erase_under(monkeypatch, state, data)
+    detail = "".join(seen)
     assert detail.strip(), "nothing to keep: this test no longer covers the case"
-    _force_holder(monkeypatch, state)
-    ce.finish_holder_check(report, 0)
     for s in _sentences(detail):
         assert s in report["limit"], s
+    assert "limit_detail" not in report
+
+
+@pytest.mark.parametrize("state", [ce.HOLDER_NONE, *HOLDER_STATES])
+def test_a_folder_not_removed_is_said_once(tmp_path, monkeypatch, state):
+    """Security read B: the not-removed sentence sits inside the erase's own limit; settle_removed, which runs after the holder
+    check, added it again in front whenever the limit did not start with it."""
+    data = tmp_path / "OOS data"
+    data.mkdir()
+    (data / ce._MAIN_DB).write_bytes(os.urandom(8192))
+    (data / "keys").mkdir()
+    (data / "keys" / "operator-notes.txt").write_text("mine", encoding="utf-8")  # kept on purpose: the folder is kept
+    (data / "stuck").mkdir()
+    (data / "stuck" / "f").write_text("x", encoding="utf-8")
+    monkeypatch.setattr(ce, "_take_record", lambda folder, dfd=None: (None, "left"))
+    real_remove = ce._remove_app_folders
+    monkeypatch.setattr(ce, "_remove_app_folders",
+                        lambda roots, dfd=None, **k: real_remove([r for r in roots if r.name != "stuck"], dfd, **k))
+    report, _seen = _erase_under(monkeypatch, state, data)
+    assert report["limit"].count(ce._NOT_REMOVED_SENTENCE) == 1, report["limit"]
+    assert ce._RECORD_LEFT_SENTENCE in report["limit"]
 
 
 # One case per sentence the erase's limit can carry beside its closing note. Each is put in the report the way the erase puts it
@@ -125,3 +154,32 @@ def test_the_erase_puts_its_limit_detail_on_the_report():
     src = (Path(__file__).resolve().parents[1] / "src" / "safety" / "crypto_erase.py").read_text(encoding="utf-8")
     assert '"limit_detail": limit_detail,' in src
     assert "limit_detail[0] + _incomplete_sentences(shorts) + limit_detail[1]" in src
+
+
+@pytest.mark.parametrize("state", [ce.HOLDER_NONE, *HOLDER_STATES])
+def test_the_detail_never_stays_on_the_report(monkeypatch, state):
+    """Security read: a second copy of the limit's sentences on the API response would go stale once the limit is edited later."""
+    report = {"limit_detail": [ce._RECORD_LEFT_SENTENCE + " ", ""], "encrypted_corpus": True, "limit": "x"}
+    _force_holder(monkeypatch, state)
+    ce.finish_holder_check(report, 0)
+    assert "limit_detail" not in report
+
+
+@pytest.mark.parametrize("state", HOLDER_STATES)
+def test_unlisted_folders_with_a_holder_keep_every_sentence(monkeypatch, state):
+    report = {"limit_detail": [ce._RECORD_LEFT_SENTENCE + " ", ce._KEYS_LEFT_SENTENCE + " "], "encrypted_corpus": True,
+              "limit": "x", "unlisted_folders": 2}
+    _force_holder(monkeypatch, state)
+    ce.finish_holder_check(report, 0)
+    for s in (ce._RECORD_LEFT_SENTENCE, ce._KEYS_LEFT_SENTENCE, ce._UNLISTED_SENTENCE, ce._LIMIT_NOTE_NOT_CLEAN):
+        assert report["limit"].count(s) == 1, s
+
+
+@pytest.mark.parametrize("state", HOLDER_STATES)
+def test_a_lost_drive_with_a_holder_keeps_its_own_limit_shape(monkeypatch, state):
+    """The erase's own limit for a drive that went away is its sentence and the defence tail; the holder adds, never removes it."""
+    report = {"limit_detail": [ce._RECORD_LEFT_SENTENCE + " ", ""], "encrypted_corpus": True, "limit": "x", "drive_lost": True}
+    _force_holder(monkeypatch, state)
+    ce.finish_holder_check(report, 0)
+    assert report["limit"].startswith(ce._drive_failure_sentence(report))
+    assert ce._LIMIT_NOTE_NOT_CLEAN in report["limit"]

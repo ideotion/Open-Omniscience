@@ -371,7 +371,7 @@ def settle_removed(report: dict) -> bool:
                 limit = report.get("limit")
                 if not isinstance(limit, str):
                     report["limit"] = _NOT_REMOVED_SENTENCE + _DEFENCE_TAIL
-                elif not limit.startswith(_NOT_REMOVED_SENTENCE):
+                elif _NOT_REMOVED_SENTENCE not in limit:  # row 622 (security read): said once, wherever the erase already put it
                     report["limit"] = _NOT_REMOVED_SENTENCE + " " + limit
             report["removed"] = False
             return False
@@ -383,14 +383,14 @@ def settle_removed(report: dict) -> bool:
             limit = report.get("limit")
             if not isinstance(limit, str) or limit == _LIMIT_NOTE:
                 report["limit"] = _NOT_REMOVED_SENTENCE + _DEFENCE_TAIL
-            elif not limit.startswith(_NOT_REMOVED_SENTENCE):
+            elif _NOT_REMOVED_SENTENCE not in limit:  # row 622 (security read): said once, wherever the erase already put it
                 report["limit"] = _NOT_REMOVED_SENTENCE + " " + limit
         elif not removed:
             report["folder_back"] = True
             limit = report.get("limit")
             if not isinstance(limit, str) or limit == _LIMIT_NOTE:
                 report["limit"] = _FOLDER_BACK_SENTENCE + _DEFENCE_TAIL
-            elif not limit.startswith(_FOLDER_BACK_SENTENCE):
+            elif _FOLDER_BACK_SENTENCE not in limit:
                 report["limit"] = _FOLDER_BACK_SENTENCE + " " + limit
         return removed
     except Exception:  # noqa: BLE001 - an erase result is never lost to its own bookkeeping
@@ -3787,6 +3787,9 @@ def finish_holder_check(report: dict, generation: int) -> str:
     """R792: take the kept files' lock bytes, go on rewriting while another process still holds the store (bounded), and set
     ``report["other_holder"]``; when it is not "none", ``report["limit"]`` says the corpus may still be recoverable instead of
     the clean guarantee. Returns the state. Never raises."""
+    # Row 622: taken off the report here, whatever follows, so the API never carries a second copy that a later edit of the limit
+    # (settle_removed, the panic route) would leave stale.
+    detail = report.pop("limit_detail", None) or ["", ""]
     try:
         shut_out_held(generation)
         state = settle_other_holders(generation)
@@ -3809,7 +3812,6 @@ def finish_holder_check(report: dict, generation: int) -> str:
         # Row 622: the holder sentence is ADDED to what the erase already said (key material left, copies, segments, keys, links,
         # folders not removed), never put in its place; only the closing guarantee gives way to the not-clean one. A drive that
         # went away keeps its own limit's shape (its sentence, then this), as the erase's own limit does.
-        detail = report.get("limit_detail") or ["", ""]
         pre, post = ("", "") if report.get("drive_lost") else (detail[0], detail[1])
         report["limit"] = (
             (_drive_failure_sentence(report) + " " if report.get("drive_lost") else "")  # R809: said first, whatever else is said
