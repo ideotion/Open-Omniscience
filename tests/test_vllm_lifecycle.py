@@ -1527,6 +1527,16 @@ def test_journal_flags_a_silent_uv_failure_rescued_by_pip(monkeypatch):
     assert a["fallback_fired"] is True, "a uv->pip fallback must be visible in the journal"
 
 
+class _ScopedTime:
+    """``time`` as vllm_lifecycle sees it, with some functions replaced; every other name is the real ``time``'s."""
+
+    def __init__(self, **replaced) -> None:
+        self.__dict__.update(replaced)
+
+    def __getattr__(self, name):
+        return getattr(time, name)
+
+
 def test_journal_records_a_real_duration_never_a_fabricated_zero(monkeypatch):
     _allow_install(monkeypatch)
     _fake_venv()
@@ -1540,7 +1550,10 @@ def test_journal_records_a_real_duration_never_a_fabricated_zero(monkeypatch):
         calls.append(1)
         return 100.0 if len(calls) == 1 else 107.5
 
-    monkeypatch.setattr(V.time, "monotonic", _mono)
+    # Only vllm_lifecycle sees the fake clock (R351's shape, as tests/os_scope.py does for ``os``): ``V.time`` IS the ``time``
+    # module, so patching its ``monotonic`` replaced the clock for the whole process, and the journal's database open
+    # (src/database/connect.py) took the first read, leaving start and end both at 107.5.
+    monkeypatch.setattr(V, "time", _ScopedTime(monotonic=_mono))
 
     def fake_runner(argv, env=None, should_stop=None):
         yield "__exit__ 0"
