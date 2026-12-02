@@ -2125,6 +2125,15 @@ class ImportQueueManager:
             "unread_folders": p.get("unread_folders", 0),
             "unread_by_why": dict(p.get("unread_by_why") or {}),
             "unread": list(p.get("unread") or []),
+            # Placed, but not called verified: changed when read again from the live name, or not read again (with a
+            # fixed reason code each); and the temp files counted beside the copies (never removed).
+            "changed_after_placing": p.get("changed_after_placing", 0),
+            "changed_after_placing_list": list(p.get("changed_after_placing_list") or []),
+            "placed_not_read_back": p.get("placed_not_read_back", 0),
+            "placed_not_read_back_list": list(p.get("placed_not_read_back_list") or []),
+            "placed_not_read_back_by_why": dict(p.get("placed_not_read_back_by_why") or {}),
+            "leftover_temps": p.get("leftover_temps", 0),
+            "leftover_temp_bytes": p.get("leftover_temp_bytes", 0),
         }
 
     def _run_newsletters(self, item: dict) -> dict:

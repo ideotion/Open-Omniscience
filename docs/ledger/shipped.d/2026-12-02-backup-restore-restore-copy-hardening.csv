@@ -1,0 +1,2 @@
+date,area,item,status,refs,key_paths,summary
+2026-12-02,backup/restore,restore copy hardening,shipped,PR #2568,src/backup/folder_backup.py; src/backup/hf_layout.py; src/backup/import_queue.py; src/safety/data_scope.py; tests/test_restore_copy_temp_per_copy.py,"Each copy uses its own <name>.<8 hex>.oopart temporary file; a restore checks the recorded checksum before placing, places without overwriting, and calls a file verified only after it is read again from its live name (changed_after_placing / placed_not_read_back otherwise); the erase scope takes the per-copy ending."

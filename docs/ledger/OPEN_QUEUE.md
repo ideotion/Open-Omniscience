@@ -17105,3 +17105,26 @@ sessions may ask of it: [`docs/process/LOCAL_WORKSTATION.md`](../process/LOCAL_W
 
 1. **Nothing pending.** It is a standing rule about where the app runs, not about the code. It changes no test, and no CI
    job runs on that machine.
+
+## 2026-12-01 — The web project's rulings R790–R892, the docket and the 0.6.0 release lines come into the repo
+
+The web project kept its ruling register, its docket and its release-line file in its own shared folder, so the repo's
+`RULINGS_INDEX.md` stopped at R789 (plus R856 and R862). A session working from the repo alone could not see about a
+hundred rulings; that is how the local workstation's ruling was first numbered R889, a number already taken. At the
+maintainer's go (2026-12-01), from the web project's handoff pack:
+
+1. **Rulings.** Every ruling file that exists is copied verbatim into `docs/ledger/rulings.d/`, and `RULINGS_INDEX.md`
+   gains one line per ruling from R790 to R892 that the pack carries. Lines marked "full text" point at their file.
+   For R790–R832 the coordinator's original messages were never saved to a file; the web project
+   sent Plan's verbatim records of each instead (2026-12-01), now
+   [`rulings.d/rulings-R790-R832-plan-records.md`](rulings.d/rulings-R790-R832-plan-records.md), and those index lines
+   point there. All 43 numbers in that range were issued; none was withdrawn. R890 is withdrawn and never reused. R893 is the local workstation ruling (PR #2537).
+2. **Docket.** Plan's docket `open-on-main.md` (rows 1–600, as of 2026-12-01 16:20Z) is now
+   [`docs/process/DOCKET.md`](../process/DOCKET.md). A session takes an item only from it and re-confirms it on fresh
+   main before coding. The next row is 601.
+3. **Release lines.** The 0.6.0 release-line file (R319: one line per fix) is now
+   [`docs/process/release-notes-0.6.0-lines.md`](../process/release-notes-0.6.0-lines.md), and the first-bump list
+   (rows that land together in one indexer bump after the maintainer's mass import) is
+   [`docs/process/first-bump-list.md`](../process/first-bump-list.md).
+
+What stays open: nothing for R790–R892. Rulings issued after the pack (R893 onward) land in the repo with their work; until the maintainer sets a cutover the web project numbers from R898–R949 and the local session from R950.

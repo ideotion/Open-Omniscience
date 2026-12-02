@@ -194,23 +194,40 @@ def medical_corpus_papers(
     from src.versioned import store
 
     _capped: dict = {}  # R864, row 511
-    # R826 stage 4f part 3b: the corpus is resolved over every file; the links it reads are the shared file's for every
-    # article (``article_links`` is not a segment table), so nothing more is read per file.
+    # R826 stage 4f part 3b, R906: the corpus is resolved over every file, and each article's links are read in its own
+    # file (a segment article's are in its segment); an article of a segment that cannot be read is in no figure.
     _files: list = []
     ids, total = _resolve_corpus(
         db, article_ids, capped=_capped, query=query, source=source, start_date=start_date, end_date=end_date,
         language=language, tags=tags, cap=cap, expand=expand, ui_lang=ui_lang, sense=sense,
         literal_cap=-1 if literal_cap else None, adv=adv, files_out=_files,
     )
-    corpus_files_flags(_files, _capped)
     urls: dict[int, list[str]] = {}
+    files = _files[0] if _files else None
     if ids:
         hint = or_(*[ArticleLink.url.ilike(h) for h in _LINK_HINTS])
-        for aid, url in db.execute(
-            select(ArticleLink.article_id, ArticleLink.url).where(ArticleLink.article_id.in_(ids), hint)
-        ).all():
+        if files is not None and files.spans_segments(ids):
+            from src.analytics.corpus_files import per_file
+
+            def _read(conn, part_ids: list[int], _seg: int | None) -> list[tuple]:
+                return [tuple(r) for r in conn.execute(
+                    select(ArticleLink.article_id, ArticleLink.url).where(ArticleLink.article_id.in_(part_ids), hint)
+                ).all()]
+
+            rows = [r for part in per_file(db, files, ids, _read) for r in part]
+        else:
+            rows = [tuple(r) for r in db.execute(
+                select(ArticleLink.article_id, ArticleLink.url).where(ArticleLink.article_id.in_(ids), hint)
+            ).all()]
+        for aid, url in rows:
             if url:
                 urls.setdefault(int(aid), []).append(url)
+    resolved = len(ids)
+    if files is not None and files.missed:
+        ids = files.readable(ids)  # an article whose file could not be read is in no figure (its links were not read)
+        readable = set(ids)
+        urls = {a: u for a, u in urls.items() if a in readable}
+    corpus_files_flags(_files, _capped)
     cited = {aid: w for aid, us in urls.items() if len(w := cited_ids(us))}
     if store.lane_path(M.LANE).exists():
         with store.lane_session(M.LANE) as s:
@@ -226,7 +243,7 @@ def medical_corpus_papers(
         "articles_citing": len(cited),
         "total_matched": total,
         **total_flags(_capped),  # R864, row 511: "At least N" past the candidate cap
-        "capped": total > len(ids),
+        "capped": total > resolved,
         "last_file": last,
         "gap": GAP,
         "method": (

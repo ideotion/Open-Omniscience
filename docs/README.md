@@ -77,7 +77,10 @@ one that matches what you need.
 - **[process/](process/)** — the standing recursive-improvement-cycle protocol
   ([`IMPROVEMENT_CYCLE.md`](process/IMPROVEMENT_CYCLE.md)) plus sequencing drafts awaiting a
   maintainer decision (never executed on their own say-so), and [`LOCAL_WORKSTATION.md`](process/LOCAL_WORKSTATION.md): the maintainer's
-  local session that holds the raw field data, and R893 (no app run there without written consent).
+  local session that holds the raw field data, and R893 (no app run there without written consent). Also the docket
+  ([`DOCKET.md`](process/DOCKET.md): rows 1–629 from the web project's Plan, to 2026-12-02; rows 630–699 unused; rows from 700 from the local session), the 0.6.0 release lines
+  ([`release-notes-0.6.0-lines.md`](process/release-notes-0.6.0-lines.md)) and the
+  [`first-bump-list.md`](process/first-bump-list.md).
 
 ## Trust it
 - **[ETHICS.md](ETHICS.md)** — the principles (Munich Charter), plus GPLv3 compliance and

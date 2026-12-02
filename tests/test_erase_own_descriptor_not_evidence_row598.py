@@ -74,7 +74,10 @@ def test_evidence_that_predates_the_erase_still_keeps_the_encrypted_path(tmp_pat
     """The other side: the app's own descriptor on the store, held before the erase, is the evidence the verdict may rest on."""
     data = tmp_path / "OOS data"
     data.mkdir()
-    main = _plain_store(data, random_head=True)
+    # Row 617 (R905 as amended): the stand-in is noise throughout, as an encrypted store is; a plaintext body behind a random head
+    # (what this test used before) is now itself evidence against the keyed path.
+    main = data / crypto_erase._MAIN_DB
+    main.write_bytes(os.urandom(16 * 4096))
     st = os.stat(main)
     with connect_module._lock:
         connect_module._opened_with_key.add((st.st_dev, st.st_ino))
