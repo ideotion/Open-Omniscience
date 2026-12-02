@@ -232,7 +232,10 @@ def test_an_index_that_is_not_a_regular_file_is_never_opened(tmp_path, cache):
         pytest.skip("needs FIFOs")
     _touch(cache / _SNAP / "config.json", b"{}")
     os.mkfifo(cache / _SNAP / "model.safetensors.index.json")  # opening it for reading would block
-    assert vl.model_cache_state(_MODEL)["cached"] is True
+    st = vl.model_cache_state(_MODEL)  # returns at all: the index was never opened
+    # Row 616: an index that is not a file cannot be read, so the model is never read as complete.
+    assert st["cached"] is False
+    assert {"file": "model.safetensors.index.json", "why": H.HF_INDEX_UNREADABLE} in st["incomplete_files"]
 
 
 # -- Fifth security read ----------------------------------------------------------------------------------------------

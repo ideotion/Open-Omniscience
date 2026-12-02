@@ -59,6 +59,14 @@ _CODE_EXTS = frozenset({".py", ".pyc", ".pyo", ".pyd", ".so", ".dll", ".dylib", 
 _TEXT_EXTS = frozenset({".txt", ".md", ".jinja"})
 _TEXT_NAMES = frozenset({".gitattributes", "license", "notice", "readme", "copying"})  # exactly these names
 _JSON_MAX = 64 * 1024 * 1024  # a real tokenizer.json is tens of MB
+#: Row 616: Python's JSON parser costs memory per VALUE, not per byte (64 MB of ``{},{},...`` took about 1.6 GB to
+#: check). A JSON document (a ``.json`` file, a safetensors header) weighing more than this, as ``_json_value_bound``
+#: weighs it, is refused unparsed. Worst check measured at the cap: about 500 MB, and about 750 MB when one long string
+#: also holds a character above U+FFFF (Python then keeps the text at 4 bytes a character; ``_JSON_MAX`` bounds that
+#: part). Real files weigh by their vocabulary, not their bytes (indentation adds bytes, never weight): a 262,144-entry
+#: tokenizer (Gemma 3's, the largest common vocabulary) with twice as many merges stored as pairs, unindented, weighs
+#: 2.6 M; a 900,000-entry Unigram vocabulary 3.6 M; a 100,000-tensor index about 0.3 M.
+_JSON_MAX_VALUES = 5_000_000
 _TEXT_MAX = 16 * 1024 * 1024  # a real vocab.txt or merges.txt is about 1 MB
 _SAFETENSORS_MAX_HEADER = 64 * 1024 * 1024
 _CHUNK = 1024 * 1024
@@ -72,6 +80,19 @@ def _read_all(fh, size: int, cap: int) -> bytes | None:  # noqa: ANN001
     if size > cap:
         return None
     return fh.read(size + 1)[:size + 1]
+
+
+def _json_value_bound(data: bytes) -> int:
+    """The weight of the JSON document ``data``, an upper bound on what parsing it costs: every value but the first
+    follows a ``,`` or a ``:`` or opens with ``[`` or ``{``, and a list costs about twice a plain value, an object
+    about four times (measured: a one-key object and its key cost about 370 bytes, three delimiters). Counted in C over
+    the bytes, before anything is parsed; characters inside strings only make it larger, never smaller."""
+    return data.count(b",") + data.count(b":") + 2 * data.count(b"[") + 4 * data.count(b"{") + 1
+
+
+def _json_small_enough(data: bytes) -> bool:
+    """Row 616: whether ``data`` may be handed to the JSON parser at all (see ``_JSON_MAX_VALUES``)."""
+    return _json_value_bound(data) <= _JSON_MAX_VALUES
 
 
 def _utf8_text(data: bytes) -> str | None:
@@ -175,8 +196,11 @@ def _safetensors_ok(fh, size: int) -> bool:  # noqa: ANN001
     n = int.from_bytes(first, "little")
     if n < 2 or n > _SAFETENSORS_MAX_HEADER or 8 + n > size:
         return False
+    raw = fh.read(n)
+    if not _json_small_enough(raw):
+        return False  # row 616: the header is JSON too, and is never parsed past the value cap
     try:
-        header = json.loads(fh.read(n).decode("utf-8"))
+        header = json.loads(raw.decode("utf-8"))
     except (UnicodeDecodeError, ValueError, RecursionError):
         return False
     if not isinstance(header, dict):
@@ -307,10 +331,13 @@ def hf_file_refusal(path, rel: str) -> str | None:  # noqa: ANN001 - a str or a 
         return HF_REFUSED_UNREAD
     if data is None or len(data) != size:
         return HF_REFUSED_BINARY if data is None else HF_REFUSED_UNREAD  # too large to check, or changed while read
+    if ext == ".json" and not _json_small_enough(data):
+        return HF_REFUSED_BINARY  # row 616: heavier than any real model file; refused before it is even decoded
     text = _utf8_text(data)
     if text is None or _is_pickle_stream(data):
         return HF_REFUSED_BINARY
     if ext == ".json":
+        del data  # the text is what is parsed: the bytes are not kept beside the parsed document
         try:
             doc = json.loads(text)
         except (ValueError, RecursionError):
@@ -350,6 +377,9 @@ _RECORD_MAX = 4 * 1024 * 1024
 #: A real sharded model names tens to hundreds of shards; an index naming more is a gap in itself, never walked.
 _INDEX_SHARDS_MAX = 10000
 HF_INDEX_TOO_LARGE = "index-too-large"
+#: Row 616: an index that is there but cannot be read (a link to a missing blob, not JSON, no ``weight_map`` table): the
+#: shards it would name are unknown, so the model is never read as complete.
+HF_INDEX_UNREADABLE = "index-unreadable"
 _INDEX_MAX = 64 * 1024 * 1024
 
 
@@ -373,7 +403,10 @@ def _read_record(repo_root) -> list[dict] | None:  # noqa: ANN001
         return None
     try:
         with open(p, "rb") as fh:
-            doc = json.loads(fh.read(_RECORD_MAX + 1).decode("utf-8"))
+            raw = fh.read(_RECORD_MAX + 1)
+        if not _json_small_enough(raw):
+            return None  # row 616: never parsed; an unreadable record keeps the model incomplete
+        doc = json.loads(raw.decode("utf-8"))
     except (OSError, UnicodeDecodeError, ValueError, RecursionError):
         return None
     files = doc.get("files") if isinstance(doc, dict) else None
@@ -541,13 +574,24 @@ def hf_revision_gaps(repo_root, rev_dir) -> list[dict]:  # noqa: ANN001
             try:
                 p = os.path.join(dirpath, name)
                 st = os.stat(p)  # a snapshot entry is a link into blobs/, so the file it names is what is judged
-                if not _stat.S_ISREG(st.st_mode) or st.st_size > _INDEX_MAX:
+                if not _stat.S_ISREG(st.st_mode):
+                    gaps.append({"file": base + name, "why": HF_INDEX_UNREADABLE})
                     continue
-                with open(p, "rb") as fh:
-                    wm = json.loads(fh.read(_INDEX_MAX + 1).decode("utf-8")).get("weight_map")
+                if st.st_size > _INDEX_MAX:
+                    raw = None
+                else:
+                    with open(p, "rb") as fh:
+                        raw = fh.read(_INDEX_MAX + 1)
+                if raw is None or len(raw) > _INDEX_MAX or not _json_small_enough(raw):
+                    # Row 616: an index too large to read is a gap, never a model read as complete; never parsed.
+                    gaps.append({"file": base + name, "why": HF_INDEX_TOO_LARGE})
+                    continue
+                wm = json.loads(raw.decode("utf-8")).get("weight_map")
             except (OSError, UnicodeDecodeError, ValueError, RecursionError, AttributeError):
+                gaps.append({"file": base + name, "why": HF_INDEX_UNREADABLE})  # row 616: never read as complete
                 continue
             if not isinstance(wm, dict):
+                gaps.append({"file": base + name, "why": HF_INDEX_UNREADABLE})
                 continue
             shards = {v for v in wm.values() if isinstance(v, str)}
             if len(shards) > _INDEX_SHARDS_MAX:
