@@ -1,0 +1,2 @@
+date,area,item,status,refs,key_paths,summary
+2026-12-02,database/segments,row 409: closed segment set is a lower bound,shipped,PR #2567 R826,src/analytics/corpus_files.py; src/api/insights.py; src/api/main.py; src/api/llm.py,"while the segment set is closed and segment files exist, every all-files analysis, the article list, the article count and the query synthesis say total_exact false and are not cached; a store with no segments stays exact; writes stay off"
