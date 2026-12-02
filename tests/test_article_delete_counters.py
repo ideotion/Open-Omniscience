@@ -259,15 +259,23 @@ def test_the_attach_undo_checks_and_deletes_its_empty_sources_under_one_gate_hol
     import inspect
 
     from src.api import ingestion
+    from src.database import segment_delete
 
-    src = inspect.getsource(ingestion.newsletter_attach_undo)
-    tail = src[src.index("deleted: list[str] = []") :]
-    gate = tail.index("with write_lock():")
-    assert gate < tail.index("still = db.query(Article.id)") < tail.index("db.delete(src)") < tail.index("db.commit()")
-    body = tail[gate : tail.index("from src.analytics.store import reconcile_source_counters")]
-    for line in body.splitlines()[1:]:
+    # Row 409 (5): the check and the delete moved into segment_delete.delete_sources_if_empty, which the undo calls.
+    undo = inspect.getsource(ingestion.newsletter_attach_undo)
+    assert "delete_sources_if_empty(db, " in undo
+    # no delete of any kind (a row, or a bulk query(...).delete()) in the undo itself; its .update() loop is the restore
+    assert ".delete(" not in undo, "the undo deletes a source only through delete_sources_if_empty"
+    src = inspect.getsource(segment_delete.delete_sources_if_empty)
+    gate = src.index("with write_lock():")
+    tail = src[gate:]
+    # the shared file's write lock is taken before the check, so no other process commits an article in between
+    assert (tail.index("_hold_shared_write_lock(session") < tail.index("session.query(Article.id).filter(Article.source_id == sid)")
+            < tail.index("session.delete(source)") < tail.index("session.commit()"))
+    indent = len(src[: gate].rsplit("\n", 1)[1])
+    for line in tail.splitlines()[1:]:
         if line.strip() and not line.lstrip().startswith("#"):
-            assert line.startswith(" " * 8), f"left the gate's block before the commit: {line!r}"
+            assert line.startswith(" " * (indent + 4)), f"left the gate's block before the commit: {line!r}"
 
 
 # ---------------------------------------------------------------- row 430: the copy's per-day keyword counts

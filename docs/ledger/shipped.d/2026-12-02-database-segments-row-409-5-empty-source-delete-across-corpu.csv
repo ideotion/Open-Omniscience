@@ -1,0 +1,2 @@
+date,area,item,status,refs,key_paths,summary
+2026-12-02,database/segments,row 409 (5): empty-source delete across corpus files,shipped,PR #2566 R826 R856 R862,src/database/segment_delete.py; src/api/ingestion.py; tests/test_segment_empty_source_delete_409.py,"the newsletter-attach undo deletes a created source only if no corpus file holds an article for it; the shared write lock is taken before any check (bounded wait), the row is read fresh, anything unknown keeps every source and writes nothing; the response lists kept sources with a reason; writes stay off"

@@ -373,6 +373,18 @@ def _erase_latch_reset():
 
 
 @pytest.fixture(autouse=True)
+def _segment_registry_read_reset():
+    """Row 409: what the last segment registry read found (``segment_open._LAST_HAD_SEGMENTS``, ``_REGISTRY_UNREAD``) is per
+    process and ``close_all`` keeps it, so after a test that opened segments the next one on the same worker would read as "the
+    segment set is closed" and every analysis total there as a lower bound. Each test starts from a registry that found none."""
+    yield
+    segopen = sys.modules.get("src.database.segment_open")
+    if segopen is not None:
+        segopen._LAST_HAD_SEGMENTS = False
+        segopen._REGISTRY_UNREAD = False
+
+
+@pytest.fixture(autouse=True)
 def _restore_claim_reset():
     """Row 619 (R907): a restore holds the process's one restore claim until its worker ends. A test that leaves a worker parked (a
     fake restore that never returns, a manager it never waits for) would refuse every later test's restore; each test starts free."""
