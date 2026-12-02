@@ -36,6 +36,11 @@ def _targets(tmp: Path) -> dict[str, Path]:
     return {c: tmp / "live" / c for c in ("wiki_dumps", "osm_regions", "models", "hf_models")}
 
 
+# Row 621: a restore places only each category's own file shapes, so the members carry real dump names.
+A = "aawiki-latest-pages-articles.xml.bz2"
+B = "abwiki-latest-pages-articles.xml.bz2"
+
+
 def _item(tmp: Path, cat: str, rel: str, data: bytes) -> BackupItem:
     p = _touch(tmp / "live-src" / cat / rel, data)
     return BackupItem(cat, rel, p, len(data))
@@ -44,28 +49,28 @@ def _item(tmp: Path, cat: str, rel: str, data: bytes) -> BackupItem:
 def test_a_file_left_by_an_earlier_pass_restores_and_is_counted_unlisted(tmp_path):
     """The stale-file case: removed from the live folder, still on the backup, gone from the manifest."""
     bk = tmp_path / "scan" / "bk"
-    a, b = _item(tmp_path, "wiki_dumps", "a.bz2", b"aaa"), _item(tmp_path, "wiki_dumps", "b.bz2", b"bb")
+    a, b = _item(tmp_path, "wiki_dumps", A, b"aaa"), _item(tmp_path, "wiki_dumps", B, b"bb")
     write_folder_backup(bk, [a, b])
     write_folder_backup(bk, [a])  # b was deleted from the live folder; the backup keeps the file
-    assert (bk / "wiki_dumps" / "b.bz2").is_file()
+    assert (bk / "wiki_dumps" / B).is_file()
     got = restore_folder_backup(bk, targets=_targets(tmp_path))
     assert got["restored"] == 2
     assert got["restored_unlisted"] == {"wiki_dumps": 1}
-    assert (tmp_path / "live" / "wiki_dumps" / "b.bz2").read_bytes() == b"bb"  # still restored
+    assert (tmp_path / "live" / "wiki_dumps" / B).read_bytes() == b"bb"  # still restored
 
 
 def test_a_fully_listed_backup_has_no_unlisted_count(tmp_path):
     bk = tmp_path / "scan" / "bk"
-    write_folder_backup(bk, [_item(tmp_path, "wiki_dumps", "a.bz2", b"a"), _item(tmp_path, "osm_regions", "fr.pbf", b"f")])
+    write_folder_backup(bk, [_item(tmp_path, "wiki_dumps", A, b"a"), _item(tmp_path, "osm_regions", "france-latest.osm.pbf", b"f")])
     got = restore_folder_backup(bk, targets=_targets(tmp_path))
     assert got["restored"] == 2 and got["restored_unlisted"] == {}
 
 
 def test_a_file_dropped_in_by_hand_is_counted_per_category_and_apart_from_unverified(tmp_path):
     bk = tmp_path / "scan" / "bk"
-    write_folder_backup(bk, [_item(tmp_path, "wiki_dumps", "a.bz2", b"a")])
-    _touch(bk / "osm_regions" / "x.pbf", b"x")
-    _touch(bk / "models" / "blobs" / "sha256-z", b"z")
+    write_folder_backup(bk, [_item(tmp_path, "wiki_dumps", A, b"a")])
+    _touch(bk / "osm_regions" / "kenya-latest.osm.pbf", b"x")
+    _touch(bk / "models" / "blobs" / ("sha256-" + "f" * 64), b"z")
     got = restore_folder_backup(bk, targets=_targets(tmp_path))
     assert got["restored"] == 3
     assert got["restored_unlisted"] == {"osm_regions": 1, "models": 1}
@@ -75,7 +80,7 @@ def test_a_file_dropped_in_by_hand_is_counted_per_category_and_apart_from_unveri
 
 def test_no_readable_manifest_counts_every_file_unlisted(tmp_path):
     bk = tmp_path / "scan" / "bk"
-    write_folder_backup(bk, [_item(tmp_path, "wiki_dumps", "a.bz2", b"a"), _item(tmp_path, "osm_regions", "fr.pbf", b"f")])
+    write_folder_backup(bk, [_item(tmp_path, "wiki_dumps", A, b"a"), _item(tmp_path, "osm_regions", "france-latest.osm.pbf", b"f")])
     (bk / MANIFEST_NAME).write_text("{ not json", encoding="utf-8")
     got = restore_folder_backup(bk, targets=_targets(tmp_path))
     assert got["restored"] == 2 and got["restored_unlisted"] == {"wiki_dumps": 1, "osm_regions": 1}
@@ -83,7 +88,7 @@ def test_no_readable_manifest_counts_every_file_unlisted(tmp_path):
 
 def test_a_manifest_entry_without_a_checksum_still_counts_as_listed(tmp_path):
     bk = tmp_path / "scan" / "bk"
-    write_folder_backup(bk, [_item(tmp_path, "wiki_dumps", "a.bz2", b"a")])
+    write_folder_backup(bk, [_item(tmp_path, "wiki_dumps", A, b"a")])
     m = json.loads((bk / MANIFEST_NAME).read_text(encoding="utf-8"))
     for e in m["categories"]["wiki_dumps"]:
         e.pop("sha256", None)
@@ -94,7 +99,7 @@ def test_a_manifest_entry_without_a_checksum_still_counts_as_listed(tmp_path):
 
 def test_the_scan_counts_unlisted_like_the_restore(tmp_path):
     bk = tmp_path / "scan" / "bk"
-    a, b = _item(tmp_path, "wiki_dumps", "a.bz2", b"aaa"), _item(tmp_path, "wiki_dumps", "b.bz2", b"bb")
+    a, b = _item(tmp_path, "wiki_dumps", A, b"aaa"), _item(tmp_path, "wiki_dumps", B, b"bb")
     write_folder_backup(bk, [a, b])
     write_folder_backup(bk, [a])
     w = scan_import_folder(tmp_path / "scan")["found"]["blobs"]["wiki"]
@@ -105,7 +110,7 @@ def test_the_scan_counts_unlisted_like_the_restore(tmp_path):
 
 def test_the_scan_of_a_fully_listed_backup_says_nothing_about_it(tmp_path):
     bk = tmp_path / "scan" / "bk"
-    write_folder_backup(bk, [_item(tmp_path, "wiki_dumps", "a.bz2", b"a")])
+    write_folder_backup(bk, [_item(tmp_path, "wiki_dumps", A, b"a")])
     w = scan_import_folder(tmp_path / "scan")["found"]["blobs"]["wiki"]
     assert "unlisted" not in w and "unlisted_reason" not in w
 
@@ -188,7 +193,7 @@ def test_a_manifest_that_is_a_pipe_does_not_hang_the_scan_or_the_restore(tmp_pat
     import os
 
     bk = tmp_path / "scan" / "bk"
-    write_folder_backup(bk, [_item(tmp_path, "wiki_dumps", "a.bz2", b"a")])
+    write_folder_backup(bk, [_item(tmp_path, "wiki_dumps", A, b"a")])
     (bk / MANIFEST_NAME).unlink()
     os.mkfifo(bk / MANIFEST_NAME)
     got = restore_folder_backup(bk, targets=_targets(tmp_path))
@@ -216,7 +221,7 @@ def test_verify_names_a_manifest_that_is_there_but_refused(tmp_path):
     from src.backup.folder_backup import verify_folder_backup
 
     bk = tmp_path / "bk"
-    write_folder_backup(bk, [_item(tmp_path, "wiki_dumps", "a.bz2", b"a")])
+    write_folder_backup(bk, [_item(tmp_path, "wiki_dumps", A, b"a")])
     (bk / MANIFEST_NAME).write_text("[" * 200_000, encoding="utf-8")
     got = verify_folder_backup(bk)
     assert got["ok"] is False and got["manifest_found"] is False and "was refused" in got["reason"]

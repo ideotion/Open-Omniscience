@@ -2070,9 +2070,17 @@ class ImportQueueManager:
             "refused_targets": dict(p.get("refused_targets") or {}),
             "refused_dest_links": p.get("refused_dest_links", 0),
             "refused_layout": p.get("refused_layout", 0),
-            # Row 607: model-cache files left out for their format (fixed reason codes, names inside the category).
+            # Row 607 (R899) and row 613 (R904): model-cache files left out for their format, and members whose place lay
+            # inside another category's live folder; each named by category and backup-relative name, never a live path.
             "refused_format_total": p.get("refused_format_total", 0),
             "refused_format": list(p.get("refused_format") or []),
+            "refused_overlap": p.get("refused_overlap", 0),
+            "refused_overlap_list": list(p.get("refused_overlap_list") or []),
+            # Row 621: members not of their category's own shape, and members whose place lay in a reserved folder.
+            "refused_shape": p.get("refused_shape", 0),
+            "refused_shape_list": list(p.get("refused_shape_list") or []),
+            "refused_reserved": p.get("refused_reserved", 0),
+            "refused_reserved_list": list(p.get("refused_reserved_list") or []),
             # Row 615: model weight files placed, whose contents were checked for format only.
             "hf_weights_restored": p.get("hf_weights_restored", 0),
             "incomplete": bool(p.get("incomplete")) or part_way,

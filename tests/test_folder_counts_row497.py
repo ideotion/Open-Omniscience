@@ -24,19 +24,24 @@ from src.backup.folder_backup import (
 )
 
 
+def _rel(i: int) -> str:
+    # Row 621: a restore places only a real dump name, so each test file is a distinct wiki's dump.
+    return f"d{i}wiki-latest-pages-articles.xml.bz2"
+
+
 def _items(tmp: Path, n: int) -> list[BackupItem]:
     out = []
     for i in range(n):
-        src = tmp / "live" / "wiki_dumps" / f"d{i}.bin"
+        src = tmp / "live" / "wiki_dumps" / _rel(i)
         src.parent.mkdir(parents=True, exist_ok=True)
         src.write_bytes(b"A" * 64)
-        out.append(BackupItem(category="wiki_dumps", rel=f"d{i}.bin", src=src, size=64))
+        out.append(BackupItem(category="wiki_dumps", rel=_rel(i), src=src, size=64))
     return out
 
 
 def _rot_all(dest: Path, n: int) -> None:
     for i in range(n):
-        (dest / "wiki_dumps" / f"d{i}.bin").write_bytes(b"B" * 64)  # same size, other bytes
+        (dest / "wiki_dumps" / _rel(i)).write_bytes(b"B" * 64)  # same size, other bytes
 
 
 def test_the_refused_count_is_every_refused_file_past_the_list_cap(tmp_path, monkeypatch):
@@ -53,7 +58,7 @@ def test_the_refused_count_is_every_refused_file_past_the_list_cap(tmp_path, mon
 def test_a_checksum_refusal_makes_the_restore_incomplete(tmp_path):
     dest, live = tmp_path / "drive", tmp_path / "restored"
     write_folder_backup(dest, _items(tmp_path, 2))
-    (dest / "wiki_dumps" / "d0.bin").write_bytes(b"B" * 64)
+    (dest / "wiki_dumps" / _rel(0)).write_bytes(b"B" * 64)
     out = restore_folder_backup(dest, categories=["wiki_dumps"], targets={"wiki_dumps": live})
     assert out["corrupt_refused"] == 1 and out["restored"] == 1
     assert out["incomplete"] is True

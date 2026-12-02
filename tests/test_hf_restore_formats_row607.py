@@ -292,6 +292,10 @@ def test_an_artifact_restore_places_only_the_safe_files_and_lists_the_rest(tmp_p
     assert out["refused_format_total"] == len(REFUSED)
 
 
+# Row 621: the wiki folder takes only a real dump name.
+_WIKI = "enwiki-latest-pages-articles.xml.bz2"
+
+
 def test_a_check_that_fails_refuses_the_file_and_the_restore_goes_on(tmp_path, monkeypatch):
     import src.backup.folder_backup as FB
 
@@ -303,7 +307,7 @@ def test_a_check_that_fails_refuses_the_file_and_the_restore_goes_on(tmp_path, m
     monkeypatch.setattr(FB, "hf_file_refusal", lambda path, rel: H.HF_REFUSED_UNREAD)
     out = place_artifact_file_members(
         staging, [{"category": "hf_models", "rel": f"hub/{_SNAP}/config.json", "name": "a"},
-                  {"category": "wiki_dumps", "rel": "a.bz2", "name": "b"}],
+                  {"category": "wiki_dumps", "rel": _WIKI, "name": "b"}],
         targets={"hf_models": tmp_path / "cache", "wiki_dumps": tmp_path / "wiki"}, place_hf=True)
     assert not (tmp_path / "cache" / _SNAP / "config.json").exists()
     assert out["placed"] == 1 and out["refused_format_total"] == 1 and out["incomplete"] is True
@@ -313,6 +317,7 @@ def test_other_categories_are_not_checked(tmp_path):
     staging = tmp_path / "staging"
     staging.mkdir()
     (staging / "w").write_bytes(_PICKLE)
-    out = place_artifact_file_members(staging, [{"category": "wiki_dumps", "rel": "a.bin", "name": "w"}],
+    # a real dump name (row 621 places nothing else there), holding what a model-cache check would refuse
+    out = place_artifact_file_members(staging, [{"category": "wiki_dumps", "rel": _WIKI, "name": "w"}],
                                       targets={"wiki_dumps": tmp_path / "wiki"})
-    assert out["placed"] == 1 and (tmp_path / "wiki" / "a.bin").read_bytes() == _PICKLE
+    assert out["placed"] == 1 and (tmp_path / "wiki" / _WIKI).read_bytes() == _PICKLE

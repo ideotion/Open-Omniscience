@@ -272,7 +272,7 @@ def test_a_new_segment_file_is_another_payload(corpus, session, monkeypatch):
 
     ins._read_cache.clear()
     first = ins._segment_key()
-    assert first is not None and sorted(k[0] for k in first) == [1, 2]
+    assert first is not None and sorted(k[0] for k in first[1]) == [1, 2]
     keys: list[str] = []
     monkeypatch.setattr(ins, "_bind_key", lambda db, key: keys.append(key) or key)
     _route(ins.insights_corpus_sentiment, session, query="harbour")
