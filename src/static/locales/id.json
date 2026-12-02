@@ -4065,7 +4065,6 @@
   "Ollama was launched — it may still be starting.": "Ollama telah dijalankan — mungkin masih dalam proses mulai.",
   "Ollama's models are in a protected location this app cannot read (on Linux, the service install), so they are not counted.": "Model Ollama berada di lokasi terlindungi yang tidak dapat dibaca aplikasi ini (di Linux, instalasi sebagai layanan), jadi tidak dihitung.",
   "Ollama: {error}": "Ollama: {error}",
-  "On an encrypted database the page check counts each full page of these added lines as a failing page. Those pages are the added lines, not damage to your data.": "Pada basis data terenkripsi, pemeriksaan halaman menghitung setiap halaman penuh dari baris tambahan ini sebagai halaman gagal. Halaman itu adalah baris tambahan, bukan kerusakan pada data Anda.",
   "On another drive: {free} free": "Di drive lain: {free} kosong",
   "On disk": "Di disk",
   "On now, ends {end}": "Sedang berlangsung, berakhir {end}",

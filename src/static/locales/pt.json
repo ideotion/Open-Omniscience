@@ -4065,7 +4065,6 @@
   "Ollama was launched — it may still be starting.": "O Ollama foi iniciado — pode ainda estar carregando.",
   "Ollama's models are in a protected location this app cannot read (on Linux, the service install), so they are not counted.": "Os modelos do Ollama estão num local protegido que esta aplicação não consegue ler (no Linux, a instalação como serviço), por isso não são contados.",
   "Ollama: {error}": "Ollama: {error}",
-  "On an encrypted database the page check counts each full page of these added lines as a failing page. Those pages are the added lines, not damage to your data.": "Em um banco de dados criptografado, a verificação de páginas conta cada página completa dessas linhas adicionadas como página com falha. Essas páginas são as linhas adicionadas, não um dano aos seus dados.",
   "On another drive: {free} free": "Em outra unidade: {free} livres",
   "On disk": "Em disco",
   "On now, ends {end}": "A decorrer, termina a {end}",
