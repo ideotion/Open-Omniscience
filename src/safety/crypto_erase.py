@@ -3921,7 +3921,8 @@ def _body_looks_keyed(fd: int) -> bool:
     direction: a full overwrite); the app's page size is 16384."""
     try:
         passed = 0
-        for off, n in _body_offsets(os.fstat(fd).st_size):
+        windows = _body_offsets(os.fstat(fd).st_size)
+        for off, n in windows:
             b = _read_at(fd, n, off)
             if len(b) != n:
                 return False
@@ -3933,7 +3934,10 @@ def _body_looks_keyed(fd: int) -> bool:
             # mode whose passive checkpoint skipped pages a reader still needed, but wrote higher ones, has unwritten, zero-filled
             # pages inside it until a full checkpoint; the panic wipe reads it before its pool is closed. A plaintext store is caught
             # by its other windows (schema, b-tree pages, cells), never by its zeros alone.
-        return passed > 0  # no non-zero window at all (page 1 alone, or only holes): never passes on nothing (Plan's read)
+        # Never on nothing (Plan's read: page 1 alone, or only holes), and never on a body that is mostly holes (security read B: a
+        # hand-made sparse file with one random window passed): at least half the sampled windows must be ciphertext. The measured
+        # WAL case had 8 zero windows of 96.
+        return passed > 0 and 2 * passed >= len(windows)
     except Exception:  # noqa: BLE001 - an unread body is "not proven keyed", never "encrypted"
         return False
 

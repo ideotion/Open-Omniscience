@@ -236,14 +236,28 @@ def test_other_page_sizes_keep_the_encrypted_path(tmp_path, page_size):
 def test_the_lock_byte_page_is_never_sampled_and_the_sample_is_cheap_at_any_size():
     for full in range(262_140, 262_170):  # stores ending just past 1 GiB: the last windows would land on it
         assert not any((1 << 30) <= o < (1 << 30) + 65536 for o, _n in crypto_erase._body_offsets(full * 4096))
-    import time
-    t = time.perf_counter()
-    offs = crypto_erase._body_offsets(100 * (1 << 30))
-    assert time.perf_counter() - t < 0.05 and len(offs) == 96
+    import tracemalloc
+    tracemalloc.start()
+    try:
+        offs = crypto_erase._body_offsets(100 * (1 << 30))
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert len(offs) == 96 and peak < 1 << 20, peak  # never a list of every window (it was over a gigabyte at 100 GiB)
 
 
 def test_only_zero_windows_never_pass(tmp_path):
     p = tmp_path / "f"
     p.write_bytes(os.urandom(4096) + bytes(8 * 4096))
+    with open(p, "rb") as f:
+        assert crypto_erase._body_looks_keyed(f.fileno()) is False
+
+
+def test_a_body_mostly_of_holes_never_passes(tmp_path):
+    """Security read B: a sparse file with page 1 and one window random and holes elsewhere passed with "one non-zero window"."""
+    p = tmp_path / "f"
+    with open(p, "wb") as f:
+        f.write(os.urandom(2 * 4096))
+        f.truncate(400 * 4096)
     with open(p, "rb") as f:
         assert crypto_erase._body_looks_keyed(f.fileno()) is False
