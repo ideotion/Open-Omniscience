@@ -508,7 +508,7 @@ def test_a_name_this_system_cannot_hold_leaves_that_member_out_and_the_restore_g
 
 
 # --------------------------------------------------------------------------- #
-# Leftover temporary files are counted, never removed
+# Leftover temporary files are counted; a restore that was not handed the restore lock removes none (row 731)
 # --------------------------------------------------------------------------- #
 def test_leftover_temporary_files_beside_the_copies_are_counted_and_kept(tmp_path):
     backup = _backup_with_one_dump(tmp_path, b"d" * 100)

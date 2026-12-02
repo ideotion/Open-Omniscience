@@ -82,7 +82,7 @@ def test_the_old_leftovers_of_both_name_forms_are_removed_and_counted_before_and
     assert sorted(p.name for p in live.iterdir()) == [EN]
     assert (res["leftover_temps_before"], res["leftover_temp_bytes_before"]) == (2, 10)
     assert (res["leftover_temps_removed"], res["leftover_temp_bytes_removed"]) == (2, 10)
-    assert res["leftover_temps_kept_by_why"] == {}
+    assert res["leftover_temps_kept_by_why"] == {} and res["leftover_temp_folders_unread_by_why"] == {}
     assert (res["leftover_temps"], res["leftover_temp_bytes"]) == (0, 0)  # what is there after
 
 
@@ -130,7 +130,8 @@ def test_everything_outside_the_rules_is_kept(tmp_path, claim):
     resembling = [
         _touch(live / n, b"n", age=old)
         for n in (".oopart", EN + ".oopart.bak", EN + ".OOPART", EN + ".0123abcd.oopart~", EN + "oopart", "oopart",
-                  EN + ".tmp.12.34", EN + ".part", EN + ".0123abcd.oopart ")
+                  EN + ".tmp.12.34", EN + ".part", EN + ".0123abcd.oopart ",
+                  "line\nbreak.0123abcd.oopart", "zero\u200bwidth.oopart")
     ]
 
     # matching names where this restore copies nothing: a sibling folder, the data folder above, the backup side
@@ -285,7 +286,7 @@ def test_a_file_swapped_between_the_look_and_the_removal_is_kept(tmp_path, claim
 
     scope_os(monkeypatch, fb, stat=swapping)
     res = restore_folder_backup(backup, targets={"wiki_dumps": live}, sweep_under=claim)
-    assert old.read_bytes() == b"N" * 7 and len(looks) == 2
+    assert old.read_bytes() == b"N" * 7 and len(looks) >= 2  # the two looks of the sweep (the end count looks again)
     assert res["leftover_temps_kept_by_why"] == {"changed": 1} and res["leftover_temps_removed"] == 0
 
 
@@ -298,7 +299,10 @@ def test_a_folder_on_the_way_that_is_a_link_is_never_entered(tmp_path, claim):
     tally = fb._new_leftover_tally()
     fb._sweep_leftover_temps(root, root / "sub", claim, tally)
     assert old.exists()
-    assert tally["removed"] == 0 and tally["kept"] == {"folder-not-opened": 1} and tally["before"] == 1
+    # nothing is counted through the link: the folder is reported as one folder not looked at, with no file figure
+    assert (tally["before"], tally["before_bytes"], tally["removed"], tally["kept"]) == (0, 0, 0, {})
+    assert tally["unread"] == {"folder-not-opened": 1}
+    assert fb._count_leftover_temps({root / "sub": root}) == (0, 0)  # the end count does not follow it either
 
 
 def test_a_target_folder_that_is_itself_a_link_is_not_swept(tmp_path, claim):
@@ -308,7 +312,9 @@ def test_a_target_folder_that_is_itself_a_link_is_not_swept(tmp_path, claim):
     os.symlink(real_root, root)
     tally = fb._new_leftover_tally()
     fb._sweep_leftover_temps(root, root, claim, tally)
-    assert old.exists() and tally["removed"] == 0 and tally["kept"] == {"folder-not-opened": 1}
+    assert old.exists() and (tally["before"], tally["removed"], tally["kept"]) == (0, 0, {})
+    assert tally["unread"] == {"folder-not-opened": 1}
+    assert fb._count_leftover_temps({root: root}) == (0, 0)
 
 
 def test_a_folder_outside_the_target_is_never_swept(tmp_path, claim):
@@ -318,7 +324,36 @@ def test_a_folder_outside_the_target_is_never_swept(tmp_path, claim):
     for folder in (old.parent, root / ".." / "other"):
         tally = fb._new_leftover_tally()
         fb._sweep_leftover_temps(root, folder, claim, tally)
-        assert old.exists() and tally["removed"] == 0, folder
+        assert old.exists() and (tally["before"], tally["removed"], tally["kept"]) == (0, 0, {}), folder
+        assert tally["unread"] == {"folder-not-opened": 1}
+        assert fb._count_leftover_temps({folder: root}) == (0, 0)
+
+
+def test_a_folder_that_is_not_there_yet_is_not_reported(tmp_path, claim):
+    root = tmp_path / "live" / "wiki_dumps"
+    tally = fb._new_leftover_tally()
+    fb._sweep_leftover_temps(root, root / "new", claim, tally)
+    assert tally == fb._new_leftover_tally()
+
+
+def test_a_folder_that_cannot_be_listed_is_counted_as_a_folder_with_its_reason(tmp_path, claim, monkeypatch):
+    backup, live, old = _one_old_leftover(tmp_path)
+    real = os.scandir
+
+    def unlistable(where, *a, **k):
+        if isinstance(where, int) and os.path.samestat(os.fstat(where), os.stat(live)):
+            raise PermissionError(13, "not listed")
+        return real(where, *a, **k)
+
+    scope_os(monkeypatch, fb, scandir=unlistable)
+    res = restore_folder_backup(backup, targets={"wiki_dumps": live}, sweep_under=claim)
+    assert res["restored"] == 1 and old.exists()
+    assert (res["leftover_temps"], res["leftover_temp_bytes"]) == (0, 0)  # the end count could not list it either
+    # the folder's files are not known: no file figure, one folder with a fixed reason
+    assert (res["leftover_temps_before"], res["leftover_temps_removed"], res["leftover_temps_kept_by_why"]) == (0, 0, {})
+    assert res["leftover_temp_folders_unread_by_why"] == {"not-listed": 1}
+    for why in res["leftover_temp_folders_unread_by_why"]:
+        assert why in fb.LEFTOVER_FOLDER_UNREAD_WHY
 
 
 def test_the_sweep_does_not_run_where_a_folder_cannot_be_worked_by_handle(tmp_path, claim, monkeypatch):
@@ -330,7 +365,11 @@ def test_the_sweep_does_not_run_where_a_folder_cannot_be_worked_by_handle(tmp_pa
 
 
 @pytest.mark.parametrize("name, ok", [
-    (EN + ".oopart", True), (EN + ".0123abcd.oopart", True), ("a.oopart", True), ("line\nbreak.oopart", True),
+    (EN + ".oopart", True), (EN + ".0123abcd.oopart", True), ("a.oopart", True), ("a b.é.oopart", True),
+    # a control or format character anywhere in the name (Unicode Cc, Cf)
+    ("line\nbreak.oopart", False), ("tab\t.oopart", False), ("nul\x00.oopart", False), ("del\x7f.0123abcd.oopart", False),
+    ("c1\x85.oopart", False), ("zero\u200bwidth.oopart", False), ("rtl\u202egnp.oopart", False), ("bom\ufeff.oopart", False),
+    ("\r.oopart", False), ("soft\u00adhyphen.oopart", False),
     (".oopart", False), ("oopart", False), (EN + ".OOPART", False), (EN + ".oopart.bak", False), (EN + ".oopart\n", False),
     (EN + ".tmp.1.2", False), (EN, False), ("", False),
 ])
@@ -366,7 +405,7 @@ def test_the_queue_summary_carries_what_was_found_removed_and_kept(tmp_path, mon
         "restored": 1, "skipped": 0,
         "leftover_temps_before": 5, "leftover_temp_bytes_before": 50,
         "leftover_temps_removed": 3, "leftover_temp_bytes_removed": 30,
-        "leftover_temps_kept_by_why": {"young": 2},
+        "leftover_temps_kept_by_why": {"young": 2}, "leftover_temp_folders_unread_by_why": {"not-listed": 1},
         "leftover_temps": 2, "leftover_temp_bytes": 20,
     }
     monkeypatch.setattr("src.backup.folder_backup.get_folder_manager", lambda: _FakeJob(progress))

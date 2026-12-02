@@ -2140,6 +2140,8 @@ class ImportQueueManager:
             "leftover_temps_removed": p.get("leftover_temps_removed", 0),
             "leftover_temp_bytes_removed": p.get("leftover_temp_bytes_removed", 0),
             "leftover_temps_kept_by_why": dict(p.get("leftover_temps_kept_by_why") or {}),
+            # Folders whose temp files could not be looked at (a count of folders; their files are in no count above).
+            "leftover_temp_folders_unread_by_why": dict(p.get("leftover_temp_folders_unread_by_why") or {}),
         }
 
     def _run_newsletters(self, item: dict) -> dict:
