@@ -1,0 +1,2 @@
+date,area,item,status,refs,key_paths,summary
+2026-12-02,backup/restore,Row 616: model-cache restore check hardening,shipped,PR #2559; row 616,src/backup/hf_layout.py; tests/test_hf_json_value_cap_row616.py,"Hardening of the checks a restore runs on Hugging Face model-cache files; bound set from published real model sizes (Gemma 3 tokenizer, 262144-entry vocabulary). Details in the PR after release."
