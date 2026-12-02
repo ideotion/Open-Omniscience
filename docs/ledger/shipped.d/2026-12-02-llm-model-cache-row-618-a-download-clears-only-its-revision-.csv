@@ -1,0 +1,2 @@
+date,area,item,status,refs,key_paths,summary
+2026-12-02,llm/model-cache,row 618: a download clears only its revision's restore-record entries,shipped,PR #2569,src/backup/hf_layout.py; src/llm/vllm_lifecycle.py; src/api/llm.py; src/static/app-ai-tools.js; tests/test_hf_download_clears_fetched_row618.py,"hf_clear_record clears only the entries under the fetched revision unless refs/main names it; under a revision pin that keeps a download from completing the model, the server message and the model page say so and name the setting to remove (one new string in 12 locales)"
