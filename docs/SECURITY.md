@@ -955,14 +955,16 @@ imply a protection we cannot deliver.
   what step 1 always destroyed at once destroyed through that handle (page 1 random, a `-wal`/`-journal` whole, the `-shm` head
   zeroed; R818), and unlinked at once. Row 617 (R905): before an encrypted verdict stands, the erase also samples the store's own body
   (every 4 KiB window after page 1 for a store of up to 96, else the first 32, the last 16 and 48 between; never SQLite's lock-byte
-  page at 1 GiB). Every sampled window must look like ciphertext (no run of 16 equal bytes, a byte histogram within chi-square 400
-  of uniform), and at least one window must be read; a window of zeros fails like any other. Otherwise, or on any read error, the store is "not proven keyed": its body is overwritten in
+  page at 1 GiB). A window of zeros only (every byte zero; windows are 4 KiB-aligned, so a page of 512 to 4096 bytes lies whole in one, and a
+  single data byte makes a window non-zero) is neutral and replaced by another draw. Every non-zero window examined must look like
+  ciphertext (no run of 16 equal bytes, a byte histogram within chi-square 400 of uniform), and there must be at least N of them:
+  for a store of up to 96 windows every window is examined and N is half of them, rounded up; for a larger store N is 64, within a
+  budget of 384 windows read (1.5 MiB). A failing non-zero window, too few non-zero windows within the budget, or any read error: the store is "not proven keyed": its body is overwritten in
   full and the state is not established. So a plaintext store whose page 1 an earlier, stopped erase (or an older build)
-  destroyed is never taken for an encrypted one. Its stated limit: a plaintext store whose every sampled window is
+  destroyed is never taken for an encrypted one. Its stated limit: a plaintext store whose every examined non-zero window is
   already-compressed or encrypted payload would pass; the app's article bodies are zlib blobs, but its schema, titles, URLs and
-  their indexes sit among the sampled pages and fail the test. Its stated cost: a real SQLCipher store with a zero-filled page in
-  a sampled window (a live WAL store whose checkpoint a reader held back leaves such pages until a full checkpoint) is also not
-  proven keyed, and takes the full overwrite. Only at the very end of the erase, after every key, salt page and unlink, and only once
+  their indexes sit among the sampled pages and fail the test. Measured: real SQLCipher stores in WAL mode whose passive checkpoint a live
+  reader held back (zero-filled pages inside them) stayed keyed in 10 of 10 trials at page sizes 4096, 16384 and 65536. Only at the very end of the erase, after every key, salt page and unlink, and only once
   the app's own pool on the store is disposed (R818 (b): disposal failed or unconfirmed leaves the body, said as "had its
   first page overwritten. The rest was not overwritten." with the reason), is every byte of each that holds data rewritten
   through the kept handle (`SEEK_DATA`/`SEEK_HOLE`, else the logical size stopping before the 64 MiB reserve, R797), after a

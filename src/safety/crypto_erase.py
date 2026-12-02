@@ -47,7 +47,7 @@ import sys
 import tempfile
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import NamedTuple
 
@@ -3905,31 +3905,90 @@ def _body_offsets(size: int) -> list[tuple[int, int]]:
     return [(o, n) for o, n in out if o + n <= _LOCK_PAGE[0] or o >= _LOCK_PAGE[1]]
 
 
-def _body_looks_keyed(fd: int) -> bool:
-    """Row 617 (R905 as amended): the store's own evidence that its body is encrypted, read through ``fd`` at explicit offsets:
-    True only when every sampled window (:func:`_body_offsets`) looks like ciphertext (:func:`_window_looks_keyed`). A failing
-    window, a short read or any error is False: "not proven keyed", so the body is overwritten in full. A store with no window
-    after page 1 (page 1 alone, or a file cut back to it) is False too, so the check never passes on nothing (Plan's read): its full
-    overwrite costs nothing. Never raises.
+#: Row 617 (R905 as amended again, 00:53Z): a store larger than :data:`_BODY_ALL` windows is proven keyed only once at least this many
+#: NON-ZERO windows were examined and every one passed; a window of zeros only is replaced by another draw.
+_BODY_NONZERO_MIN = 64
+#: ...within this many windows read in all (1.5 MiB), the base sample included; fewer non-zero windows within it: not proven keyed.
+_BODY_BUDGET = 384
 
-    What it cannot see, stated: a plaintext store whose every sampled window is uniformly high-entropy, e.g. one holding
+
+def _body_extra_offsets(size: int) -> Iterator[tuple[int, int]]:
+    """Row 617: the replacement windows of a store larger than :data:`_BODY_ALL` windows, in a fixed order (van der Corput, base 2)
+    over the windows between the first :data:`_BODY_FIRST` and the last :data:`_BODY_LAST`, each spread as far as possible from the
+    ones before it; lazily, a bounded number of candidates, never a list of every window; SQLite's lock-byte page skipped."""
+    w = _SQLCIPHER_PAGE1
+    full = size // w
+    lo, hi = 1 + _BODY_FIRST, full - _BODY_LAST
+    span = hi - lo
+    if span <= 0:
+        return
+    for k in range(1, 4 * _BODY_BUDGET):
+        f, denom, x = 0.0, 0.5, k
+        while x:
+            f += denom * (x & 1)
+            x >>= 1
+            denom /= 2
+        o = (lo + int(f * span)) * w
+        if o + w <= _LOCK_PAGE[0] or o >= _LOCK_PAGE[1]:
+            yield (o, w)
+
+
+def _body_looks_keyed(fd: int) -> bool:
+    """Row 617 (R905 as amended, then amended again 2026-12-02 00:53Z): the store's own evidence that its body is encrypted, read
+    through ``fd`` at explicit offsets. A window of zeros only (every byte zero) carries no data byte and is neutral: it is replaced
+    by another draw. Every NON-ZERO window examined must look like ciphertext (:func:`_window_looks_keyed`), and there must be at
+    least N of them within the budget: for a store of up to :data:`_BODY_ALL` windows after page 1, every window is examined and N
+    is half of them, rounded up, at least one; for a larger store N is :data:`_BODY_NONZERO_MIN` (64) within
+    :data:`_BODY_BUDGET` (384) windows read, the base sample (:func:`_body_offsets`) first, then :func:`_body_extra_offsets`. A
+    failing non-zero window, too few non-zero windows, a short read or any error is False: "not proven keyed", so the body is
+    overwritten in full and the state is not established. Never raises.
+
+    Page granularity: windows are 4 KiB, aligned to 4 KiB, so a page of 512 to 4096 bytes lies whole inside one window, and a window
+    with a single non-zero byte of any page is never zero. A window inside a larger page (8 to 64 KiB) that is all zeros holds no
+    data byte either; the page's other bytes lie in other windows, which are judged on their own.
+
+    What it cannot see, stated: a plaintext store whose every examined non-zero window is uniformly high-entropy, e.g. one holding
     only already-compressed or encrypted blobs in overflow pages, with no b-tree page, schema text, cell-pointer array or free space
-    in any of the first 32 windows, the last 16 or the 48 between. The app's article bodies ARE zlib blobs (``CompressedText``), but
-    its stores also hold the schema, titles, URLs, dates and their indexes, whose pages sit among the first windows and fail the
-    test (security read B measured 48 to 97 failing windows of 96 on app-like plaintext stores, at every page size). Also stated:
-    a real SQLCipher store with any zero-filled page in a sampled window (a WAL checkpoint that left holes, a file grown sparse) fails
-    and takes the full overwrite (the safe direction)."""
+    in any examined window. The app's article bodies ARE zlib blobs (``CompressedText``), but its stores also hold the schema,
+    titles, URLs, dates and their indexes, whose pages sit among the first windows and fail the test (security read B measured 48
+    to 97 failing windows of 96 on app-like plaintext stores, at every page size). Luck cannot carry a structured plaintext page:
+    one run of 16 equal bytes, or a skewed byte histogram, fails its window, and N windows must all pass."""
     try:
-        windows = _body_offsets(os.fstat(fd).st_size)
-        for off, n in windows:
+        w = _SQLCIPHER_PAGE1
+        size = os.fstat(fd).st_size
+        base = _body_offsets(size)
+        small = size // w - 1 <= _BODY_ALL
+        need = max(1, (len(base) + 1) // 2) if small else _BODY_NONZERO_MIN
+        nonzero = 0
+
+        def judge(off: int, n: int) -> int:  # 1 passed, 0 zeros only (neutral), -1 failed or short
             b = _read_at(fd, n, off)
-            if len(b) != n or not _window_looks_keyed(b):
+            if len(b) != n:
+                return -1
+            if b.count(0) == n:
+                return 0
+            return 1 if _window_looks_keyed(b) else -1
+
+        for off, n in base:  # the base sample is always read whole: the first, the spread and the last windows
+            v = judge(off, n)
+            if v < 0:
                 return False
-        # Plan's ruling on R905 as amended: keyed only when at least one window was read and EVERY window read passes. A window of
-        # zeros fails like any other (its run of equal bytes): a sparse or hole-filled body is never proof. Measured cost, stated: a
-        # live SQLCipher store in WAL mode whose passive checkpoint left zero-filled pages (a reader holding a snapshot) fails too,
-        # and takes the full overwrite with "not established"; the safe direction.
-        return bool(windows)
+            nonzero += v
+        if not small:
+            seen = {o for o, _n in base}
+            read = len(base)
+            for off, n in _body_extra_offsets(size):  # zero windows replaced, until N non-zero windows or the budget
+                if nonzero >= need or read >= _BODY_BUDGET:
+                    break
+                if off in seen:
+                    continue
+                seen.add(off)
+                read += 1
+                v = judge(off, n)
+                if v < 0:
+                    return False
+                nonzero += v
+        return nonzero >= need
     except Exception:  # noqa: BLE001 - an unread body is "not proven keyed", never "encrypted"
         return False
 
