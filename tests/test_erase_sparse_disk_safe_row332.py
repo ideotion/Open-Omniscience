@@ -554,3 +554,20 @@ def test_the_watcher_zeroes_a_log_index_head_never_randomises_it(tmp_path):
     finally:
         os.close(fd)
     assert head == bytes(4096)
+
+
+def test_the_watcher_zeroes_any_log_index_it_rewrites_whole(tmp_path):
+    """Row 625, security read A: an -shm the watcher rewrites whole (not one of the stores it keeps a descriptor on: a lane store, a
+    segment's, another database's) is written in zeros too, never random bytes."""
+    data = tmp_path / "home" / "jane.doe" / "oo-data"
+    data.mkdir(parents=True)
+    (data / "open_omniscience.db").write_bytes(b"S" * 8192)
+    shm = data / "anchors.db-shm"
+    shm.write_bytes(b"\xff" * 32768)
+    fd = os.open(shm, os.O_RDONLY | getattr(os, "O_BINARY", 0))
+    try:
+        _watch(tmp_path, {"wipe_data_dir": str(data), "audit_log": str(tmp_path / "audit.log")})
+        body = read_at(fd, 32768, 0)
+    finally:
+        os.close(fd)
+    assert body == bytes(32768)

@@ -776,3 +776,18 @@ def test_a_record_on_stderr_carries_none_of_its_text(tmp_path, monkeypatch, caps
                       "traceback": "Traceback: frame in /srv/x.py"})
     err = capsys.readouterr().err
     assert "oo.test.text" in err and "could not read" not in err and "/srv" not in err and "Traceback" not in err, err
+
+
+def test_sqlite_target_drops_the_slash_before_a_windows_drive_letter_only_there(monkeypatch):
+    """Row 593 (security read A): SQLite on Windows opens "/C:/x.db" as C:/x.db; the latch reads it the same way there, and only
+    there."""
+    from tests.os_scope import scope_os
+
+    assert paths.sqlite_target("file:///C:/x.db") == "/C:/x.db"  # POSIX (and the real os here): a path like any other
+    scope_os(monkeypatch, paths, name="nt")
+    assert paths.sqlite_target("file:///C:/x.db?mode=rwc") == "C:/x.db"
+    assert paths.sqlite_target("file://localhost/c:/a%20b.db") == "c:/a b.db"
+    assert paths.sqlite_target("file:///C%3A/x.db") == "C:/x.db"
+    assert paths.sqlite_target("file:///C:") == "C:"
+    assert paths.sqlite_target("file:////srv/share/x.db") == "//srv/share/x.db"  # a share is never taken for a drive
+    assert paths.sqlite_target("file:/tmp/x.db") == "/tmp/x.db"

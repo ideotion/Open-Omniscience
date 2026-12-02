@@ -125,6 +125,7 @@ print("REPORT " + json.dumps(rep, default=str))
 """
 
 
+@pytest.mark.xfail(os.name == "nt", strict=True, reason="row 626: on Windows, with the app's pool open, the store is not deleted (first_page, write_failed, deleted False)")
 def test_http_rewrites_the_plaintext_store_and_never_claims_the_guarantee(tmp_path):
     data = tmp_path / "data"
     data.mkdir()
@@ -140,17 +141,15 @@ def test_http_rewrites_the_plaintext_store_and_never_claims_the_guarantee(tmp_pa
     assert line is not None, run.stdout[-3000:] + run.stderr[-3000:]
     rep = json.loads(line.removeprefix("REPORT "))
     assert rep["encrypted_corpus"] is False
+    st = rep["plaintext_store"]
     if _WHOLE:
-        assert rep["plaintext_store"] == {"state": "overwritten", "reason": None, "other_names": 1, "deleted": True, "touched": True,
-                                       "form": "plain"}, \
-            rep["plaintext_store"]
-    else:  # Windows: page 1 written while the app's pool still holds the store (R817 (4)); the result says whether it went (row 626)
-        st = rep["plaintext_store"]
+        assert st == {"state": "overwritten", "reason": None, "other_names": 1, "deleted": True, "touched": True, "form": "plain"}, st
+    else:  # Windows: the first-page fallback (R817 (4)): page 1, then the delete, said with the row 610 line
         assert st["state"] == "first_page" and st["touched"] is True and st["form"] == "plain" and st["other_names"] == 1, st
-        assert st["deleted"] is (not db.exists()), st
+        assert crypto_erase.PLAIN_STORE_REST in crypto_erase.plaintext_store_sentences(rep), st
+        assert st["deleted"] is True, st
     assert GUARANTEE not in rep["limit"] and crypto_erase._PLAINTEXT_SENTENCE in rep["limit"], rep["limit"]
-    if _WHOLE:
-        assert not db.exists()
+    assert not db.exists()
     _witnessed(link)
 
 

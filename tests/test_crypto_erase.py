@@ -1041,12 +1041,15 @@ def test_a_plaintext_database_step_one_could_not_unlink_is_rewritten_whole(tmp_p
             return real_unlink(self, *a, **k)
 
         monkeypatch.setattr(Path, "unlink", unlink)
-    crypto_erase.quick_crypto_erase(confirm=True, data_dir=folder)
+    report = crypto_erase.quick_crypto_erase(confirm=True, data_dir=folder)
     if crypto_erase.plaintext_body_rewrite_supported():
         assert calls and b"plaintext-row" not in kept.read_bytes()
-    else:  # Windows: the first-page fallback (R817 (4)); the rest was not overwritten (row 593)
+    else:  # Windows: the first-page fallback (R817 (4)); the rest was not overwritten, and the result says so and whether it went
         after = kept.read_bytes()
         assert calls and not after.startswith(b"SQLite format 3\0") and b"plaintext-row" in after
+        st = report["plaintext_store"]
+        assert st["state"] == "first_page" and crypto_erase.PLAIN_STORE_REST in crypto_erase.plaintext_store_sentences(report), st
+        assert st["deleted"] is (not main.exists()), st
 
 
 @pytest.mark.xfail(os.name == "nt", strict=True, reason="row 627: on Windows the store is left after step 6")

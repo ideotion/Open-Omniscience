@@ -204,7 +204,7 @@ def free_bytes(fd, where=None):   # fstatvfs, else (Windows has none) the folder
         try: return shutil.disk_usage(where).free
         except OSError: pass
     return None
-def write_regions(fd, limit, capped, deadline=None, where=None):
+def write_regions(fd, limit, capped, deadline=None, where=None, zeros=False):
     try: os.fsync(fd)   # dirty data is never taken for a hole
     except OSError: pass
     regs = data_regions(fd, limit)
@@ -221,7 +221,7 @@ def write_regions(fd, limit, capped, deadline=None, where=None):
                 if capped and not head:   # every other chunk: the logical size may reach holes, and copy-on-write takes new blocks
                     fr = free_bytes(fd, where)
                     if fr is None or fr - n < RESERVE: stop = "disk"; break
-                d = os.write(fd, os.urandom(n))
+                d = os.write(fd, bytes(n) if zeros else os.urandom(n))   # zeros: a log index (row 625)
                 if d <= 0: raise OSError("nothing written")
                 w += d; pos += d
             if stop: break
@@ -555,7 +555,7 @@ def overwrite(p, head_only, keyed=False, own_dir=None):   # True once every byte
             except OSError: again = -1
             if again != fs.st_nlink: os.close(fd); return "elsewhere"
         if not head_only:
-            try: w, known, stop = write_regions(fd, n, not uncapped(p), where=os.path.dirname(p))
+            try: w, known, stop = write_regions(fd, n, not uncapped(p), where=os.path.dirname(p), zeros=os.path.basename(p).endswith("-shm"))
             finally: os.close(fd)
             if stop:   # never said as overwritten, and the delete goes on
                 # a key file's other names were all counted in its keys folder (R841) and are erased in the same walk: never said as "left"
