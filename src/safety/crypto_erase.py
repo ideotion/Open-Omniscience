@@ -1546,10 +1546,12 @@ def new_hold_generation() -> int:
     return next(_GENERATIONS)
 
 
-def _hold(path: Path, *, whole: bool, generation: int = 0, kind: str | None = None, linked_ok: bool = False) -> bool | None:
+def _hold(path: Path, *, whole: bool, generation: int = 0, kind: str | None = None, linked_ok: bool = False,
+          pin: tuple[int, int] | None = None) -> bool | None:
     """Keep a descriptor on ``path`` for :func:`rescrub_held`. POSIX only: on Windows an open descriptor would make the
     unlink fail. Returns True when kept, None when there is nothing to keep (no such file), False when an existing file
-    could not be kept. Never raises."""
+    could not be kept. With ``pin`` (row 602, Opus read), a file that is not the pinned one is never kept: its late rewrite would
+    be a head-only write of a file the verdict never judged. Never raises."""
     if os.name != "posix":
         return False
     try:
@@ -1567,6 +1569,9 @@ def _hold(path: Path, *, whole: bool, generation: int = 0, kind: str | None = No
     if not regular:  # a FIFO, socket or device is never kept to write to
         os.close(fd)
         return False
+    if pin is not None and (st_h.st_dev, st_h.st_ino) != tuple(pin):  # not the file the verdict judged: the pass says what it did
+        os.close(fd)
+        return None
     if st_h.st_nlink != 1 and not linked_ok:  # R839/R840 (security read of row 438): another name holds it, so the late rewrite
         os.close(fd)                         # never reaches it; the erase's own pass says what it did with it
         return None
@@ -2292,6 +2297,19 @@ def _shred(path: Path, *, keyed: bool | Callable[[os.stat_result], bool], head_b
     overwritten = _overwrite(path, keyed=keyed, refused=refused, head_bytes=head_bytes, zeros=zeros, capped=capped, pin=pin) \
         if at is None else _overwrite(path, keyed=keyed, refused=refused, head_bytes=head_bytes, zeros=zeros, at=at, capped=capped,
                                       pin=pin)
+    if pin is not None:
+        # Row 602 (Opus read): the name is unlinked only while it still names the pinned file; a file renamed in after the pinned
+        # write is neither unlinked nor counted (it is left to the full overwrite of any other file). What stays: the instant
+        # between this check and the unlink, which no portable call closes.
+        try:
+            st_u = os.lstat(path) if at is None else os.stat(at.name, dir_fd=at.dfd, follow_symlinks=False)
+            moved = (st_u.st_dev, st_u.st_ino) != tuple(pin)
+        except FileNotFoundError:
+            moved = False
+        except OSError:
+            moved = True
+        if moved:
+            raise _NotThePinned()
     try:  # R797 (d): a partial overwrite never holds the delete back
         if at is None:
             path.unlink()
@@ -4290,7 +4308,8 @@ def _quick_crypto_erase(*, data_dir: Path | None, generation: int, missed: list[
         for p in (db, db.with_name(db.name + "-shm")):
             if p in plain_parts:
                 continue
-            if _hold(p, whole=False, generation=generation, kind="head" if p == db else "shm", linked_ok=p == db) is False:
+            if _hold(p, whole=False, generation=generation, kind="head" if p == db else "shm", linked_ok=p == db,
+                     pin=page1_pin if p == pinned_main else None) is False:
                 missed.append(p.name)
             try:
                 s, overwritten, w = _shred(p, keyed=p == db, head_bytes=_SQLCIPHER_PAGE1, zeros=p != db, unreached=_unreached,
@@ -4647,8 +4666,13 @@ def _quick_crypto_erase(*, data_dir: Path | None, generation: int, missed: list[
                         else _overwrite(p, keyed=True, head_bytes=_SQLCIPHER_PAGE1, at=at, pin=gone_id)):
                     overwrite_failures.append(str(p))
                     failed_writes.append(str(p))
-                _unlink_at(p, at)
-                continue
+                now_id = _identity_at(p, at)
+                if now_id is None:
+                    continue
+                if now_id == gone_id:  # Opus read: the name is removed only while it still names the file just written
+                    _unlink_at(p, at)
+                    continue
+                # a file renamed in after the head write falls through to the full overwrite below
             except _NotThePinned:
                 pass
         if _left_by_erase(plain_rec, p, at):
