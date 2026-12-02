@@ -173,6 +173,7 @@ class _Run:
         self.steps: dict[str, int] = {}  # step -> ms of active time, the steps that finished
         self.retries = 0
         self.stopped_by: str | None = None
+        self.stop_said: str | None = None  # the reason the last check stopped on
 
     # -- the stop conditions (for good) ------------------------------------------------------------------------------------
     def stop_reason(self) -> str | None:
@@ -206,6 +207,7 @@ class _Run:
     def check(self) -> None:
         reason = self.stop_reason()
         if reason is not None:
+            self.stop_said = reason  # the record reads it here, never from the exception (the record sweep's rule)
             raise _Stop(reason)
 
     def busy(self) -> bool:
@@ -423,8 +425,8 @@ def run_warmup(run: _Run | None = None) -> dict[str, Any]:
     try:
         for name, fn in STEPS:
             run.step(name, fn)
-    except _Stop as stopped:
-        run.stopped_by = stopped.reason
+    except _Stop:
+        run.stopped_by = run.stop_said or "stopped"
     except Exception as exc:  # noqa: BLE001 - a warm-up must never take anything down
         run.stopped_by = f"error:{type(exc).__name__}"
         log_failure(_LOG, "warm-up step failed; nothing else depends on it", exc, level=logging.INFO)
