@@ -32,6 +32,7 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import logging
+import sqlite3
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
@@ -180,6 +181,14 @@ def ensure_mirror(con: Any, rows: list[tuple], digest: str) -> None:
     con.commit()
 
 
+def _stopped_by(watch: Any, exc: BaseException) -> bool:
+    """True when ``exc`` is the interrupt the watch's stop caused (SQLite's "interrupted", raw or wrapped by SQLAlchemy)."""
+    if watch is None or watch.stopped is None:
+        return False
+    orig = getattr(exc, "orig", None) or exc
+    return isinstance(orig, sqlite3.OperationalError) and "interrupt" in str(orig).lower()
+
+
 def fan_out(
     seg_set, fn: Callable[[int, Any], Any], segs: list[int] | None = None, *, watch: Any = None
 ) -> tuple[dict[int, Any], list[int]]:
@@ -206,7 +215,10 @@ def fan_out(
                 # the message (no path, no query text, no key).
                 if watch is None or watch.stopped is None:  # a stop the watch made is the caller's to report
                     log_failure(_LOG, "a corpus segment could not be searched", exc, level=logging.WARNING)
-                    # R826 condition (1): this file failed a read, so an exact answer cached while it read is not served now
+                if not _stopped_by(watch, exc):
+                    # R826 condition (1): this file failed a read, so an exact answer cached while it read is not served
+                    # now. Decided from the error itself: the watch is shared by every thread, and a stop elsewhere must
+                    # not hide a disk or corruption error here.
                     from src.database.segment_open import bump_view
 
                     bump_view()

@@ -919,10 +919,14 @@ def _segment_key() -> tuple | None:
     from src.database import segment_open as _segopen
     from src.database import segment_search as _segsearch
 
-    v = _segopen.view()  # read first: a bump after this read only makes the key older, never a stale answer newer
+    # Read first: a change after this read can pair this view with the files it left, a key no later read uses; never an
+    # answer computed before a change under a key read after it.
+    v = _segopen.view()
     segs = _segsearch.active()
     if segs is None:
-        return None
+        # Segment files that may exist but are not open here (a restore, encrypt or rewrite holds them, or the registry
+        # was not read) are another key too, never the one of a corpus that has none.
+        return (v, "closed") if _segopen.segments_closed() else None
     return v, tuple((s.seg_no, s.id_lo, s.id_hi, s.generation) for s in segs.segments)
 
 

@@ -1375,6 +1375,7 @@ class SegmentSet:
                 con.close()
                 return
             self._cons[seg.seg_no] = con
+        bump_view()  # opened late: a lower bound memoised while it was opening is not kept for the memo's whole TTL
 
     def connection(self, seg_no: int):
         with self._lock:
@@ -1548,7 +1549,7 @@ _CURRENT_LOCK = threading.Lock()
 _EPOCH = 0
 #: R826 condition (1) (docket row 409, Plan's condition from #2514's Opus read): bumped whenever what this process can read
 #: of the segment files may have changed: a set installed, replaced or closed, a segment that could not be opened, one taken
-#: out of the set, a read that failed in one. Every payload cached over every corpus file carries it in its key
+#: out of the set, one that opened late, a read that failed in one during a search fan-out. Every payload cached over every corpus file carries it in its key
 #: (``src.api.insights._segment_key``), so an exact answer computed before a segment became unreadable is never served after.
 #: A key, not a clear: a store racing the bump lands under the old key and is never read again. Any later path that changes
 #: which segments are readable here (the write wiring's rollover, a new file added to a live set) calls :func:`bump_view`.
@@ -1572,6 +1573,18 @@ def view() -> int:
     """The current :data:`_VIEW`: equal at two reads only if no segment became unreadable and no set changed between them."""
     with _VIEW_LOCK:
         return _VIEW
+
+
+def segments_closed() -> bool:
+    """True when segment files may exist but no set is open here: the registry could not be read, or the files are being
+    restored, encrypted or rewritten (:func:`exclusive_files`, which closes the set and opens it again after). A cache key
+    then says so (R826 condition (1)), so an answer stored for a corpus without segments is never served in that window.
+    A locked app (the other :func:`close_all`) serves no read."""
+    with _CURRENT_LOCK:
+        if _CURRENT is not None:
+            return False
+        unread = _REGISTRY_UNREAD
+    return unread or _FILES_LOCK.locked()
 
 
 def current_set() -> SegmentSet | None:

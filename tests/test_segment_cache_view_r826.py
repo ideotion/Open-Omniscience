@@ -81,22 +81,48 @@ def test_a_read_that_fails_in_a_segment_makes_the_next_read_fresh(corpus, sessio
     assert _sentiment(session)["cached"] is False
 
 
+class _Watch:
+    """A watch whose stop fires while a segment is being read (shared by every fan-out thread, as the real one is)."""
+
+    stopped = None
+
+    @staticmethod
+    def check():
+        return 0
+
+
 def test_a_stop_the_deadline_made_is_not_a_change(corpus, session):
+    import sqlite3
+
     sset = segment_search.active()
+    w = _Watch()
 
-    class _Stopped:
-        stopped = "deadline"
-
-        @staticmethod
-        def check():
-            return 0
+    def interrupted(_seg_no, _con):
+        w.stopped = "deadline"
+        raise sqlite3.OperationalError("interrupted")
 
     before = segment_open.view()
-    segment_search.fan_out(sset, lambda _s, _c: 1, watch=_Stopped())
+    segment_search.fan_out(sset, interrupted, [2], watch=w)
     assert segment_open.view() == before
 
 
-def test_a_segment_that_cannot_be_opened_moves_the_view(corpus, session, monkeypatch):
+def test_a_real_error_while_the_watch_stopped_elsewhere_is_still_a_change(corpus, session):
+    """Opus read (#2554): the watch is shared, so a stop on another segment must not hide this segment's disk error."""
+    sset = segment_search.active()
+    w = _Watch()
+
+    def disk_error(_seg_no, _con):
+        w.stopped = "deadline"
+        raise OSError("the disk went away")
+
+    before = segment_open.view()
+    segment_search.fan_out(sset, disk_error, [2], watch=w)
+    assert segment_open.view() > before
+
+
+def test_a_segment_that_cannot_be_opened_makes_the_next_read_fresh(corpus, session, monkeypatch):
+    assert _sentiment(session)["total_exact"] is True
+    assert _sentiment(session)["cached"] is True
     sset = segment_search.active()
     seg = next(s for s in sset.segments if s.seg_no == 2)
 
@@ -104,11 +130,31 @@ def test_a_segment_that_cannot_be_opened_moves_the_view(corpus, session, monkeyp
         raise segment_open.SegmentUnavailable(2, "recovery_unavailable")
 
     monkeypatch.setattr(segment_open, "open_segment", unavailable)
-    other = segment_open.SegmentSet(segments=[seg])
-    before = segment_open.view()
-    other._open_one(seg, None)
-    assert segment_open.view() > before
-    assert other.status()["unavailable"] == [{"segment": 2, "reason": "recovery_unavailable"}]
+    sset._open_one(seg, None)
+    assert sset.status()["unavailable"] == [{"segment": 2, "reason": "recovery_unavailable"}]
+    assert _sentiment(session)["cached"] is False
+
+
+def test_an_answer_from_before_the_segments_is_not_served_while_their_files_are_held(data, corpus, session):
+    """Opus read (#2554): while a restore, encrypt or rewrite holds the files no set is open, and the key must not fall
+    back to the one of a corpus without segments."""
+    segment_open.close_all()
+    assert _total(_sentiment(session)) == 1  # stored under the key of a corpus without segments
+    _f._open(data)
+    assert _total(_sentiment(session)) == 4
+    with segment_open.exclusive_files(reopen=False):
+        held = _sentiment(session)
+    assert held["cached"] is False, "the shared-file-only answer of before is not served for a corpus that has segments"
+
+
+def test_an_unread_registry_is_not_a_corpus_without_segments(corpus, session, monkeypatch):
+    import src.api.insights as ins
+
+    segment_open.close_all()
+    assert ins._segment_key() is None
+    monkeypatch.setattr(segment_open, "_REGISTRY_UNREAD", True)
+    key = ins._segment_key()
+    assert key is not None and key[1] == "closed"
 
 
 def test_closing_and_reopening_the_set_is_another_key(data, corpus, session):
