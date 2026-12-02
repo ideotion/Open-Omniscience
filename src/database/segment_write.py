@@ -778,14 +778,23 @@ class BulkLoad:
                     segment_open.open_segment(self.seg, key=self._key).close()  # every reader check, the schema among them
                 if _identity_of_name(self._path) != self._ident:
                     raise SegmentError("the segment's name led to another file while it was checked; it is not sealed")
-                _on_shared(record_generation, self._shared, self._r.seg_no, 1)
-                _on_shared(mark_sealed, self._shared, self._r)
             except BaseException:
                 section.close()  # before the registry lock: a write section never holds it (R871 lock order)
                 self._give_up()
                 raise
-            section.close()
-            self._finish()
+            section.close()  # the file is complete and proves its identity; what follows is the shared file's registry only
+            try:
+                # Row 409 writes-on condition (3): the seal's registry steps and the end of the load are one step for every
+                # settle, reservation and rollover of this process (all under the registry lock), taken after the write
+                # section closed (R871 lock order). A crash between the two leaves a reserved row whose file proves its
+                # identity, which the next settle opens.
+                with _REGISTRY_LOCK:
+                    _on_shared(record_generation, self._shared, self._r.seg_no, 1)
+                    _on_shared(mark_sealed, self._shared, self._r)
+                    self._finish()
+            except BaseException:
+                self._give_up()
+                raise
         finally:
             section.close()
             self._lock.release()
@@ -807,19 +816,22 @@ class BulkLoad:
         # The file goes first and the registry step runs whatever that did: a reserved row whose file is gone is always
         # abandoned safely, where a kept file with an identity would be opened by the next settle. A row the registry
         # already has ``closed`` (a seal whose last commit raised yet landed) keeps its file; a registry that cannot be
-        # read keeps it too, since removing a closed segment's file would lose it.
+        # read keeps it too, since removing a closed segment's file would lose it. Row 409 writes-on condition (3): all of it
+        # under the registry lock, so no settle, reservation or rollover of this process sees the file gone and the row not.
         try:
             with contextlib.suppress(Exception):
                 self._con.close()
-            try:
-                closed = any(s.seg_no == self._r.seg_no and s.state == "closed" for s in _on_shared(registry, self._shared))
-            except Exception:
-                closed = True
-            try:
-                if not closed:
-                    _free_failed(corpus_folder(), self._path, self._ident)
-            finally:
-                _on_shared(mark_abandoned, self._shared, self._r.seg_no)
+            with _REGISTRY_LOCK:
+                try:
+                    closed = any(s.seg_no == self._r.seg_no and s.state == "closed"
+                                 for s in _on_shared(registry, self._shared))
+                except Exception:
+                    closed = True
+                try:
+                    if not closed:
+                        _free_failed(corpus_folder(), self._path, self._ident)
+                finally:
+                    _on_shared(mark_abandoned, self._shared, self._r.seg_no)
         finally:
             self._finish()
 
@@ -872,14 +884,13 @@ def open_bulk_load(shared_con: Any, *, key: str | None = None, size: int | None 
 
         with contextlib.suppress(Exception):
             con.close()
-        try:
-            _free_failed(corpus_folder(), path, ident)
-        finally:
-            with _REGISTRY_LOCK:
-                _BULK_LOADING.discard(r.seg_no)
+        with _REGISTRY_LOCK:  # row 409 writes-on condition (3), as ``BulkLoad._give_up``
             try:
-                _on_shared(mark_abandoned, shared_con, r.seg_no)
+                _free_failed(corpus_folder(), path, ident)
             finally:
-                with _REGISTRY_LOCK:
+                _BULK_LOADING.discard(r.seg_no)
+                try:
+                    _on_shared(mark_abandoned, shared_con, r.seg_no)
+                finally:
                     _rewrite_claim()
         raise
