@@ -60,17 +60,18 @@ def test_the_watcher_leaves_a_shaped_name_with_the_per_copy_ending_in_a_shared_f
 
 
 def test_the_watcher_s_matcher_strips_what_the_erase_s_matcher_strips():
-    """The watcher is a stand-alone script: its matcher is read from its source and asked the same names."""
+    """The watcher is a stand-alone script: its matcher is taken from its parsed source and asked the same names."""
+    import ast
     import re
 
     from src.safety import uninstall
     from src.safety.data_scope import owned_spec
 
-    src = uninstall._WATCHER_SRC
-    start = src.index("\ndef variant(nm):")
-    body = src[start:src.index("\ndef ", start + 1)]
+    tree = ast.parse(uninstall._WATCHER_SRC.replace("__PID_PROBE__", "def pid_alive(p): return False"))
+    found = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "variant"]
+    assert len(found) == 1
     scope = {"re": re, "only": owned_spec(shared=True), "sh": {f: [] for f in SHAPED_DIRS}}
-    exec(body, scope)  # noqa: S102 - the project's own source, a few lines
+    exec(compile(ast.Module(body=found, type_ignores=[]), "watcher", "exec"), scope)  # noqa: S102 - the project's own source
     for name in (*_NAMES, *(_temp_for(Path(f)).name for f in SHAPED_DIRS), "wiki_dumps.tmp", "models.oopart",
                  "models.1a2b3c4.oopart", "models.1A2B3C4D.oopart", "models.1a2b3c4d", "models.1a2b3c4d.reassembling",
                  "mine.1a2b3c4d.oopart", "models"):
