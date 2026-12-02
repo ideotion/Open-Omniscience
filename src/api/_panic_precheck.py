@@ -68,6 +68,11 @@ def precheck(argv: list[str]) -> None:
         return
     print("ERASE FAILED: " + sentence)
     if "--yes" not in argv and "-y" not in argv:
+        from src.safety.crypto_erase import first_page_only_notice
+
+        notice = first_page_only_notice()  # row 610: the stores outside the drive, said before the question
+        if notice:
+            print(notice)
         try:
             answer = input(ASK)
         except (EOFError, KeyboardInterrupt, UnicodeDecodeError):

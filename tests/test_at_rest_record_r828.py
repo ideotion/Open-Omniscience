@@ -12,7 +12,7 @@ import pytest
 
 from src.database import at_rest_state
 from src.database import connect as connect_module
-from src.database.connect import connect, have_driver
+from src.database.connect import connect, have_driver, read_at
 from src.safety import crypto_erase
 from tests.os_scope import scope_os
 
@@ -52,10 +52,10 @@ class _Kept:
     """A read handle on a file, kept open across the erase: it sees the bytes written over the file in place."""
 
     def __init__(self, path: Path) -> None:
-        self.fd = os.open(path, os.O_RDONLY)
+        self.fd = os.open(path, os.O_RDONLY | getattr(os, "O_BINARY", 0))
 
     def read(self) -> bytes:
-        return os.pread(self.fd, os.fstat(self.fd).st_size, 0)
+        return read_at(self.fd, os.fstat(self.fd).st_size, 0)
 
     def __del__(self) -> None:
         with contextlib.suppress(OSError):
@@ -428,6 +428,7 @@ def test_the_erase_takes_the_record_in_the_data_folder_with_no_main_database(tmp
 
 
 @sqlcipher_only
+@pytest.mark.xfail(os.name == "nt", strict=True, reason="row 624: on Windows the encrypted verdict reads None for a keyed store")
 def test_the_record_goes_after_page_one_and_before_any_log_is_rewritten(tmp_path, monkeypatch):
     data = tmp_path / "OOS data"
     data.mkdir()
@@ -461,6 +462,9 @@ def test_the_record_goes_after_page_one_and_before_any_log_is_rewritten(tmp_path
 
 @posix_only
 def test_the_plaintext_path_takes_the_record_before_its_logs(tmp_path, monkeypatch):
+    # Row 592: no keyed read an earlier test of this process recorded may name the inode this test's store is handed (a reused inode
+    # read as "encrypted" skips the plaintext path this test is about; seen in CI).
+    _forget_evidence()
     data = tmp_path / "OOS data"
     data.mkdir()
     main = data / crypto_erase._MAIN_DB

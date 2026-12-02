@@ -204,7 +204,7 @@ def free_bytes(fd, where=None):   # fstatvfs, else (Windows has none) the folder
         try: return shutil.disk_usage(where).free
         except OSError: pass
     return None
-def write_regions(fd, limit, capped, deadline=None, where=None):
+def write_regions(fd, limit, capped, deadline=None, where=None, zeros=False):
     try: os.fsync(fd)   # dirty data is never taken for a hole
     except OSError: pass
     regs = data_regions(fd, limit)
@@ -221,7 +221,7 @@ def write_regions(fd, limit, capped, deadline=None, where=None):
                 if capped and not head:   # every other chunk: the logical size may reach holes, and copy-on-write takes new blocks
                     fr = free_bytes(fd, where)
                     if fr is None or fr - n < RESERVE: stop = "disk"; break
-                d = os.write(fd, os.urandom(n))
+                d = os.write(fd, bytes(n) if zeros else os.urandom(n))   # zeros: a log index (row 625)
                 if d <= 0: raise OSError("nothing written")
                 w += d; pos += d
             if stop: break
@@ -555,7 +555,7 @@ def overwrite(p, head_only, keyed=False, own_dir=None):   # True once every byte
             except OSError: again = -1
             if again != fs.st_nlink: os.close(fd); return "elsewhere"
         if not head_only:
-            try: w, known, stop = write_regions(fd, n, not uncapped(p), where=os.path.dirname(p))
+            try: w, known, stop = write_regions(fd, n, not uncapped(p), where=os.path.dirname(p), zeros=os.path.basename(p).endswith("-shm"))
             finally: os.close(fd)
             if stop:   # never said as overwritten, and the delete goes on
                 # a key file's other names were all counted in its keys folder (R841) and are erased in the same walk: never said as "left"
@@ -565,10 +565,13 @@ def overwrite(p, head_only, keyed=False, own_dir=None):   # True once every byte
                 return "partial"                                  # counted under partials only, never also as not overwritten
         else:
             limit = min(n, PAGE1)
+            # row 625: a log index (-shm) is zeroed, never randomised: a random header reads as a frame count that grows the mapped
+            # file toward 32 GiB for a program still on it (the panic erase's rule)
+            zeros = os.path.basename(p).endswith("-shm")
             with os.fdopen(fd, "r+b", buffering=0) as f:
                 w = 0
                 while w < limit:
-                    c = os.urandom(min(CHUNK, limit - w)); f.write(c); w += len(c)
+                    c = bytes(min(CHUNK, limit - w)) if zeros else os.urandom(min(CHUNK, limit - w)); f.write(c); w += len(c)
                 f.flush(); os.fsync(f.fileno())
         linked["written"].add((fs.st_dev, fs.st_ino))   # overwritten after all (through another of its names): never counted as left
         if pend is not None: linked["keyed"].add(pend)
@@ -616,7 +619,8 @@ def keep(p, kind):
         if not stat.S_ISREG(lstat_at(p).st_mode): held_stat["seen"] -= 1; return
     except ParentLink: held_stat["seen"] -= 1; return   # row 520: never reached through a link; overwrite() counts it
     except OSError: pass
-    try: fd = open_at(p, os.O_RDWR | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOCTTY", 0))
+    try: fd = open_at(p, os.O_RDWR | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOCTTY", 0)
+                      | getattr(os, "O_BINARY", 0))
     except ParentLink: held_stat["seen"] -= 1; return
     except FileNotFoundError: return
     except OSError: held_stat["missed"] += 1; return
@@ -958,7 +962,9 @@ elif wd and os.path.isdir(wd):
                 for i in range(passes):
                     fp = os.path.join(sd, "scrub_%d.bin" % i)
                     try:
-                        fd = open_at(fp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0))
+                        # row 596: binary like every descriptor here (fdopen 'wb' is binary anyway; a raw os.write would turn LF into CR LF)
+                        fd = open_at(fp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
+                                     | getattr(os, "O_BINARY", 0))
                         with os.fdopen(fd, "wb", buffering=0) as f:
                             while True:
                                 try: n = min(CHUNK, shutil.disk_usage(sd).free - RESERVE)

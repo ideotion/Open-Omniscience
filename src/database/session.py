@@ -1174,6 +1174,11 @@ def dispose_engine() -> dict[str, Any]:
     # out now goes back to the replaced pool and is freed with it, a close no patched close sees (src/database/drive_pin.py). It never
     # raises.
     _drive_pin.pin_if_gone()
+    # Row 585: the idle warm-up gives its connections back first (it may hold the pool's base connections for seconds),
+    # bounded and never raising; whatever it gives back after this is closed, never pooled open.
+    from src.api.idle_warmup import release_for_disposal
+
+    release_for_disposal()
     _close_segments()  # R826 stage 2: a lock, an erase or a restore never leaves a segment open under the old key
     global _LEFT_BEHIND
     seen = pool_checkouts()

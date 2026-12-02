@@ -63,6 +63,8 @@ APP_FILES: frozenset[str] = frozenset({
     "import-unverified-activation.json",
     # R833 (row 426): which safety copies an import made and whether it reached its swap (src/backup/own_net.py)
     "import-safety-copies.json",
+    # Row 619 (R907): the lock file one restore at a time holds open in src/backup (its existence means nothing)
+    "restore.lock",
 })
 
 #: Top-level FOLDERS the app writes into its data folder.

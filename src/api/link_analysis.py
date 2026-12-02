@@ -167,12 +167,13 @@ def corpus_links(
     independent -- several articles citing the SAME origin are one source wearing
     several hats, NOT independent confirmation. Counts only; bounded to ``cap``
     (disclosed via ``total_matched``/``capped``)."""
-    from src.api.insights import _resolve_corpus, total_flags
+    from src.api.insights import _resolve_corpus, corpus_files_flags, total_flags
 
     _capped: dict = {}  # R864, row 511
+    _files: list = []  # R826 stage 4f part 3b: the corpus is resolved over every file, each article's source read in its own
     ids, total = _resolve_corpus(
         db, article_ids, capped=_capped, query=query, source=source, start_date=start_date,
-        end_date=end_date, language=language, tags=tags, cap=cap, adv=adv)
+        end_date=end_date, language=language, tags=tags, cap=cap, adv=adv, files_out=_files)
     from src.analytics.quarantine_scope import split_not_screened
 
     resolved = len(ids)
@@ -180,8 +181,13 @@ def corpus_links(
     items: list[dict] = []
     furniture_items: list[dict] = []
     totals = {"items": 0, "furniture": 0}
+    files = _files[0] if _files else None
     if ids:
-        items, furniture_items = _shared_links(db, ids, min_citations=min_citations, limit=limit, totals=totals)
+        items, furniture_items = _shared_links(db, ids, min_citations=min_citations, limit=limit, totals=totals,
+                                               files=files)
+        if files is not None and files.missed:
+            ids = files.readable(ids)  # an article whose source could not be read is in no count (``_shared_links``)
+    corpus_files_flags(_files, _capped)
     return {
         "n_articles": len(ids),
         # Row 404: the lists are cut at ``limit``; these say how many there are in all.
@@ -212,7 +218,7 @@ def corpus_links(
 
 
 def _shared_links(
-    db: Session, ids: list[int], *, min_citations: int, limit: int, totals: dict | None = None
+    db: Session, ids: list[int], *, min_citations: int, limit: int, totals: dict | None = None, files: Any = None
 ) -> tuple[list[dict], list[dict]]:
     """The Links tab's rows, with each outlet's page furniture taken out of the counts and listed apart (row 99).
 
@@ -220,6 +226,15 @@ def _shared_links(
     (``link_furniture.furniture_pairs``, the reader's own measure). A URL that falls under ``min_citations`` once its
     furniture carriers are left out goes to the second list, with both counts, so nothing disappears unexplained.
     """
+    if files is not None and files.spans_segments(ids):
+        # R826 stage 4f part 3b: the links themselves are in the shared file for every article (``article_links`` is not a
+        # segment table); an article's source is read in its own file, so one of a segment that cannot be read is left out.
+        owners = _owners_in_every_file(db, files, ids)
+        ids = [i for i in ids if i in owners]
+        if not ids:
+            return [], []
+    else:
+        owners = None
     cit = func.count(func.distinct(ArticleLink.article_id))
     # The candidate URLs: cited by at least min_citations of the set before anything is left out. The cut at ``limit``
     # is applied only AFTER the furniture is taken out, so a footer link cannot push a real citation off the list.
@@ -240,8 +255,8 @@ def _shared_links(
     # five outlets is five paths that merely happen to share this origin.
     # OUTLETS, not feeds: two feeds of one site are one voice (row J, R146).
     outlet = outlet_expr(Article.source_id, Source.outlet_id, unhealed=outlets_unhealed(db))
-    owner: dict[int, tuple[int | None, Any]] = {}
-    for i in range(0, len(ids), 500):
+    owner: dict[int, tuple[int | None, Any]] = dict(owners or {})
+    for i in range(0, len(ids) if owners is None else 0, 500):
         for aid, sid, out_key in (
             db.query(Article.id, Article.source_id, outlet)
             .outerjoin(Source, Source.id == Article.source_id)
@@ -307,6 +322,22 @@ def _shared_links(
     for r in kept + apart:
         r["sample_url"], r["link_text"] = samples.get(r["normalized_url"], (None, None))
     return kept, apart
+
+
+def _owners_in_every_file(db: Session, files: Any, ids: list[int]) -> dict[int, tuple[int | None, Any]]:
+    """``{article_id: (source_id, outlet key)}`` for every readable article: the source id from the article's own file, the
+    outlet from the shared ``sources`` (the same ``outlet_expr`` the single-file join reads; a source row that is gone is its
+    own outlet, as there)."""
+    from src.analytics.corpus_files import article_source_ids
+
+    sid_of = article_source_ids(db, files, ids)
+    sids = sorted({s for s in sid_of.values() if s is not None})
+    outlet = outlet_expr(Source.id, Source.outlet_id, unhealed=outlets_unhealed(db))
+    key_of: dict[int, Any] = {}
+    for i in range(0, len(sids), 500):
+        for sid, out_key in db.query(Source.id, outlet).filter(Source.id.in_(sids[i : i + 500])).all():
+            key_of[int(sid)] = out_key
+    return {a: (s, (key_of.get(s, s) if s is not None else None)) for a, s in sid_of.items()}
 
 
 _OPEN_IDS_CAP = 5000

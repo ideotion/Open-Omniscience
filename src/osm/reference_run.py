@@ -575,7 +575,7 @@ def run_phase(
     t0 = time.monotonic()
 
     # The logs are the child's raw output (paths and all): owner-only from the first byte.
-    log_flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC
+    log_flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_BINARY", 0)
     with os.fdopen(os.open(out_f, log_flags, 0o600), "wb") as fo, os.fdopen(os.open(err_f, log_flags, 0o600), "wb") as fe:
         # ``guard`` and ``reaped`` close the pid-reuse window: the leader is reaped only under the lock,
         # and every signal sent from the sampler takes it and refuses once the leader is reaped.

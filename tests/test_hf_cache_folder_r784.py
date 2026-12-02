@@ -47,7 +47,7 @@ def _cache(hub: Path) -> Path:
     (hub / "models--org--m" / "snapshots" / "r1").mkdir(parents=True)
     (hub / "models--org--m" / "refs").mkdir(parents=True)
     (hub / "models--org--m" / "snapshots" / "r1" / "config.json").write_bytes(b"{}")
-    (hub / "models--org--m" / "refs" / "main").write_text("r1", encoding="utf-8")
+    (hub / "models--org--m" / "refs" / "main").write_text("0123456789abcdef0123456789abcdef01234567", encoding="utf-8")  # a commit hash (row 607)
     return hub
 
 
@@ -172,6 +172,7 @@ def test_a_tilde_cache_path_is_the_person_s_home_folder_on_both_ends(tmp_path, n
     """``~/x`` left unexpanded is RELATIVE: the backup read, and a restore wrote, a folder named "~"
     under whatever folder the app started in, while the check looked at the home folder."""
     no_hf_env.setenv("HOME", str(tmp_path / "me"))
+    no_hf_env.setenv("USERPROFILE", str(tmp_path / "me"))  # what ``~`` expands to on Windows
     no_hf_env.setenv("HF_HUB_CACHE", "~/hf-cache")
     assert hf_hub_cache() == tmp_path / "me" / "hf-cache"
     assert hf_restore_target() == {"path": str(tmp_path / "me" / "hf-cache"), "refused": None}

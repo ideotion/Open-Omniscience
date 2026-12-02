@@ -1,0 +1,2 @@
+date,area,item,status,refs,key_paths,summary
+2026-12-02,backup,"Row 611: Hugging Face tokenizer-file allowance measured, kept refused","closed (measured, no code)",PR #2556; row 611,src/backup/hf_layout.py,"the shipped Ministral 3 3B carries tekken.json and tokenizer.json and no tokenizer.model, and a re-download through snapshot_download at the same revision fetches only missing files, so no extra allowance is needed and the refusal stays; the Ministral file list was read from public listings because Hugging Face was unreachable from the measuring container"

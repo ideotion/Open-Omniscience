@@ -330,6 +330,11 @@ def _plan_for(
             # NOT a start we are willing to make on one click: vLLM would fetch the
             # weights from Hugging Face itself, in a subprocess outside this app's
             # socket guard. Downloading several GB is a decision, not a side effect.
+            if state.get("incomplete_files"):
+                # Row 612 (R903(2)): on the disk but missing files it needs (a restore left them out): never ready.
+                out["blocker"] = f"{model} is incomplete: {state.get('incomplete')}"
+                out["incomplete_files"] = state["incomplete_files"]
+                return out
             out["blocker"] = (
                 f"{model} is not in the local model cache. Starting vLLM now would "
                 "make it download the weights from Hugging Face over the clear "

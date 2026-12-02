@@ -11,6 +11,8 @@ mode sets the proxy + a generic UA. No network is touched.
 
 from __future__ import annotations
 
+import os
+
 import pytest
 
 from src.safety import panic_wipe
@@ -91,7 +93,8 @@ def test_panic_wipes(tmp_path):
     assert report["files_seen"] == 2 and report["files_wiped"] == 2
     assert not folder.exists()
     assert "SSD" in report["limit"]  # honest about the limit
-    assert report["other_holder"] == "none"  # R792: no other process had it open, checked after the tidying
+    # R792: no other process had it open, checked after the tidying; Windows has no such probe, so it says "unknown" (R805).
+    assert report["other_holder"] == ("unknown" if os.name == "nt" else "none")
 
 
 # --- fetch mode / protected fetch ------------------------------------------ #

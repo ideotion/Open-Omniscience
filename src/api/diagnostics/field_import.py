@@ -296,7 +296,18 @@ def build_import_reports() -> dict[str, Any]:
         if isinstance(data, dict):
             data.pop("written_at_ns", None)
         entries.append(projected({**head, "report": data}, counts=counts))
-    return _fi_envelope("import-reports", entries, counts)
+    return _fi_envelope("import-reports", entries, counts, planted_check=_planted_counts())
+
+
+def _planted_counts() -> dict[str, Any]:
+    """Row 604 (R897): the counts of files a restore before 0.6 wrote that the app does not write. Counts only, never a name;
+    a check that could not run says so by its class, never as zeros."""
+    from src.backup.planted_check import counts_only, scan
+
+    try:
+        return counts_only(scan())
+    except Exception as exc:  # noqa: BLE001 - the field file is still written; the check's failure is a fact in it
+        return {"unread": type(exc).__name__}
 
 
 def build_drain_status() -> dict[str, Any]:

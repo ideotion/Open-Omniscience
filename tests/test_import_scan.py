@@ -7,6 +7,11 @@ import pytest
 from src.backup.import_scan import scan_import_folder
 
 
+def _blob(c: str) -> str:
+    # Row 621: the scan counts only a real Ollama blob name, ``sha256-`` and 64 hex digits.
+    return "sha256-" + c * 64
+
+
 def _touch(p, data=b"x"):
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_bytes(data)
@@ -15,9 +20,9 @@ def _touch(p, data=b"x"):
 def test_classifies_a_mixed_export_folder(tmp_path):
     _touch(tmp_path / "volumes.json", b"{}")            # corpus volume set
     _touch(tmp_path / "vol-00000.ooenc")
-    _touch(tmp_path / "wiki_dumps" / "enwiki.bz2")       # blobs
-    _touch(tmp_path / "osm_regions" / "kenya.osm.pbf")
-    _touch(tmp_path / "models" / "blobs" / "sha256-abc")
+    _touch(tmp_path / "wiki_dumps" / "enwiki-latest-pages-articles.xml.bz2")       # blobs
+    _touch(tmp_path / "osm_regions" / "kenya-latest.osm.pbf")
+    _touch(tmp_path / "models" / "blobs" / _blob("a"))
     _touch(tmp_path / "a.eml")                            # loose newsletters
     _touch(tmp_path / "sub" / "b.eml")
     (tmp_path / "sources.csv").write_text("name,domain,country\nBBC,bbc.com,gb\n", encoding="utf-8")
@@ -80,15 +85,15 @@ def test_folder_backup_manifest_anchors_blob_detection(tmp_path):
     # dir, but the manifest declares it — so the user still sees + can act on it).
     import json
 
-    _touch(tmp_path / "wiki_dumps" / "enwiki.bz2", b"x" * 500)
+    _touch(tmp_path / "wiki_dumps" / "enwiki-latest-pages-articles.xml.bz2", b"x" * 500)
     (tmp_path / "oo-folder-backup.json").write_text(
         json.dumps(
             {
                 "schema": "oo-folder-backup-1",
                 "categories": {
-                    "wiki_dumps": [{"rel": "enwiki.bz2", "size": 500}],
+                    "wiki_dumps": [{"rel": "enwiki-latest-pages-articles.xml.bz2", "size": 500}],
                     "osm_regions": [],
-                    "models": [{"rel": "blobs/sha256-a", "size": 900}],
+                    "models": [{"rel": "blobs/" + _blob("a"), "size": 900}],
                 },
             }
         ),
@@ -113,8 +118,8 @@ def test_finds_every_backup_type_nested_in_subfolders(tmp_path):
     _touch(tmp_path / "corpus-backup" / "vol-00000.ooenc")
     _touch(tmp_path / "corpus-backup" / "vol-00001.ooenc")
     # large data two levels deep
-    _touch(tmp_path / "big" / "run1" / "wiki_dumps" / "frwiki.bz2")
-    _touch(tmp_path / "big" / "run1" / "models" / "blobs" / "sha256-xyz")
+    _touch(tmp_path / "big" / "run1" / "wiki_dumps" / "frwiki-latest-pages-articles.xml.bz2")
+    _touch(tmp_path / "big" / "run1" / "models" / "blobs" / _blob("b"))
     # a legacy single-file backup in its own subfolder
     _touch(tmp_path / "legacy" / "open-omniscience-20260101.oobackup", b"OOENC1..")
     # newsletters deeper still
@@ -158,7 +163,7 @@ def test_junk_and_blob_trees_are_not_descended_for_other_kinds(tmp_path):
     # a models blob dir with many files must not be walked hunting for legacy/csv,
     # and a .git dir is skipped entirely
     for i in range(5):
-        _touch(tmp_path / "models" / "blobs" / f"sha256-{i}")
+        _touch(tmp_path / "models" / "blobs" / _blob(str(i)))
     _touch(tmp_path / ".git" / "objects" / "open-omniscience-should-not-count")
     f = scan_import_folder(tmp_path)["found"]
     assert f["blobs"]["models"]["count"] == 5

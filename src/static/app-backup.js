@@ -1630,6 +1630,7 @@
       const UNREAD = t("Some files or folders here could not be read, so this count includes only the ones that could.");
       const LINKS = t("Links in this backup folder are not counted: a restore never follows a link, so they are never restored.");
       const LAYOUT = t("Files in the model folder outside the model cache's own layout are not counted and never restored: a restore places only what a backup writes there.");
+      const SHAPE = t("Files whose names are not ones the app writes for that kind of data are not counted and never restored: a restore places only the files the app itself makes there.");
       const LINKED = t("This folder in the backup is a link, and a restore never follows a link, so nothing in it will be restored. To restore it, copy the real folder into the backup in place of the link.");
       const UNLISTED = t("Some files here are not listed in this backup's current manifest; they may come from an earlier or interrupted backup pass. They are restored like the others, without a recorded checksum to check them against. Anyone who can write to this backup folder could also have placed them there, or listed files of their own: the manifest carries its own signing key.");
       const cat = (c, label) => {
@@ -1642,6 +1643,7 @@
         parts.push(ooLabelText(t(label), value + unlistedPart));
         if (c.unlisted && !why.includes(UNLISTED)) why.push(UNLISTED);
         if (c.refused_layout && !why.includes(LAYOUT)) why.push(LAYOUT);
+        if (c.refused_shape && !why.includes(SHAPE)) why.push(SHAPE);  // row 621
         if (c.linked && !why.includes(LINKED)) why.push(LINKED);
         if (c.unread_entries && !why.includes(UNREAD)) why.push(UNREAD);
         if (c.refused_links && !why.includes(LINKS)) why.push(LINKS);
@@ -1656,6 +1658,7 @@
         unlisted: (llm[0].unlisted || 0) + (llm[1].unlisted || 0),
         refused_links: (llm[0].refused_links || 0) + (llm[1].refused_links || 0),
         refused_layout: (llm[0].refused_layout || 0) + (llm[1].refused_layout || 0),
+        refused_shape: (llm[0].refused_shape || 0) + (llm[1].refused_shape || 0),
         linked: (llm[0].linked || 0) + (llm[1].linked || 0),
       }, "LLM models");
       const hover = why.length ? ` title="${esc(why.join(" "))}"` : "";
@@ -3340,6 +3343,106 @@
         return;
       }
       host.innerHTML = _uxImHistoryHtml(reports, t, tf);
+      loadPlantedCheck();
+    }
+
+    // ── ROW 604 (R897, R898): FILES A RESTORE BEFORE 0.6 WROTE ──────────────
+    // Counts from the saved import reports and the data folder. "Nothing found" is never
+    // worded as clean: the line says what this check cannot see. The names come only on
+    // "Show which files", from a second read, and are never saved. Nothing is changed.
+    const _PLANTED_NOTICE = "Your saved import reports show that a backup restored before version 0.6 wrote files this app does not write: {settings} settings file(s) and {logs} log merge(s), and {files} file(s) in your data folder hold lines a log merge adds. Only import a backup you made or trust. This check reads only the saved import reports and the data folder: a report that was deleted, or a signing key placed under one of this app's own key names on an install that had none, leaves no trace here. A database file may no longer show the added lines after the app has written to it, so this count can be lower than the real one. A backup restored before version 0.6 can carry import reports of its own. This check cannot tell those from this app's reports, so such a backup could change these counts.";
+    const _PLANTED_ZERO = "No sign of this in the {n} saved import reports read. This check cannot see a deleted report, a signing key placed under one of this app's own key names, or a database file whose added lines were later written over. A backup restored before version 0.6 could carry import reports of its own that change this result.";
+    const _PLANTED_READS = {
+      runs: "Move this file out before using the vLLM server.",
+      content: "The app reads this file and shows what it holds as its own, though this app did not write it. Moving it out of the data folder removes that from the app.",
+      fixed: "The app reads this file, and what it holds was not written by this app. Moving it out of the data folder returns what it sets to the defaults.",
+      maybe: "This file is in a folder the app uses, and the app may read it. Moving it out of the data folder removes what it adds.",
+    };
+    const _PLANTED_READS_ORDER = ["runs", "content", "fixed", "maybe", "no"];
+
+    async function loadPlantedCheck() {
+      const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
+      const tf = (window.OOI18N && OOI18N.tf)
+        ? OOI18N.tf
+        : ((s, vars) => s.replace(/\{(\w+)\}/g, (m, k) => (vars && vars[k] != null) ? String(vars[k]) : m));
+      const host = document.getElementById("imp-planted");
+      if (!host) return;
+      let counts = null;
+      try {
+        counts = ((await api("/api/backup/planted-check")) || {}).counts || null;
+      } catch (_e) { counts = null; }
+      host.innerHTML = _plantedCountsHtml(counts, t, tf);
+      const btn = host.querySelector("[data-planted-show]");
+      if (btn) btn.addEventListener("click", () => _plantedShowFiles(host, t));
+    }
+
+    // Pure: what the counts line SAYS. A failed read is said as such, never as nothing found.
+    function _plantedCountsHtml(counts, t, tf) {
+      if (!counts) {
+        return `<span style="color:var(--err)">${esc(t("The check of saved import reports could not be run."))}</span>`;
+      }
+      const found = (counts.settings_restores_outside_list || 0) + (counts.log_merges_outside_list || 0)
+        + (counts.data_files_with_log_header || 0);
+      if (!found) {
+        return `<span class="muted">${esc(tf(_PLANTED_ZERO, { n: fmtNum(Number(counts.reports_read || 0), 0) }))}</span>`;
+      }
+      const text = tf(_PLANTED_NOTICE, {
+        settings: fmtNum(Number(counts.settings_restores_outside_list || 0), 0),
+        logs: fmtNum(Number(counts.log_merges_outside_list || 0), 0),
+        files: fmtNum(Number(counts.data_files_with_log_header || 0), 0),
+      });
+      return `<div class="card-caveat">${esc(text)}</div>`
+        + `<button type="button" class="btn" data-planted-show style="margin-top:6px">${esc(t("Show which files"))}</button>`
+        + `<div data-planted-files style="margin-top:6px"></div>`;
+    }
+
+    async function _plantedShowFiles(host, t) {
+      const out = host.querySelector("[data-planted-files]");
+      if (!out) return;
+      let data = null;
+      try { data = await api("/api/backup/planted-check/files"); } catch (_e) { data = null; }
+      out.innerHTML = data ? _plantedFilesHtml(data, t)
+        : `<span style="color:var(--err)">${esc(t("The check of saved import reports could not be run."))}</span>`;
+    }
+
+    // What one appended app file's line says: the measured effect for its kind (row 604 measurements).
+    function _plantedAppendedLine(e) {
+      if (e.kind === "database") {
+        return ["Database: it still opens and every row is there. The added lines sit after the end of the database, which ignores them."];
+      }
+      if (e.kind === "settings" && e.row_present === true) return ["Settings file: your settings are kept in the database, so the added lines are not read."];
+      if (e.kind === "settings" && e.row_present === false) return ["Settings file: the app still reads your settings from this file, and the added lines make it unreadable, so the app uses the default settings. Saving your settings again in the app stores them again in the database."];
+      if (e.kind === "connection" && e.row_present === true) return ["Connection settings file: your choice is kept in the database, so the added lines are not read."];
+      if (e.kind === "connection" && e.row_present === false) return ["Connection settings file: the app still reads your choice from this file, and the added lines make it unreadable, so connections stay closed until you choose again."];
+      if (e.kind === "consent") return ["Notice acceptance file: the added lines make it unreadable, so the app asks you to accept the notice again."];
+      return ["Other file: what the added lines do to it was not measured."];
+    }
+
+    // Pure: the two lists. Files that run with the vLLM server come first (R899).
+    function _plantedFilesHtml(data, t) {
+      const parts = [`<p class="hint" style="margin:0 0 6px">${esc(t("These names are shown on this screen only. They are not saved in diagnostics, exports or logs."))}</p>`];
+      const created = (data.created || []).slice().sort((a, b) =>
+        _PLANTED_READS_ORDER.indexOf(a.reads) - _PLANTED_READS_ORDER.indexOf(b.reads) || String(a.name).localeCompare(String(b.name)));
+      if (created.length) {
+        parts.push(`<h4 style="margin:6px 0 2px">${esc(t("Files a restore created under names this app does not write"))}</h4>`);
+        const rows = created.map((e) => {
+          const why = _PLANTED_READS[e.reads] || "You can move these out of the data folder; the app does not need them.";
+          return `<li><bdi style="overflow-wrap:anywhere"><code>${esc(e.name)}</code></bdi> · ${esc(t(why))}</li>`;
+        });
+        parts.push(`<ul style="margin:0 0 6px">${rows.join("")}</ul>`);
+      }
+      const appended = data.appended || [];
+      if (appended.length) {
+        parts.push(`<h4 style="margin:6px 0 2px">${esc(t("Files this app uses that a restore added lines to"))}</h4>`);
+        parts.push(`<p style="margin:0 0 4px">${esc(t("These are files the app uses, with added lines it did not write. Do not move them."))}</p>`);
+        const rows = appended.map((e) => `<li><bdi style="overflow-wrap:anywhere"><code>${esc(e.name)}</code></bdi> · `
+          + _plantedAppendedLine(e).map((s) => esc(t(s))).join(" ") + `</li>`);
+        parts.push(`<ul style="margin:0">${rows.join("")}</ul>`);
+      }
+      if (!created.length && !appended.length) {
+        parts.push(`<span class="muted">${esc(t("None of the files these reports name is still in the data folder."))}</span>`);
+      }
+      return parts.join("");
     }
 
     // Pure, so what the list SAYS is assertable rather than the identifiers appearing
@@ -4395,7 +4498,12 @@
       const allOk = failed.length === 0;
       const stoppedOnly = !allOk && failed.every((r) => r.state === "cancelled" || r.state === "stopped" || r.state === "skipped");
       // R779: a restore that left something out because of a link is never called a success.
-      const incompleteRun = summaries.some((s2) => s2 && s2.incomplete);
+      // R873: a backup's corpus segment that was not restored makes the import incomplete too.
+      const _segRep = (s2) => {
+        const r = s2 && (s2.report || s2);
+        return (r && r.corpus_segments && typeof r.corpus_segments === "object") ? r.corpus_segments : null;
+      };
+      const incompleteRun = summaries.some((s2) => s2 && (s2.incomplete || (_segRep(s2) && _segRep(s2).complete === false)));
       const head = (allOk && incompleteRun)
         ? { icon: "⚠", text: t("Import incomplete — some files were not restored"), col: "var(--warn, #e0a800)" }
         : allOk
@@ -4442,6 +4550,38 @@
         ? `<div class="card-caveat" style="margin-top:6px">${lostLines.map(esc).join("<br>")}</div>`
         : "";
 
+      // R873 / R887: the backup's corpus segment files. Counts are the restore's own measurements (what it left out or
+      // could not read), never the manifest's figures; a pending-delete list it could not read is said, never guessed.
+      const segLines = [];
+      let segK = 0, segN = 0, segUnread = 0, segUnchecked = false, segUnlisted = false;
+      for (const s2 of summaries) {
+        if (!_uxOutcome(s2.state).ok) continue;
+        const sr = _segRep(s2);
+        if (!sr) continue;
+        const lp = sr.left_for_pending_delete || {};
+        segK += Number(lp.articles) || 0;
+        segN += Number(lp.sources) || 0;
+        segUnread += (Array.isArray(sr.unread) ? sr.unread.length : 0) + (Array.isArray(sr.not_in_backup) ? sr.not_in_backup.length : 0);
+        if (sr.pending_deletes_checked === false) segUnchecked = true;
+        if (sr.registry_read === false) segUnlisted = true;
+      }
+      if (segN > 0) {
+        segLines.push(tf("Articles left out, as the delete asked: {k} (from sources that were being deleted when the backup was made: {n}).",
+          { k: fmtNum(segK, 0), n: fmtNum(segN, 0) }));
+      }
+      if (segUnchecked) {
+        segLines.push(t("The backup's pending source deletions could not be checked: articles of a source that was being deleted may have been restored."));
+      }
+      if (segUnlisted) {
+        segLines.push(t("The backup could not list the parts of its corpus: it may not hold every article."));
+      }
+      if (segUnread > 0) {
+        segLines.push(tf("Parts of the corpus in the backup that were not restored: {n}. The import is incomplete.", { n: fmtNum(segUnread, 0) }));
+      }
+      const segmentNote = segLines.length
+        ? `<div class="card-caveat" style="margin-top:6px">${segLines.map(esc).join("<br>")}</div>`
+        : "";
+
       // STILL INDEXING (2026-08-03). The import no longer blocks on the re-index, so
       // "import finished" no longer means "fully indexed" -- those articles carry no
       // keywords yet and are absent from analytics. Deferring it SILENTLY would trade a
@@ -4485,7 +4625,7 @@
       host.innerHTML =
         `<div class="card" style="margin-top:8px;padding:12px;border-left:3px solid ${head.col}">`
         + `<div style="font-weight:700;font-size:15px">${esc(head.icon)} ${esc(head.text)}</div>`
-        + countLine + excludedNote + checkpointNote
+        + countLine + excludedNote + checkpointNote + segmentNote
         + growLine + headline + bar + typeBlock + extraLine + qualBlock + metaBlock + indexingLine + refusalLine + queueBlock
         + _uxPerItemView(perItem, t, tf)
         + deltaView
@@ -4613,6 +4753,42 @@
           ? tf("Not restored, because it was not ticked: {n} Hugging Face model file stays in this backup", { n: fmtNum(left, 0) })
           : tf("Not restored, because they were not ticked: {n} Hugging Face model files stay in this backup", { n: fmtNum(left, 0) }));
       }
+      // Row 607 (R899): model-cache files left out for their format, named from the refused list.
+      const fmtN = fm.refused_format_total || 0;
+      if (fmtN) {
+        const names = (fm.refused || []).filter((r) => String(r.why || "").startsWith("model file format"))
+          .slice(0, 6).map((r) => `${r.category}/${r.rel}`);
+        const hidden = fmtN - names.length;
+        out.lines.push(ooLabelText(t("Restore incomplete — Hugging Face model files in a format a restore never places (only safetensors, GGUF and text files are restored)"),
+          fmtNum(fmtN, 0) + (names.length ? " — " + names.join(" · ") + (hidden > 0 ? " " + tf("+ {n} more (not shown)", { n: hidden }) : "") : "")));
+        out.incomplete = true;
+      }
+      // Row 615: a weight file in a format that carries no code is still only checked for that format, never for what it holds.
+      const wN = fm.hf_weights_restored || 0;
+      if (wN) out.lines.push(ooLabelText(t("Model weight files (safetensors, GGUF) restored from the backup; contents not checked beyond format"), fmtNum(wN, 0)));
+      // Row 613 (R904): members whose place lay inside another category's live folder. Never placed; named.
+      const overlapN = fm.refused_overlap_total || 0;
+      if (overlapN) {
+        const names = (fm.refused || []).filter((r) => String(r.why || "").startsWith("inside the "))
+          .slice(0, 6).map((r) => `${r.category}/${r.rel}`);
+        const hidden = overlapN - names.length;
+        out.lines.push(ooLabelText(t("Restore incomplete — files that would have landed inside another kind of data's folder (two of your data folders overlap), never placed there"),
+          fmtNum(overlapN, 0) + (names.length ? " — " + names.join(" · ") + (hidden > 0 ? " " + tf("+ {n} more (not shown)", { n: hidden }) : "") : "")));
+        out.incomplete = true;
+      }
+      // Row 621: members not of their category's own shape, and members whose place lay in a reserved folder.
+      for (const [n, prefix, label] of [
+        [fm.refused_shape_total || 0, "not a file this kind of data has", t("Restore incomplete — files whose names are not ones the app writes for that kind of data, never placed")],
+        [fm.refused_reserved_total || 0, "inside a reserved folder", t("Restore incomplete — files that would have landed in a folder other programs run code from (the Hugging Face home outside its model cache, or the vLLM install), never placed there")],
+      ]) {
+        if (!n) continue;
+        const names = (fm.refused || []).filter((r) => String(r.why || "").startsWith(prefix))
+          .slice(0, 6).map((r) => `${r.category}/${r.rel}`);
+        const hidden = n - names.length;
+        out.lines.push(ooLabelText(label,
+          fmtNum(n, 0) + (names.length ? " — " + names.join(" · ") + (hidden > 0 ? " " + tf("+ {n} more (not shown)", { n: hidden }) : "") : "")));
+        out.incomplete = true;
+      }
       if (fm.error) {
         out.lines.push(t("The corpus was restored; putting the large files this backup carries back in place did not work."));
         out.incomplete = true;
@@ -4704,6 +4880,34 @@
       if (layout) {
         lines.push(ooLabelText(t("Restore incomplete — files in the model folder outside the model cache's own layout, never placed in your data folders"),
           fmtNum(layout, 0)));
+      }
+      // Row 607 (R899): model-cache files that are not safetensors, GGUF or text. Never placed; each one named.
+      const fmtRefused = p.refused_format_total || 0;
+      if (fmtRefused) {
+        lines.push(ooLabelText(t("Restore incomplete — Hugging Face model files in a format a restore never places (only safetensors, GGUF and text files are restored)"),
+          fmtNum(fmtRefused, 0) + named(p.refused_format || [], fmtRefused, (u) => `${u.category}/${u.rel}`)));
+      }
+      // Row 615: restored weight files are checked for format only, never for what they hold.
+      const weightsN = p.hf_weights_restored || 0;
+      if (weightsN) {
+        lines.push(ooLabelText(t("Model weight files (safetensors, GGUF) restored from the backup; contents not checked beyond format"), fmtNum(weightsN, 0)));
+      }
+      // Row 613 (R904): members whose place lay inside another category's live folder. Never placed; each named.
+      const overlapRefused = p.refused_overlap || 0;
+      if (overlapRefused) {
+        lines.push(ooLabelText(t("Restore incomplete — files that would have landed inside another kind of data's folder (two of your data folders overlap), never placed there"),
+          fmtNum(overlapRefused, 0) + named(p.refused_overlap_list || [], overlapRefused, (u) => `${u.category}/${u.rel}`)));
+      }
+      // Row 621: members not of their category's own shape, and members whose place lay in a reserved folder.
+      const shapeRefused = p.refused_shape || 0;
+      if (shapeRefused) {
+        lines.push(ooLabelText(t("Restore incomplete — files whose names are not ones the app writes for that kind of data, never placed"),
+          fmtNum(shapeRefused, 0) + named(p.refused_shape_list || [], shapeRefused, (u) => `${u.category}/${u.rel}`)));
+      }
+      const reservedRefused = p.refused_reserved || 0;
+      if (reservedRefused) {
+        lines.push(ooLabelText(t("Restore incomplete — files that would have landed in a folder other programs run code from (the Hugging Face home outside its model cache, or the vLLM install), never placed there"),
+          fmtNum(reservedRefused, 0) + named(p.refused_reserved_list || [], reservedRefused, (u) => `${u.category}/${u.rel}`)));
       }
       const memberLinks = p.refused_symlinks || 0;
       if (memberLinks) {
@@ -4961,15 +5165,31 @@
       // Security dialog must be readable in the operator's language (field test
       // 2026-06-19 #64). The typed keyword stays the literal ASCII "WIPE" so the
       // confirmation never depends on locale-specific input.
+      // Row 610: where the erase cannot rewrite an unencrypted main database's body (the first-page fallback, Windows, R817 (4)),
+      // that is said BEFORE the confirmation, not only in the result. Read from the at-rest state the page holds, or asked for once.
+      // Said when in doubt (security read A): a state that cannot be read within 2 s, a missing field, or "absent" (a header the
+      // server could not open reads as absent on Windows) all keep the line; only a known rewrite, or a store known to be
+      // encrypted or not SQLite, drops it.
+      // A second click while that read waits opens no second confirmation (security read B).
+      if (panicWipe._asking) return;
+      let atRest = _atRestDoc;
+      if (!atRest) {
+        panicWipe._asking = true;
+        try {
+          atRest = await Promise.race([api("/api/system/doctor"), new Promise((resolve) => setTimeout(() => resolve(null), 2000))]);
+        } catch (_e) { atRest = null; } finally { panicWipe._asking = false; }
+      }
+      const corpusState = atRest && atRest.corpus ? atRest.corpus.state : null;
+      const firstPageOnly = !atRest || (atRest.erase_rewrites_plaintext_body !== true
+        && !["encrypted", "n/a"].includes(corpusState));
       if (!confirm(t("PANIC WIPE: irreversibly delete the corpus, keys and caches on this machine?") + "\n\n" +
+                   (firstPageOnly ? t("On this system, the erase overwrites only the first page of an unencrypted main database; the rest of that file is deleted but not overwritten, so it may be recoverable from the disk.") + "\n\n" : "") +
                    t("This cannot be undone. Type-confirm follows."))) return;
       if (prompt(t("To confirm, type WIPE in capitals:")) !== "WIPE") {
         toast(t("Panic wipe cancelled."), "err"); return; }
       try {
         // R818 (a): an unencrypted main database is overwritten in full after it is deleted, which may take minutes: said before,
         // as information only (nothing to answer). Read from the at-rest state the page holds, or asked for once here.
-        let atRest = _atRestDoc;
-        if (!atRest) { try { atRest = await api("/api/system/doctor"); } catch (_e) { atRest = null; } }
         // Only where the erase rewrites the body after the delete (not the first-page fallback, Windows).
         if (atRest && atRest.erase_rewrites_plaintext_body === true && atRest.corpus && atRest.corpus.state === "plaintext") {
           toast(t("Overwriting the unencrypted main database may take several minutes. Closing this page does not stop it; quitting the app does, and by then the file is already deleted."), "ok");
@@ -5069,7 +5289,7 @@
         // R818 (c): once overwritten in full, its other names lead to the overwritten content; in part, to partly overwritten content.
         // Row 366(c): the words below are functions, so the result's render (ooLiveHtml) translates them again on a switch.
         const psWords = () => !psState ? "" : [t(psState)]
-          .concat(ps.state === "first_page" && psReason ? [t("The rest was not overwritten.")] : [])
+          .concat(ps.state === "first_page" ? [t("The rest was not overwritten.")] : [])  // row 610: always, Windows' fallback too
           .concat(psReason ? [t(psReason)] : [])
           .concat(ps.touched === true ? [t(ps.deleted === true ? "It was deleted." : "It could not be deleted: remove it by hand.")] : [])
           .concat(Number(ps.other_names) > 0 ? [tfwNow(ps.state === "overwritten"

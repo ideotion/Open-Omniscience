@@ -29,6 +29,16 @@ from src.backup.folder_backup import (
 posix_only = pytest.mark.skipif(os.name == "nt", reason="symlinks need privileges on Windows")
 
 
+
+def _on_another_device(st: os.stat_result) -> os.stat_result:
+    """``st`` with its device moved by one. The named fields past the tuple (``st_file_attributes`` and ``st_reparse_tag`` on
+    Windows, the times in nanoseconds everywhere) are carried over, or Windows reads them as None."""
+    extra = {name: getattr(st, name) for name in dir(st) if name.startswith("st_") and name not in _TUPLE_FIELDS}
+    return os.stat_result((st.st_mode, st.st_ino, st.st_dev + 1, *tuple(st)[3:]), extra)
+
+
+_TUPLE_FIELDS = ("st_mode", "st_ino", "st_dev", "st_nlink", "st_uid", "st_gid", "st_size")
+
 def _backup(tmp_path: Path) -> Path:
     src = tmp_path / "src"
     (src / "enwiki").mkdir(parents=True)
@@ -131,7 +141,7 @@ def test_a_member_on_another_device_than_its_category_is_not_checked(tmp_path, m
         def lstat(path, *a, **k):
             st = os.lstat(path, *a, **k)
             if os.fspath(path) == member:
-                return os.stat_result((st.st_mode, st.st_ino, st.st_dev + 1, *tuple(st)[3:]))
+                return _on_another_device(st)
             return st
 
     monkeypatch.setattr(folder_backup, "os", _OtherDevice())
@@ -244,7 +254,7 @@ def test_a_nested_mount_no_entry_names_fails_the_verdict(tmp_path, monkeypatch):
         def lstat(path, *a, **k):
             st = os.lstat(path, *a, **k)
             if os.fspath(path) == mnt:
-                return os.stat_result((st.st_mode, st.st_ino, st.st_dev + 1, *tuple(st)[3:]))
+                return _on_another_device(st)
             return st
 
     monkeypatch.setattr(folder_backup, "os", _Mounted())
@@ -293,7 +303,7 @@ def test_a_listed_file_under_a_nested_mount_is_counted_once(tmp_path, monkeypatc
             st = os.lstat(path, *a, **k)
             p = os.fspath(path)
             if p == mnt or p.startswith(mnt + os.sep):
-                return os.stat_result((st.st_mode, st.st_ino, st.st_dev + 1, *tuple(st)[3:]))
+                return _on_another_device(st)
             return st
 
     monkeypatch.setattr(folder_backup, "os", _Mounted())

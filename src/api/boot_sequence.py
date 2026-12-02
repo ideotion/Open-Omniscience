@@ -57,7 +57,7 @@ _LOG = logging.getLogger(__name__)
 SLOW_STEP_S = 300.0
 
 # The steps, in the order they run. A step's state: pending | running | done | failed | skipped | declined.
-STEPS = ("verify-database", "repair-database", "article-indexes", "warm-cache", "rollup", "reindex-resume")
+STEPS = ("verify-database", "repair-database", "article-indexes", "warm-cache", "rollup", "idle-warmup", "reindex-resume")
 
 _LOCK = threading.Lock()
 _STATE: dict[str, object] = {"warm": "pending", "reindex_pending": None}
@@ -435,6 +435,38 @@ def _start_reindex() -> None:
         raise _Skipped("declined")
 
 
+def set_step_state(name: str, state: str, *, seconds: float | None = None, started: bool = False) -> None:
+    """For a step that runs on its own thread (the idle warm-up): its row's state, and when it began or how long it took."""
+    with _LOCK:
+        if name not in _STEPS:
+            return
+        row = _STEPS[name]
+        row["state"] = state
+        if started:
+            row["started_at"] = time.time()
+        if seconds is not None:
+            row["seconds"] = round(seconds, 1)
+
+
+def _start_idle_warmup() -> None:
+    """Row 585: start the warm-up of the read surfaces' first-call work (src/api/idle_warmup.py) after the rollup, unless
+    the re-index resume is about to start a drain (it would stop the warm-up at once). Never raises; never waited for."""
+    try:
+        from src.api import idle_warmup
+
+        with _LOCK:
+            pending = _STATE["reindex_pending"]
+        if pending:  # a drain with articles to re-index starts next
+            set_step_state("idle-warmup", "skipped", started=True, seconds=0.0)
+            note_detail("idle-warmup", {"stopped_by": "drain"})
+            return
+        if not idle_warmup.start_after_boot():
+            set_step_state("idle-warmup", "skipped", started=True, seconds=0.0)
+            note_detail("idle-warmup", {"stopped_by": "off"})
+    except Exception as exc:  # noqa: BLE001 - a warm-up must never hold the sequence up
+        log_failure(_LOG, "the idle warm-up did not start", exc, level=logging.INFO)
+
+
 def run(warm: Callable[[], None]) -> None:
     """The sequence, in the calling thread: the check after an unexpected stop, the article list's index build,
     warm-up, rollup first build, re-index resume."""
@@ -455,4 +487,5 @@ def run(warm: Callable[[], None]) -> None:
         with _LOCK:
             _STATE["warm"] = "done"
     _timed("rollup", _rollup_first_build, holds="the re-index")
+    _start_idle_warmup()  # its own thread: it waits for quiet moments, and nothing later waits for it
     _timed("reindex-resume", _start_reindex, holds="nothing")

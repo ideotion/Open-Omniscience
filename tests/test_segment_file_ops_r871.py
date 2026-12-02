@@ -276,6 +276,7 @@ def test_only_the_segment_modules_reach_the_corpus_folder_and_they_build_only_th
         if any(r in text for r in reach):
             modules[f.relative_to(root).as_posix()] = text
     assert set(modules) == {
+        "src/backup/segment_members.py",  # R873: a backup lists and reads each registered file; it makes none, writes none
         "src/database/at_rest_state.py",  # SEGMENT_DIR itself, and the record's entries (never a file made there)
         "src/database/segment_open.py",  # every file made in the corpus folder is made here
         "src/database/segment_write.py",  # through segment_open's creators only (a failed load frees its name)
@@ -496,7 +497,8 @@ def test_a_write_under_the_registry_lock_never_waits_for_a_freeze(data, monkeypa
     assert not (data / "corpus" / "seg-1.db").exists()
     seal = inspect.getsource(segment_write.BulkLoad.seal)
     assert seal.index("section.close()  # before the registry lock") < seal.index("self._give_up()")
-    assert seal.index("            section.close()\n            self._finish()") > 0
+    # Row 409 condition (3): the registry steps and the load's end run under the registry lock, after the section closed.
+    assert seal.index("section.close()  # the file is complete") < seal.index("with _REGISTRY_LOCK:")
 
 
 def test_a_freeze_waits_a_bounded_time_and_never_holds_a_gate_forever(data, monkeypatch):

@@ -30,7 +30,7 @@ from pathlib import Path
 
 import pytest
 
-from src.database.connect import have_driver
+from src.database.connect import have_driver, read_at
 from src.safety import crypto_erase
 from tests._watcher_script import watcher_file
 
@@ -63,7 +63,7 @@ def _filling_disk():
 
 
 def _held(path: Path) -> int:
-    return os.open(path, os.O_RDONLY)  # read after the erase: the unlinked file through this descriptor
+    return os.open(path, os.O_RDONLY | getattr(os, "O_BINARY", 0))  # read after the erase: the unlinked file through this descriptor
 
 
 def _regions_kept(fd: int) -> bool:
@@ -82,7 +82,7 @@ def test_a_sparse_file_s_data_is_overwritten_and_its_hole_never_filled(tmp_path)
     try:
         blocks = os.fstat(fd).st_blocks
         assert crypto_erase._overwrite(blob, keyed=False) is True
-        assert os.pread(fd, MiB, 0) != head and os.pread(fd, MiB, MiB + _HOLE) != tail
+        assert read_at(fd, MiB, 0) != head and read_at(fd, MiB, MiB + _HOLE) != tail
         assert os.fstat(fd).st_blocks <= blocks + 64  # (e): nothing grew beyond what it held (64 blocks of slack for metadata)
         assert _regions_kept(fd)
     finally:
@@ -352,7 +352,7 @@ def test_on_a_full_disk_a_capped_rewrite_still_writes_the_first_page(tmp_path, m
     fd = _held(blob)
     try:
         assert crypto_erase._overwrite(blob, keyed=False) is False  # stopped: partially overwritten, never True
-        after = os.pread(fd, 2 * MiB, 0)
+        after = read_at(fd, 2 * MiB, 0)
     finally:
         os.close(fd)
     assert after[:4096] != body[:4096] and after[4096:] == body[4096:]
@@ -364,15 +364,15 @@ def test_a_held_segment_body_stays_held_to_the_reserve_in_the_closing_pass(tmp_p
     blob.write_bytes(body)
     monkeypatch.setattr(crypto_erase, "_fd_free_bytes", lambda fd: 0)
     monkeypatch.setattr(crypto_erase.shutil, "disk_usage", lambda p: (_ for _ in ()).throw(OSError(5, "no")))
-    fd = os.open(blob, os.O_RDWR)
+    fd = os.open(blob, os.O_RDWR | getattr(os, "O_BINARY", 0))
     generation = crypto_erase.new_hold_generation()
     with crypto_erase._HELD_LOCK:
         crypto_erase._HELD[generation] = [(fd, "whole", 4 * MiB)]
         crypto_erase._WHOLE_HEADS[generation] = {fd}
-    probe = os.open(blob, os.O_RDONLY)
+    probe = os.open(blob, os.O_RDONLY | getattr(os, "O_BINARY", 0))
     try:
         crypto_erase.rescrub_held(close=True, generation=generation, settle=False)
-        after = os.pread(probe, 2 * MiB, 0)
+        after = read_at(probe, 2 * MiB, 0)
     finally:
         os.close(probe)
     assert after[:4096] != body[:4096] and after[4096:] == body[4096:]  # page 1 only: the body kept the reserve
@@ -387,7 +387,8 @@ def test_free_space_falls_back_to_the_folder_where_fstatvfs_is_missing(tmp_path,
     usage = collections.namedtuple("usage", "total used free")(10 ** 12, 10 ** 11, 123_456_789)
     asked: list[str] = []
     monkeypatch.setattr(crypto_erase.shutil, "disk_usage", lambda where: asked.append(where) or usage)
-    fd = os.open(tmp_path, os.O_RDONLY)
+    (tmp_path / "f").write_bytes(b"x")
+    fd = os.open(tmp_path / "f", os.O_RDONLY | getattr(os, "O_BINARY", 0))  # a file, not the folder: Windows cannot open a folder (Errno 13); fd is only handed on
     try:
         assert crypto_erase._free_space(fd, str(tmp_path)) == 123_456_789 and asked == [str(tmp_path)]
         assert crypto_erase._free_space(fd, None) is None
@@ -413,7 +414,7 @@ os.remove = _remove2
 _ul2 = os.unlink
 def _unlink2(p, *a, dir_fd=None, **k):   # row 520: the watcher removes by name from the folder's handle
     if os.path.basename(p) == "seg-1.db":
-        fd = os.open(p, os.O_RDONLY, dir_fd=dir_fd)
+        fd = os.open(p, os.O_RDONLY | getattr(os, "O_BINARY", 0), dir_fd=dir_fd)
         try: head = os.read(fd, 16)
         finally: os.close(fd)
         with open(os.environ["OO_T_HEAD"], "wb") as f: f.write(head)
@@ -443,7 +444,7 @@ def test_a_late_held_rewrite_that_stops_short_reaches_the_report(tmp_path, monke
     blob.write_bytes(b"B" * (2 * MiB))
     monkeypatch.setattr(crypto_erase, "_fd_free_bytes", lambda fd: 0)
     monkeypatch.setattr(crypto_erase.shutil, "disk_usage", lambda p: (_ for _ in ()).throw(OSError(5, "no")))
-    fd = os.open(blob, os.O_RDWR)
+    fd = os.open(blob, os.O_RDWR | getattr(os, "O_BINARY", 0))
     generation = crypto_erase.new_hold_generation()
     with crypto_erase._HELD_LOCK:
         crypto_erase._HELD[generation] = [(fd, "whole", 4 * MiB)]
@@ -515,7 +516,7 @@ def test_a_plaintext_store_s_log_is_written_whole_in_the_late_rewrite_on_a_full_
     main, wal = tmp_path / "s.db", tmp_path / "s.db-wal"
     main.write_bytes(b"M" * (2 * MiB))
     wal.write_bytes(b"W" * (2 * MiB))
-    fds = [os.open(main, os.O_RDWR), os.open(wal, os.O_RDWR)]
+    fds = [os.open(main, os.O_RDWR | getattr(os, "O_BINARY", 0)), os.open(wal, os.O_RDWR | getattr(os, "O_BINARY", 0))]
     held = []
     for fd, kind in zip(fds, ("head", "whole"), strict=True):
         st = os.fstat(fd)
@@ -523,7 +524,7 @@ def test_a_plaintext_store_s_log_is_written_whole_in_the_late_rewrite_on_a_full_
     rec = {"state": None, "reason": None, "_held": held}
     try:
         crypto_erase._rewrite_plain(rec, may_write=True)
-        body, log = os.pread(fds[0], 2 * MiB, 0), os.pread(fds[1], 2 * MiB, 0)
+        body, log = read_at(fds[0], 2 * MiB, 0), read_at(fds[1], 2 * MiB, 0)
     finally:
         for fd in fds:
             os.close(fd)
@@ -534,4 +535,39 @@ def test_a_plaintext_store_s_log_is_written_whole_in_the_late_rewrite_on_a_full_
 
 def test_step_6_writes_a_log_whole():
     src = Path(crypto_erase.__file__).read_text(encoding="utf-8")
-    assert 'log = p.name.endswith(("-wal", "-journal"))' in src and "_track(p, keyed=False, capped=not log)" in src
+    assert 'log = p.name.endswith(("-wal", "-journal"))' in src and "_track(p, keyed=False, capped=not log, zeros=shm)" in src and "shm = p.name.endswith(\"-shm\")" in src
+
+
+def test_the_watcher_zeroes_a_log_index_head_never_randomises_it(tmp_path):
+    """Row 625: the uninstall watcher writes an -shm's head in zeros, as the panic erase does: random bytes there read as a frame
+    count that grows the mapped file toward 32 GiB for a program still on it. On Windows (run through windows_files) the watcher
+    keeps no descriptor, so the head is written once, by path, in overwrite(); elsewhere the kept descriptor's late pass writes it."""
+    data = tmp_path / "home" / "jane.doe" / "oo-data"
+    data.mkdir(parents=True)
+    (data / "open_omniscience.db").write_bytes(b"S" * 8192)
+    shm = data / "open_omniscience.db-shm"
+    shm.write_bytes(b"\xff" * 32768)
+    fd = os.open(shm, os.O_RDONLY | getattr(os, "O_BINARY", 0))  # read back after the watcher, whether its name went or not
+    try:
+        _watch(tmp_path, {"wipe_data_dir": str(data), "audit_log": str(tmp_path / "audit.log")})
+        head = read_at(fd, 4096, 0)
+    finally:
+        os.close(fd)
+    assert head == bytes(4096)
+
+
+def test_the_watcher_zeroes_any_log_index_it_rewrites_whole(tmp_path):
+    """Row 625, security read A: an -shm the watcher rewrites whole (not one of the stores it keeps a descriptor on: a lane store, a
+    segment's, another database's) is written in zeros too, never random bytes."""
+    data = tmp_path / "home" / "jane.doe" / "oo-data"
+    data.mkdir(parents=True)
+    (data / "open_omniscience.db").write_bytes(b"S" * 8192)
+    shm = data / "anchors.db-shm"
+    shm.write_bytes(b"\xff" * 32768)
+    fd = os.open(shm, os.O_RDONLY | getattr(os, "O_BINARY", 0))
+    try:
+        _watch(tmp_path, {"wipe_data_dir": str(data), "audit_log": str(tmp_path / "audit.log")})
+        body = read_at(fd, 32768, 0)
+    finally:
+        os.close(fd)
+    assert body == bytes(32768)

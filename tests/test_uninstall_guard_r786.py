@@ -34,6 +34,7 @@ def app(tmp_path, monkeypatch):
     monkeypatch.setattr("src.paths.data_dir", lambda: root)
     monkeypatch.setattr("src.llm.model_store.data_dir", lambda: root)  # patched where it is READ
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path / "home"))  # the home folder on Windows
     (tmp_path / "home").mkdir()
     for v in ("OLLAMA_MODELS", "HF_HOME", "HF_HUB_CACHE", "DATABASE_URL"):
         monkeypatch.delenv(v, raising=False)
@@ -86,6 +87,7 @@ def test_a_data_folder_that_is_the_home_folder_removes_no_models(tmp_path, monke
     (home / "models" / "ollama" / "blobs").mkdir(parents=True)
     (home / "Documents").mkdir()
     monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))  # the home folder on Windows
     monkeypatch.setattr("src.paths.data_dir", lambda: home)
     monkeypatch.setattr("src.llm.model_store.data_dir", lambda: home)
     for v in ("OLLAMA_MODELS", "HF_HOME", "HF_HUB_CACHE", "DATABASE_URL"):
@@ -178,6 +180,7 @@ def test_one_resolver_for_the_cache_folder(monkeypatch, tmp_path):
     import src.llm.vllm_lifecycle as VL
 
     monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))  # the home folder on Windows
     monkeypatch.setenv("HF_HUB_CACHE", "~/c")
     assert model_store.hf_hub_cache() == tmp_path / "c" == VL.hf_cache_dir()
     monkeypatch.delenv("HF_HUB_CACHE")

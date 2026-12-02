@@ -57,10 +57,15 @@ def test_a_count_past_its_deadline_says_it_was_not_made(client, monkeypatch):  #
     assert d["total_exact"] is False and d["total"] is None and d["reason"] == "timeout"
 
 
-def test_over_segments_the_count_is_not_made_here(client, monkeypatch):  # noqa: F811
+def test_a_segment_that_cannot_be_counted_makes_no_count(client, monkeypatch):  # noqa: F811
+    """Stage 4f counts every segment file (tests/test_segment_search.py); one it cannot read makes no count at all."""
     import src.database.segment_search as ss
 
     monkeypatch.setattr(ss, "active", lambda: object())
+    monkeypatch.setattr(
+        ss, "search_everywhere",
+        lambda *a, **k: ss.Hits(ids=[], where={}, coverage=ss.Coverage(searched=0, total=1, not_searched=[1])),
+    )
     d = _get(client, "/api/articles/count", query="broad")
     assert d == {"total": None, "total_exact": False, "reason": "segments"}
 

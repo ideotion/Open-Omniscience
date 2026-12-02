@@ -321,6 +321,10 @@ def _cached(key: str, compute, *, degraded_replay: bool = False):
     if degraded_replay and isinstance(out, dict) and out.get("partial"):
         _degraded_put(key, "partial", out)
         return {**out, "cached": False}
+    if isinstance(out, dict) and out.get("segments_not_read"):
+        # R826 stage 4f part 3: a segment file that could not be read is a passing fault; the lower bound it caused is
+        # returned as computed and never served again from here.
+        return {**out, "cached": False}
     if isinstance(out, dict):
         out = {
             **out,
@@ -385,7 +389,8 @@ def _end_read(db: Session) -> None:
         _LOG.debug("window read: rollback after a stopped read failed (%s)", type(exc).__name__)
 
 
-def _deadlined(db: Session, key: str, compute, *, on_timeout=None, on_busy=None, degraded_replay: bool = False):
+def _deadlined(db: Session, key: str, compute, *, on_timeout=None, on_busy=None, degraded_replay: bool = False,
+               segments_in_key: bool = False):
     """Cache + a bounded-concurrency guard + a statement DEADLINE around the heaviest reads.
 
     The per-keyword analysis subtabs (associations / graph / framing) and the polled
@@ -418,6 +423,13 @@ def _deadlined(db: Session, key: str, compute, *, on_timeout=None, on_busy=None,
     """
     from src.analytics import window_note
 
+    # R826 stage 4f part 3: a payload read over every corpus file is read over the segment files registered when it was
+    # computed, so a file added or removed is another key (no earlier answer is served for a corpus that has changed shape). Nothing without segments.
+    # Only for a payload read over every file (``segments_in_key``): the others read the shared file alone, and their warm
+    # keys (``warm_cache``) must keep matching.
+    _sk = _segment_key() if segments_in_key else None
+    if _sk is not None:
+        key = f"{key}|segments={_sk}"
     # Row 546 (R879): None outside the re-index window (everything below as before), "window" for a read the open
     # window bounds to 5 s, "now" for the read the page's button asked for. Each mode flies on its own key, so a
     # clicked read never shares (and inherits the 5 s stop of) a bounded one, and identical clicks share one read.
@@ -711,7 +723,8 @@ def _memoised_resolution(db: Session, key: tuple, resolve):
             ids, total, capped_items = resolve()
             with _IDS_MEMO_LOCK:
                 # stored under the generation read BEFORE the resolution: a write during it makes the entry stale at once
-                if _IDS_MEMO_EPOCH[0] == epoch:
+                # ... and never one a segment file could not be read for (R826 stage 4f part 3: a passing fault)
+                if _IDS_MEMO_EPOCH[0] == epoch and "segments_not_read" not in dict(capped_items):
                     _IDS_MEMO[key] = (bind, gen, now, tuple(ids), total, capped_items)
                     while len(_IDS_MEMO) > _IDS_MEMO_MAX:
                         _IDS_MEMO.pop(next(iter(_IDS_MEMO)))
@@ -739,8 +752,14 @@ def _resolve_corpus(
     literal_cap: int | None = -1,
     adv: AdvancedSearch | None = None,
     capped: dict | None = None,
+    files_out: list | None = None,
 ) -> tuple[list[int], int]:
     """Resolve the analysis corpus to ``(ids, total)``.
+
+    ``files_out`` (R826 stage 4f part 3): a list the caller passes when its aggregates read every corpus file. With
+    segment files registered, the corpus is then resolved over every file (the shared file alone otherwise), and a
+    :class:`~src.analytics.corpus_files.CorpusFiles` saying which file each id lives in is appended to it. Without
+    ``files_out`` the corpus is the shared file's and ``capped`` names the segment files it left out (row 569).
 
     ``capped`` (row 511, R864): a dict the caller passes in, filled with ``{"cap": N}`` when the
     search matched more articles than the N candidates full-text search ranks. ``total`` is then
@@ -789,10 +808,25 @@ def _resolve_corpus(
         # A stand-in (the place-holder a salvage copy writes at a lost id) is no article of the set it was named in: dropped before the cap and the
         # total, so every corpus-* analysis, the link graph and the source coverage leave it (and its "(lost sources N)" source) out.
         lost = stand_in_article_ids(db)
+        from src.database import segment_search as _ss
+
+        _esegs = _ss.active() if files_out is not None else None
+        if files_out is not None and _esegs is not None:
+            # R826 stage 4f part 3: each id is located first, so a stand-in is recognised in its own file (the shared
+            # file's at an id a segment holds is not this corpus's article, and a segment's own is read there).
+            files = _locate(db, _esegs, ids, capped, stand_ins=True)
+            ids = [v for v in ids if not (v in files.stand_ins if v in files.where else v in lost)]
+            total = len(ids)
+            ids = ids[:cap]
+            files_out.append(files)
+            return ids, total
         if lost:
             ids = [v for v in ids if v not in lost]
         return ids[:cap], len(ids)
     from src.api.main import _query_articles, _query_expander
+    from src.database import segment_search as _segsearch
+
+    _all_files = files_out is not None and _segsearch.active() is not None
 
     def resolve():
         exact = bool(adv is not None and adv.exact)
@@ -800,16 +834,32 @@ def _resolve_corpus(
             query, enabled=expand and not exact, ui_lang=ui_lang, senses=sense, cap=literal_cap
         )
         mark: dict = {}
+        cov: dict = {}
+        wh: dict = {}
         ids, total = _query_articles(
             db, query=query, source=source, start_date=start_date, end_date=end_date,
             language=language, tags=tags, limit=cap, offset=0, expand=expander, adv=adv,
-            # R826 stage 4c: the tabs count over the main file, so the set they count is the main file's too (its ids and its
-            # total agree); the page says the other parts are not covered yet (stage 4f).
-            shared_only=True,
+            # R826 stage 4c: a tab that counts over the main file only counts the main file's set (its ids and its total
+            # agree), and the page says the other parts are not covered; a tab whose aggregates read every file (stage 4f
+            # part 3, ``files_out``) resolves over every file.
+            shared_only=not _all_files,
+            coverage=cov if _all_files else None,
             # Row 505: the ids alone, in the same order -- not 900 full rows (bodies decrypted) read for their ids.
             ids_only=True,
             capped=mark,  # R864, row 511: past the candidate cap the total is a lower bound
+            where_out=wh if _all_files else None,
         )
+        if _all_files:
+            # the file the list read each id from rides with the memoised ids, under a key no flag uses
+            mark[_WHERE_ITEM] = tuple(sorted(wh.items()))
+        if cov:
+            # files the search could not read, or does not reach: their matches are not in the total (a lower bound)
+            not_covered = int(cov.get("not_covered", 0) or 0)
+            unread = max(0, int(cov.get("total", 0) or 0) - int(cov.get("searched", 0) or 0) - not_covered)
+            if unread:
+                mark["segments_not_read"] = unread
+            if not_covered:  # files this kind of search does not reach: a lasting reason, said as such (row 569)
+                mark["segments_not_covered"] = not_covered
         return list(ids), total, tuple(sorted(mark.items()))
 
     # Row 513 A (R878): every argument the resolution reads is in the key; ``repr`` of the advanced-search dataclass
@@ -817,10 +867,36 @@ def _resolve_corpus(
     key = (
         "resolve", query, source, start_date, end_date, language, tags, cap, bool(expand), ui_lang,
         tuple(sense) if sense is not None else None, literal_cap, repr(adv) if adv is not None else None,
+        # stage 4f part 3: a resolution over every file is a different answer, and so is one over another set of files
+        _segment_key() if _all_files else None,
     )
     ids, total, capped_items = _memoised_resolution(db, key, resolve)
+    items = dict(capped_items)
+    known = items.pop(_WHERE_ITEM, None)
     if capped is not None:
-        capped.update(dict(capped_items))
+        capped.update(items)
+    if _all_files and files_out is not None:
+        segs = _segsearch.active()
+        if known and segs is None:
+            # The segment set closed between the search and now: the ids the list read there are in no figure (never a
+            # shared-file row at the same id), and the payload says the figures are a lower bound.
+            from src.analytics.corpus_files import CorpusFiles
+
+            gone = {s for _i, s in known}
+            if capped is not None:
+                capped["segments_not_read"] = max(int(capped.get("segments_not_read", 0) or 0), len(gone))
+            files_out.append(CorpusFiles(None, where=dict(known), missed=gone))
+            return ids, total
+        if known is not None and segs is not None:
+            # The search or browse that listed these ids named each one's file: the figures read the very article the list
+            # shows (a shared-file row that matched at a segment's id stays the shared file's, as the list has it).
+            from src.analytics.corpus_files import CorpusFiles
+
+            files_out.append(CorpusFiles(segs, where=dict(known)))
+        else:
+            _locate_into(db, ids, files_out, capped)
+        return ids, total
+    if capped is not None:
         # Row 569: the segment files this main-file-only read left out (``total_flags`` then says the total is a lower
         # bound). Read here, outside the id memo, so a segment file registered after a resolution was memoised is still named
         # (a route's whole-payload cache, ``_CACHE_TTL_S``, can still serve its earlier answer until it expires).
@@ -832,6 +908,56 @@ def _resolve_corpus(
     return ids, total
 
 
+#: The ``capped`` item a resolution over every file stores its ``{id: segment}`` map under (never a flag: it is popped first).
+_WHERE_ITEM = "__where__"
+
+
+def _segment_key() -> tuple | None:
+    """The registered segment files, as a memo key part: a file added, removed or re-registered is another corpus. With
+    them, the segment view (``segment_open.view``, R826 condition (1)): a segment that became unreadable, or a set opened
+    again, is another key too, so an exact answer that read a file is never served once that file cannot be read."""
+    from src.database import segment_open as _segopen
+    from src.database import segment_search as _segsearch
+
+    # Read first: a change after this read can pair this view with the files it left, a key no later read uses; never an
+    # answer computed before a change under a key read after it.
+    v = _segopen.view()
+    segs = _segsearch.active()
+    if segs is None:
+        # Segment files that may exist but are not open here (held by a restore or encrypt, closed and not yet opened
+        # again, or a registry that was not read) are another key too, never the one of a corpus that has none.
+        return (v, "closed") if _segopen.segments_closed() else None
+    return v, tuple((s.seg_no, s.id_lo, s.id_hi, s.generation) for s in segs.segments)
+
+
+def _locate_into(db: Session, ids: list[int], files_out: list, capped: dict | None) -> None:
+    """Append where each id of ``ids`` lives (R826 stage 4f part 3) to ``files_out``; a segment that cannot be read makes
+    the corpus's figures a lower bound (``segments_not_read`` in ``capped``). Nothing is appended without segments."""
+    from src.database import segment_search as _segsearch
+
+    segs = _segsearch.active()
+    if segs is not None:
+        files_out.append(_locate(db, segs, ids, capped))
+
+
+def _locate(db: Session, segs, ids: list[int], capped: dict | None, *, stand_ins: bool = False):
+    """:func:`~src.analytics.corpus_files.locate` under the session's deadline; a segment it cannot read is named in
+    ``capped`` (``segments_not_read``)."""
+    from src.analytics.corpus_files import locate
+    from src.database.maintenance import other_connection_watch
+
+    files = locate(segs, ids, watch=other_connection_watch(db), stand_ins=stand_ins)
+    if files.missed and capped is not None:
+        capped["segments_not_read"] = max(int(capped.get("segments_not_read", 0) or 0), len(files.missed))
+    return files
+
+
+def corpus_files_flags(files_out: list, capped: dict) -> None:
+    """After the aggregates ran: a segment one of them could not read joins ``segments_not_read`` (a lower bound)."""
+    if files_out and files_out[0].missed:
+        capped["segments_not_read"] = max(int(capped.get("segments_not_read", 0) or 0), len(files_out[0].missed))
+
+
 def total_flags(capped: dict | None) -> dict:
     """``total_exact`` and, past the cap, ``candidate_cap`` -- the names the article list uses (R864, row 508).
 
@@ -841,11 +967,15 @@ def total_flags(capped: dict | None) -> dict:
     # Row 569 (557's rule): a query corpus is read from the main file alone while segment files exist (stage 4f), so their
     # matches are left out and the total is a lower bound then too. ``segments_not_covered`` counts those files.
     not_covered = int(capped.get("segments_not_covered", 0) or 0)
-    out: dict = {"total_exact": "cap" not in capped and not not_covered}
+    # R826 stage 4f part 3: segment files a corpus read over every file could not read (never guessed): a lower bound too.
+    not_read = int(capped.get("segments_not_read", 0) or 0)
+    out: dict = {"total_exact": "cap" not in capped and not not_covered and not not_read}
     if "cap" in capped:
         out["candidate_cap"] = int(capped["cap"])
     if not_covered:
         out["segments_not_covered"] = not_covered
+    if not_read:
+        out["segments_not_read"] = not_read
     return out
 
 
@@ -1681,14 +1811,17 @@ def insights_corpus_keywords(
 
     def _compute() -> dict:
         _capped: dict = {}  # R864, row 511
+        _files: list = []  # R826 stage 4f part 3: the keywords are summed in every corpus file
         ids, total = _resolve_corpus(
             db, article_ids, capped=_capped, query=query, source=source, start_date=start_date,
             end_date=end_date, language=language, tags=tags, cap=cap,
             expand=expand, ui_lang=ui_lang, sense=sense,
-            literal_cap=-1 if literal_cap else None, adv=adv)
+            literal_cap=-1 if literal_cap else None, adv=adv, files_out=_files)
         resolved = len(ids)
         ids, not_yet = split_not_screened(db, ids)  # R830 group D: the figure leaves queued results out, says how many
-        res = q.corpus_keywords(db, article_ids=ids, kind=_kind(kind), limit=limit, target_lang=_tlang(target_lang))
+        res = q.corpus_keywords(db, article_ids=ids, kind=_kind(kind), limit=limit, target_lang=_tlang(target_lang),
+                                files=_files[0] if _files else None)
+        corpus_files_flags(_files, _capped)
         res["total_matched"] = total
         res.update(total_flags(_capped))  # R864, row 511: "At least N" past the candidate cap
         _xl = _cross_language_block(
@@ -1728,7 +1861,7 @@ def insights_corpus_keywords(
         res["not_counted_yet"] = not_yet
         return with_not_analysed(res, db, ids)  # R832: of the counted ids, those the re-index has not finished
 
-    return _deadlined(db, key, _compute)
+    return _deadlined(db, key, _compute, segments_in_key=True)  # R826 stage 4f part 3: read over every file
 
 
 @router.get("/corpus-www")
@@ -1778,17 +1911,22 @@ def insights_corpus_www(
 
     def _compute() -> dict:
         _capped: dict = {}  # R864, row 511
+        _files: list = []  # R826 stage 4f part 3: people, places and years are counted in every corpus file
         ids, total = _resolve_corpus(
             db, article_ids, capped=_capped, query=query, source=source, start_date=start_date,
             end_date=end_date, language=language, tags=tags, cap=cap,
             expand=expand, ui_lang=ui_lang, sense=sense,
-            literal_cap=-1 if literal_cap else None, adv=adv)
+            literal_cap=-1 if literal_cap else None, adv=adv, files_out=_files)
         resolved = len(ids)
         ids, not_yet = split_not_screened(db, ids)  # R830 group D: the figure leaves queued results out, says how many
-        out = {
-            "who": q.corpus_who(db, article_ids=ids, limit=limit),
-            "where": q.corpus_where(db, article_ids=ids, limit=limit),
-            "when": q.corpus_when(db, article_ids=ids, limit=limit),
+        _f = _files[0] if _files else None
+        out: dict[str, Any] = {
+            "who": q.corpus_who(db, article_ids=ids, limit=limit, files=_f),
+            "where": q.corpus_where(db, article_ids=ids, limit=limit, files=_f),
+            "when": q.corpus_when(db, article_ids=ids, limit=limit, files=_f),
+        }
+        corpus_files_flags(_files, _capped)  # after the reads: a file they could not read joins the flags below
+        out |= {
             "n_articles": len(ids),
             "total_matched": total,
             **total_flags(_capped),  # R864, row 511: "At least N" past the candidate cap
@@ -1807,7 +1945,7 @@ def insights_corpus_www(
             log_failure(_LOG, "entity spine annotation failed", exc, level=logging.WARNING)
         return out
 
-    return _deadlined(db, key, _compute)
+    return _deadlined(db, key, _compute, segments_in_key=True)  # R826 stage 4f part 3: read over every file
 
 
 @router.get("/corpus-facet-articles")
@@ -1861,12 +1999,15 @@ def insights_corpus_facet_articles(
     if facet not in ("entity", "place", "when", "source", "language"):
         raise HTTPException(status_code=400, detail="facet must be entity|place|when|source|language")
     _capped: dict = {}  # R864, row 511
+    _files: list = []  # R826 stage 4f part 3: the drill reads each article in its own file
     ids, total = _resolve_corpus(
         db, article_ids, capped=_capped, query=query, source=source, start_date=start_date,
         end_date=end_date, language=language, tags=tags, cap=cap,
         expand=expand, ui_lang=ui_lang, sense=sense,
-        literal_cap=-1 if literal_cap else None, adv=adv)
-    matched = q.corpus_facet_article_ids(db, article_ids=ids, facet=facet, value=value)
+        literal_cap=-1 if literal_cap else None, adv=adv, files_out=_files)
+    matched = q.corpus_facet_article_ids(db, article_ids=ids, facet=facet, value=value,
+                                         files=_files[0] if _files else None)
+    corpus_files_flags(_files, _capped)
     return {
         "facet": facet,
         "value": value,
@@ -1919,13 +2060,15 @@ def insights_corpus_source_language_facets(
     corpus actually contains, not free text. Reuses ``_resolve_corpus`` so it honours
     whatever corpus is active (an exact id set OR the search + Advanced filters)."""
     _capped: dict = {}  # R864, row 511
+    _files: list = []  # R826 stage 4f part 3: sources and languages are counted in every corpus file
     ids, total = _resolve_corpus(
         db, article_ids, capped=_capped, query=query, source=source, start_date=start_date,
         end_date=end_date, language=language, tags=tags, cap=cap,
         expand=expand, ui_lang=ui_lang, sense=sense,
-        literal_cap=-1 if literal_cap else None, adv=adv)
+        literal_cap=-1 if literal_cap else None, adv=adv, files_out=_files)
     # The filter options of the LIST, which shows every result, queued for screening or not (R830 group D).
-    facets = q.corpus_source_language_facets(db, article_ids=ids)
+    facets = q.corpus_source_language_facets(db, article_ids=ids, files=_files[0] if _files else None)
+    corpus_files_flags(_files, _capped)
     return {
         "sources": facets["sources"],
         "languages": facets["languages"],
@@ -2151,14 +2294,16 @@ def insights_corpus_sentiment(
 
     def _compute() -> dict:
         _capped: dict = {}  # R864, row 511
+        _files: list = []  # R826 stage 4f part 3: the tone is read in every corpus file
         ids, total = _resolve_corpus(
             db, article_ids, capped=_capped, query=query, source=source, start_date=start_date,
             end_date=end_date, language=language, tags=tags, cap=cap,
             expand=expand, ui_lang=ui_lang, sense=sense,
-            literal_cap=-1 if literal_cap else None, adv=adv)
+            literal_cap=-1 if literal_cap else None, adv=adv, files_out=_files)
         resolved = len(ids)
         ids, not_yet = split_not_screened(db, ids)  # R830 group D: the figure leaves queued results out, says how many
-        res = q.corpus_sentiment(db, article_ids=ids)
+        res = q.corpus_sentiment(db, article_ids=ids, files=_files[0] if _files else None)
+        corpus_files_flags(_files, _capped)
         with_not_analysed(res, db, ids)  # R832: the sentiment is written by the re-index
         res["total_matched"] = total
         res.update(total_flags(_capped))  # R864, row 511: "At least N" past the candidate cap
@@ -2172,7 +2317,7 @@ def insights_corpus_sentiment(
         res["not_counted_yet"] = not_yet
         return res
 
-    return _deadlined(db, key, _compute)
+    return _deadlined(db, key, _compute, segments_in_key=True)  # R826 stage 4f part 3: read over every file
 
 
 @router.get("/corpus-sources")
@@ -2221,14 +2366,16 @@ def insights_corpus_sources(
 
     def _compute() -> dict:
         _capped: dict = {}  # R864, row 511
+        _files: list = []  # R826 stage 4f part 3: sources are counted in every corpus file
         ids, total = _resolve_corpus(
             db, article_ids, capped=_capped, query=query, source=source, start_date=start_date,
             end_date=end_date, language=language, tags=tags, cap=cap,
             expand=expand, ui_lang=ui_lang, sense=sense,
-            literal_cap=-1 if literal_cap else None, adv=adv)
+            literal_cap=-1 if literal_cap else None, adv=adv, files_out=_files)
         resolved = len(ids)
         ids, not_yet = split_not_screened(db, ids)  # R830 group D: the figure leaves queued results out, says how many
-        res = q.corpus_sources(db, article_ids=ids, limit=limit)
+        res = q.corpus_sources(db, article_ids=ids, limit=limit, files=_files[0] if _files else None)
+        corpus_files_flags(_files, _capped)
         with_not_analysed(res, db, ids)  # R832: the per-source tone averages Article.sentiment_score, which the re-index writes
         res["n_articles"] = len(ids)
         _xl = _cross_language_block(
@@ -2243,7 +2390,7 @@ def insights_corpus_sources(
         res["not_counted_yet"] = not_yet
         return res
 
-    return _deadlined(db, key, _compute)
+    return _deadlined(db, key, _compute, segments_in_key=True)  # R826 stage 4f part 3: read over every file
 
 
 @router.get("/corpus-coordination")
@@ -2293,14 +2440,16 @@ def insights_corpus_coordination(
 
     def _compute() -> dict:
         _capped: dict = {}  # R864, row 511
+        _files: list = []  # R826 stage 4f part 3b: each article's text is read in its own corpus file
         ids, total = _resolve_corpus(
             db, article_ids, capped=_capped, query=query, source=source, start_date=start_date,
             end_date=end_date, language=language, tags=tags, cap=cap,
             expand=expand, ui_lang=ui_lang, sense=sense,
-            literal_cap=-1 if literal_cap else None, adv=adv)
+            literal_cap=-1 if literal_cap else None, adv=adv, files_out=_files)
         resolved = len(ids)
         ids, not_yet = split_not_screened(db, ids)  # R830 group D: the figure leaves queued results out, says how many
-        res = q.corpus_coordination(db, article_ids=ids)
+        res = q.corpus_coordination(db, article_ids=ids, files=_files[0] if _files else None)
+        corpus_files_flags(_files, _capped)
         res["total_matched"] = total
         res.update(total_flags(_capped))  # R864, row 511: "At least N" past the candidate cap
         _xl = _cross_language_block(
@@ -2313,7 +2462,7 @@ def insights_corpus_coordination(
         res["not_counted_yet"] = not_yet
         return res
 
-    return _deadlined(db, key, _compute)
+    return _deadlined(db, key, _compute, segments_in_key=True)  # R826 stage 4f part 3b: read over every file
 
 
 def _annotate_windows(payload, tl: str | None, db: Session | None = None, country: str | None = None):
@@ -4669,20 +4818,38 @@ def insights_graph(
     everywhere" use of this same endpoint, which passes none of them)."""
     if article_ids or query or source or language or start_date or end_date or tags:
         _capped: dict = {}  # R864, row 511
+        _files: list = []  # R826 stage 4f part 3b: the map's keywords are counted in every corpus file
         ids, _total = _resolve_corpus(
             db, article_ids, capped=_capped, query=query, source=source, start_date=start_date,
             end_date=end_date, language=language, tags=tags, cap=cap,
             expand=expand, ui_lang=ui_lang, sense=sense,
-            literal_cap=-1 if literal_cap else None, adv=adv)
+            literal_cap=-1 if literal_cap else None, adv=adv, files_out=_files)
         ids, _not_yet = split_not_screened(db, ids)  # R830 group D: the mind map is a figure, queued results stay out
         # Cache by the exact id set so re-opening the same analysis mindmap is instant --
         # and by the label language, whose translations the nodes now carry (M7).
         _tl = _tlang(target_lang)
+        _f = _files[0] if _files else None
+
+        def _graph() -> dict:
+            out = rm.article_graph(db, article_ids=ids, target_lang=_tl, files=_f)
+            if _f is not None and _f.missed and isinstance(out, dict):
+                # a segment the keyword read could not reach: a lower bound, never cached (``_cached``)
+                out["segments_not_read"] = len(_f.missed)
+            return out
+
+        # Which file each segment id was read from: one id list can name a segment's article or a shared-file row at the
+        # same id (a query follows the list it came from), and the two are different maps.
+        _in_segs = ",".join(f"{i}:{_f.where[i]}" for i in sorted(ids) if i in _f.where) if _f is not None else ""
         graph = _deadlined(
-            db, _ckey("graph-articles", ids=",".join(map(str, ids)), tl=_tl),
-            lambda: rm.article_graph(db, article_ids=ids, target_lang=_tl),
+            db, _ckey("graph-articles", ids=",".join(map(str, ids)), tl=_tl, **({"files": _in_segs} if _in_segs else {})),
+            _graph,
             on_timeout=lambda exc: _graph_degraded(exc, level="article", n_articles=len(ids)),
+            segments_in_key=True,  # R826 stage 4f part 3b: read over every file
         )
+        # A segment the corpus resolution could not read (or a file left out of a query) says so too (a copy: shared cache).
+        _flags = {k: v for k, v in total_flags(_capped).items() if k in ("segments_not_read", "segments_not_covered")}
+        if _flags and isinstance(graph, dict):
+            graph = {**graph, **{k: max(int(v), int(graph.get(k, 0) or 0)) for k, v in _flags.items()}}
         # Say how many results the map left out, so a corpus still queued for screening does not
         # read as one with too few keywords (a copy: the cached graph is shared across callers).
         if _not_yet and isinstance(graph, dict):

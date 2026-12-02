@@ -26,6 +26,11 @@ _posix = pytest.mark.skipif(not hasattr(os, "symlink") or os.name == "nt", reaso
 KEEP = "A file already in your data folders is kept as it is: a restore never overwrites it, and never downloads anything."
 
 
+#: Row 607: a restore places only safetensors that parse whole, and refs that hold a commit hash.
+_ST = b"\x1d\x00\x00\x00\x00\x00\x00\x00" + b'{"w":{"data_offsets":[0,6]} }' + b"backup"
+_REF = b"0123456789abcdef0123456789abcdef01234567"
+
+
 def _touch(p: Path, data: bytes = b"x") -> Path:
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_bytes(data)
@@ -62,14 +67,14 @@ def test_the_manifest_alone_recovers_hf_models(tmp_path):
 
 def test_the_scanned_categories_restore_and_an_existing_model_is_never_overwritten(tmp_path):
     bk = tmp_path / "bk"
-    _touch(bk / "hf_models" / "hub" / "models--o--m" / "snapshots" / "r" / "a.safetensors", b"backup")
-    _touch(bk / "hf_models" / "hub" / "models--o--m" / "snapshots" / "r" / "b.safetensors", b"backup")
+    _touch(bk / "hf_models" / "hub" / "models--o--m" / "snapshots" / "r" / "a.safetensors", _ST)
+    _touch(bk / "hf_models" / "hub" / "models--o--m" / "snapshots" / "r" / "b.safetensors", _ST)
     tgt = _targets(tmp_path)
     _touch(tgt["hf_models"] / "models--o--m" / "snapshots" / "r" / "a.safetensors", b"mine")
     cats = scan_import_folder(tmp_path)["found"]["blob_roots"][0]["categories"]
     res = restore_folder_backup(bk, categories=cats, targets=tgt)
     assert (tgt["hf_models"] / "models--o--m" / "snapshots" / "r" / "a.safetensors").read_bytes() == b"mine"
-    assert (tgt["hf_models"] / "models--o--m" / "snapshots" / "r" / "b.safetensors").read_bytes() == b"backup"
+    assert (tgt["hf_models"] / "models--o--m" / "snapshots" / "r" / "b.safetensors").read_bytes() == _ST
     assert res["restored"] == 1 and res["skipped"] == 1
 
 
@@ -110,7 +115,7 @@ def test_only_the_model_cache_layout_is_ever_placed_in_the_hugging_face_home(tmp
     bk = tmp_path / "bk"
     _touch(bk / "hf_models" / "hub" / "models--org--m" / "snapshots" / "r1" / "config.json", b"{}")
     _touch(bk / "hf_models" / "hub" / "models--org--m" / "snapshots" / "r1" / ".gitattributes", b"*")
-    _touch(bk / "hf_models" / "hub" / "models--org--m" / "refs" / "main", b"r1")
+    _touch(bk / "hf_models" / "hub" / "models--org--m" / "refs" / "main", _REF)
     _touch(bk / "hf_models" / ".bash_profile", b"evil")
     _touch(bk / "hf_models" / ".config" / "autostart" / "x.desktop", b"evil")
     _touch(bk / "hf_models" / "hub" / "models--org--m" / "blobs" / "abc", b"planted")
