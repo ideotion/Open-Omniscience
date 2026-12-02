@@ -60,7 +60,7 @@ import contextlib
 import json
 import logging
 import os
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -991,6 +991,72 @@ def _drop_orphan_notes(session: Any) -> None:
             live.add(rec["nonce"])
         session.rollback()
         at_rest_state.drop_pending_delete(path, held - live)
+
+
+# --- the empty-source delete (row 409 writes-on condition (5)) -----------------------------------------------------------
+
+
+def delete_source_if_empty(
+    session: Any, source_id: int, *, may_delete: Callable[[Any], bool] | None = None, key: str | None = None
+) -> bool:
+    """Delete a source only when it holds NO article in ANY corpus file: the shared file and every registered segment.
+    Returns True when it was deleted; False when it was kept, with nothing written anywhere.
+
+    "deleting a source reaches every segment, or nothing is deleted" (stage 4b): every segment a delete reaches is opened
+    for writing with every check (:func:`_open_for_delete`) and LOCKED (BEGIN IMMEDIATE), and must hold no article of the
+    source. A segment that cannot be opened or read, a bulk load's reserved one, the switch off with segments registered,
+    or any error means "unknown", and an unknown source is kept. A source with a delete in progress (an intent, read or
+    not) is left to that delete. Since no segment row names the source, no segment is written and no intent is needed: the
+    delete is the one shared-file transaction it was without segments.
+
+    All of it under ONE hold of the write gate (row 429: no ingest can attach an article between the check and the delete;
+    a segment writer's transaction takes the same gate), with the segment locks held until the shared commit. After the
+    delete is flushed (the shared file's write lock is then held, so no reservation can commit), the registry is read
+    again: a segment registered or changed since the first read (a bulk load, which takes no gate) keeps the source.
+    ``may_delete``: the caller's own condition on the source row, read under the same hold."""
+    from src.database.models import Article, Source
+    from src.database.writer import connection_first, write_lock
+
+    connection_first(session)
+    with write_lock():
+        cons: list[tuple[Segment, Any]] = []
+        try:
+            source = session.get(Source, int(source_id))
+            if source is None or (may_delete is not None and not may_delete(source)):
+                session.rollback()
+                return False
+            if read_intent(session, source_id) is not None:
+                session.rollback()
+                return False
+            segs = segments_to_reach(session)
+            cons = _open_all(segs, key)
+            for _seg, con in cons:
+                con.execute("BEGIN IMMEDIATE")
+                if con.execute("SELECT 1 FROM articles WHERE source_id = ? LIMIT 1", (int(source_id),)).fetchone():
+                    session.rollback()
+                    return False
+            if session.query(Article.id).filter(Article.source_id == source_id).first() is not None:
+                session.rollback()
+                return False
+            session.delete(source)
+            session.flush()
+            if [_shape(s) for s in segments_to_reach(session)] != [_shape(s) for s in segs]:
+                session.rollback()
+                return False
+            session.commit()
+            return True
+        except Exception as exc:  # noqa: BLE001 - unknown: the source is kept, nothing written; the text in the debug log
+            with contextlib.suppress(Exception):
+                session.rollback()
+            log_failure(_LOG, "a source was kept: whether it is empty in every corpus file could not be read", exc,
+                        level=logging.DEBUG)
+            return False
+        finally:
+            for _seg, con in cons:
+                if getattr(con, "in_transaction", False):
+                    with contextlib.suppress(Exception):
+                        con.execute("ROLLBACK")  # the lock only: nothing was written in it
+            _close_all(cons)
 
 
 # --- the keyword prune ----------------------------------------------------------------------------------------------------

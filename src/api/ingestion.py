@@ -368,25 +368,26 @@ def newsletter_attach_undo(db: Session = Depends(get_db)) -> dict:
             )
         db.commit()
 
+    from src.database.segment_delete import delete_source_if_empty
+
     deleted: list[str] = []
     # Row 429: the "no article left" check and the delete run under ONE hold of the gate. Deleting a source cascades to its
     # articles and their keyword mentions without moving the keyword counters, so an import attaching an article between
     # an ungated check and the flush would have been deleted with the source and left the counters counting it.
-    connection_first(db)
-    with write_lock():
-        for sid in sorted(ladder_created - {int(bucket.id)}):
-            src = db.get(Source, sid)
-            # enabled / source_type are belt-and-braces beside the recorded fact above: if either
-            # ever disagrees with `new-email-source`, something else has edited the source and it
-            # is no longer purely ours to remove.
-            if src is None or src.enabled or src.source_type != _IMPORT_SOURCE_TYPE:
-                continue
-            still = db.query(Article.id).filter(Article.source_id == sid).first()
-            if still is None:
-                deleted.append(src.domain)
-                db.delete(src)
-        if deleted:
-            db.commit()
+    # Row 409 (5): "no article left" means none in ANY corpus file; a segment that cannot be read keeps the source
+    # (delete_source_if_empty, one hold of the gate per source).
+    for sid in sorted(ladder_created - {int(bucket.id)}):
+        src = db.get(Source, sid)
+        if src is None:
+            continue
+        domain = src.domain
+        # enabled / source_type are belt-and-braces beside the recorded fact above: if either
+        # ever disagrees with `new-email-source`, something else has edited the source and it
+        # is no longer purely ours to remove. Read again under the gate.
+        if delete_source_if_empty(
+            db, sid, may_delete=lambda s: not s.enabled and s.source_type == _IMPORT_SOURCE_TYPE
+        ):
+            deleted.append(domain)
 
     # The bulk UPDATE bypassed index_article's per-source counter maintenance, so the
     # denormalised Source.article_count is now stale for both ends of every move.
