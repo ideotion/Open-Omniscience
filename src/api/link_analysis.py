@@ -227,28 +227,39 @@ def _shared_links(
     furniture carriers are left out goes to the second list, with both counts, so nothing disappears unexplained.
     """
     if files is not None and files.spans_segments(ids):
-        # R826 stage 4f part 3b: the links themselves are in the shared file for every article (``article_links`` is not a
-        # segment table); an article's source is read in its own file, so one of a segment that cannot be read is left out.
+        # R826 stage 4f part 3b, R906: an article's links and its source are read in its own file, so an article of a
+        # segment that cannot be read is left out of every count.
         owners = _owners_in_every_file(db, files, ids)
         ids = [i for i in ids if i in owners]
         if not ids:
             return [], []
+        pairs = _link_pairs_in_every_file(db, files, ids)
+        if files.missed:  # a segment that failed while its links were read: its articles are in no count
+            ids = files.readable(ids)
+            kept_ids = set(ids)
+            pairs = {nu: aids & kept_ids for nu, aids in pairs.items()}
+        # The cut at ``min_citations`` is made on the distinct articles of EVERY file together, never per file: a URL cited
+        # once in each of two files is cited twice (an article lives in one file, so the sets are disjoint).
+        candidates = [nu for nu, aids in pairs.items() if len(aids) >= min_citations]
+        if not candidates:
+            return [], []
     else:
         owners = None
-    cit = func.count(func.distinct(ArticleLink.article_id))
-    # The candidate URLs: cited by at least min_citations of the set before anything is left out. The cut at ``limit``
-    # is applied only AFTER the furniture is taken out, so a footer link cannot push a real citation off the list.
-    candidates = [
-        str(u)
-        for (u,) in db.query(ArticleLink.normalized_url)
-        .filter(ArticleLink.article_id.in_(ids), ArticleLink.normalized_url.isnot(None))
-        .group_by(ArticleLink.normalized_url)
-        .having(cit >= min_citations)
-        .all()
-        if u
-    ]
-    if not candidates:
-        return [], []
+        pairs = None
+        cit = func.count(func.distinct(ArticleLink.article_id))
+        # The candidate URLs: cited by at least min_citations of the set before anything is left out. The cut at
+        # ``limit`` is applied only AFTER the furniture is taken out, so a footer link cannot push a real citation off.
+        candidates = [
+            str(u)
+            for (u,) in db.query(ArticleLink.normalized_url)
+            .filter(ArticleLink.article_id.in_(ids), ArticleLink.normalized_url.isnot(None))
+            .group_by(ArticleLink.normalized_url)
+            .having(cit >= min_citations)
+            .all()
+            if u
+        ]
+        if not candidates:
+            return [], []
     # DISTINCT CITING SOURCES, alongside distinct citing ARTICLES. The two counts
     # are what separate echo from corroboration, and only the pair can say which:
     # five articles from one outlet citing a page is one voice; five articles from
@@ -266,9 +277,11 @@ def _shared_links(
             owner[int(aid)] = (sid, out_key)
     wanted = set(candidates)
     carriers: dict[str, set[int]] = {}
+    if pairs is not None:
+        carriers = {nu: aids for nu, aids in pairs.items() if nu in wanted}
     # Read from the ARTICLE side, two narrow columns through the covering (article_id, normalized_url) index, and keep
     # only the candidate URLs: going in by URL instead reads every link of every popular URL in the whole corpus.
-    for i in range(0, len(ids), 500):
+    for i in range(0, len(ids) if pairs is None else 0, 500):
         for nu, aid in (
             db.query(ArticleLink.normalized_url, ArticleLink.article_id)
             .filter(ArticleLink.article_id.in_(ids[i : i + 500]), ArticleLink.normalized_url.isnot(None))
@@ -311,7 +324,9 @@ def _shared_links(
     # The sample address and link text, read only for the rows shown -- the same max() the grouped query took before.
     shown = [r["normalized_url"] for r in kept + apart]
     samples: dict[str, tuple[Any, Any]] = {}
-    for i in range(0, len(shown), 500):
+    if pairs is not None:
+        samples = _link_samples_in_every_file(db, files, ids, shown)
+    for i in range(0, len(shown) if pairs is None else 0, 500):
         for nu, raw, text in (
             db.query(ArticleLink.normalized_url, func.max(ArticleLink.url), func.max(ArticleLink.link_text))
             .filter(ArticleLink.article_id.in_(ids), ArticleLink.normalized_url.in_(shown[i : i + 500]))
@@ -338,6 +353,64 @@ def _owners_in_every_file(db: Session, files: Any, ids: list[int]) -> dict[int, 
         for sid, out_key in db.query(Source.id, outlet).filter(Source.id.in_(sids[i : i + 500])).all():
             key_of[int(sid)] = out_key
     return {a: (s, (key_of.get(s, s) if s is not None else None)) for a, s in sid_of.items()}
+
+
+def _link_pairs_in_every_file(db: Session, files: Any, ids: list[int]) -> dict[str, set[int]]:
+    """``{normalized_url: {article ids citing it}}`` over ``ids``, each article's links read in its own file (R906: a
+    segment article's links are in its segment's ``article_links``). The same covering ``(article_id, normalized_url)``
+    read as the single-file path, once per file; a segment that fails is added to ``files.missed`` and gives none."""
+    from sqlalchemy import select
+
+    from src.analytics.corpus_files import per_file
+
+    t = ArticleLink.__table__
+
+    def fn(conn: Any, part_ids: list[int], _seg: int | None) -> list[tuple]:
+        rows: list[tuple] = []
+        for i in range(0, len(part_ids), 500):
+            q = select(t.c.normalized_url, t.c.article_id).where(
+                t.c.article_id.in_(part_ids[i : i + 500]), t.c.normalized_url.isnot(None))
+            rows.extend(tuple(r) for r in conn.execute(q).fetchall())
+        return rows
+
+    out: dict[str, set[int]] = {}
+    for rows in per_file(db, files, ids, fn):
+        for nu, aid in rows:
+            if nu:
+                out.setdefault(str(nu), set()).add(int(aid))
+    return out
+
+
+def _link_samples_in_every_file(db: Session, files: Any, ids: list[int], shown: list[str]) -> dict[str, tuple[Any, Any]]:
+    """``{normalized_url: (max url, max link text)}`` for the rows shown, over every file: the max of each file's max, as
+    the single statement takes it (a file with no value gives none)."""
+    from sqlalchemy import select
+
+    from src.analytics.corpus_files import per_file
+
+    t = ArticleLink.__table__
+
+    def fn(conn: Any, part_ids: list[int], _seg: int | None) -> list[tuple]:
+        rows: list[tuple] = []
+        for i in range(0, len(part_ids), 500):
+            for j in range(0, len(shown), 500):
+                q = (
+                    select(t.c.normalized_url, func.max(t.c.url), func.max(t.c.link_text))
+                    .where(t.c.article_id.in_(part_ids[i : i + 500]), t.c.normalized_url.in_(shown[j : j + 500]))
+                    .group_by(t.c.normalized_url)
+                )
+                rows.extend(tuple(r) for r in conn.execute(q).fetchall())
+        return rows
+
+    def _max(a: Any, b: Any) -> Any:
+        return b if a is None else (a if b is None else max(a, b))
+
+    out: dict[str, tuple[Any, Any]] = {}
+    for rows in per_file(db, files, ids, fn):
+        for nu, raw, text in rows:
+            cur = out.get(str(nu), (None, None))
+            out[str(nu)] = (_max(cur[0], raw), _max(cur[1], text))
+    return out
 
 
 _OPEN_IDS_CAP = 5000
@@ -409,18 +482,26 @@ def articles_by_link(
         lost = stand_in_article_ids(db)
         if lost:
             ids = [i for i in ids if i not in lost]
+        # R906: a segment article's links are in its own file. One indexed probe per segment finds its citing articles
+        # (with their dates, read there); a segment that cannot be read is in no figure and the payload says so.
+        seg_rows, seg_missed = _citing_in_segments(db, url=url, norm=match.get("normalized_url"), domain=match.get("domain"))
+        if seg_rows is not None:
+            in_seg = {aid for aid, _pub, _seg in seg_rows}
+            ids = [i for i in ids if i not in in_seg] + sorted(in_seg)  # an id a segment holds is the segment's
         total = len(ids)
         # Row 404: newest FIRST, by the article's own published date, then the cut. It took
         # the lowest ids and dated them after, so past ``limit`` the list was the oldest
         # stored, not the newest. Undated articles go last; ties break by id, newest first.
         ordered: list[tuple[Any, int]] = []
-        for i in range(0, len(ids), 500):
+        shared_ids = [i for i in ids if seg_rows is None or i not in in_seg]
+        for i in range(0, len(shared_ids), 500):
             ordered.extend(
                 (pub, int(aid))
                 for aid, pub in db.query(Article.id, Article.published_at)
-                .filter(Article.id.in_(ids[i : i + 500]))
+                .filter(Article.id.in_(shared_ids[i : i + 500]))
                 .all()
             )
+        ordered.extend((pub, aid) for aid, pub, _seg in seg_rows or ())
         dated = sorted((r for r in ordered if r[0] is not None), key=lambda r: (r[0], r[1]), reverse=True)
         undated = sorted((r for r in ordered if r[0] is None), key=lambda r: r[1], reverse=True)
         ids = [aid for _, aid in dated + undated]
@@ -428,13 +509,15 @@ def articles_by_link(
         if ids:
             shown = ids[:limit]
             rank = {aid: k for k, aid in enumerate(shown)}
-            rows = sorted(
-                db.query(Article, Source.name, Source.domain)
+            seg_of = {aid: seg for aid, _pub, seg in seg_rows or ()}
+            rows = [
+                *db.query(Article, Source.name, Source.domain)
                 .outerjoin(Source, Article.source_id == Source.id)
-                .filter(Article.id.in_(shown))
+                .filter(Article.id.in_([a for a in shown if a not in seg_of]))
                 .all(),
-                key=lambda r: rank[r[0].id],
-            )
+                *_segment_article_rows(db, {a: seg_of[a] for a in shown if a in seg_of}, seg_missed),
+            ]
+            rows = sorted(rows, key=lambda r: rank[r[0].id])
             for art, source_name, source_domain in rows:
                 articles.append(
                     {
@@ -449,15 +532,81 @@ def articles_by_link(
         # The whole citing set as ids (ints only, newest first) up to the analysis window's
         # own cap, so a branch opens every citing article, not the ``limit`` listed (row 404).
         open_ids = ids[:_OPEN_IDS_CAP]
-        return {
+        out = {
             "match": match,
             "count": total,
             "articles": articles,
             "article_ids": open_ids,
             "ids_complete": len(open_ids) >= total,
         }
+        if seg_rows is not None:
+            from src.api.insights import total_flags
+
+            # R906: with segments the count is exact only when every segment was read ("At least N" otherwise).
+            out.update(total_flags({"segments_not_read": len(seg_missed)} if seg_missed else {}))
+        return out
 
     return guarded_read(db, key, _compute)
+
+
+def _citing_in_segments(
+    db: Session, *, url: str | None, norm: str | None, domain: str | None
+) -> tuple[list[tuple[int, Any, int]] | None, set[int]]:
+    """``([(article id, published_at, segment)], segments not read)`` of the segment articles citing ``url`` (or a link of
+    ``domain``), each segment asked through its own ``article_links`` indexes, its stand-ins left out as the shared file's
+    are. ``(None, set())`` when no segment is registered: the path before segments, untouched."""
+    from sqlalchemy import or_, select
+
+    from src.database import segment_search
+    from src.database.maintenance import other_connection_watch
+    from src.database.stand_in import not_a_stand_in_article_id
+
+    seg_set = segment_search.active()
+    if seg_set is None:
+        return None, set()
+    a, link = Article.__table__, ArticleLink.__table__
+    if url:
+        cond = or_(link.c.normalized_url == norm, link.c.normalized_url == url, link.c.url == url)
+    else:
+        cond = link.c.normalized_url.like(f"%{domain}%")
+    q = (
+        select(link.c.article_id, link.c.normalized_url, a.c.published_at)
+        .join(a, a.c.id == link.c.article_id)
+        .where(cond, not_a_stand_in_article_id(link.c.article_id))
+    )
+    watch = other_connection_watch(db)
+
+    def run(seg_no: int, con: Any) -> list[tuple]:
+        with segment_search.bound(seg_set, con) as c:
+            segment_search._go_on(seg_set, con)
+            return [tuple(r) for r in c.execute(q).fetchall()]
+
+    got, missed = segment_search.fan_out(seg_set, run, watch=watch)
+    if watch is not None:
+        watch.raise_if_stopped()
+    out: dict[int, tuple[int, Any, int]] = {}
+    for seg_no, rows in got.items():
+        for aid, nu, pub in rows:
+            if domain and not url and registrable_domain(nu) != domain:
+                continue  # the LIKE is a pre-filter; the registrable domain decides, as in the shared file
+            out[int(aid)] = (int(aid), pub, seg_no)
+    return list(out.values()), set(missed)
+
+
+def _segment_article_rows(db: Session, seg_of: dict[int, int], missed: set[int]) -> list[tuple]:
+    """``(article row, source name, source domain)`` for segment articles, each row read in its own file (read-only stand-in
+    rows, ``segment_search.SegmentArticle``); a segment that fails now adds to ``missed`` and its rows are not listed."""
+    from src.database import segment_search
+
+    seg_set = segment_search.active()
+    if not seg_of or seg_set is None:
+        return []
+    by_seg: dict[int, list[int]] = {}
+    for aid, seg in seg_of.items():
+        by_seg.setdefault(seg, []).append(aid)
+    rows, not_read = segment_search.load_rows(db, seg_set, by_seg)
+    missed.update(not_read)
+    return [(r, getattr(r.source, "name", None), getattr(r.source, "domain", None)) for r in rows.values()]
 
 
 # --------------------------------------------------------------------------- #

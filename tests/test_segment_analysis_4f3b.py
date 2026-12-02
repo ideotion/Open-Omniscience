@@ -1,8 +1,8 @@
 """R826 stage 4f part 3b (docket row 409): coordination, the mind map, links and medical read every corpus file.
 
 Each article lives in one file, so its text, its keywords and its source are read in that file; the rows of the shared tables
-(``sources``, ``keywords``, ``article_links``) come from the shared file by id. A segment that cannot be read is in no figure
-and the payload says so (``segments_not_read``). Without segments every route runs exactly as before."""
+(``sources``, ``keywords``) come from the shared file by id, and an article's links are in its own file (R906). A segment
+that cannot be read is in no figure and the payload says so (``segments_not_read``). Without segments every route runs exactly as before."""
 
 from __future__ import annotations
 
@@ -53,12 +53,19 @@ def _without(seg: int, monkeypatch):
 
 
 def _links(data, rows: list[tuple[int, str]]) -> None:
-    """Links in the shared file, where every article's are (``article_links`` is not a segment table)."""
-    con = sqlite3.connect(data / "open_omniscience.db")
-    con.executemany("INSERT INTO article_links (article_id, url, normalized_url) VALUES (?, ?, ?)",
-                    [(a, u, u) for a, u in rows])
-    con.commit()
-    con.close()
+    """Each link in its article's own file (R906: a segment article's links are in its segment's ``article_links``)."""
+    files = [data / "open_omniscience.db", *sorted((data / "corpus").glob("seg-*.db"))]
+    for a, u in rows:
+        for path in reversed(files):  # a segment's article is the segment's; the shared file last
+            con = sqlite3.connect(path)
+            try:
+                if con.execute("SELECT 1 FROM articles WHERE id = ?", (a,)).fetchone() is None:
+                    continue
+                con.execute("INSERT INTO article_links (article_id, url, normalized_url) VALUES (?, ?, ?)", (a, u, u))
+                con.commit()
+                break
+            finally:
+                con.close()
 
 
 # ---------------------------------------------------------------------------------------------------------- coordination

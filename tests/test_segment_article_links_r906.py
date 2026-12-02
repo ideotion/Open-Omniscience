@@ -11,12 +11,14 @@ import sqlite3
 
 import pytest
 
-from src.database import segment_open, segment_schema, segment_write
+from src.database import segment_open, segment_schema, segment_search, segment_write
 from src.database.segment_schema import SEGMENT_TABLES, segment_table_ddl
+from tests import test_segment_insights_4f as _p3
 from tests import test_segment_schema as _schema
 from tests import test_segment_search as _s
 
 data, shared, session, _closed_after = _s.data, _s.shared, _s.session, _s._closed_after
+corpus, _route, _open = _p3.corpus, _p3._route, _s._open
 _article, posix_only = _schema._article, _schema.posix_only
 NULL_PAIRS = {("article_links", "external_source_id"), ("article_links", "source_article_id")}
 
@@ -78,4 +80,151 @@ def test_a_segment_link_must_name_an_article_of_this_segment(data, shared):
         assert w._con.execute("SELECT COUNT(*) FROM article_links").fetchone()[0] == 0
     finally:
         w.close()
+
+
+# ---------------------------------------------------------------------------------------------------------- step 2: reads
+
+_REPORT, _OTHER, _PUBMED = "https://origin.test/report", "https://origin.test/other", "https://pubmed.ncbi.nlm.nih.gov/12345678/"
+
+
+def _link(aid: int, url: str, text: str | None = None) -> dict:
+    return {"article_id": aid, "url": url, "normalized_url": url, "link_text": text}
+
+
+@pytest.fixture()
+def linked(data, session, shared):
+    """A shared article (source 7) and two segments: segment 1 holds a1 (7) and a2 (8), segment 2 holds b1 (8) and b2 (7).
+    Every link is written in its article's own file. ``_REPORT`` is cited once in each segment; ``_OTHER`` once in the
+    shared file and once in segment 1; b2 cites a PubMed record."""
+    from datetime import datetime
+
+    from src.database.models import ArticleLink
+
+    main_id = _s._shared_article(session, 7, "Harbour report", "harbour figures")
+    session.add(ArticleLink(article_id=main_id, url=_OTHER, normalized_url=_OTHER, link_text="shared text"))
+    session.commit()
+
+    def rows(t, items):
+        return t.add_articles([
+            {"url": f"https://{sid}.test/{n}", "canonical_url": f"https://{sid}.test/{n}", "source_id": sid, "title": n,
+             "content": "harbour", "hash": f"h-{n}", "language": "en", "published_at": when}
+            for n, sid, when in items
+        ])
+
+    w = segment_write.open_writer(shared)
+    with w.transaction() as t:
+        a1, a2 = rows(t, [("a1", 7, datetime(2025, 1, 1)), ("a2", 8, datetime(2025, 2, 1))])
+        t.add_rows("article_links", [_link(a1, _REPORT, "a text"), _link(a2, _OTHER, "z text")])
+    w = segment_write.rollover(w)
+    with w.transaction() as t:
+        b1, b2 = rows(t, [("b1", 8, datetime(2025, 3, 1)), ("b2", 7, None)])
+        t.add_rows("article_links", [_link(b1, _REPORT), _link(b2, _PUBMED)])
+    w.close()
+    _open(data)
+    return main_id, (a1, a2), (b1, b2)
+
+
+def _all(linked) -> str:
+    main_id, (a1, a2), (b1, b2) = linked
+    return ",".join(map(str, [main_id, a1, a2, b1, b2]))
+
+
+def _without(seg: int, monkeypatch):
+    from tests import test_segment_analysis_4f3b as _b
+
+    _b._without(seg, monkeypatch)
+
+
+@posix_only
+def test_the_links_tab_reads_each_article_s_links_in_its_own_file(linked, session):
+    from src.api.link_analysis import corpus_links
+
+    res = _route(corpus_links, session, article_ids=_all(linked), min_citations=2)
+    by_url = {i["normalized_url"]: i for i in res["items"]}
+    # cited once in segment 1 and once in segment 2: the min_citations cut is made after the sum, never per file
+    assert by_url[_REPORT]["citations"] == 2 and by_url[_REPORT]["citing_sources"] == 2
+    # cited once in the shared file and once in segment 1; the sample text is the max over both files
+    assert by_url[_OTHER]["citations"] == 2 and by_url[_OTHER]["link_text"] == "z text"
+    assert res["n_articles"] == 5 and res["total_exact"] is True and "segments_not_read" not in res
+
+
+@posix_only
+def test_the_links_tab_leaves_an_unreadable_segment_out_and_says_so(linked, session, monkeypatch):
+    from src.api.link_analysis import corpus_links
+
+    _without(2, monkeypatch)
+    res = _route(corpus_links, session, article_ids=_all(linked), min_citations=1)
+    by_url = {i["normalized_url"]: i for i in res["items"]}
+    assert by_url[_REPORT]["citations"] == 1 and _PUBMED not in by_url
+    assert res["n_articles"] == 3 and res["segments_not_read"] == 1 and res["total_exact"] is False
+
+
+@posix_only
+def test_a_segment_failing_while_its_links_are_read_is_in_no_count(linked, session, monkeypatch):
+    """The source of every article was read, then segment 2 fails on its links: its articles leave every count."""
+    from src.analytics import corpus_files
+    from src.api.link_analysis import corpus_links
+
+    real = corpus_files.per_file
+    calls = {"n": 0}
+
+    def flaky(session_, files, ids, fn):
+        calls["n"] += 1
+        if calls["n"] == 2:  # the first read is the sources, the second the links
+            _without(2, monkeypatch)
+        return real(session_, files, ids, fn)
+
+    monkeypatch.setattr(corpus_files, "per_file", flaky)
+    res = _route(corpus_links, session, article_ids=_all(linked), min_citations=1)
+    by_url = {i["normalized_url"]: i for i in res["items"]}
+    assert by_url[_REPORT]["citations"] == 1 and res["n_articles"] == 3 and res["segments_not_read"] == 1
+
+
+@posix_only
+def test_backlinks_find_the_citing_articles_of_every_file(linked, session):
+    from src.api.link_analysis import articles_by_link
+
+    main_id, (a1, a2), (b1, b2) = linked
+    res = articles_by_link(url=_REPORT, domain=None, limit=200, db=session)
+    assert res["count"] == 2 and res["article_ids"] == [b1, a1], "newest first, each date read in its own file"
+    assert [a["title"] for a in res["articles"]] == ["b1", "a1"]
+    assert res["articles"][0]["source"] and res["total_exact"] is True
+    other = articles_by_link(url=_OTHER, domain=None, limit=200, db=session)
+    assert sorted(other["article_ids"]) == sorted([main_id, a2])
+    dom = articles_by_link(url=None, domain="origin.test", limit=200, db=session)
+    assert sorted(dom["article_ids"]) == sorted([main_id, a1, a2, b1])
+
+
+@posix_only
+def test_backlinks_say_when_a_segment_was_not_read(linked, session, monkeypatch):
+    from src.api.link_analysis import articles_by_link
+
+    _main_id, (a1, _a2), _b = linked
+    _without(2, monkeypatch)
+    res = articles_by_link(url=_REPORT, domain=None, limit=200, db=session)
+    assert res["article_ids"] == [a1] and res["segments_not_read"] == 1 and res["total_exact"] is False
+
+
+def test_backlinks_without_segments_are_the_payload_before_segments(data, session, shared, monkeypatch):
+    from src.api.link_analysis import articles_by_link
+    from src.database.models import ArticleLink
+
+    main_id = _s._shared_article(session, 7, "Harbour report", "harbour figures")
+    session.add(ArticleLink(article_id=main_id, url=_REPORT, normalized_url=_REPORT))
+    session.commit()
+    monkeypatch.setattr(segment_search, "fan_out", lambda *a, **k: pytest.fail("no segment: never reached"))
+    res = articles_by_link(url=_REPORT, domain=None, limit=200, db=session)
+    assert res["article_ids"] == [main_id] and "total_exact" not in res
+
+
+@posix_only
+def test_medical_reads_a_segment_article_s_links_in_its_segment(linked, session, monkeypatch):
+    from src.api.medical import medical_corpus_papers
+
+    res = _route(medical_corpus_papers, session, article_ids=_all(linked))
+    assert res["articles_citing"] == 1 and res["n_articles"] == 5 and res["total_exact"] is True
+    _without(2, monkeypatch)
+    res = _route(medical_corpus_papers, session, article_ids=_all(linked))
+    assert res["articles_citing"] == 0 and res["n_articles"] == 3 and res["segments_not_read"] == 1
+    assert res["capped"] is False, "an unread segment is a lower bound, not the candidate cap"
 
