@@ -539,15 +539,54 @@ def hf_record_gaps(repo_root) -> list[dict]:  # noqa: ANN001
     return gaps
 
 
-def hf_clear_record(repo_root) -> None:  # noqa: ANN001
+def hf_clear_record(repo_root, revision: str | None = None) -> None:  # noqa: ANN001
     """Row 612: a download has just laid the model down from the hub, so its restore record is removed whole (a
-    record that cannot be read included: this is the one way out of it)."""
+    record that cannot be read included: this is the one way out of it).
+
+    Row 618: given the ``revision`` the download fetched, the record goes whole only when ``refs/main`` names that
+    revision (the server starts with no revision, so it opens what ``refs/main`` names). Otherwise, as after a download
+    pinned to a commit, which leaves ``refs/main`` where it was, only that revision's entries go: the rest may be what
+    the revision the server opens is missing, and a record that cannot be read stays."""
+    import contextlib
+    import json
     import os
+    import secrets
     import stat as _stat
 
     dst = _inside(repo_root, HF_INCOMPLETE_NAME)
     if dst is None:
         return
+    if revision is not None:
+        if not revision or "/" in revision or "\\" in revision or revision in (".", ".."):
+            return
+        head = ""
+        main_ref = _inside(repo_root, "refs", "main")
+        if main_ref is not None:
+            with contextlib.suppress(OSError, UnicodeDecodeError), open(main_ref, encoding="ascii") as fh:
+                head = fh.read(256).strip()
+        if head != revision:
+            old = _read_record(repo_root)
+            if old is None:
+                return
+            keep = [e for e in old if not e["rel"].startswith(f"snapshots/{revision}/") and not _on_disk(repo_root, e["rel"])]
+            if keep:
+                if keep == old:
+                    return
+                tmp = dst + f".{secrets.token_hex(8)}.tmp"
+                made = False
+                try:
+                    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0), 0o644)
+                    made = True
+                    with os.fdopen(fd, "w", encoding="utf-8") as out:
+                        json.dump({"files": keep}, out, sort_keys=True)
+                        out.flush()
+                        os.fsync(out.fileno())
+                    os.replace(tmp, dst)
+                except OSError:
+                    if made:
+                        with contextlib.suppress(OSError):
+                            os.unlink(tmp)
+                return
     try:
         if _stat.S_ISREG(os.lstat(dst).st_mode):
             os.unlink(dst)

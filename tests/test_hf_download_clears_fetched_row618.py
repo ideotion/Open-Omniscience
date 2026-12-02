@@ -1,0 +1,117 @@
+"""Row 618: a model download clears only the restore-record entries of the revision it fetched.
+
+Open Omniscience - Global Intelligence Platform for Investigative Journalism
+Copyright (C) 2026 Ideotion. GPL-3.0-or-later.
+
+Row 612 records, in a model's folder, the files a restore left out; a download used to remove that record whole. The
+server starts offline with no revision, so it opens the revision ``refs/main`` names. A download pinned to a commit
+fetches that commit and leaves ``refs/main`` where it was, so clearing the whole record hid the files left out of the
+revision the server opens: the model read as cached and the start would fail on a missing file. The download is faked
+here, as in the other tests of the download worker; it lays down only what the hub would.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from src.backup import hf_layout as H
+from src.llm import vllm_lifecycle as vl
+from src.llm.ollama import MINISTRAL_VLLM_MODEL
+
+_REPO = "models--" + MINISTRAL_VLLM_MODEL.replace("/", "--")
+_HEAD = "a" * 40  # what refs/main names: the revision the server opens
+_PIN = "b" * 40  # the commit a pinned download fetches
+
+
+def _touch(p: Path, data: bytes) -> Path:
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_bytes(data)
+    return p
+
+
+class _Ctx:
+    stopping = False
+
+    def set_progress(self, **_kw) -> None:
+        return None
+
+
+@pytest.fixture
+def cache(tmp_path, monkeypatch):
+    live = tmp_path / "live-hub"
+    live.mkdir()
+    monkeypatch.setattr(vl, "hf_cache_dir", lambda: live)
+    monkeypatch.setattr("src.llm.model_store.legacy_hf_home", lambda: None)
+    venv_py = tmp_path / "python"
+    venv_py.write_text("", encoding="utf-8")
+    monkeypatch.setattr(vl, "venv_python", lambda: venv_py)
+    monkeypatch.setattr("src.ingest.kill_switch_active", lambda: False)
+    # The restored revision refs/main names, with its tokenizer left out and recorded (row 612).
+    _touch(live / _REPO / "refs" / "main", _HEAD.encode())
+    _touch(live / _REPO / "snapshots" / _HEAD / "config.json", b"{}")
+    H.record_hf_left_out(live, [(f"hub/{_REPO}/snapshots/{_HEAD}/tokenizer.json", H.HF_REFUSED_UNREAD),
+                                (f"hub/{_REPO}/snapshots/{_PIN}/tokenizer.json", H.HF_REFUSED_UNREAD)])
+    return live
+
+
+def _hub(cache: Path, rev: str, *, moves_main: bool):
+    """A fake ``snapshot_download``: lays ``rev`` down complete; moves ``refs/main`` only for a branch download."""
+
+    def _runner(argv, env=None, should_stop=None):
+        snap = cache / _REPO / "snapshots" / rev
+        _touch(snap / "config.json", b"{}")
+        _touch(snap / "tokenizer.json", b"{}")
+        if moves_main:
+            (cache / _REPO / "refs" / "main").write_bytes(rev.encode())
+        yield f"__downloaded__ {snap}"
+        yield "__exit__ 0"
+
+    return _runner
+
+
+def test_a_pinned_download_never_hides_what_the_revision_refs_main_names_is_missing(cache, monkeypatch):
+    monkeypatch.setenv("OO_MODEL_REVISION", _PIN)
+    assert vl.model_cache_state(MINISTRAL_VLLM_MODEL)["cached"] is False
+    out = vl.run_model_download_job(_Ctx(), model=MINISTRAL_VLLM_MODEL, runner=_hub(cache, _PIN, moves_main=False))
+    assert out["downloaded"] is True and out["integrity"]["verified"] is True
+    assert out["cached"] is False, "the server opens refs/main's revision, and its tokenizer is still not there"
+    assert {"file": "tokenizer.json", "why": H.HF_REFUSED_UNREAD} in out["incomplete_files"]
+    left = H._read_record(cache / _REPO)
+    assert left == [{"rel": f"snapshots/{_HEAD}/tokenizer.json", "why": H.HF_REFUSED_UNREAD}], (
+        "only the fetched revision's entries go"
+    )
+
+
+def test_the_fetched_revisions_entries_go_even_for_a_file_the_hub_did_not_send(cache, monkeypatch):
+    monkeypatch.setenv("OO_MODEL_REVISION", _PIN)
+    H.record_hf_left_out(cache, [(f"hub/{_REPO}/snapshots/{_PIN}/extra.txt", H.HF_REFUSED_UNREAD)])
+    vl.run_model_download_job(_Ctx(), model=MINISTRAL_VLLM_MODEL, runner=_hub(cache, _PIN, moves_main=False))
+    assert [e["rel"] for e in H._read_record(cache / _REPO)] == [f"snapshots/{_HEAD}/tokenizer.json"]
+
+
+def test_a_download_of_the_revision_refs_main_names_clears_the_whole_record(cache, monkeypatch):
+    """An unpinned download moves refs/main to what it fetched: the server opens that, so nothing recorded for an
+    older revision may hold the model back (else no download could ever make it complete again)."""
+    monkeypatch.delenv("OO_MODEL_REVISION", raising=False)
+    new = "c" * 40
+    out = vl.run_model_download_job(_Ctx(), model=MINISTRAL_VLLM_MODEL, runner=_hub(cache, new, moves_main=True))
+    assert out["cached"] is True
+    assert not (cache / _REPO / H.HF_INCOMPLETE_NAME).exists()
+
+
+def test_an_unreadable_record_stays_when_the_download_is_not_what_refs_main_names(cache, monkeypatch):
+    """What it listed cannot be known, so it may name the revision the server opens: the model stays incomplete."""
+    monkeypatch.setenv("OO_MODEL_REVISION", _PIN)
+    (cache / _REPO / H.HF_INCOMPLETE_NAME).write_bytes(b"\xff")
+    out = vl.run_model_download_job(_Ctx(), model=MINISTRAL_VLLM_MODEL, runner=_hub(cache, _PIN, moves_main=False))
+    assert out["cached"] is False
+    assert (cache / _REPO / H.HF_INCOMPLETE_NAME).read_bytes() == b"\xff"
+
+
+def test_an_unreadable_record_goes_when_the_download_is_what_refs_main_names(cache, monkeypatch):
+    monkeypatch.delenv("OO_MODEL_REVISION", raising=False)
+    (cache / _REPO / H.HF_INCOMPLETE_NAME).write_bytes(b"\xff")
+    out = vl.run_model_download_job(_Ctx(), model=MINISTRAL_VLLM_MODEL, runner=_hub(cache, _HEAD, moves_main=True))
+    assert out["cached"] is True

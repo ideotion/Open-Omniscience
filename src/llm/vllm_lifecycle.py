@@ -3926,7 +3926,7 @@ def run_model_download_job(
     try:
         from src.backup.hf_layout import hf_clear_record
 
-        hf_clear_record(Path(path).parent.parent)
+        hf_clear_record(Path(path).parent.parent, Path(path).name)  # row 618: only what this revision fetched
     except Exception as exc:  # noqa: BLE001 - the model is downloaded either way; the check below says what it sees
         log_failure(_LOG, "model cache record: not cleared after the download", exc, level=logging.WARNING)
     return {
