@@ -954,12 +954,14 @@ imply a protection we cannot deliver.
   no-follow through a handle on its folder, checked to be a regular file (a `-wal`, `-journal` or `-shm` with other names, on another device or unreadable is never written, and the result is never "in full"), its handle kept with the wipe's kept descriptors,
   what step 1 always destroyed at once destroyed through that handle (page 1 random, a `-wal`/`-journal` whole, the `-shm` head
   zeroed; R818), and unlinked at once. Row 617 (R905): before an encrypted verdict stands, the erase also samples the store's own body
-  (every 4 KiB window after page 1 for a store of up to 96, else the first 32, the last 16 and 48 between); unless every window
-  looks like ciphertext (no run of 16 equal bytes, a byte histogram within chi-square 400 of uniform), or on any read error, the
-  store is "not proven keyed": its body is overwritten in full and the state is not established. So a plaintext store whose page 1
-  an earlier, stopped erase (or an older build) destroyed is never taken for an encrypted one. Its stated limit: a plaintext store
-  whose every sampled window is already-compressed or encrypted payload, with no b-tree page, schema text or free space among
-  them, would pass; the app's stores hold text. Only at the very end of the erase, after every key, salt page and unlink, and only once
+  (every 4 KiB window after page 1 for a store of up to 96, else the first 32, the last 16 and 48 between; never SQLite's lock-byte
+  page at 1 GiB). A window of zeros only is neutral (a live store in WAL mode has unwritten pages inside it until a full
+  checkpoint); every other window must look like ciphertext (no run of 16 equal bytes, a byte histogram within chi-square 400 of
+  uniform), and at least one must. Otherwise, or on any read error, the store is "not proven keyed": its body is overwritten in
+  full and the state is not established. So a plaintext store whose page 1 an earlier, stopped erase (or an older build)
+  destroyed is never taken for an encrypted one. Its stated limit: a plaintext store whose every non-zero sampled window is
+  already-compressed or encrypted payload would pass; the app's article bodies are zlib blobs, but its schema, titles, URLs and
+  their indexes sit among the sampled pages and fail the test. Only at the very end of the erase, after every key, salt page and unlink, and only once
   the app's own pool on the store is disposed (R818 (b): disposal failed or unconfirmed leaves the body, said as "had its
   first page overwritten. The rest was not overwritten." with the reason), is every byte of each that holds data rewritten
   through the kept handle (`SEEK_DATA`/`SEEK_HOLE`, else the logical size stopping before the 64 MiB reserve, R797), after a

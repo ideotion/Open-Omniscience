@@ -3879,39 +3879,61 @@ def _window_looks_keyed(b: bytes) -> bool:
     return sum((c - e) * (c - e) for c in counts) / e <= _BODY_CHI2_MAX
 
 
+#: SQLite's lock-byte page, at 1 GiB, is never written by SQLite (zeros, or a hole), in a plaintext store as in an encrypted one,
+#: so it is never sampled; up to the largest page size, 64 KiB, as the page size is not known here (security read A).
+_LOCK_PAGE = (1 << 30, (1 << 30) + 65536)
+
+
 def _body_offsets(size: int) -> list[tuple[int, int]]:
-    """Row 617: the ``(offset, length)`` windows sampled from a file of ``size`` bytes, page 1 (the first window) never among them;
-    a tail shorter than a window is sampled as itself."""
+    """Row 617: the ``(offset, length)`` windows sampled from a file of ``size`` bytes, page 1 (the first window) and SQLite's
+    lock-byte page never among them; a tail shorter than a window is sampled as itself. Computed arithmetically, never by listing
+    every window (security read A: listing them at 100 GiB took a second and over a gigabyte, before the salt is destroyed)."""
     w = _SQLCIPHER_PAGE1
     full = size // w
-    idx = list(range(1, full))
-    if len(idx) > _BODY_ALL:
-        mid = idx[_BODY_FIRST:-_BODY_LAST]
-        step = len(mid) / _BODY_SPREAD
-        idx = sorted(set(idx[:_BODY_FIRST] + [mid[int(i * step)] for i in range(_BODY_SPREAD)] + idx[-_BODY_LAST:]))
+    count = full - 1  # windows 1 .. full-1
+    if count <= _BODY_ALL:
+        idx = list(range(1, full))
+    else:
+        first = list(range(1, 1 + _BODY_FIRST))
+        last = list(range(full - _BODY_LAST, full))
+        lo, hi = 1 + _BODY_FIRST, full - _BODY_LAST  # the windows between: lo .. hi-1
+        step = (hi - lo) / _BODY_SPREAD
+        idx = sorted(set(first + [lo + int(i * step) for i in range(_BODY_SPREAD)] + last))
     out = [(i * w, w) for i in idx]
     if size > full * w and full >= 1:
         out.append((full * w, size - full * w))
-    return out
+    return [(o, n) for o, n in out if o + n <= _LOCK_PAGE[0] or o >= _LOCK_PAGE[1]]
 
 
 def _body_looks_keyed(fd: int) -> bool:
     """Row 617 (R905 as amended): the store's own evidence that its body is encrypted, read through ``fd`` at explicit offsets:
     True only when every sampled window (:func:`_body_offsets`) looks like ciphertext (:func:`_window_looks_keyed`). A failing
-    window, a short read or any error is False: "not proven keyed", so the body is overwritten in full. A store of page 1 alone has
-    no body to leave and is True. Never raises.
+    window, a short read or any error is False: "not proven keyed", so the body is overwritten in full. A store with no window
+    after page 1 (page 1 alone, or a file cut back to it) is False too, so the check never passes on nothing (Plan's read): its full
+    overwrite costs nothing. Never raises.
 
-    What it cannot see, stated: a plaintext store whose every sampled window is uniformly high-entropy, e.g. one holding only
-    already-compressed or encrypted blobs in overflow pages, with no b-tree page, schema text, cell-pointer array or free space in
-    any of the first 32 windows, the last 16 or the 48 between. A SQLite store's schema and b-tree interior pages sit among its
-    first pages, so the first windows alone make that implausible for the app's stores, which hold text."""
+    What it cannot see, stated: a plaintext store whose every non-zero sampled window is uniformly high-entropy, e.g. one holding
+    only already-compressed or encrypted blobs in overflow pages, with no b-tree page, schema text, cell-pointer array or free space
+    in any of the first 32 windows, the last 16 or the 48 between. The app's article bodies ARE zlib blobs (``CompressedText``), but
+    its stores also hold the schema, titles, URLs, dates and their indexes, whose pages sit among the first windows and fail the
+    test (security read B measured 48 to 97 failing windows of 96 on app-like plaintext stores, at every page size). Also stated:
+    a store at a page size under 4096 whose WAL checkpoint left holes mixes zeros and ciphertext inside one window and fails (the safe
+    direction: a full overwrite); the app's page size is 16384."""
     try:
-        size = os.fstat(fd).st_size
-        for off, n in _body_offsets(size):
+        passed = 0
+        for off, n in _body_offsets(os.fstat(fd).st_size):
             b = _read_at(fd, n, off)
-            if len(b) != n or not _window_looks_keyed(b):
+            if len(b) != n:
                 return False
-        return True
+            if b.count(0) != n:
+                if not _window_looks_keyed(b):
+                    return False
+                passed += 1
+            # A window of zeros only is neutral, never proof either way (security read B, measured): a live SQLCipher store in WAL
+            # mode whose passive checkpoint skipped pages a reader still needed, but wrote higher ones, has unwritten, zero-filled
+            # pages inside it until a full checkpoint; the panic wipe reads it before its pool is closed. A plaintext store is caught
+            # by its other windows (schema, b-tree pages, cells), never by its zeros alone.
+        return passed > 0  # no non-zero window at all (page 1 alone, or only holes): never passes on nothing (Plan's read)
     except Exception:  # noqa: BLE001 - an unread body is "not proven keyed", never "encrypted"
         return False
 

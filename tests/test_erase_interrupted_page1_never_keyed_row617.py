@@ -111,7 +111,7 @@ def test_a_page1_an_older_build_randomised_is_never_keyed(tmp_path, monkeypatch)
 @pytest.mark.parametrize("rows", [0, 3, 5000], ids=["empty", "nearly-empty", "filled"])
 def test_a_real_sqlcipher_store_keeps_the_encrypted_path(tmp_path, monkeypatch, rows):
     data, main = _keyed_store(tmp_path, rows)
-    assert crypto_erase._body_offsets(main.stat().st_size) or rows == 0, "no body to sample: this case is not covered"
+    assert crypto_erase._body_offsets(main.stat().st_size), "no body to sample: this case is not covered"
     _point_at(main, monkeypatch)
     monkeypatch.setattr(connect, "opened_with_key", lambda ident: True)
     report = crypto_erase.quick_crypto_erase(confirm=True, data_dir=data)
@@ -138,11 +138,112 @@ def test_the_sample_reaches_the_first_the_last_and_between():
     assert small == [i * 4096 for i in range(1, 10)] + [10 * 4096]
 
 
-def test_a_read_error_is_never_keyed():
-    r, w = os.pipe()
-    os.close(w)
-    try:
-        assert crypto_erase._body_looks_keyed(r) is False or os.fstat(r).st_size == 0
-    finally:
-        os.close(r)
+def test_a_read_error_is_never_keyed(tmp_path, monkeypatch):
+    p = tmp_path / "f"
+    p.write_bytes(os.urandom(8 * 4096))
+    with open(p, "rb") as f:
+        assert crypto_erase._body_looks_keyed(f.fileno()) is True  # the control: the same file, read
+
+        def boom(fd, n, off):
+            raise OSError("read failed")
+
+        monkeypatch.setattr(crypto_erase, "_read_at", boom)
+        assert crypto_erase._body_looks_keyed(f.fileno()) is False
     assert crypto_erase._body_looks_keyed(-1) is False
+
+
+def test_a_short_read_is_never_keyed(tmp_path, monkeypatch):
+    p = tmp_path / "f"
+    p.write_bytes(os.urandom(8 * 4096))
+    real = crypto_erase._read_at
+    monkeypatch.setattr(crypto_erase, "_read_at", lambda fd, n, off: real(fd, n, off)[:-1])
+    with open(p, "rb") as f:
+        assert crypto_erase._body_looks_keyed(f.fileno()) is False
+
+
+def test_a_store_of_page1_alone_is_never_keyed(tmp_path, monkeypatch):
+    """Plan's read: no window after page 1 never passes vacuously (its full overwrite costs nothing)."""
+    data = tmp_path / "d"
+    data.mkdir()
+    main = data / crypto_erase._MAIN_DB
+    main.write_bytes(os.urandom(crypto_erase._SQLCIPHER_PAGE1))
+    assert crypto_erase._body_offsets(main.stat().st_size) == []
+    with open(main, "rb") as f:
+        assert crypto_erase._body_looks_keyed(f.fileno()) is False
+    _point_at(main, monkeypatch)
+    monkeypatch.setattr(connect, "opened_with_key", lambda ident: True)
+    report = crypto_erase.quick_crypto_erase(confirm=True, data_dir=data)
+    assert report["encrypted_corpus"] is not True and report["corpus_encryption"] != "encrypted"
+
+
+def _wal_store_with_holes(path, page_size: int):
+    """Security read B's measured case: a live SQLCipher store in WAL mode, an index on random text, a reader holding a snapshot
+    while more rows commit, then a PASSIVE checkpoint (what autocheckpoint runs): it skips the pages the reader still needs but
+    writes higher ones, so the main file has zero-filled pages inside it until a full checkpoint."""
+    sqlcipher3 = pytest.importorskip("sqlcipher3")
+    c = sqlcipher3.connect(str(path))
+    c.execute("PRAGMA key = 'row-617-test-passphrase'")
+    c.execute(f"PRAGMA cipher_page_size = {page_size}")
+    c.execute("PRAGMA journal_mode = WAL")
+    c.execute("PRAGMA wal_autocheckpoint = 0")
+    c.execute("create table t(x text)")
+    c.execute("create index ix on t(x)")
+    c.executemany("insert into t values (?)", [(os.urandom(24).hex(),) for _ in range(20000)])
+    c.commit()
+    c.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    c.executemany("insert into t values (?)", [(os.urandom(24).hex(),) for _ in range(1000)])
+    c.commit()
+    r = sqlcipher3.connect(str(path))
+    r.execute("PRAGMA key = 'row-617-test-passphrase'")
+    r.execute(f"PRAGMA cipher_page_size = {page_size}")
+    r.execute("begin")
+    r.execute("select count(*) from t").fetchone()  # the snapshot an app pool reader holds
+    c.executemany("insert into t values (?)", [(os.urandom(24).hex(),) for _ in range(1000)])
+    c.commit()
+    c.execute("PRAGMA wal_checkpoint(PASSIVE)")
+    return c, r
+
+
+@pytest.mark.parametrize("page_size", [4096, 16384, 65536])
+def test_a_live_wal_store_with_checkpoint_holes_is_still_keyed(tmp_path, page_size):
+    main = tmp_path / "s.db"
+    c, r = _wal_store_with_holes(main, page_size)
+    try:
+        raw = main.read_bytes()
+        zero = [o for o, n in crypto_erase._body_offsets(len(raw)) if raw[o:o + n].count(0) == n]
+        with open(main, "rb") as f:
+            assert crypto_erase._body_looks_keyed(f.fileno()) is True, f"{len(zero)} zero windows sampled"
+    finally:
+        r.close()
+        c.close()
+
+
+@pytest.mark.parametrize("page_size", [1024, 65536])
+def test_other_page_sizes_keep_the_encrypted_path(tmp_path, page_size):
+    sqlcipher3 = pytest.importorskip("sqlcipher3")
+    main = tmp_path / "s.db"
+    c = sqlcipher3.connect(str(main))
+    c.execute("PRAGMA key = 'row-617-test-passphrase'")
+    c.execute(f"PRAGMA cipher_page_size = {page_size}")
+    c.execute("create table t(x)")
+    c.executemany("insert into t values (?)", [(MARKER.decode() + str(i),) for i in range(3000)])
+    c.commit()
+    c.close()
+    with open(main, "rb") as f:
+        assert crypto_erase._body_looks_keyed(f.fileno()) is True
+
+
+def test_the_lock_byte_page_is_never_sampled_and_the_sample_is_cheap_at_any_size():
+    for full in range(262_140, 262_170):  # stores ending just past 1 GiB: the last windows would land on it
+        assert not any((1 << 30) <= o < (1 << 30) + 65536 for o, _n in crypto_erase._body_offsets(full * 4096))
+    import time
+    t = time.perf_counter()
+    offs = crypto_erase._body_offsets(100 * (1 << 30))
+    assert time.perf_counter() - t < 0.05 and len(offs) == 96
+
+
+def test_only_zero_windows_never_pass(tmp_path):
+    p = tmp_path / "f"
+    p.write_bytes(os.urandom(4096) + bytes(8 * 4096))
+    with open(p, "rb") as f:
+        assert crypto_erase._body_looks_keyed(f.fileno()) is False
