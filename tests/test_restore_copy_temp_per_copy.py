@@ -638,3 +638,145 @@ def test_the_queue_summary_carries_what_was_placed_but_not_verified_and_the_left
         if k not in ("restored", "skipped", "incomplete"):
             assert out[k] == v, k
     assert out["incomplete"] is True
+
+
+# --------------------------------------------------------------------------- #
+# The model record when a restore is killed between placing and reading again
+# --------------------------------------------------------------------------- #
+class _Killed(BaseException):
+    """Stands in for the process dying: nothing after it runs, the end-of-run record write included."""
+
+
+def _kill_at_first_read_again(monkeypatch) -> None:
+    def killed(*a, **k):
+        raise _Killed()
+
+    monkeypatch.setattr(fb, "_read_back", killed)
+
+
+def _placed_model_files(live: Path) -> list[str]:
+    where = {"config.json": live / _SNAP / "config.json", "tokenizer.json": live / _SNAP / "tokenizer.json",
+             "refs/main": live / _REPO / "refs" / "main"}
+    return [k for k, v in where.items() if v.is_file()]
+
+
+def _gaps(live: Path) -> dict[str, str]:
+    return {g["file"]: g["why"] for g in H.hf_record_gaps(live / _REPO)}
+
+
+def test_a_restore_killed_after_placing_leaves_the_placed_file_on_the_models_record(tmp_path, monkeypatch):
+    bk = _hf_backup(tmp_path)
+    live = tmp_path / "live-hub"
+    live.mkdir()
+    _kill_at_first_read_again(monkeypatch)
+    with pytest.raises(_Killed):
+        restore_folder_backup(bk, categories=["hf_models"], targets={"hf_models": live})
+    placed = _placed_model_files(live)
+    assert len(placed) == 1  # one file placed, then the process died before reading it again
+    gaps = _gaps(live)
+    assert gaps[placed[0]] == "not-yet-verified"  # H.HF_NOT_YET_VERIFIED, kept while the file is on the disk
+    assert set(gaps) == {"config.json", "tokenizer.json", "refs/main"}  # the rest were never reached
+
+
+def test_a_restore_that_ends_leaves_no_not_yet_verified_entry(tmp_path):
+    bk = _hf_backup(tmp_path)
+    live = tmp_path / "live-hub"
+    live.mkdir()
+    res = restore_folder_backup(bk, categories=["hf_models"], targets={"hf_models": live})
+    assert res["restored"] == 3 and res["incomplete"] is False
+    assert _gaps(live) == {}
+
+
+def test_a_file_already_there_never_gains_an_entry_even_when_the_restore_is_killed(tmp_path, monkeypatch):
+    bk = _hf_backup(tmp_path)
+    live = tmp_path / "live-hub"
+    _touch(live / _SNAP / "config.json", b'{"architectures": ["X"]}')  # there before the restore
+    _touch(live / _SNAP / "tokenizer.json", b"{}")
+    res = restore_folder_backup(bk, categories=["hf_models"], targets={"hf_models": live})
+    assert res["skipped"] == 2 and _gaps(live) == {}
+    (live / _SNAP / "tokenizer.json").unlink()
+    _kill_at_first_read_again(monkeypatch)
+    with pytest.raises(_Killed):
+        restore_folder_backup(bk, categories=["hf_models"], targets={"hf_models": live})
+    gaps = _gaps(live)
+    assert "config.json" not in gaps  # already there: never on the record
+    assert gaps.get("tokenizer.json") == "not-yet-verified"
+
+
+def test_a_later_restore_that_skips_a_file_never_verified_keeps_it_on_the_record(tmp_path, monkeypatch):
+    bk = _hf_backup(tmp_path)
+    live = tmp_path / "live-hub"
+    live.mkdir()
+    with monkeypatch.context() as m:
+        m.setattr(fb, "_read_back", lambda *a, **k: (_ for _ in ()).throw(_Killed()))
+        with pytest.raises(_Killed):
+            restore_folder_backup(bk, categories=["hf_models"], targets={"hf_models": live})
+    placed = _placed_model_files(live)
+    res = restore_folder_backup(bk, categories=["hf_models"], targets={"hf_models": live})
+    assert res["skipped"] == 1  # the file the killed restore placed is there now: kept, never read again
+    assert _gaps(live) == {placed[0]: "not-yet-verified"}
+
+
+# --------------------------------------------------------------------------- #
+# A temporary name that is taken, and folders made for a member that is given up
+# --------------------------------------------------------------------------- #
+def test_a_taken_temporary_name_draws_a_new_one(tmp_path, monkeypatch):
+    src = _touch(tmp_path / "src.bin", b"payload")
+    dst = tmp_path / "live" / "f.bin"
+    taken = _touch(dst.with_name("f.bin.00000000.oopart"), b"not this copy's")
+    real = fb._temp_for
+    names = iter([taken])
+
+    monkeypatch.setattr(fb, "_temp_for", lambda d: next(names, None) or real(d))
+    assert _atomic_copy(src, dst, no_replace=True) is True
+    assert taken.read_bytes() == b"not this copy's" and dst.read_bytes() == b"payload"
+
+
+def test_when_every_temporary_name_drawn_is_taken_the_member_is_left_out_and_the_restore_goes_on(tmp_path, monkeypatch):
+    backup = tmp_path / "drive"
+    src = tmp_path / "src"
+    other = "aawiki-latest-pages-articles.xml.bz2"
+    write_folder_backup(backup, [BackupItem("wiki_dumps", EN, _touch(src / "a", b"a" * 10), 10),
+                                 BackupItem("wiki_dumps", other, _touch(src / "b", b"b" * 10), 10)])
+    live = tmp_path / "live" / "wiki_dumps"
+    taken = _touch(live / (EN + ".00000000.oopart"), b"not this copy's")
+    real = fb._temp_for
+    drawn: list[Path] = []
+
+    def always_taken(dst: Path) -> Path:
+        if dst.name == EN:
+            drawn.append(taken)
+            return taken
+        return real(dst)
+
+    monkeypatch.setattr(fb, "_temp_for", always_taken)
+    res = restore_folder_backup(backup, targets={"wiki_dumps": live})
+    assert len(drawn) == fb._TEMP_TRIES == 4
+    assert res["unread"] == [{"category": "wiki_dumps", "rel": EN, "why": "temp-name-taken"}]
+    assert res["restored"] == 1 and res["incomplete"] is True
+    assert taken.read_bytes() == b"not this copy's" and not (live / EN).exists()
+
+
+def test_folders_made_for_a_member_whose_name_cannot_be_held_are_removed_while_empty(tmp_path, monkeypatch):
+    backup = _backup_with_one_dump(tmp_path, b"d" * 10)
+    (tmp_path / "live").mkdir()
+    live = tmp_path / "live" / "deeper" / "wiki_dumps"
+    real = fb._temp_for
+    monkeypatch.setattr(fb, "_temp_for", lambda d: d.with_name("n" * 300 + ".oopart") if d.name == EN else real(d))
+    res = restore_folder_backup(backup, targets={"wiki_dumps": live})
+    assert res["unread"][0]["why"] == fb.UNREAD_NAME
+    assert not (tmp_path / "live" / "deeper").exists() and (tmp_path / "live").exists()
+
+
+def test_a_folder_that_holds_something_is_never_removed_after_a_name_error(tmp_path, monkeypatch):
+    backup = _backup_with_one_dump(tmp_path, b"d" * 10)
+    live = tmp_path / "live" / "wiki_dumps"
+    real = fb._temp_for
+
+    def too_long(d: Path) -> Path:
+        _touch(d.parent / "someone-else.txt", b"x")  # something appears in the new folder during the copy
+        return d.with_name("n" * 300 + ".oopart") if d.name == EN else real(d)
+
+    monkeypatch.setattr(fb, "_temp_for", too_long)
+    restore_folder_backup(backup, targets={"wiki_dumps": live})
+    assert (live / "someone-else.txt").is_file()
