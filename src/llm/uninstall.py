@@ -30,12 +30,15 @@ and finds it still serving next boot has been told something false about their m
 from __future__ import annotations
 
 import os
+import re
 import shutil
+import stat
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
 from src.monitoring.secret_scrub import record_text
+from src.safety.data_scope import _TEMP_ENDING
 
 #: The documented Linux removal for an Ollama installed by its own script. NOT run by
 #: this app — see the module docstring — and carried here so the UI can show the
@@ -124,6 +127,10 @@ _NOT_MODELS_SUFFIXES = (".db", ".sqlite", ".sqlite3", ".db-wal", ".db-shm", ".db
 #: a model a ``.pem``), so only the app's exact marker names count there.
 _HF_REPO_PREFIXES = ("models--", "datasets--", "spaces--")
 
+#: Row 732: a name the app gives one of its own temporary files, as (the name it stands for)(the temporary ending). The ending
+#: is the erase's one definition (``data_scope._TEMP_ENDING``), not a second copy of it.
+_TEMP_NAME = re.compile(rf"(.+?){_TEMP_ENDING}", re.ASCII)
+
 #: The prefix every guard refusal carries, so the page says WHY a folder is kept.
 _NOT_REMOVABLE = "not removable by the app: "
 
@@ -139,12 +146,33 @@ def _real(path: Path | str) -> Path | None:
         return None
 
 
+def _not_models(low: str) -> bool:
+    """Whether a lower-cased name outside a Hugging Face repo tree is a sign of the app's data, a backup or keys."""
+    return low in _NOT_MODELS_NAMES or low.endswith(_NOT_MODELS_SUFFIXES) or low == "keys"
+
+
+def _own_temp_file(folder: Path, name: str) -> bool:
+    """Row 732: whether the entry ``name`` of ``folder`` is a leftover temporary file of the app's own: a stopped copy's
+    ``<name>.<8 hex>.oopart`` (``folder_backup._temp_for``) or the fixed ``<name>.oopart``. The whole name must fit, in the
+    lower case the app writes; the name it stands for must not itself be a sign of data, a backup or keys (a temporary copy of
+    a backup volume is still a backup); and the entry must be a regular file, looked at without following a link. Anything
+    else is judged by its name as before, and a question that cannot be answered is answered no."""
+    fit = _TEMP_NAME.fullmatch(name) if name.endswith(".oopart") else None
+    if fit is None or fit.group(1) == name or _not_models(fit.group(1).lower()):
+        return False
+    try:
+        return stat.S_ISREG(os.lstat(folder / name).st_mode)
+    except (OSError, ValueError):
+        return False
+
+
 def _holds_more_than_models(root: Path, *, names_only: bool = False) -> str | None:
     """The first sign that ``root`` holds something other than model weights, or None. Walked
     without following links (a link cannot make a folder look clean), and a folder that cannot be
     walked fully is not called clean either: fail closed. ``names_only`` looks for the app's own
     marker names alone (the vLLM environment, whose packages legitimately carry ``.pem`` bundles,
-    ``.db`` fixtures and folders named ``keys``)."""
+    ``.db`` fixtures and folders named ``keys``). Row 732: a leftover temporary file of the app's own
+    (:func:`_own_temp_file`) is not such a sign."""
     failed: list[OSError] = []
     try:
         for cur, dirs, files in os.walk(root, onerror=failed.append, followlinks=False):
@@ -153,7 +181,7 @@ def _holds_more_than_models(root: Path, *, names_only: bool = False) -> str | No
             for name in [*dirs, *files]:
                 low = name.lower()
                 if low in _NOT_MODELS_NAMES or (
-                        not names_only and not in_repo and (low.endswith(_NOT_MODELS_SUFFIXES) or low == "keys")):
+                        not names_only and not in_repo and _not_models(low) and not _own_temp_file(Path(cur), name)):
                     return "it holds files that are not model weights (the app's data, a backup, or keys)"
     except OSError:
         return "it could not be looked through completely"

@@ -305,7 +305,7 @@ def test_a_relative_database_address_is_resolved_where_sqlite_reads_it(app, monk
 
 
 @pytest.mark.parametrize("marker", ["volumes.json", "oo-folder-backup.json", "vol-00001.ooenc", "keys",
-                                    "analytics.duckdb", "part.oopart"])
+                                    "analytics.duckdb", "vol-00001.ooenc.oopart"])
 def test_a_store_holding_a_backup_keys_or_app_data_is_never_removed(app, marker):
     store = app / "models" / "ollama"
     (store / "deep").mkdir(parents=True, exist_ok=True)
@@ -313,6 +313,67 @@ def test_a_store_holding_a_backup_keys_or_app_data_is_never_removed(app, marker)
     assert next(s for s in U.model_stores() if s["kind"] == "ollama")["removable"] is False
     U.uninstall(backends=[], delete_models=True)
     assert (store / "deep" / marker).exists()
+
+
+def _ollama(stores):
+    return next(s for s in stores if s["kind"] == "ollama")
+
+
+@pytest.mark.parametrize("form", ["per-copy", "fixed"])
+def test_a_store_holding_a_leftover_temporary_file_of_the_app_is_removed(app, form):
+    """Row 732: a stopped copy can leave ``<name>.<8 hex>.oopart`` (``folder_backup._temp_for``) or the older fixed
+    ``<name>.oopart`` in a store. Both are the app's own temporary names, so the store is still the app's to remove."""
+    from src.backup.folder_backup import _temp_for
+
+    store = app / "models" / "ollama"
+    blob = store / "blobs" / "sha256-00"
+    blob.parent.mkdir(parents=True)
+    blob.write_bytes(b"W")
+    left = _temp_for(blob) if form == "per-copy" else blob.with_name(blob.name + ".oopart")
+    left.write_bytes(b"half")
+    assert _ollama(U.model_stores())["removable"] is True
+    U.uninstall(backends=[], delete_models=True)
+    assert not store.exists() and _intact(app)
+
+
+@pytest.mark.parametrize("name", [
+    "part.OOPART", "part.1a2b3c4d.Oopart",  # another spelling of the ending: the app writes it in lower case only
+    ".oopart",  # the ending alone: a temporary name always carries the name of the file it stands for
+    "part.oopart.oopart",  # the ending twice
+    "open_omniscience.db.1a2b3c4d.oopart", "volumes.json.oopart", "vol-00001.ooenc.1a2b3c4d.oopart", "signing.pem.oopart",
+    "keys.1a2b3c4d.oopart",  # a temporary copy of the app's data, a backup or keys is still data, a backup or keys
+])
+def test_a_store_holding_a_file_that_only_resembles_a_temporary_file_is_never_removed(app, name):
+    store = app / "models" / "ollama"
+    (store / "deep").mkdir(parents=True, exist_ok=True)
+    (store / "deep" / name).write_bytes(b"x")
+    entry = _ollama(U.model_stores())
+    assert entry["removable"] is False and "not model weights" in entry["kept_reason"]
+    U.uninstall(backends=[], delete_models=True)
+    assert (store / "deep" / name).read_bytes() == b"x"
+
+
+@pytest.mark.parametrize("kind", ["folder", "link to a file", "link to a folder", "link that leads nowhere"])
+def test_a_folder_or_a_link_with_a_temporary_name_is_never_removed_with_the_store(app, tmp_path, kind):
+    """Row 732: only a regular file (looked at without following a link) is one of the app's temporary files."""
+    if kind != "folder" and os.name == "nt":
+        pytest.skip("POSIX links")
+    store = app / "models" / "ollama"
+    store.mkdir(parents=True, exist_ok=True)
+    entry = store / "sha256-00.1a2b3c4d.oopart"
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "theirs.txt").write_bytes(b"theirs")
+    if kind == "folder":
+        entry.mkdir()
+        (entry / "mine.txt").write_bytes(b"own")
+    else:
+        entry.symlink_to({"link to a file": outside / "theirs.txt", "link to a folder": outside,
+                          "link that leads nowhere": outside / "gone"}[kind])
+    listed = _ollama(U.model_stores())
+    assert listed["removable"] is False and "not model weights" in listed["kept_reason"]
+    U.uninstall(backends=[], delete_models=True)
+    assert os.path.lexists(entry) and (outside / "theirs.txt").read_bytes() == b"theirs"
 
 
 def test_a_dataset_repo_s_own_files_do_not_block_the_hugging_face_store(app):
