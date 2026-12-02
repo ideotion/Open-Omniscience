@@ -29,6 +29,9 @@ from tests.os_scope import scope_os
 _REV = "a" * 40
 _HUB_REL = f"models--o--m/snapshots/{_REV}/pytorch_model.bin"
 _PICKLE = pickle.dumps({"weights": 1})
+# Row 621: a restore places only each category's own file shapes, so a member meant to come back carries a real name.
+_WIKI = "enwiki-latest-pages-articles.xml.bz2"
+_OSM = "europe-latest.osm.pbf"
 
 
 def _backup(tmp_path: Path, members: dict[str, bytes]) -> Path:
@@ -115,19 +118,22 @@ def test_a_member_reaching_into_a_folder_nested_in_its_own_is_refused_for_every_
     wiki = tmp_path / "wiki"
     osm = wiki / "osm"
     osm.mkdir(parents=True)
-    bk = _backup(tmp_path, {"wiki_dumps/osm/x.pbf": b"not the map's", "wiki_dumps/en/pages.bz2": b"dump"})
+    bk = _backup(tmp_path, {"wiki_dumps/osm/x.pbf": b"not the map's", "wiki_dumps/" + _WIKI: b"dump"})
     r = _restore(bk, {"wiki_dumps": wiki, "osm_regions": osm}, categories=("wiki_dumps",))
     assert r["refused_overlap"] == 1 and not (osm / "x.pbf").exists()
-    assert (wiki / "en" / "pages.bz2").read_bytes() == b"dump"
+    assert (wiki / _WIKI).read_bytes() == b"dump"
 
 
 def test_disjoint_folders_are_untouched_by_the_rule(tmp_path):
     store, hub = tmp_path / "ollama", tmp_path / "hub"
     store.mkdir()
     hub.mkdir()
-    bk = _backup(tmp_path, {"models/hf/hub/" + _HUB_REL: _PICKLE})
+    # Row 621: the store places only its own shapes, so the hub-like path sits below ``manifests/``, where depth is
+    # the store's own; it still names a model-cache layout, and disjoint folders still leave it to the store.
+    rel = "manifests/hf/hub/" + _HUB_REL
+    bk = _backup(tmp_path, {"models/" + rel: _PICKLE})
     r = _restore(bk, {"models": store, "hf_models": hub})
-    assert r["refused_overlap"] == 0 and (store / "hf" / "hub" / _HUB_REL).is_file()  # the store's own folder
+    assert r["refused_overlap"] == 0 and (store / rel).is_file()  # the store's own folder
 
 
 def _staged(tmp_path: Path, members: list[tuple[str, str, bytes]]) -> tuple[Path, list[dict]]:
@@ -194,11 +200,11 @@ def test_a_drive_that_gives_every_folder_the_number_zero_does_not_switch_the_rul
 
     import src.backup.folder_backup as FB
 
-    scope_os(monkeypatch, FB, stat=zero_ino)
-    bk = _backup(tmp_path, {"wiki_dumps/osm/x.pbf": b"not the map's", "wiki_dumps/en/pages.bz2": b"dump"})
+    scope_os(monkeypatch, FB, stat=zero_ino)  # R351: only the module under test sees the replacement
+    bk = _backup(tmp_path, {"wiki_dumps/osm/x.pbf": b"not the map's", "wiki_dumps/" + _WIKI: b"dump"})
     r = _restore(bk, {"wiki_dumps": wiki, "osm_regions": osm}, categories=("wiki_dumps",))
     assert r["refused_overlap"] == 1 and not (osm / "x.pbf").exists()
-    assert (wiki / "en" / "pages.bz2").read_bytes() == b"dump", "the wiki's own files still come back"
+    assert (wiki / _WIKI).read_bytes() == b"dump", "the wiki's own files still come back"
 
 
 def test_a_dotless_i_is_read_as_a_drive_with_an_upper_case_table_reads_it(tmp_path):
@@ -251,10 +257,10 @@ def test_an_inner_folder_not_made_yet_still_restores_its_own_members(tmp_path):
     wiki = tmp_path / "wiki"
     wiki.mkdir()
     osm = wiki / "osm"  # not made: a first restore on a new computer
-    bk = _backup(tmp_path, {"osm_regions/europe/x.pbf": b"map", "wiki_dumps/en/pages.bz2": b"dump"})
+    bk = _backup(tmp_path, {"osm_regions/" + _OSM: b"map", "wiki_dumps/" + _WIKI: b"dump"})
     r = _restore(bk, {"wiki_dumps": wiki, "osm_regions": osm}, categories=("wiki_dumps", "osm_regions"))
     assert r["refused_overlap"] == 0 and r["incomplete"] is False
-    assert (osm / "europe" / "x.pbf").read_bytes() == b"map"
+    assert (osm / _OSM).read_bytes() == b"map"
 
 
 def test_a_model_cache_not_made_yet_inside_the_store_still_restores_its_own_members(tmp_path):
@@ -281,6 +287,6 @@ def test_the_artifact_path_restores_an_inner_folder_not_made_yet(tmp_path):
     wiki = tmp_path / "wiki"
     wiki.mkdir()
     osm = wiki / "osm"
-    staging, fms = _staged(tmp_path, [("osm_regions", "europe/x.pbf", b"map")])
+    staging, fms = _staged(tmp_path, [("osm_regions", _OSM, b"map")])
     out = place_artifact_file_members(staging, fms, targets={"wiki_dumps": wiki, "osm_regions": osm})
     assert out["refused_overlap_total"] == 0 and out["placed"] == 1

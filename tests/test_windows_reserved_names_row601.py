@@ -175,12 +175,13 @@ def test_a_device_or_trailing_dot_in_a_middle_segment_is_refused_too(tmp_path, a
 def test_the_folder_restore_does_not_place_a_listed_file_windows_reads_as_another_name(tmp_path, as_windows):
     """A drive written by another system (ntfs-3g, a network share) can list ``name.`` or ``a:b`` to Windows."""
     backup = tmp_path / "backup"
-    for rel in ("dump.bz2", "dump.bz2.", "x:stream"):
+    dump = "enwiki-latest-pages-articles.xml.bz2"  # row 621: the wiki folder takes only a real dump name
+    for rel in (dump, dump + ".", "x:stream"):
         (backup / "wiki_dumps" / rel).parent.mkdir(parents=True, exist_ok=True)
         (backup / "wiki_dumps" / rel).write_bytes(rel.encode())
     targets = {c: tmp_path / "live" / c for c in ("wiki_dumps", "osm_regions", "models", "hf_models")}
     res = folder_backup.restore_folder_backup(backup, targets=targets)
     live = targets["wiki_dumps"]
-    assert sorted(p.name for p in live.iterdir()) == ["dump.bz2"]
-    assert (live / "dump.bz2").read_bytes() == b"dump.bz2"
+    assert sorted(p.name for p in live.iterdir()) == [dump]
+    assert (live / dump).read_bytes() == dump.encode()
     assert res["restored"] == 1

@@ -19,6 +19,10 @@ ROOT = Path(__file__).resolve().parents[1]
 _REL = "hub/models--org--m/snapshots/r1/config.json"
 
 
+# Row 621: a restore places only a real dump name in the wiki folder.
+_WIKI = "enwiki-latest-pages-articles.xml.bz2"
+
+
 def _staging(tmp: Path) -> Path:
     s = tmp / "staging"
     s.mkdir()
@@ -29,7 +33,7 @@ def _staging(tmp: Path) -> Path:
 
 def _members():
     return [{"category": "hf_models", "rel": _REL, "name": "m1"},
-            {"category": "wiki_dumps", "rel": "a.bz2", "name": "w1"}]
+            {"category": "wiki_dumps", "rel": _WIKI, "name": "w1"}]
 
 
 def test_models_are_never_placed_unasked(tmp_path):
@@ -37,7 +41,7 @@ def test_models_are_never_placed_unasked(tmp_path):
     out = place_artifact_file_members(_staging(tmp_path), _members(), targets=tg)
     assert out["hf_not_chosen"] == 1 and out["placed"] == 1
     assert not (tmp_path / "cache").exists(), "nothing of the models is written, not even a folder"
-    assert (tmp_path / "wiki" / "a.bz2").read_bytes() == b"dump"
+    assert (tmp_path / "wiki" / _WIKI).read_bytes() == b"dump"
     assert out["incomplete"] is False and out["refused_targets"] == {}
 
 
@@ -62,7 +66,7 @@ def _artifact(tmp: Path, **extra) -> Path:
     vman = {"kind": "oo-volumes-2", "file_members": [
         {"category": "hf_models", "rel": _REL, "name": "x"},
         {"category": "hf_models", "rel": "hub/models--o--n/snapshots/r/a.json", "name": "y"},
-        {"category": "wiki_dumps", "rel": "a.bz2", "name": "z"}], **extra}
+        {"category": "wiki_dumps", "rel": _WIKI, "name": "z"}], **extra}
     (d / "volumes.json").write_text(json.dumps(vman), encoding="utf-8")
     return tmp / "bk"
 
@@ -103,8 +107,11 @@ def test_only_an_explicit_tick_travels_to_the_placement():
 
 
 def test_one_name_the_system_cannot_use_refuses_that_member_only(tmp_path):
-    tg = {"hf_models": tmp_path / "cache", "wiki_dumps": tmp_path / "wiki"}
-    bad = {"category": "wiki_dumps", "rel": "x" * 300 + "/a.bz2", "name": "w1"}
+    tg = {"hf_models": tmp_path / "cache", "wiki_dumps": tmp_path / "wiki", "models": tmp_path / "ollama"}
+    # an Ollama manifest of the real shape whose folder is taken by a file here: a name this system cannot use
+    (tmp_path / "ollama" / "manifests").mkdir(parents=True)
+    (tmp_path / "ollama" / "manifests" / "host").write_bytes(b"a file, not a folder")
+    bad = {"category": "models", "rel": "manifests/host/library/m/latest", "name": "w1"}
     out = place_artifact_file_members(_staging(tmp_path), [bad, *_members()], targets=tg, place_hf=True)
     assert out["placed"] == 2, "the members after it are still placed"
     assert [r["why"] for r in out["refused"]] == ["a name that cannot be used here"] and out["incomplete"] is True

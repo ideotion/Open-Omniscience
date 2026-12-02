@@ -69,8 +69,8 @@ def _blobs(tmp: Path) -> list[BackupItem]:
     blob = tmp / "src" / "blobfile"
     blob.write_bytes(b"WEIGHTS" * 3000)
     return [
-        BackupItem("wiki_dumps", "enwiki/pages.bz2", dump, dump.stat().st_size),
-        BackupItem("models", "blobs/sha256-abc", blob, blob.stat().st_size),
+        BackupItem("wiki_dumps", "enwiki-latest-pages-articles.xml.bz2", dump, dump.stat().st_size),
+        BackupItem("models", "blobs/sha256-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", blob, blob.stat().st_size),
     ]
 
 
@@ -151,8 +151,8 @@ def test_the_categories_asked_for_are_the_flags_passed_to_the_enumerator(tmp_pat
         "include_hf": False,
     }
     assert sorted(mf.name for mf, _ in got) == [
-        "blobs/models/blobs/sha256-abc",
-        "blobs/wiki_dumps/enwiki/pages.bz2",
+        "blobs/models/blobs/sha256-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "blobs/wiki_dumps/enwiki-latest-pages-articles.xml.bz2",
     ]
     # The placement pair comes back WITH the member rather than being split back out of
     # the name later: the name is built from the pair here, so re-deriving it downstream
@@ -171,9 +171,9 @@ def test_the_files_ride_inside_and_come_back_out_byte_for_byte(tmp_path, stub_it
     m = load_manifest(dest)
 
     idx = {fm["rel"]: fm for fm in m["file_members"]}
-    assert sorted(idx) == ["blobs/sha256-abc", "enwiki/pages.bz2"]
-    assert idx["enwiki/pages.bz2"]["category"] == "wiki_dumps"
-    assert idx["blobs/sha256-abc"]["category"] == "models"
+    assert sorted(idx) == ["blobs/sha256-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "enwiki-latest-pages-articles.xml.bz2"]
+    assert idx["enwiki-latest-pages-articles.xml.bz2"]["category"] == "wiki_dumps"
+    assert idx["blobs/sha256-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"]["category"] == "models"
     # They are ordinary members: sliced, encrypted, parity-covered, checksum-verified on
     # reassembly like everything else. Nothing about the artifact is special-cased.
     blob_members = [x for x in m["members"] if x["role"] == "blob"]
@@ -193,8 +193,8 @@ def test_the_files_ride_inside_and_come_back_out_byte_for_byte(tmp_path, stub_it
     assert out["placed"] == 2 and out["skipped"] == 0
     assert out["refused"] == [] and out["missing"] == []
     src_items = {it.rel: it for it in _blobs(tmp_path)}
-    assert (wiki / "enwiki/pages.bz2").read_bytes() == src_items["enwiki/pages.bz2"].src.read_bytes()
-    assert (models / "blobs/sha256-abc").read_bytes() == src_items["blobs/sha256-abc"].src.read_bytes()
+    assert (wiki / "enwiki-latest-pages-articles.xml.bz2").read_bytes() == src_items["enwiki-latest-pages-articles.xml.bz2"].src.read_bytes()
+    assert (models / "blobs/sha256-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa").read_bytes() == src_items["blobs/sha256-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"].src.read_bytes()
 
 
 def test_their_bytes_enter_the_volume_sizing_and_the_disk_preflight(tmp_path, stub_items, monkeypatch):
@@ -227,23 +227,23 @@ def test_placement_never_overwrites_a_local_file(tmp_path, stub_items):
 
     wiki = tmp_path / "live-wiki"
     (wiki / "enwiki").mkdir(parents=True)
-    (wiki / "enwiki/pages.bz2").write_bytes(b"MINE")
+    (wiki / "enwiki-latest-pages-articles.xml.bz2").write_bytes(b"MINE")
     out = place_artifact_file_members(
         staged.staging_dir, staged.file_members, targets={"wiki_dumps": wiki}
     )
     assert out["placed"] == 0 and out["skipped"] == 1
-    assert (wiki / "enwiki/pages.bz2").read_bytes() == b"MINE"
+    assert (wiki / "enwiki-latest-pages-articles.xml.bz2").read_bytes() == b"MINE"
 
 
 def test_an_index_entry_the_artifact_does_not_carry_is_reported_never_invented(tmp_path):
     out = place_artifact_file_members(
         tmp_path / "empty-staging",
-        [{"name": "blobs/wiki_dumps/x", "category": "wiki_dumps", "rel": "x"}],
+        [{"name": "blobs/wiki_dumps/x", "category": "wiki_dumps", "rel": "xwiki-latest-pages-articles.xml.bz2"}],
         targets={"wiki_dumps": tmp_path / "live"},
     )
     assert out["placed"] == 0
-    assert out["missing"] == [{"category": "wiki_dumps", "rel": "x"}]
-    assert not (tmp_path / "live" / "x").exists()
+    assert out["missing"] == [{"category": "wiki_dumps", "rel": "xwiki-latest-pages-articles.xml.bz2"}]
+    assert not (tmp_path / "live" / "xwiki-latest-pages-articles.xml.bz2").exists()
 
 
 def test_nothing_to_place_is_not_an_error(tmp_path):
@@ -263,9 +263,9 @@ def _tamper(dest: Path, **fields) -> None:
     m = json.loads(p.read_text(encoding="utf-8"))
     m["file_members"] = [
         {
-            "name": "blobs/wiki_dumps/enwiki/pages.bz2",
+            "name": "blobs/wiki_dumps/enwiki-latest-pages-articles.xml.bz2",
             "category": "wiki_dumps",
-            "rel": "enwiki/pages.bz2",
+            "rel": "enwiki-latest-pages-articles.xml.bz2",
             **fields,
         }
     ]

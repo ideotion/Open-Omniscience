@@ -20,6 +20,7 @@ fully unit-testable with a temp directory.
 
 from __future__ import annotations
 
+import functools
 import os
 import re
 import stat
@@ -29,6 +30,7 @@ from pathlib import Path
 from src.backup.hf_layout import HF_LAYOUT, hf_member_allowed
 from src.backup.links import is_link, is_link_stat
 from src.backup.manifest_file import read_manifest_json
+from src.backup.member_shapes import member_shape_ok
 from src.backup.regular_file import open_regular
 
 # Volume-set manifest filename mirrored from src.backup.volumes.MANIFEST_NAME --
@@ -104,7 +106,7 @@ def _LINKED_CATEGORY() -> dict:  # noqa: N802 - reads as the constant it stands 
 
 
 def _dir_totals(d: Path, allow: Callable[[str], bool] | None = None, listed: set[str] | None = None,
-               check_listed: bool = False) -> dict:
+               check_listed: bool = False, refused_key: str = "refused_layout") -> dict:
     """``{count, bytes}`` of what a folder restore would restore from one category folder, plus
     ``unread_entries`` (folders or files it was refused) and ``refused_links`` when non-zero.
 
@@ -114,7 +116,8 @@ def _dir_totals(d: Path, allow: Callable[[str], bool] | None = None, listed: set
     lower bound. A file that vanished mid-scan is gone, not unread.
 
     ``allow`` (R777, the model-cache folder): a file whose path relative to ``d`` it refuses is not
-    counted but counted apart in ``refused_layout``, exactly as the restore refuses it.
+    counted but counted apart in ``refused_layout``, exactly as the restore refuses it. Row 621: the other categories pass
+    their own shapes (``member_shape_ok``) with ``refused_key="refused_shape"``, the restore's name for that refusal.
 
     R780: ``listed`` is the set of ``rel`` names the backup's current manifest lists for this category
     (``None``: no readable manifest); it is read only when ``check_listed`` is set. A file it does not list is counted in ``unlisted``: it is still
@@ -163,7 +166,7 @@ def _dir_totals(d: Path, allow: Callable[[str], bool] | None = None, listed: set
                     unlisted += 1
     out: dict = {"count": count, "bytes": nbytes}
     if refused_layout:
-        out["refused_layout"] = refused_layout
+        out[refused_key] = refused_layout
     if unlisted:
         out.update(unlisted=unlisted, unlisted_reason=SCAN_UNLISTED)
     if unread:
@@ -260,9 +263,12 @@ def scan_import_folder(
                         if str(curp) not in listings:
                             listings[str(curp)] = _manifest_listing(curp / _FOLDER_MANIFEST)
                         lst = listings[str(curp)]
-                        totals = _dir_totals(curp / d, hf_member_allowed if d == "hf_models" else None,
-                                             None if lst is None else lst.get(d, set()), check_listed=True)
-                    if totals["count"] or totals.get("unread_entries") or totals.get("linked") or totals.get("refused_layout"):
+                        is_hf = d == "hf_models"
+                        totals = _dir_totals(curp / d, hf_member_allowed if is_hf else functools.partial(member_shape_ok, d),
+                                             None if lst is None else lst.get(d, set()), check_listed=True,
+                                             refused_key="refused_layout" if is_hf else "refused_shape")
+                    if (totals["count"] or totals.get("unread_entries") or totals.get("linked") or totals.get("refused_layout")
+                            or totals.get("refused_shape")):
                         blob_roots.setdefault(str(curp), {})[_BLOB_DIRS[d]] = totals
                     continue
                 keep.append(d)
@@ -366,7 +372,7 @@ def scan_import_folder(
                 a = agg.setdefault(k, {"count": 0, "bytes": 0})
                 a["count"] += tot["count"]
                 a["bytes"] += tot["bytes"]
-                for extra in ("unread_entries", "refused_links", "refused_layout", "unlisted"):
+                for extra in ("unread_entries", "refused_links", "refused_layout", "refused_shape", "unlisted"):
                     if tot.get(extra):
                         a[extra] = a.get(extra, 0) + tot[extra]
                 if tot.get("unread_entries"):

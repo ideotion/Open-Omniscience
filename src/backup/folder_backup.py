@@ -62,6 +62,7 @@ from src.backup.hf_layout import (
 )
 from src.backup.links import is_link, is_link_stat, link_on_the_way, stays_inside
 from src.backup.manifest_file import read_manifest_json
+from src.backup.member_shapes import member_shape_ok
 from src.backup.regular_file import NotARegularFile, adopt_fd, create_new, open_regular
 from src.backup.windows_names import name_unsafe_here
 from src.monitoring.secret_scrub import log_failure, record_text
@@ -816,6 +817,52 @@ def _hub_own_name(key: str) -> bool:
     return key.startswith(_HUB_OWN_NAMES) or key in _HUB_OWN_EXACT
 
 
+#: Row 621: the names inside a Hugging Face home that hold what another program runs or trusts: the code model loaders
+#: import (``modules``) and the sign-in tokens.
+_HF_HOME_CODE_NAMES = ("modules", "token", "stored_tokens")
+
+
+def _reserved_folders() -> list[tuple[str, Path, bool]]:
+    """Row 621: folders whose contents another program RUNS, as ``(name, folder, whole)``.
+
+    ``whole`` folders take nothing at all from a restore: the vLLM install (``vllm_venv``: its ``site-packages`` runs a
+    ``.pth`` file at start; as ``src.llm.vllm_lifecycle.venv_dir`` names it, without making the data folder), and in a
+    Hugging Face home the folders named in ``_HF_HOME_CODE_NAMES`` plus the one HF_MODULES_CACHE names (``hf_home``).
+
+    A Hugging Face home itself (not ``whole``) takes nothing from a category whose own live folder is elsewhere. A
+    category the person put INSIDE the home (one models drive for both stores: HF_HOME=/models, OLLAMA_MODELS=
+    /models/ollama) still restores into its own folder there, since its members cannot leave it and the code folders
+    above stay refused. The homes: the one HF_HOME names, the app's own (where vLLM is pointed when nothing is set), and
+    Hugging Face's own default under the cache folder, which every other program using it reads. The model cache
+    category is held to none of the ``hf_home`` folders: it places only into its own cache folder, wherever the person
+    set it, in the cache's own layout (R777) and formats (row 607).
+    Worked out from the environment only; a folder that does not exist is still reserved by its name."""
+    from src.paths import data_dir_path
+
+    out: list[tuple[str, Path, bool]] = []
+
+    def _both(raw: str) -> list[Path]:
+        # Hugging Face expands ``~`` and ``$VARS`` in these; the app's own readers expand ``~`` only. Both are reserved.
+        return [Path(v) for v in sorted({os.path.expanduser(raw), os.path.expandvars(os.path.expanduser(raw))})]
+
+    homes: list[Path] = []
+    env_home = (os.getenv("HF_HOME") or "").strip()
+    if env_home:
+        homes += _both(env_home)
+    homes.append(data_dir_path() / "models" / "huggingface")
+    xdg = (os.getenv("XDG_CACHE_HOME") or "").strip()
+    homes += _both(os.path.join(xdg or os.path.join("~", ".cache"), "huggingface"))
+    for home in homes:
+        out.append(("hf_home", home, False))
+        out += [("hf_home", home / n, True) for n in _HF_HOME_CODE_NAMES]
+    modules = (os.getenv("HF_MODULES_CACHE") or "").strip()
+    if modules:
+        out += [("hf_home", p, True) for p in _both(modules)]
+    venv = (os.getenv("OO_VLLM_VENV_DIR") or "").strip()
+    out.append(("vllm_venv", Path(venv) if venv else data_dir_path() / "vllm_venv", True))
+    return out
+
+
 class _Territories:
     """Row 613 (R904): every category's live folder, so that no member of one category is placed inside another's.
 
@@ -830,14 +877,48 @@ class _Territories:
     them, and by identity (device and number) where they exist, so a folder reached by two names is one folder.
     Every category with a live folder counts, whether this restore places it or not."""
 
-    def __init__(self, tgt: dict[str, Path]) -> None:
+    def __init__(self, tgt: dict[str, Path], reserved: list[tuple[str, Path, bool]] | None = None) -> None:
         self._homes: list[tuple[str, tuple[str, ...], tuple[int, int] | None]] = []
         for cat in _CATEGORIES:
             root = tgt.get(cat)
             if root is None:
                 continue
-            real = os.path.realpath(root)
-            self._homes.append((cat, tuple(_name_key(s) for s in Path(real).parts), _place_id(real)))
+            self._homes.append(self._home(cat, root))
+        # Row 621: the folders where nothing is placed (``_reserved_folders``), measured the same two ways.
+        self._reserved = [(*self._home(name, p), whole)
+                          for name, p, whole in (_reserved_folders() if reserved is None else reserved)]
+
+    @staticmethod
+    def _home(name: str, root: Path) -> tuple[str, tuple[str, ...], tuple[int, int] | None]:
+        real = os.path.realpath(root)
+        return (name, tuple(_name_key(s) for s in Path(real).parts), _place_id(real))
+
+    def reserved(self, cat: str, dst: Path) -> str | None:
+        """Row 621: the reserved folder ``dst`` (a member of ``cat``) would land in, or None.
+
+        Inside one by name OR by identity is inside: as in :meth:`into`, a wrong answer from one measure can only add
+        a refusal. A Hugging Face home that is not ``whole`` lets in only a category whose own live folder is inside
+        (or is) the home BY NAME; the model cache category is held to no ``hf_home`` folder (see
+        :func:`_reserved_folders`)."""
+        parts = Path(os.path.realpath(dst)).parts
+        keys = tuple(_name_key(s) for s in parts)
+        own_keys = next((k for c, k, _i in self._homes if c == cat), None)
+        ids: list[tuple[int, int] | None] | None = None
+        for name, home_keys, home_id, whole in self._reserved:
+            if name == "hf_home" and cat == "hf_models":
+                continue
+            inside = keys[:len(home_keys)] == home_keys
+            if not inside and home_id is not None:
+                if ids is None:
+                    ids = [_place_id(os.path.join(*parts[:n])) for n in range(1, len(parts) + 1)]
+                inside = home_id in ids
+            if not inside:
+                continue
+            if not whole and own_keys is not None and own_keys[:len(home_keys)] == home_keys \
+                    and keys[:len(home_keys)] == home_keys:
+                continue  # the person put this category's own folder in the home; the code folders are checked apart
+            return name
+        return None
 
     def into(self, cat: str, dst: Path) -> str | None:
         """The other category whose live folder ``dst`` (a member of ``cat``) would land in, or None.
@@ -938,6 +1019,7 @@ def place_artifact_file_members(
     hf_record_failed = 0
     territories = _Territories(tgt)
     refused_overlap = 0  # row 613
+    refused_shape = refused_reserved = 0  # row 621
     if place_hf and tgt.get("hf_models") is not None and not hf_target_refusal(tgt["hf_models"]):
         hf_plan = [(r, HF_NOT_RESTORED) for fm in file_members
                    if str(fm.get("category") or "") == "hf_models" and hf_live_rel(r := str(fm.get("rel") or ""))]
@@ -1015,6 +1097,16 @@ def place_artifact_file_members(
             refused_overlap += 1
             refused.append({"category": category, "rel": rel, "why": f"inside the {into} folder"})
             continue
+        # Row 621: as in the folder restore, only the category's own shapes, and never into a reserved folder.
+        if not member_shape_ok(category, rel):
+            refused_shape += 1
+            refused.append({"category": category, "rel": rel, "why": "not a file this kind of data has"})
+            continue
+        reserved = territories.reserved(category, dst)
+        if reserved is not None:
+            refused_reserved += 1
+            refused.append({"category": category, "rel": rel, "why": f"inside a reserved folder ({reserved})"})
+            continue
         if not src_path.is_file():
             # The member is named in the index but its bytes are not in staging. The
             # reassembly would have raised on a checksum failure, so this is an index
@@ -1063,6 +1155,9 @@ def place_artifact_file_members(
         "refused_format_total": refused_format,
         # Row 613 (R904): of those, members whose place lies inside another category's live folder.
         "refused_overlap_total": refused_overlap,
+        # Row 621: of those, members not of their category's own shape, and members whose place is a reserved folder.
+        "refused_shape_total": refused_shape,
+        "refused_reserved_total": refused_reserved,
         "missing": missing[:_PROBLEM_CAP],
         "missing_total": len(missing),
         "stopped": stopped,
@@ -1653,6 +1748,10 @@ def restore_folder_backup(
     territories = _Territories(tgt)
     refused_overlap = 0  # row 613
     refused_overlap_list: list[dict] = []
+    refused_shape = 0  # row 621
+    refused_shape_list: list[dict] = []
+    refused_reserved = 0
+    refused_reserved_list: list[dict] = []
     for cat in _CATEGORIES:
         if cat not in cats:
             continue
@@ -1782,6 +1881,19 @@ def restore_folder_backup(
                 if len(refused_overlap_list) < _PROBLEM_CAP:
                     refused_overlap_list.append({"category": cat, "rel": _shown(rel.as_posix()), "into": into})
                 continue
+            # Row 621: only a file of the category's own shape, and never into a folder another program runs from.
+            # Checked before anything is made, as the row 613 check above.
+            if not member_shape_ok(cat, rel.as_posix()):
+                refused_shape += 1
+                if len(refused_shape_list) < _PROBLEM_CAP:
+                    refused_shape_list.append({"category": cat, "rel": _shown(rel.as_posix())})
+                continue
+            reserved = territories.reserved(cat, dst)
+            if reserved is not None:
+                refused_reserved += 1
+                if len(refused_reserved_list) < _PROBLEM_CAP:
+                    refused_reserved_list.append({"category": cat, "rel": _shown(rel.as_posix()), "into": reserved})
+                continue
             if os.path.islink(dst) or dst.exists():
                 skipped += 1  # never overwrite a local file
                 continue
@@ -1863,11 +1975,19 @@ def restore_folder_backup(
         # any link refusal means the restore did not bring back everything the folder showed.
         # Row 497 (R861, R778): a file refused for its checksum was not restored either, so it makes the restore incomplete.
         "incomplete": bool(refused_categories or refused_targets or refused_dest_links or refused_symlinks or unread_total or unread_folders
-                           or refused_layout or corrupt_total or refused_format_total or refused_overlap),
+                           or refused_layout or corrupt_total or refused_format_total or refused_overlap
+                           or refused_shape or refused_reserved),
         # Row 613 (R904): members whose place lies inside ANOTHER category's live folder (the person pointed two of
         # them at overlapping places). Never placed there; each named with the folder it would have entered.
         "refused_overlap": refused_overlap,
         "refused_overlap_list": refused_overlap_list,
+        # Row 621: members whose name is not a file the app writes in their category (a wiki dump's official name, a
+        # map region's extract, an Ollama blob or manifest), and members whose place lies in a folder another program
+        # runs from (a Hugging Face home outside its hub, the vLLM install), each with that folder's name.
+        "refused_shape": refused_shape,
+        "refused_shape_list": refused_shape_list,
+        "refused_reserved": refused_reserved,
+        "refused_reserved_list": refused_reserved_list,
         # R777: files in the model-cache folder outside the shape the backup writes there (hidden names,
         # anything outside hub/models--*/refs|snapshots). Never placed in the Hugging Face home.
         "refused_layout": refused_layout,
@@ -2650,6 +2770,8 @@ class FolderBackupManager:
                     unread_folders=res.get("unread_folders"),
                     refused_layout=res.get("refused_layout"),
                     refused_overlap=res.get("refused_overlap"),  # row 613: a count, never a path
+                    refused_shape=res.get("refused_shape"),  # row 621: counts, never a path
+                    refused_reserved=res.get("refused_reserved"),
                     restored_unlisted=sum((res.get("restored_unlisted") or {}).values()),
                 )
                 storage_events.run_ended(
