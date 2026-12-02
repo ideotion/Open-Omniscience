@@ -20,6 +20,7 @@ from pathlib import Path
 
 import pytest
 
+from src.database.connect import read_at
 from src.safety import crypto_erase
 from tests.os_scope import scope_os
 
@@ -204,10 +205,10 @@ def test_another_name_of_a_refused_copy_is_still_rewritten(tmp_path):
     other = data / "sub" / "notes.json"
     other.write_bytes(b"PLAINTEXTSECRET" * 2000)
     os.link(other, data / "pre-restore-20261114T090000Z.db")  # a copy the erase refuses: it has a second name
-    fd = os.open(other, os.O_RDONLY)
+    fd = os.open(other, os.O_RDONLY | getattr(os, "O_BINARY", 0))
     try:
         crypto_erase.quick_crypto_erase(confirm=True, data_dir=data)
-        body = os.pread(fd, 30000, 0)
+        body = read_at(fd, 30000, 0)
     finally:
         os.close(fd)
     assert b"PLAINTEXTSECRET" not in body

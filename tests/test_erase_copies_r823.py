@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 
 from src.database import at_rest_state
-from src.database.connect import connect, have_driver
+from src.database.connect import connect, have_driver, read_at
 from src.safety import crypto_erase
 from tests.os_scope import scope_os
 
@@ -47,11 +47,11 @@ def _keyed(monkeypatch) -> None:
 
 class _Kept:
     def __init__(self, path: Path) -> None:
-        self.fd = os.open(path, os.O_RDONLY)
+        self.fd = os.open(path, os.O_RDONLY | getattr(os, "O_BINARY", 0))
         self.before = path.read_bytes()
 
     def read(self) -> bytes:
-        return os.pread(self.fd, len(self.before), 0)
+        return read_at(self.fd, len(self.before), 0)
 
     def close(self) -> None:
         os.close(self.fd)
@@ -341,7 +341,8 @@ def test_a_plaintext_copy_s_log_is_rewritten_whole_and_said_overwritten(tmp_path
         kept.close()
     # the log is part of its copy: one copy, rewritten whole with its log, counted once (Opus read, row 402)
     assert report["copies_overwritten"] == {"pre-restore": 1} and not report["copies_destroyed"]
-    assert b"plaintext-row" not in after and not wal.exists()
+    # Windows refuses to unlink a file this test holds open, so there the log keeps its name (row 593)
+    assert b"plaintext-row" not in after and (os.name == "nt" or not wal.exists())
 
 
 @posix_only
@@ -531,11 +532,12 @@ def test_on_windows_a_copy_handle_is_let_go_before_its_unlink(tmp_path, monkeypa
     locks to drop. Elsewhere it stays kept (R789). Windows has no folder handle either: copies go by path."""
     p = tmp_path / "f.bin"
     p.write_bytes(b"x")
-    fd = os.open(p, os.O_RDONLY)
-    crypto_erase._let_go(fd)
-    os.fstat(fd)  # still open on POSIX
-    scope_os(monkeypatch, crypto_erase, name="nt")
-    crypto_erase._let_go(fd)
+    fd = os.open(p, os.O_RDONLY | getattr(os, "O_BINARY", 0))
+    if os.name == "posix":
+        crypto_erase._let_go(fd)
+        os.fstat(fd)  # still open on POSIX
+        scope_os(monkeypatch, crypto_erase, name="nt")
+    crypto_erase._let_go(fd)  # Windows, real or stood in: let go
     with pytest.raises(OSError):
         os.fstat(fd)
     assert crypto_erase._copy_folder(tmp_path) is None

@@ -225,16 +225,16 @@ def test_a_malformed_recorded_checksum_is_unverifiable_not_a_match(tmp_path):
 # --------------------------------------------------------------------------- #
 def test_restore_refuses_a_member_whose_bytes_rotted_on_the_drive(tmp_path):
     dest, live = tmp_path / "drive", tmp_path / "restored"
-    write_folder_backup(dest, [_item(tmp_path, "enwiki.bin", b"A" * 4096)])
-    (dest / "wiki_dumps" / "enwiki.bin").write_bytes(b"B" * 4096)  # same size
+    write_folder_backup(dest, [_item(tmp_path, "enwiki-latest-pages-articles.xml.bz2", b"A" * 4096)])
+    (dest / "wiki_dumps" / "enwiki-latest-pages-articles.xml.bz2").write_bytes(b"B" * 4096)  # same size
 
     out = restore_folder_backup(dest, categories=["wiki_dumps"],
                                 targets={"wiki_dumps": live})
 
     assert out["corrupt_refused"] == 1
-    assert out["corrupt"][0]["rel"] == "enwiki.bin"
+    assert out["corrupt"][0]["rel"] == "enwiki-latest-pages-articles.xml.bz2"
     assert out["restored"] == 0
-    assert not (live / "enwiki.bin").exists(), (
+    assert not (live / "enwiki-latest-pages-articles.xml.bz2").exists(), (
         "a corrupt member must never reach the live data directory -- not even briefly "
         "enough for the app to read it as its own"
     )
@@ -245,13 +245,13 @@ def test_restore_still_copies_a_healthy_member(tmp_path):
     everything would look identical in the test above and destroy the feature."""
     dest, live = tmp_path / "drive", tmp_path / "restored"
     body = b"a perfectly good dump" * 200
-    write_folder_backup(dest, [_item(tmp_path, "ok.bin", body)])
+    write_folder_backup(dest, [_item(tmp_path, "frwiki-latest-pages-articles.xml.bz2", body)])
 
     out = restore_folder_backup(dest, categories=["wiki_dumps"],
                                 targets={"wiki_dumps": live})
 
     assert out["corrupt_refused"] == 0 and out["restored"] == 1
-    assert (live / "ok.bin").read_bytes() == body
+    assert (live / "frwiki-latest-pages-articles.xml.bz2").read_bytes() == body
     assert out["restored_unverified"] == 0
 
 
@@ -259,7 +259,7 @@ def test_an_older_backup_with_no_checksums_still_restores_and_says_so(tmp_path):
     """NEGATIVE SPACE. No recorded checksum is not a reason to refuse a real backup --
     but the files were NOT content-verified and must not be counted as if they were."""
     dest, live = tmp_path / "drive", tmp_path / "restored"
-    write_folder_backup(dest, [_item(tmp_path, "legacy.bin", b"y" * 128)])
+    write_folder_backup(dest, [_item(tmp_path, "dewiki-latest-pages-articles.xml.bz2", b"y" * 128)])
     m = _manifest(dest)
     for lst in m["categories"].values():
         for e in lst:
@@ -271,7 +271,7 @@ def test_an_older_backup_with_no_checksums_still_restores_and_says_so(tmp_path):
 
     assert out["restored"] == 1 and out["corrupt_refused"] == 0
     assert out["restored_unverified"] == 1, "a gap is published as a gap"
-    assert (live / "legacy.bin").exists()
+    assert (live / "dewiki-latest-pages-articles.xml.bz2").exists()
 
 
 @pytest.mark.parametrize("rel", ["../escape.bin", "/etc/passwd", "a/../../escape.bin"])

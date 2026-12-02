@@ -19,7 +19,7 @@ from pathlib import Path
 import pytest
 
 from src.database import at_rest_state
-from src.database.connect import connect, have_driver
+from src.database.connect import connect, have_driver, read_at
 from src.safety import crypto_erase
 from tests._watcher_script import watcher_file
 
@@ -202,10 +202,10 @@ def test_an_own_key_with_a_second_name_in_its_pending_folder_is_overwritten_thro
     key = data / "keys" / "custody_ed25519.pem"
     key.write_bytes(b"K" * 64)
     os.link(key, data / "keys" / ".pending" / _pending_name("custody_ed25519.pem"))
-    fd = os.open(key, os.O_RDONLY)  # the inode itself, whichever name the erase writes it through
+    fd = os.open(key, os.O_RDONLY | getattr(os, "O_BINARY", 0))  # the inode itself, whichever name the erase writes it through
     try:
         report = _erase(data)
-        assert os.pread(fd, 64, 0) != b"K" * 64, "overwritten"
+        assert read_at(fd, 64, 0) != b"K" * 64, "overwritten"
     finally:
         os.close(fd)
     assert not (data / "keys").exists()
@@ -222,7 +222,7 @@ def test_the_verify_read_is_on_the_descriptor_that_is_then_written(tmp_path, mon
     key = data / "keys" / "custody_ed25519.pem"
     key.write_bytes(b"K" * 64)
     os.link(key, data / "keys" / ".pending" / _pending_name("custody_ed25519.pem"))
-    held = os.open(key, os.O_RDONLY)
+    held = os.open(key, os.O_RDONLY | getattr(os, "O_BINARY", 0))
     swap = tmp_path / "zq-swap"
     swap.write_bytes(b"S" * 64)
     swapped: list[int] = []
@@ -232,15 +232,15 @@ def test_the_verify_read_is_on_the_descriptor_that_is_then_written(tmp_path, mon
         ok = real(self, st)
         if not swapped and (st.st_dev, st.st_ino) == (os.fstat(held).st_dev, os.fstat(held).st_ino):
             os.replace(swap, key)  # the name now leads to another file, after the descriptor was opened and verified
-            swapped.append(os.open(key, os.O_RDONLY))
+            swapped.append(os.open(key, os.O_RDONLY | getattr(os, "O_BINARY", 0)))
         return ok
 
     monkeypatch.setattr(crypto_erase._KeysHold, "verify", verify)
     try:
         _erase(data)
         assert swapped, "the verification ran"
-        assert os.pread(held, 64, 0) != b"K" * 64, "the file verified is the file written"
-        assert os.pread(swapped[0], 64, 0) == b"S" * 64, "the file swapped in is never written"
+        assert read_at(held, 64, 0) != b"K" * 64, "the file verified is the file written"
+        assert read_at(swapped[0], 64, 0) == b"S" * 64, "the file swapped in is never written"
     finally:
         os.close(held)
         for f in swapped:
@@ -338,7 +338,7 @@ def _wal_header(page_size: int) -> bytes:
 def test_a_log_is_tied_only_by_a_valid_header_with_the_store_s_page_size(tmp_path):
     f = tmp_path / "x-wal"
     f.write_bytes(_wal_header(4096) + os.urandom(4096))
-    fd = os.open(f, os.O_RDONLY)
+    fd = os.open(f, os.O_RDONLY | getattr(os, "O_BINARY", 0))
     try:
         assert crypto_erase._log_tied(fd, "-wal", 4096) is True
         assert crypto_erase._log_tied(fd, "-wal", 8192) is False, "another page size: not this store's"
@@ -348,21 +348,21 @@ def test_a_log_is_tied_only_by_a_valid_header_with_the_store_s_page_size(tmp_pat
     bad = bytearray(_wal_header(4096))
     bad[25] ^= 0xFF  # its checksum no longer matches
     f.write_bytes(bytes(bad))
-    fd = os.open(f, os.O_RDONLY)
+    fd = os.open(f, os.O_RDONLY | getattr(os, "O_BINARY", 0))
     try:
         assert crypto_erase._log_tied(fd, "-wal", 4096) is False
     finally:
         os.close(fd)
     j = tmp_path / "x-journal"
     j.write_bytes(bytes.fromhex("d9d505f920a163d7") + struct.pack(">3I", 0, 1, 0) + struct.pack(">2I", 512, 4096))
-    fd = os.open(j, os.O_RDONLY)
+    fd = os.open(j, os.O_RDONLY | getattr(os, "O_BINARY", 0))
     try:
         assert crypto_erase._log_tied(fd, "-journal", 4096) is True
         assert crypto_erase._log_tied(fd, "-wal", 4096) is False
     finally:
         os.close(fd)
     j.write_bytes(bytes(28))  # a zeroed header (journal_mode=PERSIST) ties nothing
-    fd = os.open(j, os.O_RDONLY)
+    fd = os.open(j, os.O_RDONLY | getattr(os, "O_BINARY", 0))
     try:
         assert crypto_erase._log_tied(fd, "-journal", 4096) is False
     finally:
@@ -471,10 +471,10 @@ def test_the_watcher_overwrites_the_app_s_store_whatever_its_other_name_and_a_ve
     store.write_bytes(b"S" * 8192)
     s2 = tmp_path / "store-twin"
     os.link(store, s2)
-    fd = os.open(key, os.O_RDONLY)
+    fd = os.open(key, os.O_RDONLY | getattr(os, "O_BINARY", 0))
     try:
         log = _run_watcher(tmp_path, data)
-        assert os.pread(fd, 64, 0) != b"K" * 64, "the app's own key (every name in keys): overwritten"
+        assert read_at(fd, 64, 0) != b"K" * 64, "the app's own key (every name in keys): overwritten"
     finally:
         os.close(fd)
     assert s2.read_bytes()[:4096] != b"S" * 4096

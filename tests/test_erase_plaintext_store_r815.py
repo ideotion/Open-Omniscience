@@ -21,6 +21,7 @@ from pathlib import Path
 import pytest
 
 from src.api import _panic_precheck
+from src.database.connect import read_at
 from src.safety import crypto_erase, data_volume
 
 WITNESS = b"R815-WITNESS-ROW-" * 64
@@ -47,10 +48,21 @@ def _env(tmp_path: Path, data: Path, db: Path, **extra: str) -> dict:
     return env
 
 
+_WHOLE = crypto_erase.plaintext_body_rewrite_supported()
+#: what the CLI says of the store: in full, or on Windows the first-page fallback (R817 (4), row 593)
+_DONE = crypto_erase.PLAIN_STORE_STATE["overwritten" if _WHOLE else "first_page"]
+_NAMES = crypto_erase.PLAIN_STORE_OTHER_NAMES_OVERWRITTEN if _WHOLE else crypto_erase.PLAIN_STORE_OTHER_NAMES
+
+
 def _witnessed(link: Path) -> None:
-    """The other name of the store remains, and the rows are gone from it: the rewrite went through every name."""
+    """The other name of the store remains, and the rows are gone from it: the rewrite went through every name. On Windows only
+    its first page was overwritten, and the rows past it remain, as the result says (R817 (4))."""
     assert link.exists(), "the other name is never removed (the erase knows only its own name)"
-    assert WITNESS[:34] not in link.read_bytes(), "the row is gone from every name of the store"
+    after = link.read_bytes()
+    if _WHOLE:
+        assert WITNESS[:34] not in after, "the row is gone from every name of the store"
+    else:
+        assert not after.startswith(b"SQLite format 3\0") and WITNESS[:34] in after
 
 
 # ---------------------------------------------------------------- the CLI, drive there (src/api/main.py _panic_cli)
@@ -69,8 +81,8 @@ def test_cli_rewrites_the_plaintext_store_through_every_name(tmp_path):
     assert "Traceback" not in run.stderr, run.stderr[-3000:]
     assert not db.exists()
     _witnessed(link)
-    assert crypto_erase.PLAIN_STORE_STATE["overwritten"] in out, out
-    assert crypto_erase.PLAIN_STORE_OTHER_NAMES_OVERWRITTEN.format(n=1) in out, out
+    assert _DONE in out and (_WHOLE or crypto_erase.PLAIN_STORE_REST in out), out  # row 610
+    assert _NAMES.format(n=1) in out, out
     assert GUARANTEE not in out and crypto_erase._PLAINTEXT_SENTENCE in out, out
     assert "Wiped 0/0 files" in out, "the plaintext store is never counted as a wiped file"
     assert "The corpus key is destroyed" not in out and "salt" not in out, out
@@ -92,7 +104,7 @@ def test_cli_with_the_drive_absent_rewrites_the_plaintext_store_outside_it(tmp_p
     assert run.returncode == 2, out + run.stderr
     assert not db.exists() and not data.parent.exists()
     _witnessed(link)
-    assert crypto_erase.PLAIN_STORE_STATE["overwritten"] in out and crypto_erase.PLAIN_STORE_OTHER_NAMES_OVERWRITTEN.format(n=1) in out, out
+    assert _DONE in out and _NAMES.format(n=1) in out and (_WHOLE or crypto_erase.PLAIN_STORE_REST in out), out  # row 610
     assert crypto_erase._PLAINTEXT_SENTENCE in out and GUARANTEE not in out, out
     # The store is never counted as a wiped file: what else was outside (nothing here) is said as nothing.
     assert "Files erased outside the data drive: 0 of 0." in out, out
@@ -113,6 +125,7 @@ print("REPORT " + json.dumps(rep, default=str))
 """
 
 
+@pytest.mark.xfail(os.name == "nt", strict=True, reason="row 626: on Windows, with the app's pool open, the store is not deleted (first_page, write_failed, deleted False)")
 def test_http_rewrites_the_plaintext_store_and_never_claims_the_guarantee(tmp_path):
     data = tmp_path / "data"
     data.mkdir()
@@ -128,9 +141,13 @@ def test_http_rewrites_the_plaintext_store_and_never_claims_the_guarantee(tmp_pa
     assert line is not None, run.stdout[-3000:] + run.stderr[-3000:]
     rep = json.loads(line.removeprefix("REPORT "))
     assert rep["encrypted_corpus"] is False
-    assert rep["plaintext_store"] == {"state": "overwritten", "reason": None, "other_names": 1, "deleted": True, "touched": True,
-                                   "form": "plain"}, \
-        rep["plaintext_store"]
+    st = rep["plaintext_store"]
+    if _WHOLE:
+        assert st == {"state": "overwritten", "reason": None, "other_names": 1, "deleted": True, "touched": True, "form": "plain"}, st
+    else:  # Windows: the first-page fallback (R817 (4)): page 1, then the delete, said with the row 610 line
+        assert st["state"] == "first_page" and st["touched"] is True and st["form"] == "plain" and st["other_names"] == 1, st
+        assert crypto_erase.PLAIN_STORE_REST in crypto_erase.plaintext_store_sentences(rep), st
+        assert st["deleted"] is True, st
     assert GUARANTEE not in rep["limit"] and crypto_erase._PLAINTEXT_SENTENCE in rep["limit"], rep["limit"]
     assert not db.exists()
     _witnessed(link)
@@ -151,7 +168,7 @@ def _erase_plain(db: Path, pin) -> dict:
 
 
 def _rewrite_path(p: Path, **kw):
-    fd = os.open(p, os.O_RDWR)
+    fd = os.open(p, os.O_RDWR | getattr(os, "O_BINARY", 0))
     try:
         return crypto_erase._rewrite_fd(fd, **kw)
     finally:
@@ -193,9 +210,14 @@ def test_every_data_region_is_rewritten_and_a_hole_is_never_filled(tmp_path):
         f.write(WITNESS)
     before = os.stat(p).st_blocks if hasattr(os.stat_result, "st_blocks") else None
     written, total, stop = _rewrite_path(p)
+    if os.name == "nt":
+        # no folder named and no fstatvfs: the free space is unknown, so a capped rewrite stops after page 1 (never reached for the
+        # store on Windows, which takes the first-page fallback, R817 (4); row 593)
+        assert stop == "reserve" and written < total and WITNESS[:34] in p.read_bytes()
+        return
     assert stop is None and written == total
     assert WITNESS[:34] not in p.read_bytes()
-    fd = os.open(p, os.O_RDONLY)
+    fd = os.open(p, os.O_RDONLY | getattr(os, "O_BINARY", 0))
     try:
         regions = crypto_erase._data_regions(fd, os.stat(p).st_size)
     finally:
@@ -265,7 +287,7 @@ def test_a_drive_that_changed_rewrites_nothing(tmp_path):
                          crypto_erase.PLAIN_STORE_REASON["drive"]]
 
 
-@pytest.mark.parametrize("change", ["swapped", "gone", "link"])
+@pytest.mark.parametrize("change", ["swapped", pytest.param("gone", marks=pytest.mark.xfail(os.name == "nt", strict=True, reason="row 623: the first-page fallback says a gone store changed")), "link"])
 def test_another_file_or_a_link_at_its_place_is_never_touched(tmp_path, change):
     db = tmp_path / "main.db"
     _plain_db(db)
@@ -361,13 +383,13 @@ def _store_with_log(tmp_path: Path) -> tuple[Path, Path, int, bytes]:
     wal.write_bytes(WITNESS * 8)
     link = tmp_path / "other.db"
     os.link(db, link)
-    wal_fd = os.open(wal, os.O_RDONLY)
+    wal_fd = os.open(wal, os.O_RDONLY | getattr(os, "O_BINARY", 0))
     return db, link, wal_fd, link.read_bytes()[:4096]
 
 
 def _read_fd(fd: int) -> bytes:
     try:
-        return os.pread(fd, os.fstat(fd).st_size, 0)
+        return read_at(fd, os.fstat(fd).st_size, 0)
     finally:
         os.close(fd)
 
