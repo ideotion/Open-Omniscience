@@ -362,3 +362,33 @@ def test_a_run_ending_late_never_gives_back_the_next_runs_claim(monkeypatch, tmp
         if q._thread is not None:
             q._thread.join(10)
     assert not rc.held()
+
+
+def test_a_real_queue_runs_its_folder_item_under_its_own_claim(monkeypatch, tmp_path):
+    """The Opus read of f5c804ec8: nothing drove a real ``_run`` with a real sub-manager, so removing ``acting_under`` went
+    unseen. Here a queue's folder item starts the real FolderBackupManager while the queue holds the claim, and must end done."""
+    import src.scheduler.runner as R
+    from src.backup import import_queue as iq
+
+    seen: dict = {}
+
+    def _restore(*_a, **_k):
+        seen["held"] = rc.held()
+        return {"stopped": False, "restored": 0, "skipped": 0}
+
+    monkeypatch.setattr(R, "pause_for_exclusive_operation", lambda *a, **k: True)
+    monkeypatch.setattr(R, "resume_after_exclusive_operation", lambda *a, **k: None)
+    monkeypatch.setattr(fb, "restore_folder_backup", _restore)
+    mgr = fb.FolderBackupManager()
+    monkeypatch.setattr(fb, "get_folder_manager", lambda: mgr)
+    (tmp_path / "bk").mkdir()
+    q = iq.ImportQueueManager(state_path=tmp_path / "q.json")
+    for name in ("_refuse_a_store_no_restore_may_enter", "_refuse_unreadable_backup_manifests", "_refuse_wrong_backup_passphrases"):
+        monkeypatch.setattr(q, name, lambda *a, **k: None)
+    monkeypatch.setattr(q, "_tune_after_run", lambda: None)
+    q.start([{"kind": "blobs", "path": str(tmp_path / "bk")}])
+    q._thread.join(20)
+    st = q.status()
+    assert seen.get("held") is True, "the item ran, under the queue's claim"
+    assert [it["state"] for it in st["items"]] == ["done"], st["items"]
+    assert not rc.held(), "the run's end gave the claim back"

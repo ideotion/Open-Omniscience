@@ -670,6 +670,10 @@ class VolumeBackupManager:
             srcp = Path(src)
             if not srcp.is_dir():
                 raise ValueError(f"{srcp} is not a folder to restore from.")
+            # Row 619: the worker's arguments that can raise are built BEFORE the claim, so nothing between it and
+            # ``_start_worker`` can leave it held.
+            working = Path(working_copy) if working_copy is not None else None
+            merged_digests = frozenset(already_merged_digests or ())
             # Row 619 (R907): one restore at a time per data folder, across processes; the import queue's own items run under
             # the queue's claim. Taken after every check that can refuse and before the job reads as running; the worker gives
             # it back when it ends, and ``_start_worker`` does when no worker starts.
@@ -700,13 +704,13 @@ class VolumeBackupManager:
                 target=_released_after(self._run_restore, claimed),
                 args=(srcp, passphrase, allow_unverified, corpus_passphrase, _restore_fn),
                 kwargs={
-                    "working_copy": Path(working_copy) if working_copy is not None else None,
+                    "working_copy": working,
                     "hold_after_merge": bool(hold_after_merge),
                     # R7a: False when another item of the same group will merge
                     # after this one, so this activation is an intermediate
                     # checkpoint and may take the scoped file check.
                     "final_activation": bool(final_activation),
-                    "already_merged_digests": frozenset(already_merged_digests or ()),
+                    "already_merged_digests": merged_digests,
                     # The Q701-note per-import answer. None = "this import did not
                     # choose", which run_restore resolves to the operator's stored
                     # first-launch answer -- so a caller that sends nothing keeps
