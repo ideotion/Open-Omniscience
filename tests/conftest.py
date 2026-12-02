@@ -372,6 +372,18 @@ def _erase_latch_reset():
     paths._reset_erased_for_tests()
 
 
+@pytest.fixture(autouse=True)
+def _restore_claim_reset():
+    """Row 619 (R907): a restore holds the process's one restore claim until its worker ends. A test that leaves a worker parked (a
+    fake restore that never returns, a manager it never waits for) would refuse every later test's restore; each test starts free."""
+    yield
+    import sys as _sys
+
+    claim = _sys.modules.get("src.backup.restore_claim")
+    if claim is not None:
+        claim._reset_for_tests()
+
+
 #: Row 592: the suite's own store and the lock-safe reader, resolved at the first test's setup (before any fixture of it runs), never
 #: at import: this module must import ``src.database.session`` exactly once, on its own line (tests/test_suite_dir_guard.py).
 _SUITE_DB_READ: dict = {}

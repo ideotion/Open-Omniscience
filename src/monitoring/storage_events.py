@@ -938,6 +938,7 @@ RUN_REFUSALS: dict[str, str] = {
     "free-space-unreadable": "the free space of the destination could not be read, so the backup was not started",
     "path-unreadable": "a path the request named could not be examined (the operating system refused to look at it)",
     "rebuild-running": "the library was being rebuilt (R702), which switches the file a backup reads",
+    "restore-running": "another restore into this data folder was running, in this app or another one (R907)",
 }
 
 #: What a run came through, as a FIXED key, on every run: the volume backup, restore and verification (``volume-set``), the single-file

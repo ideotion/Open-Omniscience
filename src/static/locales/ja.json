@@ -613,6 +613,7 @@
   "Another program had the database open during the erase, so the erase may be incomplete: that program may have written the database’s key material back to the disk. Close that program or restart the computer, then run a full overwrite of free disk space below.": "消去中に別のプログラムがデータベースを開いていたため、消去が不完全な可能性があります。そのプログラムがデータベースの鍵の材料をディスクに書き戻した可能性があります。そのプログラムを閉じるかコンピューターを再起動してから、下でディスクの空き領域の完全な上書きを実行してください。",
   "Another program had the database open during the erase, so the erase may be incomplete: that program may have written the database’s key material back to the disk. Close that program or restart the computer.": "消去中に別のプログラムがデータベースを開いていたため、消去が不完全な可能性があります。そのプログラムがデータベースの鍵の材料をディスクに書き戻した可能性があります。そのプログラムを閉じるかコンピューターを再起動してください。",
   "Another program is using the staged backup member {name} right now, so it could not be opened. Try again in a moment.": "別のプログラムが準備済みのバックアップメンバー {name} を現在使用しているため、開けませんでした。しばらくしてからもう一度お試しください。",
+  "Another restore is running; wait for it to finish.": "別の復元が実行中です。完了するまでお待ちください。",
   "Another way to get": "入手する別の方法",
   "Answered by the search index: fast on any corpus.": "検索インデックスが応答：どのコーパスでも高速です。",
   "Answers read in full, across every edition. A refused request is not counted here.": "最後まで読み取った応答（すべての版の合計）。拒否されたリクエストはここに数えません。",

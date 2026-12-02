@@ -424,6 +424,7 @@ class ImportQueueManager:
     exclusive collection window spanning all of them (ruling item 10)."""
 
     def __init__(self, state_path: Path | None = None) -> None:
+        self._claim: Any = None  # row 619: the restore claim a running queue holds (src/backup/restore_claim.py)
         self._lock = threading.RLock()
         self._thread: threading.Thread | None = None
         self._stop = threading.Event()
@@ -691,6 +692,13 @@ class ImportQueueManager:
                 })
             if not queued:
                 raise ValueError("nothing to import")
+            # Row 619 (R907): the whole run holds the restore claim, so no other restore into this data folder (this process or
+            # another) runs beside it; its items run under it (``_run``). Taken last, after every check that can refuse, and
+            # given back when the run ends or below when its worker cannot start. A run already in flight was refused above in
+            # its own words.
+            from src.backup import restore_claim
+
+            self._claim = restore_claim.claim("import-queue")
             # What this start overwrites, for a start that cannot make its worker thread (below).
             before = (
                 self._state, self._items, self._cursor, self._started_at, self._ended_at,
@@ -735,6 +743,7 @@ class ImportQueueManager:
                 ) = before
                 self._drop_keys()
                 self._save()
+                self._give_back_claim()
                 raise
             return self.status()
 
@@ -878,16 +887,26 @@ class ImportQueueManager:
         get_import_manager().cancel()
 
     # -- the run ------------------------------------------------------------ #
+    def _give_back_claim(self) -> None:
+        """Row 619: give the run's restore claim back (idempotent; nothing when none is held)."""
+        claimed, self._claim = getattr(self, "_claim", None), None
+        if claimed is not None:
+            claimed.release()
+
     @restore_marker.marked  # R712: an export refuses to start or resume while the queue runs
     def _run(self) -> None:
+        from src.backup import restore_claim
+
         try:
-            # row 111: the run's keys are held while it runs, so a third-party logger's record is scrubbed of them too
-            with holding(*self._secrets()):
+            # row 111: the run's keys are held while it runs, so a third-party logger's record is scrubbed of them too.
+            # Row 619: the items' restores are this run's own, so they run under its claim.
+            with holding(*self._secrets()), restore_claim.acting_under(getattr(self, "_claim", None)):
                 self._run_with_keys()
         finally:
-            # Whatever way the run ends, an error escaping it included, the keys go with it.
+            # Whatever way the run ends, an error escaping it included, the keys go with it, and the claim.
             with self._lock:
                 self._drop_keys()
+                self._give_back_claim()
 
     def _run_with_keys(self) -> None:
         # ONE exclusive window for the WHOLE queue (ruling item 10): collection goes
