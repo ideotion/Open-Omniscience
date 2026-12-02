@@ -763,6 +763,29 @@ def _unsafe_placement_reason(name: str, rel: str) -> str | None:
 #: The errors that say a member's NAME cannot exist here, not that writing failed (R787 reads).
 _NAME_ERRNOS = frozenset({errno.ENAMETOOLONG, errno.ENOTDIR, errno.EEXIST, errno.EISDIR})
 
+#: Row 591: Windows says the same through its own codes, whose errno is the generic ENOENT or EINVAL: ERROR_PATH_NOT_FOUND (3, a
+#: path past the length limit, inside folders this placement has just made), ERROR_INVALID_NAME (123, a character or a reserved
+#: name such as CON), ERROR_BAD_PATHNAME (161) and ERROR_FILENAME_EXCED_RANGE (206). A full disk (112) is none of them.
+_NAME_WINERRORS = frozenset({3, 123, 161, 206})
+
+
+def _drive_present(root: Path) -> bool:
+    """Whether the drive (the anchor) the destination ``root`` is on is still there. Never raises."""
+    try:
+        return Path(root.anchor or ".").is_dir()
+    except OSError:
+        return False
+
+
+def _is_name_error(exc: OSError, root: Path) -> bool:
+    """Whether ``exc`` says a member's name cannot exist on this system (R787 reads; row 591 adds Windows' codes). Windows' 3
+    (path not found) is also what a destination whose drive is gone answers (pulled mid-restore), so it counts only while that
+    drive is still there; a lost destination stops the restore, as a missing folder does on POSIX."""
+    code = getattr(exc, "winerror", None)
+    if code == 3:
+        return _drive_present(root)
+    return exc.errno in _NAME_ERRNOS or code in _NAME_WINERRORS
+
 
 def _name_key(name: str) -> str:
     """A folder name as a drive that ignores case and trailing dots or spaces (Windows, macOS) opens it.
@@ -1017,7 +1040,7 @@ def place_artifact_file_members(
         except OSError as exc:
             # R787 reads: a NAME this system cannot hold (too long, or a file where the artifact needs a
             # folder) refuses that one member; any other failure (a full disk) still stops, as before.
-            if exc.errno not in _NAME_ERRNOS:
+            if not _is_name_error(exc, root):
                 raise
             refused.append({"category": category, "rel": rel, "why": "a name that cannot be used here"})
             if category == "hf_models":
@@ -1304,7 +1327,7 @@ def _open_member_fd(backup_root: Path, cat: str, cat_st: os.stat_result, rel: Pu
                 raise err from None
             os.close(cur)
             cur = nxt
-        flags = os.O_RDONLY | os.O_NOFOLLOW | getattr(os, "O_NONBLOCK", 0)
+        flags = os.O_RDONLY | os.O_NOFOLLOW | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
         try:
             return os.open(rel.name, flags, dir_fd=cur)
         except OSError as exc:

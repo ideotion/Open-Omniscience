@@ -1027,7 +1027,8 @@ def test_network_polish_go_online_green_dynamic_title_and_panic_i18n():
     assert 'el.hasAttribute("data-i18n-dyn")' in i18n
     assert "btn.title = online" in app  # state-specific title in _paintNetwork
     # #64: panic dialog routed through t().
-    panic = app.split("async function panicWipe()", 1)[1][:600]
+    # up to the erase request (row 610: the at-rest read and its notice now precede the confirm, so a fixed length no longer fits)
+    panic = app.split("async function panicWipe()", 1)[1].split('"/api/safety/panic"', 1)[0]
     assert 't("PANIC WIPE' in panic and 't("To confirm, type WIPE' in panic
 
 

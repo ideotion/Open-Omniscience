@@ -262,8 +262,8 @@ def test_a_crash_mid_finish_resumes_exactly_and_leaves_one_generation(data, sess
     _pending_7(monkeypatch, session)
     real = segment_delete._finish_in_shared
     monkeypatch.setattr(segment_delete, "_finish_in_shared", lambda *a: (_ for _ in ()).throw(OSError("the run stopped")))
-    with pytest.raises(OSError):
-        segment_delete.finish_pending(session)
+    # #2551: a failure on one source no longer stops ``finish_pending``; that delete counts as still pending
+    assert segment_delete.finish_pending(session)["pending"] == 1
     session.rollback()
     assert _rows(data, 2, 7) == (0, 0) and segment_delete.read_intent(session, 7) is not None
     monkeypatch.setattr(segment_delete, "_finish_in_shared", real)

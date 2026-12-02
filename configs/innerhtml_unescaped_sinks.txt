@@ -86,6 +86,7 @@ app-analysis.js renderAnOverview 1
 app-analysis.js renderAnRelated 1
 app-analysis.js renderOsmObjectCard 1
 app-analysis.js renderPlaceCard 1
+app-backup.js _plantedShowFiles 1
 app-backup.js _renderAtRest 1
 app-backup.js _renderImportSummary 1
 app-backup.js _uxImCheckpointNote 1
@@ -100,6 +101,7 @@ app-backup.js _uxRenderVerify 1
 app-backup.js firstRun 1
 app-backup.js loadAlternates 1
 app-backup.js loadImportHistory 1
+app-backup.js loadPlantedCheck 1
 app-backup.js onUninstallMode 1
 app-backup.js panicWipe 1
 app-backup.js secureErase 1
