@@ -205,14 +205,17 @@ def _wal_store_with_holes(path, page_size: int):
 
 
 @pytest.mark.parametrize("page_size", [4096, 16384, 65536])
-def test_a_live_wal_store_with_checkpoint_holes_is_still_keyed(tmp_path, page_size):
+def test_a_live_wal_store_with_checkpoint_holes_takes_the_full_overwrite(tmp_path, page_size):
+    """Plan's ruling (R905 as amended): every window read must pass, a window of zeros included. A live SQLCipher WAL store whose
+    passive checkpoint a reader held back has zero-filled pages inside it; when one lands in a sampled window the store is not
+    proven keyed and takes the full overwrite: the stated cost, in the safe direction."""
     main = tmp_path / "s.db"
     c, r = _wal_store_with_holes(main, page_size)
     try:
         raw = main.read_bytes()
         zero = [o for o, n in crypto_erase._body_offsets(len(raw)) if raw[o:o + n].count(0) == n]
         with open(main, "rb") as f:
-            assert crypto_erase._body_looks_keyed(f.fileno()) is True, f"{len(zero)} zero windows sampled"
+            assert crypto_erase._body_looks_keyed(f.fileno()) is (not zero), f"{len(zero)} zero windows sampled"
     finally:
         r.close()
         c.close()

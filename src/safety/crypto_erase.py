@@ -3912,32 +3912,24 @@ def _body_looks_keyed(fd: int) -> bool:
     after page 1 (page 1 alone, or a file cut back to it) is False too, so the check never passes on nothing (Plan's read): its full
     overwrite costs nothing. Never raises.
 
-    What it cannot see, stated: a plaintext store whose every non-zero sampled window is uniformly high-entropy, e.g. one holding
+    What it cannot see, stated: a plaintext store whose every sampled window is uniformly high-entropy, e.g. one holding
     only already-compressed or encrypted blobs in overflow pages, with no b-tree page, schema text, cell-pointer array or free space
     in any of the first 32 windows, the last 16 or the 48 between. The app's article bodies ARE zlib blobs (``CompressedText``), but
     its stores also hold the schema, titles, URLs, dates and their indexes, whose pages sit among the first windows and fail the
     test (security read B measured 48 to 97 failing windows of 96 on app-like plaintext stores, at every page size). Also stated:
-    a store at a page size under 4096 whose WAL checkpoint left holes mixes zeros and ciphertext inside one window and fails (the safe
-    direction: a full overwrite); the app's page size is 16384."""
+    a real SQLCipher store with any zero-filled page in a sampled window (a WAL checkpoint that left holes, a file grown sparse) fails
+    and takes the full overwrite (the safe direction)."""
     try:
-        passed = 0
         windows = _body_offsets(os.fstat(fd).st_size)
         for off, n in windows:
             b = _read_at(fd, n, off)
-            if len(b) != n:
+            if len(b) != n or not _window_looks_keyed(b):
                 return False
-            if b.count(0) != n:
-                if not _window_looks_keyed(b):
-                    return False
-                passed += 1
-            # A window of zeros only is neutral, never proof either way (security read B, measured): a live SQLCipher store in WAL
-            # mode whose passive checkpoint skipped pages a reader still needed, but wrote higher ones, has unwritten, zero-filled
-            # pages inside it until a full checkpoint; the panic wipe reads it before its pool is closed. A plaintext store is caught
-            # by its other windows (schema, b-tree pages, cells), never by its zeros alone.
-        # Never on nothing (Plan's read: page 1 alone, or only holes), and never on a body that is mostly holes (security read B: a
-        # hand-made sparse file with one random window passed): at least half the sampled windows must be ciphertext. The measured
-        # WAL case had 8 zero windows of 96.
-        return passed > 0 and 2 * passed >= len(windows)
+        # Plan's ruling on R905 as amended: keyed only when at least one window was read and EVERY window read passes. A window of
+        # zeros fails like any other (its run of equal bytes): a sparse or hole-filled body is never proof. Measured cost, stated: a
+        # live SQLCipher store in WAL mode whose passive checkpoint left zero-filled pages (a reader holding a snapshot) fails too,
+        # and takes the full overwrite with "not established"; the safe direction.
+        return bool(windows)
     except Exception:  # noqa: BLE001 - an unread body is "not proven keyed", never "encrypted"
         return False
 
