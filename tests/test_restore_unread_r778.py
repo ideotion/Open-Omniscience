@@ -270,7 +270,8 @@ def test_a_failure_on_the_writing_side_still_stops_the_restore(tmp_path, monkeyp
     def full(*a, **k):
         raise OSError(errno.ENOSPC, "No space left on device")
 
-    scope_os(monkeypatch, folder_backup, replace=full)
+    # the restore places a file with link (POSIX) or rename (Windows), replace only where there are no hard links
+    scope_os(monkeypatch, folder_backup, replace=full, link=full, rename=full)
     with pytest.raises(OSError) as e:
         restore_folder_backup(backup, targets=tgt)
     assert not isinstance(e.value, folder_backup.SourceUnreadable)
