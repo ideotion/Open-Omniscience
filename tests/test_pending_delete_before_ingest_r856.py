@@ -98,3 +98,70 @@ def test_the_collection_pass_finishes_pending_deletes_before_it_chooses_its_sour
     with pytest.raises(_Stop):
         runner.run_scrape_once(object(), object(), runner.SchedulerSettings())
     assert order == ["finish", "select"]
+
+
+def test_a_delete_a_person_finished_after_the_list_was_read_starts_nothing_new(data, session, shared, monkeypatch):
+    """Security read 1 (#2551): the pass reads the pending list once, then finishes each delete. A person's click may
+    finish one in between, and the freed id may then belong to a NEW source: the pass must never start a delete itself."""
+    import sqlite3
+
+    _two_segments(shared)
+    r856._pending_7(monkeypatch, session)
+    real = segment_delete.pending_deletions
+
+    def listed_then_finished_by_a_person(session_):
+        out = real(session_)
+        assert segment_delete.delete_source_everywhere(session_, 7, adopt=True) is True  # the person's click
+        con = sqlite3.connect(data / "open_omniscience.db")
+        con.execute("INSERT INTO sources (id, name, domain) VALUES (7, 'new', 'new.test')")  # the id, reused
+        con.commit()
+        con.close()
+        return out
+
+    monkeypatch.setattr(segment_delete, "pending_deletions", listed_then_finished_by_a_person)
+    counts = segment_delete.finish_pending(session)
+    assert counts["finished"] == 0 and counts["pending"] == 0
+    session.expire_all()
+    assert segment_delete.read_intent(session, 7) is None, "no new delete started"
+    from src.database.models import Source
+
+    assert session.get(Source, 7).name == "new"
+
+
+def test_an_intent_whose_shifts_do_not_read_is_left_for_a_person(data, session, shared, monkeypatch):
+    """Security read 2 (#2551): only a person's delete starts such an intent over; the pass leaves it pending."""
+    _two_segments(shared)
+    r856._pending_7(monkeypatch, session)
+    monkeypatch.setattr(segment_delete, "_stored_shifts", lambda _rec: None)
+    counts = segment_delete.finish_pending(session)
+    assert counts["finished"] == 0 and counts["pending"] == 1
+    session.expire_all()
+    assert segment_delete.read_intent(session, 7) is not None and base._rows(data, 2, 7)[0] == 2
+
+
+def test_one_source_s_failure_never_stops_the_others_and_logs_no_id(data, session, shared, monkeypatch, caplog):
+    """Security read 2 (#2551): any failure on one source counts it as still pending and the loop goes on; the log names
+    the error's class only (a driver error's text can carry the source id)."""
+    _two_segments(shared)
+    r856._pending_7(monkeypatch, session)
+
+    def boom(*_a, **_k):
+        raise RuntimeError("UPDATE sources SET x WHERE id = 7")
+
+    monkeypatch.setattr(segment_delete, "delete_source_everywhere", boom)
+    with caplog.at_level(logging.WARNING, logger=_LOGGER):
+        counts = segment_delete.finish_pending(session)
+    assert counts["pending"] == 1 and counts["finished"] == 0
+    (rec,) = [r for r in caplog.records if "could not be finished" in r.getMessage()]
+    assert rec.getMessage() == "a pending source delete could not be finished this time (RuntimeError); it stays pending"
+
+
+def test_deletes_waiting_on_a_person_are_not_repeated_at_info_on_every_pass(data, session, shared, monkeypatch, caplog):
+    _two_segments(shared)
+    rec = r856._pending_7(monkeypatch, session)
+    listed._not_ours(data, rec)
+    session.expire_all()
+    with caplog.at_level(logging.DEBUG, logger=_LOGGER):
+        segment_delete.finish_pending_before_ingest(session)
+    (line,) = [r for r in caplog.records if "before ingest" in r.getMessage()]
+    assert line.levelno == logging.DEBUG
