@@ -1555,6 +1555,10 @@ _EPOCH = 0
 #: which segments are readable here (the write wiring's rollover, a new file added to a live set) calls :func:`bump_view`.
 _VIEW = 0
 _VIEW_LOCK = threading.Lock()
+#: What the last registry read here found: segment files registered (True) or none (False). Only a registry read changes
+#: it, so while a set is closed and not yet opened again (a lock, a restore or encrypt, the reopen after them) "no set
+#: open" is never read as "a corpus without segments".
+_LAST_HAD_SEGMENTS = False
 #: True when the last start could not read the registry: health then says so, never "no segments".
 _REGISTRY_UNREAD = False
 
@@ -1576,15 +1580,15 @@ def view() -> int:
 
 
 def segments_closed() -> bool:
-    """True when segment files may exist but no set is open here: the registry could not be read, or the files are being
-    restored, encrypted or rewritten (:func:`exclusive_files`, which closes the set and opens it again after). A cache key
-    then says so (R826 condition (1)), so an answer stored for a corpus without segments is never served in that window.
-    A locked app (the other :func:`close_all`) serves no read."""
+    """True when segment files may exist but no set is open here: the registry could not be read, the files are held
+    (:func:`exclusive_files`), or the last registry read found segments and no set is open now (closed by a lock, a
+    restore or encrypt, and not yet opened again). A cache key then says so (R826 condition (1)), so an answer stored for a
+    corpus without segments is never served in that window."""
     with _CURRENT_LOCK:
         if _CURRENT is not None:
             return False
-        unread = _REGISTRY_UNREAD
-    return unread or _FILES_LOCK.locked()
+        closed = _REGISTRY_UNREAD or _LAST_HAD_SEGMENTS
+    return closed or _FILES_LOCK.locked()
 
 
 def current_set() -> SegmentSet | None:
@@ -1609,7 +1613,7 @@ def start_background_open(shared_con_factory: Any = None) -> SegmentSet | None:
     """Read the registry from the shared file and open its segments in a background thread, replacing (and closing) any
     set opened before. With no segment file registered (every corpus today) nothing starts and None is returned.
     ``shared_con_factory`` returns a DB-API connection to the shared file (default: one from the app's pool)."""
-    global _CURRENT, _REGISTRY_UNREAD
+    global _CURRENT, _REGISTRY_UNREAD, _LAST_HAD_SEGMENTS
     if shared_con_factory is None and not _shared_is_sqlite():
         return None  # segments are SQLite files beside a SQLite corpus; another backend has none
     if _FILES_LOCK.locked():
@@ -1647,6 +1651,7 @@ def start_background_open(shared_con_factory: Any = None) -> SegmentSet | None:
             # A disposal ran while the registry was read: that registry may be the old store's, and the key may be gone.
             return None
         old, _CURRENT, _REGISTRY_UNREAD = _CURRENT, new, False
+        _LAST_HAD_SEGMENTS = new is not None
     bump_view()
     if old is not None:
         old.close()

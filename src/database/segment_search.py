@@ -32,7 +32,6 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import logging
-import sqlite3
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
@@ -182,11 +181,12 @@ def ensure_mirror(con: Any, rows: list[tuple], digest: str) -> None:
 
 
 def _stopped_by(watch: Any, exc: BaseException) -> bool:
-    """True when ``exc`` is the interrupt the watch's stop caused (SQLite's "interrupted", raw or wrapped by SQLAlchemy)."""
+    """True when ``exc`` is the interrupt the watch's stop caused: SQLite's "interrupted", raw or wrapped by SQLAlchemy, from
+    the stdlib driver or SQLCipher's (whose ``OperationalError`` is its own class, not a subclass of the stdlib one)."""
     if watch is None or watch.stopped is None:
         return False
     orig = getattr(exc, "orig", None) or exc
-    return isinstance(orig, sqlite3.OperationalError) and "interrupt" in str(orig).lower()
+    return type(orig).__name__ == "OperationalError" and "interrupt" in str(orig).lower()
 
 
 def fan_out(

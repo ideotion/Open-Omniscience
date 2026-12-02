@@ -39,8 +39,10 @@ def _total(d) -> int:
     return d.get("total_matched", d.get("corpus_total"))
 
 
-def test_without_segments_the_key_part_stays_none(data, session):
+def test_without_segments_the_key_part_stays_none(data, session, monkeypatch):
     import src.api.insights as ins
+
+    monkeypatch.setattr(segment_open, "_LAST_HAD_SEGMENTS", False)  # as after a registry read that found none
 
     before = segment_open.view()
     segment_open.bump_view()
@@ -151,19 +153,43 @@ def test_an_unread_registry_is_not_a_corpus_without_segments(corpus, session, mo
     import src.api.insights as ins
 
     segment_open.close_all()
+    monkeypatch.setattr(segment_open, "_LAST_HAD_SEGMENTS", False)
     assert ins._segment_key() is None
     monkeypatch.setattr(segment_open, "_REGISTRY_UNREAD", True)
     key = ins._segment_key()
     assert key is not None and key[1] == "closed"
 
 
-def test_closing_and_reopening_the_set_is_another_key(data, corpus, session):
+def test_a_closed_set_not_yet_opened_again_is_not_a_corpus_without_segments(data, corpus, session, monkeypatch):
+    """Delta read (#2554): between a close (a lock, the files released after a restore or encrypt) and the next registry
+    read, no set is open and the files are not held: the key still says "closed"."""
     import src.api.insights as ins
 
-    first = ins._segment_key()
+    seen: list = []
+    real = segment_open.sweep_recovery_leftovers
+    monkeypatch.setattr(segment_open, "sweep_recovery_leftovers", lambda: (seen.append(ins._segment_key()), real())[1])
+    with segment_open.exclusive_files(reopen=False):
+        pass
+    _f._open(data)  # the reopen after the files are released (as ``exclusive_files`` does), through the same start
+    assert seen and seen[0] is not None and seen[0][1] == "closed"
+    assert ins._segment_key()[1] != "closed", "opened again: the files' own key"
     segment_open.close_all()
-    _f._open(data)
-    again = ins._segment_key()
-    assert again is not None and again[1] == first[1], "the same files"
-    assert again != first, "a set opened again is another key: one of its files may not have opened this time"
+    assert ins._segment_key()[1] == "closed"
 
+
+def test_a_sqlcipher_interrupt_is_a_stop_too(corpus, session):
+    """Delta read (#2554): SQLCipher's OperationalError is its own class, not a subclass of the stdlib one."""
+
+    class OperationalError(Exception):
+        pass
+
+    sset = segment_search.active()
+    w = _Watch()
+
+    def interrupted(_seg_no, _con):
+        w.stopped = "memory"
+        raise OperationalError("interrupted")
+
+    before = segment_open.view()
+    segment_search.fan_out(sset, interrupted, [2], watch=w)
+    assert segment_open.view() == before

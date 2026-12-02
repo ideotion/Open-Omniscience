@@ -924,8 +924,8 @@ def _segment_key() -> tuple | None:
     v = _segopen.view()
     segs = _segsearch.active()
     if segs is None:
-        # Segment files that may exist but are not open here (a restore, encrypt or rewrite holds them, or the registry
-        # was not read) are another key too, never the one of a corpus that has none.
+        # Segment files that may exist but are not open here (held by a restore or encrypt, closed and not yet opened
+        # again, or a registry that was not read) are another key too, never the one of a corpus that has none.
         return (v, "closed") if _segopen.segments_closed() else None
     return v, tuple((s.seg_no, s.id_lo, s.id_hi, s.generation) for s in segs.segments)
 
