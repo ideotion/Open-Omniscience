@@ -267,6 +267,30 @@ def legacy_restore(body: LegacyRestoreBody) -> dict:
     )
 
 
+def _one_restore_at_a_time(fn):  # noqa: ANN001, ANN202
+    """Row 619 (R907): the single-file restore takes the restore claim for its whole run, and is refused (409) while another
+    restore holds it, in this process or another on the same data folder. Called by the import queue for its items, it runs
+    under the queue's own claim. Outermost, so a refusal is recorded as what it is and never as the net's "not-a-file"."""
+    import functools
+
+    from src.backup import restore_claim
+
+    @functools.wraps(fn)
+    def wrapper(*args, **kwargs):  # noqa: ANN002, ANN003, ANN202
+        try:
+            claimed = restore_claim.claim("single-file")
+        except restore_claim.RestoreBusy:
+            storage_events.run_refused("import", "restore-running", via="single-file")
+            raise HTTPException(status_code=409, detail=restore_claim.BUSY) from None
+        try:
+            return fn(*args, **kwargs)
+        finally:
+            claimed.release()
+
+    return wrapper
+
+
+@_one_restore_at_a_time
 @storage_events.run_refusals_net("import", via="single-file", refused_as=((HTTPException, "not-a-file"),))
 @restore_marker.marked  # R712: an export refuses to start or resume while this runs (src/backup/restore_marker.py)
 def restore_legacy_path(

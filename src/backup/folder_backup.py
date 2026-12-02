@@ -46,6 +46,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
+from typing import Any
 
 from src.backup.bounded_hash import LongerThanListed, sha256_read
 from src.backup.hf_layout import (
@@ -2557,6 +2558,18 @@ def _write_export_summary(destp: Path) -> None:
         log_failure(logging.getLogger(__name__), f"export summary: not rewritten after the copy into {destp}", exc, level=logging.WARNING)
 
 
+def _released_after(work: Callable[..., None], claimed: Any) -> Callable[..., None]:
+    """``work`` that gives back the restore claim (row 619) when it ends, whichever way it ends."""
+
+    def run(*args: Any) -> None:
+        try:
+            work(*args)
+        finally:
+            claimed.release()
+
+    return run
+
+
 class FolderBackupManager:
     """ONE pausable folder backup/restore at a time (you don't run two giant copies at
     once). State is IN-MEMORY; the destination directory is the durable progress — a
@@ -2588,7 +2601,7 @@ class FolderBackupManager:
         with self._lock:
             self._progress = p
 
-    def _start_worker(self, thread: threading.Thread) -> None:
+    def _start_worker(self, thread: threading.Thread, claimed: Any = None) -> None:
         """Start the worker a start has just set the job to ``running`` for. Call under ``self._lock``.
 
         ``Thread.start()`` raises ``RuntimeError("can't start new thread")`` when the process or the machine is out of threads, and then no
@@ -2599,6 +2612,8 @@ class FolderBackupManager:
         try:
             thread.start()
         except Exception as exc:
+            if claimed is not None:
+                claimed.release()  # row 619: no worker will give the restore claim back
             self._state = "error"
             self._error = f"{type(exc).__name__}: could not start the worker thread"
             raise
@@ -2675,6 +2690,18 @@ class FolderBackupManager:
                     raise ValueError(f"{destp} is not a folder to {verb}.")
             else:
                 raise ValueError(f"unknown folder-backup mode {mode!r}")
+            claimed = None
+            if mode == "restore":
+                # Row 619 (R907): one restore at a time per data folder, across processes. Taken after every check that can
+                # refuse and before the job reads as running, so a refused start holds and changes nothing; the worker gives
+                # it back when it ends (``_released_after``).
+                from src.backup import restore_claim
+
+                try:
+                    claimed = restore_claim.claim("folder")
+                except restore_claim.RestoreBusy:
+                    storage_events.run_refused(what, "restore-running", via="folder")
+                    raise
             self._stop.clear()
             self._cancelled = False
             self._state = "running"
@@ -2691,10 +2718,11 @@ class FolderBackupManager:
                 "restore": self._run_restore,
                 "verify": self._run_verify,
             }[mode]
+            work = _released_after(target, claimed) if claimed is not None else target
             self._thread = threading.Thread(
-                target=target, args=(destp, items, cats), daemon=True, name="folder-backup"
+                target=work, args=(destp, items, cats), daemon=True, name="folder-backup"
             )
-            self._start_worker(self._thread)
+            self._start_worker(self._thread, claimed)
             return self.status()
 
     def _run_backup(self, destp: Path, items: list[BackupItem], _cats: list[str]) -> None:

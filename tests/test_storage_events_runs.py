@@ -787,11 +787,12 @@ def test_every_hook_hands_over_a_class_name_a_table_key_and_a_named_fact():
                 else:
                     assert kw.arg in allowed_facts, f"{where}: {kw.arg} is not a fact a run may carry"
     # Per file, so a file whose hooks were deleted cannot hide behind the others' count. EXACT at the time of writing (29, 1, 8, 8 and 17; R659's refusal added the 28th and the 7th and 8th, R702's rebuild refusal the 29th;
-    # row 325's half-migrated refusal (R788) added volume_job's 29th and backup_v2's 9th and 10th):
+    # row 325's half-migrated refusal (R788) added volume_job's 29th and backup_v2's 9th and 10th; row 619's restore claim (R907) added
+    # volume_job's 30th, backup_v2's 11th and folder_backup's 19th):
     # a hook added or removed here moves the number in the same change, which is the point of a ratchet; a floor with slack let one
     # missing hook through.
-    counts = {"src/backup/volume_job.py": 29, "src/backup/export_summary.py": 1, "src/api/backup_v2.py": 10, "src/ingest/import_job.py": 8,
-              "src/backup/folder_backup.py": 18}  # R712: a large-data restore refused while a backup export runs
+    counts = {"src/backup/volume_job.py": 30, "src/backup/export_summary.py": 1, "src/api/backup_v2.py": 11, "src/ingest/import_job.py": 8,
+              "src/backup/folder_backup.py": 19}  # R712: a large-data restore refused while a backup export runs
     for path, expected in counts.items():
         assert seen.get(path, 0) == expected, f"the scan found {seen.get(path, 0)} hooks in {path}, expected {expected}"
 
@@ -862,6 +863,7 @@ def test_the_net_is_on_the_header_of_every_start_and_on_the_legacy_restore():
     legacy = ast.parse((ROOT / "src/api/backup_v2.py").read_text(encoding="utf-8"))
     fn = next(f for f in ast.walk(legacy) if isinstance(f, ast.FunctionDef) and f.name == "restore_legacy_path")
     assert [ast.unparse(d) for d in fn.decorator_list] == [
+        "_one_restore_at_a_time",  # row 619 (R907): outside the net, so a refusal is recorded as "restore-running", never "not-a-file"
         "storage_events.run_refusals_net('import', via='single-file', refused_as=((HTTPException, 'not-a-file'),))",
         "restore_marker.marked",  # R712: inside the net, so a refusal it raises is still recorded
     ]

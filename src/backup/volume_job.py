@@ -255,6 +255,18 @@ class _Failure(NamedTuple):
     served: str
 
 
+def _released_after(work: Callable[..., None], claimed: Any) -> Callable[..., None]:
+    """``work`` that gives back the restore claim (row 619) when it ends, whichever way it ends."""
+
+    def run(*args: Any, **kwargs: Any) -> None:
+        try:
+            work(*args, **kwargs)
+        finally:
+            claimed.release()
+
+    return run
+
+
 class VolumeBackupManager:
     """ONE volume backup OR restore at a time — you don't run two giant crypto+IO jobs
     concurrently. The destination directory is the durable artifact; a cancelled backup's
@@ -311,7 +323,7 @@ class VolumeBackupManager:
             self._thread.join(timeout=5)  # instant once the work is done; a safety cap
             self._thread = None
 
-    def _start_worker(self, thread: threading.Thread) -> None:
+    def _start_worker(self, thread: threading.Thread, claimed: Any = None) -> None:
         """Start the worker a start has just set the job to ``running`` for. Call under ``self._lock``.
 
         ``Thread.start()`` raises ``RuntimeError("can't start new thread")`` when the process or the machine is out of threads, and then
@@ -326,6 +338,8 @@ class VolumeBackupManager:
         try:
             thread.start()
         except Exception as exc:
+            if claimed is not None:
+                claimed.release()  # row 619: no worker will give the restore claim back
             self._thread = None
             self._state = "error"
             self._error = f"{type(exc).__name__}: could not start the worker thread"
@@ -656,6 +670,22 @@ class VolumeBackupManager:
             srcp = Path(src)
             if not srcp.is_dir():
                 raise ValueError(f"{srcp} is not a folder to restore from.")
+            # Row 619: the worker's arguments that can raise are built BEFORE the claim, so nothing between it and
+            # ``_start_worker`` can leave it held.
+            working = Path(working_copy) if working_copy is not None else None
+            merged_digests = frozenset(already_merged_digests or ())
+            # Row 619 (R907): one restore at a time per data folder, across processes; the import queue's own items run under
+            # the queue's claim. Taken after every check that can refuse and before the job reads as running; the worker gives
+            # it back when it ends, and ``_start_worker`` does when no worker starts.
+            from src.backup import restore_claim
+
+            try:
+                claimed: restore_claim.Claim | None = restore_claim.claim("volume-set")
+            except restore_claim.RestoreBusy:
+                claimed = None  # a fresh refusal is raised below: nothing caught here is raised again as it is
+            if claimed is None:
+                storage_events.run_refused("import", "restore-running", via="volume-set")
+                raise restore_claim.RestoreBusy()
             # Re-merge an artifact this corpus has already merged. Additive and
             # off by default: the skip exists because the redundant work is
             # expensive, not because re-merging is unsafe -- the merge is
@@ -673,16 +703,16 @@ class VolumeBackupManager:
                 "phase_index": _RESTORE_MANAGER_PHASES.index("verifying") + 1,
             }
             self._thread = threading.Thread(
-                target=self._run_restore,
+                target=_released_after(self._run_restore, claimed),
                 args=(srcp, passphrase, allow_unverified, corpus_passphrase, _restore_fn),
                 kwargs={
-                    "working_copy": Path(working_copy) if working_copy is not None else None,
+                    "working_copy": working,
                     "hold_after_merge": bool(hold_after_merge),
                     # R7a: False when another item of the same group will merge
                     # after this one, so this activation is an intermediate
                     # checkpoint and may take the scoped file check.
                     "final_activation": bool(final_activation),
-                    "already_merged_digests": frozenset(already_merged_digests or ()),
+                    "already_merged_digests": merged_digests,
                     # The Q701-note per-import answer. None = "this import did not
                     # choose", which run_restore resolves to the operator's stored
                     # first-launch answer -- so a caller that sends nothing keeps
@@ -697,7 +727,7 @@ class VolumeBackupManager:
                 daemon=True,
                 name="volume-restore",
             )
-            self._start_worker(self._thread)
+            self._start_worker(self._thread, claimed)
             return self.status()
 
     @restore_marker.marked  # R712: an export refuses to start or resume while this runs
