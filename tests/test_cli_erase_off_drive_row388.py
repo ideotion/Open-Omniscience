@@ -105,7 +105,8 @@ def test_what_is_outside_the_drive_is_erased_and_the_drive_is_untouched(tmp_path
         assert p.read_bytes() == b, "nothing at the drive's path is touched"
     assert _tree(data) == before, "nothing at the drive's path is made, changed or removed"
     # No other program holds a store, and this process has no pool of its own: the erase checked, so it says nothing about one.
-    assert _panic_precheck.HELD not in out and _panic_precheck.UNKNOWN not in out
+    # Windows has no probe for another program's hold (R805): it says it could not check, never that none held it (row 593)
+    assert _panic_precheck.HELD not in out and (_panic_precheck.UNKNOWN in out) is (os.name == "nt")
     # The store DATABASE_URL names is plaintext: its pages may outlive the delete, and that is said (second security read; R815).
     assert crypto_erase._PLAINTEXT_SENTENCE in out
 

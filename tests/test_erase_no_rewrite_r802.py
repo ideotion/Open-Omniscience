@@ -783,7 +783,8 @@ def test_sqlite_target_drops_the_slash_before_a_windows_drive_letter_only_there(
     there."""
     from tests.os_scope import scope_os
 
-    assert paths.sqlite_target("file:///C:/x.db") == "/C:/x.db"  # POSIX (and the real os here): a path like any other
+    if os.name != "nt":
+        assert paths.sqlite_target("file:///C:/x.db") == "/C:/x.db"  # POSIX: a path like any other
     scope_os(monkeypatch, paths, name="nt")
     assert paths.sqlite_target("file:///C:/x.db?mode=rwc") == "C:/x.db"
     assert paths.sqlite_target("file://localhost/c:/a%20b.db") == "c:/a b.db"
