@@ -2070,6 +2070,11 @@ class ImportQueueManager:
             "refused_targets": dict(p.get("refused_targets") or {}),
             "refused_dest_links": p.get("refused_dest_links", 0),
             "refused_layout": p.get("refused_layout", 0),
+            # Row 607: model-cache files left out for their format (fixed reason codes, names inside the category).
+            "refused_format_total": p.get("refused_format_total", 0),
+            "refused_format": list(p.get("refused_format") or []),
+            # Row 615: model weight files placed, whose contents were checked for format only.
+            "hf_weights_restored": p.get("hf_weights_restored", 0),
             "incomplete": bool(p.get("incomplete")) or part_way,
             # R778: members that could not be read, with a fixed reason code each; the restore went on.
             "unread_total": p.get("unread_total", 0),

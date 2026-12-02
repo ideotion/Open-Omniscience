@@ -72,3 +72,25 @@ def test_both_result_views_say_it_and_every_language_has_the_words():
     for loc in sorted((ROOT / "src/static/locales").glob("*.json")):
         text = json.loads(loc.read_text(encoding="utf-8")).get(_LABEL)
         assert text and "safetensors" in text and "GGUF" in text, loc.name
+
+
+def test_the_import_queue_carries_the_count_and_the_format_refusals_to_the_page(monkeypatch):
+    """The folder line is drawn from the queue's summary: a field the queue drops never reaches the page. Row 607's
+    format refusals were dropped there too, so their "Restore incomplete" line could never show."""
+    from src.backup import folder_backup as fb
+    from src.backup import import_queue as iq
+
+    refused = [{"category": "hf_models", "rel": "x/tokenizer.model", "why": "pickle"}]
+
+    class _Mgr:
+        def start(self, *a, **k): pass
+        def status(self): return {"state": "done", "progress": {"hf_weights_restored": 3, "refused_format_total": 1,
+                                                                 "refused_format": refused, "incomplete": True}}
+        def cancel(self): pass
+
+    monkeypatch.setattr(fb, "get_folder_manager", lambda: _Mgr())
+    q = object.__new__(iq.ImportQueueManager)
+    q._await = lambda status, cancel: status()  # an instance attribute: the class is untouched
+    out = iq.ImportQueueManager._run_blobs(q, {"path": "/x", "categories": ["hf_models"]})
+    assert out["hf_weights_restored"] == 3
+    assert out["refused_format_total"] == 1 and out["refused_format"] == refused
