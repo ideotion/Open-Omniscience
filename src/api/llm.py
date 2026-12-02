@@ -2513,6 +2513,11 @@ def synthesize_articles(
         _segs = _segsearch.active()
         if _segs is not None:
             total_exact, segments_not_covered = False, len(_segs.segments)
+        else:
+            from src.analytics.corpus_files import segments_closed_with_files
+
+            if segments_closed_with_files():  # row 409: the set is closed while files exist; how many is not known here
+                total_exact, segments_not_covered = False, 1
         if len(ids) > _SYNTHESIS_MAX_ARTICLES:
             ids, truncated = ids[:_SYNTHESIS_MAX_ARTICLES], True
         articles = db.query(Article).filter(Article.id.in_(ids)).all()

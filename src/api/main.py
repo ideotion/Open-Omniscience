@@ -3093,6 +3093,9 @@ def search_articles(  # plain def -> Starlette threadpool (S2.5): the synchronou
     )
     seg_coverage: dict = {}  # R826 stage 4c: filled only when a text search ran over corpus segment files
     capped: dict = {}  # R864: filled when more articles match than the search ranks
+    from src.analytics import corpus_files as _cf
+
+    seg_before = _cf.snapshot()  # row 409: read before the search looks the segment set up
     articles, total = _query_articles(
         db,
         query=query,
@@ -3127,11 +3130,14 @@ def search_articles(  # plain def -> Starlette threadpool (S2.5): the synchronou
     # Row 557: a corpus file this search could not read (or does not reach yet) leaves its matches out of the total, so the
     # total is a lower bound then too, exactly as at the cap. ``segments_unread`` counts the files that could not be read.
     seg_unread = _segments_unread(seg_coverage)
+    # Row 409: no segment set was open for this read while segment files exist (closed for a restore or an encrypt, not yet
+    # opened again, or an unread registry): their matches are left out, so the total is a lower bound too.
+    seg_closed = not seg_coverage and _cf.read_missed_segments(seg_before)
     payload = {
         "total": total,
         # R864 (1), row 508: never shown as exact unless it is. At the cap the total counts the most
         # relevant matches only, a lower bound ("At least N results"); ``candidate_cap`` names the cap.
-        "total_exact": not capped and _coverage_complete(seg_coverage),
+        "total_exact": not capped and _coverage_complete(seg_coverage) and not seg_closed,
         "limit": limit,
         "offset": offset,
         "results": results,
@@ -3150,6 +3156,9 @@ def search_articles(  # plain def -> Starlette threadpool (S2.5): the synchronou
         # says "Searched N of M segments" only when N < M.
         payload["segments"] = seg_coverage
         payload["segments_unread"] = seg_unread
+    elif seg_closed:
+        # How many files is not known while the set is closed: at least one. No ``segments`` block: there is no coverage.
+        payload["segments_unread"] = 1
     # Q605 = b: "did you mean", OFFERED beside the literal results -- the query above ran
     # exactly as typed, and this block only names a query the reader may click. Absent
     # when every word is a known keyword or the table has never been built.
@@ -3292,6 +3301,10 @@ def count_articles(  # plain def -> threadpool, as the search it completes
         cap=-1 if literal_cap else None,
     )
     seconds = _search_count_deadline_s()
+    from src.analytics import corpus_files as _cf
+
+    seg_cov: dict = {}  # row 409: filled when the count read the segment set
+    seg_before: tuple[int, bool] | None = None
     try:
         raw = db.connection().connection.dbapi_connection
     except Exception:  # noqa: BLE001 - no raw connection (a test stub): the count runs, it just cannot be superseded
@@ -3311,10 +3324,11 @@ def count_articles(  # plain def -> threadpool, as the search it completes
         watch.start()
         started = True
         with statement_deadline(db, seconds=seconds):
+            seg_before = _cf.snapshot()  # row 409: read before the count looks the segment set up
             _rows, total = _query_articles(
                 db, query=query, source=source, start_date=start_date, end_date=end_date, language=language,
                 tags=tags, limit=1, offset=0, provenance=provenance, source_type=source_type,
-                expand=expander, adv=adv, count_all=True, count_cancel=cancel,
+                expand=expander, adv=adv, count_all=True, count_cancel=cancel, coverage=seg_cov,
             )
     except MemoryShort:
         return {"total": None, "total_exact": False, "reason": "memory"}
@@ -3343,6 +3357,9 @@ def count_articles(  # plain def -> threadpool, as the search it completes
     if superseded:
         db.rollback()  # the interrupted read's transaction; nothing was written
         return {"total": None, "total_exact": False, "reason": "superseded"}
+    if not seg_cov and seg_before is not None and _cf.read_missed_segments(seg_before):
+        # Row 409: no segment set was open for this count while segment files exist: not every file was counted.
+        return {"total": None, "total_exact": False, "reason": "segments"}
     return {"total": total, "total_exact": True}
 
 

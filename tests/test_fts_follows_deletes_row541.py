@@ -205,9 +205,11 @@ _ROOT = Path(__file__).resolve().parent.parent / "src"
 #: test above that the index follows it, then its line here.
 _ARTICLE_DELETERS = {
     ("src/database/source_manager.py", "session.delete(source)"),  # SourceManager.delete_source (ORM cascade)
-    ("src/database/segment_delete.py", "session.delete(source)"),  # the shared step of a segment-wide source delete
+    # the shared step of a segment-wide source delete; and row 409 (5)'s empty-source delete (the attach undo's created
+    # sources), which deletes no article: a source holding one in any file is kept, and a delete whose cascade would take
+    # one is rolled back (tests/test_segment_empty_source_delete_409.py)
+    ("src/database/segment_delete.py", "session.delete(source)"),
     ("src/database/segment_delete.py", "DELETE FROM articles"),  # each segment's own step
-    ("src/api/ingestion.py", "db.delete(src)"),  # an empty import bucket (checked to hold no article first)
     ("src/ingest/email.py", "delete(Article)"),  # the live newsletter removal
     ("src/backup/artifact.py", "DELETE FROM"),  # the snapshot copy's newsletter filter (every article_id table)
 }

@@ -1591,6 +1591,19 @@ def segments_closed() -> bool:
     return closed or _FILES_LOCK.locked()
 
 
+def segment_files_present() -> bool:
+    """Row 409: is a ``seg-<n>.db`` file in the corpus folder? One directory listing, never memoised (a restore or an erase
+    changes these files). No folder: False (no segment file was ever made here). A folder that cannot be listed: True
+    (segments may be there, so a read without them is never called exact)."""
+    try:
+        with os.scandir(corpus_folder()) as it:
+            return any(SEGMENT_NAME_RE.match(e.name) for e in it)
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True
+
+
 def current_set() -> SegmentSet | None:
     """The live set, or None (no segment registered, nothing started, or the registry unread)."""
     with _CURRENT_LOCK:
