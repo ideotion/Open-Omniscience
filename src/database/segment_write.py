@@ -495,6 +495,10 @@ _CLAIM_SUFFIX = ".claim"
 #: How long a claim file that cannot be read still holds every reservation: ``corpus_lease``'s figure for a lease (10 s).
 _UNREADABLE_CLAIM_S = 10.0
 #: True between a load's claim and its reservation's commit (changed only under :data:`_REGISTRY_LOCK`).
+#: The waits between tries of a claim file's write when it fails with ``PermissionError`` (Windows refuses a replace or a
+#: removal while another process has the file open, as another process's settle does in :func:`_read_claim`): five tries,
+#: 0.37 s of waiting at most.
+_CLAIM_RETRY_WAITS_S: tuple[float, ...] = (0.02, 0.05, 0.1, 0.2)
 _RESERVING: list[bool] = [False]
 
 
@@ -520,7 +524,7 @@ def _write_claim() -> None:
 
     path = _claims_folder() / f"segment-load.{_CLAIM_PROCESS}{_CLAIM_SUFFIX}"
     if not _BULK_LOADING and not _STARTING and not _RESERVING[0]:
-        path.unlink(missing_ok=True)
+        _retrying(path.unlink, missing_ok=True)
         return
     owner = process_owner.owner_record()
     if not owner:  # psutil failed: a claim nobody can ever judge dead would hold every settle until it is deleted by hand
@@ -528,7 +532,18 @@ def _write_claim() -> None:
     path.parent.mkdir(mode=0o700, exist_ok=True)
     record = {**owner, "process": _CLAIM_PROCESS, "seg_nos": sorted(_BULK_LOADING | _STARTING),
               "reserving": _RESERVING[0]}
-    atomic_replace(path, json.dumps(record), fsync=True)
+    _retrying(atomic_replace, path, json.dumps(record), fsync=True)
+
+
+def _retrying(fn: Any, *args: Any, **kwargs: Any) -> Any:
+    """``fn(*args, **kwargs)``, tried again after each wait of :data:`_CLAIM_RETRY_WAITS_S` while it raises
+    ``PermissionError``; the last try's error is raised."""
+    for wait in _CLAIM_RETRY_WAITS_S:
+        try:
+            return fn(*args, **kwargs)
+        except PermissionError:
+            time.sleep(wait)
+    return fn(*args, **kwargs)
 
 
 def _rewrite_claim() -> None:
@@ -589,8 +604,11 @@ def _warn_kept_claim(name: str) -> None:
         return
     _WARNED_CLAIMS.add(name)
     _LOG.warning(
-        "segment claim leases/%s is kept and holds its reservations: held by another server on this data folder, or left "
-        "by this computer under an earlier name: delete it only if that server is not running", name,
+        "segment claim leases/%s is kept: its owner cannot be checked from here (a server on another computer or in "
+        "another container using this data folder, another user's program, or this computer under an earlier name), so "
+        "it may still be in use. While this file exists it holds the segments it names, and if it marks a reservation in "
+        "progress it holds back the recovery of every reserved segment. Delete it only if that server is not running.",
+        name,
     )
 
 
@@ -625,7 +643,11 @@ def _start_segment(shared_con: Any, segs: list[Segment], key: str | None) -> Non
         raise
     _RESERVING[0] = False
     try:
-        _write_claim()
+        # Best effort: when this rewrite fails, the claim already on disk says ``reserving: true``, so every other
+        # process's settle leaves EVERY reserved row alone (this one included) until a later rewrite, here or in the
+        # ``finally``, or this process's end (its owner is then dead and the file is removed); this process's own settles
+        # skip it through ``_STARTING``. The row is never left unclaimed.
+        _rewrite_claim()
         create_segment(r, key=key)
         _on_shared(mark_open, shared_con, r)
     finally:

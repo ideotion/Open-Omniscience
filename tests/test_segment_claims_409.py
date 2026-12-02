@@ -181,9 +181,93 @@ def test_a_claim_from_another_host_is_kept_warned_once_and_released_when_deleted
     warned = [r for r in caplog.records if r.levelno == logging.WARNING and foreign.name in r.getMessage()]
     assert len(warned) == 1, "one warning per claim file, not one per settle"
     text = warned[0].getMessage()
-    assert "delete it only if that server is not running" in text
+    assert "Delete it only if that server is not running." in text
+    assert "may still be in use" in text, "never implies the file is certainly stale"
+    assert "holds back the recovery of every reserved segment" in text
     assert "another-host" not in text and str(data) not in text and str(owner["pid"]) not in text, "no host, path or pid"
 
     foreign.unlink()
     segment_write._settle(shared, None)
     assert _row(shared, seg_no).state == "abandoned", "once the operator deletes the file, the next settle settles the row"
+
+
+# --- the claim's writes on Windows: a replace refused while another process reads the file ----------------------------
+
+def _refusing(monkeypatch, refuse):
+    """``file_lock.atomic_replace`` raising ``PermissionError`` on the calls ``refuse(n)`` names (n counts from 1)."""
+    from src.safety import file_lock
+
+    real = file_lock.atomic_replace
+    calls = []
+
+    def replace(*a, **k):
+        calls.append(1)
+        if refuse(len(calls)):
+            raise PermissionError("the file is open in another process")
+        return real(*a, **k)
+
+    monkeypatch.setattr(file_lock, "atomic_replace", replace)
+    monkeypatch.setattr(segment_write, "_CLAIM_RETRY_WAITS_S", (0.0,) * len(segment_write._CLAIM_RETRY_WAITS_S))
+    return calls
+
+
+def test_the_retry_is_bounded_well_under_a_second():
+    waits = segment_write._CLAIM_RETRY_WAITS_S
+    assert len(waits) == 4 and sum(waits) < 0.5
+
+
+def _during_create(monkeypatch, data):
+    seen = []
+    real = segment_write.create_segment
+
+    def watching(r, *, key=None):
+        (claim,) = _claims(data)
+        seen.append((r.seg_no, json.loads(claim.read_text(encoding="utf-8"))))
+        return real(r, key=key)
+
+    monkeypatch.setattr(segment_write, "create_segment", watching)
+    return seen
+
+
+@posix_only
+def test_a_first_write_refused_once_is_retried(data, shared, monkeypatch):
+    calls = _refusing(monkeypatch, lambda n: n == 1)
+    seen = _during_create(monkeypatch, data)
+    segment_write.open_writer(shared).close()
+    ((seg_no, rec),) = seen
+    assert rec["seg_nos"] == [seg_no] and rec["reserving"] is False
+    assert len(calls) == 3, "first write: refused, then written; second write: written"
+    assert _row(shared, seg_no).state == "open" and _claims(data) == []
+
+
+def test_a_first_write_refused_every_time_reserves_nothing(data, shared, monkeypatch):
+    calls = _refusing(monkeypatch, lambda n: True)
+    with pytest.raises(PermissionError):
+        segment_write.open_writer(shared)
+    assert len(calls) == 1 + len(segment_write._CLAIM_RETRY_WAITS_S)
+    assert [s for s in sg.registry(shared) if s.seg_no >= 1] == []
+    assert _claims(data) == [] and not segment_write._RESERVING[0] and not segment_write._STARTING
+
+
+@posix_only
+def test_a_second_write_refused_once_is_retried(data, shared, monkeypatch):
+    _refusing(monkeypatch, lambda n: n == 2)
+    seen = _during_create(monkeypatch, data)
+    segment_write.open_writer(shared).close()
+    ((seg_no, rec),) = seen
+    assert rec["seg_nos"] == [seg_no] and rec["reserving"] is False
+    assert _row(shared, seg_no).state == "open" and _claims(data) == []
+
+
+@posix_only
+def test_a_second_write_refused_every_time_leaves_the_reserving_claim_and_the_start_goes_on(data, shared, monkeypatch):
+    """The claim on disk still says ``reserving: true``: every other process's settle leaves every reserved row alone,
+    this one included, so the row is never unclaimed; the start goes on and the claim is removed once it is open."""
+    _refusing(monkeypatch, lambda n: n >= 2)
+    seen = _during_create(monkeypatch, data)
+    w = segment_write.open_writer(shared)
+    w.close()
+    ((seg_no, rec),) = seen
+    assert rec["reserving"] is True, "the first write's claim covers the row"
+    assert _row(shared, seg_no).state == "open"
+    assert _claims(data) == [] and not segment_write._STARTING and not segment_write._RESERVING[0]
