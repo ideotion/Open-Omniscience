@@ -783,18 +783,19 @@ class BulkLoad:
                 self._give_up()
                 raise
             section.close()  # the file is complete and proves its identity; what follows is the shared file's registry only
-            try:
-                # Row 409 writes-on condition (3): the seal's registry steps and the end of the load are one step for every
-                # settle, reservation and rollover of this process (all under the registry lock), taken after the write
-                # section closed (R871 lock order). A crash between the two leaves a reserved row whose file proves its
-                # identity, which the next settle opens.
-                with _REGISTRY_LOCK:
+            # Row 409 writes-on condition (3): the seal's registry steps and the end of the load are one step for every
+            # settle, reservation and rollover of this process (all under the registry lock), taken after the write
+            # section closed (R871 lock order). A crash between the two leaves a reserved row whose file proves its
+            # identity: the next settle opens it, so that segment becomes the open one and the one open before is
+            # closed (the stage 3c crash-after-identity case; nothing is lost, the next writer starts a new file).
+            with _REGISTRY_LOCK:
+                try:
                     _on_shared(record_generation, self._shared, self._r.seg_no, 1)
                     _on_shared(mark_sealed, self._shared, self._r)
                     self._finish()
-            except BaseException:
-                self._give_up()
-                raise
+                except BaseException:
+                    self._give_up()  # in the same hold: no settle of this process runs between the failure and it
+                    raise
         finally:
             section.close()
             self._lock.release()
