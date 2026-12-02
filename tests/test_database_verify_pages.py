@@ -607,7 +607,8 @@ def test_the_connection_is_closed_on_every_path(rows, boom, verdict, words):
     # a damaged answer is read AGAIN on a new connection (here the opener hands out the same stand-in), each pass closing its own
     passes = 2 if verdict == VERDICT_DAMAGED else 1
     assert con.closed == passes, "a pass's connection was not closed exactly once"
-    assert con.statements == ["PRAGMA cipher_integrity_check"] * passes
+    # row 606: the database's own page count is read first, so pages after its end are not judged
+    assert con.statements == ["PRAGMA page_count", "PRAGMA cipher_integrity_check"] * passes
 
 
 def test_a_connection_that_cannot_be_opened_is_unchecked_and_nothing_is_left_open():

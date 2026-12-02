@@ -1,0 +1,2 @@
+date,area,item,status,refs,key_paths,summary
+2026-12-02,database,row 606: page checks judge only the database's own pages,shipped,PR #2552; R898,src/database/verify.py; src/database/page_auth.py; tests/test_page_check_after_end_row606.py,"cipher_integrity_check and the own-tag pass judge pages 1..PRAGMA page_count only; whole pages after the end are counted (pages_after_end), never failing nor verified; a store with appended bytes is no longer filed as damaged; affects v0.5.0"
