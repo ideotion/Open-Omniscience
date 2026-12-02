@@ -14,12 +14,20 @@ left in place, untouched and named, and the repair finishes under the next free 
 Every store here is in WAL mode through the app's own connection pragmas (``src.database.session._sqlite_pragmas``: through
 ``tests/_app_engine.py::app_sqlite_engine`` for a plaintext file, on the keyed factory connection for an encrypted one), with a
 save committed into the log by a connection that stays open, on both engine legs.
+
+Row 605: that open connection is a POSIX premise. Windows cannot remove or replace a file a connection holds open, and the repair then
+refuses by design (R741: ``writer-busy``, the finished copy and its sidecar kept for the next start), which
+``test_a_held_reader_over_a_folded_log_does_not_stop_the_repair`` proves there. So on Windows the save reaches the log the way the
+repair meets it there: from a writer that ended without closing (``_saved_by_a_writer_that_ended``), the log left holding it.
 """
 
 from __future__ import annotations
 
 import json
 import os
+import subprocess
+import sys
+from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
@@ -96,6 +104,61 @@ def _pending(live: Path, name: str):
     return con
 
 
+#: Whether a connection may stay open across the swap. Windows cannot remove or replace a file that is open (R741, row 605).
+HELD_ACROSS_THE_SWAP = os.name != "nt"
+
+_ENDED_WRITER = """
+import os, sys
+from pathlib import Path
+from tests import damaged_store_helpers as H
+key = sys.stdin.readline().rstrip("\\n") or None
+con = H.open_store(Path(sys.argv[1]), key=key)
+con.execute("INSERT INTO sources (name, domain) VALUES (?, ?)", (sys.argv[2], sys.argv[2].replace(" ", "-") + ".example.org"))
+con.commit()
+os._exit(0)  # no close: SQLite folds a log in at the last close, so a writer that ended without one leaves the save in the log
+"""
+
+
+def _saved_by_a_writer_that_ended(live: Path, name: str, encrypted: bool) -> None:
+    """A save committed into the log by a writer process that ended without closing (a crash), so nothing holds the file and the save
+    is still in the log, not in the file. The key goes by stdin, never by argv."""
+    root = Path(__file__).resolve().parent.parent
+    done = subprocess.run(
+        [sys.executable, "-c", _ENDED_WRITER, str(live), name],
+        input=(H.KEY if encrypted else "") + "\n",
+        cwd=root,
+        env={**os.environ, "PYTHONPATH": str(root)},
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=300,
+        check=False,
+    )
+    assert done.returncode == 0, done.stderr[-2000:]
+    assert Path(str(live) + "-wal").stat().st_size > 0, "the premise failed: the save is not in the log"
+
+
+@contextmanager
+def _saved_in_the_log(live: Path, name: str, encrypted: bool):
+    """A save in the log while the repair runs: held by a request's open connection where the OS lets the swap go on under it, else
+    left by a writer that ended without closing (Windows, where an open connection refuses the swap by design: R741)."""
+    if not HELD_ACROSS_THE_SWAP:
+        _saved_by_a_writer_that_ended(live, name, encrypted)
+        yield
+        return
+    holder = _pending(live, name)
+    try:
+        yield
+    finally:
+        holder.close()
+
+
+def _link_target(link: Path) -> str:
+    """Where a symbolic link points, as it was made. Windows gives it back with the extended-length prefix ``\\\\?\\``."""
+    target = os.readlink(link)
+    return target[4:] if target.startswith("\\\\?\\") else target
+
+
 def _damaged_names(folder: Path) -> list[str]:
     return sorted(p.name for p in folder.glob("live.damaged-*"))
 
@@ -117,11 +180,8 @@ def _finishes(live: Path, folder: Path, saved: str) -> dict:
 @pytest.mark.parametrize("encrypted", LEGS)
 def test_a_whole_repair_names_the_main_file_alone_and_keeps_every_save(tmp_path, monkeypatch, request, encrypted):
     live = _wal_live(tmp_path, monkeypatch, request, encrypted)
-    holder = _pending(live, "pending in the log")
-    try:
+    with _saved_in_the_log(live, "pending in the log", encrypted):
         report = repair.run(repair.plan())
-    finally:
-        holder.close()
     assert report["outcome"] == "repaired"
     assert _count_named(live, "pending in the log") == 1
     names = _damaged_names(tmp_path)
@@ -136,13 +196,9 @@ def test_a_cut_at_the_replace_resumes_to_completion_at_the_next_start(tmp_path, 
     from src.backup import merge
 
     live = _wal_live(tmp_path, monkeypatch, request, encrypted)
-    holder = _pending(live, "pending at the cut")
     real = _cut_before_the_replace(monkeypatch)
-    try:
-        with pytest.raises(OSError):
-            repair.run(repair.plan())
-    finally:
-        holder.close()
+    with _saved_in_the_log(live, "pending at the cut", encrypted), pytest.raises(OSError):
+        repair.run(repair.plan())
     assert _count_named(live, "pending at the cut") == 1, "the cut lost the save"
     assert not list(tmp_path.glob("live.damaged-*-wal")) and not list(tmp_path.glob("live.damaged-*-shm"))
     monkeypatch.setattr(merge, "_replace_live_corpus", real)
@@ -218,13 +274,9 @@ def test_an_empty_log_name_beside_a_resumed_copy_is_removed_and_the_swap_finishe
     from src.backup import merge
 
     live = _wal_live(tmp_path, monkeypatch, request, encrypted)
-    holder = _pending(live, "pending at the cut")
     real = _cut_before_the_replace(monkeypatch)
-    try:
-        with pytest.raises(OSError):
-            repair.run(repair.plan())
-    finally:
-        holder.close()
+    with _saved_in_the_log(live, "pending at the cut", encrypted), pytest.raises(OSError):
+        repair.run(repair.plan())
     (damaged,) = [tmp_path / n for n in _damaged_names(tmp_path)]
     Path(str(damaged) + "-wal").write_bytes(b"")  # the name the earlier code made of the live log
     monkeypatch.setattr(merge, "_replace_live_corpus", real)
@@ -237,13 +289,9 @@ def _cut_at_the_replace_with_a_save(tmp_path, monkeypatch, request, encrypted, s
     from src.backup import merge
 
     live = _wal_live(tmp_path, monkeypatch, request, encrypted)
-    holder = _pending(live, saved)
     real = _cut_before_the_replace(monkeypatch)
-    try:
-        with pytest.raises(OSError):
-            repair.run(repair.plan())
-    finally:
-        holder.close()
+    with _saved_in_the_log(live, saved, encrypted), pytest.raises(OSError):
+        repair.run(repair.plan())
     monkeypatch.setattr(merge, "_replace_live_corpus", real)
     (damaged,) = [tmp_path / n for n in _damaged_names(tmp_path)]
     return live, damaged
@@ -280,7 +328,7 @@ def test_a_file_under_the_damaged_log_name_is_left_in_place_and_the_repair_finis
     if what == "frames":
         assert log.read_bytes() == frames and not log.is_symlink()
     else:
-        assert log.is_symlink() and os.readlink(log) == str(other) and other.read_bytes() == b""
+        assert log.is_symlink() and _link_target(log) == str(other) and other.read_bytes() == b""
     assert not list(tmp_path.glob("live.salvage-*")), "the copy or its sidecar outlived the finished swap"
     notes = _repaired_frames(request)
     assert all(n["frame"] != damage.FRAME_REPAIR_FAILED for n in notes), notes
@@ -325,7 +373,7 @@ def test_the_free_name_search_is_bounded_and_claims_by_the_link(tmp_path, monkey
     assert refusal.value.code == "damaged-name-taken" and log.name in str(refusal.value)
     assert H.sha(live) == before and decoy.read_bytes() == b"decoy"
     taken = sorted(p.name for p in tmp_path.glob("live.damaged-*") if p.is_symlink())
-    assert len(taken) == 3 and all(os.readlink(tmp_path / n) == str(decoy) for n in taken), "a link was followed or overwritten"
+    assert len(taken) == 3 and all(_link_target(tmp_path / n) == str(decoy) for n in taken), "a link was followed or overwritten"
     (sidecar,) = tmp_path.glob("live.salvage-*.db.json")
     doc = json.loads(sidecar.read_text(encoding="utf-8"))
     assert doc["damaged"] == damaged.name and "name_left_in_place" not in doc, "the next start names the file that blocked this one"
@@ -477,17 +525,36 @@ def test_the_old_shape_a_log_name_linked_to_the_live_log_never_loses_a_frame(tmp
 
 @pytest.mark.parametrize("encrypted", LEGS)
 def test_a_held_reader_over_a_folded_log_does_not_stop_the_repair(tmp_path, monkeypatch, request, encrypted):
-    """A reader keeps the log from being truncated, not from being folded: every frame is in the file, nothing is lost."""
+    """A reader keeps the log from being truncated, not from being folded: every frame is in the file, nothing is lost. On Windows the
+    open connections refuse the swap instead (R741): nothing is switched, the finished copy and its sidecar stay, and the next start,
+    once they are closed, finishes it with the save."""
     live = _wal_live(tmp_path, monkeypatch, request, encrypted)
     holder = _pending(live, "folded under a reader")
     reader = H.open_store(live)
     try:
         reader.execute("BEGIN")
         reader.execute("SELECT count(*) FROM sources").fetchone()  # its snapshot includes every frame there is
-        report = repair.run(repair.plan())
+        if not HELD_ACROSS_THE_SWAP:
+            with pytest.raises(repair.Declined) as refusal:
+                repair.run(repair.plan())
+            assert refusal.value.code == "writer-busy"
+            assert len(list(tmp_path.glob("live.salvage-*.db"))) == 1 and list(tmp_path.glob("live.salvage-*.db.json"))
+        else:
+            report = repair.run(repair.plan())
     finally:
         reader.close()
         holder.close()
+    if not HELD_ACROSS_THE_SWAP:
+        # The next start, both closed. The log the reader kept from being truncated is removed at the last close, so the file may no
+        # longer be the one the sidecar recorded: the copy is then made again rather than resumed. Either way the repair finishes with
+        # the save, and only its own damaged name is left.
+        work = repair.plan()
+        assert work is not None and work["kind"] in ("resume", "repair"), work
+        report = repair.run(work)
+        assert report["outcome"] == "repaired" and _count_named(live, "folded under a reader") == 1
+        assert _damaged_names(tmp_path) == [report["kept_file"]]
+        assert not list(tmp_path.glob("live.salvage-*")), "the copy or its sidecar outlived the finished swap"
+        return
     assert report["outcome"] == "repaired" and _count_named(live, "folded under a reader") == 1
     assert _damaged_names(tmp_path) == [report["kept_file"]]
 

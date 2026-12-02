@@ -616,7 +616,8 @@ def keep(p, kind):
         if not stat.S_ISREG(lstat_at(p).st_mode): held_stat["seen"] -= 1; return
     except ParentLink: held_stat["seen"] -= 1; return   # row 520: never reached through a link; overwrite() counts it
     except OSError: pass
-    try: fd = open_at(p, os.O_RDWR | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOCTTY", 0))
+    try: fd = open_at(p, os.O_RDWR | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOCTTY", 0)
+                      | getattr(os, "O_BINARY", 0))
     except ParentLink: held_stat["seen"] -= 1; return
     except FileNotFoundError: return
     except OSError: held_stat["missed"] += 1; return
@@ -958,7 +959,9 @@ elif wd and os.path.isdir(wd):
                 for i in range(passes):
                     fp = os.path.join(sd, "scrub_%d.bin" % i)
                     try:
-                        fd = open_at(fp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0))
+                        # row 596: binary like every descriptor here (fdopen 'wb' is binary anyway; a raw os.write would turn LF into CR LF)
+                        fd = open_at(fp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
+                                     | getattr(os, "O_BINARY", 0))
                         with os.fdopen(fd, "wb", buffering=0) as f:
                             while True:
                                 try: n = min(CHUNK, shutil.disk_usage(sd).free - RESERVE)

@@ -295,9 +295,14 @@ def member_path(staging: Path, name: str) -> Path | None:
 
 def member_segment_is_safe(seg: str) -> bool:
     """False for a path segment Windows reads as a drive or a root ("C:", "C:x", "\\server"): ANY segment, not only the first, since a
-    drive-relative segment after the first one still moves a join onto that drive. A ":" elsewhere ("ab:c") is a plain name; NUL never is."""
+    drive-relative segment after the first one still moves a join onto that drive. NUL never is safe. On Windows, also false for every
+    segment Windows reads as something other than its plain name (row 601, :mod:`src.backup.windows_names`): a ":" anywhere ("b:s"
+    writes the stream "s" of file "b"), a reserved device name ("NUL", "con.txt"), a trailing dot or space, a character no Windows
+    name holds. Elsewhere those are plain names."""
+    from src.backup.windows_names import segment_unsafe_here
+
     w = PureWindowsPath(seg)
-    return "\0" not in seg and not w.drive and not w.root
+    return "\0" not in seg and not w.drive and not w.root and not segment_unsafe_here(seg)
 
 
 def key_passphrases_for(corpus_passphrase: str | None, backup_passphrase: str | None) -> tuple[str, ...]:
@@ -1077,6 +1082,8 @@ def _safe_extract(zf: zipfile.ZipFile, staging: Path) -> None:
     So each member and each level of its path is charged ``_ENTRY_OVERHEAD`` too, and the member
     count and path depth are capped. Together these keep a crafted or damaged backup from filling
     the data disk the live store writes to."""
+    from src.backup.windows_names import name_unsafe_here
+
     root = staging.resolve()
     infos = zf.infolist()
     if len(infos) > _MAX_MEMBERS:
@@ -1089,7 +1096,9 @@ def _safe_extract(zf: zipfile.ZipFile, staging: Path) -> None:
         if len(parts) > _MAX_DEPTH:
             raise ArtifactError(f"member path in artifact is {len(parts)} levels deep, more than any backup carries")
         needed += max(0, info.file_size) + _ENTRY_OVERHEAD * len(parts)
-        if Path(name).is_absolute() or ".." in parts:
+        if Path(name).is_absolute() or ".." in parts or name_unsafe_here(name):
+            # row 601: on Windows a ":" in ANY segment ("a/b:stream") writes an alternate data stream, a device name opens the
+            # device, a trailing dot or space lands on another name; resolve() and the containment check below see none of it
             raise ArtifactError(f"unsafe member path in artifact: {name!r}")
         target = (staging / name).resolve()
         # Containment must be checked with ``is_relative_to``, never a string prefix

@@ -1035,7 +1035,8 @@ def _open_and_unlink_plain_at(db: Path, pin: tuple[int, int, int, int, str] | st
             name = db.name + suffix
             kind = "head" if suffix == "" else ("shm" if suffix == "-shm" else "whole")
             try:
-                fd = os.open(name, os.O_RDWR | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOCTTY", 0),
+                fd = os.open(name, os.O_RDWR | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOCTTY", 0)
+                             | getattr(os, "O_BINARY", 0),
                              dir_fd=dfd)
             except FileNotFoundError:
                 if suffix == "":
@@ -1513,7 +1514,8 @@ def _hold(path: Path, *, whole: bool, generation: int = 0, kind: str | None = No
     if os.name != "posix":
         return False
     try:
-        fd = os.open(path, os.O_RDWR | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOCTTY", 0))
+        fd = os.open(path, os.O_RDWR | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOCTTY", 0)
+                     | getattr(os, "O_BINARY", 0))
     except FileNotFoundError:
         return None
     except OSError:
@@ -2507,7 +2509,8 @@ def _corpus_open(base: Path, generation: int, named_by: list[bytes] | None = Non
             out["left"] += 1  # a link, a device, a FIFO at a segment's name: never opened (security reads, row 402), never written
             continue
         try:
-            fd = os.open(name, os.O_RDWR | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOCTTY", 0),
+            fd = os.open(name, os.O_RDWR | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOCTTY", 0)
+                             | getattr(os, "O_BINARY", 0),
                          dir_fd=dfd)
         except FileNotFoundError:
             continue
@@ -2610,7 +2613,8 @@ def _leftover_open(out: dict, dfd: int, generation: int, names: list[str], named
             out["left"] += 1  # a link, a device, a FIFO at a leftover's name: never opened, never written
             continue
         try:
-            fd = os.open(name, os.O_RDWR | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOCTTY", 0),
+            fd = os.open(name, os.O_RDWR | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOCTTY", 0)
+                             | getattr(os, "O_BINARY", 0),
                          dir_fd=dfd)
         except FileNotFoundError:
             continue
@@ -2702,7 +2706,8 @@ def _recovery_open(out: dict, dfd: int, generation: int, named: set[str] | None)
             out["left"] += 1  # a link, a device, a FIFO at a copy's name: never opened, never written
             continue
         try:
-            fd = os.open(name, os.O_RDWR | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOCTTY", 0),
+            fd = os.open(name, os.O_RDWR | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOCTTY", 0)
+                             | getattr(os, "O_BINARY", 0),
                          dir_fd=rfd)
         except FileNotFoundError:
             continue
@@ -3794,6 +3799,23 @@ def finish_holder_check(report: dict, generation: int) -> str:
     return state
 
 
+def _head_at_verdict(path: Path, pin: tuple) -> str | None:
+    """Row 600 (R892): the kind of the first 16 bytes of the very file pinned (``"sqlite"`` or ``"other"``), read now, at the
+    encrypted verdict, through :func:`src.database.connect.store_reader` (a read that never drops this process's locks: R789; on
+    Windows a private handle closed at once). None when the bytes cannot be read, are short, or the descriptor is not on the pinned
+    (device, inode). Never raises."""
+    try:
+        from src.database.connect import read_at, store_reader
+
+        with store_reader(path) as fd:
+            st = os.fstat(fd)
+            if (st.st_dev, st.st_ino) != tuple(pin[:2]):
+                return None
+            return _header_kind(read_at(fd, len(_SQLITE_MAGIC), 0))
+    except Exception:  # noqa: BLE001 - an unread head is "not established", never "encrypted"
+        return None
+
+
 def _keyed_evidence_kept(main_db: Path | None, generation: int) -> tuple[int, int] | None:
     """The (device, inode) of the main database when this process read it under a key (:func:`opened_with_key`), asked BEFORE
     anything is opened here: the descriptor test inside it must be met by the app's own pool, never by this function's descriptor
@@ -3817,7 +3839,8 @@ def _keyed_evidence_kept(main_db: Path | None, generation: int) -> tuple[int, in
     if os.name == "nt":
         return ident if keyed else None
     try:
-        fd = os.open(real, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOCTTY", 0))
+        fd = os.open(real, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOCTTY", 0)
+                     | getattr(os, "O_BINARY", 0))
     except OSError:
         return None
     # Kept whatever it is (a regular file this process's pool may hold: closing it would drop the pool's locks); never written.
@@ -3912,7 +3935,8 @@ def _quick_crypto_erase(*, data_dir: Path | None, generation: int, missed: list[
     # R819 (1), delta security read (row 396): disposing the app's own pool forgets every keyed read, so the evidence is taken
     # first, and a descriptor is kept on that very file (with this wipe's, never closed here: R789) so its inode cannot pass to
     # another file before the pin below is read.
-    keyed_before = _keyed_evidence_kept(paths.get("main_db"), generation) if close_own_pool and not drive_absent else None
+    keyed_asked = close_own_pool and not drive_absent   # row 598: whether the answer below is the only one the verdict may use
+    keyed_before = _keyed_evidence_kept(paths.get("main_db"), generation) if keyed_asked else None
     own_open = _close_own_pool() if close_own_pool else 0  # R805 (a): after the latch, so no new connection opens on the store
     links: dict[str, set] = {"keyed": set(), "left": set(), "refused": set(), "key": set()}
     _LINK_NOTES.set(links)  # R839/R840: put back by quick_crypto_erase when the erase ends
@@ -4033,8 +4057,21 @@ def _quick_crypto_erase(*, data_dir: Path | None, generation: int, missed: list[
     # and takes the plaintext path (R815 (3)'s note, fast destruction, unlink, then the body rewrite).
     main_db: Path | None = paths["main_db"]
     main_pin = _pin_file(_real(main_db)) if main_db is not None and not (drive_absent and _under(_real(main_db), base)) else None
-    encrypted: bool | None = True if isinstance(main_pin, tuple) and (opened_with_key(main_pin[:2])
-                                                                      or keyed_before == main_pin[:2]) else None
+    # Row 598 (R891): the verdict rests only on evidence that predates the erase's own actions. Where _keyed_evidence_kept was
+    # asked, it has since kept the erase's OWN descriptor on this very file, and that descriptor would answer opened_with_key's
+    # "a descriptor is held" test: a stale keyed identity on a reused inode would then read as "encrypted" and skip the body
+    # rewrite. So its answer, taken before any descriptor of the erase's, is the only one asked; opened_with_key is asked here
+    # only when it was not: the panic wipe (its pool is disposed only after the erase) and an erase whose drive is away with the
+    # store kept elsewhere (no pool disposal). In both the erase holds nothing on the store by now, so only a descriptor that
+    # predates the erase can meet the test.
+    evidence = isinstance(main_pin, tuple) and (keyed_before == main_pin[:2] if keyed_asked else opened_with_key(main_pin[:2]))
+    # Row 600 (R892): whatever the keyed evidence says, the file's own head, read now, vetoes it: SQLite's plaintext header (a
+    # once-keyed identity reused by a plaintext store, whichever descriptor of this process happened to be open on it, or a file put
+    # in the same slot after the evidence was taken where nothing pinned it: Windows), or a head that cannot be read here, sends the
+    # store down the plaintext path, overwritten whole, and the report then says what the header shows.
+    if evidence and main_db is not None and isinstance(main_pin, tuple) and _head_at_verdict(_real(main_db), main_pin) != "other":
+        evidence = False
+    encrypted: bool | None = True if isinstance(main_pin, tuple) and evidence else None
     # 1) Destroy the salt/header page of each encrypted DB, then its sidecars. Head-only
     #    on the main file = instant even for a 100 GB corpus; the salt is what matters.
     # The lane files join this loop rather than falling through to step 6: each is an
