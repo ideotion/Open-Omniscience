@@ -609,3 +609,43 @@ def test_a_disposal_inside_the_library_swap_window_does_not_wait(monkeypatch):
     assert W.time.monotonic() - t0 < 1.0
     release.set()
     W._THREAD[0].join(5)
+
+
+def test_a_panic_latch_gets_the_running_statement_s_connection_back_within_milliseconds(monkeypatch):
+    """Plan's panic question: a panic latches the erase at its first step and disposes the pool only after its erase, and a
+    plaintext body is rewritten only when no connection of this process is still open. So the warm-up's one long statement
+    (the corpus total, seconds on a large store) must give its connection back long before that disposal: it looks at the
+    latch on every progress callback, not at the next quarter-second check."""
+    import threading
+    import time as _t
+
+    from sqlalchemy import text
+
+    from src import paths
+    from src.database import session
+
+    running, out = threading.Event(), {}
+
+    def slow_total(s):
+        running.set()
+        s.execute(text("WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < 500000000) SELECT count(*) FROM c"))
+
+    monkeypatch.setattr("src.analytics.pmi_total.corpus_article_total", slow_total)
+    monkeypatch.setattr(W, "STEPS", (("corpus-total", W._corpus_total),))
+    base = session.engine.pool.checkedout()
+
+    def body():
+        out["rec"] = W.run_warmup(W._Run(requests=lambda: 0, writers=lambda: False, stopping=lambda: None, quiet_s=0.0))
+        out["t"] = _t.monotonic()
+
+    th = threading.Thread(target=body)
+    th.start()
+    assert running.wait(10)
+    _t.sleep(0.4)  # well inside the statement, past a quarter-second look
+    t0 = _t.monotonic()
+    monkeypatch.setattr(paths, "_ERASED", ("/erased",))  # the panic's first step
+    th.join(10)
+    gave_back_s = out["t"] - t0
+    assert out["rec"]["stopped_by"] == "erase"
+    assert session.engine.pool.checkedout() == base  # given back (and invalidated), not still checked out
+    assert gave_back_s < 0.02, gave_back_s  # measured 0.6 to 0.8 ms (about 100 ms at the old quarter-second look)

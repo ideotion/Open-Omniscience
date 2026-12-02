@@ -391,7 +391,18 @@ def _corpus_total(run: _Run) -> None:
         last = [time.monotonic()]
         why: list[type[Exception] | None] = [None]
 
+        from src import paths
+        from src.jobs.background import stop_all_count
+
+        stop0 = run._stop0
+
         def _progress() -> int:
+            # A panic or an erase latches, and a shutdown counts its stop-all, at its very first step and disposes the pool only
+            # after its erase: checked on EVERY callback (flag reads, no lock), so this statement gives its connection back
+            # within about a millisecond, long before that disposal, instead of at the next quarter-second look.
+            if _STOP.is_set() or paths._ERASED or stop_all_count() != stop0:
+                why[0] = _Stop
+                return 1
             now = time.monotonic()
             if now - last[0] < _CHECK_EVERY_S:
                 return 0
