@@ -786,8 +786,8 @@ class BulkLoad:
             # Row 409 writes-on condition (3): the seal's registry steps and the end of the load are one step for every
             # settle, reservation and rollover of this process (all under the registry lock), taken after the write
             # section closed (R871 lock order). A crash between the two leaves a reserved row whose file proves its
-            # identity: the next settle opens it, so that segment becomes the open one and the one open before is
-            # closed (the stage 3c crash-after-identity case; nothing is lost, the next writer starts a new file).
+            # identity: the next settle opens it as the open segment (the newest) and closes the one open before, and the
+            # next writer writes into it (the stage 3c crash-after-identity case; nothing is lost).
             with _REGISTRY_LOCK:
                 try:
                     _on_shared(record_generation, self._shared, self._r.seg_no, 1)
