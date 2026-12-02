@@ -10,11 +10,13 @@ import contextlib
 import os
 import sqlite3
 import zlib
+from pathlib import Path
 
 import pytest
 
 from src.database import connect
 from src.safety import crypto_erase
+from tests.os_scope import scope_os
 
 MARKER = b"SECRET-PLAINTEXT-MARKER-617"
 
@@ -56,14 +58,21 @@ class _Stop(BaseException):
 
 def _first_erase_stopped_before_the_unlink(data, main, monkeypatch):
     real_unlink = os.unlink
+    real_path_unlink = Path.unlink
 
     def unlink(path, *a, **k):
         if os.fspath(path) in (main.name, os.fspath(main)):
             raise _Stop
         return real_unlink(path, *a, **k)
 
+    def path_unlink(self, *a, **k):  # the erase's by-name route (no directory descriptor, as on Windows)
+        if os.fspath(self) == os.fspath(main):
+            raise _Stop
+        return real_path_unlink(self, *a, **k)
+
     with monkeypatch.context() as m:
-        m.setattr(os, "unlink", unlink)
+        scope_os(m, crypto_erase, unlink=unlink)  # R351: only the module under test sees it, never the test runner
+        m.setattr(Path, "unlink", path_unlink)
         with pytest.raises(_Stop):
             crypto_erase.quick_crypto_erase(confirm=True, data_dir=data)
     for gen in list(crypto_erase._HELD):  # the stopped erase's kept descriptors, let go as a restart would
