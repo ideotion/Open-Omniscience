@@ -68,6 +68,14 @@ _LOG = logging.getLogger(__name__)
 # platform_support() below, added the same day this was caught).
 VLLM_VERIFIED_VERSION = "0.26.0"
 VLLM_VERIFIED_AS_OF = "2026-07-25"
+#: Row 620: the lowest Jinja2 the vLLM venv may resolve. vLLM renders a model's chat template (data in the model's own files,
+#: a restored backup's included) through Jinja's sandbox on every chat request, and the sandbox's known escapes are fixed only
+#: from here: GHSA-cpwx-vrp4-4pq7 / CVE-2025-27516 (``|attr`` reaching ``str.format``, fixed in 3.1.6) and
+#: GHSA-q2x7-8rv6-6q7h / CVE-2024-56326 (indirect ``str.format`` calls, fixed in 3.1.5). Read 2026-12-02 from osv.dev and the
+#: GitLab advisory database; nothing later than 3.1.6 was listed. Installed beside vLLM in the same resolve, never a second step.
+JINJA2_FLOOR = "3.1.6"
+JINJA2_FLOOR_AS_OF = "2026-12-02"
+_VENV_FLOORS: tuple[str, ...] = (f"jinja2>={JINJA2_FLOOR}",)
 
 DEFAULT_HOST = "127.0.0.1"
 
@@ -4037,7 +4045,7 @@ def _resolver_argv(
     (which becomes the journalled phase, so the field can tell the two apart) and its
     argv."""
     if os.environ.get("OO_VLLM_RESOLVER", "").lower() == "pip":
-        return "pip", [str(pip), "install", *_PIP_NET_FLAGS, f"vllm=={version}"]
+        return "pip", [str(pip), "install", *_PIP_NET_FLAGS, *_VENV_FLOORS, f"vllm=={version}"]
     ctx.set_progress(detail="installing uv (a fast resolver for vLLM's dependency graph)")
     exit_code: int | None = None
     try:
@@ -4061,9 +4069,9 @@ def _resolver_argv(
         # uv living in the managed venv could resolve against a different Python than
         # the one that will run the server.
         return "uv", [
-            str(uv), "pip", "install", "--python", str(venv_python()), f"vllm=={version}"
+            str(uv), "pip", "install", "--python", str(venv_python()), *_VENV_FLOORS, f"vllm=={version}"
         ]
-    return "pip", [str(pip), "install", *_PIP_NET_FLAGS, f"vllm=={version}"]
+    return "pip", [str(pip), "install", *_PIP_NET_FLAGS, *_VENV_FLOORS, f"vllm=={version}"]
 
 
 def run_install_job(
