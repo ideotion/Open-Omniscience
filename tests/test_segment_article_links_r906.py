@@ -203,6 +203,69 @@ def test_backlinks_say_when_a_segment_was_not_read(linked, session, monkeypatch)
     _without(2, monkeypatch)
     res = articles_by_link(url=_REPORT, domain=None, limit=200, db=session)
     assert res["article_ids"] == [a1] and res["segments_not_read"] == 1 and res["total_exact"] is False
+    assert res["ids_complete"] is False, "the ids cannot be the whole citing set when a file was not read"
+
+
+def _shadow(session, main_id: int, at_id: int, url: str) -> None:
+    """A shared-file article at ``at_id`` (an id a segment's range holds) whose shared-file link cites ``url``."""
+    con = session.connection().connection.driver_connection
+    cols = [r[1] for r in con.execute("PRAGMA table_info(articles)").fetchall()]
+    vals = dict(zip(cols, con.execute("SELECT * FROM articles WHERE id = ?", (main_id,)).fetchone(), strict=True))
+    vals.update(id=at_id, url="https://shadow.test/x", canonical_url="https://shadow.test/x", hash="h-shadow", title="SHADOW")
+    con.execute(f"INSERT INTO articles ({','.join(vals)}) VALUES ({','.join('?' * len(vals))})", list(vals.values()))
+    con.execute("INSERT INTO article_links (article_id, url, normalized_url) VALUES (?, ?, ?)", (at_id, url, url))
+    session.commit()
+
+
+@posix_only
+def test_backlinks_leave_out_a_shared_row_at_an_id_a_segment_holds(linked, session):
+    """The corpus rule: an id a segment holds is the segment's, whether or not the segment's copy cites the link."""
+    from src.api.link_analysis import articles_by_link, corpus_links
+
+    main_id, (a1, a2), (b1, _b2) = linked
+    _shadow(session, main_id, a2, _REPORT)  # segment 1 holds a2, whose own links cite only _OTHER
+    res = articles_by_link(url=_REPORT, domain=None, limit=200, db=session)
+    assert res["count"] == 2 and res["article_ids"] == [b1, a1] and "SHADOW" not in [a["title"] for a in res["articles"]]
+    assert res["total_exact"] is True and res["ids_complete"] is True
+    # the Links tab reads each id in the file locate() gave it, so the shadow row is never read there either
+    tab = _route(corpus_links, session, article_ids=_all(linked), min_citations=1)
+    assert {i["normalized_url"]: i["citations"] for i in tab["items"]}[_REPORT] == 2
+
+
+@posix_only
+def test_backlinks_leave_out_a_shared_row_in_the_range_of_an_unreadable_segment(linked, session, monkeypatch):
+    """Whose row it is cannot be known: it is left out and the answer is a lower bound."""
+    from src.api.link_analysis import articles_by_link
+
+    main_id, (a1, _a2), (_b1, b2) = linked
+    _shadow(session, main_id, b2 + 1000, _REPORT)  # inside segment 2's range, an id the segment does not hold
+    _without(2, monkeypatch)
+    res = articles_by_link(url=_REPORT, domain=None, limit=200, db=session)
+    assert res["article_ids"] == [a1] and res["segments_not_read"] == 1 and res["total_exact"] is False
+    assert res["ids_complete"] is False
+
+
+@posix_only
+def test_a_segment_failing_on_the_sample_text_alone_changes_no_count(linked, session, monkeypatch):
+    """Counts read in full stay exact: a sample-text read that fails gives no sample, and the segment is not "not read"."""
+    from src.analytics import corpus_files
+    from src.api.link_analysis import corpus_links
+
+    real = corpus_files.per_file
+    calls = {"n": 0}
+
+    def flaky(session_, files, ids, fn):
+        calls["n"] += 1
+        if calls["n"] == 3:  # sources, links, then the sample text
+            _without(2, monkeypatch)
+        return real(session_, files, ids, fn)
+
+    monkeypatch.setattr(corpus_files, "per_file", flaky)
+    res = _route(corpus_links, session, article_ids=_all(linked), min_citations=1)
+    by_url = {i["normalized_url"]: i for i in res["items"]}
+    assert by_url[_REPORT]["citations"] == 2 and by_url[_REPORT]["sample_url"] == _REPORT, "segment 1's sample stays"
+    assert by_url[_PUBMED]["citations"] == 1 and by_url[_PUBMED]["sample_url"] is None
+    assert res["n_articles"] == 5 and res["total_exact"] is True and "segments_not_read" not in res
 
 
 def test_backlinks_without_segments_are_the_payload_before_segments(data, session, shared, monkeypatch):

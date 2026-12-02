@@ -405,8 +405,13 @@ def _link_samples_in_every_file(db: Session, files: Any, ids: list[int], shown: 
     def _max(a: Any, b: Any) -> Any:
         return b if a is None else (a if b is None else max(a, b))
 
+    # The counts were read in full before this: a segment failing here gives no sample text (None, or another file's), and
+    # is NOT added to ``files.missed``, so no count and no "not read" changes for a sample (a copy takes the failure).
+    from src.analytics.corpus_files import CorpusFiles
+
+    mine = CorpusFiles(files.seg_set, where=files.where, missed=set(files.missed), stand_ins=files.stand_ins)
     out: dict[str, tuple[Any, Any]] = {}
-    for rows in per_file(db, files, ids, fn):
+    for rows in per_file(db, mine, ids, fn):
         for nu, raw, text in rows:
             cur = out.get(str(nu), (None, None))
             out[str(nu)] = (_max(cur[0], raw), _max(cur[1], text))
@@ -487,7 +492,10 @@ def articles_by_link(
         seg_rows, seg_missed = _citing_in_segments(db, url=url, norm=match.get("normalized_url"), domain=match.get("domain"))
         if seg_rows is not None:
             in_seg = {aid for aid, _pub, _seg in seg_rows}
-            ids = [i for i in ids if i not in in_seg] + sorted(in_seg)  # an id a segment holds is the segment's
+            # An id a segment holds is the segment's (``corpus_files``), whether or not its copy cites the link: a
+            # shared-file hit at such an id is a shadow row and goes. A hit in the range of a segment that could not be
+            # read cannot be placed, so it is left out too and that segment counts as not read (a lower bound).
+            ids = _shared_hits_kept(db, ids, seg_missed) + sorted(in_seg)
         total = len(ids)
         # Row 404: newest FIRST, by the article's own published date, then the cut. It took
         # the lowest ids and dated them after, so past ``limit`` the list was the oldest
@@ -537,7 +545,8 @@ def articles_by_link(
             "count": total,
             "articles": articles,
             "article_ids": open_ids,
-            "ids_complete": len(open_ids) >= total,
+            # R906: with a file not read the citing set is not whole, whatever the cap
+            "ids_complete": len(open_ids) >= total and not seg_missed,
         }
         if seg_rows is not None:
             from src.api.insights import total_flags
@@ -591,6 +600,21 @@ def _citing_in_segments(
                 continue  # the LIKE is a pre-filter; the registrable domain decides, as in the shared file
             out[int(aid)] = (int(aid), pub, seg_no)
     return list(out.values()), set(missed)
+
+
+def _shared_hits_kept(db: Session, ids: list[int], missed: set[int]) -> list[int]:
+    """The shared-file hits that are the shared file's own articles: an id a segment holds, or one in the range of a segment
+    that could not be read (``missed`` gains it), is not. Read through ``corpus_files.locate`` under the route's deadline."""
+    from src.analytics.corpus_files import locate
+    from src.database import segment_search
+    from src.database.maintenance import other_connection_watch
+
+    seg_set = segment_search.active()
+    if seg_set is None or not ids:
+        return list(ids)
+    files = locate(seg_set, ids, watch=other_connection_watch(db))
+    missed.update(files.missed)
+    return [i for i in ids if i not in files.where]
 
 
 def _segment_article_rows(db: Session, seg_of: dict[int, int], missed: set[int]) -> list[tuple]:
