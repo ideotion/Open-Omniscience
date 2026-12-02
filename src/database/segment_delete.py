@@ -21,8 +21,8 @@ delete therefore runs in four steps, all under the single-writer gate:
 
 A crash, or a segment that becomes unavailable, after step 2 leaves the intent: the delete is then PENDING, never refused and
 never half-applied to one segment (each segment's step is one transaction, and repeating it deletes nothing more). It is
-finished by the next delete of the same source, or by :func:`finish_pending`, which stage 4's write wiring must call before
-any ingest (a writes-on condition; nothing calls it while the switch is off). The counters stay exact because the shifts
+finished by the next delete of the same source, or by :func:`finish_pending`, which every collection pass calls before it
+ingests (:func:`finish_pending_before_ingest`, R856 (4)). The counters stay exact because the shifts
 were read before any row went and are applied only in step 4, in the same transaction that removes the intent: the shared
 file's counters and its intent always travel together.
 
@@ -586,7 +586,8 @@ def open_intents(session: Any) -> list[dict[str, Any]]:
 
 
 def delete_source_everywhere(
-    session: Any, source_id: int, *, key: str | None = None, adopt: bool = False, shared_only: Any = None
+    session: Any, source_id: int, *, key: str | None = None, adopt: bool = False, shared_only: Any = None,
+    finish_only: bool = False,
 ) -> bool:
     """Delete one source from the shared file and from every segment (the module text). Takes the write gate itself, the
     session's connection first, in two holds: steps 1-2, then steps 3-4 (a commit gives the connection back to the pool,
@@ -603,7 +604,12 @@ def delete_source_everywhere(
 
     ``adopt``: a person asked for this delete. An intent written for another copy of the file (or before one of the app's
     own whole-file swaps) is then finished with its stored shifts, which belong to the counters it travelled with; without
-    it (:func:`finish_pending`) such an intent is never acted on."""
+    it (:func:`finish_pending`) such an intent is never acted on.
+
+    ``finish_only`` (:func:`finish_pending`, which nobody's click starts): only an intent read under this hold is finished.
+    One that is gone (a person's delete finished it after the list was read; the id may even belong to a NEW source by
+    now) returns False with nothing done, and one whose shifts do not read is left for a person's delete to start over
+    (pending), never a fresh delete started unattended."""
     from src.database.writer import connection_first, write_lock
 
     connection_first(session)
@@ -615,6 +621,11 @@ def delete_source_everywhere(
         if rec is not None and not _bound_here(session, source_id, rec) and not adopt:
             session.rollback()
             raise SourceDeletePending(None, "other_copy")
+        if finish_only and (rec is None or _stored_shifts(rec) is None):
+            session.rollback()
+            if rec is None:
+                return False
+            raise SourceDeletePending(None, "unreadable")
         if rec is not None and _stored_shifts(rec) is None:
             # An intent that cannot be read as one (corrupt, another version): a person's delete starts it over. The
             # counters may then keep what segments already lost; the counter reconcile repairs them (reconcile_keyword_counters).
@@ -790,9 +801,9 @@ def _shift_down(session: Any, shifts: dict[int, list[int]]) -> None:
 
 
 def finish_pending(session: Any, *, key: str | None = None) -> dict[str, int]:
-    """Finish every pending delete bound to this copy of the corpus. Stage 4's write wiring must call it before any ingest
-    (a writes-on condition; while the switch is off nothing calls it, and a person's delete finishes a pending one). One
-    that cannot finish yet stays pending; one written for another copy is left for a person. Returns counts only."""
+    """Finish every pending delete bound to this copy of the corpus. The collection pass calls it before it ingests
+    (:func:`finish_pending_before_ingest`, R856 (4)), and a person's delete finishes a pending one. One that cannot finish
+    yet stays pending; one written for another copy is left for a person. Returns counts only."""
     done = still = left = put_back = dismissed = 0
     _drop_orphan_notes(session)
     for sid, p in sorted(pending_deletions(session).items()):
@@ -806,11 +817,44 @@ def finish_pending(session: Any, *, key: str | None = None) -> dict[str, int]:
             left += 1
             continue
         try:
-            delete_source_everywhere(session, sid, key=key)
-            done += 1
+            if delete_source_everywhere(session, sid, key=key, finish_only=True):
+                done += 1
         except SourceDeletePending:
             still += 1
+        except Exception as exc:  # noqa: BLE001 - one source's failure never stops the others (security read 2, #2551)
+            with contextlib.suppress(Exception):
+                session.rollback()
+            # the class only: a driver error's text can carry its parameters, here a source id (counts only, R856 (4))
+            _LOG.warning("a pending source delete could not be finished this time (%s); it stays pending", type(exc).__name__)
+            still += 1
     return {"finished": done, "pending": still, "other_copy": left, "put_back": put_back, "dismissed": dismissed}
+
+
+def finish_pending_before_ingest(session: Any) -> dict[str, int] | None:
+    """R856 (4): before an ingest pass, finish the pending deletes this copy may finish by itself, and log what happened
+    with counts only (never a source name, id or address). ``None``, with nothing done and nothing logged, when the shared
+    file holds no delete intent, which is every corpus without segment files: one indexed read. Never raises: a failure
+    is logged and the pass goes on, since every pending delete stays pending and keeps its articles out of search and the
+    figures until a later pass or a person finishes it."""
+    try:
+        if not _has_intents(session):
+            return None
+        counts = finish_pending(session)
+    except Exception as exc:  # noqa: BLE001 - the pass goes on; the deletes stay pending (the docstring)
+        with contextlib.suppress(Exception):  # the rollback of a failed read; the failure itself is logged below
+            session.rollback()
+        # the class only: a driver error's text can carry its parameters, here a source id (counts only)
+        _LOG.warning("pending source deletes were not finished before this ingest pass (%s)", type(exc).__name__)
+        return None
+    # INFO when this pass finished a delete or one is still pending; a pass that only met deletes waiting on a person
+    # (another copy's, put back, dismissed) logs at DEBUG, so the same line is not repeated at INFO on every pass.
+    level = logging.INFO if counts["finished"] or counts["pending"] else logging.DEBUG
+    _LOG.log(
+        level,
+        "pending source deletes before ingest: %d finished, %d still pending, %d another copy's, %d put back, %d dismissed",
+        counts["finished"], counts["pending"], counts["other_copy"], counts["put_back"], counts["dismissed"],
+    )
+    return counts
 
 
 def dismiss_pending(session: Any, source_id: int) -> bool:

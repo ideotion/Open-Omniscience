@@ -891,6 +891,11 @@ def run_scrape_once(
             if isinstance(v, int):
                 agg[k] = agg.get(k, 0) + v
 
+    # R856 (4), row 409 stage 4f part 4: a pending source delete this copy may finish is finished before the pass ingests,
+    # logged with counts only. Nothing happens (one indexed read) when no delete is pending.
+    from src.database.segment_delete import finish_pending_before_ingest
+
+    finish_pending_before_ingest(session)
     sources = capped(select_sources(session, settings), settings.max_sources_per_run).all()
     # Fair ordering: TRUE-RANDOM stratified by LANGUAGE + SOURCE TAG so no
     # source-rich language or topic dominates a pass, and the order differs every
