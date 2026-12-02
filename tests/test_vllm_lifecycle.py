@@ -2553,3 +2553,24 @@ def test_two_processes_appending_to_the_start_journal_lose_no_attempt_to_a_trim(
     kids = [r["n"] for r in rows if r.get("probe") == "child"]
     assert kids == list(range(150 - len(kids), 150)), "an attempt written by the other process was lost by a trim"
     assert kids and len(rows) <= 20
+
+
+def test_the_jinja2_security_floor_rides_in_every_install_resolve(monkeypatch):
+    """Row 620: vLLM renders a model's chat template through Jinja's sandbox, so the venv's Jinja2 is held at or above the
+    version that fixed its known escapes, in the SAME resolve as vLLM, on both resolvers."""
+    from src.maintenance.registry import load_registry
+
+    assert V.JINJA2_FLOOR == "3.1.6"
+    entry = next(a for a in load_registry() if a["id"] == "vllm-jinja2-floor")
+    assert entry["pin"] == {"file": "src/llm/vllm_lifecycle.py", "const": "JINJA2_FLOOR_AS_OF"}
+    for uv_ok, env in ((True, None), (False, None), (True, "pip")):
+        _allow_install(monkeypatch)
+        _fake_venv()
+        if env:
+            monkeypatch.setenv("OO_VLLM_RESOLVER", env)
+        else:
+            monkeypatch.delenv("OO_VLLM_RESOLVER", raising=False)
+        calls: list[list[str]] = []
+        V.run_install_job(FakeCtx(), version="0.26.0", runner=_record(calls, uv_ok=uv_ok))
+        big = calls[-1]
+        assert big[-1] == "vllm==0.26.0" and big[-2] == "jinja2>=3.1.6", big
