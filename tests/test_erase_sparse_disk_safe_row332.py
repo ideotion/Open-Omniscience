@@ -63,7 +63,7 @@ def _filling_disk():
 
 
 def _held(path: Path) -> int:
-    return os.open(path, os.O_RDONLY)  # read after the erase: the unlinked file through this descriptor
+    return os.open(path, os.O_RDONLY | getattr(os, "O_BINARY", 0))  # read after the erase: the unlinked file through this descriptor
 
 
 def _regions_kept(fd: int) -> bool:
@@ -364,12 +364,12 @@ def test_a_held_segment_body_stays_held_to_the_reserve_in_the_closing_pass(tmp_p
     blob.write_bytes(body)
     monkeypatch.setattr(crypto_erase, "_fd_free_bytes", lambda fd: 0)
     monkeypatch.setattr(crypto_erase.shutil, "disk_usage", lambda p: (_ for _ in ()).throw(OSError(5, "no")))
-    fd = os.open(blob, os.O_RDWR)
+    fd = os.open(blob, os.O_RDWR | getattr(os, "O_BINARY", 0))
     generation = crypto_erase.new_hold_generation()
     with crypto_erase._HELD_LOCK:
         crypto_erase._HELD[generation] = [(fd, "whole", 4 * MiB)]
         crypto_erase._WHOLE_HEADS[generation] = {fd}
-    probe = os.open(blob, os.O_RDONLY)
+    probe = os.open(blob, os.O_RDONLY | getattr(os, "O_BINARY", 0))
     try:
         crypto_erase.rescrub_held(close=True, generation=generation, settle=False)
         after = read_at(probe, 2 * MiB, 0)
@@ -388,7 +388,7 @@ def test_free_space_falls_back_to_the_folder_where_fstatvfs_is_missing(tmp_path,
     asked: list[str] = []
     monkeypatch.setattr(crypto_erase.shutil, "disk_usage", lambda where: asked.append(where) or usage)
     (tmp_path / "f").write_bytes(b"x")
-    fd = os.open(tmp_path / "f", os.O_RDONLY)  # a file, not the folder: Windows cannot open a folder (Errno 13); fd is only handed on
+    fd = os.open(tmp_path / "f", os.O_RDONLY | getattr(os, "O_BINARY", 0))  # a file, not the folder: Windows cannot open a folder (Errno 13); fd is only handed on
     try:
         assert crypto_erase._free_space(fd, str(tmp_path)) == 123_456_789 and asked == [str(tmp_path)]
         assert crypto_erase._free_space(fd, None) is None
@@ -414,7 +414,7 @@ os.remove = _remove2
 _ul2 = os.unlink
 def _unlink2(p, *a, dir_fd=None, **k):   # row 520: the watcher removes by name from the folder's handle
     if os.path.basename(p) == "seg-1.db":
-        fd = os.open(p, os.O_RDONLY, dir_fd=dir_fd)
+        fd = os.open(p, os.O_RDONLY | getattr(os, "O_BINARY", 0), dir_fd=dir_fd)
         try: head = os.read(fd, 16)
         finally: os.close(fd)
         with open(os.environ["OO_T_HEAD"], "wb") as f: f.write(head)
@@ -444,7 +444,7 @@ def test_a_late_held_rewrite_that_stops_short_reaches_the_report(tmp_path, monke
     blob.write_bytes(b"B" * (2 * MiB))
     monkeypatch.setattr(crypto_erase, "_fd_free_bytes", lambda fd: 0)
     monkeypatch.setattr(crypto_erase.shutil, "disk_usage", lambda p: (_ for _ in ()).throw(OSError(5, "no")))
-    fd = os.open(blob, os.O_RDWR)
+    fd = os.open(blob, os.O_RDWR | getattr(os, "O_BINARY", 0))
     generation = crypto_erase.new_hold_generation()
     with crypto_erase._HELD_LOCK:
         crypto_erase._HELD[generation] = [(fd, "whole", 4 * MiB)]
@@ -516,7 +516,7 @@ def test_a_plaintext_store_s_log_is_written_whole_in_the_late_rewrite_on_a_full_
     main, wal = tmp_path / "s.db", tmp_path / "s.db-wal"
     main.write_bytes(b"M" * (2 * MiB))
     wal.write_bytes(b"W" * (2 * MiB))
-    fds = [os.open(main, os.O_RDWR), os.open(wal, os.O_RDWR)]
+    fds = [os.open(main, os.O_RDWR | getattr(os, "O_BINARY", 0)), os.open(wal, os.O_RDWR | getattr(os, "O_BINARY", 0))]
     held = []
     for fd, kind in zip(fds, ("head", "whole"), strict=True):
         st = os.fstat(fd)

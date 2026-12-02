@@ -101,7 +101,7 @@ def _store(tmp_path: Path, *, hold: bool = True) -> tuple[Path, bytes]:
         _HELD_OPEN.append(cm.connect(db, key=_KEY, check_same_thread=False))
     # The salt SQLCipher keeps in plaintext at the start of page 1: with the passphrase, it is what makes the body readable.
     # Read with os.pread on a descriptor no SQLite connection of this process shares (nothing of this process holds the store).
-    fd = os.open(db, os.O_RDONLY)
+    fd = os.open(db, os.O_RDONLY | getattr(os, "O_BINARY", 0))
     try:
         salt = read_at(fd, 16, 0)
     finally:
@@ -336,7 +336,7 @@ def test_the_probe_sees_another_process_and_stops_seeing_it_once_it_closes(tmp_p
 
 _PEEK = r"""
 import fcntl, os, struct, sys
-fd = os.open(sys.argv[1], os.O_RDWR)
+fd = os.open(sys.argv[1], os.O_RDWR | getattr(os, "O_BINARY", 0))
 got = fcntl.fcntl(fd, fcntl.F_GETLK, struct.pack("hhqqi", fcntl.F_RDLCK, os.SEEK_SET, 0x40000002, 510, 0))
 print("LOCKED" if struct.unpack("hhqqi", got[:struct.calcsize("hhqqi")])[0] != fcntl.F_UNLCK else "FREE", flush=True)
 """

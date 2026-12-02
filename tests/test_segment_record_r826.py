@@ -80,7 +80,7 @@ def test_a_keyed_segment_is_named_and_an_erase_then_destroys_only_its_page_one(d
     salt = seg.read_bytes()[:16]
     raw = (data / at_rest_state.RECORD_NAME).read_bytes()
     assert salt not in raw and salt.hex().encode() not in raw, "R828 (1): never a byte of the segment's page 1"
-    fd = os.open(seg, os.O_RDONLY)
+    fd = os.open(seg, os.O_RDONLY | getattr(os, "O_BINARY", 0))
     before = seg.read_bytes()
     try:
         report = crypto_erase.quick_crypto_erase(confirm=True, data_dir=data)

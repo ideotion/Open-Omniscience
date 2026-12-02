@@ -135,7 +135,7 @@ def test_a_key_replaced_and_scrubbed_while_it_is_read_is_read_again(tmp_path, mo
         if not swapped:
             swapped.append(1)
             old_size = os.lstat(key).st_size
-            h = os.open(key, os.O_RDWR)
+            h = os.open(key, os.O_RDWR | getattr(os, "O_BINARY", 0))
             try:
                 (tmp_path / "new").write_bytes(b"WRAPPED-KEY!!")
                 os.replace(tmp_path / "new", key)

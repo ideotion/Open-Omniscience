@@ -92,7 +92,8 @@ def test_what_is_outside_the_drive_is_erased_and_the_drive_is_untouched(tmp_path
     assert all(_erased(p, b) for p, b in outside.items()), "every store and key file outside the drive is erased"
     # R815: the plaintext main store (main.db) is said apart, never counted with the files erased.
     assert f"Files erased outside the data drive: {len(outside) - 1} of {len(outside) - 1}." in out
-    assert crypto_erase.PLAIN_STORE_STATE["overwritten"] in out
+    # Windows takes the first-page fallback (R817 (4)): page 1, then the unlink (row 593)
+    assert crypto_erase.PLAIN_STORE_STATE["overwritten" if crypto_erase.plaintext_body_rewrite_supported() else "first_page"] in out
     assert _panic_precheck.ON_THE_DRIVE in out
     claims = out.replace(crypto_erase._PLAINTEXT_SENTENCE, "")  # R815: "no key was destroyed" is the one use of the word allowed
     assert not any(w in claims.lower() for w in ("wiped", "unrecoverable", "destroyed")), out

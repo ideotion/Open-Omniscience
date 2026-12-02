@@ -110,7 +110,7 @@ def test_a_plaintext_store_is_rewritten_past_its_first_page(tmp_path):
     db = data / "open_omniscience.db"
     body = _MAGIC + b"secret-article-text " * 2000
     db.write_bytes(body)
-    fd = os.open(db, os.O_RDONLY)
+    fd = os.open(db, os.O_RDONLY | getattr(os, "O_BINARY", 0))
     try:
         text = _watch(tmp_path, {"wipe_data_dir": str(data), "main_db_name": db.name})
         after = read_at(fd, len(body), 0)

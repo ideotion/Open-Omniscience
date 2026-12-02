@@ -356,13 +356,15 @@ def test_a_final_name_taken_between_the_check_and_the_link_is_still_refused(tmp_
     dest = tmp_path / "snap.db"
     victim = tmp_path / "victim.txt"
     victim.write_text("keep me", encoding="utf-8")
-    real_link = os.link
+    # Windows places the copy with a rename, which refuses a taken name; elsewhere a hard link does (row 593)
+    verb = "rename" if os.name == "nt" else "link"
+    real = getattr(os, verb)
 
     def race(a, b, *args, **kw):
         os.symlink(victim, b)  # after the name was checked, before the link
-        return real_link(a, b, *args, **kw)
+        return real(a, b, *args, **kw)
 
-    scope_os(monkeypatch, connect_mod, link=race)
+    scope_os(monkeypatch, connect_mod, **{verb: race})
     with pytest.raises(FileExistsError):
         snapshot_to_plaintext(src, dest)
     assert dest.is_symlink() and victim.read_text(encoding="utf-8") == "keep me"
@@ -466,8 +468,13 @@ def data(tmp_path, monkeypatch):
 def test_a_crash_leftover_in_the_data_folder_is_removed_and_logged_masked(data, caplog):
     work = _leftover(data, "crash1")
     caplog.set_level(logging.INFO, logger="database.connect")
-    assert connect_mod.sweep_snapshot_leftovers(data) == 1
-    assert not work.exists()
+    if os.name == "nt":
+        # no owner to check on Windows: the folder is left, and the log says why, masked (row 593)
+        assert connect_mod.sweep_snapshot_leftovers(data) == 0 and work.is_dir()
+        assert "its owner cannot be checked on this system" in caplog.text
+    else:
+        assert connect_mod.sweep_snapshot_leftovers(data) == 1
+        assert not work.exists()
     assert "<data>/" in caplog.text and str(data) not in caplog.text
 
 
@@ -509,7 +516,8 @@ def test_the_next_snapshot_in_the_data_folder_sweeps_and_never_takes_its_own_fol
     src = data / "store.db"
     _plain_store(src)
     out = snapshot_to_plaintext(src, data / "pre-encrypt-x-store.db")
-    assert out.is_file() and not old.exists() and _work_dirs(data) == []
+    # on Windows the sweep cannot check an owner and leaves the leftover; its own work folder still goes (row 593)
+    assert out.is_file() and _work_dirs(data) == ([old] if os.name == "nt" else [])
 
 
 def test_the_start_sweeps_the_data_folder():

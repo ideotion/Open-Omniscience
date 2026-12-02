@@ -324,7 +324,7 @@ held = []
 resource.setrlimit(resource.RLIMIT_NOFILE, (64, hard))
 try:
     while True:
-        held.append(os.open(os.devnull, os.O_RDONLY))
+        held.append(os.open(os.devnull, os.O_RDONLY | getattr(os, "O_BINARY", 0)))
 except OSError:
     pass
 print(_process_can_open())

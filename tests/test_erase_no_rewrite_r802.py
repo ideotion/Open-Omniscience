@@ -384,6 +384,8 @@ def test_stdlib_sqlite_and_sqlite_uris_are_refused_in_a_latched_folder(tmp_path)
     with pytest.raises(paths.DataFolderErased):
         # an authority and an escape are read as SQLite reads them; a URI path starts with "/", also before a Windows drive letter
         sqlite3.connect(f"file://localhost/{(data / 'h%20x.db').as_posix().lstrip('/')}", uri=True)
+    with pytest.raises(paths.DataFolderErased):
+        sqlite3.connect(f"file:///{(data / 'e.db').as_posix().lstrip('/')}?mode=rwc", uri=True)  # SQLite drops the "/" before C: (row 593)
     from src.database.connect import connect
 
     with pytest.raises(paths.DataFolderErased):
@@ -531,8 +533,8 @@ def test_a_write_relative_to_a_folder_handle_is_placed_and_refused(tmp_path):
     other = tmp_path / "other"
     other.mkdir()
     paths.latch_erased(data)
-    fd = os.open(data, os.O_RDONLY)
-    ofd = os.open(other, os.O_RDONLY)
+    fd = os.open(data, os.O_RDONLY | getattr(os, "O_BINARY", 0))
+    ofd = os.open(other, os.O_RDONLY | getattr(os, "O_BINARY", 0))
     try:
         with pytest.raises(paths.DataFolderErased):
             os.mkdir("sub", dir_fd=fd)
