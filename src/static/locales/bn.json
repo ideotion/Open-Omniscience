@@ -3422,6 +3422,7 @@
   "Model legislation": "নমুনা আইন",
   "Model name": "মডেলের নাম",
   "Model tag or repo id": "মডেল ট্যাগ বা রেপো আইডি",
+  "Model weight files (safetensors, GGUF) restored from the backup; contents not checked beyond format": "ব্যাকআপ থেকে পুনরুদ্ধার করা মডেল ওয়েট ফাইল (safetensors, GGUF); বিষয়বস্তু শুধু ফরম্যাট পর্যন্ত যাচাই করা হয়েছে",
   "Model {model}": "মডেল {model}",
   "Models": "মডেল",
   "Models are stored in": "মডেল সংরক্ষিত আছে",

@@ -2081,6 +2081,8 @@ class ImportQueueManager:
             "refused_shape_list": list(p.get("refused_shape_list") or []),
             "refused_reserved": p.get("refused_reserved", 0),
             "refused_reserved_list": list(p.get("refused_reserved_list") or []),
+            # Row 615: model weight files placed, whose contents were checked for format only.
+            "hf_weights_restored": p.get("hf_weights_restored", 0),
             "incomplete": bool(p.get("incomplete")) or part_way,
             # R778: members that could not be read, with a fixed reason code each; the restore went on.
             "unread_total": p.get("unread_total", 0),

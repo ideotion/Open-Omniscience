@@ -4763,6 +4763,9 @@
           fmtNum(fmtN, 0) + (names.length ? " — " + names.join(" · ") + (hidden > 0 ? " " + tf("+ {n} more (not shown)", { n: hidden }) : "") : "")));
         out.incomplete = true;
       }
+      // Row 615: a weight file in a format that carries no code is still only checked for that format, never for what it holds.
+      const wN = fm.hf_weights_restored || 0;
+      if (wN) out.lines.push(ooLabelText(t("Model weight files (safetensors, GGUF) restored from the backup; contents not checked beyond format"), fmtNum(wN, 0)));
       // Row 613 (R904): members whose place lay inside another category's live folder. Never placed; named.
       const overlapN = fm.refused_overlap_total || 0;
       if (overlapN) {
@@ -4883,6 +4886,11 @@
       if (fmtRefused) {
         lines.push(ooLabelText(t("Restore incomplete — Hugging Face model files in a format a restore never places (only safetensors, GGUF and text files are restored)"),
           fmtNum(fmtRefused, 0) + named(p.refused_format || [], fmtRefused, (u) => `${u.category}/${u.rel}`)));
+      }
+      // Row 615: restored weight files are checked for format only, never for what they hold.
+      const weightsN = p.hf_weights_restored || 0;
+      if (weightsN) {
+        lines.push(ooLabelText(t("Model weight files (safetensors, GGUF) restored from the backup; contents not checked beyond format"), fmtNum(weightsN, 0)));
       }
       // Row 613 (R904): members whose place lay inside another category's live folder. Never placed; each named.
       const overlapRefused = p.refused_overlap || 0;

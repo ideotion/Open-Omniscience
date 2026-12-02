@@ -3422,6 +3422,7 @@
   "Model legislation": "Типовое законодательство",
   "Model name": "Имя модели",
   "Model tag or repo id": "Тег модели или идентификатор репозитория",
+  "Model weight files (safetensors, GGUF) restored from the backup; contents not checked beyond format": "Файлы весов модели (safetensors, GGUF), восстановленные из резервной копии; содержимое проверено только на формат",
   "Model {model}": "Модель {model}",
   "Models": "Модели",
   "Models are stored in": "Модели хранятся в",

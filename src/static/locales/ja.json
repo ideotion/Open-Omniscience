@@ -3422,6 +3422,7 @@
   "Model legislation": "モデル法",
   "Model name": "モデル名",
   "Model tag or repo id": "モデルのタグまたはリポジトリ ID",
+  "Model weight files (safetensors, GGUF) restored from the backup; contents not checked beyond format": "バックアップから復元したモデルの重みファイル（safetensors、GGUF）。内容は形式のみ確認済み",
   "Model {model}": "モデル {model}",
   "Models": "モデル",
   "Models are stored in": "モデルの保存先",

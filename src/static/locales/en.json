@@ -3422,6 +3422,7 @@
   "Model legislation": "Model legislation",
   "Model name": "Model name",
   "Model tag or repo id": "Model tag or repo id",
+  "Model weight files (safetensors, GGUF) restored from the backup; contents not checked beyond format": "Model weight files (safetensors, GGUF) restored from the backup; contents not checked beyond format",
   "Model {model}": "Model {model}",
   "Models": "Models",
   "Models are stored in": "Models are stored in",

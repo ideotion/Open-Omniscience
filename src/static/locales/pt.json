@@ -3422,6 +3422,7 @@
   "Model legislation": "Legislação-modelo",
   "Model name": "Nome do modelo",
   "Model tag or repo id": "Etiqueta do modelo ou id. do repositório",
+  "Model weight files (safetensors, GGUF) restored from the backup; contents not checked beyond format": "Arquivos de pesos do modelo (safetensors, GGUF) restaurados do backup; conteúdo verificado apenas quanto ao formato",
   "Model {model}": "Modelo {model}",
   "Models": "Modelos",
   "Models are stored in": "Os modelos são guardados em",
