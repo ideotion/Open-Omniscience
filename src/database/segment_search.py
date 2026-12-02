@@ -206,6 +206,10 @@ def fan_out(
                 # the message (no path, no query text, no key).
                 if watch is None or watch.stopped is None:  # a stop the watch made is the caller's to report
                     log_failure(_LOG, "a corpus segment could not be searched", exc, level=logging.WARNING)
+                    # R826 condition (1): this file failed a read, so an exact answer cached while it read is not served now
+                    from src.database.segment_open import bump_view
+
+                    bump_view()
                 if watch is not None:  # off before the rollback, which a stopped watch would interrupt too
                     with contextlib.suppress(Exception):
                         con.set_progress_handler(None, 0)

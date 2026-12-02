@@ -1361,11 +1361,13 @@ class SegmentSet:
         except SegmentUnavailable as exc:
             with self._lock:
                 self._unavailable[seg.seg_no] = exc.reason
+            bump_view()
             return
         except Exception as exc:  # noqa: BLE001 - one segment never stops the others
             log_failure(_LOG, "a corpus segment could not be opened", exc, level=logging.DEBUG)
             with self._lock:
                 self._unavailable[seg.seg_no] = "unreadable"
+            bump_view()
             return
         warm_up(con)
         with self._lock:
@@ -1461,6 +1463,7 @@ class SegmentSet:
             con = self._cons.pop(seg_no, None)
             if con is not None:
                 con = self._retire_or_close(con)
+        bump_view()  # R826 condition (1): an answer that read this segment is not served for the set without it
         if con is not None:
             _close_quietly(con)
 
@@ -1543,11 +1546,32 @@ _CURRENT_LOCK = threading.Lock()
 #: Bumped by every :func:`close_all` (each disposal: lock, erase, restore): a set built from a registry read that a disposal
 #: overtook is closed, never installed.
 _EPOCH = 0
+#: R826 condition (1) (docket row 409, Plan's condition from #2514's Opus read): bumped whenever what this process can read
+#: of the segment files may have changed: a set installed, replaced or closed, a segment that could not be opened, one taken
+#: out of the set, a read that failed in one. Every payload cached over every corpus file carries it in its key
+#: (``src.api.insights._segment_key``), so an exact answer computed before a segment became unreadable is never served after.
+#: A key, not a clear: a store racing the bump lands under the old key and is never read again. Any later path that changes
+#: which segments are readable here (the write wiring's rollover, a new file added to a live set) calls :func:`bump_view`.
+_VIEW = 0
+_VIEW_LOCK = threading.Lock()
 #: True when the last start could not read the registry: health then says so, never "no segments".
 _REGISTRY_UNREAD = False
 
 #: What the status says when the registry could not be read: the number of segments is unknown, never 0 (R775).
 REGISTRY_UNREADABLE: dict[str, Any] = {"total": None, "opened": None, "opening": False, "unavailable": [], "registry": "unreadable"}
+
+
+def bump_view() -> None:
+    """Say that what this process can read of the segment files may have changed (:data:`_VIEW`)."""
+    global _VIEW
+    with _VIEW_LOCK:
+        _VIEW += 1
+
+
+def view() -> int:
+    """The current :data:`_VIEW`: equal at two reads only if no segment became unreadable and no set changed between them."""
+    with _VIEW_LOCK:
+        return _VIEW
 
 
 def current_set() -> SegmentSet | None:
@@ -1600,6 +1624,7 @@ def start_background_open(shared_con_factory: Any = None) -> SegmentSet | None:
                 old, _CURRENT, _REGISTRY_UNREAD = _CURRENT, None, True
             else:
                 old = None
+        bump_view()
         if old is not None:
             old.close()
         return None
@@ -1609,6 +1634,7 @@ def start_background_open(shared_con_factory: Any = None) -> SegmentSet | None:
             # A disposal ran while the registry was read: that registry may be the old store's, and the key may be gone.
             return None
         old, _CURRENT, _REGISTRY_UNREAD = _CURRENT, new, False
+    bump_view()
     if old is not None:
         old.close()
     if new is None:
@@ -1623,6 +1649,7 @@ def close_all() -> None:
     with _CURRENT_LOCK:
         old, _CURRENT, _REGISTRY_UNREAD = _CURRENT, None, False
         _EPOCH += 1
+    bump_view()
     with _RECOVERY_LOCK:
         _FAILED_RECOVERIES.clear()
     if old is not None:
