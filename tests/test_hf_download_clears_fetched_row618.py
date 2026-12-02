@@ -149,20 +149,23 @@ def test_with_a_pin_whose_own_revision_is_all_that_is_missing_a_download_is_stil
 
 
 def test_a_record_that_cannot_be_rewritten_is_kept_and_said(cache, monkeypatch, caplog):
+    """The rewrite fails for real, with no os function replaced (R351): the temporary name it would create is already
+    taken, so its exclusive create refuses. The record stays, one warning says so, and the file that was there is
+    never removed (only a file the call itself created ever is)."""
     import logging
-    import os
+    import secrets
 
-    def _no(*_a, **_k):
-        raise OSError("secret text from the disk")
-
-    before = (cache / _REPO / H.HF_INCOMPLETE_NAME).read_bytes()
-    monkeypatch.setattr(os, "replace", _no)
+    monkeypatch.setattr(secrets, "token_hex", lambda _n=None: "f" * 16)
+    rec = cache / _REPO / H.HF_INCOMPLETE_NAME
+    taken = Path(str(rec) + "." + "f" * 16 + ".tmp")
+    taken.write_bytes(b"not ours")
+    before = rec.read_bytes()
     with caplog.at_level(logging.WARNING, logger="src.backup.hf_layout"):
         H.hf_clear_record(cache / _REPO, _PIN)
-    assert (cache / _REPO / H.HF_INCOMPLETE_NAME).read_bytes() == before
-    assert "could not be rewritten" in caplog.text and "kept" in caplog.text
-    assert "secret text" not in caplog.text and str(cache) not in caplog.text
-    assert [p.name for p in (cache / _REPO).iterdir() if p.name.endswith(".tmp")] == []
+    assert rec.read_bytes() == before
+    assert "could not be rewritten" in caplog.text and "kept" in caplog.text and "FileExistsError" in caplog.text
+    assert str(cache) not in caplog.text
+    assert taken.read_bytes() == b"not ours"
 
 
 # -- The page side: the catalogue passes the fact, the page says the way out that works -------------------------------
