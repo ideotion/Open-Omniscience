@@ -4760,6 +4760,16 @@
           fmtNum(fmtN, 0) + (names.length ? " — " + names.join(" · ") + (hidden > 0 ? " " + tf("+ {n} more (not shown)", { n: hidden }) : "") : "")));
         out.incomplete = true;
       }
+      // Row 613 (R904): members whose place lay inside another category's live folder. Never placed; named.
+      const overlapN = fm.refused_overlap_total || 0;
+      if (overlapN) {
+        const names = (fm.refused || []).filter((r) => String(r.why || "").startsWith("inside the "))
+          .slice(0, 6).map((r) => `${r.category}/${r.rel}`);
+        const hidden = overlapN - names.length;
+        out.lines.push(ooLabelText(t("Restore incomplete — files that would have landed inside another kind of data's folder (two of your data folders overlap), never placed there"),
+          fmtNum(overlapN, 0) + (names.length ? " — " + names.join(" · ") + (hidden > 0 ? " " + tf("+ {n} more (not shown)", { n: hidden }) : "") : "")));
+        out.incomplete = true;
+      }
       if (fm.error) {
         out.lines.push(t("The corpus was restored; putting the large files this backup carries back in place did not work."));
         out.incomplete = true;
@@ -4857,6 +4867,12 @@
       if (fmtRefused) {
         lines.push(ooLabelText(t("Restore incomplete — Hugging Face model files in a format a restore never places (only safetensors, GGUF and text files are restored)"),
           fmtNum(fmtRefused, 0) + named(p.refused_format || [], fmtRefused, (u) => `${u.category}/${u.rel}`)));
+      }
+      // Row 613 (R904): members whose place lay inside another category's live folder. Never placed; each named.
+      const overlapRefused = p.refused_overlap || 0;
+      if (overlapRefused) {
+        lines.push(ooLabelText(t("Restore incomplete — files that would have landed inside another kind of data's folder (two of your data folders overlap), never placed there"),
+          fmtNum(overlapRefused, 0) + named(p.refused_overlap_list || [], overlapRefused, (u) => `${u.category}/${u.rel}`)));
       }
       const memberLinks = p.refused_symlinks || 0;
       if (memberLinks) {
