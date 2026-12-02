@@ -211,10 +211,10 @@ def test_the_snapshot_says_every_steps_final_state(seq, monkeypatch):
     rows = _by_step(bs.snapshot())
     assert {k: v["state"] for k, v in rows.items()} == {
         "verify-database": "skipped", "repair-database": "skipped", "article-indexes": "skipped", "warm-cache": "done",
-        "rollup": "failed", "reindex-resume": "done",
+        "rollup": "failed", "idle-warmup": "skipped", "reindex-resume": "done",
     }
     assert bs.snapshot()["order"] == [
-        "verify-database", "repair-database", "article-indexes", "warm-cache", "rollup", "reindex-resume",
+        "verify-database", "repair-database", "article-indexes", "warm-cache", "rollup", "idle-warmup", "reindex-resume",
     ]
     assert all(v["started_at"] and v["seconds"] is not None for v in rows.values())
 
@@ -251,7 +251,9 @@ def test_the_snapshot_reaches_the_diagnostics_bundle_and_says_what_it_does_not_w
     from src.api.diagnostics import columnar_status
 
     block = columnar_status()["boot_sequence"]
-    assert block["order"] == ["verify-database", "repair-database", "article-indexes", "warm-cache", "rollup", "reindex-resume"]
+    assert block["order"] == [
+        "verify-database", "repair-database", "article-indexes", "warm-cache", "rollup", "idle-warmup", "reindex-resume",
+    ]
     assert isinstance(block["article_indexes"], dict) and isinstance(block["repair_database"], dict)
     assert "beside it" in block["method"] and "memory" in block["method"]
 
