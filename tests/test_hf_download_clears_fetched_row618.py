@@ -91,6 +91,15 @@ def test_the_fetched_revisions_entries_go_even_for_a_file_the_hub_did_not_send(c
     assert [e["rel"] for e in H._read_record(cache / _REPO)] == [f"snapshots/{_HEAD}/tokenizer.json"]
 
 
+def test_a_pinned_download_keeps_another_revisions_placed_but_unverified_entry(cache, monkeypatch):
+    """An entry that says a file is on this computer but was not verified there is not cleared by a download of a
+    different revision: that download verified nothing of it."""
+    monkeypatch.setenv("OO_MODEL_REVISION", _PIN)
+    H.record_hf_left_out(cache, [(f"hub/{_REPO}/snapshots/{_HEAD}/config.json", H.HF_NOT_READ_BACK)])
+    vl.run_model_download_job(_Ctx(), model=MINISTRAL_VLLM_MODEL, runner=_hub(cache, _PIN, moves_main=False))
+    assert {"rel": f"snapshots/{_HEAD}/config.json", "why": H.HF_NOT_READ_BACK} in H._read_record(cache / _REPO)
+
+
 def test_a_download_of_the_revision_refs_main_names_clears_the_whole_record(cache, monkeypatch):
     """An unpinned download moves refs/main to what it fetched: the server opens that, so nothing recorded for an
     older revision may hold the model back (else no download could ever make it complete again)."""

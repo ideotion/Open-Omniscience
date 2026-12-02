@@ -606,7 +606,13 @@ def hf_clear_record(repo_root, revision: str | None = None) -> None:  # noqa: AN
             old = _read_record(repo_root)
             if old is None:
                 return
-            keep = [e for e in old if not e["rel"].startswith(f"snapshots/{revision}/") and not _on_disk(repo_root, e["rel"])]
+            # Another revision's entry goes when its file is on this computer, except for the reasons that mean
+            # "on it, but not verified there": a download of a different revision verified nothing of those.
+            keep = [
+                e for e in old
+                if not e["rel"].startswith(f"snapshots/{revision}/")
+                and (e["why"] in _KEPT_WHEN_ON_DISK or not _on_disk(repo_root, e["rel"]))
+            ]
             if keep:
                 if keep == old:
                     return
