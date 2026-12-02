@@ -278,3 +278,34 @@ def test_a_queue_start_is_told_busy_before_its_backups_are_read(monkeypatch, tmp
     finally:
         gate.set()
         _wait_idle(mgr)
+
+
+def test_the_queue_gives_the_claim_back_when_it_says_it_ended_not_when_collection_resumes(monkeypatch, tmp_path):
+    """Security read B of the final head: the window's close resumes collection and may retry for minutes while a pass winds
+    down. A run that reads "done" must not keep refusing every restore through that."""
+    import src.scheduler.runner as R
+    from src.backup import import_queue as iq
+
+    resuming = threading.Event()
+    gate = threading.Event()
+
+    def _slow_resume(*_a, **_k):
+        resuming.set()
+        gate.wait(10)
+
+    monkeypatch.setattr(R, "pause_for_exclusive_operation", lambda *a, **k: True)
+    monkeypatch.setattr(R, "resume_after_exclusive_operation", _slow_resume)
+    q = iq.ImportQueueManager(state_path=tmp_path / "q.json")
+    monkeypatch.setattr(q, "_run_corpus", lambda item, *, hold=False: {})
+    monkeypatch.setattr(q, "_tune_after_run", lambda: None)
+    try:
+        q.start([{"kind": "corpus", "path": "/b/one"}])
+        assert resuming.wait(10), "the run reached the window's close"
+        assert q.status()["state"] != "running"
+        assert not rc.held(), "a run that says it ended holds no claim"
+        rc.claim("the next restore").release()
+    finally:
+        gate.set()
+        if q._thread is not None:
+            q._thread.join(10)
+    assert not rc.held()

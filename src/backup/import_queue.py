@@ -1161,6 +1161,10 @@ class ImportQueueManager:
             self._cursor = -1
             self._ended_at = time.time()
             self._drop_keys()  # drop the keys the moment the run ends
+            # Row 619: and the restore claim, in the same step as the end the page reads: nothing after this writes a restore (the
+            # exclusive window's close only resumes collection, counted, and may wait minutes on a pass winding down), so a restore
+            # started once the run says it ended is never refused by it. ``_run``'s ``finally`` gives it back on every other way out.
+            self._give_back_claim()
             self._save()
             completed = self._state == "done"
         return decided if completed else None

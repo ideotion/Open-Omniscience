@@ -67,11 +67,6 @@ def _drain(mgr, timeout=10.0):
     end = time.time() + timeout
     while time.time() < end:
         if mgr.status()["state"] != "running":
-            # Row 619: the run gives the restore claim back when its thread ends, a moment after it says so; a test that starts
-            # another restore next waits for that, as the queue's own start does.
-            t = getattr(mgr, "_thread", None)
-            if t is not None:
-                t.join(max(0.0, end - time.time()))
             return mgr.status()
         time.sleep(0.02)
     raise AssertionError(f"queue never finished: {mgr.status()['state']}")
