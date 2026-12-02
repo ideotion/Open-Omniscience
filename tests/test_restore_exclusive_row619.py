@@ -187,10 +187,10 @@ def test_a_process_on_another_data_folder_is_not_kept_out(tmp_path):
 
 
 def test_erase_and_uninstall_never_take_or_wait_on_the_claim():
-    """No module under src/safety (the erase, the panic, the uninstall) imports the claim, so none can take it or wait on it."""
+    """No module under src/safety (the erase, the panic, the uninstall), nor the model uninstall, imports the claim, so none can take it or wait on it."""
     import ast
 
-    for path in sorted((ROOT / "src" / "safety").glob("*.py")):
+    for path in [*sorted((ROOT / "src" / "safety").glob("*.py")), ROOT / "src" / "llm" / "uninstall.py"]:
         tree = ast.parse(path.read_text(encoding="utf-8"))
         for node in ast.walk(tree):
             if isinstance(node, ast.ImportFrom):
@@ -215,3 +215,66 @@ def test_a_claim_given_back_twice_gives_nothing_back_the_second_time():
     finally:
         b.release()
     assert not rc.held()
+
+
+def test_a_worker_that_cannot_start_gives_the_claim_back(monkeypatch, tmp_path):
+    (tmp_path / "bk").mkdir()
+    monkeypatch.setattr(fb, "restore_folder_backup", lambda *a, **k: {"stopped": False})
+    mgr = fb.FolderBackupManager()
+
+    def _no_thread(self):
+        raise RuntimeError("can't start new thread")
+
+    with monkeypatch.context() as m:
+        m.setattr(threading.Thread, "start", _no_thread)
+        with pytest.raises(RuntimeError):
+            mgr.start(str(tmp_path / "bk"), [], mode="restore")
+    assert not rc.held(), "no worker will run, so nothing else would give it back"
+    rc.claim("next").release()
+
+
+def test_after_an_erase_latch_a_start_is_refused_and_holds_nothing(monkeypatch):
+    from src.paths import DataFolderErased
+
+    def _erased():
+        raise DataFolderErased()
+
+    monkeypatch.setattr(rc, "lock_path", _erased)
+    with pytest.raises(DataFolderErased):
+        rc.claim("after erase")
+    assert not rc.held()
+
+
+@pytest.mark.skipif(not hasattr(os, "O_NOFOLLOW"), reason="no O_NOFOLLOW on this system")
+def test_a_link_planted_at_the_lock_name_is_never_followed(monkeypatch, tmp_path):
+    target = tmp_path / "elsewhere" / "planted"
+    target.parent.mkdir()
+    link = tmp_path / "restore.lock"
+    link.symlink_to(target)
+    monkeypatch.setattr(rc, "lock_path", lambda: link)
+    c = rc.claim("linked")
+    try:
+        assert not c.locked, "the link is refused, so only this process's half holds"
+        assert not target.exists(), "nothing was created where the link points"
+    finally:
+        c.release()
+
+
+def test_a_queue_start_is_told_busy_before_its_backups_are_read(monkeypatch, tmp_path):
+    from src.backup import import_queue as iq
+
+    mgr, gate = _blocking_folder_restore(monkeypatch, tmp_path)
+    try:
+        q = iq.ImportQueueManager()
+
+        def _wrong(*_a, **_k):
+            raise ValueError("wrong passphrase")
+
+        for name in ("_refuse_a_store_no_restore_may_enter", "_refuse_unreadable_backup_manifests", "_refuse_wrong_backup_passphrases"):
+            monkeypatch.setattr(q, name, _wrong)
+        with pytest.raises(RuntimeError) as got:
+            q.start([{"kind": "blobs", "path": str(tmp_path / "bk")}], passphrase="x")
+        assert str(got.value) == rc.BUSY
+    finally:
+        gate.set()
+        _wait_idle(mgr)

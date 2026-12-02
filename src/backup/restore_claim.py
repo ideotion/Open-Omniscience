@@ -112,9 +112,12 @@ def _os_lock() -> tuple[int | None, bool]:
     (warned once). Raises :class:`RestoreBusy` when another process holds it."""
     from src.safety.file_lock import _contended, _try_os_lock
 
-    path = lock_path()
+    path = lock_path()  # after an erase in this process, DataFolderErased: the start is refused in the erase's own words (R802)
+    # Not inheritable (PEP 446). ``O_NOFOLLOW`` where the system has it: a link planted at the lock's name is refused (ELOOP, which is
+    # not a contention, so the claim runs this process's half only) rather than followed to create a file somewhere else.
+    flags = os.O_RDWR | os.O_CREAT | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0)
     try:
-        fd = os.open(path, os.O_RDWR | os.O_CREAT | getattr(os, "O_BINARY", 0), 0o600)  # not inheritable (PEP 446)
+        fd = os.open(path, flags, 0o600)
     except OSError as fault:
         _warn(f"the lock file could not be opened: {type(fault).__name__}")
         return None, False

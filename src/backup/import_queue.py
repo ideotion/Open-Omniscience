@@ -632,6 +632,13 @@ class ImportQueueManager:
             # backups (row 328 review); the check under the lock below stays the one that decides.
             if self._state == "running" and self._thread is not None and self._thread.is_alive():
                 raise RuntimeError("An import is already running.")
+        # Row 619 (R907): another restore in THIS process is told so before the pre-flights below (which read every backup and run
+        # a key derivation per passphrase), never a "wrong passphrase" first and BUSY on the retry. The claim taken further down
+        # stays the one that decides, and the only one that sees another process.
+        from src.backup import restore_claim
+
+        if restore_claim.held():
+            raise restore_claim.RestoreBusy()
         self._refuse_a_store_no_restore_may_enter(items)
         self._refuse_unreadable_backup_manifests(items)
         self._refuse_wrong_backup_passphrases(items, passphrase)

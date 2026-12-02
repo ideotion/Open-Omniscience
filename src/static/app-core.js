@@ -3410,7 +3410,7 @@
         const r = await api(`/api/jobs/${encodeURIComponent(id)}/resume`, {method: "POST"});
         toast(r.detail ? t(r.detail) : t("Resumed."));
         _renderJobs();
-      } catch (e) { toast(e.message, "err"); }
+      } catch (e) { toast(ooServerText(e.message), "err"); }
     }
     // R772: the queue's resume button says, BEFORE the click, which transport it resumes over (the server's reading).
     function _resumeQueueLabel(t, transport) {
