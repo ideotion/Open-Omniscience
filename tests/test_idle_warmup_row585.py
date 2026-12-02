@@ -361,3 +361,122 @@ def test_a_poll_does_not_count_as_the_operator_and_a_click_does(monkeypatch):
     assert W.user_requests_in_flight() == 1
     latency._INFLIGHT[4] = {"route": "x", "started": 0, "scope": {"path": "/api/system/network", "method": "POST"}, "method": "POST"}
     assert W.user_requests_in_flight() == 2  # the airplane toggle is the operator, not a poll
+
+
+# --------------------------------------------------------------------------------------------------------------------------
+# Two security reads of #2550: a pool disposal (lock, re-key, erase, shutdown) while the warm-up held the pool's base
+# connections left them OPEN, keyed, in the replaced pool, since ``Engine.dispose()`` cannot close a checked-out one.
+# --------------------------------------------------------------------------------------------------------------------------
+
+
+def _still_open(raws) -> int:
+    n = 0
+    for r in raws:
+        try:
+            r.execute("select 1")
+            n += 1
+        except Exception:  # noqa: BLE001 - closed is the answer we want
+            pass
+    return n
+
+
+def test_a_lock_while_the_warmup_holds_connections_leaves_none_open(monkeypatch):
+    import threading
+
+    from src.database import connect, session
+    from src.database.models import Base
+
+    Base.metadata.create_all(session.engine)
+    eng = session.engine
+    real_connect = eng.connect
+    raws, n = [], [0]
+
+    def connect_then_lock():
+        c = real_connect()
+        raws.append(c.connection.driver_connection)
+        n[0] += 1
+        if n[0] == 2:  # the lock path runs, on another thread, while the warm-up holds two connections
+
+            def lock():
+                connect.set_passphrase(connect.get_passphrase())  # the key generation moves, as on a lock or a re-key
+                session.dispose_engine()
+
+            t = threading.Thread(target=lock)
+            t.start()
+            t.join()
+        return c
+
+    monkeypatch.setattr(eng, "connect", connect_then_lock)
+    monkeypatch.setattr(W, "STEPS", (("connections", W._connections),))
+    rec = W.run_warmup(W._Run(requests=lambda: 0, writers=lambda: False, stopping=lambda: None))
+    assert rec["stopped_by"] == "lock"
+    assert len(raws) == 2 and _still_open(raws) == 0
+
+
+def test_an_erase_mid_open_leaves_no_warmup_connection_open(monkeypatch):
+    from src import paths
+    from src.database import session
+    from src.database.session import engine
+
+    engine.dispose()
+    calls = [0]
+    real_connect = type(engine).connect
+    raws = []
+
+    def connect(self):
+        c = real_connect(self)  # this open was already under way when the erase began
+        raws.append(c.connection.driver_connection)
+        calls[0] += 1
+        if calls[0] == 2:
+            monkeypatch.setattr(paths, "_ERASED", ("/erased",))  # the erase's latch
+            session.dispose_engine()  # the erase's own pool disposal
+        return c
+
+    monkeypatch.setattr(type(engine), "connect", connect)
+    monkeypatch.setattr(engine.pool, "size", lambda: 4)
+    W._RUNNING[0] += 1  # as inside run_warmup
+    try:
+        run = W._Run(requests=lambda: 0, writers=lambda: False, stopping=lambda: None)
+        with pytest.raises(W._Stop) as e:
+            W._connections(run)
+    finally:
+        W._RUNNING[0] -= 1
+    assert e.value.reason == "erase"
+    assert len(raws) == 2 and _still_open(raws) == 0
+
+
+def test_a_disposal_with_no_warmup_running_stops_nothing():
+    assert W._RUNNING[0] == 0
+    assert W.release_for_disposal() is False
+    assert not W._STOP.is_set()  # a warm-up that starts after this disposal still runs
+
+
+def test_a_disposal_waits_for_the_running_warmup_thread_to_give_back(monkeypatch):
+    import threading
+
+    entered, done = threading.Event(), threading.Event()
+
+    def step(run):
+        entered.set()
+        while not W._STOP.is_set():
+            W.time.sleep(0.01)
+        done.set()
+        run.check()
+
+    monkeypatch.setattr(W, "STEPS", (("s", step),))
+    monkeypatch.setattr(W, "enabled", lambda: True)
+    monkeypatch.setattr("src.api.boot_sequence.set_step_state", lambda *a, **k: None)
+    monkeypatch.setattr("src.api.boot_sequence.note_detail", lambda *a, **k: None)
+    assert W.start_after_boot()
+    assert entered.wait(5)
+    assert W.release_for_disposal(wait_s=5) is True
+    assert done.is_set() and not W._THREAD[0].is_alive()  # it had given back before the disposal went on
+
+
+def test_dispose_engine_asks_the_warmup_first():
+    import inspect
+
+    from src.database import session
+
+    src = inspect.getsource(session.dispose_engine)
+    assert src.index("release_for_disposal()") < src.index("engine.dispose()")

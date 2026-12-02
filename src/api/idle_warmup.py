@@ -27,8 +27,18 @@ WHEN IT STOPS FOR GOOD: the store is locked or re-keyed (the key generation move
 down, an import, re-index drain, restore or backup (snapshot and folder backup included) starts, the 20 s budget of
 ACTIVE time is spent, or 10 minutes have passed since it started. ``OO_WARMUP=0`` turns it off.
 
-IT WRITES NOTHING: every read is one the app makes anyway, the settings read is the read-only one (never the legacy-file
-migration a full settings load can do), and the corpus total goes into the in-memory memo the surfaces already use. Its
+IT WRITES NOTHING OF ITS OWN: every read is one the app makes anyway, the settings read is the read-only one (never the
+legacy-file migration a full settings load can do), and the corpus total goes into the in-memory memo the surfaces already
+use. STATED LIMITS, all of them what the same reads do when a surface makes them: a new pool connection runs the pool's
+connect-time PRAGMAs (``journal_mode=WAL``); a reader can create the ``-wal``/``-shm`` files; the settings read retries
+read-write on a "readonly" or "unable to open" failure (``kv_get_json_checked``); and the rings read resolves the data folder,
+which makes it again when it was deleted outside the app (never after an in-app erase, which refuses it).
+
+A POOL DISPOSAL WAITS FOR IT (two security reads of #2550): ``Engine.dispose()`` cannot close a connection a thread has
+checked out, and this warm-up can hold the pool's base connections for seconds, so a lock, an erase or a shutdown landing
+then left them open, keyed, in the replaced pool. :func:`src.database.session.dispose_engine` now calls
+:func:`release_for_disposal` first, which stops the warm-up for good and waits for it (bounded); and once a stop is set,
+every connection it gives back is invalidated (really closed), never pooled open. Its
 one record is the boot sequence's row for the step (:func:`src.api.boot_sequence.note_detail`): which steps ran, their
 milliseconds, the active and waited seconds, and what stopped it. Counts and names, nothing else.
 """
@@ -169,14 +179,15 @@ class _Run:
         from src.database.connect import key_generation
         from src.jobs.background import stop_all_count
 
-        if _STOP.is_set():
-            return _STOP_REASON[0] or "shutdown"
+        # The named causes first: a disposal (``release_for_disposal``) also sets the stop, and a lock or an erase says more.
         if key_generation() != self._key0:
             return "lock"
-        if stop_all_count() != self._stop0:
-            return "shutdown"
         if self._erased():
             return "erase"
+        if stop_all_count() != self._stop0:
+            return "shutdown"
+        if _STOP.is_set():
+            return _STOP_REASON[0] or "shutdown"
         job = self._stopping()
         if job is not None:
             return "job"
@@ -266,6 +277,40 @@ def stop(reason: str = "shutdown") -> None:
     _STOP.set()
 
 
+#: The warm-up's thread while one runs, and how many runs are inside :func:`run_warmup` (a test runs one on its own thread).
+_THREAD: list[threading.Thread | None] = [None]
+_RUNNING = [0]
+_RUNNING_LOCK = threading.Lock()
+RELEASE_WAIT_S = 2.5  # one encrypted open (about 1.2 s) and a statement's next progress check, with room
+
+
+def release_for_disposal(wait_s: float = RELEASE_WAIT_S) -> bool:
+    """Before the pool is disposed (lock, re-key, erase, failed unlock, restore, repair, shutdown): end a running warm-up for
+    good and wait, up to ``wait_s``, for it to give its connections back. ``Engine.dispose()`` cannot close a connection a
+    thread has checked out, so one the warm-up still held would stay open, keyed, in the replaced pool. Once the stop is set
+    every connection the warm-up gives back is invalidated (really closed), so a warm-up that outlives the wait still never
+    returns an open one. Does nothing when no warm-up runs (a later one is not stopped by a disposal before it starts).
+    Never raises; True when a running warm-up was told to stop."""
+    try:
+        with _RUNNING_LOCK:
+            running = _RUNNING[0] > 0
+        if not running:
+            return False
+        stop("disposed")
+        t = _THREAD[0]
+        if t is not None and t is not threading.current_thread() and t.is_alive():
+            t.join(wait_s)
+        return True
+    except Exception as exc:  # noqa: BLE001 - a disposal must never fail because of the warm-up
+        log_failure(_LOG, "warm-up: could not be stopped before a disposal", exc, level=logging.DEBUG)
+        return False
+
+
+def _giving_back(run: _Run) -> bool:
+    """Whether a connection the warm-up gives back must be closed rather than pooled: the run is stopping for good."""
+    return _STOP.is_set() or run.stop_reason() is not None
+
+
 # --------------------------------------------------------------------------------------------------------------------------
 # The steps
 # --------------------------------------------------------------------------------------------------------------------------
@@ -286,9 +331,12 @@ def _connections(run: _Run) -> None:
             run.between()
             held.append(engine.connect())
     finally:
+        close_them = _giving_back(run)
         for c in held:
             try:
-                c.close()  # back to the pool, open
+                if close_them:
+                    c.invalidate()  # a lock, an erase or a disposal is under way: really closed, never pooled open
+                c.close()  # back to the pool, open, otherwise
             except Exception as exc:  # noqa: BLE001 - a connection that will not close is the pool's to drop
                 log_failure(_LOG, "warm-up: a pool connection did not close", exc, level=logging.DEBUG)
     run.between()
@@ -355,6 +403,8 @@ def _corpus_total(run: _Run) -> None:
             raw.set_progress_handler(None, 0)
             s.rollback()
     finally:
+        if _giving_back(run):
+            s.invalidate()  # as in ``_connections``: never pooled open across a lock, an erase or a disposal
         close_session(s)
 
 
@@ -368,6 +418,8 @@ STEPS: tuple[tuple[str, Callable[[_Run], None]], ...] = (
 def run_warmup(run: _Run | None = None) -> dict[str, Any]:
     """Every step in order, or until a stop; returns the record (also the boot sequence row's detail)."""
     run = run or _Run()
+    with _RUNNING_LOCK:
+        _RUNNING[0] += 1
     try:
         for name, fn in STEPS:
             run.step(name, fn)
@@ -376,6 +428,9 @@ def run_warmup(run: _Run | None = None) -> dict[str, Any]:
     except Exception as exc:  # noqa: BLE001 - a warm-up must never take anything down
         run.stopped_by = f"error:{type(exc).__name__}"
         log_failure(_LOG, "warm-up step failed; nothing else depends on it", exc, level=logging.INFO)
+    finally:
+        with _RUNNING_LOCK:
+            _RUNNING[0] -= 1
     return run.record()
 
 
@@ -399,5 +454,7 @@ def start_after_boot() -> bool:
         finally:
             boot_sequence.set_step_state(STEP_NAME, state, seconds=time.monotonic() - t)
 
-    threading.Thread(target=_body, name="oo-idle-warmup", daemon=True).start()
+    t = threading.Thread(target=_body, name="oo-idle-warmup", daemon=True)
+    _THREAD[0] = t
+    t.start()
     return True
