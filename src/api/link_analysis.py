@@ -606,7 +606,11 @@ def _segment_article_rows(db: Session, seg_of: dict[int, int], missed: set[int])
         by_seg.setdefault(seg, []).append(aid)
     rows, not_read = segment_search.load_rows(db, seg_set, by_seg)
     missed.update(not_read)
-    return [(r, getattr(r.source, "name", None), getattr(r.source, "domain", None)) for r in rows.values()]
+    out: list[tuple] = []
+    for r in rows.values():
+        src = getattr(r, "source", None)  # the shared file's row, set on the read-only stand-in (None: no source)
+        out.append((r, getattr(src, "name", None), getattr(src, "domain", None)))
+    return out
 
 
 # --------------------------------------------------------------------------- #
