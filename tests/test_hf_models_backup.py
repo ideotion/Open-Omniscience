@@ -27,10 +27,22 @@ from src.backup.folder_backup import (
     write_folder_backup,
 )
 
-_BLOB = b"w" * 4096  # stands in for a weight file: big enough that doubling would show
+_REV = "abc1230000000000000000000000000000000000"  # a commit hash, as huggingface_hub writes in refs/ (row 607 checks it)
 
 
-def _hf_cache(root: Path, *, repo: str = "models--org--tiny", rev: str = "abc123") -> Path:
+def _weights(n: int) -> bytes:
+    """A whole safetensors file of ``n`` data bytes (row 607: a restore places only safetensors that parse whole)."""
+    import json
+    import struct
+
+    header = json.dumps({"w": {"dtype": "U8", "shape": [n], "data_offsets": [0, n]}}).encode()
+    return struct.pack("<Q", len(header)) + header + b"w" * n
+
+
+_BLOB = _weights(4096)  # stands in for a weight file: big enough that doubling would show
+
+
+def _hf_cache(root: Path, *, repo: str = "models--org--tiny", rev: str = _REV) -> Path:
     """A cache with HF's real shape: bytes once in blobs/, reached by symlink."""
     hub = root / "hub" / repo
     (hub / "blobs").mkdir(parents=True)
@@ -47,7 +59,7 @@ def _hf_cache(root: Path, *, repo: str = "models--org--tiny", rev: str = "abc123
 def test_the_weights_vllm_serves_are_collected_at_all(tmp_path) -> None:
     items = collect_hf_model_items(_hf_cache(tmp_path / "hf"))
     rels = {it.rel for it in items}
-    assert "hub/models--org--tiny/snapshots/abc123/model.safetensors" in rels
+    assert f"hub/models--org--tiny/snapshots/{_REV}/model.safetensors" in rels
     assert "hub/models--org--tiny/refs/main" in rels, (
         "without refs/ the restored cache has weights nothing resolves to"
     )
@@ -70,7 +82,7 @@ def test_a_dangling_link_is_dropped_rather_than_backed_up_as_nothing(tmp_path) -
     """An interrupted fetch leaves the link and not the blob. Copying it would fail
     mid-run; counting it would inflate the preflight against a file that is not there."""
     root = _hf_cache(tmp_path / "hf")
-    snap = root / "hub" / "models--org--tiny" / "snapshots" / "abc123"
+    snap = root / "hub" / "models--org--tiny" / "snapshots" / _REV
     (snap / "ghost.bin").symlink_to(Path("..") / ".." / "blobs" / "sha256-missing")
     assert not any(it.rel.endswith("ghost.bin") for it in collect_hf_model_items(root))
 
@@ -78,7 +90,7 @@ def test_a_dangling_link_is_dropped_rather_than_backed_up_as_nothing(tmp_path) -
 def test_partial_and_lock_files_are_skipped(tmp_path) -> None:
     root = _hf_cache(tmp_path / "hf")
     hub = root / "hub" / "models--org--tiny"
-    (hub / "snapshots" / "abc123" / "half.bin.incomplete").write_bytes(b"x")
+    (hub / "snapshots" / _REV / "half.bin.incomplete").write_bytes(b"x")
     (hub / "refs" / "main.lock").write_bytes(b"")
     rels = {it.rel for it in collect_hf_model_items(root)}
     assert not any(r.endswith((".incomplete", ".lock")) for r in rels)
@@ -99,11 +111,11 @@ def test_a_round_trip_restores_a_loadable_cache(tmp_path) -> None:
     assert out["restored"] > 0 and out["refused_symlinks"] == 0
 
     # R784: the target IS the hub cache folder; the backup's ``hub/`` lands in it, not below it.
-    snap = live / "models--org--tiny" / "snapshots" / "abc123"
+    snap = live / "models--org--tiny" / "snapshots" / _REV
     assert (snap / "config.json").is_file(), "vLLM's own stated precondition"
     assert (snap / "model.safetensors").read_bytes() == _BLOB
     refs = live / "models--org--tiny" / "refs" / "main"
-    assert refs.read_text(encoding="utf-8") == "abc123"
+    assert refs.read_text(encoding="utf-8") == _REV
     # Plain files, not links: the restore refuses symlinks outright, so a design that
     # needed them would have been refused by its own safety guard.
     assert not any(p.is_symlink() for p in live.rglob("*"))
@@ -121,7 +133,7 @@ def test_the_default_restore_target_is_where_vllm_will_look(tmp_path, monkeypatc
     monkeypatch.delenv("HF_HUB_CACHE", raising=False)
     out = restore_folder_backup(dest, categories=["hf_models"])  # no targets=
     assert out["restored"] > 0
-    assert (live / "hub" / "models--org--tiny" / "snapshots" / "abc123" / "config.json").is_file()
+    assert (live / "hub" / "models--org--tiny" / "snapshots" / _REV / "config.json").is_file()
 
 
 def test_the_category_is_wired_end_to_end() -> None:
