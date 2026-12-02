@@ -4072,6 +4072,7 @@
   "On the horizon": "Di cakrawala",
   "On the horizon: {event}": "Di cakrawala: {event}",
   "On the topic": "Tentang topik",
+  "On this system, the erase overwrites only the first page of an unencrypted main database; the rest of that file is deleted but not overwritten, so it may be recoverable from the disk.": "Di sistem ini, penghapusan hanya menimpa halaman pertama dari basis data utama yang tidak terenkripsi; sisa berkas itu dihapus tetapi tidak ditimpa, sehingga mungkin masih dapat dipulihkan dari disk.",
   "On “{keyword}”, {high_source} reads positive (tone {high_value}) while {low_source} reads negative (tone {low_value}).": "Tentang “{keyword}”, nada {high_source} positif ({high_value}) sedangkan nada {low_source} negatif ({low_value}).",
   "On “{keyword}”, {high_source} reads {high_tone} (tone {high_value}) while {low_source} reads {low_tone} (tone {low_value}).": "Tentang “{keyword}”, nada {high_source} {high_tone} ({high_value}) sedangkan nada {low_source} {low_tone} ({low_value}).",
   "Once ever, on the first pass": "Sekali saja, pada putaran pertama",

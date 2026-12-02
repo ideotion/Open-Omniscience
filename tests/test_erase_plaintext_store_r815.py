@@ -330,7 +330,7 @@ def test_a_log_swapped_for_a_link_is_never_written_through(tmp_path):
 def test_the_first_page_fallback_is_said_as_such():
     rec = {"state": "first_page", "reason": None, "other_names": 0, "deleted": True, "touched": True}
     assert crypto_erase.plaintext_store_sentences({"plaintext_store": rec}) == [
-        crypto_erase.PLAIN_STORE_STATE["first_page"], crypto_erase.PLAIN_STORE_DELETED]
+        crypto_erase.PLAIN_STORE_STATE["first_page"], crypto_erase.PLAIN_STORE_REST, crypto_erase.PLAIN_STORE_DELETED]  # row 610
 
 
 def test_the_scrub_claims_the_guarantee_only_after_an_encrypted_erase(tmp_path, monkeypatch):
