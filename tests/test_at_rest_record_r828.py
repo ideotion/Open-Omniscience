@@ -216,7 +216,6 @@ def test_the_plaintext_path_destroys_the_record_with_the_first_page(tmp_path, mo
     assert seen and True not in seen, "never still there when the body rewrite (the bulk work) runs"
 
 
-@pytest.mark.xfail(os.name == "nt", strict=True, reason="row 622 (lane D): on Windows the holder check replaces the erase limit and drops this sentence")
 def test_a_record_left_says_key_material_may_remain_and_is_never_clean(tmp_path, monkeypatch):
     data = tmp_path / "OOS data"
     data.mkdir()

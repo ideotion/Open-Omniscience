@@ -306,7 +306,6 @@ def test_a_copy_with_a_second_name_and_a_matching_record_is_overwritten(tmp_path
         twin.unlink()
 
 
-@pytest.mark.xfail(os.name == "nt", strict=True, reason="row 622 (lane D): on Windows the holder check replaces the erase limit and drops this sentence")
 def test_a_copy_with_a_second_name_and_no_record_is_refused_and_said(tmp_path):
     main, snap = tmp_path / "open_omniscience.db", tmp_path / "open_omniscience.salvage-20261124T101010Z.db"
     for p in (main, snap):
