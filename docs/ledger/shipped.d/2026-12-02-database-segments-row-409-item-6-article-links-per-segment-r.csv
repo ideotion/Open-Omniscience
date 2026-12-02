@@ -1,0 +1,2 @@
+date,area,item,status,refs,key_paths,summary
+2026-12-02,database/segments,row 409 item 6: article_links per segment (R906),shipped,PR #2565 R906 R826 R856 R887,src/database/segment_schema.py; src/api/link_analysis.py; src/api/medical.py,"article_links is a segment table (two shared-ref columns NULL by CHECK); Links tab, backlinks and medical read per file with the min_citations cut after the sum; a shared-file row at an id a segment holds is never counted; delete and restore cover it through SEGMENT_TABLES; writes stay off"

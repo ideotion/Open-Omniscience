@@ -13,7 +13,12 @@ import pytest
 from src.database import at_rest_state, segment_open, segment_write
 from src.database import segments as sg
 from src.database.connect import have_driver
-from src.database.segment_schema import SEGMENT_TABLES, SHARED_REFERENCES, segment_table_ddl
+from src.database.segment_schema import (
+    NULL_IN_SEGMENTS,
+    SEGMENT_TABLES,
+    SHARED_REFERENCES,
+    segment_table_ddl,
+)
 from src.database.segments import SegmentError
 from tests._app_engine import app_sqlite_engine
 
@@ -72,7 +77,9 @@ def test_every_foreign_key_to_a_shared_table_is_listed_and_dropped():
         for fk in Base.metadata.tables[name].foreign_keys
         if fk.column.table.name not in SEGMENT_TABLES
     }
-    assert to_shared <= set(SHARED_REFERENCES), "a new reference to the shared file must be listed and checked in code"
+    # R906: a column that stays NULL in a segment (a CHECK in the file) names no shared row and needs no check in code
+    assert to_shared <= set(SHARED_REFERENCES) | set(NULL_IN_SEGMENTS), (
+        "a new reference to the shared file must be listed and checked in code")
     ddl = "\n".join(segment_table_ddl())
     assert "REFERENCES sources" not in ddl and "REFERENCES keywords" not in ddl
     assert "REFERENCES articles" in ddl, "references inside the segment stay constraints"
