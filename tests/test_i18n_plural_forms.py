@@ -141,7 +141,7 @@ def test_browser_plural_selection_node_suite():
     proc = subprocess.run(
         ["node", str(_ROOT / "tests" / "i18n_plural_node_test.js")],
         capture_output=True,
-        text=True,
+        text=True, encoding="utf-8",
         check=False,
     )
     assert proc.returncode == 0, proc.stdout + proc.stderr
@@ -159,7 +159,7 @@ def test_terminal_rules_match_the_browsers_intl_plural_rules():
         "}"
         "console.log(JSON.stringify(out));"
     )
-    proc = subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True)
+    proc = subprocess.run(["node", "-e", script], capture_output=True, text=True, encoding="utf-8", check=True)
     browser = json.loads(proc.stdout)
     # Only the languages whose files may hold plural values must agree exactly; elsewhere the
     # terminal's one/other is a fallback the browser refines with "many" for round millions.

@@ -86,7 +86,7 @@ console.log(JSON.stringify({ untrusted, trusted: calls.slice(untrusted) }));
 def test_a_scripted_click_cancels_no_job_and_a_real_one_does():
     out = subprocess.run(  # noqa: S603
         ["node", "-e", _NODE, str(_STATIC / "taskmanager.js")],  # noqa: S607
-        capture_output=True, text=True, timeout=60, check=True,
+        capture_output=True, text=True, encoding="utf-8", timeout=60, check=True,
     )
     got = json.loads(out.stdout)
     assert got == {"untrusted": 0, "trusted": [["cancel", "job-7"]]}, got

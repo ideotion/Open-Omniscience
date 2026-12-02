@@ -29,6 +29,6 @@ def test_the_map_markers_hover_rides_a_title_attribute(script):
     if not node:
         pytest.skip("node is not installed")
     r = subprocess.run(
-        [node, str(ROOT / "tests" / script)], capture_output=True, text=True, timeout=60
+        [node, str(ROOT / "tests" / script)], capture_output=True, text=True, encoding="utf-8", timeout=60
     )
     assert r.returncode == 0, r.stdout + r.stderr

@@ -56,7 +56,7 @@ def test_the_custody_log_node_suite():
     r = subprocess.run(
         ["node", str(ROOT / "tests" / "custody_log_repaint_row351_node_test.js")],
         capture_output=True,
-        text=True,
+        text=True, encoding="utf-8",
         timeout=60,
     )
     assert r.returncode == 0, r.stdout + r.stderr

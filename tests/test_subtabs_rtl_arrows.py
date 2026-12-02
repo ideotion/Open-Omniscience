@@ -19,7 +19,7 @@ from tests.js_source_helper import function_source, read_static
 def test_arrow_keys_mirror_in_a_right_to_left_strip():
     proc = subprocess.run(
         ["node", str(Path(__file__).resolve().parent / "subtabs_rtl_arrows_node_test.js")],
-        capture_output=True, text=True, check=False,
+        capture_output=True, text=True, encoding="utf-8", check=False,
     )
     assert proc.returncode == 0, proc.stdout + proc.stderr
     assert "all checks passed" in proc.stdout

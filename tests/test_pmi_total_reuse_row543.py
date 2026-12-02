@@ -298,6 +298,7 @@ def test_a_file_put_in_place_of_the_library_moves_the_file_marks(corpus, tmp_pat
         conn.exec_driver_sql("PRAGMA wal_checkpoint(TRUNCATE)")
     shutil.copyfile(tmp_path / "c.db", tmp_path / "copy.db")
     before = pmi_total._file_marks(engine)  # after the checkpoint, so only the replace can move it
+    engine.dispose()  # as the swap does before it renames: Windows refuses to replace a file a connection holds open
     os.replace(tmp_path / "copy.db", tmp_path / "c.db")
     after = pmi_total._file_marks(engine)
     assert after[0][2] != before[0][2], "the inode alone tells the two files apart"

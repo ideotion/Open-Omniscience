@@ -45,7 +45,7 @@ def _trends_section() -> str:
 
 def test_the_layer_behaves():
     proc = subprocess.run(["node", str(pathlib.Path(__file__).with_name("weather_signals_layer_node_test.js"))],
-                          capture_output=True, text=True, check=False)
+                          capture_output=True, text=True, encoding="utf-8", check=False)
     assert proc.returncode == 0, proc.stdout + proc.stderr
     assert "all checks passed" in proc.stdout
 

@@ -149,7 +149,7 @@ def test_the_i18n_chrome_audit_reads_every_module():
 def test_every_module_parses_on_its_own():
     for m in app_modules():
         r = subprocess.run(
-            ["node", "--check", str(_STATIC / m)], capture_output=True, text=True
+            ["node", "--check", str(_STATIC / m)], capture_output=True, text=True, encoding="utf-8"
         )
         assert r.returncode == 0, f"{m} does not parse:\n{r.stderr[:500]}"
 

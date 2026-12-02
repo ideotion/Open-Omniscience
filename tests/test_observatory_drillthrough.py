@@ -246,7 +246,7 @@ def _run_harness(tmp_path: Path) -> dict:
     script = tmp_path / "obs_drillthrough_harness.js"
     script.write_text(_harness_source(), encoding="utf-8")
     proc = subprocess.run(
-        ["node", str(script)], capture_output=True, text=True, check=False,
+        ["node", str(script)], capture_output=True, text=True, encoding="utf-8", check=False,
     )
     assert proc.returncode == 0, f"harness failed:\n{proc.stdout}\n{proc.stderr}"
     return json.loads(proc.stdout)

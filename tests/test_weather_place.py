@@ -244,7 +244,7 @@ def test_the_view_asks_consent_names_the_rounded_place_and_reads_held_first():
 
 
 def test_the_node_renderer_checks_pass():
-    proc = subprocess.run(["node", str(_ROOT / "tests" / "climate_node_test.js")], capture_output=True, text=True, timeout=60)
+    proc = subprocess.run(["node", str(_ROOT / "tests" / "climate_node_test.js")], capture_output=True, text=True, encoding="utf-8", timeout=60)
     assert proc.returncode == 0, proc.stdout + proc.stderr
 
 

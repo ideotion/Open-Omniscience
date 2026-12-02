@@ -56,7 +56,7 @@ async function api() {{ return {{ counts: {{ articles: 0 }} }}; }}
                                 afterWizardClosed: guideOpened }}));
 }})();
 """
-    r = subprocess.run(["node", "-e", harness], capture_output=True, text=True, timeout=60)
+    r = subprocess.run(["node", "-e", harness], capture_output=True, text=True, encoding="utf-8", timeout=60)
     assert r.returncode == 0, f"node failed:\n{r.stdout}\n{r.stderr}"
     return json.loads(r.stdout.strip().splitlines()[-1])
 

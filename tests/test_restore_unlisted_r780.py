@@ -149,7 +149,7 @@ def test_the_help_says_it_in_every_language():
 @pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
 def test_the_result_line_and_the_checklist_row_node():
     r = subprocess.run(["node", str(ROOT / "tests" / "restore_unlisted_r780_node_test.js")],
-                       capture_output=True, text=True, timeout=60)
+                       capture_output=True, text=True, encoding="utf-8", timeout=60)
     assert r.returncode == 0, r.stdout + r.stderr
 
 

@@ -26,6 +26,7 @@ import src.llm.vllm_lifecycle as V
 from src.llm.backend import outage_detail
 from src.llm.ollama import is_context_overflow
 from src.llm.vllm_lifecycle import compute_server_args, kv_mb_per_token
+from tests.sparse_file import make_sparse
 
 # The real body vLLM returns, quoted so the tests are driven by the server's own words.
 VLLM_OVERFLOW = (
@@ -339,8 +340,7 @@ def test_a_repo_shipping_both_checkpoint_formats_is_not_counted_twice(tmp_path):
     gib = 1024**3
 
     def _sized(name: str, gb: float) -> None:
-        with (rev / name).open("wb") as fh:
-            fh.truncate(int(gb * gib))  # sparse: st_size is what the code reads
+        make_sparse(rev / name, int(gb * gib))  # holes: st_size is what the code reads
 
     _sized("consolidated.safetensors", 3.3)
     _sized("model-00001-of-00002.safetensors", 1.7)
@@ -359,8 +359,7 @@ def test_a_single_format_repo_is_summed_exactly_as_before(tmp_path):
     rev.mkdir(parents=True)
     (rev / "config.json").write_text("{}", encoding="utf-8")
     for i, gb in ((1, 1.7), (2, 1.6)):
-        with (rev / f"model-0000{i}-of-00002.safetensors").open("wb") as fh:
-            fh.truncate(int(gb * (1024**3)))
+        make_sparse(rev / f"model-0000{i}-of-00002.safetensors", int(gb * (1024**3)))
     with _with_snapshot(str(tmp_path)):
         assert V.measured_weight_gb("some/sharded") == pytest.approx(3.3, abs=0.05)
 

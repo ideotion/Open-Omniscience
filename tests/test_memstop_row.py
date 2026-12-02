@@ -12,7 +12,7 @@ _ROOT = Path(__file__).resolve().parent.parent
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
 def test_the_row_the_phase_and_the_toast_run_as_real_code_under_node():
-    proc = subprocess.run(["node", str(_ROOT / "tests" / "memstop_row_node_test.js")], capture_output=True, text=True, check=False)
+    proc = subprocess.run(["node", str(_ROOT / "tests" / "memstop_row_node_test.js")], capture_output=True, text=True, encoding="utf-8", check=False)
     assert proc.returncode == 0, proc.stdout + proc.stderr
     assert "all assertions passed" in proc.stdout
 

@@ -167,7 +167,7 @@ def test_the_dispatcher_runs_exactly_the_table_in_the_real_code() -> None:
     result = subprocess.run(  # noqa: S603
         ["node", str(_ROOT / "tests" / "oo_on_event_table_node_test.js")],  # noqa: S607
         capture_output=True,
-        text=True,
+        text=True, encoding="utf-8",
         timeout=120,
         check=False,
     )

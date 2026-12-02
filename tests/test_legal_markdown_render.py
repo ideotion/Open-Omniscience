@@ -73,7 +73,7 @@ console.log(renderLegalMarkdown({json.dumps(md)}));
 """
     script = tmp_path / "render_test.js"
     script.write_text(harness, encoding="utf-8")
-    r = subprocess.run(["node", str(script)], capture_output=True, text=True, timeout=30)
+    r = subprocess.run(["node", str(script)], capture_output=True, text=True, encoding="utf-8", timeout=30)
     assert r.returncode == 0, f"node failed:\n{r.stdout}\n{r.stderr}"
     out = r.stdout.strip()
     assert "**" not in out, f"stray literal ** survived: {out}"
@@ -100,7 +100,7 @@ console.log(renderLegalMarkdown({json.dumps(md)}));
 """
     script = tmp_path / "render_test2.js"
     script.write_text(harness, encoding="utf-8")
-    r = subprocess.run(["node", str(script)], capture_output=True, text=True, timeout=30)
+    r = subprocess.run(["node", str(script)], capture_output=True, text=True, encoding="utf-8", timeout=30)
     assert r.returncode == 0, f"node failed:\n{r.stdout}\n{r.stderr}"
     out = r.stdout.strip()
     assert "**" not in out, f"stray literal ** survived: {out}"
@@ -123,7 +123,7 @@ console.log(renderLegalMarkdown({json.dumps(md)}));
 """
     script = tmp_path / "render_test3.js"
     script.write_text(harness, encoding="utf-8")
-    r = subprocess.run(["node", str(script)], capture_output=True, text=True, timeout=30)
+    r = subprocess.run(["node", str(script)], capture_output=True, text=True, encoding="utf-8", timeout=30)
     assert r.returncode == 0, f"node failed:\n{r.stdout}\n{r.stderr}"
     out = r.stdout.strip()
     assert out.count("<blockquote>") == 1 and out.count("</blockquote>") == 1
@@ -144,7 +144,7 @@ console.log(renderLegalMarkdown({json.dumps(md)}));
 """
     script = tmp_path / "render_test4.js"
     script.write_text(harness, encoding="utf-8")
-    r = subprocess.run(["node", str(script)], capture_output=True, text=True, timeout=30)
+    r = subprocess.run(["node", str(script)], capture_output=True, text=True, encoding="utf-8", timeout=30)
     assert r.returncode == 0, f"node failed:\n{r.stdout}\n{r.stderr}"
     out = r.stdout.strip()
     assert "<h2>Article 4</h2>" in out

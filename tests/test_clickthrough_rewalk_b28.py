@@ -327,7 +327,7 @@ def test_the_b28_node_suite_passes_on_the_servers_own_payloads() -> None:
     }
     proc = subprocess.run(
         ["node", str(_ROOT / "tests" / "clickthrough_rewalk_b28_node_test.js")],
-        capture_output=True, text=True, check=False,
+        capture_output=True, text=True, encoding="utf-8", check=False,
         # SYSTEMROOT: without it node on Windows cannot reach its random source and aborts at start (ncrypto::CSPRNG, row 125)
         env={
             "PATH": __import__("os").environ.get("PATH", ""),

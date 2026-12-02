@@ -106,7 +106,7 @@ def test_the_overlay_sparse_rule_is_driven_not_grepped():
     root = Path(__file__).resolve().parent.parent
     r = subprocess.run(
         ["node", str(root / "tests" / "commodity_overlay_node_test.js")],
-        capture_output=True, text=True, cwd=str(root),
+        capture_output=True, text=True, encoding="utf-8", cwd=str(root),
     )
     assert r.returncode == 0, f"commodity overlay node suite failed:\n{r.stdout}\n{r.stderr}"
     assert "6 passed" in r.stdout, f"expected 6 node assertions, got:\n{r.stdout}"
