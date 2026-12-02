@@ -319,7 +319,15 @@ def _scan(
 
 
 def _result(
-    state: str, tally: _Tally, *, file_bytes: int = 0, pages_in_file: int = 0, trailing: int = 0, failure: str | None = None, mismatch_on: str | None = None
+    state: str,
+    tally: _Tally,
+    *,
+    file_bytes: int = 0,
+    pages_in_file: int = 0,
+    trailing: int = 0,
+    after_end: int = 0,
+    failure: str | None = None,
+    mismatch_on: str | None = None,
 ) -> dict[str, Any]:
     return {
         "state": state,
@@ -331,17 +339,31 @@ def _result(
         "lock_byte_page": tally.lock_byte,
         "pages_in_file": pages_in_file,
         "trailing_bytes": trailing,
+        "pages_after_end": after_end,
         "file_bytes": file_bytes,
         "failure": failure or tally.failure,
     }
 
 
-def _judge(handle: Any, size: int, page_size: int, key: bytearray, cancel: threading.Event | None, keep: int, window: tuple[int, int] | None) -> dict[str, Any]:
-    pages = size // page_size
-    trailing = size - pages * page_size
+def _judge(
+    handle: Any,
+    size: int,
+    page_size: int,
+    key: bytearray,
+    cancel: threading.Event | None,
+    keep: int,
+    window: tuple[int, int] | None,
+    last_page: int | None = None,
+) -> dict[str, Any]:
+    in_file = size // page_size
+    trailing = size - in_file * page_size
+    # Row 606: whole pages past the database's own last page are not pages of it (a restore before 0.6 could append a log's lines to
+    # the file), so they are counted apart and never judged: never failing, and never passed either.
+    pages = min(in_file, last_page) if last_page is not None and last_page > 0 else in_file
+    after_end = in_file - pages
 
     def answer(state: str, held: _Tally, mismatch_on: str | None = None) -> dict[str, Any]:
-        return _result(state, held, file_bytes=size, pages_in_file=pages, trailing=trailing, mismatch_on=mismatch_on)
+        return _result(state, held, file_bytes=size, pages_in_file=in_file, trailing=trailing, after_end=after_end, mismatch_on=mismatch_on)
 
     tally = _Tally(keep)
     if pages < 1:
@@ -374,13 +396,15 @@ def check_path(
     cancel: threading.Event | None = None,
     keep: int = 32,
     window: tuple[int, int] | None = None,
+    last_page: int | None = None,
 ) -> dict[str, Any]:
     """Check every page of the main file at ``path`` against its authentication tag. Never raises. The result's ``state`` is
     ``checked`` (``failing`` is the count of pages that failed, ``pages`` the lowest ``keep`` numbers, ``unread`` the pages the drive
     would not give, ``examined`` the pages judged), ``mismatch`` (the calibration disagreed: the pass says nothing about the file; ``mismatch_on`` says which way),
     ``stopped``, ``unreadable`` (``failure`` is a class and an errno name) or ``no-key`` (this process holds no passphrase).
     ``window`` is ``(first, last)`` page numbers (1-based) to check besides the calibration pages, which are always judged; the
-    default is the whole file. The key is derived here, held in a ``bytearray`` and zeroed in a ``finally`` on every path."""
+    default is the whole file. ``last_page`` is the database's own last page (``PRAGMA page_count``): whole pages after it are not
+    pages of the database, so they are counted in ``pages_after_end`` and not judged (row 606). The key is derived here, held in a ``bytearray`` and zeroed in a ``finally`` on every path."""
     key: bytearray | None = None
     empty = _Tally(keep)
     try:
@@ -392,7 +416,7 @@ def check_path(
             key = derive_tag_key(bytes(salt))
             if key is None:
                 return _result(STATE_NO_KEY, empty, file_bytes=size)
-            return _judge(handle, size, page_size, key, cancel, keep, window)
+            return _judge(handle, size, page_size, key, cancel, keep, window, last_page)
     except Exception as exc:  # noqa: BLE001 - the state IS the exception's class and errno name, nothing of its text
         return _result(STATE_UNREADABLE, empty, failure=failure_label(exc))
     finally:

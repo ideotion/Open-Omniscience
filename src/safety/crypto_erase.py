@@ -371,7 +371,7 @@ def settle_removed(report: dict) -> bool:
                 limit = report.get("limit")
                 if not isinstance(limit, str):
                     report["limit"] = _NOT_REMOVED_SENTENCE + _DEFENCE_TAIL
-                elif not limit.startswith(_NOT_REMOVED_SENTENCE):
+                elif _NOT_REMOVED_SENTENCE not in limit:  # row 622 (security read): said once, wherever the erase already put it
                     report["limit"] = _NOT_REMOVED_SENTENCE + " " + limit
             report["removed"] = False
             return False
@@ -383,14 +383,14 @@ def settle_removed(report: dict) -> bool:
             limit = report.get("limit")
             if not isinstance(limit, str) or limit == _LIMIT_NOTE:
                 report["limit"] = _NOT_REMOVED_SENTENCE + _DEFENCE_TAIL
-            elif not limit.startswith(_NOT_REMOVED_SENTENCE):
+            elif _NOT_REMOVED_SENTENCE not in limit:  # row 622 (security read): said once, wherever the erase already put it
                 report["limit"] = _NOT_REMOVED_SENTENCE + " " + limit
         elif not removed:
             report["folder_back"] = True
             limit = report.get("limit")
             if not isinstance(limit, str) or limit == _LIMIT_NOTE:
                 report["limit"] = _FOLDER_BACK_SENTENCE + _DEFENCE_TAIL
-            elif not limit.startswith(_FOLDER_BACK_SENTENCE):
+            elif _FOLDER_BACK_SENTENCE not in limit:
                 report["limit"] = _FOLDER_BACK_SENTENCE + " " + limit
         return removed
     except Exception:  # noqa: BLE001 - an erase result is never lost to its own bookkeeping
@@ -1548,10 +1548,12 @@ def new_hold_generation() -> int:
     return next(_GENERATIONS)
 
 
-def _hold(path: Path, *, whole: bool, generation: int = 0, kind: str | None = None, linked_ok: bool = False) -> bool | None:
+def _hold(path: Path, *, whole: bool, generation: int = 0, kind: str | None = None, linked_ok: bool = False,
+          pin: tuple[int, int] | None = None) -> bool | None:
     """Keep a descriptor on ``path`` for :func:`rescrub_held`. POSIX only: on Windows an open descriptor would make the
     unlink fail. Returns True when kept, None when there is nothing to keep (no such file), False when an existing file
-    could not be kept. Never raises."""
+    could not be kept. With ``pin`` (row 602, Opus read), a file that is not the pinned one is never kept: its late rewrite would
+    be a head-only write of a file the verdict never judged. Never raises."""
     if os.name != "posix":
         return False
     try:
@@ -1569,6 +1571,9 @@ def _hold(path: Path, *, whole: bool, generation: int = 0, kind: str | None = No
     if not regular:  # a FIFO, socket or device is never kept to write to
         os.close(fd)
         return False
+    if pin is not None and (st_h.st_dev, st_h.st_ino) != tuple(pin):  # not the file the verdict judged: the pass says what it did
+        os.close(fd)
+        return None
     if st_h.st_nlink != 1 and not linked_ok:  # R839/R840 (security read of row 438): another name holds it, so the late rewrite
         os.close(fd)                         # never reaches it; the erase's own pass says what it did with it
         return None
@@ -2294,6 +2299,19 @@ def _shred(path: Path, *, keyed: bool | Callable[[os.stat_result], bool], head_b
     overwritten = _overwrite(path, keyed=keyed, refused=refused, head_bytes=head_bytes, zeros=zeros, capped=capped, pin=pin) \
         if at is None else _overwrite(path, keyed=keyed, refused=refused, head_bytes=head_bytes, zeros=zeros, at=at, capped=capped,
                                       pin=pin)
+    if pin is not None:
+        # Row 602 (Opus read): the name is unlinked only while it still names the pinned file; a file renamed in after the pinned
+        # write is neither unlinked nor counted (it is left to the full overwrite of any other file). What stays: the instant
+        # between this check and the unlink, which no portable call closes.
+        try:
+            st_u = os.lstat(path) if at is None else os.stat(at.name, dir_fd=at.dfd, follow_symlinks=False)
+            moved = (st_u.st_dev, st_u.st_ino) != tuple(pin)
+        except FileNotFoundError:
+            moved = False
+        except OSError:
+            moved = True
+        if moved:
+            raise _NotThePinned()
     try:  # R797 (d): a partial overwrite never holds the delete back
         if at is None:
             path.unlink()
@@ -3812,6 +3830,9 @@ def finish_holder_check(report: dict, generation: int) -> str:
     """R792: take the kept files' lock bytes, go on rewriting while another process still holds the store (bounded), and set
     ``report["other_holder"]``; when it is not "none", ``report["limit"]`` says the corpus may still be recoverable instead of
     the clean guarantee. Returns the state. Never raises."""
+    # Row 622: taken off the report here, whatever follows, so the API never carries a second copy that a later edit of the limit
+    # (settle_removed, the panic route) would leave stale.
+    detail = report.pop("limit_detail", None) or ["", ""]
     try:
         shut_out_held(generation)
         state = settle_other_holders(generation)
@@ -3831,12 +3852,16 @@ def finish_holder_check(report: dict, generation: int) -> str:
     if state != HOLDER_NONE and report.get("drive_absent"):
         return state  # R809: the drive's own sentence stands alone; the store this would speak of is on the drive, untouched
     if state != HOLDER_NONE:
+        # Row 622: the holder sentence is ADDED to what the erase already said (key material left, copies, segments, keys, links,
+        # folders not removed), never put in its place; only the closing guarantee gives way to the not-clean one. A drive that
+        # went away keeps its own limit's shape (its sentence, then this), as the erase's own limit does.
+        pre, post = ("", "") if report.get("drive_lost") else (detail[0], detail[1])
         report["limit"] = (
             (_drive_failure_sentence(report) + " " if report.get("drive_lost") else "")  # R809: said first, whatever else is said
+            + pre + _incomplete_sentences(report) + post
             + (_LIMIT_NOTE_NOT_CLEAN if _guarantee_state(report) is True
                else _NOT_CLEAN_PLAIN_SENTENCE + " " + _clean_note(_guarantee_state(report)))
             + (" " + _UNLISTED_SENTENCE if report.get("unlisted_folders") else "")
-            + (" " + _incomplete_sentences(report).rstrip() if _incomplete_sentences(report) else "")
         )
         _LOG.warning("CRYPTO-ERASE: %s", "another program had the database open during the erase; the erase may be "
                      "incomplete" if state == HOLDER_HELD else "could not check whether another program had the database open")
@@ -4467,7 +4492,8 @@ def _quick_crypto_erase(*, data_dir: Path | None, generation: int, missed: list[
         for p in (db, db.with_name(db.name + "-shm")):
             if p in plain_parts:
                 continue
-            if _hold(p, whole=False, generation=generation, kind="head" if p == db else "shm", linked_ok=p == db) is False:
+            if _hold(p, whole=False, generation=generation, kind="head" if p == db else "shm", linked_ok=p == db,
+                     pin=page1_pin if p == pinned_main else None) is False:
                 missed.append(p.name)
             try:
                 s, overwritten, w = _shred(p, keyed=p == db, head_bytes=_SQLCIPHER_PAGE1, zeros=p != db, unreached=_unreached,
@@ -4824,8 +4850,13 @@ def _quick_crypto_erase(*, data_dir: Path | None, generation: int, missed: list[
                         else _overwrite(p, keyed=True, head_bytes=_SQLCIPHER_PAGE1, at=at, pin=gone_id)):
                     overwrite_failures.append(str(p))
                     failed_writes.append(str(p))
-                _unlink_at(p, at)
-                continue
+                now_id = _identity_at(p, at)
+                if now_id is None:
+                    continue
+                if now_id == gone_id:  # Opus read: the name is removed only while it still names the file just written
+                    _unlink_at(p, at)
+                    continue
+                # a file renamed in after the head write falls through to the full overwrite below
             except _NotThePinned:
                 pass
         if _left_by_erase(plain_rec, p, at):
@@ -4968,6 +4999,26 @@ def _quick_crypto_erase(*, data_dir: Path | None, generation: int, missed: list[
     partial_paths = {e[0] for e in partials}
     failed_only = [f for f in dict.fromkeys(failed_writes) if f not in partial_paths and f not in unreached_files]
     shorts = {"partially_overwritten": len(partial_paths), "not_overwritten": len(failed_only)}
+    # Row 622: every sentence of the limit that is not the closing note, kept on the report so that the holder check adds its
+    # own sentence beside them and never replaces them (on Windows the holder is never "none", R805). [0] is said before the
+    # incomplete-rewrite sentences, [1] after them.
+    limit_detail = [
+        (_RECORD_LEFT_SENTENCE + " " if record_state == "left" else "")
+        + (_COPIES_SHORT_SENTENCE.format(n=sum(copies_partially_overwritten.values()) + sum(copies_not_overwritten.values())) + " "
+           if copies_partially_overwritten or copies_not_overwritten else "")
+        + (_COPIES_OVERWRITTEN_SENTENCE.format(n=sum(copies_overwritten.values())) + " " if copies_overwritten else "")
+        + (_SEGMENTS_SHORT_SENTENCE.format(n=segments_short) + " " if segments_short else "")
+        + (_SEGMENTS_OVERWRITTEN_SENTENCE.format(n=segments["overwritten"]) + " " if segments["overwritten"] else ""),
+        (_KEYS_LEFT_SENTENCE + " " if keys_left else "")
+        + (_HF_TOKEN_LEFT_SENTENCE.format(folders=", ".join(hf_token_left)) + " " if hf_token_left else "")
+        + (_LINKED_REFUSED_SENTENCE.format(n=link_counts["refused"]) + " " if link_counts["refused"] else "")
+        + (_LINKED_KEYS_SENTENCE.format(n=link_counts["keys"]) + " " if link_counts["keys"] else "")
+        + (_LINKED_LEFT_SENTENCE.format(n=link_counts["left"]) + " " if link_counts["left"] else "")
+        + (_LINKED_WRITTEN_SENTENCE.format(n=link_counts["written"]) + " " if link_counts["written"] else "")
+        + (_SHAPED_LEFT_SENTENCE.format(folders=", ".join(f for f, v in shaped_left.items() if v["left"]), n=shaped_items) + " "
+           if shaped_items else "")
+        + (_NOT_REMOVED_SENTENCE + " " if kept_foreign and left["not_removed"] else ""),
+    ]
     return {
         "phase": "crypto-erase",
         "data_dir": str(base),
@@ -5046,28 +5097,15 @@ def _quick_crypto_erase(*, data_dir: Path | None, generation: int, missed: list[
         "not_overwritten": shorts["not_overwritten"],
         # R805 (a): this process's own connections on the store still open when the erase ran (None: could not tell).
         "own_connections_open": own_open,
+        # Row 622: the limit's own sentences apart from its closing note, for finish_holder_check to keep (see limit_detail above).
+        "limit_detail": limit_detail,
         # R809: no reassurance at all for a drive that was not there (its keys are on it: nothing erased here makes it unreadable),
         # and none for one that went away during the erase.
         "limit": _drive_failure_sentence({"drive_absent": drive_absent, "drive_unidentified": drive_unidentified,
                                           "drive_key_in_memory": pinned != 0}) if drive_absent
         else _drive_failure_sentence({"drive_lost": True, "drive_forgotten": drive_forgotten, "drive_key_in_memory": pinned != 0})
         + _DEFENCE_TAIL if drive_lost
-        else (_RECORD_LEFT_SENTENCE + " " if record_state == "left" else "")
-        + (_COPIES_SHORT_SENTENCE.format(n=sum(copies_partially_overwritten.values()) + sum(copies_not_overwritten.values())) + " "
-           if copies_partially_overwritten or copies_not_overwritten else "")
-        + (_COPIES_OVERWRITTEN_SENTENCE.format(n=sum(copies_overwritten.values())) + " " if copies_overwritten else "")
-        + (_SEGMENTS_SHORT_SENTENCE.format(n=segments_short) + " " if segments_short else "")
-        + (_SEGMENTS_OVERWRITTEN_SENTENCE.format(n=segments["overwritten"]) + " " if segments["overwritten"] else "")
-        + _incomplete_sentences(shorts)
-        + (_KEYS_LEFT_SENTENCE + " " if keys_left else "")
-        + (_HF_TOKEN_LEFT_SENTENCE.format(folders=", ".join(hf_token_left)) + " " if hf_token_left else "")
-        + (_LINKED_REFUSED_SENTENCE.format(n=link_counts["refused"]) + " " if link_counts["refused"] else "")
-        + (_LINKED_KEYS_SENTENCE.format(n=link_counts["keys"]) + " " if link_counts["keys"] else "")
-        + (_LINKED_LEFT_SENTENCE.format(n=link_counts["left"]) + " " if link_counts["left"] else "")
-        + (_LINKED_WRITTEN_SENTENCE.format(n=link_counts["written"]) + " " if link_counts["written"] else "")
-        + (_SHAPED_LEFT_SENTENCE.format(folders=", ".join(f for f, v in shaped_left.items() if v["left"]), n=shaped_items) + " "
-           if shaped_items else "")
-        + (_NOT_REMOVED_SENTENCE + " " if kept_foreign and left["not_removed"] else "")
+        else limit_detail[0] + _incomplete_sentences(shorts) + limit_detail[1]
         + (_LIMIT_NOTE_UNLISTED + ("" if guaranteed is True else " " + _plain_sentence(guaranteed)) if unlisted_folders
            # R828 (2): with the record left, the clean guarantee is never said beside "key material may remain"; row 378: nor beside
            # "the erase of the data folder is not complete" or a sign-in token that may remain

@@ -2070,6 +2070,12 @@ class ImportQueueManager:
             "refused_targets": dict(p.get("refused_targets") or {}),
             "refused_dest_links": p.get("refused_dest_links", 0),
             "refused_layout": p.get("refused_layout", 0),
+            # Row 607 (R899) and row 613 (R904): model-cache files left out for their format, and members whose place lay
+            # inside another category's live folder; each named by category and backup-relative name, never a live path.
+            "refused_format_total": p.get("refused_format_total", 0),
+            "refused_format": list(p.get("refused_format") or []),
+            "refused_overlap": p.get("refused_overlap", 0),
+            "refused_overlap_list": list(p.get("refused_overlap_list") or []),
             "incomplete": bool(p.get("incomplete")) or part_way,
             # R778: members that could not be read, with a fixed reason code each; the restore went on.
             "unread_total": p.get("unread_total", 0),

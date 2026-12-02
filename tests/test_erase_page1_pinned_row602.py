@@ -105,3 +105,63 @@ def test_a_plaintext_store_renamed_over_the_name_after_page_one_is_overwritten_i
     assert report["corpus_encryption"] != "encrypted" and report["encrypted_corpus"] is not True, report["corpus_encryption"]
     assert b"SECRET-PLAINTEXT-MARKER" not in body, "the swapped-in plaintext body was left with only its first page destroyed"
     assert not main.exists()
+
+
+@pytest.mark.skipif(os.name != "posix", reason="the panic wipe keeps descriptors only on POSIX")
+def test_the_panic_wipe_never_holds_a_file_renamed_in_for_a_late_head_write(tmp_path, monkeypatch):
+    """Opus read of #2555: pass 3's hold opened the main database by name and kept it as a "head" entry; a plaintext file renamed in
+    after pass 1 then had its first page randomised by the late rewrite. With the store outside the data folder, nothing else is
+    meant to touch that file: it is left exactly as it was, never head-only written, and the state is not established."""
+    data = tmp_path / "d"
+    data.mkdir()
+    elsewhere = tmp_path / "e"
+    elsewhere.mkdir()
+    main = elsewhere / crypto_erase._MAIN_DB
+    main.write_bytes(os.urandom(8192))
+    swap = tmp_path / "plain.db"
+    _plaintext_store(swap)
+    before = swap.read_bytes()
+    keep = os.open(swap, os.O_RDONLY)
+    monkeypatch.setattr(connect, "opened_with_key", lambda ident: True)
+    real_resolve = crypto_erase._resolve
+    monkeypatch.setattr(crypto_erase, "_resolve", lambda d: {**real_resolve(d), "main_db": main})
+    real_logs = crypto_erase._corpus_logs
+
+    def logs_then_rename(*a, **k):
+        os.replace(swap, main)  # after pass 1's pinned write, before pass 3's hold
+        return real_logs(*a, **k)
+
+    monkeypatch.setattr(crypto_erase, "_corpus_logs", logs_then_rename)
+    generation = crypto_erase.new_hold_generation()
+    try:
+        report = crypto_erase.quick_crypto_erase(confirm=True, data_dir=data, hold_for_rescrub=True, hold_generation=generation,
+                                                 settle=False)
+        crypto_erase.rescrub_held(close=False, generation=generation)
+        head = os.pread(keep, 4096, 0)
+    finally:
+        crypto_erase.rescrub_held(close=True, generation=generation)
+        os.close(keep)
+    assert report["corpus_encryption"] != "encrypted" and report["encrypted_corpus"] is not True, report["corpus_encryption"]
+    assert head == before[:4096], "a file the verdict never judged had its first page written"
+
+
+@pytest.mark.skipif(os.name != "posix", reason="renames over the store's name while the erase runs")
+def test_the_name_is_unlinked_only_while_it_still_names_the_pinned_file(tmp_path, monkeypatch):
+    """Opus read of #2555: after the pinned head write, the name was unlinked by name; a file renamed in between lost its name
+    without being written, and the report still said encrypted. Now that file is neither unlinked nor counted, and _shred refuses."""
+    a = tmp_path / "a"
+    a.write_bytes(os.urandom(8192))
+    st = os.stat(a)
+    other = tmp_path / "other"
+    _plaintext_store(other)
+    real_overwrite = crypto_erase._overwrite
+
+    def write_then_rename(*args, **kw):
+        ok = real_overwrite(*args, **kw)
+        os.replace(other, a)  # between the pinned write and the unlink
+        return ok
+
+    monkeypatch.setattr(crypto_erase, "_overwrite", write_then_rename)
+    with pytest.raises(crypto_erase._NotThePinned):
+        crypto_erase._shred(a, keyed=True, head_bytes=4096, pin=(st.st_dev, st.st_ino))
+    assert a.exists() and a.read_bytes().startswith(b"SQLite format 3\x00"), "the renamed-in file lost its name unwritten"

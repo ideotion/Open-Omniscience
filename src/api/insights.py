@@ -913,13 +913,21 @@ _WHERE_ITEM = "__where__"
 
 
 def _segment_key() -> tuple | None:
-    """The registered segment files, as a memo key part: a file added, removed or re-registered is another corpus."""
+    """The registered segment files, as a memo key part: a file added, removed or re-registered is another corpus. With
+    them, the segment view (``segment_open.view``, R826 condition (1)): a segment that became unreadable, or a set opened
+    again, is another key too, so an exact answer that read a file is never served once that file cannot be read."""
+    from src.database import segment_open as _segopen
     from src.database import segment_search as _segsearch
 
+    # Read first: a change after this read can pair this view with the files it left, a key no later read uses; never an
+    # answer computed before a change under a key read after it.
+    v = _segopen.view()
     segs = _segsearch.active()
     if segs is None:
-        return None
-    return tuple((s.seg_no, s.id_lo, s.id_hi, s.generation) for s in segs.segments)
+        # Segment files that may exist but are not open here (held by a restore or encrypt, closed and not yet opened
+        # again, or a registry that was not read) are another key too, never the one of a corpus that has none.
+        return (v, "closed") if _segopen.segments_closed() else None
+    return v, tuple((s.seg_no, s.id_lo, s.id_hi, s.generation) for s in segs.segments)
 
 
 def _locate_into(db: Session, ids: list[int], files_out: list, capped: dict | None) -> None:
