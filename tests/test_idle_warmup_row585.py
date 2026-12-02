@@ -480,3 +480,132 @@ def test_dispose_engine_asks_the_warmup_first():
 
     src = inspect.getsource(session.dispose_engine)
     assert src.index("release_for_disposal()") < src.index("engine.dispose()")
+
+
+def test_when_the_wait_runs_out_the_disposal_counts_the_held_connection_and_it_closes_on_return(monkeypatch):
+    """Plan's question: a warm-up blocked in a slow keyed open past the wait. The disposal does not hang; it reports the
+    connection the warm-up still holds (the count an erase turns into ``own_connections_open``), and that connection, and the
+    one the slow open returns, are closed the moment the warm-up gives them back, never pooled."""
+    import threading
+
+    from src.database import session
+    from src.database.models import Base
+
+    Base.metadata.create_all(session.engine)
+    eng = session.engine
+    real_connect = eng.connect
+    raws, calls = [], [0]
+    slow, release = threading.Event(), threading.Event()
+
+    def connect():
+        calls[0] += 1
+        if calls[0] == 2:  # the second open is the slow one: it outlasts the disposal's wait
+            slow.set()
+            assert release.wait(10)
+        c = real_connect()
+        raws.append(c.connection.driver_connection)
+        return c
+
+    monkeypatch.setattr(eng, "connect", connect)
+    monkeypatch.setattr(eng.pool, "size", lambda: 2)
+    monkeypatch.setattr(W, "STEPS", (("connections", W._connections),))
+    monkeypatch.setattr(W, "RELEASE_WAIT_S", 0.2)
+    monkeypatch.setattr(W, "enabled", lambda: True)
+    monkeypatch.setattr("src.api.boot_sequence.set_step_state", lambda *a, **k: None)
+    monkeypatch.setattr("src.api.boot_sequence.note_detail", lambda *a, **k: None)
+    session.dispose_engine()
+    monkeypatch.setattr(session, "_LEFT_BEHIND", 0)  # this test's own count only, not what earlier tests' disposals left
+    assert W.start_after_boot()
+    assert slow.wait(5)
+    seen = session.dispose_engine()  # the lock or erase: waits 0.2 s, then goes on
+    assert seen.get("checked_out") == 1  # the held connection is reported, so the erase says the store may still be open
+    assert W._THREAD[0].is_alive()
+    release.set()
+    W._THREAD[0].join(5)
+    assert not W._THREAD[0].is_alive()
+    assert len(raws) == 2 and _still_open(raws) == 0  # both closed on return, neither pooled
+
+
+def test_a_panic_wipe_and_a_second_disposal_never_wait_for_the_warmup(monkeypatch):
+    """A panic wipe joins no thread (src/safety/panic.py), and a second disposal in the same operation (encrypt disposes two or
+    three times) does not wait again: the invalidation on give-back holds alone."""
+    import threading
+
+    from src.api import safety
+
+    started, release = threading.Event(), threading.Event()
+
+    def step(run):
+        started.set()
+        assert release.wait(10)
+        run.check()
+
+    monkeypatch.setattr(W, "STEPS", (("s", step),))
+    monkeypatch.setattr(W, "enabled", lambda: True)
+    monkeypatch.setattr("src.api.boot_sequence.set_step_state", lambda *a, **k: None)
+    monkeypatch.setattr("src.api.boot_sequence.note_detail", lambda *a, **k: None)
+    assert W.start_after_boot()
+    assert started.wait(5)
+    safety._PANIC_RUNNING.set()
+    try:
+        t0 = W.time.monotonic()
+        assert W.release_for_disposal(wait_s=5) is True
+        assert W.time.monotonic() - t0 < 1.0  # told to stop, never waited for
+    finally:
+        safety._PANIC_RUNNING.clear()
+    t0 = W.time.monotonic()
+    assert W.release_for_disposal(wait_s=5) is True  # already told: a second disposal does not wait either
+    assert W.time.monotonic() - t0 < 1.0
+    release.set()
+    W._THREAD[0].join(5)
+    assert not W._THREAD[0].is_alive()
+
+
+def test_a_disposal_before_the_run_begins_still_stops_it(monkeypatch):
+    """Counted before its thread starts: a shutdown's disposal that lands before ``run_warmup`` is entered still stops it."""
+    import threading
+
+    gate, details = threading.Event(), []
+
+    def set_state(name, state, **k):
+        if state == "running":
+            assert gate.wait(10)  # the gap between the thread starting and the run beginning
+
+    monkeypatch.setattr(W, "STEPS", (("s", lambda run: None),))
+    monkeypatch.setattr(W, "enabled", lambda: True)
+    monkeypatch.setattr("src.api.boot_sequence.set_step_state", set_state)
+    monkeypatch.setattr("src.api.boot_sequence.note_detail", lambda name, d: details.append(d))
+    assert W.start_after_boot()
+    assert W.release_for_disposal(wait_s=0) is True
+    gate.set()
+    W._THREAD[0].join(5)
+    assert details and details[0]["stopped_by"] == "disposed" and details[0]["steps"] == {}
+    assert W._RUNNING[0] == 0
+
+
+def test_a_disposal_inside_the_library_swap_window_does_not_wait(monkeypatch):
+    """A disposal made while this thread holds the swap window exclusively (merge, repair) would wait for an open that waits
+    for that window: it is told to stop and not waited for."""
+    import threading
+
+    from src.database import library_generation
+
+    started, release = threading.Event(), threading.Event()
+
+    def step(run):
+        started.set()
+        assert release.wait(10)
+        run.check()
+
+    monkeypatch.setattr(W, "STEPS", (("s", step),))
+    monkeypatch.setattr(W, "enabled", lambda: True)
+    monkeypatch.setattr("src.api.boot_sequence.set_step_state", lambda *a, **k: None)
+    monkeypatch.setattr("src.api.boot_sequence.note_detail", lambda *a, **k: None)
+    monkeypatch.setattr(library_generation._LOCK, "held_here", lambda: True)
+    assert W.start_after_boot()
+    assert started.wait(5)
+    t0 = W.time.monotonic()
+    assert W.release_for_disposal(wait_s=5) is True
+    assert W.time.monotonic() - t0 < 1.0
+    release.set()
+    W._THREAD[0].join(5)

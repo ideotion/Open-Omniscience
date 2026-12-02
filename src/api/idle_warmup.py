@@ -286,22 +286,34 @@ _RUNNING_LOCK = threading.Lock()
 RELEASE_WAIT_S = 2.5  # one encrypted open (about 1.2 s) and a statement's next progress check, with room
 
 
-def release_for_disposal(wait_s: float = RELEASE_WAIT_S) -> bool:
+def release_for_disposal(wait_s: float | None = None) -> bool:
     """Before the pool is disposed (lock, re-key, erase, failed unlock, restore, repair, shutdown): end a running warm-up for
     good and wait, up to ``wait_s``, for it to give its connections back. ``Engine.dispose()`` cannot close a connection a
     thread has checked out, so one the warm-up still held would stay open, keyed, in the replaced pool. Once the stop is set
     every connection the warm-up gives back is invalidated (really closed), so a warm-up that outlives the wait still never
     returns an open one. Does nothing when no warm-up runs (a later one is not stopped by a disposal before it starts).
-    Never raises; True when a running warm-up was told to stop."""
+    Never raises; True when a running warm-up was told to stop.
+
+    WHEN THE WAIT RUNS OUT (a slow keyed open): the disposal goes on, and the connection the warm-up still holds is counted in
+    what :func:`src.database.session.dispose_engine` returns (``checked_out``, read after this wait), so an erase says the store
+    may still be open (``own_connections_open``) exactly as it does for any other straggler; the moment the warm-up gives it
+    back it is invalidated, never pooled."""
     try:
         with _RUNNING_LOCK:
             running = _RUNNING[0] > 0
         if not running:
             return False
+        told_before = _STOP.is_set()  # a later disposal in the same operation (encrypt disposes 2-3 times) waits no more
         stop("disposed")
+        from src.api.safety import _PANIC_RUNNING
+        from src.database import library_generation
+
+        # A panic wipe races a seizure, so no step of it joins a thread (src/safety/panic.py); and a disposal inside the library
+        # swap window (merge, repair) would wait for an open that waits for that very window. The invalidation alone holds there.
         t = _THREAD[0]
-        if t is not None and t is not threading.current_thread() and t.is_alive():
-            t.join(wait_s)
+        if (not told_before and not _PANIC_RUNNING.is_set() and not library_generation._LOCK.held_here() and t is not None
+                and t is not threading.current_thread() and t.is_alive()):
+            t.join(RELEASE_WAIT_S if wait_s is None else wait_s)
         return True
     except Exception as exc:  # noqa: BLE001 - a disposal must never fail because of the warm-up
         log_failure(_LOG, "warm-up: could not be stopped before a disposal", exc, level=logging.DEBUG)
@@ -455,8 +467,18 @@ def start_after_boot() -> bool:
             log_failure(_LOG, "warm-up after start-up failed", exc, level=logging.INFO)
         finally:
             boot_sequence.set_step_state(STEP_NAME, state, seconds=time.monotonic() - t)
+            with _RUNNING_LOCK:
+                _RUNNING[0] -= 1
 
     t = threading.Thread(target=_body, name="oo-idle-warmup", daemon=True)
     _THREAD[0] = t
-    t.start()
+    # Counted BEFORE the thread starts: a disposal (a shutdown) between here and the run's first check still stops it.
+    with _RUNNING_LOCK:
+        _RUNNING[0] += 1
+    try:
+        t.start()
+    except BaseException:
+        with _RUNNING_LOCK:
+            _RUNNING[0] -= 1
+        raise
     return True
