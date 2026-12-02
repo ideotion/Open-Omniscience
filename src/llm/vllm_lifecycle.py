@@ -3680,7 +3680,12 @@ def _pinned_elsewhere(model: str, root: Path, head: str, index_gaps: dict[str, l
     if rec is None:
         return pin.basis
     inside = f"snapshots/{pin.value}/"
-    if any(not e["rel"].startswith(inside) and not _hf._on_disk(root, e["rel"]) for e in rec):
+    # An entry of another revision counts when its file is not here, or is here but was not verified there: a
+    # download of the pinned revision completes neither (the same rule as ``hf_record_gaps``).
+    if any(
+        not e["rel"].startswith(inside) and (e["why"] in _hf._KEPT_WHEN_ON_DISK or not _hf._on_disk(root, e["rel"]))
+        for e in rec
+    ):
         return pin.basis
     return ""
 

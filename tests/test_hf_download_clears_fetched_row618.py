@@ -100,6 +100,19 @@ def test_a_pinned_download_keeps_another_revisions_placed_but_unverified_entry(c
     assert {"rel": f"snapshots/{_HEAD}/config.json", "why": H.HF_NOT_READ_BACK} in H._read_record(cache / _REPO)
 
 
+def test_under_a_pin_a_placed_but_unverified_file_of_refs_mains_revision_gets_the_pin_advice(cache, monkeypatch):
+    """Such an entry survives a download of the pinned revision, so the advice must be the pin sentence, before and
+    after that download: "download it again" could never complete it."""
+    monkeypatch.setenv("OO_MODEL_REVISION", _PIN)
+    (cache / _REPO / H.HF_INCOMPLETE_NAME).unlink()
+    H.record_hf_left_out(cache, [(f"hub/{_REPO}/snapshots/{_HEAD}/config.json", H.HF_NOT_READ_BACK)])
+    before = vl.model_cache_state(MINISTRAL_VLLM_MODEL)
+    assert before["cached"] is False and before["pin_blocks_completion"] is True
+    vl.run_model_download_job(_Ctx(), model=MINISTRAL_VLLM_MODEL, runner=_hub(cache, _PIN, moves_main=False))
+    after = vl.model_cache_state(MINISTRAL_VLLM_MODEL)
+    assert after["cached"] is False and after["pin_blocks_completion"] is True
+
+
 def test_a_download_of_the_revision_refs_main_names_clears_the_whole_record(cache, monkeypatch):
     """An unpinned download moves refs/main to what it fetched: the server opens that, so nothing recorded for an
     older revision may hold the model back (else no download could ever make it complete again)."""
