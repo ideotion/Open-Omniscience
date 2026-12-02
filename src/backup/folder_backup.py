@@ -47,7 +47,18 @@ from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 
 from src.backup.bounded_hash import LongerThanListed, sha256_read
-from src.backup.hf_layout import HF_LAYOUT, hf_live_rel, hf_member_allowed
+from src.backup.hf_layout import (
+    HF_CORRUPT,
+    HF_LAYOUT,
+    HF_NOT_RESTORED,
+    HF_REFUSED_BINARY,
+    HF_REFUSED_NAME,
+    HF_REFUSED_UNREAD,
+    hf_file_refusal,
+    hf_live_rel,
+    hf_member_allowed,
+    record_hf_left_out,
+)
 from src.backup.links import is_link, is_link_stat, link_on_the_way, stays_inside
 from src.backup.manifest_file import read_manifest_json
 from src.backup.regular_file import NotARegularFile, adopt_fd, create_new, open_regular
@@ -352,6 +363,7 @@ def _atomic_copy(
     nofollow_src: bool = False,
     expect: os.stat_result | None = None,
     opener: Callable[[], int] | None = None,
+    accept: Callable[[Path], str | None] | None = None,
 ) -> bool:
     """Stream ``src`` to ``dst`` via a temp file + rename (so a paused copy never leaves
     a corrupt destination). Returns True if it completed, False if ``should_stop`` fired
@@ -362,7 +374,10 @@ def _atomic_copy(
     the copy that has to happen anyway pays for the integrity value -- as against a
     separate pass, which would double the read and is exactly the cost this module's own
     design notes give as the reason wiki dumps and OSM extracts had no checksum at all.
-    A stopped copy leaves the digest partial; the caller discards it with the temp."""
+    A stopped copy leaves the digest partial; the caller discards it with the temp.
+
+    ``accept`` (row 607) looks at the finished temp file before it takes ``dst``'s name: a reason back means the
+    copy is removed and :class:`RefusedFormat` raised, so the refused bytes never appear under the live name."""
     dst.parent.mkdir(parents=True, exist_ok=True)
     tmp = dst.with_name(dst.name + _PART_SUFFIX)
     # R779: a leftover ``.oopart`` is removed and the temp file is CREATED, never opened if it is
@@ -433,6 +448,10 @@ def _atomic_copy(
                         digest.update(chunk)
                 w.flush()
                 os.fsync(w.fileno())
+        if accept is not None:
+            why = accept(tmp)
+            if why is not None:
+                raise RefusedFormat(why)  # the temp is removed below
         os.replace(tmp, dst)  # atomic on the same filesystem
         return True
     except BaseException:
@@ -796,7 +815,17 @@ def place_artifact_file_members(
     stopped = False
     hf_refused: str | None = None  # R784: looked at once, the first time a model-cache member comes up
     hf_not_chosen = 0  # R787
+    refused_format = 0  # row 607: model-cache files in a format a restore does not place
     refused_targets: dict[str, str] = {}
+    hf_left: list[tuple[str, str]] = []  # row 612: as in restore_folder_backup
+    file_members = list(file_members)
+    hf_plan: list[tuple[str, str]] = []
+    hf_record_failed = 0
+    if place_hf and tgt.get("hf_models") is not None and not hf_target_refusal(tgt["hf_models"]):
+        hf_plan = [(r, HF_NOT_RESTORED) for fm in file_members
+                   if str(fm.get("category") or "") == "hf_models" and hf_live_rel(r := str(fm.get("rel") or ""))]
+    plan_by_repo = _plan_by_repo(hf_plan)
+    planned_repos: set[str] = set()
     for fm in file_members:
         if should_stop is not None and should_stop():
             stopped = True
@@ -871,26 +900,43 @@ def place_artifact_file_members(
         if dst.exists():
             skipped += 1  # never overwrite a local file
             continue
+        # Row 607 (R899): in the model cache, the COPIED bytes are judged before they take the live name (the same
+        # hook as the folder path), and a file that cannot be judged is never placed.
+        fmt_why: list[str | None] = [None]
+        accept = functools.partial(_hf_accept, rel, fmt_why) if category == "hf_models" else None
+        if category == "hf_models":
+            hf_record_failed += _record_plan_once(tgt, rel, plan_by_repo, planned_repos)
         try:
-            copied = _atomic_copy(src_path, dst, should_stop=should_stop)
+            copied = _atomic_copy(src_path, dst, should_stop=should_stop, accept=accept)
+        except RefusedFormat:
+            refused_format += 1
+            refused.append({"category": category, "rel": rel, "why": f"model file format: {fmt_why[0]}"})
+            hf_left.append((rel, str(fmt_why[0])))
+            continue
         except OSError as exc:
             # R787 reads: a NAME this system cannot hold (too long, or a file where the artifact needs a
             # folder) refuses that one member; any other failure (a full disk) still stops, as before.
             if exc.errno not in _NAME_ERRNOS:
                 raise
             refused.append({"category": category, "rel": rel, "why": "a name that cannot be used here"})
+            if category == "hf_models":
+                hf_left.append((rel, HF_REFUSED_NAME))
             continue
         if not copied:
             stopped = True
             break
         placed += 1
         placed_bytes += src_path.stat().st_size
+    hf_record_failed += _record_hf_left(tgt, _for_repos(hf_left + hf_plan, planned_repos))
     return {
         "placed": placed,
+        "hf_record_failed": hf_record_failed,  # row 612
         "placed_bytes": placed_bytes,
         "skipped": skipped,
         "refused": refused[:_PROBLEM_CAP],
         "refused_total": len(refused),
+        # Row 607 (R899): of those, model-cache files left out for their format (each listed in ``refused``).
+        "refused_format_total": refused_format,
         "missing": missing[:_PROBLEM_CAP],
         "missing_total": len(missing),
         "stopped": stopped,
@@ -950,6 +996,68 @@ def _linked_way(root: Path, root_real: str, it: BackupItem) -> tuple[str, str] |
         if is_link(cur) or not stays_inside(cur, root_real):
             break
     return (cur.relative_to(root).as_posix(), os.path.realpath(cur))
+
+
+def _hf_accept(rel: str, why: list[str | None], tmp: Path) -> str | None:
+    """Row 607: the reason code a finished model-cache copy may not take its live name, or ``None`` (also kept in
+    ``why[0]``, so the caller names it without reading the exception)."""
+    try:
+        why[0] = hf_file_refusal(tmp, rel)
+    except Exception:  # noqa: BLE001 - a crafted file (JSON nested past the recursion limit) refuses itself, never the restore
+        why[0] = HF_REFUSED_BINARY
+    return why[0]
+
+
+def _repo_of(rel: str) -> str:
+    live = hf_live_rel(rel)
+    return live.split("/", 1)[0] if live else ""
+
+
+def _plan_by_repo(plan: list[tuple[str, str]]) -> dict[str, list[tuple[str, str]]]:
+    out: dict[str, list[tuple[str, str]]] = {}
+    for rel, why in plan:
+        if repo := _repo_of(rel):
+            out.setdefault(repo, []).append((rel, why))
+    return out
+
+
+def _record_plan_once(tgt: dict[str, Path], rel: str, plan_by_repo: dict, planned_repos: set[str]) -> int:
+    """Row 612: before the first file of a model is copied, record every file of that model the restore means to
+    place (its folder is made if missing). Once per model; a model the restore never reaches is never touched."""
+    repo = _repo_of(rel)
+    if not repo or repo in planned_repos:
+        return 0
+    planned_repos.add(repo)
+    return _record_hf_left(tgt, plan_by_repo.get(repo) or [(rel, HF_NOT_RESTORED)], create=True)
+
+
+def _for_repos(entries: list[tuple[str, str]], repos: set[str]) -> list[tuple[str, str]]:
+    """Only the models this restore began to place: a model it never reached keeps its folder and record untouched."""
+    return [(r, w) for r, w in entries if _repo_of(r) in repos]
+
+
+def _record_hf_left(tgt: dict[str, Path], hf_left: list[tuple[str, str]], *, create: bool = False) -> int:
+    """Row 612 (R903): write each model's record of the files this restore means to place (``create``, before) or
+    left out (after; see :func:`~src.backup.hf_layout.record_hf_left_out`). A record that cannot be written is logged
+    and counted per model folder; the restore result lists the files either way."""
+    import logging
+
+    root = tgt.get("hf_models")
+    if not hf_left or root is None:
+        return 0
+    try:
+        failed = record_hf_left_out(root, hf_left, create=create)
+    except Exception as exc:  # noqa: BLE001 - a record must never fail the restore; say so instead
+        log_failure(logging.getLogger(__name__), "model cache record: not written", exc, level=logging.WARNING)
+        return len({(hf_live_rel(r) or "").split("/", 1)[0] for r, _w in hf_left})
+    if failed:
+        log_failure(logging.getLogger(__name__), "model cache record: not written", OSError(f"{failed} model folder(s)"),
+                    level=logging.WARNING)
+    return failed
+
+
+class RefusedFormat(Exception):
+    """Row 607 (R899): a model-cache file whose format a restore does not place (the reason code is the accept hook's)."""
 
 
 class LinkedBackupFolder(OSError):
@@ -1204,7 +1312,7 @@ def _category_swapped(cat_root: Path, cat_real: str) -> bool:
 
 
 def _category_members(
-    cat_root: Path, unread: list[tuple[str, str]] | None = None
+    cat_root: Path, unread: list[tuple[str, str]] | None = None, linked_files: list[str] | None = None
 ) -> tuple[list[tuple[Path, os.stat_result]], int]:
     """The regular files a restore may copy from one category folder, each with the ``lstat`` it was
     checked by, sorted, and the number of links met on the way (R779).
@@ -1216,7 +1324,8 @@ def _category_members(
 
     R778: what could not be looked at is appended to ``unread`` as ``(relative path, reason code)`` --
     a folder that could not be listed (its files are unknown, so it is one entry), a sub-folder or a
-    file whose own look was refused -- and the walk goes on."""
+    file whose own look was refused -- and the walk goes on. Row 612: ``linked_files`` receives the relative
+    path of each FILE that is a link (never followed, never copied), so a restore can name what it left out."""
     members: list[tuple[Path, os.stat_result]] = []
     links = 0
 
@@ -1282,6 +1391,8 @@ def _category_members(
                     continue
                 if is_link_stat(st):
                     links += 1
+                    if linked_files is not None:
+                        linked_files.append(Path(fp).relative_to(cat_root).as_posix())
                 elif stat.S_ISREG(st.st_mode):
                     members.append((Path(fp), st))
     finally:
@@ -1370,6 +1481,8 @@ def restore_folder_backup(
     unlisted: dict[str, int] = {}
 
     restored = skipped = refused_symlinks = refused_dest_links = refused_layout = 0
+    refused_format_total = 0  # row 607: model-cache files left out for their format
+    refused_format: list[dict] = []
     refused_categories: list[str] = []
     # R784: categories whose LIVE folder cannot take a restore on this computer, with one fixed reason.
     refused_targets: dict[str, str] = {}
@@ -1402,6 +1515,15 @@ def restore_folder_backup(
 
     unverifiable = 0
     stopped = False
+    # Row 612 (R903): model-cache files that were meant to come back and did not, recorded in each model's folder so
+    # the cache check never calls that model complete.
+    hf_left: list[tuple[str, str]] = []
+    # Every model file this restore means to place. A model's share is recorded just before its first file is copied
+    # (never for a model the restore does not reach), so a stop, a refusal or a crash part-way leaves it recorded.
+    hf_plan: list[tuple[str, str]] = []
+    plan_by_repo: dict[str, list[tuple[str, str]]] = {}
+    planned_repos: set[str] = set()
+    hf_record_failed = 0
     for cat in _CATEGORIES:
         if cat not in cats:
             continue
@@ -1454,13 +1576,21 @@ def restore_folder_backup(
             refused_categories.append(cat)
             continue
         not_listed: list[tuple[str, str]] = []
-        members, linked_here = _category_members(cat_root, not_listed)
+        linked_files: list[str] = []
+        members, linked_here = _category_members(cat_root, not_listed, linked_files)
         if _category_swapped(cat_root, cat_real):
             refused_categories.append(cat)
             continue
         refused_symlinks += linked_here
         for rel_s, why in not_listed:
             _unread(cat, rel_s, why)
+        if cat == "hf_models":
+            # Row 612: recorded BEFORE anything is placed, so a restore that is stopped, refuses a file for any
+            # reason, or dies part-way leaves each file it did not place on its model's record.
+            planned = [p.relative_to(cat_root).as_posix() for p, _s in members]
+            planned += linked_files + [r for r, why in not_listed if why != UNREAD_FOLDER]
+            hf_plan = [(r, HF_NOT_RESTORED) for r in planned if hf_member_allowed(r)]
+            plan_by_repo = _plan_by_repo(hf_plan)
         for p, seen in members:
             rel = p.relative_to(cat_root)
             if name_unsafe_here(rel.as_posix()):
@@ -1530,15 +1660,31 @@ def restore_folder_backup(
                 if _FD_RELATIVE:  # R783: opened by folder handle, never by the path checked above
                     opener = functools.partial(_open_member_fd, src, cat, cat_st, PurePosixPath(rel.as_posix()))
 
+                # Row 607 (R899): in the model cache, the COPIED bytes are what is judged (never a second read of
+                # the backup drive, which could answer differently), before the copy takes its live name.
+                fmt_why: list[str | None] = [None]
+                accept = functools.partial(_hf_accept, rel.as_posix(), fmt_why) if cat == "hf_models" else None
+                if cat == "hf_models":
+                    hf_record_failed += _record_plan_once(tgt, rel.as_posix(), plan_by_repo, planned_repos)
                 done = _atomic_copy(p, dst, should_stop=should_stop, digest=h, nofollow_src=True, expect=seen,
-                                    opener=opener)
+                                    opener=opener, accept=accept)
+            except RefusedFormat:
+                refused_format_total += 1
+                if len(refused_format) < _PROBLEM_CAP:
+                    refused_format.append({"category": cat, "rel": _shown(rel.as_posix()), "why": str(fmt_why[0])})
+                hf_left.append((rel.as_posix(), str(fmt_why[0])))
+                continue
             except SourceChanged:
                 refused_symlinks += 1  # swapped for something else after it was looked at: not read
+                if cat == "hf_models":
+                    hf_left.append((rel.as_posix(), HF_REFUSED_UNREAD))
                 continue
             except SourceUnreadable as exc:
                 # R778: this one file could not be read. Nothing of it reached the live folder (the
                 # temp is gone, the live name never appeared), so a later run restores exactly it.
                 _unread(cat, rel.as_posix(), UNREAD_WHY.get(type(exc), "read-failed"))
+                if cat == "hf_models":
+                    hf_left.append((rel.as_posix(), HF_REFUSED_UNREAD))
                 continue
             if not done:
                 stopped = True
@@ -1548,6 +1694,8 @@ def restore_folder_backup(
                 corrupt_total += 1
                 if len(corrupt) < _PROBLEM_CAP:
                     corrupt.append({"category": cat, "rel": _shown(rel.as_posix())})
+                if cat == "hf_models":
+                    hf_left.append((rel.as_posix(), HF_CORRUPT))
                 continue
             if want is None:
                 unverifiable += 1  # an unlisted file has no recorded checksum either, so it counts here too
@@ -1558,8 +1706,11 @@ def restore_folder_backup(
                 progress_cb({"restored": restored, "skipped": skipped})
         if stopped:
             break
+    hf_record_failed += _record_hf_left(tgt, _for_repos(hf_left + hf_plan, planned_repos))
     return {
         "src": str(src),
+        # Row 612: models whose folder could not be told which files are missing (each logged).
+        "hf_record_failed": hf_record_failed,
         "restored": restored,
         "skipped": skipped,
         "refused_symlinks": refused_symlinks,
@@ -1575,10 +1726,14 @@ def restore_folder_backup(
         # any link refusal means the restore did not bring back everything the folder showed.
         # Row 497 (R861, R778): a file refused for its checksum was not restored either, so it makes the restore incomplete.
         "incomplete": bool(refused_categories or refused_targets or refused_dest_links or refused_symlinks or unread_total or unread_folders
-                           or refused_layout or corrupt_total),
+                           or refused_layout or corrupt_total or refused_format_total),
         # R777: files in the model-cache folder outside the shape the backup writes there (hidden names,
         # anything outside hub/models--*/refs|snapshots). Never placed in the Hugging Face home.
         "refused_layout": refused_layout,
+        # Row 607 (R899): model-cache files that are not safetensors, GGUF or text (told by bytes and name), never
+        # placed, each named with its reason code (hf_layout.HF_REFUSED_*); the true count past the list's cap.
+        "refused_format_total": refused_format_total,
+        "refused_format": refused_format,
         # R778: files (or folders, whose files are unknown) that could not be READ, each with one fixed
         # reason code. Not restored; the rest of the restore went on. Names stay on this machine: the
         # run journal and the diagnostics carry the count only.
