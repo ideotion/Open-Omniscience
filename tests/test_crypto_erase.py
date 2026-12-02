@@ -128,7 +128,7 @@ def test_quick_crypto_erase_requires_confirm(tmp_path):
 
 
 @sqlcipher_only
-@pytest.mark.xfail(os.name == "nt", strict=True, reason="row 622 (lane D): on Windows one file fewer is counted as wiped")
+@pytest.mark.xfail(os.name == "nt", strict=True, reason="row 627: on Windows one file fewer is counted as wiped")
 def test_quick_crypto_erase_destroys_dbs_keys_and_removes_dir(tmp_path):
     tmp_path = tmp_path / "OOS data"  # a folder the app chose (R711), so a file it does not know goes with it
     tmp_path.mkdir()
@@ -285,7 +285,7 @@ def test_a_transaction_that_commits_after_the_erase_is_rewritten_through_the_kep
     )
 
 
-@pytest.mark.xfail(os.name == "nt", strict=True, reason="row 622 (lane D): on Windows a -shm held open is left with a random head")
+@pytest.mark.xfail(os.name == "nt", strict=True, reason="row 625: step 6 rewrites an -shm whose unlink failed in random bytes, never zeros")
 def test_the_log_index_head_is_zeroed_never_randomised(tmp_path, monkeypatch):
     """A connection that rolls back after the erase reads its frame count from the -shm header and grows the mapped file
     toward it: random bytes there grew it toward 32 GiB in the security read (the disk filled). The header holds no page
@@ -769,7 +769,7 @@ def test_an_encrypted_looking_copy_with_no_record_is_rewritten_in_full(tmp_path,
     assert after[4096:] != before[4096:], "the body too, not only page 1"
 
 
-@pytest.mark.xfail(os.name == "nt", strict=True, reason="row 622 (lane D): on Windows open_omniscience.db is left in an app-only erase")
+@pytest.mark.xfail(os.name == "nt", strict=True, reason="row 627: on Windows open_omniscience.db is left in an app-only erase")
 def test_an_erase_in_a_folder_the_app_does_not_own_removes_only_the_app_s_files(tmp_path, monkeypatch):
     """R711: the home folder (here a stand-in) keeps the operator's own files, the app's common names and the folder itself; the
     app's own go, its keys from a keys folder that also holds the operator's."""
@@ -1015,7 +1015,7 @@ def test_a_plaintext_database_step_one_could_not_unlink_is_rewritten_whole(tmp_p
         assert calls and not after.startswith(b"SQLite format 3\0") and b"plaintext-row" in after
 
 
-@pytest.mark.xfail(os.name == "nt", strict=True, reason="row 622 (lane D): on Windows the store is left after step 6")
+@pytest.mark.xfail(os.name == "nt", strict=True, reason="row 627: on Windows the store is left after step 6")
 def test_an_encrypted_database_step_one_could_not_unlink_loses_its_head_again_and_is_not_rewritten_whole(tmp_path, monkeypatch):
     """Step 6 (Windows, an open pool): an encrypted store's database whose salt step 1 destroyed is overwritten at the head once
     more and unlinked, never rewritten whole (hours at corpus size)."""

@@ -429,7 +429,7 @@ def test_the_erase_takes_the_record_in_the_data_folder_with_no_main_database(tmp
 
 
 @sqlcipher_only
-@pytest.mark.xfail(os.name == "nt", strict=True, reason="row 622 (lane D): on Windows the encrypted verdict reads None for a keyed store")
+@pytest.mark.xfail(os.name == "nt", strict=True, reason="row 624: on Windows the encrypted verdict reads None for a keyed store")
 def test_the_record_goes_after_page_one_and_before_any_log_is_rewritten(tmp_path, monkeypatch):
     data = tmp_path / "OOS data"
     data.mkdir()

@@ -81,7 +81,7 @@ def test_cli_rewrites_the_plaintext_store_through_every_name(tmp_path):
     assert "Traceback" not in run.stderr, run.stderr[-3000:]
     assert not db.exists()
     _witnessed(link)
-    assert _DONE in out, out
+    assert _DONE in out and (_WHOLE or crypto_erase.PLAIN_STORE_REST in out), out  # row 610
     assert _NAMES.format(n=1) in out, out
     assert GUARANTEE not in out and crypto_erase._PLAINTEXT_SENTENCE in out, out
     assert "Wiped 0/0 files" in out, "the plaintext store is never counted as a wiped file"
@@ -104,7 +104,7 @@ def test_cli_with_the_drive_absent_rewrites_the_plaintext_store_outside_it(tmp_p
     assert run.returncode == 2, out + run.stderr
     assert not db.exists() and not data.parent.exists()
     _witnessed(link)
-    assert _DONE in out and _NAMES.format(n=1) in out, out
+    assert _DONE in out and _NAMES.format(n=1) in out and (_WHOLE or crypto_erase.PLAIN_STORE_REST in out), out  # row 610
     assert crypto_erase._PLAINTEXT_SENTENCE in out and GUARANTEE not in out, out
     # The store is never counted as a wiped file: what else was outside (nothing here) is said as nothing.
     assert "Files erased outside the data drive: 0 of 0." in out, out
@@ -144,7 +144,7 @@ def test_http_rewrites_the_plaintext_store_and_never_claims_the_guarantee(tmp_pa
         assert rep["plaintext_store"] == {"state": "overwritten", "reason": None, "other_names": 1, "deleted": True, "touched": True,
                                        "form": "plain"}, \
             rep["plaintext_store"]
-    else:  # Windows: page 1 written while the app's pool still holds the store (R817 (4)); the result says whether it went (row 622)
+    else:  # Windows: page 1 written while the app's pool still holds the store (R817 (4)); the result says whether it went (row 626)
         st = rep["plaintext_store"]
         assert st["state"] == "first_page" and st["touched"] is True and st["form"] == "plain" and st["other_names"] == 1, st
         assert st["deleted"] is (not db.exists()), st
@@ -288,7 +288,7 @@ def test_a_drive_that_changed_rewrites_nothing(tmp_path):
                          crypto_erase.PLAIN_STORE_REASON["drive"]]
 
 
-@pytest.mark.parametrize("change", ["swapped", pytest.param("gone", marks=pytest.mark.xfail(os.name == "nt", strict=True, reason="row 622 (lane D): the first-page fallback says a gone store changed")), "link"])
+@pytest.mark.parametrize("change", ["swapped", pytest.param("gone", marks=pytest.mark.xfail(os.name == "nt", strict=True, reason="row 623: the first-page fallback says a gone store changed")), "link"])
 def test_another_file_or_a_link_at_its_place_is_never_touched(tmp_path, change):
     db = tmp_path / "main.db"
     _plain_db(db)
