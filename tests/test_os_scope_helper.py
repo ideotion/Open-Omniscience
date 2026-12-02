@@ -91,6 +91,11 @@ _TESTS = Path(__file__).resolve().parent
 _HELPERS = {"scope_os": os, "scope_os_path": os.path, "hide_os": os}
 
 
+#: Names only Windows' os has, given to the helpers on Linux and macOS to stand in for Windows (row 597: ``O_BINARY``, the flag a
+#: text-mode descriptor lacks). Exact names, so a misspelling of one is still caught.
+_WINDOWS_ONLY_OS_NAMES = frozenset({"O_BINARY"})
+
+
 def unknown_os_names(source: str) -> list[tuple[int, str, str]]:
     """``(line, helper, name)`` for every literal name given to a helper that is not an attribute of the module it replaces in."""
     found: list[tuple[int, str, str]] = []
@@ -105,7 +110,7 @@ def unknown_os_names(source: str) -> list[tuple[int, str, str]]:
             names = [a.value for a in node.args[2:] if isinstance(a, ast.Constant) and isinstance(a.value, str)]
         else:
             names = [k.arg for k in node.keywords if k.arg]  # ``**{NAME: ...}`` has no literal name: not read
-        found += [(node.lineno, helper, n) for n in names if not hasattr(_HELPERS[helper], n)]
+        found += [(node.lineno, helper, n) for n in names if not hasattr(_HELPERS[helper], n) and n not in _WINDOWS_ONLY_OS_NAMES]
     return found
 
 
@@ -119,6 +124,8 @@ def unknown_os_names(source: str) -> list[tuple[int, str, str]]:
         ('hide_os(mp, mod, "getpid", "replace")', []),  # names every os has: statvfs is not on Windows (row 144)
         ('hide_os(mp, mod, "statvf")', [(1, "hide_os", "statvf")]),
         ('hide_os(mp, mod, NAME)', []),
+        ('hide_os(mp, mod, "O_BINARY")', []),  # Windows' own flag, modelled on POSIX (row 597)
+        ("scope_os(mp, mod, O_BINRAY=1)", [(1, "scope_os", "O_BINRAY")]),
         ("scope_os(mp, mod, **{NAME: 1})", []),
         ("tests.os_scope.scope_os(mp, mod, repalce=f)", [(1, "scope_os", "repalce")]),
     ],

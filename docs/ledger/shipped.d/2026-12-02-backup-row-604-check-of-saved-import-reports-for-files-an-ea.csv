@@ -1,0 +1,2 @@
+date,area,item,status,refs,key_paths,summary
+2026-12-02,backup,row 604: check of saved import reports for files an earlier restore wrote,shipped,PR #2547; R897 R898,src/backup/planted_check.py; src/api/backup_v2.py; src/static/app-backup.js; tests/test_planted_check_row604.py,"Backup > Import history lists, on screen only, files a restore before 0.6 placed or added lines to that the app does not write, with what reads each; changes nothing; routes refuse cross-site reads; diagnostics carry counts only"
