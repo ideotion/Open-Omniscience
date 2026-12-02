@@ -371,3 +371,70 @@ def article_source_ids(session: Any, files: CorpusFiles, ids: list[int]) -> dict
         return [tuple(r) for r in conn.execute(select(Article.id, Article.source_id).where(Article.id.in_(part_ids)))]
 
     return {int(a): (int(s) if s is not None else None) for rows in per_file(session, files, ids, fn) for a, s in rows}
+
+
+# --- row 409 (R826 condition (1) follow-up): a read made while the segment set is closed ------------------------------
+
+
+def segments_closed_with_files() -> bool:
+    """True when segment files exist (or are known to) but no set is open here, so a read of the corpus now reaches the
+    shared file alone and its figures are a lower bound. The rule: no set is open (``segment_search.active()`` is None),
+    ``segment_open.segments_closed()``, AND either the last registry read found segments, or the registry could not be read
+    and a segment file is present in the corpus folder. A store with no segment at all stays exact, as before.
+
+    The folder check runs only in that last case (registry unread): one directory listing, never memoised, since the
+    files it looks for are the ones a restore or an erase changes. A folder that cannot be listed counts as present."""
+    from src.database import segment_open as _segopen
+    from src.database import segment_search as _segsearch
+
+    if _segsearch.active() is not None or not _segopen.segments_closed():
+        return False
+    if _segopen._LAST_HAD_SEGMENTS:
+        return True
+    return bool(_segopen._REGISTRY_UNREAD) and _segment_file_present(_segopen.corpus_folder())
+
+
+def _segment_file_present(folder: Any) -> bool:
+    """Is a ``seg-<n>.db`` file in ``folder``? (The name rule is ``segments.SEGMENT_NAME_RE``.)"""
+    import os
+
+    from src.database.segments import SEGMENT_NAME_RE
+
+    try:
+        with os.scandir(folder) as it:
+            return any(SEGMENT_NAME_RE.match(e.name) for e in it)
+    except FileNotFoundError:
+        return False  # no corpus folder: no segment file was ever made here
+    except OSError:
+        return True  # a folder that cannot be listed: segments may be there, so never "exact"
+
+
+def snapshot() -> tuple[int, bool]:
+    """What to read BEFORE a read that may find no segment set open: the segment view (``segment_open.view``), then
+    whether a set is open. See :func:`read_missed_segments`."""
+    from src.database import segment_open as _segopen
+    from src.database import segment_search as _segsearch
+
+    v = _segopen.view()
+    return v, _segsearch.active() is not None
+
+
+def read_missed_segments(before: tuple[int, bool]) -> bool:
+    """After a read that used no segment set (``before`` is :func:`snapshot` taken just before it): did segment files exist
+    that it left out? True when:
+
+    * the set is closed with files now (:func:`segments_closed_with_files`); or
+    * a set is open now and none was open before the read (it opened while the read ran); or
+    * a set is open now and the view moved since ``before`` (it closed and opened again while the read ran).
+
+    A set open before and now with an unchanged view means the read could have used it; the caller's own coverage then says
+    what it read. Not covered: a close AND a whole reopen (a registry read) both done while neither has moved the view yet."""
+    from src.database import segment_open as _segopen
+    from src.database import segment_search as _segsearch
+
+    if segments_closed_with_files():
+        return True
+    if _segsearch.active() is None:
+        return False
+    view_before, open_before = before
+    return not open_before or _segopen.view() != view_before

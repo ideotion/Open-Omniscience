@@ -134,3 +134,59 @@ def test_without_segments_nothing_is_flagged(session, shared):
     d = _route(ins.insights_corpus_sentiment, session, query="harbour")
     assert d["total_matched"] == 1
     _says_exact(d)
+
+
+# --- the flag is narrowed to stores that have segment files (review of the first commit) -------------------------------
+
+
+def _sentiment(session):
+    import src.api.insights as ins
+
+    return _route(ins.insights_corpus_sentiment, session, query="harbour")
+
+
+def test_an_unread_registry_without_any_segment_file_stays_exact_and_cached(session, shared, monkeypatch):
+    _f._shared_article(session, 7, "Harbour report", "harbour figures")
+    segment_open.close_all()
+    monkeypatch.setattr(segment_open, "_REGISTRY_UNREAD", True)
+    assert segment_open.segments_closed() and not any(segment_open.corpus_folder().glob("seg-*.db"))
+    first = _sentiment(session)
+    _says_exact(first)
+    assert first["cached"] is False
+    assert _sentiment(session)["cached"] is True, "a store with no segment is cached as before"
+
+
+def test_an_unread_registry_with_a_segment_file_present_is_a_lower_bound(corpus, session, monkeypatch):
+    segment_open.close_all()
+    monkeypatch.setattr(segment_open, "_LAST_HAD_SEGMENTS", False)
+    monkeypatch.setattr(segment_open, "_REGISTRY_UNREAD", True)
+    assert any(segment_open.corpus_folder().glob("seg-*.db"))
+    _says_lower_bound(_sentiment(session))
+
+
+def test_files_held_on_a_store_without_segments_stay_exact_and_cached(session, shared):
+    _f._shared_article(session, 7, "Harbour report", "harbour figures")
+    with segment_open.exclusive_files(reopen=False):
+        assert segment_open.segments_closed()
+        first = _sentiment(session)
+        _says_exact(first)
+        assert _sentiment(session)["cached"] is True
+
+
+def test_an_explicit_set_whose_segment_set_opens_during_the_read_is_a_lower_bound(corpus, session, monkeypatch):
+    """The lookup finds no set, and one is open when the flag is decided: the read used the shared file alone."""
+    from src.database import segment_search
+
+    main_id, one, two = corpus
+    real = segment_search.active
+    calls = {"n": 0}
+
+    def opening_late():
+        calls["n"] += 1
+        return None if calls["n"] <= 2 else real()  # the snapshot and the lookup see none; the set is open after
+
+    monkeypatch.setattr(segment_search, "active", opening_late)
+    capped: dict = {}
+    _ids, _total, files = _f._resolve(session, ids=[main_id, *one, *two], capped=capped)
+    assert files is None, "the read used no segment set"
+    assert capped.get("segments_not_read", 0) >= 1
