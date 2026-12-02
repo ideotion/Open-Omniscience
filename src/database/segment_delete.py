@@ -21,8 +21,8 @@ delete therefore runs in four steps, all under the single-writer gate:
 
 A crash, or a segment that becomes unavailable, after step 2 leaves the intent: the delete is then PENDING, never refused and
 never half-applied to one segment (each segment's step is one transaction, and repeating it deletes nothing more). It is
-finished by the next delete of the same source, or by :func:`finish_pending`, which stage 4's write wiring must call before
-any ingest (a writes-on condition; nothing calls it while the switch is off). The counters stay exact because the shifts
+finished by the next delete of the same source, or by :func:`finish_pending`, which every collection pass calls before it
+ingests (:func:`finish_pending_before_ingest`, R856 (4)). The counters stay exact because the shifts
 were read before any row went and are applied only in step 4, in the same transaction that removes the intent: the shared
 file's counters and its intent always travel together.
 
@@ -790,9 +790,9 @@ def _shift_down(session: Any, shifts: dict[int, list[int]]) -> None:
 
 
 def finish_pending(session: Any, *, key: str | None = None) -> dict[str, int]:
-    """Finish every pending delete bound to this copy of the corpus. Stage 4's write wiring must call it before any ingest
-    (a writes-on condition; while the switch is off nothing calls it, and a person's delete finishes a pending one). One
-    that cannot finish yet stays pending; one written for another copy is left for a person. Returns counts only."""
+    """Finish every pending delete bound to this copy of the corpus. The collection pass calls it before it ingests
+    (:func:`finish_pending_before_ingest`, R856 (4)), and a person's delete finishes a pending one. One that cannot finish
+    yet stays pending; one written for another copy is left for a person. Returns counts only."""
     done = still = left = put_back = dismissed = 0
     _drop_orphan_notes(session)
     for sid, p in sorted(pending_deletions(session).items()):
@@ -811,6 +811,28 @@ def finish_pending(session: Any, *, key: str | None = None) -> dict[str, int]:
         except SourceDeletePending:
             still += 1
     return {"finished": done, "pending": still, "other_copy": left, "put_back": put_back, "dismissed": dismissed}
+
+
+def finish_pending_before_ingest(session: Any) -> dict[str, int] | None:
+    """R856 (4): before an ingest pass, finish the pending deletes this copy may finish by itself, and log what happened
+    with counts only (never a source name, id or address). ``None``, with nothing done and nothing logged, when the shared
+    file holds no delete intent, which is every corpus without segment files: one indexed read. Never raises: a failure
+    is logged and the pass goes on, since every pending delete stays pending and keeps its articles out of search and the
+    figures until a later pass or a person finishes it."""
+    try:
+        if not _has_intents(session):
+            return None
+        counts = finish_pending(session)
+    except Exception as exc:  # noqa: BLE001 - the pass goes on; the deletes stay pending (the docstring)
+        with contextlib.suppress(Exception):  # the rollback of a failed read; the failure itself is logged below
+            session.rollback()
+        log_failure(_LOG, "pending source deletes were not finished before this ingest pass", exc, level=logging.WARNING)
+        return None
+    _LOG.info(
+        "pending source deletes before ingest: %d finished, %d still pending, %d another copy's, %d put back, %d dismissed",
+        counts["finished"], counts["pending"], counts["other_copy"], counts["put_back"], counts["dismissed"],
+    )
+    return counts
 
 
 def dismiss_pending(session: Any, source_id: int) -> bool:
