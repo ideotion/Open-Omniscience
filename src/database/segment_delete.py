@@ -1107,10 +1107,11 @@ def delete_sources_if_empty(
                         level=logging.DEBUG)
             return unknown
         finally:
-            for _seg, con in cons:
-                if getattr(con, "in_transaction", False):
-                    with contextlib.suppress(Exception):
-                        con.execute("ROLLBACK")  # the lock only: nothing was written in it
+            for _seg, con in cons:  # the guard-clause form: the back-edge stays inside the write lock's cleanup (A-012)
+                if not getattr(con, "in_transaction", False):
+                    continue
+                with contextlib.suppress(Exception):
+                    con.execute("ROLLBACK")  # the lock only: nothing was written in it
             _close_all(cons)
 
 
