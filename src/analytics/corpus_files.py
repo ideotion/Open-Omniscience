@@ -391,22 +391,8 @@ def segments_closed_with_files() -> bool:
         return False
     if _segopen._LAST_HAD_SEGMENTS:
         return True
-    return bool(_segopen._REGISTRY_UNREAD) and _segment_file_present(_segopen.corpus_folder())
-
-
-def _segment_file_present(folder: Any) -> bool:
-    """Is a ``seg-<n>.db`` file in ``folder``? (The name rule is ``segments.SEGMENT_NAME_RE``.)"""
-    import os
-
-    from src.database.segments import SEGMENT_NAME_RE
-
-    try:
-        with os.scandir(folder) as it:
-            return any(SEGMENT_NAME_RE.match(e.name) for e in it)
-    except FileNotFoundError:
-        return False  # no corpus folder: no segment file was ever made here
-    except OSError:
-        return True  # a folder that cannot be listed: segments may be there, so never "exact"
+    # R871: only the segment modules reach the corpus folder, so the listing is segment_open's
+    return bool(_segopen._REGISTRY_UNREAD) and _segopen.segment_files_present()
 
 
 def snapshot() -> tuple[int, bool]:
