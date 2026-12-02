@@ -4072,6 +4072,7 @@
   "On the horizon": "即将到来",
   "On the horizon: {event}": "即将到来：{event}",
   "On the topic": "关于该话题",
+  "On this system, the erase overwrites only the first page of an unencrypted main database; the rest of that file is deleted but not overwritten, so it may be recoverable from the disk.": "在此系统上，擦除只会覆盖未加密主数据库的第一页；该文件的其余部分会被删除但不会被覆盖，因此可能仍可从磁盘中恢复。",
   "On “{keyword}”, {high_source} reads positive (tone {high_value}) while {low_source} reads negative (tone {low_value}).": "关于“{keyword}”，{high_source} 的语气为正面（{high_value}），而 {low_source} 的语气为负面（{low_value}）。",
   "On “{keyword}”, {high_source} reads {high_tone} (tone {high_value}) while {low_source} reads {low_tone} (tone {low_value}).": "关于“{keyword}”，{high_source} 的语气为 {high_tone}（{high_value}），而 {low_source} 的语气为 {low_tone}（{low_value}）。",
   "Once ever, on the first pass": "仅一次，在第一轮",

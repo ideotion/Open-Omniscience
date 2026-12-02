@@ -5115,15 +5115,31 @@
       // Security dialog must be readable in the operator's language (field test
       // 2026-06-19 #64). The typed keyword stays the literal ASCII "WIPE" so the
       // confirmation never depends on locale-specific input.
+      // Row 610: where the erase cannot rewrite an unencrypted main database's body (the first-page fallback, Windows, R817 (4)),
+      // that is said BEFORE the confirmation, not only in the result. Read from the at-rest state the page holds, or asked for once.
+      // Said when in doubt (security read A): a state that cannot be read within 2 s, a missing field, or "absent" (a header the
+      // server could not open reads as absent on Windows) all keep the line; only a known rewrite, or a store known to be
+      // encrypted or not SQLite, drops it.
+      // A second click while that read waits opens no second confirmation (security read B).
+      if (panicWipe._asking) return;
+      let atRest = _atRestDoc;
+      if (!atRest) {
+        panicWipe._asking = true;
+        try {
+          atRest = await Promise.race([api("/api/system/doctor"), new Promise((resolve) => setTimeout(() => resolve(null), 2000))]);
+        } catch (_e) { atRest = null; } finally { panicWipe._asking = false; }
+      }
+      const corpusState = atRest && atRest.corpus ? atRest.corpus.state : null;
+      const firstPageOnly = !atRest || (atRest.erase_rewrites_plaintext_body !== true
+        && !["encrypted", "n/a"].includes(corpusState));
       if (!confirm(t("PANIC WIPE: irreversibly delete the corpus, keys and caches on this machine?") + "\n\n" +
+                   (firstPageOnly ? t("On this system, the erase overwrites only the first page of an unencrypted main database; the rest of that file is deleted but not overwritten, so it may be recoverable from the disk.") + "\n\n" : "") +
                    t("This cannot be undone. Type-confirm follows."))) return;
       if (prompt(t("To confirm, type WIPE in capitals:")) !== "WIPE") {
         toast(t("Panic wipe cancelled."), "err"); return; }
       try {
         // R818 (a): an unencrypted main database is overwritten in full after it is deleted, which may take minutes: said before,
         // as information only (nothing to answer). Read from the at-rest state the page holds, or asked for once here.
-        let atRest = _atRestDoc;
-        if (!atRest) { try { atRest = await api("/api/system/doctor"); } catch (_e) { atRest = null; } }
         // Only where the erase rewrites the body after the delete (not the first-page fallback, Windows).
         if (atRest && atRest.erase_rewrites_plaintext_body === true && atRest.corpus && atRest.corpus.state === "plaintext") {
           toast(t("Overwriting the unencrypted main database may take several minutes. Closing this page does not stop it; quitting the app does, and by then the file is already deleted."), "ok");
@@ -5223,7 +5239,7 @@
         // R818 (c): once overwritten in full, its other names lead to the overwritten content; in part, to partly overwritten content.
         // Row 366(c): the words below are functions, so the result's render (ooLiveHtml) translates them again on a switch.
         const psWords = () => !psState ? "" : [t(psState)]
-          .concat(ps.state === "first_page" && psReason ? [t("The rest was not overwritten.")] : [])
+          .concat(ps.state === "first_page" ? [t("The rest was not overwritten.")] : [])  // row 610: always, Windows' fallback too
           .concat(psReason ? [t(psReason)] : [])
           .concat(ps.touched === true ? [t(ps.deleted === true ? "It was deleted." : "It could not be deleted: remove it by hand.")] : [])
           .concat(Number(ps.other_names) > 0 ? [tfwNow(ps.state === "overwritten"

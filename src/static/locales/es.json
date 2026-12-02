@@ -4072,6 +4072,7 @@
   "On the horizon": "En el horizonte",
   "On the horizon: {event}": "En el horizonte: {event}",
   "On the topic": "Sobre el tema",
+  "On this system, the erase overwrites only the first page of an unencrypted main database; the rest of that file is deleted but not overwritten, so it may be recoverable from the disk.": "En este sistema, el borrado solo sobrescribe la primera página de una base de datos principal sin cifrar; el resto de ese archivo se elimina pero no se sobrescribe, por lo que puede ser recuperable del disco.",
   "On “{keyword}”, {high_source} reads positive (tone {high_value}) while {low_source} reads negative (tone {low_value}).": "Sobre «{keyword}», el tono de {high_source} es positivo ({high_value}) mientras que el de {low_source} es negativo ({low_value}).",
   "On “{keyword}”, {high_source} reads {high_tone} (tone {high_value}) while {low_source} reads {low_tone} (tone {low_value}).": "Sobre «{keyword}», el tono de {high_source} es {high_tone} ({high_value}) mientras que el de {low_source} es {low_tone} ({low_value}).",
   "Once ever, on the first pass": "Una sola vez, en la primera pasada",
