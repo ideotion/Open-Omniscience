@@ -100,9 +100,9 @@ def test_the_off_drive_prompt_says_it_before_the_question(monkeypatch, capsys):
 
 
 def test_the_panic_page_confirm_says_it_where_the_body_is_not_rewritten():
-    js = (ROOT / "src/static/app-backup.js").read_text(encoding="utf-8")
-    body = js[js.index("async function panicWipe"):]
-    body = body[:body.index("\n    }\n")]
+    from tests.js_source_helper import function_body, read_static
+
+    body = function_body(read_static("app-backup.js"), "panicWipe")
     assert "firstPageOnly ?" in body
     # said when in doubt (security read A): no state, a missing field or an unreadable header ("absent") keeps the line
     assert "firstPageOnly = !atRest || (atRest.erase_rewrites_plaintext_body !== true" in body
