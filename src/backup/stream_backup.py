@@ -532,7 +532,11 @@ def _require_distinct_member_names(m: dict[str, Any]) -> None:
 def _require_safe_volume_name(name: str) -> None:
     """Volume file names must be plain basenames — never a path that could make
     verify/restore read or write outside the set directory."""
-    if not name or name in {".", ".."} or not _SAFE_VOL_NAME.fullmatch(name):
+    from src.backup.windows_names import segment_unsafe_here
+
+    # row 601: on Windows "report.pdf." or "NUL" passes the character class and names ANOTHER file (or a device): a parity
+    # recovery's replace would land on a file of the folder that is not in the set
+    if not name or name in {".", ".."} or not _SAFE_VOL_NAME.fullmatch(name) or segment_unsafe_here(name):
         raise VolumeError(f"unsafe volume file name in the volume manifest: {name!r}")
 
 
@@ -1665,8 +1669,10 @@ def _reusable_entry(v: object) -> bool:
     if not isinstance(v, dict) or not all(k in v for k in ("member", "slice", "sha256", "plaintext_sha256")):
         return False
     name = v.get("name")
-    if not isinstance(name, str) or name in {".", ".."} or not _SAFE_VOL_NAME.fullmatch(name):
-        return False
+    from src.backup.windows_names import segment_unsafe_here
+
+    if not isinstance(name, str) or name in {".", ".."} or not _SAFE_VOL_NAME.fullmatch(name) or segment_unsafe_here(name):
+        return False  # row 601: a name Windows reads as another file or a device is not a plain volume name there
     if not isinstance(v["sha256"], str) or not isinstance(v["plaintext_sha256"], str):
         return False
     return _whole_number(v["slice"]) is not None and _whole_number(v.get("plaintext_bytes", -1)) is not None

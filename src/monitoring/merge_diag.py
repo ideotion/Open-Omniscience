@@ -643,7 +643,7 @@ def _drop_page_cache(path: Path) -> bool:
     if not hasattr(os, "posix_fadvise"):
         return False
     try:
-        fd = os.open(path, os.O_RDONLY)
+        fd = os.open(path, os.O_RDONLY | getattr(os, "O_BINARY", 0))
         try:
             os.fsync(fd)
             os.posix_fadvise(fd, 0, 0, os.POSIX_FADV_DONTNEED)

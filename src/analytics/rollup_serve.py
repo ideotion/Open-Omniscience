@@ -1165,7 +1165,7 @@ def _hold_owner_lock(folder) -> int | None:
         import fcntl
     except ImportError:
         return None
-    fd = os.open(folder / _OWNER_FILE, os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    fd = os.open(folder / _OWNER_FILE, os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0), 0o600)
     try:
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BaseException:
@@ -1183,7 +1183,7 @@ def _owner_alive(folder) -> bool | None:
     except ImportError:
         return None
     try:
-        fd = os.open(folder / _OWNER_FILE, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+        fd = os.open(folder / _OWNER_FILE, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0))
     except OSError:
         return None
     try:

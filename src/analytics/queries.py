@@ -140,7 +140,7 @@ _RING_CAVEAT = (
 _UNSEGMENTED_LANGS = frozenset({"zh", "ja"})
 
 
-def unsegmented_note(session, article_ids: list[int]) -> dict | None:
+def unsegmented_note(session, article_ids: list[int], files=None) -> dict | None:
     """An honest disclosure when the matched set contains unsegmented-language articles.
 
     Returns ``{languages, n_articles, note}`` when any article in the set is in a
@@ -151,13 +151,19 @@ def unsegmented_note(session, article_ids: list[int]) -> dict | None:
     """
     if not article_ids:
         return None
-    rows = (
-        session.query(Article.language, func.count(Article.id))
-        .filter(Article.id.in_(article_ids))
-        .filter(func.lower(Article.language).in_(sorted(_UNSEGMENTED_LANGS)))
-        .group_by(Article.language)
-        .all()
-    )
+    if files is not None and files.spans_segments(article_ids):
+        from src.analytics import corpus_files
+
+        _src, by_lang = corpus_files.source_language_counts(session, files, files.readable(article_ids))
+        rows = [(lang, n) for lang, n in by_lang.items() if (lang or "").lower() in _UNSEGMENTED_LANGS]
+    else:
+        rows = (
+            session.query(Article.language, func.count(Article.id))
+            .filter(Article.id.in_(article_ids))
+            .filter(func.lower(Article.language).in_(sorted(_UNSEGMENTED_LANGS)))
+            .group_by(Article.language)
+            .all()
+        )
     if not rows:
         return None
     langs = sorted({(lang or "").lower() for lang, _ in rows})
@@ -1656,7 +1662,7 @@ def _mentions_then_keywords():
     return _MentionsFirstJoin(km, kw, kw.c.id == km.c.keyword_id)
 
 
-def _corpus_keyword_rows(session, article_ids, kind, take: int) -> list[tuple[Any, int, int]]:
+def _corpus_keyword_rows(session, article_ids, kind, take: int, files=None) -> list[tuple[Any, int, int]]:
     """``[(Keyword, mentions, articles)]`` for the top ``take`` keywords of an article set, ordered by
     how many of the set's articles mention the keyword, then by mentions, then by keyword id.
 
@@ -1686,6 +1692,15 @@ def _corpus_keyword_rows(session, article_ids, kind, take: int) -> list[tuple[An
     # 16.9-18.2 s for term). Output identical: the slices' sums add the same whatever order the articles come in.
     ids = sorted({int(a) for a in article_ids})
     totals: dict[int, list[int]] = {}
+    if files is not None and files.spans_segments(ids):
+        # R826 stage 4f: the corpus has articles in segment files; each file sums its own (corpus_files module text)
+        from src.analytics import corpus_files
+
+        totals = corpus_files.keyword_totals(session, files, files.readable(ids), CORPUS_KEYWORD_SLICE)
+        if kind:
+            keep = corpus_files.kind_keyword_ids(session, sorted(totals), kind, _apply_kind)
+            totals = {k: v for k, v in totals.items() if k in keep}
+        ids = []
     if session.autoflush:
         # the ORM query this replaced autoflushed; the Core read below does not, so a session with pending rows flushes
         # here as it did then (SessionLocal and get_db run with autoflush off, so the app's own reads do nothing here)
@@ -1732,6 +1747,7 @@ def corpus_keywords(
     kind: str | None = None,
     limit: int = 30,
     target_lang: str | None = None,
+    files=None,
 ) -> dict:
     """Top keywords across a GIVEN set of articles (the analysis-window corpus).
 
@@ -1746,7 +1762,7 @@ def corpus_keywords(
     """
     if not article_ids:
         return {"count": 0, "n_articles": 0, "terms": []}
-    rows = _corpus_keyword_rows(session, article_ids, kind, limit * 4)
+    rows = _corpus_keyword_rows(session, article_ids, kind, limit * 4, files=files)
     is_hidden = _hidden_predicate()
     terms = []
     for k, m, a in rows:
@@ -1769,7 +1785,7 @@ def corpus_keywords(
     )
     annotate_label_languages(session, terms, target_lang)
     out = {"count": len(terms), "n_articles": len(article_ids), "terms": terms}
-    note = unsegmented_note(session, article_ids)
+    note = unsegmented_note(session, article_ids, files=files)
     if note:
         out["unsegmented"] = note  # honest "why so few keywords" disclosure (B1)
     return out
@@ -1788,7 +1804,7 @@ _LABEL_FIELDS = (
 
 
 def article_graph(
-    session, *, article_ids: list[int], limit_nodes: int = 24, target_lang: str | None = None
+    session, *, article_ids: list[int], limit_nodes: int = 24, target_lang: str | None = None, files=None
 ) -> dict:
     """A radial keyword mind-map over a GIVEN article set (the reader / analysis
     "corpus of 1+").
@@ -1806,7 +1822,7 @@ def article_graph(
     instead of as a bare foreign word.
     """
     kw = corpus_keywords(
-        session, article_ids=article_ids, limit=max(1, limit_nodes), target_lang=target_lang
+        session, article_ids=article_ids, limit=max(1, limit_nodes), target_lang=target_lang, files=files
     )
     terms = kw.get("terms", [])
     n_articles = kw.get("n_articles", 0)
@@ -2092,12 +2108,28 @@ def _distinct_groups(session, conds: tuple, keys: tuple) -> int:
     return int(session.query(func.count()).select_from(sub).scalar() or 0)
 
 
-def corpus_who(session, *, article_ids: list[int], limit: int = 40) -> dict:
+def _merged_facet(session, files, article_ids: list[int], facet: str) -> list[tuple[tuple, list]]:
+    """Every group of one facet over every corpus file (R826 stage 4f), ranked as the single-file statement ranks them:
+    by articles, then mentions (``who``/``where``) or the year, latest first (``when``); remaining ties by the key."""
+    from src.analytics import corpus_files
+
+    groups = corpus_files.facet_groups(session, files, files.readable(article_ids), facet)
+    if facet == "when":
+        return sorted(groups.items(), key=lambda kv: (-kv[1][0], tuple(-ord(ch) for ch in kv[0][0])))
+    return sorted(groups.items(), key=lambda kv: (-kv[1][0], -kv[1][1], tuple("" if x is None else str(x) for x in kv[0])))
+
+
+def corpus_who(session, *, article_ids: list[int], limit: int = 40, files=None) -> dict:
     """WHO (people/orgs) deduced across a GIVEN article set — like who_aggregate
     but scoped to the analysis window's matched articles. Counts only, deduced
     from text, never a confirmed identity."""
     if not article_ids:
         return {"count": 0, "entities": [], "total": 0, "truncated": False}
+    if files is not None and files.spans_segments(article_ids):
+        groups = _merged_facet(session, files, article_ids, "who")
+        entities = [{"name": k[0], "class": k[1], "articles": v[0], "mentions": v[1]} for k, v in groups[:limit]]
+        return {"count": len(entities), "entities": entities, "total": len(groups),
+                "truncated": len(groups) > len(entities), "caveat": "Deduced from text, never confirmed."}
     arts = func.count(func.distinct(ArticleEntity.article_id))
     men = func.sum(ArticleEntity.mentions)
     rows = (
@@ -2123,12 +2155,18 @@ def corpus_who(session, *, article_ids: list[int], limit: int = 40) -> dict:
             "caveat": "Deduced from text, never confirmed."}
 
 
-def corpus_where(session, *, article_ids: list[int], limit: int = 40) -> dict:
+def corpus_where(session, *, article_ids: list[int], limit: int = 40, files=None) -> dict:
     """WHERE (places) deduced across a GIVEN article set — like where_aggregate
     but scoped to the matched articles. lat/lon when the gazetteer knows the
     place (null otherwise — no fabricated position). Deduced, never confirmed."""
     if not article_ids:
         return {"count": 0, "places": [], "total": 0, "truncated": False}
+    if files is not None and files.spans_segments(article_ids):
+        groups = _merged_facet(session, files, article_ids, "where")
+        places = [{"name": k[0], "country": k[1], "kind": k[2], "lat": v[2], "lon": v[3], "articles": v[0],
+                   "mentions": v[1]} for k, v in groups[:limit]]
+        return {"count": len(places), "places": places, "total": len(groups),
+                "truncated": len(groups) > len(places), "caveat": "Deduced from text, never confirmed."}
     arts = func.count(func.distinct(ArticleMentionedPlace.article_id))
     men = func.sum(ArticleMentionedPlace.mentions)
     rows = (
@@ -2157,7 +2195,7 @@ def corpus_where(session, *, article_ids: list[int], limit: int = 40) -> dict:
             "caveat": "Deduced from text, never confirmed."}
 
 
-def corpus_when(session, *, article_ids: list[int], limit: int = 40) -> dict:
+def corpus_when(session, *, article_ids: list[int], limit: int = 40, files=None) -> dict:
     """WHEN the corpus is ABOUT — a TEMPORAL facet bucketed by YEAR over the
     mentioned-date tags across a GIVEN article set (the dates the text talks about,
     NOT the publication date). Counts only, deduced from text, never confirmed;
@@ -2165,6 +2203,11 @@ def corpus_when(session, *, article_ids: list[int], limit: int = 40) -> dict:
     ``article_mentioned_date`` table, never an article join."""
     if not article_ids:
         return {"count": 0, "years": [], "total": 0, "truncated": False}
+    if files is not None and files.spans_segments(article_ids):
+        groups = _merged_facet(session, files, article_ids, "when")
+        years = [{"year": k[0], "articles": v[0], "mentions": v[1]} for k, v in groups[:limit]]
+        return {"count": len(years), "years": years, "total": len(groups),
+                "truncated": len(groups) > len(years), "caveat": "Deduced from text, never confirmed."}
     yr = func.strftime("%Y", ArticleMentionedDate.mentioned_on)
     # A date the year cannot be read from is left out BEFORE the limit (row 397):
     # filtered after it, a null bucket took one of the ``limit`` places and the
@@ -2196,7 +2239,7 @@ def corpus_when(session, *, article_ids: list[int], limit: int = 40) -> dict:
 
 
 def corpus_facet_article_ids(
-    session, *, article_ids: list[int], facet: str, value: str
+    session, *, article_ids: list[int], facet: str, value: str, files=None
 ) -> list[int]:
     """Article ids WITHIN the given corpus that carry a facet value — the DRILL that
     makes a facet co-equal with the text query (``entity`` name / ``place`` name /
@@ -2206,6 +2249,16 @@ def corpus_facet_article_ids(
     corpus, a blank value, or an unknown facet."""
     if not article_ids or not value:
         return []
+    if files is not None and files.spans_segments(article_ids) and facet in ("entity", "place", "when", "source", "language"):
+        from src.analytics import corpus_files
+
+        if facet == "source":
+            try:
+                int(value)
+            except (TypeError, ValueError):
+                return []
+        found = corpus_files.facet_article_ids(session, files, files.readable(article_ids), facet, value)
+        return [aid for aid in article_ids if aid in found]
     if facet == "entity":
         rows = (
             session.query(ArticleEntity.article_id)
@@ -2264,7 +2317,7 @@ def corpus_facet_article_ids(
     return [aid for aid in article_ids if aid in found]
 
 
-def corpus_source_language_facets(session, *, article_ids: list[int]) -> dict:
+def corpus_source_language_facets(session, *, article_ids: list[int], files=None) -> dict:
     """Sources + languages PRESENT in the given article-id corpus, with counts --
     powers the Articles-subtab facet controls (2026-07-20 ruling, item 3): a facet
     list of what the CURRENT corpus actually contains, not free text. Two column-
@@ -2272,12 +2325,20 @@ def corpus_source_language_facets(session, *, article_ids: list[int]) -> dict:
     counts only, no ranking."""
     if not article_ids:
         return {"sources": [], "languages": []}
-    src_rows = (
-        session.query(Article.source_id, func.count(Article.id))
-        .filter(Article.id.in_(article_ids))
-        .group_by(Article.source_id)
-        .all()
-    )
+    merged_langs = None
+    if files is not None and files.spans_segments(article_ids):
+        from src.analytics import corpus_files
+
+        by_src, by_lang = corpus_files.source_language_counts(session, files, files.readable(article_ids))
+        src_rows = sorted(by_src.items(), key=lambda kv: (kv[0] is None, kv[0] or 0))
+        merged_langs = sorted(by_lang.items(), key=lambda kv: str(kv[0]))
+    else:
+        src_rows = (
+            session.query(Article.source_id, func.count(Article.id))
+            .filter(Article.id.in_(article_ids))
+            .group_by(Article.source_id)
+            .all()
+        )
     if not src_rows:
         return {"sources": [], "languages": []}
     src_ids = [sid for sid, _n in src_rows if sid is not None]
@@ -2288,7 +2349,7 @@ def corpus_source_language_facets(session, *, article_ids: list[int]) -> dict:
         for sid, n in sorted(src_rows, key=lambda kv: -kv[1])
         if sid is not None
     ]
-    lang_rows = (
+    lang_rows = merged_langs if merged_langs is not None else (
         session.query(Article.language, func.count(Article.id))
         .filter(Article.id.in_(article_ids), Article.language.isnot(None))
         .group_by(Article.language)
@@ -2312,7 +2373,7 @@ _SENTIMENT_CAVEAT = (
 )
 
 
-def corpus_sentiment(session, *, article_ids: list[int]) -> dict:
+def corpus_sentiment(session, *, article_ids: list[int], files=None) -> dict:
     """Tone distribution across a GIVEN article set, from the STORED per-article
     VADER valence (Article.sentiment_score/label). VADER is English-lexicon based, so
     the ``english_scored`` share is returned and the caveat says non-English scores
@@ -2322,11 +2383,16 @@ def corpus_sentiment(session, *, article_ids: list[int]) -> dict:
     if not article_ids:
         return {"n_articles": 0, "n_scored": 0, "labels": {}, "mean_score": None,
                 "english_scored": 0, **said("caveat", _SENTIMENT_CAVEAT)}
-    rows = (
-        session.query(Article.sentiment_label, Article.sentiment_score, Article.language)
-        .filter(Article.id.in_(article_ids))
-        .all()
-    )
+    if files is not None and files.spans_segments(article_ids):
+        from src.analytics import corpus_files
+
+        rows = corpus_files.sentiment_rows(session, files, files.readable(article_ids))
+    else:
+        rows = (
+            session.query(Article.sentiment_label, Article.sentiment_score, Article.language)
+            .filter(Article.id.in_(article_ids))
+            .all()
+        )
     labels: Counter = Counter()
     scores: list[float] = []
     english_scored = 0
@@ -2349,7 +2415,34 @@ def corpus_sentiment(session, *, article_ids: list[int]) -> dict:
     }
 
 
-def corpus_sources(session, *, article_ids: list[int], limit: int = 40) -> dict:
+def _merged_source_rows(session, files, article_ids: list[int]) -> tuple[list[tuple], tuple]:
+    """:func:`corpus_sources`' rows and its ``(sources, first, last)`` summary over every corpus file (R826 stage 4f): the
+    per-source sums from each file, the catalogue fields from the shared file's ``sources`` (an article whose source row
+    is gone is left out, as the single-file join leaves it). Ranked by articles, then source id."""
+    from src.analytics import corpus_files
+
+    spans = corpus_files.source_spans(session, files, files.readable(article_ids))
+    meta: dict[int, tuple] = {}
+    sids = sorted(spans)
+    for j in range(0, len(sids), 500):
+        for r in session.query(
+            Source.id, Source.name, Source.domain, Source.country, Source.region, Source.language,
+            Source.source_type, Source.tags,
+        ).filter(Source.id.in_(sids[j : j + 500])):
+            meta[int(r[0])] = tuple(r[1:])
+    rows = []
+    for sid in sorted((s for s in spans if s in meta), key=lambda s: (-spans[s][0], s)):
+        n, tsum, tn, first, last = spans[sid]
+        name, dom, country, region, language, stype, tags = meta[sid]
+        avg = (tsum / tn) if tn and tsum is not None else None
+        rows.append((name, dom, n, avg, first, last, country, region, language, stype, tags))
+    kept = [spans[s] for s in spans if s in meta]
+    firsts = [v[3] for v in kept if v[3] is not None]
+    lasts = [v[4] for v in kept if v[4] is not None]
+    return rows, (len(kept), min(firsts) if firsts else None, max(lasts) if lasts else None)
+
+
+def corpus_sources(session, *, article_ids: list[int], limit: int = 40, files=None) -> dict:
     """How each SOURCE covers the matched set (the analysis window's source view):
     per source, the article VOLUME, mean VADER tone, and the TIMING span (first/last
     published) -- so different angles by volume/tone/timing are visible side by side.
@@ -2369,7 +2462,10 @@ def corpus_sources(session, *, article_ids: list[int], limit: int = 40) -> dict:
     if not article_ids:
         return {"count": 0, "sources": [], "sources_total": 0, "truncated": False,
                 "corpus_first": None, "corpus_last": None, "sources_note": FEEDS_NOT_OUTLETS}
-    rows = (
+    merged = None
+    if files is not None and files.spans_segments(article_ids):
+        merged = _merged_source_rows(session, files, article_ids)
+    rows = merged[0][:limit] if merged is not None else (
         session.query(
             Source.name, Source.domain,
             func.count(Article.id).label("n"),
@@ -2409,7 +2505,7 @@ def corpus_sources(session, *, article_ids: list[int], limit: int = 40) -> dict:
     # are read over EVERY matched article on the same join -- so a table cut at 40 can
     # say "40 of 120 shown", and the span is the corpus's own rather than the span of
     # whichever sources happened to make the cut. One aggregate row, no content read.
-    total_sources, corpus_first, corpus_last = (
+    total_sources, corpus_first, corpus_last = merged[1] if merged is not None else (
         session.query(
             func.count(func.distinct(Article.source_id)),
             func.min(Article.published_at),
@@ -2760,7 +2856,7 @@ _COORD_CAVEAT = (
 
 
 def corpus_coordination(
-    session, *, article_ids: list[int], threshold: float = 0.7, min_members: int = 2
+    session, *, article_ids: list[int], threshold: float = 0.7, min_members: int = 2, files=None
 ) -> dict:
     """Near-duplicate clusters WITHIN the matched set -- "N near-identical copies across M
     sources = effectively one voice" (the anti-false-triangulation surface, ruled ambient
@@ -2771,25 +2867,47 @@ def corpus_coordination(
     if not article_ids:
         return {"clusters": [], "n_articles": 0, "n_clusters": 0,
                 "method": _COORD_METHOD, "caveat": _COORD_CAVEAT}
-    rows = (
-        session.query(Article, Source.name, Source.domain)
-        .join(Source, Source.id == Article.source_id)
-        .filter(Article.id.in_(article_ids))
-        .all()
-    )
+    # (id, title, text, source_id, source name, source domain, url, published_at) for each article that has a source
+    rows: list[tuple] = []
+    if files is not None and files.spans_segments(article_ids):
+        # R826 stage 4f part 3b: each article's text is read in its own file; its source row from the shared file.
+        from src.analytics.corpus_files import article_texts
+
+        texts = article_texts(session, files, article_ids)
+        sids = sorted({int(r["source_id"]) for r in texts if r.get("source_id") is not None})
+        src_rows: dict[int, tuple] = {}
+        for i in range(0, len(sids), 900):
+            for sid, sname, sdom in session.query(Source.id, Source.name, Source.domain).filter(
+                Source.id.in_(sids[i : i + 900])
+            ):
+                src_rows[int(sid)] = (sname, sdom)
+        for r in texts:
+            sid = r.get("source_id")
+            if sid is None or int(sid) not in src_rows:
+                continue  # the inner join of the single-file path below leaves an article without a source row out
+            sname, sdom = src_rows[int(sid)]
+            rows.append((int(r["id"]), r.get("title"), r["text"], int(sid), sname, sdom, r.get("url"), r.get("published_at")))
+    else:
+        for a, sname, sdom in (
+            session.query(Article, Source.name, Source.domain)
+            .join(Source, Source.id == Article.source_id)
+            .filter(Article.id.in_(article_ids))
+            .all()
+        ):
+            rows.append((a.id, a.title, a.get_content(), a.source_id, sname, sdom, a.url, a.published_at))
     from src.database.outlet import OutletMap
 
     outlets = OutletMap(session)  # a voice is an OUTLET: one site's several feeds are one (row J, R146)
     docs: dict[str, str] = {}
     meta: dict[str, dict] = {}
     outlet_of: dict[int, str] = {}
-    for a, sname, sdom in rows:
-        docs[str(a.id)] = ((a.title or "") + "\n" + (a.get_content() or "")).strip()
-        outlet_of[a.id] = outlets.key(a.source_id, sdom)
-        meta[str(a.id)] = {
-            "id": a.id, "title": a.title, "source": outlets.label(a.source_id, sname, sdom) or "?",
-            "domain": sdom, "url": a.url,
-            "published_at": a.published_at.isoformat() if a.published_at else None,
+    for aid, title, text, sid, sname, sdom, url, published in rows:
+        docs[str(aid)] = ((title or "") + "\n" + (text or "")).strip()
+        outlet_of[aid] = outlets.key(sid, sdom)
+        meta[str(aid)] = {
+            "id": aid, "title": title, "source": outlets.label(sid, sname, sdom) or "?",
+            "domain": sdom, "url": url,
+            "published_at": published.isoformat() if published else None,
         }
     from src.signals.near_dup import near_duplicate_clusters
 
