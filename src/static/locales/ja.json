@@ -4916,6 +4916,8 @@
   "Restore incomplete — files whose names are not ones the app writes for that kind of data, never placed": "復元が不完全です — その種類のデータとしてアプリが書き込む名前ではないファイル。配置されていません",
   "Restore incomplete — folders in the backup that could not be listed, so whatever they hold was not restored": "復元が完了していません — 一覧を取得できなかったバックアップ内のフォルダーがあり、その中身は復元されていません",
   "Restore incomplete — not restored, because a link stands on the way to their place in your data folder, and a restore never writes through a link": "復元は不完全です — データフォルダー内の配置先までの経路にリンクがあり、復元はリンクを通して書き込まないため、復元されませんでした",
+  "Restore incomplete — some files were changed by another program after they were placed. They were left as found and are not counted as restored.": "復元が完了していません — 一部のファイルは、配置された後に別のプログラムによって変更されました。見つかったままの状態で残してあり、復元済みには数えていません。",
+  "Restore incomplete — some files were placed but could not be read again to check them. They were left in place and are not counted as restored.": "復元が完了していません — 一部のファイルは配置されましたが、確認のためにもう一度読み取ることができませんでした。その場所に残してあり、復元済みには数えていません。",
   "Restore incomplete — the Hugging Face model cache was not restored": "復元が完了していません — Hugging Face のモデルキャッシュは復元されませんでした",
   "Restore incomplete — these folders in the backup are links, and a restore never follows a link, so nothing in them was restored. To restore them, copy the real folder into the backup in place of the link": "復元は不完全です — バックアップ内のこれらのフォルダーはリンクであり、復元はリンクをたどらないため、中身は何も復元されませんでした。復元するには、リンクの代わりに実際のフォルダーをバックアップにコピーしてください",
   "Restore incomplete: {n} files not restored, because they could not be read. The rest was restored; run the import again to bring back only these": "復元が完了していません: 読み取れなかったため {n} 個のファイルは復元されませんでした。残りは復元されました。これらだけを戻すにはインポートをもう一度実行してください",
