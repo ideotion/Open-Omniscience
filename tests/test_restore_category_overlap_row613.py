@@ -241,3 +241,45 @@ def test_the_import_queue_hands_the_refusals_on_to_the_person():
     src = inspect.getsource(import_queue)
     for key in ("refused_overlap", "refused_overlap_list", "refused_format_total", "refused_format"):
         assert f'"{key}": ' in src, key
+
+
+# --- the re-reads: an inner live folder that does not exist yet still takes its own files ---------------------------
+
+
+def test_an_inner_folder_not_made_yet_still_restores_its_own_members(tmp_path):
+    wiki = tmp_path / "wiki"
+    wiki.mkdir()
+    osm = wiki / "osm"  # not made: a first restore on a new computer
+    bk = _backup(tmp_path, {"osm_regions/europe/x.pbf": b"map", "wiki_dumps/en/pages.bz2": b"dump"})
+    r = _restore(bk, {"wiki_dumps": wiki, "osm_regions": osm}, categories=("wiki_dumps", "osm_regions"))
+    assert r["refused_overlap"] == 0 and r["incomplete"] is False
+    assert (osm / "europe" / "x.pbf").read_bytes() == b"map"
+
+
+def test_a_model_cache_not_made_yet_inside_the_store_still_restores_its_own_members(tmp_path):
+    store = _store(tmp_path)
+    hub = store / "hf" / "hub"  # not made
+    bk = _backup(tmp_path, {"hf_models/hub/" + f"models--o--m/snapshots/{_REV}/config.json": b'{"architectures": ["X"]}',
+                            "models/blobs/sha256-" + "1" * 64: b"blob"})
+    r = _restore(bk, {"models": store, "hf_models": hub}, categories=("models", "hf_models"))
+    assert r["refused_overlap"] == 0
+    assert (hub / f"models--o--m/snapshots/{_REV}/config.json").is_file()
+    assert (store / "blobs" / ("sha256-" + "1" * 64)).is_file()
+
+
+def test_a_store_not_made_yet_inside_the_model_cache_still_restores_its_own_members(tmp_path):
+    hub = tmp_path / "hub"
+    hub.mkdir()
+    store = hub / "ollama"  # not made
+    bk = _backup(tmp_path, {"models/blobs/sha256-" + "2" * 64: b"blob"})
+    r = _restore(bk, {"models": store, "hf_models": hub})
+    assert r["refused_overlap"] == 0 and (store / "blobs" / ("sha256-" + "2" * 64)).is_file()
+
+
+def test_the_artifact_path_restores_an_inner_folder_not_made_yet(tmp_path):
+    wiki = tmp_path / "wiki"
+    wiki.mkdir()
+    osm = wiki / "osm"
+    staging, fms = _staged(tmp_path, [("osm_regions", "europe/x.pbf", b"map")])
+    out = place_artifact_file_members(staging, fms, targets={"wiki_dumps": wiki, "osm_regions": osm})
+    assert out["refused_overlap_total"] == 0 and out["placed"] == 1

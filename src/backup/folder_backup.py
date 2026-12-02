@@ -837,11 +837,14 @@ class _Territories:
                         here_id, looked = _place_id(os.path.join(*parts[:n])), True
                     if here_id == home_id:
                         by_id[home_cat] = n
-        return self._other(cat, by_name, keys) or self._other(cat, by_id, keys)
+        # The member's own folder may not exist yet (a first restore on a new computer), so it has no identity: its
+        # depth then comes from its name. Where both say, the shallower is taken, which can only add a refusal.
+        owns = [d for d in (by_name.get(cat), by_id.get(cat)) if d is not None]
+        own = min(owns) if owns else None
+        return self._other(cat, own, by_name, keys) or self._other(cat, own, by_id, keys)
 
     @staticmethod
-    def _other(cat: str, found: dict[str, int], keys: tuple[str, ...]) -> str | None:
-        own = found.get(cat)
+    def _other(cat: str, own: int | None, found: dict[str, int], keys: tuple[str, ...]) -> str | None:
         for other, n in found.items():
             if other == cat:
                 continue
