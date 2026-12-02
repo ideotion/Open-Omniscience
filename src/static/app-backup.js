@@ -4761,6 +4761,9 @@
           fmtNum(fmtN, 0) + (names.length ? " — " + names.join(" · ") + (hidden > 0 ? " " + tf("+ {n} more (not shown)", { n: hidden }) : "") : "")));
         out.incomplete = true;
       }
+      // Row 615: a weight file in a format that carries no code is still only checked for that format, never for what it holds.
+      const wN = fm.hf_weights_restored || 0;
+      if (wN) out.lines.push(ooLabelText(t("Model weight files (safetensors, GGUF) restored from the backup; contents not checked beyond format"), fmtNum(wN, 0)));
       if (fm.error) {
         out.lines.push(t("The corpus was restored; putting the large files this backup carries back in place did not work."));
         out.incomplete = true;
@@ -4858,6 +4861,11 @@
       if (fmtRefused) {
         lines.push(ooLabelText(t("Restore incomplete — Hugging Face model files in a format a restore never places (only safetensors, GGUF and text files are restored)"),
           fmtNum(fmtRefused, 0) + named(p.refused_format || [], fmtRefused, (u) => `${u.category}/${u.rel}`)));
+      }
+      // Row 615: restored weight files are checked for format only, never for what they hold.
+      const weightsN = p.hf_weights_restored || 0;
+      if (weightsN) {
+        lines.push(ooLabelText(t("Model weight files (safetensors, GGUF) restored from the backup; contents not checked beyond format"), fmtNum(weightsN, 0)));
       }
       const memberLinks = p.refused_symlinks || 0;
       if (memberLinks) {

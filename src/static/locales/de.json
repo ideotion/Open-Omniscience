@@ -3421,6 +3421,7 @@
   "Model legislation": "Mustergesetzgebung",
   "Model name": "Modellname",
   "Model tag or repo id": "Modell-Tag oder Repo-Kennung",
+  "Model weight files (safetensors, GGUF) restored from the backup; contents not checked beyond format": "Modellgewichtsdateien (safetensors, GGUF) aus der Sicherung wiederhergestellt; Inhalt nur auf das Format geprüft",
   "Model {model}": "Modell {model}",
   "Models": "Modelle",
   "Models are stored in": "Modelle werden gespeichert in",

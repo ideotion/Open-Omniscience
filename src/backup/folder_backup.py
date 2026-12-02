@@ -844,6 +844,7 @@ def place_artifact_file_members(
     file_members = list(file_members)
     hf_plan: list[tuple[str, str]] = []
     hf_record_failed = 0
+    hf_weights_restored = 0  # row 615
     if place_hf and tgt.get("hf_models") is not None and not hf_target_refusal(tgt["hf_models"]):
         hf_plan = [(r, HF_NOT_RESTORED) for fm in file_members
                    if str(fm.get("category") or "") == "hf_models" and hf_live_rel(r := str(fm.get("rel") or ""))]
@@ -950,9 +951,13 @@ def place_artifact_file_members(
             break
         placed += 1
         placed_bytes += src_path.stat().st_size
+        if category == "hf_models" and _hf_weight(rel):
+            hf_weights_restored += 1
     hf_record_failed += _record_hf_left(tgt, _for_repos(hf_left + hf_plan, planned_repos))
     return {
         "placed": placed,
+        # Row 615: model weight files placed from the backup; their contents are checked for format only.
+        "hf_weights_restored": hf_weights_restored,
         "hf_record_failed": hf_record_failed,  # row 612
         "placed_bytes": placed_bytes,
         "skipped": skipped,
@@ -1042,6 +1047,12 @@ def _plan_by_repo(plan: list[tuple[str, str]]) -> dict[str, list[tuple[str, str]
         if repo := _repo_of(rel):
             out.setdefault(repo, []).append((rel, why))
     return out
+
+
+def _hf_weight(rel: str) -> bool:
+    """Row 615: whether a model-cache member is a weight file (safetensors or GGUF), whose contents a restore checks
+    for format only."""
+    return rel.lower().endswith((".safetensors", ".gguf"))
 
 
 def _record_plan_once(tgt: dict[str, Path], rel: str, plan_by_repo: dict, planned_repos: set[str]) -> int:
@@ -1547,6 +1558,7 @@ def restore_folder_backup(
     plan_by_repo: dict[str, list[tuple[str, str]]] = {}
     planned_repos: set[str] = set()
     hf_record_failed = 0
+    hf_weights_restored = 0  # row 615
     for cat in _CATEGORIES:
         if cat not in cats:
             continue
@@ -1725,6 +1737,8 @@ def restore_folder_backup(
             if listing is None or rel.as_posix() not in listing.get(cat, ()):
                 unlisted[cat] = unlisted.get(cat, 0) + 1
             restored += 1
+            if cat == "hf_models" and _hf_weight(rel.as_posix()):
+                hf_weights_restored += 1
             if progress_cb is not None:
                 progress_cb({"restored": restored, "skipped": skipped})
         if stopped:
@@ -1735,6 +1749,8 @@ def restore_folder_backup(
         # Row 612: models whose folder could not be told which files are missing (each logged).
         "hf_record_failed": hf_record_failed,
         "restored": restored,
+        # Row 615: of those, model weight files (safetensors, GGUF); their contents are checked for format only.
+        "hf_weights_restored": hf_weights_restored,
         "skipped": skipped,
         "refused_symlinks": refused_symlinks,
         # R779: category folders that are links. NOTHING in them was restored, so the restore is

@@ -3421,6 +3421,7 @@
   "Model legislation": "示范立法",
   "Model name": "模型名称",
   "Model tag or repo id": "模型标签或仓库 ID",
+  "Model weight files (safetensors, GGUF) restored from the backup; contents not checked beyond format": "从备份恢复的模型权重文件（safetensors、GGUF）；内容仅检查了格式",
   "Model {model}": "模型 {model}",
   "Models": "模型",
   "Models are stored in": "模型存储于",

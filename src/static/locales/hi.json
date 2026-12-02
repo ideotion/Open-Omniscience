@@ -3421,6 +3421,7 @@
   "Model legislation": "मॉडल क़ानून",
   "Model name": "मॉडल का नाम",
   "Model tag or repo id": "मॉडल टैग या रेपो आईडी",
+  "Model weight files (safetensors, GGUF) restored from the backup; contents not checked beyond format": "बैकअप से पुनर्स्थापित मॉडल वेट फ़ाइलें (safetensors, GGUF); सामग्री की जाँच केवल फ़ॉर्मैट तक की गई",
   "Model {model}": "मॉडल {model}",
   "Models": "मॉडल",
   "Models are stored in": "मॉडल यहाँ संग्रहीत हैं",

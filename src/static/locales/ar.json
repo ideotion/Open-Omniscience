@@ -3421,6 +3421,7 @@
   "Model legislation": "تشريع نموذجي",
   "Model name": "اسم النموذج",
   "Model tag or repo id": "وسم النموذج أو معرّف المستودع",
+  "Model weight files (safetensors, GGUF) restored from the backup; contents not checked beyond format": "ملفات أوزان النموذج (safetensors وGGUF) المستعادة من النسخة الاحتياطية؛ لم يُفحص محتواها إلا من حيث الصيغة",
   "Model {model}": "النموذج {model}",
   "Models": "النماذج",
   "Models are stored in": "تُخزَّن النماذج في",

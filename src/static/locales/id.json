@@ -3421,6 +3421,7 @@
   "Model legislation": "Legislasi model",
   "Model name": "Nama model",
   "Model tag or repo id": "Tag model atau id repo",
+  "Model weight files (safetensors, GGUF) restored from the backup; contents not checked beyond format": "File bobot model (safetensors, GGUF) yang dipulihkan dari cadangan; isinya hanya diperiksa formatnya",
   "Model {model}": "Model {model}",
   "Models": "Model",
   "Models are stored in": "Model disimpan di",
