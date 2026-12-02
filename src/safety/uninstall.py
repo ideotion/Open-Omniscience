@@ -565,10 +565,13 @@ def overwrite(p, head_only, keyed=False, own_dir=None):   # True once every byte
                 return "partial"                                  # counted under partials only, never also as not overwritten
         else:
             limit = min(n, PAGE1)
+            # row 625: a log index (-shm) is zeroed, never randomised: a random header reads as a frame count that grows the mapped
+            # file toward 32 GiB for a program still on it (the panic erase's rule)
+            zeros = os.path.basename(p).endswith("-shm")
             with os.fdopen(fd, "r+b", buffering=0) as f:
                 w = 0
                 while w < limit:
-                    c = os.urandom(min(CHUNK, limit - w)); f.write(c); w += len(c)
+                    c = bytes(min(CHUNK, limit - w)) if zeros else os.urandom(min(CHUNK, limit - w)); f.write(c); w += len(c)
                 f.flush(); os.fsync(f.fileno())
         linked["written"].add((fs.st_dev, fs.st_ino))   # overwritten after all (through another of its names): never counted as left
         if pend is not None: linked["keyed"].add(pend)

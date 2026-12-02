@@ -285,7 +285,6 @@ def test_a_transaction_that_commits_after_the_erase_is_rewritten_through_the_kep
     )
 
 
-@pytest.mark.xfail(os.name == "nt", strict=True, reason="row 625: step 6 rewrites an -shm whose unlink failed in random bytes, never zeros")
 def test_the_log_index_head_is_zeroed_never_randomised(tmp_path, monkeypatch):
     """A connection that rolls back after the erase reads its frame count from the -shm header and grows the mapped file
     toward it: random bytes there grew it toward 32 GiB in the security read (the disk filled). The header holds no page
@@ -302,6 +301,41 @@ def test_the_log_index_head_is_zeroed_never_randomised(tmp_path, monkeypatch):
 
     assert kept.read_bytes()[: crypto_erase._SQLCIPHER_PAGE1] == bytes(crypto_erase._SQLCIPHER_PAGE1)
     assert str(shm) not in report["overwrite_failures"]
+
+
+def test_a_log_index_whose_unlink_fails_is_zeroed_in_step_6_never_randomised(tmp_path, monkeypatch):
+    """Row 625: an -shm that cannot be unlinked (Windows: anything holding it open) reaches step 6 still at its name; step 6 writes
+    it in zeros like steps 1 and 5b, never random bytes, whose header a connection still on it reads as a frame count."""
+    data = tmp_path / "OOS data"
+    data.mkdir()
+    (data / "open_omniscience.db").write_bytes(b"S" * 8192)
+    _evidence(monkeypatch)
+    shm = data / "open_omniscience.db-shm"
+    shm.write_bytes(b"\xff" * 32768)
+    kept = _Kept(shm)  # read back after the erase, whatever removed the name at the end
+    refused: list[str] = []
+    real_os_unlink, real_unlink = os.unlink, Path.unlink
+
+    def os_unlink(path, *a, **k):
+        if os.fsdecode(os.path.basename(path)) == shm.name:
+            refused.append("os")
+            raise PermissionError(errno.EACCES, "held open")
+        return real_os_unlink(path, *a, **k)
+
+    def unlink(self, *a, **k):
+        if self.name == shm.name:
+            refused.append("path")
+            raise PermissionError(errno.EACCES, "held open")
+        return real_unlink(self, *a, **k)
+
+    scope_os(monkeypatch, crypto_erase, unlink=os_unlink, remove=os_unlink,
+             supports_dir_fd=os.supports_dir_fd | {os_unlink})
+    monkeypatch.setattr(Path, "unlink", unlink)
+    monkeypatch.setattr(crypto_erase, "_hold", lambda *a, **k: False)  # as on Windows: no descriptor kept for a late pass
+    crypto_erase.quick_crypto_erase(confirm=True, data_dir=data)
+    monkeypatch.undo()
+    assert refused, "the setup must refuse the -shm's unlink"
+    assert kept.read_bytes()[: crypto_erase._SQLCIPHER_PAGE1] == bytes(crypto_erase._SQLCIPHER_PAGE1)
 
 
 def test_quick_crypto_erase_overwrites_the_whole_rollback_journal(tmp_path, monkeypatch):

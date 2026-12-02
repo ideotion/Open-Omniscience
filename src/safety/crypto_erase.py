@@ -4037,9 +4037,10 @@ def _quick_crypto_erase(*, data_dir: Path | None, generation: int, missed: list[
         return drive_stopped
 
     def _track(p: Path, *, keyed: bool | Callable[[os.stat_result], bool], head_bytes: int | None = None, at: _At | None = None,
-               capped: bool = True) -> tuple[bool, bool | None, bool]:
-        s, overwritten, w = (_shred(p, keyed=keyed, head_bytes=head_bytes, unreached=_unreached, capped=capped) if at is None
-                             else _shred(p, keyed=keyed, head_bytes=head_bytes, unreached=_unreached, at=at, capped=capped))
+               capped: bool = True, zeros: bool = False) -> tuple[bool, bool | None, bool]:
+        s, overwritten, w = (_shred(p, keyed=keyed, head_bytes=head_bytes, zeros=zeros, unreached=_unreached, capped=capped)
+                             if at is None
+                             else _shred(p, keyed=keyed, head_bytes=head_bytes, zeros=zeros, unreached=_unreached, at=at, capped=capped))
         if s and overwritten is False:  # None: not written because another name holds it (R839), said on its own line
             overwrite_failures.append(str(p))
             failed_writes.append(str(p))
@@ -4614,8 +4615,11 @@ def _quick_crypto_erase(*, data_dir: Path | None, generation: int, missed: list[
         # R797 (a): a log (a holder may have written it again since 5b) is never held to the reserve, as in 5b and the watcher
         # (final-head security read, row 332)
         log = p.name.endswith(("-wal", "-journal"))
-        _s, _overwritten, _w = (_track(p, keyed=False, capped=not log) if at is None
-                                else _track(p, keyed=False, at=at, capped=not log))
+        # Row 625: a log index (-shm) whose unlink failed (Windows: anything holding it open) is written in zeros, as in steps 1 and
+        # 5b: random bytes in its header read as a frame count that grows the mapped file toward 32 GiB for a connection still on it
+        shm = p.name.endswith("-shm")
+        _s, _overwritten, _w = (_track(p, keyed=False, capped=not log, zeros=shm) if at is None
+                                else _track(p, keyed=False, at=at, capped=not log, zeros=shm))
         if p in plain_parts and plain_rec is not None:
             continue  # R815 (2): never counted in "Wiped"
         seen += _s

@@ -535,4 +535,22 @@ def test_a_plaintext_store_s_log_is_written_whole_in_the_late_rewrite_on_a_full_
 
 def test_step_6_writes_a_log_whole():
     src = Path(crypto_erase.__file__).read_text(encoding="utf-8")
-    assert 'log = p.name.endswith(("-wal", "-journal"))' in src and "_track(p, keyed=False, capped=not log)" in src
+    assert 'log = p.name.endswith(("-wal", "-journal"))' in src and "_track(p, keyed=False, capped=not log, zeros=shm)" in src and "shm = p.name.endswith(\"-shm\")" in src
+
+
+def test_the_watcher_zeroes_a_log_index_head_never_randomises_it(tmp_path):
+    """Row 625: the uninstall watcher writes an -shm's head in zeros, as the panic erase does: random bytes there read as a frame
+    count that grows the mapped file toward 32 GiB for a program still on it. On Windows (run through windows_files) the watcher
+    keeps no descriptor, so the head is written once, by path, in overwrite(); elsewhere the kept descriptor's late pass writes it."""
+    data = tmp_path / "home" / "jane.doe" / "oo-data"
+    data.mkdir(parents=True)
+    (data / "open_omniscience.db").write_bytes(b"S" * 8192)
+    shm = data / "open_omniscience.db-shm"
+    shm.write_bytes(b"\xff" * 32768)
+    fd = os.open(shm, os.O_RDONLY | getattr(os, "O_BINARY", 0))  # read back after the watcher, whether its name went or not
+    try:
+        _watch(tmp_path, {"wipe_data_dir": str(data), "audit_log": str(tmp_path / "audit.log")})
+        head = read_at(fd, 4096, 0)
+    finally:
+        os.close(fd)
+    assert head == bytes(4096)
