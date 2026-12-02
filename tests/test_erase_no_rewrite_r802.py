@@ -382,7 +382,10 @@ def test_stdlib_sqlite_and_sqlite_uris_are_refused_in_a_latched_folder(tmp_path)
     with pytest.raises(paths.DataFolderErased):
         sqlite3.connect(f"file:{data / 'u.db'}?mode=rwc", uri=True)
     with pytest.raises(paths.DataFolderErased):
-        sqlite3.connect(f"file://localhost{data / 'h%20x.db'}", uri=True)  # an authority and an escape are read as SQLite reads them
+        # an authority and an escape are read as SQLite reads them; a URI path starts with "/", also before a Windows drive letter
+        sqlite3.connect(f"file://localhost/{(data / 'h%20x.db').as_posix().lstrip('/')}", uri=True)
+    with pytest.raises(paths.DataFolderErased):
+        sqlite3.connect(f"file:///{(data / 'e.db').as_posix().lstrip('/')}?mode=rwc", uri=True)  # SQLite drops the "/" before C: (row 593)
     from src.database.connect import connect
 
     with pytest.raises(paths.DataFolderErased):
@@ -414,7 +417,8 @@ def test_an_erase_of_another_folder_leaves_the_app_pool_alone(tmp_path, monkeypa
     _fill(data)
     monkeypatch.setattr(session, "dispose_engine", lambda: pytest.fail("the suite's own pool was closed"))
     report = crypto_erase.quick_crypto_erase(confirm=True, data_dir=data)
-    assert report["own_connections_open"] == 0 and report["other_holder"] == "none", report
+    # Windows has no probe for another program's hold on the store, so the holder is always "unknown" there (R805), never "none".
+    assert report["own_connections_open"] == 0 and report["other_holder"] == ("unknown" if os.name == "nt" else "none"), report
 
 
 def test_unknown_own_connections_are_never_clean(tmp_path, monkeypatch):
@@ -529,8 +533,8 @@ def test_a_write_relative_to_a_folder_handle_is_placed_and_refused(tmp_path):
     other = tmp_path / "other"
     other.mkdir()
     paths.latch_erased(data)
-    fd = os.open(data, os.O_RDONLY)
-    ofd = os.open(other, os.O_RDONLY)
+    fd = os.open(data, os.O_RDONLY | getattr(os, "O_BINARY", 0))
+    ofd = os.open(other, os.O_RDONLY | getattr(os, "O_BINARY", 0))
     try:
         with pytest.raises(paths.DataFolderErased):
             os.mkdir("sub", dir_fd=fd)
@@ -772,3 +776,19 @@ def test_a_record_on_stderr_carries_none_of_its_text(tmp_path, monkeypatch, caps
                       "traceback": "Traceback: frame in /srv/x.py"})
     err = capsys.readouterr().err
     assert "oo.test.text" in err and "could not read" not in err and "/srv" not in err and "Traceback" not in err, err
+
+
+def test_sqlite_target_drops_the_slash_before_a_windows_drive_letter_only_there(monkeypatch):
+    """Row 593 (security read A): SQLite on Windows opens "/C:/x.db" as C:/x.db; the latch reads it the same way there, and only
+    there."""
+    from tests.os_scope import scope_os
+
+    if os.name != "nt":
+        assert paths.sqlite_target("file:///C:/x.db") == "/C:/x.db"  # POSIX: a path like any other
+    scope_os(monkeypatch, paths, name="nt")
+    assert paths.sqlite_target("file:///C:/x.db?mode=rwc") == "C:/x.db"
+    assert paths.sqlite_target("file://localhost/c:/a%20b.db") == "c:/a b.db"
+    assert paths.sqlite_target("file:///C%3A/x.db") == "C:/x.db"
+    assert paths.sqlite_target("file:///C:") == "C:"
+    assert paths.sqlite_target("file:////srv/share/x.db") == "//srv/share/x.db"  # a share is never taken for a drive
+    assert paths.sqlite_target("file:/tmp/x.db") == "/tmp/x.db"

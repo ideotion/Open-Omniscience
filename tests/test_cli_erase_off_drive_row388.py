@@ -76,7 +76,7 @@ def _tree(root: Path) -> dict:
     out: dict[str, tuple] = {".": (root.stat().st_mode, root.stat().st_mtime_ns)}
     for p in sorted(root.rglob("*")):
         st = p.lstat()
-        out[str(p.relative_to(root))] = (st.st_mode, st.st_mtime_ns, p.read_bytes() if p.is_file() else None)
+        out[p.relative_to(root).as_posix()] = (st.st_mode, st.st_mtime_ns, p.read_bytes() if p.is_file() else None)
     return out
 
 
@@ -92,7 +92,10 @@ def test_what_is_outside_the_drive_is_erased_and_the_drive_is_untouched(tmp_path
     assert all(_erased(p, b) for p, b in outside.items()), "every store and key file outside the drive is erased"
     # R815: the plaintext main store (main.db) is said apart, never counted with the files erased.
     assert f"Files erased outside the data drive: {len(outside) - 1} of {len(outside) - 1}." in out
-    assert crypto_erase.PLAIN_STORE_STATE["overwritten"] in out
+    # Windows takes the first-page fallback (R817 (4)): page 1, then the unlink (row 593)
+    whole = crypto_erase.plaintext_body_rewrite_supported()
+    assert crypto_erase.PLAIN_STORE_STATE["overwritten" if whole else "first_page"] in out
+    assert whole or crypto_erase.PLAIN_STORE_REST in out, out  # row 610
     assert _panic_precheck.ON_THE_DRIVE in out
     claims = out.replace(crypto_erase._PLAINTEXT_SENTENCE, "")  # R815: "no key was destroyed" is the one use of the word allowed
     assert not any(w in claims.lower() for w in ("wiped", "unrecoverable", "destroyed")), out
@@ -102,7 +105,8 @@ def test_what_is_outside_the_drive_is_erased_and_the_drive_is_untouched(tmp_path
         assert p.read_bytes() == b, "nothing at the drive's path is touched"
     assert _tree(data) == before, "nothing at the drive's path is made, changed or removed"
     # No other program holds a store, and this process has no pool of its own: the erase checked, so it says nothing about one.
-    assert _panic_precheck.HELD not in out and _panic_precheck.UNKNOWN not in out
+    # Windows has no probe for another program's hold (R805): it says it could not check, never that none held it (row 593)
+    assert _panic_precheck.HELD not in out and (_panic_precheck.UNKNOWN in out) is (os.name == "nt")
     # The store DATABASE_URL names is plaintext: its pages may outlive the delete, and that is said (second security read; R815).
     assert crypto_erase._PLAINTEXT_SENTENCE in out
 
@@ -217,7 +221,7 @@ def test_only_the_cli_precheck_limits_the_erase_to_what_is_outside_the_drive():
         assert "off_drive_only" not in Path(path).read_text(encoding="utf-8"), path
     assert "panic_wipe(confirm=True, off_drive_only=True)" in Path("src/api/_panic_precheck.py").read_text(encoding="utf-8")
     # and only the erase names the main store without the database module
-    users = sorted(str(p) for p in Path("src").rglob("*.py") if "without_the_database_module=True" in p.read_text(encoding="utf-8"))
+    users = sorted(p.as_posix() for p in Path("src").rglob("*.py") if "without_the_database_module=True" in p.read_text(encoding="utf-8"))
     assert users == ["src/safety/crypto_erase.py"], users
 
 
