@@ -4064,7 +4064,6 @@
   "Ollama was launched — it may still be starting.": "Ollama शुरू किया गया — संभव है कि वह अभी भी आरंभ हो रहा हो।",
   "Ollama's models are in a protected location this app cannot read (on Linux, the service install), so they are not counted.": "Ollama के मॉडल एक सुरक्षित स्थान पर हैं जिसे यह ऐप नहीं पढ़ सकता (Linux पर, सेवा के रूप में इंस्टॉल), इसलिए वे गिने नहीं गए।",
   "Ollama: {error}": "Ollama: {error}",
-  "On an encrypted database the page check counts each full page of these added lines as a failing page. Those pages are the added lines, not damage to your data.": "एन्क्रिप्टेड डेटाबेस में पेज जाँच इन जोड़ी गई पंक्तियों के हर पूरे पेज को विफल पेज गिनती है। वे पेज जोड़ी गई पंक्तियाँ हैं, आपके डेटा को हुई क्षति नहीं।",
   "On another drive: {free} free": "दूसरी ड्राइव पर: {free} ख़ाली",
   "On disk": "डिस्क पर",
   "On now, ends {end}": "अभी चल रहा है, {end} को समाप्त",

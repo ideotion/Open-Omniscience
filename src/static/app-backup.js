@@ -3405,8 +3405,7 @@
     // What one appended app file's line says: the measured effect for its kind (row 604 measurements).
     function _plantedAppendedLine(e) {
       if (e.kind === "database") {
-        return ["Database: it still opens and every row is there. The added lines sit after the end of the database, which ignores them.",
-          "On an encrypted database the page check counts each full page of these added lines as a failing page. Those pages are the added lines, not damage to your data."];
+        return ["Database: it still opens and every row is there. The added lines sit after the end of the database, which ignores them."];
       }
       if (e.kind === "settings" && e.row_present === true) return ["Settings file: your settings are kept in the database, so the added lines are not read."];
       if (e.kind === "settings" && e.row_present === false) return ["Settings file: the app still reads your settings from this file, and the added lines make it unreadable, so the app uses the default settings. Saving your settings again in the app stores them again in the database."];
