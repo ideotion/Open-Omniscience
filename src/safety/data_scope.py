@@ -167,13 +167,14 @@ def keys_folder_state(keys_dir: Path) -> str:
 #: ``own`` is a shape that is the app's only in a folder of the app's own: a bare generic name an operator's folder can carry too
 #: (R837: "generic cache names stay owned by name in the app's own folder and are left and counted in a shared folder").
 #: Every shape also takes the app's two temp endings (``file_lock.temp_name``'s ``.tmp.<pid>.<thread>``, the folder backup's
-#: ``.oopart``). Each shape is cited where the app writes it; the PR for row 378 lists each one and which side it fell on.
+#: ``.oopart``, and its per-copy ``.<8 hex>.oopart``). Each shape is cited where the app writes it; the PR for row 378 lists each
+#: one and which side it fell on.
 #: R837 (and the coordinator's word on "xet"): the ONLY names the app's Hugging Face home may hold at its first level, an explicit
 #: list, never a pattern: the hub cache, Hugging Face's xet cache, and its two sign-in token files (credentials: the erase destroys
 #: them in its early pass with the other secrets, crypto_erase.py step 2b).
 HF_HOME_DIRS: tuple[str, ...] = ("hub", "xet")
 HF_TOKEN_FILES: tuple[str, ...] = ("token", "stored_tokens")
-_TEMP_ENDING = r"(?:\.tmp\.[0-9]+\.[0-9]+|\.oopart)?"
+_TEMP_ENDING = r"(?:\.tmp\.[0-9]+\.[0-9]+|(?:\.[0-9a-f]{8})?\.oopart)?"
 SHAPED_DIRS: dict[str, tuple[dict, ...]] = {
     # src/llm/model_store.py:90-112: Ollama's store and Hugging Face's home. Below them are third-party trees, judged at their own
     # first level (R837): Ollama writes only blobs and manifests there; HF_HOME holds hub, HF's xet cache and its token files.

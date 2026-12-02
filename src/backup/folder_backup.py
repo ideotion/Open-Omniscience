@@ -25,7 +25,8 @@ Design decisions (binding):
   * SKIP non-``done`` downloads (a partial file must never ride into a backup) — the
     caller passes only completed files (read from the download managers' own state).
   * Copies are ATOMIC (temp + rename), so a paused mid-file copy never leaves a corrupt
-    destination file; a stale ``.oopart`` temp is cleaned on the next run.
+    destination file. Each copy has its own ``<name>.<random>.oopart`` temp and removes only
+    that one; a temp left by a killed run is never in a backup and never restored.
 
 Pure filesystem (no network); the caller decides WHEN + drives pause via ``should_stop``
 and progress via ``progress_cb``. The pausable task-manager job + endpoints wrap this.
@@ -39,6 +40,7 @@ import hashlib
 import json
 import os
 import re
+import secrets
 import shutil
 import stat
 import unicodedata
@@ -64,7 +66,13 @@ from src.backup.hf_layout import (
 from src.backup.links import is_link, is_link_stat, link_on_the_way, stays_inside
 from src.backup.manifest_file import read_manifest_json
 from src.backup.member_shapes import member_shape_ok
-from src.backup.regular_file import NotARegularFile, adopt_fd, create_new, open_regular
+from src.backup.regular_file import (
+    NotARegularFile,
+    adopt_fd,
+    create_new,
+    open_regular,
+    open_regular_fd,
+)
 from src.backup.windows_names import name_unsafe_here
 from src.monitoring.secret_scrub import log_failure, record_text
 from src.shared_text import said
@@ -367,6 +375,7 @@ def _atomic_copy(
     expect: os.stat_result | None = None,
     opener: Callable[[], int] | None = None,
     accept: Callable[[Path], str | None] | None = None,
+    placed: list[os.stat_result] | None = None,
 ) -> bool:
     """Stream ``src`` to ``dst`` via a temp file + rename (so a paused copy never leaves
     a corrupt destination). Returns True if it completed, False if ``should_stop`` fired
@@ -380,13 +389,16 @@ def _atomic_copy(
     A stopped copy leaves the digest partial; the caller discards it with the temp.
 
     ``accept`` (row 607) looks at the finished temp file before it takes ``dst``'s name: a reason back means the
-    copy is removed and :class:`RefusedFormat` raised, so the refused bytes never appear under the live name."""
+    copy is removed and :class:`RefusedFormat` raised, so the refused bytes never appear under the live name.
+
+    ``placed`` receives the written file's own ``fstat`` before the rename, so a caller can tell whether the file it
+    later finds under ``dst`` is the one this copy placed (:func:`_placed_file_check`)."""
     dst.parent.mkdir(parents=True, exist_ok=True)
-    tmp = dst.with_name(dst.name + _PART_SUFFIX)
-    # R779: a leftover ``.oopart`` is removed and the temp file is CREATED, never opened if it is
-    # there. ``open(tmp, "wb")`` follows a link, so a ``.oopart`` planted as a link to another file
-    # had the copy written through it. ``unlink`` removes a link itself, never what it points at.
-    tmp.unlink(missing_ok=True)
+    # Each copy uses its own temporary file, ``<name>.<random>.oopart`` (the shape of ``regular_file.replace_with``),
+    # CREATED (never opened if it is there, never through a link: R779) and removed only by the copy that made it. A
+    # name already there is never removed: it may be another copy's.
+    tmp = dst.with_name(f"{dst.name}.{secrets.token_hex(4)}{_PART_SUFFIX}")
+    made = False
     binary = getattr(os, "O_BINARY", 0)
     try:
         # A restore reads from an untrusted folder: where the system can, the source is opened without
@@ -429,7 +441,8 @@ def _atomic_copy(
                         os.set_blocking(r.fileno(), True)
                     except OSError:
                         pass
-            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | binary, 0o666)
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0) | binary, 0o666)
+            made = True
             with os.fdopen(fd, "wb") as w:
                 while True:
                     if should_stop is not None and should_stop():
@@ -451,6 +464,8 @@ def _atomic_copy(
                         digest.update(chunk)
                 w.flush()
                 os.fsync(w.fileno())
+                if placed is not None:
+                    placed.append(os.fstat(w.fileno()))  # the identity the file has once it takes ``dst``'s name
         if accept is not None:
             why = accept(tmp)
             if why is not None:
@@ -458,7 +473,8 @@ def _atomic_copy(
         os.replace(tmp, dst)  # atomic on the same filesystem
         return True
     except BaseException:
-        tmp.unlink(missing_ok=True)
+        if made:  # only the temporary file this copy created
+            tmp.unlink(missing_ok=True)
         raise
 
 
@@ -1671,7 +1687,9 @@ def restore_folder_backup(
     the result matched against the sha256 the backup recorded when it WROTE those bytes;
     a mismatch is discarded with its temp file and reported in ``corrupt``, so a member
     that rotted on the external drive is never handed to the live data directory. The
-    bytes are read either way, so the check costs nothing. Where no checksum was recorded
+    bytes are read either way, so that check costs nothing. The file is then read back once
+    from its live name after the rename and must match too before it counts as verified
+    (:func:`_placed_file_check`): that second read is the one cost. Where no checksum was recorded
     (a backup written before they were), the file restores as before and is counted in
     ``restored_unverified`` -- an honest gap, not a silent pass.
 
@@ -1928,8 +1946,9 @@ def restore_folder_backup(
                 accept = functools.partial(_hf_accept, rel.as_posix(), fmt_why) if cat == "hf_models" else None
                 if cat == "hf_models":
                     hf_record_failed += _record_plan_once(tgt, rel.as_posix(), plan_by_repo, planned_repos)
+                placed: list[os.stat_result] = []
                 done = _atomic_copy(p, dst, should_stop=should_stop, digest=h, nofollow_src=True, expect=seen,
-                                    opener=opener, accept=accept)
+                                    opener=opener, accept=accept, placed=placed)
             except RefusedFormat:
                 refused_format_total += 1
                 if len(refused_format) < _PROBLEM_CAP:
@@ -1951,8 +1970,9 @@ def restore_folder_backup(
             if not done:
                 stopped = True
                 break
-            if h is not None and h.hexdigest() != want:
-                dst.unlink(missing_ok=True)
+            # "Verified" only once the PLACED file is read back after the rename and matches, as well as the bytes read.
+            if want is not None and not (
+                    _placed_file_check(dst, placed, want, seen.st_size) and h is not None and h.hexdigest() == want):
                 corrupt_total += 1
                 if len(corrupt) < _PROBLEM_CAP:
                     corrupt.append({"category": cat, "rel": _shown(rel.as_posix())})
@@ -2141,6 +2161,33 @@ def _safe_member_path(root: Path, category: str, rel: str) -> Path | None:
     if cand_r != base_r and base_r not in cand_r.parents:
         return None
     return candidate
+
+
+def _placed_file_check(dst: Path, placed: list[os.stat_result], want: str, size: int) -> bool:
+    """Whether the file now under ``dst`` holds the bytes the backup recorded, read back from that file after the
+    rename: a restore says "verified" only then. The bytes hashed while copying are what was READ; this is what was
+    PLACED. On a mismatch the file is removed, as before, unless it is known to be another file than the one this copy
+    placed (another device or inode, both taken from an open handle): a file another writer put there is left, never
+    removed by this restore. Where the identity cannot be told (no inode reported), it is removed as before. The member
+    is reported corrupt either way. A name that is not a regular file, or cannot be read, is not verified."""
+    try:
+        fd = open_regular_fd(dst)  # never through a link
+    except OSError:
+        return False
+    try:
+        st = os.fstat(fd)
+    except OSError:
+        os.close(fd)
+        return False
+    another = bool(placed) and bool(st.st_ino) and bool(placed[0].st_ino) and (
+        (st.st_dev, st.st_ino) != (placed[0].st_dev, placed[0].st_ino))
+    try:
+        ok = _hash_fd(fd, size) == want
+    except (OSError, LongerThanListed):
+        ok = False
+    if not ok and not another:
+        dst.unlink(missing_ok=True)
+    return ok
 
 
 def _blob_sha256_from_name(rel: str) -> str | None:
