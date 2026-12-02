@@ -4650,6 +4650,16 @@
           ? tf("Not restored, because it was not ticked: {n} Hugging Face model file stays in this backup", { n: fmtNum(left, 0) })
           : tf("Not restored, because they were not ticked: {n} Hugging Face model files stay in this backup", { n: fmtNum(left, 0) }));
       }
+      // Row 607 (R899): model-cache files left out for their format, named from the refused list.
+      const fmtN = fm.refused_format_total || 0;
+      if (fmtN) {
+        const names = (fm.refused || []).filter((r) => String(r.why || "").startsWith("model file format"))
+          .slice(0, 6).map((r) => `${r.category}/${r.rel}`);
+        const hidden = fmtN - names.length;
+        out.lines.push(ooLabelText(t("Restore incomplete — Hugging Face model files in a format a restore never places (only safetensors, GGUF and text files are restored)"),
+          fmtNum(fmtN, 0) + (names.length ? " — " + names.join(" · ") + (hidden > 0 ? " " + tf("+ {n} more (not shown)", { n: hidden }) : "") : "")));
+        out.incomplete = true;
+      }
       if (fm.error) {
         out.lines.push(t("The corpus was restored; putting the large files this backup carries back in place did not work."));
         out.incomplete = true;
@@ -4741,6 +4751,12 @@
       if (layout) {
         lines.push(ooLabelText(t("Restore incomplete — files in the model folder outside the model cache's own layout, never placed in your data folders"),
           fmtNum(layout, 0)));
+      }
+      // Row 607 (R899): model-cache files that are not safetensors, GGUF or text. Never placed; each one named.
+      const fmtRefused = p.refused_format_total || 0;
+      if (fmtRefused) {
+        lines.push(ooLabelText(t("Restore incomplete — Hugging Face model files in a format a restore never places (only safetensors, GGUF and text files are restored)"),
+          fmtNum(fmtRefused, 0) + named(p.refused_format || [], fmtRefused, (u) => `${u.category}/${u.rel}`)));
       }
       const memberLinks = p.refused_symlinks || 0;
       if (memberLinks) {

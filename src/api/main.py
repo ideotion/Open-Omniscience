@@ -2465,8 +2465,13 @@ def _query_articles(
     ids_only: bool = False,
     capped: dict | None = None,
     count_all: bool = False,
+    where_out: dict | None = None,
 ) -> tuple[list, int]:
     """Return ``(articles, total)`` applying full-text search + structured filters.
+
+    ``where_out`` (R826 stage 4f part 3): a dict the caller passes in, filled with ``{id: segment}`` for each returned id
+    read from a segment file (an id absent from it was read from the shared file), so a caller aggregating over the
+    result reads each article from the file the list read it from.
 
     ``adv`` is the advanced search's filter set (:class:`~src.api.search_filters.
     AdvancedSearch`, S05-01): its conditions join the structured ones, it can include
@@ -2635,6 +2640,8 @@ def _query_articles(
                 descending=descending, keyword_id=keyword_id, limit=limit, offset=offset, timer=_timer, coverage=coverage,
                 plain_gate=not adv.include_quarantined, count_only=count_all, watch=_watch,
             )
+            if where_out is not None:
+                where_out.update({a.id: _hits.where[a.id] for a in seg_rows if a.id in _hits.where})
             return ([a.id for a in seg_rows] if ids_only else seg_rows), seg_total
         # OVER-FETCH BOUND (S2.5): resolve the surviving ids (fts ∩ filters) in the FINAL
         # order via an id-only (+ sort-column) query — NEVER load the whole matched set of
@@ -2733,7 +2740,7 @@ def _query_articles(
             session, _bsegs, gate=[*(_quarantine_gate(True) if adv.include_quarantined else [_not_quarantined_by_index()]), *_dgate],
             filters=filters, sort_by=sort_by, descending=descending, limit=limit, offset=offset, ids_only=ids_only,
             main_total=total, timer=_timer, coverage=coverage, mirror_needed=_fo_names_sources, count_all=count_all,
-            count_cancel=count_cancel,
+            count_cancel=count_cancel, where_out=where_out,
         )
     if _bsegs is not None and coverage is not None:
         coverage.update(
@@ -2784,6 +2791,7 @@ def _query_articles(
 def _browse_segmented(
     session, segs, *, gate: list, filters: list, sort_by, descending: bool, limit: int, offset: int, ids_only: bool,
     main_total: int, timer, coverage, mirror_needed: bool, count_all: bool = False, count_cancel=None,
+    where_out: dict | None = None,
 ) -> tuple[list, int]:
     """A paged browse over the main file and every corpus segment file (R826 stage 4f).
 
@@ -2886,6 +2894,8 @@ def _browse_segmented(
     if coverage is not None:
         n_segs = len(segs.segments)
         coverage.update(ss.Coverage(searched=n_segs - len(missed), total=n_segs, cap=0, not_searched=missed).to_dict())
+    if where_out is not None:
+        where_out.update({i: where[i] for i in page_ids if i in where})
     if ids_only:
         result: list = page_ids
     else:
