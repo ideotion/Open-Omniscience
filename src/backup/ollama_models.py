@@ -220,6 +220,9 @@ class ModelEntry:
     manifest_rel: str              # POSIX path under manifests/
     blobs: list[str] = field(default_factory=list)   # blob filenames (sha256-...)
     bytes: int = 0
+    #: How many blob entries of the manifest (its config, a layer) gave no blob name: no digest, or one this module
+    #: does not map. Such a model's files are not all known. Not part of ``to_dict``.
+    unmapped: int = 0
 
     def to_dict(self) -> dict:
         return {"ref": self.ref, "manifest_rel": self.manifest_rel, "blobs": self.blobs, "bytes": self.bytes}
@@ -254,22 +257,36 @@ def list_models(store: Path) -> list[ModelEntry]:
         rel_parts = mf.relative_to(mroot).parts
         # <host>/<ns>/<model>/<tag>  ->  host/ns/model:tag
         ref = "/".join(rel_parts[:-1]) + ":" + rel_parts[-1] if len(rel_parts) >= 2 else "/".join(rel_parts)
-        digests = []
+        # A manifest is a JSON object whose layers, when it has any, are a list: anything else is skipped like a
+        # manifest that does not parse (``[]`` used to raise here).
+        if not isinstance(data, dict):
+            continue
+        layers = data.get("layers") or []
+        if not isinstance(layers, list):
+            continue
+        digests: list = []
+        unmapped = 0
         cfg = data.get("config") or {}
-        if isinstance(cfg, dict) and cfg.get("digest"):
-            digests.append(cfg["digest"])
-        for layer in data.get("layers") or []:
+        if isinstance(cfg, dict):
+            if cfg.get("digest"):
+                digests.append(cfg["digest"])
+        else:
+            unmapped += 1
+        for layer in layers:
             if isinstance(layer, dict) and layer.get("digest"):
                 digests.append(layer["digest"])
+            else:
+                unmapped += 1
         blobs, total = [], 0
         for d in digests:
-            fn = _digest_to_blob(d)
+            fn = _digest_to_blob(d) if isinstance(d, str) else None
             if not fn:
+                unmapped += 1
                 continue
             if fn not in blobs:
                 blobs.append(fn)
                 bp = broot / fn
                 if bp.is_file():
                     total += bp.stat().st_size
-        out.append(ModelEntry(ref=ref, manifest_rel=mf.relative_to(mroot).as_posix(), blobs=blobs, bytes=total))
+        out.append(ModelEntry(ref=ref, manifest_rel=mf.relative_to(mroot).as_posix(), blobs=blobs, bytes=total, unmapped=unmapped))
     return out

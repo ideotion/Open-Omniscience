@@ -541,7 +541,7 @@ def test_a_manifest_stays_while_one_of_its_blobs_could_not_be_removed(app_dir, m
 
     monkeypatch.setattr(Path, "unlink", _unlink)
     out = model_store.migrate_ollama_store(src, app_dir / "new", delete_source=True)
-    assert out["removed"] == 1 and not (src / "blobs" / A).exists()
+    assert out["ok"] is False and out["why"] == "not-removed" and out["removed"] == 1 and not (src / "blobs" / A).exists()
     assert (src / "blobs" / B).is_file() and _originals(src)[2].is_file()
     assert _unlisted_blobs(src) == []
 
@@ -732,3 +732,250 @@ def test_the_run_over_every_store_keeps_the_first_refusal_word(app_dir, monkeypa
     assert out["ok"] is False and out["why"] == "manifest-unread" and "reason" not in out
     assert [s.get("why") for s in out["sources"]] == [None, "manifest-unread"]
     assert not any(p.exists() for p in _originals(fine)) and _all_there(src)  # per store: the first one is done
+
+
+# --------------------------------------------------------------------------- #
+#  Third read: listed files that are not copied, one place under two views, a refused removal, hidden files
+# --------------------------------------------------------------------------- #
+def _refused(out: dict, src: Path, why: str) -> None:
+    assert out["ok"] is False and out["removed"] == 0 and out["why"] == why and "reason" not in out
+    assert _manifest(src).is_file() and (src / "blobs" / A).is_file()
+
+
+def test_a_listed_blob_that_is_a_link_to_nothing_keeps_the_manifest_and_every_original(app_dir):
+    src = _seed(app_dir / "old")
+    (src / "blobs" / B).unlink()
+    (src / "blobs" / B).symlink_to(app_dir / "drive-not-there" / "weights")
+    out = model_store.migrate_ollama_store(src, app_dir / "new", delete_source=True)
+    _refused(out, src, "blob-not-copied")
+    assert os.path.islink(src / "blobs" / B)
+    assert out["copied"] == 1 and (app_dir / "new" / "blobs" / A).read_bytes() == b"weights-a"  # the rest is copied
+
+
+def test_a_listed_blob_that_is_a_link_to_a_file_is_copied_and_no_original_is_removed(app_dir):
+    src = _seed(app_dir / "old")
+    (app_dir / "elsewhere").write_bytes(b"weights-b")
+    (src / "blobs" / B).unlink()
+    (src / "blobs" / B).symlink_to(app_dir / "elsewhere")
+    out = model_store.migrate_ollama_store(src, app_dir / "new", delete_source=True)
+    _refused(out, src, "blob-not-copied")
+    assert os.path.islink(src / "blobs" / B) and (app_dir / "elsewhere").read_bytes() == b"weights-b"
+    placed = app_dir / "new" / "blobs" / B
+    assert placed.read_bytes() == b"weights-b" and not os.path.islink(placed)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="a colon is not a file name character there")
+def test_a_listed_blob_kept_under_the_older_colon_name_keeps_the_manifest(app_dir):
+    src = _seed(app_dir / "old")
+    (src / "blobs" / B).rename(src / "blobs" / "sha256:bbb")
+    out = model_store.migrate_ollama_store(src, app_dir / "new", delete_source=True)
+    _refused(out, src, "blob-not-copied")
+    assert (src / "blobs" / "sha256:bbb").read_bytes() == b"weights-b"
+
+
+@pytest.mark.parametrize(
+    "layers",
+    [[{"digest": "sha256-bbb"}], [{"digest": 5}], [{"size": 3}], ["sha256:bbb"], [{"digest": "sha256:not hex"}]],
+    ids=["dash-form", "not-text", "no-digest", "not-an-object", "not-hex"],
+)
+def test_a_listed_entry_that_gives_no_blob_name_keeps_the_manifest(app_dir, layers):
+    from src.backup.ollama_models import list_models
+
+    src = _seed(app_dir / "old")
+    _manifest(src).write_text(json.dumps({"config": {"digest": "sha256:aaa"}, "layers": layers}), encoding="utf-8")
+    assert [m.unmapped for m in list_models(src)] == [1]
+    out = model_store.migrate_ollama_store(src, app_dir / "new", delete_source=True)
+    _refused(out, src, "blob-not-copied")
+    assert (src / "blobs" / B).is_file()
+    assert model_store.migrate_ollama_store(src, app_dir / "new")["ok"] is True  # a plain copy is not stopped by it
+
+
+def test_a_listed_blob_that_is_nowhere_keeps_the_manifest(app_dir):
+    src = _seed(app_dir / "old")
+    (src / "blobs" / B).unlink()
+    out = model_store.migrate_ollama_store(src, app_dir / "new", delete_source=True)
+    _refused(out, src, "blob-not-copied")
+
+
+def test_one_model_that_is_not_whole_keeps_the_originals_of_the_other_models_too(app_dir):
+    src = _seed_two_models(app_dir / "old")
+    (src / "blobs" / A).unlink()
+    out = model_store.migrate_ollama_store(src, app_dir / "new", delete_source=True)
+    assert out["ok"] is False and out["removed"] == 0 and out["why"] == "blob-not-copied"
+    assert len(list((src / "manifests").rglob(MF))) == 2 and (src / "blobs" / B).is_file()
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [b"[]", b'"text"', b"5", b"null", b'{"layers": 5}', b'{"layers": {"digest": "sha256:bbb"}}'],
+    ids=["list", "text", "number", "null", "layers-number", "layers-object"],
+)
+def test_a_manifest_that_is_not_an_object_is_passed_over_by_the_listing_and_stops_the_removal(app_dir, raw):
+    from src.backup.ollama_models import list_models
+
+    src = _seed(app_dir / "old")
+    bad = _second_manifest(src, "bad", raw)
+    assert [m.ref for m in list_models(src)] == ["registry.ollama.ai/library/mini:v1"]  # and it does not raise
+    out = model_store.migrate_ollama_store(src, app_dir / "new", delete_source=True)
+    assert out["ok"] is False and out["removed"] == 0 and out["why"] == "manifest-unread"
+    assert out["copied"] == 2 and _all_there(src) and bad.is_file()
+
+
+def test_an_original_the_system_refuses_to_remove_is_said_and_the_count_stays_true(app_dir, monkeypatch):
+    src = _seed(app_dir / "old")
+    real = Path.unlink
+
+    def _unlink(self, *a, **k):
+        if self.name == B and "old" in self.parts:
+            raise PermissionError(13, "denied")
+        return real(self, *a, **k)
+
+    monkeypatch.setattr(Path, "unlink", _unlink)
+    out = model_store.migrate_ollama_store(src, app_dir / "new", delete_source=True)
+    assert out["ok"] is False and out["why"] == "not-removed" and "reason" not in out
+    assert out["removed"] == 1 and out["not_verified"] == 0
+    assert (src / "blobs" / B).is_file() and _manifest(src).is_file() and not (src / "blobs" / A).exists()
+
+
+@pytest.mark.parametrize("junk", [".DS_Store", "._v1", "v1~"])
+def test_a_hidden_or_backup_file_beside_a_manifest_does_not_stop_the_removal(app_dir, junk):
+    src = _seed(app_dir / "old")
+    (_manifest(src).parent / junk).write_bytes(b"\x00\x00\x00\x01Bud1")
+    out = model_store.migrate_ollama_store(src, app_dir / "new", delete_source=True)
+    assert out["ok"] is True and out["removed"] == 3 and "why" not in out
+    assert (_manifest(src).parent / junk).is_file()  # not a model, not copied, not removed
+    assert not (app_dir / "new" / "manifests" / "registry.ollama.ai" / "library" / "mini" / junk).exists()
+
+
+@pytest.mark.parametrize("folder", [".old", "kept~"])
+def test_a_folder_with_a_hidden_name_under_manifests_is_still_counted(app_dir, folder):
+    src = _seed(app_dir / "old")
+    inside = src / "manifests" / "registry.ollama.ai" / "library" / folder
+    inside.mkdir()
+    (inside / "v2").write_bytes(b"\xef\xbb\xbf{}")
+    out = model_store.migrate_ollama_store(src, app_dir / "new", delete_source=True)
+    assert out["ok"] is False and out["removed"] == 0 and out["why"] == "manifest-unread"
+
+
+class _St:
+    """What ``os.stat`` answered, with some values replaced."""
+
+    def __init__(self, st, **over):
+        self._st, self._over = st, over
+
+    def __getattr__(self, name):
+        over = self.__dict__["_over"]
+        return over[name] if name in over else getattr(self.__dict__["_st"], name)
+
+
+def _a_second_view(app_dir: Path, monkeypatch) -> tuple[Path, Path]:
+    """Stand-in for a destination that is the source store seen a second time through another file system (a layered
+    folder, a share): the same files under another path, and the system gives them another device number, so neither
+    the path nor device and inode say it is one place."""
+    src = _seed(app_dir / "old")
+    dst = app_dir / "new"
+    dst.symlink_to(src, target_is_directory=True)
+    real = os.stat
+
+    def _stat(path, *a, **k):
+        st = real(path, *a, **k)
+        return _St(st, st_dev=st.st_dev + 1) if str(path).startswith(str(dst)) else st
+
+    scope_os(monkeypatch, model_store, stat=_stat)
+    monkeypatch.setattr(model_store, "_same_place", lambda a, b: False)
+    return src, dst
+
+
+def test_a_destination_that_is_the_source_seen_a_second_time_is_refused_before_any_copy(app_dir, monkeypatch):
+    src, dst = _a_second_view(app_dir, monkeypatch)
+    before = _tree(src)
+    out = model_store.migrate_ollama_store(src, dst, delete_source=True)
+    assert out["ok"] is False and out["removed"] == 0 and out["copied"] == 0 and out["why"] == "same-file"
+    assert _all_there(src) and _tree(src) == before  # and the test file made in it is gone again
+
+
+def test_a_second_view_that_shows_only_one_way_is_refused_too(app_dir, monkeypatch):
+    from tests.os_scope import scope_os_path
+
+    src, dst = _a_second_view(app_dir, monkeypatch)
+    looked: list[str] = []
+
+    def _lexists(path):
+        # a file made in the view is kept by the view alone: it does not show in the folder underneath
+        if str(path).startswith(str(src)) and str(path).endswith(".oopart"):
+            looked.append(Path(path).name)
+            return False
+        return os.path.lexists(path)
+
+    scope_os_path(monkeypatch, model_store, lexists=_lexists)
+    before = _tree(src)
+    out = model_store.migrate_ollama_store(src, dst, delete_source=True)
+    assert out["ok"] is False and out["removed"] == 0 and out["copied"] == 0 and out["why"] == "same-file"
+    assert looked and _all_there(src) and _tree(src) == before
+
+
+def test_the_test_file_has_the_temporary_name_form_is_new_and_is_removed_again(app_dir, monkeypatch):
+    src = _seed(app_dir / "old")
+    dst = app_dir / "new"
+    made: list[tuple[Path, int]] = []
+
+    def _open(path, flags, mode=0o777, **k):
+        made.append((Path(path), flags))
+        return os.open(path, flags, mode, **k)
+
+    scope_os(monkeypatch, model_store, open=_open)
+    out = model_store.migrate_ollama_store(src, dst, delete_source=True)
+    assert out["ok"] is True and out["removed"] == 3
+    assert [p.parent for p, _f in made] == [dst / "blobs", src / "blobs", dst / "manifests", src / "manifests"]
+    assert made
+    for p, flags in made:
+        assert flags & os.O_EXCL and flags & os.O_CREAT
+        assert fb._is_leftover_temp_name(p.name) and _TEMP_NAME.fullmatch(p.name)  # what the two age rules recognise
+        assert not os.path.lexists(p)
+    assert len({p.name for p, _f in made}) == 4
+    assert not list(app_dir.rglob("*.oopart"))
+
+
+def test_a_source_no_file_can_be_made_in_is_copied_from_and_nothing_is_removed(app_dir, monkeypatch):
+    src = _seed(app_dir / "old")
+    dst = app_dir / "new"
+
+    def _open(path, flags, mode=0o777, **k):
+        if str(path).startswith(str(src)):
+            raise PermissionError(30, "read-only")
+        return os.open(path, flags, mode, **k)
+
+    scope_os(monkeypatch, model_store, open=_open)
+    out = model_store.migrate_ollama_store(src, dst)
+    assert out["ok"] is True and out["copied"] == 2 and "why" not in out
+    out = model_store.migrate_ollama_store(src, dst, delete_source=True)
+    assert out["ok"] is False and out["removed"] == 0 and out["why"] == "same-file-unknown" and "reason" not in out
+    assert _all_there(src) and _dst_blob_names(dst) == [A, B]
+
+
+def _no_inode_numbers(monkeypatch) -> None:
+    real = os.stat
+    scope_os(monkeypatch, model_store, stat=lambda path, *a, **k: _St(real(path, *a, **k), st_ino=0))
+
+
+def test_where_every_file_has_inode_zero_two_separate_stores_are_still_two(app_dir, monkeypatch):
+    src = _seed(app_dir / "old")
+    dst = app_dir / "new"
+    _no_inode_numbers(monkeypatch)
+    out = model_store.migrate_ollama_store(src, dst, delete_source=True)
+    assert out["ok"] is True and out["copied"] == 2 and out["removed"] == 3 and "why" not in out
+    assert _dst_blob_names(dst) == [A, B] and not any(p.exists() for p in _originals(src))
+
+
+def test_where_every_file_has_inode_zero_same_folder_is_not_answered_from_device_and_inode(app_dir, monkeypatch):
+    from tests.os_scope import scope_os_path
+
+    src = _seed(app_dir / "old")
+    dst = app_dir / "new"
+    _no_inode_numbers(monkeypatch)
+    # what the system's own same-file answer is there: yes for any two names on that file system
+    scope_os_path(monkeypatch, model_store, samefile=lambda a, b: True)
+    assert model_store._same_place(src, dst) is False and model_store._same_place(src, src) is True
+    out = model_store.migrate_ollama_store(src, dst)
+    assert out["ok"] is True and out["copied"] == 2 and "reason" not in out
+    assert _dst_blob_names(dst) == [A, B]
