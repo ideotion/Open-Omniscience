@@ -619,8 +619,10 @@ def _shared_hits_kept(db: Session, ids: list[int], missed: set[int]) -> list[int
 
 def _segment_article_rows(db: Session, seg_of: dict[int, int], missed: set[int]) -> list[tuple]:
     """``(article row, source name, source domain)`` for segment articles, each row read in its own file (read-only stand-in
-    rows, ``segment_search.SegmentArticle``); a segment that fails now adds to ``missed`` and its rows are not listed."""
+    rows, ``segment_search.SegmentArticle``); a segment that fails now adds to ``missed`` and its rows are not listed.
+    Read under the route's deadline and memory stop, as the reads beside it (docket row 725)."""
     from src.database import segment_search
+    from src.database.maintenance import other_connection_watch
 
     seg_set = segment_search.active()
     if not seg_of or seg_set is None:
@@ -628,7 +630,7 @@ def _segment_article_rows(db: Session, seg_of: dict[int, int], missed: set[int])
     by_seg: dict[int, list[int]] = {}
     for aid, seg in seg_of.items():
         by_seg.setdefault(seg, []).append(aid)
-    rows, not_read = segment_search.load_rows(db, seg_set, by_seg)
+    rows, not_read = segment_search.load_rows(db, seg_set, by_seg, watch=other_connection_watch(db))
     missed.update(not_read)
     out: list[tuple] = []
     for r in rows.values():

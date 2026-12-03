@@ -1022,11 +1022,64 @@ def _hold_shared_write_lock(session: Any, source_id: int) -> None:
             con.exec_driver_sql(f"PRAGMA busy_timeout={int(previous) if previous is not None else 30000}")
 
 
+def _release_segment_lock(con: Any) -> None:
+    """Roll back the lock :func:`delete_sources_if_empty` took on one segment (the lock only: nothing was written in it).
+    Never raises (row 742): reading ``in_transaction`` on a connection that is already closed raises, and one such
+    connection must not skip the rollback and the close of the others. A closed connection holds no lock."""
+    try:
+        if not con.in_transaction:
+            return
+        con.execute("ROLLBACK")
+    except Exception as exc:  # noqa: BLE001 - the close that follows drops the lock too; the text stays in the debug log
+        log_failure(_LOG, "a corpus segment's lock was not rolled back before its connection closed", exc, level=logging.DEBUG)
+
+
+def _every_segment_lock_held(cons: list[tuple[Segment, Any]]) -> bool:
+    """Whether every segment connection still holds the lock :func:`delete_sources_if_empty` took on it (its BEGIN
+    IMMEDIATE is still open). False when one is not in a transaction or cannot say (a closed connection raises): that
+    file is no longer locked, another process could have committed a row for a source there since the checks, and the
+    caller deletes nothing."""
+    for _seg, con in cons:
+        try:
+            held = con.in_transaction is True
+        except Exception as exc:  # noqa: BLE001 - not known is not held; the text stays in the debug log
+            log_failure(_LOG, "a corpus segment's lock could not be confirmed before the delete", exc, level=logging.DEBUG)
+            return False
+        if not held:
+            return False
+    return True
+
+
+def _source_columns() -> tuple[tuple[str, str], ...]:
+    """Every (table, column) of a segment file that ``segment_schema.SHARED_REFERENCES`` lists as naming a source,
+    ``articles.source_id`` first. That list is pinned against the models' FOREIGN KEYS only: a column that names a source
+    without one (as a keyword mention's own ``source_id`` does) is read here only once it is added to the list by hand."""
+    from src.database.segment_schema import SHARED_REFERENCES
+
+    cols = sorted(tc for tc, shared_table in SHARED_REFERENCES.items() if shared_table == "sources")
+    return tuple(sorted(cols, key=lambda tc: tc != ("articles", "source_id")))
+
+
+def _named_in_segments(cons: list[tuple[Segment, Any]], source_id: int) -> str | None:
+    """Whether any row of any opened segment names the source (row 741): "has_articles" when an article does; "unknown"
+    when only another row does (a keyword mention whose own ``source_id`` is not its article's: no writer of this
+    project makes one, and nothing in the file forbids it); None when no row does. Every column that names a source is
+    read, each through its own index."""
+    for table, column in _source_columns():
+        # Names unquoted on purpose: SQLite reads a quoted name it does not know as a text value (no row, no error), and a
+        # column the file lacks must raise here, which keeps every source ("unknown").
+        sql = f"SELECT 1 FROM {table} WHERE {column} = ? LIMIT 1"  # noqa: S608  # nosec B608 # names from SHARED_REFERENCES, a constant; the id is bound
+        for _seg, con in cons:
+            if con.execute(sql, (int(source_id),)).fetchone() is not None:
+                return "has_articles" if table == "articles" else "unknown"
+    return None
+
+
 def delete_sources_if_empty(
     session: Any, source_ids: Iterable[int], *, may_delete: Callable[[Any], bool] | None = None, key: str | None = None
 ) -> dict[int, str]:
-    """Delete each source that holds NO article in ANY corpus file (the shared file and every registered segment) and for
-    which ``may_delete(source)`` is true. Returns source id -> one of :data:`EMPTY_SOURCE_RESULTS`: "deleted"; "empty"
+    """Delete each source that holds NO article in ANY corpus file (the shared file and every registered segment), that
+    no other segment row names (:func:`_named_in_segments`, row 741), and for which ``may_delete(source)`` is true. Returns source id -> one of :data:`EMPTY_SOURCE_RESULTS`: "deleted"; "empty"
     (no article anywhere, kept by ``may_delete``); "has_articles"; "unknown" (kept: whether it may go could not be
     settled, see below); "gone" (no such source). Nothing is written anywhere unless some source is "deleted".
 
@@ -1044,10 +1097,14 @@ def delete_sources_if_empty(
 
     "unknown" for EVERY source of the call (all or nothing: one failure keeps them all, with nothing written): a segment
     that cannot be opened or read, a bulk load's reserved one, the switch off with segments registered, the shared lock
-    not had within :data:`SHARED_LOCK_WAIT_MS`, a registry that changed, the second guard below, a failed flush or commit,
-    or any other error. "unknown" for ONE source: a delete already in progress for it (an intent), left to that delete.
+    not had within :data:`SHARED_LOCK_WAIT_MS`, a registry that changed, the second guard below, a segment lock no
+    longer held just before the commit (:func:`_every_segment_lock_held`), a failed flush or commit,
+    or any other error. "unknown" for ONE source: a delete already in progress for it (an intent), left to that delete;
+    or a segment row other than an article that names it (row 741; the shared file's mentions are not read: there a
+    mention keeps its first source when its article moves, and goes with its article).
     The second guard: a delete whose cascade would take any article is rolled back. No
-    intent is written: no segment row names a deleted source, so nothing is deleted in a segment. The segments are opened
+    intent is written: no segment row names a deleted source (every column that names one was read under the locks), so
+    nothing is deleted in a segment. The segments are opened
     once for all the sources (one key derivation each on an encrypted corpus)."""
     from src.database.models import Article, Source
     from src.database.writer import connection_first, write_lock
@@ -1078,11 +1135,12 @@ def delete_sources_if_empty(
                 if read_intent(session, sid) is not None:
                     out[sid] = "unknown"
                     continue
-                if session.query(Article.id).filter(Article.source_id == sid).first() is not None or any(
-                    con.execute("SELECT 1 FROM articles WHERE source_id = ? LIMIT 1", (sid,)).fetchone()
-                    for _seg, con in cons
-                ):
+                if session.query(Article.id).filter(Article.source_id == sid).first() is not None:
                     out[sid] = "has_articles"
+                    continue
+                named = _named_in_segments(cons, sid)
+                if named is not None:
+                    out[sid] = named
                     continue
                 if may_delete is not None and not may_delete(source):
                     out[sid] = "empty"
@@ -1097,6 +1155,9 @@ def delete_sources_if_empty(
             if any(isinstance(obj, Article) for obj in session.deleted):
                 session.rollback()
                 return unknown
+            if not _every_segment_lock_held(cons):
+                session.rollback()
+                return unknown
             session.flush()
             session.commit()
             return out
@@ -1107,12 +1168,11 @@ def delete_sources_if_empty(
                         level=logging.DEBUG)
             return unknown
         finally:
-            for _seg, con in cons:  # the guard-clause form: the back-edge stays inside the write lock's cleanup (A-012)
-                if not getattr(con, "in_transaction", False):
-                    continue
-                with contextlib.suppress(Exception):
-                    con.execute("ROLLBACK")  # the lock only: nothing was written in it
-            _close_all(cons)
+            try:
+                for _seg, con in cons:  # one call per turn: the back-edge stays inside the cleanup around it (A-012)
+                    _release_segment_lock(con)
+            finally:
+                _close_all(cons)
 
 
 def delete_source_if_empty(

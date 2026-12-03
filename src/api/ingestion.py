@@ -343,9 +343,11 @@ def newsletter_attach_undo(db: Session = Depends(get_db)) -> dict:
     (0: the restore is exact; None: the registry could not be read). A created source is deleted
     only when no corpus file holds an article of it; one that is kept is listed in ``sources_kept``
     with why: "has_articles", or "unknown" -- not settled, so kept: a segment that could not be
-    read, the shared file busy past the wait, a registry that changed, a delete already in
-    progress for that source, or a failed write. All or nothing per undo: one failure (other
-    than a delete in progress for one source) keeps every created source "unknown".
+    read, the shared file busy past the wait, a registry that changed, a segment lock that was
+    lost, a delete already in progress for that source, a segment row other than an article
+    that names it, or a failed write. All or nothing per undo: one failure (other than a delete
+    in progress for one source, or a segment row naming one source) keeps every created source
+    "unknown".
     """
     from src.database.models import Article
     from src.database.segment_delete import delete_sources_if_empty, segments_to_reach
