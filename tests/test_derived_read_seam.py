@@ -300,10 +300,10 @@ _RAW_CEILING: dict[str, int] = {
     # R826 stage 4b (row 409): a source delete reads, and deletes, a SEGMENT file's own keyword_mentions rows (the shifts it
     # takes out of the counters, then the rows), and the keyword prune asks each segment which keywords it still uses. A
     # segment file has no keyword_mentions_all view: the view is the shared file's seam, and these statements run on a
-    # segment connection, never on the shared file. Docket row 758 (+4): the full delete also removes a segment's mentions
-    # that name the deleted source and have no article row (one existence read, one DELETE that names the table twice,
-    # one count of the rows it keeps), on the same segment connection inside the same transaction.
-    "src/database/segment_delete.py": 6,
+    # segment connection, never on the shared file. Docket row 758 (+3): the full delete also removes a segment's mentions
+    # that name the deleted source and have no article row (one existence read, one DELETE, one count of the rows it
+    # keeps), on the same segment connection inside the same transaction.
+    "src/database/segment_delete.py": 5,
     # R826 stage 4c (row 409): a search over segments counts the searched keyword's mentions in each segment, and the order of
     # the keyword-count sort reads them there. Same reason as segment_delete above: a segment has no keyword_mentions_all
     # view, and these statements run only on a segment connection (one SELECT, written in two branches of one function).

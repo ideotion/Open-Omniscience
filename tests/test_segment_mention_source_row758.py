@@ -191,6 +191,8 @@ def test_the_full_delete_removes_articleless_mentions_naming_the_source_and_noth
     raw.execute("UPDATE keyword_mentions SET source_id = 7 WHERE article_id = ?", (eight[1],))
     raw.close()
     _plant(data, 1, [(3, lo1 + 900, 7), (3, lo1 + 901, 8)])
+    # ... and one naming 7 whose article id is segment 2's (a live article of source 8 there): not this segment's to judge.
+    _plant(data, 1, [(3, only8[0], 7)])
     _plant(data, 2, [(3, lo2 + 900, 7)])  # segment 2: only an article-less mention names the source
     gens = {s.seg_no: s.generation for s in sg.registry(shared)}
     from src.database.source_manager import SourceManager
@@ -210,13 +212,14 @@ def test_the_full_delete_removes_articleless_mentions_naming_the_source_and_noth
             assert _count(data, n, "SELECT COUNT(*) FROM keyword_mentions WHERE article_id = ?", (i,)) == 1, (n, i)
     assert _count(data, 1, "SELECT COUNT(*) FROM keyword_mentions WHERE article_id = ?", (lo1 + 901,)) == 1
     assert _count(data, 1, "SELECT source_id FROM keyword_mentions WHERE article_id = ?", (eight[1],)) == 7, "kept as it was"
+    assert _count(data, 1, "SELECT COUNT(*) FROM keyword_mentions WHERE article_id = ?", (only8[0],)) == 1, "outside its ids"
     # Both segments were written (each raised its generation, and the registry followed).
     after = {s.seg_no: s.generation for s in sg.registry(shared)}
     assert after[1] == gens[1] + 1 and after[2] == gens[2] + 1
     # The counters moved by source 7's own article only (the article-less rows were never an article's).
     assert shared.execute("SELECT mention_count, article_count FROM keywords WHERE id = 3").fetchone() == (3, 3)
     lines = [r.getMessage() for r in caplog.records if "naming the source with no article" in r.getMessage()]
-    assert len(lines) == 2 and any("1 naming it on another source's article were kept" in m for m in lines)
+    assert len(lines) == 2 and any("2 naming it on another source's article or outside" in m for m in lines)
 
 
 def test_a_segment_with_no_row_of_the_source_is_still_not_written(data, session, shared):

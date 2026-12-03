@@ -213,22 +213,24 @@ def _segment_shifts(con: Any, source_id: int) -> dict[int, list[int]]:
     return out
 
 
-#: Row 758. A keyword mention that names the source itself and has NO article row in this segment (never written by this
-#: project: the file's own foreign key forbids it; a file from another build may hold one).
+#: Row 758. A keyword mention that names the source itself, whose article id is one of THIS segment's own ids, and that has
+#: no article row here (never written by this project: the file's own foreign key forbids it; a file from another build
+#: may hold one). An id of this segment's range is never given out by another file, so no article anywhere holds the row.
+#: Bound: the source, the segment's first id, its last id twice (NULL: the range has no end).
 _ARTICLELESS_MENTION_SQL = (
-    "SELECT 1 FROM keyword_mentions AS km WHERE km.source_id = ?"
+    "SELECT 1 FROM keyword_mentions AS km"
+    " WHERE km.source_id = ? AND km.article_id >= ? AND (? IS NULL OR km.article_id <= ?)"
     " AND NOT EXISTS (SELECT 1 FROM articles AS a WHERE a.id = km.article_id) LIMIT 1"
 )
-#: The delete of exactly those rows: the mention names the source AND no article of ANY source holds it.
+#: The delete of exactly those rows (the same conditions, word for word).
 _DELETE_ARTICLELESS_MENTIONS_SQL = (
-    "DELETE FROM keyword_mentions WHERE source_id = ?"
-    " AND NOT EXISTS (SELECT 1 FROM articles AS a WHERE a.id = keyword_mentions.article_id)"
+    "DELETE FROM keyword_mentions AS km"
+    " WHERE km.source_id = ? AND km.article_id >= ? AND (? IS NULL OR km.article_id <= ?)"
+    " AND NOT EXISTS (SELECT 1 FROM articles AS a WHERE a.id = km.article_id)"
 )
-#: The mentions that name the source on an article of ANOTHER source (or of none): counted for the log, never removed.
-_OTHER_ARTICLE_MENTIONS_SQL = (
-    "SELECT COUNT(*) FROM keyword_mentions AS km JOIN articles AS a ON a.id = km.article_id"
-    " WHERE km.source_id = ? AND a.source_id IS NOT ?"
-)
+#: The mentions still naming the source after that delete and the by-article deletes: on an article of ANOTHER source, or
+#: with an article id outside this segment's own ids. Counted for the log, never removed.
+_KEPT_MENTIONS_SQL = "SELECT COUNT(*) FROM keyword_mentions WHERE source_id = ?"
 
 
 def _delete_in_segment(seg: Segment, con: Any, source_id: int, g: int = 0) -> int | None:
@@ -248,7 +250,7 @@ def _delete_rows_in_segment(seg: Segment, con: Any, source_id: int, g: int) -> i
 
     if (
         con.execute("SELECT 1 FROM articles WHERE source_id = ? LIMIT 1", (source_id,)).fetchone() is None
-        and con.execute(_ARTICLELESS_MENTION_SQL, (source_id,)).fetchone() is None
+        and con.execute(_ARTICLELESS_MENTION_SQL, (source_id, seg.id_lo, seg.id_hi, seg.id_hi)).fetchone() is None
     ):
         # Nothing to delete (or a rerun after this segment's delete committed): the file's generation is returned, so a
         # rerun still raises the registry to it (a lost step 4 must not leave the registry at the pre-delete number).
@@ -265,12 +267,15 @@ def _delete_rows_in_segment(seg: Segment, con: Any, source_id: int, g: int) -> i
         for t in reversed(_child_tables(con)):
             con.execute(f'DELETE FROM "{t}" WHERE article_id IN ({ids})', (source_id,))  # nosec B608 # names from the file
         # Row 758: the mentions that name this source themselves and are still here (those of its own articles went by
-        # article just above). One whose article is in this segment under another source, or under none, is that article's
-        # row and stays: counted for the log, never removed. One with NO article row in this segment belongs to no article
-        # of any source and names this one: it goes. Run while this source's articles are still rows, so an article row of
-        # any kind keeps its mentions out of this statement.
-        kept = int(con.execute(_OTHER_ARTICLE_MENTIONS_SQL, (source_id, source_id)).fetchone()[0] or 0)
-        removed = int(con.execute(_DELETE_ARTICLELESS_MENTIONS_SQL, (source_id,)).rowcount or 0)
+        # article just above). One whose article is in this segment under another source is that article's row and stays.
+        # One whose article id is outside this segment's own ids stays too (another file may hold that article). One with
+        # an id of this segment's own and NO article row here belongs to no article of any source and names this one: it
+        # goes. Run while this source's articles are still rows, so an article row of any kind keeps its mentions out of
+        # the statement. What stays is counted for the log.
+        removed = int(con.execute(
+            _DELETE_ARTICLELESS_MENTIONS_SQL, (source_id, seg.id_lo, seg.id_hi, seg.id_hi)
+        ).rowcount or 0)
+        kept = int(con.execute(_KEPT_MENTIONS_SQL, (source_id,)).fetchone()[0] or 0)
         con.execute("DELETE FROM articles WHERE source_id = ?", (source_id,))
         for fts_table in ("article_fts", "article_fts_title"):
             con.execute(f"INSERT INTO {fts_table}({fts_table}, rank) VALUES ('secure-delete', 0)")  # nosec B608 # fixed names
@@ -289,7 +294,7 @@ def _delete_rows_in_segment(seg: Segment, con: Any, source_id: int, g: int) -> i
     if kept or removed:  # after the commit, so the line is never about rows a rollback put back; numbers only
         _LOG.warning(
             "source delete, segment %d: %d keyword mention(s) naming the source with no article were removed; "
-            "%d naming it on another source's article were kept", seg.seg_no, removed, kept,
+            "%d naming it on another source's article or outside the segment's ids were kept", seg.seg_no, removed, kept,
         )
     return counters[0]
 
