@@ -462,7 +462,8 @@ def test_a_connection_closed_early_never_skips_the_others_rollback_and_close(dat
 
 def _segment_mention_naming(shared, sid: int, *, on_article_of: int = 7) -> None:
     """One article of ``on_article_of`` in the open segment, with a keyword mention whose own ``source_id`` is ``sid``.
-    The segment writer accepts it (it checks that the source exists, not that it is the article's own)."""
+    The segment writer refuses such a row (row 758), so the mention is written under its article's source and the copy is
+    then changed in the file, as a file an earlier or another build wrote could hold it."""
     w = segment_write.open_writer(shared)
     try:
         with w.transaction() as t:
@@ -470,9 +471,15 @@ def _segment_mention_naming(shared, sid: int, *, on_article_of: int = 7) -> None
                 "url": f"https://{on_article_of}.test/m{sid}", "canonical_url": f"https://{on_article_of}.test/m{sid}",
                 "source_id": on_article_of, "title": "Harbour note", "content": "The harbour authority.", "hash": f"hm{sid}",
             }])
-            t.add_rows("keyword_mentions", [{"keyword_id": 4, "article_id": aid, "source_id": sid, "count": 1}])
+            t.add_rows("keyword_mentions", [{"keyword_id": 4, "article_id": aid, "source_id": on_article_of, "count": 1}])
+        path = segment_open.corpus_folder() / str(w.seg.file_name)
     finally:
         w.close()
+    raw = sqlite3.connect(path, isolation_level=None)
+    try:
+        raw.execute("UPDATE keyword_mentions SET source_id = ? WHERE article_id = ?", (sid, aid))
+    finally:
+        raw.close()
 
 
 def test_a_source_named_only_by_a_segment_mention_is_kept_and_nothing_is_written(data, session, shared):

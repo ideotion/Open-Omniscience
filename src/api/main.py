@@ -1905,13 +1905,16 @@ def _resolve_count_keyword(session, query: str | None) -> tuple[int | None, str 
 
 
 def _keyword_counts(
-    session, keyword_id: int | None, article_ids, seg_missed: list | None = None, where: dict | None = None
+    session, keyword_id: int | None, article_ids, seg_missed: list | None = None, where: dict | None = None, watch=None
 ) -> dict:
     """``{article_id: mention count}`` for a resolved keyword over the given articles.
 
     A keyword_mentions-only lookup over the unique ``(keyword_id, article_id)`` index --
     never the keyword_mentions->articles decrypt join (the codec column-order perf trap).
     Chunked under the SQLite 999-variable cap.
+
+    ``watch`` (docket row 765): the caller's deadline and memory stop for the statements run on segment files; without
+    one, the session's enclosing ``statement_deadline`` when there is one (none: nothing is bounded, as on the session).
     """
     if not keyword_id:
         return {}
@@ -1936,7 +1939,11 @@ def _keyword_counts(
     if segs is not None:  # R826 stage 4c: an article in a segment file has its mentions there
         # A segment that could not be read gives no count (absent, so the row shows none), and is named in ``seg_missed``.
         # ``where`` names the file each id was read from (a search's hits, or the page's rows); without it the id ranges do.
-        out.update(_segsearch.keyword_counts(segs, keyword_id, ids, missed=seg_missed, where=where))
+        if watch is None:
+            from src.database.maintenance import other_connection_watch
+
+            watch = other_connection_watch(session)
+        out.update(_segsearch.keyword_counts(segs, keyword_id, ids, missed=seg_missed, where=where, watch=watch))
     return out
 
 
@@ -2398,10 +2405,17 @@ def _query_segmented(
         _record_search_timing(timer)
         return [], len(id_rows)
 
+    # Row 765: the page's own reads of segment files (the keyword counts it sorts by, its rows) stop when the session's
+    # statements would: under the enclosing ``statement_deadline`` when the route has one (none: no watch, as before).
+    from src.database.maintenance import other_connection_watch
+
+    page_watch = other_connection_watch(session)
     if sort_by == _KEYWORD_COUNT_SORT and keyword_id:
         surviving = sorted((r[0] for r in id_rows), reverse=True)  # row 480: ties keep browse's order, newest id first
         count_missed: list = []
-        cmap = _keyword_counts(session, keyword_id, surviving, seg_missed=count_missed, where=hits.where)  # a segment's from its own mentions
+        cmap = _keyword_counts(  # a segment's from its own mentions
+            session, keyword_id, surviving, seg_missed=count_missed, where=hits.where, watch=page_watch,
+        )
         if count_missed:  # never sorted as 0: a segment whose counts could not be read is not searched
             missed = sorted(set(missed) | set(count_missed), reverse=True)
             surviving = [i for i in surviving if hits.where.get(i) not in count_missed]
@@ -2422,7 +2436,7 @@ def _query_segmented(
             seg = hits.where.get(i)
             if seg is not None:
                 page_seg.setdefault(seg, []).append(i)
-        seg_rows, load_missed = ss.load_rows(session, segs, page_seg) if page_seg else ({}, [])
+        seg_rows, load_missed = ss.load_rows(session, segs, page_seg, watch=page_watch) if page_seg else ({}, [])
         if not load_missed:
             break
         missed = sorted(set(missed) | set(load_missed), reverse=True)
@@ -2852,10 +2866,10 @@ def _browse_segmented(
                 both.update(int(r[0]) for r in c.execute(gated(session.query(Article.id)).filter(Article.id.in_(part)).statement))
         return n, rows, both
 
+    from src.database.maintenance import other_connection_watch
+
     watch = None
     if count_all:  # the exact count's deadline, memory stop and supersede reach the segments' statements (part 1)
-        from src.database.maintenance import other_connection_watch
-
         watch = other_connection_watch(session, cancel=count_cancel)
     got, missed = ss.fan_out(segs, run, watch=watch)
     if timer is not None:
@@ -2869,6 +2883,9 @@ def _browse_segmented(
         _record_search_timing(timer)
         return [], main_total - len(dup_all) + sum(n for n, _r, _b in got.values())
     key_fn = _fts_id_sort_key(key)
+    # Row 765: the page's row load from segment files stops when the session's statements would (the enclosing
+    # ``statement_deadline`` when the route has one; none: no watch, as before). ``watch`` above is the count's only.
+    page_watch = other_connection_watch(session)
     while True:
         dup = set().union(*(b for _n, _r, b in got.values())) if got else set()
         total = main_total - len(dup) + sum(n for n, _r, _b in got.values())
@@ -2885,7 +2902,7 @@ def _browse_segmented(
         for i in page_ids:
             if i in where:
                 page_seg.setdefault(where[i], []).append(i)
-        seg_rows, load_missed = ss.load_rows(session, segs, page_seg) if page_seg else ({}, [])
+        seg_rows, load_missed = ss.load_rows(session, segs, page_seg, watch=page_watch) if page_seg else ({}, [])
         if not load_missed:
             break
         for m in load_missed:  # its rows leave the page and its count the total; at most once per segment
