@@ -55,20 +55,20 @@ R952 applies R187 to this gate: a step that only the maintainer can do (a networ
 7. Row C, a real treaty: six UN Treaty Collection URLs for one treaty, in ar, en, es, fr, ru and zh, with the robots and licence look; a session then declares the six rows and records the run.
 8. Row C, the topic measurement: read the EuroVoc licence on the publisher's page, run `python scripts/thesaurus_build.py --source <file> --vintage <YYYY-MM-DD> --license "<licence as read>"` then `python scripts/topic_sample_measure.py`; send back the file the build names on its last line and the measure's output. Optional: confirm Wikidata P5437 for the other seven languages.
 9. Row C, the seed list verified live (reachability, robots, licence, format per row), then one Field data press read back with `python3 scripts/law_coverage_readback.py FILE`. Optional: the UN WPP 2024 upload, which orders the floor by population (R679).
-10. Row D, the twelve-edition report and a located count above 0: ingest one OSM country, let the Wikipedia stream run for a day on the followed editions, press Field data once; read back with `python3 scripts/wiki_coverage_readback.py FILE`. A count of 0 keeps the item open with that reason.
+10. Row D, the twelve-edition report and a located count above 0: ingest one OSM country, turn on the Wikipedia page walk in Settings (it is off by default, and without it every edition's total reads as not read), let the Wikipedia stream run for a day on the followed editions, press Field data once; read back with `python3 scripts/wiki_coverage_readback.py FILE`. A count of 0 keeps the item open with that reason.
 
-Items 1, 2, 5 and 10 come back through one Field data press each, and one press can serve all four.
+Items 1, 2, 5, 9 and 10 come back through one Field data press each, and one press can serve all five.
 
 ### 1d. How each row stands at the tag (R952)
 
-Read on main at `940a9896a` on 2026-12-03, clause by clause: for every clause of rows A to D the code and a test that exercises it were opened and read (no test was run for this table). A row heading below that still reads OPEN names a row whose only remaining clauses are its 0.6.1 open items.
+Read on main at `940a9896a` on 2026-12-03, clause by clause, twice and independently: for the clauses of rows A to D the code and a test that exercises it were opened and read. No test was run for this table, so "built, with fixture tests" means the tests are on main and were read, not that they were run here. A row heading below that still reads OPEN names a row whose remaining clauses are its 0.6.1 open items, plus the session work named in its cell (rows A and B).
 
 | Row | Stands at the tag | 0.6.1 open item |
 |---|---|---|
-| A | Built and fixture/Chromium-verified (PRs #1773, #1828, #1829, #1848, #1935, #1947, #2084, #2177, #2221, #2227, #2229; AR6 #1759, #1804; Open-Meteo #1760). The coverage report is `docs/product/elections_coverage_2026-11-13.md`: 140 floor countries, 122 with no entry on the curated list | Items 1, 2, 3, 4 |
-| B | Built and fixture-verified (PRs #1712, #1718, #1720, #1725, #1728, #1730, #1735, #1736, #1738, #1946, #2225, #2238, #2239, #2246); the re-baseline clause is met on the fixture; the Chromium walk of 2026-11-13 is recorded in #1946 and its files are not in the repo | Items 5, 6 |
-| C | Built and fixture-verified (PRs #1710, #1717, #1945, #1959, #2083, #2228); the treaty on synthetic fixtures; the topic measurement prints `not-measured` until a thesaurus is built | Items 7, 8, 9 |
-| D | Built and fixture/Chromium-verified (PRs #1706, #1948, #2218, #2223, #2230; walk `docs/audit/map-marker-titles-r268-2026-11-21/`) | Item 10 |
+| A | Built, with fixture tests on main (PRs #1773, #1828, #1829, #1848, #1935, #1947, #2084, #2177, #2221, #2227, #2229; AR6 #1759, #1804; Open-Meteo #1760). The coverage report is `docs/product/elections_coverage_2026-11-13.md`: 140 floor countries, 122 with no entry on the curated list | Items 1, 2, 3, 4; and docket row 784 for the floor countries the snapshot leaves without an entry |
+| B | Built, with fixture tests on main, except the re-baseline (PRs #1712, #1718, #1720, #1725, #1728, #1730, #1735, #1736, #1738, #1946, #2225, #2238, #2239, #2246); the re-baseline function exists and is tested, but nothing in the app calls it: when the daily files no longer reach back far enough the app asks for the extract to be downloaded again, and the map then says the country was cut again by hand, not that it was re-baselined (docket row 783: session work, not an operator step); the Chromium walk of 2026-11-13 is recorded in #1946 and its files are not in the repo | Items 5, 6 |
+| C | Built, with fixture tests on main (PRs #1710, #1717, #1945, #1959, #2083, #2228); the treaty on synthetic fixtures; the topic measurement prints `not-measured` until a thesaurus is built | Items 7, 8, 9 |
+| D | Built, with fixture tests on main (PRs #1706, #1948, #2218, #2223, #2230; walk `docs/audit/map-marker-titles-r268-2026-11-21/`) | Item 10 |
 | E | Closed 2026-11-14 (R721) | none |
 
 What this table does not say: that the elections data covers the floor (the coverage report counts 122 of 140 floor countries with no entry on the curated list, and item 2 may not close all of them); that a real treaty, a real thesaurus or a real day-over-day OSM change has been through the code (fixtures only, items 5, 7 and 8).
