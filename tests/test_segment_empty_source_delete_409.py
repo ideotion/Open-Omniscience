@@ -565,3 +565,79 @@ def test_a_segment_lock_lost_before_the_commit_keeps_every_source(data, session,
     # the shared file is free again too, and a later call deletes as usual
     monkeypatch.setattr(segment_delete, "_open_all", real)
     assert segment_delete.delete_sources_if_empty(session, [9, 10]) == {9: "deleted", 10: "deleted"}
+
+
+@pytest.mark.parametrize("rolled_back", [0, 1])
+def test_a_segment_lock_given_up_in_place_then_a_row_committed_there_keeps_every_source(data, session, shared, monkeypatch, rolled_back):
+    """Row 760: the other way a lock is lost. The segment connection stays OPEN but its transaction is rolled back in
+    place, so it reads ``in_transaction`` False without raising; another connection (another process, for SQLite) then
+    takes that file's write lock and commits an article of the source there, after every check has read the file. The
+    delete is not made: every source of the call "unknown", the sources kept, and no delete is left for a later commit."""
+    from src.database import writer
+
+    _add_import_source(shared, 9)
+    _add_import_source(shared, 10)
+    _two_segments(shared)
+    real, spies, log = segment_delete._open_all, [], []
+    opened: dict[int, object] = {}
+    late: list[str] = []
+
+    def spying(segs, key):
+        cons = [(seg, _SpyCon(con, seg.seg_no, log)) for seg, con in real(segs, key)]
+        spies.extend(con for _seg, con in cons)
+        opened.update({seg.seg_no: seg for seg, _con in cons})
+        return cons
+
+    def condition(src) -> bool:  # runs under every lock; the LAST source's call, so every check has read the segments
+        if int(src.id) == 10:
+            spy = spies[rolled_back]
+            assert spy.con.in_transaction is True, "the lock was held up to here"
+            spy.con.execute("ROLLBACK")
+            assert spy.con.in_transaction is False and not _is_closed(spy.con), "not in a transaction, and not closed"
+            # the writer's own open of the file (its checks, and the functions the file's triggers call), as another process's
+            other = segment_write._open_read_write(opened[spy.seg_no], None)
+            try:
+                other.execute("BEGIN IMMEDIATE")  # the file's write lock is free: the rolled-back connection gave it up
+                top = other.execute("SELECT MAX(id) FROM articles").fetchone()[0]
+                other.execute(
+                    "INSERT INTO articles (id, url, canonical_url, title, content, source_id, hash)"
+                    " VALUES (?, 'https://9.test/late', 'https://9.test/late', 't', 'body', 9, 'hlate9')",
+                    (top + 1,),
+                )
+                other.execute("COMMIT")
+                late.append("committed")
+            except Exception as exc:  # the delete answers "unknown" for any error: say here why the row was not committed
+                late.append(repr(exc))
+                raise
+            finally:
+                other.close()
+        return True
+
+    monkeypatch.setattr(segment_delete, "_open_all", spying)
+    dump, segs = _shared_dump(shared), _seg_bytes(data)
+    assert segment_delete.delete_sources_if_empty(session, [9, 10], may_delete=condition) == {9: "unknown", 10: "unknown"}
+    assert late == ["committed"], "the other connection did commit its row in the window"
+    assert not list(session.deleted), "no delete is left pending in the session"
+    session.commit()  # a caller's later commit flushes nothing of the refused delete
+    assert _source_exists(shared, 9) and _source_exists(shared, 10)
+    assert _shared_dump(shared) == dump, "nothing was written to the shared file"
+    seg_no, other_no = spies[rolled_back].seg_no, spies[1 - rolled_back].seg_no
+    assert _seg_bytes(data)[other_no] == segs[other_no], "the other segment is untouched"
+    con = sqlite3.connect(_seg_file(data, seg_no))
+    try:
+        assert con.execute("SELECT COUNT(*) FROM articles WHERE source_id = 9").fetchone()[0] == 1, "the late row is there, its source kept"
+    finally:
+        con.close()
+    assert all(_is_closed(s.con) for s in spies)
+    assert writer.write_gate.depth_of_current_thread() == 0, "the write gate is released"
+    for n in (1, 2):
+        con = sqlite3.connect(_seg_file(data, n), timeout=0.2)
+        try:
+            con.execute("BEGIN IMMEDIATE")
+            con.execute("ROLLBACK")
+        finally:
+            con.close()
+    # a later call sees the late article and keeps its source; the other source, empty everywhere, is deleted as usual
+    monkeypatch.setattr(segment_delete, "_open_all", real)
+    assert segment_delete.delete_sources_if_empty(session, [9, 10]) == {9: "has_articles", 10: "deleted"}
+    assert _source_exists(shared, 9) and not _source_exists(shared, 10)
