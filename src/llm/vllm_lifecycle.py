@@ -3663,7 +3663,8 @@ def _cached_revision_facts(model: str, revisions: list[Path]) -> dict:
 def _pinned_elsewhere(model: str, root: Path, head: str, index_gaps: dict[str, list[dict]]) -> str:
     """Row 618: the pin's basis when a revision pin is set, ``refs/main`` names another revision or is missing, and
     something missing lies outside the pinned revision (an entry of the restore's record, ``refs/main`` itself
-    included, an unreadable record, or a shard another revision's index names); ``""`` otherwise. Then a download, which fetches only the pinned revision and leaves
+    included, an unreadable record, a shard another revision's index names, or, row 728, the snapshot ``refs/main``
+    names not being there or ``refs/main`` not being readable); ``""`` otherwise. Then a download, which fetches only the pinned revision and leaves
     ``refs/main`` where it is, cannot complete the model, so "download it again" would be advice that never works."""
     from src.backup import hf_layout as _hf
     from src.llm import weights_pin as _wp
@@ -3735,7 +3736,7 @@ def model_cache_state(model: str) -> dict:
     if (legacy := legacy_hf_home()) is not None:
         candidates.append(("legacy", legacy / "hub" / repo))
 
-    from src.backup.hf_layout import hf_record_gaps, hf_revision_gaps
+    from src.backup.hf_layout import HF_MISSING, HF_REFUSED_UNREAD, hf_record_gaps, hf_revision_gaps
 
     unreadable = False
     partial: tuple[str, Path] | None = None
@@ -3760,14 +3761,36 @@ def model_cache_state(model: str) -> dict:
             record_gaps = hf_record_gaps(root)
             judged = with_config
             main_ref = root / "refs" / "main"
+            # Row 728: refs/main that is there but does not give a revision's name (it cannot be read, is not a
+            # file, or holds something else) is not the same as no refs/main at all.
+            head, head_unread = "", False
             try:
-                head = main_ref.read_text(encoding="ascii").strip() if main_ref.is_file() else ""
+                if main_ref.is_file():
+                    with open(main_ref, "rb") as fh:
+                        raw = fh.read(257)  # a revision's name is 40 or 64 characters; never read whole
+                    head = raw.decode("ascii").strip()
+                    head_unread = len(raw) > 256 or any(
+                        c in "/\\" or c.isspace() or not c.isprintable() for c in head
+                    )
+                else:
+                    head_unread = os.path.lexists(main_ref)
             except (OSError, UnicodeDecodeError):
+                head_unread = True
+            if head_unread:
                 head = ""
             if head and any(rev.name == head for rev in with_config):
                 judged = [rev for rev in with_config if rev.name == head]
             gaps = {rev: hf_revision_gaps(root, rev) for rev in judged}
-            loadable = bool(with_config) and not record_gaps and all(not g for g in gaps.values())
+            # Row 728: the server opens the revision refs/main names. When another revision has a config (so the
+            # model could read as cached) and refs/main names a snapshot that is not there, or one with no config
+            # the loader needs, or cannot be read, that is a gap of its own: the model reads incomplete. The other
+            # revisions are still judged, so their gaps are listed too. With no refs/main at all nothing changes.
+            head_gaps: list[dict] = []
+            if with_config and head_unread:
+                head_gaps = [{"file": "refs/main", "why": HF_REFUSED_UNREAD}]
+            elif with_config and head and judged is with_config:
+                head_gaps = [{"file": _LOADER_CONFIG_FILES[0], "why": HF_MISSING}]
+            loadable = bool(with_config) and not record_gaps and not head_gaps and all(not g for g in gaps.values())
             populated = any(any(rev.iterdir()) for rev in revisions)
         except OSError:
             unreadable = True
@@ -3775,11 +3798,18 @@ def model_cache_state(model: str) -> dict:
         if not loadable:
             if (with_config or record_gaps) and lacking is None:
                 merged: dict[tuple[str, str], dict] = {(g["file"], g["why"]): g for g in record_gaps}
+                if not any(g["file"] == h["file"] for g in record_gaps for h in head_gaps):  # row 728: named once
+                    for h in head_gaps:
+                        merged[(h["file"], h["why"])] = h
                 for gap in gaps.values():
                     for g in gap:
                         merged.setdefault((g["file"], g["why"]), g)
                 lacking = (where, root, list(merged.values()))
                 lacking_head, lacking_index = head, {rev.name: g for rev, g in gaps.items() if g}  # row 618
+                if head_gaps:
+                    # Row 728: a gap of the revision refs/main names (under "" when refs/main cannot be read), so a
+                    # pin on another revision gets the advice that works.
+                    lacking_index[head] = head_gaps
                 if where == "app":
                     break  # where the server looks is incomplete: a complete legacy copy must not be offered over it
             elif populated and partial is None:
