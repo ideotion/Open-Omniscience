@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -228,22 +229,31 @@ class ModelEntry:
         return {"ref": self.ref, "manifest_rel": self.manifest_rel, "blobs": self.blobs, "bytes": self.bytes}
 
 
+#: The name the app's copies give a file while it is being placed: ``<name>.<8 lower hex>.oopart`` (the form of
+#: ``folder_backup._temp_for``). The plain ``<name>.oopart`` is NOT taken here: a model tag may end that way.
+_PER_COPY_TEMP = re.compile(r"(?s).+\.[0-9a-f]{8}\.oopart")
+
+
+def _never_a_tag(name: str) -> bool:
+    """A file name under ``manifests/`` that is no model tag: a copy's per-copy temporary name, a name that starts
+    with a dot (a file manager's own file) or ends with ``~`` (an editor's backup)."""
+    return name.startswith(".") or name.endswith("~") or _PER_COPY_TEMP.fullmatch(name) is not None
+
+
 def list_models(store: Path) -> list[ModelEntry]:
     """Enumerate installed models by walking ``manifests/``; resolve each one's blobs
     + total size. Malformed/half-written manifests are skipped (best-effort, never
-    raises). Returns [] when the store has no manifests. A file named like one of the
-    app's own temporary files (``<name>.<8 hex>.oopart`` or ``<name>.oopart``: a copy
-    of a manifest that was being placed) is not a model and is passed over."""
+    raises). Returns [] when the store has no manifests. A file named like a copy's
+    per-copy temporary file (``<name>.<8 hex>.oopart``: a manifest that was being
+    placed), or whose name starts with a dot or ends with ``~``, is not a model and is
+    passed over (:func:`_never_a_tag`). A tag that ends in a plain ``.oopart`` is a model."""
     mroot = store / _MANIFESTS
     broot = store / _BLOBS
     out: list[ModelEntry] = []
     if not mroot.is_dir():
         return out
-    # The one name rule for the app's temporary files (R950). Imported late: that module imports this one.
-    from src.backup.folder_backup import _is_leftover_temp_name
-
     try:
-        files = sorted(p for p in mroot.rglob("*") if p.is_file() and not _is_leftover_temp_name(p.name))
+        files = sorted(p for p in mroot.rglob("*") if p.is_file() and not _never_a_tag(p.name))
     except (OSError, PermissionError):
         # A protected store (e.g. the ollama-user-owned service dir): we can see the
         # directory but not its contents. Report nothing here; store_status() turns
