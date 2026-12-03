@@ -2481,9 +2481,9 @@ def _explicit_articles(db: Session, ids: list[int]) -> tuple[list, int, int, int
     if kept:
         # R856 (4) in a segment: the sources whose delete is open are named in the shared file (``search_everywhere``'s rule)
         leaving = {int(s) for (s,) in db.execute(deleting_sources_select()) if s is not None}
-        kept = [r for r in kept if r.source_id not in leaving]
+        kept = [r for i, r in seg_rows.items() if getattr(r, "source_id", None) not in leaving]  # columns set at run time
         leaving_n += len(seg_rows) - len(kept)
-    return rows + kept, leaving_n, unread, len(missed), {int(r.id) for r in kept}
+    return rows + kept, leaving_n, unread, len(missed), {i for i, r in seg_rows.items() if r in kept}
 
 
 _SYNTHESIS_MAX_ARTICLES = 20
