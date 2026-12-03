@@ -572,7 +572,8 @@ def _place_new(tmp: Path, dst: Path) -> None:
     Windows: ``os.rename``, refused when the name exists (a folder there answers PermissionError: counted as present
     when something is at the name after the failure). Where ``os.link`` answers one of :data:`_NO_HARD_LINKS`, the name
     is looked at first and the temp then renamed with ``os.replace``: such a file system has no single step that refuses
-    an existing name. A name that is there raises :class:`AlreadyPresent`; the caller removes the temp."""
+    an existing name. STATED LIMIT of that fallback: a file that appears at the name between the look and the rename is
+    overwritten. A name that is there raises :class:`AlreadyPresent`; the caller removes the temp."""
     if os.name == "nt":
         try:
             os.rename(tmp, dst)
