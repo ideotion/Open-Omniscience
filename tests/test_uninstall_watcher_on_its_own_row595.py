@@ -19,6 +19,7 @@ from pathlib import Path
 import pytest
 
 from src.safety import uninstall as U
+from tests.os_scope import scope_os
 
 _ROOT = Path(__file__).resolve().parent.parent
 
@@ -79,7 +80,7 @@ def test_on_windows_the_watcher_leaves_the_app_s_console_group_and_job(monkeypat
         return "proc"
 
     monkeypatch.setattr(U.subprocess, "Popen", popen)
-    monkeypatch.setattr(U.os, "name", "nt")
+    scope_os(monkeypatch, U, name="nt")  # R351: "nt" as the module under test sees it, never for the whole process
     try:
         assert U._popen_detached(["x"], {}) == "proc"
     finally:
