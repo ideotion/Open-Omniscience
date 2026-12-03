@@ -105,7 +105,7 @@ if plan.get("confirm_on_its_own"):          # row 595: said once on stdout, then
         sys.stdout.write("OO-WATCHER " + ("on-its-own" if on_its_own() else "bound") + "\n"); sys.stdout.flush()
     except Exception: pass
     try:
-        _null = os.open(os.devnull, os.O_WRONLY); os.dup2(_null, 1); os.close(_null)
+        _null = os.open(os.devnull, os.O_WRONLY | getattr(os, "O_BINARY", 0)); os.dup2(_null, 1); os.close(_null)
     except OSError: pass
     try: _go = sys.stdin.read(1) == "G"     # row 595: the server's "go", sent only after the answer above was "on its own"
     except Exception: _go = False
