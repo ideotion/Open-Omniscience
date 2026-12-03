@@ -25,6 +25,7 @@ import pytest
 from src import paths
 from src.safety import crypto_erase as ce
 from src.safety import data_volume
+from tests.js_source_helper import python_function_source
 
 HOLDER_STATES = [ce.HOLDER_HELD, ce.HOLDER_UNKNOWN]
 _TAIL = "defence-in-depth only"
@@ -185,7 +186,7 @@ def test_no_caller_in_src_runs_the_holder_check_twice_on_one_report():
     kw = {k.arg: getattr(k.value, "value", None) for k in erases[0][2].keywords}
     assert kw.get("hold_for_rescrub") is True and kw.get("settle") is False, kw
     text = (_SRC / "safety" / "crypto_erase.py").read_text(encoding="utf-8")
-    body = text[text.index("def quick_crypto_erase("):text.index("def _fold_held_shorts(")]
+    body = python_function_source(text, "quick_crypto_erase")
     assert "own = not hold_for_rescrub" in body
     assert body.count("finish_holder_check(report, generation)") == 1
     assert "            if settle or own:\n                finish_holder_check(report, generation)" in body
