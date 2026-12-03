@@ -231,9 +231,10 @@ def test_the_catalogue_carries_it_and_the_model_is_not_installed(cache, monkeypa
 
 def test_the_page_says_the_existing_line_whatever_the_reason_code():
     """No sentence was added for this row: the page picks its line from the pin field alone, never from ``why``."""
-    js = (Path(__file__).resolve().parents[1] / "src/static/app-ai-tools.js").read_text(encoding="utf-8")
-    start = js.index("const gap = Array.isArray(m.incomplete_files)")
-    block = js[start:js.index("const gapLine", start)]
-    assert ".why" not in block and "m.pin_blocks_completion" in block
+    from tests.js_source_helper import read_static
+
+    js = read_static("app-ai-tools.js")
+    # The line is chosen by the pin field; the file reads no reason code of an entry anywhere.
+    assert ".why" not in js and "const gapText = m.pin_blocks_completion\n" in js
     assert ('_tf("{n} of its files are not on this computer ({files}): a restore left them out or they are missing. '
-            'Download it again to complete it.", gapArgs)') in block
+            'Download it again to complete it.", gapArgs)') in js
