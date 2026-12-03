@@ -14,6 +14,7 @@ from pathlib import Path
 import pytest
 
 from src.database.connect import have_driver
+from tests.js_source_helper import function_source
 
 _ROOT = Path(__file__).resolve().parent.parent
 _LINE = "If this database was erased, no passphrase will open it."
@@ -21,8 +22,7 @@ _LINE = "If this database was erased, no passphrase will open it."
 
 def _catch_block() -> str:
     js = (_ROOT / "src" / "static" / "unlock.js").read_text(encoding="utf-8")
-    start = js.index("async function go(btn, fn)")
-    return js[start: js.index("const doUnlock", start)]
+    return function_source(js, "go")  # the shared slicer (tests/test_source_slicing_discipline.py), brace-matched
 
 
 def test_the_line_is_shown_beside_every_failed_unlock_and_reads_nothing():

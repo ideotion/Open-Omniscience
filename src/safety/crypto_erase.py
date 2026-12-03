@@ -406,7 +406,7 @@ def _retry_entry(base: Path, *, whole: bool, names: list[str]) -> dict | None:
 def retry_names_left(generation: int | None, *, last: bool = False) -> int:
     """Row 590: on Windows a name the app's own pool or the erase's kept descriptors held could not be unlinked (no open file is
     removed there), so a destroyed store kept its name and the next start showed a lock screen for it. Once those are closed (after
-    the pool's disposal, and again after the late pass lets the descriptors go), the removal the erase made is made again, of what
+    the pool's disposal, or after the late pass when it has descriptors to let go: once, never both), the removal the erase made is made again, of what
     it recorded only (:func:`_retry_entry`): a name goes only while it is still the entry recorded at it (device, file id and
     creation time; as row 602 removes a store's name), one whose creation time was recorded and cannot be read now stays, a link
     goes as itself and is never followed; a folder only once empty, and the data folder itself only when
