@@ -122,6 +122,12 @@ _JOB_CONTROL = (
 )
 _REVERSIBLE = "a reversible edit: the paired route puts it back (named in the entry), and nothing is erased"
 _ADDITIVE = "adds or merges only: it never overwrites or removes a stored row"
+_ADDITIVE_OWN_TEMPS = (
+    "adds files only: it never overwrites or removes a stored row or a file that is there. Since row 731 (R950) it is no "
+    "longer purely additive: it removes old temporary files with the app's own .oopart ending (regular files, older than "
+    "24 hours) in the folders it copies into, under the restore lock; read src/backup/folder_backup.py's rule block "
+    "before widening that"
+)
 _DECISION = (
     "records the person's decision on ONE machine-made suggestion: the row stays with its new status, nothing is "
     "removed, and the suggestion is simply not offered again"
@@ -157,10 +163,11 @@ _EXEMPT_GROUPS: dict[str, tuple[str, ...]] = {
         "wiki.dumps_pause",
     ),
     _ADDITIVE: (
-        "backup_v2.folder_backup_restore", "backup_v2.legacy_restore", "backup_v2.volume_backup_restore",
+        "backup_v2.legacy_restore", "backup_v2.volume_backup_restore",
         "briefing.restore_card", "diagnostics.qualification_merge.source_qualification_merge",
         "signals.signals_record_dismiss_reason",
     ),
+    _ADDITIVE_OWN_TEMPS: ("backup_v2.folder_backup_restore",),
     _DECISION: (
         "source_management.dismiss_feed_proposal",  # R852: a dismissed feed proposal is kept, never re-proposed
         "source_management.dismiss_pending_deletion",  # R856 (2): only the prompt goes; the intent, the articles and the counts stay

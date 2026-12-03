@@ -615,7 +615,9 @@ def folder_backup_start(body: FolderBackupBody) -> dict:
 @router.post("/folder/restore")
 def folder_backup_restore(body: FolderRestoreBody) -> dict:
     """Restore a folder backup ADDITIVELY back into the live locations (skip-if-present,
-    never overwriting a differing local dump/blob).
+    never overwriting a differing local dump/blob). It removes no stored row and no file the
+    person has; the one removal (row 731, R950) is of old temporary files with the app's
+    ``.oopart`` ending in the folders it copies into, older than 24 hours, under the restore lock.
 
     CONTENT-VERIFIED WHILE COPYING: each file is hashed as it streams and checked against
     the sha256 the backup recorded when it wrote those bytes; a mismatch is discarded with
