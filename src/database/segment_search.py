@@ -433,11 +433,16 @@ def segment_of(seg_set, article_id: int) -> int | None:
 
 def keyword_counts(
     seg_set, keyword_id: int, article_ids: list[int], *, chunk: int = 900, missed: list[int] | None = None,
-    where: dict[int, int] | None = None,
+    where: dict[int, int] | None = None, watch: Any = None,
 ) -> dict[int, int]:
     """``{article_id: count}`` of one keyword's mentions for the ids a segment holds, read from that segment's own
     ``keyword_mentions``. A segment that could not be read gives no count for its ids (absent, never 0) and is added to
-    ``missed`` when one is passed."""
+    ``missed`` when one is passed.
+
+    ``watch`` (docket row 765): the enclosing deadline and memory stop for the segments' statements (:func:`fan_out`), as
+    :func:`load_rows` takes it. A stop it made raises the session's own typed error (``watch.raise_if_stopped``). A cancel
+    raises nothing and gives no count at all: every segment asked is then in ``missed``, so the counts of the segments
+    that had answered are never taken for the whole."""
     by_seg: dict[int, list[int]] = {}
     for i in article_ids:
         # The file the id was read from when the caller knows it: a main-file copy inside a segment's range keeps its own count.
@@ -463,7 +468,11 @@ def keyword_counts(
             )
         return out
 
-    got, not_read = fan_out(seg_set, run, segs=list(by_seg))
+    got, not_read = fan_out(seg_set, run, segs=list(by_seg), watch=watch)
+    if watch is not None:
+        watch.raise_if_stopped()
+        if watch.stopped is not None:  # cancelled: the caller's own stop, and nothing partial
+            got, not_read = {}, sorted(by_seg, reverse=True)
     if missed is not None:
         missed.extend(not_read)
     return {a: n for rows in got.values() for a, n in rows}

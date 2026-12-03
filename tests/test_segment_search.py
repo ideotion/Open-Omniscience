@@ -604,7 +604,7 @@ def test_keyword_counts_read_the_file_each_id_came_from(data, session, shared, m
     one, _two = _two_segments(shared)
     sset = _open(data)
     asked: list = []
-    monkeypatch.setattr(segment_search, "fan_out", lambda s, fn, segs=None: (asked.append(segs), ({}, []))[1])
+    monkeypatch.setattr(segment_search, "fan_out", lambda s, fn, segs=None, watch=None: (asked.append(segs), ({}, []))[1])
     assert segment_search.keyword_counts(sset, 3, [one[0]], where={}) == {} and asked == [], "a main-file copy: no segment read"
     segment_search.keyword_counts(sset, 3, [one[0]], where={one[0]: 1})
     assert asked == [[1]]

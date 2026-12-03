@@ -274,9 +274,15 @@ def test_a_mention_naming_the_source_on_another_sources_article_is_kept(data, se
         _put(t, shared, 7, 1)
         ids = t.add_articles([{"url": "https://8.test/x", "canonical_url": "https://8.test/x", "source_id": 8,
                                "title": "Moved", "content": "Moved article.", "hash": "moved"}])
-        t.add_rows("keyword_mentions", [{"keyword_id": 3, "article_id": ids[0], "source_id": 7, "count": 1}])
+        t.add_rows("keyword_mentions", [{"keyword_id": 3, "article_id": ids[0], "source_id": 8, "count": 1}])
         shared.execute("UPDATE keywords SET mention_count = mention_count + 1, article_count = article_count + 1 WHERE id = 3")
     w.close()
+    # Row 758: the writer refuses such a row, so it is put in the file as an earlier or another build would have left it.
+    raw = sqlite3.connect(_seg_file(data, 1), isolation_level=None)
+    try:
+        raw.execute("UPDATE keyword_mentions SET source_id = 7 WHERE article_id = ?", (ids[0],))
+    finally:
+        raw.close()
     from src.database.source_manager import SourceManager
 
     SourceManager(session=session).delete_source(7)

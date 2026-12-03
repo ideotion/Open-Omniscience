@@ -213,11 +213,30 @@ def _segment_shifts(con: Any, source_id: int) -> dict[int, list[int]]:
     return out
 
 
+#: Row 758. A keyword mention that names the source itself and has NO article row in this segment (never written by this
+#: project: the file's own foreign key forbids it; a file from another build may hold one).
+_ARTICLELESS_MENTION_SQL = (
+    "SELECT 1 FROM keyword_mentions AS km WHERE km.source_id = ?"
+    " AND NOT EXISTS (SELECT 1 FROM articles AS a WHERE a.id = km.article_id) LIMIT 1"
+)
+#: The delete of exactly those rows: the mention names the source AND no article of ANY source holds it.
+_DELETE_ARTICLELESS_MENTIONS_SQL = (
+    "DELETE FROM keyword_mentions WHERE source_id = ?"
+    " AND NOT EXISTS (SELECT 1 FROM articles AS a WHERE a.id = keyword_mentions.article_id)"
+)
+#: The mentions that name the source on an article of ANOTHER source (or of none): counted for the log, never removed.
+_OTHER_ARTICLE_MENTIONS_SQL = (
+    "SELECT COUNT(*) FROM keyword_mentions AS km JOIN articles AS a ON a.id = km.article_id"
+    " WHERE km.source_id = ? AND a.source_id IS NOT ?"
+)
+
+
 def _delete_in_segment(seg: Segment, con: Any, source_id: int, g: int = 0) -> int | None:
     """Delete the source's rows from one segment in ONE transaction, the file's generation raised inside it, and the delete's
     generation ``g`` stamped (R856 (1b): never lowered; a segment holding no row of the source is not stamped). Returns the
-    file's generation after it (unchanged, and nothing written, when the segment held no article of the source), or None
-    when the file records none. Runs inside ``segment_open.write_section`` (R871: never under a backup's read)."""
+    file's generation after it (unchanged, and nothing written, when the segment held no article of the source and no
+    mention naming it without an article, row 758), or None when the file records none. Runs inside
+    ``segment_open.write_section`` (R871: never under a backup's read)."""
     from src.database.segment_open import write_section
 
     with write_section():
@@ -227,7 +246,10 @@ def _delete_in_segment(seg: Segment, con: Any, source_id: int, g: int = 0) -> in
 def _delete_rows_in_segment(seg: Segment, con: Any, source_id: int, g: int) -> int | None:
     from src.database.segments import segment_counters
 
-    if con.execute("SELECT 1 FROM articles WHERE source_id = ? LIMIT 1", (source_id,)).fetchone() is None:
+    if (
+        con.execute("SELECT 1 FROM articles WHERE source_id = ? LIMIT 1", (source_id,)).fetchone() is None
+        and con.execute(_ARTICLELESS_MENTION_SQL, (source_id,)).fetchone() is None
+    ):
         # Nothing to delete (or a rerun after this segment's delete committed): the file's generation is returned, so a
         # rerun still raises the registry to it (a lost step 4 must not leave the registry at the pre-delete number).
         counters = segment_counters(con)
@@ -242,6 +264,13 @@ def _delete_rows_in_segment(seg: Segment, con: Any, source_id: int, g: int) -> i
         # moved article does not update, so it never decides what goes.
         for t in reversed(_child_tables(con)):
             con.execute(f'DELETE FROM "{t}" WHERE article_id IN ({ids})', (source_id,))  # nosec B608 # names from the file
+        # Row 758: the mentions that name this source themselves and are still here (those of its own articles went by
+        # article just above). One whose article is in this segment under another source, or under none, is that article's
+        # row and stays: counted for the log, never removed. One with NO article row in this segment belongs to no article
+        # of any source and names this one: it goes. Run while this source's articles are still rows, so an article row of
+        # any kind keeps its mentions out of this statement.
+        kept = int(con.execute(_OTHER_ARTICLE_MENTIONS_SQL, (source_id, source_id)).fetchone()[0] or 0)
+        removed = int(con.execute(_DELETE_ARTICLELESS_MENTIONS_SQL, (source_id,)).rowcount or 0)
         con.execute("DELETE FROM articles WHERE source_id = ?", (source_id,))
         for fts_table in ("article_fts", "article_fts_title"):
             con.execute(f"INSERT INTO {fts_table}({fts_table}, rank) VALUES ('secure-delete', 0)")  # nosec B608 # fixed names
@@ -257,6 +286,11 @@ def _delete_rows_in_segment(seg: Segment, con: Any, source_id: int, g: int) -> i
         if getattr(con, "in_transaction", False):
             con.execute("ROLLBACK")
         raise
+    if kept or removed:  # after the commit, so the line is never about rows a rollback put back; numbers only
+        _LOG.warning(
+            "source delete, segment %d: %d keyword mention(s) naming the source with no article were removed; "
+            "%d naming it on another source's article were kept", seg.seg_no, removed, kept,
+        )
     return counters[0]
 
 

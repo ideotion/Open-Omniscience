@@ -153,6 +153,7 @@ class SegmentTransaction:
         check_shared_references(self._shared, table, filled)
         if table != "articles" and "article_id" in columns:
             self._refuse_articles_being_deleted(filled)
+            self._refuse_another_source(table, filled)
         sql = f"INSERT INTO {table} ({', '.join(names)}) VALUES ({', '.join('?' * len(names))})"  # noqa: S608  # nosec B608 # table from SEGMENT_TABLES, names checked against its columns above; values bound
         self.con.executemany(sql, [tuple(r.get(n) for n in names) for r in filled])
 
@@ -176,6 +177,34 @@ class SegmentTransaction:
         if hit is not None:
             raise SegmentError("a row names an article of a source that is being deleted; nothing was written")
 
+    def _refuse_another_source(self, table: str, rows: Sequence[Mapping[str, Any]]) -> None:
+        """Row 758: a per-article row that names a source itself (a keyword mention's ``source_id``, a copy of its
+        article's) must name its ARTICLE's source. The article is read in this segment on this connection, so one written
+        earlier in the same transaction and one committed before are both seen. Refused when the two differ, when the
+        article names no source, and when the article is not found here (its source cannot be told). A row that names no
+        source (NULL) is accepted: it names nothing, and a delete reaches it by its article."""
+        named = [column for (ref_table, column), shared_table in SHARED_REFERENCES.items()
+                 if ref_table == table and shared_table == "sources"]
+        naming = [r for r in rows if any(r.get(column) is not None for column in named)]
+        if not naming:
+            return
+        if any(not _is_row_id(r.get("article_id")) for r in naming):
+            raise SegmentError("a row names a source and no article of this segment; nothing was written")
+        article_ids = sorted({r["article_id"] for r in naming})
+        source_of: dict[int, Any] = {}
+        for i in range(0, len(article_ids), _ARTICLE_CHUNK):
+            found = self.con.execute(
+                "SELECT id, source_id FROM articles WHERE id IN (SELECT value FROM json_each(?))",
+                (json.dumps(article_ids[i : i + _ARTICLE_CHUNK]),),
+            ).fetchall()
+            source_of.update((int(a), s) for a, s in found)
+        for r in naming:
+            if r["article_id"] not in source_of:
+                raise SegmentError("a row names a source and an article this segment does not hold; nothing was written")
+            mine = source_of[r["article_id"]]
+            if any(r.get(column) is not None and (not _is_row_id(mine) or r[column] != mine) for column in named):
+                raise SegmentError("a row names a source that is not its article's source; nothing was written")
+
     def allocate(self, n: int) -> range:
         """``n`` new article ids from the segment's range, taken in this transaction. Raises :class:`SegmentFull` when the
         range cannot hold them (nothing is taken)."""
@@ -191,6 +220,14 @@ class SegmentTransaction:
             raise SegmentFull("the open segment cannot hold that many more articles")
         self.con.execute("UPDATE segment_meta SET next_id = ?", (lo + n,))
         return range(lo, lo + n)
+
+
+#: How many article ids one lookup of :meth:`SegmentTransaction._refuse_another_source` binds.
+_ARTICLE_CHUNK = 5000
+
+
+def _is_row_id(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
 
 
 @functools.cache
