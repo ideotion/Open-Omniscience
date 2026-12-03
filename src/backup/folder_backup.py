@@ -572,7 +572,8 @@ def _place_new(tmp: Path, dst: Path) -> None:
     Windows: ``os.rename``, refused when the name exists (a folder there answers PermissionError: counted as present
     when something is at the name after the failure). Where ``os.link`` answers one of :data:`_NO_HARD_LINKS`, the name
     is looked at first and the temp then renamed with ``os.replace``: such a file system has no single step that refuses
-    an existing name. A name that is there raises :class:`AlreadyPresent`; the caller removes the temp."""
+    an existing name. STATED LIMIT of that fallback: a file that appears at the name between the look and the rename is
+    overwritten. A name that is there raises :class:`AlreadyPresent`; the caller removes the temp."""
     if os.name == "nt":
         try:
             os.rename(tmp, dst)
@@ -2215,7 +2216,8 @@ def restore_folder_backup(
             break
     hf_record_failed += _record_hf_left(tgt, _for_repos(hf_left + hf_plan, planned_repos),
                                         done=_for_repos([(r, "") for r in hf_done], planned_repos))
-    leftover_temps, leftover_temp_bytes = _count_leftover_temps(visited)
+    leftovers_uncounted: dict[str, int] = {}
+    leftover_temps, leftover_temp_bytes = _count_leftover_temps(visited, leftovers_uncounted)
     return {
         "src": str(src),
         # Row 612: models whose folder could not be told which files are missing (each logged).
@@ -2307,6 +2309,11 @@ def restore_folder_backup(
         # files they hold is NOT KNOWN, so they are in none of the counts above and ``before`` is a lower bound
         # whenever this is not empty. A count of folders, never of files.
         "leftover_temp_folders_unread_by_why": dict(leftovers["unread"]),
+        # Row 747: FOLDERS the count at the END could not look at, by the same fixed words. They are in neither
+        # ``leftover_temps`` nor ``leftover_temp_bytes``, which are lower bounds whenever this is not empty. Its own
+        # field: the one above is about the look BEFORE the copies (it bounds ``before``), and a folder missed at both
+        # moments would be counted twice in one "count of folders".
+        "leftover_temp_folders_uncounted_by_why": leftovers_uncounted,
         "stopped": stopped,
     }
 
@@ -2457,17 +2464,23 @@ def _read_back(dst: Path, want: str, size: int, should_stop: Callable[[], bool] 
     return "not-read", "unreadable"  # not reached
 
 
-def _count_leftover_temps(folders: dict[Path, Path]) -> tuple[int, int]:
+def _count_leftover_temps(folders: dict[Path, Path], uncounted: dict[str, int] | None = None) -> tuple[int, int]:
     """How many temp files (the name rule of :func:`_is_leftover_temp_name`) sit in ``folders`` (``{folder: its
     restore target}``), and their bytes. Regular files only, nothing opened or removed: a count for the result, never a
     sweep (the sweep is :func:`_sweep_leftover_temps`). Where the system can (:data:`_SWEEP_BY_HANDLE`), each folder is
     reached from its target by handle and no link is followed, so a folder that became a link counts nothing; elsewhere
-    it is listed by path. A folder that cannot be reached or listed is passed over."""
+    it is listed by path. Row 747: a folder that cannot be reached or listed adds no file figure and is counted in
+    ``uncounted`` as ONE folder under a word of :data:`LEFTOVER_FOLDER_UNREAD_WHY`; a folder that is not there holds
+    nothing and is not counted there."""
     count = size = 0
+    missed: dict[str, int] = {} if uncounted is None else uncounted
     for d in sorted(folders):
         if _SWEEP_BY_HANDLE:
             fd = _open_target_folder(folders[d], d)
             if fd is None:
+                why = _folder_unopened_why(d)
+                if why is not None:
+                    missed[why] = missed.get(why, 0) + 1
                 continue
             try:
                 seen = _new_leftover_tally()
@@ -2476,17 +2489,22 @@ def _count_leftover_temps(folders: dict[Path, Path]) -> tuple[int, int]:
                 os.close(fd)
             count += seen["before"]
             size += seen["before_bytes"]
+            for why, n in seen["unread"].items():
+                missed[why] = missed.get(why, 0) + n
             continue
-        n, b = _count_leftover_temps_by_path(d)
+        n, b = _count_leftover_temps_by_path(d, missed)
         count += n
         size += b
     return count, size
 
 
-def _count_leftover_temps_by_path(d: Path) -> tuple[int, int]:
+def _count_leftover_temps_by_path(d: Path, unread: dict[str, int] | None = None) -> tuple[int, int]:
     """The count of one folder where it cannot be worked by handle (Windows). STATED LIMIT: the folder is listed by its
     path, so a folder swapped for a link after the restore checked it is listed where the link leads (counted, never
-    removed). Entries are looked at without following a link."""
+    removed). Entries are looked at without following a link. Row 747: a folder that is there and cannot be listed, or
+    whose listing fails part way, gives NO file figure and is counted in ``unread`` as one folder, ``not-listed``; a
+    folder that is not there holds nothing and is not counted. STATED LIMIT: one entry that cannot be looked at is
+    passed over (the figure is then low by that entry, with no reason)."""
     count = size = 0
     try:
         with os.scandir(d) as it:
@@ -2499,9 +2517,27 @@ def _count_leftover_temps_by_path(d: Path) -> tuple[int, int]:
                         size += e.stat(follow_symlinks=False).st_size
                 except OSError:
                     continue
+    except FileNotFoundError:
+        return 0, 0
     except OSError:
-        return count, size
+        if unread is not None:
+            unread["not-listed"] = unread.get("not-listed", 0) + 1
+        return 0, 0
     return count, size
+
+
+def _folder_unopened_why(folder: Path) -> str | None:
+    """Row 747: the word for a folder :func:`_open_target_folder` could not open, from one look at its name without
+    following a link at the last step. ``None``: nothing is at the name (or under a parent that is not a folder), so
+    it holds nothing and is not reported. ``folder-not-opened``: something is there. ``folder-not-seen``: the look
+    itself failed (a parent this process may not search, for one), so whether a folder is there is not known."""
+    try:
+        os.lstat(folder)
+    except (FileNotFoundError, NotADirectoryError, ValueError):
+        return None
+    except OSError:
+        return "folder-not-seen"
+    return "folder-not-opened"
 
 
 # --------------------------------------------------------------------------- #
@@ -2560,10 +2596,13 @@ LEFTOVER_KEPT_WHY: tuple[str, ...] = (
     "not-supported",  # this system cannot work a folder by handle
 )
 #: Why a FOLDER's temp files could not be looked at (their number is not known): the words of
-#: ``leftover_temp_folders_unread_by_why``.
+#: ``leftover_temp_folders_unread_by_why`` (the look before the copies) and of
+#: ``leftover_temp_folders_uncounted_by_why`` (the count at the end).
 LEFTOVER_FOLDER_UNREAD_WHY: tuple[str, ...] = (
     "folder-not-opened",  # rule 1: it is there, and could not be reached from the target by handle without a link
     "not-listed",  # it was opened and the system could not list it
+    # row 747: whether it is there could not be told (a parent this process may not search, for one)
+    "folder-not-seen",
 )
 #: Whether the sweep can run here: the handle-relative walk of R783 plus a handle-relative removal.
 _SWEEP_BY_HANDLE = bool(_FD_RELATIVE and os.unlink in os.supports_dir_fd)
@@ -2633,7 +2672,7 @@ def _sweep_leftover_temps(target_root: Path, folder: Path, claim: Any, tally: di
 
     if not _SWEEP_BY_HANDLE:
         # Counted by path (the stated limit of ``_count_leftover_temps_by_path``); nothing is removed.
-        n, size = _count_leftover_temps_by_path(folder)
+        n, size = _count_leftover_temps_by_path(folder, tally["unread"])
         tally["before"] += n
         tally["before_bytes"] += size
         if n:
@@ -2641,8 +2680,9 @@ def _sweep_leftover_temps(target_root: Path, folder: Path, claim: Any, tally: di
         return
     fd = _open_target_folder(target_root, folder)
     if fd is None:
-        if os.path.lexists(folder):  # a folder that is not there yet holds nothing and is not reported
-            tally["unread"]["folder-not-opened"] = tally["unread"].get("folder-not-opened", 0) + 1
+        unopened = _folder_unopened_why(folder)  # a folder that is not there yet holds nothing and is not reported
+        if unopened is not None:
+            tally["unread"][unopened] = tally["unread"].get(unopened, 0) + 1
         return
     try:
         removed, removed_bytes = _sweep_folder_by_handle(fd, tally, remove=restore_claim.os_locked(claim))  # rule 6
@@ -3399,6 +3439,8 @@ class FolderBackupManager:
                     leftover_temp_bytes_removed=res.get("leftover_temp_bytes_removed"),
                     leftover_temps_kept_by_why=dict(res.get("leftover_temps_kept_by_why") or {}),
                     leftover_temp_folders_unread_by_why=dict(res.get("leftover_temp_folders_unread_by_why") or {}),
+                    # row 747: the same for the count at the end
+                    leftover_temp_folders_uncounted_by_why=dict(res.get("leftover_temp_folders_uncounted_by_why") or {}),
                 )
                 storage_events.run_ended(
                     note,
