@@ -1053,7 +1053,7 @@ def _every_segment_lock_held(cons: list[tuple[Segment, Any]]) -> bool:
 def _source_columns() -> tuple[tuple[str, str], ...]:
     """Every (table, column) of a segment file that ``segment_schema.SHARED_REFERENCES`` lists as naming a source,
     ``articles.source_id`` first. That list is pinned against the models' FOREIGN KEYS only: a column that names a source
-    without one (as ``keyword_mentions.source_id`` does) is read here only once it is added to the list by hand."""
+    without one (as a keyword mention's own ``source_id`` does) is read here only once it is added to the list by hand."""
     from src.database.segment_schema import SHARED_REFERENCES
 
     cols = sorted(tc for tc, shared_table in SHARED_REFERENCES.items() if shared_table == "sources")
