@@ -1,0 +1,2 @@
+date,area,item,status,refs,key_paths,summary
+2026-12-03,safety/tests,"rows 624 and 627 Windows erase test premises, tests only",shipped,PR #2588,tests/test_crypto_erase.py;tests/test_at_rest_record_r828.py,Erase tests that assumed POSIX file behaviour now state what a Windows erase does with a database another handle holds open (the files stay at their names and the result says so). No src change. Green on the Windows named-files job. Rows 623 and 626 stay open.
