@@ -502,9 +502,10 @@ def test_the_undo_keeps_a_created_source_a_segment_mention_still_names(data, ses
     assert _source_exists(shared)
 
 
-def test_the_check_reads_every_segment_column_that_names_a_source():
-    """Row 741: the columns come from ``segment_schema.SHARED_REFERENCES`` (pinned against the models by
-    tests/test_segment_schema.py), so a new segment column naming a source is read without a list here to forget."""
+def test_the_check_reads_every_listed_segment_column_that_names_a_source():
+    """Row 741: the columns come from ``segment_schema.SHARED_REFERENCES``. tests/test_segment_schema.py pins that list
+    against the models' FOREIGN KEYS only: a column that names a source without one (as ``keyword_mentions.source_id``
+    does) is read only once it is added to ``SHARED_REFERENCES`` by hand."""
     from src.database.segment_schema import SHARED_REFERENCES
 
     wanted = {(t, c) for (t, c), shared_table in SHARED_REFERENCES.items() if shared_table == "sources"}
@@ -521,3 +522,46 @@ def test_a_source_column_the_segment_cannot_answer_for_keeps_every_source(data, 
     dump = _shared_dump(shared)
     assert segment_delete.delete_sources_if_empty(session, [9]) == {9: "unknown"}
     assert _source_exists(shared) and _shared_dump(shared) == dump
+
+
+# --- a segment lock lost before the commit: nothing is deleted -----------------------------------------------------------
+
+
+@pytest.mark.parametrize("closed_early", [0, 1])
+def test_a_segment_lock_lost_before_the_commit_keeps_every_source(data, session, shared, monkeypatch, closed_early):
+    """A segment connection closed under the locks no longer holds its file's lock, so another process could commit an
+    article of the source there before the shared delete commits. The delete is not made: every source "unknown"."""
+    from src.database import writer
+
+    _add_import_source(shared, 9)
+    _add_import_source(shared, 10)
+    _two_segments(shared)
+    real, spies, log = segment_delete._open_all, [], []
+
+    def spying(segs, key):
+        cons = [(seg, _SpyCon(con, seg.seg_no, log)) for seg, con in real(segs, key)]
+        spies.extend(con for _seg, con in cons)
+        return cons
+
+    def condition(src) -> bool:  # runs under every lock; the LAST source's call, so no later read meets the closed one
+        if int(src.id) == 10:
+            spies[closed_early].con.close()
+        return True
+
+    monkeypatch.setattr(segment_delete, "_open_all", spying)
+    dump, segs = _shared_dump(shared), _seg_bytes(data)
+    assert segment_delete.delete_sources_if_empty(session, [9, 10], may_delete=condition) == {9: "unknown", 10: "unknown"}
+    assert _source_exists(shared, 9) and _source_exists(shared, 10)
+    assert _shared_dump(shared) == dump and _seg_bytes(data) == segs
+    assert all(_is_closed(s.con) for s in spies)
+    assert writer.write_gate.depth_of_current_thread() == 0, "the write gate is released"
+    for n in (1, 2):
+        con = sqlite3.connect(_seg_file(data, n), timeout=0.2)
+        try:
+            con.execute("BEGIN IMMEDIATE")
+            con.execute("ROLLBACK")
+        finally:
+            con.close()
+    # the shared file is free again too, and a later call deletes as usual
+    monkeypatch.setattr(segment_delete, "_open_all", real)
+    assert segment_delete.delete_sources_if_empty(session, [9, 10]) == {9: "deleted", 10: "deleted"}

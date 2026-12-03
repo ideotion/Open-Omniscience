@@ -1034,9 +1034,26 @@ def _release_segment_lock(con: Any) -> None:
         log_failure(_LOG, "a corpus segment's lock was not rolled back before its connection closed", exc, level=logging.DEBUG)
 
 
+def _every_segment_lock_held(cons: list[tuple[Segment, Any]]) -> bool:
+    """Whether every segment connection still holds the lock :func:`delete_sources_if_empty` took on it (its BEGIN
+    IMMEDIATE is still open). False when one is not in a transaction or cannot say (a closed connection raises): that
+    file is no longer locked, another process could have committed a row for a source there since the checks, and the
+    caller deletes nothing."""
+    for _seg, con in cons:
+        try:
+            held = con.in_transaction is True
+        except Exception as exc:  # noqa: BLE001 - not known is not held; the text stays in the debug log
+            log_failure(_LOG, "a corpus segment's lock could not be confirmed before the delete", exc, level=logging.DEBUG)
+            return False
+        if not held:
+            return False
+    return True
+
+
 def _source_columns() -> tuple[tuple[str, str], ...]:
-    """Every (table, column) of a segment file that names a source (``segment_schema.SHARED_REFERENCES``, which a test
-    pins against the models), ``articles.source_id`` first."""
+    """Every (table, column) of a segment file that ``segment_schema.SHARED_REFERENCES`` lists as naming a source,
+    ``articles.source_id`` first. That list is pinned against the models' FOREIGN KEYS only: a column that names a source
+    without one (as ``keyword_mentions.source_id`` does) is read here only once it is added to the list by hand."""
     from src.database.segment_schema import SHARED_REFERENCES
 
     cols = sorted(tc for tc, shared_table in SHARED_REFERENCES.items() if shared_table == "sources")
@@ -1080,7 +1097,8 @@ def delete_sources_if_empty(
 
     "unknown" for EVERY source of the call (all or nothing: one failure keeps them all, with nothing written): a segment
     that cannot be opened or read, a bulk load's reserved one, the switch off with segments registered, the shared lock
-    not had within :data:`SHARED_LOCK_WAIT_MS`, a registry that changed, the second guard below, a failed flush or commit,
+    not had within :data:`SHARED_LOCK_WAIT_MS`, a registry that changed, the second guard below, a segment lock no
+    longer held just before the commit (:func:`_every_segment_lock_held`), a failed flush or commit,
     or any other error. "unknown" for ONE source: a delete already in progress for it (an intent), left to that delete;
     or a segment row other than an article that names it (row 741; the shared file's mentions are not read: there a
     mention keeps its first source when its article moves, and goes with its article).
@@ -1135,6 +1153,9 @@ def delete_sources_if_empty(
             for source in doomed:
                 session.delete(source)  # the delete-orphan cascade loads the articles it would take
             if any(isinstance(obj, Article) for obj in session.deleted):
+                session.rollback()
+                return unknown
+            if not _every_segment_lock_held(cons):
                 session.rollback()
                 return unknown
             session.flush()
