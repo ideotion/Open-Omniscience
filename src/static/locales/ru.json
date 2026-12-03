@@ -2699,6 +2699,7 @@
   "Idle": "Ожидание",
   "Idle-time maintenance: counters reconciled and storage tidied": "Обслуживание в простое: счётчики сверены, хранилище приведено в порядок",
   "If this copy is not encrypted, its data may remain recoverable on the disk after it is deleted.": "Если эта копия не зашифрована, после удаления её данные могут оставаться восстановимыми на диске.",
+  "If this database was erased, no passphrase will open it.": "Если эта база данных была стёрта, её не откроет ни одна парольная фраза.",
   "If you deleted this folder on purpose, remove the OO_DATA_DIR and OO_DATA_VOLUME_ID lines from {env} to start with a new, empty corpus.": "Если вы удалили эту папку намеренно, уберите строки OO_DATA_DIR и OO_DATA_VOLUME_ID из {env}, чтобы начать с нового, пустого корпуса.",
   "Implausible capacity": "Неправдоподобная производительность",
   "Import": "Импорт",

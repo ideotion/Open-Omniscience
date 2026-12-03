@@ -2699,6 +2699,7 @@
   "Idle": "Diam",
   "Idle-time maintenance: counters reconciled and storage tidied": "Pemeliharaan saat menganggur: penghitung direkonsiliasi dan penyimpanan dirapikan",
   "If this copy is not encrypted, its data may remain recoverable on the disk after it is deleted.": "Jika salinan ini tidak dienkripsi, datanya mungkin masih dapat dipulihkan dari disk setelah dihapus.",
+  "If this database was erased, no passphrase will open it.": "Jika basis data ini telah dihapus, tidak ada frasa sandi yang akan membukanya.",
   "If you deleted this folder on purpose, remove the OO_DATA_DIR and OO_DATA_VOLUME_ID lines from {env} to start with a new, empty corpus.": "Jika Anda sengaja menghapus folder ini, hapus baris OO_DATA_DIR dan OO_DATA_VOLUME_ID dari {env} untuk memulai dengan korpus baru yang kosong.",
   "Implausible capacity": "Kapasitas tak masuk akal",
   "Import": "Impor",

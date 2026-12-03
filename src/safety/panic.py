@@ -118,13 +118,26 @@ def panic_wipe(data_dir: Path | None = None, *, confirm: bool = False, off_drive
             # R818 (b): a plaintext store's body is rewritten only now, its own pool disposed; not confirmed closed, it is left.
             finish_plaintext_rewrite(report, generation, own_open)
             finish_holder_check(report, generation)
+    except BaseException:
+        # no report is returned: the names its own handles kept are still removed, and the entry not left behind (row 590)
+        with contextlib.suppress(Exception):
+            from src.safety.crypto_erase import held_count, retry_names_left
+
+            if not held_count(generation):
+                retry_names_left(generation, last=True)
+        raise
     finally:
-        _arm_late_rescrub(generation)
+        _arm_late_rescrub(generation, retry_now=False)
     if failed:
         report["after_erase_failures"] = failed
-    from src.safety.crypto_erase import settle_removed
+    from src.safety.crypto_erase import held_count, retry_names_left, settle_removed
 
     settle_removed(report)  # R802 (5): measured after the wipe's last log line, and said truthfully
+    # Row 590 (Windows): the names only this wipe's own handles kept are removed once they are closed, and only after the report
+    # was measured (it says what the erase did when it returned); with descriptors still kept, the late pass does it after them.
+    with contextlib.suppress(Exception):
+        if not held_count(generation):
+            retry_names_left(generation, last=True)
     return report
 
 
@@ -270,21 +283,33 @@ def _dispose_after_erase(generation: int | None = None, *, arm_late: bool = True
     return still_open
 
 
-def _arm_late_rescrub(generation: int | None) -> None:
+def _arm_late_rescrub(generation: int | None, *, retry_now: bool = True) -> None:
     """The late pass: :data:`_LATE_RESCRUB_S` from now, rewrite once more through this wipe's kept descriptors and let them go.
     The panic wipe arms it only after its own last use of them (a plaintext store's body rewrite, which can take minutes, and the
     holder check, which probes them by descriptor), so it can never close them under either (row 392, security read). Never
     raises."""
     try:
-        from src.safety.crypto_erase import held_count, rescrub_held
+        from src.safety.crypto_erase import held_count, retry_names_left
 
-        if held_count(generation):  # even when the last pass rewrote nothing: the late pass is also the one that lets them go
-            late = threading.Timer(_LATE_RESCRUB_S, rescrub_held, kwargs={"close": True, "generation": generation})
+        if not held_count(generation):
+            if retry_now:  # row 590: no late pass to wait for; the entry is not kept past this wipe (the wipe itself retries after
+                retry_names_left(generation, last=True)  # its report is measured, so it passes retry_now=False)
+        else:  # even when the last pass rewrote nothing: the late pass is also the one that lets them go
+            late = threading.Timer(_LATE_RESCRUB_S, _late_pass, args=(generation,))
             late.name = "oo-panic-rescrub"
             late.daemon = True
             late.start()
     except Exception:  # noqa: BLE001 - never raises  # nosec B110
         pass
+
+
+def _late_pass(generation: int | None) -> None:
+    """The late pass itself: rewrite once more and let the descriptors go, then (row 590, Windows) remove the names they kept."""
+    from src.safety.crypto_erase import rescrub_held, retry_names_left
+
+    with contextlib.suppress(Exception):
+        rescrub_held(close=True, generation=generation)
+    retry_names_left(generation, last=True)
 
 
 #: R813 row 389: how long after a panic result that keeps a drive's key in memory the app starts closing (the response is sent and

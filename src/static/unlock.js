@@ -441,6 +441,13 @@
         // "use at least 8 characters") -- run it through t() so it renders in the
         // user's chosen language like every other string on this page.
         box.textContent = e.message ? t(e.message) : t("Wrong passphrase — try again.");
+        // Row 590 (R889): beside EVERY failed unlock, the same line in the same place, whatever the failure and whatever the store:
+        // it reads nothing from the store or the response, so seeing it tells nobody whether an erase happened (R820/R823).
+        if (btn.id === "btn-unlock") {
+          const erased = $("msg-erased");
+          erased.textContent = t("If this database was erased, no passphrase will open it.");
+          erased.classList.remove("hidden");
+        }
         btn.disabled = false;
         // A failed prepare-wait shouldn't leave the user stuck on the preparing view --
         // re-show whichever view _startPrep() hid so the form (and the now-visible
