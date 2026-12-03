@@ -22,6 +22,7 @@ import pytest
 from src.database import segment_open, segment_write
 from src.safety import crypto_erase, uninstall
 from tests import test_segment_recovery as _r
+from tests.os_scope import scope_os
 from tests.test_erase_hard_links_r839 import _run_watcher
 
 data, shared, _no_writer_left = _r.data, _r.shared, _r._no_writer_left
@@ -146,11 +147,14 @@ def test_a_real_recovery_never_puts_another_name_in_the_folder(data, shared, tmp
     monkeypatch.setattr(segment_open, "_copy_through", through)
     monkeypatch.setattr(segment_open, "_remove_copies_of", remove)
     renamed: list[tuple] = []
-    for call in ("rename", "replace", "link"):
-        monkeypatch.setattr(segment_open.os, call, lambda *a, _c=call, **k: renamed.append((_c, a)) or pytest.fail(_c))
+    # Replaced only as segment_open sees them (R351): never for the whole process.
+    scope_os(
+        monkeypatch,
+        segment_open,
+        **{c: (lambda *a, _c=c, **k: renamed.append((_c, a)) or pytest.fail(_c)) for c in ("rename", "replace", "link")},
+    )
     got = segment_open.open_segment(_r._row(shared, 1))
     got.close()
-    monkeypatch.undo()
     assert created == [_COPY, _JOURNAL] and not renamed
     watcher = _watcher_pattern()
     assert listed and all(crypto_erase._RECOVERY_RE.match(n) and watcher.fullmatch(n) for n in listed), listed
