@@ -402,7 +402,7 @@ def test_evidence_that_is_not_a_mapping_is_no_evidence(tmp_path):
     assert "salt pages destroyed" not in text and "encryption could not be determined" in text, text
 
 
-def test_the_watcher_command_line_holds_neither_the_key_nor_the_mac(monkeypatch):
+def test_the_watcher_command_line_holds_neither_the_key_nor_the_mac(monkeypatch, fake_watcher_spawn):
     from src.safety import uninstall
 
     key, mac = "ab" * 32, "cd" * 32
@@ -429,7 +429,7 @@ def test_the_watcher_command_line_holds_neither_the_key_nor_the_mac(monkeypatch)
     argv = " ".join(seen["argv"])
     assert key not in argv and mac not in argv, "never in the command line"
     assert seen["kw"]["stdin"] is uninstall.subprocess.PIPE and seen.get("closed")
-    sent = json.loads(seen["stdin"].buf)
+    sent = json.loads(seen["stdin"].buf.split(b"\n")[0])
     assert sent["db_evidence"]["bind_key"] == key and sent["db_evidence"]["mac"] == mac
     assert sent["wipe_data_dir"] == "/x/data" and seen["argv"][-1] == "12345", "the plan rides on stdin, the pid last in argv"
 

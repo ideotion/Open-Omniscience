@@ -284,7 +284,7 @@ def test_crypto_erase_destroys_an_encrypted_medical_db(tmp_path):
     assert not (data / "medical.db").exists()
 
 
-def test_the_uninstall_watcher_is_handed_medical_db_as_an_app_file(tmp_path, monkeypatch, watcher_popen):
+def test_the_uninstall_watcher_is_handed_medical_db_as_an_app_file(tmp_path, monkeypatch, fake_watcher_spawn, watcher_popen):
     from src.safety import uninstall
 
     monkeypatch.setenv("OO_DATA_DIR", str(tmp_path))

@@ -362,6 +362,17 @@ def _no_failed_open_held_over():
         pending.clear()
 
 
+@pytest.fixture()
+def fake_watcher_spawn(monkeypatch, tmp_path):
+    """Row 595: for a test that stands a fake in for the uninstall watcher's ``Popen``. The fake cannot answer the watcher's "on its
+    own" line, so that check is taken as given (the real one is tested on a real watcher), and the watcher's private folder is made
+    in the test's own folder, never left in the real temporary folder."""
+    from src.safety import uninstall
+
+    monkeypatch.setattr(uninstall, "_confirm_on_its_own", lambda proc, *a, **k: True)
+    monkeypatch.setattr(uninstall, "_WATCHER_TMP_DIR", str(tmp_path))
+
+
 @pytest.fixture(autouse=True)
 def _erase_latch_reset():
     """R802: an erase latches its folder for the rest of the PROCESS (nothing writes into it or makes it again until a restart). A
