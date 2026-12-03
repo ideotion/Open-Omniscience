@@ -296,7 +296,7 @@ def _erase_lost(data: Path) -> dict:
 
 
 def test_a_lost_drive_with_no_holder_says_the_drive_sentence_and_the_tail_only(lost_drive, monkeypatch):
-    """PINNED, NOT ENDORSED (R809's own limit, before any holder check): for a drive that went away the limit is the drive's
+    """PINNED, NOT ENDORSED, docket row 773 (R809's own limit, before any holder check): for a drive that went away the limit is the drive's
     sentences and the defence tail, and nothing else. Here the at-rest record of a store OUTSIDE the drive was left: the report's
     field says so, the limit does not ("key material may remain" is absent)."""
     data, _inside = lost_drive
@@ -312,7 +312,7 @@ def test_a_lost_drive_with_no_holder_says_the_drive_sentence_and_the_tail_only(l
 
 @pytest.mark.parametrize("state", HOLDER_STATES)
 def test_a_lost_drive_with_a_holder_says_the_drive_sentence_then_the_holder_note(lost_drive, monkeypatch, state):
-    """PINNED, NOT ENDORSED: the same erase with another holder not ruled out (every erase on Windows). The drive's sentences
+    """PINNED, NOT ENDORSED, docket row 773: the same erase with another holder not ruled out (every erase on Windows). The drive's sentences
     stay first, the holder's closing note follows, and the record sentence is still absent, as it was before the check: the
     holder check neither adds nor removes anything the erase's own lost-drive limit said, apart from the closing note."""
     data, _inside = lost_drive
@@ -359,7 +359,7 @@ def test_a_lost_drive_with_a_partial_file_and_a_holder_on_a_store_not_known_encr
 
 
 def test_a_lost_drive_with_a_partial_file_in_the_erase_s_own_pass_and_no_holder(monkeypatch):
-    """PINNED, NOT ENDORSED: with no holder seen the limit stays as the erase wrote it for a lost drive, and that text has no
+    """PINNED, NOT ENDORSED, docket row 773: with no holder seen the limit stays as the erase wrote it for a lost drive, and that text has no
     "only partially overwritten" sentence for a file the erase's own pass stopped short on: the count is in the report (the CLI
     and the page say it from the count), the limit does not say it. With a holder (the test above) the same count IS said in the
     limit. The drive's sentence covers it in substance ("only partially erased ... could not be checked")."""
@@ -371,13 +371,26 @@ def test_a_lost_drive_with_a_partial_file_in_the_erase_s_own_pass_and_no_holder(
     assert report["limit"] == said and ce._PARTIAL_SENTENCE not in said
 
 
+class _ShutilSeenByTheErase:
+    """``shutil`` as the erase module sees it, with ``disk_usage`` failing; every other name is the real one's."""
+
+    @staticmethod
+    def disk_usage(path):
+        raise OSError(5, "no")
+
+    def __getattr__(self, name):
+        import shutil
+        return getattr(shutil, name)
+
+
 def test_a_lost_drive_with_a_late_partial_rewrite_and_no_holder_says_it_after_the_tail(tmp_path, monkeypatch):
     """The one case where the partial sentence reaches a lost drive's limit with no holder: a kept descriptor whose late rewrite
     stopped short (row 332). It is put after the drive's sentence and the tail (R809: the drive's sentence first), once."""
     blob = tmp_path / "seg-1.db"
     blob.write_bytes(b"B" * (2 * 1024 * 1024))
     monkeypatch.setattr(ce, "_fd_free_bytes", lambda fd: 0)
-    monkeypatch.setattr(ce.shutil, "disk_usage", lambda p: (_ for _ in ()).throw(OSError(5, "no")))
+    # the module's own view of shutil only: ``ce.shutil`` IS the process's shutil, so replacing an attribute on it would reach every other user
+    monkeypatch.setattr(ce, "shutil", _ShutilSeenByTheErase())
     fd = os.open(blob, os.O_RDWR | getattr(os, "O_BINARY", 0))
     generation = ce.new_hold_generation()
     with ce._HELD_LOCK:
