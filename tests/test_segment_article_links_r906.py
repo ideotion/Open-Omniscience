@@ -364,3 +364,81 @@ def test_a_pending_delete_leaves_its_segment_links_out_of_a_query_s_links_and_pa
     assert by_url[_REPORT]["citations"] == 1, "a1 went with segment 1's delete; b1 (source 8) stays"
     papers = _route(medical_corpus_papers, session, query="harbour")
     assert papers["articles_citing"] == 0
+
+
+# ------------------------------------------------------------------------- docket row 725: the row load is under the watch
+
+
+def test_a_row_load_past_the_deadline_stops_with_the_session_s_own_error(linked, session, monkeypatch):
+    import time
+
+    from src.database import maintenance
+
+    _main, (a1, a2), (b1, b2) = linked
+    sset = segment_search.active()
+    by_seg = {1: [a1, a2], 2: [b1, b2]}
+    monkeypatch.setattr(segment_search, "PROGRESS_STEPS", 1)
+    with pytest.raises(maintenance.StatementTimeout) as got:
+        segment_search.load_rows(session, sset, by_seg, watch=maintenance.OtherConnectionWatch(time.monotonic() - 1, None))
+    assert not isinstance(got.value, maintenance.MemoryShort)
+    rows, missed = segment_search.load_rows(session, sset, by_seg)
+    assert set(rows) == {a1, a2, b1, b2} and missed == [], "no handler is left on a segment's connection after the stop"
+
+
+def test_a_row_load_short_of_memory_stops_with_the_memory_error(linked, session, monkeypatch):
+    import time
+
+    from src.database import maintenance
+
+    _main, (a1, a2), _two = linked
+    monkeypatch.setattr(segment_search, "PROGRESS_STEPS", 1)
+    monkeypatch.setattr(maintenance, "_available_mb", lambda: 10.0)
+    watch = maintenance.OtherConnectionWatch(time.monotonic() + 600, 100.0)
+    with pytest.raises(maintenance.MemoryShort):
+        segment_search.load_rows(session, segment_search.active(), {1: [a1, a2]}, watch=watch)
+
+
+def test_a_row_load_under_a_watch_that_does_not_stop_reads_every_row(linked, session, monkeypatch):
+    import time
+
+    from src.database import maintenance
+
+    _main, (a1, a2), (b1, b2) = linked
+    monkeypatch.setattr(segment_search, "PROGRESS_STEPS", 1)
+    watch = maintenance.OtherConnectionWatch(time.monotonic() + 600, None)
+    rows, missed = segment_search.load_rows(session, segment_search.active(), {1: [a1, a2], 2: [b1, b2]}, watch=watch)
+    assert set(rows) == {a1, a2, b1, b2} and missed == [] and watch.stopped is None
+
+
+def test_a_cancelled_row_load_raises_nothing_and_says_which_segments_it_did_not_read(linked, session, monkeypatch):
+    import threading
+    import time
+
+    from src.database import maintenance
+
+    _main, (a1, a2), _two = linked
+    cancel = threading.Event()
+    cancel.set()
+    monkeypatch.setattr(segment_search, "PROGRESS_STEPS", 1)
+    watch = maintenance.OtherConnectionWatch(time.monotonic() + 600, None, cancel)
+    rows, missed = segment_search.load_rows(session, segment_search.active(), {1: [a1, a2]}, watch=watch)
+    assert rows == {} and missed == [1] and watch.stopped == "cancelled"
+
+
+def test_the_backlinks_row_load_runs_under_the_route_s_watch(linked, session, monkeypatch):
+    import time
+
+    from src.api import link_analysis
+    from src.database import maintenance
+
+    _main, (a1, _a2), (b1, _b2) = linked
+    monkeypatch.setattr(segment_search, "PROGRESS_STEPS", 1)
+    monkeypatch.setattr(
+        maintenance, "other_connection_watch", lambda s, cancel=None: maintenance.OtherConnectionWatch(time.monotonic() - 1, None)
+    )
+    missed: set[int] = set()
+    with pytest.raises(maintenance.StatementTimeout):
+        link_analysis._segment_article_rows(session, {a1: 1, b1: 2}, missed)
+    monkeypatch.undo()
+    rows = link_analysis._segment_article_rows(session, {a1: 1, b1: 2}, missed)
+    assert {r[0].id for r in rows} == {a1, b1} and missed == set()
