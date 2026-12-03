@@ -428,13 +428,22 @@ def test_the_erase_takes_the_record_in_the_data_folder_with_no_main_database(tmp
 
 
 @sqlcipher_only
-@pytest.mark.xfail(os.name == "nt", strict=True, reason="row 624: on Windows the encrypted verdict reads None for a keyed store")
 def test_the_record_goes_after_page_one_and_before_any_log_is_rewritten(tmp_path, monkeypatch):
+    """Row 624: the store is one this process reads under its key and still holds open when the erase starts, as the app's pool
+    does (R819 (1)): a store read and closed again is not that evidence, on any platform. The connection is closed only after the
+    erase; on Windows the database it holds keeps its name (an open file cannot be deleted there), with its first page destroyed."""
     data = tmp_path / "OOS data"
     data.mkdir()
     main = data / crypto_erase._MAIN_DB
     _encrypted_db(main)
-    connect(main, key=_PW).close()  # in-process evidence: the encrypted path, head-only
+    held = connect(main, key=_PW, check_same_thread=False)  # in-process evidence: the encrypted path, head-only
+    try:
+        _the_record_goes_after_page_one(data, main, monkeypatch)
+    finally:
+        held.close()
+
+
+def _the_record_goes_after_page_one(data: Path, main: Path, monkeypatch) -> None:
     rec = _record(main)
     real_resolve = crypto_erase._resolve
     monkeypatch.setattr(crypto_erase, "_resolve", lambda d: {**real_resolve(d), "main_db": main})

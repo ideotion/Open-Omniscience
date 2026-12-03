@@ -127,25 +127,31 @@ def test_quick_crypto_erase_requires_confirm(tmp_path):
         crypto_erase.quick_crypto_erase(confirm=False, data_dir=tmp_path)
 
 
-@sqlcipher_only
-@pytest.mark.xfail(os.name == "nt", strict=True, reason="row 627: on Windows one file fewer is counted as wiped")
-def test_quick_crypto_erase_destroys_dbs_keys_and_removes_dir(tmp_path):
-    tmp_path = tmp_path / "OOS data"  # a folder the app chose (R711), so a file it does not know goes with it
-    tmp_path.mkdir()
+def _owned_folder_with_two_keyed_stores(tmp_path: Path) -> Path:
+    data = tmp_path / "OOS data"  # a folder the app chose (R711), so a file it does not know goes with it
+    data.mkdir()
     for name in ("open_omniscience.db", "custody_log.db"):
-        con = connect(tmp_path / name, key=_PW)
+        con = connect(data / name, key=_PW)
         con.execute("CREATE TABLE t(x)")
         con.execute("INSERT INTO t VALUES (1)")
         con.commit()
         con.close()
-        _read_back(tmp_path / name)
-    keys = tmp_path / "keys"
+    keys = data / "keys"
     keys.mkdir()
     (keys / "custody_ed25519.pem").write_bytes(b"PRIVATE" * 100)
     (keys / "custody_ml_dsa_65.key").write_bytes(b"MLDSA" * 100)
-    (tmp_path / "anchors.db").write_bytes(b"plaintext-anchors" * 100)
-    (tmp_path / "analytics.duckdb").write_bytes(b"DUCK" * 2000)
-    (tmp_path / "settings.json").write_text("{}", encoding="utf-8")
+    (data / "anchors.db").write_bytes(b"plaintext-anchors" * 100)
+    (data / "analytics.duckdb").write_bytes(b"DUCK" * 2000)
+    (data / "settings.json").write_text("{}", encoding="utf-8")
+    return data
+
+
+@sqlcipher_only
+def test_quick_crypto_erase_destroys_dbs_keys_and_removes_dir(tmp_path, monkeypatch):
+    """Row 627: nothing holds the databases when they are deleted, on any platform (see :func:`_keyed_and_free`)."""
+    tmp_path = _owned_folder_with_two_keyed_stores(tmp_path)
+    for name in ("open_omniscience.db", "custody_log.db"):
+        _keyed_and_free(tmp_path / name, monkeypatch)
 
     report = crypto_erase.quick_crypto_erase(confirm=True, data_dir=tmp_path)
 
@@ -158,6 +164,33 @@ def test_quick_crypto_erase_destroys_dbs_keys_and_removes_dir(tmp_path):
     assert not tmp_path.exists()
     # An explicit override dir must NOT mutate the live process passphrase.
     assert report["passphrase_cleared"] is False
+
+
+@sqlcipher_only
+def test_databases_that_cannot_be_deleted_lose_their_salt_and_are_said_as_left(tmp_path, monkeypatch):
+    """Row 627, the other half: both databases are held open across the erase and cannot be deleted (Windows: a real connection;
+    POSIX: the refusal is put in their place, see :func:`_held_and_undeletable`). Their salt pages and every key are destroyed all
+    the same; the two files keep their names, are never counted as wiped, and the result says the folder was not removed."""
+    data = _owned_folder_with_two_keyed_stores(tmp_path)
+    names = ("open_omniscience.db", "custody_log.db")
+    salts = {name: (data / name).read_bytes()[:16] for name in names}
+    _held_and_undeletable(monkeypatch, *(data / name for name in names))
+
+    report = crypto_erase.quick_crypto_erase(confirm=True, data_dir=data)
+
+    assert report["encrypted_corpus"] is True and report["corpus_encryption"] == "encrypted"
+    assert {"open_omniscience.db", "custody_log.db"} <= set(report["headers_destroyed"])
+    assert set(report["keys_destroyed"]) == {"custody_ed25519.pem", "custody_ml_dsa_65.key"}
+    assert report["overwrite_failures"] == []
+    # what could not be deleted is still there, said as that, and never counted as wiped
+    assert sorted(p.name for p in data.iterdir()) == ["custody_log.db", "open_omniscience.db"]
+    assert report["removed"] is False and report["removed_at_rmtree"] is False
+    assert crypto_erase._NOT_REMOVED_SENTENCE in report["limit"]
+    assert report["files_seen"] - report["files_wiped"] == 2 and report["files_wiped"] >= 4
+    assert report["passphrase_cleared"] is False
+    # and what was destroyed is destroyed: the salt is gone from each file left, so the right passphrase no longer opens it
+    for name in names:
+        _salt_is_gone_from_the_file_left(data / name, salts[name], tmp_path)
 
 
 _READ_BACK: list = []
@@ -182,6 +215,55 @@ def _evidence(monkeypatch) -> None:
     import src.database.connect as connect_module
 
     monkeypatch.setattr(connect_module, "opened_with_key", lambda ident: True)
+
+
+def _keyed_and_free(path: Path, monkeypatch) -> None:
+    """Rows 624/627: a store this process read under its key, with nothing that stops its delete when the erase gets to it. POSIX:
+    the real thing, a keyed connection held open across the erase (an open file can be unlinked there). Windows: an open handle
+    stops the delete, and the erase the app runs has closed its pool by then (R805 (a): after the evidence is taken), so the
+    connection is closed here and the evidence stands in for the one taken before that close. A database held open that cannot
+    be deleted is its own case: :func:`_held_and_undeletable`."""
+    if os.name == "nt":
+        _evidence(monkeypatch)
+    else:
+        _read_back(path)
+
+
+def _salt_is_gone_from_the_file_left(left: Path, salt: bytes, tmp_path: Path) -> None:
+    """What was destroyed in a database the erase could not delete: its salt is in the file no more, so the right passphrase no
+    longer opens it. Opened as a copy outside the erased folder (nothing is opened in that folder again in this process, R802)."""
+    data = left.read_bytes()
+    assert len(salt) == 16 and data[:16] != salt and _salt_hits(data, salt) == [], left.name
+    copy = tmp_path / ("left-" + left.name)
+    copy.write_bytes(data)
+    with pytest.raises(WrongPassphraseError, match="does not open"):
+        bad = connect(copy, key=_PW)
+        bad.execute("SELECT x FROM t").fetchone()
+
+
+def _held_and_undeletable(monkeypatch, *paths: Path) -> None:
+    """Rows 624/627: stores this process read under its key and holds open across the erase, which cannot be deleted while held.
+    Windows: the keyed connections alone do that. POSIX deletes an open file, so every unlink of these names is refused as Windows
+    refuses it, by path and through a folder's handle; nothing else of the erase is changed."""
+    for path in paths:
+        _read_back(path)
+    if os.name == "nt":
+        return
+    refused = {path.name for path in paths}
+    real_path_unlink, real_os_unlink = Path.unlink, os.unlink
+
+    def path_unlink(self, *a, **k):
+        if self.name in refused:
+            raise PermissionError(errno.EACCES, "held open", str(self))
+        return real_path_unlink(self, *a, **k)
+
+    def os_unlink(target, *a, **k):
+        if os.path.basename(os.fspath(target)) in refused:
+            raise PermissionError(errno.EACCES, "held open", str(target))
+        return real_os_unlink(target, *a, **k)
+
+    monkeypatch.setattr(Path, "unlink", path_unlink)
+    scope_os(monkeypatch, crypto_erase, unlink=os_unlink, supports_dir_fd=os.supports_dir_fd | {os_unlink})
 
 
 
@@ -803,10 +885,8 @@ def test_an_encrypted_looking_copy_with_no_record_is_rewritten_in_full(tmp_path,
     assert after[4096:] != before[4096:], "the body too, not only page 1"
 
 
-@pytest.mark.xfail(os.name == "nt", strict=True, reason="row 627: on Windows open_omniscience.db is left in an app-only erase")
-def test_an_erase_in_a_folder_the_app_does_not_own_removes_only_the_app_s_files(tmp_path, monkeypatch):
-    """R711: the home folder (here a stand-in) keeps the operator's own files, the app's common names and the folder itself; the
-    app's own go, its keys from a keys folder that also holds the operator's."""
+def _home_stand_in(tmp_path: Path, monkeypatch) -> tuple[Path, Path, Path]:
+    """A stand-in home folder holding the app's files and the operator's own: (home, its keys folder, the link's target)."""
     home = tmp_path / "home"
     home.mkdir()
     monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
@@ -815,7 +895,6 @@ def test_an_erase_in_a_folder_the_app_does_not_own_removes_only_the_app_s_files(
         con.execute("CREATE TABLE t(x)")
         con.commit()
         con.close()
-        _read_back(home / name)
     keys = home / "keys"
     keys.mkdir()
     (keys / "custody_ed25519.pem").write_bytes(b"PRIVATE" * 10)
@@ -840,6 +919,55 @@ def test_an_erase_in_a_folder_the_app_does_not_own_removes_only_the_app_s_files(
     link_target = tmp_path / "outside.txt"
     link_target.write_bytes(b"outside")
     (home / "notes.txt").symlink_to(link_target)
+    return home, keys, link_target
+
+
+def _the_operator_s_own_is_untouched(home: Path, keys: Path, link_target: Path, report: dict) -> None:
+    for gone in ("app_settings.json", "app_settings.json.tmp.123.456", "session_history.jsonl.lock", "calendar_feed_imports.json",
+                 "wiki_dumps", "annotations"):
+        assert not (home / gone).exists(), gone
+    assert sorted(p.name for p in keys.iterdir()) == ["id_ed25519"]
+    assert (keys / "id_ed25519").read_bytes() == b"the operator's own ssh key"
+    assert (home / "models" / "my_own_llm.bin").read_bytes() == b"weights"
+    assert (home / "Documents" / "thesis.odt").read_bytes() == b"years of work"
+    assert (home / ".bashrc").read_text(encoding="utf-8") == "export X=1"
+    assert (home / "notes.txt").is_symlink() and link_target.read_bytes() == b"outside"
+    assert report["left_untouched"] == [".bashrc", "Documents", "notes.txt"]
+    # row 378 (R836): models is judged entry by entry now; the operator's file in it is left and counted, never named
+    assert report["left_common_names"] == ["keys"] and report["shaped_left"] == {"models": 1}
+
+
+@sqlcipher_only
+def test_an_erase_in_a_folder_the_app_does_not_own_says_which_of_its_databases_it_could_not_delete(tmp_path, monkeypatch):
+    """Row 627, the other half of the test below: both databases are held open across the erase and cannot be deleted (see
+    :func:`_held_and_undeletable`). Their salt pages go, each is named in ``not_removed`` and the limit says something is left;
+    everything else of the app's goes and the operator's own is untouched, exactly as when they can be deleted."""
+    home, keys, link_target = _home_stand_in(tmp_path, monkeypatch)
+    names = ("open_omniscience.db", "custody_log.db")
+    salts = {name: (home / name).read_bytes()[:16] for name in names}
+    _held_and_undeletable(monkeypatch, *(home / name for name in names))
+
+    report = crypto_erase.quick_crypto_erase(confirm=True, data_dir=home)
+
+    assert report["scope"] == "app-only" and report["scope_reason"] == "home"
+    assert home.is_dir() and report["removed"] is False
+    assert report["encrypted_corpus"] is True and report["corpus_encryption"] == "encrypted"
+    assert {"open_omniscience.db", "custody_log.db"} <= set(report["headers_destroyed"])
+    assert report["not_removed"] == ["custody_log.db", "open_omniscience.db"]
+    assert crypto_erase._NOT_REMOVED_SENTENCE in report["limit"]
+    assert report["files_seen"] - report["files_wiped"] >= 2
+    _the_operator_s_own_is_untouched(home, keys, link_target, report)
+    for name in names:
+        _salt_is_gone_from_the_file_left(home / name, salts[name], tmp_path)
+
+
+def test_an_erase_in_a_folder_the_app_does_not_own_removes_only_the_app_s_files(tmp_path, monkeypatch):
+    """R711: the home folder (here a stand-in) keeps the operator's own files, the app's common names and the folder itself; the
+    app's own go, its keys from a keys folder that also holds the operator's. Row 627: nothing holds the databases when they are
+    deleted, on any platform (see :func:`_keyed_and_free`)."""
+    home, keys, link_target = _home_stand_in(tmp_path, monkeypatch)
+    for name in ("open_omniscience.db", "custody_log.db"):
+        _keyed_and_free(home / name, monkeypatch)
 
     report = crypto_erase.quick_crypto_erase(confirm=True, data_dir=home)
 
@@ -1052,10 +1180,11 @@ def test_a_plaintext_database_step_one_could_not_unlink_is_rewritten_whole(tmp_p
         assert st["deleted"] is (not main.exists()), st
 
 
-@pytest.mark.xfail(os.name == "nt", strict=True, reason="row 627: on Windows the store is left after step 6")
-def test_an_encrypted_database_step_one_could_not_unlink_loses_its_head_again_and_is_not_rewritten_whole(tmp_path, monkeypatch):
-    """Step 6 (Windows, an open pool): an encrypted store's database whose salt step 1 destroyed is overwritten at the head once
-    more and unlinked, never rewritten whole (hours at corpus size)."""
+@sqlcipher_only
+def test_an_encrypted_database_that_cannot_be_unlinked_at_all_loses_its_head_again_and_keeps_its_name(tmp_path, monkeypatch):
+    """Row 627, the other half of the test below: the database is held open for the whole erase (Windows, a pool that stays open;
+    see :func:`_held_and_undeletable`), so step 6 cannot unlink it either. Its head is still overwritten in step 1 and once more in
+    step 6, its body is never rewritten whole, and the result says the file is left: never that it was deleted."""
     folder = tmp_path / "OOS data"
     folder.mkdir()
     main = folder / "open_omniscience.db"
@@ -1064,7 +1193,44 @@ def test_an_encrypted_database_step_one_could_not_unlink_loses_its_head_again_an
     con.executemany("INSERT INTO t VALUES (?)", [("row" * 50,)] * 200)
     con.commit()
     con.close()
-    _read_back(main)
+    before = main.read_bytes()
+    _held_and_undeletable(monkeypatch, main)
+    heads = []
+    real_overwrite = crypto_erase._overwrite
+
+    def overwrite(path, *, head_bytes=None, zeros=False, **kw):
+        if path.name == "open_omniscience.db":
+            heads.append(head_bytes)
+        return real_overwrite(path, head_bytes=head_bytes, zeros=zeros, **kw)
+
+    monkeypatch.setattr(crypto_erase, "_overwrite", overwrite)
+    report = crypto_erase.quick_crypto_erase(confirm=True, data_dir=folder)
+    assert report["encrypted_corpus"] is True and report["corpus_encryption"] == "encrypted"
+    assert "open_omniscience.db" in report["headers_destroyed"] and report["overwrite_failures"] == []
+    assert None not in heads and heads.count(4096) == 4, "head passes only: three in step 1, and step 6 once more (its rewrite is the fourth)"
+    assert [p.name for p in folder.iterdir()] == ["open_omniscience.db"]
+    assert report["removed"] is False and report["removed_at_rmtree"] is False
+    assert crypto_erase._NOT_REMOVED_SENTENCE in report["limit"]
+    assert report["files_seen"] - report["files_wiped"] == 1
+    after = main.read_bytes()
+    assert after[:4096] != before[:4096] and len(after) == len(before)
+    assert after[4096:] == before[4096:], "the body, noise without its key, is not rewritten"
+    _salt_is_gone_from_the_file_left(main, before[:16], tmp_path)
+
+
+def test_an_encrypted_database_step_one_could_not_unlink_loses_its_head_again_and_is_not_rewritten_whole(tmp_path, monkeypatch):
+    """Step 6 (Windows, a pool closed after step 1): an encrypted store's database whose salt step 1 destroyed is overwritten at
+    the head once more and unlinked, never rewritten whole (hours at corpus size). Row 627: the unlink is refused once, in step 1,
+    by the stand-in below on every platform; nothing really holds the file (see :func:`_keyed_and_free`), so step 6 can unlink it."""
+    folder = tmp_path / "OOS data"
+    folder.mkdir()
+    main = folder / "open_omniscience.db"
+    con = connect(main, key=_PW)
+    con.execute("CREATE TABLE t(x)")
+    con.executemany("INSERT INTO t VALUES (?)", [("row" * 50,)] * 200)
+    con.commit()
+    con.close()
+    _keyed_and_free(main, monkeypatch)
     body = main.read_bytes()[4096:]
     kept = tmp_path / "kept"
     os.link(main, kept)
