@@ -4,7 +4,7 @@
 > 2026-09-07 (V1-1..V1-9): every row of this gate that cites a V1 ruling is provisional until the detailed V1 round
 > is written and answered. V1-4 is already answered: PubMed BULK over the API («pubmed bulk prefered over API»).
 
-**Status: OPEN — written 2026-09-15 from the answered roadmap sheet.** The checkable inventory for closing the
+**Status: OPEN — written 2026-09-15 from the answered roadmap sheet. Since 2026-12-03 (R952) the operator steps of rows A to D are 0.6.1 open items: see 1c and 1d.** The checkable inventory for closing the
 `0.6` cycle, written now because the maintainer ruled the gate files for 0.4–0.9 are written together from the
 answered sheet ([`docs/design/ROADMAP_ANSWER_SHEET_2026-09-12_BETA_PATHWAY.md`](../design/ROADMAP_ANSWER_SHEET_2026-09-12_BETA_PATHWAY.md),
 indexed in [`docs/ledger/RULINGS_INDEX.md`](../ledger/RULINGS_INDEX.md); Q112 = a, Q1204 = a).
@@ -41,6 +41,37 @@ re-check (Q111). The intake's exit rows are kept: the elections coverage floor a
 in all twelve UI languages — or, per country, the gap stated; the OSM vintage stated on every map; a contested
 border rendering as contested.
 **One tag condition (R418).** No release tag is cut between the merge of the re-index PR that adds the `article_www_stamps` line to the restore registry in `src/backup/merge.py` (classified as not carried) and the merge of WAL's carry that follows it immediately, so no tagged build holds the table without its carry (R415).
+
+### 1c. The 0.6.1 open items (R952, 2026-12-03)
+
+R952 applies R187 to this gate: a step that only the maintainer can do (a networked run, a live check of a source, a click-through on a real install) is a 0.6.1 open item and does not block the `v0.6.0` tag. Each item below is such a step. None has been run. The Field data button is at Settings > Advanced > Diagnostics log > Field data.
+
+1. Row A, climate from the real hosts: in the Climate tab press Fetch once on each of the six datasets (GHCN-Daily station `USW00094728`), then press Field data once; read back with `python3 scripts/climate_readback.py FILE`.
+2. Row A, elections snapshot: with the internet on run `python scripts/generate_wikidata_elections.py -o configs/elections_snapshot.json`, then press Field data once; read back with `python3 scripts/elections_readback.py FILE`, and regenerate the coverage report.
+3. Row A, statistics directory: a networked run of `python scripts/stat_news_check.py --online --out stat-news-check.json`; a person confirms each proposed news page; a session writes the confirmed rows, and the verified count moves from 0 beside the total.
+4. Row A, the two documented shapes checked live: open the four AR6 SPM links and confirm paths and approval dates; compare one live Open-Meteo archive answer with the documented shape (the `check_upstream` lines of `ipcc-ar6-spm-catalog` and `open-meteo-archive-shape`).
+5. Row B, a real day-over-day change and its cost: on a country ingested from a real extract, press "Update with the daily files" once at least two days after the extract's date (the files do not apply on their own), then press Field data once; read back with `python3 scripts/osm_change_files_readback.py FILE` (the file's own timestamp, tag-change counts above 0, bytes and seconds per file).
+6. Rows A to D, the person's click-through of the built surfaces (Q1128 = a), the ranked table beside each OSM choropleth among them.
+7. Row C, a real treaty: six UN Treaty Collection URLs for one treaty, in ar, en, es, fr, ru and zh, with the robots and licence look; a session then declares the six rows and records the run.
+8. Row C, the topic measurement: read the EuroVoc licence on the publisher's page, run `python scripts/thesaurus_build.py --source <file> --vintage <YYYY-MM-DD> --license "<licence as read>"` then `python scripts/topic_sample_measure.py`; send back the file the build names on its last line and the measure's output. Optional: confirm Wikidata P5437 for the other seven languages.
+9. Row C, the seed list verified live (reachability, robots, licence, format per row), then one Field data press read back with `python3 scripts/law_coverage_readback.py FILE`. Optional: the UN WPP 2024 upload, which orders the floor by population (R679).
+10. Row D, the twelve-edition report and a located count above 0: ingest one OSM country, turn on the Wikipedia page walk in Settings (it is off by default, and without it every edition's total reads as not read), let the Wikipedia stream run for a day on the followed editions, press Field data once; read back with `python3 scripts/wiki_coverage_readback.py FILE`. A count of 0 keeps the item open with that reason.
+
+Items 1, 2, 5, 9 and 10 come back through one Field data press each, and one press can serve all five.
+
+### 1d. How each row stands at the tag (R952)
+
+Read on main at `940a9896a` on 2026-12-03, clause by clause, twice and independently: for the clauses of rows A to D the code and a test that exercises it were opened and read. No test was run for this table, so "built, with fixture tests" means the tests are on main and were read, not that they were run here. A row heading below that still reads OPEN names a row whose remaining clauses are its 0.6.1 open items, plus the session work named in its cell (rows A and B).
+
+| Row | Stands at the tag | 0.6.1 open item |
+|---|---|---|
+| A | Built, with fixture tests on main (PRs #1773, #1828, #1829, #1848, #1935, #1947, #2084, #2177, #2221, #2227, #2229; AR6 #1759, #1804; Open-Meteo #1760). The coverage report is `docs/product/elections_coverage_2026-11-13.md`: 140 floor countries, 122 with no entry on the curated list | Items 1, 2, 3, 4; and docket row 784 for the floor countries the snapshot leaves without an entry |
+| B | Built, with fixture tests on main, except the re-baseline (PRs #1712, #1718, #1720, #1725, #1728, #1730, #1735, #1736, #1738, #1946, #2225, #2238, #2239, #2246); the re-baseline function exists and is tested, but nothing in the app calls it: when the daily files no longer reach back far enough the app asks for the extract to be downloaded again, and the map then says the country was cut again by hand, not that it was re-baselined (docket row 783: session work, not an operator step); the Chromium walk of 2026-11-13 is recorded in #1946 and its files are not in the repo | Items 5, 6 |
+| C | Built, with fixture tests on main (PRs #1710, #1717, #1945, #1959, #2083, #2228); the treaty on synthetic fixtures; the topic measurement prints `not-measured` until a thesaurus is built | Items 7, 8, 9 |
+| D | Built, with fixture tests on main (PRs #1706, #1948, #2218, #2223, #2230; walk `docs/audit/map-marker-titles-r268-2026-11-21/`) | Item 10 |
+| E | Closed 2026-11-14 (R721) | none |
+
+What this table does not say: that the elections data covers the floor (the coverage report counts 122 of 140 floor countries with no entry on the curated list, and item 2 may not close all of them); that a real treaty, a real thesaurus or a real day-over-day OSM change has been through the code (fixtures only, items 5, 7 and 8).
 
 ---
 
@@ -314,6 +345,7 @@ the row; tranches 2 and 3 stay *proposed* for 0.7 and 0.8.
 | 2026-11-21 | **Rows A and C: a language floor that was not read is said, never counted as an empty floor (row 279); no row changed status.** `configs/language_countries.yml` is read with a state (present, absent, empty, or unreadable with the error's class and no path) and never raises. When it is not present, the elections floor, its tier report, K13 and `scripts/elections_readback.py` give no floor figure beside that state (it read "0 floor countries, 0 missing"), the law floor and world reports name it, and the OSM picker and the Agenda's coverage view say it in one line ×12. | session (Lane U) |
 | 2026-11-21 | **Row D: the hover screenshot is no longer owed (row 282); no row changed status.** The operator's part is one Field data press after a real lane run. The hover half of the closing condition now rests on (a) the real-run located-address counts per edition read back by `scripts/wiki_coverage_readback.py` (`located_lines`), and (b) row 268's fixture Chromium walk (`docs/audit/map-marker-titles-r268-2026-11-21/`) and `tests/map_marker_titles_r268_node_test.js`. A located count of 0 keeps the row open with that reason; nothing says the hover was verified on the operator's real run. | coordinator ruling on the row 281 checklist · Lane F (row 282) |
 | 2026-11-21 | **Row B: the Field data file counts each applied file's tag changes, and the picker shows the measured daily cost; no row changed status.** Rows 276 (PR #2238) and 278 (PR #2239): counts only, never a key, value or object id; the picker's measured figure leads once files are applied, the estimate stays in the hover. | session (Lane O) |
+| 2026-12-03 | **R952:** the steps only the maintainer can run become 0.6.1 open items and do not block the tag (R187 applied to 0.6). Sections 1c and 1d added: ten open items; rows A to D each read clause by clause as built and fixture-verified. **R953:** the first-bump list lands after `v0.6.0`. | maintainer (2026-12-03) · written by the session |
 
 ---
 
