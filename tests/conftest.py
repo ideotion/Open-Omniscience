@@ -371,6 +371,8 @@ def fake_watcher_spawn(monkeypatch, tmp_path):
 
     monkeypatch.setattr(uninstall, "_confirm_on_its_own", lambda proc, *a, **k: True)
     monkeypatch.setattr(uninstall, "_WATCHER_TMP_DIR", str(tmp_path))
+    # the fake's stdin is no real pipe: the go is written through its own write, so a test can read it back
+    monkeypatch.setattr(uninstall, "_send_go", lambda pipe: pipe.write(uninstall._GO))
 
 
 @pytest.fixture(autouse=True)

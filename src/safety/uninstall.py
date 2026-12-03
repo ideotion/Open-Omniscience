@@ -73,8 +73,30 @@ try: plan = json.loads(sys.stdin.readline() or "{}")
 except Exception: plan = {}
 if not isinstance(plan, dict) or not plan: sys.exit(0)
 if not isinstance(plan.get("db_evidence"), dict): plan.pop("db_evidence", None)   # anything unreadable is no evidence
-def on_its_own():   # row 595: will this process outlive the server that started it?
+# Row 595 (security reads): what can fail without touching the user's files comes BEFORE the answer below, so a watcher that cannot
+# do it ends without a word: the server reads silence and refuses the uninstall, and nothing was promised.
+try: os.chdir(os.path.expanduser("~"))     # never sit inside a folder we may delete
+except OSError: sys.exit(0)                # no folder to leave for (a home folder that is not there): nothing is done
+log = []
+def rec(m): log.append(datetime.datetime.now().isoformat(timespec="seconds") + "  " + m)
+log_written = []
+def write_log():   # once: at the end, or when an error stops the watcher, so what it did is never lost
+    if log_written: return
+    log_written.append(True)
+    lp = plan.get("audit_log")
+    if lp:
+        try:
+            with open(lp, "a", encoding="utf-8", errors="backslashreplace") as fh:
+                fh.write("\n".join(log) + "\n")
+        except OSError: pass
+def stopped_hook(t, v, tb):   # an error nothing else caught (a tree too deep for this Python, say): said, then the log written
+    rec("the uninstall watcher stopped on an error (%s) before it finished: the steps after it did not run; THE ERASE MAY BE "
+        "INCOMPLETE" % getattr(t, "__name__", "error"))
+    write_log()
+sys.excepthook = stopped_hook
+def on_its_own():   # row 595: will this process outlive the server that started it? (what is checked; the rest is a stated limit)
     if os.name != "nt":
+        if pid == 1: return False             # the server is process 1 (a container's first process): its end ends every process
         try: return os.getsid(0) == os.getpid()   # its own session (start_new_session): the server's exit does not end it
         except Exception: return False
     try:   # Windows: outside any job, or in one that does not kill its processes when its last handle closes
@@ -112,29 +134,11 @@ if plan.get("confirm_on_its_own"):          # row 595: said once on stdout, then
     if not _go: sys.exit(0)                 # end-of-input without it: the server failed the uninstall; nothing is erased
 try: sys.stdin.close()
 except Exception: pass
-os.chdir(os.path.expanduser("~"))          # never sit inside a folder we may delete
 __PID_PROBE__
 for _ in range(240):                        # wait <=120s for the server to exit, then go
     if not pid_alive(pid): break
     time.sleep(0.5)
 server_gone = not pid_alive(pid)            # R802: one still running may write into the data folder after the wipe
-log = []
-def rec(m): log.append(datetime.datetime.now().isoformat(timespec="seconds") + "  " + m)
-log_written = []
-def write_log():   # once: at the end, or when an error stops the watcher, so what it did is never lost
-    if log_written: return
-    log_written.append(True)
-    lp = plan.get("audit_log")
-    if lp:
-        try:
-            with open(lp, "a", encoding="utf-8", errors="backslashreplace") as fh:
-                fh.write("\n".join(log) + "\n")
-        except OSError: pass
-def stopped_hook(t, v, tb):   # an error nothing else caught (a tree too deep for this Python, say): said, then the log written
-    rec("the uninstall watcher stopped on an error (%s) before it finished: the steps after it did not run; THE ERASE MAY BE "
-        "INCOMPLETE" % getattr(t, "__name__", "error"))
-    write_log()
-sys.excepthook = stopped_hook
 # R734/R736 (row 334): no line of this log names a path or a process id. A path is written as its role: the data folder as <data>,
 # a path inside it or the home folder as <data>/.../<file name> or <home>/.../<file name>, any other as .../<file name> (the
 # same form as the diagnostics' path tokens, src/monitoring/path_tokens.py, which this process cannot import). A path it cannot
@@ -1584,8 +1588,6 @@ def _walks_by_handle(python: str) -> bool:
 def _watcher_python(plan: dict) -> str:
     """Row 521 (h): an interpreter that survives the uninstall and can walk the data folder by handle, the app's own first;
     the system one as before when none can (the watcher then says its walk went by path)."""
-    if os.name != "posix":
-        return _system_python()
     # a broad data folder (the home folder) is wiped by the app's own names only, so interpreters under it outlive the erase
     broad = bool((plan.get("data_scope") or {}).get("broad"))
     removed = [os.path.realpath(p) for p in (plan.get("venv"), plan.get("app_folder"), None if broad else plan.get("wipe_data_dir"))
@@ -1594,6 +1596,17 @@ def _watcher_python(plan: dict) -> str:
     def survives(c: str) -> bool:
         rc = os.path.realpath(c)
         return os.path.isfile(rc) and not any(rc == r or rc.startswith(r.rstrip(os.sep) + os.sep) for r in removed)
+
+    if os.name != "posix":
+        # Row 595 (security read): in a virtual environment on Windows sys.executable is a redirector that starts the real interpreter
+        # as its child and may hold it in a job that ends with it; the watcher is standard library only, so it runs on the base
+        # interpreter when there is one, another file than sys.executable, that the uninstall does not remove. NOT verified on Windows
+        # with a virtual environment. Otherwise the choice is as before.
+        base = getattr(sys, "_base_executable", None)
+        if (os.name == "nt" and isinstance(base, str) and base and survives(base)
+                and os.path.normcase(os.path.realpath(base)) != os.path.normcase(os.path.realpath(sys.executable))):
+            return base
+        return _system_python()
 
     alive = [os.path.realpath(c) for c in _python_candidates() if survives(c)]
     for c in alive:
@@ -1717,7 +1730,8 @@ def _remove_watcher_script(script: Path) -> None:
 
 
 #: Windows process-creation flags (subprocess has them on Windows only): no console to close, its own Ctrl+C group, and out of the
-#: app's job where the job allows it, so the watcher outlives the server however the server was started.
+#: app's job where the job allows it. Whether the watcher then outlives the server is what it answers itself, for the cases its check
+#: sees (:func:`_popen_detached` lists those it does not see).
 _DETACHED_PROCESS = 0x00000008
 _CREATE_NEW_PROCESS_GROUP = 0x00000200
 _CREATE_BREAKAWAY_FROM_JOB = 0x01000000
@@ -1725,6 +1739,16 @@ _CREATE_BREAKAWAY_FROM_JOB = 0x01000000
 _ON_ITS_OWN_WAIT_S = 30.0
 #: The one byte that lets the watcher go on (row 595): sent after its "on its own"; end-of-input without it means erase nothing.
 _GO = b"G"
+#: How long a stopped watcher is waited for on a refusal; one that did not end by then is left (it has no go: it erases nothing).
+_STOPPED_WAIT_S = 10.0
+
+
+def _send_go(pipe) -> None:
+    """Row 595 (security read): the go as ONE unbuffered write to the pipe itself, so a raise means the byte was not delivered. Through
+    the pipe's buffer, a flush that raised once left the byte there and the close delivered it after the uninstall was refused.
+    Raises :class:`OSError` unless the byte was written."""
+    if os.write(pipe.fileno(), _GO) != len(_GO):
+        raise OSError("the go was not written")
 
 
 def _popen_detached(argv: list[str], env: dict) -> subprocess.Popen:
@@ -1742,9 +1766,10 @@ def _popen_detached(argv: list[str], env: dict) -> subprocess.Popen:
     flags = _DETACHED_PROCESS | _CREATE_NEW_PROCESS_GROUP
     try:
         return subprocess.Popen(argv, creationflags=flags | _CREATE_BREAKAWAY_FROM_JOB, **common)  # nosec B603
-    except OSError as exc:
-        if getattr(exc, "winerror", None) != 5:  # ERROR_ACCESS_DENIED: a job that does not allow breakaway
-            raise
+    except PermissionError:
+        # access denied (ERROR_ACCESS_DENIED is a PermissionError): a job that does not allow breakaway. By its class alone: nothing
+        # of the error is read or kept. Any other error is raised; a second refusal below is raised too.
+        pass
     return subprocess.Popen(argv, creationflags=flags, **common)  # nosec B603
 
 
@@ -1757,15 +1782,20 @@ def _confirm_on_its_own(proc, wait_s: float = _ON_ITS_OWN_WAIT_S) -> bool:
     line: list[bytes] = []
 
     def _read() -> None:
-        with contextlib.suppress(Exception):
-            line.append(out.readline(64))
+        # read once, then closed HERE: the watcher sends nothing more (its stdout goes nowhere after its answer). Closing it from
+        # another thread waits for this read, so for as long as a silent watcher lives; nobody else closes it (security read).
+        try:
+            with contextlib.suppress(Exception):
+                line.append(out.readline(64))
+        finally:
+            with contextlib.suppress(Exception):
+                out.close()
 
     reader = threading.Thread(target=_read, name="oo-uninstall-confirm", daemon=True)
     reader.start()
     reader.join(wait_s)
-    with contextlib.suppress(Exception):
-        if not reader.is_alive():
-            out.close()  # read once; the watcher sends nothing more (its stdout goes nowhere after its answer)
+    if reader.is_alive():
+        return False  # silence; the daemon thread keeps the pipe and closes it when the watcher ends
     return bool(line) and line[0].strip() == b"OO-WATCHER on-its-own"
 
 
@@ -1826,7 +1856,9 @@ def _default_spawn(plan: dict, server_pid: int) -> None:
         with contextlib.suppress(OSError):
             proc.kill()
         with contextlib.suppress(Exception):
-            getattr(proc, "stdout", None).close()  # type: ignore[union-attr]
+            proc.wait(timeout=_STOPPED_WAIT_S)
+        with contextlib.suppress(Exception):
+            getattr(proc, "stdout", None).close()  # type: ignore[union-attr]  # nothing reads it yet: this close cannot wait
         _remove_watcher_script(script)
         raise RuntimeError("the uninstall watcher cannot be started: its plan could not be handed to it; nothing was erased or "
                            "removed") from None
@@ -1834,11 +1866,10 @@ def _default_spawn(plan: dict, server_pid: int) -> None:
     try:
         # Row 595 (security read): the watcher erases nothing until it reads this "go", sent only once it has said it runs on its own.
         # A kill that does not take, a server that dies here, a pipe that breaks: each is end-of-input without "go", and nothing is
-        # erased.
+        # erased. The plan was flushed whole above, so the pipe's buffer is empty and the go is the next byte the watcher reads.
         if on_its_own and pipe is not None:
-            pipe.write(_GO)
-            pipe.flush()
-    except OSError:
+            _send_go(pipe)
+    except (OSError, ValueError):   # ValueError: a pipe already closed
         on_its_own = False
     finally:
         if pipe is not None:
@@ -1850,9 +1881,9 @@ def _default_spawn(plan: dict, server_pid: int) -> None:
         with contextlib.suppress(OSError):
             proc.kill()
         with contextlib.suppress(Exception):
-            proc.wait(timeout=10)
-        with contextlib.suppress(Exception):
-            getattr(proc, "stdout", None).close()  # type: ignore[union-attr]
+            proc.wait(timeout=_STOPPED_WAIT_S)
+        # its stdout is not closed here: the thread that reads it does (:func:`_confirm_on_its_own`), and a close from here would wait
+        # for a watcher that says nothing and did not end
         _remove_watcher_script(script)
         raise RuntimeError("the uninstall watcher cannot be started on its own here (it would stop with the app): nothing was "
                            "erased or removed")
