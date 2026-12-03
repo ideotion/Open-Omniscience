@@ -145,7 +145,7 @@ def test_the_plan_names_what_is_kept_inside_and_the_note_says_it(tmp_path, monke
     assert any(x.get("i18n") == KEY_DATA and x["vars"]["path"] == str(data) for x in r["note_parts"]), r["note_parts"]
 
 
-def test_the_spawned_watcher_is_handed_the_folders_to_keep(tmp_path, monkeypatch, watcher_popen):
+def test_the_spawned_watcher_is_handed_the_folders_to_keep(tmp_path, monkeypatch, fake_watcher_spawn, watcher_popen):
     from src.safety import uninstall as u
 
     app, data, store = _checkout(tmp_path)
