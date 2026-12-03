@@ -1207,7 +1207,7 @@ def test_an_encrypted_database_that_cannot_be_unlinked_at_all_loses_its_head_aga
     report = crypto_erase.quick_crypto_erase(confirm=True, data_dir=folder)
     assert report["encrypted_corpus"] is True and report["corpus_encryption"] == "encrypted"
     assert "open_omniscience.db" in report["headers_destroyed"] and report["overwrite_failures"] == []
-    assert None not in heads and heads.count(4096) >= 3, "head passes only, the last one in step 6"
+    assert None not in heads and heads.count(4096) == 4, "head passes only: three in step 1, and step 6 once more (its rewrite is the fourth)"
     assert [p.name for p in folder.iterdir()] == ["open_omniscience.db"]
     assert report["removed"] is False and report["removed_at_rmtree"] is False
     assert crypto_erase._NOT_REMOVED_SENTENCE in report["limit"]
