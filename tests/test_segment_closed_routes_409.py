@@ -24,7 +24,27 @@ def closed(monkeypatch):
     segment_open.close_all()
     monkeypatch.setattr(segment_open, "_LAST_HAD_SEGMENTS", True)
     monkeypatch.setattr(segment_open, "_REGISTRY_UNREAD", False)
+    # Docket row 765: the closed-after-read branch of ``segments_closed_with_files`` by construction (the registry WAS read
+    # and found segments), never by what an earlier fixture happened to read; the folder is then not looked at.
+    monkeypatch.setattr(segment_open, "_REGISTRY_EVER_READ", True)
+    monkeypatch.setattr(segment_open, "segment_files_present", lambda: pytest.fail("the registry was read: no folder listing"))
     assert segsearch.active() is None and segment_open.segments_closed()
+
+
+@pytest.fixture()
+def never_read(monkeypatch, tmp_path):
+    """Docket rows 721 and 765: a process that has not read the segment registry yet (the window before the first
+    background open), with one segment file in the corpus folder. The file's name decides alone; it is never opened."""
+    segment_open.close_all()
+    monkeypatch.setattr(segment_open, "_LAST_HAD_SEGMENTS", False)
+    monkeypatch.setattr(segment_open, "_REGISTRY_UNREAD", False)
+    monkeypatch.setattr(segment_open, "_REGISTRY_EVER_READ", False)
+    folder = tmp_path / "corpus-never-read"
+    folder.mkdir()
+    (folder / "seg-1.db").write_bytes(b"")
+    monkeypatch.setattr(segment_open, "corpus_folder", lambda: folder)
+    assert segsearch.active() is None and segment_open.segment_files_present()
+    return folder
 
 
 def _list(client):  # noqa: F811
@@ -56,6 +76,30 @@ def test_the_count_while_the_set_is_closed_is_not_made(client, closed):  # noqa:
 
 
 def test_the_count_without_segments_stays_exact(client):  # noqa: F811
+    assert _count(client) == {"total": CAP, "total_exact": True}
+
+
+def test_before_the_first_registry_read_a_segment_file_makes_the_list_a_lower_bound(client, never_read):  # noqa: F811
+    d = _list(client)
+    assert not segment_open._REGISTRY_EVER_READ, "the request read no registry: the never-read branch answered"
+    assert d["total"] == CAP
+    assert d["total_exact"] is False and d["segments_unread"] == 1 and "segments" not in d
+
+
+def test_before_the_first_registry_read_a_segment_file_stops_the_count(client, never_read):  # noqa: F811
+    assert _count(client) == {"total": None, "total_exact": False, "reason": "segments"}
+    assert not segment_open._REGISTRY_EVER_READ
+
+
+def test_before_the_first_registry_read_a_segment_file_makes_the_synthesis_a_lower_bound(client, monkeypatch, never_read):  # noqa: F811
+    d = _synth(client, monkeypatch, {"query": "exact"})
+    assert d["total_exact"] is False and d["segments_not_covered"] == 1 and "candidate_cap" not in d
+
+
+def test_before_the_first_registry_read_a_folder_without_segment_files_stays_exact(client, never_read):  # noqa: F811
+    (never_read / "seg-1.db").unlink()
+    d = _list(client)
+    assert d["total"] == CAP and d["total_exact"] is True and "segments_unread" not in d
     assert _count(client) == {"total": CAP, "total_exact": True}
 
 
