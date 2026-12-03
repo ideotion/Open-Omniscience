@@ -1034,11 +1034,35 @@ def _release_segment_lock(con: Any) -> None:
         log_failure(_LOG, "a corpus segment's lock was not rolled back before its connection closed", exc, level=logging.DEBUG)
 
 
+def _source_columns() -> tuple[tuple[str, str], ...]:
+    """Every (table, column) of a segment file that names a source (``segment_schema.SHARED_REFERENCES``, which a test
+    pins against the models), ``articles.source_id`` first."""
+    from src.database.segment_schema import SHARED_REFERENCES
+
+    cols = sorted(tc for tc, shared_table in SHARED_REFERENCES.items() if shared_table == "sources")
+    return tuple(sorted(cols, key=lambda tc: tc != ("articles", "source_id")))
+
+
+def _named_in_segments(cons: list[tuple[Segment, Any]], source_id: int) -> str | None:
+    """Whether any row of any opened segment names the source (row 741): "has_articles" when an article does; "unknown"
+    when only another row does (a keyword mention whose own ``source_id`` is not its article's: no writer of this
+    project makes one, and nothing in the file forbids it); None when no row does. Every column that names a source is
+    read, each through its own index."""
+    for table, column in _source_columns():
+        # Names unquoted on purpose: SQLite reads a quoted name it does not know as a text value (no row, no error), and a
+        # column the file lacks must raise here, which keeps every source ("unknown").
+        sql = f"SELECT 1 FROM {table} WHERE {column} = ? LIMIT 1"  # noqa: S608  # nosec B608 # names from SHARED_REFERENCES, a constant; the id is bound
+        for _seg, con in cons:
+            if con.execute(sql, (int(source_id),)).fetchone() is not None:
+                return "has_articles" if table == "articles" else "unknown"
+    return None
+
+
 def delete_sources_if_empty(
     session: Any, source_ids: Iterable[int], *, may_delete: Callable[[Any], bool] | None = None, key: str | None = None
 ) -> dict[int, str]:
-    """Delete each source that holds NO article in ANY corpus file (the shared file and every registered segment) and for
-    which ``may_delete(source)`` is true. Returns source id -> one of :data:`EMPTY_SOURCE_RESULTS`: "deleted"; "empty"
+    """Delete each source that holds NO article in ANY corpus file (the shared file and every registered segment), that
+    no other segment row names (:func:`_named_in_segments`, row 741), and for which ``may_delete(source)`` is true. Returns source id -> one of :data:`EMPTY_SOURCE_RESULTS`: "deleted"; "empty"
     (no article anywhere, kept by ``may_delete``); "has_articles"; "unknown" (kept: whether it may go could not be
     settled, see below); "gone" (no such source). Nothing is written anywhere unless some source is "deleted".
 
@@ -1057,9 +1081,12 @@ def delete_sources_if_empty(
     "unknown" for EVERY source of the call (all or nothing: one failure keeps them all, with nothing written): a segment
     that cannot be opened or read, a bulk load's reserved one, the switch off with segments registered, the shared lock
     not had within :data:`SHARED_LOCK_WAIT_MS`, a registry that changed, the second guard below, a failed flush or commit,
-    or any other error. "unknown" for ONE source: a delete already in progress for it (an intent), left to that delete.
+    or any other error. "unknown" for ONE source: a delete already in progress for it (an intent), left to that delete;
+    or a segment row other than an article that names it (row 741; the shared file's mentions are not read: there a
+    mention keeps its first source when its article moves, and goes with its article).
     The second guard: a delete whose cascade would take any article is rolled back. No
-    intent is written: no segment row names a deleted source, so nothing is deleted in a segment. The segments are opened
+    intent is written: no segment row names a deleted source (every column that names one was read under the locks), so
+    nothing is deleted in a segment. The segments are opened
     once for all the sources (one key derivation each on an encrypted corpus)."""
     from src.database.models import Article, Source
     from src.database.writer import connection_first, write_lock
@@ -1090,11 +1117,12 @@ def delete_sources_if_empty(
                 if read_intent(session, sid) is not None:
                     out[sid] = "unknown"
                     continue
-                if session.query(Article.id).filter(Article.source_id == sid).first() is not None or any(
-                    con.execute("SELECT 1 FROM articles WHERE source_id = ? LIMIT 1", (sid,)).fetchone()
-                    for _seg, con in cons
-                ):
+                if session.query(Article.id).filter(Article.source_id == sid).first() is not None:
                     out[sid] = "has_articles"
+                    continue
+                named = _named_in_segments(cons, sid)
+                if named is not None:
+                    out[sid] = named
                     continue
                 if may_delete is not None and not may_delete(source):
                     out[sid] = "empty"

@@ -455,3 +455,69 @@ def test_a_connection_closed_early_never_skips_the_others_rollback_and_close(dat
             con.execute("ROLLBACK")
         finally:
             con.close()
+
+
+# --- row 741: a source named by ANY segment row is kept --------------------------------------------------------------------
+
+
+def _segment_mention_naming(shared, sid: int, *, on_article_of: int = 7) -> None:
+    """One article of ``on_article_of`` in the open segment, with a keyword mention whose own ``source_id`` is ``sid``.
+    The segment writer accepts it (it checks that the source exists, not that it is the article's own)."""
+    w = segment_write.open_writer(shared)
+    try:
+        with w.transaction() as t:
+            (aid,) = t.add_articles([{
+                "url": f"https://{on_article_of}.test/m{sid}", "canonical_url": f"https://{on_article_of}.test/m{sid}",
+                "source_id": on_article_of, "title": "Harbour note", "content": "The harbour authority.", "hash": f"hm{sid}",
+            }])
+            t.add_rows("keyword_mentions", [{"keyword_id": 4, "article_id": aid, "source_id": sid, "count": 1}])
+    finally:
+        w.close()
+
+
+def test_a_source_named_only_by_a_segment_mention_is_kept_and_nothing_is_written(data, session, shared):
+    """Row 741: no article of source 9 in any file, but a mention row in a segment names it. Deleting the source would
+    leave that row naming nothing, so it is kept ("unknown"); a source no row names still goes in the same call."""
+    _add_import_source(shared, 9)
+    _add_import_source(shared, 10)
+    _two_segments(shared)
+    _segment_mention_naming(shared, 9)
+    segs = _seg_bytes(data)
+    assert segment_delete.delete_sources_if_empty(session, [9, 10]) == {9: "unknown", 10: "deleted"}
+    assert _source_exists(shared, 9) and not _source_exists(shared, 10)
+    assert _seg_bytes(data) == segs and segment_delete.pending_deletions(session) == {}
+    dump = _shared_dump(shared)
+    assert segment_delete.delete_source_if_empty(session, 9) is False
+    assert _source_exists(shared, 9) and _shared_dump(shared) == dump
+
+
+def test_the_undo_keeps_a_created_source_a_segment_mention_still_names(data, session, shared):
+    _add_import_source(shared)
+    _two_segments(shared)
+    _segment_mention_naming(shared, 9)
+    _attached_article(session)
+    out = _undo(session)
+    assert out["restored"] == 1 and out["sources_deleted"] == [] and out["sources_emptied"] == 0
+    assert out["sources_kept"] == [{"id": 9, "reason": "unknown"}]
+    assert _source_exists(shared)
+
+
+def test_the_check_reads_every_segment_column_that_names_a_source():
+    """Row 741: the columns come from ``segment_schema.SHARED_REFERENCES`` (pinned against the models by
+    tests/test_segment_schema.py), so a new segment column naming a source is read without a list here to forget."""
+    from src.database.segment_schema import SHARED_REFERENCES
+
+    wanted = {(t, c) for (t, c), shared_table in SHARED_REFERENCES.items() if shared_table == "sources"}
+    assert {("articles", "source_id"), ("keyword_mentions", "source_id")} <= wanted
+    assert set(segment_delete._source_columns()) == wanted
+    assert segment_delete._source_columns()[0] == ("articles", "source_id"), "articles first: its answer is has_articles"
+
+
+def test_a_source_column_the_segment_cannot_answer_for_keeps_every_source(data, session, shared, monkeypatch):
+    """Row 741, fail closed: a column the check is told to read and the file does not have is an error, never "no row"."""
+    _add_import_source(shared)
+    _two_segments(shared)
+    monkeypatch.setattr(segment_delete, "_source_columns", lambda: (("articles", "source_id"), ("keyword_mentions", "no_such_column")))
+    dump = _shared_dump(shared)
+    assert segment_delete.delete_sources_if_empty(session, [9]) == {9: "unknown"}
+    assert _source_exists(shared) and _shared_dump(shared) == dump
