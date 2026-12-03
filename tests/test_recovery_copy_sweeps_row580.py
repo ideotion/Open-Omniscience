@@ -15,6 +15,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import stat
 from pathlib import Path
 
 import pytest
@@ -263,3 +264,177 @@ def test_the_uninstall_rewrites_each_file_whole_and_removes_the_folder(tmp_path,
     assert not base.exists(), "the copies, their folder, the corpus folder and the data folder are gone"
     assert "INCOMPLETE" not in log and "NOT COMPLETE" not in log and "not overwritten" not in log, log
     assert "check.db" not in log and "partially overwritten" not in log, log
+
+
+# --- row 753: the overwrite comes BEFORE the removal, and is synced by then ----------------------------------------------------
+#
+# The tests above read each file AFTER its sweep, through a descriptor kept open: they prove the bytes were overwritten and the
+# name removed, not which came first. These watch the removal itself: a stand-in for the call that removes a name reads, through
+# the very name (and folder handle) it was given, what the file holds at that moment, and only then removes it.
+
+
+def _read_named(path, **kw) -> bytes:
+    fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0), **kw)
+    try:
+        chunks = []
+        while True:
+            chunk = os.read(fd, 1 << 20)
+            if not chunk:
+                return b"".join(chunks)
+            chunks.append(chunk)
+    finally:
+        os.close(fd)
+
+
+class _AtRemoval:
+    """``os.unlink``, ``os.write`` and ``os.fsync`` as ONE module sees them (R351), each passed through to the real call.
+    ``seen[name]``: the bytes a watched name held when its removal was asked for. ``synced[name]``: whether, at that moment,
+    the file had been synced at least once and no write to it had been made since its last sync. Only writes made through
+    ``os.write`` by that module are seen; both sweeps write that way."""
+
+    def __init__(self, monkeypatch, module, names) -> None:
+        self.names = set(names)
+        self.seen: dict[str, bytes] = {}
+        self.synced: dict[str, bool] = {}
+        self.order: list[str] = []
+        self._dirty: set[tuple[int, int]] = set()
+        self._synced_once: set[tuple[int, int]] = set()
+        swap = {"unlink": self.unlink, "write": self.write, "fsync": self.fsync}
+        if os.unlink in os.supports_dir_fd:
+            # the modules ask ``os.unlink in os.supports_dir_fd`` before they work through a folder handle: the stand-in
+            # answers as the real call does, so the sweep takes the path it takes outside this test
+            swap["supports_dir_fd"] = set(os.supports_dir_fd) | {self.unlink}
+        scope_os(monkeypatch, module, **swap)
+
+    @staticmethod
+    def _ident(st) -> tuple[int, int]:
+        return (st.st_dev, st.st_ino)
+
+    def write(self, fd, data):
+        self._dirty.add(self._ident(os.fstat(fd)))
+        return os.write(fd, data)
+
+    def fsync(self, fd):
+        os.fsync(fd)
+        ident = self._ident(os.fstat(fd))
+        self._dirty.discard(ident)
+        self._synced_once.add(ident)
+
+    def unlink(self, path, **kw):
+        name = os.path.basename(os.fspath(path))
+        if name in self.names:
+            st = os.lstat(path, **kw)
+            assert stat.S_ISREG(st.st_mode), name
+            self.seen[name] = _read_named(path, **kw)
+            ident = self._ident(st)
+            self.synced[name] = ident in self._synced_once and ident not in self._dirty
+            self.order.append(name)
+        return os.unlink(path, **kw)
+
+
+@pytest.mark.parametrize(("state", "kind"), _CASES)
+def test_the_unlock_sweep_has_overwritten_and_synced_page_one_when_it_removes_a_name(data, state, kind, monkeypatch):
+    """R854 (4), observed at the removal: when the sweep asks for a name to go, page 1 under that name is already other
+    bytes and the file has been synced since its last write; the rest of the file is as it was."""
+    monkeypatch.setattr(segment_open, "SEGMENT_WRITES_ENABLED", False)
+    made = _plant(data, state, kind)
+    at = _AtRemoval(monkeypatch, segment_open, made)
+    assert segment_open.sweep_recovery_leftovers() == len(made)
+    assert sorted(at.order) == sorted(made), "each name was removed once, through the call that was watched"
+    for name, before in made.items():
+        n = min(len(before), PAGE)
+        assert len(at.seen[name]) == len(before), name
+        assert at.seen[name][n:] == before[n:], name
+        if n:
+            assert at.seen[name][:n] != before[:n], f"{name}: its name was removed with page 1 still as it was"
+            assert at.synced[name], f"{name}: its name was removed before the overwrite was synced"
+    assert not segment_open.recovery_folder().exists()
+
+
+@posix_only
+@pytest.mark.parametrize(("state", "kind"), _CASES)
+def test_the_erase_has_rewritten_and_synced_each_file_whole_when_it_removes_its_name(tmp_path, state, kind, monkeypatch):
+    """R854 / R888 (4), observed at the removal: when the erase asks for a recovery copy's name to go, every page under that
+    name is already rewritten (a log index in zeros) and the file has been synced since its last write."""
+    base = tmp_path / "OOS data"
+    base.mkdir()
+    made = _plant(base, state, kind)
+    at = _AtRemoval(monkeypatch, crypto_erase, made)
+    report = crypto_erase.quick_crypto_erase(confirm=True, data_dir=base)
+    assert report["corpus_segments"]["recovery_copies"] == len(made), report["corpus_segments"]
+    assert sorted(at.order) == sorted(made), "each name was removed once, through the call that was watched"
+    for name, before in made.items():
+        _rewritten_whole(name, before, at.seen[name])
+        if before:
+            assert at.synced[name], f"{name}: its name was removed before the rewrite was synced"
+    assert not base.exists()
+
+
+#: Put into the uninstall watcher's source right after its first line (its imports), in the TEST's copy of that source only.
+#: The watcher is its own short-lived process, so ``os`` is replaced there for that process alone: each removal of a recovery
+#: copy's name first appends one line to a record outside the data folder: the name, what the file held at that moment, and
+#: whether it had been synced since the last ``os.write`` to it.
+_WATCHER_PROBE = '''
+def _probe():
+    import binascii
+    real_unlink, real_remove, real_write, real_fsync = os.unlink, os.remove, os.write, os.fsync
+    dirty, synced_once = set(), set()
+    pat = re.compile(r"seg-[1-9][0-9]{0,3}[.]check[.]db(-journal|-wal|-shm)?")
+    def ident(st): return (st.st_dev, st.st_ino)
+    def write(fd, data):
+        dirty.add(ident(os.fstat(fd)))
+        return real_write(fd, data)
+    def fsync(fd):
+        real_fsync(fd)
+        i = ident(os.fstat(fd)); dirty.discard(i); synced_once.add(i)
+    def note(path, kw):
+        name = os.path.basename(os.fspath(path))
+        if pat.fullmatch(name) is None: return
+        st = os.lstat(path, **kw)
+        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0), **kw)
+        try:
+            body = b""
+            while True:
+                chunk = os.read(fd, 1 << 20)
+                if not chunk: break
+                body += chunk
+        finally:
+            os.close(fd)
+        ok = ident(st) in synced_once and ident(st) not in dirty
+        out = os.open(__RECORD__, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+        try: real_write(out, (name + " " + ("1" if ok else "0") + " " + binascii.hexlify(body).decode("ascii") + "\\n").encode("ascii"))
+        finally: os.close(out)
+    def unlink(path, *a, **kw):
+        note(path, kw); return real_unlink(path, *a, **kw)
+    def remove(path, *a, **kw):
+        note(path, kw); return real_remove(path, *a, **kw)
+    os.unlink, os.remove, os.write, os.fsync = unlink, remove, write, fsync
+    for real, new in ((real_unlink, unlink), (real_remove, remove)):
+        if real in os.supports_dir_fd: os.supports_dir_fd.add(new)   # the watcher asks before it works through a folder handle
+_probe()
+'''
+
+
+@posix_only
+@pytest.mark.parametrize(("state", "kind"), _CASES)
+def test_the_uninstall_has_rewritten_and_synced_each_file_whole_when_it_removes_its_name(tmp_path, state, kind, monkeypatch):
+    """Observed at the removal, inside the watcher's own process: the product's watcher source is run unchanged but for the
+    probe put after its imports (in this test's copy), which records what each recovery copy's name held when the watcher
+    asked for it to go."""
+    record = tmp_path / "at-removal.txt"
+    imports = re.search(r"^import os, re, [^\n]*\n", uninstall._WATCHER_SRC, re.MULTILINE)
+    assert imports is not None, "the probe goes right after the watcher's imports"
+    probed = uninstall._WATCHER_SRC[:imports.end()] + _WATCHER_PROBE.replace("__RECORD__", repr(str(record))) + uninstall._WATCHER_SRC[imports.end():]
+    monkeypatch.setattr(uninstall, "_WATCHER_SRC", probed)
+    base = tmp_path / "OOS data"
+    base.mkdir()
+    made = _plant(base, state, kind)
+    log = _run_watcher(tmp_path, base)
+    assert not base.exists()
+    assert "INCOMPLETE" not in log and "NOT COMPLETE" not in log and "not overwritten" not in log, log
+    lines = [x.split(" ") for x in record.read_text(encoding="ascii").splitlines()] if made else []
+    assert sorted(x[0] for x in lines) == sorted(made), "each name was removed once, through a call that was watched"
+    for name, ok, body in lines:
+        _rewritten_whole(name, made[name], bytes.fromhex(body))
+        if made[name]:
+            assert ok == "1", f"{name}: its name was removed before the rewrite was synced"
