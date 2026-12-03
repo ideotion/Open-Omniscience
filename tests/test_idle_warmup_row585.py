@@ -611,11 +611,34 @@ def test_a_disposal_inside_the_library_swap_window_does_not_wait(monkeypatch):
     W._THREAD[0].join(5)
 
 
+class _StoppedClock:
+    """``time`` as the warm-up module sees it, its ``monotonic`` standing still and counting how often it is read. The
+    statement's progress callback reads it once each time it found no latch (and never when it found one), so the count is
+    the number of callbacks that let the statement go on; and with no time passing the quarter-second look is never due."""
+
+    def __init__(self) -> None:
+        import time as _real
+
+        self._real, self.reads, self.stopped = _real, 0, True
+
+    def monotonic(self) -> float:
+        self.reads += 1
+        return 1000.0 if self.stopped else self._real.monotonic()
+
+    def __getattr__(self, name):
+        return getattr(self._real, name)
+
+
 def test_a_panic_latch_gets_the_running_statement_s_connection_back_within_milliseconds(monkeypatch):
     """Plan's panic question: a panic latches the erase at its first step and disposes the pool only after its erase, and a
     plaintext body is rewritten only when no connection of this process is still open. So the warm-up's one long statement
     (the corpus total, seconds on a large store) must give its connection back long before that disposal: it looks at the
-    latch on every progress callback, not at the next quarter-second check."""
+    latch on every progress callback, not at the next quarter-second check.
+
+    Row 766: proved by ORDER, with no wall-clock bound (the old one, 20 ms, was met in 0.6 to 0.8 ms here and missed on a
+    loaded macOS runner at 20.04 and 22.5 ms). The module's clock stands still, so the quarter-second look can never be
+    what stops the statement; the latch is set once the statement is provably running (callbacks counted); and the statement
+    ends at the very next callback: at most one more passes, the one already past its latch read when the latch was set."""
     import threading
     import time as _t
 
@@ -630,22 +653,32 @@ def test_a_panic_latch_gets_the_running_statement_s_connection_back_within_milli
         running.set()
         s.execute(text("WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < 500000000) SELECT count(*) FROM c"))
 
+    clock = _StoppedClock()
+    monkeypatch.setattr(W, "time", clock)  # the module's own name only, never the process's clock
     monkeypatch.setattr("src.analytics.pmi_total.corpus_article_total", slow_total)
     monkeypatch.setattr(W, "STEPS", (("corpus-total", W._corpus_total),))
     base = session.engine.pool.checkedout()
 
     def body():
         out["rec"] = W.run_warmup(W._Run(requests=lambda: 0, writers=lambda: False, stopping=lambda: None, quiet_s=0.0))
-        out["t"] = _t.monotonic()
 
     th = threading.Thread(target=body)
     th.start()
-    assert running.wait(10)
-    _t.sleep(0.4)  # well inside the statement, past a quarter-second look
-    t0 = _t.monotonic()
-    monkeypatch.setattr(paths, "_ERASED", ("/erased",))  # the panic's first step
-    th.join(10)
-    gave_back_s = out["t"] - t0
+    try:
+        assert running.wait(10)
+        end = _t.monotonic() + 30
+        while clock.reads < 20 and _t.monotonic() < end:  # 1 read before the statement, then one per callback that let it go on
+            _t.sleep(0.001)
+        assert clock.reads >= 20, "the statement never got to its progress callbacks"
+        assert th.is_alive(), "the statement is still running: nothing has stopped it yet"
+        before = clock.reads
+        monkeypatch.setattr(paths, "_ERASED", ("/erased",))  # the panic's first step
+        th.join(30)
+        ended, after = not th.is_alive(), clock.reads
+    finally:
+        clock.stopped = False  # a statement the latch did not stop is stopped by the quarter-second look, so no thread is left
+        th.join(30)
+    assert ended, "the latch alone must end the statement: with the clock stopped, no quarter-second look ever comes"
+    assert after - before <= 1, (before, after)  # ended at the next callback; at most the one already past its latch read
     assert out["rec"]["stopped_by"] == "erase"
     assert session.engine.pool.checkedout() == base  # given back (and invalidated), not still checked out
-    assert gave_back_s < 0.02, gave_back_s  # measured 0.6 to 0.8 ms (about 100 ms at the old quarter-second look)

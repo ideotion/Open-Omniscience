@@ -108,20 +108,31 @@ def test_the_two_strings_are_in_every_locale():
             assert d.get(key), (f.name, key)
 
 
+#: How long the held count waits to be let go before it goes on by itself. No bound on the list: this only ends a run in
+#: which the list never answers while the count is held, and that run fails on the asserts below.
+_COUNT_HELD_S = 120.0
+
+
 def test_a_slow_count_never_holds_the_next_list(client, monkeypatch):  # noqa: F811
-    """The count is a read in its own request and connection: while one is stuck, a list (the next search) answers."""
+    """The count is a read in its own request and connection: while one is stuck, a list (the next search) answers.
+
+    Row 772: proved by ORDER, with no wall-clock bound on the list (the old one, 5 s, was missed once on a loaded macOS
+    runner at 6.04 s and met on the re-run). The count is held inside its read until this test lets it go, and this test
+    lets it go only after the list has answered; so a list that answered did so while the count was held, however long it
+    took. The count's stand-in says how its wait ended: let go by the test, or run out, which is a list that waited for it."""
     import threading
-    import time
 
     import src.api.main as main_mod
 
     real = main_mod.search_ids
-    entered, release = threading.Event(), threading.Event()
+    entered, release, count_went_on = threading.Event(), threading.Event(), threading.Event()
+    held: dict = {}
 
     def slow(*a, **k):
         if k.get("ranked") is False:
             entered.set()
-            release.wait(10)
+            held["let_go"] = release.wait(_COUNT_HELD_S)
+            count_went_on.set()
         return real(*a, **k)
 
     monkeypatch.setattr(main_mod, "search_ids", slow)
@@ -130,14 +141,15 @@ def test_a_slow_count_never_holds_the_next_list(client, monkeypatch):  # noqa: F
     th.start()
     try:
         assert entered.wait(10)
-        t0 = time.perf_counter()
         listed = client.get("/api/articles", params={"query": "exact"})
-        took = time.perf_counter() - t0
+        # read before anything lets the count go: the list answered, and the count is still inside its held read
+        still_held = not count_went_on.is_set() and th.is_alive()
         assert listed.status_code == 200 and listed.json()["total"] == CAP
-        assert took < 5 and th.is_alive()  # answered while the count was still held
+        assert still_held, "the list answered only once the count had gone on: it waited for the count"
     finally:
         release.set()
         th.join(15)
+    assert held["let_go"] is True, "the count was let go by this test, after the list answered; its wait never ran out"
     assert got["r"].json() == {"total": 12, "total_exact": True}
 
 
