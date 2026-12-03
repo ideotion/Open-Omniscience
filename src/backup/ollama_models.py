@@ -228,14 +228,19 @@ class ModelEntry:
 def list_models(store: Path) -> list[ModelEntry]:
     """Enumerate installed models by walking ``manifests/``; resolve each one's blobs
     + total size. Malformed/half-written manifests are skipped (best-effort, never
-    raises). Returns [] when the store has no manifests."""
+    raises). Returns [] when the store has no manifests. A file named like one of the
+    app's own temporary files (``<name>.<8 hex>.oopart`` or ``<name>.oopart``: a copy
+    of a manifest that was being placed) is not a model and is passed over."""
     mroot = store / _MANIFESTS
     broot = store / _BLOBS
     out: list[ModelEntry] = []
     if not mroot.is_dir():
         return out
+    # The one name rule for the app's temporary files (R950). Imported late: that module imports this one.
+    from src.backup.folder_backup import _is_leftover_temp_name
+
     try:
-        files = sorted(p for p in mroot.rglob("*") if p.is_file())
+        files = sorted(p for p in mroot.rglob("*") if p.is_file() and not _is_leftover_temp_name(p.name))
     except (OSError, PermissionError):
         # A protected store (e.g. the ollama-user-owned service dir): we can see the
         # directory but not its contents. Report nothing here; store_status() turns

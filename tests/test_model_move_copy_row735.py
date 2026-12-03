@@ -551,3 +551,184 @@ def test_a_refusal_says_which_in_a_fixed_word_and_no_sentence(app_dir, monkeypat
     monkeypatch.setattr(fb, "_read_back", lambda *a, **k: ("changed", ""))
     out = model_store.migrate_ollama_store(src, app_dir / "new")
     assert out["why"] in model_store.MOVE_REFUSED_WHY and "reason" not in out
+
+
+# --------------------------------------------------------------------------- #
+#  Second read: manifests the listing did not return, the original looked at again, nested folders
+# --------------------------------------------------------------------------- #
+def _tree(root: Path) -> list[tuple[str, bytes]]:
+    return sorted((str(p.relative_to(root)), p.read_bytes()) for p in root.rglob("*") if p.is_file())
+
+
+def _second_manifest(src: Path, name: str, raw: bytes) -> Path:
+    mf = src / "manifests" / "registry.ollama.ai" / "library" / name / MF
+    mf.parent.mkdir(parents=True)
+    mf.write_bytes(raw)
+    return mf
+
+
+def test_a_manifest_the_listing_cannot_parse_stops_every_removal_for_that_store(app_dir):
+    src = _seed(app_dir / "old")
+    # a byte-order mark: the listing passes it over, and it names blob B, which the readable model shares
+    bad = _second_manifest(src, "bad", b"\xef\xbb\xbf" + json.dumps({"layers": [{"digest": "sha256:bbb"}]}).encode())
+    out = model_store.migrate_ollama_store(src, app_dir / "new", delete_source=True)
+    assert out["ok"] is False and out["removed"] == 0 and out["why"] == "manifest-unread"
+    assert out["copied"] == 2  # the readable model is still copied
+    assert _all_there(src) and bad.is_file()
+    assert model_store.migrate_ollama_store(src, app_dir / "new")["ok"] is True  # a plain copy is not stopped by it
+
+
+@pytest.mark.skipif(os.name == "nt" or (hasattr(os, "geteuid") and os.geteuid() == 0), reason="needs a file this user cannot read")
+def test_a_manifest_that_cannot_be_read_stops_every_removal_for_that_store(app_dir):
+    src = _seed(app_dir / "old")
+    locked = _second_manifest(src, "locked", json.dumps({"layers": [{"digest": "sha256:bbb"}]}).encode())
+    os.chmod(locked, 0)
+    try:
+        out = model_store.migrate_ollama_store(src, app_dir / "new", delete_source=True)
+    finally:
+        os.chmod(locked, 0o644)
+    assert out["ok"] is False and out["removed"] == 0 and out["why"] == "manifest-unread"
+    assert _all_there(src)
+
+
+def test_an_entry_under_manifests_that_is_not_a_plain_file_stops_every_removal(app_dir):
+    src = _seed(app_dir / "old")
+    link = src / "manifests" / "registry.ollama.ai" / "library" / "elsewhere"
+    link.symlink_to(app_dir / "nowhere")
+    out = model_store.migrate_ollama_store(src, app_dir / "new", delete_source=True)
+    assert out["ok"] is False and out["removed"] == 0 and out["why"] == "manifest-unread"
+    assert _all_there(src)
+
+
+def _before_the_first_last_look(monkeypatch, act) -> None:
+    """Runs ``act()`` once, when the removal step takes its first look at a file it is about to remove."""
+    real = model_store._still_the_copy
+    fired = {"n": 0}
+
+    def _hooked(*a):
+        if not fired["n"]:
+            fired["n"] = 1
+            act()
+        return real(*a)
+
+    monkeypatch.setattr(model_store, "_still_the_copy", _hooked)
+
+
+def test_an_original_manifest_rewritten_after_it_was_copied_is_not_removed(app_dir, monkeypatch):
+    src = _seed(app_dir / "old")
+    mf = _originals(src)[2]
+    newer = json.dumps({"config": {"digest": "sha256:aaa"}, "layers": [{"digest": "sha256:ccc"}]})
+
+    def _a_pull_at_the_source() -> None:
+        (src / "blobs" / "sha256-ccc").write_bytes(b"NEW weights")
+        with open(mf, "r+", encoding="utf-8") as f:  # in place, the inode stays
+            f.write(newer)
+            f.truncate()
+
+    _before_the_first_last_look(monkeypatch, _a_pull_at_the_source)
+    out = model_store.migrate_ollama_store(src, app_dir / "new", delete_source=True)
+    assert out["ok"] is False and out["removed"] == 0 and out["why"] == "changed-before-removal"
+    assert mf.read_text(encoding="utf-8") == newer and _all_there(src)
+
+
+def test_an_original_blob_rewritten_after_it_was_read_is_not_removed(app_dir, monkeypatch):
+    src = _seed(app_dir / "old")
+    _before_the_first_last_look(monkeypatch, lambda: (src / "blobs" / B).write_bytes(b"weights-Z"))
+    out = model_store.migrate_ollama_store(src, app_dir / "new", delete_source=True)
+    assert out["ok"] is False and out["removed"] == 0 and out["why"] == "changed-before-removal"
+    assert (src / "blobs" / B).read_bytes() == b"weights-Z" and _all_there(src)
+
+
+@pytest.mark.parametrize("swap", ["the-original-under-a-second-name", "another-file-dated-back", "rewritten-and-dated-back"])
+def test_a_copy_swapped_and_dated_back_after_it_was_read_stops_the_removal(app_dir, monkeypatch, swap):
+    src = _seed(app_dir / "old")
+    dst = app_dir / "new"
+    placed = dst / "blobs" / A
+
+    def _swap() -> None:
+        st = os.stat(placed)
+        if swap == "the-original-under-a-second-name":
+            if os.name == "nt":
+                pytest.skip("hard links between the two test folders")
+            placed.unlink()
+            os.link(src / "blobs" / A, placed)
+            return
+        if swap == "another-file-dated-back":
+            placed.unlink()
+            placed.write_bytes(b"weights-X")  # the freed inode number is often handed straight back
+        else:
+            with open(placed, "r+b") as f:
+                f.write(b"weights-X")
+        os.utime(placed, ns=(st.st_atime_ns, st.st_mtime_ns))
+
+    _before_the_first_last_look(monkeypatch, _swap)
+    out = model_store.migrate_ollama_store(src, dst, delete_source=True)
+    assert out["ok"] is False and out["removed"] == 0 and out["why"] == "changed-before-removal"
+    assert _all_there(src)
+
+
+def test_every_file_is_looked_at_before_the_first_removal(app_dir, monkeypatch):
+    src = _seed(app_dir / "old")
+    dst = app_dir / "new"
+    # B is the LAST blob removed: spoiled before the removal starts, A must not be removed either
+    _before_the_first_last_look(monkeypatch, lambda: (dst / "blobs" / B).write_bytes(b"weights-X"))
+    out = model_store.migrate_ollama_store(src, dst, delete_source=True)
+    assert out["ok"] is False and out["removed"] == 0 and out["why"] == "changed-before-removal"
+    assert _all_there(src)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the placement by hard link is the POSIX one")
+def test_a_manifest_temporary_file_left_behind_is_not_listed_as_a_model(app_dir, monkeypatch):
+    from src.backup.ollama_models import list_models
+
+    src = _seed(app_dir / "old")
+    dst = app_dir / "new"
+    real = os.unlink
+    monkeypatch.setattr(fb, "_UNLINK_PAUSES", ())
+
+    def _unlink(path, *a, **k):
+        if str(path).endswith(".oopart") and "manifests" in str(path):
+            raise PermissionError(13, "denied")
+        return real(path, *a, **k)
+
+    with monkeypatch.context() as m:
+        scope_os(m, fb, unlink=_unlink)
+        assert model_store.migrate_ollama_store(src, dst)["ok"] is True
+    left = [p.name for p in (dst / "manifests").rglob("*.oopart")]
+    assert len(left) == 1 and fb._is_leftover_temp_name(left[0])
+    assert [m.ref for m in list_models(dst)] == ["registry.ollama.ai/library/mini:v1"]
+
+
+@pytest.mark.parametrize("name", ["v1.0a1b2c3d.oopart", "v1.oopart"])
+def test_the_listing_passes_over_both_temporary_name_forms(tmp_path, name):
+    from src.backup.ollama_models import list_models
+
+    store = _seed(tmp_path / "store")
+    (_originals(store)[2].parent / name).write_bytes(_originals(store)[2].read_bytes())
+    assert [m.ref for m in list_models(store)] == ["registry.ollama.ai/library/mini:v1"]
+
+
+@pytest.mark.parametrize("where", ["in-the-originals-manifests", "in-the-originals-blobs", "originals-in-its-blobs", "originals-in-its-manifests"])
+def test_a_store_inside_the_other_stores_folders_is_refused_before_any_copy(app_dir, where):
+    if where.startswith("in-the-originals"):
+        src = app_dir / "old"
+        dst = src / ("manifests" if where.endswith("manifests") else "blobs") / "zz"
+    else:
+        dst = app_dir / "new"
+        src = dst / ("blobs" if where.endswith("blobs") else "manifests") / "old"
+    _seed(src)
+    before = _tree(app_dir)
+    out = model_store.migrate_ollama_store(src, dst, delete_source=True)
+    assert out["ok"] is False and out["removed"] == 0 and out["copied"] == 0 and out["why"] == "nested"
+    assert _tree(app_dir) == before
+
+
+def test_the_run_over_every_store_keeps_the_first_refusal_word(app_dir, monkeypatch):
+    fine = _seed(app_dir / "fine")
+    src = _seed(app_dir / "old")
+    _second_manifest(src, "bad", b"\xef\xbb\xbf{}")
+    monkeypatch.setattr("src.backup.ollama_models.candidate_stores", lambda: [fine, src, model_store.ollama_store()])
+    out = model_store.migrate_ollama_store(delete_source=True)
+    assert out["ok"] is False and out["why"] == "manifest-unread" and "reason" not in out
+    assert [s.get("why") for s in out["sources"]] == [None, "manifest-unread"]
+    assert not any(p.exists() for p in _originals(fine)) and _all_there(src)  # per store: the first one is done
