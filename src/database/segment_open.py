@@ -1561,6 +1561,11 @@ _VIEW_LOCK = threading.Lock()
 _LAST_HAD_SEGMENTS = False
 #: True when the last start could not read the registry: health then says so, never "no segments".
 _REGISTRY_UNREAD = False
+#: Docket row 721: True once a registry read here has completed (whatever it found). Until then :data:`_LAST_HAD_SEGMENTS`
+#: is no answer: a process that has not read the registry yet does not know whether segments exist, so the exactness flag
+#: (``corpus_files.segments_closed_with_files``) looks in the corpus folder instead. Never set back: a failed read or a
+#: close leaves what the last completed read found.
+_REGISTRY_EVER_READ = False
 
 #: What the status says when the registry could not be read: the number of segments is unknown, never 0 (R775).
 REGISTRY_UNREADABLE: dict[str, Any] = {"total": None, "opened": None, "opening": False, "unavailable": [], "registry": "unreadable"}
@@ -1626,7 +1631,7 @@ def start_background_open(shared_con_factory: Any = None) -> SegmentSet | None:
     """Read the registry from the shared file and open its segments in a background thread, replacing (and closing) any
     set opened before. With no segment file registered (every corpus today) nothing starts and None is returned.
     ``shared_con_factory`` returns a DB-API connection to the shared file (default: one from the app's pool)."""
-    global _CURRENT, _REGISTRY_UNREAD, _LAST_HAD_SEGMENTS
+    global _CURRENT, _REGISTRY_UNREAD, _LAST_HAD_SEGMENTS, _REGISTRY_EVER_READ
     if shared_con_factory is None and not _shared_is_sqlite():
         return None  # segments are SQLite files beside a SQLite corpus; another backend has none
     if _FILES_LOCK.locked():
@@ -1665,6 +1670,7 @@ def start_background_open(shared_con_factory: Any = None) -> SegmentSet | None:
             return None
         old, _CURRENT, _REGISTRY_UNREAD = _CURRENT, new, False
         _LAST_HAD_SEGMENTS = new is not None
+        _REGISTRY_EVER_READ = True
     bump_view()
     if old is not None:
         old.close()

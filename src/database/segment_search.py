@@ -384,9 +384,15 @@ class SegmentArticle:
         raise AttributeError("a segment article row is read-only")
 
 
-def load_rows(session, seg_set, ids_by_seg: dict[int, list[int]], *, chunk: int = 900) -> tuple[dict[int, SegmentArticle], list[int]]:
+def load_rows(
+    session, seg_set, ids_by_seg: dict[int, list[int]], *, chunk: int = 900, watch: Any = None,
+) -> tuple[dict[int, SegmentArticle], list[int]]:
     """Full rows for these ids, each from its own segment, with ``source`` read from the shared file. Returns ``({id:
-    row}, segments not read)``."""
+    row}, segments not read)``.
+
+    ``watch`` (docket row 725): the enclosing deadline and memory stop for the segments' statements (:func:`fan_out`). A
+    stop it made raises the session's own typed error (``watch.raise_if_stopped``), as the other watched segment reads do;
+    a cancel is left to the caller, whose segments are then in "not read"."""
     from sqlalchemy import select
 
     from src.database.models import Article, Source
@@ -403,7 +409,9 @@ def load_rows(session, seg_set, ids_by_seg: dict[int, list[int]], *, chunk: int 
                 out.extend(dict(r._mapping) for r in c.execute(select(table).where(table.c.id.in_(part))))
         return out
 
-    got, missed = fan_out(seg_set, run, segs=[s for s, v in ids_by_seg.items() if v])
+    got, missed = fan_out(seg_set, run, segs=[s for s, v in ids_by_seg.items() if v], watch=watch)
+    if watch is not None:
+        watch.raise_if_stopped()
     sources: dict[int, Any] = {}
     rows: dict[int, SegmentArticle] = {}
     for seg_no, values in got.items():

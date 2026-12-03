@@ -2435,6 +2435,58 @@ def _count_deleting(db: Session, ids) -> int:
     return int(db.query(func.count(Article.id)).filter(Article.id.in_(ids), Article.id.in_(deleting_ids_select())).scalar() or 0)
 
 
+def _explicit_articles(db: Session, ids: list[int]) -> tuple[list, int, int, int, set[int]]:
+    """Row 720 (row 409): the chosen articles of an explicit set, each read in its own corpus file.
+
+    Returns ``(rows, left out as being deleted, left out as unread, segment files not read, ids read from a segment)``.
+    With no segment this is the shared-file read as before. With the set open, each id is placed first
+    (``corpus_files.locate``): an id a segment holds is that segment's article, read there (``segment_search.load_rows``, a
+    read-only row), and the shared file's row at the same number is another article, never read for it. An id whose segment
+    cannot be read is in no row and is counted. While the set is closed with files, an id inside a registered segment's
+    range cannot be placed: it is counted as unread too, never answered from the shared file."""
+    from src.analytics import corpus_files as _cf
+    from src.database import segment_search as _ss
+
+    def shared(part: list[int]) -> tuple[list, int]:
+        if not part:
+            return [], 0
+        # A selection made before a delete started (a Home card's ids, the members picked in the analysis window) still
+        # names the leaving source's articles: they never reach the model, as the query path's search gate already ensures.
+        rows = (db.query(Article).filter(Article.id.in_(part)).filter(not_a_stand_in_article())
+                .filter(Article.id.not_in(deleting_ids_select())).all())
+        return rows, _count_deleting(db, part)
+
+    segs = _ss.active()
+    if segs is None:
+        if not _cf.segments_closed_with_files():
+            return (*shared(ids), 0, 0, set())
+        from src.database.segment_delete import segments_to_reach
+
+        ranges = [(s.id_lo, s.id_hi) for s in segments_to_reach(db)]  # the registry is in the shared file: read while closed
+        unplaced = {int(i) for i in ids if any(lo <= i and (hi is None or i <= hi) for lo, hi in ranges)}
+        rows, leaving_n = shared([i for i in ids if i not in unplaced])
+        return rows, leaving_n, len(unplaced), 1 if unplaced else 0, set()  # how many files is not known while closed
+
+    from src.analytics.quarantine_scope import deleting_sources_select
+    from src.database.maintenance import other_connection_watch
+
+    uniq = list(dict.fromkeys(int(i) for i in ids))
+    files = _cf.locate(segs, uniq, watch=other_connection_watch(db), stand_ins=True)
+    rows, leaving_n = shared([i for i in uniq if i not in files.where])
+    wanted = [i for i in files.readable(uniq) if i in files.where and i not in files.stand_ins]
+    by_seg = {s: v for s, v in files.groups(wanted).items() if s is not None}
+    seg_rows, not_read = _ss.load_rows(db, segs, by_seg) if by_seg else ({}, [])
+    missed = set(files.missed) | set(not_read)
+    unread = sum(1 for i in uniq if i not in files.stand_ins and files.where.get(i) in missed)
+    kept = list(seg_rows.values())
+    if kept:
+        # R856 (4) in a segment: the sources whose delete is open are named in the shared file (``search_everywhere``'s rule)
+        leaving = {int(s) for (s,) in db.execute(deleting_sources_select()) if s is not None}
+        kept = [r for i, r in seg_rows.items() if getattr(r, "source_id", None) not in leaving]  # columns set at run time
+        leaving_n += len(seg_rows) - len(kept)
+    return rows + kept, leaving_n, unread, len(missed), {i for i, r in seg_rows.items() if r in kept}
+
+
 _SYNTHESIS_MAX_ARTICLES = 20
 # Total prompt budget across all excerpts (keeps a small CPU model's context safe).
 _SYNTHESIS_BUDGET_CHARS = 24_000
@@ -2485,13 +2537,13 @@ def synthesize_articles(
     segments_not_covered = 0  # row 569: segment files a query synthesis did not read
     past_cap = False  # the cap's own reason, named by ``candidate_cap`` only when it applies
     left_out_deleting = 0  # row 542 (R856 (4)): picked articles of a source whose delete is open, left out and counted
+    left_out_unread = 0  # row 720: picked articles whose corpus file could not be read (or is closed), left out and counted
+    segments_not_read = 0  # row 720: the segment files those are in (1 while the set is closed: how many is not known)
+    from_segment: set[int] = set()  # row 720: the members read from a segment file
     if req.article_ids:
-        # A selection made before a delete started (a Home card's ids, the members picked in the analysis window) still names
-        # the leaving source's articles: they never reach the model, as the query path's search gate already ensures.
-        articles = (db.query(Article).filter(Article.id.in_(req.article_ids)).filter(not_a_stand_in_article())
-                    .filter(Article.id.not_in(deleting_ids_select())).all())
-        left_out_deleting = _count_deleting(db, req.article_ids)
+        articles, left_out_deleting, left_out_unread, segments_not_read, from_segment = _explicit_articles(db, req.article_ids)
         total_matched = len(req.article_ids)
+        total_exact = not left_out_unread
     elif req.query:
         try:
             # Quarantined out: a bulk run spends real model time per member, and a
@@ -2580,7 +2632,12 @@ def synthesize_articles(
         raise HTTPException(status_code=502, detail=http_detail(exc)) from exc
 
     member_ids = [a.id for a in ordered]
+    # Row 720: ``article_analyses`` is a shared-file table keyed to the shared file's articles. A member read from a segment
+    # gets no row there (its number names no article in that file, or another one); the response counts them.
+    not_stored = sum(1 for a in ordered if a.id in from_segment)
     for a in ordered:
+        if a.id in from_segment:
+            continue
         db.add(
             ArticleAnalysis(
                 article_id=a.id,
@@ -2606,6 +2663,8 @@ def synthesize_articles(
         "total_exact": total_exact,
         **({"candidate_cap": MAX_CANDIDATES} if past_cap else {}),
         **({"segments_not_covered": segments_not_covered} if segments_not_covered else {}),
+        **({"left_out_unread": left_out_unread, "segments_not_read": segments_not_read} if left_out_unread else {}),
+        **({"members_not_stored": not_stored} if not_stored else {}),
         "truncated": truncated,
         "max_articles": _SYNTHESIS_MAX_ARTICLES,
         "result": result.text,

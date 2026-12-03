@@ -1,0 +1,2 @@
+date,area,item,status,refs,key_paths,summary
+2026-12-03,dependencies,lock: lxml-html-clean 0.4.7,shipped,PR #2582,requirements.lock,One lock entry moved from 0.4.5 to 0.4.7 after the dependency audit reported an advisory against 0.4.5 on every branch. Same requirement (lxml>=6.1.1); hashes as the package index lists them for the wheel and the source archive. Process note: docket row 767.
