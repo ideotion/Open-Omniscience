@@ -340,33 +340,65 @@ def test_an_encrypted_segment_is_searched_through_the_same_statements(data, sess
         sset.close()
 
 
+class _Announcing:
+    """A connection's turn lock that says when a reader starts to wait for it (docket row 738)."""
+
+    def __init__(self, lock, queued: threading.Event) -> None:
+        self._lock, self._queued = lock, queued
+
+    def __enter__(self):
+        self._queued.set()
+        return self._lock.__enter__()
+
+    def __exit__(self, *exc):
+        return self._lock.__exit__(*exc)
+
+
 def test_a_close_interrupts_a_held_connection_and_a_waiting_reader_reads_nothing(data, shared):
+    """Docket row 738: every step waits on an event, never on a guess about time. It failed on a loaded runner because the
+    close could come after the holder said "inside" and before its statement had started: SQLite forgets an interrupt
+    that arrives while no statement runs, so the statement (one with no end) was never stopped and the close gave up.
+
+    * ``running`` is set by the holder's statement itself (a progress handler, called only while it executes), so the
+      close interrupts a statement that IS running;
+    * ``queued`` is set by the waiter after the set has counted it as a borrower of the same connection, as it starts to
+      wait for its turn, so the reader really waited behind the close (it did not simply arrive after it).
+
+    The time bounds left are not part of what is proven: ``close(wait=...)`` is the product's own bound (it returns as soon
+    as the readers have given the connection back) and the other waits only stop a broken build from hanging the suite, so
+    they are long. The threads are daemons for the same reason: the holder's statement has no end of its own."""
     _two_segments(shared)
     sset = _open(data)
-    inside = threading.Event()
+    bound_s = 120
+    running, queued = threading.Event(), threading.Event()
     seen: dict = {}
 
     def holder():
         with sset.borrow(1) as con:
-            inside.set()
+            seen["held"] = con
+            with sset._lock:  # the waiter's turn lock, announced; this reader keeps the real one it already holds
+                sset._use[id(con)] = _Announcing(sset._use[id(con)], queued)
+            con.set_progress_handler(lambda: running.set() or 0, 1000)
             try:
-                # A statement long enough to be interrupted by the close.
+                # A statement with no end: only the close's interrupt stops it.
                 con.execute("WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c) SELECT count(*) FROM c").fetchall()
             except sqlite3.OperationalError as exc:
                 seen["holder"] = str(exc)
 
     def waiter():
-        inside.wait(5)
         with sset.borrow(1) as con:
             seen["waiter"] = con
 
-    t1, t2 = threading.Thread(target=holder), threading.Thread(target=waiter)
+    t1, t2 = threading.Thread(target=holder, daemon=True), threading.Thread(target=waiter, daemon=True)
     t1.start()
-    inside.wait(5)
+    assert running.wait(bound_s), "the holder's statement is running"
     t2.start()
-    left = sset.close(wait=5)
-    t1.join(5)
-    t2.join(5)
+    assert queued.wait(bound_s), "the second reader is counted and waits for its turn on the held connection"
+    assert "waiter" not in seen and "holder" not in seen and sset._borrowed[id(seen["held"])] == 2
+    left = sset.close(wait=bound_s)
+    t1.join(bound_s)
+    t2.join(bound_s)
+    assert not t1.is_alive() and not t2.is_alive()
     assert left == 0, "the close waited for its reader"
     assert "interrupt" in seen.get("holder", "")
     assert seen.get("waiter", "unset") is None, "a reader that waited behind a close reads nothing"
