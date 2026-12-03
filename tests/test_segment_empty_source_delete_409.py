@@ -386,3 +386,72 @@ def test_without_segments_the_undo_reads_everything(session, shared):
     _attached_article(session)
     out = _undo(session)
     assert out["sources_deleted"] == ["letter9.test"] and out["sources_kept"] == [] and out["segments_not_read"] == 0
+
+
+# --- row 742: one bad connection never skips the others' release ---------------------------------------------------------
+
+
+class _SpyCon:
+    """A segment connection that records the statements and the close it is given, and passes everything through."""
+
+    def __init__(self, con, seg_no: int, log: list) -> None:
+        self.con, self.seg_no, self.log = con, seg_no, log
+
+    @property
+    def in_transaction(self) -> bool:
+        return self.con.in_transaction  # raises on a closed connection, as sqlite3's own does
+
+    def execute(self, sql, *args):
+        self.log.append((self.seg_no, sql))
+        return self.con.execute(sql, *args)
+
+    def close(self) -> None:
+        self.log.append((self.seg_no, "close"))
+        self.con.close()
+
+
+def _is_closed(con) -> bool:
+    try:
+        con.execute("SELECT 1")
+    except sqlite3.ProgrammingError:
+        return True
+    return False
+
+
+@pytest.mark.parametrize("closed_early", [0, 1])
+def test_a_connection_closed_early_never_skips_the_others_rollback_and_close(data, session, shared, monkeypatch, closed_early):
+    """Row 742: reading ``in_transaction`` on a closed connection raises. The release must still roll back and close every
+    other connection, release the write gate, and return the result instead of raising."""
+    from src.database import writer
+
+    _add_import_source(shared)
+    _two_segments(shared)
+    real, spies, log = segment_delete._open_all, [], []
+
+    def spying(segs, key):
+        cons = [(seg, _SpyCon(con, seg.seg_no, log)) for seg, con in real(segs, key)]
+        spies.extend(con for _seg, con in cons)
+        return cons
+
+    def condition(src) -> bool:  # runs under every lock: one segment connection is closed before the release
+        spies[closed_early].con.close()
+        return False
+
+    monkeypatch.setattr(segment_delete, "_open_all", spying)
+    dump, segs = _shared_dump(shared), _seg_bytes(data)
+    assert segment_delete.delete_sources_if_empty(session, [9], may_delete=condition) == {9: "empty"}
+    assert len(spies) == 2
+    other = spies[1 - closed_early]
+    assert (other.seg_no, "ROLLBACK") in log, "the other connection's lock was not rolled back"
+    assert sorted(n for n, what in log if what == "close") == [1, 2], "every connection is closed, the bad one included"
+    assert all(_is_closed(s.con) for s in spies)
+    assert writer.write_gate.depth_of_current_thread() == 0, "the write gate is released"
+    assert _source_exists(shared) and _shared_dump(shared) == dump and _seg_bytes(data) == segs
+    # Every segment is writable again: no lock was left behind.
+    for n in (1, 2):
+        con = sqlite3.connect(_seg_file(data, n), timeout=0.2)
+        try:
+            con.execute("BEGIN IMMEDIATE")
+            con.execute("ROLLBACK")
+        finally:
+            con.close()

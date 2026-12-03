@@ -1022,6 +1022,18 @@ def _hold_shared_write_lock(session: Any, source_id: int) -> None:
             con.exec_driver_sql(f"PRAGMA busy_timeout={int(previous) if previous is not None else 30000}")
 
 
+def _release_segment_lock(con: Any) -> None:
+    """Roll back the lock :func:`delete_sources_if_empty` took on one segment (the lock only: nothing was written in it).
+    Never raises (row 742): reading ``in_transaction`` on a connection that is already closed raises, and one such
+    connection must not skip the rollback and the close of the others. A closed connection holds no lock."""
+    try:
+        if not con.in_transaction:
+            return
+        con.execute("ROLLBACK")
+    except Exception as exc:  # noqa: BLE001 - the close that follows drops the lock too; the text stays in the debug log
+        log_failure(_LOG, "a corpus segment's lock was not rolled back before its connection closed", exc, level=logging.DEBUG)
+
+
 def delete_sources_if_empty(
     session: Any, source_ids: Iterable[int], *, may_delete: Callable[[Any], bool] | None = None, key: str | None = None
 ) -> dict[int, str]:
@@ -1107,12 +1119,11 @@ def delete_sources_if_empty(
                         level=logging.DEBUG)
             return unknown
         finally:
-            for _seg, con in cons:  # the guard-clause form: the back-edge stays inside the write lock's cleanup (A-012)
-                if not getattr(con, "in_transaction", False):
-                    continue
-                with contextlib.suppress(Exception):
-                    con.execute("ROLLBACK")  # the lock only: nothing was written in it
-            _close_all(cons)
+            try:
+                for _seg, con in cons:  # one call per turn: the back-edge stays inside the cleanup around it (A-012)
+                    _release_segment_lock(con)
+            finally:
+                _close_all(cons)
 
 
 def delete_source_if_empty(
