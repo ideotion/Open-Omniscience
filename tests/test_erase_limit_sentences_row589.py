@@ -296,6 +296,7 @@ def _erase_lost(data: Path) -> dict:
     return ce.quick_crypto_erase(confirm=True)
 
 
+@pytest.mark.skipif(os.name == "nt", reason="on Windows no erase rules another holder out (the state is never none): the next test is its shape there")
 def test_a_lost_drive_with_no_holder_says_the_drive_sentence_and_the_tail_only(lost_drive, monkeypatch):
     """PINNED, NOT ENDORSED, docket row 773 (R809's own limit, before any holder check): for a drive that went away the limit is the drive's
     sentences and the defence tail, and nothing else. Here the at-rest record of a store OUTSIDE the drive was left: the report's

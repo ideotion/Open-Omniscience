@@ -94,7 +94,7 @@ def test_the_plan_pins_the_folder_a_link_leads_to(tmp_path):
     assert got == {str(link): _ident(real), str(tmp_path / "missing"): "absent"}
 
 
-def test_the_spawned_watcher_is_handed_the_pins(tmp_path, monkeypatch, watcher_popen):
+def test_the_spawned_watcher_is_handed_the_pins(tmp_path, monkeypatch, fake_watcher_spawn, watcher_popen):
     import src.safety.uninstall as u
 
     data = tmp_path / "oo-data"

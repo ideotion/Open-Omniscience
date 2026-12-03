@@ -55,7 +55,7 @@ def _drop(script: str) -> None:
 
 
 @pytest.mark.parametrize("broad", [False, True])
-def test_the_watcher_s_command_line_stays_under_the_windows_limit_on_every_platform(tmp_path, monkeypatch, broad):
+def test_the_watcher_s_command_line_stays_under_the_windows_limit_on_every_platform(tmp_path, monkeypatch, broad, fake_watcher_spawn):
     """MUTATION TARGET: the source put back in the command line (``-c``, _WATCHER_SRC): 86,000 characters, refused by Windows."""
     _Proc.seen.clear()
     monkeypatch.setattr(U.subprocess, "Popen", _Proc)
@@ -72,8 +72,9 @@ def test_the_watcher_s_command_line_stays_under_the_windows_limit_on_every_platf
             assert (script.parent.stat().st_mode & 0o077) == 0 and (script.stat().st_mode & 0o077) == 0, "private to this user"
         assert argv[3:] == ["4242"], "the pid is the last thing in the command line: the plan rides on stdin"
         sent = _Proc.seen["proc"].stdin.buf
-        assert sent.endswith(b"\n") and sent.count(b"\n") == 1 and _Proc.seen["proc"].stdin.closed, "one line, then closed"
-        assert json.loads(sent)["audit_log"] == _plan(tmp_path, broad)["audit_log"]
+        line, rest = sent.split(b"\n", 1)
+        assert rest == U._GO and _Proc.seen["proc"].stdin.closed, "one line, then the go (row 595), then closed"
+        assert json.loads(line)["audit_log"] == _plan(tmp_path, broad)["audit_log"]
     finally:
         _drop(argv[2])
 

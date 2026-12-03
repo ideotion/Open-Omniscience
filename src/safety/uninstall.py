@@ -71,16 +71,12 @@ pid = int(sys.argv[1])
 # read; read once, held in memory only. A plan that cannot be read is no plan, and no plan removes nothing.
 try: plan = json.loads(sys.stdin.readline() or "{}")
 except Exception: plan = {}
-try: sys.stdin.close()
-except Exception: pass
 if not isinstance(plan, dict) or not plan: sys.exit(0)
 if not isinstance(plan.get("db_evidence"), dict): plan.pop("db_evidence", None)   # anything unreadable is no evidence
-os.chdir(os.path.expanduser("~"))          # never sit inside a folder we may delete
-__PID_PROBE__
-for _ in range(240):                        # wait <=120s for the server to exit, then go
-    if not pid_alive(pid): break
-    time.sleep(0.5)
-server_gone = not pid_alive(pid)            # R802: one still running may write into the data folder after the wipe
+# Row 595 (security reads): what can fail without touching the user's files comes BEFORE the answer below, so a watcher that cannot
+# do it ends without a word: the server reads silence and refuses the uninstall, and nothing was promised.
+try: os.chdir(os.path.expanduser("~"))     # never sit inside a folder we may delete
+except OSError: sys.exit(0)                # no folder to leave for (a home folder that is not there): nothing is done
 log = []
 def rec(m): log.append(datetime.datetime.now().isoformat(timespec="seconds") + "  " + m)
 log_written = []
@@ -98,6 +94,51 @@ def stopped_hook(t, v, tb):   # an error nothing else caught (a tree too deep fo
         "INCOMPLETE" % getattr(t, "__name__", "error"))
     write_log()
 sys.excepthook = stopped_hook
+def on_its_own():   # row 595: will this process outlive the server that started it? (what is checked; the rest is a stated limit)
+    if os.name != "nt":
+        if pid == 1: return False             # the server is process 1 (a container's first process): its end ends every process
+        try: return os.getsid(0) == os.getpid()   # its own session (start_new_session): the server's exit does not end it
+        except Exception: return False
+    try:   # Windows: outside any job, or in one that does not kill its processes when its last handle closes
+        import ctypes
+        from ctypes import wintypes
+        k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        k32.GetCurrentProcess.restype = wintypes.HANDLE
+        k32.GetCurrentProcess.argtypes = []
+        k32.IsProcessInJob.argtypes = [wintypes.HANDLE, wintypes.HANDLE, ctypes.POINTER(wintypes.BOOL)]
+        k32.IsProcessInJob.restype = wintypes.BOOL
+        k32.QueryInformationJobObject.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD, ctypes.c_void_p]
+        k32.QueryInformationJobObject.restype = wintypes.BOOL
+        injob = wintypes.BOOL()
+        if not k32.IsProcessInJob(k32.GetCurrentProcess(), None, ctypes.byref(injob)): return False
+        if not injob.value: return True
+        class _Basic(ctypes.Structure):
+            _fields_ = [("a", ctypes.c_int64), ("b", ctypes.c_int64), ("LimitFlags", wintypes.DWORD), ("c", ctypes.c_size_t),
+                        ("d", ctypes.c_size_t), ("e", wintypes.DWORD), ("f", ctypes.c_size_t), ("g", wintypes.DWORD), ("h", wintypes.DWORD)]
+        class _Ext(ctypes.Structure):
+            _fields_ = [("Basic", _Basic), ("Io", ctypes.c_uint64 * 6), ("i", ctypes.c_size_t), ("j", ctypes.c_size_t),
+                        ("k", ctypes.c_size_t), ("l", ctypes.c_size_t)]
+        info = _Ext()
+        if not k32.QueryInformationJobObject(None, 9, ctypes.byref(info), ctypes.sizeof(info), None): return False
+        return not (info.Basic.LimitFlags & 0x2000)   # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+    except Exception: return False
+if plan.get("confirm_on_its_own"):          # row 595: said once on stdout, then stdout goes nowhere
+    try:
+        sys.stdout.write("OO-WATCHER " + ("on-its-own" if on_its_own() else "bound") + "\n"); sys.stdout.flush()
+    except Exception: pass
+    try:
+        _null = os.open(os.devnull, os.O_WRONLY | getattr(os, "O_BINARY", 0)); os.dup2(_null, 1); os.close(_null)
+    except OSError: pass
+    try: _go = sys.stdin.read(1) == "G"     # row 595: the server's "go", sent only after the answer above was "on its own"
+    except Exception: _go = False
+    if not _go: sys.exit(0)                 # end-of-input without it: the server failed the uninstall; nothing is erased
+try: sys.stdin.close()
+except Exception: pass
+__PID_PROBE__
+for _ in range(240):                        # wait <=120s for the server to exit, then go
+    if not pid_alive(pid): break
+    time.sleep(0.5)
+server_gone = not pid_alive(pid)            # R802: one still running may write into the data folder after the wipe
 # R734/R736 (row 334): no line of this log names a path or a process id. A path is written as its role: the data folder as <data>,
 # a path inside it or the home folder as <data>/.../<file name> or <home>/.../<file name>, any other as .../<file name> (the
 # same form as the diagnostics' path tokens, src/monitoring/path_tokens.py, which this process cannot import). A path it cannot
@@ -1547,8 +1588,6 @@ def _walks_by_handle(python: str) -> bool:
 def _watcher_python(plan: dict) -> str:
     """Row 521 (h): an interpreter that survives the uninstall and can walk the data folder by handle, the app's own first;
     the system one as before when none can (the watcher then says its walk went by path)."""
-    if os.name != "posix":
-        return _system_python()
     # a broad data folder (the home folder) is wiped by the app's own names only, so interpreters under it outlive the erase
     broad = bool((plan.get("data_scope") or {}).get("broad"))
     removed = [os.path.realpath(p) for p in (plan.get("venv"), plan.get("app_folder"), None if broad else plan.get("wipe_data_dir"))
@@ -1557,6 +1596,17 @@ def _watcher_python(plan: dict) -> str:
     def survives(c: str) -> bool:
         rc = os.path.realpath(c)
         return os.path.isfile(rc) and not any(rc == r or rc.startswith(r.rstrip(os.sep) + os.sep) for r in removed)
+
+    if os.name != "posix":
+        # Row 595 (security read): in a virtual environment on Windows sys.executable is a redirector that starts the real interpreter
+        # as its child and may hold it in a job that ends with it; the watcher is standard library only, so it runs on the base
+        # interpreter when there is one, another file than sys.executable, that the uninstall does not remove. NOT verified on Windows
+        # with a virtual environment. Otherwise the choice is as before.
+        base = getattr(sys, "_base_executable", None)
+        if (os.name == "nt" and isinstance(base, str) and base and survives(base)
+                and os.path.normcase(os.path.realpath(base)) != os.path.normcase(os.path.realpath(sys.executable))):
+            return base
+        return _system_python()
 
     alive = [os.path.realpath(c) for c in _python_candidates() if survives(c)]
     for c in alive:
@@ -1642,6 +1692,11 @@ WATCHER_DIR_PREFIX = ".oo-uninstall-"
 _COMMAND_LINE_MAX = 32767
 
 
+#: Where the watcher's private folder is made: the system's temporary folder (None). The suites that stand a fake in for Popen set
+#: it to the test's own folder (tests/conftest.py ``fake_watcher_spawn``), so no folder of public code is left in the real one.
+_WATCHER_TMP_DIR: str | None = None
+
+
 def _command_line_length(argv: list[str]) -> int:
     """An upper bound of the command line Windows builds from ``argv`` (list2cmdline quotes and escapes each argument), counted
     as Windows counts it: in UTF-16 code units, so a character outside the BMP in a path counts twice."""
@@ -1650,7 +1705,7 @@ def _command_line_length(argv: list[str]) -> int:
 
 def _write_watcher_script() -> Path:
     """The watcher's source in a new private folder: written whole, synced, closed. Raises :class:`OSError` with nothing left."""
-    folder = Path(tempfile.mkdtemp(prefix=WATCHER_DIR_PREFIX))
+    folder = Path(tempfile.mkdtemp(prefix=WATCHER_DIR_PREFIX, dir=_WATCHER_TMP_DIR))
     script = folder / WATCHER_SCRIPT_NAME
     try:
         fd = os.open(script, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0), 0o600)
@@ -1674,6 +1729,76 @@ def _remove_watcher_script(script: Path) -> None:
         os.rmdir(script.parent)
 
 
+#: Windows process-creation flags (subprocess has them on Windows only): no console to close, its own Ctrl+C group, and out of the
+#: app's job where the job allows it. Whether the watcher then outlives the server is what it answers itself, for the cases its check
+#: sees (:func:`_popen_detached` lists those it does not see).
+_DETACHED_PROCESS = 0x00000008
+_CREATE_NEW_PROCESS_GROUP = 0x00000200
+_CREATE_BREAKAWAY_FROM_JOB = 0x01000000
+#: How long the server waits for the watcher to say whether it runs on its own (row 595); silence is "it does not".
+_ON_ITS_OWN_WAIT_S = 30.0
+#: The one byte that lets the watcher go on (row 595): sent after its "on its own"; end-of-input without it means erase nothing.
+_GO = b"G"
+#: How long a stopped watcher is waited for on a refusal; one that did not end by then is left (it has no go: it erases nothing).
+_STOPPED_WAIT_S = 10.0
+
+
+def _send_go(pipe) -> None:
+    """Row 595 (security read): the go as ONE unbuffered write to the pipe itself, so a raise means the byte was not delivered. Through
+    the pipe's buffer, a flush that raised once left the byte there and the close delivered it after the uninstall was refused.
+    Raises :class:`OSError` unless the byte was written."""
+    if os.write(pipe.fileno(), _GO) != len(_GO):
+        raise OSError("the go was not written")
+
+
+def _popen_detached(argv: list[str], env: dict) -> subprocess.Popen:
+    """Row 595: start the watcher detached from the server. POSIX: its own session. Windows: no console, its own process group and,
+    where the app's job allows it, out of that job; a job that refuses the breakaway (access denied) is tried without it, and the
+    watcher then says itself whether that job would end it with the server (:func:`_confirm_on_its_own`).
+
+    NOT seen by that check, stated: on POSIX a kill of the whole control group (a systemd service with KillMode=control-group, a
+    container whose first process is the server); on Windows an outer job with kill-on-close around an inner one (only the innermost
+    job is read), a launcher that ends its job explicitly, a "kill process tree", and a logoff or shutdown before the watcher is
+    done. In each the watcher can still end with the app; its audit log then has no "done" line."""
+    common: dict = {"stdin": subprocess.PIPE, "stdout": subprocess.PIPE, "stderr": subprocess.DEVNULL, "env": env}
+    if os.name != "nt":
+        return subprocess.Popen(argv, start_new_session=True, **common)  # nosec B603
+    flags = _DETACHED_PROCESS | _CREATE_NEW_PROCESS_GROUP
+    try:
+        return subprocess.Popen(argv, creationflags=flags | _CREATE_BREAKAWAY_FROM_JOB, **common)  # nosec B603
+    except PermissionError:
+        # access denied (ERROR_ACCESS_DENIED is a PermissionError): a job that does not allow breakaway. By its class alone: nothing
+        # of the error is read or kept. Any other error is raised; a second refusal below is raised too.
+        pass
+    return subprocess.Popen(argv, creationflags=flags, **common)  # nosec B603
+
+
+def _confirm_on_its_own(proc, wait_s: float = _ON_ITS_OWN_WAIT_S) -> bool:
+    """Row 595: the watcher's own word, on its stdout, that it will outlive the server; anything else (another answer, silence
+    within ``wait_s``, a watcher that ended) is "it will not". Never raises."""
+    out = getattr(proc, "stdout", None)
+    if out is None:
+        return False
+    line: list[bytes] = []
+
+    def _read() -> None:
+        # read once, then closed HERE: the watcher sends nothing more (its stdout goes nowhere after its answer). Closing it from
+        # another thread waits for this read, so for as long as a silent watcher lives; nobody else closes it (security read).
+        try:
+            with contextlib.suppress(Exception):
+                line.append(out.readline(64))
+        finally:
+            with contextlib.suppress(Exception):
+                out.close()
+
+    reader = threading.Thread(target=_read, name="oo-uninstall-confirm", daemon=True)
+    reader.start()
+    reader.join(wait_s)
+    if reader.is_alive():
+        return False  # silence; the daemon thread keeps the pipe and closes it when the watcher ends
+    return bool(line) and line[0].strip() == b"OO-WATCHER on-its-own"
+
+
 def _default_spawn(plan: dict, server_pid: int) -> None:
     """Launch the detached watcher that removes the planned paths after the server exits."""
     payload = {
@@ -1695,6 +1820,7 @@ def _default_spawn(plan: dict, server_pid: int) -> None:
     # command line, which other local processes can read for the watcher's whole life. Row 587: nor does the rest of the plan
     # (its paths come from the request): the whole plan goes over the watcher's stdin as one line, read once and held in memory.
     payload.update(_db_evidence(plan["wipe_data_dir"]) if plan.get("wipe_data_dir") else {})
+    payload["confirm_on_its_own"] = True   # row 595
     payload["base_idents"] = _base_idents(payload)
     if "__PID_PROBE__" in _WATCHER_SRC:
         # Without the probe the watcher cannot wait for the server, and erasing while the server still writes is the one outcome
@@ -1714,31 +1840,53 @@ def _default_spawn(plan: dict, server_pid: int) -> None:
         if _command_line_length(argv) >= _COMMAND_LINE_MAX:
             # Row 587: refused before anything starts, on every platform, never a spawn that fails on Windows alone
             raise RuntimeError("the uninstall watcher cannot be started: its command line is longer than Windows allows")
-        proc = subprocess.Popen(
-            argv,
-            stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-            start_new_session=True,           # detach: surviving our own shutdown
-            env=child_env(),
-        )
+        proc = _popen_detached(argv, child_env())
     except BaseException:
         _remove_watcher_script(script)   # nothing started: nothing left behind either
         raise
     pipe = getattr(proc, "stdin", None)
-    try:   # the watcher reads its plan first, before it waits for the server, so a plan past the pipe's buffer is taken as it goes
+    try:   # the watcher reads its plan first, before it answers, so a plan past the pipe's buffer is taken as it goes
         if pipe is not None:
             pipe.write((json.dumps(payload) + "\n").encode("ascii"))
             pipe.flush()
     except OSError:
         # a watcher that did not get its plan removes nothing: the uninstall fails here, before the latch, and says so
         with contextlib.suppress(OSError):
+            pipe.close()  # type: ignore[union-attr]
+        with contextlib.suppress(OSError):
             proc.kill()
+        with contextlib.suppress(Exception):
+            proc.wait(timeout=_STOPPED_WAIT_S)
+        with contextlib.suppress(Exception):
+            getattr(proc, "stdout", None).close()  # type: ignore[union-attr]  # nothing reads it yet: this close cannot wait
         _remove_watcher_script(script)
         raise RuntimeError("the uninstall watcher cannot be started: its plan could not be handed to it; nothing was erased or "
                            "removed") from None
+    on_its_own = _confirm_on_its_own(proc)
+    try:
+        # Row 595 (security read): the watcher erases nothing until it reads this "go", sent only once it has said it runs on its own.
+        # A kill that does not take, a server that dies here, a pipe that breaks: each is end-of-input without "go", and nothing is
+        # erased. The plan was flushed whole above, so the pipe's buffer is empty and the go is the next byte the watcher reads.
+        if on_its_own and pipe is not None:
+            _send_go(pipe)
+    except (OSError, ValueError):   # ValueError: a pipe already closed
+        on_its_own = False
     finally:
         if pipe is not None:
             with contextlib.suppress(OSError):
                 pipe.close()
+    if not on_its_own:
+        # Row 595: a watcher that would end with the server erases nothing, after the page has said "will be overwritten". It is
+        # stopped here, before the latch and the shutdown, and the uninstall fails: nothing erased, nothing said as done.
+        with contextlib.suppress(OSError):
+            proc.kill()
+        with contextlib.suppress(Exception):
+            proc.wait(timeout=_STOPPED_WAIT_S)
+        # its stdout is not closed here: the thread that reads it does (:func:`_confirm_on_its_own`), and a close from here would wait
+        # for a watcher that says nothing and did not end
+        _remove_watcher_script(script)
+        raise RuntimeError("the uninstall watcher cannot be started on its own here (it would stop with the app): nothing was "
+                           "erased or removed")
 
 
 def _default_arm_shutdown(delay: float = 2.0) -> None:
