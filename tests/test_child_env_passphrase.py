@@ -159,7 +159,10 @@ def test_the_uninstall_watcher_that_outlives_the_app_does_not_inherit_the_passph
     uninstall._default_spawn({"launchers": [], "venv": None}, 4242)
     assert seen, "the watcher was not started"
     assert _held(seen["env"]) == [] and seen["env"]["OO_TEST_KEEP"] == "kept"
-    assert seen["start_new_session"] is True
+    if os.name == "nt":  # row 595: there the watcher leaves by its creation flags, start_new_session does nothing
+        assert seen["creationflags"] & uninstall._DETACHED_PROCESS
+    else:
+        assert seen["start_new_session"] is True
 
 
 # --------------------------------------------------------------------------- #
