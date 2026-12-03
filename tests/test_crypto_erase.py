@@ -196,16 +196,12 @@ def test_databases_that_cannot_be_deleted_lose_their_salt_and_are_said_as_left(t
 _READ_BACK: list = []
 
 
-def _close_read_backs_now() -> None:
-    while _READ_BACK:
-        with contextlib.suppress(Exception):
-            _READ_BACK.pop().close()
-
-
 @pytest.fixture(autouse=True)
 def _close_read_backs():
     yield
-    _close_read_backs_now()
+    while _READ_BACK:
+        with contextlib.suppress(Exception):
+            _READ_BACK.pop().close()
 
 
 def _read_back(path: Path) -> None:
