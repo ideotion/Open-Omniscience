@@ -627,9 +627,14 @@ _SHA256_NAME = re.compile(r"sha256-([0-9a-fA-F]{64})")
 
 
 def _own_test_file(path: str) -> bool:
-    """Whether ``path`` is a leftover of :func:`_seen_from`: exactly its name form, and a plain file (no link)."""
+    """Whether ``path`` is a leftover of :func:`_seen_from`: exactly its name form, a plain file (no link), and empty.
+    Empty matters: the test file is never written to, and a manifest is never empty, so a model whose tag happens to
+    have this name form is not passed over (it counts as a manifest the listing did not return)."""
     try:
-        return _CANARY_NAME.fullmatch(os.path.basename(path)) is not None and stat.S_ISREG(os.lstat(path).st_mode)
+        if _CANARY_NAME.fullmatch(os.path.basename(path)) is None:
+            return False
+        st = os.lstat(path)
+        return stat.S_ISREG(st.st_mode) and st.st_size == 0
     except OSError:
         return False
 

@@ -1139,6 +1139,19 @@ def test_a_test_file_left_behind_in_the_source_does_not_stop_the_removal_and_is_
     assert not list((app_dir / "new").rglob("oo-move-check*"))
 
 
+def test_a_manifest_under_the_test_file_name_is_not_passed_over(app_dir):
+    """A model whose tag has the test file's name form shares blob B with the model being moved. The listing does not
+    return it, so nothing may be removed: its blob would go and it was never copied."""
+    src = _seed_two_models(app_dir / "old")
+    other = src / "manifests" / "registry.ollama.ai" / "library" / "other" / MF
+    raw = other.read_bytes()
+    named = other.with_name("oo-move-check.0badc0de.oopart")
+    other.rename(named)
+    out = model_store.migrate_ollama_store(src, app_dir / "new", delete_source=True)
+    assert out["ok"] is False and out["removed"] == 0 and out["why"] == "manifest-unread"
+    assert _all_there(src) and named.read_bytes() == raw and (src / "blobs" / "sha256-ccc").is_file()
+
+
 @pytest.mark.parametrize("name", ["oo-move-check.0123abcd.oopart", "oo-move-check.0123ABCD.oopart", "v1.0123abcd.oopart"])
 def test_only_a_plain_file_with_the_exact_test_file_name_is_passed_over(app_dir, name):
     src = _seed(app_dir / "old")
