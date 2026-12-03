@@ -92,10 +92,13 @@ def test_the_late_pass_lets_the_descriptors_go_and_then_retries(monkeypatch):
 def test_on_windows_a_name_held_open_stays_and_goes_once_it_is_closed(tmp_path):
     base = _folder(tmp_path)
     held = os.open(base / "open_omniscience.db", os.O_RDONLY)
-    ce._RETRY_NAMES[11] = _entry(base, whole=True)
     try:
+        ce._RETRY_NAMES[11] = _entry(base, whole=True)   # recorded while held, as the erase records it
+        assert ce._RETRY_NAMES[11]["tree"], "an open file's identity can be read"
         ce.retry_names_left(11)
         assert (base / "open_omniscience.db").exists(), "held open: Windows keeps the name"
+        assert 11 not in ce._RETRY_NAMES, "one retry only: a name still held then stays"
+        ce._RETRY_NAMES[11] = _entry(base, whole=True)
     finally:
         os.close(held)
     assert ce.retry_names_left(11, last=True) > 0 and not base.exists()
@@ -254,3 +257,46 @@ def test_too_much_left_behind_records_nothing(tmp_path, windows_rule, monkeypatc
     base = _folder(tmp_path)
     monkeypatch.setattr(ce, "_RETRY_MAX", 2)
     assert ce._retry_entry(base, whole=True, names=sorted(p.name for p in base.iterdir())) is None
+
+
+class _Born:
+    """A stat result with a creation time of the test's choosing (a file system that gives one)."""
+
+    def __init__(self, st: os.stat_result, born: int | None) -> None:
+        self._st, self.st_birthtime_ns = st, born
+
+    def __getattr__(self, name):
+        return getattr(self._st, name)
+
+
+def _stand_in_lstat(monkeypatch, born: dict):
+    from tests.os_scope import scope_os
+
+    real = os.lstat
+    scope_os(monkeypatch, ce, lstat=lambda p, **k: _Born(real(p, **k), born.get(Path(p).name, 5)))
+
+
+@pytest.mark.parametrize("later", [222, None])
+def test_the_same_file_id_with_another_creation_time_is_left(tmp_path, windows_rule, monkeypatch, later):
+    """Security reads: where file ids come from the directory slot (FAT, exFAT), a file made in a freed slot before the retry has
+    the recorded device and id. Its creation time is not the recorded one (or cannot be read): the name stays.
+    MUTATION TARGET: the creation time left out of the identity."""
+    base = _folder(tmp_path)
+    born: dict = {"open_omniscience.db": 111}
+    _stand_in_lstat(monkeypatch, born)
+    ce._RETRY_NAMES[18] = _entry(base, whole=False, names=["open_omniscience.db", "open_omniscience.db-wal"])
+    born["open_omniscience.db"] = later
+    assert ce.retry_names_left(18, last=True) == 1, "the other recorded name, unchanged, goes"
+    assert sorted(p.name for p in base.iterdir()) == ["corpus", "open_omniscience.db"]
+
+
+def test_one_retry_only_then_the_entry_is_forgotten(tmp_path, windows_rule):
+    """Security reads: a retry forgets its entry whatever it removed, so a later call never acts on an old record, even when the
+    very same file is at the recorded name again. MUTATION TARGET: the entry kept after a retry without ``last``."""
+    base = _folder(tmp_path)
+    ce._RETRY_NAMES[19] = _entry(base, whole=False, names=["open_omniscience.db"])
+    aside = tmp_path / "aside.db"
+    os.link(base / "open_omniscience.db", aside)             # the same file, kept under another name
+    assert ce.retry_names_left(19) == 1 and 19 not in ce._RETRY_NAMES
+    os.link(aside, base / "open_omniscience.db")             # the recorded entry itself is at its name again
+    assert ce.retry_names_left(19) == 0 and (base / "open_omniscience.db").exists()
