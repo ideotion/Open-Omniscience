@@ -33,11 +33,17 @@ def _folder(tmp_path: Path) -> Path:
     return base
 
 
+def _entry(base: Path, *, whole: bool, names: list[str] | None = None) -> dict:
+    """What the erase records as it returns (``_retry_entry``): each entry under the names, by its own identity."""
+    entry = ce._retry_entry(base, whole=whole, names=sorted(p.name for p in base.iterdir()) if names is None else names)
+    assert entry is not None
+    return entry
+
+
 def test_the_whole_folder_the_erase_was_to_remove_goes_once_its_handles_are_closed(tmp_path, windows_rule, caplog):
     """MUTATION TARGET: no retry (the names stay, and the next start shows a lock screen for a destroyed store)."""
     base = _folder(tmp_path)
-    ce._RETRY_NAMES[7] = {"base": str(base), "ident": ce._dir_ident(base), "whole": True,
-                          "names": sorted(p.name for p in base.iterdir())}
+    ce._RETRY_NAMES[7] = _entry(base, whole=True)
     with caplog.at_level(logging.WARNING):
         assert ce.retry_names_left(7) > 0
     assert not base.exists()
@@ -48,7 +54,7 @@ def test_the_whole_folder_the_erase_was_to_remove_goes_once_its_handles_are_clos
 def test_a_kept_folder_loses_only_the_app_s_names_the_erase_could_not_remove(tmp_path, windows_rule):
     base = _folder(tmp_path)
     (base / "notes.txt").write_text("the operator's", encoding="utf-8")
-    ce._RETRY_NAMES[8] = {"base": str(base), "ident": ce._dir_ident(base), "whole": False, "names": ["open_omniscience.db", "corpus", "../escape", ""]}
+    ce._RETRY_NAMES[8] = _entry(base, whole=False, names=["open_omniscience.db", "corpus", "../escape", ""])
     assert ce.retry_names_left(8, last=True) == 2
     assert sorted(p.name for p in base.iterdir()) == ["notes.txt", "open_omniscience.db-wal"], "only the names it recorded"
 
@@ -60,14 +66,14 @@ def test_nothing_is_removed_through_a_folder_that_became_a_link(tmp_path, window
         link.symlink_to(real, target_is_directory=True)
     except OSError:
         pytest.skip("this platform does not let the test make a folder link")
-    ce._RETRY_NAMES[9] = {"base": str(link), "ident": ce._dir_ident(real), "whole": True, "names": []}
+    ce._RETRY_NAMES[9] = {**_entry(real, whole=True), "base": str(link)}
     assert ce.retry_names_left(9, last=True) == 0 and (real / "open_omniscience.db").exists()
 
 
 def test_off_windows_nothing_is_recorded_or_retried(tmp_path, monkeypatch):
     monkeypatch.setattr(ce, "_open_names_stay", lambda: False)
     base = _folder(tmp_path)
-    ce._RETRY_NAMES[10] = {"base": str(base), "ident": ce._dir_ident(base), "whole": True, "names": []}
+    ce._RETRY_NAMES[10] = _entry(base, whole=True)
     try:
         assert ce.retry_names_left(10, last=True) == 0 and base.exists()
     finally:
@@ -86,8 +92,7 @@ def test_the_late_pass_lets_the_descriptors_go_and_then_retries(monkeypatch):
 def test_on_windows_a_name_held_open_stays_and_goes_once_it_is_closed(tmp_path):
     base = _folder(tmp_path)
     held = os.open(base / "open_omniscience.db", os.O_RDONLY)
-    ce._RETRY_NAMES[11] = {"base": str(base), "ident": ce._dir_ident(base), "whole": True,
-                           "names": sorted(p.name for p in base.iterdir())}
+    ce._RETRY_NAMES[11] = _entry(base, whole=True)
     try:
         ce.retry_names_left(11)
         assert (base / "open_omniscience.db").exists(), "held open: Windows keeps the name"
@@ -111,6 +116,7 @@ def test_the_erase_records_what_it_meant_to_remove_and_retries_it_after_its_own_
     entry = seen[-1][0]
     assert entry["base"] == str(data) and entry["whole"] is True and entry["ident"] == ce._dir_ident(data)
     assert entry["names"] == sorted(p.name for p in data.iterdir()), "the names there when the erase returned"
+    assert {parts[0] for parts, _is_dir, _fid in entry["tree"]} == set(entry["names"]), "each with its own identity"
 
 
 def test_another_folder_at_the_same_path_is_left_alone(tmp_path, windows_rule):
@@ -118,11 +124,12 @@ def test_another_folder_at_the_same_path_is_left_alone(tmp_path, windows_rule):
     not the folder the erase was on, so nothing of it is removed. MUTATION TARGET: the identity check."""
     base = _folder(tmp_path)
     ident = ce._dir_ident(base)
+    entry = _entry(base, whole=True)
     aside = tmp_path / "aside"
     base.rename(aside)          # the erased folder is kept alive elsewhere, so its file id cannot be reused by the new one
     back = _folder(tmp_path)
     assert ce._dir_ident(back) != ident
-    ce._RETRY_NAMES[12] = {"base": str(base), "ident": ident, "whole": True, "names": []}
+    ce._RETRY_NAMES[12] = entry
     assert ce.retry_names_left(12, last=True) == 0 and (back / "open_omniscience.db").exists()
 
 
@@ -185,8 +192,65 @@ def test_a_whole_folder_retry_leaves_what_arrived_after_the_erase(tmp_path, wind
     """Security read (low): a sync client or the operator adds an entry to the same folder before the retry; the folder is no longer
     removed whole, only the names that were there when the erase returned. MUTATION TARGET: the subset check."""
     base = _folder(tmp_path)
-    ce._RETRY_NAMES[13] = {"base": str(base), "ident": ce._dir_ident(base), "whole": True,
-                           "names": sorted(p.name for p in base.iterdir())}
+    ce._RETRY_NAMES[13] = _entry(base, whole=True)
     (base / "synced-back.txt").write_text("the operator's", encoding="utf-8")
     assert ce.retry_names_left(13, last=True) == 3
     assert [p.name for p in base.iterdir()] == ["synced-back.txt"]
+
+
+def test_another_file_put_at_a_recorded_name_is_left(tmp_path, windows_rule):
+    """After the merge onto row 602: a name goes only while it is still the entry the erase recorded there. A file a sync client or
+    the operator put at a store's name before the retry is not the erase's: it stays, and so does the folder that holds it.
+    MUTATION TARGET: the identity check on each name (names alone removed it)."""
+    base = _folder(tmp_path)
+    ce._RETRY_NAMES[14] = _entry(base, whole=True)
+    (base / "open_omniscience.db").rename(tmp_path / "aside.db")   # kept alive elsewhere, so its file id is not reused
+    (base / "open_omniscience.db").write_text("put back", encoding="utf-8")
+    assert ce.retry_names_left(14, last=True) == 2
+    assert [p.name for p in base.iterdir()] == ["open_omniscience.db"]
+    assert (base / "open_omniscience.db").read_text(encoding="utf-8") == "put back"
+
+
+def test_what_arrived_inside_a_recorded_folder_is_left_with_that_folder(tmp_path, windows_rule):
+    """A recorded folder is never removed as a tree: its recorded entries go one by one, and the folder only once empty.
+    MUTATION TARGET: a tree removal of a recorded folder."""
+    base = _folder(tmp_path)
+    ce._RETRY_NAMES[15] = _entry(base, whole=False, names=["corpus"])
+    (base / "corpus" / "arrived.txt").write_text("the operator's", encoding="utf-8")
+    assert ce.retry_names_left(15, last=True) == 0, "the folder is still there: nothing is said to be gone"
+    assert [p.name for p in (base / "corpus").iterdir()] == ["arrived.txt"]
+    assert (base / "open_omniscience.db").exists(), "a name that was not recorded"
+
+
+def test_a_recorded_folder_that_became_a_link_is_never_entered(tmp_path, windows_rule):
+    """MUTATION TARGET: the folder identity check on the way down (the link's target would lose a file of the recorded name)."""
+    base = _folder(tmp_path)
+    entry = _entry(base, whole=False, names=["corpus"])
+    elsewhere = tmp_path / "elsewhere"
+    (base / "corpus").rename(elsewhere)
+    try:
+        (base / "corpus").symlink_to(elsewhere, target_is_directory=True)
+    except OSError:
+        pytest.skip("this platform does not let the test make a folder link")
+    ce._RETRY_NAMES[16] = entry
+    assert ce.retry_names_left(16, last=True) == 0
+    assert (elsewhere / "seg-1.db").exists() and (base / "corpus").is_symlink()
+
+
+def test_a_recorded_link_is_removed_and_never_followed(tmp_path, windows_rule):
+    base = _folder(tmp_path)
+    outside = tmp_path / "outside.txt"
+    outside.write_text("not in the data folder", encoding="utf-8")
+    try:
+        (base / "pointer").symlink_to(outside)
+    except OSError:
+        pytest.skip("this platform does not let the test make a link")
+    ce._RETRY_NAMES[17] = _entry(base, whole=True)
+    assert ce.retry_names_left(17, last=True) == 4 and not base.exists()
+    assert outside.read_text(encoding="utf-8") == "not in the data folder"
+
+
+def test_too_much_left_behind_records_nothing(tmp_path, windows_rule, monkeypatch):
+    base = _folder(tmp_path)
+    monkeypatch.setattr(ce, "_RETRY_MAX", 2)
+    assert ce._retry_entry(base, whole=True, names=sorted(p.name for p in base.iterdir())) is None

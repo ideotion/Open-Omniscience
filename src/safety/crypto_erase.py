@@ -350,13 +350,46 @@ def _dir_ident(path: Path) -> tuple[int, int] | None:
     return (st.st_dev, st.st_ino) if st.st_ino and stat.S_ISDIR(st.st_mode) and _kind(path) == "dir" else None
 
 
+#: Row 590: the most entries one erase records for the retry; with more left behind than this, nothing is recorded or retried.
+_RETRY_MAX = 4096
+
+
+def _retry_entry(base: Path, *, whole: bool, names: list[str]) -> dict | None:
+    """Row 590: what :func:`retry_names_left` may remove later, read when the erase returns: the data folder's identity, and under
+    each of ``names`` that is in it now every entry by its place and its own (device, file id), a link as itself and never followed.
+    Left out, so never removed later: an entry that cannot be looked at, one with no file id, one on another device, and whatever
+    is in a folder that cannot be listed. None (nothing is retried) when the folder has no identity or too much was left."""
+    ident = _dir_ident(base)
+    if ident is None:
+        return None
+    wanted = set(names)
+    tree: list[tuple[tuple[str, ...], bool, tuple[int, int]]] = []  # a folder before what it holds
+    todo: list[tuple[str, ...]] = [(e.name,) for e in sorted(_listing(base, None), key=lambda e: e.name, reverse=True) if e.name in wanted]
+    top = [parts[0] for parts in reversed(todo)]
+    while todo:
+        parts = todo.pop()
+        here = base.joinpath(*parts)
+        kind, fid = _kind(here), _identity_at(here)
+        if kind in ("absent", "unreached") or fid is None or not fid[1] or fid[0] != ident[0]:
+            continue
+        if len(tree) >= _RETRY_MAX:
+            return None
+        tree.append((parts, kind == "dir", fid))
+        if kind == "dir":
+            todo.extend((*parts, e.name) for e in sorted(_listing(here, None), key=lambda e: e.name, reverse=True))
+    return {"base": str(base), "ident": ident, "whole": whole, "names": top, "tree": tree} if whole or tree else None
+
+
 def retry_names_left(generation: int | None, *, last: bool = False) -> int:
     """Row 590: on Windows a name the app's own pool or the erase's kept descriptors held could not be unlinked (no open file is
     removed there), so a destroyed store kept its name and the next start showed a lock screen for it. Once those are closed (after
-    the pool's disposal, and again after the late pass lets the descriptors go), the same removal the erase made is made again: the
-    whole data folder when the erase was to remove it, else only the app's names it could not remove; nothing when the drive was
-    absent, lost or changed (no entry is recorded then) or the path no longer holds that same plain folder (device and file id). The report keeps what was
-    measured when the erase returned; this logs a count, never a name (R734/R736). ``last`` forgets the entry. Never raises."""
+    the pool's disposal, and again after the late pass lets the descriptors go), the removal the erase made is made again, of what
+    it recorded only (:func:`_retry_entry`): a name goes only while it is still the entry recorded at it (device and file id, as row
+    602 removes a store's name), a link as itself and never followed; a folder only once empty, and the data folder itself only when
+    the erase was to remove it whole. Whatever arrived since stays, with the folders that hold it. Nothing when the drive was
+    absent, lost or changed (no entry is recorded then) or the path no longer holds that same plain folder. What stays: the instant
+    between each check and its removal, which no portable call closes. The report keeps what was measured when the erase returned;
+    this logs a count, never a name (R734/R736). ``last`` forgets the entry. Never raises."""
     if not _open_names_stay() or generation is None:
         return 0
     entry = _RETRY_NAMES.pop(generation, None) if last else _RETRY_NAMES.get(generation)
@@ -364,17 +397,29 @@ def retry_names_left(generation: int | None, *, last: bool = False) -> int:
         return 0
     try:
         base = Path(entry["base"])
-        if _dir_ident(base) != tuple(entry["ident"]):
+        ident = tuple(entry["ident"])
+        if _dir_ident(base) != ident:
             return 0  # gone, a link now, or another folder (or drive) at that path: nothing is removed
-        if entry["whole"] and {e.name for e in _listing(base, None)} <= set(entry["names"]):
-            before = len(_listing(base, None))
-            gone = before if _remove_base(base, None) else before - len(_listing(base, None))
-        else:  # anything there now that was not when the erase returned stays: only the recorded names go
-            names = [n for n in entry["names"] if n and n not in (".", "..") and not any(c in n for c in "/\\:")]
-            gone = 0
-            for n in names:
-                _remove_app_folders([base / n], None, files=True)
-                gone += _kind(base / n) == "absent"
+        there = [n for n in entry["names"] if _kind(base / n) != "absent"]
+        same: set[tuple[str, ...]] = {()}  # the recorded folders that are still themselves, each reached through such folders only
+        for parts, is_dir, fid in entry["tree"]:
+            here = base.joinpath(*parts)
+            if parts[:-1] not in same:
+                continue  # under a folder that is another one now, or a link: never entered
+            if is_dir:
+                if _dir_ident(here) == tuple(fid):
+                    same.add(parts)
+            elif _kind(here) in ("file", "link", "other") and _identity_at(here) == tuple(fid):
+                with contextlib.suppress(OSError):
+                    os.unlink(here)  # this name only: a link is removed, never followed
+        for parts, is_dir, fid in reversed(entry["tree"]):
+            if is_dir and parts in same and _dir_ident(base.joinpath(*parts)) == tuple(fid):
+                with contextlib.suppress(OSError):
+                    os.rmdir(base.joinpath(*parts))  # only an empty folder goes
+        if entry["whole"] and _dir_ident(base) == ident:
+            with contextlib.suppress(OSError):
+                os.rmdir(base)
+        gone = sum(_kind(base / n) == "absent" for n in there)
         if gone:
             _LOG.warning("crypto-erase: %d name(s) the app's own handles had kept were removed once they were closed", gone)
         return gone
@@ -5090,9 +5135,10 @@ def _quick_crypto_erase(*, data_dir: Path | None, generation: int, missed: list[
         # removed with it: the retry then takes only these names
         names = sorted(e.name for e in _listing(base, None)) if retry_whole and _kind(base) == "dir" else \
             [n for n in left["not_removed"] if n not in shaped_left]
-        base_ident = _dir_ident(base)
-        if base_ident is not None and (retry_whole or names):
-            _RETRY_NAMES[generation] = {"base": str(base), "ident": base_ident, "whole": retry_whole, "names": names}
+        # after the merge onto row 602: each entry is recorded by its own identity, and only that entry is removed later
+        retry_entry = _retry_entry(base, whole=retry_whole, names=names)
+        if retry_entry is not None:
+            _RETRY_NAMES[generation] = retry_entry
     return {
         "phase": "crypto-erase",
         "data_dir": str(base),
