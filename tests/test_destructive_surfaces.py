@@ -22,6 +22,11 @@ What none of this sees (stated limits): a cascade made by the DATABASE (``Foreig
 because the session turns ``foreign_keys`` on) rather than by an ORM relationship; a ``confirm`` parameter that exists
 but is not enforced (the two new routes have behavioural refusal tests, the older ones were read by hand); a request
 made through a helper with a variable URL under a name with no verb; and a trusted click that is not intent.
+
+Row 748 adds a second reading for ONE removal the verb finder cannot see: a route with no verb in its name or path that
+can start a folder restore, whose sweep removes old temporary files (R950). Such a route is found by the restore entry
+point its handler names, and listed in ``_REACHES_RESTORE`` with what it can remove. Stated limit: only the restore is
+read this way; a route with no verb that reaches another removal through other code is still not seen.
 """
 
 from __future__ import annotations
@@ -238,6 +243,129 @@ def test_the_routes_that_cascade_into_collected_data_refuse_without_confirm() ->
         assert name in routes, f"{name} is no longer a destructive route"
         assert routes[name][2], f"{name} cascades into collected data and must take confirm"
         assert name not in _EXEMPT
+
+
+# --------------------------------------------------------------------------------------------------------------- #
+# Row 748: routes with NO verb in their name or path that reach the restore, whose sweep removes files (R950).
+# The verb finder above cannot see them (``/import-queue/start`` runs a folder restore and reads as a plain start).
+# This finder is a second, separate reading: it changes nothing in ``_destructive_routes`` or in the tests above.
+# --------------------------------------------------------------------------------------------------------------- #
+
+#: The two managers a route has to go through to run a folder restore (``FolderBackupManager.start(mode="restore")``
+#: and ``.resume()``; the import queue's ``_run_blobs`` calls the first).
+_RESTORE_ENTRY_POINTS = frozenset({"get_folder_manager", "get_import_queue"})
+
+_SWEEP = (
+    "old temporary files with the app's own .oopart ending (regular files, older than 24 hours, one name) in the "
+    "folders the restore copies into, under the restore lock (R950; the rule block in src/backup/folder_backup.py)"
+)
+#: ``{module.handler: what it can remove}`` for every non-GET route that names a restore entry point and that the verb
+#: finder does not see. The test below holds this table EQUAL to what the finder sees, so a new such route fails until
+#: it is read and listed, and an entry cannot outlive its route.
+_REACHES_RESTORE: dict[str, str] = {
+    "backup_v2.import_queue_start": (
+        "REACHES THE SWEEP: a 'blobs' item runs the folder restore (ImportQueueManager._run_blobs), which removes "
+        + _SWEEP + ". It removes no stored row and no file the person has: its other items are the additive imports "
+        "listed under _ADDITIVE (backup_v2.volume_backup_restore, backup_v2.legacy_restore) and the newsletter import"
+    ),
+    "backup_v2.folder_backup_action": (
+        "REACHES THE SWEEP by its resume: resuming a paused or stopped folder RESTORE starts it again, which removes "
+        + _SWEEP + ". Its pause and cancel are job control (the path is /folder/{action}, so no verb is read). It "
+        "removes no stored row"
+    ),
+    "jobs.resume_job": (
+        "REACHES THE SWEEP for the job 'folder-backup' when the paused job is a restore: it starts again, which "
+        "removes " + _SWEEP + ". For every other job it continues a download or a run. It removes no stored row"
+    ),
+    "backup_v2.folder_backup_start": (
+        "does NOT reach the sweep (mode 'backup' never runs the restore): it writes a backup into the folder the person "
+        "names, where it replaces the backup's own earlier copy of a file. It removes no stored row and nothing in the "
+        "live folders"
+    ),
+    "backup_v2.folder_backup_verify": (
+        "does NOT reach the sweep (mode 'verify' never runs the restore): it reads a backup and compares it with its "
+        "manifest. It writes and removes nothing"
+    ),
+}
+
+
+def _routes_naming(entry_points: frozenset[str]) -> dict[str, tuple[str, str]]:
+    """``{module.handler: (METHOD, path)}`` for every non-GET route in ``src/api`` whose handler names one of
+    ``entry_points`` (a call, an import or a reference anywhere in its body), whatever the route is called.
+
+    Stated limit: a handler that reaches an entry point only through a helper function is not seen."""
+    found: dict[str, tuple[str, str]] = {}
+    for path in sorted(_API.rglob("*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        module = path.stem if path.parent == _API else f"{path.parent.name}.{path.stem}"
+        for fn in ast.walk(tree):
+            if not isinstance(fn, ast.FunctionDef | ast.AsyncFunctionDef):
+                continue
+            named = {n.id for n in ast.walk(fn) if isinstance(n, ast.Name)}
+            named |= {n.attr for n in ast.walk(fn) if isinstance(n, ast.Attribute)}
+            named |= {a.name for n in ast.walk(fn) if isinstance(n, ast.ImportFrom) for a in n.names}
+            if not named & entry_points:
+                continue
+            for dec in fn.decorator_list:
+                if not (
+                    isinstance(dec, ast.Call)
+                    and isinstance(dec.func, ast.Attribute)
+                    and dec.func.attr in {"post", "put", "patch", "delete", "api_route"}
+                    and isinstance(dec.func.value, ast.Name)
+                    and dec.func.value.id in {"router", "app"}
+                ):
+                    continue
+                if dec.func.attr == "api_route":
+                    listed = next((k.value for k in dec.keywords if k.arg == "methods"), None)
+                    names = {str(getattr(e, "value", "")).upper() for e in getattr(listed, "elts", [])}
+                    if not names - {"GET", "HEAD", "OPTIONS"}:
+                        continue
+                route = dec.args[0].value if dec.args and isinstance(dec.args[0], ast.Constant) else "?"
+                found[f"{module}.{fn.name}"] = (dec.func.attr.upper(), str(route))
+    return found
+
+
+def test_every_route_that_can_start_a_restore_says_what_it_can_remove() -> None:
+    naming = _routes_naming(_RESTORE_ENTRY_POINTS)
+    by_verb = _destructive_routes()
+    # the finder still finds: the routes the verb finder also sees, which are classified by the tables above
+    for known in ("backup_v2.folder_backup_restore", "backup_v2.import_queue_stop", "jobs.cancel_job"):
+        assert known in naming and known in by_verb, f"{known}: the restore-reach finder has stopped finding routes"
+    assert by_verb["backup_v2.folder_backup_restore"][2] or _EXEMPT["backup_v2.folder_backup_restore"] == _ADDITIVE_OWN_TEMPS
+    unseen_by_verb = {n: v for n, v in naming.items() if n not in by_verb}
+    unlisted = sorted(set(unseen_by_verb) - set(_REACHES_RESTORE))
+    assert not unlisted, (
+        "routes that name a restore entry point, carry no verb the guard reads and are not in _REACHES_RESTORE "
+        "(read what they reach, then list them with what they can remove): "
+        + ", ".join(f"{n} [{unseen_by_verb[n][0]} {unseen_by_verb[n][1]}]" for n in unlisted)
+    )
+    dead = sorted(set(_REACHES_RESTORE) - set(unseen_by_verb))
+    assert not dead, f"_REACHES_RESTORE lists routes that are gone, renamed, or now seen by the verb finder: {dead}"
+    assert unseen_by_verb["backup_v2.import_queue_start"] == ("POST", "/import-queue/start")
+    for name, what in _REACHES_RESTORE.items():
+        assert "stored row" in what or "removes nothing" in what, f"{name}: say whether a stored row can be removed"
+        assert ("REACHES THE SWEEP" in what) != ("does NOT reach the sweep" in what), f"{name}: say whether it reaches the sweep"
+
+
+def _function_source(path: Path, name: str) -> str:
+    src = path.read_text(encoding="utf-8")
+    (fn,) = [n for n in ast.walk(ast.parse(src)) if isinstance(n, ast.FunctionDef) and n.name == name]
+    return ast.get_source_segment(src, fn) or ""
+
+
+def test_the_chain_from_the_queue_to_the_sweep_is_the_one_the_table_describes() -> None:
+    """What ``_REACHES_RESTORE`` says, read from the source: the day a link of this chain moves, the table is read again."""
+    backup = _ROOT / "src" / "backup"
+    blobs = _function_source(backup / "import_queue.py", "_run_blobs")
+    assert "get_folder_manager()" in blobs and 'mode="restore"' in blobs
+    assert "restore_folder_backup(" in _function_source(backup / "folder_backup.py", "_run_restore")
+    assert "_sweep_leftover_temps(" in _function_source(backup / "folder_backup.py", "restore_folder_backup")
+    # the resume starts the SAME mode again (a paused restore is a restore)
+    assert "self.start(dest, cats, mode=mode)" in _function_source(backup / "folder_backup.py", "resume")
+    # the sweep's removal is one call, by name relative to the folder's handle; the other modes never call the restore
+    assert _function_source(backup / "folder_backup.py", "_sweep_folder_by_handle").count("os.unlink(name, dir_fd=fd)") == 1
+    for other in ("_run_backup", "_run_verify"):
+        assert "restore_folder_backup(" not in _function_source(backup / "folder_backup.py", other)
 
 
 def test_every_orm_cascade_that_deletes_children_is_accounted_for() -> None:
