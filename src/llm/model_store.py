@@ -30,19 +30,24 @@ already set in the environment, that value is used untouched. Someone who has pu
 their weights on a second drive did so deliberately, and silently relocating several
 GB because an app preferred its own folder is not a default, it is a surprise.
 
-MIGRATION IS A COPY, NOT A MOVE, UNTIL IT IS VERIFIED. Ollama's store is
-content-addressed (``blobs/sha256-<hex>``), so "never overwrite a differing file" is
-automatic -- same name means identical content -- and a copy that is interrupted
-leaves the source intact. Deleting the source is a separate, explicit step, and it
-only runs over blobs that were confirmed present at the destination.
+MIGRATION IS A COPY, NOT A MOVE, UNTIL IT IS VERIFIED. Nothing at the destination is
+ever overwritten (a name that is taken is left as it is; a name alone proves nothing
+about the bytes behind it), and a copy that is interrupted leaves the source intact.
+Deleting the source is a separate, explicit step, and it only removes an original
+whose copy was read again and matches (:func:`migrate_ollama_store`).
 """
 
 from __future__ import annotations
 
+import contextlib
+import errno
+import hashlib
 import logging
 import os
-import shutil
+import re
+import stat
 from pathlib import Path
+from typing import Any, cast
 
 from src.monitoring.secret_scrub import HELD_ENV_VARS, log_failure, record_text
 from src.paths import data_dir
@@ -527,6 +532,302 @@ def prepare_ollama_pull() -> dict:
     return out
 
 
+class _Tally:
+    """The sha256 of the bytes a copy wrote, and how many there were (what the placed file is read again against)."""
+
+    def __init__(self) -> None:
+        self._h = hashlib.sha256()
+        self.size = 0
+
+    def update(self, chunk: bytes) -> None:
+        self._h.update(chunk)
+        self.size += len(chunk)
+
+    def hexdigest(self) -> str:
+        return self._h.hexdigest()
+
+
+def _original_digest(path: Path) -> _Tally:
+    """Read an original in full: its sha256 and size."""
+    tally = _Tally()
+    with open(path, "rb") as f:
+        while chunk := f.read(1 << 20):
+            tally.update(chunk)
+    return tally
+
+
+#: Why a move stopped or refused (the ``why`` of its result): fixed words, never a sentence and never shown as one.
+MOVE_REFUSED_WHY: tuple[str, ...] = (
+    "same-file",  # the two stores, their blobs or manifests folders, or one file, are the SAME on both sides: not a copy
+    "not-verified",  # a file placed or already there does not read back as its original's bytes
+    "manifest-differs",  # the destination has its own, different manifest under that name: never overwritten
+    "changed-before-removal",  # a copy or its original was gone or was not the file that was read, before a removal
+    "no-temp-name",  # no free temporary name beside the file
+    "manifest-unread",  # the source holds a manifest the listing did not return: what it names is not known, no removal
+    "nested",  # one store lies inside the other's blobs or manifests folder
+    "blob-not-copied",  # a file a manifest lists is not a plain file at the source, or has no blob name: no removal
+    "same-file-unknown",  # whether the two stores are one place could not be tested (no file can be made in the source)
+    "not-removed",  # the system refused to remove an original that was to be removed
+)
+
+#: What identifies the file that was read and matched: device, inode, size, modification time and change time (ns).
+#: The change time cannot be set back by a program, so a file rewritten or swapped and then dated back still differs
+#: (on POSIX; on Windows this field is the creation time).
+_Seen = tuple[int, int, int, int, int]
+#: A confirmed pair: what the copy was, and what its original was, when they were read and matched.
+_Pair = tuple[_Seen, _Seen]
+
+
+def _seen(path: Path, *, through_links: bool = False) -> _Seen:
+    """The file at ``path`` itself (a link is not followed), or, for an original (``through_links``), the file its
+    name leads to: the one whose bytes were read."""
+    st = os.stat(path) if through_links else os.lstat(path)
+    return (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
+
+
+def _one_file(a: Path, b: Path) -> bool:
+    """Whether the two names reach ONE file (links followed: device and inode). Such a pair is not an original and
+    its copy, whatever the bytes say, and removing one name can remove the only copy."""
+    sa, sb = os.stat(a), os.stat(b)
+    if not sa.st_ino and not sb.st_ino:
+        return False  # no inode numbers here: nothing is concluded from them (the folders were tested by _second_view)
+    return (sa.st_dev, sa.st_ino) == (sb.st_dev, sb.st_ino)
+
+
+def _same_place(a: Path, b: Path) -> bool:
+    """Whether two folder names are one folder: the same path once links are resolved, or the same folder to the
+    system (a bind mount, an alias). A name that does not exist yet is compared by its resolved path. Where the system
+    gives both the inode number 0, device and inode say nothing: only the resolved paths are compared here, and
+    :func:`_second_view` tests the folders themselves."""
+    try:
+        sa, sb = os.stat(a), os.stat(b)
+        if (sa.st_ino or sb.st_ino) and (sa.st_dev, sa.st_ino) == (sb.st_dev, sb.st_ino):
+            return True
+    except OSError:
+        pass
+    try:
+        return a.resolve() == b.resolve()
+    except (OSError, RuntimeError):
+        return False
+
+
+def _inside(inner: Path, outer: Path) -> bool:
+    """Whether ``inner`` is ``outer`` or lies below it, links resolved."""
+    try:
+        a, b = inner.resolve(), outer.resolve()
+    except (OSError, RuntimeError):
+        return False
+    return a == b or b in a.parents
+
+
+#: The one name form of the file :func:`_seen_from` makes: what a kill between its making and its removal leaves.
+_CANARY_NAME = re.compile(r"oo-move-check\.[0-9a-f]{8}\.oopart")
+#: A blob named by the sha256 of its bytes, as Ollama names them.
+_SHA256_NAME = re.compile(r"sha256-([0-9a-fA-F]{64})")
+
+
+def _own_test_file(path: str) -> bool:
+    """Whether ``path`` is a leftover of :func:`_seen_from`: exactly its name form, a plain file (no link), and empty.
+    Empty matters: the test file is never written to, and a manifest is never empty, so a model whose tag happens to
+    have this name form is not passed over (it counts as a manifest the listing did not return)."""
+    try:
+        if _CANARY_NAME.fullmatch(os.path.basename(path)) is None:
+            return False
+        st = os.lstat(path)
+        return stat.S_ISREG(st.st_mode) and st.st_size == 0
+    except OSError:
+        return False
+
+
+def _linked_folder_under(root: Path) -> bool:
+    """Whether any folder below ``root`` (not ``root`` itself) is a link or a junction: part of that tree is then
+    another place, which may be the other store."""
+    junction = getattr(os.path, "isjunction", None)
+    for folder, dirs, _files in os.walk(root):
+        for d in dirs:
+            p = os.path.join(folder, d)
+            if os.path.islink(p) or (junction is not None and junction(p)):
+                return True
+    return False
+
+
+def _listing_state(src: Path, models: list) -> dict:
+    """What a listing of the source says, to compare two of them: per manifest, the file it is (device, inode, size,
+    times; None when it cannot be looked at), the blob names it lists, and how many entries gave none."""
+    state: dict = {}
+    for m in models:
+        try:
+            seen: _Seen | None = _seen(src / _MANIFESTS / m.manifest_rel, through_links=True)
+        except OSError:
+            seen = None
+        state[m.manifest_rel] = (seen, tuple(m.blobs), m.unmapped)
+    return state
+
+
+def _named_by_its_bytes(placed: Path) -> bool:
+    """Whether ``placed`` is a plain file (no link) named ``sha256-<hex>`` whose bytes, read in full, have that
+    sha256. Used ONLY for a destination blob whose original is no longer at the source: there is nothing else to
+    read it against. Any other name form, a file that cannot be read, other bytes: no."""
+    fit = _SHA256_NAME.fullmatch(placed.name)
+    if fit is None:
+        return False
+    try:
+        if not stat.S_ISREG(os.lstat(placed).st_mode):
+            return False
+        return _original_digest(placed).hexdigest() == fit.group(1).lower()
+    except OSError:
+        return False
+
+
+def _seen_from(fb: Any, made_in: Path, looked_in: Path) -> bool | None:
+    """Make one new, empty, uniquely named file in ``made_in`` and say whether that name shows in ``looked_in``: True
+    means the two folders are one place. None when the file could not be made. The file has the app's own temporary
+    name form (``oo-move-check.<8 hex>.oopart``), is created only where nothing has that name, and is removed again
+    here: the only file this check ever removes is the one it made."""
+    canary = fb._temp_for(made_in / "oo-move-check")
+    try:
+        fd = os.open(canary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600)
+    except OSError:
+        return None
+    try:
+        os.close(fd)
+        return bool(os.path.lexists(looked_in / canary.name))
+    finally:
+        with contextlib.suppress(OSError):  # one that stays is a leftover temporary file under a name the rules know
+            os.unlink(canary)
+
+
+def _second_view(fb: Any, src_dir: Path, dst_dir: Path) -> str:
+    """Whether ``dst_dir`` is ``src_dir`` seen a second time (another mount of it, a share, a layered folder: the
+    device numbers differ there, so device and inode do not tell). ``"same-file"``: a file made in one shows in the
+    other. ``"same-file-unknown"``: no file could be made in the source, so it could not be tested. ``""``: two places.
+    A source folder that is not there has nothing to remove and is two places. A file that cannot be made in the
+    destination raises, as a copy into it would."""
+    if not src_dir.is_dir():
+        return ""
+    there = _seen_from(fb, dst_dir, src_dir)
+    if there is None:
+        raise OSError(errno.EACCES, "no file can be made in the destination folder")
+    if there:
+        return "same-file"
+    back = _seen_from(fb, src_dir, dst_dir)
+    if back is None:
+        return "same-file-unknown"
+    return "same-file" if back else ""
+
+
+def _manifests_not_listed(src: Path, models: list) -> int:
+    """How many entries under the source's manifests folder the listing did NOT return as a model: a manifest that
+    could not be read or parsed, a link to a folder, a pipe, a temporary file, a folder that could not be listed. What
+    such a manifest names is not known, so a blob it shares with a listed model must not be removed. A FILE whose name
+    starts with a dot or ends with ``~`` is passed over: no model tag has such a name (a file manager's or an editor's
+    own file). A folder with such a name is walked and counted like any other. A plain file with exactly the name
+    form of this module's own test file (:data:`_CANARY_NAME`; a kill leaves one) is passed over too, and never
+    removed."""
+    root = src / _MANIFESTS
+    listed = {os.path.normpath(root / m.manifest_rel) for m in models}
+    unlistable: list[OSError] = []
+    count = 0
+    for folder, dirs, files in os.walk(root, onerror=unlistable.append):
+        count += sum(1 for d in dirs if os.path.islink(os.path.join(folder, d)))
+        count += sum(
+            1
+            for f in files
+            if os.path.normpath(os.path.join(folder, f)) not in listed
+            and not (f.startswith(".") or f.endswith("~") or _own_test_file(os.path.join(folder, f)))
+        )
+    return count + len(unlistable)
+
+
+def _already_there(fb: Any, original: Path, placed: Path) -> tuple[_Pair | None, str]:
+    """A file already at the destination name, read in full on both sides. ``((the copy, the original) as seen, "")``
+    when it holds the original's bytes and is another file than the original, and neither changed while it was read;
+    ``(None, why)`` otherwise. Nothing is written or removed."""
+    try:
+        if _one_file(original, placed):
+            return None, "same-file"
+        before = _seen(placed)
+        was = _seen(original, through_links=True)
+        want = _original_digest(original)
+        status, _why = fb._read_back(placed, want.hexdigest(), want.size)
+        if status == "verified" and _seen(placed) == before and _seen(original, through_links=True) == was:
+            return (before, was), ""
+    except OSError:
+        pass
+    return None, "not-verified"
+
+
+def _copy_verified(fb: Any, original: Path, placed: Path) -> tuple[str, _Pair | None, int]:
+    """Copy ``original`` to ``placed`` the way a restore copies (rows 735, 740a): through its own
+    ``<name>.<8 hex>.oopart`` written with the time of the copy, placed only where nothing is at the live name, then
+    read again from that name. ``("copied", (the copy, the original) as seen, bytes)``; ``("present", None, 0)`` when the name was taken (nothing
+    overwritten); ``("not-verified" | "same-file", None, 0)`` when the placed file is not the bytes written. A failure
+    of the copy itself is raised as the copy raised it."""
+    was = os.stat(original)
+    was_seen = _seen(original, through_links=True)
+    tally = _Tally()
+    try:
+        fb._atomic_copy(original, placed, digest=cast(Any, tally), no_replace=True)
+    except fb.AlreadyPresent:
+        return "present", None, 0
+    try:
+        before = _seen(placed)
+        status, _why = fb._read_back(placed, tally.hexdigest(), tally.size)
+        if status != "verified" or _seen(placed) != before:
+            return "not-verified", None, 0
+        if _one_file(original, placed):
+            return "same-file", None, 0
+        if _seen(original, through_links=True) != was_seen:
+            return "not-verified", None, 0  # the original changed while it was read: what was copied is not it
+    except OSError:
+        return "not-verified", None, 0
+    _stamp_like_original(placed, was)
+    try:
+        after = _seen(placed)  # read AFTER the times were put on it: this is what the last look compares
+    except OSError:
+        return "not-verified", None, 0
+    if after[:3] != before[:3]:
+        return "not-verified", None, 0
+    return "copied", (after, was_seen), tally.size
+
+
+def _still_the_copy(original: Path, placed: Path, seen: _Seen, was: _Seen) -> bool:
+    """Before an original is removed: its copy is still the file that was read and matched (same device, inode, size
+    and times), the original is still the file that was read (the same five values), and the two are not one file."""
+    try:
+        return (
+            _seen(placed) == seen
+            and _seen(original, through_links=True) == was
+            and not _one_file(original, placed)
+        )
+    except OSError:
+        return False
+
+
+def _stamp_like_original(dst: Path, original: os.stat_result) -> None:
+    """Give the placed blob its original's permission bits and times (what ``copy2`` gave it), on the FINAL file only
+    (row 740a): the temporary file is written with the time of the copy, so the rules that judge a leftover by its age
+    never see a running copy as old. The file is reached without following a link, and it is left as written when it
+    still has a second name (a temporary name the placement could not remove would be dated back with it)."""
+    from src.backup.regular_file import open_regular_fd
+
+    times = (original.st_atime_ns, original.st_mtime_ns)
+    mode = stat.S_IMODE(original.st_mode)
+    by_handle = os.utime in os.supports_fd and hasattr(os, "fchmod")
+    fd = open_regular_fd(dst)
+    try:
+        if os.fstat(fd).st_nlink != 1:
+            return
+        if by_handle:
+            os.fchmod(fd, mode)
+            os.utime(fd, ns=times)
+    finally:
+        os.close(fd)
+    if not by_handle:  # no handle form here (Windows): by name, after the look above
+        os.chmod(dst, mode)
+        os.utime(dst, ns=times)
+
+
 def migrate_ollama_store(
     source: Path | None = None,
     dest: Path | None = None,
@@ -535,15 +836,52 @@ def migrate_ollama_store(
 ) -> dict:
     """Copy an existing Ollama store into the app folder.
 
-    Content-addressed, so this is safe by construction: a blob's filename IS its
-    sha256, meaning a name collision is proof the contents match, and skipping an
-    existing file can never lose data. Manifests are small JSON and are overwritten,
-    which is also safe -- a manifest names the same blobs either way.
+    NOTHING AT THE DESTINATION IS EVER OVERWRITTEN. A blob whose name is taken is
+    skipped; a manifest whose name is taken is compared: the same bytes is "already
+    there", other bytes means the two stores disagree about that model, which is then
+    not copied (``why`` ``manifest-differs``, ``ok`` false) and nothing is removed.
 
-    ``delete_source`` removes ONLY the files this call confirmed present at the
-    destination, and only after the whole copy succeeded. A partial copy therefore
-    leaves the source completely intact; that is deliberate, because "move" on a
-    multi-GB store interrupted halfway is how an operator loses both copies.
+    EVERY FILE IS COPIED THE WAY A RESTORE COPIES (rows 735, 740a): through its own
+    temporary file ``<name>.<8 hex>.oopart`` (``folder_backup._atomic_copy``), placed
+    only where nothing is at the live name, and counted as copied only after it is
+    read again from that name and matches the bytes written (``_read_back``). The
+    original's times and permission bits are put on the final file after that, never
+    on the temporary file. A file that does not read back the same stops the run
+    (``not_verified``, ``ok`` false); the placed file is left where it is.
+
+    THE SAME FILE ON BOTH SIDES IS NOT A COPY. Two stores, blobs folders or manifests
+    folders that are one folder (a link, a mount, a second name) are refused before
+    anything is copied, and a single file reached under both names is never counted
+    as verified: removing "the original" there would remove the only copy. Device and
+    inode do not show a second view of one folder through another file system, so
+    before any copy a new, empty, uniquely named file is made in each destination
+    folder and must not show in the source folder, and the reverse (``_second_view``;
+    the file is removed again). Showing either way: refused, ``same-file``. No file
+    can be made in the source: copying goes on, nothing is removed
+    (``same-file-unknown``). The same test is made in every folder that holds a
+    manifest, and a folder below either manifests folder that is a link is refused.
+
+    ``delete_source`` removes ONLY originals whose copy this call read again and found
+    identical -- copied now, or already there and then read in full on both sides
+    before anything is removed -- and only after the whole copy succeeded with no
+    refusal. No removal at all when the source holds a manifest the listing did not
+    return (unreadable, not parsed, not a plain file: ``manifest-unread``), because the
+    blobs it names are not known; nor when a file some manifest lists is not a plain
+    file of its own at the source (a link, another name form, nothing) or a listed
+    entry gives no blob name (``blob-not-copied``): that model is not whole at the
+    destination, and its manifest must stay where its files are. An original that is
+    a link is never removed. A listed file with nothing at its source name counts only
+    when the destination file under that name is the bytes its ``sha256-<hex>`` name
+    says. The source is listed again just before the first removal: any difference
+    from the first listing, and nothing is removed. Every copy AND its original are looked at again, all
+    of them before the first removal and each once more just before its own: gone, or
+    no longer the file that was read, and the removal stops there. A model's blobs go first and
+    its manifest last, and only once none of its blobs is left, so a stop part-way
+    never leaves an original blob that no manifest lists (a blob two models share goes
+    with the first of them). An original the system refuses to remove stays, is not
+    counted, and the run is not ok (``not-removed``). A partial copy leaves the source completely intact; that
+    is deliberate, because "move" on a multi-GB store interrupted halfway is how an
+    operator loses both copies.
 
     Never raises for an ordinary problem: an unreadable source (the protected
     systemd store) comes back as a refusal with a reason.
@@ -582,6 +920,7 @@ def migrate_ollama_store(
             "skipped": 0,
             "bytes": 0,
             "removed": 0,
+            "not_verified": 0,
             "ok": True,
             "sources": [],
             "models": [],
@@ -589,9 +928,11 @@ def migrate_ollama_store(
         for s in sources:
             one = migrate_ollama_store(s, dst, delete_source=delete_source)
             merged["sources"].append({"source": str(s), **one})
-            for k in ("copied", "skipped", "bytes", "removed"):
+            for k in ("copied", "skipped", "bytes", "removed", "not_verified"):
                 merged[k] += one.get(k, 0)
             merged["models"].extend(one.get("models") or [])
+            if one.get("why") and "why" not in merged:
+                merged["why"] = one["why"]  # the first refusal word, by store order (never a sentence)
             if not one.get("ok"):
                 # One unreadable store (the protected service dir) must not discard the
                 # copies that DID succeed, nor be reported as a clean run.
@@ -608,9 +949,10 @@ def migrate_ollama_store(
         "skipped": 0,
         "bytes": 0,
         "removed": 0,
+        "not_verified": 0,
         "ok": False,
     }
-    if str(src) == str(dst):
+    if str(src) == str(dst) or _same_place(src, dst):
         out["reason"] = "the source and the destination are the same folder — nothing to do"
         out["ok"] = True
         return out
@@ -625,45 +967,225 @@ def migrate_ollama_store(
             "readable only with its own permissions — this app never elevates."
         )
         return out
+    worked_from = _listing_state(src, models)  # compared with a second listing just before the first removal
 
-    copied_files: list[Path] = []
+    if _same_place(src / _BLOBS, dst / _BLOBS) or _same_place(src / _MANIFESTS, dst / _MANIFESTS):
+        out["why"] = "same-file"  # one folder under two names: every "copy" would be its own original
+        return out
+    if (
+        _inside(dst, src / _MANIFESTS)
+        or _inside(dst, src / _BLOBS)
+        or _inside(src, dst / _MANIFESTS)
+        or _inside(src, dst / _BLOBS)
+    ):
+        out["why"] = "nested"  # one store inside the other's own folders: its files would be listed or walked as the other's
+        return out
+
+    from src.backup import folder_backup as fb
+
+    #: original -> (its copy, what the copy was, what the original was, when they were read and matched): the ONLY
+    #: originals that may be removed
+    confirmed: dict[Path, tuple[Path, _Seen, _Seen]] = {}
+    present: dict[Path, Path] = {}  # blob originals whose destination name was already taken: {original: destination}
+    plan: list[tuple[Path, list[Path]]] = []  # per model copied: its manifest original, then its blob originals
+    differs = ""  # why a model was left out (its manifest name is taken by other bytes, or by the original itself)
+    #: A file some manifest lists that is not a plain file of its own at the source (a link, a missing file, another
+    #: name form), or a listed entry with no blob name: that model is not whole at the destination. No removal.
+    not_copied = 0
+    unknown = False  # the two-places test could not be made: no removal
+    #: destination blobs whose original is no longer at the source: each is read against its own name before a removal
+    absent: dict[Path, None] = {}
     try:
         (dst / _BLOBS).mkdir(parents=True, exist_ok=True)
         (dst / _MANIFESTS).mkdir(parents=True, exist_ok=True)
+        # Before any copy, and before any file "already there" is believed: are the two stores one place under two
+        # views? A file made on one side must not show on the other, both ways, in both folders.
+        for sub in (_BLOBS, _MANIFESTS):
+            view = _second_view(fb, src / sub, dst / sub)
+            if view == "same-file":
+                out["why"] = view
+                return out
+            unknown = unknown or bool(view)
+        # A folder below either manifests folder that is a link is another place, perhaps the other store: refused.
+        if _linked_folder_under(src / _MANIFESTS) or _linked_folder_under(dst / _MANIFESTS):
+            out["why"] = "same-file"
+            return out
+        # The same test in every folder that holds a manifest (a second view may cover a subfolder only), all of
+        # them before the first copy.
+        tested: set[Path] = {src / _MANIFESTS}
+        for entry in models:
+            folder = (src / _MANIFESTS / entry.manifest_rel).parent
+            if folder in tested:
+                continue
+            tested.add(folder)
+            there = (dst / _MANIFESTS / entry.manifest_rel).parent
+            there.mkdir(parents=True, exist_ok=True)
+            view = _second_view(fb, folder, there)
+            if view == "same-file":
+                out["why"] = view
+                return out
+            unknown = unknown or bool(view)
         for entry in models:
             mf_src = src / _MANIFESTS / entry.manifest_rel
             mf_dst = dst / _MANIFESTS / entry.manifest_rel
             mf_dst.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(mf_src, mf_dst)
-            copied_files.append(mf_src)
+            not_copied += entry.unmapped + (1 if os.path.islink(mf_src) else 0)
+            how = "present"
+            if not os.path.lexists(mf_dst):
+                how, pair, _n = _copy_verified(fb, mf_src, mf_dst)
+                if how == "copied" and pair is not None:
+                    confirmed[mf_src] = (mf_dst, *pair)
+                elif how != "present":
+                    out["not_verified"] += 1
+                    out["why"] = how
+                    return out
+            if how == "present":
+                # A manifest is there under that name (or took it during the copy): never overwritten. The same
+                # bytes: already there. Other bytes: the two stores disagree about this model, which is left out.
+                pair, why = _already_there(fb, mf_src, mf_dst)
+                if pair is None:
+                    out["not_verified"] += 1
+                    differs = differs or ("same-file" if why == "same-file" else "manifest-differs")
+                    continue
+                confirmed[mf_src] = (mf_dst, *pair)
+            blobs: list[Path] = []
+            plan.append((mf_src, blobs))
             for blob in entry.blobs:
                 b_src = src / _BLOBS / blob
                 b_dst = dst / _BLOBS / blob
+                # Not a plain file of its own at the source: a link (its bytes are still copied, below), another kind
+                # of entry, or nothing. Nothing at the name, and a plain file under that name at the destination (what
+                # an earlier removal that stopped part-way leaves): that file is read against the sha256 in its own
+                # name before any removal. Everything else is not copied.
+                if os.path.islink(b_src) or not b_src.is_file():
+                    if not os.path.lexists(b_src) and not os.path.islink(b_dst) and b_dst.is_file():
+                        absent[b_dst] = None
+                    else:
+                        not_copied += 1
                 if not b_src.is_file():
                     continue
-                if b_dst.is_file():
-                    # Same sha256 name means same bytes. Skipping is correct, and
-                    # re-copying would be several GB of pointless I/O.
-                    out["skipped"] += 1
-                    copied_files.append(b_src)
+                blobs.append(b_src)
+                if b_src in confirmed:
+                    out["skipped"] += 1  # copied a moment ago for another model
                     continue
-                tmp = b_dst.with_suffix(b_dst.suffix + ".oopart")
-                shutil.copy2(b_src, tmp)
-                tmp.replace(b_dst)  # atomic: a killed copy never leaves a short blob
+                if b_dst.is_file():
+                    # Already there: never overwritten, and not read here (several GB). Its original is
+                    # removed only after both are read and match (below, when a removal was asked for).
+                    out["skipped"] += 1
+                    present.setdefault(b_src, b_dst)
+                    continue
+                how, pair, size = _copy_verified(fb, b_src, b_dst)
+                if how == "present":
+                    # Something took the name during the copy: left as it is, treated like any blob already there.
+                    out["skipped"] += 1
+                    present.setdefault(b_src, b_dst)
+                    continue
+                if how != "copied" or pair is None:
+                    out["not_verified"] += 1  # placed, and not the bytes written: nothing is removed anywhere
+                    out["why"] = how
+                    return out
                 out["copied"] += 1
-                out["bytes"] += b_dst.stat().st_size
-                copied_files.append(b_src)
+                out["bytes"] += size
+                confirmed[b_src] = (b_dst, *pair)
+    except fb.TempNameTaken:
+        out["why"] = "no-temp-name"
+        return out  # nothing placed under that name, nothing removed
     except (OSError, PermissionError) as exc:
         out["reason"] = f"copy failed: {record_text(exc)}"
         return out
 
+    if differs:
+        out["why"] = differs
+        return out  # the two stores disagree: nothing is removed, whatever was asked
+
+    if delete_source and _manifests_not_listed(src, models):
+        out["why"] = "manifest-unread"  # what such a manifest names is not known: no removal for this store
+        return out
+    if delete_source and not_copied:
+        out["why"] = "blob-not-copied"  # a model is not whole at the destination: no removal for this store
+        return out
+    if delete_source and unknown:
+        out["why"] = "same-file-unknown"  # one place or two could not be tested: no removal for this store
+        return out
+
+    if delete_source and not all(_named_by_its_bytes(b_dst) for b_dst in absent):
+        out["why"] = "blob-not-copied"  # its original is gone and it is not the bytes its name says
+        return out
+
+    if delete_source:
+        # Before ANY removal: every blob that was already there is read in full, original and copy, and must match
+        # and must not be the original itself under a second name.
+        for b_src, b_dst in present.items():
+            if b_src in confirmed:
+                continue
+            pair, why = _already_there(fb, b_src, b_dst)
+            if pair is None:
+                out["not_verified"] += 1
+                out["why"] = why
+                return out
+            confirmed[b_src] = (b_dst, *pair)
+
     out["ok"] = True
     out["models"] = [m.ref for m in models]
     if delete_source:
-        for f in copied_files:
+        # Before the FIRST removal, every file that is to be removed is looked at, copy and original: one that is no
+        # longer what was read, and nothing is removed at all (fewer half-done removals).
+        for mf_src, blobs in plan:
+            for f in (*blobs, mf_src):
+                if f in confirmed and os.path.lexists(f) and not _still_the_copy(f, *confirmed[f]):
+                    out["not_verified"] += 1
+                    out["why"] = "changed-before-removal"
+                    out["ok"] = False
+                    return out
+
+        # Immediately before the first removal the source is listed again: a manifest that appeared, went, changed
+        # or lists other files since this call's own listing, or one the listing does not return, and nothing is
+        # removed (the reads above can take long; another program may have finished a model meanwhile).
+        try:
+            again = list_models(src)
+            same = not _manifests_not_listed(src, again) and _listing_state(src, again) == worked_from
+        except OSError:
+            same = False
+        if not same:
+            out["not_verified"] += 1
+            out["why"] = "changed-before-removal"
+            out["ok"] = False
+            return out
+
+        refused = 0  # originals the system would not remove
+
+        def _remove(original: Path) -> bool | None:
+            """True removed, False left (not confirmed, or the system refused), None: its copy is no longer the file
+            that was read, and the whole removal stops."""
+            nonlocal refused
+            if original not in confirmed:
+                return False
+            if not _still_the_copy(original, *confirmed[original]):
+                return None  # looked at again just before its own removal
             try:
-                f.unlink()
-                out["removed"] += 1
-            except OSError:  # noqa: PERF203 - a file we cannot remove is reported, not fatal
-                continue
+                original.unlink()
+            except OSError:  # a file we cannot remove stays, is not counted, and the run is not ok (below)
+                refused += 1
+                return False
+            out["removed"] += 1
+            return True
+
+        # THE ONLY REMOVAL. A model's blobs first, its manifest last and only when none of its blobs is left: a stop
+        # part-way never leaves an original blob that no manifest lists. A blob two models share goes with the first.
+        for mf_src, blobs in plan:
+            stopped = False
+            for b in blobs:
+                if os.path.lexists(b) and _remove(b) is None:
+                    stopped = True
+                    break  # nothing further is removed
+            if not stopped and not any(os.path.lexists(b) for b in blobs):
+                stopped = _remove(mf_src) is None
+            if stopped:
+                out["not_verified"] += 1
+                out["why"] = "changed-before-removal"
+                out["ok"] = False
+                return out
+        if refused:
+            out["why"] = "not-removed"  # ``removed`` counts only what was removed
+            out["ok"] = False
     return out

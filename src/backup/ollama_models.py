@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -220,22 +221,39 @@ class ModelEntry:
     manifest_rel: str              # POSIX path under manifests/
     blobs: list[str] = field(default_factory=list)   # blob filenames (sha256-...)
     bytes: int = 0
+    #: How many blob entries of the manifest (its config, a layer) gave no blob name: no digest, or one this module
+    #: does not map. Such a model's files are not all known. Not part of ``to_dict``.
+    unmapped: int = 0
 
     def to_dict(self) -> dict:
         return {"ref": self.ref, "manifest_rel": self.manifest_rel, "blobs": self.blobs, "bytes": self.bytes}
 
 
+#: The name the app's copies give a file while it is being placed: ``<name>.<8 lower hex>.oopart`` (the form of
+#: ``folder_backup._temp_for``). The plain ``<name>.oopart`` is NOT taken here: a model tag may end that way.
+_PER_COPY_TEMP = re.compile(r"(?s).+\.[0-9a-f]{8}\.oopart")
+
+
+def _never_a_tag(name: str) -> bool:
+    """A file name under ``manifests/`` that is no model tag: a copy's per-copy temporary name, a name that starts
+    with a dot (a file manager's own file) or ends with ``~`` (an editor's backup)."""
+    return name.startswith(".") or name.endswith("~") or _PER_COPY_TEMP.fullmatch(name) is not None
+
+
 def list_models(store: Path) -> list[ModelEntry]:
     """Enumerate installed models by walking ``manifests/``; resolve each one's blobs
     + total size. Malformed/half-written manifests are skipped (best-effort, never
-    raises). Returns [] when the store has no manifests."""
+    raises). Returns [] when the store has no manifests. A file named like a copy's
+    per-copy temporary file (``<name>.<8 hex>.oopart``: a manifest that was being
+    placed), or whose name starts with a dot or ends with ``~``, is not a model and is
+    passed over (:func:`_never_a_tag`). A tag that ends in a plain ``.oopart`` is a model."""
     mroot = store / _MANIFESTS
     broot = store / _BLOBS
     out: list[ModelEntry] = []
     if not mroot.is_dir():
         return out
     try:
-        files = sorted(p for p in mroot.rglob("*") if p.is_file())
+        files = sorted(p for p in mroot.rglob("*") if p.is_file() and not _never_a_tag(p.name))
     except (OSError, PermissionError):
         # A protected store (e.g. the ollama-user-owned service dir): we can see the
         # directory but not its contents. Report nothing here; store_status() turns
@@ -249,22 +267,36 @@ def list_models(store: Path) -> list[ModelEntry]:
         rel_parts = mf.relative_to(mroot).parts
         # <host>/<ns>/<model>/<tag>  ->  host/ns/model:tag
         ref = "/".join(rel_parts[:-1]) + ":" + rel_parts[-1] if len(rel_parts) >= 2 else "/".join(rel_parts)
-        digests = []
+        # A manifest is a JSON object whose layers, when it has any, are a list: anything else is skipped like a
+        # manifest that does not parse (``[]`` used to raise here).
+        if not isinstance(data, dict):
+            continue
+        layers = data.get("layers") or []
+        if not isinstance(layers, list):
+            continue
+        digests: list = []
+        unmapped = 0
         cfg = data.get("config") or {}
-        if isinstance(cfg, dict) and cfg.get("digest"):
-            digests.append(cfg["digest"])
-        for layer in data.get("layers") or []:
+        if isinstance(cfg, dict):
+            if cfg.get("digest"):
+                digests.append(cfg["digest"])
+        else:
+            unmapped += 1
+        for layer in layers:
             if isinstance(layer, dict) and layer.get("digest"):
                 digests.append(layer["digest"])
+            else:
+                unmapped += 1
         blobs, total = [], 0
         for d in digests:
-            fn = _digest_to_blob(d)
+            fn = _digest_to_blob(d) if isinstance(d, str) else None
             if not fn:
+                unmapped += 1
                 continue
             if fn not in blobs:
                 blobs.append(fn)
                 bp = broot / fn
                 if bp.is_file():
                     total += bp.stat().st_size
-        out.append(ModelEntry(ref=ref, manifest_rel=mf.relative_to(mroot).as_posix(), blobs=blobs, bytes=total))
+        out.append(ModelEntry(ref=ref, manifest_rel=mf.relative_to(mroot).as_posix(), blobs=blobs, bytes=total, unmapped=unmapped))
     return out
