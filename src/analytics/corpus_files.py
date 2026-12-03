@@ -382,12 +382,21 @@ def segments_closed_with_files() -> bool:
     ``segment_open.segments_closed()``, AND either the last registry read found segments, or the registry could not be read
     and a segment file is present in the corpus folder. A store with no segment at all stays exact, as before.
 
-    The folder check runs only in that last case (registry unread): one directory listing, never memoised, since the
-    files it looks for are the ones a restore or an erase changes. A folder that cannot be listed counts as present."""
+    Docket row 721: before this process has read the registry once (the window before the first background open, a first
+    read that failed and was then forgotten by a close), nothing here knows whether segments are registered, so a segment
+    file present in the corpus folder decides alone.
+
+    The folder check runs only in those cases (registry unread, or never read): one directory listing, never memoised,
+    since the files it looks for are the ones a restore or an erase changes. A folder that cannot be listed counts as
+    present."""
     from src.database import segment_open as _segopen
     from src.database import segment_search as _segsearch
 
-    if _segsearch.active() is not None or not _segopen.segments_closed():
+    if _segsearch.active() is not None:
+        return False
+    if not _segopen._REGISTRY_EVER_READ:
+        return _segopen.segment_files_present()
+    if not _segopen.segments_closed():
         return False
     if _segopen._LAST_HAD_SEGMENTS:
         return True

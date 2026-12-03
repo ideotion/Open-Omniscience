@@ -25,6 +25,7 @@ def _fresh_caches(monkeypatch):
     # what the last registry read found is process state that ``close_all`` keeps; each test starts from "none"
     monkeypatch.setattr(segment_open, "_LAST_HAD_SEGMENTS", False)
     monkeypatch.setattr(segment_open, "_REGISTRY_UNREAD", False)
+    monkeypatch.setattr(segment_open, "_REGISTRY_EVER_READ", False)
     ins._read_cache.clear()
     ins._ids_memo_clear()
     yield
@@ -190,3 +191,70 @@ def test_an_explicit_set_whose_segment_set_opens_during_the_read_is_a_lower_boun
     _ids, _total, files = _f._resolve(session, ids=[main_id, *one, *two], capped=capped)
     assert files is None, "the read used no segment set"
     assert capped.get("segments_not_read", 0) >= 1
+
+
+# --- row 721: before this process has read the segment registry once ---------------------------------------------------
+
+
+@pytest.fixture()
+def unopened(session, shared):
+    """A store with one shared article and two segment files, in a process that has not read the registry yet: the files
+    are written and nothing here opens them (no ``start_background_open``)."""
+    from tests import test_segment_search as _s
+
+    _f._shared_article(session, 7, "Harbour report", "harbour figures")
+    _s._two_segments(shared)
+    assert any(segment_open.corpus_folder().glob("seg-*.db"))
+    assert not segment_open._REGISTRY_EVER_READ and segment_open.current_set() is None
+
+
+@pytest.mark.parametrize("name", _NAMES)
+def test_before_the_first_registry_read_every_route_says_lower_bound(unopened, session, name):
+    _says_lower_bound(_call(name, session, query="harbour"))
+
+
+def test_before_the_first_registry_read_a_store_without_segment_files_stays_exact_and_cached(session, shared):
+    _f._shared_article(session, 7, "Harbour report", "harbour figures")
+    assert not segment_open._REGISTRY_EVER_READ and not any(segment_open.corpus_folder().glob("seg-*.db"))
+    first = _sentiment(session)
+    _says_exact(first)
+    assert first["cached"] is False
+    assert _sentiment(session)["cached"] is True, "a store with no segment is cached as before"
+
+
+def test_after_a_registry_read_that_found_none_the_folder_is_not_listed(session, shared, data, monkeypatch):
+    import sqlite3
+
+    _f._shared_article(session, 7, "Harbour report", "harbour figures")
+    path = data / "open_omniscience.db"
+    assert segment_open.start_background_open(lambda: sqlite3.connect(path, check_same_thread=False)) is None
+    assert segment_open._REGISTRY_EVER_READ and not segment_open.segments_closed()
+
+    def listed() -> bool:
+        raise AssertionError("the registry was read and found none: the folder is not looked at")
+
+    monkeypatch.setattr(segment_open, "segment_files_present", listed)
+    _says_exact(_sentiment(session))
+
+
+def test_a_lower_bound_from_before_the_first_read_is_not_served_once_the_set_opens(unopened, session, data):
+    before = _sentiment(session)
+    assert before["total_exact"] is False and before["total_matched"] == 1
+    _f._open(data)
+    assert segment_open._REGISTRY_EVER_READ
+    opened = _sentiment(session)
+    assert opened["total_exact"] is True and opened["total_matched"] == 4 and opened["cached"] is False
+
+
+def test_a_lock_after_a_failed_first_read_still_says_lower_bound(unopened, session):
+    """The first registry read failed, then the set was closed (a lock): ``close_all`` forgets the failed read, and no read
+    here has yet said whether segments are registered, so the files in the folder still decide."""
+
+    def broken():
+        raise OSError("no registry")
+
+    assert segment_open.start_background_open(broken) is None
+    assert segment_open._REGISTRY_UNREAD and not segment_open._REGISTRY_EVER_READ
+    segment_open.close_all()
+    assert not segment_open._REGISTRY_UNREAD
+    _says_lower_bound(_sentiment(session))

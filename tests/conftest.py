@@ -382,6 +382,7 @@ def _segment_registry_read_reset():
     if segopen is not None:
         segopen._LAST_HAD_SEGMENTS = False
         segopen._REGISTRY_UNREAD = False
+        segopen._REGISTRY_EVER_READ = False  # row 721: as a process that has not read the registry yet
 
 
 @pytest.fixture(autouse=True)
