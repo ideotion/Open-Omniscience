@@ -1848,14 +1848,15 @@ def llm_model_store() -> dict:
 def llm_model_store_migrate(reclaim: bool = False) -> dict:
     """Copy every other Ollama model store into the app folder.
 
-    A COPY by default. Ollama's store is content-addressed, so a name collision proves
-    the contents match and skipping an existing blob can never lose data; the source is
-    left untouched, and removing it is a SEPARATE, explicit step. Local filesystem only
-    -- no network, so no egress gate applies.
+    A COPY by default. Nothing in the app folder is overwritten: a blob already there
+    is skipped, a manifest already there with other bytes leaves that model out (and
+    the run not ok); the source is left untouched, and removing it is a SEPARATE,
+    explicit step. Local filesystem only -- no network, so no egress gate applies.
 
     ``reclaim=True`` is that second step, and it is deliberately not the same button.
-    It removes ONLY the files this call confirmed present at the destination, and only
-    after the whole copy succeeded, so an interrupted run leaves the source completely
+    It removes ONLY originals whose copy this call read again and found identical (a
+    name alone proves nothing about the bytes), never a file that is the same file on
+    both sides, and only after the whole copy succeeded, so an interrupted run leaves the source completely
     intact -- "move" on a multi-GB store interrupted halfway is how an operator loses
     both copies. It exists because a copy alone does not answer the ask: the folder the
     operator wanted emptied is still full afterwards, and doing the deletion silently as
