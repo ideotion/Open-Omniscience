@@ -623,7 +623,7 @@ class _StoppedClock:
 
     def monotonic(self) -> float:
         self.reads += 1
-        return 1000.0 if self.stopped else self._real.monotonic()
+        return -1e9 if self.stopped else self._real.monotonic()  # far in the past: once the clock runs again the next look is due at once, also on a machine just started
 
     def __getattr__(self, name):
         return getattr(self._real, name)
