@@ -239,16 +239,18 @@ def test_a_partial_copy_leaves_the_source_completely_intact(app_dir, monkeypatch
     """"Move" on a multi-GB store, interrupted halfway, is how an operator loses both
     copies. The delete only runs after the whole copy succeeded."""
     src = _seed_store(app_dir / "legacy")
-    real = model_store.shutil.copy2
+    import src.backup.folder_backup as fb
+
+    real = fb._atomic_copy  # the blob copy since row 735 (it was shutil.copy2)
     calls = {"n": 0}
 
     def _flaky(a, b, *args, **kw):
         calls["n"] += 1
-        if calls["n"] > 2:
+        if calls["n"] > 1:
             raise OSError("disk full")
         return real(a, b, *args, **kw)
 
-    monkeypatch.setattr(model_store.shutil, "copy2", _flaky)
+    monkeypatch.setattr(fb, "_atomic_copy", _flaky)
     out = model_store.migrate_ollama_store(src, delete_source=True)
     assert out["ok"] is False and out["removed"] == 0
     assert (src / "blobs" / "sha256-aaa").is_file()

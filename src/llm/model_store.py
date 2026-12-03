@@ -39,10 +39,13 @@ only runs over blobs that were confirmed present at the destination.
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import os
 import shutil
+import stat
 from pathlib import Path
+from typing import Any, cast
 
 from src.monitoring.secret_scrub import HELD_ENV_VARS, log_failure, record_text
 from src.paths import data_dir
@@ -527,6 +530,54 @@ def prepare_ollama_pull() -> dict:
     return out
 
 
+class _Tally:
+    """The sha256 of the bytes a copy wrote, and how many there were (what the placed file is read again against)."""
+
+    def __init__(self) -> None:
+        self._h = hashlib.sha256()
+        self.size = 0
+
+    def update(self, chunk: bytes) -> None:
+        self._h.update(chunk)
+        self.size += len(chunk)
+
+    def hexdigest(self) -> str:
+        return self._h.hexdigest()
+
+
+def _original_digest(path: Path) -> _Tally:
+    """Read an original in full: its sha256 and size."""
+    tally = _Tally()
+    with open(path, "rb") as f:
+        while chunk := f.read(1 << 20):
+            tally.update(chunk)
+    return tally
+
+
+def _stamp_like_original(dst: Path, original: os.stat_result) -> None:
+    """Give the placed blob its original's permission bits and times (what ``copy2`` gave it), on the FINAL file only
+    (row 740a): the temporary file is written with the time of the copy, so the rules that judge a leftover by its age
+    never see a running copy as old. The file is reached without following a link, and it is left as written when it
+    still has a second name (a temporary name the placement could not remove would be dated back with it)."""
+    from src.backup.regular_file import open_regular_fd
+
+    times = (original.st_atime_ns, original.st_mtime_ns)
+    mode = stat.S_IMODE(original.st_mode)
+    by_handle = os.utime in os.supports_fd and hasattr(os, "fchmod")
+    fd = open_regular_fd(dst)
+    try:
+        if os.fstat(fd).st_nlink != 1:
+            return
+        if by_handle:
+            os.fchmod(fd, mode)
+            os.utime(fd, ns=times)
+    finally:
+        os.close(fd)
+    if not by_handle:  # no handle form here (Windows): by name, after the look above
+        os.chmod(dst, mode)
+        os.utime(dst, ns=times)
+
+
 def migrate_ollama_store(
     source: Path | None = None,
     dest: Path | None = None,
@@ -535,13 +586,22 @@ def migrate_ollama_store(
 ) -> dict:
     """Copy an existing Ollama store into the app folder.
 
-    Content-addressed, so this is safe by construction: a blob's filename IS its
-    sha256, meaning a name collision is proof the contents match, and skipping an
-    existing file can never lose data. Manifests are small JSON and are overwritten,
-    which is also safe -- a manifest names the same blobs either way.
+    Content-addressed: a blob's filename is its sha256, so a blob already at the
+    destination is skipped and never overwritten. Manifests are small JSON and are
+    overwritten, which is also safe -- a manifest names the same blobs either way.
 
-    ``delete_source`` removes ONLY the files this call confirmed present at the
-    destination, and only after the whole copy succeeded. A partial copy therefore
+    A BLOB IS COPIED THE WAY A RESTORE COPIES (rows 735, 740a): through its own
+    temporary file ``<name>.<8 hex>.oopart`` (``folder_backup._atomic_copy``), placed
+    only where nothing is at the live name, and counted as copied only after it is
+    read again from that name and matches the bytes written (``_read_back``). The
+    original's times and permission bits are put on the final file after that, never
+    on the temporary file. A blob that does not read back the same stops the run
+    (``not_verified``, ``ok`` false); the placed file is left where it is.
+
+    ``delete_source`` removes ONLY originals whose copy this call read again and found
+    identical -- a blob copied now, or one already there, which is then read in full on
+    both sides before anything is removed -- and only after the whole copy succeeded.
+    One blob that does not match, and nothing is removed. A partial copy therefore
     leaves the source completely intact; that is deliberate, because "move" on a
     multi-GB store interrupted halfway is how an operator loses both copies.
 
@@ -582,6 +642,7 @@ def migrate_ollama_store(
             "skipped": 0,
             "bytes": 0,
             "removed": 0,
+            "not_verified": 0,
             "ok": True,
             "sources": [],
             "models": [],
@@ -589,7 +650,7 @@ def migrate_ollama_store(
         for s in sources:
             one = migrate_ollama_store(s, dst, delete_source=delete_source)
             merged["sources"].append({"source": str(s), **one})
-            for k in ("copied", "skipped", "bytes", "removed"):
+            for k in ("copied", "skipped", "bytes", "removed", "not_verified"):
                 merged[k] += one.get(k, 0)
             merged["models"].extend(one.get("models") or [])
             if not one.get("ok"):
@@ -608,6 +669,7 @@ def migrate_ollama_store(
         "skipped": 0,
         "bytes": 0,
         "removed": 0,
+        "not_verified": 0,
         "ok": False,
     }
     if str(src) == str(dst):
@@ -626,7 +688,11 @@ def migrate_ollama_store(
         )
         return out
 
-    copied_files: list[Path] = []
+    from src.backup import folder_backup as fb
+
+    copied_files: list[Path] = []  # originals that may be removed once the whole copy has succeeded
+    verified: set[Path] = set()  # blob originals whose copy THIS call read again and found identical
+    present: dict[Path, Path] = {}  # blob originals whose destination name was already taken: {original: destination}
     try:
         (dst / _BLOBS).mkdir(parents=True, exist_ok=True)
         (dst / _MANIFESTS).mkdir(parents=True, exist_ok=True)
@@ -642,25 +708,61 @@ def migrate_ollama_store(
                 if not b_src.is_file():
                     continue
                 if b_dst.is_file():
-                    # Same sha256 name means same bytes. Skipping is correct, and
-                    # re-copying would be several GB of pointless I/O.
+                    # Already there: never overwritten, and not read here (several GB). Its original is
+                    # removed only after both are read and match (below, when a removal was asked for).
                     out["skipped"] += 1
+                    present.setdefault(b_src, b_dst)
                     copied_files.append(b_src)
                     continue
-                tmp = b_dst.with_suffix(b_dst.suffix + ".oopart")
-                shutil.copy2(b_src, tmp)
-                tmp.replace(b_dst)  # atomic: a killed copy never leaves a short blob
+                original = os.stat(b_src)
+                tally = _Tally()
+                try:
+                    # Its own ``<name>.<8 hex>.oopart``, written with the time of the copy, then placed only
+                    # where nothing is at the live name: a killed copy never leaves a short blob.
+                    fb._atomic_copy(b_src, b_dst, digest=cast(Any, tally), no_replace=True)
+                except fb.AlreadyPresent:
+                    # Something took the name during the copy: left as it is, treated like any blob already there.
+                    out["skipped"] += 1
+                    present.setdefault(b_src, b_dst)
+                    copied_files.append(b_src)
+                    continue
+                status, _why = fb._read_back(b_dst, tally.hexdigest(), tally.size)
+                if status != "verified":
+                    out["not_verified"] += 1  # placed, and not the bytes written: nothing is removed, here or at the source
+                    return out
+                _stamp_like_original(b_dst, original)
                 out["copied"] += 1
-                out["bytes"] += b_dst.stat().st_size
+                out["bytes"] += tally.size
+                verified.add(b_src)
                 copied_files.append(b_src)
+    except fb.TempNameTaken:
+        return out  # no free temporary name beside the blob: nothing placed, nothing removed
     except (OSError, PermissionError) as exc:
         out["reason"] = f"copy failed: {record_text(exc)}"
         return out
 
+    if delete_source:
+        # Before ANY removal: every blob that was already there is read in full, original and copy, and must match.
+        for b_src, b_dst in present.items():
+            if b_src in verified:
+                continue
+            try:
+                want = _original_digest(b_src)
+                status, _why = fb._read_back(b_dst, want.hexdigest(), want.size)
+            except OSError:
+                status = "not-read"
+            if status != "verified":
+                out["not_verified"] += 1
+                return out
+            verified.add(b_src)
+
     out["ok"] = True
     out["models"] = [m.ref for m in models]
     if delete_source:
+        blob_dir = src / _BLOBS
         for f in copied_files:
+            if f.parent == blob_dir and f not in verified:
+                continue  # a blob original is removed only when its copy was read again and matches
             try:
                 f.unlink()
                 out["removed"] += 1
