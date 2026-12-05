@@ -5,6 +5,29 @@ Each entry: date, commit, scope, headline findings, and a pointer to the full lo
 
 ---
 
+## 2026-12-05 · Transversal audit — edition 11 (docs coherence at the 0.5.0/0.5.1 state)
+
+- **Base commit:** `main` at `940a9896` (read via the GitHub API; no local checkout —
+  the audit environment had no repo egress, so `planned.py`, `lessons.py`,
+  `i18n_report.py`, the ledger checks and `pytest` did not run this session; CI runs
+  them per PR). **Status: report-only; no fixes applied this session.**
+- **Scope:** transversal re-derivation of the cross-cutting docs claims (cycle&#8596;version
+  mapping, stage/maturity claims, v0.5.0 date claims, locale claims, HISTORY anchors,
+  the audit ledger itself, the ledger mechanics, the new `docs/i18n/` tree) plus the
+  disposition of the 2026-10-08 docs-sweep (PR #1338, closed) against today's tree.
+- **Headline findings:** the sweep's core fixes all survived the 0.5 flip intact; five
+  P2 remain — ETHICS still says "pre-alpha" in its license-freedoms paragraph (and in
+  the de/zh/hi translations), the ETHICS banner's "re-checked 2026-10-08" cites a
+  version that did not exist until 2026-10-26, QUICKSTART gives v0.5.0 the 2026-10-26
+  tag date (the tag sits on the 2026-11-02 merge `8cbb54ef4`), four HISTORY TOC anchors
+  the 2026-10-08 sweep set to two hyphens need three (the headings use a literal
+  " - "), and this trail itself stopped being appended after 2026-09-24 while ~60 audit
+  artifacts landed since (the practice moved to shipped.d rows; the charter was never
+  amended). Three P3 observations (the ledger fold was not run at the v0.5.0 release;
+  a verbatim-English block in the French CONTRIBUTING; this session's measurement
+  limits) and twelve verified-coherent areas.
+- **Full log:** [`docs/audit/17_TRANSVERSAL_AUDIT_2026-12-05.md`](docs/audit/17_TRANSVERSAL_AUDIT_2026-12-05.md).
+
 ## 2026-09-24 · Field diagnostics — first batch: six machines (analysis + plan)
 
 - **Base commit:** `main` at `c8445c62` (PR #1170); written from the six all-diagnostics
