@@ -5,6 +5,27 @@ Each entry: date, commit, scope, headline findings, and a pointer to the full lo
 
 ---
 
+## 2026-12-05 · Adversarial audit — edition 19: import, scraping and safety (report-only)
+
+- **Base commit:** `main` at `940a9896` (read via the GitHub API; no local checkout — the audit
+  environment had no repo egress, so nothing was live-tested: every quoted measurement is the
+  repository's own, labeled as such). **Status: report-only; no fixes applied this session.**
+- **Scope:** a critical, adversarial pass over the app's import, scraping and safety surfaces: the
+  fetcher, robots and SSRF machinery, redirect whitelists, crawl and body bounds, mailbox TLS, the import
+  queue and artifact defaults, the planted-check, the panic/secure-erase/uninstall surface, the
+  cross-origin and Host-header guards, and the installer's supply chain.
+- **Headline findings:** fourteen attacks walked statically, all defended as described (fail-closed
+  robots with per-hop enforcement; connect-time DNS-rebinding guard; dual-parser redirect whitelists;
+  10 MiB + wall-clock body bounds; clamped crawl budgets; pre-credential mailbox TLS; socket-level kill
+  switch; merge-only restore with preflight refusals and opt-in-only unverified knobs; origin+port
+  cross-origin refusal and Host-header rebinding guard; confirm-gated two-phase panic; 1,861-hash
+  requirements lock). Two P3 residuals: the quarantine docstring says "REVERSIBLY" where the confirm
+  text says "no reverse route" (an ambiguity against the project's own bar), and the installer's one
+  un-hash-verified artifact is the app's own package (documented in the script, not verified in
+  SECURITY.md). Two open questions (the Ollama download's integrity; the UI wording of
+  `allow_unverified`).
+- **Full log:** [`docs/audit/19_ADVERSARIAL_AUDIT_IMPORT_SCRAPING_SAFETY_2026-12-05.md`](docs/audit/19_ADVERSARIAL_AUDIT_IMPORT_SCRAPING_SAFETY_2026-12-05.md).
+
 ## 2026-12-05 · Performance review — edition 18: the app's hot paths at the 0.5.0/0.5.1 state (report-only)
 
 - **Base commit:** `main` at `940a9896` (read via the GitHub API; no local checkout — the
