@@ -12,6 +12,7 @@ domain both within a batch and against the already-shipped catalogs.
 
 from __future__ import annotations
 
+import ipaddress
 import re
 from urllib.parse import urlparse
 
@@ -75,6 +76,47 @@ def registrable_domain(url_or_host: str | None) -> str | None:
     if host.startswith("www."):
         host = host[4:]
     return host or None
+
+
+# One DNS label in its ASCII form: letters, digits and inner hyphens, 1-63 characters.
+_LABEL_RE = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
+# A top-level label: letters only, or an internationalised one in its punycode form. Never all digits, so no IPv4 address or
+# numeric shorthand (``127.1``) passes.
+_TLD_RE = re.compile(r"(?:[a-z]{2,63}|xn--[a-z0-9-]{1,59})")
+
+
+def host_name(url_or_host: str | None) -> str | None:
+    """:func:`registrable_domain`, and only when what it gives is a host name a site could be reached at (row 809).
+
+    :func:`registrable_domain` returns whatever stands where a host would be, which suits a dedup key but not a proposal
+    to the operator: a link written ``https://%20https://...``, a single word, a comma or a space in the name, or an IP
+    address became a "frequently cited" domain. This keeps a name with at least one dot, every label letters, digits and
+    inner hyphens (a Unicode name is checked in its punycode form and returned as given), a top-level label of letters
+    (or ``xn--``), and 253 characters at most. An IP literal is refused (a site is named, never an address), as the
+    discovery and catalogue funnels already treat one. The port, the login, a trailing dot and ``www.`` go exactly as
+    :func:`registrable_domain` drops them. ``None`` otherwise. Pure and network-free.
+    """
+    host = registrable_domain(url_or_host)
+    if not host:
+        return None
+    try:
+        ipaddress.ip_address(host.strip("[]"))
+        return None
+    except ValueError:
+        pass
+    if host.isascii():
+        ace = host
+    else:
+        try:
+            ace = host.encode("idna").decode("ascii")
+        except (UnicodeError, ValueError):
+            return None
+    if len(ace) > 253 or "." not in ace:
+        return None
+    labels = ace.split(".")
+    if not all(_LABEL_RE.fullmatch(label) for label in labels) or not _TLD_RE.fullmatch(labels[-1]):
+        return None
+    return host
 
 
 def is_social(domain: str | None) -> bool:

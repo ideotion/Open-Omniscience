@@ -58,7 +58,7 @@ def cited_domain_stats(session) -> dict[str, dict]:
     Returns ``{domain: {"sources": set[int], "articles": set[int]}}``. Independence is
     the size of ``sources`` (distinct outlets, each named by its oldest source's id), never ``articles``.
     """
-    from src.catalog.normalize import registrable_domain
+    from src.catalog.normalize import host_name
     from src.database.models import Article, ArticleLink
     from src.database.stand_in import not_a_stand_in_article_id
 
@@ -83,7 +83,7 @@ def cited_domain_stats(session) -> dict[str, dict]:
         ArticleLink.link_type == "external", not_a_stand_in_article_id(ArticleLink.article_id)
     )
     for _link_id, nu, aid in keyset_scan(q, ArticleLink.id):
-        dom = registrable_domain(nu)
+        dom = host_name(nu)  # row 809: a non-host (a word, a stray scheme, an IP address) is no cited site
         if not dom:
             continue
         dom = dom.lower()
