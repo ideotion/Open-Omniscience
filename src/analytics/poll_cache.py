@@ -32,7 +32,9 @@ SAFE BY CONSTRUCTION (mirrors :mod:`src.analytics.rollup_serve`):
     caller always gets a correct answer, at worst slower (the first cold call only).
   * The heavy compute NEVER runs while the lock is held (the lock guards only the tiny
     dict read/write); the self-heal refresh runs on a background thread over its own
-    ``session_scope`` and swaps the value in atomically.
+    ``session_scope`` and swaps the value in atomically. Each statement of that refresh
+    is one bounded read and the connection goes back between statements (row 789,
+    ``_one_bounded_read_at_a_time``).
 
 No network (``compute_alerts`` reads the local hazard snapshot + local corpus only).
 No score anywhere — every figure stays a real count carried straight from
@@ -46,8 +48,11 @@ import logging
 import os
 import threading
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime
 
+from sqlalchemy import event
 from sqlalchemy.orm import Session
 
 from src.monitoring.secret_scrub import log_failure
@@ -273,6 +278,75 @@ def refresh_alerts(
     return fresh
 
 
+@contextmanager
+def _one_bounded_read_at_a_time(session: Session) -> Iterator[None]:
+    """While the block runs, every SELECT the refresh sends through ``session`` is one bounded read (row 789):
+
+      * it runs under the app's read deadline (``statement_deadline``'s default, ``OO_STATEMENT_TIMEOUT_S``), so one
+        statement holds its place in the write-ahead log for that long at most;
+      * its rows are fetched whole before the caller sees the first one, and loaded entities are detached from the
+        session, so what the refresh carries on is plain values: a later attribute read never sends a statement;
+      * the read transaction is then ended and the pooled connection handed back (``release_idle_connection``), so
+        between two statements, and during the Python work between them, the refresh holds no connection at all.
+
+    WHY. The refresh ran for hours on large stores (a pooled connection of this thread was seen 11,664 s old) with no
+    bound on any statement. Measured on the app's driver mode (pysqlite's legacy transactions): a session whose statement
+    has ended holds a pool slot but no place in the log, so what kept the log from being reset was each statement for as
+    long as it ran, and the hold on the pool slot is what the storage guard's report listed. Under an explicit ``BEGIN``
+    (the read-snapshot engines) the whole refresh would be one snapshot, and the release ends that as well.
+
+    WHAT CHANGES FOR THE RESULT. The figures are the same on a store nobody writes to. On a live store each statement
+    reads the store as it is at that moment, which is what the app's driver mode already did; the strip's counts were
+    never one snapshot. A statement stopped by the deadline raises as any failed read does, and ``compute_alerts`` then
+    reports that part as empty and logs it, as it did for a read that failed before.
+
+    LIMITS. ``statement_deadline``'s own: it cannot stop a statement whose work is one VM opcode, and it is asked once
+    per 20,000 opcodes. A statement that is not a SELECT, and one sent on ``session.connection()`` directly, is left
+    as it was (the refresh sends neither). An entity read here is detached, so code that relied on a lazy load would
+    raise instead of reading; the refresh's readers use loaded columns only. Only this session is touched."""
+    try:
+        from src.database.maintenance import statement_deadline
+        from src.database.session import release_idle_connection
+    except Exception:  # noqa: BLE001 - no DB layer: nothing to bound
+        yield
+        return
+
+    # Whether one of this session's statements is being run right now (a statement can run another while its rows are
+    # loaded). One session, one thread: a plain cell is enough.
+    running = [False]
+
+    def _bounded(state):  # type: ignore[no-untyped-def]
+        if not state.is_select:
+            return None
+        if running[0]:
+            # A statement run while an outer one's rows are being loaded: the outer one's deadline is armed on this
+            # connection, and ending the transaction here would take the outer cursor with it.
+            return None
+        running[0] = True
+        try:
+            with statement_deadline(state.session):
+                frozen = state.invoke_statement().freeze()
+        finally:
+            running[0] = False
+            # Detach first: ending the transaction expires every entity still attached, and an expired entity sends
+            # a SELECT of its own on its next attribute read. Not when the session carries unwritten work (the
+            # refresh has none): detaching would drop it, and the release declines such a session by itself.
+            sess = state.session
+            if not (sess.new or sess.dirty or sess.deleted):
+                sess.expunge_all()
+            release_idle_connection(sess)
+        return frozen()
+
+    event.listen(session, "do_orm_execute", _bounded)
+    try:
+        yield
+    finally:
+        try:
+            event.remove(session, "do_orm_execute", _bounded)
+        except Exception as exc:  # noqa: BLE001 - teardown must never replace the refresh's outcome
+            log_failure(_LOG, "alert poll-cache: read listener removal failed", exc, level=logging.DEBUG)
+
+
 def _kick_background_refresh(
     within_hours: int, hazard_max_age_hours: int, convergence_lookback_days: int
 ) -> None:
@@ -287,7 +361,7 @@ def _kick_background_refresh(
         try:
             from src.database.session import session_scope
 
-            with session_scope() as s:
+            with session_scope() as s, _one_bounded_read_at_a_time(s):
                 refresh_alerts(
                     s,
                     within_hours=within_hours,

@@ -24,6 +24,7 @@ _SRC = Path(__file__).resolve().parents[1] / "src"
 
 # (path under src/, enclosing function or Class.method) -> why the target cannot be live when it runs.
 _ALLOWED: dict[tuple[str, str], str] = {
+    ("analytics/poll_cache.py", "_one_bounded_read_at_a_time"): "the alert refresh thread's own Session instance, used by that one thread (row 789)",
     ("analytics/golden_output.py", "run_pass"): "an engine this function creates, on a temporary store, before its first use",
     ("analytics/reindex_cache.py", "_PoolHooks.__init__"): "the Pool CLASS, from the module-level _HOOKS at import (session.py imports it first)",
     ("database/after_shutdown.py", "install"): "the Engine CLASS, called once at src.database.session import, before its engine",
@@ -94,7 +95,11 @@ def test_every_listed_function_still_registers_something():
 
 def test_nothing_is_removed_from_an_engine_or_pool():
     removes = [(rel, func) for rel, func, _line, kind in _registrations() if kind == "remove"]
-    assert removes == [("database/maintenance.py", "statement_deadline")], removes
+    # Both are removals from a single Session instance that one thread holds, never from an engine or a pool.
+    assert removes == [
+        ("analytics/poll_cache.py", "_one_bounded_read_at_a_time"),
+        ("database/maintenance.py", "statement_deadline"),
+    ], removes
 
 
 def test_the_guard_sees_a_runtime_registration(tmp_path, monkeypatch):
