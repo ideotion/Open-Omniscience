@@ -156,7 +156,8 @@ def test_rising_producer_surfaces_trending_term(corpus):
     assert cards, "expected at least one rising card from a clearly trending term"
     c = cards[0]
     assert c.bucket == "rising"
-    assert c.signal["metric"] == "growth_ratio"
+    # row 807 (a): the metric names what the value is -- a ratio, or the recent count when the prior is too thin
+    assert c.signal["metric"] == ("growth_ratio" if c.signal["growth_is_ratio"] else "recent_mentions")
     assert c.method and c.caveat  # honesty: method + caveat always present
     # A rising card links back to evidence in the corpus.
     assert any(ev.get("url") for ev in c.evidence)
