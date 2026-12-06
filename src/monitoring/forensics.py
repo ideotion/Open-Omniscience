@@ -172,6 +172,17 @@ def _tree_measure(root: Path) -> tuple[int, int, int]:
     return total, files, unread
 
 
+def _staging_in_use(path: Path) -> bool:
+    """Whether a backup, restore or snapshot job of this running process has ``path`` registered as its staging right now
+    (``stream_backup.is_active_staging``). False when that cannot be asked: the entry is then listed as suspect, as before."""
+    try:
+        from src.backup.stream_backup import is_active_staging
+
+        return bool(is_active_staging(path))
+    except Exception:  # noqa: BLE001 - a diagnostic read degrades to the old label, never raises
+        return False
+
+
 def data_dir_inventory(max_entries: int = 60) -> dict[str, Any]:
     """Top-level inventory of the data folder: name, kind, recursive size.
 
@@ -186,14 +197,19 @@ def data_dir_inventory(max_entries: int = 60) -> dict[str, Any]:
         "generated_at": _now(),
         "entries": [],
         "suspect_staging": [],
+        # Staging a backup, restore or snapshot job of THIS running process holds right now (row 790 b): in use, not orphaned.
+        "live_staging": [],
         "pre_restore_snapshots": [],
         "totals": {},
         **said("method", (
             "Recursive on-disk sizes of the data folder's top-level entries, symlinks "
             "never followed, file contents never read. suspect_staging lists orphaned "
             "backup/restore temp dirs by the exact name patterns the backup code uses "
-            "(.bak-build-*/.restore-*/.oo-backup-*/*.oopart) — present after a crashed run, "
-            "or while a backup or a snapshot download is in flight. "
+            "(.bak-build-*/.restore-*/.oo-backup-*/*.oopart) — present after a crashed run. "
+            "live_staging lists the ones a backup, restore or snapshot job of this running process has "
+            "registered as its own: in use, not orphaned, and counted apart (live_staging_bytes). A temp "
+            "file or folder no job registers (a top-level *.oopart, the vLLM build folder) is listed as "
+            "suspect while its job runs too. "
             "plaintext_snapshot means the dir CONTAINS a plaintext corpus snapshot by "
             "member NAME; treat it as sensitive and remove it deliberately. "
             "pre_restore_snapshots is a SEPARATE list of pre-restore-<ts>.db safety nets, "
@@ -207,7 +223,7 @@ def data_dir_inventory(max_entries: int = 60) -> dict[str, Any]:
         return out
 
     entries: list[dict[str, Any]] = []
-    db_bytes = wal_bytes = shm_bytes = staging_bytes = pre_restore_bytes = 0
+    db_bytes = wal_bytes = shm_bytes = staging_bytes = live_staging_bytes = pre_restore_bytes = 0
     try:
         children = sorted(root.iterdir(), key=lambda p: p.name)
     except OSError as exc:
@@ -237,7 +253,14 @@ def data_dir_inventory(max_entries: int = 60) -> dict[str, Any]:
             _PART_SUFFIX
         )
         if is_staging:
-            staging_bytes += size
+            # A RUNNING JOB'S STAGING IS NOT AN ORPHAN (row 790 b). A bundle taken during an import listed the import's own
+            # staging (about 100 GB on one machine) as "orphaned = a crashed backup/restore left it". The backup code's registry
+            # of live staging is asked: it holds only folders a job of THIS process registered and has not released.
+            live = _staging_in_use(child)
+            if live:
+                live_staging_bytes += size
+            else:
+                staging_bytes += size
             suspect = dict(entry)
             if kind == "dir":
                 try:
@@ -247,7 +270,7 @@ def data_dir_inventory(max_entries: int = 60) -> dict[str, Any]:
                 suspect["plaintext_snapshot"] = any(
                     m in members for m in _PLAINTEXT_MEMBER_NAMES
                 )
-            out["suspect_staging"].append(suspect)
+            out["live_staging" if live else "suspect_staging"].append(suspect)
         snap = _PRE_RESTORE_SNAPSHOT_RE.match(name)
         if snap:
             # Itemised as its own kind, NEVER as "orphaned staging" (it is retained on
@@ -269,12 +292,13 @@ def data_dir_inventory(max_entries: int = 60) -> dict[str, Any]:
         "wal_bytes": wal_bytes,
         "shm_bytes": shm_bytes,
         "orphaned_staging_bytes": staging_bytes,
+        "live_staging_bytes": live_staging_bytes,
         # Retained safety nets, counted apart from BOTH orphaned staging and the
         # everything-else bucket -- "51.6 GB of deliberate safety net" and "51.6 GB of
         # unexplained other" are different facts and only one of them is true (C2).
         "pre_restore_snapshot_bytes": pre_restore_bytes,
         "other_bytes": max(
-            0, total - db_bytes - wal_bytes - shm_bytes - staging_bytes - pre_restore_bytes
+            0, total - db_bytes - wal_bytes - shm_bytes - staging_bytes - live_staging_bytes - pre_restore_bytes
         ),
         # Folders and files the walk was refused (row 284): non-zero means every byte figure here
         # is a lower bound. Counted over EVERY entry, also the ones max_entries leaves out.
@@ -1453,7 +1477,18 @@ def storage_footprint() -> dict[str, Any]:
     # out so the "other" line is the genuine remainder.
     wiki = _dir_bytes("wiki_dumps")
     osm = _dir_bytes("osm_regions")
-    staging = int(totals.get("orphaned_staging_bytes", 0))
+    orphaned_staging = int(totals.get("orphaned_staging_bytes", 0))
+    live_staging = int(totals.get("live_staging_bytes", 0))
+    staging = orphaned_staging + live_staging
+    if live_staging and orphaned_staging:
+        staging_detail = (
+            f"{live_staging} bytes in use by a backup/restore job of this running process (see live_staging); "
+            f"{orphaned_staging} bytes orphaned = a crashed backup/restore left it (see suspect_staging)"
+        )
+    elif live_staging:
+        staging_detail = "in use = a backup/restore job of this running process holds it (see live_staging)"
+    else:
+        staging_detail = "orphaned = a crashed backup/restore left it (see suspect_staging)"
     other_remainder = max(0, other - wiki - osm)
 
     components: list[dict[str, Any]] = [
@@ -1466,7 +1501,7 @@ def storage_footprint() -> dict[str, Any]:
         {"name": "wiki dumps", "kind": "wiki_dumps", "bytes": wiki, "outside_data_dir": False},
         {"name": "OSM regions", "kind": "osm_regions", "bytes": osm, "outside_data_dir": False},
         {"name": "backup/restore staging", "kind": "staging", "bytes": staging,
-         "detail": "orphaned = a crashed backup/restore left it (see suspect_staging)",
+         "detail": staging_detail,
          "outside_data_dir": False},
         {"name": "other (data folder)", "kind": "other", "bytes": other_remainder,
          "outside_data_dir": False},
@@ -1481,7 +1516,10 @@ def storage_footprint() -> dict[str, Any]:
             "db": unread_by_name.get(db_name, 0), "wal": unread_by_name.get(f"{db_name}-wal", 0),
             "shm": unread_by_name.get(f"{db_name}-shm", 0), "wiki_dumps": unread_by_name.get("wiki_dumps", 0),
             "osm_regions": unread_by_name.get("osm_regions", 0),
-            "staging": sum(int(e.get("unread_entries", 0)) for e in inv.get("suspect_staging", [])),
+            "staging": sum(
+                int(e.get("unread_entries", 0))
+                for e in [*inv.get("suspect_staging", []), *inv.get("live_staging", [])]
+            ),
         }
         unread_named["other"] = max(0, int(totals.get("unread_entries", 0)) - sum(unread_named.values()))
         for c in components:
@@ -2368,6 +2406,12 @@ def render_text(d: dict[str, Any] | None = None) -> str:
             lines.append(f"    {e.get('name')} — {_mb(e.get('bytes'))}")
     else:
         lines.append("- orphaned backup/restore staging: none found")
+    live_staging = inv.get("live_staging") or []
+    if live_staging:
+        lines.append(
+            f"- staging in use by a backup/restore job of this running process: {len(live_staging)} "
+            f"entr(ies), {_mb(tot.get('live_staging_bytes'))} (not orphaned)"
+        )
     # C2: this export said "none found" and then listed two 25.8 GB pre-restore-*.db
     # files it had quietly folded into other_bytes -- 51.6 GB of an 80.8 GB folder with
     # no account of where it went. They are retained ON PURPOSE, so they are named as

@@ -537,3 +537,103 @@ def test_a_real_export_serialized_the_way_the_bundle_serializes_it_round_trips(d
     got = load_overlay(target)
     assert got["kept.example"]["status"] == STATUS_QUALIFIED
     assert got["dropped.example"]["status"] == STATUS_DISQUALIFIED
+
+
+# --- Row 790 (c): a disqualified row says what it was judged under, and which criteria failed -----
+
+
+def _attempt(db, source, *, verdict, version, failing=None, at=NOW):
+    db.add(SourceQualificationAttempt(
+        source_id=source.id, attempted_at=at, verdict=verdict, criteria_version=version, failing_criteria=failing,
+    ))
+    db.commit()
+
+
+def _disq(db, domain):
+    """A disqualified source as the engine leaves it: no stamp on the row (evaluate_and_stamp and the holds clear it)."""
+    s = _src(db, domain, STATUS_DISQUALIFIED, judged=False)
+    s.qualification_criteria_version = None
+    db.commit()
+    return s
+
+
+def test_a_disqualified_row_carries_the_version_it_was_judged_under_not_the_exporters(db):
+    """Field read 2026-12-06: every disqualified row of an export read ``CRITERIA_VERSION`` (the exporter's constant filled
+    the cleared stamp), on an install that had judged nothing since its upgrade, and for holds that have their own version."""
+    from src.catalog.qualification import CRITERIA_VERSION
+
+    old = _disq(db, "old-verdict.example")
+    _attempt(db, old, verdict=STATUS_DISQUALIFIED, version="oo-source-qualification-3", failing="link_density_rate,pathology_rate")
+    held = _disq(db, "held.example")
+    _attempt(db, held, verdict=STATUS_DISQUALIFIED, version="oo-off-site-hold-1")
+
+    out = build_overlay_export(db, now=NOW)
+    rows = {v["domain"]: v for v in out["verdicts"]}
+    assert rows["old-verdict.example"]["criteria_version"] == "oo-source-qualification-3"
+    assert rows["old-verdict.example"]["failing_criteria"] == ["link_density_rate", "pathology_rate"]
+    assert rows["held.example"]["criteria_version"] == "oo-off-site-hold-1"
+    assert rows["held.example"]["failing_criteria"] is None, "a hold judged no criterion: null, not an empty list"
+    assert CRITERIA_VERSION not in {r["criteria_version"] for r in rows.values()}
+    assert out["disqualified_by_criteria_version"] == {"oo-off-site-hold-1": 1, "oo-source-qualification-3": 1}
+    assert out["criteria_version"] == CRITERIA_VERSION, "the export's own header still names the exporter"
+
+
+def test_the_newest_disqualifying_attempt_is_the_one_exported(db):
+    s = _disq(db, "twice.example")
+    _attempt(db, s, verdict=STATUS_DISQUALIFIED, version="oo-source-qualification-3", failing="pathology_rate",
+             at=NOW - timedelta(days=30))
+    _attempt(db, s, verdict=VERDICT_NO_EVIDENCE, version="oo-source-qualification-5", at=NOW - timedelta(days=1))
+    _attempt(db, s, verdict=STATUS_DISQUALIFIED, version="oo-source-qualification-4", failing="", at=NOW - timedelta(days=10))
+    row = build_overlay_export(db, now=NOW)["verdicts"][0]
+    assert row["criteria_version"] == "oo-source-qualification-4", "the later no-evidence attempt judged nothing"
+    assert row["failing_criteria"] == [], "judged, and nothing stored as failing: an empty list, not null"
+
+
+def test_a_disqualified_row_with_no_attempt_has_no_version_rather_than_todays(db):
+    _disq(db, "legacy.example")
+    out = build_overlay_export(db, now=NOW)
+    row = out["verdicts"][0]
+    assert row["criteria_version"] is None and row["failing_criteria"] is None
+    assert out["disqualified_by_criteria_version"] == {"not recorded": 1}
+
+
+def test_only_known_criterion_names_and_version_shaped_text_leave(db):
+    """An attempt row can come from a merged backup: nothing but a registry name, and nothing but a version-shaped
+    string, is exported from it."""
+    s = _disq(db, "merged.example")
+    _attempt(db, s, verdict=STATUS_DISQUALIFIED, version="a version with spaces; and text",
+             failing="pathology_rate,MARKER words from an article,../x")
+    row = build_overlay_export(db, now=NOW)["verdicts"][0]
+    assert row["criteria_version"] == "other"
+    assert row["failing_criteria"] == ["pathology_rate"]
+    assert "MARKER" not in json.dumps(build_overlay_export(db, now=NOW))
+
+
+def test_an_inherited_disqualification_carries_the_version_it_came_with(db):
+    s = _disq(db, "adopted.example")
+    _attempt(db, s, verdict=VERDICT_INHERITED, version="oo-source-qualification-2", failing=None)
+    row = build_overlay_export(db, now=NOW)["verdicts"][0]
+    assert row["basis"] == BASIS_INHERITED
+    assert row["criteria_version"] == "oo-source-qualification-2" and row["failing_criteria"] is None
+
+
+def test_a_qualified_row_keeps_its_stamp_and_gains_no_failing_list(db):
+    _src(db, "good.example", STATUS_QUALIFIED, qualified_at=NOW)
+    row = build_overlay_export(db, now=NOW)["verdicts"][0]
+    assert row["criteria_version"] == "t" and "failing_criteria" not in row
+
+
+def test_the_new_disqualified_rows_still_load_and_adopt(db, tmp_path):
+    """The round trip the module exists for: the overlay loader reads the rows (it ignores keys it does not know, and a
+    null version falls back to the file's), so a fresh install adopts the same verdicts as before."""
+    a = _disq(db, "with-version.example")
+    _attempt(db, a, verdict=STATUS_DISQUALIFIED, version="oo-source-qualification-3", failing="pathology_rate")
+    _disq(db, "without.example")
+    export = build_overlay_export(db, now=NOW)
+    path = tmp_path / "overlay.yml"
+    path.write_text(to_overlay_yaml(export), encoding="utf-8")
+    loaded = load_overlay(path)
+    assert loaded["with-version.example"] == {
+        "status": STATUS_DISQUALIFIED, "qualified_at": None, "criteria_version": "oo-source-qualification-3"}
+    assert loaded["without.example"]["status"] == STATUS_DISQUALIFIED
+    assert loaded["without.example"]["criteria_version"] == export["criteria_version"]

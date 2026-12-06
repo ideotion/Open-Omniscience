@@ -34,6 +34,9 @@ def _short_threshold(monkeypatch):
     """A 10 ms threshold, and no one-second floor, so a test needs no real second."""
     monkeypatch.setenv("OO_WRITE_GATE_WARN_S", "0.01")
     monkeypatch.setattr(writer, "_RELEASE_LINE_FLOOR_S", 0.0)
+    # Row 791: the line is written once per holder per interval. Each test here asks about ONE hold of its holder, so each starts
+    # with no holder remembered (tests/test_row791_write_gate_line_limit.py tests the limit itself).
+    monkeypatch.setattr(writer, "_HOLD_LINES", {})
 
 
 def _lines(caplog, holder: str) -> list[logging.LogRecord]:

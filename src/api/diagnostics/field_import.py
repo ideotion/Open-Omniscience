@@ -89,7 +89,7 @@ _FI_STRING_KEYS: dict[str, re.Pattern[str]] = {
         _FI_WORD,
     ),
     **dict.fromkeys(
-        ("phase", "stage", "last_phase", "died_in_stage", "died_after_stage"), _FI_STAGE
+        ("phase", "stage", "last_phase", "died_in_stage", "died_after_stage", "in_stage", "after_stage"), _FI_STAGE
     ),
     **dict.fromkeys(("reason", "www_reason"), _FI_REASON),
     **dict.fromkeys(("engine", "www_engine", "baseline_engine"), _FI_ENGINE),

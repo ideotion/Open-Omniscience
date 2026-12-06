@@ -54,6 +54,16 @@ def _rows(session: Session, sql: str) -> list:
     return list(session.execute(text(sql)))
 
 
+def _dbstat_module_present(session: Session) -> bool | None:
+    """Whether this connection's SQLite build registered the ``dbstat`` module: True, False, or None when the module list itself could
+    not be read (an engine older than the introspection pragmas, or a connection that answers nothing). One read of the build's own
+    list (``pragma_module_list``): no page of the store is touched, so the answer does not depend on the store's state."""
+    try:
+        return bool(_rows(session, "SELECT 1 FROM pragma_module_list WHERE name = 'dbstat'"))
+    except Exception:  # noqa: BLE001 - unknown, and said as unknown by the caller
+        return None
+
+
 def _pragma(session: Session, name: str) -> int | None:
     try:
         # `name` is a module-internal constant pragma name, never user input.
@@ -327,10 +337,29 @@ def storage_composition(session: Session) -> dict[str, Any]:
         return out
     except Exception as exc:  # noqa: BLE001 - dbstat not compiled in -> honest unavailable
         out["available"] = False
-        out["reason"] = (
-            "dbstat virtual table unavailable (needs the SQLITE_ENABLE_DBSTAT_VTAB "
-            f"compile flag in this SQLite/SQLCipher build, or the walk met a damaged page): {failure_text(exc)}"
-        )
+        # WHICH OF THE TWO IS ASKED OF THE BUILD, NOT GUESSED (row 790 d). One sentence used to name both causes ("needs the compile
+        # flag, or the walk met a damaged page"), so every healthy encrypted store read as possibly damaged: the bundled build never
+        # has the table. ``dbstat_module`` says what the build answered, and the sentence follows it. LIMIT: "present" narrows the
+        # failure to the walk, it does not prove damage (the class after the colon is the evidence there is).
+        present = _dbstat_module_present(session)
+        out["dbstat_module"] = {True: "present", False: "absent", None: "unknown"}[present]
+        if present is False:
+            out["reason"] = (
+                "this SQLite/SQLCipher build has no dbstat virtual table (it was built without the "
+                "SQLITE_ENABLE_DBSTAT_VTAB compile flag), so no per-table split can be read; this says nothing "
+                f"about the state of the store: {failure_text(exc)}"
+            )
+        elif present is True:
+            out["reason"] = (
+                "this build has the dbstat virtual table and the page walk failed (a damaged page is one "
+                f"possible cause; the class after the colon is what the engine answered): {failure_text(exc)}"
+            )
+        else:
+            out["reason"] = (
+                "dbstat virtual table unavailable (needs the SQLITE_ENABLE_DBSTAT_VTAB "
+                "compile flag in this SQLite/SQLCipher build, or the walk met a damaged page; the build's module "
+                f"list could not be read, so which of the two is not known): {failure_text(exc)}"
+            )
         out["method"] = _METHOD
         out["caveat"] = _CAVEAT
         # The bundled sqlcipher3 never has dbstat, so on the operator's store the split
