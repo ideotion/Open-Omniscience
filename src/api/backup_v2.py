@@ -2016,10 +2016,14 @@ def reindex_backlog_resume_status() -> dict:
     dropped.
     """
     from src.analytics.engine_change import boot_library_change
-    from src.backup.merge import reindex_backlog
+    from src.api.jobs import reindex_backlog_cached
 
     st = _REINDEX_RESUME_JOB.status()
-    st["backlog"] = reindex_backlog()
+    # Row 787: the figures above did not hold on a large encrypted store during an import (2.08 s mean, 13.1 s at most, read
+    # 43,266 times in 71 h by this poll), so the polled route takes the reading the task manager already shares
+    # (``jobs.reindex_backlog_cached``: one read at a time, re-read when the pending imports or this job change, otherwise at
+    # most every 30 s or ten times its own duration, and marked with its age). ``GET /reindex-backlog`` stays the uncached read.
+    st["backlog"] = reindex_backlog_cached()
     # Row 553 (ruling point 3): what boot found before it asked for this drain -- carried articles whose libraries changed since --
     # held for the process, so the drain's first statement says it however late the screen opens. None when boot found none.
     st["library_change"] = boot_library_change()

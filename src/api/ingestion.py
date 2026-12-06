@@ -17,7 +17,6 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
-from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from src.api.body_media import MULTIPART, require_media_type
@@ -270,17 +269,61 @@ def newsletter_attach_summary(db: Session = Depends(get_db)) -> dict:
     Grouped by destination source, counts only. Sorted by size then name, so the answer is
     stable between calls rather than reordering under the reader.
     """
+    from src.api.heavy import guarded_read
+
+    def _not_counted(_exc: BaseException) -> dict:
+        # Not a zero: the read ran out of time or the server was at its heavy-read limit. The page says "not counted".
+        return {"attached": None, "counted": False, "groups": [], "method": _ATTACH_METHOD, "caveat": _ATTACH_CAVEAT}
+
+    # Row 788: under the statement deadline the other heavy reads use (60 s unless configured), one at a time, so this read
+    # can no longer hold a connection for minutes.
+    return guarded_read(
+        db, "newsletter-attach-summary", lambda: _attach_summary(db), on_timeout=_not_counted, on_busy=_not_counted
+    )
+
+
+#: Every article the newsletter import stores has ``canonical_url = "imap:<message id>"`` (``src.ingest.email``, since the
+#: first version of that import, and a merge carries the column as it is), and that import is the only writer of
+#: ``newsletter_attached_via``. So the attached articles are all inside this range of the EXISTING canonical-URL index.
+_EMAIL_CANONICAL_LO = "imap:"
+_EMAIL_CANONICAL_HI = "imap;"  # the next string after every "imap:..." (";" follows ":")
+
+
+def _attached_rows(db: Session) -> list[tuple[int, str, int]]:
+    """``(source_id, attached_via, articles)`` for the automatically filed newsletters.
+
+    Row 788. ``newsletter_attached_via`` has no index, and the statement that filtered on it alone walked every article row,
+    each carrying its text: field diagnostics measured 19.6 minutes for one call on a store of 33 GB and 5.4 s on one of
+    1,300 articles, at every opening of Settings. No index can be added before the next schema change, so the read is bounded
+    by an index that exists: the range of ``idx_article_canonical_url`` that holds the imported e-mails. Only those rows are
+    visited (they are still whole article rows: the cost follows the number of imported newsletters, not the corpus).
+    No ``GROUP BY`` in SQL: with one the planner may walk the whole source index for its order; the groups are counted here.
+
+    LIMIT, stated: an article carrying ``newsletter_attached_via`` whose canonical URL does not start with ``imap:`` would
+    not be counted. Nothing in the tree writes such a row (``tests/test_newsletter_attach_summary_row788.py`` holds the
+    import to it).
+    """
+    from collections import Counter
+
     from src.database.models import Article
 
-    rows = (
-        db.query(Article.source_id, Article.newsletter_attached_via, func.count(Article.id))
-        .filter(Article.newsletter_attached_via.isnot(None))
-        .group_by(Article.source_id, Article.newsletter_attached_via)
-        .all()
+    counts: Counter = Counter()
+    found = db.query(Article.source_id, Article.newsletter_attached_via).filter(
+        Article.canonical_url >= _EMAIL_CANONICAL_LO,
+        Article.canonical_url < _EMAIL_CANONICAL_HI,
+        Article.newsletter_attached_via.isnot(None),
     )
+    for sid, via in found.yield_per(5000):
+        counts[(sid, via)] += 1
+    return [(sid, via, n) for (sid, via), n in counts.items()]
+
+
+def _attach_summary(db: Session) -> dict:
+    rows = _attached_rows(db)
     if not rows:
         return {
             "attached": 0,
+            "counted": True,
             "groups": [],
             "method": _ATTACH_METHOD,
             "caveat": _ATTACH_CAVEAT,
@@ -305,6 +348,7 @@ def newsletter_attach_summary(db: Session = Depends(get_db)) -> dict:
     groups.sort(key=lambda g: (-int(g["articles"] or 0), str(g["source_domain"] or "")))
     return {
         "attached": sum(g["articles"] for g in groups),
+        "counted": True,
         "groups": groups,
         "method": _ATTACH_METHOD,
         "caveat": _ATTACH_CAVEAT,
