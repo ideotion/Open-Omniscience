@@ -12,13 +12,17 @@ What these tests hold, on a real SQLite file in WAL mode behind a small pool:
     and no connection of the pool has a transaction open;
   * a checkpoint that resets the log completes while a refresh is in progress, on the app's driver mode and on an
     engine that sends an explicit BEGIN (where one session used to be one snapshot for the whole refresh);
-  * a statement that runs past the read deadline is stopped;
+  * a statement that runs past the bound is stopped, and the bound is the one Home puts on the producer of the same
+    scan (``PRODUCER_DEADLINE_S``);
+  * a refresh in which a statement was stopped does not replace an entry that is already there (the earlier strip
+    stays with its own ``as_of``); on a cold cache it is stored; and the scan is not started again before the wait
+    is over;
   * the payload the refresh stores equals a plain ``compute_alerts`` over the same store;
   * what the refresh carries between statements is plain values: a loaded entity is detached and reading it sends
     no statement; a session with unwritten work is left alone.
 
-WHICH OF THEM FAIL WITHOUT THE CHANGE: the pool one, the explicit-BEGIN checkpoint one, the deadline one and the
-detached-entity one. The checkpoint test on the app's driver mode passes either way and says so: in that mode a
+WHICH OF THEM FAIL WITHOUT THE CHANGE: the pool one, the explicit-BEGIN checkpoint one, the stopped-statement ones
+and the detached-entity one. The checkpoint test on the app's driver mode passes either way and says so: in that mode a
 statement that has ended holds no place in the log, so there the bound on each statement is what the change adds.
 """
 
@@ -102,9 +106,9 @@ def store(monkeypatch, tmp_path):
     path = tmp_path / "corpus.db"
     made = []
 
-    def build(explicit_begin: bool = False):
+    def build(explicit_begin: bool = False, **pool):
         eng = app_sqlite_engine(
-            path, poolclass=QueuePool, pool_size=2, max_overflow=0, connect_args={"check_same_thread": False},
+            path, poolclass=QueuePool, pool_size=2, max_overflow=0, connect_args={"check_same_thread": False}, **pool,
         )
         raws: list = []
 
@@ -225,16 +229,16 @@ def test_the_stored_payload_equals_a_plain_compute(store):
     assert stored["tiers"]["info"]["convergences"][0]["n_articles"] == 3
 
 
-def test_a_statement_past_the_read_deadline_is_stopped(store, monkeypatch):
-    """The refresh had no bound on a statement. A scan statement that would count for a long time is stopped at the
-    app's read deadline, and the refresh reports that part as empty, as it does for any failed read."""
-    from src.database.maintenance import StatementTimeout
+def _a_scan_that_never_ends(monkeypatch, bound_s: float = 0.2) -> dict:
+    """Put the producers' bound at ``bound_s`` and stand a statement that would count for a very long time in the
+    scan's place. Returns what the scan saw: how often it ran, how each run ended, how long the last took."""
+    from src.briefing import registry
 
-    store()
-    monkeypatch.setenv("OO_STATEMENT_TIMEOUT_S", "0.2")
-    outcome: dict = {}
+    monkeypatch.setattr(registry, "PRODUCER_DEADLINE_S", bound_s)
+    outcome: dict = {"runs": 0}
 
     def endless_scan(session, **_kw):
+        outcome["runs"] += 1
         started = time.monotonic()
         counting = literal_column(
             "(WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < 400000000) SELECT count(*) FROM c)"
@@ -249,11 +253,108 @@ def test_a_statement_past_the_read_deadline_is_stopped(store, monkeypatch):
             outcome["took"] = time.monotonic() - started
 
     monkeypatch.setattr(convergence, "find_convergences", endless_scan)
+    return outcome
+
+
+def test_on_a_cold_cache_a_stopped_refresh_is_stored(store, monkeypatch):
+    """The refresh had no bound on a statement. One that would count for a long time is stopped at the bound; with
+    nothing earlier to keep, the payload is stored with that part empty beside the parts that were read."""
+    from src.database.maintenance import StatementTimeout
+
+    store()
+    outcome = _a_scan_that_never_ends(monkeypatch)
     payload = _run_the_background_refresh()
     assert outcome["stopped"] is StatementTimeout
     assert outcome["took"] < 20
     assert payload["tiers"]["info"]["convergences"] == []
     assert payload["sources_used"]["watches"] == 1, "the parts read before it are kept"
+
+
+def test_a_stopped_refresh_leaves_the_earlier_strip_in_place(store, monkeypatch):
+    eng, _path, _raws = store()
+    good = _run_the_background_refresh()
+    assert good["sources_used"]["convergences"] == 1
+    with poll_cache._LOCK:
+        poll_cache._CACHE[_KEY]["built_at"] -= 5000.0  # built a while ago
+        built_at = poll_cache._CACHE[_KEY]["built_at"]
+
+    outcome = _a_scan_that_never_ends(monkeypatch)
+    after = _run_the_background_refresh()
+    assert outcome["runs"] == 1 and outcome["stopped"] is not None, "the second refresh ran and was stopped"
+    assert after is good, "the poorer payload did not replace the entry"
+    with poll_cache._LOCK:
+        assert poll_cache._CACHE[_KEY]["built_at"] == built_at
+    with sessionmaker(bind=eng, future=True)() as s:
+        served = poll_cache.get_alerts(s)
+    assert served["tiers"]["info"]["convergences"], "the strip still shows what the last whole scan measured"
+    assert served["as_of"] == poll_cache._iso(built_at) and served["cache_age_s"] >= 5000, "under its own, older, as_of"
+
+
+def test_after_a_stopped_refresh_the_scan_waits_before_it_starts_again(store, monkeypatch):
+    """Otherwise every scrape pass, and every poll of an entry older than the TTL, would start the scan again and hold
+    the log for the bound each time. The wait is ``_STOPPED_RETRY_TTLS`` TTLs from the end of the stopped refresh."""
+    eng, _path, _raws = store()
+    real_scan = convergence.find_convergences
+    outcome = _a_scan_that_never_ends(monkeypatch)
+    before = time.monotonic()
+    _run_the_background_refresh()
+    assert outcome["runs"] == 1
+    wait = poll_cache._STOPPED_RETRY_TTLS * poll_cache._ttl_s()
+    assert wait == 3600, "six TTLs of 600 s: one hour"
+    with poll_cache._LOCK:
+        not_before = poll_cache._RETRY_NOT_BEFORE[_KEY]
+    assert before + wait <= not_before <= time.monotonic() + wait
+
+    # A scrape pass, and a poll of an entry older than the TTL: neither starts the scan.
+    poll_cache.refresh()
+    with poll_cache._LOCK:
+        poll_cache._CACHE[_KEY]["built_at"] = 1.0
+    with sessionmaker(bind=eng, future=True)() as s:
+        assert poll_cache.get_alerts(s)["cached"] is True
+    assert not poll_cache._BUILD_LOCK.locked() and outcome["runs"] == 1
+
+    # The wait over, the scan runs again; this time whole, which clears the wait.
+    monkeypatch.setattr(convergence, "find_convergences", real_scan)
+    with poll_cache._LOCK:
+        poll_cache._RETRY_NOT_BEFORE[_KEY] = time.monotonic() - 1
+    whole = _run_the_background_refresh()
+    assert whole["sources_used"]["convergences"] == 1
+    with poll_cache._LOCK:
+        assert _KEY not in poll_cache._RETRY_NOT_BEFORE
+
+
+def test_the_bound_is_the_one_home_puts_on_the_same_scan(store, monkeypatch):
+    from src.briefing.registry import PRODUCER_DEADLINE_S
+    from src.database import maintenance
+
+    store()
+    asked: list = []
+    real = maintenance.statement_deadline
+
+    def recording(session, seconds=None):
+        asked.append(seconds)
+        return real(session, seconds=seconds)
+
+    monkeypatch.setattr(maintenance, "statement_deadline", recording)
+    _run_the_background_refresh()
+    assert PRODUCER_DEADLINE_S == 600
+    assert asked and set(asked) == {PRODUCER_DEADLINE_S}, "every statement of the refresh, each under its own"
+
+
+def test_a_checkout_the_pool_could_not_serve_counts_as_stopped(store):
+    from sqlalchemy.exc import TimeoutError as PoolTimeout
+
+    eng, _path, _raws = store(pool_timeout=0.2)
+    held = [eng.connect(), eng.connect()]  # the whole pool
+    try:
+        factory = sessionmaker(bind=eng, autocommit=False, autoflush=False, future=True)
+        with factory() as s, poll_cache._one_bounded_read_at_a_time(s) as reads:
+            with pytest.raises(PoolTimeout):
+                s.execute(select(func.count()).select_from(Source)).scalar()
+            assert reads["stopped"] == "TimeoutError"
+    finally:
+        for c in held:
+            c.close()
 
 
 def test_what_the_refresh_carries_is_plain_values(store):

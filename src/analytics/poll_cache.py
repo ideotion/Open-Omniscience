@@ -278,16 +278,33 @@ def refresh_alerts(
     return fresh
 
 
-@contextmanager
-def _one_bounded_read_at_a_time(session: Session) -> Iterator[None]:
-    """While the block runs, every SELECT the refresh sends through ``session`` is one bounded read (row 789):
+#: After a refresh in which a statement was STOPPED (its bound, short memory, or no pooled connection), the next full
+#: scan is not started before this many TTLs (``_ttl_s``, 600 s by default) have passed since that refresh ended: 6 TTLs,
+#: one hour by default, and it follows ``OO_ALERTS_CACHE_TTL_S``. Without it the scan would start again after every
+#: scrape pass and on every poll of an entry older than the TTL, and hold the log for the bound each time.
+_STOPPED_RETRY_TTLS = 6
+# key -> time.monotonic() before which no refresh is started for that key (set by a stopped refresh, cleared by a whole one).
+_RETRY_NOT_BEFORE: dict[str, float] = {}
 
-      * it runs under the app's read deadline (``statement_deadline``'s default, ``OO_STATEMENT_TIMEOUT_S``), so one
-        statement holds its place in the write-ahead log for that long at most;
+
+@contextmanager
+def _one_bounded_read_at_a_time(session: Session) -> Iterator[dict]:
+    """While the block runs, every SELECT the refresh sends through ``session`` is one bounded read (row 789).
+
+    WHAT IT DOES:
+      * each statement runs under its own ``statement_deadline`` of ``PRODUCER_DEADLINE_S`` (600 s: the bound Home's
+        refresh already puts on the producer that runs this same scan), so one statement holds its place in the
+        write-ahead log for that long at most;
       * its rows are fetched whole before the caller sees the first one, and loaded entities are detached from the
         session, so what the refresh carries on is plain values: a later attribute read never sends a statement;
       * the read transaction is then ended and the pooled connection handed back (``release_idle_connection``), so
-        between two statements, and during the Python work between them, the refresh holds no connection at all.
+        between two statements, and during the Python work between them, the refresh holds no connection at all;
+      * a statement that was stopped (``StatementTimeout``, ``MemoryShort``) or found no pooled connection is noted in
+        the yielded dict (``stopped``: the class name) and raised on, unchanged.
+
+    WHAT IT DOES NOT DO. It does not make the scan faster, and it does not bound the whole refresh: a scan of many
+    statements may still take long, each of them under the bound. What a stopped statement means for the strip is the
+    caller's business (``_kick_background_refresh``).
 
     WHY. The refresh ran for hours on large stores (a pooled connection of this thread was seen 11,664 s old) with no
     bound on any statement. Measured on the app's driver mode (pysqlite's legacy transactions): a session whose statement
@@ -295,20 +312,25 @@ def _one_bounded_read_at_a_time(session: Session) -> Iterator[None]:
     long as it ran, and the hold on the pool slot is what the storage guard's report listed. Under an explicit ``BEGIN``
     (the read-snapshot engines) the whole refresh would be one snapshot, and the release ends that as well.
 
-    WHAT CHANGES FOR THE RESULT. The figures are the same on a store nobody writes to. On a live store each statement
-    reads the store as it is at that moment, which is what the app's driver mode already did; the strip's counts were
-    never one snapshot. A statement stopped by the deadline raises as any failed read does, and ``compute_alerts`` then
-    reports that part as empty and logs it, as it did for a read that failed before.
+    THE FIGURES are the same on a store nobody writes to. On a live store each statement reads the store as it is at
+    that moment, which is what the app's driver mode already did; the strip's counts were never one snapshot.
 
     LIMITS. ``statement_deadline``'s own: it cannot stop a statement whose work is one VM opcode, and it is asked once
     per 20,000 opcodes. A statement that is not a SELECT, and one sent on ``session.connection()`` directly, is left
     as it was (the refresh sends neither). An entity read here is detached, so code that relied on a lazy load would
-    raise instead of reading; the refresh's readers use loaded columns only. Only this session is touched."""
+    raise instead of reading; the refresh's readers use loaded columns only. Memory: fetching the rows whole and
+    handing them on costs a second list of row objects for a moment (measured on 300,000 six-column rows: a peak of
+    162 MB against 130 MB for the plain read; handing the rows over one by one did not lower it). Only this session
+    is touched."""
+    seen: dict = {"stopped": None}
     try:
-        from src.database.maintenance import statement_deadline
+        from sqlalchemy.exc import TimeoutError as PoolTimeout
+
+        from src.briefing.registry import PRODUCER_DEADLINE_S
+        from src.database.maintenance import StatementTimeout, statement_deadline
         from src.database.session import release_idle_connection
     except Exception:  # noqa: BLE001 - no DB layer: nothing to bound
-        yield
+        yield seen
         return
 
     # Whether one of this session's statements is being run right now (a statement can run another while its rows are
@@ -324,8 +346,11 @@ def _one_bounded_read_at_a_time(session: Session) -> Iterator[None]:
             return None
         running[0] = True
         try:
-            with statement_deadline(state.session):
+            with statement_deadline(state.session, seconds=PRODUCER_DEADLINE_S):
                 frozen = state.invoke_statement().freeze()
+        except (StatementTimeout, PoolTimeout) as exc:  # MemoryShort is a StatementTimeout
+            seen["stopped"] = type(exc).__name__
+            raise
         finally:
             running[0] = False
             # Detach first: ending the transaction expires every entity still attached, and an expired entity sends
@@ -339,7 +364,7 @@ def _one_bounded_read_at_a_time(session: Session) -> Iterator[None]:
 
     event.listen(session, "do_orm_execute", _bounded)
     try:
-        yield
+        yield seen
     finally:
         try:
             event.remove(session, "do_orm_execute", _bounded)
@@ -353,7 +378,20 @@ def _kick_background_refresh(
     """Kick ONE background refresh over the PROCESS store (``session_scope``) when no
     refresh is already in flight. Non-blocking; the stale-but-real value keeps being
     served meanwhile. Shared by the ``warm_cache`` hook (:func:`refresh`) and the serve
-    path's self-heal (:func:`get_alerts` on a stale entry)."""
+    path's self-heal (:func:`get_alerts` on a stale entry).
+
+    Row 789. The refresh's reads are bounded one by one (:func:`_one_bounded_read_at_a_time`). ``compute_alerts`` reports
+    a part whose read failed as empty, so a refresh in which a statement was STOPPED yields a poorer payload than the
+    store holds. Such a payload does not replace an entry that is already there: the earlier strip stays, with its own
+    ``as_of`` and a growing ``cache_age_s`` (all of it, hazards and watches too). On a cold cache it is stored, because
+    an empty part beside real hazards is better than no strip. Either way the next scan is not started before
+    ``_STOPPED_RETRY_TTLS`` TTLs after that refresh ended (one hour by default), from a scrape pass or from a poll; a
+    refresh that ran whole clears the wait. The wait lives in this process and ends with it."""
+    key = _key(within_hours, hazard_max_age_hours, convergence_lookback_days)
+    with _LOCK:
+        not_before = _RETRY_NOT_BEFORE.get(key)
+    if not_before is not None and time.monotonic() < not_before:
+        return  # a statement of the last refresh was stopped: not again yet
     if not _BUILD_LOCK.acquire(blocking=False):
         return  # a refresh is already running
 
@@ -361,13 +399,27 @@ def _kick_background_refresh(
         try:
             from src.database.session import session_scope
 
-            with session_scope() as s, _one_bounded_read_at_a_time(s):
-                refresh_alerts(
+            with session_scope() as s, _one_bounded_read_at_a_time(s) as reads:
+                fresh = _compute(
                     s,
                     within_hours=within_hours,
                     hazard_max_age_hours=hazard_max_age_hours,
                     convergence_lookback_days=convergence_lookback_days,
                 )
+                stopped = reads.get("stopped")
+                with _LOCK:
+                    earlier = _CACHE.get(key)
+                    if stopped:
+                        _RETRY_NOT_BEFORE[key] = time.monotonic() + _STOPPED_RETRY_TTLS * _ttl_s()
+                    else:
+                        _RETRY_NOT_BEFORE.pop(key, None)
+                if stopped and earlier is not None and _same_bind(s, earlier.get("bind")):
+                    _LOG.warning(
+                        "alert poll-cache: a read of the refresh was stopped (%s); the earlier strip is kept and the "
+                        "scan is not started again for %d s", stopped, _STOPPED_RETRY_TTLS * _ttl_s(),
+                    )
+                else:
+                    _store(key, fresh, _bind_of(s))
         except Exception as exc:  # noqa: BLE001 - a background accelerator must never crash the app
             log_failure(_LOG, "alert poll-cache background refresh failed", exc, level=logging.WARNING)
         finally:
@@ -414,3 +466,4 @@ def clear() -> None:
     """Drop every cached entry (used by tests to stay order-independent)."""
     with _LOCK:
         _CACHE.clear()
+        _RETRY_NOT_BEFORE.clear()
