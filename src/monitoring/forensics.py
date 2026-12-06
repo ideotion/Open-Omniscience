@@ -197,7 +197,9 @@ def data_dir_inventory(max_entries: int = 60) -> dict[str, Any]:
         "generated_at": _now(),
         "entries": [],
         "suspect_staging": [],
-        # Staging a backup, restore or snapshot job of THIS running process holds right now (row 790 b): in use, not orphaned.
+        # Staging a backup, restore or snapshot job of THIS running process holds right now (row 790 b): in use, not orphaned, and
+        # counted apart (``live_staging_bytes``). A temp file or folder no job registers (a top-level ``*.oopart``, the vLLM build
+        # folder) is still listed as suspect while its job runs. The ``method`` sentence below is a locale key and is not changed.
         "live_staging": [],
         "pre_restore_snapshots": [],
         "totals": {},
@@ -205,11 +207,8 @@ def data_dir_inventory(max_entries: int = 60) -> dict[str, Any]:
             "Recursive on-disk sizes of the data folder's top-level entries, symlinks "
             "never followed, file contents never read. suspect_staging lists orphaned "
             "backup/restore temp dirs by the exact name patterns the backup code uses "
-            "(.bak-build-*/.restore-*/.oo-backup-*/*.oopart) — present after a crashed run. "
-            "live_staging lists the ones a backup, restore or snapshot job of this running process has "
-            "registered as its own: in use, not orphaned, and counted apart (live_staging_bytes). A temp "
-            "file or folder no job registers (a top-level *.oopart, the vLLM build folder) is listed as "
-            "suspect while its job runs too. "
+            "(.bak-build-*/.restore-*/.oo-backup-*/*.oopart) — present after a crashed run, "
+            "or while a backup or a snapshot download is in flight. "
             "plaintext_snapshot means the dir CONTAINS a plaintext corpus snapshot by "
             "member NAME; treat it as sensitive and remove it deliberately. "
             "pre_restore_snapshots is a SEPARATE list of pre-restore-<ts>.db safety nets, "
