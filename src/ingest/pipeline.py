@@ -98,7 +98,7 @@ from src.ingest.fetch_verdict import (
     failure_url,
     fetch_reason_key,
 )
-from src.ingest.furniture import door_paywall_verdict, strip_furniture
+from src.ingest.furniture import door_paywall_verdict, strip_closing_tail, strip_furniture
 from src.ingest.host_mismatch import check_host
 from src.ingest.non_article import (
     _ARTICLE_MIN_WORDS,
@@ -281,6 +281,14 @@ def store_fetched(
             logging.getLogger(__name__).info(
                 "removed a leading menu run (%d entries) from %s: %s",
                 nav_entries, source.domain, failure_url(fetched.final_url),
+            )
+        # Row 815: a cookie consent panel or declaration, and closing call lines ("Follow us on WhatsApp"), at the END of
+        # the body go before the hash; only when an article with a sentence line and MIN_BODY_CHARS remains. New pages only.
+        doc.text, tail_lines = strip_closing_tail(doc.text, keep_min_chars=MIN_BODY_CHARS)
+        if tail_lines:
+            logging.getLogger(__name__).info(
+                "removed a closing tail (%d lines) from %s: %s",
+                tail_lines, source.domain, failure_url(fetched.final_url),
             )
         if is_code_title(doc.title):
             # A title that is JavaScript is no title: store none rather than code. The body is judged as usual.

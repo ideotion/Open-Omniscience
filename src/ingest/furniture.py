@@ -283,3 +283,173 @@ def door_paywall_verdict(text: str | None) -> tuple[str, str] | None:
     if phrase:
         return ("paywall_stub", f"subscriber prompt line in a thin body: '{phrase}'")
     return None
+
+
+# ------------------------------------------------------------------------------------------------
+# Row 815: what follows the article at the END of a body (field diagnostics 2026-12-06). Two tail
+# rules, applied to NEW pages only (the ingest door, before the content hash); nothing stored is
+# re-read. Precision first: each rule needs a shape a real article does not end on, and a body is
+# never cut below the caller's ``keep_min_chars`` or to nothing but short lines.
+#
+# (1) A cookie consent panel or cookie declaration glued after the article (a whole consent
+# manager dump of 10 to 350 lines was kept on some sites). The block is the run of lines at the
+# end that name cookies or consent, with short lines (category names, cookie names, providers,
+# buttons) and at most two other lines in between. It goes only when it is at least
+# ``COOKIE_BLOCK_MIN_LINES`` lines, names cookies on at least three of them, and carries a consent
+# manager's own furniture: a consent button ("Accept all"), a declaration table column
+# ("Provider", "HTTP Cookie"), or three short cookie-category labels together with a line that
+# names consent. An article ABOUT cookies, privacy law or a cookie recipe has none of those, or
+# runs back to its own first lines, and is kept whole. Limit: an explainer whose last section is
+# three category subheadings plus a consent sentence, after cookie-free paragraphs, would lose
+# that section; and a panel whose start does not name cookies keeps its first lines.
+#
+# (2) Closing call lines: the LAST lines (at most ``CALL_MAX_LINES``) when each is a short call
+# that OPENS with an invitation ("Follow us", "Síguenos", "Abonnez-vous à", "Подписывайтесь")
+# AND names a channel (WhatsApp, Telegram, Google News, a newsletter, a social network, a
+# channel). A last sentence that merely mentions WhatsApp ("He announced it on Telegram.") does
+# not open with an invitation and stays. Lists are per language and partial (a lower bound).
+# ------------------------------------------------------------------------------------------------
+
+COOKIE_BLOCK_MIN_LINES = 8
+_COOKIE_BLOCK_MIN_NAMED = 3
+_COOKIE_BLOCK_MAX_GAP = 2
+_COOKIE_LABEL_MAX_WORDS = 6
+_COOKIE_SHORT_WORDS = 4
+_COOKIE_RE = re.compile(r"cookie|informasjonskapsl|evästee|ciastecz|kolačić|piškot|куки|кукі", re.IGNORECASE)
+_CONSENT_RE = re.compile(
+    r"consent|samtykke|samtycke|einwillig|zustimm|consentement|consentimiento|consentimento|consenso"
+    r"|toestemming|zgod|suostum|souhlas|согласи|згод",
+    re.IGNORECASE,
+)
+# A consent manager's buttons, matched inside a short line (several buttons are often glued together).
+_CONSENT_BUTTONS = (
+    "accept all", "allow all", "reject all", "acceptér alle", "accepter alle", "afvis alle", "godta alle",
+    "avvis alle", "acceptera alla", "neka alla", "hyväksy kaikki", "hylkää kaikki", "alle akzeptieren",
+    "alle ablehnen", "tout accepter", "tout refuser", "aceptar todas", "aceptar todo", "rechazar todas",
+    "accetta tutti", "rifiuta tutti", "aceitar todos", "rejeitar todos", "alles accepteren", "alles weigeren",
+    "akceptuj wszystkie", "zaakceptuj wszystkie", "odrzuć wszystkie", "принять все", "прийняти всі",
+)
+# Whole lines that are a cookie declaration's table columns or storage types.
+_COOKIE_TABLE_LINES = frozenset({
+    "http cookie", "html local storage", "pixel tracker", "indexeddb", "provider", "udbyder", "leverandør",
+    "leverantör", "anbieter", "fournisseur", "proveedor", "fornitore", "fornecedor", "aanbieder", "dostawca",
+    "palveluntarjoaja",
+})
+
+
+def _is_sentence_line(line: str) -> bool:
+    return (effective_word_count(line) >= _SENTENCE_LINE_MIN_WORDS
+            and _without_closers(line).endswith(tuple(_SENTENCE_END)))
+
+
+def _cookie_block_start(lines: list[str]) -> int | None:
+    """Index (into ``lines``, the non-blank lines) where a trailing cookie block starts, or ``None``."""
+    start = None
+    gap = 0
+    for i in range(len(lines) - 1, -1, -1):
+        line = lines[i]
+        named = bool(_COOKIE_RE.search(line) or _CONSENT_RE.search(line))
+        short = effective_word_count(line) <= _COOKIE_SHORT_WORDS and not _is_sentence_line(line)
+        if named:
+            start, gap = i, 0
+        elif short or gap < _COOKIE_BLOCK_MAX_GAP:
+            gap = 0 if short else gap + 1
+        else:
+            break
+    if start is None:
+        return None
+    block = lines[start:]
+    if len(block) < COOKIE_BLOCK_MIN_LINES or sum(bool(_COOKIE_RE.search(x)) for x in block) < _COOKIE_BLOCK_MIN_NAMED:
+        return None
+    low = [x.casefold() for x in block]
+    button = any(effective_word_count(x) <= 12 and any(b in x for b in _CONSENT_BUTTONS) for x in low)
+    table = any(x.strip(_EDGE) in _COOKIE_TABLE_LINES for x in low)
+    labels = sum(
+        1 for x in block
+        if _COOKIE_RE.search(x) and effective_word_count(x) <= _COOKIE_LABEL_MAX_WORDS and not _is_sentence_line(x)
+    )
+    consent = any(_CONSENT_RE.search(x) for x in block)
+    if button or table or (labels >= 3 and consent):
+        return start
+    return None
+
+
+CALL_MAX_LINES = 3
+_CALL_MAX_WORDS = 25
+# Invitations that OPEN a call line, per language (casefolded; matched at the line's first letter).
+_CALL_OPENERS = (
+    # en
+    "follow us", "follow our", "join us", "join our", "subscribe to", "subscribe for", "sign up for",
+    "sign up to", "download our", "get our", "stay up to date", "keep up to date", "stay updated",
+    "stay informed", "stay connected",
+    # es
+    "síguenos", "siguenos", "sigue a", "sigue en", "seguinos", "únete a", "unete a", "suscríbete", "suscribete",
+    "suscribite", "mantente informado", "recibe ",
+    # pt
+    "siga-nos", "siga o", "siga a", "sigam-nos", "inscreva-se", "faça parte", "participe do nosso", "entre no nosso",
+    "receba ", "quer receber", "acompanhe",
+    # fr
+    "suivez-nous", "suivez nous", "suivez nos", "suivez notre", "abonnez-vous", "rejoignez-nous", "rejoignez notre",
+    "inscrivez-vous", "téléchargez",
+    # it
+    "seguici", "segui ", "seguite", "iscriviti", "unisciti", "resta aggiornato", "rimani aggiornato",
+    # de
+    "folgen sie uns", "folge uns", "folgt uns", "abonnieren sie", "abonniere ", "abonnier ", "melden sie sich",
+    "bleiben sie informiert", "bleib informiert",
+    # nl
+    "volg ons", "volg onze", "abonneer je", "abonneer u", "schrijf je in", "schrijf u in",
+    # no / da / sv / fi
+    "følg oss", "følg os", "følg med", "abonner på", "meld deg på", "meld dig på", "tilmeld dig", "följ oss",
+    "prenumerera på", "anmäl dig", "seuraa meitä", "tilaa ", "liity ",
+    # pl / cs / hu / ro / sr-hr / bg / tr
+    "obserwuj nas", "śledź nas", "dołącz do", "zapisz się", "subskrybuj", "sledujte nás", "přihlaste se",
+    "kövess minket", "kövessen minket", "iratkozz fel", "urmăriți", "urmăriţi", "urmărește", "urmăreşte",
+    "puteți urmări", "puteţi urmări", "abonați-vă", "abonaţi-vă", "abonează-te", "pratite nas",
+    "zapratite", "pretplatite se", "последвайте", "абонирайте се", "bizi takip", "takip edin", "abone olun",
+    # ru / uk / el / ar
+    "подписывайтесь", "подпишитесь", "читайте нас", "следите за нами", "присоединяйтесь", "підписуйтесь",
+    "підпишіться", "стежте за нами", "приєднуйтесь", "ακολουθήστε", "ακολουθείστε", "εγγραφείτε",
+    "تابعونا", "تابعوا", "اشترك", "انضم",
+)
+# ...and the line must name a channel the reader is invited to.
+_CALL_CHANNEL_RE = re.compile(
+    r"whatsapp|telegram|google news|google-news|newsletter|nyhetsbrev|nyhedsbrev|nieuwsbrief|uutiskirje"
+    r"|infolettre|boletín|boletim|facebook|instagram|youtube|tiktok|viber|threads|linkedin|bluesky|twitter"
+    r"|channel|canal|kanal|канал|κανάλι|рассылк|розсилк|\bapp\b|\bemail\b|\be-mail\b|\binbox\b",
+    re.IGNORECASE,
+)
+
+
+def _is_call_line(line: str) -> bool:
+    if effective_word_count(line) > _CALL_MAX_WORDS:
+        return False
+    low = line.casefold()
+    first = next((i for i, ch in enumerate(low) if ch.isalpha()), None)
+    if first is None:
+        return False
+    return low[first:].startswith(_CALL_OPENERS) and bool(_CALL_CHANNEL_RE.search(low))
+
+
+def strip_closing_tail(text: str, *, keep_min_chars: int) -> tuple[str, int]:
+    """``(text without a trailing cookie block and closing call lines, lines removed)`` (row 815).
+
+    Only lines at the END go; every byte before them is kept. Nothing is cut when what would remain
+    is shorter than ``keep_min_chars`` or has no sentence line (then the page is not an article with
+    a tail, and the door judges it as it is)."""
+    lines = (text or "").splitlines(keepends=True)
+    rows = [i for i, line in enumerate(lines) if line.strip()]
+    cut = len(lines)
+    removed = 0
+    start = _cookie_block_start([lines[i].strip() for i in rows])
+    if start is not None:
+        cut, removed, rows = rows[start], len(rows) - start, rows[:start]
+    calls = 0
+    while rows and calls < CALL_MAX_LINES and _is_call_line(lines[rows[-1]].strip()):
+        cut = rows.pop()
+        calls += 1
+    if not removed and not calls:
+        return text, 0
+    kept = "".join(lines[:cut]).rstrip()
+    if len(kept) < keep_min_chars or not any(_is_sentence_line(lines[i].strip()) for i in rows):
+        return text, 0
+    return kept, removed + calls
