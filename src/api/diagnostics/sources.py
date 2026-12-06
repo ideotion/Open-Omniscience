@@ -84,7 +84,7 @@ def source_quality(
             raise ExportAbandoned
         raise_if_memory_short(started=started)
 
-    def body():
+    def zip_pieces():
         # Runs in the threadpool, a piece per call. The session is the request's; it is closed here, when the
         # stream ends, is abandoned, or fails, whichever comes first (closing it twice is harmless). What can
         # still raise out of here is a failure while FINISHING a stopped zip: the body then ends without an
@@ -104,7 +104,7 @@ def source_quality(
 
     fname = f"oo-source-quality-{datetime.now().strftime('%Y%m%d-%H%M')}-{inst}.zip"
     headers = {"Content-Disposition": f'attachment; filename="{fname}"', "X-OO-Instance": inst}
-    return _WatchedStream(body(), gone, db.close, media_type="application/zip", headers=headers)
+    return _WatchedStream(zip_pieces(), gone, db.close, media_type="application/zip", headers=headers)
 
 
 class _WatchedStream(StreamingResponse):

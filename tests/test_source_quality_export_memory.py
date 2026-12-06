@@ -173,7 +173,10 @@ def no_files(tmp_path, monkeypatch):
     real_open = builtins.open
 
     def spy(file, mode="r", *a, **kw):
-        if any(c in str(mode) for c in "wax+"):
+        # The app's own error journal is not a file of the export's making: a memory stop is logged there, as any
+        # warning is, when an earlier test in the run installed the journal (CI). It carries the stop's figures,
+        # never a row, and it is the one file allowed here.
+        if any(c in str(mode) for c in "wax+") and not Path(str(file)).name.startswith("app_errors.json"):
             written.append(str(file))
         return real_open(file, mode, *a, **kw)
 
