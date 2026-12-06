@@ -1,0 +1,2 @@
+date,area,item,status,refs,key_paths,summary
+2026-12-06,api/sources,Row 793: the paginated sources route batches groups and metadata flags,shipped,PR to be numbered,src/api/source_management.py;tests/test_sources_page_query_count_row793.py,GET /api/sources/ read each row's groups (a dynamic relationship) and its metadata row lazily: two queries per source on the page. Both are now one query per 500 ids. Verified by counting SELECTs: a page of 40 issues as many as a page of 5 (before: 70 more). Group names are now ordered by group id. Not timed on a real catalogue.
