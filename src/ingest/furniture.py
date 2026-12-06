@@ -15,10 +15,11 @@ EXPLICIT rules with a disclosed reason, never a score:
   beside it: a body that carries a full sentence is a short article that ends on a subscribe call).
 
 Precision first: a false positive hides a real article. The stub verdict is used by the
-quarantine job when asked for (``include_stubs``), where it MARKS stored articles, and, since row 806
-(docket row 453, the maintainer's decision of 2026-12-06), at the ingest door, where a NEW page whose
-thin body it names is refused and counted as a non-article (``OO_SKIP_NON_ARTICLES=0`` turns it off
-with the rest of the door). Nothing stored is touched or deleted. What this does NOT see: a teaser
+quarantine job when asked for (``include_stubs``), where it MARKS stored articles. Since row 806
+(docket row 453, the maintainer's decision of 2026-12-06) the ingest door refuses a NEW page whose
+thin body is a PAYWALL stub (:func:`door_paywall_verdict`, a narrower prompt-line rule), counted as a
+non-article (``OO_SKIP_NON_ARTICLES=0`` turns it off with the rest of the door); menu stubs are not
+refused at the door. Nothing stored is touched or deleted. What this does NOT see: a teaser
 of real prose whose paywall prompt was outside the extracted body.
 
 Open Omniscience - Global Intelligence Platform for Investigative Journalism
@@ -218,10 +219,12 @@ def is_menu_like(text: str) -> bool:
     return menu / len(paragraphs) >= MENU_SHARE
 
 
-def _has_prompt(paragraphs: list[str]) -> str | None:
+def _has_prompt(paragraphs: list[str], *, max_other_words: int | None = None) -> str | None:
     """The first prompt phrase found, unless the body also carries more prose than a prompt line
     could: a complete short brief that ends on "subscribe?" is an article, not a stub (a teaser
-    lead that is a full sentence is spared too, which is the safe error for a precision-first signal)."""
+    lead that is a full sentence is spared too, which is the safe error for a precision-first signal).
+    ``max_other_words`` (the ingest door): a line counts as a prompt only when it carries at most that
+    many words besides the phrase; a longer line is ordinary text."""
     found = None
     ends_a_sentence = False
     prose_words = 0
@@ -232,7 +235,8 @@ def _has_prompt(paragraphs: list[str]) -> str | None:
             low = p.casefold()
             for phrase in PAYWALL_PHRASES:
                 if re.search(rf"(?<!\w){re.escape(phrase)}(?!\w)", low):
-                    hit = phrase
+                    if max_other_words is None or n - effective_word_count(phrase) <= max_other_words:
+                        hit = phrase
                     break
         if hit:
             found = found or hit
@@ -256,6 +260,26 @@ def stub_verdict(text: str | None) -> tuple[str, str] | None:
         return ("menu_stub", "body is site-menu lines, not article text: nearly every line "
                 "is a short unpunctuated entry")
     phrase = _has_prompt(_paragraphs(body))
+    if phrase:
+        return ("paywall_stub", f"subscriber prompt line in a thin body: '{phrase}'")
+    return None
+
+
+# Row 806 at the door: a prompt line is the phrase plus at most this many words ("Allerede abonnent?
+# Logg inn"); a phrase inside an ordinary line of text never makes a stub there.
+DOOR_PROMPT_MAX_OTHER_WORDS = 2
+
+
+def door_paywall_verdict(text: str | None) -> tuple[str, str] | None:
+    """The stub verdict the ingest door applies (row 806, docket row 453): ``paywall_stub`` ONLY, with
+    the prompt line held to :data:`DOOR_PROMPT_MAX_OTHER_WORDS`. The menu rule is NOT applied at the door:
+    an independent read found real short articles it names a menu (a poem, a list of election winners,
+    an obituary list, a bulleted brief); it stays with the opt-in quarantine job until measured on field
+    data. The caller has already established the body is thin; furniture is stripped first."""
+    if not text:
+        return None
+    body, _ = strip_furniture(text)
+    phrase = _has_prompt(_paragraphs(body), max_other_words=DOOR_PROMPT_MAX_OTHER_WORDS)
     if phrase:
         return ("paywall_stub", f"subscriber prompt line in a thin body: '{phrase}'")
     return None

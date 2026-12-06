@@ -97,7 +97,7 @@ from src.ingest.fetch_verdict import (
     failure_url,
     fetch_reason_key,
 )
-from src.ingest.furniture import strip_furniture, stub_verdict
+from src.ingest.furniture import door_paywall_verdict, strip_furniture
 from src.ingest.non_article import (
     _ARTICLE_MIN_WORDS,
     NonArticleVerdict,
@@ -277,14 +277,14 @@ def store_fetched(
             language=doc.language or source.language, door=True,
         )
         if verdict is None and words < _ARTICLE_MIN_WORDS:
-            # Row 806 (docket row 453, the maintainer's decision of 2026-12-06): a THIN body that is the
-            # site menu or a subscriber prompt with no sentence of article text is refused here, counted
-            # as a non-article with the stub rule's reason ("menu_stub" / "paywall_stub" in the log).
-            # The rule is furniture.stub_verdict, unchanged: a menu needs 12+ lines, none over 12 words,
-            # no digit, 80% of them short unpunctuated entries; a prompt needs a listed phrase on a line
-            # of 8 words or fewer and no sentence (a 4+ word line ending in a full stop, 6+ words of
-            # text beside the prompt). Words are counted per script (row 805). New pages only.
-            stub = stub_verdict(doc.text)
+            # Row 806 (docket row 453, the maintainer's decision of 2026-12-06): a THIN body that is a
+            # subscriber prompt with no sentence of article text is refused here, counted as a
+            # non-article with the stub rule's reason ("paywall_stub" in the log). The prompt needs a
+            # listed phrase on a line of at most the phrase plus 2 words, and no sentence beside it (a
+            # 4+ word line ending in a full stop, 6+ words of other text). Words are counted per script
+            # (row 805). Menu pages are NOT refused here (real short articles read as menus; the
+            # opt-in quarantine job keeps that rule). New pages only.
+            stub = door_paywall_verdict(doc.text)
             if stub is not None:
                 verdict = NonArticleVerdict(*stub)
         if verdict is not None:

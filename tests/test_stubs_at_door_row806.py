@@ -1,6 +1,8 @@
 """
-Row 806 (docket row 453, the maintainer's decision of 2026-12-06): a page whose thin body is the
-site menu or a subscriber prompt is refused AT THE DOOR, counted as a non-article, never stored.
+Row 806 (docket row 453, the maintainer's decision of 2026-12-06): a page whose thin body is a
+subscriber prompt (a paywall stub) is refused AT THE DOOR, counted as a non-article, never stored.
+Menu pages are NOT refused at the door: the menu rule names real short articles a menu (the probes
+below), so it stays with the opt-in quarantine job until measured on field data.
 
 Field diagnostics showed such pages stored as articles in large shares for some Nordic sources. The
 NEGATIVE SPACE matters most: a false refusal loses a real article, so most tests below are short real
@@ -14,6 +16,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from src.ingest.furniture import stub_verdict
 from src.ingest.pipeline import IngestResult
 
 
@@ -44,15 +47,66 @@ FI_TEASER_STUB = "Kaupunki harkitsee uutta liikennesuunnitelmaa\n\nVain tilaajil
 SV_PROMPT_STUB = "Kommunen utreder ny skolstruktur\n\nRedan prenumerant?\n\nLogga in"
 
 
+NO_ONE_LINE_PROMPT = "Kommunen vurderer ny skolestruktur i nord\n\nAllerede abonnent? Logg inn"
+
+
 @pytest.mark.parametrize(("text", "language", "signal_words"), [
-    (NO_MENU_PAGE, "no", "site-menu"),
+    (NO_MENU_PAGE, "no", "allerede abonnent"),  # a menu that ends on the prompt: refused as a paywall stub
     (FI_TEASER_STUB, "fi", "vain tilaajille"),
     (SV_PROMPT_STUB, "sv", "redan prenumerant"),
+    (NO_ONE_LINE_PROMPT, "no", "allerede abonnent"),
 ])
 def test_a_menu_page_or_a_subscriber_prompt_stub_is_refused_and_counted(monkeypatch, text, language, signal_words):
     out, staged = _store(monkeypatch, text, language=language)
     assert out.result is IngestResult.NON_ARTICLE and not staged
     assert signal_words in out.detail
+
+
+def test_a_paywall_phrase_inside_an_ordinary_line_is_not_a_prompt_at_the_door(monkeypatch):
+    text = "Kaupunki avaa uuden uimahallin\n\nvain tilaajille ei ole tarjolla alennusta"
+    out, staged = _store(monkeypatch, text, language="fi")
+    assert out.result is IngestResult.STAGED and staged
+
+
+# Real short articles the menu rule names a menu: the door must store every one of them.
+MENU_SHAPED_ARTICLES = {
+    "poem": ("\n".join([
+        "Vinden går over sjøen", "lyset ligg lågt", "båtane søv i hamna", "og ingen ropar",
+        "eg står ved vindauget", "ser snøen kome", "kvit over taka", "kvit over vegen",
+        "det er stilt no", "berre klokka", "slår over bygda", "som ho alltid har gjort",
+        "og natta tek oss"]), "nn"),
+    "election_winners": ("\n".join(["Desse vart valde", "Kari Nordmann", "Ola Hansen", "Ingrid Berg",
+                                     "Per Olsen", "Anne Lie", "Lars Moe", "Siri Dahl", "Jon Bakke",
+                                     "Marit Strand", "Nils Haugen", "Eva Lund", "Tor Vik"]), "no"),
+    "obituary_list": ("\n".join(["Dødsfall i distriktet", "Astrid Johansen", "Bjarne Pettersen",
+                                  "Gunvor Eide", "Halvor Sande", "Ingeborg Rød", "Johannes Aas",
+                                  "Kristine Foss", "Leif Myhre", "Magnhild Ruud", "Odd Sæther",
+                                  "Ragnhild Tveit", "Sverre Ulvik"]), "no"),
+    "what_we_know": ("\n".join(["What we know so far", "Fire broke out overnight", "Three buildings damaged",
+                                 "No one was injured", "Road closed until noon", "Residents evacuated",
+                                 "Cause under investigation", "Power restored in most homes",
+                                 "Shelter opened at the school", "Police ask for witnesses",
+                                 "Insurance claims expected", "Council to meet tomorrow",
+                                 "Updates to follow"]), "en"),
+    "ja_winners": ("\n".join(["受賞者一覧", "山田花子", "佐藤太郎", "鈴木一郎", "高橋美咲", "田中健",
+                               "伊藤明美", "渡辺誠", "中村優子", "小林大輔", "加藤直美", "吉田翔",
+                               "山本彩"]), "ja"),
+}
+
+
+@pytest.mark.parametrize("name", sorted(MENU_SHAPED_ARTICLES))
+def test_a_real_article_the_menu_rule_names_a_menu_is_stored_at_the_door(monkeypatch, name):
+    text, language = MENU_SHAPED_ARTICLES[name]
+    assert stub_verdict(text)[0] == "menu_stub"  # the quarantine job's rule still names it
+    out, staged = _store(monkeypatch, text, language=language)
+    assert out.result is IngestResult.STAGED and staged, (name, out)
+
+
+def test_a_menu_page_without_a_prompt_is_not_refused_at_the_door(monkeypatch):
+    text = NO_MENU_PAGE.rsplit("\n\nAllerede abonnent?", 1)[0]
+    assert stub_verdict(text)[0] == "menu_stub"
+    out, staged = _store(monkeypatch, text, language="no")
+    assert out.result is IngestResult.STAGED and staged
 
 
 def test_the_refusal_is_off_with_the_non_article_switch_off(monkeypatch):
