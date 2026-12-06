@@ -107,6 +107,11 @@ _DISCONNECT_SITES = {
     "tests/test_backup_download_route.py": "_receive_gone hands the backup response an immediate disconnect and asserts only the cleanup, on both spec versions",
     "tests/test_diagnostics_runs.py": "the fake server's receive() waits on an event the test sets, then disconnects: not immediate",
     "tests/test_keyword_export_bounded.py": "two stubs disconnect AT ONCE and assert only that the scratch archive is deleted, so they pass whether the body was sent or not",
+    "tests/test_source_quality_export_memory.py": (
+        "row 786, a StreamingResponse subclass (Starlette has raced a streamed response against receive() since before 1.8.0; the 1.8.0 "
+        "change was FileResponse). One stub disconnects AT ONCE and asserts that the corpus reads stop, the session is closed and no body "
+        "byte is sent; one waits for the first body piece, then disconnects. Run on the installed 1.10.0 only, NOT on the 1.8.0 wheel"
+    ),
     "tests/test_sources_route_and_compression.py": "receive() answers http.request once, then waits for the response to end: not immediate",
 }
 
