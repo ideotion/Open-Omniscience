@@ -220,7 +220,7 @@ def _store(
     return built_at
 
 
-def _decorate(payload: dict, *, built_at: float, cached: bool, now: float, found_at: float | None) -> dict:
+def _decorate(payload: dict, *, built_at: float, cached: bool, now: float, found_at: float | None = None) -> dict:
     """Attach the visible freshness disclosure. Returns a DEEP COPY of the cached payload
     so NO downstream caller can corrupt the cache: ``{**payload, …}`` only copies the TOP
     level, so a caller that mutates a nested list/dict in a served result (e.g. annotating
