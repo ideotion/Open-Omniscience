@@ -112,16 +112,17 @@ def _machine_held() -> bool:
     * no scheduler object exists yet (``runner._scheduler``, read as an attribute: ``get_scheduler()`` would CREATE one, from
       this thread, beside the one the app is about to make). That is the whole start-up, the migrations of ``init_db``
       included, which run after the liveness thread starts. There is no "start-up finished" flag in the app; the scheduler
-      object is first made by the first request that asks for it (the interface's status poll), so a process nobody has
-      asked about its scheduler stays held, and the tick only latches there;
+      object is first made by offline maintenance's first tick (about 180 s after ``init_db``) or by the first request that
+      asks for it, whichever comes first, so a process with neither (``OO_NO_SCHEDULER=1`` and no interface poll) stays held,
+      and the tick only latches there;
     * the scheduler's exclusive hold or an import run's window: the import queue, a volume restore or merge, a repair,
       encryption in place, an erase, a data-drive move, the diagnostics bundle, a backup export;
-    * a restore inside its marker or holding the restore claim in THIS process (``restore_marker.restore_in_progress``,
-      ``restore_claim.held``): this is what covers the lone single-file restore, which takes neither hold nor window.
+    * a restore inside its marker or holding the restore claim in THIS process (``restore_marker._DEPTH``,
+      ``restore_claim._HELD``, read without their locks): this is what covers the lone single-file restore, which takes neither hold nor window.
 
     NOT SEEN, so the tick acts as usual beside them: a VACUUM, a segment rewrite, a restore run by ANOTHER process on the
     same data folder (the release run's fresh restore is a subprocess), an ``init_db`` run by an unlock after the scheduler
-    object exists, and any job that takes none of the above (the source-quality export on its own)."""
+    object exists (the drive-lost path makes the scheduler object while the lock screen is up), and any job that takes none of the above (the source-quality export on its own)."""
     try:
         forensics = sys.modules.get("src.monitoring.forensics")
         if forensics is not None and getattr(forensics, "_SHUTDOWN_BEGUN", False):
@@ -134,11 +135,14 @@ def _machine_held() -> bool:
             return True
         if runner.exclusive_window_open() or sched.holds_exclusive():
             return True
+        # Read by attribute, without the modules' locks: other code holds ``restore_marker.LOCK`` across file work (an
+        # export's check-and-go, a folder restore's start), and waiting for it here would stall the whole liveness thread.
+        # One attribute read is atomic; a value a moment old is a hold seen a moment late, as for any feeder.
         marker = sys.modules.get("src.backup.restore_marker")
-        if marker is not None and marker.restore_in_progress():
+        if marker is not None and getattr(marker, "_DEPTH", 0) > 0:
             return True
         claim = sys.modules.get("src.backup.restore_claim")
-        return bool(claim is not None and claim.held())
+        return bool(claim is not None and getattr(claim, "_HELD", None) is not None)
     except Exception:  # noqa: BLE001 - unknown is treated as held
         return True
 

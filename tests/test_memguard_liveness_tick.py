@@ -302,8 +302,8 @@ def _app(m, *, sched=None, window=None, shutdown=False, restoring=False, claimed
         types.SimpleNamespace(_scheduler=sched, exclusive_window_open=lambda: window["open"], get_scheduler=_make),
     )
     m.setitem(sys.modules, "src.monitoring.forensics", types.SimpleNamespace(_SHUTDOWN_BEGUN=shutdown))
-    m.setitem(sys.modules, "src.backup.restore_marker", types.SimpleNamespace(restore_in_progress=lambda: restoring))
-    m.setitem(sys.modules, "src.backup.restore_claim", types.SimpleNamespace(held=lambda: claimed))
+    m.setitem(sys.modules, "src.backup.restore_marker", types.SimpleNamespace(_DEPTH=1 if restoring else 0))
+    m.setitem(sys.modules, "src.backup.restore_claim", types.SimpleNamespace(_HELD=object() if claimed else None))
     return made
 
 
@@ -361,6 +361,36 @@ def test_the_real_marker_and_claim_are_what_the_guard_reads(monkeypatch):
         assert memguard._machine_held() is False
 
 
+def test_a_marker_lock_held_elsewhere_does_not_stall_the_tick(monkeypatch):
+    """Other code holds the marker's lock across file work; the hold is read without it, so the liveness thread never waits."""
+    import threading
+
+    from src.backup import restore_marker
+
+    with monkeypatch.context() as m:
+        m.setitem(sys.modules, "src.scheduler.runner", types.SimpleNamespace(_scheduler=_Sched(), exclusive_window_open=lambda: False))
+        m.setitem(sys.modules, "src.monitoring.forensics", types.SimpleNamespace(_SHUTDOWN_BEGUN=False))
+        taken, release = threading.Event(), threading.Event()
+
+        def hold():
+            with restore_marker.LOCK:
+                taken.set()
+                release.wait(10)
+
+        th = threading.Thread(target=hold, daemon=True)
+        th.start()
+        assert taken.wait(10)
+        try:
+            out: list[bool] = []
+            reader = threading.Thread(target=lambda: out.append(memguard._machine_held()), daemon=True)
+            reader.start()
+            reader.join(2)
+            assert out == [False], "the tick waited for the marker's lock"
+        finally:
+            release.set()
+            th.join(10)
+
+
 def test_the_real_runner_and_forensics_have_the_names_the_guard_reads():
     """``_machine_held`` reads two private names by attribute; a rename must fail here, not turn the tick into a latch for good."""
     from src.monitoring import forensics
@@ -368,6 +398,9 @@ def test_the_real_runner_and_forensics_have_the_names_the_guard_reads():
 
     assert isinstance(forensics._SHUTDOWN_BEGUN, bool)
     assert "_scheduler" in vars(runner)
+    from src.backup import restore_claim, restore_marker
+
+    assert isinstance(restore_marker._DEPTH, int) and "_HELD" in vars(restore_claim)
     assert runner.get_scheduler() is runner._scheduler
 
 
