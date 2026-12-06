@@ -24,7 +24,7 @@ from src.database.models import Article, Base, Source
 from src.ingest import EthicalFetcher
 from src.ingest.batch import ArticleBatch
 from src.ingest.dedup_front import _reset_for_tests as reset_dedup_front
-from src.ingest.pipeline import IngestResult, ingest_url, trusted_canonical
+from src.ingest.pipeline import IngestResult, canonical_naming_page, ingest_url
 from tests._app_engine import app_sqlite_engine
 
 SITE = "https://goodnews.org"
@@ -67,7 +67,7 @@ SITE = "https://goodnews.org"
     ],
 )
 def test_which_declared_canonical_names_the_article(declared, final, expected):
-    assert trusted_canonical(declared, final) == expected
+    assert canonical_naming_page(declared, final) == expected
 
 
 # --- end to end: the real fetcher (in-memory session) and ingest_url ------------------------------------------------------------

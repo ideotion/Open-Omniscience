@@ -296,7 +296,7 @@ def store_fetched(
         )
 
     # Prefer the page's declared canonical link when it can name this page (row 808); else the final fetched URL.
-    canonical_final = canonicalize_url(trusted_canonical(doc.canonical_url, fetched.final_url))
+    canonical_final = canonicalize_url(canonical_naming_page(doc.canonical_url, fetched.final_url))
     # The feed's date for this item, only for a page that gave none of its own (R847: a fallback, never a second opinion).
     feed_date = feed_entry_date if doc.published_at is None else None
     if batch is not None:
@@ -1253,7 +1253,7 @@ def _is_site_root(path: str) -> bool:
     return path.lower() in _SITE_ROOT_PATHS
 
 
-def trusted_canonical(declared: str | None, final_url: str) -> str:
+def canonical_naming_page(declared: str | None, final_url: str) -> str:
     """The address an article is identified by: the page's declared canonical when it can name this page, else ``final_url``.
 
     Row 808: some sites declare their HOME page as the canonical (``rel=canonical`` or ``og:url``) on every article. Taken
