@@ -14,9 +14,12 @@ EXPLICIT rules with a disclosed reason, never a score:
   or a ``paywall_stub`` (a short line that is a subscriber prompt and no sentence of article prose
   beside it: a body that carries a full sentence is a short article that ends on a subscribe call).
 
-Precision first: a false positive hides a real article. The stub verdict is used ONLY by the
-quarantine job, and only when asked for (``include_stubs``): it MARKS, the operator sees dry-run
-counts first, nothing is dropped at ingest and nothing is deleted. What this does NOT see: a teaser
+Precision first: a false positive hides a real article. The stub verdict is used by the
+quarantine job when asked for (``include_stubs``), where it MARKS stored articles. Since row 806
+(docket row 453, the maintainer's decision of 2026-12-06) the ingest door refuses a NEW page whose
+thin body is a PAYWALL stub (:func:`door_paywall_verdict`, a narrower prompt-line rule), counted as a
+non-article (``OO_SKIP_NON_ARTICLES=0`` turns it off with the rest of the door); menu stubs are not
+refused at the door. Nothing stored is touched or deleted. What this does NOT see: a teaser
 of real prose whose paywall prompt was outside the extracted body.
 
 Open Omniscience - Global Intelligence Platform for Investigative Journalism
@@ -27,6 +30,8 @@ from __future__ import annotations
 
 import math
 import re
+
+from src.ingest.non_article import effective_word_count
 
 # A paragraph that is, in full, one of these (casefolded, edge punctuation dropped) is an ad slot.
 # Words that are also ordinary section headings (advertising, Werbung, Reklame, Publicidad,
@@ -53,6 +58,8 @@ PAYWALL_PHRASES = (
     "bli prenumerant", "tilaa lukeaksesi", "kirjaudu sisään lukeaksesi",
     "prenumerera för att läsa", "abonner for å lese", "abonner for at læse",
     "bereits abonnent", "déjà abonné",
+    # Row 806: the Finnish subscriber-only label docket row 65 named, which the list never carried.
+    "vain tilaajille",
 )
 _PROMPT_MAX_WORDS = 8
 # Non-prompt text of at least this many words, with a paragraph ending in terminal punctuation, is
@@ -65,9 +72,12 @@ _PROMPT_SENTENCE_MIN_WORDS = 6
 # ...and the paragraph that ends in terminal punctuation must itself be this long, so a login line
 # ("Logg inn her.") or a "Les mer?" link does not pass for a sentence. Fitted like the 6 above.
 _SENTENCE_LINE_MIN_WORDS = 4
-_SENTENCE_END = ".!?…"
+# Row 805: the full stops of scripts that do not use ".": CJK 。！？, Devanagari ।, Myanmar ။, Khmer ។,
+# Armenian ։, Arabic ؟. A line ending in one is a sentence, so a body of them is never a menu or a stub.
+_SCRIPT_STOPS = "。！？।။។։؟"
+_SENTENCE_END = ".!?…" + _SCRIPT_STOPS
 # Closing marks and a trailing agency tag ("[NTB]") that may follow a sentence's final punctuation.
-_CLOSER_CHARS = " \t\r\n»\"”“’'()}›"
+_CLOSER_CHARS = " \t\r\n»\"”“’'()}›」』）"
 
 
 def _without_closers(paragraph: str) -> str:
@@ -88,7 +98,7 @@ MENU_MIN_PARAGRAPHS = 12
 MENU_SHORT_WORDS = 6       # a menu entry; the page's own headline (9 words) may exceed it
 MENU_MAX_WORDS = 12        # but no paragraph of a menu page is a sentence
 MENU_SHARE = 0.8
-_END_PUNCT = ".!?…»\"”’"
+_END_PUNCT = ".!?…»\"”’" + _SCRIPT_STOPS + "」』"
 _EDGE = " \t .:;!?-–—·•|"
 
 _SPLIT = re.compile(r"\n+")
@@ -191,7 +201,7 @@ def is_menu_like(text: str) -> bool:
     paragraphs = _paragraphs(text)
     if len(paragraphs) < MENU_MIN_PARAGRAPHS:
         return False
-    counts = [len(p.split()) for p in paragraphs]
+    counts = [effective_word_count(p) for p in paragraphs]  # row 805: also for scripts without spaces
     if max(counts) > MENU_MAX_WORDS:
         return False
     # A digit means data (a result table, a listing), not a menu entry: such a page is not judged.
@@ -209,21 +219,24 @@ def is_menu_like(text: str) -> bool:
     return menu / len(paragraphs) >= MENU_SHARE
 
 
-def _has_prompt(paragraphs: list[str]) -> str | None:
+def _has_prompt(paragraphs: list[str], *, max_other_words: int | None = None) -> str | None:
     """The first prompt phrase found, unless the body also carries more prose than a prompt line
     could: a complete short brief that ends on "subscribe?" is an article, not a stub (a teaser
-    lead that is a full sentence is spared too, which is the safe error for a precision-first signal)."""
+    lead that is a full sentence is spared too, which is the safe error for a precision-first signal).
+    ``max_other_words`` (the ingest door): a line counts as a prompt only when it carries at most that
+    many words besides the phrase; a longer line is ordinary text."""
     found = None
     ends_a_sentence = False
     prose_words = 0
     for p in paragraphs:
-        n = len(p.split())
+        n = effective_word_count(p)  # row 805: also for scripts without spaces
         hit = None
         if n <= _PROMPT_MAX_WORDS:
             low = p.casefold()
             for phrase in PAYWALL_PHRASES:
                 if re.search(rf"(?<!\w){re.escape(phrase)}(?!\w)", low):
-                    hit = phrase
+                    if max_other_words is None or n - effective_word_count(phrase) <= max_other_words:
+                        hit = phrase
                     break
         if hit:
             found = found or hit
@@ -247,6 +260,26 @@ def stub_verdict(text: str | None) -> tuple[str, str] | None:
         return ("menu_stub", "body is site-menu lines, not article text: nearly every line "
                 "is a short unpunctuated entry")
     phrase = _has_prompt(_paragraphs(body))
+    if phrase:
+        return ("paywall_stub", f"subscriber prompt line in a thin body: '{phrase}'")
+    return None
+
+
+# Row 806 at the door: a prompt line is the phrase plus at most this many words ("Allerede abonnent?
+# Logg inn"); a phrase inside an ordinary line of text never makes a stub there.
+DOOR_PROMPT_MAX_OTHER_WORDS = 2
+
+
+def door_paywall_verdict(text: str | None) -> tuple[str, str] | None:
+    """The stub verdict the ingest door applies (row 806, docket row 453): ``paywall_stub`` ONLY, with
+    the prompt line held to :data:`DOOR_PROMPT_MAX_OTHER_WORDS`. The menu rule is NOT applied at the door:
+    an independent read found real short articles it names a menu (a poem, a list of election winners,
+    an obituary list, a bulleted brief); it stays with the opt-in quarantine job until measured on field
+    data. The caller has already established the body is thin; furniture is stripped first."""
+    if not text:
+        return None
+    body, _ = strip_furniture(text)
+    phrase = _has_prompt(_paragraphs(body), max_other_words=DOOR_PROMPT_MAX_OTHER_WORDS)
     if phrase:
         return ("paywall_stub", f"subscriber prompt line in a thin body: '{phrase}'")
     return None

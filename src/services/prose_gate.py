@@ -64,8 +64,17 @@ _WORD_RE = re.compile(r"[^\W\d_]+", re.UNICODE)
 _SENTENCE_PUNCT_RE = re.compile(r"[.!?]")
 # CJK ideographs + kana + Hangul syllables + Thai (mirrors src/analytics/extract.py's _CJK_THAI_RE)
 # -- the scripts a space-based word regex cannot tokenise, so a run of them collapses into one
-# giant "word" and the density measure would be nonsense rather than merely imprecise.
-_CJK_THAI_RE = re.compile(r"[぀-ヿ㐀-鿿가-힣฀-๿豈-﫿]")
+# giant "word" and the density measure would be nonsense rather than merely imprecise. Row 805 adds
+# Lao, Myanmar and Khmer (also written without spaces between words): once the ingest door counted
+# their words properly, long bodies in them reached this gate, and an untagged one with a single
+# English line was judged nav soup. Only this gate's guard changes; extract.py's set is its own.
+# One character class per added script block, beside the original class: each matches one character, as before.
+_CJK_THAI_RE = re.compile(
+    "[぀-ヿ㐀-鿿가-힣฀-๿豈-﫿]"
+    "|[\u0e80-\u0eff]"  # Lao
+    "|[\u1000-\u109f]|[\ua9e0-\ua9ff]|[\uaa60-\uaa7f]"  # Myanmar and its extensions
+    "|[\u1780-\u17ff]|[\u19e0-\u19ff]"  # Khmer and Khmer symbols
+)
 
 _MIN_TOKENS = 20              # fewer tokens than this -> unmeasurable, never judge (guard)
 _UNSEGMENTED_SCRIPT_SHARE = 0.3  # >= this share of CJK/Thai chars in the letters -> skip, unmeasurable

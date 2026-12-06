@@ -98,9 +98,15 @@ from src.ingest.fetch_verdict import (
     failure_url,
     fetch_reason_key,
 )
-from src.ingest.furniture import strip_furniture
+from src.ingest.furniture import door_paywall_verdict, strip_furniture
 from src.ingest.host_mismatch import check_host
-from src.ingest.non_article import classify_non_article, skip_non_articles_enabled
+from src.ingest.non_article import (
+    _ARTICLE_MIN_WORDS,
+    NonArticleVerdict,
+    classify_non_article,
+    effective_word_count,
+    skip_non_articles_enabled,
+)
 from src.ingest.page_notices import PHP_ERROR_ONLY, is_code_title, strip_leading_nav, strip_notices
 from src.ingest.publish_zone import place_naive_publish_time
 from src.ingest.title_site_name import declared_site_names, site_names, strip_site_name
@@ -288,10 +294,22 @@ def store_fetched(
     # a skip is a distinct COUNTED outcome + a log line, never a silent drop. Runs before dedup/
     # stage so it applies to both the batch and the direct path.
     if skip_non_articles_enabled():
+        words = effective_word_count(doc.text)
         verdict = classify_non_article(
-            fetched.final_url, title=doc.title, text=doc.text, word_count=len(doc.text.split()),
+            fetched.final_url, title=doc.title, text=doc.text, word_count=words,
             language=doc.language or source.language, door=True,
         )
+        if verdict is None and words < _ARTICLE_MIN_WORDS:
+            # Row 806 (docket row 453, the maintainer's decision of 2026-12-06): a THIN body that is a
+            # subscriber prompt with no sentence of article text is refused here, counted as a
+            # non-article with the stub rule's reason ("paywall_stub" in the log). The prompt needs a
+            # listed phrase on a line of at most the phrase plus 2 words, and no sentence beside it (a
+            # 4+ word line ending in a full stop, 6+ words of other text). Words are counted per script
+            # (row 805). Menu pages are NOT refused here (real short articles read as menus; the
+            # opt-in quarantine job keeps that rule). New pages only.
+            stub = door_paywall_verdict(doc.text)
+            if stub is not None:
+                verdict = NonArticleVerdict(*stub)
         if verdict is not None:
             logging.getLogger(__name__).info(
                 "skipping non-article (%s) from %s: %s",
