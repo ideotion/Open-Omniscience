@@ -781,6 +781,18 @@ def active() -> RunLog | None:
     return _CURRENT
 
 
+def is_running_here(run_id: str | None) -> bool:
+    """Whether ``run_id`` is the run THIS process has open right now (row 790 b): the ambient run, begun by this process (not
+    inherited through a fork) and not ended. Its journal has no ``run_end`` because the run has not ended, which a reader of the file
+    alone cannot tell from a kill. False for every other run, and for a run of another process (the files do not say whether that
+    one lives). Never raises."""
+    cur = _CURRENT
+    try:
+        return bool(run_id) and cur is not None and cur.run_id == run_id and not cur._ended and cur._pid == os.getpid()
+    except Exception:  # noqa: BLE001 - "not known to be running" is the safe answer
+        return False
+
+
 def begin(kind: str, *, label: str = "", dest: str | None = None, **header: Any) -> RunLog | None:
     """Open a run journal, or return ``None`` when journalling is off/refused.
 
@@ -1156,6 +1168,8 @@ def list_runs() -> list[dict]:
             if end_rec is not None
             else (promoted or {}).get("outcome", "incomplete")
         )
+        if end_rec is None and is_running_here(p.stem):
+            outcome = "running"  # open in this process: not ended is not "incomplete" (row 790 b)
         if not seen:  # a file that is not valid UTF-8 is listed, as what it is, rather than missing from the list
             outcome = "unreadable: not valid UTF-8"
         try:
@@ -1266,7 +1280,20 @@ def summarise(run_id: str) -> dict:
         out["milestones_capped"] = {
             k: capped.get(k) for k in ("cap_bytes", "bytes", "dropped_from", "reason")
         }
-    if end_rec is None:
+    if end_rec is None and is_running_here(run_id):
+        # THE RUN IS OPEN IN THE PROCESS THAT ANSWERS (row 790 b). It has no ``run_end`` because it has not ended; reported as
+        # "incomplete, died_in_stage merge" a running import read as a dead one in the bundle taken to look at it. Said only for
+        # this process's own open run: a journal with no end that another process wrote stays "incomplete", as below.
+        out["outcome"] = "running"
+        out["running"] = True
+        out["in_stage"] = open_stages[-1] if open_stages else None
+        if not open_stages:
+            out["after_stage"] = last_stage_end
+        out["note"] = (
+            "no run_end yet: this run is open in the process that wrote this answer, and its journal "
+            "is still being written."
+        )
+    elif end_rec is None:
         out["died_in_stage"] = open_stages[-1] if open_stages else None
         if not open_stages:
             # It died BETWEEN stages, or in work no stage wraps. The last stage

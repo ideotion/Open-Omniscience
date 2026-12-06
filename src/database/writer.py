@@ -751,6 +751,67 @@ _OTHER_HOLDERS = "(others)"
 _RELEASE_LINE_FLOOR_S = 1.0
 
 
+#: ROW 791: AT MOST ONE LINE OF EACH KIND PER HOLDER PER THIS MANY SECONDS. The watchdog's line (with its stack) and the release line
+#: were written for every hold at or past the threshold, and on stores where one writer holds the gate most of the time that was 522 to
+#: 1,331 of the 2,000 log records an instance keeps: the failures of everything else left the log within hours. WHAT IS NOT LOST: the
+#: holds themselves are counted and timed elsewhere and nothing there changes (the gate's ``by_holder`` and ``max_hold_s``, the
+#: storage-events journal's ``gate_hold`` with its total, the stall record); and a line that is written says how many of its kind the
+#: holder's earlier holds did not write, and the longest of them. WHAT IS LOST: the exact length of each of those holds in the LOG (the
+#: journal keeps its twenty), and the stack of a hold whose line was not written. The first long hold of a holder always writes.
+HOLD_LINE_EVERY_S = 600.0
+#: The bound of the table below: holders past it share one entry, as in the gate's own per-holder table.
+_HOLD_LINES_MAX = 64
+#: ``(kind, holder) -> [when the last line was written (monotonic), lines not written since, the longest hold among those]``.
+_HOLD_LINES: dict[tuple[str, str], list[float]] = {}
+_HOLD_LINES_LOCK = threading.Lock()
+
+
+def _hold_line_due(kind: str, holder: str | None, seconds: float) -> tuple[bool, int, float]:
+    """Whether the ``kind`` line (``held`` or ``released``) of this holder is written now, and what its earlier holds left unwritten:
+    ``(write it, how many were not written since the last line, the longest of those in seconds)``. A line that is not written is
+    counted here and nowhere else. Plain arithmetic under a private lock, no I/O; the callers log after it returns."""
+    key = (kind, holder or "?")
+    now = time.monotonic()
+    with _HOLD_LINES_LOCK:
+        entry = _HOLD_LINES.get(key)
+        if entry is None:
+            if len(_HOLD_LINES) >= _HOLD_LINES_MAX:
+                # A NAME WHOSE LAST LINE IS OLDER THAN THE INTERVAL GIVES ITS SLOT UP (the oldest such one), so a table filled
+                # by threads that are gone does not put every new holder under the one shared limit. What goes with it: that
+                # name's count of unwritten lines (its holds stay counted in the gate and the journal). The shared entry stays.
+                # A generator, not a list: it runs in its own frame (tests/test_database_loop_heads_are_classified.py).
+                stale = min(
+                    ((e[0], k) for k, e in _HOLD_LINES.items() if k[1] != _OTHER_HOLDERS and now - e[0] >= HOLD_LINE_EVERY_S),
+                    default=None,
+                )
+                if stale is not None:
+                    del _HOLD_LINES[stale[1]]
+                    _HOLD_LINES[key] = [now, 0, 0.0]
+                    return True, 0, 0.0
+                key = (kind, _OTHER_HOLDERS)
+                entry = _HOLD_LINES.get(key)
+            if entry is None:
+                _HOLD_LINES[key] = [now, 0, 0.0]
+                return True, 0, 0.0
+        if now - entry[0] >= HOLD_LINE_EVERY_S:
+            skipped, longest = int(entry[1]), float(entry[2])
+            entry[0], entry[1], entry[2] = now, 0, 0.0
+            return True, skipped, longest
+        entry[1] += 1
+        entry[2] = max(entry[2], seconds)
+        return False, 0, 0.0
+
+
+def _not_written_note(skipped: int, longest: float) -> str:
+    """What a hold line says of the lines the rate limit did not write (``""`` when there were none)."""
+    if not skipped:
+        return ""
+    return (
+        f" (+{skipped} more by this holder since its last line, not logged, the longest {longest:.1f}s; "
+        f"the gate's journal counts every hold of {HOLD_RECORD_S:.0f}s or more)"
+    )
+
+
 def _log_long_release(holder: str | None, held: float) -> None:
     """Say how long a hold that reached the watchdog threshold actually lasted, once, when it ends.
 
@@ -765,7 +826,11 @@ def _log_long_release(holder: str | None, held: float) -> None:
     Never raises."""
     with suppress(Exception):
         if held >= _watchdog_threshold_s():
-            _LOG.warning("write gate released after %.1fs by %r", held, _scrubbed_name(holder))
+            due, skipped, longest = _hold_line_due("released", holder, held)  # row 791: one line per holder per interval
+            if due:
+                _LOG.warning(
+                    "write gate released after %.1fs by %r%s", held, _scrubbed_name(holder), _not_written_note(skipped, longest)
+                )
 
 
 def _scrubbed_name(name: str | None) -> str | None:
@@ -991,17 +1056,33 @@ def _watchdog_interval_s() -> float:
 
 
 def _holder_stack(ident: int | None) -> str:
-    """A stack for the holding thread, captured ON DEMAND. Best-effort."""
+    """A stack for the holding thread, captured ON DEMAND. Best-effort.
+
+    NO ABSOLUTE PATH (row 791). ``traceback.format_stack`` prints each frame's file as the interpreter has it, and for an install
+    under a home folder that is the account's name, written into the log and from there into every diagnostics bundle. Each file is
+    named the way the stall record names it (``session_hwm._short_path``): ``src/...`` for the app's code, the path below
+    ``site-packages`` for a package, the bare file name for anything else. The rest of the text (line, function, source line) is as
+    ``format_stack`` writes it. A frame whose path cannot be shortened is written with its file name only, never as it was."""
     if ident is None:
         return ""
     try:
         import sys
         import traceback
 
+        from src.monitoring.session_hwm import _short_path
+
         frame = sys._current_frames().get(ident)
         if frame is None:
             return ""
-        return "".join(traceback.format_stack(frame)[-12:])
+        shown: list[traceback.FrameSummary] = []
+        for fs in traceback.extract_stack(frame)[-12:]:
+            line = fs.line  # read BEFORE the name changes: the source line is looked up by the real path
+            try:
+                name = _short_path(fs.filename)
+            except Exception:  # noqa: BLE001 - never the path as it was
+                name = fs.filename.replace("\\", "/").rsplit("/", 1)[-1]
+            shown.append(traceback.FrameSummary(name, fs.lineno, fs.name, lookup_line=False, line=line))
+        return "".join(traceback.format_list(shown))
     except Exception:  # noqa: BLE001 - a diagnostic must never raise
         return ""
 
@@ -1022,13 +1103,19 @@ def watchdog_tick(gate: WriterGate, warned_since: float | None) -> float | None:
         _note_long_hold(gate, holder, started, ident, held_for)
     if held_for < _watchdog_threshold_s() or warned_since == started:
         return warned_since
+    # Row 791: one line per holder per interval. A hold whose line is not written is still "warned" (the return below), so it is
+    # counted once, not once per sample, and its stack is not built.
+    due, skipped, longest = _hold_line_due("held", holder, held_for)
+    if not due:
+        return started
     s = gate.stats()
     _LOG.warning(
-        "write gate held %.1fs by %r (waiters=%s, queued=%s) -- stack:\n%s",
+        "write gate held %.1fs by %r (waiters=%s, queued=%s)%s -- stack:\n%s",
         held_for,
         _scrubbed_name(holder),
         s.get("waiters"),
         s.get("queued"),
+        _not_written_note(skipped, longest),
         _holder_stack(ident),
     )
     return started

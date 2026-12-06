@@ -249,9 +249,12 @@ def run_journal(download: bool = Query(False), limit: int = Query(20, ge=1, le=2
     real answer and not an error. ``download=1`` returns a dated attachment."""
     from src.backup.runlog import list_runs, summarise
 
-    runs = list_runs()[:limit]
+    # EVERY RUN ON DISK IS LISTED, ``limit`` bounds the per-run detail only (row 790 a). One line a run (its kind, start and outcome),
+    # and the journal folder keeps at most 40 runs, so the list is small; cut at ``limit`` it showed the 20 newest outcomes of a
+    # restore queue that had made 59 runs, beside a storage journal that keeps 10.
+    runs = list_runs()
     detail: list[dict] = []
-    for r in runs:
+    for r in runs[:limit]:
         try:
             detail.append(summarise(r["run_id"]))
         except Exception as exc:  # noqa: BLE001 - one unreadable journal never hides the rest
@@ -259,6 +262,7 @@ def run_journal(download: bool = Query(False), limit: int = Query(20, ge=1, le=2
     payload = {
         "runs": runs,
         "detail": detail,
+        "detail_note": f"'runs' lists every run journal on disk ({len(runs)}); 'detail' holds the newest {len(detail)} of them",
         "note": (
             "A run with no run_end was killed, OR had its journal disabled mid-run "
             "(e.g. a full disk). Those two are not distinguishable from the files alone, "

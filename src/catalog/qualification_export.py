@@ -41,8 +41,9 @@ FOUR THINGS IT REFUSES TO BLUR, each of which a single number would hide:
 
 from __future__ import annotations
 
+import re
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import func
 
@@ -56,6 +57,7 @@ from src.catalog.qualification import (
     STATUS_QUALIFIED,
     STATUS_UNQUALIFIED,
     VERDICT_CURATED,
+    VERDICT_INHERITED,
     qualified_recheck_due_at,
 )
 
@@ -115,6 +117,41 @@ def _curated_stamp_ids(session: Session) -> set[int]:
     }
 
 
+#: What a criteria version read back from an attempt row may look like to be exported as it is: the shape of every version this code
+#: writes. An attempt can come from a merged backup, so the column is not trusted to hold one; anything else exports as ``other``.
+_VERSION_SHAPE = re.compile(r"[A-Za-z0-9][A-Za-z0-9+._-]{0,39}")
+VERSION_OTHER = "other"
+
+
+def _disqualifying_attempts(session: Session) -> dict[int, tuple[str, list[str] | None]]:
+    """``{source id: (criteria version, failing criteria names)}`` from the NEWEST attempt row that says why each currently
+    disqualified source is disqualified (row 790 c): a ``disqualified`` attempt (a judgement, or a hold: each writes its own
+    version) or an ``inherited`` one (the version the adopted verdict came with). A source with no such row is absent.
+
+    The names are the ones row 450 stores, kept only when the criteria registry knows them; None when the attempt recorded none (a
+    row from before the column, a hold, an inherited verdict), ``[]`` when it judged and stored that nothing failed. Names and a
+    version string only: no value, no article text."""
+    from src.analytics.source_audit import CRITERIA
+    from src.database.models import Source
+    from src.database.models import SourceQualificationAttempt as A
+
+    known = {c["name"] for c in CRITERIA}
+    out: dict[int, tuple[str, list[str] | None]] = {}
+    rows = (
+        session.query(A.source_id, A.verdict, A.criteria_version, A.failing_criteria)
+        .join(Source, Source.id == A.source_id)
+        .filter(Source.status == STATUS_DISQUALIFIED, A.verdict.in_((STATUS_DISQUALIFIED, VERDICT_INHERITED)))
+        .order_by(A.attempted_at.asc(), A.id.asc())  # the newest is written last, so it is the one kept
+    )
+    for sid, verdict, version, failing in rows:
+        v = str(version or "")
+        names = None
+        if verdict == STATUS_DISQUALIFIED and isinstance(failing, str):
+            names = sorted({n for n in failing.split(",") if n in known})
+        out[int(sid)] = (v if _VERSION_SHAPE.fullmatch(v) else VERSION_OTHER, names)
+    return out
+
+
 def build_overlay_export(session: Session, *, now: datetime | None = None) -> dict:
     """The exportable record of what this instance knows about its shipped sources."""
     from src.database.models import Source
@@ -132,6 +169,8 @@ def build_overlay_export(session: Session, *, now: datetime | None = None) -> di
     )
 
     curated_ids = _curated_stamp_ids(session)
+    disqualifying = _disqualifying_attempts(session)
+    disqualified_by_version: dict[str, int] = {}
     # Rows the boot repair withdrew because an IMPORTED history disagreed with the catalogue's
     # stamp: the verdict they now carry came from another instance's attempt, so they are
     # `inherited` until this install judges them itself, never its own measurement. An unreadable
@@ -190,14 +229,26 @@ def build_overlay_export(session: Session, *, now: datetime | None = None) -> di
             stamp_dates.append(stamped)
             if qualified_recheck_due_at(stamped) <= now:
                 past_recheck += 1
-        verdicts.append({
+        row: dict[str, Any] = {
             "domain": s.domain,
             "status": s.status,
             # As REACHED, never as exported -- see the module docstring.
             "qualified_at": _iso(s.qualified_at),
             "criteria_version": s.qualification_criteria_version or CRITERIA_VERSION,
             "basis": basis,
-        })
+        }
+        if s.status == STATUS_DISQUALIFIED:
+            # THE VERSION IT WAS JUDGED UNDER, NOT THIS EXPORTER'S (row 790 c). A disqualified row carries no stamp by design
+            # (evaluate_and_stamp and the holds clear it), and the line above then filled the gap with today's constant: every
+            # disqualified row of an export read as judged under the current criteria, a hold and a pathology verdict alike. The
+            # attempt row has the version, and since row 450 the names of the criteria that failed. With no such attempt the
+            # version is null, not a guess; ``load_overlay`` then falls back to the file's own version, as it did before.
+            version, names = disqualifying.get(s.id, (None, None))
+            row["criteria_version"] = version
+            row["failing_criteria"] = names
+            key = version or "not recorded"
+            disqualified_by_version[key] = disqualified_by_version.get(key, 0) + 1
+        verdicts.append(row)
 
     pending_q = (
         session.query(Source)
@@ -285,6 +336,16 @@ def build_overlay_export(session: Session, *, now: datetime | None = None) -> di
                 "is one measurement seen twice, not two."
             ),
         },
+        # WHAT DISQUALIFIED THE EXPORTED DISQUALIFIED ROWS, by the version of the rule that did (a criteria version, a hold's own
+        # version, the version an inherited verdict came with, ``other`` for a stored value that is not shaped like one, or
+        # ``not recorded``). Counted over the rows in ``verdicts``, so a curated row is not in it.
+        "disqualified_by_criteria_version": dict(sorted(disqualified_by_version.items())),
+        "disqualified_by_criteria_version_note": (
+            "A disqualified row's criteria_version is the one its newest disqualified or inherited attempt was recorded "
+            "under, and failing_criteria the names that attempt stored (null: none recorded, as for a hold, an inherited "
+            "verdict or an attempt older than the column; an empty list: judged, nothing stored as failing). The top-level "
+            "criteria_version is this exporter's current one and says nothing about a disqualified row."
+        ),
         "pending_sample": [s.domain for s in pending_q.limit(PENDING_SAMPLE).all()],
         "pending_sample_note": (
             f"first {PENDING_SAMPLE} by domain of {pending_total}"

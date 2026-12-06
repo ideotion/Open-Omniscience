@@ -33,6 +33,15 @@ from tests._app_engine import app_sqlite_engine
 from tests.wallclock_helpers import HANG_GUARD_S, call_on_thread, record_asked_waits
 
 
+@pytest.fixture(autouse=True)
+def _no_holder_remembered_by_the_line_limit(monkeypatch):
+    """Row 791: the watchdog's line is written once per holder per interval. The tests here ask about one hold of a named holder, so
+    each starts with no holder remembered, whatever ran before in the process (tests/test_row791_write_gate_line_limit.py tests the limit)."""
+    import src.database.writer as writer_mod
+
+    monkeypatch.setattr(writer_mod, "_HOLD_LINES", {})
+
+
 def _wait_until(pred, timeout: float = HANG_GUARD_S) -> bool:  # a hang guard: a condition that holds returns at once
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:

@@ -181,6 +181,8 @@ def analyse_run(summary: dict, beats: list[dict] | None = None) -> dict:
         "complete": summary.get("complete"),
         "outcome": summary.get("outcome") or ("complete" if summary.get("complete") else "incomplete"),
         "died_in_stage": summary.get("died_in_stage"),
+        # A run open in the answering process (row 790 b): ``running`` with the stage it is in, and no ``died_in_stage``.
+        **({"running": True, "in_stage": summary.get("in_stage")} if summary.get("running") else {}),
         "stages_top_level_s": accounted,
         # Sort the (name, seconds) pairs and build the rows after, rather than sorting
         # built rows on a dict value: `top` is dict[str, float] so the key is a real
@@ -201,8 +203,15 @@ def analyse_run(summary: dict, beats: list[dict] | None = None) -> dict:
             out["unaccounted_s"] = unaccounted
             out["unaccounted_share"] = round(unaccounted / elapsed, 3)
             out["unaccounted_note"] = (
-                f"time inside {summary.get('died_in_stage') or 'the stage that never finished'}, "
-                "which has no completed-stage timing precisely because it never completed"
+                (
+                    f"time inside {summary.get('in_stage') or 'the work since the last stage ended'}, "
+                    "which has no completed-stage timing yet because the run is still in it"
+                )
+                if summary.get("running")
+                else (
+                    f"time inside {summary.get('died_in_stage') or 'the stage that never finished'}, "
+                    "which has no completed-stage timing precisely because it never completed"
+                )
             )
     else:
         out["elapsed_unavailable"] = "no beat carried an elapsed time"
