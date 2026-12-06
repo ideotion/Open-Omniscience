@@ -249,5 +249,6 @@ def test_the_guard_sees_the_forms_it_claims_to(tmp_path, monkeypatch):
 
 def test_the_write_gate_holder_lines_are_scrubbed():
     text = (ROOT / "src/database/writer.py").read_text(encoding="utf-8")
-    assert 'by %r", held, _scrubbed_name(holder))' in text
+    # row 791: the release line now ends with the count of lines not written; the holder is still scrubbed
+    assert 'by %r%s", held, _scrubbed_name(holder), _not_written_note(skipped, longest)' in text
     assert "        _scrubbed_name(holder),\n        s.get(\"waiters\")," in text
