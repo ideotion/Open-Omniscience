@@ -299,8 +299,8 @@ def _is_month_word(term: str | None) -> bool:
         return False
     from src.analytics.month_occupancy import month_vocabulary
 
-    where = month_vocabulary().get(term.strip().lower())
-    return bool(where) and ("global" in where or "gated" in where)
+    where = month_vocabulary().get(term.strip().lower()) or ()
+    return "global" in where or "gated" in where
 
 
 def _lane_source_ids(session) -> set[int]:
