@@ -119,14 +119,36 @@ def _iso(epoch: float) -> str:
     return datetime.fromtimestamp(epoch, UTC).isoformat(timespec="seconds")
 
 
+#: The scan's window and list length, the same ``compute_alerts`` defaults the strip always used; named here because the
+#: refresh runs the scan itself (row 789) and hands the result to ``compute_alerts``.
+_CONVERGENCE_WINDOW_DAYS = 7
+_CONVERGENCE_LIMIT = 5
+# What a strip with no convergence scan behind it carries: no cluster, and ``convergences_as_of`` null beside it.
+_NO_SCAN: dict = {"clusters": [], "clusters_total": 0}
+
+
+def _scan(session: Session, *, convergence_lookback_days: int) -> dict:
+    """The convergence scan the strip shows (raises on failure; the caller decides what a failure means)."""
+    from src.analytics.convergence import find_convergences
+
+    return find_convergences(
+        session,
+        window_days=_CONVERGENCE_WINDOW_DAYS,
+        lookback_days=convergence_lookback_days,
+        limit=_CONVERGENCE_LIMIT,
+    )
+
+
 def _compute(
     session: Session,
     *,
     within_hours: int,
     hazard_max_age_hours: int,
     convergence_lookback_days: int,
+    convergences_found: dict | None = None,
 ) -> dict:
-    """Run the real :func:`compute_alerts` (no caching side effect)."""
+    """Run the real :func:`compute_alerts` (no caching side effect). ``convergences_found`` is a scan made (or carried)
+    by the caller; when absent ``compute_alerts`` runs the scan itself."""
     from src.analytics.alerts import compute_alerts
 
     return compute_alerts(
@@ -134,36 +156,87 @@ def _compute(
         within_hours=within_hours,
         hazard_max_age_hours=hazard_max_age_hours,
         convergence_lookback_days=convergence_lookback_days,
+        convergence_window_days=_CONVERGENCE_WINDOW_DAYS,
+        convergence_limit=_CONVERGENCE_LIMIT,
+        convergences_found=convergences_found,
     )
 
 
-def _store(key: str, payload: dict, bind: object | None) -> float | None:
+def _scan_and_compute(
+    session: Session,
+    *,
+    within_hours: int,
+    hazard_max_age_hours: int,
+    convergence_lookback_days: int,
+) -> tuple[dict, dict | None]:
+    """The scan, then ``compute_alerts`` over it. Returns ``(payload, found)``; ``found`` is ``None`` when the scan
+    failed, and the payload then has no convergence (what ``compute_alerts`` itself does on a failed scan)."""
+    try:
+        found: dict | None = _scan(session, convergence_lookback_days=convergence_lookback_days)
+    except Exception as exc:  # noqa: BLE001 - a scan problem must never break the alert
+        log_failure(_LOG, "alert poll-cache: convergence read failed", exc, level=logging.WARNING)
+        found = None
+    payload = _compute(
+        session,
+        within_hours=within_hours,
+        hazard_max_age_hours=hazard_max_age_hours,
+        convergence_lookback_days=convergence_lookback_days,
+        convergences_found=found if found is not None else _NO_SCAN,
+    )
+    return payload, found
+
+
+def _store(
+    key: str,
+    payload: dict,
+    bind: object | None,
+    *,
+    found: dict | None = None,
+    found_at: float | None = None,
+    fresh_scan: bool = False,
+) -> float | None:
     """Cache ``payload`` under ``key`` with its build time + bind. Returns the build
     epoch, or ``None`` when the bind is unknown (an entry with no bind can never pass the
-    bind gate, so it is not worth caching — avoids a dead/unservable slot)."""
+    bind gate, so it is not worth caching — avoids a dead/unservable slot).
+
+    Row 789: the entry also keeps the convergence scan its payload shows (``found``) and when that scan was made
+    (``found_at``; the entry's own build time when ``fresh_scan``; ``None`` when no scan is behind it), so a later
+    refresh whose scan is stopped can carry it. Both go with the entry: replaced by the next store under the key,
+    evicted with it, dropped by :func:`clear`."""
     if bind is None:
         return None
     built_at = time.time()
     with _LOCK:
-        _CACHE[key] = {"payload": payload, "built_at": built_at, "bind": bind}
+        _CACHE[key] = {
+            "payload": payload,
+            "built_at": built_at,
+            "bind": bind,
+            "found": found,
+            "found_at": built_at if fresh_scan else found_at,
+        }
         if len(_CACHE) > _MAX_KEYS:
             oldest = min(_CACHE, key=lambda k: _CACHE[k]["built_at"])
             _CACHE.pop(oldest, None)
     return built_at
 
 
-def _decorate(payload: dict, *, built_at: float, cached: bool, now: float) -> dict:
+def _decorate(payload: dict, *, built_at: float, cached: bool, now: float, found_at: float | None) -> dict:
     """Attach the visible freshness disclosure. Returns a DEEP COPY of the cached payload
     so NO downstream caller can corrupt the cache: ``{**payload, …}`` only copies the TOP
     level, so a caller that mutates a nested list/dict in a served result (e.g. annotating
     convergence rows) would silently corrupt the shared cached object that later serves —
     and followers — reuse. The deep copy makes each serve independent. The alert payload is
     a small, bounded set of convergence clusters, so copying it is negligible next to the
-    convergence scan this whole module exists to avoid. Adds NO score field."""
+    convergence scan this whole module exists to avoid. Adds NO score field.
+
+    ``convergences_as_of`` (row 789): when the convergence scan the payload shows was made. It equals ``as_of`` when
+    the refresh ran the scan whole, is older when the refresh carried an earlier scan because its own was stopped or
+    put off, and is ``None`` when no scan is behind the payload (its convergences are then empty, not measured)."""
     out = copy.deepcopy(payload)
     out.update(
         {
             "as_of": _iso(built_at),
+            "convergences_as_of": _iso(found_at) if found_at is not None else None,
             "cache_age_s": max(0, int(now - built_at)),
             "cached": bool(cached),
             "cache_note": (
@@ -199,7 +272,9 @@ def get_alerts(
         built_at = entry["built_at"]
         if (now - built_at) > _ttl_s():
             _trigger_self_heal(within_hours, hazard_max_age_hours, convergence_lookback_days)
-        return _decorate(entry["payload"], built_at=built_at, cached=True, now=now)
+        return _decorate(
+            entry["payload"], built_at=built_at, cached=True, now=now, found_at=entry.get("found_at"),
+        )
     # S3.1: a COLD cache on the POLLED default params no longer computes here.
     #
     # The cold path was the death spiral's own engine. compute_alerts measured
@@ -212,17 +287,20 @@ def get_alerts(
     # Only the default params take this branch. A caller asking for a window
     # nobody polls is a one-off question that must still get an answer, so it
     # computes live exactly as before (its negative twin pins that).
+    #
+    # Row 789: the kick always starts a build when none is running (a wait after a stopped scan puts off the scan
+    # only, never the build), so "building" is answered only while a build is in fact running.
     if _is_default(within_hours, hazard_max_age_hours, convergence_lookback_days):
         _kick_background_refresh(within_hours, hazard_max_age_hours, convergence_lookback_days)
         return _building_payload()
-    fresh = _compute(
+    fresh, found = _scan_and_compute(
         session,
         within_hours=within_hours,
         hazard_max_age_hours=hazard_max_age_hours,
         convergence_lookback_days=convergence_lookback_days,
     )
-    built_at = _store(key, fresh, _bind_of(session)) or now
-    return _decorate(fresh, built_at=built_at, cached=False, now=now)
+    built_at = _store(key, fresh, _bind_of(session), found=found, fresh_scan=found is not None) or now
+    return _decorate(fresh, built_at=built_at, cached=False, now=now, found_at=built_at if found is not None else None)
 
 
 def _is_default(within_hours: int, hazard_max_age_hours: int, convergence_lookback_days: int) -> bool:
@@ -264,7 +342,7 @@ def refresh_alerts(
     at boot — always on a background thread, so a multi-second convergence scan here never
     touches the request/event-loop thread). Computes ``compute_alerts`` over ``session``
     and stores it keyed by params + the session's bind. Returns the fresh payload."""
-    fresh = _compute(
+    fresh, found = _scan_and_compute(
         session,
         within_hours=within_hours,
         hazard_max_age_hours=hazard_max_age_hours,
@@ -274,16 +352,19 @@ def refresh_alerts(
         _key(within_hours, hazard_max_age_hours, convergence_lookback_days),
         fresh,
         _bind_of(session),
+        found=found,
+        fresh_scan=found is not None,
     )
     return fresh
 
 
-#: After a refresh in which a statement was STOPPED (its bound, short memory, or no pooled connection), the next full
-#: scan is not started before this many TTLs (``_ttl_s``, 600 s by default) have passed since that refresh ended: 6 TTLs,
-#: one hour by default, and it follows ``OO_ALERTS_CACHE_TTL_S``. Without it the scan would start again after every
-#: scrape pass and on every poll of an entry older than the TTL, and hold the log for the bound each time.
+#: After a refresh whose convergence scan was STOPPED (its bound, short memory, or no pooled connection), the scan is not
+#: run again before this many TTLs (``_ttl_s``, 600 s by default) have passed since that refresh ended: 6 TTLs, one hour by
+#: default, and it follows ``OO_ALERTS_CACHE_TTL_S``. Refreshes still run meanwhile (hazards and watches are read anew;
+#: the last whole scan is carried). Without it the scan would start again after every scrape pass and on every poll of
+#: an entry older than the TTL, and hold the log for the bound each time.
 _STOPPED_RETRY_TTLS = 6
-# key -> time.monotonic() before which no refresh is started for that key (set by a stopped refresh, cleared by a whole one).
+# key -> time.monotonic() before which the scan is not run for that key (set by a stopped scan, cleared by a whole one).
 _RETRY_NOT_BEFORE: dict[str, float] = {}
 
 
@@ -304,7 +385,8 @@ def _one_bounded_read_at_a_time(session: Session) -> Iterator[dict]:
 
     WHAT IT DOES NOT DO. It does not make the scan faster, and it does not bound the whole refresh: a scan of many
     statements may still take long, each of them under the bound. What a stopped statement means for the strip is the
-    caller's business (``_kick_background_refresh``).
+    caller's business (``_kick_background_refresh``: the last whole convergence scan is carried, hazards and watches
+    are read anew).
 
     WHY. The refresh ran for hours on large stores (a pooled connection of this thread was seen 11,664 s old) with no
     bound on any statement. Measured on the app's driver mode (pysqlite's legacy transactions): a session whose statement
@@ -380,18 +462,19 @@ def _kick_background_refresh(
     served meanwhile. Shared by the ``warm_cache`` hook (:func:`refresh`) and the serve
     path's self-heal (:func:`get_alerts` on a stale entry).
 
-    Row 789. The refresh's reads are bounded one by one (:func:`_one_bounded_read_at_a_time`). ``compute_alerts`` reports
-    a part whose read failed as empty, so a refresh in which a statement was STOPPED yields a poorer payload than the
-    store holds. Such a payload does not replace an entry that is already there: the earlier strip stays, with its own
-    ``as_of`` and a growing ``cache_age_s`` (all of it, hazards and watches too). On a cold cache it is stored, because
-    an empty part beside real hazards is better than no strip. Either way the next scan is not started before
-    ``_STOPPED_RETRY_TTLS`` TTLs after that refresh ended (one hour by default), from a scrape pass or from a poll; a
-    refresh that ran whole clears the wait. The wait lives in this process and ends with it."""
+    Row 789. The refresh's reads are bounded one by one (:func:`_one_bounded_read_at_a_time`). The refresh runs the
+    convergence scan first, then ``compute_alerts`` over that scan (hazards from the disk snapshot, fired watches):
+      * scan whole: the payload is stored; ``convergences_as_of`` is its own time; any wait is cleared;
+      * scan stopped (a statement over its bound, short memory, no pooled connection): the payload is stored with the
+        last whole scan of the same store carried in and ``convergences_as_of`` set to when that scan was made (none
+        to carry: no convergence and ``convergences_as_of`` null), so hazards and watches are always new; and the scan
+        is not run again before ``_STOPPED_RETRY_TTLS`` TTLs (one hour by default). During that wait refreshes still
+        start as usual, read hazards and watches, and carry the last scan without running it. The wait lives in this
+        process and ends with it;
+      * scan failed otherwise: the same carry, without the wait (as before row 789, the next refresh tries again).
+    If a statement of the hazards or watches part is stopped, ``compute_alerts`` would report that part empty, so such a
+    payload does not replace an entry of the same store that is already there (on a cold cache it is stored)."""
     key = _key(within_hours, hazard_max_age_hours, convergence_lookback_days)
-    with _LOCK:
-        not_before = _RETRY_NOT_BEFORE.get(key)
-    if not_before is not None and time.monotonic() < not_before:
-        return  # a statement of the last refresh was stopped: not again yet
     if not _BUILD_LOCK.acquire(blocking=False):
         return  # a refresh is already running
 
@@ -400,26 +483,52 @@ def _kick_background_refresh(
             from src.database.session import session_scope
 
             with session_scope() as s, _one_bounded_read_at_a_time(s) as reads:
+                with _LOCK:
+                    earlier = _CACHE.get(key)
+                    not_before = _RETRY_NOT_BEFORE.get(key)
+                if earlier is not None and not _same_bind(s, earlier.get("bind")):
+                    earlier = None  # a scan of another store is never carried
+                carried = earlier.get("found") if earlier is not None else None
+                carried_at = earlier.get("found_at") if carried is not None and earlier is not None else None
+
+                found = None
+                scan_stopped = None
+                if not_before is not None and time.monotonic() < not_before:
+                    scan_stopped = "wait"  # the last scan was stopped: not run again yet
+                else:
+                    try:
+                        found = _scan(s, convergence_lookback_days=convergence_lookback_days)
+                    except Exception as exc:  # noqa: BLE001 - a scan problem must never break the alert
+                        log_failure(_LOG, "alert poll-cache: convergence read failed", exc, level=logging.WARNING)
+                        scan_stopped = reads.get("stopped")
+                    with _LOCK:
+                        if found is not None:
+                            _RETRY_NOT_BEFORE.pop(key, None)
+                        elif scan_stopped:
+                            _RETRY_NOT_BEFORE[key] = time.monotonic() + _STOPPED_RETRY_TTLS * _ttl_s()
+                    if scan_stopped:
+                        _LOG.warning(
+                            "alert poll-cache: the convergence scan was stopped (%s); the last whole scan is carried "
+                            "and the scan is not run again for %d s", scan_stopped, _STOPPED_RETRY_TTLS * _ttl_s(),
+                        )
+                reads["stopped"] = None
+
                 fresh = _compute(
                     s,
                     within_hours=within_hours,
                     hazard_max_age_hours=hazard_max_age_hours,
                     convergence_lookback_days=convergence_lookback_days,
+                    convergences_found=found if found is not None else (carried if carried is not None else _NO_SCAN),
                 )
-                stopped = reads.get("stopped")
-                with _LOCK:
-                    earlier = _CACHE.get(key)
-                    if stopped:
-                        _RETRY_NOT_BEFORE[key] = time.monotonic() + _STOPPED_RETRY_TTLS * _ttl_s()
-                    else:
-                        _RETRY_NOT_BEFORE.pop(key, None)
-                if stopped and earlier is not None and _same_bind(s, earlier.get("bind")):
+                if reads.get("stopped") and earlier is not None:
                     _LOG.warning(
-                        "alert poll-cache: a read of the refresh was stopped (%s); the earlier strip is kept and the "
-                        "scan is not started again for %d s", stopped, _STOPPED_RETRY_TTLS * _ttl_s(),
+                        "alert poll-cache: a hazards or watches read of the refresh was stopped (%s); the earlier "
+                        "strip is kept", reads.get("stopped"),
                     )
+                elif found is not None:
+                    _store(key, fresh, _bind_of(s), found=found, fresh_scan=True)
                 else:
-                    _store(key, fresh, _bind_of(s))
+                    _store(key, fresh, _bind_of(s), found=carried, found_at=carried_at)
         except Exception as exc:  # noqa: BLE001 - a background accelerator must never crash the app
             log_failure(_LOG, "alert poll-cache background refresh failed", exc, level=logging.WARNING)
         finally:

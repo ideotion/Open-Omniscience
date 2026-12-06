@@ -14,15 +14,17 @@ What these tests hold, on a real SQLite file in WAL mode behind a small pool:
     engine that sends an explicit BEGIN (where one session used to be one snapshot for the whole refresh);
   * a statement that runs past the bound is stopped, and the bound is the one Home puts on the producer of the same
     scan (``PRODUCER_DEADLINE_S``);
-  * a refresh in which a statement was stopped does not replace an entry that is already there (the earlier strip
-    stays with its own ``as_of``); on a cold cache it is stored; and the scan is not started again before the wait
-    is over;
+  * a refresh whose convergence scan was stopped stores new hazards and watches beside the last whole scan of the same
+    store (``convergences_as_of`` says when that scan was made; null when there is none); during the wait that
+    follows, refreshes run without the scan; a cold cache in the wait gets a strip, not "building"; a whole scan
+    clears the wait; a scan of one store is never carried into another;
   * the payload the refresh stores equals a plain ``compute_alerts`` over the same store;
   * what the refresh carries between statements is plain values: a loaded entity is detached and reading it sends
     no statement; a session with unwritten work is left alone.
 
 WHICH OF THEM FAIL WITHOUT THE CHANGE: the pool one, the explicit-BEGIN checkpoint one, the stopped-statement ones
-and the detached-entity one. The checkpoint test on the app's driver mode passes either way and says so: in that mode a
+and the detached-entity one. The five carry/wait tests also fail on the first version of this change (which kept the
+whole earlier strip and started no refresh during the wait). The checkpoint test on the app's driver mode passes either way and says so: in that mode a
 statement that has ended holds no place in the log, so there the bound on each statement is what the change adds.
 """
 
@@ -270,31 +272,64 @@ def test_on_a_cold_cache_a_stopped_refresh_is_stored(store, monkeypatch):
     assert payload["sources_used"]["watches"] == 1, "the parts read before it are kept"
 
 
-def test_a_stopped_refresh_leaves_the_earlier_strip_in_place(store, monkeypatch):
+def _served(eng) -> dict:
+    with sessionmaker(bind=eng, future=True)() as s:
+        return poll_cache.get_alerts(s)
+
+
+def _a_newer_hazard_snapshot() -> None:
+    """The disk snapshot changes between two refreshes: a later refresh that read it shows ``M 6.4``."""
+    from src.hazards.store import save_snapshot
+
+    save_snapshot([{
+        "id": "ev2", "source": "usgs", "type": "earthquake", "title": "M 6.4", "severity": "strong",
+        "magnitude": 6.4, "lat": 1.0, "lon": 2.0, "time": datetime.now(UTC).isoformat(),
+    }])
+
+
+def _hazard_titles(payload: dict) -> list:
+    return [h["title"] for t in payload["tiers"].values() for h in t["hazards"]]
+
+
+def _age_the_entry(seconds: float) -> float:
+    """Move the entry and the scan it carries back in time; returns the scan's new time."""
+    with poll_cache._LOCK:
+        entry = poll_cache._CACHE[_KEY]
+        entry["built_at"] -= seconds
+        if entry.get("found_at") is not None:
+            entry["found_at"] -= seconds
+        return entry.get("found_at") or entry["built_at"]
+
+
+def test_a_stopped_scan_stores_new_hazards_and_watches_with_the_last_whole_scan(store, monkeypatch):
+    """The stopped scan is the only part put off: hazards (a disk snapshot) and watches are read anew and stored, beside
+    the last whole scan, and ``convergences_as_of`` says when that scan was made."""
     eng, _path, _raws = store()
     good = _run_the_background_refresh()
     assert good["sources_used"]["convergences"] == 1
-    with poll_cache._LOCK:
-        poll_cache._CACHE[_KEY]["built_at"] -= 5000.0  # built a while ago
-        built_at = poll_cache._CACHE[_KEY]["built_at"]
+    scanned_at = _age_the_entry(5000.0)
+    _a_newer_hazard_snapshot()
 
     outcome = _a_scan_that_never_ends(monkeypatch)
     after = _run_the_background_refresh()
-    assert outcome["runs"] == 1 and outcome["stopped"] is not None, "the second refresh ran and was stopped"
-    assert after is good, "the poorer payload did not replace the entry"
-    with poll_cache._LOCK:
-        assert poll_cache._CACHE[_KEY]["built_at"] == built_at
-    with sessionmaker(bind=eng, future=True)() as s:
-        served = poll_cache.get_alerts(s)
-    assert served["tiers"]["info"]["convergences"], "the strip still shows what the last whole scan measured"
-    assert served["as_of"] == poll_cache._iso(built_at) and served["cache_age_s"] >= 5000, "under its own, older, as_of"
+    assert outcome["runs"] == 1 and outcome["stopped"] is not None, "the second refresh's scan ran and was stopped"
+    assert _hazard_titles(after) == ["M 6.4"], "hazards are the snapshot read by this refresh"
+    assert after["sources_used"]["watches"] == 1, "watches were read by this refresh"
+    assert after["tiers"]["info"]["convergences"] == good["tiers"]["info"]["convergences"], "the last whole scan"
+    assert after["sources_used"]["convergences"] == 1 and after["total"] == good["total"]
+    served = _served(eng)
+    assert served["cache_age_s"] < 60, "the strip itself is new"
+    assert served["convergences_as_of"] == poll_cache._iso(scanned_at), "its convergences say when they were scanned"
+    assert served["convergences_as_of"] != served["as_of"]
 
 
-def test_after_a_stopped_refresh_the_scan_waits_before_it_starts_again(store, monkeypatch):
+def test_during_the_wait_refreshes_run_without_the_scan(store, monkeypatch):
     """Otherwise every scrape pass, and every poll of an entry older than the TTL, would start the scan again and hold
-    the log for the bound each time. The wait is ``_STOPPED_RETRY_TTLS`` TTLs from the end of the stopped refresh."""
+    the log for the bound each time. The wait is ``_STOPPED_RETRY_TTLS`` TTLs from the end of the stopped refresh and
+    puts off the scan only: a refresh still reads hazards and watches and carries the last whole scan."""
     eng, _path, _raws = store()
-    real_scan = convergence.find_convergences
+    _run_the_background_refresh()
+    scanned_at = _age_the_entry(100.0)
     outcome = _a_scan_that_never_ends(monkeypatch)
     before = time.monotonic()
     _run_the_background_refresh()
@@ -305,13 +340,49 @@ def test_after_a_stopped_refresh_the_scan_waits_before_it_starts_again(store, mo
         not_before = poll_cache._RETRY_NOT_BEFORE[_KEY]
     assert before + wait <= not_before <= time.monotonic() + wait
 
-    # A scrape pass, and a poll of an entry older than the TTL: neither starts the scan.
-    poll_cache.refresh()
+    # A scrape pass during the wait: a refresh runs, reads the new snapshot, and does not run the scan.
+    _a_newer_hazard_snapshot()
+    during = _run_the_background_refresh()
+    assert outcome["runs"] == 1, "the scan was not run"
+    assert _hazard_titles(during) == ["M 6.4"], "the refresh itself ran"
+    assert during["sources_used"]["convergences"] == 1, "the last whole scan is carried"
+    # A poll of an entry older than the TTL: the same.
     with poll_cache._LOCK:
         poll_cache._CACHE[_KEY]["built_at"] = 1.0
-    with sessionmaker(bind=eng, future=True)() as s:
-        assert poll_cache.get_alerts(s)["cached"] is True
-    assert not poll_cache._BUILD_LOCK.locked() and outcome["runs"] == 1
+    assert _served(eng)["cached"] is True
+    _run_the_background_refresh()
+    assert outcome["runs"] == 1
+    served = _served(eng)
+    assert served["cache_age_s"] < 60 and served["convergences_as_of"] == poll_cache._iso(scanned_at)
+    with poll_cache._LOCK:
+        assert poll_cache._RETRY_NOT_BEFORE[_KEY] == not_before, "the wait is not lengthened by the refreshes in it"
+
+
+def test_a_cold_cache_during_the_wait_stores_hazards_and_watches_and_is_never_left_building(store, monkeypatch):
+    eng, _path, _raws = store()
+    outcome = _a_scan_that_never_ends(monkeypatch)
+    with poll_cache._LOCK:
+        poll_cache._RETRY_NOT_BEFORE[_KEY] = time.monotonic() + 3600
+    first = _served(eng)
+    if first.get("building"):
+        assert poll_cache._BUILD_LOCK.locked() or poll_cache._CACHE.get(_KEY), "'building' only while a build runs"
+    stored = _run_the_background_refresh()
+    assert outcome["runs"] == 0, "the scan was not run during the wait"
+    assert _hazard_titles(stored) == ["M 6.1"] and stored["sources_used"]["watches"] == 1
+    assert stored["tiers"]["info"]["convergences"] == [] and stored["sources_used"]["convergences"] == 0
+    served = _served(eng)
+    assert not served.get("building"), "a poll after the build gets the strip"
+    assert "convergences_as_of" in served and served["convergences_as_of"] is None, "no scan is behind it"
+
+
+def test_a_whole_scan_clears_the_wait_and_renews_convergences_as_of(store, monkeypatch):
+    eng, _path, _raws = store()
+    real_scan = convergence.find_convergences
+    _run_the_background_refresh()
+    old = _age_the_entry(5000.0)
+    _a_scan_that_never_ends(monkeypatch)
+    _run_the_background_refresh()
+    assert _served(eng).get("convergences_as_of") == poll_cache._iso(old)
 
     # The wait over, the scan runs again; this time whole, which clears the wait.
     monkeypatch.setattr(convergence, "find_convergences", real_scan)
@@ -321,6 +392,25 @@ def test_after_a_stopped_refresh_the_scan_waits_before_it_starts_again(store, mo
     assert whole["sources_used"]["convergences"] == 1
     with poll_cache._LOCK:
         assert _KEY not in poll_cache._RETRY_NOT_BEFORE
+    served = _served(eng)
+    assert served["convergences_as_of"] == served["as_of"], "the scan is as new as the strip"
+
+
+def test_a_scan_of_one_store_is_never_carried_into_another(store, monkeypatch):
+    """The entry was built over another database (another bind): its scan is not carried; the strip of this store shows
+    no convergence and says no scan is behind it."""
+    eng, _path, _raws = store()
+    _run_the_background_refresh()
+    with poll_cache._LOCK:
+        poll_cache._CACHE[_KEY]["bind"] = object()  # built over another store
+    _a_scan_that_never_ends(monkeypatch)
+    after = _run_the_background_refresh()
+    assert after["tiers"]["info"]["convergences"] == [] and after["sources_used"]["convergences"] == 0
+    with poll_cache._LOCK:
+        entry = poll_cache._CACHE[_KEY]
+    assert entry["bind"] is eng and entry.get("found") is None
+    served = _served(eng)
+    assert "convergences_as_of" in served and served["convergences_as_of"] is None
 
 
 def test_the_bound_is_the_one_home_puts_on_the_same_scan(store, monkeypatch):

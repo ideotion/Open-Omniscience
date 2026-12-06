@@ -46,7 +46,8 @@ from tests._app_engine import app_sqlite_engine
 
 # The cache-freshness disclosure keys poll_cache adds on top of the raw compute_alerts
 # payload — stripped before an equality comparison against a direct live compute.
-_DECOR = {"as_of", "cache_age_s", "cached", "cache_note"}
+# Row 789 adds convergences_as_of: when the scan behind the payload was made (a serve-time field, like as_of).
+_DECOR = {"as_of", "convergences_as_of", "cache_age_s", "cached", "cache_note"}
 
 
 def _fresh_session():
