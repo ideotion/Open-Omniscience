@@ -242,3 +242,41 @@ def test_an_outlet_footer_link_is_furniture_not_laundering(monkeypatch, tmp_path
     out = find_source_laundering(s, min_sources=3, min_articles=3)
     assert [c["origin"] for c in out["clusters"]] == [origin]
     assert out["clusters"][0]["distinct_sources"] == 3
+
+
+# --------------------------------------------------------------------------- (f)
+def _plain(s, n: int, sid: int, *, ago: int = 0) -> Article:
+    now = datetime.now(UTC)
+    a = Article(url=f"https://p.test/{n}", canonical_url=f"https://p.test/{n}", source_id=sid, title=f"P {n}",
+                hash=f"p{n}", language="en", content="Plain text.", published_at=now - timedelta(days=ago),
+                created_at=now - timedelta(days=ago))
+    s.add(a)
+    s.commit()
+    return a
+
+
+def test_lanes_are_not_in_the_reading_diet(monkeypatch, tmp_path):
+    s = _session(monkeypatch, tmp_path, _web_sources() + _lanes())
+    n = 0
+    for sid, k in ((1, 4), (2, 3), (3, 3), (4, 40), (6, 20)):  # the Wikipedia (4) and hazard (6) lanes dominate
+        for _ in range(k):
+            n += 1
+            _plain(s, n, sid)
+    (card,) = producers.diet_self_audit(s)
+    shown = card.summary + str(card.signal)
+    assert "Wikipedia" not in shown and "Hazard" not in shown
+    lane_ids = {a.id for a in s.query(Article).filter(Article.source_id.in_([4, 6]))}
+    assert not lane_ids & set(card.article_ids), "the click opens the set the diet counted"
+
+
+def test_a_lane_document_is_never_a_lonely_signal(monkeypatch, tmp_path):
+    from src.integrity import collapse
+
+    s = _session(monkeypatch, tmp_path, _web_sources() + _lanes())
+    wiki = _plain(s, 1, 4)
+    web = _plain(s, 2, 1)
+    stories = [{"voices_raw": 1, "representative": str(wiki.id), "sources": ["Wikipedia (xx)"], "title": "Italia"},
+               {"voices_raw": 1, "representative": str(web.id), "sources": ["Alpha"], "title": "A scoop"}]
+    monkeypatch.setattr(collapse, "story_prominence", lambda *a, **k: {"stories": stories})
+    cards = producers.lonely_signal(s)
+    assert [c.article_ids for c in cards] == [[web.id]]

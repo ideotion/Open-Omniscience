@@ -21,7 +21,7 @@ import logging
 import re
 from datetime import UTC, date, datetime, timedelta
 
-from sqlalchemy import func
+from sqlalchemy import func, true
 
 from src.analytics.quarantine_scope import not_counted
 from src.analytics.queries import resolve_keyword
@@ -609,6 +609,7 @@ def framing_split(session, *, as_of: date | None = None) -> list[Card]:
         session, limit=3, min_recent=2 if young else 3, end=as_of
     ).get("terms", [])
     outlets = OutletMap(session)
+    lane_sources = _lane_source_ids(session)  # row 807 (f): an encyclopedia or law lane is not an outlet framing a term
     for term in trending:
         kw = resolve_keyword(session, term["term"])
         if kw is None:
@@ -618,7 +619,7 @@ def framing_split(session, *, as_of: date | None = None) -> list[Card]:
         )
         by_source: dict[str, list[dict]] = {}
         for article, source_name in rows:
-            if not source_name:
+            if not source_name or article.source_id in lane_sources:
                 continue
             # an OUTLET, not a feed: one site's two feeds are not two outlets framing a term differently (row J, R146)
             by_source.setdefault(outlets.label(article.source_id, source_name), []).append(
@@ -1048,13 +1049,16 @@ def diet_self_audit(session) -> list[Card]:
 
     cutoff = datetime.now(UTC) - timedelta(days=_DIET_DAYS)
     rows = (
-        session.query(Source.name, func.count(Article.id))
+        session.query(Source.id, Source.name, func.count(Article.id))
         .join(Article, Article.source_id == Source.id)
         .filter(Article.created_at >= cutoff, not_counted(Article.id))  # R831
         .group_by(Source.id)
         .all()
     )
-    counts = {name or "(unknown)": int(c) for name, c in rows if c}
+    # Row 807 (f): a reading diet is the outlets you read; a Wikipedia edition or a hazard feed is a lane, and was the
+    # diet's "top source" on field stores.
+    lane_sources = _lane_source_ids(session)
+    counts = {name or "(unknown)": int(c) for sid, name, c in rows if c and sid not in lane_sources}
     total = sum(counts.values())
     # Young-corpus gate: 5 articles over >=2 sources is enough to STATE the split
     # honestly (it is a real count) — the small-n caveat says how early it is.
@@ -1078,6 +1082,7 @@ def diet_self_audit(session) -> list[Card]:
         r[0]
         for r in session.query(Article.id)
         .filter(Article.created_at >= cutoff)
+        .filter(Article.source_id.not_in(sorted(lane_sources)) if lane_sources else true())  # row 807 (f): the set counted
         .order_by(Article.created_at.desc())
         .limit(2000)
         .all()
@@ -1328,12 +1333,18 @@ def lonely_signal(session) -> list[Card]:
 
     cards: list[Card] = []
     seen_sources: set[str] = set()
+    lane_sources = _lane_source_ids(session)
     for story in singles:
         if len(cards) >= _MAX_LONELY:
             break
         src_name = story["sources"][0] if story["sources"] else None
         if src_name is not None and src_name in seen_sources:
             continue  # at most one card per source per refresh (row 6)
+        if lane_sources and (
+            session.query(Article.source_id).filter(Article.id == int(story["representative"])).scalar()
+            in lane_sources
+        ):
+            continue  # row 807 (f): an encyclopedia page or a law text is single-source by nature, not an undertold story
         if large_corpus:
             from src.database.models import Keyword
 
