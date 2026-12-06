@@ -142,6 +142,19 @@ PROBE_TAILS = {
         "They count visits\nMarketing cookies\nThey follow you\nYour consent\nYou can withdraw it any time\n"),
 }
 SURVIVORS.update({f"probe_{k}": _LEAD + v for k, v in PROBE_TAILS.items()})
+SURVIVORS["cookie_sentences_with_a_quoted_button"] = (
+    "The data protection authority fined three news sites on Thursday over the way they ask readers for permission.\n\n"
+    + "\n\n".join([
+        "Necessary cookies were set before any choice was made, the authority found.",
+        "On two sites the button reading \"Accept all\" was twice the size of the one reading \"Reject all\".",
+        "Marketing cookies from partners were stored for up to two years.",
+        "Statistics cookies were sent to a provider outside the union without notice.",
+        "Preference cookies are allowed without consent, the authority said.",
+        "The sites have a month to change how they set cookies.",
+        "One publisher said it would appeal the cookie decision.",
+        "Readers can delete stored cookies in their browser settings.",
+    ]) + "\n"
+)
 SURVIVORS["eu_cookie_policy_article"] = (
     "Brussels has argued about online tracking for most of the last decade, with little to show for it so far.\n\n"
     "Officials say this time will be different, because the large platforms have agreed to the main points.\n\n"
@@ -224,13 +237,24 @@ NL_SENTENCE_PANEL = "\n".join([
     "Deze cookies onthouden je voorkeuren.",
     "» Analytische cookies:",
     "Met deze cookies tellen we bezoeken.",
+    "Naam", "Duur", "_ga", "1 jaar", "_fbp", "3 maanden",
     "Alles accepteren",
 ])
 
 
-def test_a_panel_written_in_sentences_is_not_cut():
-    """A limit, stated: a sentence line ends the block, so a panel of category sentences stays (precision first)."""
-    text = NL_ARTICLE + "\n" + NL_SENTENCE_PANEL
+def test_a_panel_of_cookie_sentences_with_a_button_line_goes():
+    out, removed = strip_closing_tail(NL_ARTICLE + "\n" + NL_SENTENCE_PANEL, keep_min_chars=KEEP)
+    assert out == NL_ARTICLE and removed == 14
+
+
+def test_the_same_panel_without_a_button_or_table_line_stays():
+    text = NL_ARTICLE + "\n" + NL_SENTENCE_PANEL.rsplit("\n", 1)[0]
+    assert strip_closing_tail(text, keep_min_chars=KEEP) == (text, 0)
+
+
+def test_a_non_cookie_sentence_ends_the_block():
+    panel = NL_SENTENCE_PANEL.replace("Deze cookies onthouden je voorkeuren.", "De website wordt elke week bijgewerkt.")
+    text = NL_ARTICLE + "\n" + panel
     assert strip_closing_tail(text, keep_min_chars=KEEP) == (text, 0)
 
 

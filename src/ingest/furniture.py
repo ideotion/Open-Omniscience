@@ -296,12 +296,14 @@ def door_paywall_verdict(text: str | None) -> tuple[str, str] | None:
 # (1) A cookie consent panel or cookie declaration glued after the article (a consent manager's
 # dump of 10 to 350 lines was kept on some sites). The block is the run of SHORT lines at the very
 # end (at most ``_COOKIE_LINE_MAX_WORDS`` words, none a sentence): category names, cookie names,
-# providers, buttons. A sentence line or a longer line ends it, so an article's own paragraphs are
-# never in it. It goes only when it is at least ``COOKIE_BLOCK_MIN_LINES`` lines, names cookies on
-# at least three, and carries a consent manager's own furniture: a line that IS consent-button
-# text ("Accept all", or several buttons glued with nothing else), or a declaration table column
-# ("Provider", "HTTP Cookie"). Limit: a panel written as sentences is not cut (most of the field
-# panels keep their sentence lines; only their trailing table goes).
+# providers, buttons; a sentence or a longer line sits in it only when it names cookies (a panel's
+# category descriptions). Any other sentence or longer line ends it. It goes only when it holds at
+# least ``COOKIE_BLOCK_MIN_LINES`` SHORT lines, names cookies on at least three, and carries a consent
+# manager's own furniture: a line that IS consent-button text ("Accept all", or several buttons
+# glued with nothing else), or a declaration table column ("Provider", "HTTP Cookie"). An article
+# whose last paragraphs are about cookies has neither, and is kept whole. Limits: such an article
+# that ends on a bare "Accept all" line or a "Provider" line would lose its cookie paragraphs; a
+# panel whose first lines do not name cookies keeps those lines.
 #
 # (2) Closing call lines: the LAST lines (at most ``CALL_MAX_LINES``) when each is a short call
 # (at most ``_CALL_MAX_WORDS`` words) that OPENS with an invitation addressed to the reader ("Follow
@@ -312,7 +314,7 @@ def door_paywall_verdict(text: str | None) -> tuple[str, str] | None:
 # are per language and partial (a lower bound).
 # ------------------------------------------------------------------------------------------------
 
-COOKIE_BLOCK_MIN_LINES = 8
+COOKIE_BLOCK_MIN_LINES = 10
 _COOKIE_BLOCK_MIN_NAMED = 3
 _COOKIE_LINE_MAX_WORDS = 12
 _COOKIE_RE = re.compile(r"cookie|informasjonskapsl|evästee|ciastecz|kolačić|piškot|куки|кукі", re.IGNORECASE)
@@ -360,14 +362,17 @@ def _cookie_block_start(lines: list[str]) -> int | None:
     start = None
     for i in range(len(lines) - 1, -1, -1):
         line = lines[i]
-        if effective_word_count(line) > _COOKIE_LINE_MAX_WORDS or _is_sentence_line(line):
+        named = bool(_COOKIE_RE.search(line))
+        if not named and (effective_word_count(line) > _COOKIE_LINE_MAX_WORDS or _is_sentence_line(line)):
             break
-        if _COOKIE_RE.search(line):
+        if named:
             start = i
     if start is None:
         return None
     block = lines[start:]
-    if len(block) < COOKIE_BLOCK_MIN_LINES or sum(bool(_COOKIE_RE.search(x)) for x in block) < _COOKIE_BLOCK_MIN_NAMED:
+    # The minimum counts SHORT lines only: the cookie sentences a block may hold never make up its size.
+    short = sum(1 for x in block if effective_word_count(x) <= _COOKIE_LINE_MAX_WORDS and not _is_sentence_line(x))
+    if short < COOKIE_BLOCK_MIN_LINES or sum(bool(_COOKIE_RE.search(x)) for x in block) < _COOKIE_BLOCK_MIN_NAMED:
         return None
     low = [x.casefold() for x in block]
     if any(_is_button_line(x) for x in low) or any(x.strip(_EDGE) in _COOKIE_TABLE_LINES for x in low):
