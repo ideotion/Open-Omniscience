@@ -1039,7 +1039,9 @@ def reindex_backlog_cached() -> dict:
             else:
                 ttl = _BACKLOG_FAILED_TTL_S
             if now - c.get("checked", c.get("at", 0.0)) > ttl and not c.get("reading"):
-                if value.get("available") and probe is not None and probe == c.get("probe"):
+                # A reading taken while the signature could not be read is never kept past its lifetime on the probe alone:
+                # with no signature held, a change the write gate did not see could not drop it.
+                if value.get("available") and held is not None and probe is not None and probe == c.get("probe"):
                     c["checked"] = now  # nothing was written since: still exact, whatever its age
                 else:
                     c["reading"] = True
@@ -1531,7 +1533,7 @@ def resume_job(job_id: str) -> dict:
 
         if reindex_backlog_resume().get("held_for_import"):  # row 383: a committing import holds it and starts it when it ends
             raise HTTPException(status_code=409, detail=busy)
-        _backlog_cache["value"] = None
+        _backlog_forget()
         return {"resumed": job_id, "detail": "Re-indexing the imported articles."}
     if job_id.startswith("dump:"):
         from src.wiki.dumps import get_manager

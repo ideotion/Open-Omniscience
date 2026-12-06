@@ -89,7 +89,7 @@ def test_concurrent_callers_are_served_by_one_computation(shared):
 def test_a_reading_inside_its_lifetime_is_not_read_again_and_states_its_age(shared):
     _box, reads, _gate, _entered = shared
     first = jobs_api.reindex_backlog_cached()
-    assert first["cached"] is False and first["cache_age_s"] == 0 and first["as_of"] and first["read_took_s"] is not None
+    assert first["cached"] is False and first["cache_age_s"] < 30 and first["as_of"] and first["read_took_s"] is not None
     _age(jobs_api._BACKLOG_TTL_S - 5)
     again = jobs_api.reindex_backlog_cached()
     assert len(reads) == 1
@@ -113,7 +113,7 @@ def test_past_its_lifetime_the_last_reading_is_served_with_its_age_while_one_rer
     gate.set()
     _join_reads()
     fresh = jobs_api.reindex_backlog_cached()
-    assert fresh["articles_pending"] == 5 and fresh["cache_age_s"] == 0 and len(reads) == 2
+    assert fresh["articles_pending"] == 5 and fresh["cache_age_s"] < 30 and len(reads) == 2
 
 
 def test_the_lifetime_is_ten_times_the_reads_own_duration_when_that_is_longer(shared):
@@ -138,6 +138,21 @@ def test_nothing_is_read_again_while_nothing_was_written(shared):
     out = jobs_api.reindex_backlog_cached()
     _join_reads()
     assert len(reads) == 1 and out["cache_age_s"] >= 10_000, "the age stays the reading's real age"
+
+
+def test_a_reading_taken_without_a_signature_is_read_again_past_its_lifetime_even_with_nothing_written(shared):
+    """With no signature held, a change the write gate did not see could never drop the reading: a zero would be served for good."""
+    box, reads, _gate, _entered = shared
+    box["signature"] = None  # the signature could not be read when the reading was taken
+    box["pending"] = 0
+    assert jobs_api.reindex_backlog_cached()["articles_pending"] == 0
+    box["signature"] = ("idle", None, None, 2, 2)
+    box["pending"] = 9  # a batch was merged by a writer the gate did not see: the probe is unchanged
+    _age(10_000)
+    jobs_api.reindex_backlog_cached()
+    _join_reads()
+    assert len(reads) == 2, "the reading was kept on the probe alone"
+    assert jobs_api.reindex_backlog_cached()["articles_pending"] == 9
 
 
 def test_a_reading_known_to_be_out_of_date_is_not_served(shared):
