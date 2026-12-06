@@ -288,6 +288,21 @@ def _evidence_from_articles(rows, *, limit: int = 4) -> list[dict]:
     return out
 
 
+def _is_month_word(term: str | None) -> bool:
+    """Row 807 (c): a month name the date extractor knows (its language-agnostic table and its language-gated one,
+    ``month_occupancy.month_vocabulary``) is a dateline, not a topic. The keyword stoplist bans only some languages'
+    month names (Romanian, Turkish, Arabic, Finnish, Bengali and Hindi ones reached Home as "rising" and "flooding"
+    terms); adding them there changes what indexing writes, which is held, so Home leaves them out at read time.
+    STATED LIMITS: only names in the extractor's tables (several three-letter abbreviations are not there), and the
+    Thai and Jalali tables are not used (Jalali month names are also common Persian words)."""
+    if not term:
+        return False
+    from src.analytics.month_occupancy import month_vocabulary
+
+    where = month_vocabulary().get(term.strip().lower())
+    return bool(where) and ("global" in where or "gated" in where)
+
+
 def _lane_source_ids(session) -> set[int]:
     """Row 807: the sources that are an import LANE, not a news outlet -- a Wikipedia edition, a tracked-law or hazard
     feed, an official-statistics producer (``src.catalog.provenance``, the channel class every other surface reads).
@@ -391,6 +406,8 @@ def rising_now(session, *, as_of: date | None = None) -> list[Card]:
     for term in data.get("terms", []):
         if len(cards) >= _MAX_RISING:
             break
+        if _is_month_word(term.get("normalized") or term["term"]):
+            continue  # row 807 (c): a dateline word, not a rising topic
         kw = resolve_keyword(session, term["term"])
         if kw is None:
             continue
@@ -2877,7 +2894,8 @@ def flooded_topic(session) -> list[Card]:
         return []
 
     cards: list[Card] = []
-    for it in found.get("items", [])[: cfg["max_cards"]]:
+    items = [it for it in found.get("items", []) if not _is_month_word(it.get("term"))]  # row 807 (c): datelines
+    for it in items[: cfg["max_cards"]]:
         pct_now = round(100 * it["share_now"])
         pct_base = round(100 * it["baseline_share"])
         cards.append(

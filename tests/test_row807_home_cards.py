@@ -110,3 +110,40 @@ def test_the_lane_set_is_the_provenance_class(monkeypatch, tmp_path):
                  + [Source(name="Stats", domain="stats.test", source_type="statistics"),
                     Source(name="Wiki-ish news", domain="wikipedia.org.news.test")])
     assert producers._lane_source_ids(s) == {4, 5, 6, 7}
+
+
+# --------------------------------------------------------------------------- (c)
+def test_month_words_outside_the_stoplist_are_never_a_rising_lead(monkeypatch, tmp_path):
+    from src.analytics.extract import global_stopwords
+
+    assert "noiembrie" not in global_stopwords(), "the premise: the stoplist does not ban this month name"
+    s = _session(monkeypatch, tmp_path, _web_sources())
+    n = 0
+    for word in ("noiembrie", "pipeline"):
+        for sid in (1, 2, 3):
+            n += 1
+            _add(s, n, sid, word, ago=n % 3)
+    cards = producers.rising_now(s)
+    assert any(c.type == "rising" and "pipeline" in c.title for c in cards)
+    assert not [c for c in cards if "noiembrie" in (c.title or "") or "noiembrie" in str(c.signal)]
+
+
+def test_month_words_are_never_a_flooded_topic(monkeypatch):
+    from src.analytics import concentration
+
+    def item(term, sid):
+        return {"term": term, "source": f"S{sid}", "source_id": sid, "share_now": 0.5, "baseline_share": 0.01,
+                "recent_articles": 10, "recent_total": 20, "share_zscore": 12.0, "article_ids": [1, 2]}
+
+    found = {"items": [item("kasım", 1), item("نوفمبر", 2), item("marraskuuta", 3), item("pipeline", 4)],
+             "method": "m"}
+    monkeypatch.setattr(concentration, "find_flooded_topics", lambda *a, **k: found)
+    cards = producers.flooded_topic(object())
+    assert [c.key for c in cards] == ["flood:4:pipeline"]
+
+
+def test_the_month_test_reads_the_date_extractor_tables():
+    for word in ("noiembrie", "kasım", "نوفمبر", "marraskuuta", "নভেম্বর", "नवंबर", "Listopada"):
+        assert producers._is_month_word(word), word
+    for word in ("pipeline", "paris", "", None):
+        assert not producers._is_month_word(word), word
