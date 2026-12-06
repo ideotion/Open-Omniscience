@@ -4144,7 +4144,8 @@
       // from its text so no caller is handed an object an earlier caller may have changed; a
       // 200 refills the holder (no ETag on the answer empties the tag).
       const {polled, conditional, ...init} = opts;
-      const _cond = (conditional && conditional.etag && conditional.path === path) ? conditional : null;
+      // a copy taken when the request is sent: the holder may be refilled by another call while this one is in flight
+      const _cond = (conditional && conditional.etag && conditional.path === path) ? {etag: conditional.etag, text: conditional.text} : null;
       const kwView = OO_KW_VIEW_RE.test(path);
       // Row 546 (R879 (3)): while the window is open nothing refreshes a keyword view on its own.
       if (kwView && polled && _ooKwWindowSeenOpen) throw ooNotReadError({}, true);
