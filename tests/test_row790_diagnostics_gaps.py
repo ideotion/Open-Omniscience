@@ -130,6 +130,18 @@ def test_a_run_thinned_and_then_dropped_counts_every_line_it_lost():
     assert only["thinned_first"]["milestones_dropped"] == 4945 and only["thinned_first"]["beats_dropped"] == 120
 
 
+def test_a_dropped_run_keeps_what_the_journal_reader_had_already_left_out():
+    """The reader keeps at most so many beats and says how many it left out; dropping the raw lines must not lose that."""
+    out = _member({"only": _run(4995, 600)})
+    out["raw"]["only"]["beats_omitted"] = 6000
+    out["raw"]["only"]["beats_note"] = "the oldest 6000 beat(s) of this run are not included here"
+    out["raw"]["only"]["milestones_not_read"] = {"torn": 1}
+    bundle._fit_run_journal_member(out, 5000)
+    only = out["raw"]["only"]
+    assert only["raw_lines_dropped"] is True and only["beats_dropped"] == 600
+    assert only["beats_omitted"] == 6000 and "6000" in only["beats_note"] and only["milestones_not_read"] == {"torn": 1}
+
+
 def test_the_cap_switched_off_thins_nothing():
     out = _member({"new": _run(3000, 3000)})
     bundle._fit_run_journal_member(out, 0)

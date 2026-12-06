@@ -2356,6 +2356,11 @@ def _fit_run_journal_member(out: dict, cap: int) -> None:
             }
             if first:
                 dropped["thinned_first"] = first
+            # What the journal reader had already left out of this run (its own notes) is kept: dropping the raw lines must
+            # not make those lines disappear from the count.
+            for note in ("beats_omitted", "beats_note", "milestones_not_read", "milestones_not_read_note"):
+                if note in entry:
+                    dropped[note] = entry[note]
             raw[rid] = dropped
             touched[rid] = "raw lines dropped"
             size = len(_member_bytes(out))

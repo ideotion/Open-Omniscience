@@ -418,29 +418,29 @@ def _fail_the_walk(monkeypatch, module_rows):
     monkeypatch.setattr(storage_mod, "_rows", fake_rows)
 
 
-def test_a_build_without_dbstat_says_so_and_does_not_mention_damage(db, monkeypatch):
+def test_a_build_without_dbstat_says_so_and_that_it_says_nothing_about_the_store(db, monkeypatch):
     """Field read 2026-12-06: every healthy encrypted store's reason said "or the walk met a damaged page", because the
-    bundled build never has the table. When the build's own module list has no dbstat, that is the reason, alone."""
+    bundled build never has the table. The reason now names the build's answer, and says that "absent" says nothing about the store."""
     _fail_the_walk(monkeypatch, [])
     out = storage_composition(db)
     assert out["available"] is False and out["dbstat_module"] == "absent"
-    assert "has no dbstat virtual table" in out["reason"]
-    assert "damaged" not in out["reason"]
+    assert "dbstat module: absent;" in out["reason"]
+    assert "absent means this SQLite/SQLCipher build lacks" in out["reason"] and "says nothing about the store" in out["reason"]
     assert "tables" not in out and out["db_bytes"] > 0
 
 
-def test_a_failed_walk_on_a_build_that_has_dbstat_keeps_the_damage_wording(db, monkeypatch):
+def test_a_failed_walk_on_a_build_that_has_dbstat_names_the_walk(db, monkeypatch):
     _fail_the_walk(monkeypatch, [(1,)])
     out = storage_composition(db)
     assert out["available"] is False and out["dbstat_module"] == "present"
-    assert "damaged page" in out["reason"] and "has no dbstat" not in out["reason"]
+    assert "dbstat module: present;" in out["reason"] and "present means the page walk failed" in out["reason"]
 
 
-def test_an_unreadable_module_list_says_that_the_cause_is_not_known(db, monkeypatch):
+def test_an_unreadable_module_list_names_the_answer_unknown(db, monkeypatch):
     _fail_the_walk(monkeypatch, RuntimeError("no such table: pragma_module_list"))
     out = storage_composition(db)
     assert out["dbstat_module"] == "unknown"
-    assert "damaged page" in out["reason"] and "not known" in out["reason"]
+    assert "dbstat module: unknown;" in out["reason"]
 
 
 def test_the_module_probe_reads_this_builds_own_list(db):

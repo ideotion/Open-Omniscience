@@ -815,8 +815,9 @@ pending — and `?fmt=yaml` returns that same list as the overlay file itself.
 In that list a disqualified row's `criteria_version` is the version its disqualifying attempt
 was really recorded under (null when none was recorded, and reading the file then falls back
 to the file's own version; `other` when the stored value is not shaped like a version), and
-its `failing_criteria` names the criteria that attempt stored as failed (null when none were
-stored).
+its `failing_criteria` names the criteria that attempt stored as failed (null when there is
+no such attempt, an empty list when it stored none as failed, and names this version does not
+know are left out).
 `scripts/merge_source_qualification.py` combines exports from several instances into one.
 
 If you already collected **all-diagnostics bundles** from those instances, you do not need

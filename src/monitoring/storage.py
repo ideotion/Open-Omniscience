@@ -343,25 +343,13 @@ def storage_composition(session: Session) -> dict[str, Any]:
         # failure to the walk, it does not prove damage (the class after the colon is the evidence there is).
         present = _dbstat_module_present(session)
         out["dbstat_module"] = {True: "present", False: "absent", None: "unknown"}[present]
-        # Three English sentences of a downloaded diagnostics member, each written where it is set so the English-only
-        # server-sentence ratchet (tests/test_server_text_keyed.py) counts all three; the class of the failure follows the colon.
-        if present is False:
-            out["reason"] = (
-                "this SQLite/SQLCipher build has no dbstat virtual table (it was built without the "
-                "SQLITE_ENABLE_DBSTAT_VTAB compile flag), so no per-table split can be read; this says nothing "
-                f"about the state of the store: {failure_text(exc)}"
-            )
-        elif present is True:
-            out["reason"] = (
-                "this build has the dbstat virtual table and the page walk failed (a damaged page is one "
-                f"possible cause; the class after the colon is what the engine answered): {failure_text(exc)}"
-            )
-        else:
-            out["reason"] = (
-                "dbstat virtual table unavailable (needs the SQLITE_ENABLE_DBSTAT_VTAB "
-                "compile flag in this SQLite/SQLCipher build, or the walk met a damaged page; the build's module "
-                f"list could not be read, so which of the two is not known): {failure_text(exc)}"
-            )
+        # ONE English sentence (the English-only server-sentence ratchet, tests/test_server_text_keyed.py, stays where it was):
+        # the build's answer is the token in ``dbstat_module`` and is named in the sentence, which says what each answer means.
+        out["reason"] = (
+            f"dbstat virtual table unavailable (dbstat module: {out['dbstat_module']}; absent means this SQLite/SQLCipher "
+            "build lacks the SQLITE_ENABLE_DBSTAT_VTAB compile flag and says nothing about the store, present means the "
+            f"page walk failed, a damaged page being one possible cause): {failure_text(exc)}"
+        )
         out["method"] = _METHOD
         out["caveat"] = _CAVEAT
         # The bundled sqlcipher3 never has dbstat, so on the operator's store the split

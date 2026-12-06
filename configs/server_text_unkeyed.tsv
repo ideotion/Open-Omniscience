@@ -212,7 +212,7 @@ src/monitoring/slowquery.py	1
 src/monitoring/soak_window.py	22
 src/monitoring/source_coverage_benchmark.py	5
 src/monitoring/stall_forensics.py	2
-src/monitoring/storage.py	14
+src/monitoring/storage.py	12
 src/monitoring/storage_events.py	2
 src/monitoring/ui_walk.py	1
 src/monitoring/unlock_marker.py	1
