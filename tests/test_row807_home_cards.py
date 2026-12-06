@@ -147,3 +147,44 @@ def test_the_month_test_reads_the_date_extractor_tables():
         assert producers._is_month_word(word), word
     for word in ("pipeline", "paris", "", None):
         assert not producers._is_month_word(word), word
+
+
+# --------------------------------------------------------------------------- (d)
+def _rising_like(*, outlets: int | None, n: int = 120, evidence_outlets: int = 4):
+    from src.briefing.card import Card
+
+    signal = {"metric": "growth_ratio", "value": 3.0}
+    if outlets is not None:
+        signal["outlets"] = outlets
+    return Card(type="rising", title="t", summary="s", method="m", caveat="c", bucket="rising", n=n, key="k",
+                signal=signal,
+                evidence=[{"title": f"e{i}", "url": f"https://o{i}.test/", "source": f"O{i}", "outlet": f"o{i}.test"}
+                          for i in range(evidence_outlets)])
+
+
+def test_major_reads_the_measured_outlets_when_the_evidence_is_only_examples():
+    from src.briefing.leads import is_major
+
+    m = is_major(_rising_like(outlets=16))
+    assert m["major"] is True and m["sources"] == 16 and m["sources_from"] == "signal"
+    short = is_major(_rising_like(outlets=3))
+    assert short["major"] is False and short["sources"] == 4 and short["sources_from"] == "evidence"
+    none = is_major(_rising_like(outlets=None))
+    assert none["major"] is False and none["sources_from"] == "evidence"
+
+
+def test_the_cached_card_dict_carries_its_signal_into_the_leads_view():
+    from src.briefing.leads import assemble_leads_view
+
+    d = _rising_like(outlets=16).to_dict()
+    view = assemble_leads_view([d], now=datetime.now(UTC))
+    assert view["leads"][0]["major"]["major"] is True
+
+
+def test_a_rising_card_evidence_alone_can_never_reach_the_floor_of_five(monkeypatch, tmp_path):
+    # the premise of (d): the rising card's evidence holds at most four examples, whatever the spread
+    s = _session(monkeypatch, tmp_path, _web_sources() + [Source(name=f"N{i}", domain=f"n{i}.test") for i in range(4)])
+    for n, sid in enumerate([1, 2, 3, 4, 5, 6, 7], start=1):
+        _add(s, n, sid, "pipeline", ago=n % 3)
+    card = next(c for c in producers.rising_now(s) if c.type == "rising" and "pipeline" in c.title)
+    assert len(card.evidence) <= 4 and card.signal["outlets"] == 7
