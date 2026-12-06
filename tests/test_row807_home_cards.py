@@ -76,3 +76,37 @@ def test_a_thin_prior_names_both_counts_and_no_multiple(monkeypatch, tmp_path):
     first = card.i18n["summary"][0]
     assert first["t"].endswith("too thin a baseline to divide by")
     assert first["v"]["window"] == "prior period" and first["tr"] == ["window"]
+
+
+# --------------------------------------------------------------------------- (b)
+def _lanes() -> list[Source]:
+    return [Source(name="Wikipedia (xx)", domain="xx.wikipedia.org", country=None),
+            Source(name="Law (xx)", domain="law.xx.local", country=None, source_type="legal"),
+            Source(name="Hazard (feed)", domain="hazard.feed.local", country=None)]
+
+
+def test_lane_documents_are_neither_articles_nor_outlets_of_the_rising_floor(monkeypatch, tmp_path):
+    # ids 4, 5, 6 are the lanes; a term carried only by them (three outlets, six documents) is held, never rising
+    s = _session(monkeypatch, tmp_path, _web_sources() + _lanes())
+    for n, sid in enumerate([4, 4, 5, 5, 6, 6], start=1):
+        _add(s, n, sid, "vignette", ago=n % 3)
+    cards = producers.rising_now(s)
+    assert not [c for c in cards if c.type == "rising" and "vignette" in c.title]
+    held = next(c for c in cards if c.type == "rising_held")
+    term = next(t for t in held.signal["terms"] if t["term"] == "vignette")
+    assert (term["articles"], term["outlets"]) == (0, 0)
+
+
+def test_news_coverage_beside_a_lane_still_rises_and_counts_only_the_news(monkeypatch, tmp_path):
+    s = _session(monkeypatch, tmp_path, _web_sources() + _lanes())
+    for n, sid in enumerate([1, 2, 3, 4, 5], start=1):
+        _add(s, n, sid, "pipeline", ago=n % 3)
+    card = next(c for c in producers.rising_now(s) if c.type == "rising" and "pipeline" in c.title)
+    assert (card.signal["articles"], card.signal["outlets"]) == (3, 3)
+
+
+def test_the_lane_set_is_the_provenance_class(monkeypatch, tmp_path):
+    s = _session(monkeypatch, tmp_path, _web_sources() + _lanes()
+                 + [Source(name="Stats", domain="stats.test", source_type="statistics"),
+                    Source(name="Wiki-ish news", domain="wikipedia.org.news.test")])
+    assert producers._lane_source_ids(s) == {4, 5, 6, 7}

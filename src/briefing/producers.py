@@ -288,11 +288,46 @@ def _evidence_from_articles(rows, *, limit: int = 4) -> list[dict]:
     return out
 
 
+def _lane_source_ids(session) -> set[int]:
+    """Row 807: the sources that are an import LANE, not a news outlet -- a Wikipedia edition, a tracked-law or hazard
+    feed, an official-statistics producer (``src.catalog.provenance``, the channel class every other surface reads).
+    Their documents are not coverage: a legal code repeats its own function words thousands of times and an encyclopedia
+    edition its image and category markup, and none of them is an outlet reporting a story.
+
+    The SQL pre-filter is the one ``provenance.ensure_channel_tags`` uses (a bounded set, never the whole sources table);
+    ``provenance_of`` then decides, so the two definitions cannot drift."""
+    from sqlalchemy import or_
+
+    from src.catalog.provenance import HAZARD, LAW, STATISTICS, WIKIPEDIA, provenance_of
+
+    lanes = {WIKIPEDIA, LAW, HAZARD, STATISTICS}
+    rows = (
+        session.query(Source.id, Source.domain, Source.source_type)
+        .filter(
+            or_(
+                Source.domain.like("%.wikipedia.org"),
+                Source.domain == "wikipedia.org",
+                Source.domain.like("law.%.local"),
+                Source.domain.like("hazard.%.local"),
+                Source.source_type.in_(["law", "legal", "ip", "statistics", "hazard"]),
+            )
+        )
+        .all()
+    )
+    return {int(sid) for sid, dom, st in rows if provenance_of(dom, st) in lanes}
+
+
 # --------------------------------------------------------------------------- #
 #  Rising now — trending keywords/entities (composes /api/insights/trending)
 # --------------------------------------------------------------------------- #
 def _recent_spread(
-    session, keyword_id: int, *, window_days: int, end: date | None, outlets: OutletMap
+    session,
+    keyword_id: int,
+    *,
+    window_days: int,
+    end: date | None,
+    outlets: OutletMap,
+    lane_sources: set[int] | frozenset[int] = frozenset(),
 ) -> tuple[set[int], int]:
     """``(article ids, outlets)`` carrying a keyword in the recent window ``trending`` compares, quarantined articles (R101)
     and lost-article stand-ins left out. The window is ``trending``'s own: ``[end - window_days, end)``, ``end`` defaulting
@@ -324,6 +359,8 @@ def _recent_spread(
     if missing:
         for aid, sid in session.query(Article.id, Article.source_id).filter(Article.id.in_(missing)):
             by_article[aid] = sid
+    if lane_sources:  # row 807: a lane document is neither an article nor an outlet of the floor
+        by_article = {aid: sid for aid, sid in by_article.items() if sid not in lane_sources}
     return set(by_article), len({outlets.key(sid) for sid in by_article.values() if sid is not None})
 
 
@@ -344,6 +381,11 @@ def rising_now(session, *, as_of: date | None = None) -> list[Card]:
     note = _small_corpus_note_frames(session) if young else []
     scanned = data.get("scanned", 0)
     outlets = OutletMap(session)
+    # Row 807 (b): R732's floor passed on field stores for a legal code's function words and an encyclopedia's markup
+    # words, because the law and Wikipedia lanes counted as articles in outlets. They count for neither now. The ratio
+    # and the mention counts are still trending's, over the whole corpus (a stated limit: the card's "recent" can include
+    # a lane's mentions of a term that ALSO passed the floor in news).
+    lane_sources = _lane_source_ids(session)
     cards: list[Card] = []
     held: list[tuple[dict, int, set[int], int]] = []
     for term in data.get("terms", []):
@@ -352,7 +394,9 @@ def rising_now(session, *, as_of: date | None = None) -> list[Card]:
         kw = resolve_keyword(session, term["term"])
         if kw is None:
             continue
-        recent_ids, n_outlets = _recent_spread(session, kw.id, window_days=7, end=as_of, outlets=outlets)
+        recent_ids, n_outlets = _recent_spread(
+            session, kw.id, window_days=7, end=as_of, outlets=outlets, lane_sources=lane_sources
+        )
         n_articles = len(recent_ids)
         if n_articles < RISING_MIN_ARTICLES or n_outlets < RISING_MIN_OUTLETS:
             held.append((term, kw.id, recent_ids, n_outlets))
