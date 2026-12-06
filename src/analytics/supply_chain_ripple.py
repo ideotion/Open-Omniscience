@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import logging
 import math
+import sys
 from collections import defaultdict
 from datetime import date, datetime, timedelta, timezone
 
@@ -105,7 +106,9 @@ def _fisher_pvalue(r: float, n: int) -> float | None:
     stat = math.atanh(r) * math.sqrt(n - 3)
     # Row 807 (e): 2 * (1 - Phi(|z|)) cancels to exactly 0.0 once Phi rounds to 1 (|z| > ~8.3, reached at r 0.78 over
     # 91 days), and the card printed "p=0". erfc is the same tail without the subtraction.
-    return max(0.0, min(1.0, math.erfc(abs(stat) / math.sqrt(2.0))))
+    # erfc itself underflows to 0.0 near the |r| clamp over a long series; a p is never shown as 0, so it is floored
+    # at the smallest normal float (the true value is smaller still: the card's p is then an upper bound).
+    return max(sys.float_info.min, min(1.0, math.erfc(abs(stat) / math.sqrt(2.0))))
 
 
 def _exact_keyword_id(session, term: str | None) -> int | None:
@@ -383,7 +386,7 @@ def find_supply_chain_ripples(
                 "correlation": round(t["r"], 3),
                 # three significant digits, never five decimal places: a tiny p rounded to 5 places read "p=0" (row 807)
                 "p_value": float(f"{t['p']:.3g}"),
-                "fdr_qvalue": round(fdr.adjusted[idx], 5),
+                "fdr_qvalue": float(f"{fdr.adjusted[idx]:.3g}"),  # 3 significant digits, as p (row 807)
                 "n_days": n_days,
                 "nonzero_days_commodity": t["nz_c"],
                 "nonzero_days_keyword": t["nz_k"],

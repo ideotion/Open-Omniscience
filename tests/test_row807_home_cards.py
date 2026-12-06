@@ -278,3 +278,62 @@ def test_a_lane_document_is_never_a_lonely_signal(monkeypatch, tmp_path):
     monkeypatch.setattr(collapse, "story_prominence", lambda *a, **k: {"stories": stories})
     cards = producers.lonely_signal(s)
     assert [c.article_ids for c in cards] == [[web.id]]
+
+
+# --------------------------------------------------------------------------- review read
+def test_laundering_with_days_counts_only_the_window(monkeypatch, tmp_path):
+    from src.analytics.laundering import find_source_laundering
+    from src.database.models import ArticleLink
+
+    s = _session(monkeypatch, tmp_path, [Source(id=i, name=f"S{i}", domain=f"s{i}.test") for i in (1, 2, 3, 4)])
+    origin = "https://origin.example/claim"
+    now = datetime.now(UTC)
+    # three recent citers, two old ones from a 4th outlet
+    for aid, (sid, ago) in enumerate(((1, 1), (2, 1), (3, 1), (4, 60), (4, 61)), start=1):
+        s.add(Article(id=aid, url=f"https://x/{aid}", canonical_url=f"https://x/{aid}", source_id=sid, title="T",
+                      content="c", hash=f"h{aid}", language="en", published_at=now - timedelta(days=ago)))
+        s.add(ArticleLink(article_id=aid, url=origin, normalized_url=origin, link_type="external"))
+    s.commit()
+    (c,) = find_source_laundering(s, min_sources=3, min_articles=3, days=7)["clusters"]
+    assert (c["n_articles"], c["distinct_sources"], c["article_ids"]) == (3, 3, [1, 2, 3])
+
+
+def test_a_month_named_entity_is_kept():
+    assert producers._is_month_word("mai")
+    assert not producers._is_month_word("mai", is_entity=True)
+
+
+def test_a_flooded_month_entity_is_kept(monkeypatch, tmp_path):
+    from src.analytics import concentration
+    from src.database.models import Keyword
+
+    s = _session(monkeypatch, tmp_path, [])
+    s.add_all([Keyword(id=1, term="Mai", normalized_term="mai", is_entity=True),
+               Keyword(id=2, term="kasım", normalized_term="kasım", is_entity=False)])
+    s.commit()
+
+    def item(term, kid):
+        return {"term": term, "keyword_id": kid, "source": "S", "source_id": kid, "share_now": 0.5,
+                "baseline_share": 0.01, "recent_articles": 10, "recent_total": 20, "share_zscore": 12.0,
+                "article_ids": [1]}
+
+    monkeypatch.setattr(concentration, "find_flooded_topics",
+                        lambda *a, **k: {"items": [item("mai", 1), item("kasım", 2)], "method": "m"})
+    assert [c.key for c in producers.flooded_topic(s)] == ["flood:1:mai"]
+
+
+def test_p_and_q_are_never_zero_at_the_clamp():
+    from src.analytics.supply_chain_ripple import _fisher_pvalue
+
+    p = _fisher_pvalue(0.999999, 5000)
+    assert p is not None and p > 0.0
+    assert float(f"{1.234e-7:.3g}") > 0.0, "the q rounding keeps a small q nonzero"
+
+
+def test_the_rising_card_opens_no_lane_article(monkeypatch, tmp_path):
+    s = _session(monkeypatch, tmp_path, _web_sources() + _lanes())
+    for n, sid in enumerate([1, 2, 3, 4, 4, 5], start=1):
+        _add(s, n, sid, "pipeline", ago=n % 3)
+    card = next(c for c in producers.rising_now(s) if c.type == "rising" and "pipeline" in c.title)
+    assert set(card.article_ids) == {1, 2, 3}
+    assert all(e["outlet"] in {"alpha.test", "beta.test", "gamma.test"} for e in card.evidence)

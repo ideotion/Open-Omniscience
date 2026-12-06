@@ -94,6 +94,7 @@ def find_source_laundering(
         .outerjoin(Source, Source.id == Article.source_id)
         .filter(ArticleLink.normalized_url.isnot(None), kept)
     )
+    cutoff = None
     if days and days > 0:
         from datetime import UTC, datetime, timedelta
 
@@ -122,7 +123,7 @@ def find_source_laundering(
         seen_domains.add(dom)
         # The exact citing articles + the distinct source names (provenance the card shows).
         members = (
-            session.query(Article.id, Article.source_id, Source.name, Source.domain)
+            session.query(Article.id, Article.source_id, Source.name, Source.domain, Article.published_at)
             .join(ArticleLink, ArticleLink.article_id == Article.id)
             .outerjoin(Source, Source.id == Article.source_id)
             .filter(ArticleLink.normalized_url == url, kept)
@@ -135,6 +136,10 @@ def find_source_laundering(
         # what is left. STATED LIMIT: a footer link on fewer than half of a source's stored articles, or from a source
         # under the rule's article floor, still counts.
         members = _without_furniture(session, members)
+        if cutoff is not None:
+            # the furniture share is read over ALL the source's stored articles (the rule's own denominator); the
+            # cluster's counts, gates and article set are the window's, as the grouped query above is (review read)
+            members = [m for m in members if m[4] is not None and m[4] >= cutoff]
         n_arts = len({m[0] for m in members})
         n_srcs = len({outlets.key(m[1]) for m in members if m[1] is not None})
         if n_srcs < min_sources or n_arts < min_articles:
