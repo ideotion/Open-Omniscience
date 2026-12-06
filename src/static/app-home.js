@@ -1254,7 +1254,10 @@
       try { const s = await api("/api/database/stats", {polled: true}); renderHomeStats(s.counts, s); } catch (e) {}
       try { const sc = await api("/api/scheduler/status", {polled: true}); renderHomeStatus(sc.running); } catch (e) {}
       try {
-        const data = await api("/api/briefing?target_lang=" + encodeURIComponent(uiLangCode()), {polled: true});
+        // Row 792: the poll sends the tag of the feed it holds; an unchanged feed comes back as a
+        // 304 with no body and api() hands the held answer back, so the stamp below is unchanged too.
+        const data = await api("/api/briefing?target_lang=" + encodeURIComponent(uiLangCode()),
+          {polled: true, conditional: _briefCond});
         // THE FINGERPRINT CARRIES THE LOCALE. Since Q411 = a the card titles are
         // annotated per READER, but `generated_at` describes the server-side CACHE and is
         // byte-identical across a language switch -- so this guard would return early on
@@ -1274,6 +1277,7 @@
     // verdict. The full method + caveat for every figure is one toggle away.
     let _briefCards = {};   // id -> card (so "Add to draft" has the full card)
     let _lastBriefGen = null;  // last rendered "generated_at|locale|stop markers" (live-refresh guard)
+    const _briefCond = {};     // row 792: the last feed answer's text and its ETag, for api()'s `conditional`
     // The stop markers belong in the key: a refresh that kept the cached feed leaves
     // generated_at untouched, and a guard on that alone would never repaint the new line.
     function _briefStamp(data) {
@@ -1287,7 +1291,7 @@
       const feed = $("briefing-feed");
       try {
         const data = await api("/api/briefing?target_lang=" + encodeURIComponent(uiLangCode())
-          + (force ? "&force=true" : ""));
+          + (force ? "&force=true" : ""), {conditional: _briefCond});
         renderBriefing(data);
       } catch (e) {
         // AUDIT §4.2 (P0): the same api() bug that hit the stat strip above hit
@@ -1695,7 +1699,13 @@
     let _briefRepoll = null;
     function _scheduleBriefRepoll() {
       if (_briefRepoll) return;
-      _briefRepoll = setTimeout(() => { _briefRepoll = null; loadBriefing(); }, 1500);
+      _briefRepoll = setTimeout(() => {
+        _briefRepoll = null;
+        // Row 792: a hidden tab asks nothing. The 15 s live poll already stood still while hidden;
+        // this 1.5 s chain did not, for as long as a refresh ran. It waits here and asks again once shown.
+        if (document.hidden) { _scheduleBriefRepoll(); return; }
+        loadBriefing();
+      }, 1500);
     }
     function _cancelBriefRepoll() {
       if (_briefRepoll) { clearTimeout(_briefRepoll); _briefRepoll = null; }

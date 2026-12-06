@@ -901,6 +901,30 @@ def list_sources(
                 return None
             return int(s.article_count) if s.article_count is not None else int(live.get(s.id, 0))
 
+        # Row 793: the page's group names and metadata flags in ONE query each, the batched shape of the count above.
+        # ``Source.groups`` is ``lazy="dynamic"`` and ``Source.source_metadata`` loads lazily, so reading them per row
+        # cost two round trips for every source returned (a page of 1,000 made about 2,000 extra queries). Names are
+        # ordered by group id, which the per-row read did not promise; ids go in slices so no statement carries more
+        # than 500 parameters.
+        from src.database.models import SourceGroup, SourceMetadata, source_group_association
+
+        page_ids = [s.id for s in sources]
+        group_names: dict = {}
+        with_metadata: set = set()
+        for at in range(0, len(page_ids), 500):
+            ids = page_ids[at : at + 500]
+            for sid, gname in (
+                db.query(source_group_association.c.source_id, SourceGroup.name)
+                .join(SourceGroup, SourceGroup.id == source_group_association.c.group_id)
+                .filter(source_group_association.c.source_id.in_(ids))
+                .order_by(source_group_association.c.source_id, SourceGroup.id)
+                .all()
+            ):
+                group_names.setdefault(sid, []).append(gname)
+            with_metadata.update(
+                sid for (sid,) in db.query(SourceMetadata.source_id).filter(SourceMetadata.source_id.in_(ids)).all()
+            )
+
         _now = datetime.now(UTC)
 
         def _basis(s) -> str:
@@ -931,8 +955,8 @@ def list_sources(
                 "tags": [t.strip() for t in (s.tags or "").split(",") if t.strip()],
                 "article_count": _count(s),
                 "count_basis": _basis(s),  # exact (fresh) | estimated (stale) | live (NULL) | not_read (delete pending)
-                "groups": [g.name for g in s.groups.all()] if s.groups else [],
-                "has_metadata": s.source_metadata is not None,
+                "groups": group_names.get(s.id, []),
+                "has_metadata": s.id in with_metadata,
                 # Geo/type metadata — powers the batch-ingest source picker's filters.
                 "language": s.language,
                 "country": s.country,

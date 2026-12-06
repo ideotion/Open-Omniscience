@@ -1227,6 +1227,10 @@ def test_the_notes_say_what_the_repair_is_doing_in_every_state(tmp_path, monkeyp
     kept.write_bytes(b"x" * 1_500_000)
     monkeypatch.setattr(damage, "_file_paths", lambda key: (tmp_path / "live.db", "live.db"))
     monkeypatch.setattr(damage, "_previous_end", lambda: UNCLEAN)
+    # Row 795: the removed-copy note is shown for some days after the removal, by the real clock; the dates below are fixed, so the
+    # clock stands still on the day after the removal.
+    from tests.test_repair_kept_copy import _within_days_of
+    monkeypatch.setattr(damage, "_within_days", _within_days_of(datetime(2026, 11, 7, 3, 0, 0, tzinfo=UTC)))
 
     def frames():
         return [n["frame"] for n in reg.notes() if n["kind"] in ("repair", "repaired")]

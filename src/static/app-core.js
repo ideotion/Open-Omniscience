@@ -4138,7 +4138,14 @@
       // `polled` is OURS, not fetch's: pull it out before the rest is spread into
       // the request init, so a background refresh can ask for the shorter retry
       // budget without a stray property riding along on the wire.
-      const {polled, ...init} = opts;
+      // `conditional` is ours too (row 792): a holder object {path, etag, text} the caller keeps
+      // between calls. When it holds a tag for this very path the request carries it in
+      // If-None-Match, and a 304 hands back the answer the holder already has, parsed afresh
+      // from its text so no caller is handed an object an earlier caller may have changed; a
+      // 200 refills the holder (no ETag on the answer empties the tag).
+      const {polled, conditional, ...init} = opts;
+      // a copy taken when the request is sent: the holder may be refilled by another call while this one is in flight
+      const _cond = (conditional && conditional.etag && conditional.path === path) ? {etag: conditional.etag, text: conditional.text} : null;
       const kwView = OO_KW_VIEW_RE.test(path);
       // Row 546 (R879 (3)): while the window is open nothing refreshes a keyword view on its own.
       if (kwView && polled && _ooKwWindowSeenOpen) throw ooNotReadError({}, true);
@@ -4149,7 +4156,8 @@
           let res;
           try {
             res = await fetch(path, {
-              headers: {"Content-Type": "application/json"}, ...init,
+              headers: _cond ? {"Content-Type": "application/json", "If-None-Match": _cond.etag}
+                             : {"Content-Type": "application/json"}, ...init,
             });
           } catch (netErr) {
             // The fetch itself failed: no response at all. This is the only
@@ -4158,6 +4166,9 @@
             throw netErr;
           }
           _noteReachable(true);  // it answered -- an error STATUS is still an answer
+          if (_cond && res.status === 304) {  // unchanged: the held answer stands
+            try { return _cond.text ? JSON.parse(_cond.text) : null; } catch (_e) { return _cond.text; }
+          }
           // The server's OWN stated wait, when it sent one. Carried to the throw
           // below so a caller can say WHEN. Null unless the server actually sent one
           // -- never a guess.
@@ -4257,6 +4268,11 @@
             // "later" rather than invent a countdown.
             if (retryAfterSeconds != null) err.retryAfter = retryAfterSeconds;
             throw err;
+          }
+          if (conditional) {
+            conditional.path = path;
+            conditional.etag = res.headers.get("ETag") || null;
+            conditional.text = text;
           }
           return data;
         }
