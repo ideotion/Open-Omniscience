@@ -88,19 +88,34 @@ function Add-RowUnlocked([string]$Path, [string]$Text, [string]$Why) {
 # (tests/test_launcher_records_race.py pins that the constant is not below that measurement).
 $RecLockWaitMs = 520
 $RecFallbackWaitMs = 10000
+# A MUTEX THAT CANNOT BE MADE AT ONCE IS TRIED AGAIN (docket row 772 (b)): five tries with 20, 40, 60 and 80 ms between them (0.2 s at most, below
+# $RecLockWaitMs), then $null as before. One try was not enough: on 3 Dec 2026, twice, one of eight PowerShell 7 launchers started together on Linux
+# could not make it, appended its row without the lock and lost it to another launcher's trim. There .NET keeps a named mutex in a file under a shared
+# temporary folder, and its runtime has a recorded race between processes that create one name at once (dotnet/runtime issue 91987); whether that is
+# what the launcher met is NOT known, because the exception was dropped here. So the reason now carries the TYPE NAME of the last exception, in
+# brackets, and nothing else of it (its message can hold the mutex name or a path): $script:RecMutexFailed, empty when the mutex was made. The
+# deferred child is handed this function as text, so it uses no variable of the launcher. NOT RUN ON WINDOWS, and there is no PowerShell where this
+# was written: the proof is the PowerShell 7 tests on Linux CI.
 function Get-RecMutex([string]$Path) {
-    try {
-        $sha = [System.Security.Cryptography.SHA1]::Create()
-        $name = "OOLauncherRecords-" + ([System.BitConverter]::ToString($sha.ComputeHash([System.Text.Encoding]::UTF8.GetBytes($Path.ToLowerInvariant()))) -replace "-", "")
-        return New-Object System.Threading.Mutex($false, $name)
-    } catch { return $null }
+    $script:RecMutexFailed = ""
+    for ($try = 1; $try -le 5; $try++) {
+        try {
+            $sha = [System.Security.Cryptography.SHA1]::Create()
+            $name = "OOLauncherRecords-" + ([System.BitConverter]::ToString($sha.ComputeHash([System.Text.Encoding]::UTF8.GetBytes($Path.ToLowerInvariant()))) -replace "-", "")
+            return New-Object System.Threading.Mutex($false, $name)
+        } catch {
+            $script:RecMutexFailed = " (" + $_.Exception.GetBaseException().GetType().Name + ")"
+            if ($try -lt 5) { Start-Sleep -Milliseconds (20 * $try) }
+        }
+    }
+    return $null
 }
 # Append $Row to $Path and, when the file then has more than $Max lines, keep its newest $Keep lines. Returns whether the row was appended or handed on.
 # $FallbackWaitMs: how long this launcher waits itself when no deferred child can be started (-1: no bound).
 function Add-RowTrimmed([string]$Path, $Row, [int]$Max, [int]$Keep, [int]$FallbackWaitMs = -1) {
     $text = ($Row | ConvertTo-Json -Compress) + "`n"
     $mutex = Get-RecMutex $Path
-    if (-not $mutex) { return (Add-RowUnlocked $Path $text "no lock could be made for the file") }   # no mutex can be made at all: as before, and said
+    if (-not $mutex) { return (Add-RowUnlocked $Path $text ("no lock could be made for the file" + $script:RecMutexFailed)) }   # no mutex after five tries: as before, and said with the exception's type name
     $held = $false
     try {
         try { $held = $mutex.WaitOne($RecLockWaitMs) } catch [System.Threading.AbandonedMutexException] { $held = $true } catch { return (Add-RowUnlocked $Path $text ("waiting for its lock failed (" + $_.Exception.GetBaseException().GetType().Name + ")")) }
@@ -135,7 +150,7 @@ function Start-DeferredRow([string]$Path, [string]$Text, [int]$Max, [int]$Keep) 
             "if (`$parts.Length -lt 4 -or `$parts[3].Length -eq 0 -or `$parts[3][-1] -ne [char]10) { [Console]::Error.WriteLine('launcher record: a deferred row arrived cut short and was not written'); exit 1 }`n" +
             "`$path = `$parts[0]; `$max = [int]`$parts[1]; `$keep = [int]`$parts[2]; `$text = `$parts[3]`n" +
             "`$m = Get-RecMutex `$path; `$held = `$false`n" +
-            "if (-not `$m) { [Console]::Error.WriteLine('launcher record: a deferred row was appended without the lock: no lock could be made for the file') }`n" +
+            "if (-not `$m) { [Console]::Error.WriteLine('launcher record: a deferred row was appended without the lock: no lock could be made for the file' + `$script:RecMutexFailed) }`n" +
             "if (`$m) { try { `$m.WaitOne() | Out-Null; `$held = `$true } catch [System.Threading.AbandonedMutexException] { `$held = `$true } catch { [Console]::Error.WriteLine('launcher record: a deferred row was appended without the lock: waiting for its lock failed (' + `$_.Exception.GetBaseException().GetType().Name + ')') } }`n" +
             "try { `$ok = Add-RowText `$path `$text`n" +
             "  if (`$ok -and `$held -and `$max -gt 0) { Limit-Rows `$path `$max `$keep }`n" +
