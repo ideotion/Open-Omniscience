@@ -6,7 +6,7 @@ sources only.
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import pytest
@@ -37,6 +37,22 @@ def test_the_zone_is_applied_only_when_certain(country, local, expected):
     assert placed == expected and placed.tzinfo is None
 
 
+@pytest.mark.parametrize("fetched_at,expected", [
+    # Argentina, -03:00: 10:23:45 local is 13:23:45 UTC, which is after a fetch at 11:00 UTC -> kept as written
+    (datetime(2026, 11, 14, 11, 0, tzinfo=UTC), datetime(2026, 11, 14, 10, 23, 45)),
+    (datetime(2026, 11, 14, 11, 0), datetime(2026, 11, 14, 10, 23, 45)),  # a naive fetch time is UTC too
+    # fetched at 20:00 UTC: the reading is in the past -> shifted
+    (datetime(2026, 11, 14, 20, 0, tzinfo=UTC), datetime(2026, 11, 14, 13, 23, 45)),
+    # within the five minutes of clock skew -> shifted
+    (datetime(2026, 11, 14, 13, 20, tzinfo=UTC), datetime(2026, 11, 14, 13, 23, 45)),
+    # six minutes past the fetch -> kept as written
+    (datetime(2026, 11, 14, 13, 17, 45, tzinfo=UTC), datetime(2026, 11, 14, 10, 23, 45)),
+    (None, datetime(2026, 11, 14, 13, 23, 45)),
+])
+def test_never_shifted_to_later_than_the_fetch(fetched_at, expected):
+    assert place_naive_publish_time(datetime(2026, 11, 14, 10, 23, 45), "ar", fetched_at=fetched_at) == expected
+
+
 def test_no_zone_table_changes_nothing(monkeypatch):
     monkeypatch.setattr(publish_zone, "_country_zones", lambda: {})
     assert place_naive_publish_time(datetime(2026, 11, 14, 10, 0), "jp") == datetime(2026, 11, 14, 10, 0)
@@ -64,7 +80,7 @@ def test_extraction_says_when_the_offset_was_missing(stated, without_offset):
     assert doc.published_without_offset is without_offset
 
 
-def _store(monkeypatch, *, country, published_at, without_offset):
+def _store(monkeypatch, *, country, published_at, without_offset, fetched_at=None):
     from src.ingest import pipeline
     from src.ingest.extract import ExtractedDoc
 
@@ -80,7 +96,8 @@ def _store(monkeypatch, *, country, published_at, without_offset):
     source = SimpleNamespace(id=1, name="Example", domain="example.test", language="ja", country=country)
     url = "https://example.test/2026/11/budget"
     fetched = SimpleNamespace(
-        content="<html></html>", final_url=url, requested_url=url, server_ip=None, server_ip_reason=None, fetched_at=None,
+        content="<html></html>", final_url=url, requested_url=url, server_ip=None, server_ip_reason=None,
+        fetched_at=fetched_at,
     )
     pipeline.store_fetched(None, source, fetched, batch=batch)
     assert staged
@@ -91,6 +108,17 @@ def test_the_pipeline_reads_a_time_without_offset_in_the_source_zone(monkeypatch
     assert _store(
         monkeypatch, country="jp", published_at=datetime(2026, 11, 14, 10, 23), without_offset=True,
     ) == datetime(2026, 11, 14, 1, 23)
+
+
+@pytest.mark.parametrize("fetched_at,expected", [
+    (datetime(2026, 11, 14, 11, 0, tzinfo=UTC), datetime(2026, 11, 14, 10, 23, 45)),
+    (datetime(2026, 11, 14, 20, 0, tzinfo=UTC), datetime(2026, 11, 14, 13, 23, 45)),
+])
+def test_the_pipeline_never_shifts_a_time_past_the_fetch(monkeypatch, fetched_at, expected):
+    assert _store(
+        monkeypatch, country="ar", published_at=datetime(2026, 11, 14, 10, 23, 45), without_offset=True,
+        fetched_at=fetched_at,
+    ) == expected
 
 
 def test_the_pipeline_leaves_a_time_that_had_an_offset(monkeypatch):

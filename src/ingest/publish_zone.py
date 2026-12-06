@@ -20,7 +20,8 @@ neither can be read, nothing changes: on Windows without ``tzdata`` the old read
 NOT covered, said so: a time with no offset from a source with no country, an unknown code, or several zones stays as written
 and is read as UTC: there is no column to mark it "zone unknown", and adding one is held (no schema change in this row). A
 day without a time (stored at midnight) is never moved: shifting it would change the day shown. A real publication at
-exactly local midnight is therefore left as written too. A site that writes UTC without saying so, or an outlet catalogued in
+exactly local midnight is therefore left as written too. A reading later than the fetch (beyond five minutes of clock skew)
+is refused and the time kept as written: the zone cannot be right for that page. A site that writes UTC without saying so, or an outlet catalogued in
 one country that writes another country's time, is now shifted by its country's offset where it was right before; the field
 data showed the opposite error, not this one. Applies to new articles only; stored times are not rewritten.
 """
@@ -29,7 +30,7 @@ from __future__ import annotations
 
 import functools
 import zoneinfo
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from importlib import resources
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -60,10 +61,19 @@ def _country_zones() -> dict[str, tuple[str, ...]]:
     return {code: tuple(names) for code, names in zones.items()}
 
 
-def place_naive_publish_time(moment: datetime | None, country: str | None) -> datetime | None:
+#: How far past the fetch a shifted moment may land and still be kept: clock skew between the site's clock, the zone
+#: database and this machine. Five minutes; anything later than that is not a publication time this page can have had.
+FETCH_SKEW = timedelta(minutes=5)
+
+
+def place_naive_publish_time(
+    moment: datetime | None, country: str | None, *, fetched_at: datetime | None = None
+) -> datetime | None:
     """``moment`` (a local time written without an offset) as naive UTC in ``country``'s zone, when that is certain.
 
-    Returns ``moment`` unchanged when it is not (see the module docstring), so the caller's old reading stands.
+    Returns ``moment`` unchanged when it is not (see the module docstring), so the caller's old reading stands. Never
+    shifts it to a moment later than ``fetched_at`` (plus :data:`FETCH_SKEW`): an article cannot have been published
+    after it was fetched, so such a reading says the zone is wrong for this page, and the time is kept as written.
     """
     if moment is None or not country or moment.tzinfo is not None:
         return moment
@@ -80,4 +90,11 @@ def place_naive_publish_time(moment: datetime | None, country: str | None) -> da
                 readings.add(moment.replace(tzinfo=zone, fold=fold).astimezone(UTC).replace(tzinfo=None))
     except (KeyError, ValueError, OSError, OverflowError):
         return moment
-    return readings.pop() if len(readings) == 1 else moment
+    if len(readings) != 1:
+        return moment
+    placed = readings.pop()
+    if fetched_at is not None:
+        fetched = fetched_at.astimezone(UTC).replace(tzinfo=None) if fetched_at.tzinfo is not None else fetched_at
+        if placed > fetched + FETCH_SKEW:
+            return moment
+    return placed
