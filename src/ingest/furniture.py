@@ -287,97 +287,27 @@ def door_paywall_verdict(text: str | None) -> tuple[str, str] | None:
 
 
 # ------------------------------------------------------------------------------------------------
-# Row 815: what follows the article at the END of a body (field diagnostics 2026-12-06). Two tail
-# rules, applied to NEW pages only (the ingest door, after its verdict and before the content hash;
-# ``OO_TRIM_CLOSING_TAIL=0`` turns them off); nothing stored is re-read. Precision first: each rule
-# needs a shape a real article does not end on, and a body is never cut below the caller's
-# ``keep_min_chars`` or to nothing but short lines.
+# Row 815: what follows the article at the END of a body (field diagnostics 2026-12-06). One tail
+# rule, applied to NEW pages only (the ingest door, after its verdict and before the content hash;
+# ``OO_TRIM_CLOSING_TAIL=0`` turns it off); nothing stored is re-read. Precision first: it needs a
+# shape a real article does not end on, and a body is never cut below the caller's
+# ``keep_min_chars`` or to nothing but short lines. (A cookie-panel rule was tried and left out:
+# every rule narrow enough to spare real articles about cookies cut almost no field panel.)
 #
-# (1) A cookie consent panel or cookie declaration glued after the article (a consent manager's
-# dump of 10 to 350 lines was kept on some sites). The block is the run of SHORT lines at the very
-# end (at most ``_COOKIE_LINE_MAX_WORDS`` words, none a sentence): category names, cookie names,
-# providers, buttons; a sentence or a longer line sits in it only when it names cookies (a panel's
-# category descriptions). Any other sentence or longer line ends it. It goes only when it holds at
-# least ``COOKIE_BLOCK_MIN_LINES`` SHORT lines, names cookies on at least three, and carries a consent
-# manager's own furniture: a line that IS consent-button text ("Accept all", or several buttons
-# glued with nothing else), or a declaration table column ("Provider", "HTTP Cookie"). An article
-# whose last paragraphs are about cookies has neither, and is kept whole. Limits: such an article
-# that ends on a bare "Accept all" line or a "Provider" line would lose its cookie paragraphs; a
-# panel whose first lines do not name cookies keeps those lines.
-#
-# (2) Closing call lines: the LAST lines (at most ``CALL_MAX_LINES``) when each is a short call
+# Closing call lines: the LAST lines (at most ``CALL_MAX_LINES``) when each is a short call
 # (at most ``_CALL_MAX_WORDS`` words) that OPENS with an invitation addressed to the reader ("Follow
 # us", "Síguenos", "Abonnez-vous à", "Подписывайтесь") AND names a channel specifically (WhatsApp,
 # Telegram, Google News or a named network, or "our newsletter" / "our channel" / "your inbox" in
-# a possessive form). A line with quotation marks or a reporting clause ("..., the editor said")
-# is reported speech and stays, and so does a last sentence that merely mentions WhatsApp. Lists
-# are per language and partial (a lower bound).
+# a possessive form). A line with quotation marks, a reporting clause ("..., the editor said") or a
+# trailing clause after a comma and a determiner (", the posters promise.") is reported speech and
+# stays, and so does a last sentence that merely mentions WhatsApp. Nothing goes when the line
+# before the calls ends in ":" (it introduces them: a quoted slogan) or itself opens with an
+# invitation (the calls are part of a list the article gives). Lists are per language and partial.
 # ------------------------------------------------------------------------------------------------
-
-COOKIE_BLOCK_MIN_LINES = 10
-_COOKIE_BLOCK_MIN_NAMED = 3
-_COOKIE_LINE_MAX_WORDS = 12
-_COOKIE_RE = re.compile(r"cookie|informasjonskapsl|evästee|ciastecz|kolačić|piškot|куки|кукі", re.IGNORECASE)
-# A consent manager's buttons. A line counts as a button only when it is made of these and nothing else.
-_CONSENT_BUTTONS = (
-    "accept all cookies", "accept all", "allow all", "reject all", "accept selected", "accept necessary",
-    "acceptér alle", "acceptér nødvendige", "acceptér valgte", "tilpas cookies", "accepter alle", "afvis alle",
-    "godta alle", "avvis alle", "acceptera alla", "neka alla", "hyväksy kaikki", "hylkää kaikki",
-    "alle akzeptieren", "alle ablehnen", "tout accepter", "tout refuser", "aceptar todas", "aceptar todo",
-    "rechazar todas", "accetta tutti", "rifiuta tutti", "aceitar todos", "rejeitar todos", "alles accepteren",
-    "alles weigeren", "akceptuj wszystkie", "zaakceptuj wszystkie", "odrzuć wszystkie", "принять все",
-    "прийняти всі",
-)
-_BUTTON_JOINERS = " \t/|·•-–"
-# Whole lines that are a cookie declaration's table columns or storage types.
-_COOKIE_TABLE_LINES = frozenset({
-    "http cookie", "html local storage", "pixel tracker", "indexeddb", "provider", "udbyder", "leverandør",
-    "leverantör", "anbieter", "fournisseur", "proveedor", "fornitore", "fornecedor", "aanbieder", "dostawca",
-    "palveluntarjoaja",
-})
-
 
 def _is_sentence_line(line: str) -> bool:
     return (effective_word_count(line) >= _SENTENCE_LINE_MIN_WORDS
             and _without_closers(line).endswith(tuple(_SENTENCE_END)))
-
-
-def _is_button_line(low: str) -> bool:
-    """True when the casefolded line is consent-button text only (one button or several glued)."""
-    rest = low.strip(_BUTTON_JOINERS)
-    if not rest:
-        return False
-    while rest:
-        for button in sorted(_CONSENT_BUTTONS, key=len, reverse=True):
-            if rest.startswith(button):
-                rest = rest[len(button):].lstrip(_BUTTON_JOINERS)
-                break
-        else:
-            return False
-    return True
-
-
-def _cookie_block_start(lines: list[str]) -> int | None:
-    """Index (into ``lines``, the non-blank lines) where a trailing cookie block starts, or ``None``."""
-    start = None
-    for i in range(len(lines) - 1, -1, -1):
-        line = lines[i]
-        named = bool(_COOKIE_RE.search(line))
-        if not named and (effective_word_count(line) > _COOKIE_LINE_MAX_WORDS or _is_sentence_line(line)):
-            break
-        if named:
-            start = i
-    if start is None:
-        return None
-    block = lines[start:]
-    # The minimum counts SHORT lines only: the cookie sentences a block may hold never make up its size.
-    short = sum(1 for x in block if effective_word_count(x) <= _COOKIE_LINE_MAX_WORDS and not _is_sentence_line(x))
-    if short < COOKIE_BLOCK_MIN_LINES or sum(bool(_COOKIE_RE.search(x)) for x in block) < _COOKIE_BLOCK_MIN_NAMED:
-        return None
-    low = [x.casefold() for x in block]
-    if any(_is_button_line(x) for x in low) or any(x.strip(_EDGE) in _COOKIE_TABLE_LINES for x in low):
-        return start
-    return None
 
 
 CALL_MAX_LINES = 3
@@ -442,10 +372,19 @@ _REPORTING_RE = re.compile(
 )
 
 
+# A trailing clause after a comma that starts with a determiner and ends the line on a full stop
+# (", the posters promise.", ", the sign says."): reported speech even when the verb is not listed.
+_TRAILING_CLAUSE_RE = re.compile(
+    r",\s+(?:the|a|an|his|her|their|its|this|these|those|el|la|los|las|le|les|il|lo|gli|der|die|das|o|os|as|de|het)"
+    r"\s[^,]*\.\s*$",
+    re.IGNORECASE,
+)
+
+
 def _is_call_line(line: str) -> bool:
     if effective_word_count(line) > _CALL_MAX_WORDS:
         return False
-    if any(mark in line for mark in _QUOTE_MARKS) or _REPORTING_RE.search(line):
+    if any(mark in line for mark in _QUOTE_MARKS) or _REPORTING_RE.search(line) or _TRAILING_CLAUSE_RE.search(line):
         return False
     low = line.casefold()
     first = next((i for i, ch in enumerate(low) if ch.isalpha()), None)
@@ -454,29 +393,35 @@ def _is_call_line(line: str) -> bool:
     return low[first:].startswith(_CALL_OPENERS) and bool(_CALL_CHANNEL_RE.search(low))
 
 
-def strip_closing_tail(text: str, *, keep_min_chars: int) -> tuple[str, int]:
-    """``(text without a trailing cookie block and closing call lines, lines removed)`` (row 815).
+def _opens_with_call(line: str) -> bool:
+    low = line.casefold()
+    first = next((i for i, ch in enumerate(low) if ch.isalpha()), None)
+    return first is not None and low[first:].startswith(_CALL_OPENERS)
 
-    Only lines at the END go; every byte before them is kept. Nothing is cut when what would remain
-    is shorter than ``keep_min_chars`` or has no sentence line (then the page is not an article with
-    a tail, and the door judges it as it is)."""
+
+def strip_closing_tail(text: str, *, keep_min_chars: int) -> tuple[str, int]:
+    """``(text without its closing call lines, lines removed)`` (row 815).
+
+    Only lines at the END go; every byte before them is kept. Nothing is cut when the line before the
+    calls ends in ":" or itself opens with an invitation, when what would remain is shorter than
+    ``keep_min_chars``, or when it has no sentence line (then the page is not an article with a tail,
+    and the door judges it as it is)."""
     lines = (text or "").splitlines(keepends=True)
     rows = [i for i, line in enumerate(lines) if line.strip()]
     cut = len(lines)
-    removed = 0
-    start = _cookie_block_start([lines[i].strip() for i in rows])
-    if start is not None:
-        cut, removed, rows = rows[start], len(rows) - start, rows[:start]
     calls = 0
     while rows and calls < CALL_MAX_LINES and _is_call_line(lines[rows[-1]].strip()):
         cut = rows.pop()
         calls += 1
-    if not removed and not calls:
+    if not calls or not rows:
+        return text, 0
+    before = lines[rows[-1]].strip()
+    if before.endswith((":", "：")) or _opens_with_call(before):
         return text, 0
     kept = "".join(lines[:cut]).rstrip()
     if len(kept) < keep_min_chars or not any(_is_sentence_line(lines[i].strip()) for i in rows):
         return text, 0
-    return kept, removed + calls
+    return kept, calls
 
 
 def trim_closing_tail_enabled() -> bool:

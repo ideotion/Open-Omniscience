@@ -324,7 +324,7 @@ def store_fetched(
                 fetched.requested_url, IngestResult.NON_ARTICLE, detail=verdict.reason
             )
 
-    # Row 815: a cookie consent panel and closing call lines ("Follow us on WhatsApp") at the END of the body go AFTER the
+    # Row 815: closing call lines ("Follow us on WhatsApp") at the END of the body go AFTER the
     # door's verdict (judged on the body as extracted) and before the hash; only when an article with a sentence line and
     # MIN_BODY_CHARS remains. New pages only. Off with OO_TRIM_CLOSING_TAIL=0 (or with the whole door, OO_SKIP_NON_ARTICLES=0).
     if skip_non_articles_enabled() and trim_closing_tail_enabled():

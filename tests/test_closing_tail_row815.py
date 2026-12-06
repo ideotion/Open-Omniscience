@@ -1,9 +1,9 @@
 """
-Row 815: a cookie consent panel or cookie declaration, and closing call lines ("Follow us on
-WhatsApp and Telegram", "Subscribe to our newsletter"), kept at the END of article bodies. Field
-diagnostics showed whole consent-manager dumps after the article on some sites (about a fifth of
-the samples in one language) and a closing call line on a share of bodies. The ingest door now cuts
-them from NEW pages before the content hash (``furniture.strip_closing_tail``).
+Row 815: closing call lines ("Follow us on WhatsApp and Telegram", "Subscribe to our newsletter")
+kept at the END of article bodies, seen on a share of bodies in the field diagnostics. The ingest
+door now cuts them from NEW pages after its verdict and before the content hash
+(``furniture.strip_closing_tail``). A cookie-panel rule was tried and left out (every rule narrow
+enough to spare the articles below cut almost no field panel), so cookie panels stay as extracted.
 
 The NEGATIVE SPACE comes first: a real article about cookies, privacy law, a cookie recipe or a
 messaging app must keep every byte, in several languages. Every text here is SYNTHETIC, written for
@@ -155,6 +155,45 @@ SURVIVORS["cookie_sentences_with_a_quoted_button"] = (
         "Readers can delete stored cookies in their browser settings.",
     ]) + "\n"
 )
+# The delta read's probes (row 815, second FIX FIRST): each must keep every byte.
+_INTRO = ("The regulator published new guidance on Tuesday about how websites must ask visitors before storing data. "
+          "Officials said hundreds of complaints had been filed in the past year by readers across the country.\n\n")
+PROBE3 = {
+    "howto_cookies_click_accept_all": _INTRO + "Here is what the banner looks like on most sites.\nCookie banner layout\n"
+    "Necessary cookies\nPreference cookies\nStatistics cookies\nMarketing cookies\nShow details\nCustomize\n"
+    "Save settings\nDeny\nClick:\nAccept all\n",
+    "howto_cookie_sentences_then_steps": _INTRO + "Most cookies are set the moment you open a page, the expert explained "
+    "in the interview.\nTracking cookies follow you from site to site and build a profile of your interests.\n"
+    "To stop them, follow these steps:\nOpen the menu\nGo to Settings\nChoose Privacy\nSelect Cookies\n"
+    "Turn off third-party cookies\nClear stored data\nRestart the browser\nCheck the site again\nLook for the banner\n"
+    "Avoid the button\nReject all\n",
+    "law_table_cookie_durations": _INTRO + "The authority listed the cookies it found on the ministry's site:\n"
+    "Cookie name\nProvider\nDuration\n_ga\nGoogle\n2 years\n_gid\nGoogle\n24 hours\n_fbp cookie\nMeta\n3 months\n"
+    "session cookie\nministry\nsession\n",
+    "translated_button_sentence": _INTRO + "Users in Germany see a different wording on the same cookie banner.\n"
+    "The German cookie banner shows \"Alle akzeptieren\" where English pages show Accept all.\n"
+    "Some cookie walls give no reject option at all.\nTracking\nAnalytics\nAds\nSocial\nVideo\nMaps\nFonts\nChat\n"
+    "Forms\nAccept all / Reject all\n",
+    "cookie_recipe_enjoy": _INTRO.replace("regulator", "bakery") + "Chocolate chip cookies\n200 g butter\n150 g sugar\n"
+    "2 eggs\n300 g flour\n1 tsp baking soda\n200 g chocolate chips\npinch of salt\nBake the cookies for 12 minutes\n"
+    "Let the cookies cool\nStore cookies in a tin\nEnjoy!\nAccept all\n",
+    "museum_follow_instagram_quoted_slogan": _INTRO.replace("regulator", "museum") + "The campaign asks visitors to post "
+    "photos of their favourite painting.\nIts slogan, printed on banners across the city, reads simply:\n"
+    "Follow us on Instagram\n",
+    "museum_follow_trailing_clause": _INTRO.replace("regulator", "museum") + "The museum's new campaign is plastered on "
+    "every tram in the city this month.\nFollow us on Instagram and win a ticket, the posters promise.\n",
+    "apps_list": _INTRO + "Which messaging apps encrypt by default? We compared the three most popular ones.\n"
+    "Install one of these:\nWhatsApp\nTelegram\nSignal\n",
+    "apps_join_our_list": _INTRO + "Readers asked how to reach the newsroom securely, so we set up three channels.\n"
+    "Join our Signal group\nJoin our WhatsApp channel\nFollow us on Telegram\n",
+    "cookie_article_end_provider": _INTRO + "Each cookie in a declaration has a name, a purpose and a provider.\n"
+    "A cookie declaration lists every cookie, the expert said, and who sets it.\nThe fields are:\nName\nPurpose\n"
+    "Expiry\nType\nCategory\nDomain\nPath\nSecure\nHttpOnly\nSameSite\nProvider\n",
+    "accept_all_conditions_how_to": _INTRO + "When a cookie popup appears, you will usually see four choices.\n"
+    "The cookie popup buttons, from left to right:\nSettings\nMore info\nNecessary only\nPartners\nPurposes\n"
+    "Vendors\nLegitimate interest\nSave\nClose\nAccept all cookies\n",
+}
+SURVIVORS.update({f"probe3_{k}": v for k, v in PROBE3.items()})
 SURVIVORS["eu_cookie_policy_article"] = (
     "Brussels has argued about online tracking for most of the last decade, with little to show for it so far.\n\n"
     "Officials say this time will be different, because the large platforms have agreed to the main points.\n\n"
@@ -205,6 +244,7 @@ DA_ARTICLE = (
     "Lastbiler med påhængsvogn må ikke køre over, før vinden har lagt sig, oplyser politiet.\n\n"
     "Forbuddet ventes ophævet i morgen tidlig."
 )
+DA_CALLS = "Følg os på Facebook og Instagram\nFølg os på TikTok"
 DA_PANEL = "\n".join([
     "Cookie-indstillinger",
     "Nødvendige cookies", "Funktionelle cookies", "Statistik-cookies", "Marketing-cookies",
@@ -213,55 +253,9 @@ DA_PANEL = "\n".join([
 ])
 
 
-def test_a_consent_panel_after_the_article_goes():
-    out, removed = strip_closing_tail(DA_ARTICLE + "\n\n" + DA_PANEL, keep_min_chars=KEEP)
-    assert out == DA_ARTICLE
-    assert removed == len(DA_PANEL.splitlines())
-
-
-def test_a_panel_ending_in_a_table_column_goes_without_a_button():
-    panel = DA_PANEL.replace("Acceptér alleAcceptér nødvendigeTilpas cookies\n", "")
-    assert strip_closing_tail(DA_ARTICLE + "\n" + panel, keep_min_chars=KEEP) == (DA_ARTICLE, 11)
-
-
-NL_ARTICLE = (
-    "De gemeenteraad heeft dinsdagavond ingestemd met de bouw van een nieuwe sporthal aan de rand van "
-    "de stad. De bouw begint volgend voorjaar en duurt ongeveer anderhalf jaar.\n\n"
-    "De oppositie vond het plan te duur."
-)
-NL_SENTENCE_PANEL = "\n".join([
-    "We onderscheiden volgende types cookies:",
-    "Strikt noodzakelijke cookies:",
-    "Deze cookies zijn nodig voor de werking van de website.",
-    "» Functionele cookies:",
-    "Deze cookies onthouden je voorkeuren.",
-    "» Analytische cookies:",
-    "Met deze cookies tellen we bezoeken.",
-    "Naam", "Duur", "_ga", "1 jaar", "_fbp", "3 maanden",
-    "Alles accepteren",
-])
-
-
-def test_a_panel_of_cookie_sentences_with_a_button_line_goes():
-    out, removed = strip_closing_tail(NL_ARTICLE + "\n" + NL_SENTENCE_PANEL, keep_min_chars=KEEP)
-    assert out == NL_ARTICLE and removed == 14
-
-
-def test_the_same_panel_without_a_button_or_table_line_stays():
-    text = NL_ARTICLE + "\n" + NL_SENTENCE_PANEL.rsplit("\n", 1)[0]
-    assert strip_closing_tail(text, keep_min_chars=KEEP) == (text, 0)
-
-
-def test_a_non_cookie_sentence_ends_the_block():
-    panel = NL_SENTENCE_PANEL.replace("Deze cookies onthouden je voorkeuren.", "De website wordt elke week bijgewerkt.")
-    text = NL_ARTICLE + "\n" + panel
-    assert strip_closing_tail(text, keep_min_chars=KEEP) == (text, 0)
-
-
-def test_a_button_word_inside_other_text_is_not_a_button():
-    panel = DA_PANEL.replace("Acceptér alleAcceptér nødvendigeTilpas cookies", "Acceptér alle hvis du vil").replace(
-        "Udbyder\n", "")
-    text = DA_ARTICLE + "\n" + panel
+def test_a_consent_panel_after_the_article_is_left_as_extracted():
+    """The cookie-panel rule is not part of this change: a panel stays, and so does a call line above it."""
+    text = DA_ARTICLE + "\n\nFølg os på Facebook\n" + DA_PANEL
     assert strip_closing_tail(text, keep_min_chars=KEEP) == (text, 0)
 
 
@@ -300,19 +294,18 @@ def test_closing_call_lines_go_and_the_article_stays_byte_for_byte(name):
 
 
 def test_at_most_three_call_lines_go():
-    line = "\n\nFollow us on Telegram"
-    out, removed = strip_closing_tail(IT_ARTICLE + line * 4, keep_min_chars=KEEP)
-    assert out == IT_ARTICLE + line and removed == 3
+    calls = "\n\nFollow us on Telegram\n\nFollow us on Facebook\n\nFollow us on Instagram"
+    assert strip_closing_tail(IT_ARTICLE + calls, keep_min_chars=KEEP) == (IT_ARTICLE, 3)
+
+
+def test_a_fourth_invitation_above_makes_it_a_list_the_article_gives_and_nothing_goes():
+    text = IT_ARTICLE + "\n\nFollow us on Telegram" * 4
+    assert strip_closing_tail(text, keep_min_chars=KEEP) == (text, 0)
 
 
 def test_only_the_end_is_cut_a_call_line_inside_the_article_stays():
     text = IT_ARTICLE + "\n\nSeguici su Telegram\n\nIl sindaco ha detto che la decisione verrà rispettata."
     assert strip_closing_tail(text, keep_min_chars=KEEP) == (text, 0)
-
-
-def test_a_call_line_before_a_consent_panel_goes_with_it():
-    out, removed = strip_closing_tail(DA_ARTICLE + "\n\nFølg os på Facebook\n" + DA_PANEL, keep_min_chars=KEEP)
-    assert out == DA_ARTICLE and removed == len(DA_PANEL.splitlines()) + 1
 
 
 # --------------------------------------------------------------------------------- at the door
@@ -334,7 +327,7 @@ def _store(monkeypatch, text: str, url: str = "https://example.org/nyheder/2026/
 
 
 def test_the_door_stores_the_article_without_its_tail_and_hashes_what_it_stores(monkeypatch):
-    out, staged = _store(monkeypatch, DA_ARTICLE + "\n\nFølg os på Facebook\n" + DA_PANEL)
+    out, staged = _store(monkeypatch, DA_ARTICLE + "\n\n" + DA_CALLS)
     assert out.result is IngestResult.STAGED and staged
     _fetched, doc, _canonical, content_hash = staged[0]
     assert doc.text == DA_ARTICLE
@@ -343,26 +336,26 @@ def test_the_door_stores_the_article_without_its_tail_and_hashes_what_it_stores(
 
 def test_the_door_leaves_the_tail_with_the_non_article_switch_off(monkeypatch):
     monkeypatch.setenv("OO_SKIP_NON_ARTICLES", "0")
-    text = DA_ARTICLE + "\n\nFølg os på Facebook\n" + DA_PANEL
+    text = DA_ARTICLE + "\n\n" + DA_CALLS
     out, staged = _store(monkeypatch, text)
     assert out.result is IngestResult.STAGED and staged[0][1].text == text
 
 
 def test_the_door_switch_of_its_own_turns_only_the_trim_off(monkeypatch):
     monkeypatch.setenv("OO_TRIM_CLOSING_TAIL", "0")
-    text = DA_ARTICLE + "\n\nFølg os på Facebook\n" + DA_PANEL
+    text = DA_ARTICLE + "\n\n" + DA_CALLS
     out, staged = _store(monkeypatch, text)
     assert out.result is IngestResult.STAGED and staged[0][1].text == text
 
 
 def test_the_door_judges_the_body_before_the_trim(monkeypatch):
-    """A brief of 70-99 words with a panel after it, at a section-shaped URL: the verdict sees the extracted body (over
-    100 words with the panel), so the brief is stored, and the stored text is the trimmed brief."""
+    """A brief of 70-99 words with call lines after it, at a section-shaped URL: the verdict sees the extracted body
+    (100 words or more with the calls), so the brief is stored, and the stored text is the trimmed brief."""
     from src.ingest.non_article import effective_word_count
 
     brief = " ".join(["Vejdirektoratet lukker motorvejen ved broen i nat på grund af kraftig blæst."] * 7)
     brief += "\n\nForbuddet ventes ophævet i morgen tidlig, oplyser politiet."
-    panel = DA_PANEL + "\n" + "\n".join(["Udløb", "1 år", "Type", "HTTP Cookie", "Session", "Formål"])
+    panel = DA_CALLS
     assert 70 <= effective_word_count(brief) < 100 <= effective_word_count(brief + "\n" + panel)
     out, staged = _store(monkeypatch, brief + "\n" + panel, url="https://example.org/news/")
     assert out.result is IngestResult.STAGED and staged, out
