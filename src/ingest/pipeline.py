@@ -218,12 +218,12 @@ def store_fetched(
 
     # Row 803: a site name glued to the title ("Headline | Outlet") goes, only when it equals a name the site provably has.
     doc.title = strip_site_name(doc.title, site_names(
-        source_name=getattr(source, "name", None), site_name=doc.site_name,
+        source_name=getattr(source, "name", None), site_name=getattr(doc, "site_name", None),
         url=fetched.final_url, domain=getattr(source, "domain", None),
     ))
     # Row 804: a publication time the page wrote without an offset is read in the source's zone when that zone is certain;
     # otherwise it stays as written and is read as UTC (no field marks its zone as unknown).
-    if doc.published_without_offset:
+    if getattr(doc, "published_without_offset", False):
         doc.published_at = place_naive_publish_time(doc.published_at, getattr(source, "country", None))
 
     # Drop ad-placeholder and app-banner LINES before judging and hashing, so the stored body (and
