@@ -377,6 +377,7 @@ def test_framing_split_runs_over_a_corpus_containing_an_unreadable_outlet(monkey
     )
     monkeypatch.setattr(P, "resolve_keyword", lambda s, t: _Kw())
     monkeypatch.setattr(P, "_articles_for_term", lambda s, kid, **k: rows)
+    monkeypatch.setattr(P, "_lane_source_ids", lambda s: set())  # row 807 (f): no import lane in this corpus
 
     class _Outlets:  # one source per outlet here, so the label is the source's own name (the real map reads the DB)
         def __init__(self, session):
@@ -398,3 +399,50 @@ def test_framing_split_runs_over_a_corpus_containing_an_unreadable_outlet(monkey
     assert math.get("Pieces whose tone was measurable (English only)") == "2"
     # And the unmeasurable outlet is never presented as a tone position.
     assert "Xinhua" not in str(card.to_dict())
+
+
+def test_framing_split_leaves_an_import_lane_out_of_the_outlets(monkeypatch):
+    """Row 807 (f): a Wikipedia, law, hazard or statistics source is not an outlet framing a term, so its document is
+    never presented as a tone position, even when its text is readable English."""
+    from src.briefing import producers as P
+
+    class _Kw:
+        id = 1
+
+    class _Art:
+        def __init__(self, sid, body):
+            self.id = self.source_id = sid
+            self.title, self._b, self.language = "t", body, "en"
+            self.url, self.published_at, self.detected_language = "u", None, None
+
+        def get_content(self):
+            return self._b
+
+    rows = [
+        (_Art(1, "a wonderful, excellent and happy triumph"), "PosWire"),
+        (_Art(2, "a terrible, awful disaster and a tragedy"), "NegWire"),
+        (_Art(3, "a wonderful, excellent and happy triumph again"), "Encyclopedia Lane"),
+    ]
+    monkeypatch.setattr(P, "_is_young", lambda s: False)
+    monkeypatch.setattr(
+        "src.analytics.queries.trending",
+        lambda s, **k: {"terms": [{"term": "budget", "normalized": "budget"}]},
+    )
+    monkeypatch.setattr(P, "resolve_keyword", lambda s, t: _Kw())
+    monkeypatch.setattr(P, "_articles_for_term", lambda s, kid, **k: rows)
+    monkeypatch.setattr(P, "_lane_source_ids", lambda s: {3})
+
+    class _Outlets:
+        def __init__(self, session):
+            pass
+
+        def label(self, source_id, name=None, domain=None):
+            return name
+
+    monkeypatch.setattr(P, "OutletMap", _Outlets)
+
+    cards = P.framing_split(session=None)
+    assert cards, "the two outlets still split"
+    math = {r["label"]: r["value"] for r in (cards[0].trigger or {}).get("math") or []}
+    assert math.get("Outlets compared on this topic") == "2", "the lane is not an outlet compared"
+    assert "Encyclopedia Lane" not in str(cards[0].to_dict())
