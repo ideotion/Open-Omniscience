@@ -48,6 +48,7 @@ from __future__ import annotations
 
 import logging
 import os
+import sys
 import threading
 import time
 from collections import deque
@@ -91,6 +92,28 @@ STOP_SPAN_SHARE = 0.95
 STOP_MIN_WINDOW_S = 20.0
 #: This process must hold this share of the machine's RAM, or stopping it frees nothing another process is holding.
 STOP_HELD_SHARE = 1.0 / 3.0
+
+
+#: Row 785. How long after another feeder's sample (the collection pass's sampler every 1.5 s, the scheduler's paused loop every
+#: 5 s, a build's own poll) the liveness tick leaves the guard alone: more than twice the slowest of those, so while one of them is
+#: feeding the tick adds nothing and the hysteresis counts (``trip_after`` CONSECUTIVE samples) keep the meaning they had.
+TICK_QUIET_S = 12.0
+
+
+def _machine_held() -> bool:
+    """Is an import, a restore or a merge holding the machine (the scheduler's exclusive hold, or an import run's window)?
+    Read from the runner only if it is ALREADY loaded: every such operation goes through it, so a process that never loaded it
+    has none, and the liveness tick must not import a module when memory is short. A hold that cannot be read counts as HELD:
+    the tick then only latches. Never raises."""
+    mod = sys.modules.get("src.scheduler.runner")
+    if mod is None:
+        return False
+    try:
+        if mod.exclusive_window_open():
+            return True
+        return bool(mod.get_scheduler().holds_exclusive())
+    except Exception:  # noqa: BLE001 - unknown is treated as held: the side that touches nothing
+        return True
 
 
 def stall_decision(
@@ -194,6 +217,9 @@ class MemoryGuard:
 
     Readings are pushed by the collection-perf monitor during a pass
     (:meth:`observe`) and pulled directly between passes (:meth:`poll`).
+    When neither is feeding (no scheduler running, an export or a restore on an
+    idle collector) the session ledger's liveness thread feeds it every few
+    seconds through :meth:`tick` (row 785).
     ``readings_fn`` is injectable so tests drive fake RSS deterministically.
     """
 
@@ -250,6 +276,14 @@ class MemoryGuard:
         # Our own swapped-out bytes at the previous sample, so a RISE can be
         # distinguished from a machine that paged out once and settled.
         self._last_proc_swap: float | None = None
+        # Row 785, the liveness tick's feed. ``_fed_other_mono``: when a feeder OTHER than the tick last gave a sample (the tick
+        # stands back for TICK_QUIET_S after it). ``_feeds``: samples COUNTED per feeder since this process started, so a bundle
+        # can tell a guard nobody fed from one that saw no pressure. ``_release_owed``: the engagement whose release ladder has
+        # not run yet, because the tick never runs it on its own thread and never while an import or restore holds the machine.
+        self._fed_other_mono: float | None = None
+        self._feeds = {"sampler": 0, "tick": 0}
+        self._release_owed: int | None = None
+        self._release_thread: threading.Thread | None = None
 
     @staticmethod
     def enabled() -> bool:
@@ -267,8 +301,16 @@ class MemoryGuard:
         mem_avail_mb: float | None,
         mem_total_mb: float | None,
         proc_swap_mb: float | None = None,
+        tick_quiet_s: float | None = None,
+        act: bool = True,
     ) -> bool:
         """Feed one measured sample; returns the engaged state afterwards.
+
+        ``tick_quiet_s`` and ``act`` are :meth:`tick`'s alone (row 785). With ``tick_quiet_s`` set the sample is the liveness
+        tick's: it is DROPPED, counting nothing, when another feeder gave one within that many seconds (decided under the lock,
+        so the two can never both count), and a trip does not run the release ladder on the caller's thread (it is left owed to
+        :meth:`tick`). ``act=False`` (an import or restore holds the machine) keeps the sample to the latch: the stall window is
+        not fed, so this sample can neither start the clean stop nor help another feeder's sample start it.
 
         All-None readings carry no information: they neither advance the trip
         counter nor the resume counter (never a fabricated pressure OR a
@@ -297,7 +339,13 @@ class MemoryGuard:
         stop_window = max(STOP_MIN_WINDOW_S, _env_float("OO_MEM_STOP_WINDOW_S", STOP_WINDOW_S))
         stop_floor = _env_float("OO_MEM_STOP_AVAIL_MB", STOP_AVAIL_MB)
         stop_on = self.stop_enabled()
+        from_tick = tick_quiet_s is not None
         with self._lock:
+            if from_tick:
+                if self._fed_other_mono is not None and time.monotonic() - self._fed_other_mono < tick_quiet_s:
+                    return self._engaged  # another feeder is sampling: the tick adds nothing
+            else:
+                self._fed_other_mono = time.monotonic()
             prev_swap = self._last_proc_swap
             if proc_swap_mb is not None:
                 self._last_proc_swap = proc_swap_mb
@@ -316,6 +364,7 @@ class MemoryGuard:
             }
             if rss_frac_pct is None and mem_avail_mb is None:
                 return self._engaged  # no information — hold state, count nothing
+            self._feeds["tick" if from_tick else "sampler"] += 1
             over_rss = rss_frac_pct is not None and rss_frac_pct >= self.rss_pct
             over_avail = mem_avail_mb is not None and mem_avail_mb <= self.avail_floor_mb
             if not self._engaged:
@@ -332,6 +381,8 @@ class MemoryGuard:
                         tripped_reason = self._reason
                         tripped_engagement = self._engagements
                         self._stall.clear()
+                        # A tick's trip leaves the ladder owed; any other feeder's runs it below, as it always did.
+                        self._release_owed = self._engagements if from_tick else None
                 else:
                     self._over = 0
             else:
@@ -350,7 +401,7 @@ class MemoryGuard:
                         resumed = True
                 else:
                     self._under = 0
-                if self._engaged:
+                if self._engaged and act:
                     stop_decision = self._note_stall_locked(mem_avail_mb, rss_mb, mem_total_mb, stop_window, stop_floor, stop_on)
             engaged = self._engaged
         # Log OUTSIDE the lock (skeptic nit: the jsonl error handler does file
@@ -365,7 +416,8 @@ class MemoryGuard:
                 self.avail_floor_mb,
                 self.trip_after,
             )
-            self._run_release(tripped_engagement)
+            if not from_tick:
+                self._run_release(tripped_engagement)
         if resumed:
             _LOG.warning("memory guard released (memory recovered) — collection resumes")
         if stop_decision is not None:
@@ -495,6 +547,78 @@ class MemoryGuard:
             proc_swap_mb=r.get("proc_swap_mb"),
         )
 
+    def tick(self, *, quiet_s: float = TICK_QUIET_S) -> bool | None:
+        """The liveness thread's feed (row 785): one fresh reading every few seconds WHATEVER the app is doing, so the guard also
+        sees a machine running short while no collection pass runs. Returns the engaged state, or ``None`` when the tick stood
+        back (the guard is off, or another feeder sampled within ``quiet_s``: then not even the reading is taken).
+
+        Why it exists: on small machines the kernel killed the app during a restore and during a diagnostics export with
+        available memory at 20-57 MB for 20-45 minutes, and the guard had not engaged: with no scheduler loop and no pass
+        running, nothing gave it a sample.
+
+        WHAT THE TICK MAY DO. It reads (a few /proc files), latches, and hands anything slow to another thread: the release
+        ladder runs on ``oo-memory-release`` (it can wait for a serve's lock), the clean stop on ``oo-memory-stop`` as for every
+        feeder. Never raises.
+
+        WHILE AN IMPORT, RESTORE OR MERGE HOLDS THE MACHINE the tick only latches (``act=False``): no release ladder (it
+        disposes the pool and opens a connection on the live database, which was not shown safe beside a restore's file swap),
+        and no clean stop from the tick's samples (the stop's shutdown would end the operation). The ladder stays owed and runs
+        at the first tick after the hold ends, if the guard is still engaged. The latch itself changes nothing for the
+        operation: collection is already stopped, and the operation does not consult the guard. So during a restore this buys
+        evidence (the engaged state and its numbers in the status and in the pressure snapshots) and a collector that does not
+        restart into the floor afterwards; it does NOT free memory for the restore or protect it from the kernel.
+
+        LIMITS. The guard frees only what its ladder reaches and stops only work that consults it; a job that holds its memory
+        and does not ask (a diagnostics export building its report) keeps running. If memory then stays at the floor for the
+        stop window and this process holds a third of the machine, the clean stop ends the app (and that job with it) with the
+        evidence kept: that is the stop's existing rule, now reachable outside a pass. If the stop's thread cannot start, the
+        stop runs on the tick's thread (the existing fallback: a stop that waits is better than a stop that is lost)."""
+        try:
+            if not self.enabled():
+                return None
+            held = _machine_held()
+            self._settle_owed(held)
+            with self._lock:
+                if self._fed_other_mono is not None and time.monotonic() - self._fed_other_mono < quiet_s:
+                    return None
+            r = self._readings() or {}
+            engaged = self.observe(
+                rss_mb=r.get("rss_mb"),
+                mem_avail_mb=r.get("mem_avail_mb"),
+                mem_total_mb=r.get("mem_total_mb"),
+                proc_swap_mb=r.get("proc_swap_mb"),
+                tick_quiet_s=quiet_s,
+                act=not held,
+            )
+            self._settle_owed(held)
+            return engaged
+        except Exception as exc:  # noqa: BLE001 - the liveness thread must outlive a failed reading
+            log_failure(_LOG, "memory guard: the liveness tick's reading failed", exc, level=logging.DEBUG)
+            return None
+
+    def _settle_owed(self, held: bool) -> None:
+        """Run the release ladder a tick's trip left owed, on its own thread, once nothing holds the machine. Dropped when the
+        guard has resumed (or engaged again through another feeder, which ran its own ladder); kept owed, for the next tick,
+        while the machine is held, while an earlier ladder is still running, or when the thread could not start."""
+        with self._lock:
+            owed = self._release_owed
+            if owed is None:
+                return
+            if not self._engaged or self._engagements != owed:
+                self._release_owed = None
+                return
+            if held or (self._release_thread is not None and self._release_thread.is_alive()):
+                return
+            self._release_owed = None
+        try:
+            t = threading.Thread(target=self._run_release, args=(owed,), name="oo-memory-release", daemon=True)
+            self._release_thread = t
+            t.start()
+        except Exception as exc:  # noqa: BLE001 - "can't start new thread" is plausible at the floor: owed again, never inline
+            with self._lock:
+                self._release_owed = owed
+            log_failure(_LOG, "memory guard: the release ladder's thread could not start", exc, level=logging.DEBUG)
+
     def reset(self, *, reason: str = "user action") -> None:
         """Explicit resume (a user pressed start/run-now/resume). The guard
         re-trips after ``trip_after`` fresh over-threshold samples if memory
@@ -554,6 +678,9 @@ class MemoryGuard:
                     "resume_rss_pct": self.resume_rss_pct,
                 },
                 "last_reading": dict(self._last),
+                # Samples COUNTED since this process started, by who gave them (row 785): the pass sampler and the direct
+                # polls, or the liveness tick. Both zero on an enabled guard means nobody fed it.
+                "feeds": dict(self._feeds),
                 "stop": {
                     "enabled": self.stop_enabled(),
                     "started": self._stop_started,
