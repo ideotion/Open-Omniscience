@@ -116,3 +116,13 @@ def test_the_door_stores_a_long_unspaced_article_at_a_section_url(monkeypatch, l
     body = "\n\n".join([LEADS[lang][0]] * 12)
     out, staged = _store(monkeypatch, "https://example.org/news", text=body, language=lang)
     assert out.result is IngestResult.STAGED and staged
+
+
+@pytest.mark.parametrize("lang", ["lo", "km", "my"])
+def test_a_long_untagged_body_in_lao_khmer_or_burmese_is_not_nav_soup(lang):
+    # Now counted as long, such a body reaches the prose gate; one English line must not make the
+    # gate judge it in English (it has no "." to find and no English function words).
+    body = "\n".join([LEADS[lang][0]] * 30 + ["The minister said the plan is part of a wider reform."])
+    assert classify_non_article("https://example.org/a/2026/12/06/slug-1234", text=body) is None
+    from src.services.prose_gate import prose_gate_verdict
+    assert prose_gate_verdict(body) is None
