@@ -101,7 +101,7 @@ from src.ingest.furniture import strip_furniture
 from src.ingest.non_article import classify_non_article, skip_non_articles_enabled
 from src.ingest.page_notices import PHP_ERROR_ONLY, is_code_title, strip_leading_nav, strip_notices
 from src.ingest.publish_zone import place_naive_publish_time
-from src.ingest.title_site_name import site_names, strip_site_name
+from src.ingest.title_site_name import declared_site_names, site_names, strip_site_name
 from src.utils.url_utils import (
     canonicalize_url,
     fetched_host,
@@ -217,14 +217,21 @@ def store_fetched(
         return IngestOutcome(fetched.requested_url, IngestResult.EXTRACT_FAILED, detail=detail)
 
     # Row 803: a site name glued to the title ("Headline | Outlet") goes, only when it equals a name the site provably has.
-    doc.title = strip_site_name(doc.title, site_names(
-        source_name=getattr(source, "name", None), site_name=getattr(doc, "site_name", None),
-        url=fetched.final_url, domain=getattr(source, "domain", None),
-    ))
+    # A leading name is cut only when the catalogue or the page declares it, never from the host alone.
+    source_name, page_site_name = getattr(source, "name", None), getattr(doc, "site_name", None)
+    doc.title = strip_site_name(
+        doc.title,
+        site_names(source_name=source_name, site_name=page_site_name, url=fetched.final_url,
+                   domain=getattr(source, "domain", None)),
+        leading=declared_site_names(source_name=source_name, site_name=page_site_name),
+    )
     # Row 804: a publication time the page wrote without an offset is read in the source's zone when that zone is certain;
-    # otherwise it stays as written and is read as UTC (no field marks its zone as unknown).
+    # otherwise, or when that reading would be after the fetch, it stays as written and is read as UTC (no field marks its
+    # zone as unknown).
     if getattr(doc, "published_without_offset", False):
-        doc.published_at = place_naive_publish_time(doc.published_at, getattr(source, "country", None))
+        doc.published_at = place_naive_publish_time(
+            doc.published_at, getattr(source, "country", None), fetched_at=getattr(fetched, "fetched_at", None),
+        )
 
     # Drop ad-placeholder and app-banner LINES before judging and hashing, so the stored body (and
     # its content hash, which fixity re-computes from the stored text) is the article, not the page

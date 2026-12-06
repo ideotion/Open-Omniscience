@@ -10,11 +10,18 @@ from types import SimpleNamespace
 
 import pytest
 
-from src.ingest.title_site_name import site_names, strip_site_name
+from src.ingest.title_site_name import declared_site_names, site_names, strip_site_name
 
 
 def _names(source_name=None, site_name=None, url="https://www.example-daily.test/news/a", domain=None):
     return site_names(source_name=source_name, site_name=site_name, url=url, domain=domain)
+
+
+def _strip(title, source_name=None, site_name=None, url="https://www.example-daily.test/news/a"):
+    return strip_site_name(
+        title, _names(source_name, site_name, url),
+        leading=declared_site_names(source_name=source_name, site_name=site_name),
+    )
 
 
 @pytest.mark.parametrize("title,source_name,site_name,expected", [
@@ -22,11 +29,12 @@ def _names(source_name=None, site_name=None, url="https://www.example-daily.test
     ("Ministers agree a new budget - Example Daily", "Example Daily", None, "Ministers agree a new budget"),
     ("Ministers agree a new budget | Example Daily", "Example Daily (Freedonia)", None, "Ministers agree a new budget"),
     ("Ministers agree a new budget – EXAMPLE DAILY", "Example Daily", None, "Ministers agree a new budget"),
-    ("Ministers agree a new budget • Lupe", None, "Lupe", "Ministers agree a new budget"),
+    ("Ministers agree a new budget • Zorblatt", None, "Zorblatt", "Ministers agree a new budget"),
     ("Example Daily: Ministers agree a new budget", "Example Daily", None, "Ministers agree a new budget"),
     ("Example Daily | Ministers agree a new budget", None, "Example Daily", "Ministers agree a new budget"),
     # accents and case ignored
-    ("Le gouvernement présente son budget - Écho Matinal", "Echo Matinal", None, "Le gouvernement présente son budget"),
+    ("Le gouvernement présente son budget - Écho d'Exemplaville", "Echo d'Exemplaville", None,
+     "Le gouvernement présente son budget"),
     # Cyrillic
     ("Министры договорились о бюджете - Пример Новости", None, "Пример Новости", "Министры договорились о бюджете"),
     # Arabic, an outlet name mixing scripts
@@ -43,7 +51,7 @@ def _names(source_name=None, site_name=None, url="https://www.example-daily.test
     ("Ministers agree a new budget - Example - Daily", "Example - Daily", None, "Ministers agree a new budget"),
 ])
 def test_a_provable_site_name_is_removed(title, source_name, site_name, expected):
-    assert strip_site_name(title, _names(source_name, site_name)) == expected
+    assert _strip(title, source_name, site_name) == expected
 
 
 @pytest.mark.parametrize("title,source_name,site_name", [
@@ -64,7 +72,31 @@ def test_a_provable_site_name_is_removed(title, source_name, site_name, expected
     ("Budget talks: Example Daily", "Example Daily", None),
 ])
 def test_anything_else_is_left_whole(title, source_name, site_name):
-    assert strip_site_name(title, _names(source_name, site_name, url="https://other.test/a")) == title
+    assert _strip(title, source_name, site_name, url="https://other.test/a") == title
+
+
+@pytest.mark.parametrize("title,source_name,url", [
+    # a leading word that is only the HOST's name is a headline's kicker, not the site's declared name
+    ("Ukraine: talks resume in the capital", "Ukraine Today", "https://ukraine.test/news/a"),
+    ("Breaking: ministers agree a new budget", "Breaking Wire", "https://www.breaking.test/a"),
+    ("Times: the week in ten pictures", "The Daily Times", "https://times.test/a"),
+    ("AB: ministers agree a new budget", "Radio AB", "https://ab.test/a"),
+    ("Ukraine | talks resume in the capital", None, "https://news.ukraine.test/a"),
+])
+def test_a_leading_cut_needs_a_declared_name(title, source_name, url):
+    assert _strip(title, source_name, None, url=url) == title
+
+
+def test_a_trailing_host_name_is_still_cut():
+    assert _strip("Talks resume in the capital | Ukraine", "Ukraine Today", None, url="https://ukraine.test/a") == (
+        "Talks resume in the capital"
+    )
+
+
+def test_a_leading_declared_name_is_cut_on_any_host():
+    assert _strip("Ukraine Today: talks resume in the capital", "Ukraine Today", None, url="https://ukraine.test/a") == (
+        "talks resume in the capital"
+    )
 
 
 def test_no_title_or_no_name_changes_nothing():
@@ -76,6 +108,7 @@ def test_the_registrable_label_of_a_subdomain_is_a_name():
     names = _names(url="https://news.example.co.uk/a")
     assert "example" in names and "examplecouk" in names
     assert strip_site_name("Ministers agree a new budget | Example", names) == "Ministers agree a new budget"
+    assert strip_site_name("Example | Ministers agree a new budget", names) == "Example | Ministers agree a new budget"
 
 
 # ---------------------------------------------------------------------------------------------- at the door

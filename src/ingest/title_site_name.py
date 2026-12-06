@@ -7,19 +7,22 @@ Copyright (C) 2026 Ideotion. GPL-3.0-or-later.
 Row 803 (field diagnostics 2026-12-06): on the instances read, about a fifth to a third of stored titles carried the outlet
 name after (rarely before) a separator. The title is the library's (``trafilatura``'s metadata title: og:title, else the
 ``<title>`` element or the single h1), and the app kept it as given (``extract._clean`` only trims). Whether the library cuts a
-site suffix depends on its version: 2.4.0 cuts a LAST segment that loosely names the site; 2.3.1, which the field ran, cuts
-nothing, and no version cuts a leading "Outlet: ". The rule is the app's own here, so it is the same whatever version is
-installed.
+site suffix depends on its version, and the versions differ: the field instances ran 2.3.1, ``requirements.lock`` pins 2.1.0,
+and only 2.4.0 strips a trailing site name itself (a last segment that loosely names the site); none cuts a leading
+"Outlet: ". The rule is the app's own here, so it is the same whatever version is installed.
 
-THE RULE, precision first. An affix is cut only when, folded (Unicode compatibility form, combining marks dropped, case-folded,
-only letters and digits kept), it EQUALS one of the names the app can prove belong to the site: the catalogue's source name
-(with and without its trailing "(Country)" marker), the page's own ``og:site_name``, the fetched host, the source's domain,
-their registrable domain and that domain's first label (``example.co.uk`` -> ``example``). Never a partial or fuzzy match:
-"Example" is not cut from a site named "Example Daily". Only the very start or the very end, behind a separator, and at most
-one of each. What remains must still be a headline: two words or more, or, in a script written without spaces (Chinese,
-Japanese, Thai, ...), four characters or more; otherwise the title is left whole. So "Outlet | Home" stays as it is (a page
-title, not a headline with a suffix), and a title that mentions the outlet inside the headline ("Staff strike at Example
-Daily") is never touched, having no separator before the name.
+THE RULE, precision first. A TRAILING affix is cut only when, folded (Unicode compatibility form, combining marks dropped,
+case-folded, only letters and digits kept), it EQUALS one of the names the app can prove belong to the site: the catalogue's
+source name (with and without its trailing "(Country)" marker), the page's own ``og:site_name``, the fetched host, the
+source's domain, their registrable domain and that domain's first label (``example.co.uk`` -> ``example``). A LEADING affix
+is cut only on the DECLARED names, the catalogue's source name and ``og:site_name``, never on a name derived from the host: a
+leading "Word: " is the commonest headline shape there is ("Breaking: ...", "Ukraine: talks resume"), and a host label that
+happens to be that word ("ukraine.test") proves nothing. Never a partial or fuzzy match: "Example" is not cut from a site
+named "Example Daily". Only the very start or the very end, behind a separator, and at most one of each. What remains must
+still be a headline: two words or more, or, in a script written without spaces (Chinese, Japanese, Thai, ...), four
+characters or more; otherwise the title is left whole. So "Outlet | Home" stays as it is (a page title, not a headline with a
+suffix), and a title that mentions the outlet inside the headline ("Staff strike at Example Daily") is never touched, having
+no separator before the name.
 
 NOT covered, said so: a headline that genuinely ends with the outlet's own name after a dash ("Ten years of - Example Daily"
 on Example Daily's site) loses it; a site name the page does not declare and the catalogue spells differently (a translated
@@ -76,15 +79,21 @@ def _is_headline(rest: str, names: set[str]) -> bool:
     return sum(1 for ch in words[0] if ch.isalnum() and _unspaced(ch)) >= 4
 
 
-def site_names(
-    *, source_name: str | None, site_name: str | None, url: str | None, domain: str | None
-) -> set[str]:
-    """The folded names that provably belong to this site (see the module docstring)."""
+def declared_site_names(*, source_name: str | None, site_name: str | None) -> set[str]:
+    """The folded names the catalogue or the page DECLARES for the site: the only ones a leading cut accepts."""
     raw: list[str] = []
     if source_name:
         raw += [source_name, _TRAILING_PARENS.sub("", source_name)]
     if site_name:
         raw.append(site_name)
+    return {folded for folded in (_fold(name) for name in raw) if len(folded) >= 2}
+
+
+def site_names(
+    *, source_name: str | None, site_name: str | None, url: str | None, domain: str | None
+) -> set[str]:
+    """Every folded name that provably belongs to this site: the declared ones and those of its host (module docstring)."""
+    raw: list[str] = []
     for where in (url, domain):
         host = registrable_domain(where)
         if not host:
@@ -93,16 +102,19 @@ def site_names(
         registered = registrable_domain_psl(host, include_private=False)
         if registered:
             raw += [registered, registered.split(".")[0]]
-    return {folded for folded in (_fold(name) for name in raw) if len(folded) >= 2}
+    derived = {folded for folded in (_fold(name) for name in raw) if len(folded) >= 2}
+    return derived | declared_site_names(source_name=source_name, site_name=site_name)
 
 
-def strip_site_name(title: str | None, names: Iterable[str]) -> str | None:
+def strip_site_name(title: str | None, names: Iterable[str], *, leading: Iterable[str] = ()) -> str | None:
     """``title`` without a leading or trailing site name, when one is provably there; otherwise ``title`` unchanged.
 
-    ``names`` are already folded (:func:`site_names`).
+    ``names`` (all of :func:`site_names`) may be cut at the end; only ``leading`` (:func:`declared_site_names`) at the start.
+    All are already folded.
     """
     known = set(names)
-    if not title or not known:
+    declared = set(leading)
+    if not title or not (known or declared):
         return title
     result = title
     # The end: the LAST separator whose tail is a name (a name may itself hold a separator: "Example - Daily").
@@ -115,8 +127,8 @@ def strip_site_name(title: str | None, names: Iterable[str]) -> str | None:
     # The start: the FIRST separator whose head is a name.
     for sep in _PREFIX_SEP.finditer(result):
         head, rest = result[: sep.start()], result[sep.end():]
-        if _fold(head) in known:
-            if _is_headline(rest, known):
+        if _fold(head) in declared:
+            if _is_headline(rest, known | declared):
                 result = rest
             break
     return result.strip() or title
