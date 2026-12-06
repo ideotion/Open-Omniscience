@@ -148,6 +148,13 @@ for (const lang of ["en", "fr"]) {
   assert(part.includes(esc(t("at least")) + " 10 B · "), "partial entry not 'at least': " + part);
   const clean = render({ inventory: { data_dir: "/d", totals: { total_bytes: 30, db_bytes: 20, wal_bytes: 0, other_bytes: 10, unread_entries: 0 } } }, t);
   assert(!clean.includes(esc(t("at least"))) && clean.includes("30 B"), "clean inventory marked partial: " + clean);
+  // Row 790 b: a running job's staging is listed as in use, apart from the orphaned block, with no remove-it line.
+  const inUse = render({ inventory: { data_dir: "/d", totals: { total_bytes: 50, live_staging_bytes: 40, orphaned_staging_bytes: 0 },
+    suspect_staging: [], live_staging: [{ name: ".restore-abc", bytes: 40, plaintext_snapshot: true }] } }, t);
+  assert(inUse.includes(esc(t("Backup/restore staging"))) && inUse.includes(esc(t("in use"))), "live staging not listed as in use: " + inUse);
+  assert(inUse.includes(".restore-abc") && inUse.includes("40 B"), "live staging entry missing: " + inUse);
+  assert(!inUse.includes(esc(t("Orphaned staging detected"))), "live staging read as orphaned: " + inUse);
+  assert(!inUse.includes(esc(t("Decrypted copy on disk — remove it deliberately."))), "a remove-it line on staging in use: " + inUse);
 }
 
 // 5. A line refused before any byte was read (partial at 0) is still shown, and a null total reads "not measured".

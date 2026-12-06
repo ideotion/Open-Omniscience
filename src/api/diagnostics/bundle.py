@@ -2252,9 +2252,142 @@ def _contention_member() -> dict:
     )
 
 
+#: ROW 790 (a): WHAT A RUN'S RAW LINES ARE THINNED TO when ``run-journal.json`` would pass the per-member cap. A member of 13.25 MB
+#: against the 12 MB cap was left out whole on the one machine that had run a mass import, and its per-run detail went with it. The
+#: bulk of such a file is one kind of line repeated (a merge step's tick every two seconds: 2,542 lines for one step on another
+#: machine) and the beats (one every 15 s, up to 4,000 a run). So, per run and per KIND of milestone (its ``ev``, and for a stage
+#: line the part of its name before ``:``), the first ``_RUN_RAW_HEAD`` and the last ``_RUN_RAW_TAIL`` lines stay and the middle
+#: goes; of the beats the newest ``_RUN_RAW_BEATS_TAIL`` stay with ``_RUN_RAW_BEATS_SPREAD`` evenly spaced older ones. A kind with
+#: few lines (a begin, an end, an error, a refusal) is never touched. Every count dropped is written in the run's ``thinned``.
+_RUN_RAW_HEAD = 10
+_RUN_RAW_TAIL = 40
+_RUN_RAW_BEATS_TAIL = 240
+_RUN_RAW_BEATS_SPREAD = 240
+
+
+def _run_raw_kind(rec: Any) -> str:
+    """The kind a raw milestone line is counted under when a run is thinned (see ``_RUN_RAW_HEAD``)."""
+    if not isinstance(rec, dict):
+        return "?"
+    ev = str(rec.get("ev") or "?")
+    name = rec.get("name")
+    if isinstance(name, str) and ":" in name:
+        return f"{ev} {name.split(':', 1)[0]}:*"
+    return ev
+
+
+def _thin_run_raw(entry: Any) -> dict | None:
+    """Thin ONE run's raw lines in place (``_RUN_RAW_HEAD`` says to what) and return what was dropped, or None when the run was
+    already within those bounds. Order is kept; no line is changed, a line is whole or absent."""
+    if not isinstance(entry, dict):
+        return None
+    dropped: dict[str, Any] = {}
+    milestones = entry.get("milestones")
+    if isinstance(milestones, list):
+        by_kind: dict[str, list[int]] = {}
+        for i, rec in enumerate(milestones):
+            by_kind.setdefault(_run_raw_kind(rec), []).append(i)
+        gone: set[int] = set()
+        counts: dict[str, int] = {}
+        for kind, idx in by_kind.items():
+            if len(idx) > _RUN_RAW_HEAD + _RUN_RAW_TAIL:
+                cut = idx[_RUN_RAW_HEAD:len(idx) - _RUN_RAW_TAIL]
+                gone.update(cut)
+                counts[kind] = len(cut)
+        if gone:
+            entry["milestones"] = [rec for i, rec in enumerate(milestones) if i not in gone]
+            dropped["milestones_dropped"] = sum(counts.values())
+            dropped["milestones_dropped_by_kind"] = dict(sorted(counts.items()))
+            dropped["milestones_kept"] = len(entry["milestones"])
+    beats = entry.get("beats")
+    if isinstance(beats, list) and len(beats) > _RUN_RAW_BEATS_TAIL + _RUN_RAW_BEATS_SPREAD:
+        older = beats[:len(beats) - _RUN_RAW_BEATS_TAIL]
+        spread = [older[(i * len(older)) // _RUN_RAW_BEATS_SPREAD] for i in range(_RUN_RAW_BEATS_SPREAD)]
+        entry["beats"] = spread + beats[len(beats) - _RUN_RAW_BEATS_TAIL:]
+        dropped["beats_dropped"] = len(beats) - len(entry["beats"])
+        dropped["beats_kept"] = len(entry["beats"])
+    if not dropped:
+        return None
+    dropped["rule"] = (
+        f"per kind of milestone line the first {_RUN_RAW_HEAD} and the last {_RUN_RAW_TAIL} are kept; of the beats the newest "
+        f"{_RUN_RAW_BEATS_TAIL} and {_RUN_RAW_BEATS_SPREAD} evenly spaced older ones"
+    )
+    return dropped
+
+
+def _fit_run_journal_member(out: dict, cap: int) -> None:
+    """Make the run-journal member fit ``cap`` bytes by thinning its raw lines, OLDEST RUN FIRST, and say in the member what went
+    (row 790 a). The newest run is thinned only when thinning every older one was not enough; a run still too large after that
+    loses its raw lines (its summary stays, in ``detail``), again oldest first. The summary (``runs``, ``detail``) is never cut
+    here: a member that is over the cap without its raw lines is left to the cap's own omission record. Nothing when ``cap`` is 0
+    (the cap is off) or the member already fits."""
+    raw = out.get("raw")
+    if not cap or not isinstance(raw, dict):
+        return
+    # 2 per cent under the cap: the member is measured here before the scrub that every member passes through, which can
+    # change a string's length.
+    room = int(cap * 0.98)
+    before = len(_member_bytes(out))
+    if before <= room:
+        return
+    oldest_first = [rid for rid in reversed(list(raw)) if isinstance(raw.get(rid), dict) and "milestones" in raw[rid]]
+    touched: dict[str, str] = {}
+    size = before
+    for rid in oldest_first:
+        what = _thin_run_raw(raw[rid])
+        if what is None:
+            continue
+        raw[rid]["thinned"] = what
+        touched[rid] = "thinned"
+        size = len(_member_bytes(out))
+        if size <= room:
+            break
+    if size > room:
+        for rid in oldest_first:
+            entry = raw[rid]
+            # A run thinned above and dropped now lost what thinning took AND what it had left: both are counted, so the
+            # numbers are of the run's own lines, never of the thinned remainder.
+            first = entry.get("thinned") if isinstance(entry.get("thinned"), dict) else {}
+            dropped = {
+                "raw_lines_dropped": True,
+                "milestones_dropped": len(entry.get("milestones") or []) + int(first.get("milestones_dropped") or 0),
+                "beats_dropped": len(entry.get("beats") or []) + int(first.get("beats_dropped") or 0),
+                "why": "this run's raw lines did not fit the member even thinned; its summary is in 'detail'",
+            }
+            if first:
+                dropped["thinned_first"] = first
+            # What the journal reader had already left out of this run (its own notes) is kept: dropping the raw lines must
+            # not make those lines disappear from the count.
+            for note in ("beats_omitted", "beats_note", "milestones_not_read", "milestones_not_read_note"):
+                if note in entry:
+                    dropped[note] = entry[note]
+            raw[rid] = dropped
+            touched[rid] = "raw lines dropped"
+            size = len(_member_bytes(out))
+            if size <= room:
+                break
+    out["thinned_to_fit"] = {
+        "cap_bytes": cap,
+        "bytes_before": before,
+        "bytes_after": size,
+        "runs": touched,
+        "runs_left_whole": [rid for rid in raw if rid not in touched],
+        "note": (
+            "the raw lines of the runs named here were thinned so that this member fits the per-member cap of the "
+            "diagnostics archive, oldest run first; each run's own 'thinned' block counts what was dropped. "
+            "The summaries ('runs', 'detail') are whole."
+        ),
+        "how_to_get_it": (
+            "raise or disable the cap with OO_DIAG_MEMBER_MAX_MB (0 disables it); the journals are whole in the "
+            "data folder's run_logs/"
+        ),
+    }
+
+
 def _run_journal_member() -> dict:
     """The import/export run journal: the summary and the lines behind it in one member (the
-    summary keeps its own keys at the top, the raw lines are under ``raw``)."""
+    summary keeps its own keys at the top, the raw lines are under ``raw``). Over the per-member
+    cap it is thinned, not left out (:func:`_fit_run_journal_member`)."""
     out = dict(_section_value(run_journal(download=False, limit=20)))
     out["merged"] = {
         "replaces": ["run-journal-raw.json"],
@@ -2268,6 +2401,10 @@ def _run_journal_member() -> dict:
         out["raw"] = {"error": _all_diag_err_str(exc)}
         out["complete"] = False
         out["sections_not_collected"] = ["raw"]
+    try:
+        _fit_run_journal_member(out, _all_diag_member_max_bytes())
+    except Exception as exc:  # noqa: BLE001 - the member stands as it is; the cap's own omission record still applies
+        out["thinned_to_fit"] = {"error": _all_diag_err_str(exc)}
     return out
 
 

@@ -54,6 +54,16 @@ def _rows(session: Session, sql: str) -> list:
     return list(session.execute(text(sql)))
 
 
+def _dbstat_module_present(session: Session) -> bool | None:
+    """Whether this connection's SQLite build registered the ``dbstat`` module: True, False, or None when the module list itself could
+    not be read (an engine older than the introspection pragmas, or a connection that answers nothing). One read of the build's own
+    list (``pragma_module_list``): no page of the store is touched, so the answer does not depend on the store's state."""
+    try:
+        return bool(_rows(session, "SELECT 1 FROM pragma_module_list WHERE name = 'dbstat'"))
+    except Exception:  # noqa: BLE001 - unknown, and said as unknown by the caller
+        return None
+
+
 def _pragma(session: Session, name: str) -> int | None:
     try:
         # `name` is a module-internal constant pragma name, never user input.
@@ -327,9 +337,18 @@ def storage_composition(session: Session) -> dict[str, Any]:
         return out
     except Exception as exc:  # noqa: BLE001 - dbstat not compiled in -> honest unavailable
         out["available"] = False
+        # WHICH OF THE TWO IS ASKED OF THE BUILD, NOT GUESSED (row 790 d). One sentence used to name both causes ("needs the compile
+        # flag, or the walk met a damaged page"), so every healthy encrypted store read as possibly damaged: the bundled build never
+        # has the table. ``dbstat_module`` says what the build answered, and the sentence follows it. LIMIT: "present" narrows the
+        # failure to the walk, it does not prove damage (the class after the colon is the evidence there is).
+        present = _dbstat_module_present(session)
+        out["dbstat_module"] = {True: "present", False: "absent", None: "unknown"}[present]
+        # ONE English sentence (the English-only server-sentence ratchet, tests/test_server_text_keyed.py, stays where it was):
+        # the build's answer is the token in ``dbstat_module`` and is named in the sentence, which says what each answer means.
         out["reason"] = (
-            "dbstat virtual table unavailable (needs the SQLITE_ENABLE_DBSTAT_VTAB "
-            f"compile flag in this SQLite/SQLCipher build, or the walk met a damaged page): {failure_text(exc)}"
+            f"dbstat virtual table unavailable (dbstat module: {out['dbstat_module']}; absent means this SQLite/SQLCipher "
+            "build lacks the SQLITE_ENABLE_DBSTAT_VTAB compile flag and says nothing about the store, present means the "
+            f"page walk failed, a damaged page being one possible cause): {failure_text(exc)}"
         )
         out["method"] = _METHOD
         out["caveat"] = _CAVEAT

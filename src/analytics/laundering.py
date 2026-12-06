@@ -46,6 +46,22 @@ def _noise_origin(url: str | None) -> bool:
     return is_social(dom) or is_commerce_domain(dom) or is_infrastructure_domain(dom)
 
 
+def _without_furniture(session, members: list) -> list:
+    """``members`` (article id, source id, ...) less the articles of every source whose share of articles carrying this
+    origin makes it that source's page furniture (:func:`src.analytics.link_furniture.is_furniture`). ``members`` are
+    every kept article citing the one origin, so a source's count among them is its ``carried`` figure."""
+    from collections import Counter
+
+    from src.analytics.link_furniture import is_furniture, source_article_totals
+
+    carried = Counter(m[1] for m in members if m[1] is not None)
+    if not carried:
+        return members
+    totals = source_article_totals(session, carried)
+    furniture = {sid for sid, c in carried.items() if is_furniture(c, totals.get(sid, 0))}
+    return [m for m in members if m[1] not in furniture] if furniture else members
+
+
 def find_source_laundering(
     session,
     *,
@@ -78,6 +94,7 @@ def find_source_laundering(
         .outerjoin(Source, Source.id == Article.source_id)
         .filter(ArticleLink.normalized_url.isnot(None), kept)
     )
+    cutoff = None
     if days and days > 0:
         from datetime import UTC, datetime, timedelta
 
@@ -106,12 +123,28 @@ def find_source_laundering(
         seen_domains.add(dom)
         # The exact citing articles + the distinct source names (provenance the card shows).
         members = (
-            session.query(Article.id, Article.source_id, Source.name, Source.domain)
+            session.query(Article.id, Article.source_id, Source.name, Source.domain, Article.published_at)
             .join(ArticleLink, ArticleLink.article_id == Article.id)
             .outerjoin(Source, Source.id == Article.source_id)
             .filter(ArticleLink.normalized_url == url, kept)
             .all()
         )
+        # Row 807 (e): an outlet's own page furniture (a footer link to a press-ethics code, the owner's page) is not a
+        # citation. It is measured by the one rule the reader's "Sources this article cites" uses
+        # (``link_furniture.is_furniture``: carried by at least half of the source's stored articles, from a source with
+        # enough of them), and the citing articles of such a source leave the cluster; the gates are then re-read on
+        # what is left. STATED LIMIT: a footer link on fewer than half of a source's stored articles, or from a source
+        # under the rule's article floor, still counts.
+        members = _without_furniture(session, members)
+        if cutoff is not None:
+            # the furniture share is read over ALL the source's stored articles (the rule's own denominator); the
+            # cluster's counts, gates and article set are the window's, as the grouped query above is (review read)
+            members = [m for m in members if m[4] is not None and m[4] >= cutoff]
+        n_arts = len({m[0] for m in members})
+        n_srcs = len({outlets.key(m[1]) for m in members if m[1] is not None})
+        if n_srcs < min_sources or n_arts < min_articles:
+            seen_domains.discard(dom)  # a later URL of this domain may still be a real cluster
+            continue
         article_ids = sorted({m[0] for m in members})
         # one name per OUTLET (its oldest source's), so a list of sources never shows an outlet twice
         source_names = sorted({outlets.label(m[1], m[2], m[3]) for m in members if m[2]})

@@ -305,7 +305,7 @@ def citation_candidates(
     """
     import time as _time
 
-    from src.catalog.normalize import is_social, registrable_domain
+    from src.catalog.normalize import host_name, is_social
     from src.database.models import ArticleLink
     from src.database.stand_in import not_a_stand_in_article_id
 
@@ -316,18 +316,46 @@ def citation_candidates(
     by_domain: dict[str, set[int]] = defaultdict(set)
     rows_scanned = 0
     complete = True
+    # Row 809: the scan starts after the article the last pass reached (``citation_scan_cursor``) and goes on from the
+    # first article when it reaches the end, in article order, so a pass cut short by its budget no longer reads the same
+    # first rows every time: successive passes walk the whole table. ``next_cursor`` is the last article this pass read in
+    # full (the one it was in when the budget ran out is read again next time); the apply step stores it.
+    start, cut_before = _citation_cursor_state(session)
+    next_cursor = start
+    cut_short: int | None = None
     # The links kept for a lost article are no citation: a stand-in is no article, so it adds nothing to a domain's ``min_citations``.
-    q = session.query(ArticleLink.normalized_url, ArticleLink.article_id).filter(
+    base = session.query(ArticleLink.normalized_url, ArticleLink.article_id).filter(
         not_a_stand_in_article_id(ArticleLink.article_id)
-    ).distinct()
-    for nu, aid in q.yield_per(2000):
-        rows_scanned += 1
-        dom = registrable_domain(nu)
-        if dom:
-            by_domain[dom.lower()].add(aid)
-        if deadline is not None and _time.monotonic() > deadline:
-            complete = False
+    )
+    legs = [ArticleLink.article_id > start]
+    if start > 0:
+        legs.append(ArticleLink.article_id <= start)
+    prev_aid: int | None = None
+    for leg in legs:
+        q = base.filter(leg).distinct().order_by(ArticleLink.article_id, ArticleLink.normalized_url)
+        for nu, aid in q.yield_per(2000):
+            if prev_aid is not None and aid != prev_aid:
+                next_cursor = prev_aid  # every link of prev_aid has been read
+            prev_aid = aid
+            rows_scanned += 1
+            dom = host_name(nu)
+            if dom:
+                by_domain[dom.lower()].add(aid)
+            if deadline is not None and _time.monotonic() > deadline:
+                complete = False
+                break
+        if not complete:
             break
+    if not complete and next_cursor == start and prev_aid is not None:
+        # Not one article read in full: the one the budget cut is read again next pass, unless the last pass was cut
+        # short on the same one, when it is stepped past so that an article longer than the whole budget cannot stall
+        # the scan for ever (its links then count only as far as they were read).
+        if prev_aid == cut_before:
+            next_cursor = prev_aid
+        else:
+            cut_short = prev_aid
+    if complete:
+        next_cursor = start  # the whole table was read: the next pass starts from the same place
 
     decisions: list[dict] = []
     skipped = {"commerce": 0, "social": 0, "infrastructure": 0}
@@ -374,7 +402,45 @@ def citation_candidates(
         "rows_scanned": rows_scanned,
         "budget_s": budget,
         "reason": reason,
+        "next_cursor": next_cursor,
+        "cut_short": cut_short,
     }
+
+
+#: Row 809: the ``derived_meta`` key of the citation scan's cursor, the id of the last article a pass read in full. Per
+#: machine bookkeeping that a restore does not carry (``derived_meta`` is local), a lost or unreadable value starts the
+#: scan from the first article again, which costs a re-read and never a wrong count.
+CITATION_CURSOR_KEY = "discovery_citation_cursor"
+
+
+def _citation_cursor_state(session) -> tuple[int, int | None]:
+    """``(cursor, cut)``: the article id the scan starts after (0: from the first article), and the article the last pass
+    was cut short on before reading any article in full (``None`` mostly). Stored as ``"N"`` or ``"N:A"``. Never raises."""
+    from src.database.models import DerivedMeta
+
+    try:
+        raw = session.query(DerivedMeta.value).filter(DerivedMeta.key == CITATION_CURSOR_KEY).scalar()
+        if not raw:
+            return 0, None
+        head, _, cut = str(raw).partition(":")
+        return max(0, int(head)), (int(cut) if cut else None)
+    except Exception:  # noqa: BLE001 - a lost cursor costs a re-scan, never a wrong value
+        return 0, None
+
+
+def citation_scan_cursor(session) -> int:
+    """The article id the citation scan starts after (0: from the first article). Never raises."""
+    return _citation_cursor_state(session)[0]
+
+
+def _store_citation_cursor(session, value: int | None, cut_short: int | None = None) -> None:
+    """Keep the cursor the decide step reached, in the apply step's own transaction (so a rolled-back apply keeps the old one)."""
+    from src.database.models import DerivedMeta
+
+    if value is None:
+        return
+    text_value = f"{int(value)}:{int(cut_short)}" if cut_short is not None else str(int(value))
+    session.merge(DerivedMeta(key=CITATION_CURSOR_KEY, value=text_value, updated_at=datetime.now(UTC)))
 
 
 def _apply_candidate_decisions(session, decisions: list[dict]) -> tuple[list[str], int]:
@@ -411,6 +477,7 @@ def citation_channel(
     taken) so this call only does the write-side work."""
     result = _decided if _decided is not None else citation_candidates(session, cap=cap, min_citations=min_citations)
     created, disqualified = _apply_candidate_decisions(session, result["decisions"])
+    _store_citation_cursor(session, result.get("next_cursor"), result.get("cut_short"))
     skipped = dict(result.get("skipped") or {}, disqualified=disqualified)
     if any(skipped.values()):
         _LOG.debug(
@@ -521,7 +588,7 @@ def extract_reference_domains(wikitext: str | None) -> Counter:
     (a footer/asset/interwiki link is not a source). Returns a ``Counter {domain: n_urls}``; a text
     with no external references (empty, or only ``[[internal]]`` links / Wikimedia hosts) returns an
     EMPTY counter — never a fabricated candidate."""
-    from src.catalog.normalize import is_social, registrable_domain
+    from src.catalog.normalize import host_name, is_social
 
     counts: Counter = Counter()
     if not wikitext:
@@ -531,7 +598,7 @@ def extract_reference_domains(wikitext: str | None) -> Counter:
         low_url = url.lower()
         if any(low_url.split("?", 1)[0].endswith(ext) for ext in _ASSET_EXT):
             continue  # an inline image, not a reference
-        dom = registrable_domain(url)
+        dom = host_name(url)  # row 809: a non-host (a word, a stray scheme, an IP address) is no reference to a site
         if not dom:
             continue
         dl = dom.lower()

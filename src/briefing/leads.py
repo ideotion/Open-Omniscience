@@ -159,6 +159,18 @@ def explain_order(card: Card, *, now: datetime) -> str:
     return frames_text(explain_order_frames(card, now=now))
 
 
+def _measured_outlets(card: Card) -> int | None:
+    """The producer's own count of distinct OUTLETS over the card's whole article set, when it carries one.
+
+    Only ``signal["outlets"]`` is read: it is the one signal key written from ``OutletMap`` (the rising card's spread).
+    Other producers' ``sources``/``distinct_sources`` keys count by other rules (feeds, names) and are left alone."""
+    signal = getattr(card, "signal", None)
+    value = signal.get("outlets") if isinstance(signal, dict) else None
+    if isinstance(value, bool) or not isinstance(value, int):
+        return None
+    return value
+
+
 def is_major(card: Card, *, floors: dict[str, int] | None = None) -> dict:
     """A threshold FACT (never a judgement): does the lead clear both a sample-size AND a
     distinct-source floor? Returns the boolean plus the arithmetic string that produced it, so
@@ -166,12 +178,21 @@ def is_major(card: Card, *, floors: dict[str, int] | None = None) -> dict:
     f = {**DEFAULT_MAJOR_FLOORS, **(floors or {})}
     n = card.n or 0
     sources = _distinct_outlets(card)
+    sources_from = "evidence"
+    # Row 807 (d): the evidence list is a handful of EXAMPLES (``_evidence_from_articles`` keeps at most 4), so against a
+    # floor of 5 sources the flag could never be true for a producer that builds its evidence that way -- it was false on
+    # every card of every field store. Where the producer MEASURED its outlets over the whole set (``signal.outlets``,
+    # counted through ``OutletMap`` like the evidence), that count is the fact; ``sources_from`` says which was read.
+    measured = _measured_outlets(card)
+    if measured is not None and measured > sources:
+        sources, sources_from = measured, "signal"
     n_ok = n >= f["min_n"]
     s_ok = sources >= f["min_sources"]
     return {
         "major": bool(n_ok and s_ok),
         "n": n,
         "sources": sources,
+        "sources_from": sources_from,
         "fact": (
             f"n={n} {'≥' if n_ok else '<'} {f['min_n']} AND "
             f"{sources} sources {'≥' if s_ok else '<'} {f['min_sources']}"
@@ -270,7 +291,7 @@ def card_deltas(prev_cards: list[Card], new_cards: list[Card]) -> dict:
 def _wrap_dict(d: dict) -> Any:
     """Duck-type a briefing card DICT (from ``Card.to_dict()`` / the cached briefing) as the
     object the cores read — they only touch ``evidence``/``n``/``article_ids``/``type``/``key``/
-    ``id``, so no full ``Card`` reconstruction is needed."""
+    ``id``/``signal``, so no full ``Card`` reconstruction is needed."""
     from types import SimpleNamespace
 
     return SimpleNamespace(
@@ -280,6 +301,7 @@ def _wrap_dict(d: dict) -> Any:
         type=d.get("type"),
         key=d.get("key"),
         id=d.get("id"),
+        signal=d.get("signal") if isinstance(d.get("signal"), dict) else {},
     )
 
 

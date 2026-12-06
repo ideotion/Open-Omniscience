@@ -656,7 +656,7 @@ _MONITORING_CLASSIFIED: dict[str, dict[tuple[str, str], int]] = {
     },
     'src/monitoring/storage.py': {  # failure_text is the damage lane's class-only label (never a part of the driver's message)
         ('storage_composition', 'out["reason"] = f"sqlite_master unreadable: {failure_text(exc)}"'): 1,
-        ('storage_composition', 'f"compile flag in this SQLite/SQLCipher build, or the walk met a damaged page): {failure_text(exc)}"'): 1,
+        ('storage_composition', 'f"page walk failed, a damaged page being one possible cause): {failure_text(exc)}"'): 1,
     },
     'src/monitoring/storage_events.py': {  # _label is the class and the errno NAME only; the "error" field is a label made by the caller (type(exc).__name__)
         ('_label', 'code = exc.errno if isinstance(exc, OSError) else None'): 1,

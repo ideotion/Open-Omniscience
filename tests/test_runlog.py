@@ -36,6 +36,14 @@ def _isolated(tmp_path, monkeypatch):
     runlog._CURRENT = None
 
 
+def _the_process_is_gone(rl) -> None:
+    """What a kill leaves for the NEXT process that reads the journal: no ambient run. Since row 790 a journal with no end that is
+    THIS process's own open run reads "running", so a test about a killed run has to drop the run as the kill does (the journal file is
+    untouched: no ``run_end`` is written)."""
+    rl._stop.set()
+    runlog._CURRENT = None
+
+
 def _lines(p):
     return [json.loads(x) for x in p.read_text(encoding="utf-8").splitlines() if x.strip()]
 
@@ -88,6 +96,7 @@ def test_a_killed_run_leaves_the_stage_it_died_in():
     assert [r["ev"] for r in recs] == ["run_begin", "stage_begin"]
     assert not any(r["ev"] == "run_end" for r in recs)
 
+    _the_process_is_gone(rl)
     info = runlog.summarise(rl.run_id)
     assert info["complete"] is False
     assert info["died_in_stage"] == "prepare_staged:validate"
@@ -102,6 +111,7 @@ def test_a_run_that_died_between_stages_reports_the_last_one_that_finished():
     with runlog.stage("prepare_staged"):
         pass
     # ...and it dies here, between stages.
+    _the_process_is_gone(rl)
     info = runlog.summarise(rl.run_id)
     assert info["died_in_stage"] is None
     assert info["died_after_stage"] == "prepare_staged"

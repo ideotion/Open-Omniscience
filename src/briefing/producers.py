@@ -21,7 +21,7 @@ import logging
 import re
 from datetime import UTC, date, datetime, timedelta
 
-from sqlalchemy import func
+from sqlalchemy import func, true
 
 from src.analytics.quarantine_scope import not_counted
 from src.analytics.queries import resolve_keyword
@@ -228,7 +228,9 @@ def _trigger(plain: str, math_rows: list[tuple[str, str]]) -> dict:
     return {"plain": plain, "math": [{"label": lb, "value": v} for lb, v in math_rows]}
 
 
-def _articles_for_term(session, keyword_id: int, *, days: int, limit: int, end=None):
+def _articles_for_term(
+    session, keyword_id: int, *, days: int, limit: int, end=None, exclude_sources: set[int] | frozenset[int] = frozenset()
+):
     """Recent ``(Article, source_name)`` rows mentioning a keyword, newest first.
 
     Quarantined articles are excluded. Every caller of this helper turns the rows into
@@ -261,6 +263,8 @@ def _articles_for_term(session, keyword_id: int, *, days: int, limit: int, end=N
     )
     if end is not None:
         q = q.filter(KeywordMentionRead.observed_on < end)
+    if exclude_sources:  # row 807: the rising card opens the articles its floor counted, never a lane's
+        q = q.filter(Article.source_id.not_in(sorted(exclude_sources)))
     return q.order_by(KeywordMentionRead.observed_on.desc(), Article.id.desc()).limit(limit).all()
 
 
@@ -288,11 +292,74 @@ def _evidence_from_articles(rows, *, limit: int = 4) -> list[dict]:
     return out
 
 
+def _is_month_word(term: str | None, *, is_entity: bool = False) -> bool:
+    """Row 807 (c): a month name the date extractor knows (its language-agnostic table and its language-gated one,
+    ``month_occupancy.month_vocabulary``) is a dateline, not a topic. The keyword stoplist bans only some languages'
+    month names (Romanian, Turkish, Arabic, Finnish, Bengali and Hindi ones reached Home as "rising" and "flooding"
+    terms); adding them there changes what indexing writes, which is held, so Home leaves them out at read time.
+    STATED LIMITS: only names in the extractor's tables (several three-letter abbreviations are not there), and the
+    Thai and Jalali tables are not used (Jalali month names are also common Persian words). An ENTITY is never a
+    dateline word here: "Mars" the planet or "May" the person keeps its card (review read)."""
+    if not term or is_entity:
+        return False
+    from src.analytics.month_occupancy import month_vocabulary
+
+    where = month_vocabulary().get(term.strip().lower()) or ()
+    return "global" in where or "gated" in where
+
+
+def _flood_month_word(session, item: dict) -> bool:
+    """``_is_month_word`` for a flooded-topic item, whose keyword's entity flag is read only when its term IS a month
+    name (one primary-key read for those few items, none for the rest)."""
+    if not _is_month_word(item.get("term")):
+        return False
+    from src.database.models import Keyword
+
+    kid = item.get("keyword_id")
+    is_entity = bool(kid is not None and session.query(Keyword.is_entity).filter(Keyword.id == kid).scalar())
+    return not is_entity
+
+
+def _lane_source_ids(session) -> set[int]:
+    """Row 807: the sources that are an import LANE, not a news outlet -- a Wikipedia edition, a tracked-law or hazard
+    feed, an official-statistics producer (``src.catalog.provenance``, the channel class every other surface reads).
+    Their documents are not coverage: a legal code repeats its own function words thousands of times and an encyclopedia
+    edition its image and category markup, and none of them is an outlet reporting a story.
+
+    The SQL pre-filter is the one ``provenance.ensure_channel_tags`` uses (a bounded set, never the whole sources table);
+    ``provenance_of`` then decides, so the two definitions cannot drift."""
+    from sqlalchemy import or_
+
+    from src.catalog.provenance import HAZARD, LAW, STATISTICS, WIKIPEDIA, provenance_of
+
+    lanes = {WIKIPEDIA, LAW, HAZARD, STATISTICS}
+    rows = (
+        session.query(Source.id, Source.domain, Source.source_type)
+        .filter(
+            or_(
+                Source.domain.like("%.wikipedia.org"),
+                Source.domain == "wikipedia.org",
+                Source.domain.like("law.%.local"),
+                Source.domain.like("hazard.%.local"),
+                Source.source_type.in_(["law", "legal", "ip", "statistics", "hazard"]),
+            )
+        )
+        .all()
+    )
+    return {int(sid) for sid, dom, st in rows if provenance_of(dom, st) in lanes}
+
+
 # --------------------------------------------------------------------------- #
 #  Rising now — trending keywords/entities (composes /api/insights/trending)
 # --------------------------------------------------------------------------- #
 def _recent_spread(
-    session, keyword_id: int, *, window_days: int, end: date | None, outlets: OutletMap
+    session,
+    keyword_id: int,
+    *,
+    window_days: int,
+    end: date | None,
+    outlets: OutletMap,
+    lane_sources: set[int] | frozenset[int] = frozenset(),
 ) -> tuple[set[int], int]:
     """``(article ids, outlets)`` carrying a keyword in the recent window ``trending`` compares, quarantined articles (R101)
     and lost-article stand-ins left out. The window is ``trending``'s own: ``[end - window_days, end)``, ``end`` defaulting
@@ -324,6 +391,8 @@ def _recent_spread(
     if missing:
         for aid, sid in session.query(Article.id, Article.source_id).filter(Article.id.in_(missing)):
             by_article[aid] = sid
+    if lane_sources:  # row 807: a lane document is neither an article nor an outlet of the floor
+        by_article = {aid: sid for aid, sid in by_article.items() if sid not in lane_sources}
     return set(by_article), len({outlets.key(sid) for sid in by_article.values() if sid is not None})
 
 
@@ -344,20 +413,29 @@ def rising_now(session, *, as_of: date | None = None) -> list[Card]:
     note = _small_corpus_note_frames(session) if young else []
     scanned = data.get("scanned", 0)
     outlets = OutletMap(session)
+    # Row 807 (b): R732's floor passed on field stores for a legal code's function words and an encyclopedia's markup
+    # words, because the law and Wikipedia lanes counted as articles in outlets. They count for neither now. The ratio
+    # and the mention counts are still trending's, over the whole corpus (a stated limit: the card's "recent" can include
+    # a lane's mentions of a term that ALSO passed the floor in news).
+    lane_sources = _lane_source_ids(session)
     cards: list[Card] = []
     held: list[tuple[dict, int, set[int], int]] = []
     for term in data.get("terms", []):
         if len(cards) >= _MAX_RISING:
             break
+        if _is_month_word(term.get("normalized") or term["term"], is_entity=term.get("kind", "term") != "term"):
+            continue  # row 807 (c): a dateline word, not a rising topic
         kw = resolve_keyword(session, term["term"])
         if kw is None:
             continue
-        recent_ids, n_outlets = _recent_spread(session, kw.id, window_days=7, end=as_of, outlets=outlets)
+        recent_ids, n_outlets = _recent_spread(
+            session, kw.id, window_days=7, end=as_of, outlets=outlets, lane_sources=lane_sources
+        )
         n_articles = len(recent_ids)
         if n_articles < RISING_MIN_ARTICLES or n_outlets < RISING_MIN_OUTLETS:
             held.append((term, kw.id, recent_ids, n_outlets))
             continue
-        rows = _articles_for_term(session, kw.id, days=14, limit=6, end=as_of)
+        rows = _articles_for_term(session, kw.id, days=14, limit=6, end=as_of, exclude_sources=lane_sources)
         ci = rate_ratio_interval(
             term["recent"], term["prior"], window_days=7, baseline_days=30
         )
@@ -376,6 +454,25 @@ def rising_now(session, *, as_of: date | None = None) -> list[Card]:
             ("Outlets carrying it in the last 7 days", f"{n_outlets} (≥ {RISING_MIN_OUTLETS} ✓)"),
             ("Terms scanned to pick the top few", f"{scanned} → {_MAX_RISING}"),
         ]
+        # Row 807 (a): ``growth`` is the recent COUNT, not a multiple, whenever the prior rate scaled to the window comes to
+        # under one mention (``queries._growth_of``). The math row already said so; the summary printed that count as
+        # "~2553×". The two existing keyed sentences the bulletin and the Keywords page use for the same case say the
+        # counts instead, and the signal names what its value is.
+        is_ratio = bool(term.get("growth_is_ratio", True))
+        if is_ratio:
+            headline = frame(
+                "Mentions of “{term}” are running ~{growth}× the prior-period "
+                "rate ({recent} recent vs {prior} before).",
+                term=term["term"], growth=term["growth"],
+                recent=term["recent"], prior=term["prior"],
+            )
+        elif not term["prior"]:
+            headline = frame("{n} mentions — new in this period, nothing prior to compare", n=term["recent"])
+        else:
+            headline = frame(
+                "{n} mentions, against {prior} in the {window} — too thin a baseline to divide by",
+                n=term["recent"], prior=term["prior"], window="prior period", tr=("window",),
+            )
         cards.append(
             Card(
                 type="rising",
@@ -386,12 +483,7 @@ def rising_now(session, *, as_of: date | None = None) -> list[Card]:
                 title_vars={"term": term["term"]},
                 **_fx(
                     summary=[
-                        frame(
-                            "Mentions of “{term}” are running ~{growth}× the prior-period "
-                            "rate ({recent} recent vs {prior} before).",
-                            term=term["term"], growth=term["growth"],
-                            recent=term["recent"], prior=term["prior"],
-                        ),
+                        headline,
                         frame(
                             "They come from {articles} articles in {outlets} outlets.",
                             articles=n_articles, outlets=n_outlets,
@@ -413,7 +505,8 @@ def rising_now(session, *, as_of: date | None = None) -> list[Card]:
                 ),
                 bucket="rising",
                 signal={
-                    "metric": "growth_ratio",
+                    "metric": "growth_ratio" if is_ratio else "recent_mentions",
+                    "growth_is_ratio": is_ratio,
                     "value": term["growth"],
                     "recent": term["recent"],
                     "prior": term["prior"],
@@ -533,6 +626,7 @@ def framing_split(session, *, as_of: date | None = None) -> list[Card]:
         session, limit=3, min_recent=2 if young else 3, end=as_of
     ).get("terms", [])
     outlets = OutletMap(session)
+    lane_sources = _lane_source_ids(session)  # row 807 (f): an encyclopedia or law lane is not an outlet framing a term
     for term in trending:
         kw = resolve_keyword(session, term["term"])
         if kw is None:
@@ -542,7 +636,7 @@ def framing_split(session, *, as_of: date | None = None) -> list[Card]:
         )
         by_source: dict[str, list[dict]] = {}
         for article, source_name in rows:
-            if not source_name:
+            if not source_name or article.source_id in lane_sources:
                 continue
             # an OUTLET, not a feed: one site's two feeds are not two outlets framing a term differently (row J, R146)
             by_source.setdefault(outlets.label(article.source_id, source_name), []).append(
@@ -972,13 +1066,16 @@ def diet_self_audit(session) -> list[Card]:
 
     cutoff = datetime.now(UTC) - timedelta(days=_DIET_DAYS)
     rows = (
-        session.query(Source.name, func.count(Article.id))
+        session.query(Source.id, Source.name, func.count(Article.id))
         .join(Article, Article.source_id == Source.id)
         .filter(Article.created_at >= cutoff, not_counted(Article.id))  # R831
         .group_by(Source.id)
         .all()
     )
-    counts = {name or "(unknown)": int(c) for name, c in rows if c}
+    # Row 807 (f): a reading diet is the outlets you read; a Wikipedia edition or a hazard feed is a lane, and was the
+    # diet's "top source" on field stores.
+    lane_sources = _lane_source_ids(session)
+    counts = {name or "(unknown)": int(c) for sid, name, c in rows if c and sid not in lane_sources}
     total = sum(counts.values())
     # Young-corpus gate: 5 articles over >=2 sources is enough to STATE the split
     # honestly (it is a real count) — the small-n caveat says how early it is.
@@ -1002,6 +1099,7 @@ def diet_self_audit(session) -> list[Card]:
         r[0]
         for r in session.query(Article.id)
         .filter(Article.created_at >= cutoff)
+        .filter(Article.source_id.not_in(sorted(lane_sources)) if lane_sources else true())  # row 807 (f): the set counted
         .order_by(Article.created_at.desc())
         .limit(2000)
         .all()
@@ -1252,12 +1350,18 @@ def lonely_signal(session) -> list[Card]:
 
     cards: list[Card] = []
     seen_sources: set[str] = set()
+    lane_sources = _lane_source_ids(session)
     for story in singles:
         if len(cards) >= _MAX_LONELY:
             break
         src_name = story["sources"][0] if story["sources"] else None
         if src_name is not None and src_name in seen_sources:
             continue  # at most one card per source per refresh (row 6)
+        if lane_sources and (
+            session.query(Article.source_id).filter(Article.id == int(story["representative"])).scalar()
+            in lane_sources
+        ):
+            continue  # row 807 (f): an encyclopedia page or a law text is single-source by nature, not an undertold story
         if large_corpus:
             from src.database.models import Keyword
 
@@ -1730,6 +1834,9 @@ def ownership_change(session) -> list[Card]:
 #  World-law (§5) — change watch + cross-jurisdiction model-legislation near-dup
 # --------------------------------------------------------------------------- #
 _MAX_LAW = 4
+#: Row 807 (e): how far back a flagged law revision is still "recent". The card had no window, so the same four flagged
+#: revisions headed Home for weeks on every store that tracked the document (observed: one revision on ten stores).
+_LAW_DAYS = 30
 
 
 def law_change(session) -> list[Card]:
@@ -1741,6 +1848,7 @@ def law_change(session) -> list[Card]:
         session.query(LawRevision, LawDocument)
         .join(LawDocument, LawDocument.id == LawRevision.document_id)
         .filter(LawRevision.flagged.is_(True))
+        .filter(LawRevision.observed_at >= datetime.now(UTC) - timedelta(days=_LAW_DAYS))
         .order_by(LawRevision.observed_at.desc(), LawRevision.id.desc())
         .limit(_MAX_LAW)
         .all()
@@ -2818,7 +2926,8 @@ def flooded_topic(session) -> list[Card]:
         return []
 
     cards: list[Card] = []
-    for it in found.get("items", [])[: cfg["max_cards"]]:
+    items = [it for it in found.get("items", []) if not _flood_month_word(session, it)]  # row 807 (c): datelines
+    for it in items[: cfg["max_cards"]]:
         pct_now = round(100 * it["share_now"])
         pct_base = round(100 * it["baseline_share"])
         cards.append(

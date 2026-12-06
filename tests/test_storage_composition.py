@@ -397,3 +397,68 @@ def test_a_drive_reading_that_raises_leaves_the_block_standing(db, monkeypatch):
     out = storage_composition(db)
     assert out["drive_free_bytes"] is None and out["db_bytes"] > 0
     assert "statvfs" not in str(out), "the class and a fixed label, never the exception's words"
+
+
+# --- Row 790 (d): the reason names the cause the BUILD answered, not both ------------------------
+
+
+def _fail_the_walk(monkeypatch, module_rows):
+    """The dbstat walk fails; the build's module list answers ``module_rows`` (an exception instance is raised)."""
+    real_rows = storage_mod._rows
+
+    def fake_rows(session, sql):
+        if "pragma_module_list" in sql:
+            if isinstance(module_rows, Exception):
+                raise module_rows
+            return module_rows
+        if "dbstat" in sql:
+            raise Exception("no such table: dbstat")  # noqa: TRY002 - mimics OperationalError
+        return real_rows(session, sql)
+
+    monkeypatch.setattr(storage_mod, "_rows", fake_rows)
+
+
+def test_a_build_without_dbstat_says_so_and_that_it_says_nothing_about_the_store(db, monkeypatch):
+    """Field read 2026-12-06: every healthy encrypted store's reason said "or the walk met a damaged page", because the
+    bundled build never has the table. The reason now names the build's answer, and says that "absent" says nothing about the store."""
+    _fail_the_walk(monkeypatch, [])
+    out = storage_composition(db)
+    assert out["available"] is False and out["dbstat_module"] == "absent"
+    assert "dbstat module: absent;" in out["reason"]
+    assert "absent means this SQLite/SQLCipher build lacks" in out["reason"] and "says nothing about the store" in out["reason"]
+    assert "tables" not in out and out["db_bytes"] > 0
+
+
+def test_a_failed_walk_on_a_build_that_has_dbstat_names_the_walk(db, monkeypatch):
+    _fail_the_walk(monkeypatch, [(1,)])
+    out = storage_composition(db)
+    assert out["available"] is False and out["dbstat_module"] == "present"
+    assert "dbstat module: present;" in out["reason"] and "present means the page walk failed" in out["reason"]
+
+
+def test_an_unreadable_module_list_names_the_answer_unknown(db, monkeypatch):
+    _fail_the_walk(monkeypatch, RuntimeError("no such table: pragma_module_list"))
+    out = storage_composition(db)
+    assert out["dbstat_module"] == "unknown"
+    assert "dbstat module: unknown;" in out["reason"]
+
+
+def test_the_module_probe_reads_this_builds_own_list(db):
+    """Not a fake: the probe's answer is what this interpreter's SQLite really has (``_HAS_DBSTAT`` asks the table itself)."""
+    assert storage_mod._dbstat_module_present(db) is _HAS_DBSTAT
+
+
+def test_the_bundled_encrypted_build_reads_as_absent():
+    """The production case, on the real driver when it is installed: its module list has no dbstat, and asking it raises nothing."""
+    sqlcipher3 = pytest.importorskip("sqlcipher3")
+    con = sqlcipher3.connect(":memory:")
+    try:
+        has_table = True
+        try:
+            con.execute("SELECT COUNT(*) FROM dbstat").fetchone()
+        except Exception:  # noqa: BLE001
+            has_table = False
+        listed = bool(con.execute("SELECT 1 FROM pragma_module_list WHERE name = 'dbstat'").fetchall())
+    finally:
+        con.close()
+    assert listed is has_table, "the module list and the table must agree, or the reason would name the wrong cause"

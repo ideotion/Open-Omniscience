@@ -20,6 +20,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from enum import Enum
 from typing import TYPE_CHECKING
+from urllib.parse import urlparse
 
 import feedparser
 from sqlalchemy import Row
@@ -98,6 +99,7 @@ from src.ingest.fetch_verdict import (
     fetch_reason_key,
 )
 from src.ingest.furniture import door_paywall_verdict, strip_furniture
+from src.ingest.host_mismatch import check_host
 from src.ingest.non_article import (
     _ARTICLE_MIN_WORDS,
     NonArticleVerdict,
@@ -106,10 +108,14 @@ from src.ingest.non_article import (
     skip_non_articles_enabled,
 )
 from src.ingest.page_notices import PHP_ERROR_ONLY, is_code_title, strip_leading_nav, strip_notices
+from src.ingest.publish_zone import place_naive_publish_time
+from src.ingest.title_site_name import declared_site_names, site_names, strip_site_name
 from src.utils.url_utils import (
     canonicalize_url,
     fetched_host,
     generate_content_hash,
+    is_equivalent_domain,
+    normalize_domain,
     url_v1_canonical,
 )
 
@@ -220,6 +226,23 @@ def store_fetched(
         logging.getLogger(__name__).info("extract failed for %s: %s", _url_without_query(fetched.final_url), detail)
         return IngestOutcome(fetched.requested_url, IngestResult.EXTRACT_FAILED, detail=detail)
 
+    # Row 803: a site name glued to the title ("Headline | Outlet") goes, only when it equals a name the site provably has.
+    # A leading name is cut only when the catalogue or the page declares it, never from the host alone.
+    source_name, page_site_name = getattr(source, "name", None), getattr(doc, "site_name", None)
+    doc.title = strip_site_name(
+        doc.title,
+        site_names(source_name=source_name, site_name=page_site_name, url=fetched.final_url,
+                   domain=getattr(source, "domain", None)),
+        leading=declared_site_names(source_name=source_name, site_name=page_site_name),
+    )
+    # Row 804: a publication time the page wrote without an offset is read in the source's zone when that zone is certain;
+    # otherwise, or when that reading would be after the fetch, it stays as written and is read as UTC (no field marks its
+    # zone as unknown).
+    if getattr(doc, "published_without_offset", False):
+        doc.published_at = place_naive_publish_time(
+            doc.published_at, getattr(source, "country", None), fetched_at=getattr(fetched, "fetched_at", None),
+        )
+
     # Drop ad-placeholder and app-banner LINES before judging and hashing, so the stored body (and
     # its content hash, which fixity re-computes from the stored text) is the article, not the page
     # furniture. Only matched lines go; no-op when none. Off with OO_SKIP_NON_ARTICLES=0.
@@ -309,8 +332,8 @@ def store_fetched(
             fetched.requested_url, IngestResult.DUPLICATE, detail="content hash already stored"
         )
 
-    # Prefer the page's declared canonical link; fall back to the final fetched URL.
-    canonical_final = canonicalize_url(doc.canonical_url or fetched.final_url)
+    # Prefer the page's declared canonical link when it can name this page (row 808); else the final fetched URL.
+    canonical_final = canonicalize_url(canonical_naming_page(doc.canonical_url, fetched.final_url))
     # The feed's date for this item, only for a page that gave none of its own (R847: a fallback, never a second opinion).
     feed_date = feed_entry_date if doc.published_at is None else None
     if batch is not None:
@@ -1257,6 +1280,54 @@ def feed_is_due(state: FeedFetchState | Row | None, *, now: datetime | None = No
         # Stored naive (SQLite DateTime) — interpret as UTC, the only thing we write.
         deadline = deadline.replace(tzinfo=UTC)
     return (now or datetime.now(UTC)) >= deadline
+
+
+#: The paths that name a site's home page (compared without case): no path, ``/``, and the usual index file names.
+_SITE_ROOT_PATHS = frozenset({"", "/", "/index.html", "/index.htm", "/index.php"})
+
+
+def _is_site_root(path: str) -> bool:
+    return path.lower() in _SITE_ROOT_PATHS
+
+
+def canonical_naming_page(declared: str | None, final_url: str) -> str:
+    """The address an article is identified by: the page's declared canonical when it can name this page, else ``final_url``.
+
+    Row 808: some sites declare their HOME page as the canonical (``rel=canonical`` or ``og:url``) on every article. Taken
+    as given, every such article is stored under the homepage, and the pre-fetch dedup (which looks up the canonical form
+    of the address listed in the feed) never finds it again, so the page is fetched anew on every pass that lists it, and
+    any reader keyed on ``canonical_url`` sees the homepage. A declared canonical is therefore used only when
+    - it is an absolute ``http(s)`` address with a host;
+    - its host is the fetched page's own site: the same host, or the same registrable domain (``www.``/``m.``/``amp.``
+      and other subdomains, :func:`src.ingest.host_mismatch.check_host`), or two domains :data:`DOMAIN_ALIASES` names as
+      one; where the site cannot be read (an IP address, a top-level domain the list has no rule for), only the same host;
+    - it is not the site's root (no path, or only ``/index.html``, ``/index.htm`` or ``/index.php``, and no query) while
+      the fetched address is not the root itself.
+    Real canonicals keep working: an AMP or print version pointing at its article, a URL with tracking parameters, a
+    subdomain pointing at the main host. Limits: a section index declared as canonical (``/news``) is not detected (an
+    AMP page's canonical is also a prefix of its own path, so a path rule would refuse real ones); a site on a shared
+    platform suffix (``*.blogspot.com``) is compared as the platform. Forward-only: stored rows are not rewritten, so an
+    article already stored under a homepage canonical is still found only by its content hash, after the fetch."""
+    if not declared:
+        return final_url
+    try:
+        dec, fin = urlparse(declared.strip()), urlparse(final_url)
+        dec_host, fin_host = dec.hostname, fin.hostname
+    except ValueError:
+        return final_url
+    if dec.scheme not in ("http", "https") or not dec_host or not fin_host:
+        return final_url
+    if _is_site_root(dec.path) and not dec.query and (not _is_site_root(fin.path) or fin.query):
+        return final_url
+    dec_host, fin_host = dec_host.rstrip("."), fin_host.rstrip(".")
+    if normalize_domain(dec_host) == normalize_domain(fin_host):
+        return declared
+    check = check_host(dec_host, fin_host)
+    if check.state == "same" or (
+        check.state == "mismatch" and is_equivalent_domain(check.article_site or "", check.source_site or "")
+    ):
+        return declared
+    return final_url
 
 
 def _canonical_stored(session: Session, url: str, canonical: str) -> bool:
