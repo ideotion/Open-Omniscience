@@ -35,7 +35,7 @@ def _guard(readings, **kw):
     g = MemoryGuard(
         rss_pct=85.0,
         avail_floor_mb=256.0,
-        trip_after=3,
+        trip_after=kw.pop("trip_after", 3),
         resume_after=2,
         readings_fn=readings,
         release_fn=_release,
@@ -60,6 +60,11 @@ class _Waits:
     def wait(self, _timeout=None):
         self.left -= 1
         return self.left < 0
+
+
+def _own_clock(monkeypatch, clock):
+    """The guard module's OWN ``time`` name, not the interpreter's clock: nothing else in the process sees it."""
+    monkeypatch.setattr(memguard, "time", types.SimpleNamespace(monotonic=lambda: clock["t"]))
 
 
 @pytest.fixture
@@ -182,7 +187,7 @@ def test_the_quiet_time_is_decided_under_the_lock_too(no_runner):
 def test_the_tick_feeds_again_once_the_sampler_has_gone_quiet(monkeypatch, no_runner):
     g, _, _ = _guard(lambda: dict(LOW))
     clock = {"t": 1000.0}
-    monkeypatch.setattr(memguard.time, "monotonic", lambda: clock["t"])
+    _own_clock(monkeypatch, clock)
     g.observe(**LOW)
     clock["t"] += memguard.TICK_QUIET_S - 0.1
     assert g.tick() is None
@@ -215,7 +220,7 @@ def _plateau(monkeypatch, g, clock, feed, seconds=330, step=5.0):
 def test_the_clean_stop_is_reachable_from_the_tick_alone(monkeypatch, no_runner):
     g, _, stopped = _guard(lambda: dict(LOW))
     clock = {"t": 1000.0}
-    monkeypatch.setattr(memguard.time, "monotonic", lambda: clock["t"])
+    _own_clock(monkeypatch, clock)
     _plateau(monkeypatch, g, clock, g.tick)
     assert g.engaged and len(stopped) == 1 and stopped[0]["due"] is True
     assert g.state()["stop"]["started"] is True
@@ -226,7 +231,7 @@ def test_while_a_restore_holds_the_machine_the_tick_only_latches(monkeypatch):
     monkeypatch.setattr(memguard, "_machine_held", lambda: held["v"])
     g, released, stopped = _guard(lambda: dict(LOW))
     clock = {"t": 1000.0}
-    monkeypatch.setattr(memguard.time, "monotonic", lambda: clock["t"])
+    _own_clock(monkeypatch, clock)
     _plateau(monkeypatch, g, clock, g.tick)
     assert g.engaged and g.state()["engagements"] == 1  # visible, with its numbers
     assert released == [] and g._release_thread is None  # no ladder beside the restore
@@ -275,32 +280,159 @@ def test_a_release_thread_that_cannot_start_leaves_the_ladder_owed(monkeypatch, 
     assert released == ["oo-memory-release"]
 
 
-def test_the_hold_is_read_from_a_loaded_runner_and_unknown_counts_as_held(monkeypatch):
-    with monkeypatch.context() as m:  # undone before the suite's teardown, which needs the real runner
+class _Sched:
+    hold = False
+
+    def holds_exclusive(self):
+        return self.hold
+
+
+def _app(m, *, sched=None, window=None, shutdown=False, restoring=False, claimed=False):
+    """Stand-ins for the four modules ``_machine_held`` reads, as loaded modules."""
+    made = []
+
+    def _make():
+        made.append(1)
+        return _Sched()
+
+    window = window if window is not None else {"open": False}
+    m.setitem(
+        sys.modules,
+        "src.scheduler.runner",
+        types.SimpleNamespace(_scheduler=sched, exclusive_window_open=lambda: window["open"], get_scheduler=_make),
+    )
+    m.setitem(sys.modules, "src.monitoring.forensics", types.SimpleNamespace(_SHUTDOWN_BEGUN=shutdown))
+    m.setitem(sys.modules, "src.backup.restore_marker", types.SimpleNamespace(restore_in_progress=lambda: restoring))
+    m.setitem(sys.modules, "src.backup.restore_claim", types.SimpleNamespace(held=lambda: claimed))
+    return made
+
+
+def test_before_a_scheduler_exists_the_machine_counts_as_held_and_none_is_made(monkeypatch):
+    with monkeypatch.context() as m:  # undone before the suite's teardown, which needs the real modules
         m.delitem(sys.modules, "src.scheduler.runner", raising=False)
-        assert memguard._machine_held() is False  # never loaded: no import, restore or merge can be running
+        assert memguard._machine_held() is True  # start-up: the runner is not even loaded
+        made = _app(m, sched=None)
+        assert memguard._machine_held() is True  # loaded, no scheduler object yet (the migrations of start-up)
+        assert made == []  # and the tick did not create one
+        made = _app(m, sched=_Sched())
+        assert memguard._machine_held() is False
+        assert made == []
 
-        class _Sched:
-            hold = False
 
-            def holds_exclusive(self):
-                return self.hold
+def test_a_shutdown_that_has_begun_counts_as_held(monkeypatch):
+    with monkeypatch.context() as m:
+        _app(m, sched=_Sched(), shutdown=True)
+        assert memguard._machine_held() is True
 
-        sched = _Sched()
-        window = {"open": False}
-        fake = types.SimpleNamespace(exclusive_window_open=lambda: window["open"], get_scheduler=lambda: sched)
-        m.setitem(sys.modules, "src.scheduler.runner", fake)
+
+def test_the_scheduler_hold_and_the_import_window_count_as_held(monkeypatch):
+    with monkeypatch.context() as m:
+        sched, window = _Sched(), {"open": False}
+        _app(m, sched=sched, window=window)
         assert memguard._machine_held() is False
         sched.hold = True
         assert memguard._machine_held() is True
         sched.hold, window["open"] = False, True
         assert memguard._machine_held() is True
 
+
+def test_a_lone_restore_is_seen_through_its_marker_or_its_claim(monkeypatch):
+    """The single-file restore takes no hold and no window: only the restore marker and the restore claim say it runs."""
+    with monkeypatch.context() as m:
+        _app(m, sched=_Sched(), restoring=True)
+        assert memguard._machine_held() is True
+        _app(m, sched=_Sched(), claimed=True)
+        assert memguard._machine_held() is True
+        _app(m, sched=_Sched())
+        m.delitem(sys.modules, "src.backup.restore_marker")
+        m.delitem(sys.modules, "src.backup.restore_claim")
+        assert memguard._machine_held() is False  # never loaded: no restore has started in this process
+
+
+def test_the_real_marker_and_claim_are_what_the_guard_reads(monkeypatch):
+    from src.backup import restore_claim, restore_marker
+
+    with monkeypatch.context() as m:
+        m.setitem(sys.modules, "src.scheduler.runner", types.SimpleNamespace(_scheduler=_Sched(), exclusive_window_open=lambda: False))
+        m.setitem(sys.modules, "src.monitoring.forensics", types.SimpleNamespace(_SHUTDOWN_BEGUN=False))
+        assert restore_claim.held() is False and memguard._machine_held() is False
+        with restore_marker.restoring():
+            assert memguard._machine_held() is True
+        assert memguard._machine_held() is False
+
+
+def test_the_real_runner_and_forensics_have_the_names_the_guard_reads():
+    """``_machine_held`` reads two private names by attribute; a rename must fail here, not turn the tick into a latch for good."""
+    from src.monitoring import forensics
+    from src.scheduler import runner
+
+    assert isinstance(forensics._SHUTDOWN_BEGUN, bool)
+    assert "_scheduler" in vars(runner)
+    assert runner.get_scheduler() is runner._scheduler
+
+
+def test_a_hold_that_cannot_be_read_counts_as_held(monkeypatch):
+    with monkeypatch.context() as m:
+        _app(m, sched=_Sched())
+
         def _broken():
             raise RuntimeError("unreadable")
 
-        fake.exclusive_window_open = _broken
+        sys.modules["src.scheduler.runner"].exclusive_window_open = _broken
         assert memguard._machine_held() is True
+
+
+def test_a_feeder_with_empty_readings_does_not_silence_the_tick(no_runner):
+    g, _, _ = _guard(lambda: dict(LOW))
+    g.observe(rss_mb=None, mem_avail_mb=None, mem_total_mb=None)  # a sampler that could read nothing
+    assert g.tick() is False  # the tick still feeds
+    assert g.state()["feeds"] == {"sampler": 0, "tick": 1}
+
+
+def test_a_reset_starts_the_ticks_own_state_again(monkeypatch):
+    held = {"v": True}
+    monkeypatch.setattr(memguard, "_machine_held", lambda: held["v"])
+    g, released, _ = _guard(lambda: dict(LOW))
+    for _ in range(3):
+        g.tick()
+    assert g.engaged and g._release_owed == 1
+    g.observe(**LOW)
+    assert g.tick() is None  # inside the sampler's quiet time
+    g.reset(reason="test")
+    assert g._release_owed is None and g._fed_other_mono is None
+    assert g.state()["feeds"] == {"sampler": 0, "tick": 0}
+    held["v"] = False
+    assert g.tick() is False  # no quiet time left over from before the reset
+    assert released == []  # and no ladder for the engagement the reset ended
+
+
+def test_a_hold_that_begins_during_the_reading_is_honoured(monkeypatch):
+    held = {"v": False}
+    starts = {"on": False}
+    monkeypatch.setattr(memguard, "_machine_held", lambda: held["v"])
+
+    def _reading():
+        if starts["on"]:
+            held["v"] = True  # a restore starts while the tick reads
+        return dict(LOW)
+
+    # The trip itself: the ladder is not started beside the restore that began during the reading.
+    g, released, _ = _guard(_reading, trip_after=1)
+    starts["on"] = True
+    assert g.tick() is True
+    assert released == [] and g._release_thread is None and g._release_owed == 1
+
+    # An engaged guard: the sample read while the restore began does not enter the stall window.
+    held["v"], starts["on"] = False, False
+    g2, _, stopped = _guard(_reading, trip_after=1)
+    g2.tick()
+    g2.tick()
+    _join_release(g2)
+    before = len(g2._stall)
+    assert before == 1
+    starts["on"] = True
+    g2.tick()
+    assert len(g2._stall) == before and stopped == []
 
 
 def test_a_disabled_guard_is_not_read_by_the_tick(monkeypatch, no_runner):

@@ -101,18 +101,45 @@ TICK_QUIET_S = 12.0
 
 
 def _machine_held() -> bool:
-    """Is an import, a restore or a merge holding the machine (the scheduler's exclusive hold, or an import run's window)?
-    Read from the runner only if it is ALREADY loaded: every such operation goes through it, so a process that never loaded it
-    has none, and the liveness tick must not import a module when memory is short. A hold that cannot be read counts as HELD:
-    the tick then only latches. Never raises."""
-    mod = sys.modules.get("src.scheduler.runner")
-    if mod is None:
-        return False
+    """Must the liveness tick keep to the latch (no release ladder, no stall sample)? Never raises; anything that cannot be
+    read counts as HELD, the side that touches nothing. Everything is read from modules ALREADY loaded (``sys.modules``): the
+    tick must not import when memory is short, and an operation that is running has loaded its own module.
+
+    HELD when any of these is true:
+
+    * the shutdown has begun (``forensics._SHUTDOWN_BEGUN``, set by the first shutdown phase): a ladder started now could
+      open a connection after the lifespan's final pool dispose;
+    * no scheduler object exists yet (``runner._scheduler``, read as an attribute: ``get_scheduler()`` would CREATE one, from
+      this thread, beside the one the app is about to make). That is the whole start-up, the migrations of ``init_db``
+      included, which run after the liveness thread starts. There is no "start-up finished" flag in the app; the scheduler
+      object is first made by the first request that asks for it (the interface's status poll), so a process nobody has
+      asked about its scheduler stays held, and the tick only latches there;
+    * the scheduler's exclusive hold or an import run's window: the import queue, a volume restore or merge, a repair,
+      encryption in place, an erase, a data-drive move, the diagnostics bundle, a backup export;
+    * a restore inside its marker or holding the restore claim in THIS process (``restore_marker.restore_in_progress``,
+      ``restore_claim.held``): this is what covers the lone single-file restore, which takes neither hold nor window.
+
+    NOT SEEN, so the tick acts as usual beside them: a VACUUM, a segment rewrite, a restore run by ANOTHER process on the
+    same data folder (the release run's fresh restore is a subprocess), an ``init_db`` run by an unlock after the scheduler
+    object exists, and any job that takes none of the above (the source-quality export on its own)."""
     try:
-        if mod.exclusive_window_open():
+        forensics = sys.modules.get("src.monitoring.forensics")
+        if forensics is not None and getattr(forensics, "_SHUTDOWN_BEGUN", False):
             return True
-        return bool(mod.get_scheduler().holds_exclusive())
-    except Exception:  # noqa: BLE001 - unknown is treated as held: the side that touches nothing
+        runner = sys.modules.get("src.scheduler.runner")
+        if runner is None:
+            return True
+        sched = getattr(runner, "_scheduler", None)
+        if sched is None:
+            return True
+        if runner.exclusive_window_open() or sched.holds_exclusive():
+            return True
+        marker = sys.modules.get("src.backup.restore_marker")
+        if marker is not None and marker.restore_in_progress():
+            return True
+        claim = sys.modules.get("src.backup.restore_claim")
+        return bool(claim is not None and claim.held())
+    except Exception:  # noqa: BLE001 - unknown is treated as held
         return True
 
 
@@ -279,7 +306,7 @@ class MemoryGuard:
         # Row 785, the liveness tick's feed. ``_fed_other_mono``: when a feeder OTHER than the tick last gave a sample (the tick
         # stands back for TICK_QUIET_S after it). ``_feeds``: samples COUNTED per feeder since this process started, so a bundle
         # can tell a guard nobody fed from one that saw no pressure. ``_release_owed``: the engagement whose release ladder has
-        # not run yet, because the tick never runs it on its own thread and never while an import or restore holds the machine.
+        # not run yet, because the tick never runs it on its own thread and never while the machine is held (``_machine_held``).
         self._fed_other_mono: float | None = None
         self._feeds = {"sampler": 0, "tick": 0}
         self._release_owed: int | None = None
@@ -309,7 +336,7 @@ class MemoryGuard:
         ``tick_quiet_s`` and ``act`` are :meth:`tick`'s alone (row 785). With ``tick_quiet_s`` set the sample is the liveness
         tick's: it is DROPPED, counting nothing, when another feeder gave one within that many seconds (decided under the lock,
         so the two can never both count), and a trip does not run the release ladder on the caller's thread (it is left owed to
-        :meth:`tick`). ``act=False`` (an import or restore holds the machine) keeps the sample to the latch: the stall window is
+        :meth:`tick`). ``act=False`` (:func:`_machine_held`) keeps the sample to the latch: the stall window is
         not fed, so this sample can neither start the clean stop nor help another feeder's sample start it.
 
         All-None readings carry no information: they neither advance the trip
@@ -341,11 +368,12 @@ class MemoryGuard:
         stop_on = self.stop_enabled()
         from_tick = tick_quiet_s is not None
         with self._lock:
-            if tick_quiet_s is not None:
-                if self._fed_other_mono is not None and time.monotonic() - self._fed_other_mono < tick_quiet_s:
-                    return self._engaged  # another feeder is sampling: the tick adds nothing
-            else:
-                self._fed_other_mono = time.monotonic()
+            if (
+                tick_quiet_s is not None
+                and self._fed_other_mono is not None
+                and time.monotonic() - self._fed_other_mono < tick_quiet_s
+            ):
+                return self._engaged  # another feeder is sampling: the tick adds nothing
             prev_swap = self._last_proc_swap
             if proc_swap_mb is not None:
                 self._last_proc_swap = proc_swap_mb
@@ -365,6 +393,9 @@ class MemoryGuard:
             if rss_frac_pct is None and mem_avail_mb is None:
                 return self._engaged  # no information — hold state, count nothing
             self._feeds["tick" if from_tick else "sampler"] += 1
+            if not from_tick:
+                # Stamped only for a sample that COUNTED: a feeder whose readings are empty must not silence the tick.
+                self._fed_other_mono = time.monotonic()
             over_rss = rss_frac_pct is not None and rss_frac_pct >= self.rss_pct
             over_avail = mem_avail_mb is not None and mem_avail_mb <= self.avail_floor_mb
             if not self._engaged:
@@ -560,19 +591,23 @@ class MemoryGuard:
         ladder runs on ``oo-memory-release`` (it can wait for a serve's lock), the clean stop on ``oo-memory-stop`` as for every
         feeder. Never raises.
 
-        WHILE AN IMPORT, RESTORE OR MERGE HOLDS THE MACHINE the tick only latches (``act=False``): no release ladder (it
-        disposes the pool and opens a connection on the live database, which was not shown safe beside a restore's file swap),
-        and no clean stop from the tick's samples (the stop's shutdown would end the operation). The ladder stays owed and runs
-        at the first tick after the hold ends, if the guard is still engaged. The latch itself changes nothing for the
-        operation: collection is already stopped, and the operation does not consult the guard. So during a restore this buys
-        evidence (the engaged state and its numbers in the status and in the pressure snapshots) and a collector that does not
-        restart into the floor afterwards; it does NOT free memory for the restore or protect it from the kernel.
+        WHILE THE MACHINE IS HELD (:func:`_machine_held` lists exactly what that sees and what it does not: start-up and
+        shutdown, the scheduler's exclusive hold or an import window, a restore in this process) the tick only latches
+        (``act=False``): no release ladder (it disposes the pool and opens a connection on the live database, which was not
+        shown safe beside a restore's file swap or a migration), and no clean stop from the tick's samples (the stop's shutdown
+        would end the operation). The hold is read again AFTER the reading, so one that began meanwhile is honoured. The ladder
+        stays owed and runs at the first tick after the hold ends, if the guard is still engaged. The latch itself changes
+        nothing for the operation: collection is already stopped, and the operation does not consult the guard. So during a
+        restore this buys evidence (the engaged state and its numbers in the status and in the pressure snapshots) and a
+        collector that does not restart into the floor afterwards; it does NOT free memory for the restore or protect it from
+        the kernel.
 
-        LIMITS. The guard frees only what its ladder reaches and stops only work that consults it; a job that holds its memory
-        and does not ask (a diagnostics export building its report) keeps running. If memory then stays at the floor for the
-        stop window and this process holds a third of the machine, the clean stop ends the app (and that job with it) with the
-        evidence kept: that is the stop's existing rule, now reachable outside a pass. If the stop's thread cannot start, the
-        stop runs on the tick's thread (the existing fallback: a stop that waits is better than a stop that is lost)."""
+        LIMITS. The guard frees only what its ladder reaches and stops only work that consults it. The diagnostics BUNDLE
+        holds the machine, so beside it the tick only latches. The source-quality export on its own holds nothing: it keeps
+        running while the guard engages and the ladder runs, and if memory then stays at the floor for the stop window and
+        this process holds a third of the machine, the clean stop ends the app (and that export with it) with the evidence
+        kept: that is the stop's existing rule, now reachable outside a pass. If the stop's thread cannot start, the stop
+        runs on the tick's thread (the existing fallback: a stop that waits is better than a stop that is lost)."""
         try:
             if not self.enabled():
                 return None
@@ -582,6 +617,7 @@ class MemoryGuard:
                 if self._fed_other_mono is not None and time.monotonic() - self._fed_other_mono < quiet_s:
                     return None
             r = self._readings() or {}
+            held = _machine_held()  # again: a hold that began during the reading counts
             engaged = self.observe(
                 rss_mb=r.get("rss_mb"),
                 mem_avail_mb=r.get("mem_avail_mb"),
@@ -630,6 +666,11 @@ class MemoryGuard:
                 was_engaged = True
             self._over = 0
             self._under = 0
+            # The tick's own state starts again too (row 785): no quiet time left over, no ladder owed for an engagement
+            # that is gone, and the per-feeder counts from zero (so they read "since this process started or the last reset").
+            self._fed_other_mono = None
+            self._feeds = {"sampler": 0, "tick": 0}
+            self._release_owed = None
         if was_engaged:
             _LOG.warning("memory guard released (%s) — collection resumes", reason)
 
@@ -678,7 +719,7 @@ class MemoryGuard:
                     "resume_rss_pct": self.resume_rss_pct,
                 },
                 "last_reading": dict(self._last),
-                # Samples COUNTED since this process started, by who gave them (row 785): the pass sampler and the direct
+                # Samples COUNTED since this process started or the last reset, by who gave them (row 785): the pass sampler and the direct
                 # polls, or the liveness tick. Both zero on an enabled guard means nobody fed it.
                 "feeds": dict(self._feeds),
                 "stop": {
