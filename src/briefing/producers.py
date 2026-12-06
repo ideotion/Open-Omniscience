@@ -1806,6 +1806,9 @@ def ownership_change(session) -> list[Card]:
 #  World-law (§5) — change watch + cross-jurisdiction model-legislation near-dup
 # --------------------------------------------------------------------------- #
 _MAX_LAW = 4
+#: Row 807 (e): how far back a flagged law revision is still "recent". The card had no window, so the same four flagged
+#: revisions headed Home for weeks on every store that tracked the document (observed: one revision on ten stores).
+_LAW_DAYS = 30
 
 
 def law_change(session) -> list[Card]:
@@ -1817,6 +1820,7 @@ def law_change(session) -> list[Card]:
         session.query(LawRevision, LawDocument)
         .join(LawDocument, LawDocument.id == LawRevision.document_id)
         .filter(LawRevision.flagged.is_(True))
+        .filter(LawRevision.observed_at >= datetime.now(UTC) - timedelta(days=_LAW_DAYS))
         .order_by(LawRevision.observed_at.desc(), LawRevision.id.desc())
         .limit(_MAX_LAW)
         .all()

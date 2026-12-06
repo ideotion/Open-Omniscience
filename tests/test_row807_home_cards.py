@@ -188,3 +188,21 @@ def test_a_rising_card_evidence_alone_can_never_reach_the_floor_of_five(monkeypa
         _add(s, n, sid, "pipeline", ago=n % 3)
     card = next(c for c in producers.rising_now(s) if c.type == "rising" and "pipeline" in c.title)
     assert len(card.evidence) <= 4 and card.signal["outlets"] == 7
+
+
+# --------------------------------------------------------------------------- (e) law_change
+def test_a_flagged_law_revision_older_than_the_window_is_not_recent(monkeypatch, tmp_path):
+    from src.database.models import LawDocument, LawRevision
+
+    s = _session(monkeypatch, tmp_path, [])
+    old = LawDocument(jurisdiction="de", title="Old act", url="https://law.test/old")
+    new = LawDocument(jurisdiction="fr", title="New act", url="https://law.test/new")
+    s.add_all([old, new])
+    s.commit()
+    now = datetime.now(UTC)
+    for doc, ago, h in ((old, producers._LAW_DAYS + 5, "o1"), (new, 2, "n1")):
+        s.add(LawRevision(document_id=doc.id, observed_at=now - timedelta(days=ago), content_hash=h, size=9000,
+                          delta_bytes=4707, flagged=True, flag_reasons="large_addition"))
+    s.commit()
+    cards = producers.law_change(s)
+    assert [c.title_vars["title"] for c in cards] == ["New act"]
