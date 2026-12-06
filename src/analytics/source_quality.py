@@ -32,13 +32,19 @@ Copyright (C) 2026 Ideotion. GPL-3.0-or-later.
 
 from __future__ import annotations
 
+import contextlib
+import io
+import itertools
 import json
+import logging
 import random
 import re
-from collections.abc import Callable, Iterable, Sequence
+import zipfile
+from array import array
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Any
+from typing import IO, Any
 
 from sqlalchemy import func
 from sqlalchemy.orm import Session
@@ -187,7 +193,7 @@ def compute_metrics(
     }
 
 
-def audited_source_ids(sources: dict[int, Source]) -> tuple[set[int], dict[str, int]]:
+def audited_source_ids(sources: Mapping[int, Any]) -> tuple[set[int], dict[str, int]]:
     """Split sources into the ones a keyword-ratio audit can meaningfully judge, and the ones
     it cannot. Returns ``(audited_ids, excluded_counts_by_class)``.
 
@@ -378,28 +384,205 @@ def collect_article_stats(
         _tick()
         if audited_ids is not None and (sid is None or int(sid) not in audited_ids):
             continue
-        total, distinct, mx = agg.get(int(aid), (0, 0, 0))
-        base = _base_lang(_cohort_lang(lang, deduced))
-        unseg = base in UNSEGMENTED
-        stats.append(
-            ArticleStat(
-                article_id=int(aid),
-                source_id=int(sid) if sid is not None else None,
-                language=base,
-                word_count=int(wc) if wc is not None else None,
-                total_mentions=total,
-                distinct_keywords=distinct,
-                max_single_kw=mx,
-                unsegmented=unseg,
-                url=url,
-                metrics=compute_metrics(
-                    word_count=int(wc) if wc is not None else None,
-                    total_mentions=total, distinct_keywords=distinct, max_single_kw=mx,
-                    unsegmented=unseg,
-                ),
-            )
-        )
+        stats.append(_article_stat(aid, wc, lang, sid, url, deduced, agg.get(int(aid), (0, 0, 0))))
     return stats
+
+
+def _article_stat(
+    aid: Any, wc: Any, lang: str | None, sid: Any, url: str | None, deduced: str | None,
+    counts: tuple[int, int, int],
+) -> ArticleStat:
+    """One article's stat from its row and its keyword counts ``(total, distinct, max)``. The one place it is
+    built, so the list (:func:`collect_article_stats`) and the stream (:func:`iter_article_stats`) cannot differ."""
+    total, distinct, mx = counts
+    base = _base_lang(_cohort_lang(lang, deduced))
+    unseg = base in UNSEGMENTED
+    return ArticleStat(
+        article_id=int(aid),
+        source_id=int(sid) if sid is not None else None,
+        language=base,
+        word_count=int(wc) if wc is not None else None,
+        total_mentions=total,
+        distinct_keywords=distinct,
+        max_single_kw=mx,
+        unsegmented=unseg,
+        url=url,
+        metrics=compute_metrics(
+            word_count=int(wc) if wc is not None else None,
+            total_mentions=total, distinct_keywords=distinct, max_single_kw=mx,
+            unsegmented=unseg,
+        ),
+    )
+
+
+# Rows per read of a streamed whole-corpus pass (row 786). Also the length of the id list of the
+# keyword and link counts read for those rows, so it stays under SQLite's 999-variable floor.
+_STREAM_ROWS = _IN_CHUNK
+
+
+def _pages(query: Any, size: int = _STREAM_ROWS, *, key: Any = None) -> Iterator[list[Any]]:
+    """The rows of ``query``, ``size`` at a time, without holding the result set.
+
+    An ORM query iterated plainly fetches EVERY row before it hands over the first. Two ways round it:
+
+    * ``key`` (the id column, the query's first): :func:`src.database.query.keyset_scan`, one short
+      statement per page in id order, so no read stays open across the pass (a checkpoint can pass
+      between pages). For a statement that already came back in id order: a scan of ``articles`` that
+      reads columns no index holds walks the table, which is id order.
+    * no ``key``: the same statement, streamed with ``yield_per``. For a statement whose order is the
+      planner's and matters (the per-source id lists, read through whichever index covers them): the
+      statement and its order are untouched. It stays open while its rows are read, as long as its
+      fetch took before."""
+    if key is not None:
+        from src.database.query import keyset_scan
+
+        rows = keyset_scan(query, key, chunk=size)
+    else:
+        rows = iter(query.yield_per(size))
+    try:
+        while True:
+            page = list(itertools.islice(rows, size))
+            if not page:
+                return
+            yield page
+    finally:
+        close = getattr(rows, "close", None)
+        if close is not None:
+            close()  # a pass that stops part way gives its cursor back
+
+
+def iter_article_stats(
+    session: Session, *, audited_ids: set[int] | None = None,
+    check: Callable[[], None] | None = None,
+) -> Iterator[ArticleStat]:
+    """The unscoped :func:`collect_article_stats` as a STREAM: the same articles, in the same order, with the
+    same values, one at a time (row 786).
+
+    WHY. The list form holds, for every article of the corpus at once, the fetched row, a keyword-count
+    entry and an ``ArticleStat`` with its metrics dict: measured on a synthetic plaintext store, about
+    3 KB of Python objects per article for the export that used it (181 MB at 60,000 articles), which
+    on a machine of 1 to 2.5 GB is the whole machine at a few hundred thousand articles. Here the
+    articles are read ``_STREAM_ROWS`` at a time in id order (the order the one statement gave: it reads
+    columns no index holds, so it walked the table), and the keyword counts are read for those rows only
+    (the scoped path's statement, through the covering index), so what is held is one page of rows
+    whatever the corpus holds. Like the list form's two statements, the pages are separate reads: an
+    article stored or re-indexed during the pass is seen in whichever state its page found.
+
+    ``check`` is called once per read; it stops the pass by raising (the export passes the app's
+    memory stop). Quarantined, not yet screened and being-deleted articles are left out, and
+    ``audited_ids`` filters, exactly as in the list form."""
+    art_q = session.query(
+        Article.id, Article.word_count, Article.language, Article.source_id, Article.url,
+        Article.detected_language,
+    ).filter(not_counted(Article.id))
+    for page in _pages(art_q, key=Article.id):
+        if check is not None:
+            check()
+        if audited_ids is not None:
+            page = [r for r in page if r[3] is not None and int(r[3]) in audited_ids]
+        if not page:
+            continue
+        agg: dict[int, tuple[int, int, int]] = {}
+        for aid, total, distinct, mx in (
+            session.query(
+                KeywordMentionRead.article_id,
+                func.coalesce(func.sum(KeywordMentionRead.count), 0),
+                func.count(),
+                func.coalesce(func.max(KeywordMentionRead.count), 0),
+            )
+            .filter(KeywordMentionRead.article_id.in_([int(r[0]) for r in page]))
+            .group_by(KeywordMentionRead.article_id)
+        ):
+            agg[int(aid)] = (int(total or 0), int(distinct or 0), int(mx or 0))
+        for aid, wc, lang, sid, url, deduced in page:
+            yield _article_stat(aid, wc, lang, sid, url, deduced, agg.get(int(aid), (0, 0, 0)))
+
+
+_NO_INT = -(2 ** 62)  # stands for None in an integer column of _StatColumns (no id or count is this value)
+
+
+class _StatColumns:
+    """Every audited article's stat, held as flat arrays: 52 bytes an article, where a list of
+    ``ArticleStat`` holds about 1.3 KB (row 786).
+
+    The export needs every article's ratios more than once (the language baselines, then the flags
+    against them, then each source's distributions), and the percentiles are exact, so the values
+    cannot be thrown away after one read. What is kept is what the ratios are MADE from (word count
+    and the three keyword counts): ``compute_metrics`` makes the same ratios from them each time
+    they are asked for, so nothing read from here can differ from the list it replaces. The URL is not kept
+    (its one use, the listing-shape tally, is taken while the pass runs): a stat read back has ``url=None``.
+
+    STILL GROWS WITH THE CORPUS, by these 52 bytes an article plus 8 for the per-source index: about
+    22 MB at 364,000 articles, held for the whole export. Exact medians need every value. On top of it,
+    for a time: ``build_baselines`` holds the four ratios of every article as doubles (32 bytes an
+    article, all cohorts together, until the baselines are made), and ``robust_stats`` sorts one
+    metric of one cohort at a time into a list and a list of deviations, about 80 bytes a value (some
+    30 MB while the largest cohort is 364,000 articles). A flat memory would need the values on a
+    drive, which this export does not use."""
+
+    def __init__(self) -> None:
+        self._aid = array("q")
+        self._sid = array("q")
+        self._wc = array("q")
+        self._total = array("q")
+        self._distinct = array("q")
+        self._max = array("q")
+        self._lang = array("I")
+        self._langs: list[str] = []
+        self._lang_no: dict[str, int] = {}
+        self._of_source: dict[int, array[int]] = {}
+
+    def __len__(self) -> int:
+        return len(self._aid)
+
+    def append(self, s: ArticleStat) -> None:
+        no = self._lang_no.get(s.language)
+        if no is None:
+            no = self._lang_no[s.language] = len(self._langs)
+            self._langs.append(s.language)
+        if s.source_id is not None:
+            self._of_source.setdefault(s.source_id, array("q")).append(len(self._aid))
+        self._aid.append(s.article_id)
+        self._sid.append(_NO_INT if s.source_id is None else s.source_id)
+        self._wc.append(_NO_INT if s.word_count is None else s.word_count)
+        self._total.append(s.total_mentions)
+        self._distinct.append(s.distinct_keywords)
+        self._max.append(s.max_single_kw)
+        self._lang.append(no)
+
+    def _metrics(self, i: int) -> dict[str, float | None]:
+        lang = self._langs[self._lang[i]]
+        wc = self._wc[i]
+        return compute_metrics(
+            word_count=None if wc == _NO_INT else wc, total_mentions=self._total[i],
+            distinct_keywords=self._distinct[i], max_single_kw=self._max[i],
+            unsegmented=lang in UNSEGMENTED,
+        )
+
+    def __iter__(self) -> Iterator[ArticleStat]:
+        for i in range(len(self._aid)):
+            lang = self._langs[self._lang[i]]
+            sid, wc = self._sid[i], self._wc[i]
+            yield ArticleStat(
+                article_id=self._aid[i], source_id=None if sid == _NO_INT else sid, language=lang,
+                word_count=None if wc == _NO_INT else wc, total_mentions=self._total[i],
+                distinct_keywords=self._distinct[i], max_single_kw=self._max[i],
+                unsegmented=lang in UNSEGMENTED, metrics=self._metrics(i),
+            )
+
+    def source_distributions(self, source_id: int) -> dict:
+        """``source_metric_distributions`` for one source: the same four ``robust_stats``, from the columns
+        (``robust_stats`` drops a not-applicable value itself, so leaving it out here changes nothing).
+        ``{}`` for a source with no audited article, as a source absent from that function's result reads."""
+        rows = self._of_source.get(source_id)
+        if rows is None:
+            return {}
+        values = {m: array("d") for m in _METRICS}
+        for i in rows:
+            for m, v in self._metrics(i).items():
+                if v is not None:
+                    values[m].append(v)
+        return {m: robust_stats(values[m]) for m in _METRICS}
 
 
 def robust_stats(values: Sequence[float | None]) -> dict:
@@ -421,7 +604,7 @@ def robust_stats(values: Sequence[float | None]) -> dict:
 
 
 def pathology_rate_by_source(
-    outliers: Sequence[dict], source_to_articles: dict[int, list[int]],
+    outliers: Sequence[dict], source_to_articles: Mapping[int, Sequence[int]],
 ) -> dict[int, float]:
     """Per source, the fraction of its articles carrying the furniture-repetition conjunction.
 
@@ -447,7 +630,7 @@ def pathology_rate_by_source(
 
 def build_observed(
     *, cross_df: dict[str, int], furniture_ubiquity_cut: int, outliers: Sequence[dict],
-    source_to_articles: dict[int, list[int]], n_sources_with_fingerprint: int = 0, unit: str = "sources",
+    source_to_articles: Mapping[int, Sequence[int]], n_sources_with_fingerprint: int = 0, unit: str = "sources",
 ) -> dict:
     """The range each threshold was meant to cut, printed beside the threshold.
 
@@ -516,16 +699,17 @@ def build_observed(
     }
 
 
-def build_baselines(stats: list[ArticleStat], *, floor: int = COHORT_FLOOR) -> dict:
+def build_baselines(stats: Iterable[ArticleStat], *, floor: int = COHORT_FLOOR) -> dict:
     """Robust baselines per LANGUAGE cohort (the primary cohort — word_count's meaning and the
     keyword-stat shape vary by script/language). The finer ``[, source_type]`` cohort is optional
     and not split here (the corpus thins out fast); source_type rides per_source_summary instead.
     Each metric's baseline is over the cohort's non-None values; a cohort with n < floor is marked
     ``insufficient`` (no baseline, said honestly). Returns ``{language: {metric: robust_stats}}``."""
-    by_cohort: dict[str, dict[str, list[float]]] = {}
+    # doubles in arrays (8 bytes a value, where a list of floats holds 32): the same values, row 786
+    by_cohort: dict[str, dict[str, array[float]]] = {}
     for s in stats:
         key = s.language
-        c = by_cohort.setdefault(key, {m: [] for m in _METRICS})
+        c = by_cohort.setdefault(key, {m: array("d") for m in _METRICS})
         for m in _METRICS:
             v = s.metrics.get(m)
             if v is not None:
@@ -542,7 +726,7 @@ def build_baselines(stats: list[ArticleStat], *, floor: int = COHORT_FLOOR) -> d
 
 
 def flag_outliers(
-    stats: list[ArticleStat], baselines: dict, *, floor: int = COHORT_FLOOR,
+    stats: Iterable[ArticleStat], baselines: dict, *, floor: int = COHORT_FLOOR,
 ) -> list[dict]:
     """One record per REALLY-flagged article: the dimension(s) whose value sits in its cohort's
     tail, each with value + baseline (median/p10/p90/p99/mad) + n + direction. An article is
@@ -552,7 +736,15 @@ def flag_outliers(
     every unsegmented cohort to 100%). The not-applicable status is reported at the LANGUAGE level
     (per_language_health), not per article. The "Share Now ×30" pathology (high mention_density +
     low type_token + high single_kw_dominance) is labelled when all three fire together. No score."""
-    records: list[dict] = []
+    return list(iter_outliers(stats, baselines, floor=floor))
+
+
+def iter_outliers(
+    stats: Iterable[ArticleStat], baselines: dict, *, floor: int = COHORT_FLOOR,
+) -> Iterator[dict]:
+    """:func:`flag_outliers`, one record at a time, in the same order. A record is about 1.5 KB of dicts and
+    two articles in five get one (a tail of at least one of four ratios), so the export writes each as it
+    comes and keeps tallies, never the list (row 786)."""
     for s in stats:
         base = baselines.get(s.language)
         if base is None:
@@ -587,12 +779,11 @@ def flag_outliers(
             and dirs.get("type_token") == "low"
             and dirs.get("single_kw_dominance") == "high"
         )
-        records.append({
+        yield {
             "article_id": s.article_id, "source_id": s.source_id, "language": s.language,
             "unsegmented": s.unsegmented, "flagged_dimensions": flagged,
             "pathology_furniture_repetition": bool(pathology),
-        })
-    return records
+        }
 
 
 # --------------------------------------------------------------------------- #
@@ -600,7 +791,7 @@ def flag_outliers(
 # --------------------------------------------------------------------------- #
 
 def select_random_per_source(
-    source_to_articles: dict[int, list[int]], *, seed: int = DEFAULT_SEED,
+    source_to_articles: Mapping[int, Sequence[int]], *, seed: int = DEFAULT_SEED,
 ) -> tuple[dict[int, int], int]:
     """ONE FIXED-SEED random article per source — the unbiased CONTROL (NOT median: median avoids
     the weird ones, which is the opposite of what we want). Skips 0-article sources and counts
@@ -638,8 +829,37 @@ def select_keyword_outliers(
     return chosen
 
 
+class _OutlierPicks:
+    """:func:`select_keyword_outliers` fed one record at a time: the same ids, without the list of records.
+
+    Each (source, dimension) bucket keeps only what can still be chosen. The order is the function's own,
+    furthest from the median first and the lower article id on a tie, which is a total order, so cutting a
+    bucket back to its first ``cap`` entries as it grows never drops one the full sort would have kept."""
+
+    def __init__(self, cap: int = OUTLIER_CAP_PER_DIM_PER_SOURCE) -> None:
+        self._cap = cap
+        self._buckets: dict[tuple[int | None, str], list[tuple[float, int]]] = {}
+
+    def add(self, rec: dict) -> None:
+        for f in rec["flagged_dimensions"]:
+            mad = f["baseline"]["mad"] or 0.0
+            med = f["baseline"]["median"] or 0.0
+            dist = abs(f["value"] - med) / mad if mad > 0 else abs(f["value"] - med)
+            items = self._buckets.setdefault((rec["source_id"], f["dimension"]), [])
+            items.append((-dist, rec["article_id"]))
+            if len(items) > self._cap:
+                items.sort()
+                del items[self._cap:]
+
+    def chosen(self) -> set[int]:
+        chosen: set[int] = set()
+        for items in self._buckets.values():
+            chosen.update(aid for _neg, aid in sorted(items)[: self._cap])
+        return chosen
+
+
 def select_source_fingerprint(
-    flagged_source_ids: set[int], source_to_articles: dict[int, list[int]], *,
+    flagged_source_ids: set[int], source_to_articles: Mapping[int, Sequence[int]], *,
     cap: int = FINGERPRINT_CAP_PER_SOURCE, seed: int = DEFAULT_SEED,
 ) -> set[int]:
     """Articles from Layer-C-flagged sources (``cap`` per source, fixed-seed sample for
@@ -765,6 +985,7 @@ def link_dense_article_ids(
 
 def select_cheap_signals(
     session: Session, audited_ids: set[int], *, cap_per_source: int = CHEAP_SIGNAL_CAP_PER_SOURCE,
+    check: Callable[[], None] | None = None,
 ) -> set[int]:
     """Articles picked by the METADATA-ONLY signals, promoted to a first-class selector.
 
@@ -786,30 +1007,48 @@ def select_cheap_signals(
 
     Thresholds mirror ``_pre_label`` exactly so the selector and the label can never disagree.
     Capped per source so one link-heavy source cannot flood the sample.
-    """
-    counts: dict[int, int] = {}
-    for aid, cnt in (
-        session.query(ArticleLink.article_id, func.count())
-        .filter(ArticleLink.link_type == "external")
-        .group_by(ArticleLink.article_id)
-    ):
-        counts[int(aid)] = int(cnt)
 
+    ``check`` is called once per page of articles and stops the pass by raising (row 786).
+    """
+    # Row 786: the articles are read a page at a time and the external-link counts for those rows only
+    # (the index on ``article_links.article_id``). Before, one statement counted the links of every
+    # article into a dict (and SQLite grouped them in an in-memory temporary b-tree), and the article
+    # rows were all fetched before the first was looked at. The ids chosen are the same: the ``cap``
+    # lowest ids of each source that carry a signal, whatever order the rows come in.
     per_source: dict[int, list[int]] = {}
-    for aid, wc, sid, quarantined, lang, deduced in session.query(
+    art_q = session.query(
         Article.id, Article.word_count, Article.source_id, Article.quarantined, Article.language,
         Article.detected_language,
-    ).filter(Article.quarantined.isnot(True)):
-        if quarantined or sid is None or int(sid) not in audited_ids:
+    ).filter(Article.quarantined.isnot(True))
+    for page in _pages(art_q, key=Article.id):
+        if check is not None:
+            check()
+        page = [
+            r for r in page
+            if not r[3] and r[2] is not None and int(r[2]) in audited_ids
+            and _word_signals_apply(_cohort_lang(r[4], r[5]))  # else the label would not fire, so no pick
+        ]
+        if not page:
             continue
-        if not _word_signals_apply(_cohort_lang(lang, deduced)):  # the label would not fire, so no pick
-            continue
-        wc_i = int(wc) if wc is not None else None
-        links = counts.get(int(aid), 0)
-        short = wc_i is not None and wc_i < _VERY_SHORT_WORDS
-        dense = wc_i is not None and wc_i > 0 and (links / wc_i) >= _HIGH_LINK_DENSITY
-        if short or dense:
-            per_source.setdefault(int(sid), []).append(int(aid))
+        counts: dict[int, int] = {}
+        for aid, cnt in (
+            session.query(ArticleLink.article_id, func.count())
+            .filter(ArticleLink.link_type == "external")
+            .filter(ArticleLink.article_id.in_([int(r[0]) for r in page]))
+            .group_by(ArticleLink.article_id)
+        ):
+            counts[int(aid)] = int(cnt)
+        for aid, wc, sid, _quarantined, _lang, _deduced in page:
+            wc_i = int(wc) if wc is not None else None
+            links = counts.get(int(aid), 0)
+            short = wc_i is not None and wc_i < _VERY_SHORT_WORDS
+            dense = wc_i is not None and wc_i > 0 and (links / wc_i) >= _HIGH_LINK_DENSITY
+            if short or dense:
+                ids = per_source.setdefault(int(sid), [])
+                ids.append(int(aid))
+                if len(ids) > cap_per_source:
+                    ids.sort()
+                    del ids[cap_per_source:]
 
     chosen: set[int] = set()
     for sid in sorted(per_source):
@@ -818,7 +1057,7 @@ def select_cheap_signals(
 
 
 def selector_enrichment(
-    sample_records: Sequence[dict], control: str = "random_per_source",
+    sample_records: Iterable[dict], control: str = "random_per_source",
 ) -> dict[str, dict]:
     """Each selector's own hit-rate against the unbiased control, computed from the export
     the selectors produced.
@@ -931,54 +1170,70 @@ def build_sample_records(
     text_head. NEWSLETTER GUARDRAIL: for a private .eml/mailbox source the body is gated behind
     ``include_newsletter_text`` (default off → counts+metadata only, no body leaves); web + wiki
     export normally. Article.content is decrypted ONLY here, only for these ≤N sampled ids."""
-    if not sample_methods:
-        return []
+    return list(iter_sample_records(
+        session, sample_methods, newsletter_source_ids,
+        include_newsletter_text=include_newsletter_text, max_chars=max_chars,
+    ))
+
+
+# Sampled articles loaded per statement. An article row carries its whole body (and the compressed copy when
+# there is one), so this is how many bodies are held at once: before row 786 it was the whole sample.
+_SAMPLE_BODIES_PER_READ = 50
+
+
+def iter_sample_records(
+    session: Session, sample_methods: dict[int, list[str]], newsletter_source_ids: set[int], *,
+    include_newsletter_text: bool, max_chars: int = TEXT_HEAD_CHARS,
+    check: Callable[[], None] | None = None,
+) -> Iterator[dict]:
+    """:func:`build_sample_records`, one record at a time, in the same order (ascending article id).
+
+    Row 786: the list form loaded EVERY sampled article as an ORM row, whole body included, into one list
+    before making the first record (a few thousand bodies on a field store, to keep 1,500 characters of
+    each), and returned every record with its text head. Here ``_SAMPLE_BODIES_PER_READ`` articles are
+    loaded at a time and let go. ``check`` is called once per read and stops the pass by raising."""
     ids = sorted(sample_methods)
-    # external outbound-link counts (count-only, no content) for the sample. Chunk the IN(...) so a
-    # very large sample can never exceed SQLite's variable limit.
-    link_counts: dict[int, int] = {}
-    for chunk in _chunks(ids):
+    for chunk in _chunks(ids, _SAMPLE_BODIES_PER_READ):
+        if check is not None:
+            check()
+        # external outbound-link counts (count-only, no content) for these articles
+        link_counts: dict[int, int] = {}
         for aid, cnt in (
             session.query(ArticleLink.article_id, func.count())
             .filter(ArticleLink.article_id.in_(chunk), ArticleLink.link_type == "external")
             .group_by(ArticleLink.article_id)
         ):
             link_counts[int(aid)] = int(cnt)
-
-    records: list[dict] = []
-    arts: list[Article] = []
-    for chunk in _chunks(ids):
-        arts.extend(session.query(Article).filter(Article.id.in_(chunk)).order_by(Article.id))
-    for art in arts:
-        # PER-ARTICLE, not per-source, since the write-path auto-attach (Q1151): a newsletter
-        # filed under its publisher's own source is still a private .eml body, and a
-        # source-only test would have exported exactly the bodies this gate exists to hold
-        # back. `newsletter_attached_via` is written by nothing else in the tree.
-        is_newsletter = (
-            art.source_id in newsletter_source_ids or bool(art.newsletter_attached_via)
-        )
-        gated = is_newsletter and not include_newsletter_text
-        text_head = None if gated else (art.get_content() or "")[:max_chars]
-        ext_links = link_counts.get(int(art.id), 0)
-        records.append({
-            "article_id": int(art.id),
-            "source_id": int(art.source_id) if art.source_id is not None else None,
-            "url": art.url,
-            "title": art.title,
-            "word_count": int(art.word_count) if art.word_count is not None else None,
-            "language": _base_lang(_cohort_lang(art.language, art.detected_language)),
-            # True when no page or source stated it and the offline detector deduced it (field report
-            # 2026-11-14 row 66): the deduced language is never written over the stated one.
-            "language_deduced": not (art.language or "").strip() and bool((art.detected_language or "").strip()),
-            "external_link_count": ext_links,
-            "selection_method": sorted(sample_methods[int(art.id)]),
-            "is_newsletter": is_newsletter,
-            "text_head_gated": gated,
-            "pre_label": _pre_label(text_head, word_count=art.word_count, external_links=ext_links,
-                                    language=_cohort_lang(art.language, art.detected_language)),
-            "text_head": text_head,
-        })
-    return records
+        for art in session.query(Article).filter(Article.id.in_(chunk)).order_by(Article.id):
+            # PER-ARTICLE, not per-source, since the write-path auto-attach (Q1151): a newsletter
+            # filed under its publisher's own source is still a private .eml body, and a
+            # source-only test would have exported exactly the bodies this gate exists to hold
+            # back. `newsletter_attached_via` is written by nothing else in the tree.
+            is_newsletter = (
+                art.source_id in newsletter_source_ids or bool(art.newsletter_attached_via)
+            )
+            gated = is_newsletter and not include_newsletter_text
+            text_head = None if gated else (art.get_content() or "")[:max_chars]
+            ext_links = link_counts.get(int(art.id), 0)
+            yield {
+                "article_id": int(art.id),
+                "source_id": int(art.source_id) if art.source_id is not None else None,
+                "url": art.url,
+                "title": art.title,
+                "word_count": int(art.word_count) if art.word_count is not None else None,
+                "language": _base_lang(_cohort_lang(art.language, art.detected_language)),
+                # True when no page or source stated it and the offline detector deduced it (field report
+                # 2026-11-14 row 66): the deduced language is never written over the stated one.
+                "language_deduced": not (art.language or "").strip() and bool((art.detected_language or "").strip()),
+                "external_link_count": ext_links,
+                "selection_method": sorted(sample_methods[int(art.id)]),
+                "is_newsletter": is_newsletter,
+                "text_head_gated": gated,
+                "pre_label": _pre_label(text_head, word_count=art.word_count, external_links=ext_links,
+                                        language=_cohort_lang(art.language, art.detected_language)),
+                "text_head": text_head,
+            }
+        # The session keeps a loaded row only while something else holds it; nothing does past this point.
 
 
 # --------------------------------------------------------------------------- #
@@ -1177,22 +1432,326 @@ def _readme() -> bytes:
     ).encode()
 
 
+#: The bundle's members, in the order :func:`build_quality_report_files` lists them.
+REPORT_MEMBERS = (
+    "manifest.json", "per_language_health.json", "per_source_keywords.jsonl",
+    "per_source_summary.jsonl", "keyword_outliers.jsonl", "sample_articles.jsonl", "README.md",
+)
+
+#: The order the members are WRITTEN in, which is the order of the streamed zip: each as soon as it
+#: can be made, the manifest last, because it carries the totals of everything before it and, when the
+#: export stops early, says what is missing. Nothing reads the zip by position (the Field data button
+#: saves it whole; no script under ``scripts/`` opens it), and a zip is read by member name.
+ZIP_MEMBER_ORDER = (
+    "keyword_outliers.jsonl", "sample_articles.jsonl", "per_source_keywords.jsonl",
+    "per_source_summary.jsonl", "per_language_health.json", "README.md", "manifest.json",
+)
+
+# Records written between two calls of the memory check in the writing loops (the scans call it once
+# per read of rows). The check re-reads available memory at most four times a second whatever this is.
+_CHECK_EVERY = 2_000
+
+#: The zip's archive comment when the export STOPPED before the end (memory or an error): the last bytes of
+#: the file, not compressed, so a reader of the file's tail can tell a stopped bundle from a whole one (whose
+#: comment is empty) without unpacking it. The Field data button reads it. The manifest says the rest.
+ZIP_STOPPED_COMMENT = b"oo-stopped"
+
+_LOG = logging.getLogger(__name__)
+
+
+class ExportAbandoned(Exception):
+    """Raised by the caller's ``check`` when nobody is reading the export any more: the work ends at once
+    and nothing is finished or written for it (it is never turned into a stopped manifest)."""
+
+
+#: Bytes of finished zip output held before they are handed to the caller of
+#: :func:`iter_quality_report_zip` (the last piece is whatever is left).
+ZIP_PIECE_BYTES = 64 * 1024
+
+
+class _Outbox:
+    """What the zip writer writes into: a write-only, NOT seekable holder of the bytes not yet handed
+    on. ``zipfile`` writes a stream to such an object (sizes after each member, in a data descriptor),
+    so no part of the archive is ever gone back to, and :meth:`take` empties it."""
+
+    def __init__(self) -> None:
+        self._pieces: list[bytes] = []
+        self.size = 0
+
+    def write(self, data: bytes, /) -> int:
+        piece = bytes(data)
+        self._pieces.append(piece)
+        self.size += len(piece)
+        return len(piece)
+
+    def flush(self) -> None:
+        return None
+
+    def close(self) -> None:  # the writer's protocol asks for it; zipfile does not close a file it was handed
+        return None
+
+    def take(self) -> bytes:
+        out = b"".join(self._pieces)
+        self._pieces.clear()
+        self.size = 0
+        return out
+
+
+class _Parts:
+    """Where the bundle's members are written as they are produced (row 786): straight into the zip
+    being streamed (``archive``), or, with no archive, into memory (the bytes-returning form the tests
+    read). Nothing is written to a drive in either form.
+
+    One member is open at a time (a zip stream has one place to write). ``done`` lists the members
+    closed whole, in the order written; ``cut_short`` the one that was open when the export stopped:
+    in a stream its first bytes have already left, so it cannot be taken back, and it is closed where
+    it stands (after a whole line: every write is one line) and NAMED."""
+
+    def __init__(self, archive: zipfile.ZipFile | None) -> None:
+        self._archive = archive
+        self._name: str | None = None
+        self._handle: IO[bytes] | None = None
+        self.done: list[str] = []
+        self.cut_short: list[str] = []
+        self.held: dict[str, bytes] = {}
+
+    def open(self, name: str) -> IO[bytes]:
+        if self._handle is not None:
+            raise RuntimeError(f"{self._name} is still open")
+        self._name = name
+        self._handle = io.BytesIO() if self._archive is None else self._archive.open(name, "w")
+        return self._handle
+
+    def _shut(self) -> str:
+        handle, name = self._handle, self._name
+        if handle is None or name is None:
+            raise RuntimeError("no member is open")
+        if isinstance(handle, io.BytesIO):
+            self.held[name] = handle.getvalue()
+        self._handle = self._name = None
+        handle.close()
+        return name
+
+    def close(self, name: str) -> None:
+        if name != self._name:
+            raise RuntimeError(f"{name} is not the open member")
+        self.done.append(self._shut())
+
+    def put(self, name: str, data: bytes) -> None:
+        self.open(name).write(data)
+        self.close(name)
+
+    def cut_unfinished(self) -> None:
+        if self._handle is not None:
+            self.cut_short.append(self._shut())
+
+    @property
+    def writing(self) -> str | None:
+        return self._name
+
+    def mark_stopped(self) -> None:
+        if self._archive is not None:
+            self._archive.comment = ZIP_STOPPED_COMMENT
+
+
+def iter_quality_report_zip(
+    session: Session, *, generated_at: str, seed: int = DEFAULT_SEED,
+    include_newsletter_text: bool = False, floor: int = COHORT_FLOOR,
+    check: Callable[[], None] | None = None, piece_bytes: int | None = None,
+) -> Iterator[bytes]:
+    """The bundle of :func:`build_quality_report_files` as the bytes of ONE zip, in pieces, as it is
+    made (row 786). Nothing the export reads from the corpus is written to a drive, on any store: the
+    article text heads and the keyword data go from the rows to the compressor to the caller, and what
+    is held is the flat arrays, the tallies and at most about ``piece_bytes`` (``ZIP_PIECE_BYTES``) of finished output.
+
+    ``check`` is the caller's check, called between the parts of the work and once per read of rows
+    and every ``_CHECK_EVERY`` records written. When it raises ``MemoryShort``, or when ANY other
+    ``Exception`` is raised by the work (a failed read, a member over the writer's limit), the export
+    STOPS BUT THE ZIP IS FINISHED: the member being written is closed where it stands, ``README.md``
+    and ``manifest.json`` are written, the manifest with a ``stopped`` block in place of the corpus
+    figures (``reason``: ``memory`` or ``error``; ``detail``: the memory stop's own sentence with its
+    numbers, or the error's CLASS, its words and traceback going to this machine's log only; the part of
+    the work it was in; the members complete, cut short and absent), and the archive comment is
+    ``ZIP_STOPPED_COMMENT``. So the archive opens and says what it is.
+
+    WHY AN ERROR IS FINISHED AND NOT RAISED: the status line and headers have left when the first piece
+    does, and behind this app's middleware an exception raised after that reaches the reader as a
+    response that ends normally: a clean 200 and a zip with no directory, saved as if whole. Only two
+    things still raise from here: ``ExportAbandoned`` (the check's word for "nobody is reading"), and a
+    failure of the finishing itself (then the bytes handed on have no end-of-archive record, which is
+    what the Field data button checks before it saves).
+
+    READS: every scan of the article table by id is a page of rows per statement and no statement
+    stays open between two pieces, so no read mark is held across the export (one statement, the
+    article ids per source over an index, is read as a stream from start to end: seconds, not the
+    export's minutes). The cost is the one ``keyset_scan`` states: the passes are separate reads, so
+    an article added, removed or quarantined while the export runs can be counted by one pass and not
+    by another. The figures are those of a corpus in use, not of one instant. Closing this generator
+    early (the caller went away) stops the reads at the piece it had reached.
+
+    A member is limited to zipfile's 2 GiB for a stream of unknown length (``force_zip64`` is not
+    set, for the unpackers that cannot read it): the largest, the outlier records, is about 185 bytes
+    an article, so that is a corpus of some ten million articles; past it the writer refuses the member
+    and the export ends as an error stop, that member absent.
+
+    NOT BOUNDED HERE: how many exports run at once. Each holds what is described above, and nothing
+    stops two presses or two tabs from running two (as before row 786)."""
+    limit = ZIP_PIECE_BYTES if piece_bytes is None else piece_bytes
+    out = _Outbox()
+    archive = zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED, compresslevel=9)
+    parts = _Parts(archive)
+    finished = False
+    try:
+        for _written in _write_report(
+            session, parts, generated_at=generated_at, seed=seed,
+            include_newsletter_text=include_newsletter_text, floor=floor, check=check, finish_on_error=True,
+        ):
+            if out.size >= limit:
+                yield out.take()
+        archive.close()
+        finished = True
+        yield out.take()
+    finally:
+        if not finished:  # left early: end the writer without leaving a member open behind it
+            try:
+                parts.cut_unfinished()
+                archive.close()
+            except Exception:  # noqa: BLE001 - nothing is read from an abandoned archive
+                pass
+            out.take()
+
+
 def build_quality_report_files(
     session: Session, *, generated_at: str, seed: int = DEFAULT_SEED,
     include_newsletter_text: bool = False, floor: int = COHORT_FLOOR,
 ) -> dict[str, bytes]:
     """Assemble the whole bundle → ``{filename: bytes}``. Pure of wall-clock (``generated_at`` is
-    injected). Read-only, count-only over the corpus, content decrypted only for the sample."""
+    injected). Read-only, count-only over the corpus, content decrypted only for the sample.
+
+    The bytes-in-memory form, for a caller that wants the members in hand (the tests). The export
+    route uses :func:`iter_quality_report_zip`: the same members from the same code, as a zip stream."""
+    parts = _Parts(None)
+    for _written in _write_report(
+        session, parts, generated_at=generated_at, seed=seed,
+        include_newsletter_text=include_newsletter_text, floor=floor, check=None,
+    ):
+        pass
+    return {name: parts.held[name] for name in REPORT_MEMBERS if name in parts.done}
+
+
+def _write_report(
+    session: Session, parts: _Parts, *, generated_at: str, seed: int, include_newsletter_text: bool,
+    floor: int, check: Callable[[], None] | None, finish_on_error: bool = False,
+) -> Iterator[None]:
+    """Write the members into ``parts``, yielding after each write so the caller can hand on what is
+    ready. A memory stop ends it with the stopped manifest; with ``finish_on_error`` so does any other
+    ``Exception`` except :class:`ExportAbandoned` (see :func:`iter_quality_report_zip`)."""
+    from src.database.maintenance import MemoryShort
+
+    stage = ["sources"]
+    try:
+        yield from _write_report_members(
+            session, parts, stage, generated_at=generated_at, seed=seed,
+            include_newsletter_text=include_newsletter_text, floor=floor, check=check,
+        )
+    except ExportAbandoned:
+        raise
+    except MemoryShort as exc:
+        from src.monitoring.secret_scrub import record_text
+
+        # the memory stop's own sentence, with the reading and the floor it was judged against
+        _write_stopped(parts, generated_at, "memory", stage[0], record_text(exc))
+        yield
+    except Exception as exc:
+        if not finish_on_error or "manifest.json" in parts.done or parts.writing == "manifest.json":
+            raise  # nothing truthful can be added once the manifest itself has been begun
+        from src.monitoring.secret_scrub import log_failure
+
+        log_failure(_LOG, f"source-quality export stopped by an error during {stage[0]}", exc)
+        # The CLASS only: an exception's words can quote a row or a path, and this file is sent away. The
+        # words, scrubbed, and the traceback are in this machine's log (the line above).
+        _write_stopped(parts, generated_at, "error", stage[0], type(exc).__qualname__)
+        yield
+
+
+def _write_stopped(parts: _Parts, generated_at: str, reason: str, during: str, detail: str) -> None:
+    """End a stopped export so that what was sent is a zip that opens and says what it is: close the
+    member being written where it stands, mark the archive (``ZIP_STOPPED_COMMENT``), write the README
+    if it is not there, and the manifest, last, with the ``stopped`` block in place of the figures."""
+    with contextlib.suppress(Exception):  # a member that cannot be closed is not in the archive's list: it reads as absent
+        parts.cut_unfinished()
+    parts.mark_stopped()
+    data_members = [n for n in ZIP_MEMBER_ORDER if n not in ("manifest.json", "README.md")]
+    stopped = {
+        "reason": reason,
+        "during": during,
+        "detail": detail,
+        "members_complete": [n for n in data_members if n in parts.done],
+        # written up to the stop and closed there, after a whole line: present, and NOT the whole member
+        "members_incomplete": list(parts.cut_short),
+        "members_absent": [n for n in data_members if n not in parts.done and n not in parts.cut_short],
+    }
+    if "README.md" not in parts.done:
+        parts.put("README.md", _readme())
+    parts.put("manifest.json", _json({
+        "schema": SCHEMA,
+        "generated_at": generated_at,
+        "temporary": True,
+        "provenance": "deduced · not a verdict · propose, never auto-apply · EXPORT-ONLY, no writes",
+        "stopped": stopped,
+    }))
+
+
+def _write_report_members(
+    session: Session, parts: _Parts, stage: list[str], *, generated_at: str, seed: int,
+    include_newsletter_text: bool, floor: int, check: Callable[[], None] | None,
+) -> Iterator[None]:
+    """The export's work, as a generator that yields after each write into a member (the caller hands on
+    what is ready; nothing is yielded during the scans, which write nothing). WHAT IT HOLDS (row 786), for
+    the whole export: per ARTICLE, 60 bytes of flat arrays for the ratios and 8 for its id (the exact
+    percentiles and the seeded picks need them); per SOURCE WITH ARTICLES, its twelve fingerprint terms,
+    its tallies and the bookkeeping of its sampled articles (about 20 KB); per source row, an id and
+    the outlet map's entry. FOR A TIME, on top: the four ratios of every article as doubles while the
+    baselines are made (32 bytes an article), and the sort of one metric of one cohort (about 80 bytes
+    a value: some 30 MB for a cohort of 364,000 articles); see ``_StatColumns``. No result set, no list
+    of records and no member is held: rows are read a page at a time, every record goes to the
+    compressor as it is made, and nothing is written to a drive.
+
+    MEASURED on synthetic plaintext stores (90 articles a source, bodies of about 3 KB, memory mapping off,
+    a 16 MiB page cache), the whole route with its response consumed piece by piece, memory above the
+    process's own before it: 46 MB at 20,000 articles, 52 MB at 60,000 and 85 MB at 200,000 (before:
+    90, 234 and 688 MB), so about 0.2 KB per added article where it was 3.4 to 3.6 KB; Python allocations alone
+    (tracemalloc) 26 MB and 30 MB at 20,000 and 60,000 (before: 66 MB and 181 MB). NOT measured: an encrypted store, a field store (real bodies and
+    keyword counts), or a machine that is short of memory. The memory stop is what answers for those."""
+
+    def at(name: str) -> None:
+        stage[0] = name
+        if check is not None:
+            check()
+
+    def tick() -> None:
+        if check is not None:
+            check()
+
+    at("sources")
     # source metadata (count-only) + newsletter ids
-    sources = {int(s.id): s for s in session.query(Source)}
+    # F4 (2026-08-03): the audit's scope, resolved once and applied to EVERY collector below,
+    # so the exemption and the quarantine filter cannot drift between layers.
+    # Three columns a page at a time (row 786): on a field store nine source rows in ten hold no article,
+    # and loading every row as an ORM object, twice, held them all. In id order, which is the order the
+    # whole-row read gave, so the classes are counted in the order they were.
+    audited_ids: set[int] = set()
+    excluded_by_class: dict[str, int] = {}
+    for page in _pages(session.query(Source.id, Source.domain, Source.source_type), key=Source.id):
+        got, excluded = audited_source_ids({int(r[0]): r for r in page})
+        audited_ids |= got
+        for cls, n in excluded.items():
+            excluded_by_class[cls] = excluded_by_class.get(cls, 0) + n
     newsletter_ids = {
         int(sid) for (sid,) in session.query(Source.id).filter(
             Source.domain.in_(NEWSLETTER_SOURCE_DOMAINS)
         )
     }
-    # F4 (2026-08-03): the audit's scope, resolved once and applied to EVERY collector below,
-    # so the exemption and the quarantine filter cannot drift between layers.
-    audited_ids, excluded_by_class = audited_source_ids(sources)
 
     # article ids per source (count-only group-by, no content). Quarantined articles are
     # excluded for the same reason as in collect_article_stats: an article the article gate
@@ -1203,54 +1762,124 @@ def build_quality_report_files(
     # sample is how an analyst sees what each channel actually looks like, and the random
     # control is only a control if it can reach everything. What changes is that these
     # sources are no longer JUDGED by ratios built for journalism.
-    source_to_articles: dict[int, list[int]] = {}
+    #
+    # The ids are 8-byte integers in an array per source, in the order the statement gives them
+    # (row 786: a list held 36 bytes an id, and the rows were all fetched before the first was read).
+    # The SAME statement, streamed: its order is the planner's (an index covers these three columns) and
+    # the seeded fingerprint sample of a source over the cap depends on it.
+    source_to_articles: dict[int, array[int]] = {}
     quarantined_excluded = 0
-    for aid, sid, quarantined in session.query(
-        Article.id, Article.source_id, Article.quarantined
-    ):
-        if quarantined:
-            quarantined_excluded += 1
-            continue
-        if sid is not None:
-            source_to_articles.setdefault(int(sid), []).append(int(aid))
+    for page in _pages(session.query(Article.id, Article.source_id, Article.quarantined)):
+        tick()
+        for aid, sid, quarantined in page:
+            if quarantined:
+                quarantined_excluded += 1
+                continue
+            if sid is not None:
+                source_to_articles.setdefault(int(sid), array("q")).append(int(aid))
     audited_to_articles = {
         sid: ids for sid, ids in source_to_articles.items() if sid in audited_ids
     }
 
     # Layer A — the ratio cohorts, over audited sources only.
-    stats = collect_article_stats(session, audited_ids=audited_ids)
+    #
+    # Per-source and per-language tallies are taken while the pass runs -- no extra query, no decrypt.
+    # `src_listing` uses classify_index_page, which reports only shapes classify_non_article
+    # already recognises, so it can never widen what this project treats as a non-article.
+    at("article_stats")
+    stats = _StatColumns()
+    src_indexed: dict[int, int] = {}
+    src_listing: dict[int, int] = {}
+    lang_n: dict[str, int] = {}
+    lang_indexed: dict[str, int] = {}
+    n_indexed = n_listing = 0
+    for st in iter_article_stats(session, audited_ids=audited_ids, check=check):
+        stats.append(st)
+        indexed = st.total_mentions > 0
+        listing = bool(st.url and _classify_index_page(st.url) is not None)
+        lang_n[st.language] = lang_n.get(st.language, 0) + 1
+        if indexed:
+            n_indexed += 1
+            lang_indexed[st.language] = lang_indexed.get(st.language, 0) + 1
+        if listing:
+            n_listing += 1
+        if st.source_id is None:
+            continue
+        if indexed:
+            src_indexed[st.source_id] = src_indexed.get(st.source_id, 0) + 1
+        if listing:
+            src_listing[st.source_id] = src_listing.get(st.source_id, 0) + 1
+    tick()
     baselines = build_baselines(stats, floor=floor)
-    outliers = flag_outliers(stats, baselines, floor=floor)
-    stats_by_source: dict[int, list[ArticleStat]] = {}
-    for s in stats:
-        if s.source_id is not None:
-            stats_by_source.setdefault(s.source_id, []).append(s)
+
+    # One record per flagged article, written as it is made. What the rest of the report reads from
+    # the records is tallied here: per source the count and the flagged dimensions (in first-seen
+    # order, which decides `dominant_outlier_kind` on a tie), the pathology counts, the flagged count
+    # per language, and the selector's picks.
+    at("keyword_outliers")
+    picks = _OutlierPicks()
+    outlier_count: dict[int | None, int] = {}
+    outlier_dims: dict[int | None, dict[str, int]] = {}
+    pathology_by_source: dict[int, int] = {}
+    lang_flagged: dict[str, int] = {}
+    n_outliers = n_pathological = 0
+    member = parts.open("keyword_outliers.jsonl")
+    for rec in iter_outliers(stats, baselines, floor=floor):
+        member.write(json.dumps(rec, ensure_ascii=False).encode("utf-8") + b"\n")
+        yield
+        n_outliers += 1
+        if n_outliers % _CHECK_EVERY == 0:
+            tick()
+        sid_ = rec["source_id"]
+        outlier_count[sid_] = outlier_count.get(sid_, 0) + 1
+        dims = outlier_dims.setdefault(sid_, {})
+        for f in rec["flagged_dimensions"]:
+            dims[f["dimension"]] = dims.get(f["dimension"], 0) + 1
+        if rec["pathology_furniture_repetition"]:
+            n_pathological += 1
+            if sid_ is not None:
+                pathology_by_source[int(sid_)] = pathology_by_source.get(int(sid_), 0) + 1
+        lang_flagged[rec["language"]] = lang_flagged.get(rec["language"], 0) + 1
+        picks.add(rec)
+    parts.close("keyword_outliers.jsonl")
+    yield
 
     # Layer C — per-source top-12 fingerprints (corpus_keywords, count-only), furniture detection.
     # The IN(...) is bounded by a seeded per-source sample (a top-12 furniture fingerprint is stable
     # over FINGERPRINT_SAMPLE_CAP articles) so a source with tens of thousands of articles can't blow
     # SQLite's variable limit; whether a source was sampled is disclosed per source.
+    at("source_fingerprints")
     per_source_top: dict[int, list[str]] = {}
-    per_source_top_full: dict[int, list[dict]] = {}
+    # (term, normalized, articles, mentions) per fingerprint term: the four fields the member prints
+    per_source_top_full: dict[int, list[tuple[Any, Any, Any, Any]]] = {}
     fingerprint_sampled: dict[int, bool] = {}
     # Audited sources only: a hazard feed's top keywords are legitimately "earthquake,
     # magnitude, region" every time, so letting it into the cross-source DF would teach the
     # furniture detector that real vocabulary is furniture.
     for sid, ids in audited_to_articles.items():
+        tick()
         if len(ids) > FINGERPRINT_SAMPLE_CAP:
-            fp_ids = sorted(random.Random(seed + sid).sample(ids, FINGERPRINT_SAMPLE_CAP))
+            fp_ids = sorted(random.Random(seed + sid).sample(list(ids), FINGERPRINT_SAMPLE_CAP))
             fingerprint_sampled[sid] = True
         else:
-            fp_ids = ids
+            fp_ids = list(ids)
             fingerprint_sampled[sid] = False
         ck = q.corpus_keywords(session, article_ids=fp_ids, limit=TOP_KEYWORDS)
         terms = ck.get("terms", [])
         per_source_top[sid] = [t["normalized"] for t in terms]
-        per_source_top_full[sid] = terms
-    # ``corpus_keywords`` hands the session's connection back between slices, which expires every entity this
-    # session had loaded: the report below reads the sources' fields, one refresh SELECT each and a raise if one
-    # was deleted meanwhile. They are loaded AGAIN here, once; a source deleted since reads as unknown (``src is None``).
-    sources = {int(s.id): s for s in session.query(Source)}
+        per_source_top_full[sid] = [(t["term"], t["normalized"], t["articles"], t["mentions"]) for t in terms]
+    # ``corpus_keywords`` hands the session's connection back between slices, so the sources' fields the
+    # report prints are read here, after it, once: the ten columns it prints, for the sources that hold an
+    # article (row 786: every source row was loaded whole). A source deleted since reads as unknown
+    # (``src is None``). The corpus total counts every source row, as it did.
+    n_sources = int(session.query(func.count(Source.id)).scalar() or 0)
+    sources: dict[int, Any] = {}
+    for chunk in _chunks(sorted(source_to_articles)):
+        for row in session.query(
+            Source.id, Source.domain, Source.feed_key, Source.source_type, Source.country, Source.language,
+            Source.enabled, Source.status, Source.qualified_at, Source.qualification_criteria_version,
+        ).filter(Source.id.in_(chunk)):
+            sources[int(row.id)] = row
     # The cross-source document frequency and the cut that goes with it count OUTLETS: two feeds of one site are one
     # voice (R146), and a per-feed count made one publisher's template read as furniture across "unrelated sources".
     outlet_of = OutletMap(session).key
@@ -1262,32 +1891,44 @@ def build_quality_report_files(
     flagged_sources, furniture_shares = flag_furniture_sources(
         per_source_top, cross_df, n_sources=n_audited_outlets
     )
-    src_metric_dists = source_metric_distributions(stats_by_source)
 
     # Layer B — the three selectors + the union + the text sample
+    at("sample")
     random_pick, skipped = select_random_per_source(source_to_articles, seed=seed)
-    outlier_ids = select_keyword_outliers(outliers)
+    outlier_ids = picks.chosen()
     # `flagged_sources` is now always empty (the DF source flag is retired, F2), so this
     # contributes nothing. It is kept rather than deleted so the retirement is visible in the
     # sample's own vocabulary: `source_fingerprint` appearing with n=0 in the enrichment table
     # is the honest record of a selector that never selected.
     fingerprint_ids = select_source_fingerprint(flagged_sources, source_to_articles, seed=seed)
-    cheap_ids = select_cheap_signals(session, audited_ids)
+    cheap_ids = select_cheap_signals(session, audited_ids, check=check)
     sample_methods = build_sample_union(random_pick, outlier_ids, fingerprint_ids, cheap_ids)
-    sample_records = build_sample_records(
-        session, sample_methods, newsletter_ids, include_newsletter_text=include_newsletter_text
-    )
+    # Each record goes to the member as it is made; what the summary and the enrichment table read
+    # of it (ids, selectors, whether it carried a pre-label) is kept, the text head is not.
+    sampled_by_source: dict[int, list[tuple[int, list[str]]]] = {}
+    sample_marks: list[tuple[list[str], bool]] = []
+    member = parts.open("sample_articles.jsonl")
+    for rec in iter_sample_records(
+        session, sample_methods, newsletter_ids, include_newsletter_text=include_newsletter_text, check=check,
+    ):
+        member.write(json.dumps(rec, ensure_ascii=False).encode("utf-8") + b"\n")
+        yield
+        sample_marks.append((rec["selection_method"], bool(rec["pre_label"])))
+        if rec["source_id"] is not None:
+            sampled_by_source.setdefault(rec["source_id"], []).append((rec["article_id"], rec["selection_method"]))
+    parts.close("sample_articles.jsonl")
+    yield
 
     # --- assemble the files ---
-    outliers_by_source: dict[int | None, list[dict]] = {}
-    for rec in outliers:
-        outliers_by_source.setdefault(rec["source_id"], []).append(rec)
-
-    n_pathological = sum(1 for r in outliers if r["pathology_furniture_repetition"])
+    at("per_source")
     observed = build_observed(
         cross_df=cross_df,
         furniture_ubiquity_cut=furniture_ubiquity_cut,
-        outliers=outliers,
+        # the pathological records only, as the two fields the rate reads (it counts them per source)
+        outliers=[
+            {"pathology_furniture_repetition": True, "source_id": sid}
+            for sid, n in pathology_by_source.items() for _ in range(n)
+        ],
         # The rate distribution is over AUDITED sources: an exempt source's 0.0 would pad the
         # distribution with sources that were never eligible to score anything else.
         source_to_articles=audited_to_articles,
@@ -1295,59 +1936,54 @@ def build_quality_report_files(
         unit="outlets",
     )
 
-    # Per-source tallies over the stats pass that ALREADY ran -- no extra query, no decrypt.
-    # `src_listing` uses classify_index_page, which reports only shapes classify_non_article
-    # already recognises, so it can never widen what this project treats as a non-article.
-
-    src_indexed: dict[int, int] = {}
-    src_listing: dict[int, int] = {}
-    for st in stats:
-        if st.source_id is None:
-            continue
-        if st.total_mentions > 0:
-            src_indexed[st.source_id] = src_indexed.get(st.source_id, 0) + 1
-        if st.url and _classify_index_page(st.url) is not None:
-            src_listing[st.source_id] = src_listing.get(st.source_id, 0) + 1
-
-    per_source_keywords: list[dict] = []
-    per_source_summary: list[dict] = []
-    for sid, ids in sorted(source_to_articles.items()):
+    # One member at a time (a zip stream has one place to write): the sources are walked twice, in the
+    # same order, once for each of the two per-source members.
+    keywords_member = parts.open("per_source_keywords.jsonl")
+    for done, sid in enumerate(sorted(source_to_articles), 1):
+        if done % _CHECK_EVERY == 0:
+            tick()
         src = sources.get(sid)
-        src_outliers = outliers_by_source.get(sid, [])
-        # dominant outlier kind = the most common flagged dimension for this source
-        dim_counts: dict[str, int] = {}
-        for r in src_outliers:
-            for f in r["flagged_dimensions"]:
-                dim_counts[f["dimension"]] = dim_counts.get(f["dimension"], 0) + 1
-        dominant = max(dim_counts, key=lambda k: dim_counts[k]) if dim_counts else None
-        per_source_keywords.append({
+        keywords_member.write(json.dumps({
             "source_id": sid,
-            "domain": src.domain if src else None,
+            "domain": src.domain if src is not None else None,
             # ids above the shipped catalogue differ between instances; domain + feed_key joins them (a kept
             # pre-R628 key can hold a login: written masked, as every report writes it)
-            "feed_key": shown_feed_key(src.feed_key) if src else None,
-            "source_type": src.source_type if src else None,
+            "feed_key": shown_feed_key(src.feed_key) if src is not None else None,
+            "source_type": src.source_type if src is not None else None,
             "top_keywords": [
-                {"term": t["term"], "normalized": t["normalized"], "articles": t["articles"],
-                 "mentions": t["mentions"],
-                 "cross_source_df": cross_df.get(t["normalized"], 0)}
-                for t in per_source_top_full.get(sid, [])
+                {"term": term, "normalized": normalized, "articles": articles,
+                 "mentions": mentions,
+                 "cross_source_df": cross_df.get(normalized, 0)}
+                for term, normalized, articles, mentions in per_source_top_full.get(sid, [])
             ],
-            "metric_distributions": src_metric_dists.get(sid, {}),
+            "metric_distributions": stats.source_distributions(sid),
             "furniture_share": furniture_shares.get(sid, 0.0),
             "flagged_furniture": sid in flagged_sources,
             "fingerprint_sampled": fingerprint_sampled.get(sid, False),
-        })
-        per_source_summary.append({
+        }, ensure_ascii=False).encode("utf-8") + b"\n")
+        yield
+    parts.close("per_source_keywords.jsonl")
+    yield
+
+    summary_member = parts.open("per_source_summary.jsonl")
+    for done, (sid, ids) in enumerate(sorted(source_to_articles.items()), 1):
+        if done % _CHECK_EVERY == 0:
+            tick()
+        src = sources.get(sid)
+        n_src_outliers = outlier_count.get(sid, 0)
+        # dominant outlier kind = the most common flagged dimension for this source
+        dim_counts = outlier_dims.get(sid, {})
+        dominant = max(dim_counts, key=lambda k: dim_counts[k]) if dim_counts else None
+        summary_member.write(json.dumps({
             "source_id": sid,
-            "domain": src.domain if src else None,
+            "domain": src.domain if src is not None else None,
             # ids above the shipped catalogue differ between instances; domain + feed_key joins them (a kept
             # pre-R628 key can hold a login: written masked, as every report writes it)
-            "feed_key": shown_feed_key(src.feed_key) if src else None,
-            "source_type": src.source_type if src else None,
-            "country": src.country if src else None,
-            "language": src.language if src else None,
-            "enabled": bool(src.enabled) if src and src.enabled is not None else None,
+            "feed_key": shown_feed_key(src.feed_key) if src is not None else None,
+            "source_type": src.source_type if src is not None else None,
+            "country": src.country if src is not None else None,
+            "language": src.language if src is not None else None,
+            "enabled": bool(src.enabled) if src is not None and src.enabled is not None else None,
             "is_newsletter": sid in newsletter_ids,
             "article_count": len(ids),
             # F4: an exempt source is REPORTED but not ratio-judged, and says which it is.
@@ -1356,11 +1992,11 @@ def build_quality_report_files(
             # end, so the counts are null rather than 0 when nothing was assessed.
             "ratio_audited": sid in audited_ids,
             "provenance_class": provenance_of(
-                src.domain if src else None, src.source_type if src else None
+                src.domain if src is not None else None, src.source_type if src is not None else None
             ),
-            "outlier_count": len(src_outliers) if sid in audited_ids else None,
+            "outlier_count": n_src_outliers if sid in audited_ids else None,
             "outlier_rate": (
-                round(len(src_outliers) / len(ids), 4) if (ids and sid in audited_ids) else None
+                round(n_src_outliers / len(ids), 4) if (ids and sid in audited_ids) else None
             ),
             "dominant_outlier_kind": dominant,
             # KEYWORD-INDEX COVERAGE for this source. Every ratio above is computed over the
@@ -1378,31 +2014,30 @@ def build_quality_report_files(
             # The QUALIFICATION STAMP, so the two gates' outputs finally meet in one file: an
             # analyst can ask whether qualified sources actually produce better articles than
             # unqualified ones. Descriptive columns copied verbatim -- this export never writes.
-            "qualification_status": src.status if src else None,
+            "qualification_status": src.status if src is not None else None,
             "qualified_at": (
                 src.qualified_at.isoformat()
                 if src is not None and src.qualified_at is not None else None
             ),
             "qualification_criteria_version": (
-                src.qualification_criteria_version if src else None
+                src.qualification_criteria_version if src is not None else None
             ),
             "sampled_articles": [
-                {"article_id": r["article_id"], "selection_method": r["selection_method"]}
-                for r in sample_records if r["source_id"] == sid
+                {"article_id": aid_, "selection_method": methods}
+                for aid_, methods in sampled_by_source.get(sid, [])
             ],
-        })
+        }, ensure_ascii=False).encode("utf-8") + b"\n")
+        yield
+    parts.close("per_source_summary.jsonl")
+    yield
 
     # per-language health (doubles as keyword-engine QA)
-    flagged_ids = {r["article_id"] for r in outliers}
-    lang_articles: dict[str, list[ArticleStat]] = {}
-    for s in stats:
-        lang_articles.setdefault(s.language, []).append(s)
+    at("manifest")
     per_language_health: dict[str, dict] = {}
-    for lang, arts in sorted(lang_articles.items()):
-        n = len(arts)
-        flagged_here = sum(1 for a in arts if a.article_id in flagged_ids)
+    for lang, n in sorted(lang_n.items()):
+        flagged_here = lang_flagged.get(lang, 0)
         unseg = lang in UNSEGMENTED
-        indexed_here = sum(1 for a in arts if a.total_mentions > 0)
+        indexed_here = lang_indexed.get(lang, 0)
         per_language_health[lang] = {
             "n": n,
             "n_indexed": indexed_here,
@@ -1436,7 +2071,7 @@ def build_quality_report_files(
         "temporary": True,
         "provenance": "deduced · not a verdict · propose, never auto-apply · EXPORT-ONLY, no writes",
         "corpus_totals": {
-            "sources": len(sources),
+            "sources": n_sources,
             "sources_with_articles": len(source_to_articles),
             "sources_sampled_random": len(random_pick),
             "sources_skipped_zero_articles": skipped,
@@ -1453,16 +2088,13 @@ def build_quality_report_files(
             # mention_density/vocab_sparsity p90 are both 0.0 and "above p90" degenerates into
             # "has any keyword at all" -- the flag rate then restates coverage instead of
             # measuring quality, and no threshold in `observed` can be calibrated on it.
-            "articles_keyword_indexed": sum(1 for s in stats if s.total_mentions > 0),
+            "articles_keyword_indexed": n_indexed,
             "pct_articles_keyword_indexed": (
-                round(100.0 * sum(1 for s in stats if s.total_mentions > 0) / len(stats), 2)
-                if stats else 0.0
+                round(100.0 * n_indexed / len(stats), 2) if len(stats) else 0.0
             ),
             # Articles whose URL is listing-shaped ABOVE the ingest gate's body guard -- the
             # population classify_index_page reports. A LOWER BOUND (see its own caveat).
-            "articles_listing_shaped_url": sum(
-                1 for s in stats if s.url and _classify_index_page(s.url) is not None
-            ),
+            "articles_listing_shaped_url": n_listing,
             # THE FINDING. The conjunction (high mention_density AND low type_token AND high
             # single_kw_dominance) is the actual nav-DOM "Share Now x30" signature, and it is
             # the ONLY article-level quantity that feeds an extraction-failure verdict. On the
@@ -1477,9 +2109,9 @@ def build_quality_report_files(
             # the data; this cannot, because it is a restatement of "10% of things are in the
             # top decile". The number is not wrong, it is EMPTY -- and it is genuinely useful
             # as what it actually is: the frame the review sample is drawn from.
-            "outlier_sampling_frame": len(outliers),
+            "outlier_sampling_frame": n_outliers,
             "furniture_flagged_sources": len(flagged_sources),
-            "sampled_articles": len(sample_records),
+            "sampled_articles": len(sample_marks),
         },
         # WHAT THIS AUDIT DELIBERATELY DID NOT JUDGE (F4, 2026-08-03). Counted rather than
         # silently dropped: an exemption nobody can see is indistinguishable from a gap.
@@ -1508,7 +2140,9 @@ def build_quality_report_files(
         # MEASURES its selectors instead of assuming them. `keyword_outlier` costs ~90% of the
         # review budget for 1.64x chance on the field corpus; `cheap_signal` selects on the
         # metadata that measurably out-performed it, at no decrypt cost.
-        "selector_enrichment": selector_enrichment(sample_records),
+        "selector_enrichment": selector_enrichment(
+            {"selection_method": methods, "pre_label": labelled} for methods, labelled in sample_marks
+        ),
         "config": {
             "seed": seed, "cohort_floor": floor, "tail_high_p": TAIL_HIGH_P, "tail_low_p": TAIL_LOW_P,
             "text_head_chars": TEXT_HEAD_CHARS, "top_keywords": TOP_KEYWORDS,
@@ -1532,12 +2166,7 @@ def build_quality_report_files(
         },
     }
 
-    return {
-        "manifest.json": _json(manifest),
-        "per_language_health.json": _json(per_language_health),
-        "per_source_keywords.jsonl": _jsonl(per_source_keywords),
-        "per_source_summary.jsonl": _jsonl(per_source_summary),
-        "keyword_outliers.jsonl": _jsonl(outliers),
-        "sample_articles.jsonl": _jsonl(sample_records),
-        "README.md": _readme(),
-    }
+    parts.put("per_language_health.json", _json(per_language_health))
+    parts.put("README.md", _readme())
+    parts.put("manifest.json", _json(manifest))  # last: see ZIP_MEMBER_ORDER
+    yield

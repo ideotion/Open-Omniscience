@@ -3478,7 +3478,8 @@
       // Sources and articles: the per-source quality bundle (counts, keyword fingerprints, a bounded
       // text sample; private newsletter bodies stay gated), then one stored article per source as
       // zips of at most 200 KB, walked by the server's cursor header.
-      {kind: "file", url: "/api/diagnostics/source-quality?download=1", name: "oo-field-{press}-source-quality.zip"},
+      // zipEnd (row 786): this zip is streamed as it is made, so its END is read before it is saved (_fieldZipEnd).
+      {kind: "file", url: "/api/diagnostics/source-quality?download=1", name: "oo-field-{press}-source-quality.zip", zipEnd: true},
       {kind: "cursor", url: "/api/diagnostics/source-samples?after=", next: "X-Source-Samples-Next", name: "oo-field-{press}-source-samples-{n}.zip"},
       // Cards (Lane X, 2026-11-14): every Home card as served, its evidence and the card quality checks, one zip.
       // POST (R694): it reads article text. scripts/card_quality_report.py reads it back.
@@ -3523,7 +3524,22 @@
     const FIELD_PART_BYTES = 200 * 1000;
     // Pieces are saved one at a time with a pause between them: a browser drops or prompts on downloads started in a
     // tight loop, and a lost piece cannot be joined. The number is padded to the width of the count, so a glob sorts them.
-    async function _fieldSaveParts(blob, name, pause) {
+    // Row 786. How a streamed zip ENDS, from its last bytes (the end record is the last thing a zip writer writes,
+    // 22 bytes and then the archive comment, neither compressed): "broken" when there is no end record there (the
+    // stream was cut, or the server failed after it had begun: the answer is still a 200), "stopped" when the server
+    // marked the archive as ended early (the comment "oo-stopped": memory was short, or an error; the manifest inside
+    // says which and what is missing), else "whole". The token is src/analytics/source_quality.py's ZIP_STOPPED_COMMENT.
+    function _fieldZipEnd(tail) {
+      const sig = (at) => at >= 0 && tail[at] === 0x50 && tail[at + 1] === 0x4b && tail[at + 2] === 0x05 && tail[at + 3] === 0x06;
+      const mark = "oo-stopped", n = tail.length;
+      const at = n - 22 - mark.length;
+      if (sig(at) && tail[n - mark.length - 2] === mark.length && tail[n - mark.length - 1] === 0
+          && Array.from(tail.slice(n - mark.length), (c) => String.fromCharCode(c)).join("") === mark) return "stopped";
+      if (sig(n - 22) && tail[n - 2] === 0 && tail[n - 1] === 0) return "whole";
+      return "broken";
+    }
+    async function _fieldSaveParts(blob, name, pause, check) {
+      if (check) await check(blob);   // throws: nothing of a file that does not end as it should is saved
       if (blob.size <= FIELD_PART_BYTES) { _fieldSave(blob, name); return 1; }
       const n = Math.ceil(blob.size / FIELD_PART_BYTES);
       const width = Math.max(3, String(n).length);
@@ -3552,7 +3568,12 @@
       const out = $("field-data-status");
       const say = (render) => ooLive(out, render);   // row 361/365: the line follows a language switch
       if (btn) btn.disabled = true;
-      let files = 0;
+      let files = 0, partial = false;
+      const zipEnd = async (blob) => {
+        const end = _fieldZipEnd(new Uint8Array(await blob.slice(Math.max(0, blob.size - 64)).arrayBuffer()));
+        if (end === "broken") throw new Error(t("Incomplete"));
+        if (end === "stopped") partial = true;
+      };
       const pause = () => new Promise((res) => setTimeout(res, 400));   // let the browser take each download
       // Every file of one press carries the press time and the instance (several instances, each with its own data folder,
       // send their files back together): {press} = YYYYMMDD-HHMM-<the server's X-OO-Instance: a random tag kept in its data folder, nothing about its path>.
@@ -3566,7 +3587,7 @@
             { const n = files; say(() => tf("Saving… {files} files so far.", {files: n})); }
             const r = await fetch(ex.url, ex.method ? {method: ex.method} : undefined);
             if (!r.ok) throw new Error("HTTP " + r.status);
-            files += await _fieldSaveParts(await r.blob(), named(ex.name, r), pause);
+            files += await _fieldSaveParts(await r.blob(), named(ex.name, r), pause, ex.zipEnd ? zipEnd : null);
             await pause();
             continue;
           }
@@ -3583,7 +3604,8 @@
             await pause();
           }
         }
-        { const n = files; say(() => tf("Done: {files} files.", {files: n})); }
+        // A zip the server ended early was saved (it opens, and its manifest says what is missing): the line says so.
+        { const n = files, cut = partial; say(() => tf("Done: {files} files.", {files: n}) + (cut ? " " + t("(stopped early — partial)") : "")); }
       } catch (e) {
         const n = files, msg = e && e.message;   // the server's words are data
         say(() => tf("Stopped after {files} files: {why}", {files: n, why: msg || t("unknown error")}));

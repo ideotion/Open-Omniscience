@@ -148,6 +148,7 @@ from .corpus import (
     power_profile_selftest,
 )
 from .sources import (
+    _WatchedStream,
     qualification_integrity,
     source_audit,
     source_audit_selftest,
@@ -856,6 +857,7 @@ __all__ = [
     "_write_member_omission",
     "_ZIP_HOOKS",
     "_ScratchFileResponse",
+    "_WatchedStream",
     "ai_activity",
     "ai_activity_selftest",
     "ai_check_cancel",
