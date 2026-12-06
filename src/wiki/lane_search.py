@@ -306,13 +306,16 @@ def index_available(lane: Any) -> str | None:
 # --------------------------------------------------------------------------- #
 # What an entry holds
 # --------------------------------------------------------------------------- #
-def plain_text(wikitext: str | None) -> str:
-    """A held wikitext as the index reads it: the corpus's own reduction, never a second one."""
+def plain_text(wikitext: str | None, wiki: str | None = None) -> str:
+    """A held wikitext as the index reads it: the corpus's own reduction, never a second one.
+
+    ``wiki`` is the edition, so File and Category links go by its namespace names exactly as
+    on the article path (row 813); without it the index and an added article would differ."""
     if not wikitext:
         return ""
     from src.wiki.corpus import plain_from_wikitext
 
-    return plain_from_wikitext(wikitext)
+    return plain_from_wikitext(wikitext, wiki=wiki)
 
 
 def dropped_lines(older: str, newer: str) -> str:
@@ -490,7 +493,7 @@ def _plan_warm(lane: Any, row_id: int, caps: int) -> _Plan:
     raw = _warm_text(lane, row_id, "latest")
     if raw is None:
         return plan
-    latest = plain_text(raw)
+    latest = plain_text(raw, head.edition)
     title = head.title or ""
     common: dict[str, Any] = {"source": SOURCE_WARM, "owner_id": row_id, "edition": head.edition,
                               "page_id": head.page_id, "title": head.title, "caps": caps}
@@ -502,7 +505,7 @@ def _plan_warm(lane: Any, row_id: int, caps: int) -> _Plan:
         )
     if head.previous_revid:
         before = _warm_text(lane, row_id, "previous")
-        gone = dropped_lines(plain_text(before), latest) if before is not None else ""
+        gone = dropped_lines(plain_text(before, head.edition), latest) if before is not None else ""
         if gone:
             plan.entries.append(
                 _entry(**common, revid=int(head.previous_revid), extent=EXTENT_DROPPED,
@@ -588,7 +591,7 @@ def _plan_hot(lane: Any, entity_id: int, queued: set[int], caps: int) -> _Plan:
     def plain_at(pos: int) -> str | None:
         if pos not in plains:
             raw = _version_text(lane, chain[pos])
-            plains[pos] = plain_text(raw) if raw is not None else None
+            plains[pos] = plain_text(raw, ident.wiki) if raw is not None else None
             # Two texts at a time is all a pass needs; a page with hundreds of versions must
             # not hold them all in memory.
             for old in [p for p in plains if p < pos - 1]:
@@ -984,7 +987,7 @@ def _plan_tracked(lane: Any, reader: _TrackerReader, page_id: int, caps: int) ->
     def plain_at(pos: int) -> str | None:
         if pos not in plains:
             raw = _tracked_text(reader, texted[pos])
-            plains[pos] = plain_text(raw) if raw is not None else None
+            plains[pos] = plain_text(raw, edition) if raw is not None else None
             for old in [p for p in plains if p < pos - 1]:
                 plains.pop(old, None)
         return plains[pos]
@@ -1860,7 +1863,7 @@ def _indexed_body(lane: Any, doc: Any, corpus: Any = None) -> str | None:
     )
     if held is None:
         return None
-    body = plain_text(held.text)
+    body = plain_text(held.text, held.edition)
     if doc.extent != EXTENT_DROPPED or doc.successor_revid is None:
         return body
     after = held_version(
@@ -1869,7 +1872,7 @@ def _indexed_body(lane: Any, doc: Any, corpus: Any = None) -> str | None:
     )
     if after is None:
         return body
-    return dropped_lines(body, plain_text(after.text))
+    return dropped_lines(body, plain_text(after.text, after.edition))
 
 
 def _owner_gone(source: str, owner: Any) -> bool:

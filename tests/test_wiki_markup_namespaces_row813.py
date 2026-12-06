@@ -183,3 +183,69 @@ def test_unclosed_local_file_links_stay_linear(unit) -> None:
     plain_from_wikitext(big, wiki="de")
     ratio = (CPU_CLOCK() - t0) / t_small
     assert ratio < 12, f"{unit!r}: 4x the input cost {ratio:.1f}x the time"
+
+
+# The independent read's measured shapes: 45 s, 36 s and 20 s at 1 MB before the
+# closer search in ``needs_char_resync`` remembered where it last found ``]]``.
+_FAR_CLOSER = [("[[a|", 250_000, "]]"), ("[[a:b", 200_000, "]]"), ("[[File:a]", 111_111, "]]")]
+
+
+@pytest.mark.parametrize(("unit", "n", "tail"), _FAR_CLOSER)
+@pytest.mark.parametrize("wiki", [None, "de"])
+def test_one_far_closer_behind_many_openers_is_linear(unit, n, tail, wiki) -> None:
+    from tests.wallclock_helpers import CPU_CLOCK
+
+    doc = unit * n + tail
+    assert len(doc) >= 999_000
+    t0 = CPU_CLOCK()
+    plain_from_wikitext(doc, wiki=wiki)
+    took = CPU_CLOCK() - t0
+    assert took < 2.0, f"{unit!r} x {n}: {took:.1f} s"
+
+
+@pytest.mark.parametrize(("unit", "_n", "tail"), _FAR_CLOSER)
+def test_the_remembered_closer_changes_no_output(unit, _n, tail) -> None:
+    """Small versions of the same shapes, mixed with real closers: every anchored rule
+    that uses the weak resync still gives exactly what its plain regex gives."""
+    rules = [_ns_rule_for("de"), _ns_rule_for(None), _MEDIA_LINK_SUB]
+    rng = random.Random(8131)
+    for _ in range(500):
+        parts = [unit] * rng.randint(0, 30) + ["]]", "]", " [[x]] ", "[https://a b]", "x.jpg"] * rng.randint(0, 3)
+        rng.shuffle(parts)
+        doc = "".join(parts) + tail
+        for pattern, repl, anchor, resync in rules:
+            want = pattern.sub(repl, doc)
+            assert sub_anchored(doc, pattern, repl, anchor=anchor, resync=resync) == want, doc
+            # And again on the same text object: the remembered position must not leak.
+            assert sub_anchored(doc, pattern, repl, anchor=anchor, resync=resync) == want, doc
+
+
+_DE_PAGE = (
+    "Der Ort liegt am Fluss.\n[[Datei:Ort.jpg|mini|250px|Blick auf [[Ort]]]]\n"
+    "Er hat 300 Einwohner.\n[[Kategorie:Ort]]"
+)
+
+
+def test_lane_search_and_the_article_path_reduce_a_page_alike() -> None:
+    """``add_wiki_version_article`` compares the lane-search text with the corpus text
+    (``same_text``); both must drop the German file and category links the same way."""
+    from src.wiki.lane_search import plain_text
+
+    lane = plain_text(_DE_PAGE, "de")
+    assert lane == plain_from_wikitext(_DE_PAGE, wiki="de")
+    assert "mini" not in lane and "Kategorie" not in lane
+
+
+def test_every_lane_search_reduction_names_the_edition() -> None:
+    """Each ``plain_text`` call in the lane-search modules passes the edition."""
+    import ast
+    import pathlib
+
+    calls = 0
+    for path in ("src/wiki/lane_search.py", "src/api/wiki_lane_search.py"):
+        tree = ast.parse(pathlib.Path(path).read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Call) and getattr(node.func, "id", None) == "plain_text":
+                calls += 1
+                assert len(node.args) + len(node.keywords) >= 2, f"{path}:{node.lineno} has no edition"
+    assert calls >= 8
