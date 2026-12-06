@@ -666,6 +666,80 @@ def test_every_write_around_the_lock_and_every_failed_trim_is_said():
     assert "catch [System.Threading.AbandonedMutexException] { `$held = `$true } catch { } }" not in t, "the deferred child's wait no longer fails in silence"
 
 
+# --- a mutex that cannot be made at the first try is tried again, and a failure names its exception type (docket row 772 (b), 2026-12-03) --------
+# Seen twice on 3 Dec on Linux (core-only shard 3, PowerShell 7): 1 of 8 rows lost, 25 lines left (the 20 a trim kept and 5 later rows), and one
+# launcher said "no lock could be made for the file". Get-RecMutex gave up at the first exception and dropped it, so the red could not say what
+# was thrown. On Linux .NET keeps a named mutex in a file under a shared temporary folder, and its runtime has a recorded race between two
+# processes that create the same name at once (dotnet/runtime issue 91987: the loser gets an IOException; fixed for .NET 11 on 30 June 2026).
+# NOT SHOWN HERE that this is what the launcher met: the exception was never recorded. The type name it now writes is what will say.
+
+_MUTEX_MADE = "return New-Object System.Threading.Mutex($false, $name)"
+_NO_LOCK_SAID = "no lock could be made for the file"
+
+
+def test_a_mutex_that_cannot_be_made_is_tried_again_a_bounded_number_of_times():
+    """Red before: one try, and the first exception sent the row around the lock."""
+    from tests.js_source_helper import ps_function_body
+
+    t = LAUNCH_PS1.read_text(encoding="utf-8")
+    body = ps_function_body(t, "Get-RecMutex")
+    assert body.count(_MUTEX_MADE) == 1, "one place makes the mutex (the pwsh tests replace that line)"
+    loop = re.search(r"for \(\$try = 1; \$try -le (\d+); \$try\+\+\) \{", body)
+    assert loop, "the mutex is made in a counted loop, never an open one"
+    tries = int(loop.group(1))
+    pause = re.search(r"if \(\$try -lt (\d+)\) \{ Start-Sleep -Milliseconds \((\d+) \* \$try\) \}", body)
+    assert pause and int(pause.group(1)) == tries, "a short sleep between the tries, none after the last"
+    assert body.index(loop.group(0)) < body.index(_MUTEX_MADE) < body.index(pause.group(0)), "the sleep follows a failed try inside the loop"
+    longest_ms = int(pause.group(2)) * sum(range(1, tries))
+    ps_wait = int(re.search(r"^\$RecLockWaitMs = (\d+)$", t, re.M).group(1))
+    # WHAT THIS BOUND PROTECTS: a launcher that can never make its mutex stops draining the server's stderr for this long at each row it keeps. It
+    # stays below the time the launcher already waits for a mutex somebody else holds, so the retry adds no longer stall than the lock itself.
+    assert 2 <= tries <= 10 and 0 < longest_ms <= ps_wait, f"{tries} tries, {longest_ms} ms of sleep at most, against a lock wait of {ps_wait} ms"
+    assert body.rstrip().endswith("return $null\n}"), "after the last try the caller is told there is no mutex, as before"
+
+
+def test_a_mutex_that_cannot_be_made_says_the_exception_type_and_nothing_else():
+    """Red before: `catch { return $null }` dropped the exception, so "no lock could be made" could not say why."""
+    from tests.js_source_helper import ps_function_body
+
+    t = LAUNCH_PS1.read_text(encoding="utf-8")
+    body = ps_function_body(t, "Get-RecMutex")
+    assert '$script:RecMutexFailed = " (" + $_.Exception.GetBaseException().GetType().Name + ")"' in body, "the type name of the innermost exception"
+    assert body.count("$_") == 1, "nothing else of the exception is read: its message can carry the mutex name or a path"
+    assert body.index('$script:RecMutexFailed = ""') < body.index("for ("), "a mutex made at once leaves no reason from an earlier row"
+    # The deferred child is handed this function as text and has only $Utf8 beside it: a launcher variable used here would be empty there.
+    assert '@("Add-RowText", "Get-RecMutex", "Limit-Rows")' in t, "the deferred child makes its mutex with the same function"
+    names = set(re.findall(r"\$(?:script:)?[A-Za-z_]\w*", body))
+    assert names <= {"$Path", "$try", "$sha", "$name", "$false", "$null", "$_", "$script:RecMutexFailed"}, sorted(names)
+    said = '"' + _NO_LOCK_SAID + '" + $script:RecMutexFailed'
+    assert ps_function_body(t, "Add-RowTrimmed").count(said) == 1, "the launcher adds the type name to the words it already said"
+    child = "a deferred row was appended without the lock: " + _NO_LOCK_SAID + "' + `$script:RecMutexFailed"
+    assert ps_function_body(t, "Start-DeferredRow").count(child) == 1, "and so does the deferred child"
+
+
+@_needs_pwsh
+def test_a_mutex_made_at_the_third_try_puts_the_row_under_the_lock(tmp_path):
+    """Red before: the first exception sent the row around the lock. Two tries fail here, the third makes the mutex: nothing is said and the row is there."""
+    pytest.importorskip("psutil")
+    t = LAUNCH_PS1.read_text(encoding="utf-8")
+    assert t.count(_MUTEX_MADE) == 1
+    twice = 'if ($try -lt 3) { throw (New-Object System.IO.IOException "row772-not-to-be-printed") }; ' + _MUTEX_MADE
+    f, pid, err = _one_ps_launcher(tmp_path, t.replace(_MUTEX_MADE, twice))
+    assert sum(1 for r in _rows(f)[0] if r.get("pid") == pid) == 1, f"the row is written once ({err[-400:]})"
+    assert "without the lock" not in err and "row772" not in err, err[-400:]
+
+
+@_needs_pwsh
+def test_a_mutex_that_can_never_be_made_names_the_exception_type_and_not_its_message(tmp_path):
+    pytest.importorskip("psutil")
+    t = LAUNCH_PS1.read_text(encoding="utf-8")
+    assert t.count(_MUTEX_MADE) == 1
+    f, pid, err = _one_ps_launcher(tmp_path, t.replace(_MUTEX_MADE, 'throw (New-Object System.IO.IOException "row772-not-to-be-printed")'))
+    assert sum(1 for r in _rows(f)[0] if r.get("pid") == pid) == 1, f"the row is still written, once ({err[-400:]})"
+    assert _UNLOCKED_SAID + _NO_LOCK_SAID + " (IOException)" in err, err[-400:]
+    assert "row772" not in err, "the exception's message is never printed"
+
+
 def _one_ps_launcher(tmp_path: Path, text: str) -> tuple[Path, int, str]:
     copy = tmp_path / "w.ps1"
     copy.write_text(text, encoding="utf-8")

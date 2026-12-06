@@ -13,11 +13,12 @@ register on one router in that order.
 
 from __future__ import annotations
 
+import contextlib
 import os
 from datetime import datetime
 
 from fastapi import Depends, Query
-from fastapi.responses import Response
+from fastapi.responses import Response, StreamingResponse
 from sqlalchemy.orm import Session
 
 from src.api.country_wire import CountryWireResponse as JSONResponse
@@ -49,33 +50,95 @@ def source_quality(
     bounded text heads of the SAMPLED subset. Private newsletter/mailbox bodies are gated behind
     ``OO_QUALITY_INCLUDE_NEWSLETTER_TEXT`` (default off → counts+metadata only). ``seed`` fixes the
     random-per-source control for reproducibility."""
-    import io
-    import zipfile
+    import threading
+    import time
 
-    from src.analytics.source_quality import build_quality_report_files
+    from src.analytics.source_quality import ExportAbandoned, iter_quality_report_zip
+    from src.database.maintenance import raise_if_memory_short
+    from src.paths import instance_tag
 
     include_nl = os.getenv("OO_QUALITY_INCLUDE_NEWSLETTER_TEXT", "").strip().lower() in (
         "1", "true", "yes", "on",
     )
-    files = build_quality_report_files(
-        db,
-        generated_at=datetime.now().isoformat(timespec="seconds"),
-        seed=seed,
-        include_newsletter_text=include_nl,
-    )
-    buf = io.BytesIO()
-    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
-        for name, data in files.items():
-            z.writestr(name, data)
-    from src.paths import instance_tag
-
+    # MEMORY AND THE DRIVE (row 786). This export was running when machines of 1 to 2.5 GB were killed
+    # for memory (process memory up about 1 GB in 14 minutes; the attribution to this job is inferred,
+    # memory is not measured per thread). It held the whole corpus several times over as Python objects,
+    # then every member as bytes, then the zip, then a copy of the zip. Now the zip is STREAMED as it is
+    # made: rows are read a page at a time, each record goes to the compressor and out, and nothing the
+    # export reads is written to a drive, here or in a temporary folder, on any store (the text heads and
+    # keyword data of an encrypted corpus never exist as a file of this app's making). The app's memory
+    # stop is consulted between the parts of the work and inside its loops: at the memory guard's floor
+    # the export stops and FINISHES the zip, whose manifest (the last member) then carries a ``stopped``
+    # block naming the members complete, cut short and absent. An ERROR part-way is ended the same way
+    # (reason ``error``, the error's class; its words and traceback go to this machine's log): the status
+    # line and headers have gone out by then, and behind this app's middleware an exception raised after
+    # that reaches the browser as a clean 200 whose body simply ends, a zip with no directory saved as if
+    # whole. A stopped zip carries the archive comment ``oo-stopped``, which the Field data button reads
+    # from the file's tail to say the file is partial; a zip with no end record at all it refuses to save.
     inst = instance_tag()   # which data folder this came from (a random tag kept in it): the Field data button names its files with it
+    started = time.monotonic()
+    gone = threading.Event()
+
+    def check() -> None:
+        if gone.is_set():
+            raise ExportAbandoned
+        raise_if_memory_short(started=started)
+
+    def zip_pieces():
+        # Runs in the threadpool, a piece per call. The session is the request's; it is closed here, when the
+        # stream ends, is abandoned, or fails, whichever comes first (closing it twice is harmless). What can
+        # still raise out of here is a failure while FINISHING a stopped zip: the body then ends without an
+        # end record (the middleware ends it normally and re-raises afterwards, so the server logs it).
+        try:
+            yield from iter_quality_report_zip(
+                db,
+                generated_at=datetime.now().isoformat(timespec="seconds"),
+                seed=seed,
+                include_newsletter_text=include_nl,
+                check=check,
+            )
+        except ExportAbandoned:
+            return
+        finally:
+            db.close()
+
     fname = f"oo-source-quality-{datetime.now().strftime('%Y%m%d-%H%M')}-{inst}.zip"
-    return Response(
-        content=buf.getvalue(),
-        media_type="application/zip",
-        headers={"Content-Disposition": f'attachment; filename="{fname}"', "X-OO-Instance": inst},
-    )
+    headers = {"Content-Disposition": f'attachment; filename="{fname}"', "X-OO-Instance": inst}
+    return _WatchedStream(zip_pieces(), gone, db.close, media_type="application/zip", headers=headers)
+
+
+class _WatchedStream(StreamingResponse):
+    """A streamed answer whose maker is told when the reader has gone (row 786).
+
+    A piece of the source-quality zip can take minutes of corpus reads to make (the first one comes
+    after two whole passes), and a call running in the threadpool cannot be interrupted from outside:
+    without this, a closed tab would leave the export reading to the end of its pass. ``gone`` is set
+    the moment the server reports the disconnect, and when the exchange ends for any reason; the
+    export's check reads it once per page of rows and stops there. A generator waiting between two
+    pieces is closed here, and ``release`` (the session's close) is called for one that never started."""
+
+    def __init__(self, content, gone, release, **kwargs) -> None:  # noqa: ANN001
+        super().__init__(content, **kwargs)
+        self._maker = content
+        self._gone = gone
+        self._release = release
+
+    async def listen_for_disconnect(self, receive) -> None:  # noqa: ANN001
+        try:
+            await super().listen_for_disconnect(receive)
+        finally:
+            self._gone.set()
+
+    async def __call__(self, scope, receive, send) -> None:  # noqa: ANN001
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            self._gone.set()
+            # ValueError: it is still running a piece in the threadpool; its check stops it and it releases itself.
+            # Otherwise it is closed here, and released here too: one that never started has run no ``finally``.
+            with contextlib.suppress(ValueError):
+                self._maker.close()
+                self._release()
 
 
 @router.get("/source-audit")
