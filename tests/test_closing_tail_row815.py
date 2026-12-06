@@ -98,6 +98,73 @@ SURVIVORS = {
     ),
 }
 
+# The independent read's probes (row 815 FIX FIRST): each was cut by the first version and must keep every byte.
+_LEAD = ("The city council met on Tuesday to discuss the new budget for the coming year. "
+         "Members argued for hours about road repairs and school funding before a final vote.\n\n"
+         "The mayor said the plan would be revised in the spring after public hearings.\n\n")
+PROBE_TAILS = {
+    "newsletter_launch": "The paper launched its first newsletter this week.\n\n"
+                         "Subscribe to the new newsletter at the paper's website, the editor urged readers.",
+    "newsletter_launch_said": "Subscribe to the Morning Brief newsletter, the company said in its announcement on Monday, "
+                              "adding it would be free for a year.",
+    "quoted_telegram_call": "\"Join our Telegram channel and stand with us,\" the protest leader told the crowd.",
+    "telegram_call_reported": "Join our Telegram channel, the group wrote in a statement read by thousands.",
+    "ru_quoted_call": "«Подписывайтесь на наш канал», — призвал он сторонников.",
+    # Arguably furniture, but no channel is named specifically: kept (precision first).
+    "app_store_links": "Get our top picks below.\nGet our app for iPhone\nGet our app for Android",
+    "launch_event_email": "Join us at the launch event on 12 May; register by email at the address on the company site.",
+    "recall_email_alerts": "Stay informed about product recalls by signing up for email alerts from the agency.",
+    "app_policy_lines": "The new rules take effect next month.\nFollow our live channel coverage\nJoin our app community\n"
+                        "Subscribe to updates on the app",
+    "es_panama_canal": "Sigue a la espera el canal de Panamá tras la sequía.",
+    "es_tv_channel": "Recibe el canal de televisión la licencia por cinco años más, según el regulador.",
+    "pt_channel_crossing": "Acompanhe o canal da Mancha: a travessia de migrantes continua a crescer, diz o governo.",
+    "it_suez": "Segui il canale di Suez: il traffico è calato del 40 per cento nel 2024.",
+    "pt_follow_the_money": "Siga o dinheiro: o canal de financiamento da campanha foi revelado pela polícia.",
+    "fr_town_app": "Téléchargez l'app de la mairie pour signaler un problème.",
+    "union_email_campaign": "Join us in the email campaign, the union leader told members on Friday.",
+    "discussion_threads": "Join our threads of discussion below.",
+    "de_channel_said": "Abonnieren Sie den Kanal, sagte er.",
+    "cookie_types_and_quoted_buttons": (
+        "Regulators said the new cookie rules would apply to all websites from January.\n"
+        "Sites must ask for consent before setting any non-essential cookie.\n"
+        "The guidance lists four types:\n"
+        "Necessary cookies\nPreference cookies\nStatistics cookies\nMarketing cookies\n"
+        "\"Accept all\" buttons must sit next to \"Reject all\", the regulator said.\n"),
+    "cookie_types_then_consent_accept_all": (
+        "Regulators said the new cookie rules would apply to all websites from January.\n"
+        "The guidance lists the types:\n"
+        "Necessary cookies\nPreference cookies\nStatistics cookies\nMarketing cookies\n"
+        "Consent\nAccept all\n"),
+    "cookie_explainer_short_subheads": (
+        "Regulators said the new cookie rules would apply to all websites from January.\n"
+        "What the categories mean\nNecessary cookies\nThese keep the site working\nStatistics cookies\n"
+        "They count visits\nMarketing cookies\nThey follow you\nYour consent\nYou can withdraw it any time\n"),
+}
+SURVIVORS.update({f"probe_{k}": _LEAD + v for k, v in PROBE_TAILS.items()})
+SURVIVORS["eu_cookie_policy_article"] = (
+    "Brussels has argued about online tracking for most of the last decade, with little to show for it so far.\n\n"
+    "Officials say this time will be different, because the large platforms have agreed to the main points.\n\n"
+    "The European Commission published its digital package on Wednesday, after two years of talks "
+    "with member states and industry groups about how websites should treat their visitors.\n\n" + "\n\n".join([
+        "Under the proposal, websites would have to remember a visitor's cookie choice for at least six months, "
+        "instead of asking again on every visit as many do today.",
+        "Why 'accept all' became the default",
+        "Consumer groups say most people click the first button they see, and that the cookie banners were "
+        "designed that way by the industry itself.",
+        "The commission wants browsers to send a consent signal automatically, so that a person who refuses "
+        "tracking once never sees a cookie banner again.",
+        "Publishers warned that advertising revenue depends on cookie consent, and that a browser signal would "
+        "cut their income by a third.",
+        "What changes for readers",
+        "Readers would see fewer banners, and a refusal would carry the same weight as an acceptance under the "
+        "consent rules.",
+        "The cookie rules still need the approval of parliament, which is expected to vote next spring.",
+        "A spokesperson for the publishers' association said it would study the text before commenting on the "
+        "consent proposals.",
+    ]) + "\n"
+)
+
 
 @pytest.mark.parametrize("name", sorted(SURVIVORS))
 def test_a_real_article_keeps_every_byte(name):
@@ -126,11 +193,9 @@ DA_ARTICLE = (
     "Forbuddet ventes ophævet i morgen tidlig."
 )
 DA_PANEL = "\n".join([
-    "Du kan altid ændre dit samtykke til cookies i bunden af siden.",
-    "Vælg hvilke cookie-kategorier du vil acceptere",
-    "Nødvendige", "Funktionelle", "Statistik", "Marketing",
+    "Cookie-indstillinger",
+    "Nødvendige cookies", "Funktionelle cookies", "Statistik-cookies", "Marketing-cookies",
     "Acceptér alleAcceptér nødvendigeTilpas cookies",
-    "Vi bruger ikke selv markedsføringscookies, men eksterne partnere kan sætte cookies.",
     "Navn", "Udbyder", "__cf_bm", "partner.example", "consent_state", "eksempel.example",
 ])
 
@@ -141,12 +206,17 @@ def test_a_consent_panel_after_the_article_goes():
     assert removed == len(DA_PANEL.splitlines())
 
 
+def test_a_panel_ending_in_a_table_column_goes_without_a_button():
+    panel = DA_PANEL.replace("Acceptér alleAcceptér nødvendigeTilpas cookies\n", "")
+    assert strip_closing_tail(DA_ARTICLE + "\n" + panel, keep_min_chars=KEEP) == (DA_ARTICLE, 11)
+
+
 NL_ARTICLE = (
     "De gemeenteraad heeft dinsdagavond ingestemd met de bouw van een nieuwe sporthal aan de rand van "
     "de stad. De bouw begint volgend voorjaar en duurt ongeveer anderhalf jaar.\n\n"
     "De oppositie vond het plan te duur."
 )
-NL_LABELS = "\n".join([
+NL_SENTENCE_PANEL = "\n".join([
     "We onderscheiden volgende types cookies:",
     "Strikt noodzakelijke cookies:",
     "Deze cookies zijn nodig voor de werking van de website.",
@@ -154,18 +224,20 @@ NL_LABELS = "\n".join([
     "Deze cookies onthouden je voorkeuren.",
     "» Analytische cookies:",
     "Met deze cookies tellen we bezoeken.",
-    "We hebben je toestemming nodig.",
+    "Alles accepteren",
 ])
 
 
-def test_a_cookie_label_run_with_a_consent_line_goes():
-    out, removed = strip_closing_tail(NL_ARTICLE + "\n" + NL_LABELS, keep_min_chars=KEEP)
-    assert out == NL_ARTICLE and removed == 8
+def test_a_panel_written_in_sentences_is_not_cut():
+    """A limit, stated: a sentence line ends the block, so a panel of category sentences stays (precision first)."""
+    text = NL_ARTICLE + "\n" + NL_SENTENCE_PANEL
+    assert strip_closing_tail(text, keep_min_chars=KEEP) == (text, 0)
 
 
-def test_the_same_labels_without_a_consent_line_stay():
-    labels = NL_LABELS.rsplit("\n", 1)[0] + "\nMet deze cookies tonen we advertenties."
-    text = NL_ARTICLE + "\n" + labels
+def test_a_button_word_inside_other_text_is_not_a_button():
+    panel = DA_PANEL.replace("Acceptér alleAcceptér nødvendigeTilpas cookies", "Acceptér alle hvis du vil").replace(
+        "Udbyder\n", "")
+    text = DA_ARTICLE + "\n" + panel
     assert strip_closing_tail(text, keep_min_chars=KEEP) == (text, 0)
 
 
@@ -181,7 +253,7 @@ CALL_TAILS = {
     "it_segui": (IT_ARTICLE, "\nSegui tutti gli aggiornamenti del giornale sui canali WhatsApp e Telegram", 1),
     "en_follow_us": (SURVIVORS["en_telegram_sentence"], "\n\nFollow us on X, Facebook and Google News", 1),
     "en_newsletter": (SURVIVORS["en_telegram_sentence"],
-                      "\n\nSubscribe to our newsletter to get the day's top stories in your inbox.", 1),
+                      "\n\nSubscribe to our newsletter for the day's top stories.", 1),
     "es_join": (SURVIVORS["es_whatsapp_sentence"], "\n\n📲 Únete a nuestro canal de WhatsApp:", 1),
     "ru_subscribe": (SURVIVORS["ru_telegram_sentence"],
                      "\n\nПодписывайтесь на наш канал в Telegram и будьте в курсе главных новостей.", 1),
@@ -220,7 +292,7 @@ def test_a_call_line_before_a_consent_panel_goes_with_it():
 
 
 # --------------------------------------------------------------------------------- at the door
-def _store(monkeypatch, text: str):
+def _store(monkeypatch, text: str, url: str = "https://example.org/nyheder/2026/12/06/blaest-over-broen-1234"):
     """The real ``store_fetched`` door with extraction and the store stubbed out (offline)."""
     from src.ingest import pipeline
     from src.ingest.extract import ExtractedDoc
@@ -230,7 +302,6 @@ def _store(monkeypatch, text: str):
     monkeypatch.setattr(pipeline, "_exists", lambda *a, **k: False)
     staged: list = []
     batch = SimpleNamespace(has_hash=lambda h: False, stage=lambda *a, **k: staged.append(a))
-    url = "https://example.org/nyheder/2026/12/06/blaest-over-broen-1234"
     fetched = SimpleNamespace(content="<html></html>", final_url=url, requested_url=url, server_ip=None,
                               server_ip_reason=None, fetched_at=None)
     out = pipeline.store_fetched(None, SimpleNamespace(id=1, domain="example.org", language="da"), fetched,
@@ -251,3 +322,24 @@ def test_the_door_leaves_the_tail_with_the_non_article_switch_off(monkeypatch):
     text = DA_ARTICLE + "\n\nFølg os på Facebook\n" + DA_PANEL
     out, staged = _store(monkeypatch, text)
     assert out.result is IngestResult.STAGED and staged[0][1].text == text
+
+
+def test_the_door_switch_of_its_own_turns_only_the_trim_off(monkeypatch):
+    monkeypatch.setenv("OO_TRIM_CLOSING_TAIL", "0")
+    text = DA_ARTICLE + "\n\nFølg os på Facebook\n" + DA_PANEL
+    out, staged = _store(monkeypatch, text)
+    assert out.result is IngestResult.STAGED and staged[0][1].text == text
+
+
+def test_the_door_judges_the_body_before_the_trim(monkeypatch):
+    """A brief of 70-99 words with a panel after it, at a section-shaped URL: the verdict sees the extracted body (over
+    100 words with the panel), so the brief is stored, and the stored text is the trimmed brief."""
+    from src.ingest.non_article import effective_word_count
+
+    brief = " ".join(["Vejdirektoratet lukker motorvejen ved broen i nat på grund af kraftig blæst."] * 7)
+    brief += "\n\nForbuddet ventes ophævet i morgen tidlig, oplyser politiet."
+    panel = DA_PANEL + "\n" + "\n".join(["Udløb", "1 år", "Type", "HTTP Cookie", "Session", "Formål"])
+    assert 70 <= effective_word_count(brief) < 100 <= effective_word_count(brief + "\n" + panel)
+    out, staged = _store(monkeypatch, brief + "\n" + panel, url="https://example.org/news/")
+    assert out.result is IngestResult.STAGED and staged, out
+    assert staged[0][1].text == brief
