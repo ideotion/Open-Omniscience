@@ -5,6 +5,32 @@ Each entry: date, commit, scope, headline findings, and a pointer to the full lo
 
 ---
 
+## 2026-12-05 · Performance review — edition 18: the app's hot paths at the 0.5.0/0.5.1 state (report-only)
+
+- **Base commit:** `main` at `940a9896` (read via the GitHub API; no local checkout — the
+  audit environment had no repo egress, so no live instance, browser or profiler ran this
+  session; every wall-clock number quoted is the repository's own prior measurement,
+  labeled as such). **Status: report-only; no fixes applied this session.**
+- **Scope:** the app's hot paths re-read on current `main`: the frontend boot payload
+  (the 46 script tags in `index.html`), idle polling (`/api/briefing`,
+  `/api/scheduler/status`, the `/tasks` page), the paginated sources route, rate-limit
+  responses, and the serving layer (gzip, cache headers, service worker); plus the
+  disposition of the 2026-09-08 speed audit's open items against today's tree.
+- **Headline findings:** that audit's biggest defects are verified fixed on `main`
+  (gzip + ETag/no-cache on `/static/`; the bare `/api/sources` route now honors
+  limit/offset with a measured 42.1% projection and no boot call; serve-stale background
+  recompute for the polled counts; idle warmup; CSafeLoader). Still open: no code
+  splitting, with the eager payload doubled to 3.61 MB of root-level JS (81% of it
+  per-surface code parsed at boot for tabs the user may never open; +117% since the
+  2026-09-08 audit measured 1,664 KB and an 8.1x long-task growth at 4x CPU throttle);
+  the per-row groups N+1 on `/api/sources/` (verbatim, ~0.92 ms/row measured);
+  `/api/briefing` still re-sends its full body every 15 s poll with no conditional path
+  (79% of Home's idle bytes measured); the duplicate `/api/scheduler/status` poll; the
+  unguarded `/tasks` health interval; and 429s without `Retry-After`. One unverified
+  lead recorded (the 0.55-0.84 s llm/health-class probe, route not found under its
+  2026-09-08 name; idle warmup may cover it).
+- **Full log:** [`docs/audit/18_PERFORMANCE_REVIEW_2026-12-05.md`](docs/audit/18_PERFORMANCE_REVIEW_2026-12-05.md).
+
 ## 2026-12-05 · Transversal audit — edition 11 (docs coherence at the 0.5.0/0.5.1 state)
 
 - **Base commit:** `main` at `940a9896` (read via the GitHub API; no local checkout —
