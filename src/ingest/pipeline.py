@@ -98,7 +98,11 @@ from src.ingest.fetch_verdict import (
     fetch_reason_key,
 )
 from src.ingest.furniture import strip_furniture
-from src.ingest.non_article import classify_non_article, skip_non_articles_enabled
+from src.ingest.non_article import (
+    classify_non_article,
+    effective_word_count,
+    skip_non_articles_enabled,
+)
 from src.ingest.page_notices import PHP_ERROR_ONLY, is_code_title, strip_leading_nav, strip_notices
 from src.utils.url_utils import (
     canonicalize_url,
@@ -266,7 +270,7 @@ def store_fetched(
     # stage so it applies to both the batch and the direct path.
     if skip_non_articles_enabled():
         verdict = classify_non_article(
-            fetched.final_url, title=doc.title, text=doc.text, word_count=len(doc.text.split()),
+            fetched.final_url, title=doc.title, text=doc.text, word_count=effective_word_count(doc.text),
             language=doc.language or source.language, door=True,
         )
         if verdict is not None:

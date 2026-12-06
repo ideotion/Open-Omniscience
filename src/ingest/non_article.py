@@ -95,6 +95,47 @@ _WALL_MAX_WORDS = 40       # a wall's body is chrome-tiny; gate the phrase match
 _TAXONOMY_MAX_LEN = 40     # a taxonomy value is short; an article slug is long
 _TAXONOMY_MAX_HYPHENS = 3  # "middle-east" is a tag; "us-court-upholds-birthright-citizenship" isn't
 
+# Row 805: scripts written WITHOUT spaces between words. ``len(text.split())`` counts a whole run of
+# them as one "word", so a long Chinese, Japanese or Thai article read as a thin body and met every
+# rule meant for thin bodies (field diagnostics: most bodies in these scripts were under 100 such
+# "words" while their text was long). Han ideographs and kana are counted at 2 characters a word;
+# Thai, Lao, Khmer and Myanmar letters and their vowel and tone signs at 4 code points a word. Both
+# are ESTIMATES (no segmenter is installed), set on the short side of the usual averages (about 1.5
+# to 2 characters for a Chinese word, 4 to 6 code points for a Thai or Burmese one), so a body reads
+# as MORE words rather than fewer: every gate that uses this count keeps a body that reads long.
+# Hangul is not here: Korean puts spaces between words. Digits and punctuation of these scripts are
+# not counted.
+_CJK_RANGES = (
+    "぀-ゟ゠-ヿㇰ-ㇿ㐀-䶿一-鿿豈-﫿ｦ-ﾟ"
+    "\U00020000-\U0002fa1f"
+)
+# Thai, Lao, Myanmar (and its extensions), Khmer (and its symbols): letters and signs, not digits.
+_SEA_RANGES = (
+    "ก-๎ກ-໎က-ဿၐ-ႏꧠ-ꧾꩠ-ꩿ"
+    "ក-៓៝᧠-᧿"
+)
+_CJK_WORD_RE = re.compile(f"[{_CJK_RANGES}]")
+_SEA_WORD_RE = re.compile(f"[{_SEA_RANGES}]")
+_UNSPACED_RE = re.compile(f"[{_CJK_RANGES}{_SEA_RANGES}]")
+_CJK_CHARS_PER_WORD = 2
+_SEA_CHARS_PER_WORD = 4
+
+
+def effective_word_count(text: str | None) -> int:
+    """Words in ``text``, also for scripts written without spaces (row 805).
+
+    Text with no character of those scripts gets exactly ``len(text.split())``, as before. Otherwise
+    each whitespace token with none of them counts as one word, and the characters of those scripts
+    count at the rates above (a token mixing both, "2026年", counts by its characters only)."""
+    if not text:
+        return 0
+    if not _UNSPACED_RE.search(text):
+        return len(text.split())
+    spaced = sum(1 for token in text.split() if not _UNSPACED_RE.search(token))
+    cjk = len(_CJK_WORD_RE.findall(text))
+    sea = len(_SEA_WORD_RE.findall(text))
+    return spaced + -(-cjk // _CJK_CHARS_PER_WORD) + -(-sea // _SEA_CHARS_PER_WORD)
+
 
 @dataclass(frozen=True)
 class NonArticleVerdict:
@@ -183,7 +224,7 @@ def classify_non_article(
     ``feed`` or ``feeds``). Field report 2026-11-14 (row 66): rnz.co.nz ``/rss``, the thediplomat.com and
     vietnamnews.vn homepages were stored as articles because their long bodies cleared the guard. The
     retroactive scans and the quarantine job leave ``door`` off, so stored articles are judged as before."""
-    wc: int | None = word_count if word_count is not None else (len(text.split()) if text else None)
+    wc: int | None = word_count if word_count is not None else (effective_word_count(text) if text else None)
 
     if door:
         parsed = urlparse(url)

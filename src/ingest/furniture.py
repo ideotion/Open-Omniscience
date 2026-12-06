@@ -28,6 +28,8 @@ from __future__ import annotations
 import math
 import re
 
+from src.ingest.non_article import effective_word_count
+
 # A paragraph that is, in full, one of these (casefolded, edge punctuation dropped) is an ad slot.
 # Words that are also ordinary section headings (advertising, Werbung, Reklame, Publicidad,
 # Annonser ...) are deliberately NOT here: only labels that name a single ad slot.
@@ -65,9 +67,12 @@ _PROMPT_SENTENCE_MIN_WORDS = 6
 # ...and the paragraph that ends in terminal punctuation must itself be this long, so a login line
 # ("Logg inn her.") or a "Les mer?" link does not pass for a sentence. Fitted like the 6 above.
 _SENTENCE_LINE_MIN_WORDS = 4
-_SENTENCE_END = ".!?…"
+# Row 805: the full stops of scripts that do not use ".": CJK 。！？, Devanagari ।, Myanmar ။, Khmer ។,
+# Armenian ։, Arabic ؟. A line ending in one is a sentence, so a body of them is never a menu or a stub.
+_SCRIPT_STOPS = "。！？।။។։؟"
+_SENTENCE_END = ".!?…" + _SCRIPT_STOPS
 # Closing marks and a trailing agency tag ("[NTB]") that may follow a sentence's final punctuation.
-_CLOSER_CHARS = " \t\r\n»\"”“’'()}›"
+_CLOSER_CHARS = " \t\r\n»\"”“’'()}›」』）"
 
 
 def _without_closers(paragraph: str) -> str:
@@ -88,7 +93,7 @@ MENU_MIN_PARAGRAPHS = 12
 MENU_SHORT_WORDS = 6       # a menu entry; the page's own headline (9 words) may exceed it
 MENU_MAX_WORDS = 12        # but no paragraph of a menu page is a sentence
 MENU_SHARE = 0.8
-_END_PUNCT = ".!?…»\"”’"
+_END_PUNCT = ".!?…»\"”’" + _SCRIPT_STOPS + "」』"
 _EDGE = " \t .:;!?-–—·•|"
 
 _SPLIT = re.compile(r"\n+")
@@ -191,7 +196,7 @@ def is_menu_like(text: str) -> bool:
     paragraphs = _paragraphs(text)
     if len(paragraphs) < MENU_MIN_PARAGRAPHS:
         return False
-    counts = [len(p.split()) for p in paragraphs]
+    counts = [effective_word_count(p) for p in paragraphs]  # row 805: also for scripts without spaces
     if max(counts) > MENU_MAX_WORDS:
         return False
     # A digit means data (a result table, a listing), not a menu entry: such a page is not judged.
@@ -217,7 +222,7 @@ def _has_prompt(paragraphs: list[str]) -> str | None:
     ends_a_sentence = False
     prose_words = 0
     for p in paragraphs:
-        n = len(p.split())
+        n = effective_word_count(p)  # row 805: also for scripts without spaces
         hit = None
         if n <= _PROMPT_MAX_WORDS:
             low = p.casefold()
