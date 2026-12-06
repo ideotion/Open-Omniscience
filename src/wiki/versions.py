@@ -210,7 +210,7 @@ def add_version_to_corpus(db: Session, page: WikiPage, version_id: str) -> dict:
         db,
         wiki=page.wiki,
         title=page.title,
-        plain=plain_from_wikitext(row["text"]),
+        plain=plain_from_wikitext(row["text"], wiki=page.wiki),
         revid=int(row["revid"]),
         published_at=row["when"],
     )

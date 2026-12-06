@@ -306,7 +306,7 @@ class WikiLaneAdapter:
         from src.wiki.corpus import plain_from_wikitext, upsert_wiki_corpus_article
 
         code, title = split_external_id(version.external_id)
-        plain = plain_from_wikitext(version.text)
+        plain = plain_from_wikitext(version.text, wiki=code)
         if not plain.strip():
             # A page whose wikitext reduces to nothing (a redirect, a stub of
             # templates) produces no Article. Saying so beats storing an empty one,

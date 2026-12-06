@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import inspect
 import random
+import re
 
 import pytest
 
@@ -45,6 +46,8 @@ _ATOMS = [
     "[[", "]]", "<ref", "<REF name=x>", "/>", "https://", "[https://", "[[File",
     "[[Image", "[[Category", "[[file", "<!--", "-->", "</ref>", "</REF>", "{|", "|}",
     "http://", "{{", "}}", "'''", "==", "[HTTP://",
+    # Row 813: the File/Category rule now needs the colon, so the atoms carry it.
+    "[[File:", "[[Category:", "[[image :",
 ]
 
 
@@ -182,8 +185,13 @@ def test_the_anchor_must_be_the_patterns_own_prefix_not_merely_a_marker() -> Non
 
     ``"[[x[[File a]]"``: the attempt at 0 fails on "x", the rule skips to the ``]``
     at 11, and the genuine match at 3 is never tried.
+
+    Row 813 moved the table's File/Category rule to the weak resync (its body now
+    crosses ``]`` for nested caption links), so the trap is kept here on the shape
+    it was found on: that rule as it stood, with the strong rule.
     """
-    pattern, repl, anchor, resync = _WIKI_SUBS[1]
+    pattern = re.compile(r"\[\[(?:File|Image|Category)[^\]]*\]\]", re.I)
+    repl, anchor, resync = " ", re.compile(r"\[\[(?:File|Image|Category)", re.I), stop_char_resync("]")
     doc = "[[x[[File a]]"
     want = pattern.sub(repl, doc)
     assert want != doc, "the fixture must contain a real match or it proves nothing"
