@@ -298,6 +298,7 @@ def compute_alerts(
     snapshot: dict | None = None,
     min_magnitude: float | None = None,
     group_events: bool = True,
+    convergences_found: dict | None = None,
 ) -> dict:
     """Aggregate the local alert signals into info/watch/urgent tiers.
 
@@ -305,6 +306,11 @@ def compute_alerts(
     tests; otherwise it is loaded from disk. All three inputs degrade LOUDLY: a failure in
     any one is logged and simply contributes nothing — the alert layer never blanks and
     never fabricates. Returns a structured dict (no score anywhere).
+
+    ``convergences_found`` (a :func:`src.analytics.convergence.find_convergences` result made
+    by the caller) is used in place of running the scan here; the counts derive from it the
+    same way. Row 789: the alert strip's background refresh runs the scan itself, so it can
+    carry the last whole scan when a new one is stopped, and says when that scan was made.
     """
     now = now or datetime.now(UTC)
     # An explicit argument always wins (tests stay pure); otherwise the operator's
@@ -425,14 +431,17 @@ def compute_alerts(
     # count and the strip use that total, and only the list is capped. Never below what is listed.
     convergences_total = 0
     try:
-        from src.analytics.convergence import find_convergences
+        if convergences_found is not None:
+            found = convergences_found
+        else:
+            from src.analytics.convergence import find_convergences
 
-        found = find_convergences(
-            session,
-            window_days=convergence_window_days,
-            lookback_days=convergence_lookback_days,
-            limit=convergence_limit,
-        )
+            found = find_convergences(
+                session,
+                window_days=convergence_window_days,
+                lookback_days=convergence_lookback_days,
+                limit=convergence_limit,
+            )
         convergences = found.get("clusters", []) or []
         try:
             convergences_total = int(found.get("clusters_total") or 0)
