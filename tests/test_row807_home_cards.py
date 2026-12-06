@@ -64,9 +64,7 @@ def test_a_rising_term_with_nothing_before_it_is_not_stated_as_a_multiple(monkey
 
 def test_a_thin_prior_names_both_counts_and_no_multiple(monkeypatch, tmp_path):
     s = _session(monkeypatch, tmp_path, _web_sources())
-    n = 0
-    for sid in (1, 2, 3, 1, 2, 3):
-        n += 1
+    for n, sid in enumerate((1, 2, 3, 1, 2, 3), start=1):
         _add(s, n, sid, "pipeline", ago=n % 3)
     _add(s, 99, 1, "pipeline", ago=20, text="The pipeline report.")  # one mention in the prior 30 days
     card = next(c for c in producers.rising_now(s) if c.type == "rising" and "pipeline" in c.title)
