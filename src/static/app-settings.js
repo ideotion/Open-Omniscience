@@ -1997,6 +1997,17 @@
       let d;
       // Loopback, read-only, zero network -- never ensureOnline-gated.
       try { d = await api("/api/newsletters/attach/summary"); } catch (e) { host.style.display = "none"; return; }
+      // Row 788: the count ran out of time (or the server was busy). Not a zero and not an empty corpus: the panel says
+      // "not counted" and keeps the Undo, which does not depend on the count.
+      if (d && d.counted === false) {
+        $("nl-attach-caveat").textContent = d.caveat ? t(d.caveat) : "";
+        $("nl-attach-caveat").title = d.method ? t(d.method) : "";
+        const nlBody = $("nl-attach-body"), nlLine = document.createElement("div");
+        nlLine.textContent = ooLabelText(t("Automatically filed newsletters"), t("not counted"));  // text, not HTML
+        nlBody.replaceChildren(nlLine);
+        host.style.display = "";
+        return;
+      }
       if (!d || !d.attached) { host.style.display = "none"; return; }
       const n = (x) => fmtNum(x || 0, 0);
       const rows = (d.groups || []).map((g) =>
