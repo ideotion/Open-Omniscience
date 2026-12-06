@@ -341,7 +341,7 @@ class MemoryGuard:
         stop_on = self.stop_enabled()
         from_tick = tick_quiet_s is not None
         with self._lock:
-            if from_tick:
+            if tick_quiet_s is not None:
                 if self._fed_other_mono is not None and time.monotonic() - self._fed_other_mono < tick_quiet_s:
                     return self._engaged  # another feeder is sampling: the tick adds nothing
             else:
