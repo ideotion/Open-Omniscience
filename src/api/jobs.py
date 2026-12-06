@@ -20,11 +20,15 @@ import functools
 import hmac
 import json
 import logging
+import threading
+import time
+from datetime import UTC, datetime
 from pathlib import Path
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
+from src.api import served_cache
 from src.monitoring.secret_scrub import http_detail, log_failure
 
 _LOG = logging.getLogger(__name__)
@@ -910,27 +914,146 @@ def jobs_ledger(limit: int = 200) -> dict:
 _OWN_ROW_KINDS = frozenset({"llm-bulk-queue"})
 
 
-#: The import re-index backlog read is linear in the pending articles (~100 ms at a million, backup_v2's measurement): the task
-#: manager polls every few seconds, so the count is read at most this often.
+#: The import re-index backlog read is linear in the pending articles. Measured at ~100 ms at a million on a plaintext fixture
+#: (backup_v2's docstring); on a large encrypted store during an import, field diagnostics measured 2.08 s mean and 13.1 s at
+#: most, 43,266 times in 71 h from the import dialog's 5 s poll, which read it uncached (row 787). So every polling surface
+#: (the task manager row, the "N articles not analysed yet" line of R832, the import dialog's stage 4) shares ONE reading:
+#:
+#: * a reading stands ``_BACKLOG_TTL_S``, or ``_BACKLOG_TTL_FACTOR`` times as long as it took to read when that is longer, so
+#:   the read costs at most a tenth of one core however slow the store is;
+#: * past that it is read again only if something was written since (the write gate's count, ``served_cache.change_probe``);
+#:   the last reading is served meanwhile, with its age, and the new read runs on ONE background thread, never two at once;
+#: * a reading known to be out of date is dropped at once and read again by the caller that found out, the others waiting for
+#:   that one read: the set of pending imports changed (:func:`_backlog_signature`), or the re-index job started or ended.
+#:
+#: LIMITS. Inside one batch the count falls as articles are re-indexed and the signature does not see that: the figure can be
+#: ``max(30 s, 10 x its read time)`` old, and says so (``cache_age_s``, ``as_of``). A write from another process, or one made
+#: outside the write gate, is seen only through the signature or a corpus swap (which drops the reading, below).
 _BACKLOG_TTL_S = 30.0
+_BACKLOG_TTL_FACTOR = 10.0
+#: An unreadable backlog is asked again at the pace the dialog polls: it is not a figure to keep.
+_BACKLOG_FAILED_TTL_S = 5.0
 _backlog_cache: dict = {"at": 0.0, "value": None}
+_backlog_lock = threading.Lock()
+#: Signalled under ``_backlog_lock`` when a read ends, for the callers that wait on a cold read.
+_backlog_read_done = threading.Condition(_backlog_lock)
+
+
+def _backlog_signature() -> tuple | None:
+    """What a backlog reading was true FOR, read cheaply on every call: the re-index job's state and its start and end
+    times (in memory), and the number and highest id of the imports still marked merged (``merge_batches`` holds one short
+    row per import; this never reads ``merged_rows``). A new import, an import whose re-index finished and a drain that
+    started or ended each change it. ``None`` when it could not be read: unknown, which never counts as "unchanged" for
+    dropping a reading and never drops one either."""
+    try:
+        from sqlalchemy import text
+
+        from src.backup.merge import _STATUS_MERGED
+        from src.database.session import session_scope
+        from src.jobs.background import get_job as _get_bg_job
+
+        job = _get_bg_job("reindex-resume")
+        st = job.status() if job is not None else {}
+        with session_scope() as s:
+            n, top = s.execute(
+                text("SELECT COUNT(*), COALESCE(MAX(id), 0) FROM merge_batches WHERE status = :s"), {"s": _STATUS_MERGED}
+            ).one()
+        return (st.get("state"), st.get("started_at"), st.get("ended_at"), int(n), int(top))
+    except Exception:  # noqa: BLE001 - a poll never fails for this read; unknown is not "changed"
+        return None
+
+
+def _backlog_probe() -> int | None:
+    try:
+        return served_cache.change_probe()
+    except Exception:  # noqa: BLE001 - no probe: the lifetime alone decides
+        return None
+
+
+def _backlog_decorated(c: dict, *, cached: bool) -> dict:
+    """A copy of the reading with what it is: when it was read, how old it is and how long the read took. Called under the lock."""
+    out = dict(c.get("value") or {"available": False})
+    wall = c.get("wall")
+    out["cached"] = cached
+    out["cache_age_s"] = max(0, int(time.monotonic() - c.get("at", 0.0))) if wall is not None else None
+    out["as_of"] = datetime.fromtimestamp(wall, UTC).isoformat(timespec="seconds") if wall is not None else None
+    out["read_took_s"] = round(float(c["took_s"]), 3) if c.get("took_s") is not None else None
+    out["reread_running"] = bool(c.get("reading"))
+    return out
+
+
+def _backlog_read(c: dict, signature: tuple | None, probe: int | None, token: object) -> dict:
+    """ONE read of the backlog, by the caller that set ``reading`` under the lock (the flag is this read's until it ends, so
+    no second read starts beside it). Stored unless the reading was dropped while
+    it ran (``token``): what it read may then be about a corpus or a set of imports that is gone. ``signature`` and ``probe``
+    were read BEFORE the read, so a change that lands during it leaves them behind and the next call reads again."""
+    t0 = time.monotonic()
+    try:
+        from src.backup.merge import reindex_backlog
+
+        value = reindex_backlog()
+        if not isinstance(value, dict):
+            value = {"available": False}
+    except Exception:  # noqa: BLE001 - a poll never fails for this read; an unread backlog says nothing
+        value = {"available": False}
+    took = time.monotonic() - t0
+    fresh = {"value": value, "at": time.monotonic(), "checked": time.monotonic(), "wall": time.time(), "took_s": took,
+             "signature": signature, "probe": probe}
+    with _backlog_lock:
+        c["reading"] = False
+        if c.get("token") is token:
+            c.update(fresh)
+        _backlog_read_done.notify_all()
+        return _backlog_decorated({**fresh, "reading": False}, cached=False)
+
+
+def _backlog_forget() -> None:
+    """Drop the reading (a corpus swap, a VACUUM, the panic wipe: ``served_cache.invalidate``). A read in flight is not stored."""
+    with _backlog_lock:
+        _backlog_cache["value"] = None
+        _backlog_cache["token"] = object()
+
+
+served_cache.on_invalidate(_backlog_forget)
 
 
 def reindex_backlog_cached() -> dict:
-    """:func:`src.backup.merge.reindex_backlog`, read at most once per ``_BACKLOG_TTL_S`` for the surfaces that poll it (the task manager
-    row, and the "N articles not analysed yet" line, R832). ``{"available": False}`` when it could not be read: never a zero."""
-    import time
-
-    now = time.monotonic()
-    if _backlog_cache["value"] is None or now - _backlog_cache["at"] > _BACKLOG_TTL_S:
-        try:
-            from src.backup.merge import reindex_backlog
-
-            _backlog_cache["value"] = reindex_backlog()
-        except Exception:  # noqa: BLE001 - a poll never fails for this read; an unread backlog says nothing
-            _backlog_cache["value"] = {"available": False}
-        _backlog_cache["at"] = now
-    return _backlog_cache["value"] or {"available": False}
+    """:func:`src.backup.merge.reindex_backlog` for the surfaces that POLL it, from one shared reading (the rules are above
+    ``_BACKLOG_TTL_S``). The payload is the read's own, plus ``cached``, ``cache_age_s``, ``as_of``, ``read_took_s`` and
+    ``reread_running``. ``{"available": False}`` when it could not be read: never a zero."""
+    signature = _backlog_signature()
+    probe = _backlog_probe()
+    c = _backlog_cache
+    with _backlog_lock:
+        held = c.get("signature")
+        if c.get("value") is not None and signature is not None and held is not None and signature != held:
+            c["value"] = None  # known to be out of date: not served, even with its age
+            c["token"] = object()  # a read in flight is about the old state: it is waited for below, and not stored
+        while c.get("value") is None and c.get("reading"):
+            _backlog_read_done.wait(timeout=1.0)  # a cold read is running: wait for it instead of starting a second one
+        if c.get("value") is not None:
+            value = c["value"]
+            now = time.monotonic()
+            if value.get("available"):
+                ttl = max(_BACKLOG_TTL_S, _BACKLOG_TTL_FACTOR * float(c.get("took_s") or 0.0))
+            else:
+                ttl = _BACKLOG_FAILED_TTL_S
+            if now - c.get("checked", c.get("at", 0.0)) > ttl and not c.get("reading"):
+                if value.get("available") and probe is not None and probe == c.get("probe"):
+                    c["checked"] = now  # nothing was written since: still exact, whatever its age
+                else:
+                    c["reading"] = True
+                    token = c.setdefault("token", object())
+                    try:
+                        threading.Thread(
+                            target=_backlog_read, args=(c, signature, probe, token), name="oo-reindex-backlog-read", daemon=True
+                        ).start()
+                    except Exception:  # noqa: BLE001 - a thread that never started must not look in flight
+                        c["reading"] = False
+            return _backlog_decorated(c, cached=True)
+        c["reading"] = True
+        token = c.setdefault("token", object())
+    return _backlog_read(c, signature, probe, token)
 
 
 def _reindex_backlog_rows() -> list[dict]:
