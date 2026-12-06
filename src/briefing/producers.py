@@ -376,6 +376,25 @@ def rising_now(session, *, as_of: date | None = None) -> list[Card]:
             ("Outlets carrying it in the last 7 days", f"{n_outlets} (≥ {RISING_MIN_OUTLETS} ✓)"),
             ("Terms scanned to pick the top few", f"{scanned} → {_MAX_RISING}"),
         ]
+        # Row 807 (a): ``growth`` is the recent COUNT, not a multiple, whenever the prior rate scaled to the window comes to
+        # under one mention (``queries._growth_of``). The math row already said so; the summary printed that count as
+        # "~2553×". The two existing keyed sentences the bulletin and the Keywords page use for the same case say the
+        # counts instead, and the signal names what its value is.
+        is_ratio = bool(term.get("growth_is_ratio", True))
+        if is_ratio:
+            headline = frame(
+                "Mentions of “{term}” are running ~{growth}× the prior-period "
+                "rate ({recent} recent vs {prior} before).",
+                term=term["term"], growth=term["growth"],
+                recent=term["recent"], prior=term["prior"],
+            )
+        elif not term["prior"]:
+            headline = frame("{n} mentions — new in this period, nothing prior to compare", n=term["recent"])
+        else:
+            headline = frame(
+                "{n} mentions, against {prior} in the {window} — too thin a baseline to divide by",
+                n=term["recent"], prior=term["prior"], window="prior period", tr=("window",),
+            )
         cards.append(
             Card(
                 type="rising",
@@ -386,12 +405,7 @@ def rising_now(session, *, as_of: date | None = None) -> list[Card]:
                 title_vars={"term": term["term"]},
                 **_fx(
                     summary=[
-                        frame(
-                            "Mentions of “{term}” are running ~{growth}× the prior-period "
-                            "rate ({recent} recent vs {prior} before).",
-                            term=term["term"], growth=term["growth"],
-                            recent=term["recent"], prior=term["prior"],
-                        ),
+                        headline,
                         frame(
                             "They come from {articles} articles in {outlets} outlets.",
                             articles=n_articles, outlets=n_outlets,
@@ -413,7 +427,8 @@ def rising_now(session, *, as_of: date | None = None) -> list[Card]:
                 ),
                 bucket="rising",
                 signal={
-                    "metric": "growth_ratio",
+                    "metric": "growth_ratio" if is_ratio else "recent_mentions",
+                    "growth_is_ratio": is_ratio,
                     "value": term["growth"],
                     "recent": term["recent"],
                     "prior": term["prior"],

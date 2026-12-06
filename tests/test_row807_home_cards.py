@@ -1,0 +1,78 @@
+"""Row 807: Home cards as seen in the field (fix list item 14).
+
+Open Omniscience - Global Intelligence Platform for Investigative Journalism
+Copyright (C) 2026 Ideotion. GPL-3.0-or-later.
+
+Synthetic corpora only, shaped like what field stores showed: a rising term with nothing before it, lane documents
+(encyclopedia, law, hazard feeds) carrying a term, month words, a footer link on every article of several outlets.
+"""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime, timedelta
+
+from sqlalchemy.orm import sessionmaker
+
+from src.analytics.extract import BaselineExtractor
+from src.analytics.store import index_article
+from src.briefing import producers
+from src.database.models import Article, Base, Source
+from tests._app_engine import app_sqlite_engine
+
+
+def _session(monkeypatch, tmp_path, sources: list[Source]):
+    monkeypatch.setenv("OO_DATA_DIR", str(tmp_path))
+    engine = app_sqlite_engine(":memory:", future=True, connect_args={"check_same_thread": False})
+    Base.metadata.create_all(engine)
+    s = sessionmaker(bind=engine, future=True)()
+    s.add_all(sources)
+    s.commit()
+    return s
+
+
+def _web_sources() -> list[Source]:
+    return [Source(name="Alpha", domain="alpha.test", country="fr"),
+            Source(name="Beta", domain="beta.test", country="us"),
+            Source(name="Gamma", domain="gamma.test", country="de")]
+
+
+def _add(s, n: int, sid: int, word: str, *, ago: int = 0, text: str | None = None) -> Article:
+    now = datetime.now(UTC)
+    a = Article(url=f"https://t.test/{n}", canonical_url=f"https://t.test/{n}", source_id=sid,
+                title=f"Story {n}", hash=f"h{n}", language="en",
+                content=text or f"The {word} {word} {word} report said {word} again today.",
+                published_at=now - timedelta(days=ago), created_at=now)
+    s.add(a)
+    s.commit()
+    index_article(s, a, extractor=BaselineExtractor(), country="fr")
+    return a
+
+
+# --------------------------------------------------------------------------- (a)
+def test_a_rising_term_with_nothing_before_it_is_not_stated_as_a_multiple(monkeypatch, tmp_path):
+    s = _session(monkeypatch, tmp_path, _web_sources())
+    for n, sid in enumerate([1, 2, 3], start=1):
+        _add(s, n, sid, "pipeline", ago=n % 3)
+    card = next(c for c in producers.rising_now(s) if c.type == "rising" and "pipeline" in c.title)
+    assert card.signal["prior"] == 0
+    assert "×" not in card.summary, "a count with nothing before it is not a multiple"
+    assert f"{card.signal['recent']} mentions" in card.summary
+    first = card.i18n["summary"][0]
+    assert first["t"] == "{n} mentions — new in this period, nothing prior to compare"
+    assert card.signal["metric"] == "recent_mentions" and card.signal["growth_is_ratio"] is False
+
+
+def test_a_thin_prior_names_both_counts_and_no_multiple(monkeypatch, tmp_path):
+    s = _session(monkeypatch, tmp_path, _web_sources())
+    n = 0
+    for sid in (1, 2, 3, 1, 2, 3):
+        n += 1
+        _add(s, n, sid, "pipeline", ago=n % 3)
+    _add(s, 99, 1, "pipeline", ago=20, text="The pipeline report.")  # one mention in the prior 30 days
+    card = next(c for c in producers.rising_now(s) if c.type == "rising" and "pipeline" in c.title)
+    assert card.signal["prior"] == 1
+    assert "×" not in card.summary
+    assert card.signal["growth_is_ratio"] is False
+    first = card.i18n["summary"][0]
+    assert first["t"].endswith("too thin a baseline to divide by")
+    assert first["v"]["window"] == "prior period" and first["tr"] == ["window"]
