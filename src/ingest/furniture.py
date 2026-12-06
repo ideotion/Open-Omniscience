@@ -14,9 +14,11 @@ EXPLICIT rules with a disclosed reason, never a score:
   or a ``paywall_stub`` (a short line that is a subscriber prompt and no sentence of article prose
   beside it: a body that carries a full sentence is a short article that ends on a subscribe call).
 
-Precision first: a false positive hides a real article. The stub verdict is used ONLY by the
-quarantine job, and only when asked for (``include_stubs``): it MARKS, the operator sees dry-run
-counts first, nothing is dropped at ingest and nothing is deleted. What this does NOT see: a teaser
+Precision first: a false positive hides a real article. The stub verdict is used by the
+quarantine job when asked for (``include_stubs``), where it MARKS stored articles, and, since row 806
+(docket row 453, the maintainer's decision of 2026-12-06), at the ingest door, where a NEW page whose
+thin body it names is refused and counted as a non-article (``OO_SKIP_NON_ARTICLES=0`` turns it off
+with the rest of the door). Nothing stored is touched or deleted. What this does NOT see: a teaser
 of real prose whose paywall prompt was outside the extracted body.
 
 Open Omniscience - Global Intelligence Platform for Investigative Journalism
@@ -55,6 +57,8 @@ PAYWALL_PHRASES = (
     "bli prenumerant", "tilaa lukeaksesi", "kirjaudu sisään lukeaksesi",
     "prenumerera för att läsa", "abonner for å lese", "abonner for at læse",
     "bereits abonnent", "déjà abonné",
+    # Row 806: the Finnish subscriber-only label docket row 65 named, which the list never carried.
+    "vain tilaajille",
 )
 _PROMPT_MAX_WORDS = 8
 # Non-prompt text of at least this many words, with a paragraph ending in terminal punctuation, is

@@ -97,8 +97,10 @@ from src.ingest.fetch_verdict import (
     failure_url,
     fetch_reason_key,
 )
-from src.ingest.furniture import strip_furniture
+from src.ingest.furniture import strip_furniture, stub_verdict
 from src.ingest.non_article import (
+    _ARTICLE_MIN_WORDS,
+    NonArticleVerdict,
     classify_non_article,
     effective_word_count,
     skip_non_articles_enabled,
@@ -269,10 +271,22 @@ def store_fetched(
     # a skip is a distinct COUNTED outcome + a log line, never a silent drop. Runs before dedup/
     # stage so it applies to both the batch and the direct path.
     if skip_non_articles_enabled():
+        words = effective_word_count(doc.text)
         verdict = classify_non_article(
-            fetched.final_url, title=doc.title, text=doc.text, word_count=effective_word_count(doc.text),
+            fetched.final_url, title=doc.title, text=doc.text, word_count=words,
             language=doc.language or source.language, door=True,
         )
+        if verdict is None and words < _ARTICLE_MIN_WORDS:
+            # Row 806 (docket row 453, the maintainer's decision of 2026-12-06): a THIN body that is the
+            # site menu or a subscriber prompt with no sentence of article text is refused here, counted
+            # as a non-article with the stub rule's reason ("menu_stub" / "paywall_stub" in the log).
+            # The rule is furniture.stub_verdict, unchanged: a menu needs 12+ lines, none over 12 words,
+            # no digit, 80% of them short unpunctuated entries; a prompt needs a listed phrase on a line
+            # of 8 words or fewer and no sentence (a 4+ word line ending in a full stop, 6+ words of
+            # text beside the prompt). Words are counted per script (row 805). New pages only.
+            stub = stub_verdict(doc.text)
+            if stub is not None:
+                verdict = NonArticleVerdict(*stub)
         if verdict is not None:
             logging.getLogger(__name__).info(
                 "skipping non-article (%s) from %s: %s",

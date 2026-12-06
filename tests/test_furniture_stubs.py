@@ -67,10 +67,11 @@ HBL_BANNER = (
 )
 
 
-def test_fjordabladet_menu_body_is_a_menu_stub_but_never_dropped_at_the_ingest_door():
+def test_fjordabladet_menu_body_is_a_menu_stub_but_not_a_classifier_verdict():
     assert is_menu_like(FJORD)
     assert stub_verdict(FJORD)[0] == "menu_stub"
-    # The stub signal marks (quarantine job, opt-in); the ingest classifier does not use it.
+    # classify_non_article itself does not use the stub signal; the ingest door applies it after the
+    # classifier (row 806, tests/test_stubs_at_door_row806.py), the quarantine job when asked.
     assert classify_non_article(FJORD_URL, text=FJORD, word_count=len(FJORD.split()), language="no") is None
 
 
