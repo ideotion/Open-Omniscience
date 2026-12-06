@@ -100,6 +100,7 @@ from src.ingest.fetch_verdict import (
 from src.ingest.furniture import strip_furniture
 from src.ingest.non_article import classify_non_article, skip_non_articles_enabled
 from src.ingest.page_notices import PHP_ERROR_ONLY, is_code_title, strip_leading_nav, strip_notices
+from src.ingest.title_site_name import site_names, strip_site_name
 from src.utils.url_utils import (
     canonicalize_url,
     fetched_host,
@@ -213,6 +214,12 @@ def store_fetched(
         # No query string or fragment: a query can carry a token.
         logging.getLogger(__name__).info("extract failed for %s: %s", _url_without_query(fetched.final_url), detail)
         return IngestOutcome(fetched.requested_url, IngestResult.EXTRACT_FAILED, detail=detail)
+
+    # Row 803: a site name glued to the title ("Headline | Outlet") goes, only when it equals a name the site provably has.
+    doc.title = strip_site_name(doc.title, site_names(
+        source_name=getattr(source, "name", None), site_name=doc.site_name,
+        url=fetched.final_url, domain=getattr(source, "domain", None),
+    ))
 
     # Drop ad-placeholder and app-banner LINES before judging and hashing, so the stored body (and
     # its content hash, which fixity re-computes from the stored text) is the article, not the page

@@ -38,6 +38,9 @@ class ExtractedDoc:
     language: str | None
     author: str | None
     canonical_url: str | None
+    #: The page's own site name (``og:site_name`` or the library's fallback), read only to recognise a site name glued
+    #: to the title (row 803, :mod:`src.ingest.title_site_name`); never stored.
+    site_name: str | None = None
 
 
 # Minimum number of characters of body text for a page to count as an article.
@@ -235,7 +238,7 @@ def _extract_locked(html: str, *, url: str | None = None) -> ExtractedDoc | None
     if not text or len(text.strip()) < _MIN_BODY_CHARS:
         return None
 
-    title = author = language = canonical = None
+    title = author = language = canonical = site_name = None
     published_at: datetime | None = None
     meta = doc
     if meta is not None:
@@ -245,6 +248,7 @@ def _extract_locked(html: str, *, url: str | None = None) -> ExtractedDoc | None
         # trafilatura exposes language only when its detector is enabled; guard it.
         language = _clean(getattr(meta, "language", None))
         published_at = _parse_date(getattr(meta, "date", None))
+        site_name = _clean(getattr(meta, "sitename", None))
 
     _OUTCOME.value = "bare"
     return ExtractedDoc(
@@ -254,6 +258,7 @@ def _extract_locked(html: str, *, url: str | None = None) -> ExtractedDoc | None
         language=language,
         author=author,
         canonical_url=canonical,
+        site_name=site_name,
     )
 
 
@@ -276,7 +281,7 @@ def _extract_resiliently(html: str, *, url: str | None = None) -> ExtractedDoc |
     _OUTCOME.value = "fallback_none"
     if not text or len(text.strip()) < _MIN_BODY_CHARS:
         return None
-    title = author = language = canonical = None
+    title = author = language = canonical = site_name = None
     published_at: datetime | None = None
     try:
         meta = trafilatura.extract_metadata(html, default_url=url, date_config=_date_params())
@@ -288,6 +293,7 @@ def _extract_resiliently(html: str, *, url: str | None = None) -> ExtractedDoc |
         canonical = _clean(getattr(meta, "url", None))
         language = _clean(getattr(meta, "language", None))
         published_at = _parse_date(getattr(meta, "date", None))
+        site_name = _clean(getattr(meta, "sitename", None))
     _OUTCOME.value = "fallback"
     return ExtractedDoc(
         title=title,
@@ -296,6 +302,7 @@ def _extract_resiliently(html: str, *, url: str | None = None) -> ExtractedDoc |
         language=language,
         author=author,
         canonical_url=canonical,
+        site_name=site_name,
     )
 
 
