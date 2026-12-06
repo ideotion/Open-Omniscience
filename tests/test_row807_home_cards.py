@@ -216,3 +216,29 @@ def test_a_strong_co_movement_has_a_p_value_not_zero():
     assert p is not None and 0.0 < p < 1e-10, p
     assert f"{float(f'{p:.3g}'):.3g}" != "0", "the card prints three significant digits, never p=0"
     assert abs(_fisher_pvalue(0.3, 50) - 0.03384) < 0.0001, "an ordinary p is unchanged"
+
+
+# --------------------------------------------------------------------------- (e) source_laundering
+def test_an_outlet_footer_link_is_furniture_not_laundering(monkeypatch, tmp_path):
+    from src.analytics.laundering import find_source_laundering
+    from src.analytics.link_furniture import FURNITURE_MIN_ARTICLES
+    from src.database.models import ArticleLink
+
+    s = _session(monkeypatch, tmp_path, [Source(id=i, name=f"S{i}", domain=f"s{i}.test") for i in (1, 2, 3, 4)])
+    footer, origin = "https://press-code.example/ethics", "https://origin.example/claim"
+    aid = 0
+    for sid in (1, 2, 3):  # every stored article of three outlets carries the same footer link
+        for _ in range(FURNITURE_MIN_ARTICLES):
+            aid += 1
+            s.add(Article(id=aid, url=f"https://x/{aid}", canonical_url=f"https://x/{aid}", source_id=sid,
+                          title="T", content="c", hash=f"h{aid}", language="en"))
+            s.add(ArticleLink(article_id=aid, url=footer, normalized_url=footer, link_type="external"))
+    for sid in (1, 2, 4):  # one article each of three outlets cites a real origin
+        aid += 1
+        s.add(Article(id=aid, url=f"https://x/{aid}", canonical_url=f"https://x/{aid}", source_id=sid,
+                      title="T", content="c", hash=f"h{aid}", language="en"))
+        s.add(ArticleLink(article_id=aid, url=origin, normalized_url=origin, link_type="external"))
+    s.commit()
+    out = find_source_laundering(s, min_sources=3, min_articles=3)
+    assert [c["origin"] for c in out["clusters"]] == [origin]
+    assert out["clusters"][0]["distinct_sources"] == 3
