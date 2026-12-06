@@ -100,6 +100,7 @@ from src.ingest.fetch_verdict import (
 from src.ingest.furniture import strip_furniture
 from src.ingest.non_article import classify_non_article, skip_non_articles_enabled
 from src.ingest.page_notices import PHP_ERROR_ONLY, is_code_title, strip_leading_nav, strip_notices
+from src.ingest.publish_zone import place_naive_publish_time
 from src.ingest.title_site_name import site_names, strip_site_name
 from src.utils.url_utils import (
     canonicalize_url,
@@ -220,6 +221,10 @@ def store_fetched(
         source_name=getattr(source, "name", None), site_name=doc.site_name,
         url=fetched.final_url, domain=getattr(source, "domain", None),
     ))
+    # Row 804: a publication time the page wrote without an offset is read in the source's zone when that zone is certain;
+    # otherwise it stays as written and is read as UTC (no field marks its zone as unknown).
+    if doc.published_without_offset:
+        doc.published_at = place_naive_publish_time(doc.published_at, getattr(source, "country", None))
 
     # Drop ad-placeholder and app-banner LINES before judging and hashing, so the stored body (and
     # its content hash, which fixity re-computes from the stored text) is the article, not the page

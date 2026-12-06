@@ -41,6 +41,9 @@ class ExtractedDoc:
     #: The page's own site name (``og:site_name`` or the library's fallback), read only to recognise a site name glued
     #: to the title (row 803, :mod:`src.ingest.title_site_name`); never stored.
     site_name: str | None = None
+    #: The page stated its publication time with no UTC offset, so ``published_at`` is the local time as written (row 804);
+    #: the pipeline places it in the source's zone when that is certain (:mod:`src.ingest.publish_zone`).
+    published_without_offset: bool = False
 
 
 # Minimum number of characters of body text for a page to count as an article.
@@ -239,6 +242,7 @@ def _extract_locked(html: str, *, url: str | None = None) -> ExtractedDoc | None
         return None
 
     title = author = language = canonical = site_name = None
+    without_offset = False
     published_at: datetime | None = None
     meta = doc
     if meta is not None:
@@ -248,6 +252,7 @@ def _extract_locked(html: str, *, url: str | None = None) -> ExtractedDoc | None
         # trafilatura exposes language only when its detector is enabled; guard it.
         language = _clean(getattr(meta, "language", None))
         published_at = _parse_date(getattr(meta, "date", None))
+        without_offset = published_at is not None and not _states_offset(getattr(meta, "date", None))
         site_name = _clean(getattr(meta, "sitename", None))
 
     _OUTCOME.value = "bare"
@@ -259,6 +264,7 @@ def _extract_locked(html: str, *, url: str | None = None) -> ExtractedDoc | None
         author=author,
         canonical_url=canonical,
         site_name=site_name,
+        published_without_offset=without_offset,
     )
 
 
@@ -282,6 +288,7 @@ def _extract_resiliently(html: str, *, url: str | None = None) -> ExtractedDoc |
     if not text or len(text.strip()) < _MIN_BODY_CHARS:
         return None
     title = author = language = canonical = site_name = None
+    without_offset = False
     published_at: datetime | None = None
     try:
         meta = trafilatura.extract_metadata(html, default_url=url, date_config=_date_params())
@@ -293,6 +300,7 @@ def _extract_resiliently(html: str, *, url: str | None = None) -> ExtractedDoc |
         canonical = _clean(getattr(meta, "url", None))
         language = _clean(getattr(meta, "language", None))
         published_at = _parse_date(getattr(meta, "date", None))
+        without_offset = published_at is not None and not _states_offset(getattr(meta, "date", None))
         site_name = _clean(getattr(meta, "sitename", None))
     _OUTCOME.value = "fallback"
     return ExtractedDoc(
@@ -303,6 +311,7 @@ def _extract_resiliently(html: str, *, url: str | None = None) -> ExtractedDoc |
         author=author,
         canonical_url=canonical,
         site_name=site_name,
+        published_without_offset=without_offset,
     )
 
 
@@ -342,7 +351,10 @@ def _date_params() -> dict:
 def _parse_date(value) -> datetime | None:
     """The publication moment as the store keeps every timestamp: naive UTC. A stated offset is applied
     (10:23 at +02:00 is 08:23 UTC), so the moment is right whatever zone the page was written in; a time
-    with no offset, and a day with no time, are kept as written, which is what was stored before."""
+    with no offset, and a day with no time, are kept as written (:func:`_states_offset` tells which). Row 804:
+    the pipeline then reads such a time in the source's zone when the catalogue makes that zone certain
+    (:func:`src.ingest.publish_zone.place_naive_publish_time`); otherwise it stays as written and is read as
+    UTC, which is wrong by the page's own offset: no field marks a time's zone as unknown."""
     if not value:
         return None
     if isinstance(value, datetime):
@@ -355,3 +367,13 @@ def _parse_date(value) -> datetime | None:
     if parsed.tzinfo is not None and parsed.utcoffset() is not None:
         parsed = parsed.astimezone(UTC).replace(tzinfo=None)
     return parsed
+
+
+def _states_offset(value) -> bool:
+    """Did the page's date carry a UTC offset? (False also for a value that does not parse.)"""
+    if isinstance(value, datetime):
+        return value.utcoffset() is not None
+    try:
+        return date_parser.parse(str(value)).utcoffset() is not None
+    except (ValueError, OverflowError, TypeError):
+        return False
