@@ -5,6 +5,53 @@ Each entry: date, commit, scope, headline findings, and a pointer to the full lo
 
 ---
 
+## 2026-12-05 · Adversarial audit — edition 19: import, scraping and safety (report-only)
+
+- **Base commit:** `main` at `940a9896` (read via the GitHub API; no local checkout — the audit
+  environment had no repo egress, so nothing was live-tested: every quoted measurement is the
+  repository's own, labeled as such). **Status: report-only; no fixes applied this session.**
+- **Scope:** a critical, adversarial pass over the app's import, scraping and safety surfaces: the
+  fetcher, robots and SSRF machinery, redirect whitelists, crawl and body bounds, mailbox TLS, the import
+  queue and artifact defaults, the planted-check, the panic/secure-erase/uninstall surface, the
+  cross-origin and Host-header guards, and the installer's supply chain.
+- **Headline findings:** fourteen attacks walked statically, all defended as described (fail-closed
+  robots with per-hop enforcement; connect-time DNS-rebinding guard; dual-parser redirect whitelists;
+  10 MiB + wall-clock body bounds; clamped crawl budgets; pre-credential mailbox TLS; socket-level kill
+  switch; merge-only restore with preflight refusals and opt-in-only unverified knobs; origin+port
+  cross-origin refusal and Host-header rebinding guard; confirm-gated two-phase panic; 1,861-hash
+  requirements lock). Two P3 residuals: the quarantine docstring says "REVERSIBLY" where the confirm
+  text says "no reverse route" (an ambiguity against the project's own bar), and the installer's one
+  un-hash-verified artifact is the app's own package (documented in the script, not verified in
+  SECURITY.md). Two open questions (the Ollama download's integrity; the UI wording of
+  `allow_unverified`).
+- **Full log:** [`docs/audit/19_ADVERSARIAL_AUDIT_IMPORT_SCRAPING_SAFETY_2026-12-05.md`](docs/audit/19_ADVERSARIAL_AUDIT_IMPORT_SCRAPING_SAFETY_2026-12-05.md).
+
+## 2026-12-05 · Performance review — edition 18: the app's hot paths at the 0.5.0/0.5.1 state (report-only)
+
+- **Base commit:** `main` at `940a9896` (read via the GitHub API; no local checkout — the
+  audit environment had no repo egress, so no live instance, browser or profiler ran this
+  session; every wall-clock number quoted is the repository's own prior measurement,
+  labeled as such). **Status: report-only; no fixes applied this session.**
+- **Scope:** the app's hot paths re-read on current `main`: the frontend boot payload
+  (the 46 script tags in `index.html`), idle polling (`/api/briefing`,
+  `/api/scheduler/status`, the `/tasks` page), the paginated sources route, rate-limit
+  responses, and the serving layer (gzip, cache headers, service worker); plus the
+  disposition of the 2026-09-08 speed audit's open items against today's tree.
+- **Headline findings:** that audit's biggest defects are verified fixed on `main`
+  (gzip + ETag/no-cache on `/static/`; the bare `/api/sources` route now honors
+  limit/offset with a measured 42.1% projection and no boot call; serve-stale background
+  recompute for the polled counts; idle warmup; CSafeLoader). Still open: no code
+  splitting, with the eager payload doubled to 3.61 MB of root-level JS (81% of it
+  per-surface code parsed at boot for tabs the user may never open; +117% since the
+  2026-09-08 audit measured 1,664 KB and an 8.1x long-task growth at 4x CPU throttle);
+  the per-row groups N+1 on `/api/sources/` (verbatim, ~0.92 ms/row measured);
+  `/api/briefing` still re-sends its full body every 15 s poll with no conditional path
+  (79% of Home's idle bytes measured); the duplicate `/api/scheduler/status` poll; the
+  unguarded `/tasks` health interval; and 429s without `Retry-After`. One unverified
+  lead recorded (the 0.55-0.84 s llm/health-class probe, route not found under its
+  2026-09-08 name; idle warmup may cover it).
+- **Full log:** [`docs/audit/18_PERFORMANCE_REVIEW_2026-12-05.md`](docs/audit/18_PERFORMANCE_REVIEW_2026-12-05.md).
+
 ## 2026-12-05 · Transversal audit — edition 11 (docs coherence at the 0.5.0/0.5.1 state)
 
 - **Base commit:** `main` at `940a9896` (read via the GitHub API; no local checkout —
