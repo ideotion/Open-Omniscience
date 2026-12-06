@@ -185,7 +185,7 @@ def test_a_polled_call_spends_a_shorter_retry_budget_than_a_user_action():
 
     src = app_js()
     assert "const _API_MAX_RETRIES_POLLED = 1;" in src
-    assert "const {polled, ...init} = opts;" in src, (
+    assert "const {polled, conditional, ...init} = opts;" in src, (  # row 792 added `conditional`, ours as well
         "`polled` is ours, not fetch's -- it must not ride along in the request init"
     )
     # row 546 puts its own zero-retry case first (a keyword view while the re-index window is open); the polled budget
@@ -208,6 +208,7 @@ def test_the_live_polls_are_the_calls_marked_polled():
     # built by concatenation and no longer a single literal. Anchored on the two things
     # this test is actually about -- that the POLLED chain reaches the briefing, and that
     # it is marked polled -- rather than on punctuation a correct change can move.
-    assert 'api("/api/briefing?target_lang=" + encodeURIComponent(uiLangCode()), {polled: true})' in src, (
+    # Row 792: the call also hands api() the holder of the feed's ETag; `polled` leads the options.
+    assert 'api("/api/briefing?target_lang=" + encodeURIComponent(uiLangCode()),\n          {polled: true, conditional: _briefCond})' in src, (
         "the polled briefing call must still be marked polled"
     )

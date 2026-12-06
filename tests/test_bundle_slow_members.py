@@ -170,7 +170,10 @@ def test_home_and_the_reader_share_one_freshness_test():
 
     from src.briefing import service
 
-    src = inspect.getsource(service.get_briefing)
+    # Row 792: the stale test moved, whole, into the helper get_briefing and the conditional poll both call.
+    assert "_cache_and_need(session" in inspect.getsource(service.get_briefing)
+    assert "_cache_and_need(session" in inspect.getsource(service.poll_unchanged_status)
+    src = inspect.getsource(service._cache_and_need)
     assert "_feed_outdated(session, cached" in src
     assert "_stoplist_wants_refresh(cached)" in src
     assert "_stoplist_differs(payload)" in inspect.getsource(service._stoplist_wants_refresh)
