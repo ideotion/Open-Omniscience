@@ -40,6 +40,16 @@ _MAX_DIFF_LINES = 4000  # cap stored diff size (bounded, like the crawler)
 # (see ``_back_off_after_crash``).
 _FETCHED_KEY = "oo.law.track.fetched_document_id"
 _WS_RE = re.compile(r"[ \t]+")
+# Row 814: page furniture that carries the day's date and so changed the hash on every poll. Each pattern names ONE
+# observed shape and replaces only its date, so every other word of the line still has to match. The UK portal's
+# status line ("<Act> is up to date with all changes known to be in force on or before 23 November 2026."): its date
+# moved daily, and back again, on unamended acts. A line holding nothing but a byte-order mark and an ISO date: a
+# federal portal's "current to" date, extracted as its own line. Without the mark a lone date line is left alone: it
+# can be the law's own (a schedule, an in-force date), and a change there must stay a revision.
+_UK_STATUS_DATE_RE = re.compile(
+    r"(is up to date with all changes known to be in force on or before )\d{1,2} [A-Z][a-z]{2,8} \d{4}(?=\.)"
+)
+_BOM_DATE_LINE_RE = re.compile(r"^\ufeff[ \t]*\d{4}-\d{2}-\d{2}[ \t]*$", re.MULTILINE)
 
 
 def _lines_of(soup) -> str:
@@ -71,6 +81,15 @@ def page_text(html: str, *, legacy: bool = False) -> str:
     else:
         strip_boilerplate(soup)
     return _lines_of(soup)
+
+
+def _without_dated_furniture(text: str) -> str:
+    """``text`` with the date of each known piece of dated page furniture replaced by one placeholder (row 814).
+
+    Used ONLY to ask whether two readings differ in anything but that furniture; what is stored is always the text as read.
+    """
+    text = _UK_STATUS_DATE_RE.sub(r"\1<date>", text)
+    return _BOM_DATE_LINE_RE.sub("\ufeff<date>", text)
 
 
 def _diff(baseline: str, new: str) -> str:
@@ -590,6 +609,21 @@ def track_document(session, fetcher, doc: LawDocument, *, extractor=None, move_t
                 "status": "re-extracted",
                 "chrome_bytes_removed": removed,
             }
+
+    # Row 814: THE PAGE'S DATE MOVED, NOT THE LAW. A portal that prints the day's date in a status line changed the hash
+    # on every poll, and each poll recorded a "revision" (field data: 85 to 113 per UK act summed over instances, many of
+    # them a date going back and forth). When the only difference from the text this install holds is the date in a
+    # known piece of furniture, the poll is the ordinary "unchanged" it is: no revision, and the stored text, hash and
+    # corpus copy stay exactly as they were (their date is the one of the version they belong to). A real amendment
+    # differs in its own words too, so it still falls through to a revision below, banner and all. Revisions stored
+    # before this are not rewritten.
+    if doc.latest_text is not None and text != doc.latest_text and (
+        _without_dated_furniture(text) == _without_dated_furniture(doc.latest_text)
+    ):
+        doc.last_status = "unchanged"
+        session.commit()
+        _record_lane(doc, None, parsed)
+        return {"document_id": doc.id, "status": "unchanged", "dated_furniture_only": True}
 
     # A revision with this exact text was seen before → a revert to a known version.
     seen = session.query(LawRevision).filter_by(document_id=doc.id, content_hash=h).first()

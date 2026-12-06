@@ -71,7 +71,9 @@ def _src(domain, country, *, status=None, tier=None, kind="legal"):
 
 
 def _doc(jurisdiction, country, language=None, category="legislation"):
-    return SimpleNamespace(jurisdiction=jurisdiction, country=country, language=language, category=category)
+    # Row 814: a document credits its country only when the install holds its text.
+    return SimpleNamespace(jurisdiction=jurisdiction, country=country, language=language, category=category,
+                           baseline_text="Article 1.")
 
 
 def _states(report):
@@ -321,7 +323,7 @@ def _session():
 
 def test_law_coverage_report_carries_the_floor_block_beside_the_old_keys():
     s = _session()
-    s.add(LawDocument(jurisdiction="fr", title="Loi", url="https://law.example/fr", country="fr"))
+    s.add(LawDocument(jurisdiction="fr", title="Loi", url="https://law.example/fr", country="fr", baseline_text="Article 1."))
     s.commit()
     rep = law_coverage_report(s, enumerations={})
     assert {"jurisdictions", "enumeration", "extraction", "floor", "coverage_reasons"} <= set(rep)
@@ -336,7 +338,7 @@ def test_the_report_with_an_unreadable_catalogue_keeps_what_the_database_knows_a
 
     monkeypatch.setattr(law_catalog, "load_legal_catalog", boom)
     s = _session()
-    s.add(LawDocument(jurisdiction="fr", title="Loi", url="https://law.example/fr", country="fr"))
+    s.add(LawDocument(jurisdiction="fr", title="Loi", url="https://law.example/fr", country="fr", baseline_text="Article 1."))
     s.commit()
     floor = law_coverage_report(s)["floor"]
     assert floor["state"] == "unchecked" and "PermissionError" in floor["reason"]
