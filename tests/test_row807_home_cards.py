@@ -206,3 +206,13 @@ def test_a_flagged_law_revision_older_than_the_window_is_not_recent(monkeypatch,
     s.commit()
     cards = producers.law_change(s)
     assert [c.title_vars["title"] for c in cards] == ["New act"]
+
+
+# --------------------------------------------------------------------------- (e) supply_chain_ripple
+def test_a_strong_co_movement_has_a_p_value_not_zero():
+    from src.analytics.supply_chain_ripple import _fisher_pvalue
+
+    p = _fisher_pvalue(0.777, 91)
+    assert p is not None and 0.0 < p < 1e-10, p
+    assert f"{float(f'{p:.3g}'):.3g}" != "0", "the card prints three significant digits, never p=0"
+    assert abs(_fisher_pvalue(0.3, 50) - 0.03384) < 0.0001, "an ordinary p is unchanged"

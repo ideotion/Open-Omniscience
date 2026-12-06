@@ -77,11 +77,6 @@ SUPPLY_CHAIN_METHOD = (
 )
 
 
-def _phi(z: float) -> float:
-    """Standard-normal CDF via ``math.erf`` (no scipy)."""
-    return 0.5 * (1.0 + math.erf(z / math.sqrt(2.0)))
-
-
 def _pearson(xs: list[float], ys: list[float]) -> float | None:
     """Pearson correlation of two equal-length series, or None if either has no variance."""
     n = len(xs)
@@ -108,7 +103,9 @@ def _fisher_pvalue(r: float, n: int) -> float | None:
     if n < 5:
         return None
     stat = math.atanh(r) * math.sqrt(n - 3)
-    return max(0.0, min(1.0, 2.0 * (1.0 - _phi(abs(stat)))))
+    # Row 807 (e): 2 * (1 - Phi(|z|)) cancels to exactly 0.0 once Phi rounds to 1 (|z| > ~8.3, reached at r 0.78 over
+    # 91 days), and the card printed "p=0". erfc is the same tail without the subtraction.
+    return max(0.0, min(1.0, math.erfc(abs(stat) / math.sqrt(2.0))))
 
 
 def _exact_keyword_id(session, term: str | None) -> int | None:
@@ -384,7 +381,8 @@ def find_supply_chain_ripples(
                 "keyword": kw_terms.get(kid, str(kid)),
                 "keyword_id": kid,
                 "correlation": round(t["r"], 3),
-                "p_value": round(t["p"], 5),
+                # three significant digits, never five decimal places: a tiny p rounded to 5 places read "p=0" (row 807)
+                "p_value": float(f"{t['p']:.3g}"),
                 "fdr_qvalue": round(fdr.adjusted[idx], 5),
                 "n_days": n_days,
                 "nonzero_days_commodity": t["nz_c"],
