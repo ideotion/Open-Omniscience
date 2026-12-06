@@ -68,8 +68,13 @@ _SENTENCE_PUNCT_RE = re.compile(r"[.!?]")
 # Lao, Myanmar and Khmer (also written without spaces between words): once the ingest door counted
 # their words properly, long bodies in them reached this gate, and an untagged one with a single
 # English line was judged nav soup. Only this gate's guard changes; extract.py's set is its own.
-_CJK_THAI_RE = re.compile("[぀-ヿ㐀-鿿가-힣฀-๿豈-﫿\u0e80-\u0eff\u1000-\u109f\ua9e0-\ua9ff\uaa60-\uaa7f"
-                          "\u1780-\u17ff\u19e0-\u19ff]")
+# One character class per added script block, beside the original class: each matches one character, as before.
+_CJK_THAI_RE = re.compile(
+    "[぀-ヿ㐀-鿿가-힣฀-๿豈-﫿]"
+    "|[\u0e80-\u0eff]"  # Lao
+    "|[\u1000-\u109f]|[\ua9e0-\ua9ff]|[\uaa60-\uaa7f]"  # Myanmar and its extensions
+    "|[\u1780-\u17ff]|[\u19e0-\u19ff]"  # Khmer and Khmer symbols
+)
 
 _MIN_TOKENS = 20              # fewer tokens than this -> unmeasurable, never judge (guard)
 _UNSEGMENTED_SCRIPT_SHARE = 0.3  # >= this share of CJK/Thai chars in the letters -> skip, unmeasurable
