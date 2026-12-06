@@ -2002,8 +2002,9 @@
       if (d && d.counted === false) {
         $("nl-attach-caveat").textContent = d.caveat ? t(d.caveat) : "";
         $("nl-attach-caveat").title = d.method ? t(d.method) : "";
-        $("nl-attach-body").innerHTML =
-          `<div>${ooLabelHtml(esc(t("Automatically filed newsletters")), `<span class="muted">${esc(t("not counted"))}</span>`)}</div>`;
+        const nlBody = $("nl-attach-body"), nlLine = document.createElement("div");
+        nlLine.textContent = ooLabelText(t("Automatically filed newsletters"), t("not counted"));  // text, not HTML
+        nlBody.replaceChildren(nlLine);
         host.style.display = "";
         return;
       }
