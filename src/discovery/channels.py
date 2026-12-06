@@ -320,8 +320,9 @@ def citation_candidates(
     # first article when it reaches the end, in article order, so a pass cut short by its budget no longer reads the same
     # first rows every time: successive passes walk the whole table. ``next_cursor`` is the last article this pass read in
     # full (the one it was in when the budget ran out is read again next time); the apply step stores it.
-    start = citation_scan_cursor(session)
+    start, cut_before = _citation_cursor_state(session)
     next_cursor = start
+    cut_short: int | None = None
     # The links kept for a lost article are no citation: a stand-in is no article, so it adds nothing to a domain's ``min_citations``.
     base = session.query(ArticleLink.normalized_url, ArticleLink.article_id).filter(
         not_a_stand_in_article_id(ArticleLink.article_id)
@@ -346,7 +347,13 @@ def citation_candidates(
         if not complete:
             break
     if not complete and next_cursor == start and prev_aid is not None:
-        next_cursor = prev_aid  # one article longer than the whole budget: step past it rather than stop on it for ever
+        # Not one article read in full: the one the budget cut is read again next pass, unless the last pass was cut
+        # short on the same one, when it is stepped past so that an article longer than the whole budget cannot stall
+        # the scan for ever (its links then count only as far as they were read).
+        if prev_aid == cut_before:
+            next_cursor = prev_aid
+        else:
+            cut_short = prev_aid
     if complete:
         next_cursor = start  # the whole table was read: the next pass starts from the same place
 
@@ -396,6 +403,7 @@ def citation_candidates(
         "budget_s": budget,
         "reason": reason,
         "next_cursor": next_cursor,
+        "cut_short": cut_short,
     }
 
 
@@ -405,24 +413,34 @@ def citation_candidates(
 CITATION_CURSOR_KEY = "discovery_citation_cursor"
 
 
-def citation_scan_cursor(session) -> int:
-    """The article id the citation scan starts after (0: from the first article). Never raises."""
+def _citation_cursor_state(session) -> tuple[int, int | None]:
+    """``(cursor, cut)``: the article id the scan starts after (0: from the first article), and the article the last pass
+    was cut short on before reading any article in full (``None`` mostly). Stored as ``"N"`` or ``"N:A"``. Never raises."""
     from src.database.models import DerivedMeta
 
     try:
         raw = session.query(DerivedMeta.value).filter(DerivedMeta.key == CITATION_CURSOR_KEY).scalar()
-        return max(0, int(raw)) if raw else 0
+        if not raw:
+            return 0, None
+        head, _, cut = str(raw).partition(":")
+        return max(0, int(head)), (int(cut) if cut else None)
     except Exception:  # noqa: BLE001 - a lost cursor costs a re-scan, never a wrong value
-        return 0
+        return 0, None
 
 
-def _store_citation_cursor(session, value: int | None) -> None:
+def citation_scan_cursor(session) -> int:
+    """The article id the citation scan starts after (0: from the first article). Never raises."""
+    return _citation_cursor_state(session)[0]
+
+
+def _store_citation_cursor(session, value: int | None, cut_short: int | None = None) -> None:
     """Keep the cursor the decide step reached, in the apply step's own transaction (so a rolled-back apply keeps the old one)."""
     from src.database.models import DerivedMeta
 
     if value is None:
         return
-    session.merge(DerivedMeta(key=CITATION_CURSOR_KEY, value=str(int(value)), updated_at=datetime.now(UTC)))
+    text_value = f"{int(value)}:{int(cut_short)}" if cut_short is not None else str(int(value))
+    session.merge(DerivedMeta(key=CITATION_CURSOR_KEY, value=text_value, updated_at=datetime.now(UTC)))
 
 
 def _apply_candidate_decisions(session, decisions: list[dict]) -> tuple[list[str], int]:
@@ -459,7 +477,7 @@ def citation_channel(
     taken) so this call only does the write-side work."""
     result = _decided if _decided is not None else citation_candidates(session, cap=cap, min_citations=min_citations)
     created, disqualified = _apply_candidate_decisions(session, result["decisions"])
-    _store_citation_cursor(session, result.get("next_cursor"))
+    _store_citation_cursor(session, result.get("next_cursor"), result.get("cut_short"))
     skipped = dict(result.get("skipped") or {}, disqualified=disqualified)
     if any(skipped.values()):
         _LOG.debug(

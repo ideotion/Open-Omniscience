@@ -203,3 +203,68 @@ def test_the_scan_proposes_no_string_that_is_no_host(db):
             db.add(ArticleLink(article_id=a.id, url=u, normalized_url=u, link_type="external"))
     db.commit()
     assert _proposed(citation_candidates(db, cap=100, min_citations=3, budget_s=0)) == [f"good-{tag}.org"]
+
+
+def test_a_rolled_back_apply_keeps_the_old_cursor(db, monkeypatch):
+    from src.discovery.channels import citation_candidates, citation_channel, citation_scan_cursor
+
+    _seed(db, 6)
+    _pass(db, monkeypatch, 1)
+    before = citation_scan_cursor(db)
+    assert before > 0
+    _clock(monkeypatch, 1)
+    result = citation_candidates(db, cap=100, min_citations=1, budget_s=1.0)
+    monkeypatch.undo()
+    assert result["next_cursor"] != before
+    with db.begin_nested() as sp:  # the apply step as run_discovery runs it, then a failure rolls its savepoint back
+        citation_channel(db, cap=100, min_citations=1, _decided=result)
+        sp.rollback()
+    db.commit()
+    assert citation_scan_cursor(db) == before
+
+
+def test_a_cursor_above_every_article_wraps_and_reads_everything(db, monkeypatch):
+    from src.discovery.channels import CITATION_CURSOR_KEY, citation_scan_cursor
+
+    doms = _seed(db, 4)
+    top = max(aid for (aid,) in db.query(Article.id))
+    db.add(DerivedMeta(key=CITATION_CURSOR_KEY, value=str(top + 1000)))  # e.g. articles removed since
+    db.commit()
+    full = _pass(db, monkeypatch, None)
+    assert full["complete"] is True and full["rows_scanned"] == len(doms)
+    assert sorted(_proposed(full)) == sorted(doms)
+    assert citation_scan_cursor(db) == top + 1000
+
+
+def _seed_long_first_article(s, links: int) -> list[int]:
+    """Two articles; the first has ``links`` links, the second one."""
+    tag = uuid.uuid4().hex[:8]
+    src = Source(name=f"S {tag}", domain=f"s-{tag}.org", language="en")
+    s.add(src)
+    s.flush()
+    ids = []
+    for i, n in enumerate((links, 1)):
+        a = Article(
+            url=f"https://s-{tag}.org/{i}", canonical_url=f"https://s-{tag}.org/{i}", source_id=src.id, title=f"I {i}",
+            content="x " * 50, language="en", hash=uuid.uuid4().hex + uuid.uuid4().hex,
+        )
+        s.add(a)
+        s.flush()
+        for j in range(n):
+            u = f"https://c{j}-{i}-{tag}.org/p"
+            s.add(ArticleLink(article_id=a.id, url=u, normalized_url=u, link_type="external"))
+        ids.append(a.id)
+    s.commit()
+    return ids
+
+
+def test_an_article_cut_short_is_read_again_once_then_stepped_past(db, monkeypatch):
+    from src.discovery.channels import citation_scan_cursor
+
+    first, _second = _seed_long_first_article(db, 5)
+    one = _pass(db, monkeypatch, 1)  # reads 2 of the first article's 5 links
+    assert one["complete"] is False and one["cut_short"] == first
+    assert citation_scan_cursor(db) == 0  # not past a partly read article: the next pass reads it again
+    two = _pass(db, monkeypatch, 1)  # cut short on the same article a second time
+    assert two["cut_short"] is None
+    assert citation_scan_cursor(db) == first  # stepped past it: the scan cannot stall on it for ever
