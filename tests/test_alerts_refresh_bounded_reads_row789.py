@@ -323,6 +323,19 @@ def test_a_stopped_scan_stores_new_hazards_and_watches_with_the_last_whole_scan(
     assert served["convergences_as_of"] != served["as_of"]
 
 
+def test_a_scan_older_than_the_carry_limit_is_not_carried(store, monkeypatch):
+    """The strip shows no time for its convergences, so a scan that keeps being stopped must not leave a list of any age on
+    screen: past ``_CARRY_MAX_S`` nothing is carried, and the strip shows no convergences, as main did for a failed scan."""
+    eng, _path, _raws = store()
+    good = _run_the_background_refresh()
+    assert good["sources_used"]["convergences"] == 1
+    _age_the_entry(poll_cache._CARRY_MAX_S + 60.0)
+    _a_scan_that_never_ends(monkeypatch)
+    after = _run_the_background_refresh()
+    assert after["sources_used"]["convergences"] == 0 and after["tiers"]["info"]["convergences"] == []
+    assert _served(eng)["convergences_as_of"] is None
+
+
 def test_during_the_wait_refreshes_run_without_the_scan(store, monkeypatch):
     """Otherwise every scrape pass, and every poll of an entry older than the TTL, would start the scan again and hold
     the log for the bound each time. The wait is ``_STOPPED_RETRY_TTLS`` TTLs from the end of the stopped refresh and

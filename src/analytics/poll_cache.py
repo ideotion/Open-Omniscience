@@ -367,6 +367,12 @@ _STOPPED_RETRY_TTLS = 6
 # key -> time.monotonic() before which the scan is not run for that key (set by a stopped scan, cleared by a whole one).
 _RETRY_NOT_BEFORE: dict[str, float] = {}
 
+#: The oldest whole scan a refresh carries, in seconds (row 789). The strip shows no time for its convergences, so a scan
+#: that keeps being stopped must not leave a list of any age on screen: past this, nothing is carried and the strip shows
+#: no convergences, as main did for a failed scan. Six hours: on main a scan that ran past its bound still finished within
+#: hours, so nothing older was shown there either.
+_CARRY_MAX_S = 6 * 3600.0
+
 
 @contextmanager
 def _one_bounded_read_at_a_time(session: Session) -> Iterator[dict]:
@@ -490,6 +496,8 @@ def _kick_background_refresh(
                     earlier = None  # a scan of another store is never carried
                 carried = earlier.get("found") if earlier is not None else None
                 carried_at = earlier.get("found_at") if carried is not None and earlier is not None else None
+                if carried_at is not None and time.time() - carried_at > _CARRY_MAX_S:
+                    carried, carried_at = None, None  # too old to show without a time on screen
 
                 found = None
                 scan_stopped = None
