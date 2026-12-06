@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import contextlib
 import contextvars
+import copy
 import json
 import logging
 import threading
@@ -821,8 +822,77 @@ def _producer_labels(names: list) -> list[str]:
     return out
 
 
+# Row 792: what one Home poll reads from the database, kept per corpus GENERATION. A field instance answered this route
+# 2,275 times in 11.9 h at a median 2.2 s, each call running the article count and the min/max of the dates again
+# although nothing had been written in between. ``generation`` is the caller's token for "nothing was committed since"
+# (``src/api/briefing.py`` builds it from the probes ``src/api/insights.py`` already keeps); ``None`` means it could not
+# be read, and then nothing is remembered. One entry, the latest generation. Limit, stated: while something writes (a
+# collection pass commits per batch) every poll sees a new generation and reads both again, as before.
+_poll_lock = threading.Lock()
+_poll_memo: dict = {"generation": None, "count": None, "tier": None}
+
+
+def _poll_memo_get(generation, key: str):
+    if generation is None:
+        return None
+    with _poll_lock:
+        return _poll_memo[key] if _poll_memo["generation"] == generation else None
+
+
+def _poll_memo_put(generation, key: str, value) -> None:
+    if generation is None:
+        return
+    with _poll_lock:
+        if _poll_memo["generation"] != generation:
+            _poll_memo.update(generation=generation, count=None, tier=None)
+        _poll_memo[key] = value
+
+
+def _counter(session, generation):
+    """A zero-argument callable that counts the corpus at most once per request, and not at all when the count of this
+    ``generation`` is remembered. A count of 0 is never remembered: ``_article_count`` answers 0 for a failed read too."""
+    counted: list[int] = []
+
+    def _count_once() -> int:
+        if not counted:
+            known = _poll_memo_get(generation, "count")
+            if known is None:
+                known = _article_count(session)
+                if known > 0:
+                    _poll_memo_put(generation, "count", known)
+            counted.append(known)
+        return counted[0]
+
+    return _count_once
+
+
+def _cache_and_need(session, *, force: bool, count_once) -> tuple[dict | None, bool, bool]:
+    """``(cached, need_recompute, stale)``: the cache as read, and whether a missing, forced or stale cache asks for a
+    recompute. It starts nothing. The first half of :func:`get_briefing`, which documents the causes."""
+    cached = _read_cache()
+    # The first two causes are ``feed_is_current``'s, which readers that reuse this feed apply too (unthrottled there).
+    stale = cached is not None and (
+        _feed_outdated(session, cached, count=count_once)  # a servable prior shape, or a corpus that grew
+        or _marker_wants_refresh(cached)
+        or _stoplist_wants_refresh(cached)
+        or _age_wants_refresh(cached, count=count_once)
+    )
+    return cached, bool(force or cached is None or stale), bool(stale)
+
+
+def poll_unchanged_status(session, *, generation) -> dict:
+    """Row 792, the conditional poll: everything a Home poll DOES besides building its answer (a missing or stale
+    cache still starts ONE background refresh, under the same throttles), then the refresh state as the view carries
+    it. The caller compares that state with the one it last served. It reads the cache file to judge staleness; it
+    builds no view, reads no corpus tier and, on a remembered ``generation``, runs no count."""
+    _cached, need_recompute, _stale = _cache_and_need(session, force=False, count_once=_counter(session, generation))
+    if need_recompute:
+        _ensure_background_refresh()
+    return _refresh_status()
+
+
 def get_briefing(
-    session, *, force: bool = False, include_dismissed: bool = False, background: bool = False
+    session, *, force: bool = False, include_dismissed: bool = False, background: bool = False, generation=None
 ) -> dict:
     """Return the cached briefing (computing once if absent, ``force``, or STALE).
 
@@ -838,8 +908,10 @@ def get_briefing(
     we have now (the stale cards, or an honest ``building`` placeholder) with a
     ``refreshing`` flag + progress, so the request returns instantly and the UI shows a
     progress bar. ``background=False`` (tests / scheduler / explicit in-process callers)
-    keeps the recompute SYNCHRONOUS on ``session`` — unchanged behaviour."""
-    cached = _read_cache()
+    keeps the recompute SYNCHRONOUS on ``session`` — unchanged behaviour.
+
+    ``generation`` (row 792): the caller's corpus-generation token, or ``None``. With one, the article count and the
+    corpus tier are read once per generation (``_poll_memo``) instead of once per request."""
     # D4 (field diagnostics 2026-09-11): /api/briefing measured p95 60,113.8 ms, and it
     # ran the SAME `SELECT count(Article.id)` THREE times per request -- once for the
     # staleness check and twice more inside corpus_tier (which called _corpus_articles
@@ -856,21 +928,8 @@ def get_briefing(
     # at twice the pool timeout. /api/insights/latest and /api/insights/trending-windows
     # are therefore working as designed and are left alone. This route had a real
     # duplicate-work defect, and it is this one.
-    _counted: list[int] = []
-
-    def _count_once() -> int:
-        if not _counted:
-            _counted.append(_article_count(session))
-        return _counted[0]
-
-    # The first two causes are ``feed_is_current``'s, which readers that reuse this feed apply too (unthrottled there).
-    stale = cached is not None and (
-        _feed_outdated(session, cached, count=_count_once)  # a servable prior shape, or a corpus that grew
-        or _marker_wants_refresh(cached)
-        or _stoplist_wants_refresh(cached)
-        or _age_wants_refresh(cached, count=_count_once)
-    )
-    need_recompute = force or cached is None or stale
+    _count_once = _counter(session, generation)
+    cached, need_recompute, stale = _cache_and_need(session, force=force, count_once=_count_once)
     if need_recompute and background:
         # Off-request: kick one background recompute, serve the current cache meanwhile.
         _ensure_background_refresh()
@@ -903,7 +962,12 @@ def get_briefing(
     from src.briefing.producers import corpus_tier
 
     try:
-        view["corpus_tier"] = corpus_tier(session, article_count=_count_once())
+        tier = _poll_memo_get(generation, "tier")
+        if tier is None:
+            tier = corpus_tier(session, article_count=_count_once())
+            if tier.get("articles", 0) > 0:  # a 0 may be a count that failed: not remembered
+                _poll_memo_put(generation, "tier", tier)
+        view["corpus_tier"] = copy.deepcopy(tier)
     except Exception as exc:  # noqa: BLE001 - the tier must never break the feed
         log_failure(_LOG, "corpus_tier failed; omitting from briefing", exc, level=logging.WARNING)
     return view

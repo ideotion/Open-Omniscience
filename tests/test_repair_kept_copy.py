@@ -65,12 +65,28 @@ class World:
         return self.reg.repairs()[-1]
 
 
+def _within_days_of(now):
+    """``damage._within_days`` with the clock at ``now`` (row 795)."""
+    def within(when, days):
+        try:
+            then = datetime.fromisoformat(str(when))
+        except (TypeError, ValueError):
+            return False
+        if then.tzinfo is None:
+            then = then.replace(tzinfo=UTC)
+        return now - then < timedelta(days=days)
+    return within
+
+
 @pytest.fixture()
 def world(tmp_path, monkeypatch):
     reg = DamageRegistry(path_fn=lambda: tmp_path / "database-damage.json")
     monkeypatch.setattr(damage, "registry", reg)
     monkeypatch.setattr(damage, "_file_paths", lambda key: (tmp_path / "live.db", "live.db") if key == FILE_CORPUS else (None, None))
     monkeypatch.delenv("OO_BOOT_REPAIR", raising=False)
+    # Row 795: the note about a removed copy is shown for a number of days after the removal, counted from the real clock.
+    # These tests use fixed dates, so they stand the clock still at the day of the removal, or they fail once that day is far enough back.
+    monkeypatch.setattr(damage, "_within_days", _within_days_of(DUE))
     repair._reset_for_tests()
     yield World(tmp_path, reg)
     repair._reset_for_tests()
@@ -463,7 +479,7 @@ def test_the_notice_names_the_file_where_it_is_how_big_and_the_day_it_goes(world
 
 def test_the_notice_that_the_app_removed_the_file_does_not_outlive_its_use(world):
     """A banner nobody can dismiss goes after as many days as the copy was kept; the record the Diagnostics zip reads stays."""
-    just_now = datetime.now(UTC)
+    just_now = DUE  # the fixture's clock (row 795)
     world.reg.repair_upsert("a", kept_file_removed_at=just_now.isoformat(timespec="seconds"), kept_file_removed_bytes=1_500_000)
     world.kept.unlink()
     assert [n["frame"] for n in world.reg.notes() if n["kind"] == "repaired"][-1] == damage.FRAME_KEPT_REMOVED
@@ -511,3 +527,14 @@ def test_the_notice_for_a_copy_the_drive_could_not_read_says_so_and_does_not_pro
     # the withheld notice outranks a refusal's: it is the truer reason
     world.reg.repair_upsert("a", kept_file_removal_refused="symlink")
     assert [n["frame"] for n in world.reg.notes() if n["kind"] == "repaired"][-1] == damage.FRAME_KEPT_DISK
+
+
+def test_the_age_check_itself_counts_from_the_real_clock():
+    """Row 795: the tests above stand the clock still, so the product's own check is pinned here, with times made from now."""
+    now = datetime.now(UTC)
+    days = damage.KEPT_COPY_DAYS
+    assert damage._within_days((now - timedelta(days=days - 1)).isoformat(), days) is True
+    assert damage._within_days((now - timedelta(days=days, seconds=5)).isoformat(), days) is False
+    assert damage._within_days((now + timedelta(days=1)).isoformat(), days) is True, "a time ahead of the clock still counts as recent"
+    assert damage._within_days((now - timedelta(days=days - 1)).replace(tzinfo=None).isoformat(), days) is True, "no zone is read as UTC"
+    assert damage._within_days("not a time", days) is False and damage._within_days(None, days) is False
