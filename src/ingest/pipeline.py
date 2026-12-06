@@ -1245,6 +1245,14 @@ def feed_is_due(state: FeedFetchState | Row | None, *, now: datetime | None = No
     return (now or datetime.now(UTC)) >= deadline
 
 
+#: The paths that name a site's home page (compared without case): no path, ``/``, and the usual index file names.
+_SITE_ROOT_PATHS = frozenset({"", "/", "/index.html", "/index.htm", "/index.php"})
+
+
+def _is_site_root(path: str) -> bool:
+    return path.lower() in _SITE_ROOT_PATHS
+
+
 def trusted_canonical(declared: str | None, final_url: str) -> str:
     """The address an article is identified by: the page's declared canonical when it can name this page, else ``final_url``.
 
@@ -1256,7 +1264,8 @@ def trusted_canonical(declared: str | None, final_url: str) -> str:
     - its host is the fetched page's own site: the same host, or the same registrable domain (``www.``/``m.``/``amp.``
       and other subdomains, :func:`src.ingest.host_mismatch.check_host`), or two domains :data:`DOMAIN_ALIASES` names as
       one; where the site cannot be read (an IP address, a top-level domain the list has no rule for), only the same host;
-    - it is not the site's root (no path, no query) while the fetched address has a path or a query.
+    - it is not the site's root (no path, or only ``/index.html``, ``/index.htm`` or ``/index.php``, and no query) while
+      the fetched address is not the root itself.
     Real canonicals keep working: an AMP or print version pointing at its article, a URL with tracking parameters, a
     subdomain pointing at the main host. Limits: a section index declared as canonical (``/news``) is not detected (an
     AMP page's canonical is also a prefix of its own path, so a path rule would refuse real ones); a site on a shared
@@ -1271,7 +1280,7 @@ def trusted_canonical(declared: str | None, final_url: str) -> str:
         return final_url
     if dec.scheme not in ("http", "https") or not dec_host or not fin_host:
         return final_url
-    if dec.path in ("", "/") and not dec.query and (fin.path not in ("", "/") or fin.query):
+    if _is_site_root(dec.path) and not dec.query and (not _is_site_root(fin.path) or fin.query):
         return final_url
     dec_host, fin_host = dec_host.rstrip("."), fin_host.rstrip(".")
     if normalize_domain(dec_host) == normalize_domain(fin_host):

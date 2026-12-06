@@ -38,6 +38,13 @@ SITE = "https://goodnews.org"
         (SITE, f"{SITE}/a-story", f"{SITE}/a-story"),
         ("https://www.goodnews.org/", f"{SITE}/a-story", f"{SITE}/a-story"),
         (f"{SITE}/", f"{SITE}/?p=123", f"{SITE}/?p=123"),  # a query-addressed article is not the home page either
+        # the home page named by its index file (any case, no query)
+        (f"{SITE}/index.html", f"{SITE}/a-story", f"{SITE}/a-story"),
+        (f"{SITE}/index.htm", f"{SITE}/a-story", f"{SITE}/a-story"),
+        (f"{SITE}/INDEX.PHP", f"{SITE}/a-story", f"{SITE}/a-story"),
+        (f"{SITE}/index.php?id=5", f"{SITE}/a-story", f"{SITE}/index.php?id=5"),  # a query names a page, not the root
+        (f"{SITE}/news/index.html", f"{SITE}/a-story", f"{SITE}/news/index.html"),  # only the root's index file
+        (f"{SITE}/index.html", f"{SITE}/", f"{SITE}/index.html"),  # the home page fetched as itself
         # the home page fetched as itself: its canonical stays
         (f"{SITE}/", f"{SITE}/", f"{SITE}/"),
         # another site, or not an http address, or no host
