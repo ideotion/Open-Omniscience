@@ -968,6 +968,18 @@ def _loop() -> None:
             except Exception as exc:  # noqa: BLE001 - a budget check must never kill the liveness thread
                 log_failure(_LOG, "session ledger: memory tier check failed", exc, level=logging.DEBUG)
         try:
+            # Row 785: the memory guard gets a reading on this cadence too, so it sees a machine running short while no
+            # collection pass is sampling (it stands back while one is). Before the snapshot below, which can take long
+            # exactly when memory is short and which reads the guard's state (through this same import). Module attribute, so a
+            # test can put its own guard there; ``getattr``: a stand-in guard may have no ``tick``.
+            from src.scheduler import memguard as _memguard
+
+            _guard_tick = getattr(_memguard.memory_guard, "tick", None)
+            if _guard_tick is not None:
+                _guard_tick()
+        except Exception as exc:  # noqa: BLE001 - the guard's tick swallows its own failures; this is the net under it
+            log_failure(_LOG, "session ledger: memory guard tick failed", exc, level=logging.DEBUG)
+        try:
             from src.monitoring.session_hwm import observe
 
             observe(may_snapshot_threads=True)
