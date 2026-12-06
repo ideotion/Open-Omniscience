@@ -2345,12 +2345,18 @@ def _fit_run_journal_member(out: dict, cap: int) -> None:
     if size > room:
         for rid in oldest_first:
             entry = raw[rid]
-            raw[rid] = {
+            # A run thinned above and dropped now lost what thinning took AND what it had left: both are counted, so the
+            # numbers are of the run's own lines, never of the thinned remainder.
+            first = entry.get("thinned") if isinstance(entry.get("thinned"), dict) else {}
+            dropped = {
                 "raw_lines_dropped": True,
-                "milestones_dropped": len(entry.get("milestones") or []),
-                "beats_dropped": len(entry.get("beats") or []),
+                "milestones_dropped": len(entry.get("milestones") or []) + int(first.get("milestones_dropped") or 0),
+                "beats_dropped": len(entry.get("beats") or []) + int(first.get("beats_dropped") or 0),
                 "why": "this run's raw lines did not fit the member even thinned; its summary is in 'detail'",
             }
+            if first:
+                dropped["thinned_first"] = first
+            raw[rid] = dropped
             touched[rid] = "raw lines dropped"
             size = len(_member_bytes(out))
             if size <= room:

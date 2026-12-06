@@ -117,6 +117,19 @@ def test_a_run_that_does_not_fit_even_thinned_loses_its_raw_lines_and_says_so():
     assert _size(out) <= cap
 
 
+def test_a_run_thinned_and_then_dropped_counts_every_line_it_lost():
+    # 5,000 milestone lines (4,995 ticks and five rare lines) and 600 beats, against a 5,000-byte cap: thinning keeps 55 lines and
+    # 480 beats, which still do not fit, so the raw lines go too. The counts are of the run's lines, not of what thinning had left.
+    out = _member({"only": _run(4995, 600)})
+    assert len(out["raw"]["only"]["milestones"]) == 5000
+    bundle._fit_run_journal_member(out, 5000)
+    only = out["raw"]["only"]
+    assert out["thinned_to_fit"]["runs"] == {"only": "raw lines dropped"}
+    assert only["raw_lines_dropped"] is True
+    assert only["milestones_dropped"] == 5000 and only["beats_dropped"] == 600
+    assert only["thinned_first"]["milestones_dropped"] == 4945 and only["thinned_first"]["beats_dropped"] == 120
+
+
 def test_the_cap_switched_off_thins_nothing():
     out = _member({"new": _run(3000, 3000)})
     bundle._fit_run_journal_member(out, 0)

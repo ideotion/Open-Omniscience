@@ -776,6 +776,14 @@ def _hold_line_due(kind: str, holder: str | None, seconds: float) -> tuple[bool,
         entry = _HOLD_LINES.get(key)
         if entry is None:
             if len(_HOLD_LINES) >= _HOLD_LINES_MAX:
+                # A NAME WHOSE LAST LINE IS OLDER THAN THE INTERVAL GIVES ITS SLOT UP (the oldest such one), so a table filled
+                # by threads that are gone does not put every new holder under the one shared limit. What goes with it: that
+                # name's count of unwritten lines (its holds stay counted in the gate and the journal). The shared entry stays.
+                stale = [(e[0], k) for k, e in _HOLD_LINES.items() if k[1] != _OTHER_HOLDERS and now - e[0] >= HOLD_LINE_EVERY_S]
+                if stale:
+                    del _HOLD_LINES[min(stale)[1]]
+                    _HOLD_LINES[key] = [now, 0, 0.0]
+                    return True, 0, 0.0
                 key = (kind, _OTHER_HOLDERS)
                 entry = _HOLD_LINES.get(key)
             if entry is None:

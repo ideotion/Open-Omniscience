@@ -806,6 +806,15 @@
         });
         ih += sh + "</ul></div>";
       }
+      // Row 790 b: staging a running backup/restore job of this process holds is listed apart, as in use (never as orphaned,
+      // and without the remove-it line: it is not to be removed while its job runs). Existing labels only.
+      const live = inv.live_staging || [];
+      if (live.length) {
+        let lh = '<div class="muted" style="margin-top:6px"><b>' + esc(t("Backup/restore staging")) + '</b> <span class="pill">' +
+                 esc(t("in use")) + "</span> " + esc(humanBytes(tot.live_staging_bytes || 0)) + '<ul style="margin:4px 0 0 16px">';
+        live.forEach((s) => { lh += "<li>" + esc(s.name) + " — " + esc(humanBytes(s.bytes || 0)) + "</li>"; });
+        ih += lh + "</ul></div>";
+      }
       const ent = (inv.entries || []).slice(0, 12);
       if (ent.length)
         ih += '<div class="muted" style="margin-top:4px">' +

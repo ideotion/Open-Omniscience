@@ -134,6 +134,26 @@ def test_the_table_of_holders_is_bounded(monkeypatch):
     assert writer._HOLD_LINES[("released", writer._OTHER_HOLDERS)][1] == 6, "the holders past the bound are counted together"
 
 
+def test_a_stale_name_gives_its_slot_to_a_new_holder(monkeypatch):
+    """A full table of names whose last line is older than the interval does not push every new holder into ``(others)``: the
+    oldest stale entry is replaced, so the new holder's first long hold is written."""
+    monkeypatch.setattr(writer, "_HOLD_LINES_MAX", 3)
+    # the first other holder takes the shared entry and writes; later ones would be counted and silenced
+    for i in range(4):
+        writer._hold_line_due("released", f"oo-old-{i}", 1.0)
+    writer._HOLD_LINES[("released", "oo-old-0")][0] -= writer.HOLD_LINE_EVERY_S + 20  # the oldest stale entry
+    writer._HOLD_LINES[("released", "oo-old-1")][0] -= writer.HOLD_LINE_EVERY_S + 10  # stale, younger
+    assert writer._hold_line_due("released", "oo-new", 70.0) == (True, 0, 0.0), "the new holder's first long hold is written"
+    assert ("released", "oo-new") in writer._HOLD_LINES and ("released", "oo-old-0") not in writer._HOLD_LINES
+    assert ("released", "oo-old-1") in writer._HOLD_LINES, "only the oldest stale entry goes"
+    assert writer._hold_line_due("released", "oo-newer", 70.0) == (True, 0, 0.0)
+    assert ("released", "oo-old-1") not in writer._HOLD_LINES and ("released", "oo-old-2") in writer._HOLD_LINES
+    assert writer._HOLD_LINES[("released", writer._OTHER_HOLDERS)][1] == 0, "nothing was counted under the shared entry"
+    # a full table with no stale name still shares the one limit
+    assert writer._hold_line_due("released", "oo-newest", 70.0) == (False, 0, 0.0)
+    assert writer._HOLD_LINES[("released", writer._OTHER_HOLDERS)][1] == 1
+
+
 def test_the_stack_names_no_absolute_path_and_keeps_the_frames(caplog):
     """Each frame's file is ``src/...``, a path below site-packages or a bare file name: never the folder the app is installed in
     (under a home folder that is the account's name)."""
