@@ -206,6 +206,37 @@ _WIKI_BLOCKS: tuple[tuple[re.Pattern[str], re.Pattern[str]], ...] = (
 #: sound while that holds.
 _SubRule = tuple[re.Pattern[str], str, re.Pattern[str] | str, Resync]
 
+
+def _closer_resync(needed: str) -> Resync:
+    """``needs_char_resync`` for the wiki File/Category and media rules, with the closer REMEMBERED.
+
+    The shared helper searches forward for the closer on every failed attempt, which is
+    K*N when one closer sits behind many openers; on a ``[[`` anchor that is ordinary
+    text, measured at 1 MB: ``"[[a|" * 250000 + "]]"`` 45 s. This one remembers where it
+    last found the closer in THIS text and answers from it while that closer is still at
+    or after the anchor's end (the same answer: a closer exists after it), so the
+    searches together walk the text once. Same rule otherwise: it never skips, it only
+    stops when no closer is left. Kept here rather than in ``markup_blocks`` because that
+    module is part of the indexer's engine identity. The memory is one tuple replaced
+    whole, so threads sharing the rule never read a half-written pair; it holds the last
+    text until the next call.
+    """
+    finder = re.compile(re.escape(needed))
+    last: list[tuple[str, int]] = [("", -1)]
+
+    def _resync(text: str, start: int, anchor_end: int) -> int | None:
+        seen_text, seen_at = last[0]
+        if seen_text is text and seen_at >= anchor_end:
+            return start + 1
+        hit = finder.search(text, anchor_end)
+        if hit is None:
+            return None
+        last[0] = (text, hit.start())
+        return start + 1
+
+    _resync.needs = needed  # type: ignore[attr-defined]
+    return _resync
+
 #: Row 813. File (namespace 6) and Category (namespace 14) links are dropped by the
 #: names THE EDITION gives those namespaces, not by the English ones alone: before this,
 #: ``[[Datei:x.jpg|mini|250px|caption]]`` fell to the label rule below and left
@@ -282,14 +313,14 @@ def _ns_rule(names: tuple[str, ...]) -> _SubRule:
     it matches everything the English-only rule matched. A colon is REQUIRED after the
     name: the old rule had none and dropped ``[[Category theory]]`` and ``[[File
     Transfer Protocol]]`` whole. The WEAK resync rule, because the nested body crosses
-    ``]`` (see ``needs_char_resync``)."""
+    ``]`` (see ``needs_char_resync`` and ``_closer_resync``)."""
     alt = "|".join("[ _]".join(map(re.escape, n.split(" "))) for n in sorted(set(names), key=len, reverse=True))
     head = r"\[\[ *(?:" + alt + r") *:"
     return (
         re.compile(head + r"(?:" + _NS_BODY + r"\]\]|[^\]]*\]\])", re.I),
         " ",
         re.compile(head, re.I),
-        needs_char_resync("]]"),
+        _closer_resync("]]"),
     )
 
 
@@ -335,7 +366,7 @@ _MEDIA_LINK_SUB: _SubRule = (
     ),
     " ",
     "[[",
-    needs_char_resync("]]"),
+    _closer_resync("]]"),
 )
 
 

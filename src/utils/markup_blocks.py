@@ -185,28 +185,14 @@ def needs_char_resync(needed: str) -> Resync:
     any later one either), and otherwise steps to the next opener -- a C-level
     literal scan, not another full attempt.
 
-    THE FAR-AWAY CLOSER (row 813, measured). Searching forward for the closer on
-    every failed attempt is itself K*N when one closer sits behind many openers:
-    once a ``[[`` anchor used this rule, ``"[[a|" * 250000 + "]]"`` (1 MB) took 45 s.
-    So the rule remembers where it last found the closer in THIS text and answers
-    from it while that closer is still at or after the anchor's end (the answer is
-    the same: a closer exists after it). Only a closer left behind costs a new
-    search, so the searches together walk the text once. The memory is one tuple
-    replaced whole, so threads sharing the rule never read a half-written pair; it
-    holds the last text until the next call.
+    This closes the measured cliff, which is opener-only spam with no closer
+    anywhere, and NOT the adversarial shape of one far-away closer behind many
+    openers. That residue is stated rather than papered over.
     """
     finder = re.compile(re.escape(needed))
-    last: list[tuple[str, int]] = [("", -1)]
 
     def _resync(text: str, start: int, anchor_end: int) -> int | None:
-        seen_text, seen_at = last[0]
-        if seen_text is text and seen_at >= anchor_end:
-            return start + 1
-        hit = finder.search(text, anchor_end)
-        if hit is None:
-            return None
-        last[0] = (text, hit.start())
-        return start + 1
+        return start + 1 if finder.search(text, anchor_end) else None
 
     _resync.needs = needed  # type: ignore[attr-defined]
     return _resync
