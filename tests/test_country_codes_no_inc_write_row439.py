@@ -17,7 +17,7 @@ import json
 import random
 import shutil
 import sqlite3
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -168,14 +168,21 @@ def _dump(path: Path) -> dict[str, list]:
         con.close()
 
 
-_TODAY = datetime.now(UTC).strftime("%Y-%m-%d")
+def _run_dates() -> tuple[str, ...]:
+    """The dates this run's clock can have stamped: read at each call, with the day before and after, so a run that
+    crosses midnight (loaded on one day, comparing on the next) still masks both stamps (row 818)."""
+    now = datetime.now(UTC)
+    return tuple((now + timedelta(days=d)).strftime("%Y-%m-%d") for d in (-1, 0, 1))
 
 
 def _masked(value):
     """A time the merge stamped from its own clock (this run's date) is the one value two runs may not share."""
-    if isinstance(value, str) and value.startswith(_TODAY):
+    if not isinstance(value, str):
+        return value
+    dates = _run_dates()
+    if value.startswith(dates):
         return "<now>"
-    if isinstance(value, str) and _TODAY in value and value.lstrip().startswith("{"):
+    if value.lstrip().startswith("{") and any(d in value for d in dates):
         return "<json with now>"
     return value
 
