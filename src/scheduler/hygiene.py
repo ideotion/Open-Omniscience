@@ -27,13 +27,15 @@ step; ``OO_PASS_MALLOC_TRIM=0`` disables just the trim.
 
 from __future__ import annotations
 
+import contextvars
 import gc
 import logging
 import os
 import sys
 import threading
 import time
-from contextlib import suppress
+from collections.abc import Iterator
+from contextlib import contextmanager, suppress
 from pathlib import Path
 from typing import Any
 
@@ -155,6 +157,32 @@ def _ckpt_min_interval_s() -> float:
         return max(0.0, float(os.getenv("OO_WAL_CHECKPOINT_MIN_S", "") or 300.0))
     except (TypeError, ValueError):
         return 300.0
+
+
+#: Row 819: the restore's checkpoint before the swap tries again and again while another job holds the gate (for hours, at worst), and
+#: each try that could not run would log a warning and add a ``checkpoint_notable`` event, flooding the log and pushing every other
+#: event out of that small ring. Inside :func:`reports_muted` the skipped or failed try is still RETURNED as before, but neither
+#: logged nor journalled; the restore reports the first try, then at most one every ten minutes, and a summary at the end.
+_REPORTS_MUTED: contextvars.ContextVar[bool] = contextvars.ContextVar("oo_ckpt_reports_muted", default=False)
+#: The exception CLASS of the last checkpoint on this thread that failed for a reason other than a busy gate (row 819): the restore
+#: reads it to tell a pooled-connection wait that timed out (try again) from a checkpoint that cannot answer (refuse at once), with no
+#: change to :func:`checkpoint_wal`'s signature, which test doubles of it share.
+_LAST_FAILURE: contextvars.ContextVar[str | None] = contextvars.ContextVar("oo_ckpt_last_failure", default=None)
+
+
+@contextmanager
+def reports_muted(muted: bool = True) -> Iterator[None]:
+    """Checkpoints made inside this block on this thread do not log or journal a skip or a failure when ``muted`` (row 819)."""
+    token = _REPORTS_MUTED.set(muted)
+    try:
+        yield
+    finally:
+        _REPORTS_MUTED.reset(token)
+
+
+def last_failure() -> str | None:
+    """The exception class name of the last checkpoint on this thread that failed (not a busy gate), or None (row 819)."""
+    return _LAST_FAILURE.get()
 
 
 def _ckpt_gate_timeout_s() -> float:
@@ -407,6 +435,8 @@ def checkpoint_wal(
             "readers": _reader_snapshot(),
         }
         _LOG.info("wal checkpoint(TRUNCATE): %s", out)
+        if _REPORTS_MUTED.get() and (busy or ckpt_frames is None or (log_frames or 0) > (ckpt_frames or 0)):
+            return out  # row 819: a try a reader kept from folding the log is not journalled while muted (the restore reports it)
         storage_events.note_checkpoint(
             trigger,
             passive=(p_busy, p_log, p_ckpt) if passive_row else None,
@@ -423,7 +453,9 @@ def checkpoint_wal(
         # outcome rather than folded into None (which the run report reads as
         # "disabled / not due"): a checkpoint that could not run and one that was
         # never asked to run are opposite facts.
-        log_failure(_LOG, "wal checkpoint skipped", exc, level=logging.WARNING)
+        muted = _REPORTS_MUTED.get()
+        if not muted:
+            log_failure(_LOG, "wal checkpoint skipped", exc, level=logging.WARNING)
         skipped = {
             "skipped": "gate busy",
             "detail": type(exc).__name__,
@@ -433,17 +465,20 @@ def checkpoint_wal(
             # The passive step ran without the gate before the wait: its result is a measurement, and the pin report reads it.
             skipped["passive"] = _passive_dict(passive_row)
             skipped["page_size"] = page_size
-        storage_events.note_checkpoint(
-            trigger,
-            passive=passive_row if passive_row else None,
-            outcome="passive-only" if passive_row else "skipped",
-            seconds=gate_timeout,
-            error=type(exc).__name__,
-        )
+        if not muted:
+            storage_events.note_checkpoint(
+                trigger,
+                passive=passive_row if passive_row else None,
+                outcome="passive-only" if passive_row else "skipped",
+                seconds=gate_timeout,
+                error=type(exc).__name__,
+            )
         return skipped
     except Exception as exc:  # noqa: BLE001 - hygiene must never break the run loop
-        log_failure(_LOG, "wal checkpoint failed; run loop continues", exc, level=logging.WARNING)
-        storage_events.note_checkpoint(trigger, outcome="failed", error=type(exc).__name__)
+        _LAST_FAILURE.set(type(exc).__name__)
+        if not _REPORTS_MUTED.get():
+            log_failure(_LOG, "wal checkpoint failed; run loop continues", exc, level=logging.WARNING)
+            storage_events.note_checkpoint(trigger, outcome="failed", error=type(exc).__name__)
         if errors is not None:
             errors.append(type(exc).__name__)
         return None

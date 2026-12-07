@@ -160,8 +160,9 @@ def test_when_this_thread_holds_the_gate_the_wait_is_not_spent_on_itself(monkeyp
 
 
 def test_the_swap_gives_the_checkpoint_the_patience_and_reads_a_stop_as_a_stop():
-    """The call site: the checkpoint gets what is left of one patience shared with the lease barrier, the stop callable, and a refusal
-    is preceded by the abort point; the patience is hours, not seconds."""
+    """The call site: the checkpoint gets what is left of one deadline shared with the lease barrier, the stop callable, and a refusal
+    is preceded by the abort point. The long patience is ONLY for a restore that owns the machine and that a Stop can end; any other
+    (the single-file restore route passes no Stop and opens no window) keeps the old 180 s barrier and 60 s checkpoint."""
     import inspect
 
     src = inspect.getsource(merge.run_restore)
@@ -169,9 +170,46 @@ def test_the_swap_gives_the_checkpoint_the_patience_and_reads_a_stop_as_a_stop()
     tail = src[call : call + 400]
     assert "should_stop=should_stop" in tail
     assert tail.index('_abort_point("swap")') < tail.index("raise RestoreRefused(")
-    assert src.index("swap_patience_ends = time.monotonic() + _SWAP_PATIENCE_S") < src.index("wait_for_quiescence(_SWAP_QUIESCE_S")
+    assert "long_swap = should_stop is not None and _owned" in src
+    assert "(_SWAP_PATIENCE_S if long_swap else _SWAP_QUIESCE_S + _SWAP_CHECKPOINT_S)" in src
+    assert "_SWAP_QUIESCE_S if first_round and not long_swap else" in src
+    assert src.index("long_swap = ") < src.index("wait_for_quiescence(barrier_s")
     assert merge._SWAP_PATIENCE_S >= 3 * 3600, "shorter than the longest single hold the field measured"
-    assert merge._SWAP_QUIESCE_S == merge._SWAP_PATIENCE_S
+    assert merge._SWAP_QUIESCE_S == 180.0 and merge._SWAP_CHECKPOINT_S == 60.0, "the short path keeps the old bounds"
+
+
+def test_the_single_file_restore_route_passes_no_stop_so_it_keeps_the_short_bounds():
+    """The anchor of the short path: the plain endpoint's wrapper calls restore_legacy_path without a Stop."""
+    import inspect
+
+    from src.api import backup_v2
+
+    wrapper = inspect.getsource(backup_v2)
+    call = wrapper.index("return restore_legacy_path(")
+    assert "should_stop" not in wrapper[call : wrapper.index(")", call)], "the single-file route now passes a Stop: re-check row 819"
+    assert inspect.signature(backup_v2.restore_legacy_path).parameters["should_stop"].default is None
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        (None, 21600.0), ("", 21600.0), ("abc", 21600.0), ("nan", 21600.0), ("inf", 21600.0), ("-inf", 21600.0),
+        ("0", 21600.0), ("-5", 21600.0), ("3600", 3600.0), ("1e12", 86400.0), ("86400", 86400.0),
+    ],
+)
+def test_the_patience_setting_can_never_be_a_bad_number(raw, expected):
+    assert merge._swap_patience_from(raw) == expected
+
+
+@pytest.mark.parametrize("raw", ["abc", "nan", "-1", "1e999", ""])
+def test_a_bad_patience_setting_does_not_break_importing_the_module(raw):
+    out = subprocess.run(
+        [sys.executable, "-c", "import src.backup.merge as m; print(m._SWAP_PATIENCE_S)"],
+        capture_output=True, text=True, timeout=120, cwd=str(_REPO),
+        env={**os.environ, "PYTHONPATH": str(_REPO), "OO_SWAP_PATIENCE_S": raw},
+    )
+    assert out.returncode == 0, out.stderr[-2000:]
+    assert float(out.stdout.strip().splitlines()[-1]) == 21600.0
 
 
 # --------------------------------------------------------------------------- #
@@ -219,8 +257,13 @@ def test_the_wait_for_leases_comes_before_the_copy_and_lands_in_the_report():
     import inspect
 
     src = inspect.getsource(merge.run_restore)
-    assert src.index("_wait_for_leases_before_copy(should_stop)") < src.index("snapshot_preserving(live_db_path(), working")
+    wait = src.index("_wait_for_leases_before_copy(")
+    assert wait < src.index("snapshot_preserving(live_db_path(), working")
     assert 'report["leases_before_copy"] = leases_before_copy' in src
+    # Not confirmed: refused before the copy (and the merge), never copied under a batch that is still writing.
+    refusal = src.index('if not leases_before_copy["confirmed"]:', wait)
+    assert "raise RestoreRefused(_barrier_refusal(" in src[refusal : refusal + 200]
+    assert refusal < src.index("snapshot_preserving(live_db_path(), working")
 
 
 # --------------------------------------------------------------------------- #
@@ -263,8 +306,10 @@ def test_the_drain_holds_a_corpus_lease_while_it_writes(lane, monkeypatch):  # n
 _SCRIPT = r'''
 import json, sys, threading, time
 sys.path.insert(0, %(repo)r)
+import src.backup.merge as M
 from src.backup.artifact import read_artifact
 from src.backup.merge import run_restore
+from src.database.corpus_lease import active_leases, corpus_lease
 from src.database.models import Article
 from src.database.session import init_db, session_scope
 from src.wiki.corpus import upsert_wiki_corpus_article, wiki_article_url
@@ -272,36 +317,78 @@ from src.wiki.corpus import upsert_wiki_corpus_article, wiki_article_url
 mode, artifact, passphrase = sys.argv[1], sys.argv[2], sys.argv[3]
 init_db()
 TITLE = "Row819 probe page"
+stages, ckpt_calls, at_swap, gap_released = [], [], [], []
 
 def write_page():
     with session_scope() as s:
         upsert_wiki_corpus_article(s, wiki="en", title=TITLE, plain="a synthetic page body for the swap test")
 
 go = threading.Event()
-done = threading.Event()
 
 def leased_batch():
-    from src.database.corpus_lease import corpus_lease
     with corpus_lease("wiki-lane-drain"):
         go.wait(60)
         time.sleep(3.0)  # still writing when the copy would otherwise be taken
         write_page()
-    done.set()
+
+def stuck_batch():
+    with corpus_lease("stuck-batch"):
+        time.sleep(600)
 
 def on_stage(name):
+    stages.append(name)
     if mode == "after-copy" and name == "swap":
         write_page()  # a write to the live corpus between the copy and the swap
     if name == "prepare_staged":
         go.set()
 
+if mode == "lease-in-gap":
+    # A leased batch begins while the checkpoint before the swap is running (the gap a long gate wait leaves).
+    orig_ckpt, orig_swap = M._checkpoint_before_swap, M._carry_and_swap
+
+    def ckpt(*a, **k):
+        ckpt_calls.append(time.monotonic())
+        if len(ckpt_calls) == 1:
+            began = threading.Event()
+
+            def gap_batch():
+                with corpus_lease("gap-batch"):
+                    began.set()
+                    time.sleep(2.0)
+                gap_released.append(time.monotonic())
+
+            threading.Thread(target=gap_batch, daemon=True).start()
+            began.wait(10)
+        return orig_ckpt(*a, **k)
+
+    def swap(*a, **k):
+        at_swap.append(active_leases())
+        return orig_swap(*a, **k)
+
+    M._checkpoint_before_swap, M._carry_and_swap = ckpt, swap
+
 if mode == "leased-in-flight":
     threading.Thread(target=leased_batch, daemon=True).start()
+stop = lambda: False  # a restore a Stop can end, as the import queue and the volume job run it
+if mode == "lease-never-ends":
+    import src.backup.collector_exit as ce
+    ce.COLLECTOR_EXIT_WAIT_S = 1.0  # the short bound, scaled down
+    threading.Thread(target=stuck_batch, daemon=True).start()
+    time.sleep(0.2)
+    stop = None
 staged = read_artifact(open(artifact, "rb").read(), passphrase=passphrase)
-report = run_restore(staged, commit=True, reindex_imported=False, exclusive=True, stage_progress_cb=on_stage)
+refused = None
+report = {}
+try:
+    report = run_restore(staged, commit=True, reindex_imported=False, exclusive=True, stage_progress_cb=on_stage, should_stop=stop)
+except M.RestoreRefused as exc:
+    refused = str(exc)
 with session_scope() as s:
     probe = s.query(Article).filter(Article.canonical_url == wiki_article_url("en", TITLE)).count()
     imported = s.query(Article).filter(Article.canonical_url == "https://wire.example/B").count()
-print(json.dumps({"committed": report.get("committed"), "probe": probe, "imported": imported,
+print(json.dumps({"committed": report.get("committed"), "probe": probe, "imported": imported, "refused": refused,
+                  "stages": stages, "ckpt_calls": len(ckpt_calls), "at_swap": at_swap,
+                  "swap_after_gap_release": bool(gap_released) and bool(at_swap),
                   "leases": report.get("leases_before_copy")}), flush=True)
 '''
 
@@ -350,5 +437,284 @@ def test_a_leased_batch_still_writing_when_the_import_starts_lands_in_the_copy(t
     lease before it copies, so the page is in the corpus the swap puts in place."""
     out = _run_scenario(tmp_path, "leased-in-flight")
     assert out["committed"] is True and out["imported"] == 1, out
-    assert out["leases"] and out["leases"]["confirmed"] is True, out
+    assert out["leases"] and out["leases"]["confirmed"] is True and out["leases"]["waited_s"] >= 1.0, out
     assert out["probe"] == 1, f"the leased batch's page was lost by the swap: {out}"
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the subprocess store harness is POSIX-shaped")
+def test_a_leased_batch_that_begins_during_the_checkpoint_is_waited_out_and_its_log_folded_again(tmp_path):
+    """Once the log is folded the leases are looked at again: a batch that began in the gap is waited for, the checkpoint runs again,
+    and the swap is made with no lease held (never under a connection that would go on writing to the replaced file)."""
+    out = _run_scenario(tmp_path, "lease-in-gap")
+    assert out["committed"] is True and out["imported"] == 1, out
+    assert out["ckpt_calls"] == 2, out
+    assert out["at_swap"] == [[]], out
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the subprocess store harness is POSIX-shaped")
+def test_a_batch_still_held_before_the_copy_refuses_the_import_before_anything_is_merged(tmp_path):
+    """Copying under a batch that is still writing would lose its commit at the swap, silently. Refusing here costs no merged work:
+    nothing was copied or merged, the corpus is unchanged, and the refusal names the batch in the swap barrier's words."""
+    out = _run_scenario(tmp_path, "lease-never-ends")
+    assert out["refused"] and "stuck-batch" in out["refused"] and "nothing was written to your corpus" in out["refused"], out
+    assert "snapshot_working_copy" not in out["stages"] and "merge" not in out["stages"], out
+    assert out["imported"] == 0 and out["committed"] is None, out
+
+
+# --------------------------------------------------------------------------- #
+#  5. While the swap waits: no flood in the log or the storage journal; a pool wait that timed out is busy, not broken
+# --------------------------------------------------------------------------- #
+def _wal_store(tmp_path: Path):
+    import sqlalchemy as sa
+
+    path = tmp_path / "live.db"
+    eng = sa.create_engine(f"sqlite:///{path}")
+    with eng.begin() as con:
+        con.exec_driver_sql("PRAGMA journal_mode=WAL")
+        con.exec_driver_sql("CREATE TABLE t (x INTEGER)")
+        con.exec_driver_sql("INSERT INTO t VALUES (1), (2), (3)")
+    return eng, path
+
+
+def test_a_long_gate_wait_reports_its_first_try_and_a_summary_not_every_try(monkeypatch, tmp_path, caplog):
+    import logging
+
+    import src.backup.sqlite_backup as sqlite_backup
+    import src.scheduler.hygiene as hygiene
+    from src.monitoring import storage_events
+
+    eng, path = _wal_store(tmp_path)
+    monkeypatch.setattr(sqlite_backup, "live_db_path", lambda: path)
+    real = hygiene.checkpoint_wal
+    tries: list[int] = []
+
+    def checkpoint(force=False):
+        tries.append(1)
+        return real(engine=eng, force=True, gate_timeout_s=0.2)
+
+    monkeypatch.setattr(hygiene, "checkpoint_wal", checkpoint)
+    notes: list[dict] = []
+    monkeypatch.setattr(storage_events, "note_checkpoint", lambda trigger, **kw: notes.append({"trigger": trigger, **kw}))
+    holder, _taken, release = _hold_gate_for(4.5)  # lets go by itself after 4.5 s: tries at about 0, 1.2, 3.4 meet it
+    try:
+        with caplog.at_level(logging.WARNING):
+            assert merge._checkpoint_before_swap(_GUARD_S) is True
+    finally:
+        release.set()
+        holder.join(_GUARD_S)
+        eng.dispose()
+    assert len(tries) >= 3, "anti-vacuity: several tries met the busy gate"
+    skipped_notes = [n for n in notes if n.get("outcome") in ("skipped", "passive-only") and not n.get("extra")]
+    assert len(skipped_notes) == 1, notes  # the first try only
+    skip_lines = [r for r in caplog.records if r.getMessage().startswith("wal checkpoint skipped")]
+    assert len(skip_lines) == 1, [r.getMessage() for r in caplog.records]
+    summary = [n for n in notes if (n.get("extra") or {}).get("swap_wait")]
+    assert len(summary) == 1 and summary[0]["extra"]["tries"] == len(tries) and summary[0]["outcome"] == "done", notes
+
+
+class _PoolTimesOut:
+    """An engine whose pool hands out no connection for its first ``n`` asks (the pool's own TimeoutError), then behaves."""
+
+    def __init__(self, eng, n: int, exc: BaseException) -> None:
+        self._eng, self._n, self._exc = eng, n, exc
+
+    def __getattr__(self, name):
+        return getattr(self._eng, name)
+
+    def raw_connection(self):
+        if self._n > 0:
+            self._n -= 1
+            raise self._exc
+        return self._eng.raw_connection()
+
+
+def test_a_pooled_connection_wait_that_timed_out_is_tried_again_like_a_busy_gate(monkeypatch, tmp_path):
+    import sqlalchemy.exc as sa_exc
+
+    import src.backup.sqlite_backup as sqlite_backup
+    import src.scheduler.hygiene as hygiene
+
+    eng, path = _wal_store(tmp_path)
+    monkeypatch.setattr(sqlite_backup, "live_db_path", lambda: path)
+    busy = _PoolTimesOut(eng, 2, sa_exc.TimeoutError("QueuePool limit reached, connection timed out"))
+    real = hygiene.checkpoint_wal
+    tries: list[int] = []
+
+    def checkpoint(force=False):
+        tries.append(1)
+        return real(engine=busy, force=True)
+
+    monkeypatch.setattr(hygiene, "checkpoint_wal", checkpoint)
+    why: list[str] = []
+    try:
+        assert merge._checkpoint_before_swap(_GUARD_S, why=why) is True, why
+    finally:
+        eng.dispose()
+    assert len(tries) == 3 and why == []
+
+
+def test_a_checkpoint_that_failed_for_another_reason_is_still_refused_at_once(monkeypatch, tmp_path):
+    import src.backup.sqlite_backup as sqlite_backup
+    import src.scheduler.hygiene as hygiene
+
+    eng, path = _wal_store(tmp_path)
+    other = tmp_path / "other.db"
+    (tmp_path / "other.db-wal").write_bytes(b"frames" * 100)
+    monkeypatch.setattr(sqlite_backup, "live_db_path", lambda: other)
+    broken = _PoolTimesOut(eng, 99, RuntimeError("not a busy store"))
+    real = hygiene.checkpoint_wal
+    tries: list[int] = []
+
+    def checkpoint(force=False):
+        tries.append(1)
+        return real(engine=broken, force=True)
+
+    monkeypatch.setattr(hygiene, "checkpoint_wal", checkpoint)
+    why: list[str] = []
+    t0 = time.monotonic()
+    try:
+        assert merge._checkpoint_before_swap(_GUARD_S, why=why) is False
+    finally:
+        eng.dispose()
+    assert tries == [1] and why == ["no-answer"] and time.monotonic() - t0 < 5.0
+
+
+# --------------------------------------------------------------------------- #
+#  7. The other readers of corpus leases, while the drain holds its lease
+# --------------------------------------------------------------------------- #
+def _drain_lease_held(seconds: float) -> tuple[threading.Thread, threading.Event]:
+    from src.wiki.runner import CORPUS_LEASE
+
+    held, release = threading.Event(), threading.Event()
+
+    def drain():
+        with corpus_lease(CORPUS_LEASE):
+            held.set()
+            release.wait(seconds)
+
+    t = threading.Thread(target=drain, daemon=True)
+    t.start()
+    assert held.wait(_GUARD_S)
+    return t, release
+
+
+def test_maintenance_and_the_offline_timer_hold_off_while_a_drain_writes_and_run_after(monkeypatch):
+    """The backlog slice and the offline maintenance window skip a tick while any lease is held (their existing rule): a drain is one
+    batch, so they run at the next tick."""
+    from types import SimpleNamespace
+
+    import src.scheduler.runner as sched
+    from src.scheduler import maintenance, offline_maintenance
+
+    monkeypatch.setattr(sched, "owns_the_machine", lambda: False)
+    idle = SimpleNamespace(is_running=lambda: False)
+    t, release = _drain_lease_held(3 * _GUARD_S)
+    try:
+        assert maintenance._backlog_busy_reason() == "corpus_lease_held"
+        assert offline_maintenance.yield_reason(idle) == "offline_corpus_lease_held"
+    finally:
+        release.set()
+        t.join(_GUARD_S)
+    assert maintenance._backlog_busy_reason() != "corpus_lease_held"
+    assert offline_maintenance.yield_reason(idle) != "offline_corpus_lease_held"
+
+
+@pytest.mark.parametrize("which", ["rebuild", "repair", "unlock"])
+def test_rebuild_repair_and_encryption_wait_for_a_drain_then_go_on_or_refuse_by_name(monkeypatch, which):
+    """Each waits for leases in flight (its existing wait) and then goes on; one still held at its bound is refused by name with its
+    existing words, before anything is touched. Before row 819 the drain took no lease and they did not wait for it at all."""
+    import contextlib
+
+    import src.scheduler.runner as sched
+    from src.database import rebuild, repair
+    from src.wiki.runner import CORPUS_LEASE
+
+    monkeypatch.setattr(sched, "exclusive_window", lambda *a, **k: contextlib.nullcontext(False))
+    repair._CANCEL.clear()
+
+    def call(bound: float) -> None:
+        if which == "rebuild":
+            monkeypatch.setattr(rebuild, "QUIESCE_S", bound)
+            rebuild._quiet(lambda: False)
+        elif which == "repair":
+            repair._quiet(bound)
+        else:
+            from src.api import unlock
+
+            monkeypatch.setattr(unlock, "ENCRYPT_QUIESCE_S", bound)
+            with unlock._alone_with_the_library():
+                pass
+
+    t, release = _drain_lease_held(3 * _GUARD_S)
+    threading.Timer(0.5, release.set).start()
+    call(_GUARD_S)  # waits out the drain, then goes on
+    t.join(_GUARD_S)
+
+    t, release = _drain_lease_held(3 * _GUARD_S)
+    try:
+        with pytest.raises(Exception) as refused:
+            call(0.3)
+    finally:
+        release.set()
+        t.join(_GUARD_S)
+    said = str(getattr(refused.value, "detail", None) or refused.value)
+    assert CORPUS_LEASE in said and "still writing to the library" in said, said
+
+
+def test_finishing_the_other_stores_leaves_them_pending_while_a_drain_writes():
+    """``at_rest_state`` waits ``FINISH_QUIESCE_S`` for leases and, when one is still held, changes nothing and leaves every store
+    pending for the next unlock (its existing answer); read from the source, as driving it needs encrypted stores."""
+    import inspect
+
+    from src.database import at_rest_state
+
+    src = inspect.getsource(at_rest_state)
+    wait = src.index("held = wait_for_quiescence(FINISH_QUIESCE_S)")
+    branch = src[wait : wait + 400]
+    assert 'return {"finished": [], "still_pending": list(st["pending"])}' in branch
+    assert branch.index("if held:") < branch.index("with write_lock():")
+
+
+def test_an_exclusive_operation_finds_the_lane_parked_and_its_lease_free_after_the_drain_in_flight(lane, monkeypatch):  # noqa: F811
+    """The scope of the lease: one drain (the unit that holds the corpus session), never the loop, the tiers or the sleep. A drain in
+    flight when a window opens ends, the lane parks, and the waiting operation sees no lease."""
+    import src.scheduler.runner as sched
+    from src.database.corpus_lease import wait_for_quiescence
+    from src.testing.wiki_stream_fixture import FixtureStreamSession
+    from src.versioned.store import lane_session
+    from src.wiki.runner import CORPUS_LEASE, WikiLaneRunner
+    from src.wiki.stream import WikiEventStream
+
+    state = {"value": "running"}
+    runner = WikiLaneRunner(
+        adapter=_filled_adapter(),
+        stream=WikiEventStream(session=FixtureStreamSession(), editions=("oo",), sleep=lambda _s: None),
+        lane_session=lambda: lane_session("wiki"),
+        state_of=lambda: state["value"],
+        hot_sets=lambda: {},  # never read: the drain and the idle windows are replaced below
+        budget=lambda: None,
+        sleep=lambda s: time.sleep(min(s, 0.05)),
+        drain_interval_s=0.1,
+    )
+    in_drain, finish = threading.Event(), threading.Event()
+
+    def slow_drain():
+        in_drain.set()
+        finish.wait(_GUARD_S)
+
+    runner.drain = slow_drain  # type: ignore[method-assign]
+    runner.idle = lambda seconds: time.sleep(0.05)  # type: ignore[method-assign]
+    loop = threading.Thread(target=runner.run_until_stopped, daemon=True)
+    loop.start()
+    try:
+        assert in_drain.wait(_GUARD_S)
+        assert CORPUS_LEASE in active_leases()
+        monkeypatch.setattr(sched, "_EXCL_WINDOW", True)  # an import (or a rebuild, a repair, an encryption) opens its window
+        threading.Timer(0.5, finish.set).start()
+        assert wait_for_quiescence(_GUARD_S) == [], "the drain's lease outlived the drain"
+        time.sleep(0.5)
+        assert runner.paused_reason == "import-in-progress" and active_leases() == []
+    finally:
+        finish.set()
+        state["value"] = "stopped"
+        loop.join(_GUARD_S)

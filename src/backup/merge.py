@@ -85,19 +85,38 @@ _SNAPSHOT_KEEP = 3
 
 #: How long the swap may wait, at most, for the corpus to be free before it gives up and the finished merge is thrown away (row 819):
 #: for the leases of batches in flight (``_SWAP_QUIESCE_S``) and for the write gate the checkpoint before the swap needs
-#: (``_checkpoint_before_swap``). It was 180 s and 30 s. On a 1 GB-class machine an import that had merged for hours was refused three
+#: (``_checkpoint_before_swap``). It was 180 s and 30 s. On a slow store an import that had merged for hours was refused three
 #: times in a row because one writer held the gate for one commit of 20 to 107 minutes; the 30 s wait gave up and the copy was deleted.
 #: THE COST IS ASYMMETRIC, and that sets the number: waiting never writes anything (the live corpus stays as it is, the exclusive window
 #: keeps collection and the parked writers stopped), a Stop ends the wait at once, and giving up throws away hours of finished work.
 #: Six hours is past the longest single hold the field reports measured (about 3 h) with room; it stays BOUNDED, because a holder that
-#: never lets go (a stuck thread) must still end in an answer rather than a hang. Keeping the finished copy for a retry on the next start
+#: never lets go (a stuck thread) must still end in an answer rather than a hang. Only for a restore that owns the machine and that a
+#: Stop can end; the others keep 180 s and 60 s (``run_restore``). Keeping the finished copy for a retry on the next start
 #: is the one design that never loses it, and it is a larger change that needs a ruling; this wait makes that case rare.
-_SWAP_PATIENCE_S = float(os.environ.get("OO_SWAP_PATIENCE_S", "21600") or 21600)
+_SWAP_PATIENCE_DEFAULT_S = 21600.0
+#: The most ``OO_SWAP_PATIENCE_S`` may ask for: a day. Past it a wait is a hang in all but name.
+_SWAP_PATIENCE_MAX_S = 86400.0
+
+
+def _swap_patience_from(raw: str | None) -> float:
+    """``OO_SWAP_PATIENCE_S`` read so that no value can break the import of this module or the swap: absent, empty, not a number,
+    not finite or not above zero is the default; above a day is a day."""
+    try:
+        value = float(raw) if raw not in (None, "") else _SWAP_PATIENCE_DEFAULT_S
+    except (TypeError, ValueError):
+        return _SWAP_PATIENCE_DEFAULT_S
+    if not math.isfinite(value) or value <= 0:
+        return _SWAP_PATIENCE_DEFAULT_S
+    return min(value, _SWAP_PATIENCE_MAX_S)
+
+
+_SWAP_PATIENCE_S = _swap_patience_from(os.environ.get("OO_SWAP_PATIENCE_S"))
 
 #: How long the swap waits for another job's in-flight batch to finish before refusing.
 #: Generous on purpose: a re-index batch is 300 articles, and the alternative to waiting
-#: is throwing away an import that has already done hours of work (180 s until row 819).
-_SWAP_QUIESCE_S = _SWAP_PATIENCE_S
+#: is throwing away an import that has already done hours of work. Row 819: a restore that owns the machine and can be
+#: stopped waits for ``_SWAP_PATIENCE_S`` instead; this is the bound for the others (the single-file restore route).
+_SWAP_QUIESCE_S = 180.0
 
 # How long the swap waits for a lagging handle on the live corpus before giving up.
 # engine.dispose() closes the pool's IDLE connections and leaves the CHECKED-OUT ones
@@ -162,6 +181,12 @@ _CKPT_STOPPED = "stopped"  # the operator's Stop ended the wait; the caller's ab
 #: The longest pause between two tries of the checkpoint before the swap (row 819). The pause doubles from one second up to this, so a
 #: writer that holds the gate for an hour costs about a hundred skipped tries in the log, not thousands.
 _SWAP_RETRY_PAUSE_MAX_S = 60.0
+#: How often a try that met a busy gate is logged and journalled while the swap waits (row 819): the first try, then at most once in this
+#: many seconds, and a summary when the wait ends (``storage_events``' notable ring keeps only a few events).
+_SWAP_REPORT_EVERY_S = 600.0
+#: A checkpoint that FAILED with one of these classes met a busy store, not a broken one (row 819): the pooled-connection wait
+#: (``OO_DB_POOL_TIMEOUT``) timed out because every connection was checked out. Tried again like a busy gate.
+_CKPT_BUSY_FAILURES = frozenset({"TimeoutError"})
 
 
 def _swap_refusal(why: str, waited_s: float | None = None) -> str:
@@ -239,7 +264,30 @@ def _checkpoint_before_swap(
         budget = min(budget, _SWAP_CHECKPOINT_S)  # the checkpoint thread would queue behind this very thread
     deadline = time.monotonic() + max(0.0, budget)
 
+    started = time.monotonic()
+    tries = 0
+    last_reported: float | None = None
+    last_seen = ""
+    cap_reported = False
+
+    def _summary(outcome: str, error: str | None) -> None:
+        """Row 819: ONE record of a wait that took more than one try, in the log and in the storage journal, whatever its end."""
+        if tries <= 1:
+            return  # the single try reported itself
+        waited = round(time.monotonic() - started, 1)
+        _LOG.warning("checkpoint before the swap: %s after %d tries over %.0f s (last answer: %s)", outcome, tries, waited, last_seen)
+        try:
+            from src.monitoring import storage_events
+
+            storage_events.note_checkpoint(
+                "forced", outcome="done" if outcome == "folded" else "skipped", seconds=waited, error=error,
+                extra={"tries": tries, "swap_wait": outcome},
+            )
+        except Exception as exc:  # noqa: BLE001 - a record never changes the swap's answer
+            log_failure(_LOG, "recording the swap's checkpoint wait failed", exc, level=logging.DEBUG)
+
     def _because(reason: str) -> bool:
+        _summary(reason, "WriteGateBusy" if last_seen == "gate busy" else last_seen or None)
         if why is not None:
             why.append(reason)
         return False
@@ -251,12 +299,22 @@ def _checkpoint_before_swap(
     while True:
         done = threading.Event()
         answer: dict[str, Any] = {}
+        # The first try reports a skip or a failure as before; later ones only every ten minutes or when the pause reaches its cap.
+        now = time.monotonic()
+        at_cap = pause >= _SWAP_RETRY_PAUSE_MAX_S and not cap_reported
+        report_try = last_reported is None or now - last_reported >= _SWAP_REPORT_EVERY_S or at_cap
+        if report_try:
+            last_reported = now
+            cap_reported = cap_reported or at_cap
+        tries += 1
 
-        def _run(done: threading.Event = done, answer: dict[str, Any] = answer) -> None:
+        def _run(done: threading.Event = done, answer: dict[str, Any] = answer, muted: bool = not report_try) -> None:
             try:
-                from src.scheduler.hygiene import checkpoint_wal
+                from src.scheduler import hygiene
 
-                answer["record"] = checkpoint_wal(force=True)  # never raises, by its own contract
+                with hygiene.reports_muted(muted):
+                    answer["record"] = hygiene.checkpoint_wal(force=True)  # never raises, by its own contract
+                answer["failure"] = hygiene.last_failure()
             finally:
                 done.set()
 
@@ -270,12 +328,20 @@ def _checkpoint_before_swap(
         live = live_db_path()
         record = answer.get("record")
         if _log_is_folded(record, Path(str(live) + "-wal") if live else None):
+            _summary("folded", None)
             return True
-        if record is None:  # no answer at all: switched off, or it failed (the checkpoint never raises), and the log has content
+        if record is None and answer.get("failure") not in _CKPT_BUSY_FAILURES:
+            # No answer at all: switched off, or it failed (the checkpoint never raises), and the log has content. Waiting changes
+            # neither, so it is refused at once.
             from src.scheduler.hygiene import wal_checkpoint_enabled
 
             return _because(_CKPT_NO_ANSWER if wal_checkpoint_enabled() else _CKPT_SWITCHED_OFF)
-        # A busy gate or a reader that kept frames in the log: another job is active now. Try again after a pause, while time is left.
+        # A busy gate, a reader that kept frames in the log, or no pooled connection free in time: another job is active now. Try
+        # again after a pause, while time is left.
+        last_seen = (
+            str(answer.get("failure")) if record is None
+            else "gate busy" if isinstance(record, dict) and "skipped" in record else "log pinned"
+        )
         if time.monotonic() + pause >= deadline:
             return _because(_CKPT_BLOCKED)
         resume_at = time.monotonic() + pause
@@ -286,20 +352,35 @@ def _checkpoint_before_swap(
         pause = min(pause * 2.0, _SWAP_RETRY_PAUSE_MAX_S)
 
 
-def _wait_for_leases_before_copy(should_stop: Callable[[], bool] | None = None) -> dict:
+def _barrier_refusal(held: list[str], waited_s: float) -> str:
+    """The restore's refusal when another job's leased batch did not end in time: the swap barrier's words since 2026-09-07, shared
+    by the wait before the copy (row 819), so both say the same thing for the same cause."""
+    from src.database.corpus_lease import foreign_note
+
+    return (
+        "another job is still writing to your corpus ("
+        + ", ".join(held)
+        + f") after waiting {waited_s:.0f}s — nothing was written to "
+        "your corpus. Stop that job, or let it finish, and import again."
+        + foreign_note(held)
+    )
+
+
+def _wait_for_leases_before_copy(should_stop: Callable[[], bool] | None = None, timeout_s: float | None = None) -> dict:
     """Wait, bounded, for every batch that holds a corpus lease to end BEFORE the working copy is taken (row 819), and say what was seen.
 
     ``confirmed`` True: nothing held a lease when the copy began, so every leased batch that had committed is in the copy. False:
-    ``held`` names what was still held after ``COLLECTOR_EXIT_WAIT_S`` (the collector's own bound, for the same reason) or when a Stop
-    ended the wait; what those batches commit after the copy is not in the restored corpus. Never raises: a wait that fails is reported
-    as unconfirmed, and the restore goes on, as it does after the collector's wait."""
+    ``held`` names what was still held after ``timeout_s`` (default ``COLLECTOR_EXIT_WAIT_S``) or when a Stop ended the wait. The
+    CALLER then refuses before the copy (``run_restore``): a batch that commits after the copy is deleted by the swap while the
+    Wikipedia lane's own file says it is stored, and refusing here costs no merged work. Never raises: a wait that fails is reported
+    as unconfirmed (``error``), and the caller refuses for it too."""
     from src.backup.collector_exit import COLLECTOR_EXIT_WAIT_S
 
     started = time.monotonic()
     try:
         from src.database.corpus_lease import wait_for_quiescence
 
-        held = wait_for_quiescence(COLLECTOR_EXIT_WAIT_S, should_stop=should_stop)
+        held = wait_for_quiescence(COLLECTOR_EXIT_WAIT_S if timeout_s is None else timeout_s, should_stop=should_stop)
     except Exception as exc:  # noqa: BLE001 - a courtesy wait never fails the restore; it says it could not confirm
         log_failure(_LOG, "the wait for corpus leases before the copy failed", exc, level=logging.WARNING)
         return {"confirmed": False, "held": [], "error": type(exc).__name__, "waited_s": round(time.monotonic() - started, 1)}
@@ -11681,11 +11762,17 @@ def run_restore(
         # ROW 819: THE SAME WAIT FOR A BATCH THAT HOLDS A CORPUS LEASE. The writers that stand aside for the window (the Wikipedia lane's
         # drain, the re-index, the quarantine scan) do so at their next batch: one already in flight commits to the live file, and a
         # commit that lands after the copy below is thrown away by the swap (the Wikipedia lane then holds a record in its own file that
-        # the page is stored, so it would never store it again). Waiting here lands that batch in the copy. Same bound and same answer as
-        # the collector's wait: a batch still held at the bound is named in the report and the restore goes on.
+        # the page is stored, so it would never store it again). Waiting here lands that batch in the copy, and costs no merged work:
+        # a restore a Stop can end waits for the swap's whole patience, another for the collector's 600 s. A batch STILL held then is
+        # refused here, before anything is merged, with the swap barrier's words: copying under it would lose its commit silently.
         with _sub_timer(timings)("snapshot_working_copy:wait_for_leases"):
-            leases_before_copy = _wait_for_leases_before_copy(should_stop)
+            leases_before_copy = _wait_for_leases_before_copy(
+                should_stop, _SWAP_PATIENCE_S if should_stop is not None else None
+            )
         runlog.milestone("leases_before_copy", **leases_before_copy)
+        _abort_point("snapshot_working_copy")
+        if not leases_before_copy["confirmed"]:
+            raise RestoreRefused(_barrier_refusal(leases_before_copy["held"] or ["unknown"], leases_before_copy["waited_s"]))
 
     _abort_point("snapshot_working_copy")
     if commit:
@@ -12078,43 +12165,52 @@ def run_restore(
             # would commit anyway -- ruling item 15 says a pre-swap Stop aborts NOW. The
             # re-check must come BEFORE the still_held refusal, or a user who stopped is
             # told "another job is writing", which is the wrong cause.
-            from src.database.corpus_lease import foreign_note, wait_for_quiescence
+            from src.database.corpus_lease import active_leases, wait_for_quiescence
 
-            # ONE patience for the barrier and the checkpoint below (row 819): what the barrier spent, the checkpoint does not get again.
-            swap_patience_ends = time.monotonic() + _SWAP_PATIENCE_S
-            still_held = wait_for_quiescence(_SWAP_QUIESCE_S, should_stop=should_stop)
-            _abort_point("swap")
-            if still_held:
-                raise RestoreRefused(
-                    "another job is still writing to your corpus ("
-                    + ", ".join(still_held)
-                    + f") after waiting {_SWAP_QUIESCE_S:.0f}s — nothing was written to "
-                    "your corpus. Stop that job, or let it finish, and import again."
-                    + foreign_note(still_held)
+            # ROW 819. The long patience is only for a restore that OWNS the machine (its window keeps collection and the parked writers
+            # off the corpus) and that a Stop can end: the single-file restore route passes no Stop and opens no window, and keeps the
+            # old 180 s barrier and 60 s checkpoint. ONE deadline for the barrier and the checkpoint below: what one spent, the other does
+            # not get again. And a LOOP: a long checkpoint wait leaves a gap in which a leased batch can begin (the window stops new
+            # batches of parked writers only at their next look); once the log is folded, the leases are looked at again, and a batch
+            # found there is waited out and the log folded once more, within the same deadline, so none is swapped under.
+            long_swap = should_stop is not None and _owned
+            swap_ends = time.monotonic() + (_SWAP_PATIENCE_S if long_swap else _SWAP_QUIESCE_S + _SWAP_CHECKPOINT_S)
+            first_round = True
+            while True:
+                barrier_s = (
+                    _SWAP_QUIESCE_S if first_round and not long_swap else max(0.0, swap_ends - time.monotonic())
                 )
-            target = live_db_path()
-            # Empty the live WAL BEFORE letting go of the engine. Two reasons, and
-            # the second is the data-safety one:
-            #   * a checkpointed WAL is usually removed by SQLite's own clean close,
-            #     so there is frequently nothing left to unlink at all;
-            #   * committed transactions live in the WAL until a checkpoint moves
-            #     them into the database file. Unlinking a NON-empty WAL and then
-            #     failing to finish the replace would lose exactly those. Checkpoint
-            #     first and the abort below is free at every point: the database file
-            #     is complete on its own and nothing has been written to it.
-            # RestoreRefused, deliberately, to match the quiesce barrier just above:
-            # both refuse for the same reason (another writer is active) and an
-            # operator who meets one should not be told a different story from the
-            # other. Both said "cancelled" until the slice that changes them BOTH
-            # (2026-09-07) gave the refusal its own class -- the operator cancelled
-            # nothing, and the honest reason is the actionable half of the message.
-            # Row 819: it waits, and tries again, while another job holds the gate, for what is left of the swap's patience (never less
-            # than the old 60 s budget); a Stop during that wait reads as a stop (the abort point), never as a busy writer.
-            why: list[str] = []
-            ckpt_wait_s = max(_SWAP_CHECKPOINT_S, swap_patience_ends - time.monotonic())
-            if not _checkpoint_before_swap(ckpt_wait_s, why=why, should_stop=should_stop):
+                still_held = wait_for_quiescence(barrier_s, should_stop=should_stop)
                 _abort_point("swap")
-                raise RestoreRefused(_swap_refusal(why[0] if why else _CKPT_BLOCKED, ckpt_wait_s))
+                if still_held:
+                    raise RestoreRefused(_barrier_refusal(still_held, barrier_s))
+                # Empty the live WAL BEFORE letting go of the engine. Two reasons, and
+                # the second is the data-safety one:
+                #   * a checkpointed WAL is usually removed by SQLite's own clean close,
+                #     so there is frequently nothing left to unlink at all;
+                #   * committed transactions live in the WAL until a checkpoint moves
+                #     them into the database file. Unlinking a NON-empty WAL and then
+                #     failing to finish the replace would lose exactly those. Checkpoint
+                #     first and the abort below is free at every point: the database file
+                #     is complete on its own and nothing has been written to it.
+                # RestoreRefused, deliberately, to match the quiesce barrier just above:
+                # both refuse for the same reason (another writer is active) and an
+                # operator who meets one should not be told a different story from the
+                # other. Both said "cancelled" until the slice that changes them BOTH
+                # (2026-09-07) gave the refusal its own class -- the operator cancelled
+                # nothing, and the honest reason is the actionable half of the message.
+                # Row 819: it waits, and tries again, while another job holds the gate, for what is left of the deadline (the first
+                # round never less than the old 60 s budget); a Stop during that wait reads as a stop (the abort point), never as a
+                # busy writer.
+                why: list[str] = []
+                ckpt_wait_s = max(_SWAP_CHECKPOINT_S if first_round else 1.0, swap_ends - time.monotonic())
+                if not _checkpoint_before_swap(ckpt_wait_s, why=why, should_stop=should_stop):
+                    _abort_point("swap")
+                    raise RestoreRefused(_swap_refusal(why[0] if why else _CKPT_BLOCKED, ckpt_wait_s))
+                if not active_leases():
+                    break  # folded, and no batch began while the checkpoint waited
+                first_round = False  # a batch began in the gap: wait it out and fold its log too
+            target = live_db_path()
             # R833 (row 426): from here the safety copy is the state to return to, never removed as "refused before any
             # change"; written down before the live corpus changes (a record that could not be written reads the same).
             _own_net().note_activation(_run_scoped_snapshot() or _reuse or snapshot)
