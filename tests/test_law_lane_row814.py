@@ -176,6 +176,13 @@ def test_a_change_in_the_rest_of_the_status_line_is_still_a_revision(db):
     assert track_document(db, StubFetcher(page), doc)["status"] == "changed"
 
 
+def test_a_non_month_word_in_the_date_place_is_a_revision(db):
+    """Only a real date is furniture: any other word where the month stands is text that changed."""
+    doc = _tracked(db)
+    track_document(db, StubFetcher(_page("21 November 2026")), doc)
+    assert track_document(db, StubFetcher(_page("21 Schedule 2026")), doc)["status"] == "changed"
+
+
 def test_a_byte_order_mark_date_line_is_furniture(db):
     doc = _tracked(db)
     track_document(db, StubFetcher(_page_with_lone_date("2026-11-02", bom=True)), doc)

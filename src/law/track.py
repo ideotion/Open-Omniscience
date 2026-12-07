@@ -46,8 +46,10 @@ _WS_RE = re.compile(r"[ \t]+")
 # moved daily, and back again, on unamended acts. A line holding nothing but a byte-order mark and an ISO date: a
 # federal portal's "current to" date, extracted as its own line. Without the mark a lone date line is left alone: it
 # can be the law's own (a schedule, an in-force date), and a change there must stay a revision.
+# The month is one of the twelve English names in full, the only form the publisher's line was seen to use.
 _UK_STATUS_DATE_RE = re.compile(
-    r"(is up to date with all changes known to be in force on or before )\d{1,2} [A-Z][a-z]{2,8} \d{4}(?=\.)"
+    r"(is up to date with all changes known to be in force on or before )\d{1,2} "
+    r"(?:January|February|March|April|May|June|July|August|September|October|November|December) \d{4}(?=\.)"
 )
 _BOM_DATE_LINE_RE = re.compile(r"^\ufeff[ \t]*\d{4}-\d{2}-\d{2}[ \t]*$", re.MULTILINE)
 
