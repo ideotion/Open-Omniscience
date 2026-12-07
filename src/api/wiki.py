@@ -671,7 +671,7 @@ def dumps_page(wiki: str, title: str) -> dict:
     res = find_page(_validated_wiki(wiki), title.strip())
     raw = res.get("wikitext") if isinstance(res, dict) else None
     if raw:
-        res["plain"] = plain_from_wikitext(raw)
+        res["plain"] = plain_from_wikitext(raw, wiki=wiki)
         res["plain_method"] = (
             "Lexical strip, not a render: templates and infoboxes are peeled away, "
             "references, comments, tables and file links are removed, and link "

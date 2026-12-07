@@ -204,14 +204,129 @@ _WIKI_BLOCKS: tuple[tuple[re.Pattern[str], re.Pattern[str]], ...] = (
 #: anchors carry no stop character of their own -- ``tests/test_markup_blocks.py``
 #: proves it rather than trusting the reading, because the strong rule's skip is only
 #: sound while that holds.
-_WIKI_SUBS: tuple[tuple[re.Pattern[str], str, re.Pattern[str] | str, Resync], ...] = (
-    (re.compile(r"<ref[^>/]*/>"), " ", "<ref", stop_char_resync(">/")),
-    (
-        re.compile(r"\[\[(?:File|Image|Category)[^\]]*\]\]", re.I),
+_SubRule = tuple[re.Pattern[str], str, re.Pattern[str] | str, Resync]
+
+
+def _closer_resync(needed: str) -> Resync:
+    """``needs_char_resync`` for the wiki File/Category and media rules, with the closer REMEMBERED.
+
+    The shared helper searches forward for the closer on every failed attempt, which is
+    K*N when one closer sits behind many openers; on a ``[[`` anchor that is ordinary
+    text, measured at 1 MB: ``"[[a|" * 250000 + "]]"`` 45 s. This one remembers where it
+    last found the closer in THIS text and answers from it while that closer is still at
+    or after the anchor's end (the same answer: a closer exists after it), so the
+    searches together walk the text once. Same rule otherwise: it never skips, it only
+    stops when no closer is left. Kept here rather than in ``markup_blocks`` because that
+    module is part of the indexer's engine identity. The memory is one tuple replaced
+    whole, so threads sharing the rule never read a half-written pair; it holds the last
+    text until the next call.
+    """
+    finder = re.compile(re.escape(needed))
+    last: list[tuple[str, int]] = [("", -1)]
+
+    def _resync(text: str, start: int, anchor_end: int) -> int | None:
+        seen_text, seen_at = last[0]
+        if seen_text is text and seen_at >= anchor_end:
+            return start + 1
+        hit = finder.search(text, anchor_end)
+        if hit is None:
+            return None
+        last[0] = (text, hit.start())
+        return start + 1
+
+    _resync.needs = needed  # type: ignore[attr-defined]
+    return _resync
+
+#: Row 813. File (namespace 6) and Category (namespace 14) links are dropped by the
+#: names THE EDITION gives those namespaces, not by the English ones alone: before this,
+#: ``[[Datei:x.jpg|mini|250px|caption]]`` fell to the label rule below and left
+#: ``mini|250px|caption`` in the text, and ``[[Kategorie:X]]`` left ``Kategorie:X``.
+#:
+#: A HAND TABLE, and why. A pages-articles dump carries every namespace's local name in
+#: its ``<siteinfo>`` header, but that header sits in the dump's FIRST stream only, and
+#: the reader decompresses one 100-page block at a time; the watched-page sync, the
+#: lane and the version paths read the API and never see it. None of them can hand it
+#: to this function. So the names come from MediaWiki's own message files (local name +
+#: its aliases) for the editions listed here; the English canonical names stay valid on
+#: every edition, as they are on the wikis themselves. An edition not listed keeps the
+#: English names plus ``_MEDIA_LINK_SUB`` (files only); its category lines stay.
+#:
+#: PER EDITION, NEVER THE UNION: one edition's namespace word is another's ordinary
+#: title (Romanian ``Imagine`` vs the English title "Imagine: John Lennon"), so only
+#: the names of the edition being stripped are used. Without an edition, English only.
+_CANONICAL_NS = ("File", "Image", "Category")
+_LOCAL_NS: dict[str, tuple[str, ...]] = {
+    "de": ("Datei", "Bild", "Kategorie"),
+    "fr": ("Fichier", "Catégorie"),
+    "es": ("Archivo", "Imagen", "Categoría"),
+    "pt": ("Ficheiro", "Arquivo", "Imagem", "Categoria"),
+    "it": ("Immagine", "Categoria"),
+    "nl": ("Bestand", "Afbeelding", "Categorie"),
+    "pl": ("Plik", "Grafika", "Kategoria"),
+    "sv": ("Fil", "Bild", "Kategori"),
+    "no": ("Fil", "Bilde", "Kategori"),
+    "da": ("Fil", "Billede", "Kategori"),
+    "fi": ("Tiedosto", "Kuva", "Luokka"),
+    "ru": ("Файл", "Изображение", "Категория"),
+    "uk": ("Файл", "Зображення", "Категорія"),
+    "be": ("Файл", "Катэгорыя"),
+    "bg": ("Файл", "Картинка", "Категория"),
+    "sr": ("Датотека", "Слика", "Категорија", "Datoteka", "Slika", "Kategorija"),
+    "hr": ("Datoteka", "Slika", "Kategorija"),
+    "bs": ("Datoteka", "Slika", "Kategorija"),
+    "sl": ("Slika", "Datoteka", "Kategorija"),
+    "cs": ("Soubor", "Obrázek", "Kategorie"),
+    "sk": ("Súbor", "Obrázok", "Kategória"),
+    "hu": ("Fájl", "Kép", "Kategória"),
+    "ro": ("Fișier", "Fişier", "Imagine", "Categorie"),
+    "ca": ("Fitxer", "Imatge", "Categoria"),
+    "gl": ("Ficheiro", "Imaxe", "Categoría"),
+    "et": ("Fail", "Pilt", "Kategooria"),
+    "el": ("Αρχείο", "Εικόνα", "Κατηγορία"),
+    "tr": ("Dosya", "Resim", "Kategori"),
+    "id": ("Berkas", "Gambar", "Kategori"),
+    "ms": ("Fail", "Imej", "Kategori"),
+    "vi": ("Tập tin", "Hình", "Thể loại"),
+    "ar": ("ملف", "صورة", "تصنيف"),
+    "fa": ("پرونده", "تصویر", "رده"),
+    "ur": ("فائل", "تصویر", "زمرہ"),
+    "he": ("קובץ", "תמונה", "קטגוריה"),
+    "hi": ("चित्र", "फ़ाइल", "श्रेणी"),
+    "bn": ("চিত্র", "ফাইল", "বিষয়শ্রেণী"),
+    "th": ("ไฟล์", "ภาพ", "หมวดหมู่"),
+    "ja": ("ファイル", "画像", "カテゴリ"),
+    "zh": ("文件", "檔案", "图像", "圖像", "分类", "分類"),
+    "ko": ("파일", "그림", "분류"),
+}
+
+#: A File link's body: plain text, one level of nested ``[[link]]`` (captions carry
+#: them, and the old ``[^\]]*`` body stopped at the inner link's ``]]`` and left the
+#: rest of the caption plus ``]]`` behind), or a ``[url label]``. Possessive, so a
+#: failed attempt never backtracks into the body.
+_NS_BODY = r"(?:[^\[\]]++|\[\[[^\[\]]*+\]\]|\[[^\[\]]*+\])*+"
+
+
+def _ns_rule(names: tuple[str, ...]) -> _SubRule:
+    """The drop rule for links into the given namespace names.
+
+    The body tries the nested form first and falls back to the old ``[^\\]]*`` body, so
+    it matches everything the English-only rule matched. A colon is REQUIRED after the
+    name: the old rule had none and dropped ``[[Category theory]]`` and ``[[File
+    Transfer Protocol]]`` whole. The WEAK resync rule, because the nested body crosses
+    ``]`` (see ``needs_char_resync`` and ``_closer_resync``)."""
+    alt = "|".join("[ _]".join(map(re.escape, n.split(" "))) for n in sorted(set(names), key=len, reverse=True))
+    head = r"\[\[ *(?:" + alt + r") *:"
+    return (
+        re.compile(head + r"(?:" + _NS_BODY + r"\]\]|[^\]]*\]\])", re.I),
         " ",
-        re.compile(r"\[\[(?:File|Image|Category)", re.I),
-        stop_char_resync("]"),
-    ),
+        re.compile(head, re.I),
+        _closer_resync("]]"),
+    )
+
+
+_WIKI_SUBS: tuple[_SubRule, ...] = (
+    (re.compile(r"<ref[^>/]*/>"), " ", "<ref", stop_char_resync(">/")),
+    _ns_rule(_CANONICAL_NS),
     (re.compile(r"\[\[[^\]|]*\|([^\]]+)\]\]"), r"\1", "[[", stop_char_resync("]")),
     (re.compile(r"\[\[([^\]]+)\]\]"), r"\1", "[[", stop_char_resync("]")),
     (
@@ -222,6 +337,36 @@ _WIKI_SUBS: tuple[tuple[re.Pattern[str], str, re.Pattern[str] | str, Resync], ..
     ),
     (re.compile(r"\[https?://\S+\]"), " ", re.compile(r"\[https?://"), needs_char_resync("]")),
     (re.compile(r"<[^>]+>"), " ", "<", stop_char_resync(">")),
+)
+
+
+_NS_RULES: dict[str, _SubRule] = {
+    code: _ns_rule(_CANONICAL_NS + names) for code, names in _LOCAL_NS.items()
+}
+
+
+def _ns_rule_for(wiki: str | None) -> _SubRule:
+    """The File/Category drop rule for one edition; English names only when unknown."""
+    return _NS_RULES.get((wiki or "").strip().lower(), _WIKI_SUBS[1])
+
+
+#: Row 813, the language-blind half: a link whose target is ``<prefix>:<name>.<media
+#: extension>`` is a file link in any edition, so its parameters and caption go too.
+#: The prefix is 1 to 30 characters with no digit, bracket, pipe or colon, and the
+#: extension a media type Commons hosts; an article title of that shape is not
+#: expected. Categories have no such mark, so an edition missing from ``_LOCAL_NS``
+#: keeps its category lines. Anchored on ``[[`` with the weak rule (sound for any
+#: anchor that marks every start; it never skips).
+_MEDIA_LINK_SUB: _SubRule = (
+    re.compile(
+        r"\[\[[^\[\]|:\n{}<>0-9]{1,30}:[^\[\]|\n]{1,240}\."
+        r"(?:jpe?g|png|gif|svg|tiff?|webp|xcf|ogg|ogv|oga|opus|webm|mp3|wav|flac|midi?|pdf|djvu)"
+        r" *(?:\|" + _NS_BODY + r")?\]\]",
+        re.I,
+    ),
+    " ",
+    "[[",
+    _closer_resync("]]"),
 )
 
 
@@ -238,12 +383,15 @@ def _ref_open_search(text: str, pos: int) -> re.Match[str] | None:
     )
 
 
-def plain_from_wikitext(text: str, *, max_passes: int = 4) -> str:
+def plain_from_wikitext(text: str, *, max_passes: int = 4, wiki: str | None = None) -> str:
     """Reduce wikitext to analyzable plain text (bounded lexical strip).
 
     Deliberately simple and stated: nested templates are peeled in a few
     passes, refs/comments/tables/files dropped, link labels kept. The goal is
     keyword/WWW-quality text, not rendering fidelity.
+
+    ``wiki`` is the edition code; File and Category links are recognised by that
+    edition's namespace names (``_LOCAL_NS``), by the English ones without it.
 
     Comment, ``<ref>`` and table BLOCKS go through the shared linear scanner
     rather than a lazy regex -- see ``_WIKI_BLOCKS`` for the measurement.
@@ -268,7 +416,7 @@ def plain_from_wikitext(text: str, *, max_passes: int = 4) -> str:
         t = t2
     table_open, table_close = _WIKI_BLOCKS[2]
     t = strip_one_block(t, table_open, table_close)
-    for pat, repl, anchor, resync in _WIKI_SUBS[1:]:
+    for pat, repl, anchor, resync in (_ns_rule_for(wiki), _MEDIA_LINK_SUB, *_WIKI_SUBS[2:]):
         t = sub_anchored(t, pat, repl, anchor=anchor, resync=resync)
     t = t.replace("'''", "").replace("''", "")
     t = re.sub(r"^=+\s*(.*?)\s*=+\s*$", r"\1", t, flags=re.M)  # ==headings==
@@ -328,7 +476,7 @@ def sync_page_to_corpus(session: Session, page: WikiPage, *, extractor=None) -> 
         session,
         wiki=page.wiki,
         title=page.title,
-        plain=plain_from_wikitext(raw),
+        plain=plain_from_wikitext(raw, wiki=page.wiki),
         published_at=last_rev_ts or page.last_checked_at,
         revid=revid,
         extractor=extractor,
@@ -569,7 +717,7 @@ def ingest_dump_page(
         session,
         wiki=wiki,
         title=title,
-        plain=plain_from_wikitext(res.get("wikitext") or ""),
+        plain=plain_from_wikitext(res.get("wikitext") or "", wiki=wiki),
         published_at=published_at,
         revid=int(revid) if revid and str(revid).isdigit() else None,
         extractor=extractor,

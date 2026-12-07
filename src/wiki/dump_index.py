@@ -146,7 +146,7 @@ def build_index(
                 wikitext = page.get("wikitext") or ""
                 if _is_redirect(wikitext):
                     continue
-                body = plain_from_wikitext(wikitext)
+                body = plain_from_wikitext(wikitext, wiki=wiki)
                 title = page.get("title") or ""
                 if len(body) < _MIN_BODY_CHARS and not title:
                     continue

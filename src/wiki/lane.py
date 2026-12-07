@@ -430,7 +430,7 @@ class WikiStreamAdapter:
             # Without a title there is no canonical URL and no reader link. Refusing
             # beats storing an Article that every surface would show as untitled.
             return None
-        plain = plain_from_wikitext(version.text)
+        plain = plain_from_wikitext(version.text, wiki=ident.wiki)
         if not plain.strip():
             # A page whose wikitext reduces to nothing produces no Article. Saying so
             # beats storing an empty one, which every corpus figure would count.

@@ -158,7 +158,7 @@ def lane_version(
     held = _held(source, owner_id, revid, db)
     if held is None:
         raise HTTPException(status_code=404, detail="not-held")
-    body = plain_text(held.text)
+    body = plain_text(held.text, held.edition)
     return {
         "source": held.source,
         "owner_id": held.owner_id,
@@ -205,7 +205,7 @@ def add_to_corpus(payload: AddVersion, db: Session = Depends(get_db)) -> dict[st
         db,
         wiki=held.edition,
         title=held.title,
-        plain=plain_text(held.text),
+        plain=plain_text(held.text, held.edition),
         revid=held.revid,
         published_at=held.revised_at,
     )
