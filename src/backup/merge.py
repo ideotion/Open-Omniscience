@@ -12174,7 +12174,8 @@ def run_restore(
             # batches of parked writers only at their next look); once the log is folded, the leases are looked at again, and a batch
             # found there is waited out and the log folded once more, within the same deadline, so none is swapped under.
             long_swap = should_stop is not None and _owned
-            swap_ends = time.monotonic() + (_SWAP_PATIENCE_S if long_swap else _SWAP_QUIESCE_S + _SWAP_CHECKPOINT_S)
+            swap_began = time.monotonic()  # a refusal names the time actually waited since here, never the time left
+            swap_ends = swap_began + (_SWAP_PATIENCE_S if long_swap else _SWAP_QUIESCE_S + _SWAP_CHECKPOINT_S)
             first_round = True
             while True:
                 barrier_s = (
@@ -12183,7 +12184,7 @@ def run_restore(
                 still_held = wait_for_quiescence(barrier_s, should_stop=should_stop)
                 _abort_point("swap")
                 if still_held:
-                    raise RestoreRefused(_barrier_refusal(still_held, barrier_s))
+                    raise RestoreRefused(_barrier_refusal(still_held, time.monotonic() - swap_began))
                 # Empty the live WAL BEFORE letting go of the engine. Two reasons, and
                 # the second is the data-safety one:
                 #   * a checkpointed WAL is usually removed by SQLite's own clean close,
@@ -12206,10 +12207,12 @@ def run_restore(
                 ckpt_wait_s = max(_SWAP_CHECKPOINT_S if first_round else 1.0, swap_ends - time.monotonic())
                 if not _checkpoint_before_swap(ckpt_wait_s, why=why, should_stop=should_stop):
                     _abort_point("swap")
-                    raise RestoreRefused(_swap_refusal(why[0] if why else _CKPT_BLOCKED, ckpt_wait_s))
+                    raise RestoreRefused(_swap_refusal(why[0] if why else _CKPT_BLOCKED, time.monotonic() - swap_began))
                 if not active_leases():
                     break  # folded, and no batch began while the checkpoint waited
                 first_round = False  # a batch began in the gap: wait it out and fold its log too
+            # A Stop pressed during the last try is honoured here, while the live corpus is still untouched (row 819).
+            _abort_point("swap")
             target = live_db_path()
             # R833 (row 426): from here the safety copy is the state to return to, never removed as "refused before any
             # change"; written down before the live corpus changes (a record that could not be written reads the same).

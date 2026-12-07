@@ -367,9 +367,20 @@ if mode == "lease-in-gap":
 
     M._checkpoint_before_swap, M._carry_and_swap = ckpt, swap
 
+stopped = []
+if mode == "stop-on-last-try":
+    # The operator presses Stop while the checkpoint's last try runs; the try folds the log all the same.
+    orig_last = M._checkpoint_before_swap
+
+    def last_try(*a, **k):
+        stopped.append(True)
+        return orig_last(*a, **k)
+
+    M._checkpoint_before_swap = last_try
+
 if mode == "leased-in-flight":
     threading.Thread(target=leased_batch, daemon=True).start()
-stop = lambda: False  # a restore a Stop can end, as the import queue and the volume job run it
+stop = lambda: bool(stopped)  # a restore a Stop can end, as the import queue and the volume job run it
 if mode == "lease-never-ends":
     import src.backup.collector_exit as ce
     ce.COLLECTOR_EXIT_WAIT_S = 1.0  # the short bound, scaled down
@@ -383,6 +394,8 @@ try:
     report = run_restore(staged, commit=True, reindex_imported=False, exclusive=True, stage_progress_cb=on_stage, should_stop=stop)
 except M.RestoreRefused as exc:
     refused = str(exc)
+except M.RestoreAborted as exc:
+    refused = "aborted: " + str(exc)
 with session_scope() as s:
     probe = s.query(Article).filter(Article.canonical_url == wiki_article_url("en", TITLE)).count()
     imported = s.query(Article).filter(Article.canonical_url == "https://wire.example/B").count()
@@ -712,9 +725,32 @@ def test_an_exclusive_operation_finds_the_lane_parked_and_its_lease_free_after_t
         monkeypatch.setattr(sched, "_EXCL_WINDOW", True)  # an import (or a rebuild, a repair, an encryption) opens its window
         threading.Timer(0.5, finish.set).start()
         assert wait_for_quiescence(_GUARD_S) == [], "the drain's lease outlived the drain"
-        time.sleep(0.5)
+        parked_by = time.monotonic() + _GUARD_S
+        while runner.paused_reason != "import-in-progress" and time.monotonic() < parked_by:
+            time.sleep(0.05)
         assert runner.paused_reason == "import-in-progress" and active_leases() == []
     finally:
         finish.set()
         state["value"] = "stopped"
         loop.join(_GUARD_S)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the subprocess store harness is POSIX-shaped")
+def test_a_stop_pressed_during_the_last_try_is_honoured_before_the_swap(tmp_path):
+    """The last try folded the log, but the operator had pressed Stop meanwhile: the abort point after the loop ends the restore as
+    a stop, with the corpus unchanged, instead of swapping."""
+    out = _run_scenario(tmp_path, "stop-on-last-try")
+    assert out["refused"] and out["refused"].startswith("aborted: stopped before 'swap'"), out
+    assert out["imported"] == 0 and out["committed"] is None, out
+
+
+def test_a_refusal_at_the_swap_names_the_time_actually_waited():
+    """Never the time left (which reads "after waiting 0s" on a later round): the time since the swap's wait began."""
+    import inspect
+
+    src = inspect.getsource(merge.run_restore)
+    assert "swap_began = time.monotonic()" in src
+    assert "RestoreRefused(_barrier_refusal(still_held, time.monotonic() - swap_began))" in src
+    assert "RestoreRefused(_swap_refusal(why[0] if why else _CKPT_BLOCKED, time.monotonic() - swap_began))" in src
+    loop_end = src.index("break  # folded, and no batch began")
+    assert src.index('_abort_point("swap")', loop_end) < src.index("note_activation(", loop_end)
