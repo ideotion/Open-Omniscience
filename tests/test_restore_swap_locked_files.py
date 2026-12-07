@@ -339,7 +339,7 @@ def test_the_restore_refuses_when_the_checkpoint_did_not_fold_the_log():
     from src.backup import merge
 
     source = inspect.getsource(merge)
-    gate = source.index("if not _checkpoint_before_swap(why=why):")
+    gate = source.index("if not _checkpoint_before_swap(")  # row 819: it now also takes the wait and the stop callable
     refusal = source[gate : gate + 300]
     assert "raise RestoreRefused(_swap_refusal(why[0] if why else" in refusal, refusal  # the refusal names the reason the checkpoint gave
     assert gate < source.index("_carry_and_swap(working, target, report)", gate)  # the carry and the replace, under the write gate
