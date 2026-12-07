@@ -7988,6 +7988,7 @@ documents:
 
 # ===================== batch: southeast-asia =====================
 - jurisdiction: TLS
+  country: TLS
   title: Código Civil
   url: https://www.mj.gov.tl/jornal/files/Codigo_Civil.pdf
   language: pt
@@ -7995,6 +7996,7 @@ documents:
     status: fetched
     retrieved_at: '2026-07-17'
 - jurisdiction: TLS
+  country: TLS
   title: Código Penal
   url: https://www.mj.gov.tl/jornal/files/Codigo_Penal.pdf
   language: pt
@@ -8002,6 +8004,7 @@ documents:
     status: fetched
     retrieved_at: '2026-07-17'
 - jurisdiction: TLS
+  country: TLS
   title: Código de Processo Civil
   url: https://www.mj.gov.tl/jornal/files/Codigo_de_Processo_Civil.pdf
   language: pt
@@ -8009,6 +8012,7 @@ documents:
     status: fetched
     retrieved_at: '2026-07-17'
 - jurisdiction: TLS
+  country: TLS
   title: Código de Processo Penal
   url: https://www.mj.gov.tl/jornal/files/Codigo_Processo_Penal.pdf
   language: pt
@@ -8016,6 +8020,7 @@ documents:
     status: fetched
     retrieved_at: '2026-07-17'
 - jurisdiction: TLS
+  country: TLS
   title: Constituição da RDTL (Tetum)
   url: https://www.mj.gov.tl/jornal/public/docs/ConstituicaoRDTL_tetum.pdf
   language: tet
@@ -8023,6 +8028,7 @@ documents:
     status: fetched
     retrieved_at: '2026-07-17'
 - jurisdiction: TLS
+  country: TLS
   title: Constituição da RDTL (Português)
   url: https://www.mj.gov.tl/jornal/public/docs/ConstituicaoRDTL_Portugues.pdf
   language: pt

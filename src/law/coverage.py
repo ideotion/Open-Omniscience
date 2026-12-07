@@ -319,6 +319,27 @@ def floor_order(population: dict | None) -> tuple[dict, Callable[[str], tuple[in
     return block, (lambda cc: (0, -float(weights[cc]), cc) if cc in weights else (1, 0.0, cc))
 
 
+def _holds_text(doc) -> bool:
+    """Whether this install holds any text of the document (row 814).
+
+    A document whose every fetch was refused (robots.txt unreadable, a host that does not resolve) or gave no usable text
+    has no baseline: it is registered, but nothing of it is held. Field data had five countries on the floor's "tracked"
+    side where a third of the documents had never stored a character. "Tracked here" says the install HOLDS a document
+    that states the country, so such a document credits nothing; :func:`_documents_without_text` names it instead.
+    """
+    return getattr(doc, "baseline_text", None) is not None
+
+
+def _documents_without_text(docs: list) -> dict[str, int]:
+    """Law documents (the same set :func:`_tracked_countries` reads) that hold no text, by jurisdiction (row 814)."""
+    out: dict[str, int] = {}
+    for d in docs:
+        if (getattr(d, "category", None) or "").strip().lower() in _NON_LAW_DOCUMENT_CATEGORIES or _holds_text(d):
+            continue
+        out[d.jurisdiction] = out.get(d.jurisdiction, 0) + 1
+    return out
+
+
 def _tracked_countries(docs: list) -> tuple[set[str], dict[str, int], dict[str, int], dict[str, int]]:
     """(countries a tracked law document states, unplaced documents by jurisdiction, non-law documents by category, law
     documents by language). The one reading of the tracked side, shared by the floor and the world blocks."""
@@ -331,6 +352,8 @@ def _tracked_countries(docs: list) -> tuple[set[str], dict[str, int], dict[str, 
         if category in _NON_LAW_DOCUMENT_CATEGORIES:
             non_law[category] = non_law.get(category, 0) + 1
             continue
+        if not _holds_text(d):
+            continue  # row 814: nothing of it is stored, so it states nothing (counted in documents_without_text instead)
         cc = (getattr(d, "country", None) or "").strip().lower()
         if cc:
             tracked.add(cc)
@@ -412,7 +435,8 @@ def floor_report(
             "state": "unchecked",
             "reason": "the floor file (configs/language_countries.yml) is absent, unreadable or lists no country",
             **dict.fromkeys(
-                ("languages", "by_state", "order", "zh_beyond_floor", "many_country_sources", "unplaced_documents", "non_law_documents", "invalid_rows")
+                ("languages", "by_state", "order", "zh_beyond_floor", "many_country_sources", "unplaced_documents", "non_law_documents",
+                 "documents_without_text", "invalid_rows")
             ),
         }
 
@@ -458,6 +482,7 @@ def floor_report(
     out["many_country_sources"] = many if catalog is not None else None
     out["unplaced_documents"] = unplaced
     out["non_law_documents"] = non_law
+    out["documents_without_text"] = _documents_without_text(docs)
     out["invalid_rows"] = floor.get("invalid") or []
     if catalog is None:
         out.update(state="unchecked", reason=out["catalog_reason"])  # the same words, so the read-back never says "either" twice

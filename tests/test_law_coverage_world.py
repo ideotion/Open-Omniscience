@@ -50,7 +50,9 @@ def _src(domain, country, *, tier=None, kind="legal"):
 
 
 def _doc(country, category="legislation"):
-    return SimpleNamespace(jurisdiction=country or "xx", country=country, language=None, category=category)
+    # Row 814: a document credits its country only when the install holds its text.
+    return SimpleNamespace(jurisdiction=country or "xx", country=country, language=None, category=category,
+                           baseline_text="Article 1.")
 
 
 def _states(block):
