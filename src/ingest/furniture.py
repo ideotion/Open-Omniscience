@@ -29,6 +29,7 @@ Copyright (C) 2026 Ideotion. GPL-3.0-or-later.
 from __future__ import annotations
 
 import math
+import os
 import re
 
 from src.ingest.non_article import effective_word_count
@@ -283,3 +284,147 @@ def door_paywall_verdict(text: str | None) -> tuple[str, str] | None:
     if phrase:
         return ("paywall_stub", f"subscriber prompt line in a thin body: '{phrase}'")
     return None
+
+
+# ------------------------------------------------------------------------------------------------
+# Row 815: what follows the article at the END of a body (field diagnostics 2026-12-06). One tail
+# rule, applied to NEW pages only (the ingest door, after its verdict and before the content hash;
+# ``OO_TRIM_CLOSING_TAIL=0`` turns it off); nothing stored is re-read. Precision first: it needs a
+# shape a real article does not end on, and a body is never cut below the caller's
+# ``keep_min_chars`` or to nothing but short lines. (A cookie-panel rule was tried and left out:
+# every rule narrow enough to spare real articles about cookies cut almost no field panel.)
+#
+# Closing call lines: the LAST lines (at most ``CALL_MAX_LINES``) when each is a short call
+# (at most ``_CALL_MAX_WORDS`` words) that OPENS with an invitation addressed to the reader ("Follow
+# us", "Síguenos", "Abonnez-vous à", "Подписывайтесь") AND names a channel specifically (WhatsApp,
+# Telegram, Google News or a named network, or "our newsletter" / "our channel" / "your inbox" in
+# a possessive form). A line with quotation marks, a reporting clause ("..., the editor said") or a
+# trailing clause after a comma and a determiner (", the posters promise.") is reported speech and
+# stays, and so does a last sentence that merely mentions WhatsApp. Nothing goes when the line
+# before the calls ends in ":" (it introduces them: a quoted slogan) or itself opens with an
+# invitation (the calls are part of a list the article gives). Lists are per language and partial.
+# ------------------------------------------------------------------------------------------------
+
+def _is_sentence_line(line: str) -> bool:
+    return (effective_word_count(line) >= _SENTENCE_LINE_MIN_WORDS
+            and _without_closers(line).endswith(tuple(_SENTENCE_END)))
+
+
+CALL_MAX_LINES = 3
+_CALL_MAX_WORDS = 12
+# Invitations addressed to the reader that OPEN a call line, per language (casefolded; matched at the
+# line's first letter). A verb followed by an article ("sigue a", "segui il") is NOT here: it opens
+# ordinary sentences too.
+_CALL_OPENERS = (
+    # en
+    "follow us", "follow our", "join our", "subscribe to", "subscribe for", "sign up for", "sign up to",
+    "download our", "stay up to date", "keep up to date", "stay updated", "stay informed", "stay connected",
+    # es
+    "síguenos", "siguenos", "seguinos", "únete a", "unete a", "suscríbete", "suscribete", "suscribite",
+    "mantente informado",
+    # pt
+    "siga-nos", "sigam-nos", "inscreva-se", "faça parte", "participe do nosso", "entre no nosso",
+    # fr
+    "suivez-nous", "suivez nous", "suivez nos", "suivez notre", "abonnez-vous", "rejoignez-nous", "rejoignez notre",
+    "inscrivez-vous",
+    # it
+    "seguici", "segui tutti gli aggiornamenti", "segui tutte le notizie", "iscriviti", "unisciti",
+    "resta aggiornato", "rimani aggiornato",
+    # de
+    "folgen sie uns", "folge uns", "folgt uns", "abonnieren sie", "melden sie sich", "bleiben sie informiert",
+    "bleib informiert",
+    # nl
+    "volg ons", "volg onze", "abonneer je", "abonneer u", "schrijf je in", "schrijf u in",
+    # no / da / sv / fi
+    "følg oss", "følg os", "abonner på", "meld deg på", "meld dig på", "tilmeld dig", "följ oss",
+    "prenumerera på", "anmäl dig", "seuraa meitä",
+    # pl / cs / hu / ro / sr-hr / bg / tr
+    "obserwuj nas", "śledź nas", "dołącz do", "zapisz się", "subskrybuj", "sledujte nás", "přihlaste se",
+    "kövess minket", "kövessen minket", "iratkozz fel", "urmăriți", "urmăriţi", "urmărește", "urmăreşte",
+    "puteți urmări", "puteţi urmări", "abonați-vă", "abonaţi-vă", "abonează-te", "pratite nas",
+    "zapratite", "pretplatite se", "последвайте", "абонирайте се", "bizi takip", "takip edin", "abone olun",
+    # ru / uk / el / ar
+    "подписывайтесь", "подпишитесь", "читайте нас", "следите за нами", "присоединяйтесь", "підписуйтесь",
+    "підпишіться", "стежте за нами", "приєднуйтесь", "ακολουθήστε", "ακολουθείστε", "εγγραφείτε",
+    "تابعونا", "تابعوا", "اشترك", "انضم",
+)
+# ...and the line must name a channel SPECIFICALLY: a named service, or a generic channel word in a
+# possessive form addressed to the reader. One block per alternative (no character class is extended).
+_CALL_CHANNEL_RE = re.compile(
+    r"whatsapp|telegram|google news|google-news|facebook|instagram|youtube|tiktok|viber|linkedin|bluesky"
+    r"|twitter"
+    r"|\bour (?:\w+ )?(?:newsletter|channel)s?\b|\byour (?:email|inbox)\b"
+    r"|\bnuestro (?:canal|boletín|newsletter)\b|\bnuestra newsletter\b|\bnosso canal\b|\bnossa newsletter\b"
+    r"|\bnotre (?:chaîne|newsletter|lettre)\b|\bnostr[oa] (?:canale|newsletter)\b"
+    r"|\bunseren? (?:kanal|newsletter)\b|\bonze (?:nieuwsbrief|kanaal)\b"
+    r"|\bvårt nyhetsbrev\b|\bvores nyhedsbrev\b|\bvår kanal\b|\bvores kanal\b"
+    r"|наш канал|нашу рассылку|нашу розсилку",
+    re.IGNORECASE,
+)
+# Reported speech: quotation marks (not the apostrophe), or a reporting verb anywhere in the line.
+_QUOTE_MARKS = "\"“”„«»‹›「」『』"
+_REPORTING_RE = re.compile(
+    r"\b(?:said|says|told|wrote|writes|urged|added|announced|according to|dijo|afirmó|según|disse|diz"
+    r"|segundo|a dit|selon|ha detto|secondo|sagte|sagt|sa|sier|siger|sanoi|zei|powiedział)\b"
+    r"|-t-il\b|-t-elle\b"
+    r"|сказал|призвал|заявил|сказав|закликав|είπε",
+    re.IGNORECASE,
+)
+
+
+# A trailing clause after a comma that starts with a determiner and ends the line on a full stop
+# (", the posters promise.", ", the sign says."): reported speech even when the verb is not listed.
+_TRAILING_CLAUSE_RE = re.compile(
+    r",\s+(?:the|a|an|his|her|their|its|this|these|those|el|la|los|las|le|les|il|lo|gli|der|die|das|o|os|as|de|het)"
+    r"\s[^,]*\.\s*$",
+    re.IGNORECASE,
+)
+
+
+def _is_call_line(line: str) -> bool:
+    if effective_word_count(line) > _CALL_MAX_WORDS:
+        return False
+    if any(mark in line for mark in _QUOTE_MARKS) or _REPORTING_RE.search(line) or _TRAILING_CLAUSE_RE.search(line):
+        return False
+    low = line.casefold()
+    first = next((i for i, ch in enumerate(low) if ch.isalpha()), None)
+    if first is None:
+        return False
+    return low[first:].startswith(_CALL_OPENERS) and bool(_CALL_CHANNEL_RE.search(low))
+
+
+def _opens_with_call(line: str) -> bool:
+    low = line.casefold()
+    first = next((i for i, ch in enumerate(low) if ch.isalpha()), None)
+    return first is not None and low[first:].startswith(_CALL_OPENERS)
+
+
+def strip_closing_tail(text: str, *, keep_min_chars: int) -> tuple[str, int]:
+    """``(text without its closing call lines, lines removed)`` (row 815).
+
+    Only lines at the END go; every byte before them is kept. Nothing is cut when the line before the
+    calls ends in ":" or itself opens with an invitation, when what would remain is shorter than
+    ``keep_min_chars``, or when it has no sentence line (then the page is not an article with a tail,
+    and the door judges it as it is)."""
+    lines = (text or "").splitlines(keepends=True)
+    rows = [i for i, line in enumerate(lines) if line.strip()]
+    cut = len(lines)
+    calls = 0
+    while rows and calls < CALL_MAX_LINES and _is_call_line(lines[rows[-1]].strip()):
+        cut = rows.pop()
+        calls += 1
+    if not calls or not rows:
+        return text, 0
+    before = lines[rows[-1]].strip()
+    if before.endswith((":", "：")) or _opens_with_call(before):
+        return text, 0
+    kept = "".join(lines[:cut]).rstrip()
+    if len(kept) < keep_min_chars or not any(_is_sentence_line(lines[i].strip()) for i in rows):
+        return text, 0
+    return kept, calls
+
+
+def trim_closing_tail_enabled() -> bool:
+    """Whether the ingest door applies :func:`strip_closing_tail` (``OO_TRIM_CLOSING_TAIL``, default ON;
+    ``0``/``false``/``no``/``off`` turns only this off; ``OO_SKIP_NON_ARTICLES=0`` turns off the whole door)."""
+    return os.getenv("OO_TRIM_CLOSING_TAIL", "1").strip().lower() not in ("0", "false", "no", "off")
