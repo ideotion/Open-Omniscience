@@ -60,6 +60,20 @@ def _no_score(obj) -> None:
             _no_score(v)
 
 
+def _at(day: int, hour: int, minute: int = 0) -> datetime:
+    """An hour on day ``day`` of this file's own calendar, which starts tomorrow (UTC) and is read from the clock at
+    each call. ``metric_history`` counts its window back from the real clock, so fixed dates fell out of that window
+    once they were more than a week old (row 796). The days stay ahead of the clock as the fixed ones were when written,
+    and each test keeps its own day and hour, so the tests that share this store never write the same hour."""
+    start = datetime.now(UTC).replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=1)
+    return start + timedelta(days=day, hours=hour, minutes=minute)
+
+
+def _t(when: datetime) -> str:
+    """The hour as ``metric_history`` writes it in a series."""
+    return when.replace(tzinfo=None).isoformat()
+
+
 def _seed_source(db) -> Source:
     src = Source(name=f"S {uuid.uuid4().hex[:6]}", domain=f"h-{uuid.uuid4().hex[:8]}.example", language="en")
     db.add(src)
@@ -68,7 +82,7 @@ def _seed_source(db) -> Source:
 
 
 def test_snapshot_writes_once_then_skips_as_fresh(db):
-    now = datetime(2027, 3, 4, 10, 30, tzinfo=UTC)
+    now = _at(4, 10, 30)
     out1 = maybe_snapshot_library_stats(db, now=now)
     db.commit()
     assert "recorded" in out1
@@ -78,14 +92,14 @@ def test_snapshot_writes_once_then_skips_as_fresh(db):
     # A second call within the SAME hour bucket must be a no-op (the (metric,
     # hour) unique constraint is the freshness gate — no separate marker file).
     out2 = maybe_snapshot_library_stats(db, now=now + timedelta(minutes=20))
-    assert out2 == {"skipped": "fresh", "hour": "2027-03-04T10:00:00"}
+    assert out2 == {"skipped": "fresh", "hour": _t(now.replace(minute=0))}
 
 
 def test_snapshot_records_a_real_row_reflecting_actual_counts(db):
     _seed_source(db)
     _seed_source(db)
     db.flush()
-    now = datetime(2027, 3, 5, 11, 0, tzinfo=UTC)
+    now = _at(5, 11)
     out = maybe_snapshot_library_stats(db, now=now)
     db.commit()
     assert out["recorded"]["sources"] >= 2
@@ -104,7 +118,7 @@ def test_a_mid_batch_collision_never_discards_sibling_inserts(db):
     IntegrityError on one metric's row can never discard the OTHER metrics
     already inserted earlier in the same loop -- the project's own documented
     lesson about a bare session.rollback() wiping a whole uncommitted batch."""
-    hour = datetime(2027, 3, 9, 8, 0, tzinfo=UTC)
+    hour = _at(9, 8)
     bucket = hour.replace(minute=0, second=0, microsecond=0, tzinfo=None)
     from src.database.models import StatSnapshot
 
@@ -120,7 +134,7 @@ def test_a_mid_batch_collision_never_discards_sibling_inserts(db):
     # "sources" collided -- never overwritten, never reported as freshly recorded.
     assert "sources" not in out.get("recorded", {})
     sources_hist = metric_history(db, metric="sources", days=7)
-    at_hour = [p for p in sources_hist["series"] if p["t"] == "2027-03-09T08:00:00"]
+    at_hour = [p for p in sources_hist["series"] if p["t"] == _t(hour)]
     assert len(at_hour) == 1 and at_hour[0]["n"] == 999, "the pre-existing row must survive untouched"
 
     # "articles" (and any other present metric) still recorded in the SAME call,
@@ -131,8 +145,8 @@ def test_a_mid_batch_collision_never_discards_sibling_inserts(db):
 
 
 def test_a_new_hour_produces_a_new_row_never_overwriting_the_last(db):
-    hour1 = datetime(2027, 3, 6, 9, 0, tzinfo=UTC)
-    hour2 = datetime(2027, 3, 6, 10, 0, tzinfo=UTC)
+    hour1 = _at(6, 9)
+    hour2 = _at(6, 10)
     maybe_snapshot_library_stats(db, now=hour1)
     db.commit()
     _seed_source(db)
@@ -142,12 +156,12 @@ def test_a_new_hour_produces_a_new_row_never_overwriting_the_last(db):
 
     hist = metric_history(db, metric="sources", days=7)
     taken_hours = {p["t"] for p in hist["series"]}
-    assert "2027-03-06T09:00:00" in taken_hours
-    assert "2027-03-06T10:00:00" in taken_hours
+    assert _t(hour1) in taken_hours
+    assert _t(hour2) in taken_hours
     by_hour = {p["t"]: p["n"] for p in hist["series"]}
     # the count strictly grew between the two snapshots — APPEND-only, never
     # an overwrite of the earlier (lower) value.
-    assert by_hour["2027-03-06T10:00:00"] > by_hour["2027-03-06T09:00:00"]
+    assert by_hour[_t(hour2)] > by_hour[_t(hour1)]
 
 
 def test_unknown_metric_is_reported_honestly(db):
@@ -189,7 +203,7 @@ def test_all_metrics_registry_includes_the_live_derived_and_snapshot_kinds():
 def test_endpoint_serves_a_snapshot_metric(client, db):
     _seed_source(db)
     db.commit()
-    now = datetime(2027, 3, 7, 12, 0, tzinfo=UTC)
+    now = _at(7, 12)
     maybe_snapshot_library_stats(db, now=now)
     db.commit()
     r = client.get("/api/library/history", params={"metric": "sources", "days": 30})
@@ -237,12 +251,12 @@ def test_filtered_source_status_metrics_partition_the_flat_total(db):
     s4.enabled = False  # a discovery candidate, awaiting review
     db.commit()
 
-    # A date strictly LATER than every other hardcoded date in this shared-DB
-    # test file (the latest in use elsewhere is 2027-03-09), so this test's own
+    # A date strictly LATER than every other date in this shared-DB
+    # test file (the latest in use elsewhere is day 9 of ``_at``), so this test's own
     # row is unambiguously the freshest when read back below -- this file's own
     # established convention (tests accumulate real history in the same store;
     # correctness is checked at a SPECIFIC hour, never by blindly trusting order).
-    now = datetime(2027, 3, 15, 6, 0, tzinfo=UTC)
+    now = _at(15, 6)
     out = maybe_snapshot_library_stats(db, now=now)
     db.commit()
 
@@ -277,7 +291,7 @@ def test_filtered_source_status_metrics_partition_the_flat_total(db):
     assert stats["counts"]["sources_candidates"] == out["recorded"]["sources_candidates"]
 
     hist = metric_history(db, metric="sources_qualified", days=7)
-    at_hour = [p for p in hist["series"] if p["t"] == "2027-03-15T06:00:00"]
+    at_hour = [p for p in hist["series"] if p["t"] == _t(now)]
     assert len(at_hour) == 1 and at_hour[0]["n"] == out["recorded"]["sources_qualified"]
     assert hist["recording_began_at"] is not None
 

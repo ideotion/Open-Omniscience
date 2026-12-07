@@ -10,7 +10,7 @@ request is made for them.
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from sqlalchemy.orm import sessionmaker
@@ -31,13 +31,21 @@ def Session():
     return sessionmaker(bind=engine, future=True, autoflush=False)
 
 
+def _curated_at() -> datetime:
+    """When the fixtures' sources were curated: some days ago by the clock, read at each call (row 796). A fixed date
+    aged past QUALIFIED_RECHECK_MONTHS, and the source then fell into the due re-check queue instead of this pool.
+    Whole days, so sources curated in one test still tie on the stamp as they did with the fixed date."""
+    today = datetime.now(UTC).replace(tzinfo=None, hour=0, minute=0, second=0, microsecond=0)
+    return today - timedelta(days=15)
+
+
 def _curated(s, domain: str, n_articles: int, *, enabled: bool = True, quarantined: int = 0) -> int:
     global _N
     src = Source(name=domain, domain=domain, enabled=enabled, status=q.STATUS_QUALIFIED,
-                 qualified_at=datetime(2026, 11, 1), qualification_criteria_version=q.CURATED_CRITERIA_VERSION)
+                 qualified_at=_curated_at(), qualification_criteria_version=q.CURATED_CRITERIA_VERSION)
     s.add(src)
     s.commit()
-    s.add(SourceQualificationAttempt(source_id=src.id, attempted_at=datetime(2026, 11, 1),
+    s.add(SourceQualificationAttempt(source_id=src.id, attempted_at=_curated_at(),
                                      verdict=q.VERDICT_CURATED, criteria_version=q.CURATED_CRITERIA_VERSION))
     for i in range(n_articles):
         _N += 1
@@ -60,7 +68,7 @@ def test_pool_takes_only_enabled_never_judged_sources_with_enough_stored_pages(S
         _curated(s, "few.example.org", 5)
         _curated(s, "off.example.org", 12, enabled=False)
         judged = _curated(s, "judged.example.org", 12)
-        s.add(SourceQualificationAttempt(source_id=judged, attempted_at=datetime(2026, 11, 2),
+        s.add(SourceQualificationAttempt(source_id=judged, attempted_at=_curated_at() + timedelta(days=1),
                                          verdict=q.STATUS_QUALIFIED, criteria_version=q.CRITERIA_VERSION))
         s.commit()
         assert [int(x.id) for x in q.select_unmeasured_qualified(s, limit=10)] == [ok]
@@ -145,7 +153,7 @@ def test_one_with_no_evidence_rotates_to_the_back(Session):
         second = _curated(s, "g.example.org", 12)
         assert [int(x.id) for x in q.select_unmeasured_qualified(s, limit=1)] == [first]
         assert q.VERDICT_NO_EVIDENCE not in q.JUDGING_VERDICTS
-        s.add(SourceQualificationAttempt(source_id=first, attempted_at=datetime(2026, 11, 16),
+        s.add(SourceQualificationAttempt(source_id=first, attempted_at=_curated_at() + timedelta(days=15),
                                          verdict=q.VERDICT_NO_EVIDENCE, criteria_version=q.CRITERIA_VERSION))
         s.commit()
         assert [int(x.id) for x in q.select_unmeasured_qualified(s, limit=1)] == [second]
