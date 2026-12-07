@@ -2,8 +2,9 @@
 
 On a 1 to 4 GB machine the schema upgrade of an import's staged copy left about 2.5 GB resident (the in-RAM sort of
 the index-building migrations: the keyed copy keeps ``temp_store=MEMORY`` on purpose), and the merge's memory check a
-few seconds later refused the import, three times out of three. ``prepare_staged_corpus`` now releases it
-(``gc.collect`` + glibc ``malloc_trim``) right after the upgrade, also when the upgrade fails.
+few seconds later refused the import, three times out of three. ``prepare_staged_corpus`` now returns freed heap
+(``gc.collect`` unless the process has pages in swap, then glibc ``malloc_trim``) right after the upgrade, also when the
+upgrade fails, and logs memory before and after. It may help that failure; unproven at field scale.
 
 Synthetic stores only.
 """
@@ -75,7 +76,7 @@ def test_a_release_that_fails_never_fails_the_import(monkeypatch, tmp_path):
     assert m.prepare_staged_corpus(staged) == "abc123"
 
 
-# The premise, measured in a fresh interpreter: RSS is the instrument, and inside a test run that already holds
+# Measured in a fresh interpreter: RSS is the instrument, and inside a test run that already holds
 # hundreds of MB a freed sort is invisible (LESSONS: "a measurement whose instrument is process RSS is only valid in a
 # process small enough to see it"). The migration chain from a July revision over a keyed staged copy.
 _PROBE = textwrap.dedent(
@@ -87,10 +88,10 @@ _PROBE = textwrap.dedent(
     n = int(sys.argv[3])
     mode = sys.argv[4]
 
-    def rss():
+    def rss(field="VmRSS:"):
         with open("/proc/self/status", encoding="utf-8") as fh:
             for ln in fh:
-                if ln.startswith("VmRSS:"):
+                if ln.startswith(field):
                     return int(ln.split()[1]) / 1024.0
         return -1.0
 
@@ -101,8 +102,25 @@ _PROBE = textwrap.dedent(
         staged_key.seal_plaintext(path)
         assert staged_key.is_keyed(path)
         merge._release_after_staged_upgrade()
+        with open("/proc/self/clear_refs", "w", encoding="utf-8") as fh:
+            fh.write("5")  # reset the peak (VmHWM)
         before = rss()
-        upgrade_database_file(path)
+        import threading
+
+        failed = []
+
+        def work():
+            try:
+                upgrade_database_file(path)
+            except BaseException as exc:
+                failed.append(exc)
+
+        worker = threading.Thread(target=work, name="import-worker")  # imports run in a worker thread
+        worker.start()
+        worker.join()
+        if failed:
+            raise failed[0]
+        peak = rss("VmHWM:")
         after = rss()
         held = 0
         for f in os.listdir("/proc/self/fd"):
@@ -111,7 +129,7 @@ _PROBE = textwrap.dedent(
             except OSError:
                 pass
         merge._release_after_staged_upgrade()
-        print(before, after, rss(), held)
+        print(before, peak, after, rss(), held)
 
     if mode == "measure":
         measure()
@@ -174,22 +192,55 @@ _PROBE = textwrap.dedent(
 
 @pytest.mark.skipif(not Path("/proc/self/status").exists() or not sys.platform.startswith("linux"),
                     reason="the release is glibc malloc_trim, measured on Linux /proc; elsewhere it is unmeasured")
-def test_the_staged_upgrade_memory_actually_goes_back(tmp_path):
-    """Two interpreters, as in the field: the backup is made elsewhere, the import seals and upgrades its copy.
+def test_the_release_after_a_worker_thread_upgrade_keeps_nothing_open_and_adds_nothing(tmp_path):
+    """Two interpreters, as in the field: the backup is made elsewhere, the import seals and upgrades its copy in a
+    worker thread (as the import queue does).
 
-    Measured here (600,000 links and mentions, about 60 s): RSS 73 MiB before the upgrade, 135 MiB on return,
-    97 MiB after the release (the rest is the migration modules, loaded once). Without the release nothing goes back."""
+    What is true there, measured: glibc has already returned most of the upgrade's memory when the worker ends
+    (73 MiB before, about 106 on return, about 97 after the release), so this asserts what holds, not a recovery
+    size: the upgrade ran (its peak shows), no handle to the staged file stays open, and the release adds nothing.
+    Whether it frees much on a field-sized store is unproven (item 20 stays open until a field log shows it)."""
     db = str(tmp_path / "staged.db")
     for mode in ("build", "measure"):
         out = subprocess.run(
             [sys.executable, "-I", "-c", _PROBE, db, str(_REPO), "600000", mode],
             capture_output=True, text=True, timeout=900, check=True, cwd=str(tmp_path),
         )
-    before, after, released, held = out.stdout.split()[-4:]
-    before, after, released = float(before), float(after), float(released)
-    assert after - before > 30.0, f"the upgrade never showed in RSS ({before:.1f} -> {after:.1f} MiB): nothing below means anything"
+    before, peak, after, released, held = (float(x) for x in out.stdout.split()[-5:])
+    assert peak - before > 30.0, f"the upgrade never showed in RSS (before {before:.1f}, peak {peak:.1f} MiB)"
     assert int(held) == 0, "the upgrade must not keep a connection to the staged file open"
-    assert after - released > 20.0, (
-        f"the release must hand back what the upgrade left resident "
-        f"(before {before:.1f}, after upgrade {after:.1f}, after release {released:.1f} MiB)"
+    assert released <= after + 1.0, (  # 1 MiB: the log line's own allocations, not memory taken back
+        f"the release must not add memory (on return {after:.1f}, after release {released:.1f} MiB)"
     )
+
+
+def test_no_full_collection_while_the_process_has_pages_in_swap(monkeypatch, caplog):
+    """A heap walk would fault swapped pages back in: the same rule as the memory guard's release."""
+    import gc
+    import logging
+
+    from src.backup import merge as m
+
+    called = []
+    monkeypatch.setattr(gc, "collect", lambda *a: called.append("gc") or 0)
+    monkeypatch.setattr("src.scheduler.hygiene._malloc_trim", lambda: called.append("trim") or True)
+    monkeypatch.setattr("src.monitoring.swap.swap_readings", lambda: {"swap_used_mb": 512.0, "proc_swap_mb": 40.0})
+    monkeypatch.setattr(m, "_available_ram_mb", lambda: 321)
+    with caplog.at_level(logging.INFO, logger="backup.merge"):
+        m._release_after_staged_upgrade()
+    assert called == ["trim"]
+    line = next(r.getMessage() for r in caplog.records if "memory release" in r.getMessage())
+    assert "available 321 -> 321 MiB" in line and "swap used 512.0 -> 512.0 MiB" in line and "gc skipped" in line
+
+
+def test_a_full_collection_runs_when_nothing_is_in_swap(monkeypatch):
+    import gc
+
+    from src.backup import merge as m
+
+    called = []
+    monkeypatch.setattr(gc, "collect", lambda *a: called.append("gc") or 0)
+    monkeypatch.setattr("src.scheduler.hygiene._malloc_trim", lambda: called.append("trim") or True)
+    monkeypatch.setattr("src.monitoring.swap.swap_readings", lambda: {"swap_used_mb": 0.0, "proc_swap_mb": 0.0})
+    m._release_after_staged_upgrade()
+    assert called == ["gc", "trim"]

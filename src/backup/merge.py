@@ -1413,30 +1413,43 @@ def prepare_staged_corpus(
 
 
 def _release_after_staged_upgrade() -> None:
-    """Hand the memory the staged upgrade freed back to the OS before the merge asks for its own (row 820).
+    """Return freed heap to the OS after the staged upgrade, and log memory before and after (row 820, fix-list item 20).
 
     ``upgrade_database_file`` runs the migration chain on its own connection and closes it when it returns, so no
-    SQLite cache or connection is kept across the merge. What stays is the C allocator's: a migration that builds an
-    index sorts every key in RAM (the staged copy is keyed and ``temp_store`` stays MEMORY on purpose: a temp FILE
-    would hold the sorted rows in the clear, see ``article_indexes``), and glibc keeps the freed sort memory in the
-    process. On a 1 to 4 GB machine that was about 2.5 GB still resident when the merge's memory check ran a few
-    seconds later, which refused the import as short of memory, three times out of three. Measured on a synthetic
-    1.5 GB keyed store (2.5 M links): RSS 49 MiB before, 279 MiB peak, 190 MiB on return, 94 MiB after this release
-    (the rest is the migration modules, loaded once).
+    SQLite connection or cache is kept across the merge. What may stay is the C allocator's: freed memory of the
+    migrations (index builds sort every key in RAM; the keyed staged copy keeps ``temp_store`` MEMORY on purpose, a
+    temp FILE would hold the sorted rows in the clear, see ``article_indexes``). On small machines the field saw about
+    2.5 GB still resident when the merge's memory check ran, and the import was refused. This release MAY help that
+    failure; it is unproven at field scale. Measured on synthetic keyed stores, the upgrade in a worker thread as
+    imports run it: a 1.5 GB store (2.5 M links and mentions) 49 MiB before, 279 peak, then 191 or 108 on return in
+    two identical runs (what glibc keeps varies), 94 after this release; a smaller one (600 k links and mentions) 73
+    before, 151 peak, 105 on return, 97 after (glibc had already returned most of it). Item 20 stays open until a field
+    log shows what this release does there: the log line gives RSS, available memory and swap before and after, numbers
+    only.
 
-    Limits, stated: the PEAK during the upgrade is not bounded by this (only by a memory gate on the index-building
-    migrations or by leaving them to the boot self-heal, which needs a decision); ``malloc_trim`` exists on glibc only,
-    so on Windows, macOS or musl this is a ``gc.collect`` and nothing more. Runs after a failed upgrade too: the next
-    import in the queue must not inherit the memory. Best-effort, never raises."""
+    The same sequence as the memory guard's release (``scheduler.release``): ``gc.collect`` is skipped while this
+    process has pages in swap or swap cannot be read (a heap walk would fault them back in), then ``malloc_trim``.
+    Limits: the PEAK during the upgrade is not bounded by this; ``malloc_trim`` is glibc only. Runs after a failed
+    upgrade too. Best-effort, never raises."""
     try:
+        from src.monitoring.swap import process_swapping, swap_readings
         from src.scheduler.hygiene import _malloc_trim, _rss_mb
+        from src.scheduler.release import _collect_garbage
 
-        before = _rss_mb()
-        import gc
+        def reading() -> tuple:
+            sw = swap_readings()
+            return _rss_mb(), _available_ram_mb(), sw.get("swap_used_mb"), sw.get("proc_swap_mb")
 
-        gc.collect()
+        before = reading()
+        gc_rec = _collect_garbage(process_swapping())
         trimmed = _malloc_trim()
-        _LOG.info("staged upgrade: memory released (RSS %s -> %s MiB, trim %s)", before, _rss_mb(), trimmed)
+        after = reading()
+        _LOG.info(
+            "staged upgrade: memory release: rss %s -> %s MiB, available %s -> %s MiB, swap used %s -> %s MiB, "
+            "process swap %s -> %s MiB, gc %s, trim %s",
+            before[0], after[0], before[1], after[1], before[2], after[2], before[3], after[3],
+            "skipped" if "skipped" in gc_rec else "ran", trimmed,
+        )
     except Exception:  # noqa: BLE001 - a release is an optimisation; it must never fail the import
         _LOG.debug("staged upgrade: memory release skipped", exc_info=False)
 
