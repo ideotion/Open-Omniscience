@@ -1404,9 +1404,41 @@ def prepare_staged_corpus(
             f"artifact schema revision {original_rev!r} is unknown to this build "
             "(made by a NEWER app or a foreign fork) -- upgrade the app, then restore"
         )
-    with _sub("prepare_staged:upgrade"):
-        upgrade_database_file(staged.corpus_path)  # no-op when already at head
+    try:
+        with _sub("prepare_staged:upgrade"):
+            upgrade_database_file(staged.corpus_path)  # no-op when already at head
+    finally:
+        _release_after_staged_upgrade()
     return original_rev
+
+
+def _release_after_staged_upgrade() -> None:
+    """Hand the memory the staged upgrade freed back to the OS before the merge asks for its own (row 820).
+
+    ``upgrade_database_file`` runs the migration chain on its own connection and closes it when it returns, so no
+    SQLite cache or connection is kept across the merge. What stays is the C allocator's: a migration that builds an
+    index sorts every key in RAM (the staged copy is keyed and ``temp_store`` stays MEMORY on purpose: a temp FILE
+    would hold the sorted rows in the clear, see ``article_indexes``), and glibc keeps the freed sort memory in the
+    process. On a 1 to 4 GB machine that was about 2.5 GB still resident when the merge's memory check ran a few
+    seconds later, which refused the import as short of memory, three times out of three. Measured on a synthetic
+    1.5 GB keyed store (2.5 M links): RSS 49 MiB before, 279 MiB peak, 190 MiB on return, 94 MiB after this release
+    (the rest is the migration modules, loaded once).
+
+    Limits, stated: the PEAK during the upgrade is not bounded by this (only by a memory gate on the index-building
+    migrations or by leaving them to the boot self-heal, which needs a decision); ``malloc_trim`` exists on glibc only,
+    so on Windows, macOS or musl this is a ``gc.collect`` and nothing more. Runs after a failed upgrade too: the next
+    import in the queue must not inherit the memory. Best-effort, never raises."""
+    try:
+        from src.scheduler.hygiene import _malloc_trim, _rss_mb
+
+        before = _rss_mb()
+        import gc
+
+        gc.collect()
+        trimmed = _malloc_trim()
+        _LOG.info("staged upgrade: memory released (RSS %s -> %s MiB, trim %s)", before, _rss_mb(), trimmed)
+    except Exception:  # noqa: BLE001 - a release is an optimisation; it must never fail the import
+        _LOG.debug("staged upgrade: memory release skipped", exc_info=False)
 
 
 # --------------------------------------------------------------------------- #
