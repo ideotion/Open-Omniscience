@@ -3,7 +3,7 @@
 # Démarrage rapide — lancer l'application
 
 Voici le **socle fiable** (l'application est une **alpha** assumée — `v0.5.0`, le
-cycle `0.5` du bureau de l'enquêteur, étiqueté le 2026-10-26 ; l'application en cours d'exécution indique sa version
+cycle `0.5` du bureau de l'enquêteur, étiqueté le 2026-11-02 ; l'application en cours d'exécution indique sa version
 exacte) : ajouter une source → la collecter de façon éthique → la stocker avec sa provenance →
 recherche booléenne en texte intégral → exporter. Local d'abord, boucle locale uniquement, aucun compte.
 

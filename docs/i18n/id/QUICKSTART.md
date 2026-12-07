@@ -3,7 +3,7 @@
 # Mulai cepat — menjalankan aplikasi
 
 Inilah **inti yang dapat dipercaya** (aplikasi ini masih **alfa** dan jujur mengakuinya — `v0.5.0`, siklus
-`0.5` meja-penyelidik, diberi tag pada 2026-10-26; aplikasi yang sedang berjalan menampilkan versi
+`0.5` meja-penyelidik, diberi tag pada 2026-11-02; aplikasi yang sedang berjalan menampilkan versi
 persisnya): tambahkan sumber → kumpulkan secara etis → simpan beserta asal-usulnya →
 pencarian teks lengkap Boolean → ekspor. Lokal lebih dulu, hanya loopback, tanpa akun.
 
