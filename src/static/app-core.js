@@ -3439,7 +3439,10 @@
       const r = (rows || []).find(x => x.resume_token);
       if (!r) return "";
       const sc = scope === "wiki" ? "wiki" : "";
-      return `<button class="tiny secondary" title="${esc(t("Resume every paused, failed or held download, in queue order, through the transport now in force."))}" data-on-click="jobResumeAll(${esc(JSON.stringify(r.resume_token || ""))}, ${esc(JSON.stringify(sc))})">${esc(_resumeAllLabel(t, r.resume_transport))}</button>`;
+      const tip = sc === "wiki"
+        ? t("Resume every paused, failed or held Wikipedia download, in queue order, through the transport now in force.")
+        : t("Resume every paused, failed or held download, in queue order, through the transport now in force.");
+      return `<button class="tiny secondary" title="${esc(tip)}" data-on-click="jobResumeAll(${esc(JSON.stringify(r.resume_token || ""))}, ${esc(JSON.stringify(sc))})">${esc(_resumeAllLabel(t, r.resume_transport))}</button>`;
     }
     // Row 821: "Resume all" -- the queue's ONE resume (R768) over every paused and failed download too. It re-opens fetches, so
     // the ONE consent popup comes first (invariant #14); the server refuses the click if the transport changed since (R772).

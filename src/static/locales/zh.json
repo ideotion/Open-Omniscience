@@ -4952,6 +4952,7 @@
   "Resume anyway": "仍然继续",
   "Resume collecting {domain}, whose pages now come from {site}?": "恢复收集 {domain}？它的页面现在来自 {site}。",
   "Resume every held download, in queue order, through the transport now in force.": "按队列顺序，通过当前生效的传输方式恢复每个已暂缓的下载。",
+  "Resume every paused, failed or held Wikipedia download, in queue order, through the transport now in force.": "按队列顺序，通过当前生效的传输方式恢复每个已暂停、失败或已暂缓的维基百科下载。",
   "Resume every paused, failed or held download, in queue order, through the transport now in force.": "按队列顺序，通过当前生效的传输方式恢复每个已暂停、失败或已暂缓的下载。",
   "Resume export": "继续导出",
   "Resume pending": "等待恢复",

@@ -4952,6 +4952,7 @@
   "Resume anyway": "استئناف رغم ذلك",
   "Resume collecting {domain}, whose pages now come from {site}?": "استئناف جمع {domain} الذي تأتي صفحاته الآن من {site}؟",
   "Resume every held download, in queue order, through the transport now in force.": "يستأنف كل تنزيل محتجز، بترتيب قائمة الانتظار، عبر وسيلة النقل السارية الآن.",
+  "Resume every paused, failed or held Wikipedia download, in queue order, through the transport now in force.": "يستأنف كل تنزيل من ويكيبيديا متوقف مؤقتًا أو فاشل أو محتجز، بترتيب قائمة الانتظار، عبر وسيلة النقل السارية الآن.",
   "Resume every paused, failed or held download, in queue order, through the transport now in force.": "يستأنف كل تنزيل متوقف مؤقتًا أو فاشل أو محتجز، بترتيب قائمة الانتظار، عبر وسيلة النقل السارية الآن.",
   "Resume export": "استئناف التصدير",
   "Resume pending": "الاستئناف معلّق",

@@ -4952,6 +4952,7 @@
   "Resume anyway": "फिर भी शुरू करें",
   "Resume collecting {domain}, whose pages now come from {site}?": "{domain} का संग्रह फिर शुरू करें, जिसके पेज अब {site} से आते हैं?",
   "Resume every held download, in queue order, through the transport now in force.": "रोके गए हर डाउनलोड को कतार के क्रम में, अब लागू ट्रांसपोर्ट से फिर से शुरू करता है।",
+  "Resume every paused, failed or held Wikipedia download, in queue order, through the transport now in force.": "रुके हुए, विफल या रोके गए हर विकिपीडिया डाउनलोड को कतार के क्रम में, अब लागू ट्रांसपोर्ट से फिर से शुरू करता है।",
   "Resume every paused, failed or held download, in queue order, through the transport now in force.": "रुके हुए, विफल या रोके गए हर डाउनलोड को कतार के क्रम में, अब लागू ट्रांसपोर्ट से फिर से शुरू करता है।",
   "Resume export": "निर्यात फिर से शुरू करें",
   "Resume pending": "पुनः आरंभ लंबित",

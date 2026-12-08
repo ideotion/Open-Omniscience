@@ -4952,6 +4952,7 @@
   "Resume anyway": "それでも再開",
   "Resume collecting {domain}, whose pages now come from {site}?": "{domain} の収集を再開しますか？ページは現在 {site} から届いています。",
   "Resume every held download, in queue order, through the transport now in force.": "保留中のダウンロードをすべて、待機列の順に、現在有効な通信経路で再開します。",
+  "Resume every paused, failed or held Wikipedia download, in queue order, through the transport now in force.": "一時停止中・失敗・保留中のウィキペディアのダウンロードをすべて、待機列の順に、現在有効な通信経路で再開します。",
   "Resume every paused, failed or held download, in queue order, through the transport now in force.": "一時停止中・失敗・保留中のダウンロードをすべて、待機列の順に、現在有効な通信経路で再開します。",
   "Resume export": "エクスポートを再開",
   "Resume pending": "再開待ち",

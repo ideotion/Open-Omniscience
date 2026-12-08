@@ -4952,6 +4952,7 @@
   "Resume anyway": "Trotzdem fortsetzen",
   "Resume collecting {domain}, whose pages now come from {site}?": "{domain} wieder sammeln, dessen Seiten jetzt von {site} kommen?",
   "Resume every held download, in queue order, through the transport now in force.": "Setzt jeden zurückgehaltenen Download in der Reihenfolge der Warteschlange fort, über den jetzt geltenden Übertragungsweg.",
+  "Resume every paused, failed or held Wikipedia download, in queue order, through the transport now in force.": "Setzt jeden pausierten, fehlgeschlagenen oder zurückgehaltenen Wikipedia-Download in der Reihenfolge der Warteschlange fort, über den jetzt geltenden Übertragungsweg.",
   "Resume every paused, failed or held download, in queue order, through the transport now in force.": "Setzt jeden pausierten, fehlgeschlagenen oder zurückgehaltenen Download in der Reihenfolge der Warteschlange fort, über den jetzt geltenden Übertragungsweg.",
   "Resume export": "Export fortsetzen",
   "Resume pending": "Fortsetzung ausstehend",

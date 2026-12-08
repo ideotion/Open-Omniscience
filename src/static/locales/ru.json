@@ -4952,6 +4952,7 @@
   "Resume anyway": "Всё равно возобновить",
   "Resume collecting {domain}, whose pages now come from {site}?": "Возобновить сбор {domain}, страницы которого теперь приходят с {site}?",
   "Resume every held download, in queue order, through the transport now in force.": "Возобновляет каждую задержанную загрузку в порядке очереди через действующий сейчас способ передачи.",
+  "Resume every paused, failed or held Wikipedia download, in queue order, through the transport now in force.": "Возобновляет каждую приостановленную, неудавшуюся или задержанную загрузку Википедии в порядке очереди через действующий сейчас способ передачи.",
   "Resume every paused, failed or held download, in queue order, through the transport now in force.": "Возобновляет каждую приостановленную, неудавшуюся или задержанную загрузку в порядке очереди через действующий сейчас способ передачи.",
   "Resume export": "Продолжить экспорт",
   "Resume pending": "Возобновление ожидается",

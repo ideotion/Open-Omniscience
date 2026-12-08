@@ -4952,6 +4952,7 @@
   "Resume anyway": "Retomar mesmo assim",
   "Resume collecting {domain}, whose pages now come from {site}?": "Retomar a recolha de {domain}, cujas páginas vêm agora de {site}?",
   "Resume every held download, in queue order, through the transport now in force.": "Retoma cada download retido, na ordem da fila, pelo transporte agora em vigor.",
+  "Resume every paused, failed or held Wikipedia download, in queue order, through the transport now in force.": "Retoma cada download da Wikipédia pausado, com falha ou retido, na ordem da fila, pelo transporte agora em vigor.",
   "Resume every paused, failed or held download, in queue order, through the transport now in force.": "Retoma cada download pausado, com falha ou retido, na ordem da fila, pelo transporte agora em vigor.",
   "Resume export": "Retomar a exportação",
   "Resume pending": "Retomada pendente",

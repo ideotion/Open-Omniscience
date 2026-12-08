@@ -643,5 +643,6 @@ def test_the_pages_draw_resume_all_and_the_retry_line():
         "Resume all over the direct connection",
         "Resume every paused, failed or held download, in queue order, through the transport now in force.",
         "Retrying in {n} min (attempt {k} of {max})",
+        "Resume every paused, failed or held Wikipedia download, in queue order, through the transport now in force.",
     ):
         assert en.get(key) == key

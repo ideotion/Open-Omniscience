@@ -4952,6 +4952,7 @@
   "Resume anyway": "তবুও চালু করুন",
   "Resume collecting {domain}, whose pages now come from {site}?": "{domain}-এর সংগ্রহ আবার শুরু করবেন, যার পাতাগুলো এখন {site} থেকে আসে?",
   "Resume every held download, in queue order, through the transport now in force.": "আটকে রাখা প্রতিটি ডাউনলোড সারির ক্রমে, এখন প্রযোজ্য পরিবহনের মাধ্যমে আবার চালু করে।",
+  "Resume every paused, failed or held Wikipedia download, in queue order, through the transport now in force.": "বিরতিতে থাকা, ব্যর্থ বা আটকে রাখা প্রতিটি উইকিপিডিয়া ডাউনলোড সারির ক্রমে, এখন প্রযোজ্য পরিবহনের মাধ্যমে আবার চালু করে।",
   "Resume every paused, failed or held download, in queue order, through the transport now in force.": "বিরতিতে থাকা, ব্যর্থ বা আটকে রাখা প্রতিটি ডাউনলোড সারির ক্রমে, এখন প্রযোজ্য পরিবহনের মাধ্যমে আবার চালু করে।",
   "Resume export": "রপ্তানি আবার শুরু করুন",
   "Resume pending": "পুনরায় শুরু অপেক্ষমাণ",

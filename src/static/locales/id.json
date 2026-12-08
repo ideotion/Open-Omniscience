@@ -4952,6 +4952,7 @@
   "Resume anyway": "Lanjutkan tetap",
   "Resume collecting {domain}, whose pages now come from {site}?": "Lanjutkan pengumpulan {domain}, yang halamannya kini berasal dari {site}?",
   "Resume every held download, in queue order, through the transport now in force.": "Melanjutkan setiap unduhan yang ditahan, sesuai urutan antrean, melalui transport yang kini berlaku.",
+  "Resume every paused, failed or held Wikipedia download, in queue order, through the transport now in force.": "Melanjutkan setiap unduhan Wikipedia yang dijeda, gagal, atau ditahan, sesuai urutan antrean, melalui transport yang kini berlaku.",
   "Resume every paused, failed or held download, in queue order, through the transport now in force.": "Melanjutkan setiap unduhan yang dijeda, gagal, atau ditahan, sesuai urutan antrean, melalui transport yang kini berlaku.",
   "Resume export": "Lanjutkan ekspor",
   "Resume pending": "Melanjutkan tertunda",

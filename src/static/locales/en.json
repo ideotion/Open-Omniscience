@@ -4952,6 +4952,7 @@
   "Resume anyway": "Resume anyway",
   "Resume collecting {domain}, whose pages now come from {site}?": "Resume collecting {domain}, whose pages now come from {site}?",
   "Resume every held download, in queue order, through the transport now in force.": "Resume every held download, in queue order, through the transport now in force.",
+  "Resume every paused, failed or held Wikipedia download, in queue order, through the transport now in force.": "Resume every paused, failed or held Wikipedia download, in queue order, through the transport now in force.",
   "Resume every paused, failed or held download, in queue order, through the transport now in force.": "Resume every paused, failed or held download, in queue order, through the transport now in force.",
   "Resume export": "Resume export",
   "Resume pending": "Resume pending",
