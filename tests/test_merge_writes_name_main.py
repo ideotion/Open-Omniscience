@@ -1000,6 +1000,7 @@ _CROSS_MODULE_CALLEES: dict[str, str] = {
     "src.backup.staged_key.check_staged_schema": "row 410-A: one SELECT of `sqlite_master` on the staged file's OWN connection (`_staged_group_rows_or_none` opens it), writes nothing",
     "src.database.connect._is_sqlcipher_conn": "reads the connection's type",
     "src.database.connect.attach": "the one ATTACH, with a bound path and a fixed alias",
+    "src.database.connect.planner_stats_refresh_unrecorded": "row 827: runs no statement; while it holds the connection the merge runs only `PRAGMA analysis_limit` and `PRAGMA main.optimize`, which write only `sqlite_stat1`/`sqlite_stat4` of `main`",
     "src.database.fts.index_articles": "writes through `_index_rows`, which names `main.` (test_the_fts_bulk_indexer_the_merge_calls_names_main)",
     "src.database.fts.rebuild_index": "names `main.` too (the same test)",
     "src.database.fts_title.mark_behind": "one SELECT and one UPDATE on the title index's state table and a max(id) read, every name `main.`-qualified (tests/test_merge_title_index_deferred.py)",

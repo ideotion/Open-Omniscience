@@ -22,6 +22,7 @@ statement that went quadratic; row 827 keeps the statistics true for the others:
 
 from __future__ import annotations
 
+import hashlib
 import sqlite3
 import time
 from datetime import UTC, datetime
@@ -126,8 +127,11 @@ def test_it_runs_once_per_merge_on_the_working_copy_only(tmp_path, monkeypatch) 
     seen: list[list[tuple[str, str]]] = []
     real = merge_mod._refresh_working_copy_stats
 
+    in_tx: list[bool] = []
+
     def spy(con, should_stop=None):  # noqa: ANN001, ANN202
         seen.append([(str(r[1]), str(r[2])) for r in con.execute("PRAGMA database_list")])
+        in_tx.append(bool(con.in_transaction))
         return real(con, should_stop)
 
     monkeypatch.setattr(merge_mod, "_refresh_working_copy_stats", spy)
@@ -140,13 +144,23 @@ def test_it_runs_once_per_merge_on_the_working_copy_only(tmp_path, monkeypatch) 
     merge_corpus(second, working, _BATCH_META)  # a K > 1 group: the same working copy, a second merge
 
     assert len(seen) == 2, "one refresh per merge"
-    for schemas in seen:
-        named = {name: file for name, file in schemas if file}
-        assert list(named) == ["main"], f"only the working copy may be open when it runs (inc not attached yet): {schemas}"
-        assert Path(named["main"]).resolve() == working.resolve()
-        from src.backup.sqlite_backup import live_db_path
+    assert in_tx == [True, True], "inside the merge's own transaction, so a merge that fails rolls the statistics back too"
+    from src.backup.sqlite_backup import live_db_path
 
-        assert Path(named["main"]).resolve() != Path(live_db_path()).resolve()
+    for schemas, staged in zip(seen, (first, second), strict=True):
+        named = {name: file for name, file in schemas if file}
+        assert set(named) == {"main", "inc"}, schemas
+        assert Path(named["main"]).resolve() == working.resolve()
+        assert Path(named["inc"]).resolve() == staged.resolve()
+        assert Path(live_db_path()).resolve() not in {Path(f).resolve() for f in named.values()}
+
+
+def test_it_runs_after_the_last_refusing_step_and_before_the_first_writing_one() -> None:
+    """A refused restore writes nothing (tests/test_country_codes_no_inc_write_row439.py pins the bytes): the refresh follows the
+    country-code plan, the last check that can refuse before any step writes, and that plan is the first step."""
+    steps = merge_mod._merge_steps()
+    assert steps[merge_mod._LAST_REFUSING_STEP_AT - 1][1] is merge_mod._normalise_country_codes
+    assert merge_mod._LAST_REFUSING_STEP_AT == 1
 
 
 def _make_articles_stale(working: Path) -> None:
@@ -288,22 +302,19 @@ def test_a_failure_inside_optimize_leaves_no_transaction_open() -> None:
     real.isolation_level = None
 
     class _Breaks:
-        def __init__(self) -> None:
-            self.in_transaction = False
+        @property
+        def in_transaction(self) -> bool:
+            return real.in_transaction
 
         def execute(self, sql: str, *a):  # noqa: ANN002, ANN202
             if "optimize" in sql:
-                real.execute("BEGIN")
-                self.in_transaction = True
                 raise sqlite3.OperationalError("database is locked")
-            if sql == "ROLLBACK":
-                self.in_transaction = False
             return real.execute(sql, *a)
 
     con = _Breaks()
     out = merge_mod._refresh_working_copy_stats(con)
     assert out["state"] == "failed" and out["error"] == "OperationalError", out
-    assert not con.in_transaction and not real.in_transaction
+    assert not real.in_transaction
     real.execute("BEGIN IMMEDIATE")  # the merge's next statement
     real.execute("ROLLBACK")
     real.close()
@@ -322,7 +333,7 @@ def test_an_old_library_is_skipped_and_says_why() -> None:
 
     out = merge_mod._refresh_working_copy_stats(_Old())
     real.close()
-    assert out["state"] == "skipped" and "3.46" in out["reason"], out
+    assert out["state"] == "skipped" and out["reason"] == "sqlite_below_3_46", out
 
 
 # --------------------------------------------------------------------------- #
@@ -363,10 +374,19 @@ def test_a_stop_during_the_refresh_stops_the_merge(tmp_path, monkeypatch) -> Non
     _corpus(staged, articles=2, first_hash=1000)
     _make_articles_stale(working)
 
-    with pytest.raises(RestoreAborted):
-        merge_corpus(staged, working, _BATCH_META, should_stop=lambda: True)
+    import sys as _sys
+
+    def stop_inside_the_refresh() -> bool:
+        # The Stop is pressed while the refresh runs: True only when asked from the refresh's own progress handler.
+        return _sys._getframe(1).f_code.co_name == "_stop_tick"
+
+    before = hashlib.sha256(working.read_bytes()).hexdigest()
+    with pytest.raises(RestoreAborted) as err:
+        merge_corpus(staged, working, _BATCH_META, should_stop=stop_inside_the_refresh)
     refresh = [kw for ev, kw in journal if ev == "merge_stats_refresh"]
     assert len(refresh) == 1 and refresh[0]["state"] == "stopped", refresh
+    assert "keyword categories" in str(err.value), err.value
+    assert hashlib.sha256(working.read_bytes()).hexdigest() == before, "a merge stopped there wrote nothing"
 
 
 # --------------------------------------------------------------------------- #
@@ -451,3 +471,41 @@ def test_a_merge_records_the_same_write_set_with_and_without_the_refresh(tmp_pat
     monkeypatch.setattr(merge_mod, "_refresh_working_copy_stats", lambda con, should_stop=None: {})
     without = merged_write_set("without")
     assert with_refresh == without, (with_refresh ^ (without or set()))
+
+
+def test_inside_a_transaction_a_failure_rolls_back_to_its_savepoint_and_keeps_the_transaction() -> None:
+    real = sqlite3.connect(":memory:")
+    real.isolation_level = None
+    real.execute("CREATE TABLE t (x)")
+    real.execute("BEGIN IMMEDIATE")
+    real.execute("INSERT INTO t VALUES (1)")  # the merge's own row, before the refresh
+
+    class _Breaks:
+        @property
+        def in_transaction(self) -> bool:
+            return real.in_transaction
+
+        def execute(self, sql: str, *a):  # noqa: ANN002, ANN202
+            if "optimize" in sql:
+                raise sqlite3.OperationalError("disk I/O error")
+            return real.execute(sql, *a)
+
+    out = merge_mod._refresh_working_copy_stats(_Breaks())
+    assert out["state"] == "failed", out
+    assert real.in_transaction and real.execute("SELECT count(*) FROM t").fetchone() == (1,)
+    real.execute("COMMIT")
+    real.close()
+
+
+def test_a_skip_reason_is_a_code_not_a_sentence() -> None:
+    real = sqlite3.connect(":memory:")
+
+    class _Old:
+        in_transaction = False
+
+        def execute(self, sql: str, *a):  # noqa: ANN002, ANN202
+            return real.execute("SELECT '3.40.0'")
+
+    out = merge_mod._refresh_working_copy_stats(_Old())
+    real.close()
+    assert out["reason"] == "sqlite_below_3_46", out
