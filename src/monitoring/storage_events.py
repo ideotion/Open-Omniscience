@@ -1112,6 +1112,62 @@ def run_ended(note: RunNote | None, outcome: str, *, failure: str | None = None,
         _internal_failure("run_ended", exc)
 
 
+#: Row 824: how a finished import run can be SETTLED afterwards by the import queue's checkpoint group: thrown away with its group, or
+#: undecidable after a restart (no loss claimed). And the one-word causes the queue gives (``import_queue._discard_group``).
+SETTLED_OUTCOMES = frozenset({"discarded", "interrupted"})
+SETTLED_CAUSES = frozenset(
+    {"group-item-failed", "group-item-stopped", "verification-refused", "run-ended-before-checkpoint", "group-discarded",
+     "commit-not-recorded"}
+)
+#: Row 824: the runs of THIS process a later settle may still reach, by the run journal's id (a token held here only, never written
+#: into an event), newest last and bounded: a checkpoint group is at most ``import_checkpoint_k`` items (``CHECKPOINT_K_MAX``).
+_SETTLEABLE: dict[str, tuple[str, dict[str, Any]]] = {}
+_SETTLEABLE_MAX = 64
+
+
+def run_settleable(note: RunNote | None, token: str | None) -> None:
+    """Row 824: remember the run under ``note`` (still OPEN: call it before :func:`run_ended`) by ``token``, so that
+    :func:`run_settled` can say later that its work was discarded. Only within this process. Never raises."""
+    if note is None or not isinstance(token, str) or not token:
+        return
+    try:
+        with _LOCK:
+            event = _OPEN.get((note.kind, note.key))
+            if event is None:
+                return
+            _SETTLEABLE.pop(token, None)
+            _SETTLEABLE[token] = (note.kind, event)
+            while len(_SETTLEABLE) > _SETTLEABLE_MAX:
+                _SETTLEABLE.pop(next(iter(_SETTLEABLE)))
+    except Exception as exc:  # noqa: BLE001
+        _internal_failure("run_settleable", exc)
+
+
+def run_settled(token: str | None, outcome: str, *, why: str | None = None) -> bool:
+    """Row 824: a run that ENDED "ok" or "skipped-already-merged" had its checkpoint group thrown away afterwards: its record gains
+    ``settled`` (one of :data:`SETTLED_OUTCOMES`) and ``settled_cause`` (one of :data:`SETTLED_CAUSES`), its own ``outcome`` kept as the
+    run wrote it. One-word tokens only, never a message. False when the run is not reachable (another process's run, or pushed out by
+    newer ones): the import queue and the run journal still say it. Never raises."""
+    try:
+        if not isinstance(token, str) or outcome not in SETTLED_OUTCOMES:
+            return False
+        with _LOCK:
+            found = _SETTLEABLE.pop(token, None)
+            if found is None:
+                return False
+            kind, event = found
+            if not any(e is event for e in (_STATE.get(kind) or {}).get("events", ())):
+                return False  # no longer kept: nothing to say it on
+            event["settled"] = outcome
+            if why in SETTLED_CAUSES:
+                event["settled_cause"] = why
+            _mark_dirty_locked()
+            return True
+    except Exception as exc:  # noqa: BLE001
+        _internal_failure("run_settled", exc)
+        return False
+
+
 def run_refused(what: str, reason: str, *, failure: str | None = None, via: str | None = None) -> None:
     """Record a start that was refused before any run existed (the run journal opens nothing for it), closed in one write: the outcome,
     ``ran`` False, the fixed sentence of ``reason`` (a key of :data:`RUN_REFUSALS`), the way in (``via``, a key of :data:`RUN_VIA`) and,
@@ -1438,6 +1494,7 @@ def reset_for_tests(*, keep_file: bool = False) -> None:
         _READ_STATE = "not read yet"
         _OPEN = {}
         _ENDED.clear()
+        _SETTLEABLE.clear()
         _DIRTY = False
         _VERSION = 0
         _GENERATION += 1

@@ -853,6 +853,7 @@ class VolumeBackupManager:
                     "skipped-already-merged",
                     merged_as_batch=_already["batch_id"], merged_at=_already["imported_at"],
                 )
+                storage_events.run_settleable(note, _journal.get("journal_run_id"))  # row 824: a later discard can say so
                 storage_events.run_ended(note, "skipped-already-merged")
                 return
 
@@ -1242,6 +1243,8 @@ class VolumeBackupManager:
                         f"files_{k}": _fm[k] for k in ("placed", "skipped", "refused_total", "missing_total", "hf_not_chosen")
                         if isinstance(_fm.get(k), int)
                     }, **({"files_incomplete": True} if _fm.get("incomplete") or _fm.get("error") else {}))
+                    if report.get("held"):
+                        storage_events.run_settleable(note, _journal.get("journal_run_id"))  # row 824: a later discard can say so
                     storage_events.run_ended(
                         note, "ok", articles_merged=report.get("articles_merged"), reindexed=report.get("reindexed")
                     )

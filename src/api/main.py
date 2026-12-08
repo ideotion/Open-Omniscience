@@ -831,6 +831,15 @@ async def lifespan(app: FastAPI):
         promote_incomplete_runs()
     except Exception as exc:  # noqa: BLE001 - a forensic marker must never block startup
         log_failure(logger, "could not mark incomplete run journals", exc, level=logging.DEBUG)
+    # Row 824: then the import queue, so a run the app did not survive is settled now (its staged items and their skipped twins read
+    # "interrupted", their run journals say so) rather than at the first status call. One JSON file read, no database; after the
+    # promotion above, so a journal the kill left open is marked incomplete first.
+    try:
+        from src.backup.import_queue import get_import_queue
+
+        get_import_queue()
+    except Exception as exc:  # noqa: BLE001 - a forensic marker must never block startup
+        log_failure(logger, "could not settle the import queue's last run", exc, level=logging.DEBUG)
 
     # Q1011: the machine reading (cores, RAM, free disk) is taken here, BEFORE the lock
     # check -- it needs no database and no network, so a store that boots locked still

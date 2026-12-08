@@ -78,12 +78,11 @@ _FI_STRING_KEYS: dict[str, re.Pattern[str]] = {
         (
             "outcome",
             # Row 824: a run journal's own ending beside a later discard, the discard's one-word cause, the skip's word
-            # ("already-merged"), and where the import queue's state was read from.
+            # ("already-merged").
             "outcome_at_end",
             "discarded_cause",
             "cause",
             "skipped",
-            "read_from",
             "kind",
             "state",
             "status",
@@ -321,10 +320,14 @@ def import_queue_and_reports_for_bundle() -> dict[str, Any]:
     from src.backup.import_queue import queue_state_for_diagnostics
 
     counts: dict[str, int] = {}
-    queue = projected(queue_state_for_diagnostics(), counts=counts)
-    if isinstance(queue, dict) and isinstance(queue.get("items"), list):
-        # Bounded like the reports: the newest items kept, the oldest dropped and counted.
-        env = {"entries": list(reversed(queue["items"]))}
+    state = queue_state_for_diagnostics()
+    # Each item is projected ON ITS OWN: projected() writes any list longer than FIELD_IMPORT_MAX_LIST as its length, so
+    # the list projected whole would carry no row at all past 64 items. Then bounded like the reports: the newest items
+    # kept, the oldest dropped and counted.
+    rows = state.pop("items", None) if isinstance(state, dict) else None
+    queue = projected(state, counts=counts)
+    if isinstance(queue, dict) and isinstance(rows, list):
+        env = {"entries": [projected(r, counts=counts) for r in reversed(rows)]}
         cut = json.loads(bounded(env, limit=BUNDLE_IMPORT_QUEUE_MAX_BYTES))
         queue["items"] = list(reversed(cut["entries"]))
         queue["items_dropped_to_fit"] = cut["dropped_oldest"]

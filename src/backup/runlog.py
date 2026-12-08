@@ -1175,7 +1175,7 @@ def list_runs() -> list[dict]:
                 end_rec = r
             elif ev == "promoted":
                 promoted = r
-            elif ev == "discarded":
+            elif ev == _AFTER_END_EV:
                 discarded = r
         if not seen and not why.get("file_not_utf8"):
             continue
@@ -1193,10 +1193,12 @@ def list_runs() -> list[dict]:
             outcome = "unreadable: not valid UTF-8"
         discard_fields: dict = {}
         if seen and end_rec is not None and discarded is not None:
-            # Row 824: the run ended, then its checkpoint group was thrown away (``mark_discarded``): what it merged never
-            # reached the corpus, so it is not listed as "ok". The ending the run itself wrote stays beside it.
-            discard_fields = {"outcome_at_end": outcome, "discarded_cause": _checked(discarded).get("cause")}
-            outcome = "discarded"
+            # Row 824: the run ended, then the queue settled its checkpoint group (``mark_discarded``): thrown away, so what
+            # it merged never reached the corpus, or left undecidable by a restart. Not listed as "ok"; the ending the run
+            # itself wrote stays beside it. The cause is a one-word token; the free-text reason is never served here.
+            settled = _checked(discarded)
+            discard_fields = {"outcome_at_end": outcome, "discarded_cause": settled.get("cause")}
+            outcome = settled.get("outcome") if settled.get("outcome") in _AFTER_END_OUTCOMES else "discarded"
         try:
             size = p.stat().st_size
         except OSError:
@@ -1268,7 +1270,7 @@ def summarise(run_id: str) -> dict:
             errors.append(_checked(r))
         elif ev == "milestones_capped":
             capped = _checked(r)
-        elif ev == "discarded":
+        elif ev == _AFTER_END_EV:
             discarded = _checked(r)
         elif ev == "stage_begin":
             open_stages.append(_name(r.get("name", "?")))
@@ -1309,9 +1311,11 @@ def summarise(run_id: str) -> dict:
         if discarded is not None:
             # Row 824: what this run merged was thrown away with its checkpoint group after it ended, so it never reached
             # the corpus. Never "ok": the run's own ending is kept as ``outcome_at_end``, the discard as written.
+            # The reason stays in the journal file only: it can name the backup (its label), and this summary is what the
+            # projected Field data file and the run timeline carry. The cause is a one-word token.
             out["outcome_at_end"] = out["outcome"]
-            out["outcome"] = "discarded"
-            out["discarded"] = {k: discarded.get(k) for k in ("t", "cause", "reason")}
+            out["outcome"] = discarded.get("outcome") if discarded.get("outcome") in _AFTER_END_OUTCOMES else "discarded"
+            out["discarded"] = {k: discarded.get(k) for k in ("t", "cause")}
     if capped is not None:
         out["milestones_capped"] = {
             k: capped.get(k) for k in ("cap_bytes", "bytes", "dropped_from", "reason")
@@ -1512,20 +1516,28 @@ def promote_incomplete_runs(*, max_runs: int = 50) -> list[dict]:
 _RUN_ID_SHAPE = re.compile(r"\A[a-z]{2,12}-\d{8}T\d{6}Z-[0-9a-f]{4,12}\Z")
 
 
-def mark_discarded(run_id: str | None, *, why: str, reason: str) -> bool:
+#: Row 824: the event the queue appends after ``run_end`` once a checkpoint group is settled, and the outcomes it may carry:
+#: "discarded" (the group was thrown away, nothing of it reached the corpus) and "interrupted" (the app stopped before a
+#: commit was recorded, so whether the swap landed cannot be told: no loss is claimed).
+_AFTER_END_EV = "settled_after_end"
+_AFTER_END_OUTCOMES = frozenset({"discarded", "interrupted"})
+
+
+def mark_discarded(run_id: str | None, *, why: str, reason: str, outcome: str = "discarded") -> bool:
     """Row 824: say in a FINISHED import's journal that its work was thrown away after it ended.
 
     An item of a checkpoint group (K > 1) ends its own run as ``ok`` (merged into the shared working copy) or
     ``skipped-already-merged`` (its twin is in that copy), and only LATER does the group's checkpoint decide whether any
     of it reaches the corpus. When the checkpoint is refused or the run ends before it, the queue discards the group, and
     the journal still said ``ok``: in the field, 7 items read ``ok`` of which none had reached the corpus. This appends ONE
-    distinct ``discarded`` event after ``run_end`` (never a second ``run_end``, which is the forensic contract), and
-    :func:`list_runs` / :func:`summarise` then report the outcome ``discarded`` with the ending the run itself wrote kept
+    distinct ``settled_after_end`` event (outcome ``discarded``, or ``interrupted`` when a restart cannot tell whether the
+    swap landed) after ``run_end`` (never a second ``run_end``, which is the forensic contract), and
+    :func:`list_runs` / :func:`summarise` then report that outcome with the ending the run itself wrote kept
     beside it (``outcome_at_end``).
 
     Appends only to a journal that EXISTS (no create: a missing journal is pruned or was never written, and a new file
     would be a run with no begin), opened by a well-formed run id only (no path from a record is ever followed). Once per
-    run: a journal that already carries a ``discarded`` event is left as it is. ``reason`` is scrubbed and cut to
+    run: a journal that already carries that event is left as it is. ``reason`` is scrubbed and cut to
     :data:`FAILURE_MSG_KEEP`. Never raises; returns whether the line was written."""
     try:
         if not isinstance(run_id, str) or not _RUN_ID_SHAPE.match(run_id):
@@ -1533,10 +1545,11 @@ def mark_discarded(run_id: str | None, *, why: str, reason: str) -> bool:
         p = run_logs_dir() / f"{run_id}.jsonl"
         if not p.is_file():
             return False
-        if _tail_has_event(p, "discarded"):
+        if outcome not in _AFTER_END_OUTCOMES or _tail_has_event(p, _AFTER_END_EV):
             return False
         line = {
-            "ev": "discarded",
+            "ev": _AFTER_END_EV,
+            "outcome": outcome,
             "t": _utc_iso(),
             "cause": str(why)[:64],
             "reason": str(scrubbed_value(str(reason)))[:FAILURE_MSG_KEEP],  # scrubbed, THEN cut

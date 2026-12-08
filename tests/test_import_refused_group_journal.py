@@ -103,11 +103,11 @@ def test_a_refused_checkpoint_marks_every_item_of_its_group_discarded_in_the_que
         s = runlog.summarise(rid)
         assert s["outcome"] == "discarded" and s["outcome_at_end"] == "ok"
         assert s["discarded"]["cause"] == "group-item-failed"
-        assert "NOT written to your corpus" in s["discarded"]["reason"]
+        assert "reason" not in s["discarded"], "the free-text reason stays in the journal file only"
     # Once per journal: a second discard of the same run writes nothing more.
     assert runlog.mark_discarded(_IDS[0], why="x", reason="y") is False
     text = (data / "run_logs" / f"{_IDS[0]}.jsonl").read_text(encoding="utf-8")
-    assert text.count('"discarded"') == 1
+    assert text.count('"settled_after_end"') == 1
 
 
 def test_a_committed_group_leaves_every_journal_ok(data, monkeypatch):
@@ -149,7 +149,9 @@ def test_a_twin_answered_from_the_live_corpus_is_never_discarded(data, monkeypat
     assert [it["state"] for it in q._items] == ["discarded", "done", "error"]
 
 
-def test_after_a_restart_staged_items_and_their_twins_read_discarded_and_their_journals_say_so(data):
+def test_after_a_restart_staged_items_and_their_twins_read_interrupted_never_discarded(data):
+    """Whether the swap landed cannot be told after a kill (the commit was not recorded), so neither the queue nor the
+    journal claims a loss: both say "interrupted", the twin the same as the item that held its backup."""
     _journal(data, _IDS[0], "ok")
     _journal(data, _IDS[1], "skipped-already-merged")
     (data / "import_queue.json").write_text(json.dumps({
@@ -163,10 +165,82 @@ def test_after_a_restart_staged_items_and_their_twins_read_discarded_and_their_j
         ],
     }), encoding="utf-8")
     q = ImportQueueManager(state_path=data / "import_queue.json")
-    assert [it["state"] for it in q._items] == ["discarded", "discarded", "interrupted"]
-    assert q._items[1]["discarded_reason"] == q._items[0]["discarded_reason"]
+    assert [it["state"] for it in q._items] == ["interrupted", "interrupted", "interrupted"]
+    assert q._items[1]["interrupted_reason"] == q._items[0]["interrupted_reason"]
+    assert "cannot be told" in q._items[0]["interrupted_reason"]
+    assert "discarded_reason" not in q._items[0] and "discarded_reason" not in q._items[1]
     runs = {r["run_id"]: r for r in runlog.list_runs()}
-    assert runs[_IDS[0]]["outcome"] == runs[_IDS[1]]["outcome"] == "discarded"
+    assert runs[_IDS[0]]["outcome"] == runs[_IDS[1]]["outcome"] == "interrupted"
+    assert runlog.summarise(_IDS[1])["outcome"] == "interrupted"
+
+
+def test_a_twin_of_an_item_discarded_during_the_run_by_an_older_build_reads_discarded_after_a_restart(data):
+    (data / "import_queue.json").write_text(json.dumps({
+        "state": "error",
+        "items": [
+            {"id": "0-corpus", "kind": "corpus", "path": "/a", "label": "one", "state": "discarded",
+             "discarded_reason": "the group was thrown away", "summary": _held("d1", _IDS[0])["summary"]},
+            {"id": "1-corpus", "kind": "corpus", "path": "/b", "label": "two", "state": "done",
+             "summary": _twin("d1", _IDS[1])["summary"]},
+        ],
+    }), encoding="utf-8")
+    q = ImportQueueManager(state_path=data / "import_queue.json")
+    assert [it["state"] for it in q._items] == ["discarded", "discarded"]
+    assert q._items[1]["discarded_reason"] == "the group was thrown away"
+
+
+def test_the_discard_reason_never_leaves_in_an_exported_form(data, monkeypatch):
+    """Privacy read: the verification-refused reason names the backup's label. The journal FILE keeps it (it holds the
+    label in run_begin already); the summary, the run list, the Field data run journal and the zip's queue section never."""
+    from src.api.diagnostics.field_import import (
+        build_run_journal,
+        import_queue_and_reports_for_bundle,
+    )
+
+    label = "private-label-q7zx"
+    _journal(data, _IDS[0], "ok")
+    q = ImportQueueManager(state_path=data / "import_queue.json")
+    q._items = [{"id": "0-corpus", "kind": "corpus", "path": "/p", "label": "one", "state": "staged",
+                 "summary": _held("d1", _IDS[0])["summary"]},
+                {"id": "1-corpus", "kind": "corpus", "path": "/p2", "label": label, "state": "done", "summary": {}}]
+    q._group = iq._CheckpointGroup(dir=data / ".restore-group-p", item_ids=["0-corpus"])
+    q._after_item(q._items[1], {"held": False, "report": {"committed": False, "refused": "verification"}})
+    assert q._items[0]["state"] == "discarded"
+    assert label in q._items[0]["discarded_reason"], "the reason does name the refusing backup"
+    assert label in (data / "run_logs" / f"{_IDS[0]}.jsonl").read_text(encoding="utf-8"), "the journal file keeps it"
+    assert runlog.summarise(_IDS[0])["discarded"]["cause"] == "verification-refused"
+    exported = {
+        "summarise": runlog.summarise(_IDS[0]),
+        "list_runs": runlog.list_runs(),
+        "field_run_journal": build_run_journal(),
+        "zip_queue_section": import_queue_and_reports_for_bundle(),
+    }
+    for name, form in exported.items():
+        assert label not in json.dumps(form), name
+
+
+@pytest.mark.parametrize("n", [65, 300])
+def test_a_long_queue_still_exports_its_newest_item_rows(data, n):
+    from src.api.diagnostics.field_import import (
+        BUNDLE_IMPORT_QUEUE_MAX_BYTES,
+        import_queue_and_reports_for_bundle,
+    )
+
+    (data / "import_queue.json").write_text(json.dumps({
+        "state": "done",
+        "items": [{"id": f"{i}-corpus", "kind": "corpus", "path": f"/p/{i}", "label": f"l{i}", "state": "done",
+                   "summary": {"report": {"committed": True, "articles_merged": i}}} for i in range(n)],
+    }), encoding="utf-8")
+    queue = import_queue_and_reports_for_bundle()["import_queue"]
+    rows = queue["items"]
+    assert isinstance(rows, list) and rows, "rows are exported, never only a length"
+    assert all(isinstance(r, dict) and r.get("state") == "done" for r in rows)
+    assert rows[-1]["position"] == n, "the newest item is kept"
+    shown = min(n, iq._DIAG_ITEMS_MAX)
+    assert len(rows) + queue["items_dropped_to_fit"] == shown
+    assert queue["items_not_shown"] == n - shown
+    assert queue["items_total"] == n
+    assert len(json.dumps(rows, separators=(",", ":"))) <= BUNDLE_IMPORT_QUEUE_MAX_BYTES
 
 
 def test_mark_discarded_opens_only_an_existing_journal_by_a_well_formed_id(data):
@@ -182,9 +256,8 @@ def test_the_diagnostics_carry_the_queue_state_as_numbers_and_tokens_only(data, 
     _journal(data, _IDS[0], "ok")
     q = _drive(data, monkeypatch, [_held("d1", _IDS[0]), _twin("d1", _IDS[1]), _REFUSED])
     del q
-    # Read from the FILE (no manager in this process): what a bundle taken after a restart sees.
     st = queue_state_for_diagnostics()
-    assert st["read_from"] == "file" and st["items_total"] == 3
+    assert st["items_total"] == 3
     assert st["by_state"] == {"discarded": 2, "error": 1}
     assert [r["state"] for r in st["items"]] == ["discarded", "discarded", "error"]
 
@@ -198,3 +271,66 @@ def test_the_diagnostics_carry_the_queue_state_as_numbers_and_tokens_only(data, 
     flat = json.dumps(out)
     for private in ("private-label", "/private/backup", "another job still held", "NOT written"):
         assert private not in flat, private
+
+
+def test_a_bundle_taken_after_a_restart_settles_the_queue_before_it_reads_it(data):
+    """Correctness read: no manager exists yet in a fresh process, and the file still says "staged"/"done". The zip's
+    section builds the manager first, so it reads the settled states and the journals are marked by then."""
+    from src.backup.import_queue import queue_state_for_diagnostics
+
+    _journal(data, _IDS[0], "ok")
+    _journal(data, _IDS[1], "skipped-already-merged")
+    (data / "import_queue.json").write_text(json.dumps({
+        "state": "running",
+        "items": [
+            {"id": "0-corpus", "kind": "corpus", "path": "/a", "label": "one", "state": "staged",
+             "summary": _held("d1", _IDS[0])["summary"]},
+            {"id": "1-corpus", "kind": "corpus", "path": "/b", "label": "two", "state": "done",
+             "summary": _twin("d1", _IDS[1])["summary"]},
+        ],
+    }), encoding="utf-8")
+    assert iq._MANAGER is None
+    st = queue_state_for_diagnostics()
+    assert [r["state"] for r in st["items"]] == ["interrupted", "interrupted"]
+    assert st["by_state"] == {"interrupted": 2}
+    runs = {r["run_id"]: r for r in runlog.list_runs()}
+    assert runs[_IDS[0]]["outcome"] == runs[_IDS[1]]["outcome"] == "interrupted"
+
+
+def test_the_boot_path_builds_the_import_queue_after_promoting_the_journals():
+    import ast
+    import inspect
+
+    import src.api.main as m
+
+    src = inspect.getsource(m)
+    promote, build = src.find("promote_incomplete_runs()"), src.find("get_import_queue()\n    except")
+    assert 0 < promote < build, "the queue is settled at boot, after the run journals are promoted"
+    ast.parse(src)
+
+
+def test_the_storage_events_record_of_a_discarded_run_says_so(data, monkeypatch):
+    """The fourth view: the storage-events journal's record of each run. It keeps the run's own outcome and gains
+    ``settled`` and a one-word ``settled_cause``; the run that was not in the group is left as it was."""
+    from src.monitoring import storage_events as se
+
+    monkeypatch.setattr(se, "_path", lambda: data / "storage_events.json")
+    monkeypatch.setattr(se, "FLUSH_DELAY_S", 0.02)
+    se.reset_for_tests()
+    try:
+        for rid, outcome in ((_IDS[0], "ok"), (_IDS[1], "skipped-already-merged"), (_IDS[2], "ok")):
+            note = se.run_started("import", via="volume-set")
+            if rid != _IDS[2]:
+                se.run_settleable(note, rid)
+            se.run_ended(note, outcome)
+        _journal(data, _IDS[0], "ok")
+        q = _drive(data, monkeypatch, [_held("d1", _IDS[0]), _twin("d1", _IDS[1]), _REFUSED])
+        assert [it["state"] for it in q._items] == ["discarded", "discarded", "error"]
+        events = se.diagnostics_member(10_000_000)["kinds"]["run_import"]["events"]
+        assert [e.get("outcome") for e in events] == ["ok", "skipped-already-merged", "ok"]
+        assert [e.get("settled") for e in events] == ["discarded", "discarded", None]
+        assert [e.get("settled_cause") for e in events] == ["group-item-failed", "group-item-failed", None]
+        assert se.run_settled(_IDS[0], "discarded", why="group-item-failed") is False, "once"
+        assert se.run_settled("not-a-run", "discarded") is False
+    finally:
+        se.reset_for_tests()

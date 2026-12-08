@@ -534,10 +534,12 @@ def test_a_skipped_already_merged_item_leaves_the_group_exactly_as_it_was(tmp_pa
     assert q._group is not None and gdir.exists()
 
 
-def test_a_process_restart_reports_staged_items_as_discarded_never_as_imported(tmp_path):
-    """The working copy does not survive the process, so on the next boot a staged
-    item did not import. Leaving it 'staged' would show work in flight forever;
-    calling it 'done' would claim an import that never reached the corpus."""
+def test_a_process_restart_reports_staged_items_as_interrupted_never_as_imported(tmp_path):
+    """On the next boot a staged item's commit was never recorded. Leaving it 'staged'
+    would show work in flight forever; calling it 'done' would claim an import that may
+    never have reached the corpus; and (row 824's data read) calling it 'discarded' would
+    claim a loss the swap may not have caused -- so it reads 'interrupted', the word a
+    killed run's own item already carries."""
     state = tmp_path / "queue.json"
     state.write_text(json.dumps({
         "state": "done",
@@ -548,8 +550,8 @@ def test_a_process_restart_reports_staged_items_as_discarded_never_as_imported(t
         "cursor": -1, "started_at": 1.0, "ended_at": 2.0,
     }), encoding="utf-8")
     q = ImportQueueManager(state_path=state)
-    assert [it["state"] for it in q._items] == ["discarded", "done"]
-    reason = q._items[0]["discarded_reason"]
+    assert [it["state"] for it in q._items] == ["interrupted", "done"]
+    reason = q._items[0]["interrupted_reason"]
     # IT MAY NOT ASSERT THE FAILURE (adversarial pass, 2026-09-16). The swap may already
     # have landed durably and only the COMMIT RECORD be missing -- a kill between the
     # atomic rename and the queue's own bookkeeping leaves exactly this state on disk --

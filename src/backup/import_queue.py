@@ -356,12 +356,21 @@ def _mark_journals_discarded(items: list[dict]) -> None:
         return
     try:
         from src.backup.runlog import mark_discarded
+        from src.monitoring import storage_events
 
         for it in items:
+            interrupted = it.get("state") == "interrupted"
+            # The storage-events record of the same run (this process's runs only; it carries no id across a restart).
+            storage_events.run_settled(
+                _journal_run_id(it),
+                "interrupted" if interrupted else "discarded",
+                why=str(it.get("discarded_cause") or "group-discarded"),
+            )
             mark_discarded(
                 _journal_run_id(it),
                 why=str(it.get("discarded_cause") or "group-discarded"),
-                reason=str(it.get("discarded_reason") or ""),
+                reason=str(it.get("interrupted_reason" if interrupted else "discarded_reason") or ""),
+                outcome="interrupted" if interrupted else "discarded",
             )
     except Exception as exc:  # noqa: BLE001 - a record must never cost the run it records
         _LOG.warning("could not mark the discarded imports' journals (%s)", type(exc).__name__)
@@ -369,7 +378,7 @@ def _mark_journals_discarded(items: list[dict]) -> None:
 
 def _twins_of_discarded(items: list[dict]) -> list[tuple[dict, dict]]:
     """Row 825: ``(twin, held)`` for each item still "done" as SKIPPED because its backup was in the open checkpoint group,
-    where the group's item that held that backup is "discarded". The held item is the nearest corpus item BEFORE the twin
+    where the group's item that held that backup is "discarded" (or "interrupted" after a restart). The held item is the nearest corpus item BEFORE the twin
     whose summary says it was held with the same digest: the group the skip answered from is the one that held it then."""
     out: list[tuple[dict, dict]] = []
     for j, twin in enumerate(items):
@@ -385,7 +394,7 @@ def _twins_of_discarded(items: list[dict]) -> list[tuple[dict, dict]]:
         for held in reversed(items[:j]):
             hs = held.get("summary") if isinstance(held, dict) else None
             if isinstance(hs, dict) and hs.get("held") and hs.get("source_digest") == sm["source_digest"]:
-                if held.get("state") == "discarded":
+                if held.get("state") in ("discarded", "interrupted"):
                     out.append((twin, held))
                 break
     return out
@@ -657,23 +666,29 @@ class ImportQueueManager:
         # the live corpus during `_load_persisted` means a DB read at manager
         # construction, which on an encrypted corpus happens before the store is
         # unlocked -- a design change, not the wiring this slice may do.
+        #
+        # Row 824 (privacy and data read): so the item is "interrupted", the word a killed run's own item already carries,
+        # and NOT "discarded": "discarded" claims a loss this code just said it cannot decide. Its journal says the same.
         marked: list[dict] = []
         for it in self._items:
             if it.get("state") == "staged":
-                it["state"] = "discarded"
-                it["discarded_reason"] = (
+                it["state"] = "interrupted"
+                it["interrupted_reason"] = (
                     "merged into this run's working copy; the app stopped before it "
                     "recorded a commit, so whether the save landed cannot be told from "
                     "here — importing it again is safe, a backup already in your corpus "
                     "is recognised and skipped"
                 )
-                it["discarded_cause"] = "app-stopped-before-commit-recorded"
+                it["discarded_cause"] = "commit-not-recorded"
                 marked.append(it)
-        # Row 825: a twin skipped because its backup was in a group that is discarded (above, or during the run by a build
-        # that left the twin "done") goes the same way, with the reason its twin carries.
+        # Row 825: a twin skipped because its backup was in a group that was discarded during the run (by a build that left
+        # the twin "done") or is undecidable after the restart (above) goes the same way as the item that held its backup:
+        # the same state, reason and cause.
         for twin, held in _twins_of_discarded(self._items):
-            twin["state"] = "discarded"
-            twin["discarded_reason"] = held.get("discarded_reason")
+            twin["state"] = held["state"]
+            for k in ("discarded_reason", "interrupted_reason"):
+                if held.get(k):
+                    twin[k] = held[k]
             twin["discarded_cause"] = held.get("discarded_cause") or "group-discarded"
             marked.append(twin)
         # The run journals said "ok"/"skipped-already-merged" for these (row 824). Once per journal: a journal already
@@ -2691,7 +2706,7 @@ def _item_for_diagnostics(position: int, it: dict) -> dict:
         "started_at": num(it.get("started_at")),
         "ended_at": num(it.get("ended_at")),
         "has_error": bool(it.get("error")),
-        "discarded_cause": it.get("discarded_cause") if it.get("state") == "discarded" else None,
+        "discarded_cause": it.get("discarded_cause") if it.get("state") in ("discarded", "interrupted") else None,
         "held": bool(sm.get("held")),
         "skipped": sm.get("skipped") if isinstance(sm.get("skipped"), str) else None,
         "in_open_checkpoint_group": bool(sm.get("in_open_checkpoint_group")),
@@ -2706,28 +2721,19 @@ def _item_for_diagnostics(position: int, it: dict) -> dict:
 
 def queue_state_for_diagnostics() -> dict:
     """Row 824: the import queue's state for the Diagnostics zip: the run's state and times, the checkpoint size, and each
-    item's state and outcome as numbers and one-word tokens (``_item_for_diagnostics``). Read from the live manager when this
-    process has one, else from the queue file as it is on disk, read only (no manager is built here: building one settles a
-    dead run's items). Never a label, a path or a message. Never raises past a stated ``unread``."""
-    with _MANAGER_LOCK:
-        mgr = _MANAGER
+    item's state and outcome as numbers and one-word tokens (``_item_for_diagnostics``). Never a label, a path or a message.
+    Never raises past a stated ``unread``.
+
+    Read through the manager, built here if this process has none yet (correctness read): building it is what settles a dead
+    run's items (``_load_persisted``) and marks their journals, so a bundle taken before the first status call never reads the
+    queue file's "staged" as it was left. The manager is built at boot as well (``src/api/main.py``); building it reads one
+    JSON file and opens no database."""
     try:
-        if mgr is not None:
-            with mgr._lock:
-                items = [dict(it) for it in mgr._items]
-                head = {"read_from": "live", "state": mgr._state, "started_at": mgr._started_at, "ended_at": mgr._ended_at,
-                        "checkpoint_k": mgr._checkpoint_k}
-        else:
-            p = _state_path()
-            if not p.is_file():
-                return {"read_from": "none"}  # no queue file: no queued import has run on this data folder
-            raw = json.loads(p.read_text(encoding="utf-8"))
-            if not isinstance(raw, dict):
-                return {"read_from": "file", "unread": "not-an-object"}
-            items = [it for it in (raw.get("items") or []) if isinstance(it, dict)]
-            head = {"read_from": "file", "state": raw.get("state"), "started_at": raw.get("started_at"),
-                    "ended_at": raw.get("ended_at"), "checkpoint_k": import_checkpoint_k(),
-                    "file_bytes": p.stat().st_size}
+        mgr = get_import_queue()
+        with mgr._lock:
+            items = [dict(it) for it in mgr._items]
+            head = {"state": mgr._state, "started_at": mgr._started_at, "ended_at": mgr._ended_at,
+                    "checkpoint_k": mgr._checkpoint_k if mgr._state == "running" else import_checkpoint_k()}
     except Exception as exc:  # noqa: BLE001 - the rest of the zip is written whatever this reads
         return {"unread": type(exc).__name__}
     by_state: dict[str, int] = {}
