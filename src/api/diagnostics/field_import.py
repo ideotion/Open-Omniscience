@@ -40,6 +40,7 @@ from __future__ import annotations
 import json
 import math
 import re
+from collections.abc import Mapping
 from datetime import UTC, datetime
 from typing import Any
 
@@ -125,11 +126,21 @@ _FI_STAGE_KEY = re.compile(
 )
 
 
-def projected(value: Any, *, key: str = "", counts: dict[str, int] | None = None) -> Any:
-    """``value`` reduced to what may leave the machine (the module docstring's rules). ``counts`` gathers what was withheld."""
+def projected(
+    value: Any,
+    *,
+    key: str = "",
+    counts: dict[str, int] | None = None,
+    keys: Mapping[str, re.Pattern[str] | None] | None = None,
+) -> Any:
+    """``value`` reduced to what may leave the machine (the module docstring's rules). ``counts`` gathers what was withheld.
+
+    ``keys`` changes the string allowlist for one caller: a key mapped to a shape keeps a string of that shape, a key mapped to
+    ``None`` keeps no string at all (row 831: the Diagnostics zip's run-journal member, :func:`run_journal_lines_projected`)."""
     from src.monitoring.secret_scrub import scrubbed_value
 
     c = counts if counts is not None else {}
+    allowed: Mapping[str, re.Pattern[str] | None] = {**_FI_STRING_KEYS, **keys} if keys else _FI_STRING_KEYS
 
     def withhold(kind: str) -> None:
         c[kind] = c.get(kind, 0) + 1
@@ -146,7 +157,7 @@ def projected(value: Any, *, key: str = "", counts: dict[str, int] | None = None
             withhold("not_finite")
             return None
         if isinstance(v, str):
-            shape = _FI_STRING_KEYS.get(k)
+            shape = allowed.get(k)
             if shape is _FI_REASON and ":" in v:
                 # A reason may carry an exception's own text after a colon ("verify failed: no such table x"); only the
                 # app's part before it leaves (security re-read of row 414, residual 1).
@@ -333,6 +344,64 @@ def import_queue_and_reports_for_bundle() -> dict[str, Any]:
         queue["items_dropped_to_fit"] = cut["dropped_oldest"]
     reports = json.loads(bounded(build_import_reports(), limit=BUNDLE_IMPORT_REPORTS_MAX_BYTES))
     return {"import_queue": queue, "import_queue_withheld": counts, "import_reports": reports}
+
+
+#: Row 831: an exception's class as a run journal's error line writes it (``failure.cls``, ``type(exc).__name__``).
+_FI_CLASS = re.compile(r"\A[A-Za-z_][A-Za-z0-9_.]{0,79}\Z")
+#: Row 831: how the Diagnostics zip's run-journal member differs from the Field data allowlist. It also keeps an error line's
+#: class, a beat's counter name (``runlog._COUNTER_SOURCES``) and its child-walk word; it keeps NO ``reason``: the discard
+#: line's reason (``runlog.mark_discarded``, #2628) is free text that can name the backup, and a lower-case label passes
+#: :data:`_FI_REASON`'s shape. The app's own reasons in the journal (the cap's and the promotion's) are sentences that shape
+#: refuses anyway.
+_RJ_KEYS: dict[str, re.Pattern[str] | None] = {
+    "cls": _FI_CLASS,
+    "unreadable": _FI_CLASS,
+    "counter": _FI_WORD,
+    "child_walk": _FI_WORD,
+    "reason": None,
+}
+#: A stage line's ``name`` is the stage the app named (``merge_step:articles``); kept on those two events only.
+_RJ_STAGE_KEYS: dict[str, re.Pattern[str] | None] = {**_RJ_KEYS, "name": _FI_STAGE}
+_RJ_STAGE_EVENTS = frozenset({"stage_begin", "stage_end"})
+#: Notes ``runlog.raw_runs`` writes beside a run's lines: the app's own words with counts in them, never a journal value.
+_RJ_RAW_NOTES = ("milestones_not_read_note", "beats_note")
+
+
+def run_journal_record_projected(rec: Any, counts: dict[str, int]) -> Any:
+    """Row 831: ONE run-journal record (a summary, a listing row, a milestone or a beat) as the Diagnostics zip carries it:
+    :func:`projected` with :data:`_RJ_KEYS`, and a stage line's name kept."""
+    stage = isinstance(rec, dict) and rec.get("ev") in _RJ_STAGE_EVENTS
+    return projected(rec, counts=counts, keys=_RJ_STAGE_KEYS if stage else _RJ_KEYS)
+
+
+def run_journal_lines_projected(raw: Any, counts: dict[str, int]) -> dict[str, Any]:
+    """Row 831: ``runlog.raw_runs()`` as the Diagnostics zip carries it. Each line is projected ON ITS OWN (projected() writes a
+    list longer than :data:`FIELD_IMPORT_MAX_LIST` as its length, and a run has thousands of beats), so the shape of a stall
+    across the beats stays: the times, the counters, CPU, memory, swap, disk, WAL and the gate. A run is keyed by its id only
+    when the id has the run journal's own shape; a run under any other key is withheld and counted."""
+    from src.monitoring.secret_scrub import scrubbed_value
+
+    out: dict[str, Any] = {}
+    if not isinstance(raw, dict):
+        counts["other"] = counts.get("other", 0) + 1
+        return out
+    for rid, entry in raw.items():
+        if not isinstance(rid, str) or not _FI_RUN_ID.match(rid) or scrubbed_value(rid) != rid:
+            counts["keys"] = counts.get("keys", 0) + 1
+            continue
+        if not isinstance(entry, dict):
+            out[rid] = run_journal_record_projected(entry, counts)
+            continue
+        kept: dict[str, Any] = {}
+        for k, v in entry.items():
+            if k in ("milestones", "beats") and isinstance(v, list):
+                kept[k] = [run_journal_record_projected(rec, counts) for rec in v]
+            elif k in _RJ_RAW_NOTES and isinstance(v, str):
+                kept[k] = v
+            else:
+                kept[k] = projected(v, key=k, counts=counts, keys=_RJ_KEYS)
+        out[rid] = kept
+    return out
 
 
 def _planted_counts() -> dict[str, Any]:

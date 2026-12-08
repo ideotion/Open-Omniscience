@@ -67,6 +67,13 @@ member, `run-journal.json` (it was two files until 2026-10-06, `run-journal.json
   of beats (swap climbing while CPU flatlines, the write gate held with waiters
   piling up) that no summary substitutes for.
 
+Both pass through the Field data projection (row 831, `field_import.projected`, an
+allowlist): numbers, booleans, run ids, times, event kinds, stage names, outcomes,
+one-word causes and error classes stay; a backup's label, its folder, file names, an
+error's message and traceback and a discard line's reason are withheld (null) and
+counted in the member's `withheld`. The archive is a file the user may share; the
+journals themselves stay whole in the data folder's `run_logs/` for a local read.
+
 ## What a heartbeat carries
 
 Every 15 s, and none of it touches the database:

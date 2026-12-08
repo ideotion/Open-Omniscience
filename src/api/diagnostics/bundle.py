@@ -1870,7 +1870,7 @@ _DIAG_COVERAGE_EXEMPT: dict[str, str] = {
     ),
     "/source-quality": "whole-corpus decrypt ZIP export — saved by the Field data button (R654; manifest 'excluded')",
     "/source-samples": "one-article-per-source ZIP walk, 4 MB per zip — saved by the Field data button (R654; manifest 'excluded')",
-    "/field-run-journal": "a numbers-only cut of the run journal for the Field data button (row 414); the bundle carries the journal in full as run-journal.json",
+    "/field-run-journal": "a numbers-only cut of the run journal for the Field data button (row 414); the bundle carries the summaries and the lines, through the same projection, as run-journal.json (row 831)",
     "/field-import-reports": "a numbers-only cut of the import reports for the Field data button (row 414), not new data",
     "/field-drain-status": "a numbers-only cut of the re-index drain's job status for the Field data button (row 414), not new data",
     "/rollup-benchmark": "heavy operator-run benchmark (manifest 'excluded')",
@@ -2395,20 +2395,45 @@ def _fit_run_journal_member(out: dict, cap: int) -> None:
 def _run_journal_member() -> dict:
     """The import/export run journal: the summary and the lines behind it in one member (the
     summary keeps its own keys at the top, the raw lines are under ``raw``). Over the per-member
-    cap it is thinned, not left out (:func:`_fit_run_journal_member`)."""
-    out = dict(_section_value(run_journal(download=False, limit=20)))
+    cap it is thinned, not left out (:func:`_fit_run_journal_member`).
+
+    ROW 831: EVERY JOURNAL VALUE IN THIS MEMBER GOES THROUGH THE FIELD DATA PROJECTION (``field_import.projected``, an allowlist:
+    numbers, booleans, run ids, times, event kinds, stage names, outcomes, one-word causes, error classes). It carried the lines
+    raw, so a backup's label (``run_begin``, ``runs[].label``), its destination folder, an error's message and traceback, and
+    the free-text reason of a discard line (#2628) reached a zip the user may share. What was withheld is counted in
+    ``withheld``; the journals themselves are untouched in the data folder's ``run_logs/``. The member's own notes are the
+    app's words and stay as written."""
+    from .field_import import run_journal_lines_projected, run_journal_record_projected
+
+    summary = _section_value(run_journal(download=False, limit=20))
+    counts: dict[str, int] = {}
+    out: dict[str, Any] = {}
+    for k, v in (summary.items() if isinstance(summary, dict) else ()):
+        if k in ("runs", "detail") and isinstance(v, list):
+            out[k] = [run_journal_record_projected(r, counts) for r in v]
+        elif k in ("detail_note", "note") and isinstance(v, str):
+            out[k] = v
+        else:
+            out[k] = run_journal_record_projected({k: v}, counts).get(k)
     out["merged"] = {
         "replaces": ["run-journal-raw.json"],
         "why": "one subject: the summary and the lines it is read from; the raw lines stay "
                "bounded by their own producer, which says what it dropped",
     }
     try:
-        out["raw"] = _section_value(_run_journal_raw())
+        out["raw"] = run_journal_lines_projected(_section_value(_run_journal_raw()), counts)
         out["complete"] = True
     except Exception as exc:  # noqa: BLE001 - the summary stands without its raw lines
-        out["raw"] = {"error": _all_diag_err_str(exc)}
+        # The class only: an OSError's words name the data folder's path.
+        out["raw"] = {"error": type(exc).__name__}
         out["complete"] = False
         out["sections_not_collected"] = ["raw"]
+    out["withheld"] = counts
+    out["projection"] = (
+        "row 831: every value read from the journals is numbers, booleans, run ids, times, event kinds, stage names, "
+        "outcomes, one-word causes and error classes; labels, folders, file names, messages, tracebacks and a discard's "
+        "reason are withheld (null) and counted in 'withheld'. The journals are whole in the data folder's run_logs/"
+    )
     try:
         _fit_run_journal_member(out, _all_diag_member_max_bytes())
     except Exception as exc:  # noqa: BLE001 - the member stands as it is; the cap's own omission record still applies
