@@ -105,7 +105,7 @@ def test_a_refused_checkpoint_marks_every_item_of_its_group_discarded_in_the_que
         assert s["discarded"]["cause"] == "group-item-failed"
         assert "NOT written to your corpus" in s["discarded"]["reason"]
     # Once per journal: a second discard of the same run writes nothing more.
-    assert runlog.mark_discarded(_IDS[0], cause="x", reason="y") is False
+    assert runlog.mark_discarded(_IDS[0], why="x", reason="y") is False
     text = (data / "run_logs" / f"{_IDS[0]}.jsonl").read_text(encoding="utf-8")
     assert text.count('"discarded"') == 1
 
@@ -170,8 +170,8 @@ def test_after_a_restart_staged_items_and_their_twins_read_discarded_and_their_j
 
 
 def test_mark_discarded_opens_only_an_existing_journal_by_a_well_formed_id(data):
-    assert runlog.mark_discarded("../../etc/passwd", cause="c", reason="r") is False
-    assert runlog.mark_discarded(_IDS[2], cause="c", reason="r") is False, "no journal: nothing is created"
+    assert runlog.mark_discarded("../../etc/passwd", why="c", reason="r") is False
+    assert runlog.mark_discarded(_IDS[2], why="c", reason="r") is False, "no journal: nothing is created"
     assert not (data / "run_logs" / f"{_IDS[2]}.jsonl").exists()
 
 

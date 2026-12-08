@@ -360,7 +360,7 @@ def _mark_journals_discarded(items: list[dict]) -> None:
         for it in items:
             mark_discarded(
                 _journal_run_id(it),
-                cause=str(it.get("discarded_cause") or "group-discarded"),
+                why=str(it.get("discarded_cause") or "group-discarded"),
                 reason=str(it.get("discarded_reason") or ""),
             )
     except Exception as exc:  # noqa: BLE001 - a record must never cost the run it records
@@ -1173,7 +1173,7 @@ class ImportQueueManager:
                         + ", so the shared working copy was thrown away and the backups merged "
                         "into it before this one were NOT written to your corpus; "
                         "importing them again is safe",
-                        cause="group-item-stopped" if stopped_here else "group-item-failed",
+                        why="group-item-stopped" if stopped_here else "group-item-failed",
                     )
                 finally:
                     with self._lock:
@@ -1194,7 +1194,7 @@ class ImportQueueManager:
             # worse than either.
             self._discard_group(
                 "the run ended before this group of backups reached a checkpoint",
-                cause="run-ended-before-checkpoint",
+                why="run-ended-before-checkpoint",
             )
             # R830 stop rule (2): the last activation was an intermediate checkpoint checked only on the tables it wrote
             # (a Stop, or a later item that never committed), so the whole-file check runs now, on the live corpus,
@@ -1557,7 +1557,7 @@ class ImportQueueManager:
             return record_text(failure, *self._secrets(), typed=False, limit=self._FAILURE_TEXT_KEEP)
         return scrubbed(failure, *self._secrets())[: self._FAILURE_TEXT_KEEP]
 
-    def _discard_group(self, reason: str, *, cause: str = "group-discarded") -> None:
+    def _discard_group(self, reason: str, *, why: str = "group-discarded") -> None:
         """Throw the carried working copy away and SAY which items went with it.
 
         Row 824/825: said in three places, never only one. The item's state ("discarded", with the reason and a one-word
@@ -1586,7 +1586,7 @@ class ImportQueueManager:
                 if staged or twin:
                     it["state"] = "discarded"
                     it["discarded_reason"] = reason
-                    it["discarded_cause"] = cause
+                    it["discarded_cause"] = why
                     marked.append(dict(it))
             self._save()
         # AFTER the states are saved, never before: the journal is a record of what the queue decided.
@@ -1770,7 +1770,7 @@ class ImportQueueManager:
                 "post-merge verification refused "
                 f"{item.get('label') or item.get('id')}, so the shared working copy "
                 "could not be trusted",
-                cause="verification-refused",
+                why="verification-refused",
             )
 
     def _run_item(self, item: dict, *, hold: bool = False) -> dict:

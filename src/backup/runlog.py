@@ -1512,7 +1512,7 @@ def promote_incomplete_runs(*, max_runs: int = 50) -> list[dict]:
 _RUN_ID_SHAPE = re.compile(r"\A[a-z]{2,12}-\d{8}T\d{6}Z-[0-9a-f]{4,12}\Z")
 
 
-def mark_discarded(run_id: str | None, *, cause: str, reason: str) -> bool:
+def mark_discarded(run_id: str | None, *, why: str, reason: str) -> bool:
     """Row 824: say in a FINISHED import's journal that its work was thrown away after it ended.
 
     An item of a checkpoint group (K > 1) ends its own run as ``ok`` (merged into the shared working copy) or
@@ -1538,7 +1538,7 @@ def mark_discarded(run_id: str | None, *, cause: str, reason: str) -> bool:
         line = {
             "ev": "discarded",
             "t": _utc_iso(),
-            "cause": str(cause)[:64],
+            "cause": str(why)[:64],
             "reason": str(scrubbed_value(str(reason)))[:FAILURE_MSG_KEEP],  # scrubbed, THEN cut
         }
         fd = os.open(p, os.O_WRONLY | os.O_APPEND | getattr(os, "O_BINARY", 0))  # no O_CREAT: an existing journal only
