@@ -28,6 +28,7 @@ import pytest
 
 from src.safety.fetcher import NO_PROXY_REFUSAL, transport_summary
 from src.safety.settings import SafetySettings
+from tests.proxy_leak_helpers import assert_no_proxy_address
 
 _ROOT = pathlib.Path(__file__).resolve().parents[1]
 
@@ -63,7 +64,7 @@ def test_a_pool_takes_precedence_and_is_counted_never_listed() -> None:
                        http_proxies=["socks5h://127.0.0.1:9150", "socks5h://127.0.0.1:9152"])
     out = transport_summary(s)
     assert out == {"kind": "pool", "members": 2}
-    assert "9150" not in repr(out), "the token carries a count, not the addresses"
+    assert_no_proxy_address(repr(out), "socks5h://127.0.0.1:9150", "socks5h://127.0.0.1:9152")  # a count, not the addresses
 
 
 def test_protected_mode_with_no_proxy_is_REFUSED_by_name() -> None:
