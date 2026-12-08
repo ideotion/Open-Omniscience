@@ -27,15 +27,6 @@ S6 = ("Data on that drive may partly still exist. The app no longer remembers th
       "later launch unless it is set up again.")
 
 
-@pytest.fixture(autouse=True)
-def _no_pins_left():
-    """R812: a drive pinned by one test never keeps another test's connections open."""
-    yield
-    from src.database import drive_pin
-
-    drive_pin._reset_for_tests()
-
-
 @pytest.fixture
 def marked(tmp_path, monkeypatch):
     """A data folder the first-launch step put on a marked drive (OO_DATA_DIR + OO_DATA_VOLUME_ID), and a columnar store the
