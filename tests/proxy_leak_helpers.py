@@ -30,6 +30,9 @@ def proxy_address_leaks(text: str, *proxies: str) -> list[str]:
             found.append(host)
         if port and re.search(rf":{port}(?![0-9A-Za-z])", text):
             found.append(f":{port}")
+        # The port standing alone ({'port': 9050}, "port 9050"): digits inside a hex token have a letter or digit beside them.
+        if port and re.search(rf"(?<![0-9A-Za-z]){port}(?![0-9A-Za-z])", text):
+            found.append(str(port))
     return found
 
 

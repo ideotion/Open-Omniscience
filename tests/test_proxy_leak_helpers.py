@@ -36,6 +36,8 @@ def test_digits_inside_a_token_are_not_a_leak(text) -> None:
         "connect to 127.0.0.1 failed",
         "port :9050",
         "socks5h://user:secret@127.0.0.1:9050",
+        repr({"port": 9050}),
+        "proxy port 9050 refused",
     ],
 )
 def test_the_address_in_any_form_still_fails(text) -> None:
