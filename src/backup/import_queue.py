@@ -342,6 +342,64 @@ def import_checkpoint_k() -> int:
     return k
 
 
+def _journal_run_id(item: dict) -> str | None:
+    """The run journal of a corpus item (row 824), as its restore named it in the summary; None when it has none."""
+    summary = item.get("summary")
+    rid = summary.get("journal_run_id") if isinstance(summary, dict) else None
+    return rid if isinstance(rid, str) and rid else None
+
+
+def _mark_journals_discarded(items: list[dict]) -> None:
+    """Row 824: each item's own run journal says it was discarded (``runlog.mark_discarded``), with the item's cause and
+    reason. Never raises: a journal that cannot be written never changes what the queue recorded."""
+    if not items:
+        return
+    try:
+        from src.backup.runlog import mark_discarded
+        from src.monitoring import storage_events
+
+        for it in items:
+            interrupted = it.get("state") == "interrupted"
+            # The storage-events record of the same run (this process's runs only; it carries no id across a restart).
+            storage_events.run_settled(
+                _journal_run_id(it),
+                "interrupted" if interrupted else "discarded",
+                why=str(it.get("discarded_cause") or "group-discarded"),
+            )
+            mark_discarded(
+                _journal_run_id(it),
+                why=str(it.get("discarded_cause") or "group-discarded"),
+                reason=str(it.get("interrupted_reason" if interrupted else "discarded_reason") or ""),
+                outcome="interrupted" if interrupted else "discarded",
+            )
+    except Exception as exc:  # noqa: BLE001 - a record must never cost the run it records
+        _LOG.warning("could not mark the discarded imports' journals (%s)", type(exc).__name__)
+
+
+def _twins_of_discarded(items: list[dict]) -> list[tuple[dict, dict]]:
+    """Row 825: ``(twin, held)`` for each item still "done" as SKIPPED because its backup was in the open checkpoint group,
+    where the group's item that held that backup is "discarded" (or "interrupted" after a restart). The held item is the nearest corpus item BEFORE the twin
+    whose summary says it was held with the same digest: the group the skip answered from is the one that held it then."""
+    out: list[tuple[dict, dict]] = []
+    for j, twin in enumerate(items):
+        sm = twin.get("summary") if isinstance(twin, dict) else None
+        if (
+            not isinstance(sm, dict)
+            or twin.get("state") != "done"
+            or sm.get("skipped") != "already-merged"
+            or not sm.get("in_open_checkpoint_group")
+            or not sm.get("source_digest")
+        ):
+            continue
+        for held in reversed(items[:j]):
+            hs = held.get("summary") if isinstance(held, dict) else None
+            if isinstance(hs, dict) and hs.get("held") and hs.get("source_digest") == sm["source_digest"]:
+                if held.get("state") in ("discarded", "interrupted"):
+                    out.append((twin, held))
+                break
+    return out
+
+
 @dataclass
 class _CheckpointGroup:
     """The working copy a K > 1 run carries across consecutive corpus items.
@@ -362,6 +420,9 @@ class _CheckpointGroup:
     #: R729: the lane members of held items, merged into the live lanes when the group
     #: commits (``(item id, held_lanes)``), never before -- the corpus is not live until then.
     held_lanes: list[tuple[str, dict]] = field(default_factory=list)
+    #: Row 825: items SKIPPED as already merged because their twin is in THIS group (``in_open_checkpoint_group``). Nothing
+    #: of theirs is durable until the group commits, so a discard takes them with it rather than leaving them "done".
+    twin_ids: list[str] = field(default_factory=list)
 
     @property
     def working(self) -> Path:
@@ -605,15 +666,34 @@ class ImportQueueManager:
         # the live corpus during `_load_persisted` means a DB read at manager
         # construction, which on an encrypted corpus happens before the store is
         # unlocked -- a design change, not the wiring this slice may do.
+        #
+        # Row 824 (privacy and data read): so the item is "interrupted", the word a killed run's own item already carries,
+        # and NOT "discarded": "discarded" claims a loss this code just said it cannot decide. Its journal says the same.
+        marked: list[dict] = []
         for it in self._items:
             if it.get("state") == "staged":
-                it["state"] = "discarded"
-                it["discarded_reason"] = (
+                it["state"] = "interrupted"
+                it["interrupted_reason"] = (
                     "merged into this run's working copy; the app stopped before it "
                     "recorded a commit, so whether the save landed cannot be told from "
                     "here — importing it again is safe, a backup already in your corpus "
                     "is recognised and skipped"
                 )
+                it["discarded_cause"] = "commit-not-recorded"
+                marked.append(it)
+        # Row 825: a twin skipped because its backup was in a group that was discarded during the run (by a build that left
+        # the twin "done") or is undecidable after the restart (above) goes the same way as the item that held its backup:
+        # the same state, reason and cause.
+        for twin, held in _twins_of_discarded(self._items):
+            twin["state"] = held["state"]
+            for k in ("discarded_reason", "interrupted_reason"):
+                if held.get(k):
+                    twin[k] = held[k]
+            twin["discarded_cause"] = held.get("discarded_cause") or "group-discarded"
+            marked.append(twin)
+        # The run journals said "ok"/"skipped-already-merged" for these (row 824). Once per journal: a journal already
+        # marked is left as it is, so a second load writes nothing.
+        _mark_journals_discarded(marked)
 
     # -- lifecycle ---------------------------------------------------------- #
     def start(self, items: list[dict], *, passphrase: str = "", corpus_passphrase: str = "") -> dict:
@@ -1107,7 +1187,8 @@ class ImportQueueManager:
                         + ("was stopped" if stopped_here else f"failed ({said})")
                         + ", so the shared working copy was thrown away and the backups merged "
                         "into it before this one were NOT written to your corpus; "
-                        "importing them again is safe"
+                        "importing them again is safe",
+                        why="group-item-stopped" if stopped_here else "group-item-failed",
                     )
                 finally:
                     with self._lock:
@@ -1127,7 +1208,8 @@ class ImportQueueManager:
             # to check the merge against, and a silent nothing-happened would be
             # worse than either.
             self._discard_group(
-                "the run ended before this group of backups reached a checkpoint"
+                "the run ended before this group of backups reached a checkpoint",
+                why="run-ended-before-checkpoint",
             )
             # R830 stop rule (2): the last activation was an intermediate checkpoint checked only on the tables it wrote
             # (a Stop, or a later item that never committed), so the whole-file check runs now, on the live corpus,
@@ -1490,24 +1572,40 @@ class ImportQueueManager:
             return record_text(failure, *self._secrets(), typed=False, limit=self._FAILURE_TEXT_KEEP)
         return scrubbed(failure, *self._secrets())[: self._FAILURE_TEXT_KEEP]
 
-    def _discard_group(self, reason: str) -> None:
-        """Throw the carried working copy away and SAY which items went with it."""
+    def _discard_group(self, reason: str, *, why: str = "group-discarded") -> None:
+        """Throw the carried working copy away and SAY which items went with it.
+
+        Row 824/825: said in three places, never only one. The item's state ("discarded", with the reason and a one-word
+        ``discarded_cause``), and the item's own run journal, which ended "ok" (merged into the working copy) or
+        "skipped-already-merged" (its twin is in that copy) before the group's fate was known (``runlog.mark_discarded``).
+        An item skipped because its twin is in THIS group goes too: its twin's merge is thrown away here, so nothing of it
+        reached the corpus, and left "done" it would never be imported again."""
         group = self._release_group()
         if group is None:
             return
         shutil.rmtree(group.dir, ignore_errors=True)
-        if not group.item_ids:
+        if not group.item_ids and not group.twin_ids:
             return
         # The reason can carry a failed item's scrubbed text, which a log does not repeat (CodeQL's
         # clear-text-logging query cannot tell a scrubbed string from a secret); it is on each
         # discarded item below.
-        _LOG.warning("discarding %d staged import(s) with the checkpoint group", len(group.item_ids))
+        _LOG.warning(
+            "discarding %d staged import(s) and %d skipped twin(s) with the checkpoint group",
+            len(group.item_ids), len(group.twin_ids),
+        )
+        marked: list[dict] = []
         with self._lock:
             for it in self._items:
-                if it.get("id") in group.item_ids and it.get("state") == "staged":
+                staged = it.get("id") in group.item_ids and it.get("state") == "staged"
+                twin = it.get("id") in group.twin_ids and it.get("state") == "done"
+                if staged or twin:
                     it["state"] = "discarded"
                     it["discarded_reason"] = reason
+                    it["discarded_cause"] = why
+                    marked.append(dict(it))
             self._save()
+        # AFTER the states are saved, never before: the journal is a record of what the queue decided.
+        _mark_journals_discarded(marked)
 
     def _commit_group(self, committed_by: dict | None = None) -> None:
         """The checkpoint landed: the swap MOVED the working copy onto the live
@@ -1646,6 +1744,14 @@ class ImportQueueManager:
 
     def _after_item(self, item: dict, summary: dict) -> None:
         """Fold one finished item into the group's bookkeeping."""
+        if summary.get("skipped") == "already-merged" and summary.get("in_open_checkpoint_group"):
+            # Row 825: skipped because its twin is in the OPEN group. It rides on that group's fate: a commit lands the
+            # twin (and so this backup), a discard loses both (``_discard_group``).
+            group = self._group
+            if group is not None:
+                with self._lock:
+                    group.twin_ids.append(str(item.get("id")))
+            return
         if summary.get("held"):
             group = self._group
             if group is not None:
@@ -1678,7 +1784,8 @@ class ImportQueueManager:
             self._discard_group(
                 "post-merge verification refused "
                 f"{item.get('label') or item.get('id')}, so the shared working copy "
-                "could not be trusted"
+                "could not be trusted",
+                why="verification-refused",
             )
 
     def _run_item(self, item: dict, *, hold: bool = False) -> dict:
@@ -1824,6 +1931,8 @@ class ImportQueueManager:
             out["incomplete"] = True  # R873: a corpus segment of the backup was not restored (the report names it)
         if isinstance(summary.get("held_lanes"), dict):
             out["held_lanes"] = summary["held_lanes"]
+        if summary.get("journal_run_id"):
+            out["journal_run_id"] = summary["journal_run_id"]  # row 824: so a later discard reaches this item's journal
         # An artifact already merged completes in milliseconds with no report. Say so
         # explicitly: a fast, empty success is otherwise indistinguishable from a
         # failure that produced nothing, and the queue's own log is where the
@@ -2579,6 +2688,73 @@ def corpus_check_for_field_data() -> dict:
     if isinstance(last, dict):
         last = {k: (v[:255] if isinstance(v, str) else v) for k, v in last.items() if k in ("state", "safety_net", "reason", "findings")}
     return {"last_run": last, "owed": owed}
+
+
+#: Row 824: the most queue items the diagnostics carry (newest kept). A queue is the list one start was given; the field's
+#: longest seen held a few dozen.
+_DIAG_ITEMS_MAX = 200
+
+
+def _item_for_diagnostics(position: int, it: dict) -> dict:
+    """One queue item as numbers and the app's own one-word tokens: never its label, path, error or reason text."""
+    sm_raw = it.get("summary")
+    sm: dict = sm_raw if isinstance(sm_raw, dict) else {}
+    rep_raw = sm.get("report")
+    rep: dict = rep_raw if isinstance(rep_raw, dict) else {}
+
+    def num(v: Any) -> int | float | None:
+        return v if isinstance(v, int | float) and not isinstance(v, bool) else None
+
+    return {
+        "position": position,
+        "kind": it.get("kind"),
+        "state": it.get("state"),
+        "stage_reached": num(it.get("stage_reached")),
+        "started_at": num(it.get("started_at")),
+        "ended_at": num(it.get("ended_at")),
+        "has_error": bool(it.get("error")),
+        "discarded_cause": it.get("discarded_cause") if it.get("state") in ("discarded", "interrupted") else None,
+        "held": bool(sm.get("held")),
+        "skipped": sm.get("skipped") if isinstance(sm.get("skipped"), str) else None,
+        "in_open_checkpoint_group": bool(sm.get("in_open_checkpoint_group")),
+        "committed": rep.get("committed") if isinstance(rep.get("committed"), bool) else None,
+        "refused": bool(rep.get("refused")),
+        "incomplete": bool(sm.get("incomplete")),
+        "articles_merged": num(rep.get("articles_merged")),
+        # The item's run journal (run-journal.json names the same id), so the two records can be read side by side.
+        "run_id": _journal_run_id(it),
+    }
+
+
+def queue_state_for_diagnostics() -> dict:
+    """Row 824: the import queue's state for the Diagnostics zip: the run's state and times, the checkpoint size, and each
+    item's state and outcome as numbers and one-word tokens (``_item_for_diagnostics``). Never a label, a path or a message.
+    Never raises past a stated ``unread``.
+
+    Read through the manager, built here if this process has none yet (correctness read): building it is what settles a dead
+    run's items (``_load_persisted``) and marks their journals, so a bundle taken before the first status call never reads the
+    queue file's "staged" as it was left. The manager is built at boot as well (``src/api/main.py``); building it reads one
+    JSON file and opens no database."""
+    try:
+        mgr = get_import_queue()
+        with mgr._lock:
+            items = [dict(it) for it in mgr._items]
+            head = {"state": mgr._state, "started_at": mgr._started_at, "ended_at": mgr._ended_at,
+                    "checkpoint_k": mgr._checkpoint_k if mgr._state == "running" else import_checkpoint_k()}
+    except Exception as exc:  # noqa: BLE001 - the rest of the zip is written whatever this reads
+        return {"unread": type(exc).__name__}
+    by_state: dict[str, int] = {}
+    for it in items:
+        st = str(it.get("state") or "unknown")
+        by_state[st] = by_state.get(st, 0) + 1
+    rows = [_item_for_diagnostics(i + 1, it) for i, it in enumerate(items)]
+    return {
+        **head,
+        "items_total": len(items),
+        "by_state": by_state,
+        "items": rows[-_DIAG_ITEMS_MAX:],
+        "items_not_shown": max(0, len(rows) - _DIAG_ITEMS_MAX),
+    }
 
 
 def get_import_queue() -> ImportQueueManager:

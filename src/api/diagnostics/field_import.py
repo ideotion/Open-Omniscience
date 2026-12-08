@@ -77,6 +77,12 @@ _FI_STRING_KEYS: dict[str, re.Pattern[str]] = {
     **dict.fromkeys(
         (
             "outcome",
+            # Row 824: a run journal's own ending beside a later discard, the discard's one-word cause, the skip's word
+            # ("already-merged").
+            "outcome_at_end",
+            "discarded_cause",
+            "cause",
+            "skipped",
             "kind",
             "state",
             "status",
@@ -297,6 +303,36 @@ def build_import_reports() -> dict[str, Any]:
             data.pop("written_at_ns", None)
         entries.append(projected({**head, "report": data}, counts=counts))
     return _fi_envelope("import-reports", entries, counts, planted_check=_planted_counts())
+
+
+#: Row 824: the most raw JSON the import section of the Diagnostics zip's debug-bundle.json keeps for the import reports
+#: (newest first, the oldest dropped and counted, as the Field data file is) and for the queue's state.
+BUNDLE_IMPORT_REPORTS_MAX_BYTES = 100_000
+BUNDLE_IMPORT_QUEUE_MAX_BYTES = 60_000
+
+
+def import_queue_and_reports_for_bundle() -> dict[str, Any]:
+    """Row 824: the import queue's state and the import reports, for the Diagnostics zip. A field analysis found neither
+    in the zip (the queue file and the reports folder were listed by size only), so a held import that was discarded could
+    not be told from one that landed. Both go through :func:`projected` (numbers and the app's one-word tokens; labels,
+    paths and messages withheld and counted) and are bounded (:data:`BUNDLE_IMPORT_REPORTS_MAX_BYTES`,
+    :data:`BUNDLE_IMPORT_QUEUE_MAX_BYTES`). Reads files and in-memory state only, never the corpus."""
+    from src.backup.import_queue import queue_state_for_diagnostics
+
+    counts: dict[str, int] = {}
+    state = queue_state_for_diagnostics()
+    # Each item is projected ON ITS OWN: projected() writes any list longer than FIELD_IMPORT_MAX_LIST as its length, so
+    # the list projected whole would carry no row at all past 64 items. Then bounded like the reports: the newest items
+    # kept, the oldest dropped and counted.
+    rows = state.pop("items", None) if isinstance(state, dict) else None
+    queue = projected(state, counts=counts)
+    if isinstance(queue, dict) and isinstance(rows, list):
+        env = {"entries": [projected(r, counts=counts) for r in reversed(rows)]}
+        cut = json.loads(bounded(env, limit=BUNDLE_IMPORT_QUEUE_MAX_BYTES))
+        queue["items"] = list(reversed(cut["entries"]))
+        queue["items_dropped_to_fit"] = cut["dropped_oldest"]
+    reports = json.loads(bounded(build_import_reports(), limit=BUNDLE_IMPORT_REPORTS_MAX_BYTES))
+    return {"import_queue": queue, "import_queue_withheld": counts, "import_reports": reports}
 
 
 def _planted_counts() -> dict[str, Any]:

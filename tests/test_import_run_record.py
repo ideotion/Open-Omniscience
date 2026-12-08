@@ -145,7 +145,9 @@ def test_a_kill_with_an_item_still_running_is_still_interrupted(tmp_path):
     assert [it["state"] for it in q._items] == ["done", "interrupted", "queued"]
 
 
-def test_a_kill_with_a_staged_group_is_still_interrupted_and_discarded(tmp_path):
+def test_a_kill_with_a_staged_group_is_still_interrupted_and_its_item_too(tmp_path):
+    """Row 824's data read: the staged item's commit was not recorded, so whether its swap landed cannot be told; it reads
+    "interrupted" like the run, never "discarded", which would claim a loss."""
     state = tmp_path / "q.json"
     state.write_text(json.dumps({
         "state": "running",
@@ -156,7 +158,7 @@ def test_a_kill_with_a_staged_group_is_still_interrupted_and_discarded(tmp_path)
     }), encoding="utf-8")
     q = ImportQueueManager(state_path=state)
     assert q.status()["state"] == "interrupted"
-    assert q._items[0]["state"] == "discarded"
+    assert q._items[0]["state"] == "interrupted"
 
 
 # --------------------------------------------------------------------------- #

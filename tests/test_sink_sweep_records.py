@@ -675,6 +675,8 @@ _MONITORING_CLASSIFIED: dict[str, dict[tuple[str, str], int]] = {
         ('end', '_internal_failure("end", exc)'): 1,
         ('run_started', '_internal_failure("run_started", exc)'): 1,
         ('run_facts', '_internal_failure("run_facts", exc)'): 1,
+        ('run_settleable', '_internal_failure("run_settleable", exc)'): 1,  # row 824: the class label only, as the rows above
+        ('run_settled', '_internal_failure("run_settled", exc)'): 1,
         ('free_bytes_of', '_internal_failure("free_bytes_of", exc)'): 1,
         ('run_ended', '_internal_failure("run_ended", exc)'): 1,
         ('run_refused', '_internal_failure("run_refused", exc)'): 1,
