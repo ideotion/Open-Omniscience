@@ -3,7 +3,7 @@
 # Schnellstart — die App ausführen
 
 Dies ist der **vertrauenswürdige Kern** (die App ist ein ehrliches **Alpha** — `v0.5.0`, der
-`0.5`-Zyklus „Schreibtisch des Ermittlers“, getaggt am 2026-10-26; die laufende App meldet ihre genaue
+`0.5`-Zyklus „Schreibtisch des Ermittlers“, getaggt am 2026-11-02; die laufende App meldet ihre genaue
 Version): eine Quelle hinzufügen → sie ethisch abrufen → mit Herkunftsnachweis speichern →
 boolesche Volltextsuche → exportieren. Lokal zuerst, nur Loopback, keine Konten.
 

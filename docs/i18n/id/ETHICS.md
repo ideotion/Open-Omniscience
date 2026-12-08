@@ -2,7 +2,7 @@
 
 # Pedoman Etika untuk Open Omniscience
 
-> **Status (diperiksa ulang 2026-10-08):** perangkat lunak ini adalah **alfa** yang berfungsi dan teruji
+> **Status (diperiksa ulang 2026-10-26):** perangkat lunak ini adalah **alfa** yang berfungsi dan teruji
 > (`v0.5.0` — lihat README repositori untuk apa yang sudah berfungsi saat ini; kata-kata era 0.0.9 di bawah
 > dipertahankan sebagai catatan sejarah tentang kapan pedoman ini mulai berlaku). Rilis-rilis awal memuat
 > spanduk "tidak berfungsi" di sini; hal itu sudah tidak benar lagi dan telah dihapus —
@@ -345,7 +345,7 @@ Public License Versi 3 (GPLv3). Bagian ini berlaku untuk perangkat lunak yang be
 **Berkas Lisensi:** [LICENSE](../LICENSE)
 
 Open Omniscience sepenuhnya dilisensikan di bawah GPLv3, yang memberikan kepada pengguna
-kebebasan-kebebasan berikut (perangkat lunak ini adalah pra-alfa yang berfungsi dan teruji — kebebasan ini berlaku sekarang):
+kebebasan-kebebasan berikut (perangkat lunak ini adalah alfa yang berfungsi dan teruji — kebebasan ini berlaku sekarang):
 
 1. **Kebebasan 0:** Kebebasan untuk menjalankan program untuk tujuan apa pun
 2. **Kebebasan 1:** Kebebasan untuk mempelajari cara kerja program dan mengubahnya

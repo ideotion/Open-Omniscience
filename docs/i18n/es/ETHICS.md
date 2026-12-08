@@ -2,7 +2,7 @@
 
 # Directrices éticas de Open Omniscience
 
-> **Estado (revisado el 2026-10-08):** el software es una **alfa** funcional y probada
+> **Estado (revisado el 2026-10-26):** el software es una **alfa** funcional y probada
 > (`v0.5.0`: consulte el README del repositorio para ver lo que funciona hoy; la redacción de la época 0.0.9 que sigue se
 > conserva como registro histórico del momento en que estas directrices entraron en vigor). Las primeras versiones llevaban aquí un
 > aviso de «no funcional»; dejó de ser cierto y se retiró:
@@ -344,7 +344,7 @@ General de GNU versión 3 (GPLv3). Se aplica al software funcional tal como se d
 **Archivo de licencia:** [LICENSE](../LICENSE)
 
 Open Omniscience está íntegramente licenciado bajo la GPLv3, que otorga a los usuarios las
-siguientes libertades (el software es una prealfa funcional y probada: se aplican ya):
+siguientes libertades (el software es una alfa funcional y probada: se aplican ya):
 
 1. **Libertad 0:** La libertad de ejecutar el programa con cualquier propósito
 2. **Libertad 1:** La libertad de estudiar cómo funciona el programa y modificarlo
