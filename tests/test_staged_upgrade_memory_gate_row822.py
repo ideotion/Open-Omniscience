@@ -39,6 +39,7 @@ _MIB = 1024 * 1024
 #: just before a7c3e5f19b20 (idx_article_link_article_url), the last heavy build of the chain
 _PRE_LINK_INDEX = "b3d8f1a6c4e2"
 _REFUSAL = "Not enough free memory to merge into an encrypted corpus"
+_REAL_DEFINITE = merge_mod._swap_figure_is_definite
 
 
 def _fill(path: Path, *, articles: int, links: int) -> None:
@@ -289,7 +290,7 @@ def _machine(monkeypatch, *, avail_mb, swap_mb, need_mb, floor_mb: float = 0.0, 
     monkeypatch.setattr(staged_key, "is_keyed", lambda p: keyed)
     monkeypatch.setattr(memguard.memory_guard, "avail_floor_mb", floor_mb, raising=False)
     monkeypatch.setattr(upgrade_memory, "UPGRADE_BASE_BYTES", int(base_mb * _MIB))
-    monkeypatch.setattr(merge_mod.sys, "platform", "linux")
+    monkeypatch.setattr(merge_mod, "_swap_figure_is_definite", lambda: True)  # pinned: refusals are Linux-only
     asked: list = []
 
     def est(path, pending):
@@ -354,6 +355,7 @@ def test_off_linux_swap_alone_never_refuses(monkeypatch, tmp_path, caplog) -> No
     for platform in ("darwin", "win32"):
         _machine(monkeypatch, avail_mb=500.0, swap_mb=0.0, need_mb=5000.0)
         monkeypatch.setattr(merge_mod.sys, "platform", platform)
+        monkeypatch.setattr(merge_mod, "_swap_figure_is_definite", _REAL_DEFINITE)
         caplog.clear()
         with caplog.at_level(logging.INFO, logger="backup.merge"):
             merge_mod.check_memory_for_staged_upgrade(tmp_path / "s.db", "d4e9c1a7b036")
@@ -428,6 +430,7 @@ def test_a_refused_upgrade_merges_nothing_and_leaves_no_staged_copy(old_store, t
 
     monkeypatch.setattr(maintenance, "_available_mb_now", lambda: 1.0)
     monkeypatch.setattr(merge_mod, "_swap_free_mb", lambda: 1.0)
+    monkeypatch.setattr(merge_mod, "_swap_figure_is_definite", lambda: True)  # the refusal is Linux-only: pinned
     upgraded: list = []
     monkeypatch.setattr(migrate, "upgrade_database_file", lambda *a, **k: upgraded.append(a))
     monkeypatch.setattr(sched_mod, "pause_for_exclusive_operation", lambda timeout=10.0, **_kw: True)

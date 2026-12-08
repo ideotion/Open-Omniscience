@@ -1997,6 +1997,12 @@ def _swap_free_mb() -> float | None:
         return None
 
 
+def _swap_figure_is_definite() -> bool:
+    """May free swap be read as a ceiling? Linux only: macOS and Windows grow swap on demand, so the free swap they
+    report understates what the machine can still give, and the staged-upgrade gate does not refuse there."""
+    return sys.platform.startswith("linux")
+
+
 def check_memory_for_staged_upgrade(
     staged_corpus: Path | str, original_rev: str, merge_rows: dict[str, int] | None = None
 ) -> None:
@@ -2062,7 +2068,7 @@ def check_memory_for_staged_upgrade(
         return
     have_ram = avail * mib
     have_all = (avail + swap) * mib
-    if refuse_need > have_all and sys.platform.startswith("linux"):
+    if refuse_need > have_all and _swap_figure_is_definite():
         _refuse_for_memory(refuse_need, have_all)
     if warn_need > have_ram:
         _LOG.warning(

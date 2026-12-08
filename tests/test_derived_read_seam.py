@@ -323,6 +323,11 @@ _RAW_CEILING: dict[str, int] = {
     # view (an older backup), so the writer names its own table: the presence and column checks, the touched-keyword and
     # touched-day reads taken before its delete, and the two recounts.
     "src/backup/artifact.py": 9,
+    # Row 822: the staged upgrade's memory estimate sizes the CREATE INDEX a pending migration runs on the PHYSICAL
+    # table of a staged backup copy, so it names that table (the five registry entries of HEAVY_INDEX_BUILDS); the
+    # copy may predate the read-seam view, and the view is not what the index is built on. Sizing reads only: a
+    # row count and the byte width of sampled key values; nothing is kept or written.
+    "src/backup/upgrade_memory.py": 5,
     "src/testing/scale_bench.py": 2,
 }
 
