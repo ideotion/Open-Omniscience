@@ -22,6 +22,7 @@ from fastapi.responses import Response, StreamingResponse
 from sqlalchemy.orm import Session
 
 from src.api.country_wire import CountryWireResponse as JSONResponse
+from src.api.export_slots import SOURCE_QUALITY, ExportSlot, StallGuarded, export_slot
 from src.database.session import get_db
 
 from ._base import router
@@ -36,6 +37,8 @@ from ._base import router
 def source_quality(
     download: bool = Query(True),
     seed: int = Query(20260713),
+    # Row 798: one at a time, claimed BEFORE the session (a refused request never takes a connection).
+    slot: ExportSlot | None = Depends(export_slot(SOURCE_QUALITY)),
     db: Session = Depends(get_db),
 ) -> Response:
     """Field data export: ONE ZIP with everything an analyst needs to decide, per source,
@@ -75,40 +78,57 @@ def source_quality(
     # that reaches the browser as a clean 200 whose body simply ends, a zip with no directory saved as if
     # whole. A stopped zip carries the archive comment ``oo-stopped``, which the Field data button reads
     # from the file's tail to say the file is partial; a zip with no end record at all it refuses to save.
-    inst = instance_tag()   # which data folder this came from (a random tag kept in it): the Field data button names its files with it
-    started = time.monotonic()
-    gone = threading.Event()
+    # Row 798: the maker keeps the export's slot until it has stopped, a piece still being read in the threadpool when
+    # the exchange ends included, so a new export never starts beside one that is still reading. Released with the
+    # session, by whichever path ends the maker (its ``finally``, or the response's for a maker that never started),
+    # and here if the answer is never made. A direct call (the tests) has no slot.
+    let_go = slot.hold() if isinstance(slot, ExportSlot) else (lambda: None)
 
-    def check() -> None:
-        if gone.is_set():
-            raise ExportAbandoned
-        raise_if_memory_short(started=started)
-
-    def zip_pieces():
-        # Runs in the threadpool, a piece per call. The session is the request's; it is closed here, when the
-        # stream ends, is abandoned, or fails, whichever comes first (closing it twice is harmless). What can
-        # still raise out of here is a failure while FINISHING a stopped zip: the body then ends without an
-        # end record (the middleware ends it normally and re-raises afterwards, so the server logs it).
+    def release() -> None:
         try:
-            yield from iter_quality_report_zip(
-                db,
-                generated_at=datetime.now().isoformat(timespec="seconds"),
-                seed=seed,
-                include_newsletter_text=include_nl,
-                check=check,
-            )
-        except ExportAbandoned:
-            return
-        finally:
             db.close()
+        finally:
+            let_go()
 
-    fname = f"oo-source-quality-{datetime.now().strftime('%Y%m%d-%H%M')}-{inst}.zip"
-    headers = {"Content-Disposition": f'attachment; filename="{fname}"', "X-OO-Instance": inst}
-    return _WatchedStream(zip_pieces(), gone, db.close, media_type="application/zip", headers=headers)
+    try:
+        inst = instance_tag()   # which data folder this came from (a random tag kept in it): the Field data button names its files with it
+        started = time.monotonic()
+        gone = threading.Event()
+
+        def check() -> None:
+            if gone.is_set():
+                raise ExportAbandoned
+            raise_if_memory_short(started=started)
+
+        def zip_pieces():
+            # Runs in the threadpool, a piece per call. The session is the request's; it is closed here, when the
+            # stream ends, is abandoned, or fails, whichever comes first (closing it twice is harmless). What can
+            # still raise out of here is a failure while FINISHING a stopped zip: the body then ends without an
+            # end record (the middleware ends it normally and re-raises afterwards, so the server logs it).
+            try:
+                yield from iter_quality_report_zip(
+                    db,
+                    generated_at=datetime.now().isoformat(timespec="seconds"),
+                    seed=seed,
+                    include_newsletter_text=include_nl,
+                    check=check,
+                )
+            except ExportAbandoned:
+                return
+            finally:
+                release()
+
+        fname = f"oo-source-quality-{datetime.now().strftime('%Y%m%d-%H%M')}-{inst}.zip"
+        headers = {"Content-Disposition": f'attachment; filename="{fname}"', "X-OO-Instance": inst}
+        return _WatchedStream(zip_pieces(), gone, release, media_type="application/zip", headers=headers)
+    except BaseException:
+        release()
+        raise
 
 
-class _WatchedStream(StreamingResponse):
-    """A streamed answer whose maker is told when the reader has gone (row 786).
+class _WatchedStream(StallGuarded, StreamingResponse):
+    """A streamed answer whose maker is told when the reader has gone (row 786), or has stopped reading (row 798:
+    :class:`~src.api.export_slots.StallGuarded` ends the response when one send waits too long).
 
     A piece of the source-quality zip can take minutes of corpus reads to make (the first one comes
     after two whole passes), and a call running in the threadpool cannot be interrupted from outside:

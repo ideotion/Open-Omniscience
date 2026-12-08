@@ -70,6 +70,7 @@ from src.analytics.keyword_log_scan import (
 )
 from src.analytics.upload_parts import UPLOAD_PART_BYTES, sha256_file
 from src.api.country_wire import CountryWireResponse as JSONResponse
+from src.api.export_slots import KEYWORDS, StallGuarded, export_slot
 from src.database.maintenance import (
     StatementTimeout,
     raise_if_memory_short,
@@ -596,8 +597,10 @@ def _keyword_parts(
     return JSONResponse(listing)
 
 
-class _ScratchFileResponse(FileResponse):
+class _ScratchFileResponse(StallGuarded, FileResponse):
     """A file response that deletes its scratch file however the exchange ends.
+
+    Row 798: a reader that stops reading ends it too (:class:`~src.api.export_slots.StallGuarded`), and the file goes.
 
     Starlette runs a response's background task only on the paths that send the whole file:
     a malformed or unsatisfiable ``Range`` header is answered early (416) without it, which
@@ -634,7 +637,14 @@ def _export_deadline_seconds() -> float:
         return 0.0
 
 
-@router.get("/keywords")
+class _ExportStream(StallGuarded, StreamingResponse):
+    """The JSON form's stream, ended when the reader stops reading (row 798)."""
+
+
+# Row 798: one keyword export at a time in this process, claimed before the session (a refused request never opens
+# one). A decorator dependency, so the diagnostics bundle and the performance report, which call this function
+# directly, are not counted against it.
+@router.get("/keywords", dependencies=[Depends(export_slot(KEYWORDS))])
 def keyword_log(
     # Field finding C: this heavy two-scan export contended with the live scrape. Run it
     # on a DEDICATED read-only (query_only) WAL-snapshot connection so it can never take
@@ -1297,7 +1307,7 @@ def keyword_log(
 
     kind_tag = "digest" if digest else "log"
     fname = f"oo-keyword-{kind_tag}-{datetime.now().strftime('%Y%m%d')}.json"
-    return StreamingResponse(
+    return _ExportStream(
         _stream(),
         media_type="application/json",
         headers={"Content-Disposition": f'attachment; filename="{fname}"'},
