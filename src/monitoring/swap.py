@@ -40,10 +40,11 @@ def swap_readings() -> dict[str, float]:
         pass
     try:
         with open(_PROC_STATUS, encoding="utf-8") as fh:
-            for line in fh:
-                if line.startswith("VmSwap:"):
-                    out["proc_swap_mb"] = round(int(line.split()[1]) / 1024.0, 1)
-                    break
+            for line in fh:  # the guard-clause form (src/utils/interrupts.py): reachable from the main thread
+                if not line.startswith("VmSwap:"):
+                    continue
+                out["proc_swap_mb"] = round(int(line.split()[1]) / 1024.0, 1)
+                break
     except Exception:  # noqa: BLE001 - not Linux, or an unreadable procfs
         pass
     return out
