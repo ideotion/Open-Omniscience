@@ -759,7 +759,10 @@ class VolumeBackupManager:
         # ONE run journal per queue item, opened before anything expensive. Eight
         # sequential imports at ~10 h each sharing one run_id would wrap the beat
         # ring and lose the early hours of every item but the last.
-        runlog.begin("import", label=srcp.name, dest=str(srcp), force=self._force)
+        _rl = runlog.begin("import", label=srcp.name, dest=str(srcp), force=self._force)
+        # Row 824: the journal's id travels in the summary, so a queue that later discards this item's checkpoint group can
+        # say so in this run's journal (``runlog.mark_discarded``); absent when the journal is off or refused.
+        _journal = {"journal_run_id": _rl.run_id} if _rl is not None else {}
         # Written OPEN to the storage-events journal (a kill in the middle leaves "started, never ended"); see _run_backup.
         note = storage_events.run_started("import", via="volume-set")
         # Row 422 P1: a staging handed in by the queue is this job's from here; it is removed below unless the restore
@@ -837,6 +840,7 @@ class VolumeBackupManager:
                         "this exact artifact was already merged; nothing to do. "
                         "Re-import with force to merge it again."
                     ),
+                    **_journal,
                 }
                 _LOG.info(
                     "skipping %s: already merged as batch %s on %s",
@@ -1214,6 +1218,7 @@ class VolumeBackupManager:
                             "held": bool(report.get("held")),
                             # R729: where a held item's lane members wait for the group's commit.
                             **({"held_lanes": held_lanes} if held_lanes else {}),
+                            **_journal,
                         }
                         self._progress = {"phase": "done"}
                     # A HELD item has no corpus to read a backlog from -- its

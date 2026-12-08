@@ -100,6 +100,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import threading
 import time
 from collections import deque
@@ -1047,6 +1048,21 @@ def _has_terminal_event(p: Path, *, tail_bytes: int = 64 * 1024) -> bool:
     return any(r.get("ev") in ("run_end", "promoted") for r in recs)
 
 
+def _tail_has_event(p: Path, ev: str, *, tail_bytes: int = 64 * 1024) -> bool:
+    """Does the TAIL of this journal hold an ``ev`` record (row 824's once-only check; the event is written last)?"""
+    try:
+        size = p.stat().st_size
+        with open(p, "rb") as fb:
+            if size > tail_bytes:
+                fb.seek(size - tail_bytes)
+            chunk = fb.read(tail_bytes)
+    except OSError:
+        return False
+    recs: list[dict] = []
+    _parse_lines(chunk.decode("utf-8", "replace"), recs)
+    return any(r.get("ev") == ev for r in recs)
+
+
 def _iter_jsonl(p: Path, *, raw: bool = False, stats: dict | None = None) -> Iterator[dict]:
     """Stream one journal, a record at a time, each record with the held passphrase taken out of every string in it.
 
@@ -1147,8 +1163,9 @@ def list_runs() -> list[dict]:
         begin_rec: dict = {}
         end_rec: dict | None = None
         promoted: dict | None = None
+        discarded: dict | None = None
         why: dict = {}
-        for r in _iter_jsonl(p, raw=True, stats=why):  # every record is looked at, only the three KEPT are checked for the passphrase
+        for r in _iter_jsonl(p, raw=True, stats=why):  # every record is looked at, only the ones KEPT are checked for the passphrase
             seen = True
             ev = r.get("ev")
             if ev == "run_begin":
@@ -1158,6 +1175,8 @@ def list_runs() -> list[dict]:
                 end_rec = r
             elif ev == "promoted":
                 promoted = r
+            elif ev == "discarded":
+                discarded = r
         if not seen and not why.get("file_not_utf8"):
             continue
         begin_rec = _checked(begin_rec)
@@ -1172,6 +1191,12 @@ def list_runs() -> list[dict]:
             outcome = "running"  # open in this process: not ended is not "incomplete" (row 790 b)
         if not seen:  # a file that is not valid UTF-8 is listed, as what it is, rather than missing from the list
             outcome = "unreadable: not valid UTF-8"
+        discard_fields: dict = {}
+        if seen and end_rec is not None and discarded is not None:
+            # Row 824: the run ended, then its checkpoint group was thrown away (``mark_discarded``): what it merged never
+            # reached the corpus, so it is not listed as "ok". The ending the run itself wrote stays beside it.
+            discard_fields = {"outcome_at_end": outcome, "discarded_cause": _checked(discarded).get("cause")}
+            outcome = "discarded"
         try:
             size = p.stat().st_size
         except OSError:
@@ -1183,6 +1208,7 @@ def list_runs() -> list[dict]:
             "label": begin_rec.get("label"),
             "started_at": begin_rec.get("t"),
             "outcome": outcome,
+            **discard_fields,
             "complete": end_rec is not None,
             "size_bytes": size,
         })
@@ -1216,6 +1242,8 @@ def summarise(run_id: str) -> dict:
     # A capped journal is TRUNCATED, not a run that went quiet -- surfaced so a
     # short milestone stream is never read as a short run.
     capped: dict | None = None
+    # Row 824: written after run_end when the run's checkpoint group was thrown away (``mark_discarded``).
+    discarded: dict | None = None
     open_stages: list[str] = []
     stages: dict = {}
     last_stage_end: str | None = None
@@ -1240,6 +1268,8 @@ def summarise(run_id: str) -> dict:
             errors.append(_checked(r))
         elif ev == "milestones_capped":
             capped = _checked(r)
+        elif ev == "discarded":
+            discarded = _checked(r)
         elif ev == "stage_begin":
             open_stages.append(_name(r.get("name", "?")))
         elif ev == "stage_end":
@@ -1276,6 +1306,12 @@ def summarise(run_id: str) -> dict:
         out["wall_s"] = end_rec.get("wall_s")
         if end_rec.get("journal_truncated"):
             out["journal_truncated"] = True
+        if discarded is not None:
+            # Row 824: what this run merged was thrown away with its checkpoint group after it ended, so it never reached
+            # the corpus. Never "ok": the run's own ending is kept as ``outcome_at_end``, the discard as written.
+            out["outcome_at_end"] = out["outcome"]
+            out["outcome"] = "discarded"
+            out["discarded"] = {k: discarded.get(k) for k in ("t", "cause", "reason")}
     if capped is not None:
         out["milestones_capped"] = {
             k: capped.get(k) for k in ("cap_bytes", "bytes", "dropped_from", "reason")
@@ -1470,3 +1506,48 @@ def promote_incomplete_runs(*, max_runs: int = 50) -> list[dict]:
                 run_id=run_id,
             )
     return promoted
+
+
+#: Row 824: a run id as ``_new_run_id`` makes it, the only name :func:`mark_discarded` will open a journal by.
+_RUN_ID_SHAPE = re.compile(r"\A[a-z]{2,12}-\d{8}T\d{6}Z-[0-9a-f]{4,12}\Z")
+
+
+def mark_discarded(run_id: str | None, *, cause: str, reason: str) -> bool:
+    """Row 824: say in a FINISHED import's journal that its work was thrown away after it ended.
+
+    An item of a checkpoint group (K > 1) ends its own run as ``ok`` (merged into the shared working copy) or
+    ``skipped-already-merged`` (its twin is in that copy), and only LATER does the group's checkpoint decide whether any
+    of it reaches the corpus. When the checkpoint is refused or the run ends before it, the queue discards the group, and
+    the journal still said ``ok``: in the field, 7 items read ``ok`` of which none had reached the corpus. This appends ONE
+    distinct ``discarded`` event after ``run_end`` (never a second ``run_end``, which is the forensic contract), and
+    :func:`list_runs` / :func:`summarise` then report the outcome ``discarded`` with the ending the run itself wrote kept
+    beside it (``outcome_at_end``).
+
+    Appends only to a journal that EXISTS (no create: a missing journal is pruned or was never written, and a new file
+    would be a run with no begin), opened by a well-formed run id only (no path from a record is ever followed). Once per
+    run: a journal that already carries a ``discarded`` event is left as it is. ``reason`` is scrubbed and cut to
+    :data:`FAILURE_MSG_KEEP`. Never raises; returns whether the line was written."""
+    try:
+        if not isinstance(run_id, str) or not _RUN_ID_SHAPE.match(run_id):
+            return False
+        p = run_logs_dir() / f"{run_id}.jsonl"
+        if not p.is_file():
+            return False
+        if _tail_has_event(p, "discarded"):
+            return False
+        line = {
+            "ev": "discarded",
+            "t": _utc_iso(),
+            "cause": str(cause)[:64],
+            "reason": str(scrubbed_value(str(reason)))[:FAILURE_MSG_KEEP],  # scrubbed, THEN cut
+        }
+        fd = os.open(p, os.O_WRONLY | os.O_APPEND)
+        with os.fdopen(fd, "a", encoding="utf-8") as fh:
+            fh.write(json.dumps(line, separators=(",", ":")) + "\n")
+            fh.flush()
+            with suppress(OSError):
+                os.fsync(fh.fileno())
+        return True
+    except Exception as exc:  # noqa: BLE001 - a record must never cost the run it records
+        log_failure(_LOG, "could not mark an import's journal as discarded", exc, level=logging.WARNING)
+        return False

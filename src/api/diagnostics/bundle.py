@@ -547,6 +547,11 @@ def debug_bundle(
 
         return corpus_check_for_field_data()
 
+    def _import_queue_and_reports() -> dict:
+        from .field_import import import_queue_and_reports_for_bundle
+
+        return import_queue_and_reports_for_bundle()
+
     def _import_results() -> list:
         imports_path = _data_dir() / "import_results.jsonl"
         out: list = []
@@ -650,6 +655,9 @@ def debug_bundle(
         # last run's outcome and any record still owed, with named findings and counts (a foreign-key-only finding latches
         # nothing, so this is where it stays visible). File names only.
         "import_corpus_check": _member("import_corpus_check", _import_corpus_check),
+        # Row 824: the import queue's state (each item's state, a discard's cause, its run journal's id) and the import
+        # reports, numbers and one-word tokens only (``field_import.projected``), bounded. Files and memory, no corpus read.
+        "import_queue": _member("import_queue", _import_queue_and_reports),
         # Session forensics (2026-07-09 field event): data-dir inventory (what IS the
         # disk usage — orphaned PLAINTEXT backup staging detected loudly), the previous
         # session's clean/unclean-end verdict (+ the collector's last RSS sample = the
