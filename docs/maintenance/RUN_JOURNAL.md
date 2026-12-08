@@ -72,11 +72,15 @@ allowlist): numbers, booleans, run ids, times, event kinds, stage and merge-step
 outcomes, one-word causes, error classes, enum-like knob words and the OS family stay.
 The texts diagnosis leans on (an error's message, a reason, a beat's SQL label, what a
 beat could not measure) stay through a VOCABULARY MASK (`src/monitoring/vocab_mask.py`,
-also applied to `merge-diag.json`'s statements): a token survives only as a number, a
-word of the app's own source (identifiers and string literals of the backup, database,
-monitoring, safety and scheduler code), a fixed OS/SQLite/Python error phrase or an app
-thread name (a write gate's holder); anything quoted, any path, address or host, and the
-rest of a clause after a secret-ish word become `<x>`. A traceback is reduced to
+also applied to `merge-diag.json`'s statements): the text is NFKC-normalised with NUL
+and invisible characters removed, and a token (Unicode letters included) survives only
+as a number of at most six digits (a unit such as `30.0s` allowed), a word of the app's
+own vocabulary (the identifiers of the backup, database, monitoring, safety and
+scheduler code and the diagnostics package, split into their parts, and the literals
+they raise, log, journal or send to the database; never data tables or UI text), a
+fixed OS/SQLite/Python error phrase, or an app thread name (a fixed name whole, a name
+built from a request as its prefix only: `oo-dump-<x>`). Anything quoted, any path,
+address or host, and everything after a secret-ish word become `<x>`. A traceback is reduced to
 `module:function:line` frames and its masked last line. Other strings (a backup's
 label, its folder, file names, titles, CPU model, host and kernel) are withheld (null)
 and counted in the member's `withheld`. A private word that is also an app word (a label

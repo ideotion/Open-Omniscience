@@ -358,3 +358,116 @@ def test_the_coordinators_reproduction_keeps_holder_step_sql_and_figures(journal
 
     md = merge_diag(download=False, probe=False).body.decode()
     assert sql3 in md and "main.articles" in md and label not in md
+
+
+# ------------------------------------------------------------------ the second privacy re-read (scratch/read-831a/probe3, probe4)
+
+#: Each input with the private words that must not survive it.
+_PROBE_CASES = [
+    ("restore of 'Other Backup' failed: header bad", ("Other",)),
+    ("failed on my photos", ("photos",)),
+    ("opening photos-2026.oobak failed", ("photos",)),
+    ("cannot open ./backup/set1", ("set1",)),
+    ("backup/2026/jan.oobak missing", ("jan",)),
+    ("..\\docs\\a.oobak", ("docs",)),
+    ("D:relative\\x", ("relative",)),
+    ("proxy http://user:hunter2@proxy.example.com:8080 refused", ("hunter2", "proxy.example")),
+    ("connect to 10.0.0.5:3128 failed", ("10.0.0.5",)),
+    ("host my-laptop.local unreachable", ("laptop",)),
+    ("UNIQUE constraint failed: articles.title ('Minister resigns over affair')", ("Minister", "affair")),
+    ("UNIQUE constraint failed: articles.title, Minister resigns", ("Minister", "resigns")),
+    ("mail jane.doe@example.com bounced", ("jane", "doe")),
+    ("mail jane.doe at example.com", ("jane", "doe")),
+    ("wrong passphrase 'correct horse battery staple'", ("correct", "horse", "battery")),
+    ("passphrase is hunter2", ("hunter2",)),
+    ("bad key -> Tr0ub4dor&3", ("Tr0ub4dor",)),
+    ("/home/jane/My Backups/set 1.oobak not found", ("jane", "My Backups", "set 1")),
+    ("Москва фото 2026 failed", ("Москва", "фото")),
+    ("東京の写真", ("東京", "写真")),
+    ("Café Müller", ("Caf", "Müller", "ller")),
+    ("pаssword=hunter2", ("hunter2", "pаssword")),
+    ("ｐａｓｓｗｏｒｄ hunter2", ("hunter2", "ｈｕｎ")),
+    ("password​=hunter2", ("hunter2",)),
+    ("call 0612345678", ("0612345678",)),
+    ("card 4111111111111111", ("4111111111111111",)),
+    ("10.0.0.5", ("10.0.0.5",)),
+    ("2048abc", ("2048abc", "abc")),
+    ("source lemonde.fr refused", ("lemonde",)),
+    ("feed www.nytimes.com timeout", ("nytimes",)),
+    ("jane_doe failed", ("jane",)),
+    ("Jane-Doe", ("Jane",)),
+    ("set.photos.family", ("photos",)),
+    ("value=backup restore merge verify", ("restore", "verify")),
+    ("pass phrase backup restore merge", ("restore", "merge")),
+    ("the passphrase was backup restore merge verify article", ("restore", "verify", "article")),
+    ("key; backup restore", ("restore",)),
+    ("secret\nbackup restore", ("restore",)),
+    ("/home/jane\x00/x", ("jane",)),
+    ("<x>/home/jane/secret", ("jane",)),
+    ("'oo-dump-janedoe'", ("janedoe",)),
+    ("oo-dump-janedoe", ("janedoe",)),
+    ("interruptedjane", ("jane",)),
+    ("Errno jane", ("jane",)),
+    ("timed outjane", ("jane",)),
+]
+
+
+@pytest.mark.parametrize(("text", "private"), _PROBE_CASES)
+def test_the_second_reads_probes_are_masked(text, private):
+    got = masked(text)
+    for word in private:
+        assert word not in got, (text, got)
+
+
+def test_numbers_are_capped_and_judged_whole():
+    assert masked("pin 482913 wrong") == "pin 482913 wrong", "six digits is the cap, kept"
+    assert masked("after 30.0s and 2048mb") == "after 30.0s and 2048mb"
+    assert masked("x 1234567 y").split()[1] == "<x>"
+    assert masked("ip 192.168") == "ip 192.168", "a plain decimal of six digits"
+    assert masked("ip 192.168.1") == "ip <x>"
+
+
+def test_a_thread_name_built_from_a_request_keeps_only_its_prefix():
+    assert masked("holder='oo-wiki-drain'") == "holder='oo-wiki-drain'"
+    assert masked("holder='oo-dump-enwiki'") == "holder='oo-dump-<x>'"
+    assert masked("thread oo-osm-europe") == "thread oo-osm-<x>"
+
+
+def test_nul_and_invisible_characters_do_not_break_or_hide_anything():
+    assert masked("x\x005\x00 y") == "<x> y"
+    assert masked("\x000\x00") == "0"
+    assert masked("pass​word=hunter2") == "password <x>"
+
+
+def test_a_statement_keeps_its_words_and_loses_its_values():
+    got = masked("INSERT INTO articles VALUES('Minister resigns', 'jane@x.org') WHERE key = 'hunter2'", sql=True)
+    assert got == "INSERT INTO articles VALUES(<x>, <x>) WHERE key = <x>"
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["a" * 20000, "a" * 20000 + "/", "'" * 100000, "@" * 100000, "a " * 20000, "\x00" * 100000,
+     ("x" * 50 + " ") * 2000, "passphrase " * 9000, "'a" * 50000, "\"" * 100000, "Errno " * 20000],
+)
+def test_long_and_hostile_inputs_finish_fast(text):
+    import time
+
+    from src.monitoring.vocab_mask import thread_names, vocabulary
+
+    vocabulary()
+    thread_names()
+    t = time.perf_counter()
+    got = masked(text)
+    assert time.perf_counter() - t < 0.5
+    assert len(got) <= 2000
+
+
+def test_the_vocabulary_is_the_apps_words_not_the_worlds():
+    from src.monitoring.vocab_mask import vocabulary
+
+    v = vocabulary()
+    for word in ("paris", "london", "election", "bank", "story", "leak", "minister", "jane", "john", "smith", "photos",
+                 "holiday", "wedding", "horse", "battery", "staple", "hunter", "police", "doctor", "ukraine", "trump"):
+        assert word not in v, word
+    for word in ("merge", "articles", "restore", "checkpoint", "busy", "gate", "holder", "writegatebusy", "select", "where"):
+        assert word in v, word
