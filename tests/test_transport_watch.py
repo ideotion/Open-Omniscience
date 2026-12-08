@@ -24,6 +24,7 @@ import pytest
 import requests
 
 from src.safety import transport_watch as tw
+from tests.proxy_leak_helpers import assert_no_proxy_address
 
 _ROOT = Path(__file__).resolve().parents[1]
 _PROXY = "socks5h://127.0.0.1:9050"
@@ -92,7 +93,8 @@ def test_a_download_through_the_proxy_stops_when_the_proxy_is_changed(monkeypatc
 def test_the_transport_identity_never_carries_the_proxy_address(monkeypatch):
     st = _settings(monkeypatch, fetch_mode="protected", http_proxy="socks5h://user:secret@127.0.0.1:9050")
     tid = tw.transport_id(st)
-    assert tid.startswith("protected:") and "secret" not in tid and "9050" not in tid and "127.0.0.1" not in tid
+    assert tid.startswith("protected:") and "secret" not in tid
+    assert_no_proxy_address(tid, "socks5h://127.0.0.1:9050")  # row 829: a digest may hold the digits 9050
     other = tw.transport_id(_settings(monkeypatch, fetch_mode="protected", http_proxy="socks5h://user:other@127.0.0.1:9050"))
     assert other != tid  # the credentials are part of the proxy the user approved
     assert tw.display_token(tid) != tw.display_token(other) and tid[10:] not in tw.display_token(tid)
@@ -450,7 +452,8 @@ def test_changing_the_proxy_holds_what_was_queued_through_the_old_one(monkeypatc
     assert launched == [] and m._entries[k].held_by == "proxy"
     row = next(d for d in m.list() if d["key"] == k)
     assert row["held_by"] == "proxy" and row["resume_transport"] == "proxy"
-    assert row["resume_token"] == tw.display_token() and "9150" not in json.dumps(row)
+    assert row["resume_token"] == tw.display_token()
+    assert_no_proxy_address(json.dumps(row), "socks5h://127.0.0.1:9150")  # row 829: never the digits inside the token
     assert m.resume_held() == 1 and launched == [k]  # the operator's click, under the proxy now set
 
 

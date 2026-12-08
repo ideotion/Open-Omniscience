@@ -19,6 +19,7 @@ import requests
 
 from src.safety import transport_watch as tw
 from tests._app_engine import app_sqlite_engine
+from tests.proxy_leak_helpers import assert_no_proxy_address
 
 _ROOT = Path(__file__).resolve().parents[1]
 _PROXY = "socks5h://127.0.0.1:9050"
@@ -326,7 +327,7 @@ def test_the_status_names_the_hold_and_the_transport_a_click_would_use(monkeypat
     assert block["held_by"] == "protected"
     assert block["resume_transport"] == "proxy"
     assert block["resume_token"] == tw.display_token()
-    assert _PROXY not in repr(block) and "9050" not in repr(block), "never the proxy address"
+    assert_no_proxy_address(repr(block), _PROXY)  # row 829: the URL, host:port, host and :port -- never digits inside the token
     assert _wiki_lane_reason("running", False, held=True) == "transport-held"
     from src.ingest import activate_kill_switch, clear_kill_switch
 

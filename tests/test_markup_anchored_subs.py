@@ -238,6 +238,16 @@ def test_search_anchored_returns_the_same_match_as_the_engine() -> None:
     assert seen > 500
 
 
+def _best_cpu_time(fn, arg, runs: int = 5) -> float:
+    """The least CPU time of ``runs`` calls of ``fn(arg)``: a pause or a busy neighbour only ever adds time."""
+    best = float("inf")
+    for _ in range(runs):
+        t0 = CPU_CLOCK()
+        fn(arg)
+        best = min(best, CPU_CLOCK() - t0)
+    return best
+
+
 @pytest.mark.parametrize(
     "unit",
     [
@@ -259,15 +269,18 @@ def test_the_cliff_is_gone_on_every_one_of_the_measured_shapes(unit) -> None:
     thread's own CPU clock, which a pause or a busy runner does not advance. Before this slice
     the worst of these ran 14.891 s -> 59.282 s for a 2x input; after, 0.0069 s ->
     0.0137 s.
+
+    Row 830: one timing of each size hit 12.8 on a slow macOS runner (a 50 000-character input took
+    about a millisecond, so one disturbed sample moved the ratio). Now the base is 100 000 characters
+    (about 3 ms here) and each size is the BEST of five runs: noise only ever adds time, so the
+    minimum is the cleanest sample of the cost. Linear stays near 4x (3.8-4.7 measured over 5 x 8
+    shapes on one machine); a quadratic cliff gives 16x, still above the bound of 12.
     """
-    small = unit * (50_000 // len(unit))
-    big = unit * (200_000 // len(unit))
-    t0 = CPU_CLOCK()
-    plain_from_wikitext(small)
-    t_small = max(CPU_CLOCK() - t0, 1e-4)
-    t0 = CPU_CLOCK()
-    plain_from_wikitext(big)
-    t_big = CPU_CLOCK() - t0
+    small = unit * (100_000 // len(unit))
+    big = unit * (400_000 // len(unit))
+    plain_from_wikitext(small)  # warm: the first call pays for imports and caches, not for the input
+    t_small = max(_best_cpu_time(plain_from_wikitext, small), 1e-4)
+    t_big = _best_cpu_time(plain_from_wikitext, big)
     ratio = t_big / t_small
     assert ratio < 12, f"{unit!r}: 4x the input cost {ratio:.1f}x the time"
 
