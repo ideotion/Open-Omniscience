@@ -52,7 +52,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from itertools import groupby, islice
 from pathlib import Path, PurePosixPath
-from typing import Any
+from typing import Any, NoReturn
 
 from src.backup.artifact import _LOG_FILES, _STATE_FILES, StagedArtifact, member_segment_is_safe
 from src.backup.fetch_history import resolve_trust_fetch_history
@@ -1378,7 +1378,7 @@ def prepare_staged_corpus(
     # gates above (a tampered artifact is refused as tampered, never as "close other programs")
     # and BEFORE the validation reads every page and the working corpus is copied: see
     # check_memory_once_staged for what that order cost on the field instances.
-    check_memory_once_staged(staged.corpus_path)
+    merge_rows = check_memory_once_staged(staged.corpus_path)
 
     _report_import_scale(staged.corpus_path)
 
@@ -1404,6 +1404,8 @@ def prepare_staged_corpus(
             f"artifact schema revision {original_rev!r} is unknown to this build "
             "(made by a NEWER app or a foreign fork) -- upgrade the app, then restore"
         )
+    # Row 822: the upgrade's own memory, before it runs (refused only when it cannot fit even with swap).
+    check_memory_for_staged_upgrade(staged.corpus_path, original_rev, merge_rows)
     try:
         with _sub("prepare_staged:upgrade"):
             upgrade_database_file(staged.corpus_path)  # no-op when already at head
@@ -1687,7 +1689,6 @@ def check_memory_for_encrypted_merge(
     guard's own rule). The sentence is fixed in shape, so the page reads it back into a keyed frame
     (``ooServerText``), the same way as the free-space refusals; the server's English stays the log
     line and the API's answer."""
-    from src.backup.folder_backup import human_bytes
     from src.database.maintenance import _available_mb_now
 
     avail = available_mb if available_mb is not None else _available_mb_now()
@@ -1700,7 +1701,18 @@ def check_memory_for_encrypted_merge(
             floor_mb = float(memguard.memory_guard.avail_floor_mb)
         except Exception:  # noqa: BLE001 - no guard, no floor: never a fabricated one
             floor_mb = 0.0
-    rows = incoming_rows or {}
+    need, need_scratch, grouping = _encrypted_merge_need(incoming_rows or {}, floor_mb)
+    have = avail * 1024 * 1024
+    if have < need_scratch:
+        _refuse_for_memory(need_scratch, have)
+    if have >= need + _INRAM_GROUPING_HEADROOM * grouping:
+        return "memory"
+    return "scratch"
+
+
+def _encrypted_merge_need(rows: dict[str, int], floor_mb: float) -> tuple[int, int, int]:
+    """(need on the in-RAM path, need on the scratch path, the largest grouping) of an encrypted merge, in bytes:
+    the figures :func:`check_memory_for_encrypted_merge` compares, without the comparison."""
     grouping = max(
         (int(rows.get(t, 0)) * per_row for t, per_row in _ENCRYPTED_REP_BYTES_PER_ROW.items()),
         default=0,
@@ -1710,16 +1722,18 @@ def check_memory_for_encrypted_merge(
     maps += 2 * int(rows.get(_ALTERNATES_COPY_BYTES, 0))
     need = _ENCRYPTED_TEMP_NEED_BYTES + maps + int(max(0.0, floor_mb) * 1024 * 1024)
     need_scratch = need if grouping == 0 else need + _SCRATCH_CACHE_KIB * 1024
-    have = avail * 1024 * 1024
-    if have < need_scratch:
-        raise MergeError(
-            "Not enough free memory to merge into an encrypted corpus: needs about "
-            f"{human_bytes(need_scratch)}, only {human_bytes(int(have))} available. "
-            "Close other programs and import again. Nothing was written to your corpus."
-        )
-    if have >= need + _INRAM_GROUPING_HEADROOM * grouping:
-        return "memory"
-    return "scratch"
+    return need, need_scratch, grouping
+
+
+def _refuse_for_memory(need: float, have: float) -> NoReturn:
+    """The one memory refusal of an encrypted import, whichever step asked (the page reads its shape back)."""
+    from src.backup.folder_backup import human_bytes
+
+    raise MergeError(
+        "Not enough free memory to merge into an encrypted corpus: needs about "
+        f"{human_bytes(int(need))}, only {human_bytes(int(have))} available. "
+        "Close other programs and import again. Nothing was written to your corpus."
+    )
 
 
 def check_memory_before_staging() -> None:
@@ -1787,7 +1801,7 @@ def _staged_group_rows_or_none(staged_corpus: Path | str) -> dict[str, int] | No
             con.close()
 
 
-def check_memory_once_staged(staged_corpus: Path | str) -> None:
+def check_memory_once_staged(staged_corpus: Path | str) -> dict[str, int] | None:
     """The memory refusal WITH the backup's own row counts, asked as soon as the staged file exists.
 
     :func:`check_memory_before_staging` can only ask for the part of the need that does not depend
@@ -1798,20 +1812,102 @@ def check_memory_once_staged(staged_corpus: Path | str) -> None:
     each, of which 0.3 to 1.8 h was that validation and up to 0.9 h the copy. The counts are
     cheap next to either, so they are taken here, before both. Best effort: a plain store is
     never gated, an unknown store state or an uncountable file gives no early verdict, and the
-    merge's own check still runs with the exact figure."""
+    merge's own check still runs with the exact figure. Returns the counts it asked with (None when it
+    did not ask), for :func:`check_memory_for_staged_upgrade`."""
     try:
         from src.backup.sqlite_backup import live_db_path
         from src.database.connect import is_encrypted_file
 
         encrypted = is_encrypted_file(live_db_path())
     except Exception:  # noqa: BLE001 - unknown is not a refusal (the memory guard's own rule)
-        return
+        return None
     if not encrypted:
-        return
+        return None
     rows = _staged_group_rows_or_none(staged_corpus)
     if rows is None:
-        return
+        return None
     check_memory_for_encrypted_merge(incoming_rows=rows)
+    return rows
+
+
+def _swap_free_mb() -> float | None:
+    """Free swap in MiB (``SwapFree``, then psutil off Linux); None when it cannot be read."""
+    got = _meminfo_mb("SwapFree").get("SwapFree")
+    if got is not None:
+        return float(got)
+    try:
+        import psutil
+
+        return float(psutil.swap_memory().free) / (1024 * 1024)
+    except Exception:  # noqa: BLE001 - psutil is an optional extra
+        return None
+
+
+def check_memory_for_staged_upgrade(
+    staged_corpus: Path | str, original_rev: str, merge_rows: dict[str, int] | None = None
+) -> None:
+    """Row 822: refuse BEFORE the staged schema upgrade when its largest index build cannot fit in memory even with
+    swap; let it run, with a warning in the log, when only swap makes it fit.
+
+    A keyed staged copy sorts every index build in RAM (``upgrade_memory``'s header says why and how it is sized),
+    so the need is the largest build the migrations STILL TO RUN on this file will sort, plus what the upgrade itself
+    loads, plus the memory guard's floor. The import's need is the larger of that and the merge's own
+    (:func:`check_memory_for_encrypted_merge`, from ``merge_rows`` when the corpus is encrypted): the two run one after
+    the other, so it is never their sum. It is compared with the memory available now PLUS free swap, because on the
+    field this step got through its peak in swap on a 1 to 3 GB machine; a refusal on RAM alone would have refused
+    imports that ran. The merge's own check that follows the upgrade still asks for RAM, as before.
+
+    The refusal is the existing memory refusal, raised from ``prepare_staged_corpus`` before the upgrade: nothing is
+    merged, the staged copy is left as it was staged and removed by the caller's cleanup like every refusal of that
+    step. A plain staged copy is never gated (its sorts spill to temp files, bounded by the page cache); an unreadable
+    memory figure, an unreadable swap figure or a file that cannot be estimated is never a refusal (the memory guard's
+    rule), and the upgrade then fails or not on its own as before."""
+    from src.backup.staged_key import is_keyed
+    from src.backup.upgrade_memory import UPGRADE_BASE_BYTES, estimate_file
+    from src.database.maintenance import _available_mb_now
+    from src.database.migrate import pending_revisions
+
+    try:
+        if not is_keyed(staged_corpus):
+            return
+        pending = pending_revisions(original_rev)
+        if not pending:
+            return
+        est = estimate_file(staged_corpus, pending)
+    except Exception:  # noqa: BLE001 - not estimable here: the upgrade runs as before
+        _LOG.warning("staged upgrade: memory need not estimated", exc_info=False)
+        return
+    if est.bytes == 0:
+        return
+    try:
+        from src.scheduler import memguard
+
+        floor_mb = float(memguard.memory_guard.avail_floor_mb)
+    except Exception:  # noqa: BLE001 - no guard, no floor: never a fabricated one
+        floor_mb = 0.0
+    upgrade_need = est.bytes + UPGRADE_BASE_BYTES + int(max(0.0, floor_mb) * 1024 * 1024)
+    merge_need = _encrypted_merge_need(merge_rows, floor_mb)[1] if merge_rows is not None else 0
+    need = max(upgrade_need, merge_need)
+    avail = _available_mb_now()
+    swap = _swap_free_mb()
+    mib = 1024 * 1024
+    _LOG.info(
+        "staged upgrade: memory need %d MiB (largest build %s: %d rows x %d B = %d MiB; merge %d MiB), "
+        "available %s MiB, swap free %s MiB, %d migrations to run",
+        need // mib, est.index, est.rows, est.per_row, est.bytes // mib, merge_need // mib,
+        None if avail is None else int(avail), None if swap is None else int(swap), len(pending),
+    )
+    if avail is None or swap is None:
+        return
+    have_ram = avail * mib
+    have_all = (avail + swap) * mib
+    if need > have_all:
+        _refuse_for_memory(need, have_all)
+    if need > have_ram:
+        _LOG.warning(
+            "staged upgrade: memory need %d MiB fits only with swap: available %d MiB, swap free %d MiB",
+            need // mib, int(avail), int(swap),
+        )
 
 
 #: Where a windowed insert's bound is spliced in. A caller that opts into
