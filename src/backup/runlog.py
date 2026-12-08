@@ -1541,9 +1541,9 @@ def mark_discarded(run_id: str | None, *, cause: str, reason: str) -> bool:
             "cause": str(cause)[:64],
             "reason": str(scrubbed_value(str(reason)))[:FAILURE_MSG_KEEP],  # scrubbed, THEN cut
         }
-        fd = os.open(p, os.O_WRONLY | os.O_APPEND)
-        with os.fdopen(fd, "a", encoding="utf-8") as fh:
-            fh.write(json.dumps(line, separators=(",", ":")) + "\n")
+        fd = os.open(p, os.O_WRONLY | os.O_APPEND | getattr(os, "O_BINARY", 0))  # no O_CREAT: an existing journal only
+        with os.fdopen(fd, "ab") as fh:
+            fh.write((json.dumps(line, separators=(",", ":")) + "\n").encode("utf-8"))
             fh.flush()
             with suppress(OSError):
                 os.fsync(fh.fileno())
