@@ -27,6 +27,7 @@ from collections.abc import Sequence
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
+from src.ingest import download_retry
 from src.ingest.download_rate import RateRegistry
 from src.ingest.segmented_download import (
     choose_mirror,
@@ -175,6 +176,11 @@ class DownloadEntry:
     # blank fields fall straight through to the proven single-stream path below.
     mirrors: list[str] = field(default_factory=list)
     expected_sha256: str = ""
+    # Row 821: a TRANSIENT failure (a dropped connection, a timeout, a 429 or 5xx) is tried again by itself. ``attempts`` counts
+    # the failed attempts in a row without a byte of progress; ``retry_at`` is when the next one is due (epoch seconds) while the
+    # status is "error", None when it will not retry by itself (a permanent failure, or the attempts are used up).
+    attempts: int = 0
+    retry_at: float | None = None
 
     def state_dict(self) -> dict:
         """What the state file holds: the fields, with only the coarse transport kind (R772(b); never the keyed identity)."""
@@ -187,6 +193,8 @@ class DownloadEntry:
         d.pop("queued_mode", None)  # R772(b): what the transport was is the server's business; the page gets held_by and a token
         d["paused_by"] = self.paused_by if self.status == "paused" else None
         d["held_by"] = self.held_by if self.status == "queued" else None
+        d["retry_at"] = self.retry_at if self.status == "error" else None
+        d["max_attempts"] = download_retry.MAX_ATTEMPTS
         d["percent"] = (
             round(100.0 * self.downloaded_bytes / self.total_bytes, 1) if self.total_bytes else 0.0
         )
@@ -219,6 +227,9 @@ class DumpDownloadManager:
         # the throttle too).
         self._sleep = time.sleep
         self._probe_interval_s = DUMP_PROBE_INTERVAL_S
+        # Row 821: the clock and the timer of the automatic retry, injected so a test drives the backoff without waiting it out.
+        self._clock = time.time
+        self._start_timer = _start_retry_timer
         # C11: injectable for tests; the real defaults route through the guarded
         # factory with per-segment/per-mirror isolation tokens (never used unless
         # an entry actually carries mirrors/expected_sha256 — see DownloadEntry).
@@ -282,6 +293,13 @@ class DumpDownloadManager:
             if e.status == "downloading":
                 e.status = "paused"
                 e.paused_by = "restart"
+            elif e.status == "error" and e.retry_at is not None:
+                # Row 821: the retry timer died with the process. Nothing is fetched at boot (zero-network boot); the entry reads
+                # as stopped by the restart, and "Resume all" (or its own Resume) continues it.
+                e.status = "paused"
+                e.paused_by = "restart"
+                e.error = None
+                e.retry_at = None
 
     def _save(self) -> None:
         # Serialized: the worker thread saves progress while the API thread
@@ -430,17 +448,38 @@ class DumpDownloadManager:
             self._save()
             return list(self._order)
 
-    def resume_held(self, mode: str | None = None) -> int:
+    def resume_held(self, mode: str | None = None, *, everything: bool = False) -> int:
         """R768's queue ruling: the operator's ONE click that resumes the whole queue, in order, under the transport now in force.
 
         Every queued entry is re-stamped with the mode of this click and its hold lifted; each then passes that mode's own rules as
         it starts (the protected transport, or a refusal by name). Under unreadable settings the pump holds them again, with that
-        reason. Returns how many were held."""
+        reason. Returns how many were held.
+
+        ``everything`` is row 821's "Resume all": the same click also puts every PAUSED or FAILED download back in the queue, ahead
+        of the ones that were waiting (they had started before them), in the order they were added, re-stamped with the same mode
+        (the button names it first, R772) and with their retry count cleared. Under airplane mode it leaves them as they are: the
+        route refuses then anyway, and the pump would only show them paused by airplane mode. Returns how many it resumed."""
+        from src.ingest import kill_switch_active
         from src.safety.transport_watch import queue_mode
 
         qmode = queue_mode() if mode is None else mode
         held = 0
+        offline = everything and kill_switch_active()
         with self._lock:
+            if everything and not offline:
+                back = [
+                    k for k, e in self._entries.items()
+                    if e.status in ("paused", "error") and k not in self._order
+                ]
+                for k in back:
+                    stuck = self._entries[k]
+                    stuck.status = "queued"
+                    stuck.error = None
+                    stuck.paused_by = None
+                    stuck.retry_at = None
+                    stuck.attempts = 0
+                    held += 1
+                self._order = back + [k for k in self._order if k not in back]
             for k in self._order:
                 e = self._entries.get(k)
                 if e is None or e.status != "queued":
@@ -473,9 +512,11 @@ class DumpDownloadManager:
             d["rate"] = self._rates.snapshot(
                 e.key, total_bytes=e.total_bytes or None, done_bytes=e.downloaded_bytes
             )
-            if d.get("held_by"):
-                # R772: the panel says, before the click, which transport "Resume the queue" would use now, and sends its token
-                # back with the click, so a transport that changed in between is refused rather than used
+            if d.get("retry_at") is not None:
+                d["retry_in_s"] = max(0, round(d["retry_at"] - self._clock()))
+            if d.get("held_by") or e.status in ("paused", "error"):
+                # R772: the panel says, before the click, which transport "Resume the queue" (or row 821's "Resume all") would use
+                # now, and sends its token back with the click, so a transport that changed in between is refused rather than used
                 if transport is None:
                     from src.safety.transport_watch import display_token, mode_now, resume_transport
 
@@ -686,6 +727,8 @@ class DumpDownloadManager:
 
         failure: Exception | None = None
         stopped = False
+        written = 0  # row 821: bytes this attempt wrote; any progress starts the retry count again
+        retry_at: float | None = None
         try:
             # A segmented multi-circuit fetch ONLY on a fresh start (no partial
             # file — segmented+resume semantics are out of scope) with a
@@ -695,6 +738,8 @@ class DumpDownloadManager:
                 and entry.expected_sha256
                 and self._download_segmented(entry, fetch_url, dest, resume)
             ):
+                entry.attempts = 0
+                entry.retry_at = None
                 return entry
 
             headers = {"Range": f"bytes={resume}-"} if resume else {}
@@ -740,11 +785,18 @@ class DumpDownloadManager:
                         continue
                     fh.write(chunk)
                     entry.downloaded_bytes += len(chunk)
+                    written += len(chunk)
                     # PERF-09: measured where the bytes actually land. A client
                     # dividing two polled counters would be measuring the task
                     # manager's own adaptive poll as much as the transfer.
                     rate.observe(entry.downloaded_bytes)
+            if entry.total_bytes and entry.downloaded_bytes < entry.total_bytes:
+                # Row 821: the body ended before the length the server announced. Never "done": a transient failure, continued by
+                # Range on the next attempt.
+                raise download_retry.IncompleteDownload("the body ended before its announced length")
             entry.status = "done"
+            entry.attempts = 0
+            entry.retry_at = None
             self._save()
         except Exception as exc:  # noqa: BLE001 - record, never crash the worker thread
             from src.safety.transport_watch import TransportStopped
@@ -788,8 +840,9 @@ class DumpDownloadManager:
                 stopped = True
             else:
                 entry.status = "error"
-                entry.error = type(exc).__name__
+                entry.error = download_retry.download_failure_label(exc)
                 failure = exc
+                retry_at = self._plan_retry(entry, exc, written)
         if failure is not None or stopped:
             # Saved and logged AFTER the handler, as osm_downloads does: a save that fails (a full disk is the likely reason a
             # download just failed) then raises with no exception to chain, and the thread's excepthook would otherwise print the
@@ -800,7 +853,41 @@ class DumpDownloadManager:
                 log_failure(_LOG, f"dump download state for {entry.key} could not be saved", save_exc, level=logging.WARNING)
         if failure is not None:
             log_failure(_LOG, f"dump download failed for {entry.key}", failure, level=logging.WARNING)
+            if retry_at is not None:
+                self._start_timer(max(0.0, retry_at - self._clock()), self._retry_due, entry.key, retry_at)
         return entry
+
+    def _plan_retry(self, entry: DownloadEntry, exc: BaseException, written: int) -> float | None:
+        """Row 821: when ``exc`` is transient and the attempts are not used up, the time the next attempt is due (set on the
+        entry); otherwise None, and the entry stays failed with its reason until the user resumes it."""
+        if written > 0:
+            entry.attempts = 0  # it was moving: a fresh run of attempts
+        entry.retry_at = None
+        if not download_retry.is_transient(exc) or entry.attempts >= download_retry.MAX_ATTEMPTS:
+            return None
+        entry.attempts += 1
+        entry.retry_at = self._clock() + download_retry.backoff_delay(entry.attempts, download_retry.retry_after_s(exc))
+        return entry.retry_at
+
+    def _retry_due(self, key: str, at: float) -> bool:
+        """Row 821: the retry timer fired. The entry goes back to the HEAD of the queue (it was running before the ones waiting)
+        with the transport it was approved under, and the pump decides as for any queued entry: under airplane mode it is shown
+        paused by airplane mode, under another transport it is HELD with the reason (R768/R772), at capacity it waits its turn.
+        Nothing happens when the entry changed since (resumed, paused, deleted, or a newer retry planned). Returns True when
+        it re-queued the entry."""
+        with self._lock:
+            e = self._entries.get(key)
+            if e is None or e.status != "error" or e.retry_at != at:
+                return False
+            e.status = "queued"
+            e.retry_at = None
+            e.held_by = None
+            if key in self._order:
+                self._order.remove(key)
+            self._order.insert(0, key)
+            self._save()
+        self._pump()
+        return True
 
     def start(
         self,
@@ -846,6 +933,8 @@ class DumpDownloadManager:
                 entry.error = None
                 entry.paused_by = "airplane"
                 entry.held_by = None
+                entry.retry_at = None  # row 821: the user's click replaces a planned retry
+                entry.attempts = 0
                 if fresh:
                     entry.queued_mode = amode  # R772(b): a first click approves the transport now in force, as on any path
                 self._save()
@@ -857,6 +946,8 @@ class DumpDownloadManager:
             if entry.held_by is not None and entry.status in ("queued", "paused"):
                 self._requeue_held(entry, entry.held_by)  # held between the check above and this lock
                 return entry.to_dict()
+            entry.retry_at = None  # row 821: the user's click replaces a planned retry, and starts a fresh run of attempts
+            entry.attempts = 0
             if not fresh and entry.status in ("queued", "paused", "error"):
                 # R772(b): an entry approved earlier (queued, paused, failed, or queued before a restart) under another transport
                 # than the one in force -- or one whose transport cannot be confirmed -- is HELD, named, never started on this one.
@@ -900,6 +991,13 @@ class DumpDownloadManager:
     def pause(self, key: str) -> bool:
         with self._lock:
             e = self._entries.get(key)
+            if e is not None and e.status == "error" and e.retry_at is not None:
+                # Row 821: Pause on a download waiting to retry stops the retry; it stays paused by the operator.
+                e.status = "paused"
+                e.paused_by = "operator"
+                e.retry_at = None
+                self._save()
+                return True
             if e is not None and e.status == "queued":
                 if key in self._order:
                     self._order.remove(key)
@@ -939,6 +1037,22 @@ class DumpDownloadManager:
             Path(entry.dest).unlink(missing_ok=True)
         self._save()
         return True
+
+
+def _start_retry_timer(delay_s: float, fn, *args) -> None:
+    """Row 821: run ``fn(*args)`` once after ``delay_s`` on a daemon timer thread (it dies with the process; ``_load`` then shows
+    the entry paused by the restart)."""
+
+    def _fire() -> None:
+        try:
+            fn(*args)
+        except Exception as exc:  # noqa: BLE001 - a retry that cannot be queued leaves the entry failed, never a dead thread's trace
+            log_failure(_LOG, "a download retry could not be queued", exc, level=logging.WARNING)
+
+    t = threading.Timer(delay_s, _fire)
+    t.daemon = True
+    t.name = "oo-dump-retry"
+    t.start()
 
 
 def _default_get(url: str, headers: dict):

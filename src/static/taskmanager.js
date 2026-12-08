@@ -274,8 +274,26 @@
       line = tf("{prefix}: {text}", { prefix: "\u0001", text: "\u0002" })
         .replace("\u0001", function () { return t("Failed"); })
         .replace("\u0002", function () { return String(j.error); });
+      // Row 821: a transient failure retries by itself; say when, and which attempt.
+      if (j.retry_in_s != null) line += " · " + retryLine(j);
     }
     return line ? '<div class="muted" style="font-size:11px">' + esc(line) + "</div>" : "";
+  }
+
+  // Row 821: the automatic retry's line, as app-core.js's _retryLine (whole minutes, at least 1).
+  function retryLine(j) {
+    return tf("Retrying in {n} min (attempt {k} of {max})",
+      { n: Math.max(1, Math.ceil((Number(j.retry_in_s) || 0) / 60)), k: j.attempts || 1, max: j.max_attempts || "" });
+  }
+
+  // Row 821: ONE "Resume all" over every paused, failed or held download; it names the transport first, as the queue's (R772).
+  function resumeAllHtml(jobs) {
+    var r = jobs.filter(function (j) { return isDl(j.kind) && (j.state === "paused" || j.state === "failed" || j.held_by) && j.resume_token; })[0];
+    if (!r) return "";
+    var label = r.resume_transport === "proxy" ? t("Resume all through your proxy")
+      : r.resume_transport === "direct" ? t("Resume all over the direct connection") : t("Resume all");
+    return '<div style="padding:2px 0 6px"><button class="tbtn" data-tm="resume-all" data-token="' + esc(r.resume_token || "") + '" title="' +
+      esc(t("Resume every paused, failed or held download, in queue order, through the transport now in force.")) + '">' + esc(label) + "</button></div>";
   }
 
   function jobRow(j, queuedKeysByKind) {
@@ -301,7 +319,7 @@
     var acts = [];
     if (j.id === "collect:current")
       acts.push('<button class="tbtn danger" title="' + esc(t("Stopping collection engages the network kill switch — the app goes offline.")) + '" data-tm="cancel" data-id="' + esc(j.id) + '">' + esc(t("Stop")) + "</button>");
-    if (isDl(j.kind) && j.state === "running")
+    if (isDl(j.kind) && (j.state === "running" || (j.state === "failed" && j.retry_in_s != null)))  // row 821: Pause stops a retry
       acts.push('<button class="tbtn" data-tm="cancel" data-id="' + esc(j.id) + '">' + esc(t("Pause")) + "</button>");
     if (isDl(j.kind) && j.state === "queued") {
       var k = dlKey(j), keys = queuedKeysByKind[j.kind] || [], idx = keys.indexOf(k);
@@ -352,7 +370,7 @@
     // The collect job carries the honest pass phase in its label already (backend).
     var byGroup = {};
     jobs.forEach(function (j) { (byGroup[groupOf(j.kind)] = byGroup[groupOf(j.kind)] || []).push(j); });
-    var html = "";
+    var html = resumeAllHtml(jobs);
     GROUPS.forEach(function (g) {
       var rows = byGroup[g.id];
       if (!rows || !rows.length) return;
@@ -777,6 +795,15 @@
       try { await api("/api/jobs/queue/resume", { method: "POST", body: JSON.stringify({ transport: token }) }); toast(t("Resumed.")); }
       catch (e) { toast(t(e.message), "err"); }
     },
+    // Row 821's "Resume all": the queue's resume over every paused and failed download too; offline it is handed over to the
+    // app as "/?resume=all:<token>", where the consent popup asks first.
+    resumeAll: async function (token) {
+      var online = null;
+      try { online = (await api("/api/system/network")).online === true; } catch (e) { online = null; }
+      if (online !== true) { location.href = "/?resume=" + encodeURIComponent("all:" + token); return; }
+      try { await api("/api/jobs/queue/resume", { method: "POST", body: JSON.stringify({ transport: token, all: true }) }); toast(t("Resumed.")); }
+      catch (e) { toast(t(e.message), "err"); }
+    },
     // The storage guard's "Resume anyway" (R112): the operator's OVERRIDE. The server grants it
     // within its bounds or refuses with a sentence frame, which is shown with the sizes through
     // this page's formatter (see app-core.js storageGuardResume).
@@ -828,6 +855,7 @@
     if (act === "cancel") window.TM.cancel(id);
     else if (act === "resume") window.TM.resume(id, b.getAttribute("data-local") === "1");
     else if (act === "resume-queue") window.TM.resumeQueue(b.getAttribute("data-token") || "");
+    else if (act === "resume-all") window.TM.resumeAll(b.getAttribute("data-token") || "");
     else if (act === "storage-resume") window.TM.storageResume();
     else if (act === "memory-resume") window.TM.memoryResume();
     else if (act === "move") window.TM.move(b.getAttribute("data-key"), Number(b.getAttribute("data-dir")), b.getAttribute("data-kind"));

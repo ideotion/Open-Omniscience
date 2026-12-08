@@ -3134,13 +3134,19 @@
         return ` <span class="pill warn" title="${esc(tr(long))}">${esc(tr(short))}</span>`;
       };
       if (!d.downloads.length) { t.innerHTML = `<tr><td class="muted">No offline downloads.</td></tr>`; return; }
-      t.innerHTML = "<tr><th>Edition</th><th>Progress</th><th>Status</th><th><span class='sr-only'>Actions</span></th></tr>" +
+      // Row 821: ONE "Resume all" over every paused, failed or held download (the transport named first, R772), and the
+      // automatic retry's "Retrying in {n} min (attempt {k} of {max})" beside a transient failure.
+      const stuck = d.downloads.filter(e => e.status === "paused" || e.status === "error" || held(e));
+      const allBtn = stuck.length ? _resumeAllButton(tr, stuck) : "";
+      const retry = (e) => (e.status === "error" && e.retry_in_s != null) ? ` <span class="muted">${esc(_retryLine(tr, e))}</span>` : "";
+      t.innerHTML = (allBtn ? `<tr><td colspan="4">${allBtn}</td></tr>` : "") +
+        "<tr><th>Edition</th><th>Progress</th><th>Status</th><th><span class='sr-only'>Actions</span></th></tr>" +
         d.downloads.map(e => `<tr>
           <td><strong>${esc(e.wiki)}</strong> <span class="muted">${esc(e.kind)}</span></td>
           <td>${humanBytes(e.downloaded_bytes)}${e.total_bytes?` / ${humanBytes(e.total_bytes)} (${e.percent}%)`:""}</td>
-          <td><span class="pill ${e.status==='done'?'ok':e.status==='error'?'err':e.status==='downloading'?'':'warn'}">${esc(e.status)}</span>${held(e)}${e.error?` <span class="muted">${esc(e.error)}</span>`:""}</td>
+          <td><span class="pill ${e.status==='done'?'ok':e.status==='error'?'err':e.status==='downloading'?'':'warn'}">${esc(e.status)}</span>${held(e)}${e.error?` <span class="muted">${esc(e.error)}</span>`:""}${retry(e)}</td>
           <td style="white-space:nowrap">
-            ${e.status==='downloading'?`<button class="tiny secondary" data-on-click="pauseDump(${esc(JSON.stringify(e.key))})">Pause</button>`:
+            ${(e.status==='downloading' || (e.status==='error' && e.retry_in_s != null))?`<button class="tiny secondary" data-on-click="pauseDump(${esc(JSON.stringify(e.key))})">Pause</button>`:
               held(e)?`<button class="tiny secondary" title="${esc(tr("Resume every held download, in queue order, through the transport now in force."))}" data-on-click="jobResumeQueue(${esc(JSON.stringify(e.resume_token || ""))})">${esc(_resumeQueueLabel(tr, e.resume_transport))}</button>`:
               (e.status!=='done'?`<button class="tiny secondary" data-on-click="startDump(${esc(JSON.stringify(e.wiki))})">Resume</button>`:"")}
             <button class="tiny danger" data-on-click="deleteDump(${esc(JSON.stringify(e.key))})">Delete</button>

@@ -3179,6 +3179,8 @@
         // The reader's own separator (ooLabelText): a welded ": " printed "失败： HTTP 503"
         // in Chinese, a Latin space after a full-width colon (2026-09-27 re-walk O-5).
         line = ooLabelText(t("Failed"), j.error);
+        // Row 821: a transient failure retries by itself; say when, and which attempt.
+        if (j.retry_in_s != null) line += " · " + _retryLine(t, j);
       }
       return line ? `<div class="muted" style="font-size:11px">${esc(line)}</div>` : "";
     }
@@ -3261,6 +3263,8 @@
         if (String(j.id).startsWith("task:") && Array.isArray(j.actions) && j.actions.includes("stop"))
           acts.push(`<button class="tiny secondary" data-on-click="jobCancel(${esc(JSON.stringify(j.id))})">${esc(t("Stop"))}</button>`);
         if (_isDownloadKind(j.kind) && j.state === "running") acts.push(`<button class="tiny secondary" data-on-click="jobCancel(${esc(JSON.stringify(j.id))})">${esc(t("Pause"))}</button>`);
+        // Row 821: Pause on a download waiting to retry stops the automatic retry.
+        if (_isDownloadKind(j.kind) && j.state === "failed" && j.retry_in_s != null) acts.push(`<button class="tiny secondary" data-on-click="jobCancel(${esc(JSON.stringify(j.id))})">${esc(t("Pause"))}</button>`);
         if (_isDownloadKind(j.kind) && j.state === "queued") {
           const k = _dlKey(j), keys = queuedKeysByKind[j.kind] || [], idx = keys.indexOf(k);
           if (idx > 0) acts.push(`<button class="tiny secondary" data-on-click="jobMove(${esc(JSON.stringify(k))}, -1, ${esc(JSON.stringify(j.kind))})" title="${esc(t("Move earlier in the queue"))}">\u2191</button>`);
@@ -3331,7 +3335,11 @@
       // dumps, the in-flight fetch, the idle loop, paused/failed downloads).
       const active = jobs.filter(j => j.state !== "queued");
       if (elA) {
-        elA.innerHTML = `<div class="vsect">${esc(t("Active"))}</div>` + (active.length
+        // Row 821: ONE "Resume all" over every paused, failed or held download (the transport named first, R772).
+        const stuck = jobs.filter(j => _isDownloadKind(j.kind) && (j.state === "paused" || j.state === "failed" || j.held_by));
+        const allBtn = _resumeAllButton(t, stuck);
+        const all = allBtn ? `<div style="padding:2px 0 6px">${allBtn}</div>` : "";
+        elA.innerHTML = `<div class="vsect">${esc(t("Active"))}</div>` + all + (active.length
           ? active.map(j => _jobRow(j, queuedKeysByKind, t)).join("")
           : `<div class="muted" style="font-size:12px;padding:2px 0 6px">${esc(t("Nothing running right now — active tasks (a collection pass, downloads, the fetch on the wire) appear here."))}</div>`);
       }
@@ -3411,6 +3419,37 @@
         toast(r.detail ? t(r.detail) : t("Resumed."));
         _renderJobs();
       } catch (e) { toast(ooServerText(e.message), "err"); }
+    }
+    // Row 821: "Retrying in {n} min (attempt {k} of {max})" for a download waiting to retry by itself (whole minutes, at least 1).
+    function _retryLine(t, j) {
+      const tf = (window.OOI18N && OOI18N.tf) ? OOI18N.tf
+        : ((f, v) => String(f).replace(/\{(\w+)\}/g, (m, k) => (v && v[k] != null) ? String(v[k]) : m));
+      return tf("Retrying in {n} min (attempt {k} of {max})",
+        {n: Math.max(1, Math.ceil((Number(j.retry_in_s) || 0) / 60)), k: j.attempts || 1, max: j.max_attempts || ""});
+    }
+    // Row 821: "Resume all" names the transport BEFORE the click, as the queue's button does (R772).
+    function _resumeAllLabel(t, transport) {
+      if (transport === "proxy") return t("Resume all through your proxy");
+      if (transport === "direct") return t("Resume all over the direct connection");
+      return t("Resume all");
+    }
+    // Row 821: the button, when any download is paused, failed or held; ``rows`` carry resume_transport and resume_token.
+    function _resumeAllButton(t, rows) {
+      const r = (rows || []).find(x => x.resume_token);
+      if (!r) return "";
+      return `<button class="tiny secondary" title="${esc(t("Resume every paused, failed or held download, in queue order, through the transport now in force."))}" data-on-click="jobResumeAll(${esc(JSON.stringify(r.resume_token || ""))})">${esc(_resumeAllLabel(t, r.resume_transport))}</button>`;
+    }
+    // Row 821: "Resume all" -- the queue's ONE resume (R768) over every paused and failed download too. It re-opens fetches, so
+    // the ONE consent popup comes first (invariant #14); the server refuses the click if the transport changed since (R772).
+    async function jobResumeAll(token) {
+      const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((x) => x);
+      if (typeof ensureOnline !== "function" || !await ensureOnline(t("Resume all"))) return;
+      try {
+        await api("/api/jobs/queue/resume", {method: "POST", body: JSON.stringify({transport: String(token || ""), all: true})});
+        toast(t("Resumed."));
+        _renderJobs();
+        if (typeof loadWikiDumps === "function" && document.getElementById("dump-table")) loadWikiDumps();
+      } catch (e) { toast(t(e.message), "err"); _renderJobs(); }
     }
     // R772: the queue's resume button says, BEFORE the click, which transport it resumes over (the server's reading).
     function _resumeQueueLabel(t, transport) {

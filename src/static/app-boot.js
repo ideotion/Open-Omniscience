@@ -910,6 +910,12 @@
           Promise.resolve(window.OOI18N && OOI18N.ready).then(() => jobResumeQueue(token), () => jobResumeQueue(token));
           return;
         }
+        // Row 821's "Resume all" (the queue's resume over paused and failed downloads too), handed over the same way.
+        if (/^all:[0-9a-f]{0,16}$/.test(id) && typeof jobResumeAll === "function") {
+          const token = id.slice(4);
+          Promise.resolve(window.OOI18N && OOI18N.ready).then(() => jobResumeAll(token), () => jobResumeAll(token));
+          return;
+        }
         if (!/^(dump|osm):./.test(id) || typeof jobResume !== "function") return;
         Promise.resolve(window.OOI18N && OOI18N.ready).then(() => jobResume(id), () => jobResume(id));
       } catch (e) { /* a malformed deep link must never break boot */ }
