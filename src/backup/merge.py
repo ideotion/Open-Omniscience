@@ -1557,9 +1557,54 @@ def prepare_staged_corpus(
             f"artifact schema revision {original_rev!r} is unknown to this build "
             "(made by a NEWER app or a foreign fork) -- upgrade the app, then restore"
         )
-    with _sub("prepare_staged:upgrade"):
-        upgrade_database_file(staged.corpus_path)  # no-op when already at head
+    try:
+        with _sub("prepare_staged:upgrade"):
+            upgrade_database_file(staged.corpus_path)  # no-op when already at head
+    finally:
+        _release_after_staged_upgrade()
     return original_rev
+
+
+def _release_after_staged_upgrade() -> None:
+    """Return freed heap to the OS after the staged upgrade, and log memory before and after (row 820, fix-list item 20).
+
+    ``upgrade_database_file`` runs the migration chain on its own connection and closes it when it returns, so no
+    SQLite connection or cache is kept across the merge. What may stay is the C allocator's: freed memory of the
+    migrations (index builds sort every key in RAM; the keyed staged copy keeps ``temp_store`` MEMORY on purpose, a
+    temp FILE would hold the sorted rows in the clear, see ``article_indexes``). On small machines the field saw about
+    2.5 GB still resident when the merge's memory check ran, and the import was refused. This release MAY help that
+    failure; it is unproven at field scale. Measured on synthetic keyed stores, the upgrade in a worker thread as
+    imports run it: a 1.5 GB store (2.5 M links and mentions) 49 MiB before, 279 peak, then 191 or 108 on return in
+    two identical runs (what glibc keeps varies), 94 after this release; a smaller one (600 k links and mentions) 73
+    before, 151 peak, 105 on return, 97 after (glibc had already returned most of it). Item 20 stays open until a field
+    log shows what this release does there: the log line gives RSS, available memory and swap before and after, numbers
+    only.
+
+    The same sequence as the memory guard's release (``scheduler.release``): ``gc.collect`` is skipped while this
+    process has pages in swap or swap cannot be read (a heap walk would fault them back in), then ``malloc_trim``.
+    Limits: the PEAK during the upgrade is not bounded by this; ``malloc_trim`` is glibc only. Runs after a failed
+    upgrade too. Best-effort, never raises."""
+    try:
+        from src.monitoring.swap import process_swapping, swap_readings
+        from src.scheduler.hygiene import _malloc_trim, _rss_mb
+        from src.scheduler.release import _collect_garbage
+
+        def reading() -> tuple:
+            sw = swap_readings()
+            return _rss_mb(), _available_ram_mb(), sw.get("swap_used_mb"), sw.get("proc_swap_mb")
+
+        before = reading()
+        gc_rec = _collect_garbage(process_swapping())
+        trimmed = _malloc_trim()
+        after = reading()
+        _LOG.info(
+            "staged upgrade: memory release: rss %s -> %s MiB, available %s -> %s MiB, swap used %s -> %s MiB, "
+            "process swap %s -> %s MiB, gc %s, trim %s",
+            before[0], after[0], before[1], after[1], before[2], after[2], before[3], after[3],
+            "skipped" if "skipped" in gc_rec else "ran", trimmed,
+        )
+    except Exception:  # noqa: BLE001 - a release is an optimisation; it must never fail the import
+        _LOG.debug("staged upgrade: memory release skipped", exc_info=False)
 
 
 # --------------------------------------------------------------------------- #
