@@ -5,6 +5,22 @@ Each entry: date, commit, scope, headline findings, and a pointer to the full lo
 
 ---
 
+## 2026-12-07 · Transversal audit edition 11 — follow-up fixes E1–E4 (fixes; entry added 2026-12-08)
+
+- **Base commit:** branch cut from `main` at `2caf582c5` (the #2617 merge); merged as PR #2618
+  (`562ef3476`, 2026-12-07). **Status: fixes for the edition 11 findings E1–E4; E5 left to the
+  maintainer** (the 2026-12-08 backfill below is the decision on E5).
+- **Scope:** the four doc findings of
+  [`docs/audit/17_TRANSVERSAL_AUDIT_2026-12-05.md`](docs/audit/17_TRANSVERSAL_AUDIT_2026-12-05.md):
+  `docs/ETHICS.md` + the eleven `docs/i18n/*/ETHICS.md`, `docs/QUICKSTART.md` + its eleven
+  translations, `docs/HISTORY.md`'s TOC.
+- **What changed (from the PR's shipped row):** the ETHICS licence paragraph says alpha, not
+  pre-alpha, in en and all eleven locales (the audit had missed eight transliterated ones); the ETHICS
+  banner's re-check date 2026-10-08 → 2026-10-26 (the v0.5.0 bump); QUICKSTART gives the v0.5.0 tag
+  date 2026-11-02 (version set 2026-10-26) in en + eleven locales; the four HISTORY TOC anchors now
+  use triple hyphens (12 of 12 resolve).
+- **Record:** `docs/ledger/shipped.d/2026-12-07-docs-audit-edition-11-fixes-e1-e4.csv`.
+
 ## 2026-12-05 · Adversarial audit — edition 19: import, scraping and safety (report-only)
 
 - **Base commit:** `main` at `940a9896` (read via the GitHub API; no local checkout — the audit
@@ -74,6 +90,253 @@ Each entry: date, commit, scope, headline findings, and a pointer to the full lo
   a verbatim-English block in the French CONTRIBUTING; this session's measurement
   limits) and twelve verified-coherent areas.
 - **Full log:** [`docs/audit/17_TRANSVERSAL_AUDIT_2026-12-05.md`](docs/audit/17_TRANSVERSAL_AUDIT_2026-12-05.md).
+
+---
+
+> **Backfilled on 2026-12-08** (the maintainer's decision on transversal audit edition 11,
+> finding E5: the trail had not been appended since 2026-09-24 while audit runs continued).
+> The entries from here down to the end-of-backfill line cover 2026-09-25 to 2026-11-23 and were
+> written afterwards from the repo's own records [CODE-READ]: each run's file under `docs/audit/`
+> (or `docs/product/`), the git history of the commit that added it and the PR merge that brought it
+> to `main`, the `docs/ledger/shipped.d/` rows, `docs/ledger/RULINGS_INDEX.md`,
+> `docs/process/DOCKET.md` and the release gates. Nothing was re-run. A field the records do not
+> carry says "not recorded". Included: every dated run record under `docs/audit/` (walks,
+> click-throughs, sweeps, reviews), the schema-freeze audit and the row I sweep report filed under `docs/product/`, and three
+> audit runs that the gates, rulings and docket record but whose reports are not in the repo. Not
+> entered: the 2026-10-28 test-hygiene sweeps named "audit" in their shipped rows (fault-reach,
+> zero-iteration); they are test fixes with their own ledger rows, not audit reports.
+
+## 2026-11-23 · "Audit 17" — report-only audit in PR #2318 (run date not recorded; dated by its first shipped fixes)
+
+- **Base commit:** not recorded. **Status: report-only** (the docket calls PR #2318 "Audit 17,
+  report-only"; it has no merge on `main`, so the report is not in the repo). Not the same document as
+  `docs/audit/17_TRANSVERSAL_AUDIT_2026-12-05.md` (transversal edition 11); only the number is shared.
+- **Scope:** not recorded beyond its finding ids: SEC-1, SEC-2, SEC-4, QUAL-1, PERF-1, PERF-3, PERF-4,
+  FUNC-1, TRANS-3.
+- **Disposition (docket rows 366, 372–376, 383):** findings in backup/encryption/restore went to one
+  lane (row 366), the rest were hand-verified on `main` by another (row 372). Fixes: SEC-1 dependency
+  advisories (row 373, PRs #2332 and #2336, 2026-11-23); QUAL-1 ruff ratchet, PERF-4 omni docstring and
+  SEC-2 `sysctl` by full path (rows 374–375, PR #2338, 2026-11-23); SEC-4 innerHTML escape ratchet (row
+  376, PR #2352, 2026-11-24); FUNC-1/PERF-1 re-index drain held during a committing import (row 383, PR
+  #2411, 2026-11-25). PERF-3 and TRANS-3 got no row (scale measurements, not file:line defects).
+- **Full log:** not in the repo (PR #2318).
+
+## 2026-11-21 · Map marker hovers reach touch readers (row 268) — Chromium walk
+
+- **Base commit:** not recorded. **Status: walk record with the fix in the same PR** (PR #2230).
+- **Scope:** every marker `src/static/app-map.js` draws carries its hover in a `title` attribute, not an
+  SVG `<title>` child, so the shared bubble opens on hover, focus and touch long-press; the walk covers
+  the page and address markers, the others are covered by a node test only.
+- **Full log:** [`docs/audit/map-marker-titles-r268-2026-11-21/README.md`](docs/audit/map-marker-titles-r268-2026-11-21/README.md).
+
+## 2026-11-21 · Every map states its OpenStreetMap date; contested borders render contested (row 259) — Chromium walk
+
+- **Base commit:** not recorded ("against the branch's own build"). **Status: audit with fixes in the
+  same PR** (PR #2222).
+- **Scope:** the 0.6 gate's two map exit items, over the one renderer `ooMap`.
+- **Headline findings:** two of `ooMap`'s OSM sources drew undated (the OSM lane's object and cluster
+  views; the downloaded-region preview, whose legend still said Natural Earth); both now state the
+  extract's date or say it is not stated.
+- **Full log:** [`docs/audit/map-vintage-r259-2026-11-21/README.md`](docs/audit/map-vintage-r259-2026-11-21/README.md).
+
+## 2026-11-20 · Accessibility sweep at three widths (0.9 row D, S4, row 222) — report only
+
+- **Base commit:** `main` at `91780c9eb`. **Status: report-only; no code changed** (PR #2192).
+- **Scope:** axe-core 4.14.0 in sandbox Chromium on seeded state C, 1440/768/390 px, all themes for
+  the colour rules; not the maintainer's click-through (Q1128).
+- **Headline findings:** 259 runs, none failed; 11 finding rows from 8 distinct axe rules, nothing
+  waived; each becomes its own fix row.
+- **Full log:** [`docs/audit/a11y-sweep-2026-11-20/README.md`](docs/audit/a11y-sweep-2026-11-20/README.md).
+
+## 2026-11-20 · Security review for 0.9 (gate row E, row 221) — report only
+
+- **Base commit:** `main` at `91780c9eb`. **Status: report-only; changes no code** (PR #2191).
+- **Scope:** Tor-exit-resolve (I3), `oo-netcut` and Stem (I4), the self-update check (Q1136), the
+  per-release no-telemetry re-check, and the SSRF and airplane guards against every host added since 0.3.
+- **Headline findings:** four proposed rows (P1 self-update tags only, P2 disclose the topic-discovery
+  result sites, P3 the vLLM port probe stops at the loopback refusal, P4 refuse the AI install in
+  protected mode); row E stays OPEN.
+- **Full log:** [`docs/audit/SECURITY_REVIEW_0.9.md`](docs/audit/SECURITY_REVIEW_0.9.md).
+
+## 2026-11-20 · Schema-freeze audit: the judgement (0.8 row B)
+
+- **Base commit:** facts read at `d8d5d6a06` by `scripts/schema_audit.py`. **Status: judgement, ruled
+  R755; no schema change comes with it** (PR #2183).
+- **Scope:** which migration the freeze starts after and which pending column or table is declared
+  additive (choices F1–F8).
+- **Full log:** [`docs/product/SCHEMA_FREEZE_AUDIT.md`](docs/product/SCHEMA_FREEZE_AUDIT.md) (facts in
+  `docs/product/SCHEMA_FREEZE_INVENTORY.md`).
+
+## 2026-11-20 · 0.6 row A click-through — climate, elections (S06-04 §4, Q1128 = a)
+
+- **Base commit:** not recorded ("a fresh `main` checkout"). **Status: walk record with four fixes in
+  the same PR** (PR #2177).
+- **Scope:** Chromium walk in en, ar, hi, es, airplane mode throughout (every request to 127.0.0.1).
+- **Headline findings:** the elections loader dropped the keys the projected tier needs; every ONI fetch
+  reported a parser refusal for the documented header line; two English strings in translated surfaces.
+- **Full log:** [`docs/audit/row-a-climate-elections-clickthrough-2026-11-20/README.md`](docs/audit/row-a-climate-elections-clickthrough-2026-11-20/README.md).
+
+## 2026-11-13 · Audit recheck, two lanes (one states it rechecked every never-verified 0.5.0 audit item)
+
+- **Base commit:** `main` at `ca1ab824` for one lane's recheck (its shipped row); not recorded for the
+  other. **Status: fixes** — PR #1949 (linear HTML strips, `oo.env` written whole, safe bulletin links)
+  and PR #2003 (items P3, P5, P11, P13, P16: restore inflation bound, atomic folder manifest, custody
+  verify names its signer, R681); both merged 2026-11-14.
+- **Full log:** not in the repo (the shipped row names a lane table outside it);
+  the two shipped rows dated 2026-11-13 in `docs/ledger/shipped.d/` carry the detail.
+
+## 2026-10-26 · The 0.5.0 close-out audit (gate 0.5 item 18, R189)
+
+- **Base commit:** `eea913e7a`. **Status: fixes routed, not one PR** — a clear defect fixed under R185
+  as each lane's next PR with «audit 0.5.0» in the PR body (R212); a design change written as a proposal.
+- **Scope:** a workflow of 20 agents for quality, performance and vulnerability.
+- **Headline findings:** 38 findings, 14 confirmed (3 high, 4 medium, 7 low), 0 refuted, 24 unverified
+  and triaged (the recheck's verdicts folded the same day, R266); items 30–34 and 36 entered the 0.5 gate
+  as 0.5.1 items (R213, R215).
+- **Full log:** not in the repo (the gate names a project folder, `audit-0.5.0/`); see
+  `docs/product/RELEASE_0.5_GATE.md` §1d item 18.
+
+## 2026-10-15 · Row B1: the country form as a fact about the store — generated evidence (R136)
+
+- **Base commit:** not recorded. **Status: evidence for the migration PR** (PR #1402).
+- **Full log:** [`docs/audit/country-migration-generated-2026-10-15/report.json`](docs/audit/country-migration-generated-2026-10-15/report.json)
+  (no README; scope from the commit subject).
+
+## 2026-10-15 · Row D with real OpenStreetMap bytes, in the sandbox (0.5 row D, S05-04)
+
+- **Base commit:** not recorded. **Status: measurements with fixes in the same PR** (PR #1398); stands
+  in for part of the operator's reference run, not for the run.
+- **Headline findings:** small real extracts settled at 6.0× and 7.5× their bytes; the preflight now
+  carries an extrapolated worst-case disk figure and a warning; the search-index build reads a page at a
+  time; notable-first search.
+- **Full log:** [`docs/audit/osm-real-extract-2026-10-15/README.md`](docs/audit/osm-real-extract-2026-10-15/README.md).
+
+## 2026-10-15 · Analytics 4–5 look on rows the app's own walk code wrote (R133)
+
+- **Base commit:** not recorded. **Status: walk record** (PR #1396); does not close row F's «render
+  from real rows» clause (stand-in rows only).
+- **Headline findings:** 80 runs, 2,325 checks, 0 FAIL, 0 requests off the loopback origin.
+- **Full log:** [`docs/audit/analytics45-generated-look-2026-10-15/README.md`](docs/audit/analytics45-generated-look-2026-10-15/README.md).
+
+## 2026-10-12 · The Chromium look at analytics 4 and 5 (row F)
+
+- **Base commit:** `main` at `6c858f353` plus the CSS rules the walk found. **Status: walk record with
+  a 390 px column fix** (PR #1340); does not close row F's «real rows» clause.
+- **Headline findings:** 80 runs, 2,245 checks, 0 FAIL; the four mutation checks all caught.
+- **Full log:** [`docs/audit/analytics45-look-2026-10-12/README.md`](docs/audit/analytics45-look-2026-10-12/README.md).
+
+## 2026-10-06 · Row I closing sweep — CSP, every drop-down, three widths, every theme (gate row I, S05-09)
+
+- **Base commit:** not recorded as one commit; the report names the commits each measurement ran at
+  (the second sweep ran `scripts/csp_sweep.py` as of `ad551d20`). **Status: sweep with two fixes in
+  the same PR** (PR #1324); closes the UX pass under R126.
+- **Headline findings:** the second sweep is the record: 0 of 45 runs had a CSP violation (3 widths ×
+  15 theme settings), 6,798 picks read back holding, 0 reverted; fixed the AI-backend select flipping
+  back after a pick and `python -m src.api.main` importing the app twice; H3 measured.
+- **Full log:** [`docs/product/ROW_I_SWEEP_2026-10-06.md`](docs/product/ROW_I_SWEEP_2026-10-06.md)
+  (+ the run files in [`docs/audit/row-i-csp-sweep-2026-10-06/`](docs/audit/row-i-csp-sweep-2026-10-06/)).
+
+## 2026-09-30 · Bulletin carrier — Chromium walk (row K)
+
+- **Base commit:** not recorded. **Status: walk record for PR #1245.**
+- **Headline findings:** the OpenStreetMap settings hint no longer says OSM data is kept out of
+  bulletins; 0 page errors, 0 non-loopback requests.
+- **Full log:** [`docs/audit/bulletin-carrier-2026-09-30/README.md`](docs/audit/bulletin-carrier-2026-09-30/README.md).
+
+## 2026-09-30 · Onboarding tour and signed-evidence review — click-through (S05-11 S5, gate 0.5 row K)
+
+- **Base commit:** not recorded. **Status: walk record, findings fixed before it was recorded** (PR #1240).
+- **Full log:** [`docs/audit/onboarding-tour-2026-09-30/README.md`](docs/audit/onboarding-tour-2026-09-30/README.md).
+
+## 2026-09-29 · Dossier seed — click-through (S05-11 S4, gate 0.5 row K)
+
+- **Base commit:** not recorded. **Status: walk record, five findings fixed before it was recorded** (PR #1226).
+- **Full log:** [`docs/audit/dossier-seed-2026-09-29/README.md`](docs/audit/dossier-seed-2026-09-29/README.md).
+
+## 2026-09-29 · The Conjunction Lens across verticals — click-through (S05-11 S3, gate 0.5 row K)
+
+- **Base commit:** not recorded. **Status: walk record, three findings fixed before it was recorded** (PR #1220).
+- **Full log:** [`docs/audit/conjunction-lens-verticals-2026-09-29/README.md`](docs/audit/conjunction-lens-verticals-2026-09-29/README.md).
+
+## 2026-09-29 · OSM's border convention as the default — Chromium record (0.5 row L, Q803)
+
+- **Base commit:** not recorded. **Status: walk record for PR #1218**; 48 observations on a fixture,
+  not OpenStreetMap data.
+- **Full log:** [`docs/audit/osm-border-convention-2026-09-29/README.md`](docs/audit/osm-border-convention-2026-09-29/README.md).
+
+## 2026-09-29 · The ranked table and the region choropleth — Chromium record (0.5 row E, S05-05 S3)
+
+- **Base commit:** not recorded. **Status: walk record for PR #1215**; 30 observations on a fixture.
+- **Full log:** [`docs/audit/osm-region-choropleth-2026-09-29/README.md`](docs/audit/osm-region-choropleth-2026-09-29/README.md).
+
+## 2026-09-29 · OSM boundaries on the five maps — Chromium record (0.5 row E, S05-05 S2)
+
+- **Base commit:** not recorded. **Status: walk record for PR #1213**; 30 observations on a fixture.
+- **Full log:** [`docs/audit/osm-boundaries-clickthrough-2026-09-29/README.md`](docs/audit/osm-boundaries-clickthrough-2026-09-29/README.md).
+
+## 2026-09-28 · Claim workspace steps ④ and ⑥ — click-through (S05-11 S2, gate 0.5 row K)
+
+- **Base commit:** not recorded. **Status: walk record, six findings fixed before it was recorded** (PR #1210).
+- **Full log:** [`docs/audit/claim-trail-export-2026-09-28/README.md`](docs/audit/claim-trail-export-2026-09-28/README.md).
+
+## 2026-09-28 · Import dialog walk
+
+- **Base commit:** not recorded. **Status: walk record with fixes** (PR #1205).
+- **Headline findings:** a failed run's rows drawn under the next import; a failed import saying its
+  later stages were done; a Stop mid-merge reading "Failed" with a database error.
+- **Full log:** [`docs/audit/import-dialog-walk-2026-09-28/README.md`](docs/audit/import-dialog-walk-2026-09-28/README.md).
+
+## 2026-09-28 · Claim workspace — click-through (S05-11 S1, gate 0.5 row K)
+
+- **Base commit:** not recorded. **Status: walk record, two findings fixed before it was recorded** (PR #1205).
+- **Full log:** [`docs/audit/claim-workspace-clickthrough-2026-09-28/README.md`](docs/audit/claim-workspace-clickthrough-2026-09-28/README.md).
+
+## 2026-09-27 · The delegated 0.4 fix-check walk (rows H–U and R, R37)
+
+- **Base commit:** a read-only worktree at `9eb10528` (PR #1191 after batch B30); the last 2 items
+  checked on `38965c0e`. **Status: fix-check** (PR #1191).
+- **Headline findings:** every row's click-through clause passes; 117 of the 119 re-walk items fixed on
+  the walked build, the last 2 after.
+- **Full log:** [`docs/audit/delegated-fixcheck-2026-09-27/README.md`](docs/audit/delegated-fixcheck-2026-09-27/README.md).
+
+## 2026-09-27 · The delegated 0.4 re-walk (rows H–U and R, R36)
+
+- **Base commit:** a read-only worktree at `0deff9c4` (PR #1191 after batch B19). **Status: walk of
+  the fixed build** (PR #1191).
+- **Headline findings:** of 234 first-walk defects checked, 227 fixed, 3 still present, 4 not checkable
+  in a sandbox; 119 new items confirmed; no row closes yet.
+- **Full log:** [`docs/audit/delegated-rewalk-2026-09-27/README.md`](docs/audit/delegated-rewalk-2026-09-27/README.md).
+
+## 2026-09-26 · The delegated 0.4 click-through (rows H, I, J, L, M, N, O, P, S, T, U; R35)
+
+- **Base commit:** `main` at `462145c`. **Status: walk record; the fixes followed in PR #1191** (the
+  PR that brought this record to `main`).
+- **Headline findings:** two rows pass, nine fail; 115 confirmed defects (5 P1, 38 P2, 72 P3).
+- **Full log:** [`docs/audit/delegated-clickthrough-2026-09-26/README.md`](docs/audit/delegated-clickthrough-2026-09-26/README.md).
+
+## 2026-09-25 · Living sources — click-through (S04-08 S6, gate row O)
+
+- **Base commit:** not recorded. **Status: walk record, findings fixed before it was recorded** (PR #1185).
+- **Full log:** [`docs/audit/living-sources-clickthrough-2026-09-25/README.md`](docs/audit/living-sources-clickthrough-2026-09-25/README.md).
+
+## 2026-09-25 · Lane transport — click-through (S04-08 S5, gate row O)
+
+- **Base commit:** not recorded. **Status: walk record, four findings fixed before it was recorded** (PR #1183).
+- **Full log:** [`docs/audit/lane-transport-clickthrough-2026-09-25/README.md`](docs/audit/lane-transport-clickthrough-2026-09-25/README.md).
+
+## 2026-09-25 · Storage budgets — click-through (S04-08 S4, gate row O)
+
+- **Base commit:** not recorded. **Status: walk record, three findings fixed before it was recorded** (PR #1182).
+- **Full log:** [`docs/audit/storage-budgets-clickthrough-2026-09-25/README.md`](docs/audit/storage-budgets-clickthrough-2026-09-25/README.md).
+
+## 2026-09-25 · Scheduler lanes — click-through (S04-08 S3, gate row O)
+
+- **Base commit:** not recorded. **Status: walk record, one finding fixed before the walk** (PR #1178).
+- **Full log:** [`docs/audit/scheduler-lanes-clickthrough-2026-09-25/README.md`](docs/audit/scheduler-lanes-clickthrough-2026-09-25/README.md).
+
+> **End of the 2026-12-08 backfill.** The entries below were written at the time of their runs.
+
+---
 
 ## 2026-09-24 · Field diagnostics — first batch: six machines (analysis + plan)
 
