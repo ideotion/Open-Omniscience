@@ -4888,12 +4888,17 @@ def _adopt_article_metadata(con) -> dict:
         ["mid INTEGER PRIMARY KEY"] + [f"o{g}" for g in range(n_groups)] + [f"f{g}" for g in range(n_groups)]
         + [f"v{k}" for k in range(n_values)]  # no declared type: no affinity, so a value lands exactly as it was read
     )
+    # OR IGNORE + ORDER BY i.id: a backup whose ``articles`` lacks the UNIQUE on ``hash`` (the staged-schema check does not
+    # require it) can carry two incoming twins of one local article. In one window the LOWEST incoming id among the twins with
+    # something to adopt wins and the others are ignored (the old UPDATE ... FROM took one of those, unspecified which, and
+    # would otherwise fail here on the window table's key, failing the merge); a twin in a later window is weighed
+    # against the row as the earlier window left it, as before. The tally is read from this table, so it counts what is adopted.
     fill_sql = (
-        "INSERT INTO temp.oo_adopt_window SELECT m.id, "  # nosec B608 # every fragment is built from _ADOPTABLE_ARTICLE_COLUMNS, a module constant; the only inputs are bound window bounds
+        "INSERT OR IGNORE INTO temp.oo_adopt_window SELECT m.id, "  # nosec B608 # every fragment is built from _ADOPTABLE_ARTICLE_COLUMNS, a module constant; the only inputs are bound window bounds
         + ", ".join(opens + flags + values)
         # CROSS JOIN is the ORDER, not a product: SQLite never moves a table across it, so the incoming range stays the outer loop.
         + " FROM inc.articles i CROSS JOIN main.articles m ON m.hash = i.hash"
-        " WHERE i.id > ? AND i.id <= ? AND (" + " OR ".join(flags) + ")"
+        " WHERE i.id > ? AND i.id <= ? AND (" + " OR ".join(flags) + ") ORDER BY i.id"
     )
     count_sql = "SELECT " + ", ".join(f"SUM(f{g})" for g in range(n_groups)) + " FROM temp.oo_adopt_window"  # nosec B608 # generated column names, no input
     update_sql = (

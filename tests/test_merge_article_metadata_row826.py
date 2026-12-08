@@ -300,3 +300,86 @@ def test_the_old_statements_did_scan_under_stale_statistics(pair, tmp_path):
     """The defect the test above guards against, shown on the reference so the guard is known to discriminate."""
     plans = _plans(pair, tmp_path, _reference_adopt, (1000, None))
     assert any(p.startswith("SCAN m") for p in plans), plans
+
+
+# --------------------------------------------------------------------------- #
+#  A backup without the UNIQUE on hash: two incoming twins of one local article
+# --------------------------------------------------------------------------- #
+def _twins_pair(tmp: Path) -> tuple[Path, list[str]]:
+    """The fixture pair, with the incoming ``articles`` rebuilt WITHOUT its UNIQUE on ``hash`` (the staged-schema check does
+    not require it) and two more incoming twins for some local articles, carrying metadata of their own. Returns the folder
+    and the hashes that have twins."""
+    import re
+
+    tmp.mkdir(parents=True, exist_ok=True)
+    src = _build(tmp, n=60, seed=8261)
+    con = sqlite3.connect(src / "inc.db")
+    ddl = con.execute("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'articles'").fetchone()[0]
+    loose = re.sub(r",\s*UNIQUE \(hash\)", "", ddl)
+    assert loose != ddl
+    indexes = [r[0] for r in con.execute("SELECT sql FROM sqlite_master WHERE type = 'index' AND tbl_name = 'articles'"
+                                         " AND sql IS NOT NULL")]
+    con.execute(loose.replace("CREATE TABLE articles", "CREATE TABLE articles_loose", 1))
+    con.execute("INSERT INTO articles_loose SELECT * FROM articles")
+    con.execute("DROP TABLE articles")
+    con.execute("ALTER TABLE articles_loose RENAME TO articles")
+    for sql in indexes:
+        con.execute(sql.replace("CREATE UNIQUE INDEX", "CREATE INDEX"))
+    con.commit()
+    con.close()
+    rnd = random.Random(8262)
+    con = sqlite3.connect(src / "inc.db")
+    twinned = [f"{k:064x}" for k in range(0, 60, 4)] + [f"E{j:063x}" for j in range(3)]
+    nxt = con.execute("SELECT MAX(id) FROM articles").fetchone()[0]
+    for h in twinned:
+        for _ in range(2):
+            nxt += 1
+            _insert(con, nxt, h, {c: rnd.choice(_pool(c)) for c in _ADOPTABLE})
+    con.commit()
+    con.close()
+    return src, twinned
+
+
+def _keep_lowest_adopting_twin(src: Path, dst: Path) -> Path:
+    """The oracle's store: of each hash's incoming twins, only the lowest id that has something to adopt (the reference's own
+    guard, built as the reference builds it); twins with nothing to adopt are inert in either version, so they go too."""
+    dst.mkdir(parents=True, exist_ok=True)
+    for name in ("live.db", "inc.db"):
+        shutil.copy(src / name, dst / name)
+    con = _open(dst)
+    plan_staged_country_codes(con, schema="inc")
+    guards = []
+    for anchor, _cols in M._ADOPTABLE_ARTICLE_COLUMNS:
+        extra = M._ADOPTION_EXTRA_GUARD.get(anchor)
+        local_open = f'm."{anchor}" IS NULL' + (f" AND {extra}" if extra else "")
+        guards.append(f'({local_open} AND i."{anchor}" IS NOT NULL)')
+    keep = [r[0] for r in con.execute(
+        "SELECT MIN(i.id) FROM inc.articles i JOIN main.articles m ON m.hash = i.hash"  # noqa: S608  # nosec B608 # module constants
+        " WHERE " + " OR ".join(guards) + " GROUP BY i.hash"
+    )]
+    con.execute("CREATE TEMP TABLE keep (id INTEGER PRIMARY KEY)")
+    con.executemany("INSERT INTO temp.keep VALUES (?)", [(k,) for k in keep])
+    con.execute("DELETE FROM inc.articles WHERE id NOT IN (SELECT id FROM temp.keep)")
+    con.close()
+    return dst
+
+
+def test_twins_in_one_window_adopt_the_lowest_incoming_id_and_never_fail(tmp_path):
+    """The read's probe: the first version raised a UNIQUE error on the window table here, failing the whole merge. Now the
+    lowest incoming id among the twins that have something to adopt wins (the old UPDATE took one of those, unspecified which)."""
+    src, twinned = _twins_pair(tmp_path / "src")
+    got, got_rows = _run(src, tmp_path / "new", M._adopt_article_metadata)
+    want, want_rows = _run(_keep_lowest_adopting_twin(src, tmp_path / "lowest"), tmp_path / "ref", _reference_adopt)
+    assert want["articles_enriched"] > 10
+    assert got == want, "one adoption per local article, from its lowest adopting incoming id; the tally counts it once"
+    assert got_rows == want_rows
+
+
+def test_twins_in_different_windows_adopt_as_the_old_statements_did(tmp_path, monkeypatch):
+    """One incoming id per window: each twin is weighed against the row as the previous window left it, old and new alike."""
+    src, _ = _twins_pair(tmp_path / "src")
+    monkeypatch.setattr(M, "_window_ids_for", lambda *a, **k: 1)
+    want, want_rows = _run(src, tmp_path / "old", _reference_adopt)
+    got, got_rows = _run(src, tmp_path / "new", M._adopt_article_metadata)
+    assert got == want
+    assert got_rows == want_rows
