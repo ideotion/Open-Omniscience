@@ -85,6 +85,24 @@ def _copy(old_store: Path, tmp_path: Path, name: str = "staged.db") -> Path:
 # --------------------------------------------------------------------------- #
 #  what is counted
 # --------------------------------------------------------------------------- #
+def test_pending_revisions_match_alembics_own_upgrade_plan_for_every_revision() -> None:
+    """Including the sibling branch of the merge revision (a1b2c3d4e5f6 / f5a6b7c8d9e0): the target's ancestors minus
+    the file's, in an order where every revision comes after its parents."""
+    from alembic.script import ScriptDirectory
+
+    script = ScriptDirectory.from_config(migrate._alembic_config())
+    for rev in migrate.known_revisions():
+        plan = {step.revision.revision for step in script._upgrade_revs("head", rev)}
+        got = migrate.pending_revisions(rev)
+        assert set(got) == plan and len(got) == len(plan), rev
+        pos = {r: i for i, r in enumerate(got)}
+        for r in got:
+            for parent in script.get_revision(r)._all_down_revisions:
+                assert parent not in pos or pos[parent] < pos[r], (rev, r, parent)
+    assert "f5a6b7c8d9e0" in migrate.pending_revisions("a1b2c3d4e5f6")
+    assert "a1b2c3d4e5f6" in migrate.pending_revisions("f5a6b7c8d9e0")
+
+
 def test_pending_revisions_are_the_ones_after_the_files_own() -> None:
     head = migrate.schema_head()
     assert head is not None
@@ -145,9 +163,46 @@ def test_a_partial_index_on_a_column_its_migration_adds_holds_nothing() -> None:
         con.close()
 
 
-def test_every_index_a_migration_builds_on_a_corpus_sized_table_is_counted(tmp_path) -> None:
-    """The guard: a migration that builds an index on an existing corpus-sized table must be in HEAVY_INDEX_BUILDS
-    with the head schema's own key columns (an index on a table its own migration creates is empty and is not)."""
+def _upgrade_body(text: str) -> str:
+    """The migration's ``upgrade()`` only: a downgrade that recreates a dropped index builds nothing on the way up."""
+    m = re.search(r"^def upgrade\(.*?(?=^def downgrade\(|\Z)", text, re.S | re.M)
+    return m.group(0) if m else ""
+
+
+def _builds(text: str, name: str) -> bool:
+    """Does this migration's upgrade build ``name`` (SQL in any case, ``op.f``/``batch_op.f``, a module constant)?"""
+    n = re.escape(name)
+    body = _upgrade_body(text)
+    # SQL may sit in a module constant the upgrade executes: search everything but the downgrade
+    up_text = re.sub(r"^def downgrade\(.*?(?=^def |\Z)", "", text, flags=re.S | re.M)
+    if re.search(rf"create\s+(?:unique\s+)?index\s+(?:if\s+not\s+exists\s+)?[\"'`]?{n}\b", up_text, re.I):
+        return True
+    if re.search(rf"create_index\(\s*(?:(?:batch_)?op\.f\(\s*)?['\"]{n}['\"]", body):
+        return True
+    return any(re.search(rf"create_index\(\s*{const}\b", body)
+               for const in re.findall(rf"^(\w+)(?:\s*:\s*\w+)?\s*=\s*['\"]{n}['\"]", text, re.M))
+
+
+def _creates_table(text: str, table: str) -> bool:
+    body = _upgrade_body(text)
+    t = re.escape(table)
+    if re.search(rf"create_table\(\s*['\"]{t}['\"]|CREATE TABLE (?:IF NOT EXISTS )?[\"']?{t}\b", body, re.I):
+        return True
+    return any(re.search(rf"create_table\(\s*{const}\b", body)
+               for const in re.findall(rf"^(\w+)(?:\s*:\s*\w+)?\s*=\s*['\"]{t}['\"]", text, re.M))
+
+
+def _revision(text: str) -> str:
+    m = re.search(r"^revision(?:\s*:\s*str)?\s*=\s*['\"]([0-9a-f]+)['\"]", text, re.M)
+    assert m
+    return m.group(1)
+
+
+def test_every_index_a_migration_builds_on_a_counted_table_is_registered(tmp_path) -> None:
+    """The guard, failing CLOSED: every index the head schema carries on a table NOT listed as small must be found
+    in some migration's upgrade (by name, in any SQL case, through ``op.f``, or as the ``ix_<table>_<column>`` that a
+    ``create_table`` makes); when that migration builds it on a table it did not create, it must be in
+    HEAVY_INDEX_BUILDS with the head schema's own key columns."""
     head = tmp_path / "head.db"
     migrate.upgrade_database_file(head)
     con = sqlite3.connect(head)
@@ -164,50 +219,67 @@ def test_every_index_a_migration_builds_on_a_corpus_sized_table_is_counted(tmp_p
     registered = {idx: (rev, table, key) for rev, builds in upgrade_memory.HEAVY_INDEX_BUILDS.items()
                   for idx, table, key, _nn in builds}
     sources = {p.name: p.read_text(encoding="utf-8") for p in (_REPO / "migrations" / "versions").glob("*.py")}
-    missing = []
+    unmatched, missing = [], []
     for name, table in indexes:
-        if table not in upgrade_memory.CORPUS_SIZED_TABLES:
+        if table in upgrade_memory.KNOWN_SMALL_TABLES:
             continue
-        for fname, text in sources.items():
-            if not _builds(text, name):
-                continue
-            rev = re.search(r'^revision(?:: str)? = [\'"]([0-9a-f]+)[\'"]', text, re.M)
-            assert rev, fname
-            creates_table = re.search(rf"create_table\(\s*['\"]{re.escape(table)}['\"]", text) or (
-                re.search(r"create_table\(\s*_TABLE", text) and re.search(rf"_TABLE = ['\"]{re.escape(table)}['\"]", text)
-            )
-            if creates_table or rev.group(1) == "6ae5766d3136":
+        builders = [text for text in sources.values() if _builds(text, name)]
+        if not builders:
+            auto = re.fullmatch(rf"ix_{re.escape(table)}_\w+", name)
+            if not (auto and any(_creates_table(t, table) for t in sources.values())):
+                unmatched.append((name, table))
+            continue
+        for text in builders:
+            rev = _revision(text)
+            if _creates_table(text, table) or rev == "6ae5766d3136":
                 continue  # built on a table created empty in the same migration (or the baseline)
             if name not in registered:
-                missing.append((name, table, rev.group(1)))
+                missing.append((name, table, rev))
                 continue
             r_rev, r_table, r_key = registered[name]
-            assert (r_rev, r_table) == (rev.group(1), table), name
+            assert (r_rev, r_table) == (rev, table), name
             if "<expr>" not in key_of[name]:
                 assert r_key == key_of[name], (name, r_key, key_of[name])
-    assert not missing, f"index builds on corpus-sized tables missing from HEAVY_INDEX_BUILDS: {missing}"
+    assert not unmatched, f"indexes on counted tables no migration was found to build: {unmatched}"
+    assert not missing, f"index builds on counted tables missing from HEAVY_INDEX_BUILDS: {missing}"
     dropped = {n for n in set(registered) - set(key_of)
-               if any(re.search(rf"(?:drop_index\(\s*(?:\w+|['\"]{re.escape(n)}['\"])|DROP INDEX (?:IF EXISTS )?{re.escape(n)}\b)", t)
-                      and n in t for t in sources.values())}
+               if any(re.search(r"(?:drop_index\(|DROP INDEX)", t) and n in t for t in sources.values())}
     assert set(registered) - set(key_of) == dropped, "a registered index neither in the head schema nor dropped later"
+    assert not {t for _r, t, _k in registered.values()} & upgrade_memory.KNOWN_SMALL_TABLES
 
 
-def _builds(text: str, name: str) -> bool:
-    """Does this migration's code build ``name`` (not merely mention it in prose)?"""
-    n = re.escape(name)
-    if re.search(rf"CREATE (?:UNIQUE )?INDEX (?:IF NOT EXISTS )?{n}\b", text):
-        return True
-    if re.search(rf"create_index\(\s*(?:batch_op\.f\()?['\"]{n}['\"]", text):
-        return True
-    return any(re.search(rf"create_index\(\s*{const}\b", text)
-               for const in re.findall(rf"^(\w+)(?:: str)? = ['\"]{n}['\"]", text, re.M))
+def test_a_table_added_later_is_counted_by_default() -> None:
+    con = sqlite3.connect(":memory:")
+    try:
+        con.execute("CREATE TABLE brand_new_rows (id INTEGER PRIMARY KEY, label TEXT)")
+        con.executemany("INSERT INTO brand_new_rows (label) VALUES (?)", [(f"label-{i}",) for i in range(100)])
+        assert "brand_new_rows" not in upgrade_memory.KNOWN_SMALL_TABLES
+        rows, per_row = upgrade_memory.build_need(con, "brand_new_rows", ("label",), None)
+        assert rows == 100 and per_row > 0
+    finally:
+        con.close()
+
+
+def test_each_table_is_counted_once_per_estimate(old_store, tmp_path, monkeypatch) -> None:
+    staged = _copy(old_store, tmp_path)
+    con = sqlite3.connect(staged)
+    seen: list[str] = []
+    con.set_trace_callback(seen.append)
+    try:
+        con.execute("DROP INDEX IF EXISTS idx_article_link_dedup")
+        upgrade_memory.estimate(con, ["d4e9c1a7b036", "a7c3e5f19b20"])  # two builds on article_links
+    finally:
+        con.close()
+    counts = [q for q in seen if "COUNT(*)" in q.upper()]
+    assert len(counts) == 1, counts
 
 
 # --------------------------------------------------------------------------- #
 #  the gate
 # --------------------------------------------------------------------------- #
-def _machine(monkeypatch, *, avail_mb, swap_mb, need_mb, floor_mb: float = 0.0, keyed: bool = True) -> list:
-    """The gate's inputs set: available RAM, free swap, the estimate (base excluded) and the guard's floor."""
+def _machine(monkeypatch, *, avail_mb, swap_mb, need_mb, floor_mb: float = 0.0, keyed: bool = True,
+             base_mb: float = 0.0) -> list:
+    """The gate's inputs set: available RAM, free swap, the estimate, the upgrade's base and the guard's floor."""
     import src.database.maintenance as maintenance
     from src.backup import staged_key
     from src.scheduler import memguard
@@ -216,7 +288,8 @@ def _machine(monkeypatch, *, avail_mb, swap_mb, need_mb, floor_mb: float = 0.0, 
     monkeypatch.setattr(merge_mod, "_swap_free_mb", lambda: swap_mb)
     monkeypatch.setattr(staged_key, "is_keyed", lambda p: keyed)
     monkeypatch.setattr(memguard.memory_guard, "avail_floor_mb", floor_mb, raising=False)
-    monkeypatch.setattr(upgrade_memory, "UPGRADE_BASE_BYTES", 0)
+    monkeypatch.setattr(upgrade_memory, "UPGRADE_BASE_BYTES", int(base_mb * _MIB))
+    monkeypatch.setattr(merge_mod.sys, "platform", "linux")
     asked: list = []
 
     def est(path, pending):
@@ -227,44 +300,64 @@ def _machine(monkeypatch, *, avail_mb, swap_mb, need_mb, floor_mb: float = 0.0, 
     return asked
 
 
-def test_refused_only_when_it_cannot_fit_even_with_swap(monkeypatch, tmp_path, caplog) -> None:
-    asked = _machine(monkeypatch, avail_mb=500.0, swap_mb=400.0, need_mb=1000.0)
+def _warnings(caplog) -> list[str]:
+    return [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
+
+
+def test_refused_only_when_it_cannot_fit_even_with_swap(monkeypatch, tmp_path) -> None:
+    # 1170 MiB estimated: 1000 MiB once its fitted margin is taken off, against 500 RAM + 400 swap
+    asked = _machine(monkeypatch, avail_mb=500.0, swap_mb=400.0, need_mb=1170.0)
     with pytest.raises(MergeError, match=_REFUSAL) as err:
         merge_mod.check_memory_for_staged_upgrade(tmp_path / "s.db", "d4e9c1a7b036")
     assert "needs about 1000.0 MB, only 900.0 MB available" in str(err.value), f"RAM plus swap: {err.value}"
     assert asked and asked[0] == migrate.pending_revisions("d4e9c1a7b036"), "only the pending migrations are asked about"
 
 
-def test_runs_with_a_warning_when_only_swap_makes_it_fit(monkeypatch, tmp_path, caplog) -> None:
-    _machine(monkeypatch, avail_mb=500.0, swap_mb=600.0, need_mb=1000.0)
+def test_the_readers_example_runs_on_swap_and_is_not_refused(monkeypatch, tmp_path, caplog) -> None:
+    """A real 2,253 MiB peak, estimated with the fitted margin (x 1.17), the 64 MiB base and the guard's 256 MiB floor,
+    on a machine with 2,648 MiB of RAM + free swap: the padded figure (2,956 MiB) would have refused a run that gets
+    through; the refusal asks for 2,253 + 64 = 2,317 MiB and lets it run, with the warning."""
+    _machine(monkeypatch, avail_mb=1624.0, swap_mb=1024.0, need_mb=2253.0 * 1.17, floor_mb=256.0, base_mb=64.0)
     with caplog.at_level(logging.INFO, logger="backup.merge"):
         merge_mod.check_memory_for_staged_upgrade(tmp_path / "s.db", "d4e9c1a7b036")
-    warn = [r for r in caplog.records if r.levelno == logging.WARNING]
-    assert len(warn) == 1 and "fits only with swap" in warn[0].getMessage()
-    assert re.fullmatch(r"[a-z :]+ 1000 MiB [a-z :]+ 500 MiB, swap free 600 MiB", warn[0].getMessage()), warn[0].getMessage()
+    warn = _warnings(caplog)
+    assert len(warn) == 1 and "may need swap" in warn[0], warn
+    assert re.fullmatch(r"[a-z :]+ 2956 MiB \(padded\) [a-z :]+ 1624 MiB, swap free 1024 MiB", warn[0]), warn[0]
+    # the same build with 400 MiB less room: past even the unpadded need (2,317 > 2,248), refused
+    _machine(monkeypatch, avail_mb=1224.0, swap_mb=1024.0, need_mb=2253.0 * 1.17, floor_mb=256.0, base_mb=64.0)
+    with pytest.raises(MergeError, match=_REFUSAL):
+        merge_mod.check_memory_for_staged_upgrade(tmp_path / "s.db", "d4e9c1a7b036")
 
 
 def test_runs_silently_when_ram_holds_it(monkeypatch, tmp_path, caplog) -> None:
     _machine(monkeypatch, avail_mb=1500.0, swap_mb=0.0, need_mb=1000.0)
     with caplog.at_level(logging.INFO, logger="backup.merge"):
         merge_mod.check_memory_for_staged_upgrade(tmp_path / "s.db", "d4e9c1a7b036")
-    assert not [r for r in caplog.records if r.levelno >= logging.WARNING]
+    assert not _warnings(caplog)
 
 
-def test_the_need_is_the_larger_of_upgrade_and_merge_never_the_sum(monkeypatch, tmp_path) -> None:
-    rows = {"article_links": 4_000_000}  # the merge's own need: about 600 MB of groupings + 64 MB of maps
-    merge_need = merge_mod._encrypted_merge_need(rows, 0.0)[1] / _MIB
-    _machine(monkeypatch, avail_mb=100.0, swap_mb=max(merge_need, 700.0) + 50.0, need_mb=700.0)
-    merge_mod.check_memory_for_staged_upgrade(tmp_path / "s.db", "d4e9c1a7b036", rows)  # fits the larger, not the sum
-    _machine(monkeypatch, avail_mb=100.0, swap_mb=merge_need - 150.0, need_mb=10.0)
-    with pytest.raises(MergeError, match=_REFUSAL):
+def test_the_merge_need_and_the_floor_only_warn_never_refuse(monkeypatch, tmp_path, caplog) -> None:
+    """The warning asks for max(padded upgrade, merge), never their sum; neither the merge's need (refused on RAM by
+    its own check) nor the guard's floor can make this gate refuse."""
+    rows = {"article_links": 4_000_000}
+    merge_need = merge_mod._encrypted_merge_need(rows, 256.0)[1] / _MIB
+    _machine(monkeypatch, avail_mb=100.0, swap_mb=150.0, need_mb=100.0, floor_mb=256.0)
+    with caplog.at_level(logging.INFO, logger="backup.merge"):
         merge_mod.check_memory_for_staged_upgrade(tmp_path / "s.db", "d4e9c1a7b036", rows)
+    warn = _warnings(caplog)
+    assert len(warn) == 1 and f" {int(merge_need)} MiB (padded)" in warn[0], (warn, merge_need)
+    assert int(merge_need) < 100 + 256 + int(merge_need), "the larger, not the sum"
 
 
-def test_the_memory_guards_floor_is_part_of_the_upgrades_need(monkeypatch, tmp_path) -> None:
-    _machine(monkeypatch, avail_mb=500.0, swap_mb=0.0, need_mb=400.0, floor_mb=256.0)
-    with pytest.raises(MergeError, match=_REFUSAL):
-        merge_mod.check_memory_for_staged_upgrade(tmp_path / "s.db", "d4e9c1a7b036")
+def test_off_linux_swap_alone_never_refuses(monkeypatch, tmp_path, caplog) -> None:
+    """macOS and Windows grow swap on demand: the free swap they report understates it, so off Linux the gate warns."""
+    for platform in ("darwin", "win32"):
+        _machine(monkeypatch, avail_mb=500.0, swap_mb=0.0, need_mb=5000.0)
+        monkeypatch.setattr(merge_mod.sys, "platform", platform)
+        caplog.clear()
+        with caplog.at_level(logging.INFO, logger="backup.merge"):
+            merge_mod.check_memory_for_staged_upgrade(tmp_path / "s.db", "d4e9c1a7b036")
+        assert len(_warnings(caplog)) == 1, platform
 
 
 @pytest.mark.parametrize("avail,swap", [(None, 0.0), (10.0, None)])

@@ -66,12 +66,15 @@ def known_revisions() -> list[str]:
 
 def pending_revisions(from_rev: str, target: str = "head") -> list[str]:
     """The revisions ``alembic upgrade`` would run on a file stamped ``from_rev``, oldest first (``from_rev`` itself
-    excluded; empty when it is the target). Read from the script directory only, nothing is opened."""
+    excluded; empty when it is the target): the target's ancestors minus the file revision's own, so the sibling
+    branch of a merge revision the file never ran is included. Read from the script directory only, nothing is
+    opened."""
     from alembic.script import ScriptDirectory
 
     script = ScriptDirectory.from_config(_alembic_config())
-    revs = [r.revision for r in script.iterate_revisions(target, from_rev) if r.revision != from_rev]
-    return revs[::-1]
+    done = {r.revision for r in script.iterate_revisions(from_rev, "base")}
+    order = [r.revision for r in script.iterate_revisions(target, "base")]
+    return [rev for rev in reversed(order) if rev not in done]
 
 
 def schema_head() -> str | None:

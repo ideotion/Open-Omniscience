@@ -12,17 +12,18 @@ existing table holds one sort record per row in RAM until the index is written: 
 id plus a fixed cost per record (the record header, the sorter's list node, the allocator's chunk). On the field a
 22 GB backup from July took 2.0 to 2.7 GB in this step on a 1 to 4 GB machine.
 
-WHAT IS COUNTED. :data:`HEAVY_INDEX_BUILDS` names every migration that builds an index on a table that grows with
-the corpus (articles, links, keyword mentions, keywords, merge provenance). An index on a table the same migration
-creates is empty when it is built and is not listed; nor are the small catalogue tables (sources, laws, wiki pages).
+WHAT IS COUNTED. :data:`HEAVY_INDEX_BUILDS` names every migration that builds an index on an existing table that is
+not in :data:`KNOWN_SMALL_TABLES` (settings, registries, catalogues): articles, links, keyword mentions, keywords,
+merge provenance. An index on a table the same migration creates is empty when it is built and is not listed.
 Only the migrations still to run on the staged file are counted, and an index the file already carries (a store
 whose boot self-heal built it, or an ``IF NOT EXISTS``) costs nothing. The builds run one after another and each
 sort's memory is freed when its index is written, so the need is the LARGEST build, not the sum.
 
 LIMITS, stated: the migrations that UPDATE every row of a big table (``d3e4f5a6b7c8`` articles,
 ``a3b4c5d6e7f8`` keyword mentions, ``a2b3c4d5e6f7`` keywords, all from before 0.4) are not counted; see
-:data:`_ROW_FIXED_BYTES` for what was measured. A future migration that builds an index on one of these tables must
-be added here: ``tests/test_staged_upgrade_memory_gate_row822.py`` fails when one is not.
+:data:`_ROW_FIXED_BYTES` for what was measured. A future migration that builds an index on a counted table must
+be added here: ``tests/test_staged_upgrade_memory_gate_row822.py`` fails when one is not (any table not listed as
+small counts).
 """
 
 from __future__ import annotations
@@ -63,9 +64,21 @@ HEAVY_INDEX_BUILDS: dict[str, tuple[tuple[str, str, tuple[str, ...], str | None]
     "a7c3e5f19b20": (("idx_article_link_article_url", "article_links", ("article_id", "normalized_url"), None),),
 }
 
-#: The tables :data:`HEAVY_INDEX_BUILDS` may name: the ones that grow with the corpus. The guard test reads every
-#: migration for an index on one of these and fails when it is not listed above.
-CORPUS_SIZED_TABLES = frozenset({"articles", "article_links", "keyword_mentions", "keywords", "merged_rows"})
+#: The tables whose size does NOT follow the corpus (settings, registries, catalogues and the operator's own lists):
+#: an index built on one of them is not counted. Every OTHER table is, so a table added later is counted by default;
+#: the guard test fails when a migration builds an index on a counted table that is not listed above.
+KNOWN_SMALL_TABLES = frozenset({
+    "ai_custom_prompt", "alembic_version", "app_state", "corpus_id_counter", "corpus_segments", "derived_meta",
+    "external_sources", "feed_fetch_state", "feed_proposals", "host_mismatch_confirmed", "index_engines",
+    "ipcc_predictions", "keyword_categories", "keyword_family_overrides", "keyword_supergroup_members",
+    "keyword_supergroups", "law_documents", "law_format_changes", "link_classification_rules",
+    "market_extraction_rules", "merge_batches", "source_candidates", "source_credibility_rules",
+    "source_group_association", "source_groups", "source_metadata", "sources", "stat_subscriptions", "watches",
+    "wiki_pages",
+})
+#: The estimate's fitted margin: it was 4 to 17 % ABOVE every measured build, so a refusal divides it by this before
+#: comparing (``merge.check_memory_for_staged_upgrade``); the warning keeps the padded figure.
+ESTIMATE_MARGIN = 1.17
 
 #: RAM per sorted row = _RECORD_FACTOR x the sort record's bytes (key, header, row id) + _ROW_FIXED_BYTES. FITTED,
 #: not derived: the per-record costs read in ``vdbesort.c`` (a list node and one allocation per record) are additive,
@@ -148,7 +161,10 @@ def _avg_key_bytes(con: sqlite3.Connection, table: str, present: list[str], wher
     return total / n if n else 0.0
 
 
-def build_need(con: sqlite3.Connection, table: str, key: tuple[str, ...], where: str | None) -> tuple[int, int]:
+def build_need(
+    con: sqlite3.Connection, table: str, key: tuple[str, ...], where: str | None,
+    counts: dict[tuple[str, str | None], int] | None = None,
+) -> tuple[int, int]:
     """(rows, bytes per row) one index build would sort on this file: a key column the file does not carry yet is
     added NULL by its migration and stores nothing; a filter on a column it does not carry matches no row."""
     cols = _columns(con, table)
@@ -158,7 +174,10 @@ def build_need(con: sqlite3.Connection, table: str, key: tuple[str, ...], where:
         return 0, 0  # the migration adds the column NULL: a partial index on it holds nothing
     where = f"{_quote(where)} IS NOT NULL" if where is not None else None
     cond = f" WHERE {where}" if where else ""
-    rows = int(con.execute(f"SELECT COUNT(*) FROM {_quote(table)}{cond}").fetchone()[0])  # noqa: S608  # nosec B608
+    counts = {} if counts is None else counts
+    if (table, where) not in counts:  # each table (and filter) is counted once per estimate
+        counts[(table, where)] = int(con.execute(f"SELECT COUNT(*) FROM {_quote(table)}{cond}").fetchone()[0])  # noqa: S608  # nosec B608
+    rows = counts[(table, where)]
     if rows == 0:
         return 0, 0
     present = [c for c in key if c in cols]
@@ -172,12 +191,13 @@ def estimate(con: sqlite3.Connection, pending: Iterable[str]) -> UpgradeNeed:
     existing = {str(r[0]) for r in con.execute("SELECT name FROM sqlite_master WHERE type = 'index'").fetchall()}
     best = UpgradeNeed(0)
     seen: set[str] = set()
+    counts: dict[tuple[str, str | None], int] = {}
     for rev in pending:
         for index, table, key, where in HEAVY_INDEX_BUILDS.get(rev, ()):
             if index in existing or index in seen:
                 continue
             seen.add(index)
-            rows, per_row = build_need(con, table, key, where)
+            rows, per_row = build_need(con, table, key, where, counts)
             if rows * per_row > best.bytes:
                 best = UpgradeNeed(rows * per_row, index, table, rows, per_row)
     return best

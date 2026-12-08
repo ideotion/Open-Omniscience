@@ -44,6 +44,7 @@ import os
 import re
 import secrets
 import sqlite3
+import sys
 import threading
 import time
 from collections.abc import Callable, Iterable, Iterator
@@ -1847,23 +1848,29 @@ def check_memory_for_staged_upgrade(
     staged_corpus: Path | str, original_rev: str, merge_rows: dict[str, int] | None = None
 ) -> None:
     """Row 822: refuse BEFORE the staged schema upgrade when its largest index build cannot fit in memory even with
-    swap; let it run, with a warning in the log, when only swap makes it fit.
+    swap; let it run, with a warning in the log, when it may need swap.
 
     A keyed staged copy sorts every index build in RAM (``upgrade_memory``'s header says why and how it is sized),
-    so the need is the largest build the migrations STILL TO RUN on this file will sort, plus what the upgrade itself
-    loads, plus the memory guard's floor. The import's need is the larger of that and the merge's own
-    (:func:`check_memory_for_encrypted_merge`, from ``merge_rows`` when the corpus is encrypted): the two run one after
-    the other, so it is never their sum. It is compared with the memory available now PLUS free swap, because on the
-    field this step got through its peak in swap on a 1 to 3 GB machine; a refusal on RAM alone would have refused
-    imports that ran. The merge's own check that follows the upgrade still asks for RAM, as before.
+    so the need is the largest build the migrations STILL TO RUN on this file will sort. Two figures are made from it:
+
+    - the REFUSAL asks only for what the measurements support: the estimate with its fitted margin taken off
+      (``ESTIMATE_MARGIN``: the estimate was 4 to 17 % above every measured build) plus what the upgrade itself loads,
+      no guard floor, against available RAM plus free swap. On the field this step got through its peak in swap on a
+      1 to 3 GB machine, and a refusal must never stop such a run: a padded figure could refuse a real 2,253 MiB peak
+      with 2,648 MiB available.
+    - the WARNING asks for the padded figure (estimate, base, the memory guard's floor), or the merge's own need when
+      larger (:func:`check_memory_for_encrypted_merge`, from ``merge_rows``; the two run one after the other, never
+      their sum), against available RAM.
 
     The refusal is the existing memory refusal, raised from ``prepare_staged_corpus`` before the upgrade: nothing is
     merged, the staged copy is left as it was staged and removed by the caller's cleanup like every refusal of that
-    step. A plain staged copy is never gated (its sorts spill to temp files, bounded by the page cache); an unreadable
-    memory figure, an unreadable swap figure or a file that cannot be estimated is never a refusal (the memory guard's
-    rule), and the upgrade then fails or not on its own as before."""
+    step. The merge's own check that follows the upgrade still asks for RAM, as before. A plain staged copy is never
+    gated (its sorts spill to temp files, bounded by the page cache); an unreadable memory figure, an unreadable swap
+    figure or a file that cannot be estimated is never a refusal (the memory guard's rule). Off Linux it never
+    refuses either: macOS and Windows grow swap on demand, so the free swap they report understates what the
+    machine can still give, and the safe side of that unknown is to let the upgrade run (with the warning)."""
     from src.backup.staged_key import is_keyed
-    from src.backup.upgrade_memory import UPGRADE_BASE_BYTES, estimate_file
+    from src.backup.upgrade_memory import ESTIMATE_MARGIN, UPGRADE_BASE_BYTES, estimate_file
     from src.database.maintenance import _available_mb_now
     from src.database.migrate import pending_revisions
 
@@ -1885,28 +1892,29 @@ def check_memory_for_staged_upgrade(
         floor_mb = float(memguard.memory_guard.avail_floor_mb)
     except Exception:  # noqa: BLE001 - no guard, no floor: never a fabricated one
         floor_mb = 0.0
-    upgrade_need = est.bytes + UPGRADE_BASE_BYTES + int(max(0.0, floor_mb) * 1024 * 1024)
+    refuse_need = int(est.bytes / ESTIMATE_MARGIN) + UPGRADE_BASE_BYTES
+    padded = est.bytes + UPGRADE_BASE_BYTES + int(max(0.0, floor_mb) * 1024 * 1024)
     merge_need = _encrypted_merge_need(merge_rows, floor_mb)[1] if merge_rows is not None else 0
-    need = max(upgrade_need, merge_need)
+    warn_need = max(padded, merge_need)
     avail = _available_mb_now()
     swap = _swap_free_mb()
     mib = 1024 * 1024
     _LOG.info(
-        "staged upgrade: memory need %d MiB (largest build %s: %d rows x %d B = %d MiB; merge %d MiB), "
+        "staged upgrade: memory need %d MiB, %d MiB padded (largest build %s: %d rows x %d B = %d MiB; merge %d MiB), "
         "available %s MiB, swap free %s MiB, %d migrations to run",
-        need // mib, est.index, est.rows, est.per_row, est.bytes // mib, merge_need // mib,
+        refuse_need // mib, warn_need // mib, est.index, est.rows, est.per_row, est.bytes // mib, merge_need // mib,
         None if avail is None else int(avail), None if swap is None else int(swap), len(pending),
     )
     if avail is None or swap is None:
         return
     have_ram = avail * mib
     have_all = (avail + swap) * mib
-    if need > have_all:
-        _refuse_for_memory(need, have_all)
-    if need > have_ram:
+    if refuse_need > have_all and sys.platform.startswith("linux"):
+        _refuse_for_memory(refuse_need, have_all)
+    if warn_need > have_ram:
         _LOG.warning(
-            "staged upgrade: memory need %d MiB fits only with swap: available %d MiB, swap free %d MiB",
-            need // mib, int(avail), int(swap),
+            "staged upgrade: memory need %d MiB (padded) may need swap: available %d MiB, swap free %d MiB",
+            warn_need // mib, int(avail), int(swap),
         )
 
 
