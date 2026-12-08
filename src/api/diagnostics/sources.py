@@ -22,7 +22,7 @@ from fastapi.responses import Response, StreamingResponse
 from sqlalchemy.orm import Session
 
 from src.api.country_wire import CountryWireResponse as JSONResponse
-from src.api.export_slots import SOURCE_QUALITY, ExportSlot, StallGuarded, export_slot
+from src.api.export_slots import SOURCE_QUALITY, ExportSlot, StallGuarded, export_slot, ran_to_end
 from src.database.session import get_db
 
 from ._base import router
@@ -56,7 +56,11 @@ def source_quality(
     import threading
     import time
 
-    from src.analytics.source_quality import ExportAbandoned, iter_quality_report_zip
+    from src.analytics.source_quality import (
+        ZIP_STOPPED_COMMENT,
+        ExportAbandoned,
+        iter_quality_report_zip,
+    )
     from src.database.maintenance import raise_if_memory_short
     from src.paths import instance_tag
 
@@ -105,14 +109,28 @@ def source_quality(
             # stream ends, is abandoned, or fails, whichever comes first (closing it twice is harmless). What can
             # still raise out of here is a failure while FINISHING a stopped zip: the body then ends without an
             # end record (the middleware ends it normally and re-raises afterwards, so the server logs it).
+            last = b""
             try:
-                yield from iter_quality_report_zip(
+                pieces = iter_quality_report_zip(
                     db,
                     generated_at=datetime.now().isoformat(timespec="seconds"),
                     seed=seed,
                     include_newsletter_text=include_nl,
                     check=check,
                 )
+                try:
+                    for piece in pieces:
+                        last = piece[-64:] if len(piece) >= 64 else (last + piece)[-64:]
+                        yield piece
+                finally:
+                    # a close of this generator closes the maker at once, as ``yield from`` did
+                    shut = getattr(pieces, "close", None)
+                    if shut is not None:
+                        shut()
+                # Row 798: only a whole zip is a measurement for the next refusal's Retry-After (a stopped one ends
+                # with the archive comment; a reader gone or stalled never reaches here).
+                if not last.endswith(ZIP_STOPPED_COMMENT):
+                    ran_to_end(slot)
             except ExportAbandoned:
                 return
             finally:

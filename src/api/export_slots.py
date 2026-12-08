@@ -8,22 +8,28 @@ zip on the shared pool, for as long as it streams) and the memory of a whole-cor
 starts and then stops reading never ends by itself: about twelve took the small profile's whole pool (6 + 6), and every
 other route then waited out the pool's 30 s time-out.
 
-Two rules, both per process (two servers on one data folder each keep their own, as the backup slot does):
+Rules, all per process (two servers on one data folder each keep their own, as the backup slot does):
 
 * A KIND holds one slot (:data:`KINDS`). A second request of a kind whose slot is held is refused at once with a 429,
   BEFORE it takes a database session: the slot is a dependency listed ahead of the session's. The refusal's words are
-  :data:`src.api.heavy.BUSY_DETAIL` (no new sentence). It carries ``Retry-After`` only when this process has measured an
-  export of that kind: what the last one that ended without an error took, less what the running one has taken, at
-  least 1 s. That is an estimate inferred from one measurement, not a promise; with nothing measured there is no
-  header, because the time an export takes follows the corpus and the drive, which a refusing request cannot know (the
-  2026-10-17 lesson: a figure or none, never a guess).
+  :data:`src.api.heavy.BUSY_DETAIL` (no new sentence).
+* ``Retry-After`` is sent only when this process has MEASURED an export like the running one: same kind and the same
+  parameters that drive its cost (:data:`_COST_PARAMS`), and one whose maker RAN TO ITS END (:meth:`ExportSlot.ran_to_end`,
+  called by the maker after its last piece; never on a disconnect, a stall, a stop or an error). The figure is that run's
+  duration less what the running one has taken, at least 1 s: an estimate inferred from one measurement, not a promise.
+  With nothing measured there is no header, because the time an export takes follows the corpus and the drive, which a
+  refusing request cannot know (the 2026-10-17 lesson: a figure or none, never a guess).
 * A slot is freed when the exchange ends, however it ends: the dependency's ``finally`` runs after the response has been
-  sent, on an error, on a disconnect and on a stall. A STALL is a reader that keeps the connection open and reads
-  nothing: the server's ``send`` then waits for room in the socket for ever. :class:`StallGuarded` gives each ``send``
-  of an export response :func:`stall_after_s` seconds; past that the response ends (the server closes the connection)
-  and the slot is freed with it. A maker still running a piece in the threadpool when the exchange ends keeps the slot
-  through its own hold (:meth:`ExportSlot.hold`) until it has stopped, so a new export never starts beside one that is
-  still reading.
+  sent, on an error, on a disconnect and on a stall. A maker still running a piece in the threadpool when the exchange
+  ends keeps the slot through its own hold (:meth:`ExportSlot.hold`) until it has stopped, so a new export never starts
+  beside one that is still reading.
+* A STALL is a reader that keeps the connection open and reads nothing: the server's ``send`` then waits for room in the
+  socket for ever. :class:`StallGuarded` gives each ``send`` of an export response :func:`stall_after_s` seconds. Past
+  that the response ends and the answer is CUT, visibly: :class:`ExportCutLayer`, a layer outside the app's http
+  middlewares, never passes on the end of the body, and times its own sends the same way, so the server closes the
+  connection without the final chunk ("returned without completing response", a fixed line in its log, no path). A
+  reader that comes back sees a download that failed, never a truncated file that ends like a whole one. (The http
+  middlewares end a body cleanly when the route below them stops, which is why the cut is made outside them.)
 
 No network, no database access of its own, no score.
 """
@@ -39,7 +45,7 @@ from collections.abc import AsyncIterator, Callable
 from typing import Any
 
 import anyio
-from fastapi import HTTPException
+from fastapi import HTTPException, Request
 
 from src.api.heavy import BUSY_DETAIL
 
@@ -50,10 +56,17 @@ KEYWORDS = "keywords"
 #: The kinds, each with one slot: ``/api/diagnostics/source-quality`` and ``/api/diagnostics/keywords`` (every format).
 KINDS = (SOURCE_QUALITY, KEYWORDS)
 
+#: The query parameters that change what an export of a kind costs: a measurement stands only for an export asked with
+#: the same ones (a 9 MB digest says nothing about every keyword of the corpus).
+_COST_PARAMS: dict[str, tuple[str, ...]] = {
+    SOURCE_QUALITY: (),
+    KEYWORDS: ("format", "digest", "per_lang", "page", "max_mb"),
+}
+
 _LOCK = threading.Lock()
 _HELD: dict[str, ExportSlot] = {}
-#: Seconds the last export of a kind took, among those that ended without an error (this process's clock).
-_LAST_RUN_S: dict[str, float] = {}
+#: (kind, variant) -> seconds the last export asked that way took, among those whose maker ran to its end.
+_LAST_RUN_S: dict[tuple[str, str], float] = {}
 
 
 def _once(fn: Callable[[], None]) -> Callable[[], None]:
@@ -74,11 +87,12 @@ def _once(fn: Callable[[], None]) -> Callable[[], None]:
 class ExportSlot:
     """A kind's slot, held by the request that claimed it and by any hold taken from it; freed when every one is released."""
 
-    def __init__(self, kind: str) -> None:
+    def __init__(self, kind: str, variant: str = "") -> None:
         self.kind = kind
+        self.variant = variant
         self.started = time.monotonic()
         self._holds = 1
-        self._ok = False
+        self._measured = False
         self.release = _once(self._drop)  # the claiming request's own hold
 
     def hold(self) -> Callable[[], None]:
@@ -87,9 +101,14 @@ class ExportSlot:
             self._holds += 1
         return _once(self._drop)
 
-    def ended_well(self) -> None:
-        """The exchange ended without an error: its duration may stand for the next refusal's ``Retry-After``."""
-        self._ok = True
+    def ran_to_end(self) -> None:
+        """The maker made the whole export: its duration is what the next refusal's ``Retry-After`` is built from.
+        Called only by a maker that finished; a disconnect, a stall, a stop or an error never calls it."""
+        with _LOCK:
+            if self._measured:
+                return
+            self._measured = True
+            _LAST_RUN_S[(self.kind, self.variant)] = time.monotonic() - self.started
 
     def _drop(self) -> None:
         with _LOCK:
@@ -98,42 +117,50 @@ class ExportSlot:
                 return
             if _HELD.get(self.kind) is self:
                 del _HELD[self.kind]
-            if self._ok:
-                _LAST_RUN_S[self.kind] = time.monotonic() - self.started
 
 
-def _retry_after_s(kind: str, running: ExportSlot) -> int | None:
-    """The measured estimate of the running export's remaining time, or None when nothing of this kind was measured."""
-    last = _LAST_RUN_S.get(kind)
+def ran_to_end(slot: object) -> None:
+    """:meth:`ExportSlot.ran_to_end` when ``slot`` is one (a direct call of a route passes none)."""
+    if isinstance(slot, ExportSlot):
+        slot.ran_to_end()
+
+
+def _retry_after_s(running: ExportSlot) -> int | None:
+    """The measured estimate of the running export's remaining time, or None when nothing like it was measured."""
+    last = _LAST_RUN_S.get((running.kind, running.variant))
     if last is None:
         return None
     return max(1, math.ceil(last - (time.monotonic() - running.started)))
 
 
-def claim(kind: str) -> ExportSlot:
+def claim(kind: str, variant: str = "") -> ExportSlot:
     """Take ``kind``'s slot, or raise the 429 (with ``Retry-After`` when measured) if another export of it holds it."""
     with _LOCK:
         running = _HELD.get(kind)
         if running is None:
-            slot = ExportSlot(kind)
+            slot = ExportSlot(kind, variant)
             _HELD[kind] = slot
             return slot
-        wait = _retry_after_s(kind, running)
+        wait = _retry_after_s(running)
     headers = {} if wait is None else {"Retry-After": str(wait)}
     raise HTTPException(status_code=429, detail=BUSY_DETAIL, headers=headers)
 
 
-def export_slot(kind: str) -> Callable[[], AsyncIterator[ExportSlot]]:
+def _variant(kind: str, request: Request) -> str:
+    q = request.query_params
+    return "&".join(f"{name}={q.get(name, '')}" for name in _COST_PARAMS[kind])
+
+
+def export_slot(kind: str) -> Callable[..., AsyncIterator[ExportSlot]]:
     """The FastAPI dependency holding ``kind``'s slot for the whole exchange. List it BEFORE the session's dependency, so a
     refused request never takes a connection. Async, so neither the claim nor the release waits for a threadpool thread."""
     if kind not in KINDS:
         raise ValueError(f"unknown export kind {kind!r}")
 
-    async def _slot() -> AsyncIterator[ExportSlot]:
-        slot = claim(kind)
+    async def _slot(request: Request) -> AsyncIterator[ExportSlot]:
+        slot = claim(kind, _variant(kind, request))
         try:
             yield slot
-            slot.ended_well()
         finally:
             slot.release()
 
@@ -155,6 +182,11 @@ def _reset_for_tests() -> None:
 # --------------------------------------------------------------------------- #
 # A reader that stops reading
 # --------------------------------------------------------------------------- #
+
+#: The scope key :class:`ExportCutLayer` puts its state under for the layers below it: ``export`` (an export response
+#: has started) and ``cut`` (it was ended by a stall).
+CUT_STATE = "oo.export_cut"
+
 
 class ExportStalled(Exception):
     """A ``send`` of an export response waited longer than :func:`stall_after_s`: the reader has stopped reading.
@@ -188,12 +220,56 @@ def stall_guarded(send: Callable[[dict], Any], seconds: float) -> Callable[[dict
 
 
 class StallGuarded:
-    """Put before a Starlette response class: every ``send`` of the response is timed (:func:`stall_guarded`), and a stall
-    ends the response quietly. The server then closes the connection, since the answer was never completed, and
-    whatever the exchange holds (its slot, its session) is released by the code that runs when it ends."""
+    """Put before a Starlette response class: every ``send`` of the response is timed (:func:`stall_guarded`). A stall
+    ends the response and marks the exchange CUT for :class:`ExportCutLayer`, which keeps the end of the body from the
+    reader; whatever the exchange holds (its slot, its session) is released by the code that runs when it ends."""
 
     async def __call__(self, scope, receive, send) -> None:  # noqa: ANN001
+        state = scope.get(CUT_STATE)
+        if isinstance(state, dict):
+            state["export"] = True
         try:
             await super().__call__(scope, receive, stall_guarded(send, stall_after_s()))  # type: ignore[misc]
         except ExportStalled:
-            _LOG.info("export response ended: a send waited more than %g s for the reader", stall_after_s())
+            if isinstance(state, dict):
+                state["cut"] = True
+            _LOG.info("export response cut: a send waited more than %g s for the reader", stall_after_s())
+
+
+class _Cut(Exception):
+    """Raised by :class:`ExportCutLayer`'s send to stop the layers below it from finishing a cut answer."""
+
+
+class ExportCutLayer:
+    """A pure ASGI layer outside the app's http middlewares (registered after them): it makes a stalled export's end
+    VISIBLE. When the response below it was cut (:class:`StallGuarded` set ``cut``), the end of the body is never passed
+    on; and for an export response, its own sends are timed too, since a middleware below can hold the last piece on a
+    stalled socket. Either way it returns without completing the response and the server closes the connection. Every
+    other request passes through untouched (a dict in the scope and one check per send)."""
+
+    def __init__(self, inner) -> None:  # noqa: ANN001
+        self.inner = inner
+
+    async def __call__(self, scope, receive, send) -> None:  # noqa: ANN001
+        if scope.get("type") != "http":
+            await self.inner(scope, receive, send)
+            return
+        state: dict = {"export": False, "cut": False}
+        scope[CUT_STATE] = state
+
+        async def guarded(message: dict) -> None:
+            if not state["export"]:
+                await send(message)
+                return
+            if state["cut"] and message.get("type") == "http.response.body" and not message.get("more_body", False):
+                raise _Cut
+            try:
+                await stall_guarded(send, stall_after_s())(message)
+            except ExportStalled:
+                state["cut"] = True
+                raise _Cut from None
+
+        try:
+            await self.inner(scope, receive, guarded)
+        except* _Cut:  # a cut, alone or in a task group's group; anything else goes on as it was raised
+            _LOG.info("export response cut: the connection is closed without the end of the body")
