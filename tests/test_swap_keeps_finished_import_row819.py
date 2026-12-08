@@ -478,10 +478,10 @@ def test_a_batch_still_held_before_the_copy_refuses_the_import_before_anything_i
 #  5. While the swap waits: no flood in the log or the storage journal; a pool wait that timed out is busy, not broken
 # --------------------------------------------------------------------------- #
 def _wal_store(tmp_path: Path):
-    import sqlalchemy as sa
+    from tests._app_engine import app_sqlite_engine
 
     path = tmp_path / "live.db"
-    eng = sa.create_engine(f"sqlite:///{path}")
+    eng = app_sqlite_engine(path)
     with eng.begin() as con:
         con.exec_driver_sql("PRAGMA journal_mode=WAL")
         con.exec_driver_sql("CREATE TABLE t (x INTEGER)")

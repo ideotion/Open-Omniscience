@@ -31,11 +31,13 @@ import json
 import logging
 import os
 import threading
+import time
 from collections.abc import Sequence
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 from src.geo.osm_regions import estimate_bytes, get_region, is_valid_code
+from src.ingest import download_retry
 from src.ingest.download_rate import RateRegistry
 from src.ingest.segmented_download import (
     choose_mirror,
@@ -136,6 +138,14 @@ class OsmDownloadEntry:
     # blank fields fall straight through to the proven single-stream path below.
     mirrors: list[str] = field(default_factory=list)
     expected_sha256: str = ""
+    # Row 821: the automatic retry of a TRANSIENT failure, as ``src.wiki.dumps.DownloadEntry`` (``src.ingest.download_retry``).
+    attempts: int = 0
+    retry_at: float | None = None
+    # The most bytes any attempt had on disk: only growth past it counts as progress (a server that ignores Range and drops
+    # at the same place never restarts the count).
+    high_water: int = 0
+    # The attempts this failure gets (``download_retry.attempt_limit``: fewer for a proxy failure); 0 = the default.
+    attempt_cap: int = 0
 
     def __post_init__(self) -> None:
         # Not dataclass fields (``asdict`` skips them): the keys a NEWER build wrote beside the ones this build knows, kept so
@@ -158,6 +168,8 @@ class OsmDownloadEntry:
             d["error"] = UNREADABLE_TEXT
         d["paused_by"] = self.paused_by if self.status == "paused" else None
         d["held_by"] = self.held_by if self.status == "queued" else None
+        d["retry_at"] = self.retry_at if self.status == "error" else None
+        d["max_attempts"] = self.attempt_cap or download_retry.MAX_ATTEMPTS
         d["percent"] = (
             round(100.0 * self.downloaded_bytes / self.total_bytes, 1) if self.total_bytes else 0.0
         )
@@ -189,6 +201,9 @@ class OsmDownloadManager:
         self.state_path = self.base_dir / "downloads.json"
         self._http_get = http_get
         self._http_head = http_head
+        # Row 821: the clock and the timer of the automatic retry, injected so a test drives the backoff without waiting it out.
+        self._clock = time.time
+        self._start_timer = _start_retry_timer
         # C11: injectable for tests; the real defaults route through the guarded
         # factory with per-segment/per-mirror isolation tokens (never used unless
         # an entry actually carries mirrors/expected_sha256 — see OsmDownloadEntry).
@@ -252,6 +267,12 @@ class OsmDownloadManager:
             if e.status == "downloading":
                 e.status = "paused"
                 e.paused_by = "restart"
+            elif e.status == "error" and e.retry_at is not None:
+                # Row 821: the retry timer died with the process; nothing is fetched at boot. Shown as stopped by the restart.
+                e.status = "paused"
+                e.paused_by = "restart"
+                e.error = None
+                e.retry_at = None
         if changed and parsed:
             # Written back now, not at the next save: the file on disk is what an older text sits in. Only after a COMPLETE
             # read, so that a partly read file never replaces the one on disk with fewer entries.
@@ -449,17 +470,34 @@ class OsmDownloadManager:
             self._save()
             return list(self._order)
 
-    def resume_held(self, mode: str | None = None) -> int:
+    def resume_held(self, mode: str | None = None, *, everything: bool = False) -> int:
         """R768's queue ruling: the operator's ONE click that resumes the whole queue, in order, under the transport now in force.
 
         Every queued entry is re-stamped with the mode of this click and its hold lifted; each then passes that mode's own rules as
         it starts (the protected transport, or a refusal by name). Under unreadable settings the pump holds them again, with that
-        reason. Returns how many were held."""
+        reason. Returns how many were held. ``everything`` is row 821's "Resume all", as ``DumpDownloadManager.resume_held``:
+        paused and failed downloads go back in the queue too, ahead of the waiting ones, in the order they were added."""
+        from src.ingest import kill_switch_active
         from src.safety.transport_watch import queue_mode
 
         qmode = queue_mode() if mode is None else mode
         held = 0
+        offline = everything and kill_switch_active()
         with self._lock:
+            if everything and not offline:
+                back = [
+                    k for k, e in self._entries.items()
+                    if e.status in ("paused", "error") and k not in self._order
+                ]
+                for k in back:
+                    stuck = self._entries[k]
+                    stuck.status = "queued"
+                    stuck.error = None
+                    stuck.paused_by = None
+                    stuck.retry_at = None
+                    stuck.attempts = 0
+                    held += 1
+                self._order = back + [k for k in self._order if k not in back]
             for k in self._order:
                 e = self._entries.get(k)
                 if e is None or e.status != "queued":
@@ -485,7 +523,10 @@ class OsmDownloadManager:
 
         # Read before the lock, as the pump reads the mode, and only when something is held (a racy peek: a hold that lands
         # between the peek and the lock is drawn without the transport for one poll, and a resume without it is refused).
-        held_now = any(e.held_by is not None and e.status == "queued" for e in list(self._entries.values()))
+        held_now = any(
+            (e.held_by is not None and e.status == "queued") or e.status in ("paused", "error")  # row 821: "Resume all" names it too
+            for e in list(self._entries.values())
+        )
         tid = mode_now() if held_now else None
         transport = (resume_transport(tid), display_token(tid)) if tid is not None else (None, None)
         with self._lock:
@@ -504,7 +545,9 @@ class OsmDownloadManager:
                 d["rate"] = self._rates.snapshot(
                     e.key, total_bytes=e.total_bytes or None, done_bytes=e.downloaded_bytes
                 )
-                if d.get("held_by"):
+                if d.get("retry_at") is not None:
+                    d["retry_in_s"] = max(0, round(d["retry_at"] - self._clock()))
+                if d.get("held_by") or e.status in ("paused", "error"):
                     # R772: the panel says, before the click, which transport a resume would use, and sends the token back
                     d["resume_transport"], d["resume_token"] = transport
                 out.append(d)
@@ -662,6 +705,7 @@ class OsmDownloadManager:
 
         failure: Exception | None = None
         stopped = False
+        retry_at: float | None = None
         try:
             # A segmented multi-circuit fetch ONLY on a fresh start (no partial
             # file — segmented+resume semantics are out of scope) with a
@@ -671,17 +715,30 @@ class OsmDownloadManager:
                 and entry.expected_sha256
                 and self._download_segmented(entry, fetch_url, dest)
             ):
+                entry.attempts = 0
+                entry.retry_at = None
                 return entry
 
             headers = {"Range": f"bytes={resume}-"} if resume else {}
             resp = http_get(fetch_url, headers)
+            if download_retry.range_already_complete(getattr(resp, "status_code", 0), resp.headers, resume):
+                # Row 821: the partial file is already the whole file (stopped after its last chunk): done, nothing fetched.
+                entry.total_bytes = entry.downloaded_bytes = resume
+                entry.status = "done"
+                entry.error = None
+                entry.attempts = 0
+                entry.retry_at = None
+                self._save()
+                return entry
             resp.raise_for_status()
             status_code = getattr(resp, "status_code", 200)
             cl = int(resp.headers.get("Content-Length", 0) or 0)
             if status_code == 206:  # partial -> append
                 mode, entry.total_bytes = "ab", resume + cl
             else:  # full -> restart
-                resume, mode, entry.total_bytes = 0, "wb", (cl or entry.total_bytes)
+                # Row 821: the size THIS answer announces (0 when it announces none: then no short-body check), never a
+                # total left from an earlier answer for what may be another file.
+                resume, mode, entry.total_bytes = 0, "wb", cl
             entry.downloaded_bytes = resume
             entry.status = "downloading"
             entry.error = None
@@ -715,7 +772,12 @@ class OsmDownloadManager:
                     entry.downloaded_bytes += len(chunk)
                     # PERF-09: measured where the bytes actually land.
                     rate.observe(entry.downloaded_bytes)
+            if entry.total_bytes and entry.downloaded_bytes < entry.total_bytes:
+                # Row 821: the body ended before its announced length: never "done"; transient, continued by Range.
+                raise download_retry.IncompleteDownload("the body ended before its announced length")
             entry.status = "done"
+            entry.attempts = 0
+            entry.retry_at = None
             self._save()
         except Exception as exc:  # noqa: BLE001 - record, never crash the worker thread
             from src.safety.transport_watch import TransportStopped
@@ -746,6 +808,15 @@ class OsmDownloadManager:
                         at += 1
                     self._order.insert(at, entry.key)
                 stopped = True
+            elif stop_event is not None and stop_event.is_set():
+                # Row 821: the operator pressed Pause (or Cancel / Delete) while the request or a read was blocked, and the
+                # failure that ended it arrived after the click. The click wins, as in the chunk loop above: PAUSED by the
+                # operator, never "error", never an automatic retry (a retry would fetch again against the click).
+                entry.status = "paused"
+                entry.error = None
+                entry.paused_by = "operator"
+                entry.retry_at = None
+                stopped = True
             elif isinstance(exc, NetworkBlocked) or kill_switch_engaged_since(epoch):
                 # R617 (R320, R614): the Stop refused or cut this attempt, still engaged or cleared again before the failure
                 # arrived. ``NetworkBlocked`` is raised only by the switch, so it also covers a Stop that landed after start()'s
@@ -763,6 +834,7 @@ class OsmDownloadManager:
                 # is written by class alone: its message names a letter and an offset).
                 entry.error = record_text(exc)
                 failure = exc
+                retry_at = self._plan_retry(entry, exc, stop_event)
         if failure is not None or stopped:
             # Saved and logged AFTER the handler: a save that fails (a full disk is the likely reason a download just failed) then
             # raises with no exception to chain, and the thread's excepthook would otherwise print the original one, unscrubbed.
@@ -772,7 +844,51 @@ class OsmDownloadManager:
                 log_failure(_LOG, f"OSM region download state for {entry.key} could not be saved", save_exc, level=logging.WARNING)
         if failure is not None:
             log_failure(_LOG, f"OSM region download failed for {entry.key}", failure, level=logging.WARNING)
+            if retry_at is not None:
+                self._start_timer(max(0.0, retry_at - self._clock()), self._retry_due, entry.key, retry_at)
         return entry
+
+    def _plan_retry(self, entry: OsmDownloadEntry, exc: BaseException, stop_event: threading.Event | None = None) -> float | None:
+        """Row 821: when ``exc`` is transient and the attempts are not used up, the time the next attempt is due (set on the
+        entry); otherwise None, and the entry stays failed with its reason until the user resumes it. Only NET growth past the
+        most bytes any attempt had (``high_water``) starts a fresh run of attempts. A Pause that landed after the handler read
+        the stop event wins here: paused by the operator, no retry."""
+        if stop_event is not None and stop_event.is_set():
+            entry.status, entry.error, entry.paused_by, entry.retry_at = "paused", None, "operator", None
+            return None
+        if entry.downloaded_bytes > entry.high_water:
+            entry.high_water = entry.downloaded_bytes
+            entry.attempts = 0  # it got further than ever: a fresh run of attempts
+        entry.retry_at = None
+        entry.attempt_cap = download_retry.attempt_limit(download_retry.download_failure_label(exc))
+        if not download_retry.is_transient(exc) or entry.attempts >= entry.attempt_cap:
+            return None
+        entry.attempts += 1
+        entry.retry_at = self._clock() + download_retry.backoff_delay(entry.attempts, download_retry.retry_after_s(exc))
+        return entry.retry_at
+
+    def _retry_due(self, key: str, at: float) -> bool:
+        """Row 821, as ``DumpDownloadManager._retry_due``: back to the head of the queue under the transport it was approved
+        under; the pump then pauses it (airplane mode), holds it (another transport, R768/R772) or starts it in its turn."""
+        with self._lock:
+            e = self._entries.get(key)
+            if e is None or e.status != "error" or e.retry_at != at:
+                return False
+            stop = self._stops.get(key)
+            if stop is not None and stop.is_set():
+                # The last run's Pause was set after its retry was planned: the click wins, nothing is fetched.
+                e.status, e.error, e.paused_by, e.retry_at = "paused", None, "operator", None
+                self._save()
+                return False
+            e.status = "queued"
+            e.retry_at = None
+            e.held_by = None
+            if key in self._order:
+                self._order.remove(key)
+            self._order.insert(0, key)
+            self._save()
+        self._pump()
+        return True
 
     def start(
         self,
@@ -815,6 +931,8 @@ class OsmDownloadManager:
                 entry.error = None
                 entry.paused_by = "airplane"
                 entry.held_by = None
+                entry.retry_at = None  # row 821: the user's click replaces a planned retry
+                entry.attempts = 0
                 if fresh:
                     entry.queued_mode = amode  # R772(b): a first click approves the transport now in force, as on any path
                 self._save()
@@ -826,6 +944,8 @@ class OsmDownloadManager:
             if entry.held_by is not None and entry.status in ("queued", "paused"):
                 self._requeue_held(entry, entry.held_by)  # held between the check above and this lock
                 return entry.to_dict()
+            entry.retry_at = None  # row 821: the user's click replaces a planned retry, and starts a fresh run of attempts
+            entry.attempts = 0
             if not fresh and entry.status in ("queued", "paused", "error"):
                 # R772(b): an entry approved earlier (queued, paused, failed, or queued before a restart) under another transport
                 # than the one in force -- or one whose transport cannot be confirmed -- is HELD, named, never started on this one.
@@ -865,6 +985,14 @@ class OsmDownloadManager:
         key = (key or "").strip().lower()
         with self._lock:
             e = self._entries.get(key)
+            if e is not None and e.status == "error" and e.retry_at is not None:
+                # Row 821: Pause on a download waiting to retry stops the retry; it stays paused by the operator.
+                e.status = "paused"
+                e.paused_by = "operator"
+                e.retry_at = None
+                e.error = None  # the panel reads "paused", not "paused ConnectionError"
+                self._save()
+                return True
             if e is not None and e.status == "queued":
                 if key in self._order:
                     self._order.remove(key)
@@ -906,6 +1034,21 @@ class OsmDownloadManager:
             Path(entry.dest).unlink(missing_ok=True)
         self._save()
         return True
+
+
+def _start_retry_timer(delay_s: float, fn, *args) -> None:
+    """Row 821: run ``fn(*args)`` once after ``delay_s`` on a daemon timer thread (it dies with the process)."""
+
+    def _fire() -> None:
+        try:
+            fn(*args)
+        except Exception as exc:  # noqa: BLE001 - a retry that cannot be queued leaves the entry failed, never a dead thread's trace
+            log_failure(_LOG, "a download retry could not be queued", exc, level=logging.WARNING)
+
+    t = threading.Timer(delay_s, _fire)
+    t.daemon = True
+    t.name = "oo-osm-retry"
+    t.start()
 
 
 def _default_get(url: str, headers: dict):

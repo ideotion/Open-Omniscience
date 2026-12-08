@@ -271,7 +271,7 @@ def _checkpoint_before_swap(
     last_seen = ""
     cap_reported = False
 
-    def _summary(outcome: str, error: str | None) -> None:
+    def _summary(outcome: str, failure_class: str | None) -> None:
         """Row 819: ONE record of a wait that took more than one try, in the log and in the storage journal, whatever its end."""
         if tries <= 1:
             return  # the single try reported itself
@@ -281,7 +281,7 @@ def _checkpoint_before_swap(
             from src.monitoring import storage_events
 
             storage_events.note_checkpoint(
-                "forced", outcome="done" if outcome == "folded" else "skipped", seconds=waited, error=error,
+                "forced", outcome="done" if outcome == "folded" else "skipped", seconds=waited, error=failure_class,
                 extra={"tries": tries, "swap_wait": outcome},
             )
         except Exception as exc:  # noqa: BLE001 - a record never changes the swap's answer
