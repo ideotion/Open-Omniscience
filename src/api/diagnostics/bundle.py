@@ -2781,23 +2781,26 @@ def _hardware_profile() -> dict:
         "cpu_model": _cpu_model_safe(),
         "machine_label": os.environ.get("OO_MACHINE_LABEL") or None,
     }
+    # Each read on its own (row 831): ``psutil.cpu_freq()`` raises on some macOS machines, and one try around them all wrote
+    # "unavailable" for the RAM and swap totals it had not reached, though they read fine there.
     try:
         import psutil
-
-        profile["cpu_physical_cores"] = psutil.cpu_count(logical=False) or "unavailable"
-        profile["cpu_logical_cores"] = psutil.cpu_count(logical=True) or "unavailable"
-        freq = psutil.cpu_freq()
-        profile["cpu_freq_mhz"] = round(freq.current, 1) if freq and freq.current else "unavailable"
-        vm = psutil.virtual_memory()
-        sm = psutil.swap_memory()
-        profile["ram_total_bytes"] = int(vm.total)
-        profile["swap_total_bytes"] = int(sm.total)
     except Exception:  # noqa: BLE001 - psutil unavailable/unsupported on this platform
-        for k in (
-            "cpu_physical_cores", "cpu_logical_cores", "cpu_freq_mhz",
-            "ram_total_bytes", "swap_total_bytes",
-        ):
-            profile.setdefault(k, "unavailable")
+        psutil = None
+    reads = {
+        "cpu_physical_cores": lambda: psutil.cpu_count(logical=False) or "unavailable",
+        "cpu_logical_cores": lambda: psutil.cpu_count(logical=True) or "unavailable",
+        "cpu_freq_mhz": lambda: (
+            round(f.current, 1) if (f := psutil.cpu_freq()) and f.current else "unavailable"
+        ),
+        "ram_total_bytes": lambda: int(psutil.virtual_memory().total),
+        "swap_total_bytes": lambda: int(psutil.swap_memory().total),
+    }
+    for k, read in reads.items():
+        try:
+            profile[k] = read() if psutil is not None else "unavailable"
+        except Exception:  # noqa: BLE001 - this one figure is unavailable, never the ones beside it
+            profile[k] = "unavailable"
     try:
         target = str(_all_diagnostics_dir())
         profile["disk_free_bytes"] = int(_shutil.disk_usage(target).free)

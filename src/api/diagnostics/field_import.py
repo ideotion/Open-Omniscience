@@ -342,8 +342,47 @@ def import_queue_and_reports_for_bundle() -> dict[str, Any]:
         cut = json.loads(bounded(env, limit=BUNDLE_IMPORT_QUEUE_MAX_BYTES))
         queue["items"] = list(reversed(cut["entries"]))
         queue["items_dropped_to_fit"] = cut["dropped_oldest"]
-    reports = json.loads(bounded(build_import_reports(), limit=BUNDLE_IMPORT_REPORTS_MAX_BYTES))
+    reports = json.loads(bounded(_stages_named_not_copied(build_import_reports()), limit=BUNDLE_IMPORT_REPORTS_MAX_BYTES))
     return {"import_queue": queue, "import_queue_withheld": counts, "import_reports": reports}
+
+
+#: Row 831: the member that owns a run's stage seconds in the Diagnostics zip (its ``detail[].stages``).
+_STAGES_MEMBER = "run-journal.json"
+#: The runs whose ``detail`` that member carries (``bundle._run_journal_member``: ``run_journal(limit=20)``, newest first); a
+#: report is pointed only at a run that is there.
+_STAGES_OWNER_RUNS = 20
+
+
+def _stages_named_not_copied(payload: dict[str, Any]) -> dict[str, Any]:
+    """Row 831: in the Diagnostics zip, an import report's ``timings.stages`` that is the same record as a run's stages in
+    ``run-journal.json`` is named there, not repeated (the archive's rule: no two members carry the same record;
+    ``tests/test_diagnostic_slots.py``). The run journal owns them: it is the record the run timeline and the stall reading are
+    made from, and it carries them for a run that wrote no report. The Field data button's own file keeps the report whole.
+    Compared as projected, the way both members write them; a report whose stages match no run stays as it is."""
+    from src.backup.runlog import list_runs, summarise
+
+    owners: dict[str, str] = {}
+    try:
+        for r in list_runs()[:_STAGES_OWNER_RUNS]:
+            rid = r.get("run_id")
+            if not isinstance(rid, str):
+                continue
+            try:
+                stages = run_journal_record_projected({"stages": summarise(rid).get("stages")}, {}).get("stages")
+            except Exception:  # noqa: BLE001, S112 - an unreadable run owns nothing; the report keeps its copy
+                continue
+            if isinstance(stages, dict) and stages:
+                owners.setdefault(json.dumps(stages, sort_keys=True), rid)
+    except Exception:  # noqa: BLE001 - no run journal read: every report keeps its stages
+        return payload
+    for entry in payload.get("entries") or ():
+        timings = entry.get("report", {}).get("timings") if isinstance(entry, dict) and isinstance(entry.get("report"), dict) else None
+        if not isinstance(timings, dict) or not isinstance(timings.get("stages"), dict):
+            continue
+        rid = owners.get(json.dumps(timings["stages"], sort_keys=True))
+        if rid is not None:
+            timings["stages"] = {"see": _STAGES_MEMBER, "run_id": rid, "at": "detail[].stages"}
+    return payload
 
 
 #: Row 831: an exception's class as a run journal's error line writes it (``failure.cls``, ``type(exc).__name__``).

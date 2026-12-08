@@ -549,3 +549,40 @@ def test_the_deny_list_takes_the_import_queues_labels_and_paths(monkeypatch):
     monkeypatch.setattr(import_queue, "get_import_queue", lambda: _Q())
     words = run_journal_private_words({"runs": [{"label": "Trip"}]}, {})
     assert {"granny", "letters", "mnt", "usb", "wedding", "oobak", "trip"} <= words and "corpus" not in words
+
+
+def test_one_unreadable_psutil_figure_leaves_the_others(monkeypatch):
+    """CI on macOS: the run header read ``cpu_logical_cores`` 3 and ``ram_total_bytes`` "unavailable", because one try
+    around every psutil read gave up at ``cpu_freq()`` (it raises on some macOS machines) before reaching the RAM total."""
+    import psutil
+
+    def _boom():
+        raise FileNotFoundError("cpu frequency is not readable here")
+
+    monkeypatch.setattr(psutil, "cpu_freq", _boom)
+    hw = bundle._hardware_profile()
+    assert hw["cpu_freq_mhz"] == "unavailable"
+    assert isinstance(hw["ram_total_bytes"], int) and isinstance(hw["swap_total_bytes"], int)
+    assert isinstance(hw["cpu_logical_cores"], int)
+
+
+def test_an_import_reports_stages_point_at_the_run_journal_that_owns_them(journals, monkeypatch):
+    """tests/test_diagnostic_slots.py: no two members carry the same record. A report's ``timings.stages`` that equals a run's
+    stages in run-journal.json is named there; the Field data button's own file keeps it whole."""
+    from src.api.diagnostics import field_import
+
+    rl = runlog.begin("import", label="x")
+    assert rl is not None
+    with runlog.stage("prepare_staged"):
+        pass
+    runlog.end("ok")
+    stages = runlog.summarise(rl.run_id)["stages"]
+    report = {"entries": [{"kind": "corpus", "report": {"timings": {"stages": dict(stages)}}},
+                          {"kind": "corpus", "report": {"timings": {"stages": {"other": 1.0}}}}]}
+    monkeypatch.setattr(field_import, "build_import_reports", lambda: json.loads(json.dumps(report)))
+    got = field_import._stages_named_not_copied(field_import.build_import_reports())
+    assert got["entries"][0]["report"]["timings"]["stages"] == {
+        "see": "run-journal.json", "run_id": rl.run_id, "at": "detail[].stages"}
+    assert got["entries"][1]["report"]["timings"]["stages"] == {"other": 1.0}
+    member = bundle._run_journal_member()
+    assert next(d for d in member["detail"] if d["run_id"] == rl.run_id)["stages"] == stages
