@@ -35,7 +35,15 @@ secret, ``value=``, any case) EVERYTHING to the end of the field. The secret rul
 (``sql=True``: ``WHERE key = ?`` is a column), in a dotted name (``o.key``) and before a bound ``?``. The fixed phrases are kept
 as phrases, at word boundaries (``FOREIGN KEY constraint failed`` keeps ``KEY``; ``interruptedjane`` is one unknown token).
 
-STATED LIMIT. A private word that is also an app word survives as that word: nothing in a token says whose it is.
+A RUN OF NUMBERS (a phone, a card, an identity number split by spaces, ``+``, ``,``, ``-`` or ``.``) is ``<x>`` once its digits
+total more than six. A combining mark is part of the word it sits on (``jan̈e`` is one unknown word), and a symbol or an emoji is
+an unknown token.
+
+A DENY-LIST ON TOP (``deny``): the words of the user's own labels, folders and file names that the journals and the import queue
+hold are ``<x>`` even when they are app words ("family" in a message, when a backup is labelled "articles family"); never in SQL,
+a merge step's label or a thread name, which are the app's own texts.
+
+STATED LIMIT. A private word that is also an app word, and that no label, folder or file name holds, survives as that word.
 """
 
 from __future__ import annotations
@@ -314,11 +322,21 @@ def _number_kept(tok: str) -> bool:
     return digits <= _MAX_DIGITS and (not m.group(2) or m.group(2).lower() in UNITS)
 
 
-def _token(tok: str, vocab: frozenset[str], threads: tuple[frozenset[str], tuple[str, ...]]) -> str:
-    """One token as it may leave (the module docstring's WHAT SURVIVES)."""
+def _token(
+    tok: str,
+    vocab: frozenset[str],
+    threads: tuple[frozenset[str], tuple[str, ...]],
+    deny: frozenset[str] = frozenset(),
+) -> str:
+    """One token as it may leave (the module docstring's WHAT SURVIVES), and never when it is, or holds, a word of ``deny``
+    (an app thread name excepted: its fixed part is the app's, and a suffix built from a request is masked anyway)."""
     if _number_kept(tok):
         return tok
     low = tok.lower()
+    if deny and not low.startswith("oo-") and (
+        low.casefold() in deny or any(p in deny for p in re.split(r"[-._]", low.casefold()) if p)
+    ):
+        return MASK
     if low in vocab:
         return tok
     if low.startswith("oo-"):
@@ -343,13 +361,28 @@ def _snake_kept(word: str, vocab: frozenset[str]) -> bool:
     return len(parts) > 1 and all(p and not p.isdigit() and p in vocab for p in parts)
 
 
+#: What a combining mark (Mn, Mc, Me) or a symbol (So, Sk: an emoji, a pictograph) becomes before the text is read: a word
+#: character no vocabulary word holds, so the mark joins the word it sits on and the word is judged (and masked) with it, and a
+#: run of symbols is one unknown token. It never leaves: a token that holds it is never kept.
+_OPAQUE = "\ua7ff"
+_OPAQUE_CATEGORIES = frozenset({"Mn", "Mc", "Me", "So", "Sk"})
+
+
 def _clean(text: str, limit: int) -> str:
     """Cut to four times ``limit``, NUL and the invisible format characters out, NFKC-normalised, format characters out again
-    (normalising can make one)."""
+    (normalising can make one), and every combining mark and symbol made :data:`_OPAQUE`."""
     s = str(text)[: max(1, limit) * 4]
     s = "".join(c for c in s if c != "\x00" and unicodedata.category(c) != "Cf")
     s = unicodedata.normalize("NFKC", s)
-    return "".join(c for c in s if c != "\x00" and unicodedata.category(c) != "Cf")
+    out = []
+    for c in s:
+        if c == "\x00" or c == _OPAQUE:
+            continue
+        cat = unicodedata.category(c)
+        if cat == "Cf":
+            continue
+        out.append(_OPAQUE if cat in _OPAQUE_CATEGORIES else c)
+    return "".join(out)
 
 
 def _quote_spans(s: str) -> list[tuple[int, int]]:
@@ -426,10 +459,15 @@ def masked(
     sql: bool = False,
     vocab: frozenset[str] | None = None,
     threads: tuple[frozenset[str], tuple[str, ...]] | None = None,
+    deny: frozenset[str] = frozenset(),
     limit: int = 2000,
 ) -> str:
     """``text`` reduced to the app's own words (the module docstring's rules), the passphrases the process holds checked by the
-    shared scrubber on top, cut to ``limit``. ``sql``: a statement the program wrote, where the secret rule is off."""
+    shared scrubber on top, cut to ``limit``. ``sql``: a statement the program wrote, where the secret rule is off and ``deny``
+    is not applied. ``deny``: case-folded words of the user's own labels, folders and file names (:func:`private_words`),
+    masked even when they are app words; never applied to SQL (a backup labelled "articles" must not mask the table)."""
+    if sql:
+        deny = frozenset()
     from src.monitoring.secret_scrub import scrubbed_value
 
     v = vocab if vocab is not None else vocabulary()
@@ -461,19 +499,25 @@ def masked(
             continue
         at = 0
         for a, b in _phrase_spans(piece):
-            out.append(_masked_text(piece[at:a], v, th))
+            out.append(_masked_text(piece[at:a], v, th, deny))
             out.append(piece[a:b])
             at = b
-        out.append(_masked_text(piece[at:], v, th))
+        out.append(_masked_text(piece[at:], v, th, deny))
     result = "".join(out) + tail
     result = re.sub(r"<x>(?:\s*<x>)+", MASK, result)
     checked = scrubbed_value(result)
     return (checked if isinstance(checked, str) else MASK)[:limit]
 
 
-def _masked_text(text: str, vocab: frozenset[str], threads: tuple[frozenset[str], tuple[str, ...]]) -> str:
+def _masked_text(
+    text: str,
+    vocab: frozenset[str],
+    threads: tuple[frozenset[str], tuple[str, ...]],
+    deny: frozenset[str] = frozenset(),
+) -> str:
     """Unquoted text with no fixed phrase in it, chunk by chunk (whitespace kept as it was)."""
     out: list[str] = []
+    text = _split_numbers_masked(text)
     for chunk in re.split(r"(\s+)", text):
         if not chunk or chunk.isspace():
             out.append(chunk)
@@ -485,10 +529,60 @@ def _masked_text(text: str, vocab: frozenset[str], threads: tuple[frozenset[str]
             else:
                 out.append(MASK)
             continue
-        out.append(_WORD_CHARS.sub(lambda m: _token(m.group(0), vocab, threads), chunk))
+        # A "<x>" already in the chunk (a number run masked above, or the text's own) is kept as it is, never read as "x".
+        out.append(MASK.join(
+            _WORD_CHARS.sub(lambda m: _token(m.group(0), vocab, threads, deny), seg) for seg in chunk.split(MASK)
+        ))
     return "".join(out)
+
+
+#: A run of numbers joined by spaces, ``+``, ``,``, ``-`` or ``.``: a phone (``+33 6 12 34 56 78``), a card (``4111 1111 1111
+#: 1111``), an identity number (``123 45 6789``), a long figure (``1,234,567,890``). The separators and the digits are disjoint
+#: classes, so the match is linear.
+_NUMBER_RUN = re.compile(r"\+?[0-9]+(?:[ \t+,.\-]+[0-9]+)*")
+
+
+def _split_numbers_masked(text: str) -> str:
+    """Every number run (:data:`_NUMBER_RUN`) whose digits total more than :data:`_MAX_DIGITS` is ``<x>``, before the tokens are
+    judged one by one (each part alone would pass)."""
+
+    def run(m: re.Match[str]) -> str:
+        digits = sum(c.isdigit() for c in m.group(0))
+        if digits <= _MAX_DIGITS:
+            return m.group(0)
+        trail = m.group(0)[len(m.group(0).rstrip()):]
+        return MASK + trail
+
+    return _NUMBER_RUN.sub(run, text)
 
 
 def _long_digits(text: str) -> bool:
     """Whether a run of digits in ``text`` is longer than :data:`_MAX_DIGITS` (a phone or a card number between slashes)."""
     return any(len(run) > _MAX_DIGITS for run in re.findall(r"[0-9]+", text))
+
+
+def private_words(*texts: object) -> frozenset[str]:
+    """Row 831: the case-folded words of the user's own texts (a backup's label, its folder, a file's name), for ``deny``. Every
+    string inside ``texts`` (dicts and lists walked) is split into its word runs, NFKC-normalised like the text it is checked
+    against; a number is not a word here (numbers have their own rule)."""
+    found: set[str] = set()
+
+    def walk(v: object, depth: int) -> None:
+        if depth > 6:
+            return
+        if isinstance(v, str):
+            for w in re.findall(r"\w+", unicodedata.normalize("NFKC", v[:4000])):
+                w = w.casefold()
+                if not w.isdigit():
+                    found.add(w)
+                    found.update(p for p in w.split("_") if p and not p.isdigit())
+        elif isinstance(v, dict):
+            for x in v.values():
+                walk(x, depth + 1)
+        elif isinstance(v, list | tuple | set | frozenset):
+            for x in v:
+                walk(x, depth + 1)
+
+    for t in texts:
+        walk(t, 0)
+    return frozenset(found)

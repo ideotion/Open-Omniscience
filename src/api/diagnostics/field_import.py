@@ -383,13 +383,13 @@ _RJ_RAW_NOTES = ("milestones_not_read_note", "beats_note")
 _RJ_FRAME = re.compile(r'^\s*File "(?P<file>[^"]*)", line (?P<line>\d+), in (?P<fn>\S+)')
 
 
-def run_journal_text_scrubbed(text: str, *, sql: bool = False, limit: int = 2000) -> str:
+def run_journal_text_scrubbed(text: str, *, sql: bool = False, limit: int = 2000, deny: frozenset[str] = frozenset()) -> str:
     """Row 831: a journal's free text reduced to the app's own words (``src.monitoring.vocab_mask.masked``, an ALLOW-list):
     a token survives only as a number or a word of the app's vocabulary, anything quoted, any path, address or host and the
     rest of a clause after a secret-ish word become ``<x>``, the fixed OS, SQLite and Python error phrases keep their words."""
     from src.monitoring.vocab_mask import masked
 
-    return masked(str(text), sql=sql, limit=limit)
+    return masked(str(text), sql=sql, limit=limit, deny=deny)
 
 
 def _rj_module_of(path: str) -> str:
@@ -410,7 +410,7 @@ def _rj_module_of(path: str) -> str:
     return "<file>"
 
 
-def run_journal_traceback_reduced(text: str) -> str:
+def run_journal_traceback_reduced(text: str, deny: frozenset[str] = frozenset()) -> str:
     """Row 831: a traceback as the Diagnostics zip carries it: one ``module:function:lineno`` line a frame, in order, then its
     last line (the exception's class and words) through :func:`run_journal_text_scrubbed`. The source lines and the files'
     paths do not leave; a frame of a file outside the app and the installed packages is ``<file>:<function>``."""
@@ -423,7 +423,7 @@ def run_journal_traceback_reduced(text: str) -> str:
             # A function in a file that is not the app's or a package's is named by whoever wrote that file.
             ok = module != "<file>" and re.fullmatch(r"[<>\w.]{1,80}", m.group("fn"))
             frames.append(f"{module}:{m.group('fn') if ok else '<function>'}:{m.group('line')}")
-    last = run_journal_text_scrubbed(lines[-1], limit=1000) if lines else ""
+    last = run_journal_text_scrubbed(lines[-1], limit=1000, deny=deny) if lines else ""
     return "\n".join([*frames[-60:], last])[:8000]
 
 
@@ -434,7 +434,7 @@ def _rj_os_family(os_name: Any) -> str | None:
     return next((f for f in _RJ_OS_FAMILIES if low.startswith(f)), None)
 
 
-def _rj_prepared(v: Any, depth: int = 0) -> Any:
+def _rj_prepared(v: Any, depth: int = 0, deny: frozenset[str] = frozenset()) -> Any:
     """Row 831: mask the free-text keys (:data:`_RJ_FREE_KEYS`) wherever they are, and add ``os_family`` beside a ``hardware``
     block's ``os``, BEFORE :func:`projected` runs; projected keeps a free-text key only because this has visited it."""
     if depth > 24:
@@ -444,30 +444,30 @@ def _rj_prepared(v: Any, depth: int = 0) -> Any:
         for k, x in v.items():
             if k in _RJ_FREE_KEYS and isinstance(x, str):
                 out[k] = (
-                    run_journal_traceback_reduced(x)
+                    run_journal_traceback_reduced(x, deny=deny)
                     if k == "traceback"
-                    else run_journal_text_scrubbed(x, sql=k == "sql")
+                    else run_journal_text_scrubbed(x, sql=k == "sql", deny=deny)
                 )
             elif k == "unmeasured" and isinstance(x, list):
                 # "kids: backoff", "psutil: ImportError": what the beat could not measure, in the app's words.
-                out[k] = [run_journal_text_scrubbed(y, limit=200) if isinstance(y, str) else None for y in x[:64]]
+                out[k] = [run_journal_text_scrubbed(y, limit=200, deny=deny) if isinstance(y, str) else None for y in x[:64]]
             elif k in _RJ_FREE_KEYS and x is not None:
                 out[k] = None  # a free-text key that holds a structure is not walked as text: withheld whole
             elif k == "hardware" and isinstance(x, dict):
-                hw = _rj_prepared(x, depth + 1)
+                hw = _rj_prepared(x, depth + 1, deny)
                 fam = _rj_os_family(x.get("os"))
                 if fam:
                     hw["os_family"] = fam
                 out[k] = hw
             else:
-                out[k] = _rj_prepared(x, depth + 1)
+                out[k] = _rj_prepared(x, depth + 1, deny)
         return out
     if isinstance(v, list | tuple):
-        return [_rj_prepared(x, depth + 1) for x in v]
+        return [_rj_prepared(x, depth + 1, deny) for x in v]
     return v
 
 
-def run_journal_record_projected(rec: Any, counts: dict[str, int]) -> Any:
+def run_journal_record_projected(rec: Any, counts: dict[str, int], deny: frozenset[str] = frozenset()) -> Any:
     """Row 831: ONE run-journal record (a summary, a listing row, a milestone or a beat) as the Diagnostics zip carries it:
     free text masked (:func:`_rj_prepared`), then :func:`projected` with :data:`_RJ_KEYS`; a stage line's name and a knobs
     line's enum-like words kept."""
@@ -485,10 +485,44 @@ def run_journal_record_projected(rec: Any, counts: dict[str, int]) -> Any:
                 if isinstance(k, str) and isinstance(x, str) and k not in ("ev", "t")
             }
             keys = {**_RJ_KEYS, **enum_keys}
-    return projected(_rj_prepared(rec), counts=counts, keys=keys)
+    return projected(_rj_prepared(rec, deny=deny), counts=counts, keys=keys)
 
 
-def run_journal_lines_projected(raw: Any, counts: dict[str, int]) -> dict[str, Any]:
+#: Row 831: the run_begin fields that are the app's own (everything else on that line, a label, a destination, a source's name,
+#: is the user's and feeds the deny-list).
+_RJ_BEGIN_APP_KEYS = frozenset({"ev", "t", "el_s", "run_id", "kind", "pid", "hardware"})
+
+
+def run_journal_private_words(summary: Any, raw: Any) -> frozenset[str]:
+    """Row 831: the deny-list for the run-journal member (``vocab_mask.private_words``): the labels of ``runs[]`` and
+    ``detail[]``, every string a ``run_begin`` line holds beyond the app's own fields (its label, its destination folder, a
+    source's name), and each import-queue item's label and path. Read from what is in hand and the queue's memory; never
+    raises (an unreadable queue adds nothing)."""
+    from src.monitoring.vocab_mask import private_words
+
+    texts: list[Any] = []
+    if isinstance(summary, dict):
+        for k in ("runs", "detail"):
+            for r in summary.get(k) or ():
+                if isinstance(r, dict):
+                    texts.append(r.get("label"))
+    if isinstance(raw, dict):
+        for entry in raw.values():
+            for rec in (entry.get("milestones") or ()) if isinstance(entry, dict) else ():
+                if isinstance(rec, dict) and rec.get("ev") == "run_begin":
+                    texts.append({k: v for k, v in rec.items() if k not in _RJ_BEGIN_APP_KEYS})
+    try:
+        from src.backup.import_queue import get_import_queue
+
+        mgr = get_import_queue()
+        with mgr._lock:
+            texts += [{"label": it.get("label"), "path": it.get("path")} for it in mgr._items if isinstance(it, dict)]
+    except Exception:  # noqa: BLE001, S110 - an unreadable queue adds no words; the allow-list still holds
+        pass
+    return private_words(*texts)
+
+
+def run_journal_lines_projected(raw: Any, counts: dict[str, int], deny: frozenset[str] = frozenset()) -> dict[str, Any]:
     """Row 831: ``runlog.raw_runs()`` as the Diagnostics zip carries it. Each line is projected ON ITS OWN (projected() writes a
     list longer than :data:`FIELD_IMPORT_MAX_LIST` as its length, and a run has thousands of beats), so the shape of a stall
     across the beats stays: the times, the counters, CPU, memory, swap, disk, WAL, the gate and the statement in flight. A run
@@ -504,16 +538,16 @@ def run_journal_lines_projected(raw: Any, counts: dict[str, int]) -> dict[str, A
             counts["keys"] = counts.get("keys", 0) + 1
             continue
         if not isinstance(entry, dict):
-            out[rid] = run_journal_record_projected(entry, counts)
+            out[rid] = run_journal_record_projected(entry, counts, deny)
             continue
         kept: dict[str, Any] = {}
         for k, v in entry.items():
             if k in ("milestones", "beats") and isinstance(v, list):
-                kept[k] = [run_journal_record_projected(rec, counts) for rec in v]
+                kept[k] = [run_journal_record_projected(rec, counts, deny) for rec in v]
             elif k in _RJ_RAW_NOTES and isinstance(v, str):
                 kept[k] = v
             else:
-                kept[k] = run_journal_record_projected({k: v}, counts).get(k)
+                kept[k] = run_journal_record_projected({k: v}, counts, deny).get(k)
         out[rid] = kept
     return out
 

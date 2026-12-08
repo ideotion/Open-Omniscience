@@ -471,3 +471,81 @@ def test_the_vocabulary_is_the_apps_words_not_the_worlds():
         assert word not in v, word
     for word in ("merge", "articles", "restore", "checkpoint", "busy", "gate", "holder", "writegatebusy", "select", "where"):
         assert word in v, word
+
+
+# ------------------------------------------------------------------ the third privacy read (scratch/read-831a/probe5.py, out5.txt)
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["06 12 34 56 78", "+33 6 12 34 56 78", "4111 1111 1111 1111", "SSN 123 45 6789", "1,234,567,890", "0612 345 678",
+     "123-456-789", "12.34.56.78", "4111-1111-1111-1111", "call 06.12.34.56.78 now"],
+)
+def test_a_run_of_numbers_longer_than_six_digits_is_masked(text):
+    got = masked(text)
+    assert sum(c.isdigit() for c in got) <= 6, (text, got)
+    assert "<x>" in got
+
+
+def test_short_figures_and_their_runs_are_kept():
+    for text in ("after 30.0s, 2048mb, 12 of 19", "held_for_s=31.2, queued=1", "merge articles: 1,234/5,678 ids, 99 rows in",
+                 "[Errno 28] No space left on device"):
+        assert masked(text) == text, text
+
+
+@pytest.mark.parametrize(
+    ("text", "private"),
+    [("jan̈e doe", ("jan", "e doe")), ("नमस्ते दुनिया", ("न", "द")), ("שָׁלוֹם", ("ש", "ל")), ("🐶🏖️ 2026", ("🐶", "🏖")), ("😀", ("😀",)),
+     ("a̵b", ("a̵b",)), ("restore ©jane", ("jane", "©"))],
+)
+def test_combining_marks_join_their_word_and_symbols_are_masked(text, private):
+    got = masked(text)
+    for p in private:
+        assert p not in got, (text, got)
+    assert "ꟿ" not in got and "<x>" in got
+
+
+def test_the_users_own_words_are_masked_in_messages_but_never_in_sql_step_labels_or_thread_names(journals):
+    """The third read: a backup labelled "articles family" masks "family" (an app word) in a message, and still keeps the
+    table in the SQL, the merge step's label and the gate holder's name."""
+    rl = runlog.begin("import", label="articles family", dest="/srv/Wiki Drain Archive")
+    assert rl is not None
+    rid = rl.run_id
+    runlog.milestone("merge_step", durable=False, step=3, steps=19, label="articles")
+    runlog.milestone(
+        "error", cls="MergeError",
+        msg="the family backup failed: write gate busy after 30.0s (holder='oo-wiki-drain', held_for_s=31.2, queued=1)",
+        traceback='Traceback (most recent call last):\n  File "/x/src/backup/merge.py", line 9, in run\nMergeError: family merge',
+    )
+    rl.statement("INSERT INTO main.articles SELECT * FROM inc.articles")
+    rl.progress({"phase": "merging", "merge_step": 3, "merge_steps": 19})
+    b = rl._beat({})
+    rl._write({k: v for k, v in b.items() if not k.startswith("_")}, beat=True, durable=False)
+    runlog.end("error")
+    assert runlog.mark_discarded(rid, why="group-discarded", reason="the family group was refused")
+
+    got = json.loads(bundle._member_bytes(bundle._run_journal_member()))
+    ms = got["raw"][rid]["milestones"]
+    err = next(m for m in ms if m["ev"] == "error")
+    assert "family" not in err["msg"] and err["msg"].startswith("the <x> backup failed: write gate busy after 30.0s")
+    assert "holder='oo-wiki-drain'" in err["msg"], "the deny-list never touches a thread name (the label folder says wiki drain)"
+    assert err["traceback"].splitlines() == ["src.backup.merge:run:9", "MergeError: <x> merge"]
+    assert next(m for m in ms if m["ev"] == "settled_after_end")["reason"] == "the <x> group was refused"
+    assert next(m for m in ms if m["ev"] == "merge_step")["label"] == "articles"
+    assert got["raw"][rid]["beats"][0]["sql"] == "INSERT INTO main.articles SELECT * FROM inc.articles"
+    data = bundle._member_bytes(got)
+    # "family" is still in the member's own words ("os_family", the projection note); the user's label and folder are not.
+    assert b"articles family" not in data and b"Archive" not in data and b"family backup" not in data
+
+
+def test_the_deny_list_takes_the_import_queues_labels_and_paths(monkeypatch):
+    from src.api.diagnostics.field_import import run_journal_private_words
+    from src.backup import import_queue
+
+    class _Q:
+        _lock = __import__("threading").Lock()
+        _items = [{"label": "Granny Letters", "path": "/mnt/usb/Wedding_2019.oobak", "kind": "corpus"}]
+
+    monkeypatch.setattr(import_queue, "get_import_queue", lambda: _Q())
+    words = run_journal_private_words({"runs": [{"label": "Trip"}]}, {})
+    assert {"granny", "letters", "mnt", "usb", "wedding", "oobak", "trip"} <= words and "corpus" not in words

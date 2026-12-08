@@ -543,6 +543,7 @@ from .field_import import (
     _FI_WORD,
     _fi_envelope,
     _fi_response,
+    _RJ_BEGIN_APP_KEYS,
     _RJ_KEYS,
     _RJ_FREE,
     _RJ_KNOB_ENUM,
@@ -574,6 +575,7 @@ from .field_import import (
     keyword_index_window_status,
     projected,
     run_journal_lines_projected,
+    run_journal_private_words,
     run_journal_record_projected,
 )
 # Keyword rows per normalized term, counts only, for the Field data button (row 531, R870): the same slice position.
@@ -687,7 +689,9 @@ __all__ = [
     "keyword_index_window_status",
     "projected",
     "run_journal_lines_projected",
+    "run_journal_private_words",
     "run_journal_record_projected",
+    "_RJ_BEGIN_APP_KEYS",
     "_RJ_KEYS",
     "_RJ_FREE",
     "_RJ_KNOB_ENUM",

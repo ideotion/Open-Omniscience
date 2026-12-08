@@ -2407,6 +2407,7 @@ def _run_journal_member() -> dict:
     The member's own notes are the app's words and stay as written."""
     from .field_import import (
         run_journal_lines_projected,
+        run_journal_private_words,
         run_journal_record_projected,
         run_journal_text_scrubbed,
     )
@@ -2418,26 +2419,28 @@ def _run_journal_member() -> dict:
         raw = _section_value(_run_journal_raw())
     except Exception as exc:  # noqa: BLE001 - the summary stands without its raw lines
         raw_error = (type(exc).__name__, _all_diag_err_str(exc))
+    # Row 831: the user's own words (labels, folders, file names) are masked in messages even when they are app words.
+    deny = run_journal_private_words(summary, raw)
     counts: dict[str, int] = {}
     out: dict[str, Any] = {}
     for k, v in (summary.items() if isinstance(summary, dict) else ()):
         if k in ("runs", "detail") and isinstance(v, list):
-            out[k] = [run_journal_record_projected(r, counts) for r in v]
+            out[k] = [run_journal_record_projected(r, counts, deny) for r in v]
         elif k in ("detail_note", "note") and isinstance(v, str):
             out[k] = v
         else:
-            out[k] = run_journal_record_projected({k: v}, counts).get(k)
+            out[k] = run_journal_record_projected({k: v}, counts, deny).get(k)
     out["merged"] = {
         "replaces": ["run-journal-raw.json"],
         "why": "one subject: the summary and the lines it is read from; the raw lines stay "
                "bounded by their own producer, which says what it dropped",
     }
     if raw_error is None:
-        out["raw"] = run_journal_lines_projected(raw, counts)
+        out["raw"] = run_journal_lines_projected(raw, counts, deny)
         out["complete"] = True
     else:
         # The class and the words masked like an error line's: an OSError's words name the data folder.
-        out["raw"] = {"error": raw_error[0], "msg": run_journal_text_scrubbed(raw_error[1])}
+        out["raw"] = {"error": raw_error[0], "msg": run_journal_text_scrubbed(raw_error[1], deny=deny)}
         out["complete"] = False
         out["sections_not_collected"] = ["raw"]
     out["withheld"] = counts

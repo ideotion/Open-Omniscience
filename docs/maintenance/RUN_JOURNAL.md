@@ -80,7 +80,12 @@ scheduler code and the diagnostics package, split into their parts, and the lite
 they raise, log, journal or send to the database; never data tables or UI text), a
 fixed OS/SQLite/Python error phrase, or an app thread name (a fixed name whole, a name
 built from a request as its prefix only: `oo-dump-<x>`). Anything quoted, any path,
-address or host, and everything after a secret-ish word become `<x>`. A traceback is reduced to
+address or host, and everything after a secret-ish word become `<x>`. So does a run of
+numbers whose digits total more than six (a phone or card number split by spaces),
+a word carrying a combining mark, a symbol or emoji, and any word of the user's own
+labels, folders and file names (from the journals' begin lines and the import queue),
+even when it is also an app word; that last rule never touches SQL, a merge step's
+label or a thread name. A traceback is reduced to
 `module:function:line` frames and its masked last line. Other strings (a backup's
 label, its folder, file names, titles, CPU model, host and kernel) are withheld (null)
 and counted in the member's `withheld`. A private word that is also an app word (a label
