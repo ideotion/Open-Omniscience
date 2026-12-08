@@ -32,6 +32,7 @@ protection is the artifact's own OOENC1 envelope).
 from __future__ import annotations
 
 import contextlib
+import contextvars
 import errno
 import hashlib
 import logging
@@ -42,6 +43,7 @@ import stat
 import sys
 import threading
 import time
+from collections.abc import Iterator
 from pathlib import Path, PurePath, PureWindowsPath
 
 if os.name != "nt":
@@ -1380,6 +1382,24 @@ _WRITE_WATCH_LOCK = threading.Lock()
 _FILE_WIDE_PRAGMAS = frozenset({"writable_schema", "incremental_vacuum", "schema_version"})
 #: Pragmas that write the file even with no argument.
 _ALWAYS_FILE_WIDE_PRAGMAS = frozenset({"incremental_vacuum", "optimize"})
+#: Row 827: the ONE named allowance. While :func:`planner_stats_refresh_unrecorded` holds a connection, its planner
+#: statistics refresh (``PRAGMA analysis_limit``, ``PRAGMA optimize``, the ANALYZE it runs and that ANALYZE's rows in the
+#: statistics tables) is left out of the write set. Nothing else is: a refresh that has to CREATE ``sqlite_stat1`` still
+#: records ``"*"`` and ``sqlite_master``, and any other write on that connection is recorded as always. Safe because
+#: :func:`src.backup.merge._scoped_check_tables` always checks the statistics tables when they exist, written or not.
+_STATS_TABLES = frozenset({"sqlite_stat1", "sqlite_stat4"})
+_STATS_REFRESH_PRAGMAS = frozenset({"analysis_limit", "optimize"})
+_STATS_REFRESH_CONN: contextvars.ContextVar[object | None] = contextvars.ContextVar("oo_stats_refresh_conn", default=None)
+
+
+@contextlib.contextmanager
+def planner_stats_refresh_unrecorded(conn: object) -> Iterator[None]:
+    """Leave ``conn``'s planner statistics refresh out of its watched write set (row 827); see :data:`_STATS_TABLES`."""
+    token = _STATS_REFRESH_CONN.set(conn)
+    try:
+        yield
+    finally:
+        _STATS_REFRESH_CONN.reset(token)
 
 
 def _watch_key(path: Path | str) -> str | None:
@@ -1565,6 +1585,12 @@ def _watch_this_connection(path: Path | str, conn) -> None:
                 return ok
             if db not in (None, "main"):
                 return ok
+            if _STATS_REFRESH_CONN.get() is conn and (
+                action == analyze
+                or (action == pragma and str(arg1 or "").lower() in _STATS_REFRESH_PRAGMAS)
+                or (action in writes and str(arg1 or "") in _STATS_TABLES)
+            ):
+                return ok  # row 827's named allowance: the statistics refresh only, never the schema or "*"
             if action == analyze:
                 seen.add(WRITE_SET_UNKNOWN)  # a repeat ANALYZE rewrites sqlite_stat1 with no INSERT the authorizer sees
             elif action in writes and arg1:

@@ -1,4 +1,4 @@
-"""Row 827: the merge refreshes the WORKING COPY's planner statistics, bounded, once per merge.
+"""Row 827: the merge refreshes the WORKING COPY's planner statistics once per merge.
 
 Open Omniscience - Global Intelligence Platform for Investigative Journalism
 Copyright (C) 2026 Ideotion. GPL-3.0-or-later.
@@ -9,11 +9,15 @@ statement that went quadratic; row 827 keeps the statistics true for the others:
 ``PRAGMA main.optimize(0x10002)`` on the merge's own connection, before ``inc`` is attached. These tests pin
 
   (a) it runs once per merge, on the working copy, and never sees another file;
-  (b) it is bounded: ``analysis_limit`` is set on the same connection before optimize, and a 200k-row table is
-      re-analysed in well under a generous wall bound, on the plain and the keyed engine;
+  (b) it runs once, with ``analysis_limit`` set on the same connection before optimize, on the plain and the keyed
+      engine (``analysis_limit`` caps sampling, not reading: a re-analysed table's indexes are read in full, so no
+      wall-clock bound is claimed beyond a generous safety one);
   (c) a stats-dependent join of the merge's shape (row 826's old one) scans the local table under stale statistics and
       searches it through ``idx_article_hash`` after the refresh;
-  (d) a failure of the refresh never fails the merge (logged, journalled, the merge goes on).
+  (d) a failure of the refresh never fails the merge (logged, journalled, the merge goes on);
+  (e) a Stop interrupts the refresh, the journal says ``stopped`` and the merge stops at its own check;
+  (f) the refresh's statistics writes stay out of the working copy's write set, so the scoped checkpoint check is
+      still chosen when it was before.
 """
 
 from __future__ import annotations
@@ -122,9 +126,9 @@ def test_it_runs_once_per_merge_on_the_working_copy_only(tmp_path, monkeypatch) 
     seen: list[list[tuple[str, str]]] = []
     real = merge_mod._refresh_working_copy_stats
 
-    def spy(con):  # noqa: ANN001, ANN202
+    def spy(con, should_stop=None):  # noqa: ANN001, ANN202
         seen.append([(str(r[1]), str(r[2])) for r in con.execute("PRAGMA database_list")])
-        return real(con)
+        return real(con, should_stop)
 
     monkeypatch.setattr(merge_mod, "_refresh_working_copy_stats", spy)
     working, first, second = tmp_path / "w.db", tmp_path / "s1.db", tmp_path / "s2.db"
@@ -145,11 +149,7 @@ def test_it_runs_once_per_merge_on_the_working_copy_only(tmp_path, monkeypatch) 
         assert Path(named["main"]).resolve() != Path(live_db_path()).resolve()
 
 
-def test_a_merge_leaves_the_working_copy_with_fresh_statistics(tmp_path) -> None:
-    """End to end: a working copy whose ``sqlite_stat1`` says ``articles`` holds 1 row is re-analysed by the merge."""
-    working, staged = tmp_path / "w.db", tmp_path / "s.db"
-    _corpus(working, articles=400)
-    _corpus(staged, articles=2, first_hash=1000)
+def _make_articles_stale(working: Path) -> None:
     con = sqlite3.connect(working)
     con.execute("ANALYZE")
     # Every index of the table says one row, as after an ANALYZE taken when the table was that small (SQLite reads the
@@ -164,6 +164,14 @@ def test_a_merge_leaves_the_working_copy_with_fresh_statistics(tmp_path) -> None
     con.close()
     assert stale == ("1 1",), "the premise: the working copy's statistics say articles holds one row"
 
+
+def test_a_merge_leaves_the_working_copy_with_fresh_statistics(tmp_path) -> None:
+    """End to end: a working copy whose ``sqlite_stat1`` says ``articles`` holds 1 row is re-analysed by the merge."""
+    working, staged = tmp_path / "w.db", tmp_path / "s.db"
+    _corpus(working, articles=400)
+    _corpus(staged, articles=2, first_hash=1000)
+    _make_articles_stale(working)
+
     merge_corpus(staged, working, _BATCH_META)
 
     con = sqlite3.connect(working)
@@ -175,10 +183,10 @@ def test_a_merge_leaves_the_working_copy_with_fresh_statistics(tmp_path) -> None
 
 
 # --------------------------------------------------------------------------- #
-#  (b) bounded
+#  (b) once, the limit set first on the same connection
 # --------------------------------------------------------------------------- #
 @pytest.mark.parametrize("engine", _engines())
-def test_it_is_bounded_and_sets_the_limit_on_the_same_connection_first(tmp_path, engine) -> None:
+def test_it_runs_once_with_the_limit_set_first_on_the_same_connection(tmp_path, engine) -> None:
     path = tmp_path / f"big-{engine}.db"
     _stale_store(engine, path, 200_000)
     con = _open(engine, path)
@@ -200,8 +208,9 @@ def test_it_is_bounded_and_sets_the_limit_on_the_same_connection_first(tmp_path,
     assert limit_at < optimize_at, pragmas
     assert int(pragmas[limit_at].split("=")[1]) > 0, "0 means unlimited to SQLite"
     assert "main.optimize(0x10002)" in pragmas[optimize_at], "a fresh connection's plain optimize checks no table"
-    # Generous: measured 16 ms (plain) and 29 ms (keyed) on a 2-core machine; the bound is the limit, not the corpus.
-    assert wall < 10.0, wall
+    assert sum("optimize" in p for p in pragmas) == 1, pragmas
+    # A safety bound only, not a cost claim: analysis_limit caps sampling, and a re-analysed table's indexes are read in full.
+    assert wall < 60.0, wall
     assert ("articles", "idx_article_hash", "200000 1") in stats, stats
 
 
@@ -314,3 +323,131 @@ def test_an_old_library_is_skipped_and_says_why() -> None:
     out = merge_mod._refresh_working_copy_stats(_Old())
     real.close()
     assert out["state"] == "skipped" and "3.46" in out["reason"], out
+
+
+# --------------------------------------------------------------------------- #
+#  (e) a Stop interrupts the refresh
+# --------------------------------------------------------------------------- #
+def test_a_stop_interrupts_the_refresh_and_is_journalled(tmp_path) -> None:
+    path = tmp_path / "stale.db"
+    _stale_store("sqlite3", path, 50_000)
+    con = _open("sqlite3", path)
+    try:
+        before = _stat1(con)
+        out = merge_mod._refresh_working_copy_stats(con, lambda: True)
+        assert out["state"] == "stopped" and "error" not in out, out
+        assert isinstance(out["seconds"], float)
+        assert not con.in_transaction
+        assert _stat1(con) == before, "an interrupted ANALYZE is rolled back"
+        con.execute("BEGIN IMMEDIATE")  # the progress handler is gone and the connection is usable
+        con.execute("SELECT count(*) FROM articles").fetchone()
+        con.execute("ROLLBACK")
+    finally:
+        con.close()
+
+
+def test_a_stop_during_the_refresh_stops_the_merge(tmp_path, monkeypatch) -> None:
+    from src.backup import runlog
+    from src.backup.merge import RestoreAborted
+
+    journal: list[tuple[str, dict]] = []
+    real_milestone = runlog.milestone
+
+    def spy_milestone(ev, *a, **kw):  # noqa: ANN001, ANN202
+        journal.append((ev, dict(kw)))
+        return real_milestone(ev, *a, **kw)
+
+    monkeypatch.setattr(runlog, "milestone", spy_milestone)
+    working, staged = tmp_path / "w.db", tmp_path / "s.db"
+    _corpus(working, articles=400)
+    _corpus(staged, articles=2, first_hash=1000)
+    _make_articles_stale(working)
+
+    with pytest.raises(RestoreAborted):
+        merge_corpus(staged, working, _BATCH_META, should_stop=lambda: True)
+    refresh = [kw for ev, kw in journal if ev == "merge_stats_refresh"]
+    assert len(refresh) == 1 and refresh[0]["state"] == "stopped", refresh
+
+
+# --------------------------------------------------------------------------- #
+#  (f) the write set and the scoped checkpoint check
+# --------------------------------------------------------------------------- #
+def test_the_refresh_alone_leaves_the_write_set_unchanged(tmp_path) -> None:
+    from src.database.connect import connect as db_connect
+    from src.database.connect import unwatch_writes, watch_writes, watched_writes
+
+    path = tmp_path / "stale.db"
+    _stale_store("sqlite3", path, 20_000)
+    unwatch_writes(path)
+    watch_writes(path)
+    try:
+        con = db_connect(path, check_same_thread=False)
+        try:
+            out = merge_mod._refresh_working_copy_stats(con)
+            got = watched_writes(path)
+            assert out["state"] == "refreshed", out
+            assert ("articles", "idx_article_hash", "20000 1") in _stat1(con), "the premise: it did re-analyse"
+            # Without the allowance the same refresh records "*" and sqlite_stat1 (the control).
+            con.execute("PRAGMA main.optimize(0x10002)")
+            con.execute("ANALYZE")
+            control = watched_writes(path)
+        finally:
+            con.close()
+    finally:
+        unwatch_writes(path)
+    assert got == set(), got
+    assert control is not None and "*" in control, control
+
+
+def test_the_scoped_check_is_still_picked_after_writes_and_a_refresh(tmp_path) -> None:
+    """A working copy written row by row, then refreshed: the scoped check is chosen, exactly as without the refresh."""
+    from src.database.connect import connect as db_connect
+    from src.database.connect import unwatch_writes, watch_writes, watched_writes
+
+    path = tmp_path / "w.db"
+    _corpus(path, articles=400)
+    _make_articles_stale(path)
+    unwatch_writes(path)
+    watch_writes(path)
+    try:
+        con = db_connect(path, check_same_thread=False)
+        try:
+            con.execute("UPDATE articles SET title = title || '.' WHERE id <= 3")
+            con.commit()
+            before = watched_writes(path)
+            out = merge_mod._refresh_working_copy_stats(con)
+            after = watched_writes(path)
+        finally:
+            con.close()
+    finally:
+        unwatch_writes(path)
+    assert out["state"] == "refreshed", out
+    assert before == {"articles"}, before
+    assert after == before, after
+    v = merge_mod.verify_file(path, write_set=after, full=False)
+    assert v["file_check"] == "scoped" and v["file_ok"], v
+
+
+def test_a_merge_records_the_same_write_set_with_and_without_the_refresh(tmp_path, monkeypatch) -> None:
+    """The refresh adds nothing to a merge's write set. (Today a merge's set already holds "*" whatever row 827 does:
+    ``attach`` binds the staged path as a parameter, and SQLite hands the authorizer no file name for that ATTACH, so the
+    recorder makes the set unknown. Pre-existing, fail-safe, and reported separately; not changed here.)"""
+    from src.database.connect import unwatch_writes, watch_writes, watched_writes
+
+    def merged_write_set(name: str) -> set[str] | None:
+        working, staged = tmp_path / f"w-{name}.db", tmp_path / f"s-{name}.db"
+        _corpus(working, articles=400)
+        _corpus(staged, articles=3, first_hash=1000)
+        _make_articles_stale(working)
+        unwatch_writes(working)
+        watch_writes(working)
+        try:
+            merge_corpus(staged, working, _BATCH_META)
+            return watched_writes(working)
+        finally:
+            unwatch_writes(working)
+
+    with_refresh = merged_write_set("with")
+    monkeypatch.setattr(merge_mod, "_refresh_working_copy_stats", lambda con, should_stop=None: {})
+    without = merged_write_set("without")
+    assert with_refresh == without, (with_refresh ^ (without or set()))

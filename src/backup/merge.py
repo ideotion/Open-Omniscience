@@ -3158,7 +3158,8 @@ def _build_map(con: sqlite3.Connection, name: str, select_old_new: str) -> None:
 #  The corpus merge (single transaction on the working copy)
 # --------------------------------------------------------------------------- #
 #: Row 827: the ``analysis_limit`` used when the operator's knob (``OO_FTS_ANALYSIS_LIMIT``, "the PRAGMA optimize analysis
-#: bound after a bulk load") reads 0, which means UNLIMITED to SQLite: this refresh is bounded whatever the knob says.
+#: bound after a bulk load") reads 0, which means no limit to SQLite. It caps how many entries per index key the analysis
+#: SAMPLES for its estimates; it does NOT cap what is read: see _refresh_working_copy_stats for the cost.
 _MERGE_STATS_ANALYSIS_LIMIT = 1000
 
 #: ``PRAGMA optimize``'s mask: 0x02 = ANALYZE the tables that may benefit, 0x10000 = consider EVERY table, not only those the
@@ -3169,22 +3170,45 @@ _MERGE_STATS_OPTIMIZE_MASK = 0x10002
 _MERGE_STATS_MIN_SQLITE = (3, 46, 0)
 
 
-def _refresh_working_copy_stats(con: Any) -> dict:
-    """Refresh the WORKING COPY's planner statistics, bounded, before the merge's heavy queries (row 827).
+def _refresh_working_copy_stats(con: Any, should_stop: Callable[[], bool] | None = None) -> dict:
+    """Refresh the WORKING COPY's planner statistics before the merge's heavy queries (row 827).
 
     A working copy is a copy of the live file, and keeps its ``sqlite_stat1``; a K > 1 import group then merges into it item
     after item. On the maintainer's mass import the statistics said ``articles`` was small long after it was not, and a
     statement whose join order was the planner's choice scanned the local table per window (row 826 fixed that statement's
-    order; this keeps the statistics every other statement reads true). ``PRAGMA main.optimize`` re-analyses only the tables
-    whose statistics are missing or whose row count has moved about tenfold since, and ``analysis_limit`` caps the rows
-    each index's analysis visits, so the cost is bounded by the number of indexes, not by the corpus.
+    order; this keeps the statistics every other statement reads true).
+
+    WHAT IT COSTS, honestly. ``PRAGMA main.optimize`` re-analyses a table only when its statistics are missing or its row
+    count has drifted about tenfold from what they say (SQLite's own rule); otherwise it reads nothing and takes
+    milliseconds. When it does re-analyse a table, ANALYZE reads EVERY index of that table in full: ``analysis_limit``
+    caps the per-key sampling, not the reading. So the cost is the full size of the stale tables' indexes. Measured by
+    the coordinator on a 2 M-article / 6 M-mention store about 100x stale: 7.8-8.6 s warm, 56.8 s cold, 9.8 s keyed, 2.26 GB
+    read, the same bytes at limit 100 and 1000. The journal's ``seconds`` is the real cost of each run.
 
     ``main`` only: the staged copy is not attached yet, and a scratch file attached beside it is not analysed. The live
     corpus is never opened here. No write gate is taken: the working copy is this merge's own file, and the call runs in
-    autocommit before the merge's ``BEGIN IMMEDIATE``. NEVER RAISES: a statistics refresh is an optimisation, so a failure
-    is logged and journalled and the merge goes on with the statistics it had. The duration is journalled as a number
-    (``merge_stats_refresh``, ``seconds``)."""
+    autocommit before the merge's ``BEGIN IMMEDIATE``. The refresh's own writes (the statistics rows) are left out of the
+    working copy's recorded write set through the one named allowance,
+    :func:`src.database.connect.planner_stats_refresh_unrecorded`, so the checkpoint's scoped check stays available.
+
+    STOP: ``should_stop`` is polled through a progress handler for the refresh only; a Stop interrupts the ANALYZE (SQLite
+    rolls its statements back), the journal says ``stopped``, and the merge's own check before its first step stops the
+    merge as usual. NEVER RAISES: a statistics refresh is an optimisation, so a failure is logged and journalled and the
+    merge goes on with the statistics it had. Journalled as ``merge_stats_refresh`` with ``seconds`` as a number."""
+    from src.database.connect import planner_stats_refresh_unrecorded
+
     out: dict[str, Any] = {}
+    stopped = {"yes": False}
+
+    def _stop_tick() -> int:
+        try:
+            if should_stop is not None and should_stop():
+                stopped["yes"] = True
+                return 1
+        except Exception:  # noqa: BLE001 - a failing stop check never interrupts the refresh
+            return 0
+        return 0
+
     t0 = time.monotonic()
     try:
         raw = str(con.execute("SELECT sqlite_version()").fetchone()[0])
@@ -3197,19 +3221,29 @@ def _refresh_working_copy_stats(con: Any) -> dict:
             from src.config.power_profiles import fts_analysis_limit
 
             limit = fts_analysis_limit() or _MERGE_STATS_ANALYSIS_LIMIT
-            # nosec B608 # both are ints: a clamped int from power_profiles (or the module constant) and a module constant
-            con.execute(f"PRAGMA analysis_limit={int(limit)}")  # noqa: S608
-            con.execute(f"PRAGMA main.optimize({_MERGE_STATS_OPTIMIZE_MASK:#x})").fetchall()  # noqa: S608
+            if should_stop is not None:
+                con.set_progress_handler(_stop_tick, _STEP_WATCH_OPS)
+            try:
+                with planner_stats_refresh_unrecorded(con):
+                    # nosec B608 # both are ints: a clamped int from power_profiles (or the module constant) and a module constant
+                    con.execute(f"PRAGMA analysis_limit={int(limit)}")  # noqa: S608
+                    con.execute(f"PRAGMA main.optimize({_MERGE_STATS_OPTIMIZE_MASK:#x})").fetchall()  # noqa: S608
+            finally:
+                if should_stop is not None:
+                    with suppress(Exception):
+                        con.set_progress_handler(None, 0)
             out["state"] = "refreshed"
             out["analysis_limit"] = int(limit)
     except Exception as exc:  # noqa: BLE001 - a statistics refresh must never fail a merge
-        out["state"] = "failed"
-        out["error"] = type(exc).__name__
+        out["state"] = "stopped" if stopped["yes"] else "failed"
+        if not stopped["yes"]:
+            out["error"] = type(exc).__name__
         # optimize runs its ANALYZE in an implicit transaction; one left open would collide with the merge's BEGIN IMMEDIATE
         with suppress(Exception):
             if con.in_transaction:
                 con.execute("ROLLBACK")
-        _LOG.warning(f"merge: the working copy's planner statistics were not refreshed ({type(exc).__name__}); merging anyway")
+        if not stopped["yes"]:
+            _LOG.warning(f"merge: the working copy's planner statistics were not refreshed ({type(exc).__name__}); merging anyway")
     out["seconds"] = round(time.monotonic() - t0, 3)
     if out["state"] != "failed":
         _LOG.info(f"merge: working copy planner statistics {out['state']} in {out['seconds']} s")
@@ -3298,9 +3332,9 @@ def merge_corpus(
             con.execute(f"PRAGMA cache_size=-{int(cache_mb) * 1024}")  # negative = KiB
         except Exception:  # noqa: BLE001 - a tuning PRAGMA must never break a merge
             pass
-    # Row 827: the planner's statistics of the WORKING COPY are refreshed, bounded, once per merge, before ``inc`` is attached
-    # and before any write transaction opens. Never raises: see _refresh_working_copy_stats.
-    _refresh_working_copy_stats(con)
+    # Row 827: the planner's statistics of the WORKING COPY are refreshed once per merge, before ``inc`` is attached and
+    # before any write transaction opens. Never raises; a Stop interrupts it and the check before step 1 stops the merge.
+    _refresh_working_copy_stats(con, should_stop)
     # Captured BEFORE the transaction opens, because the failure path needs it AFTER the
     # rollback -- by then the trigger may be gone from sqlite_master and its own DDL with
     # it. See _restore_fts_insert_trigger for why the finally alone does not cover this.
