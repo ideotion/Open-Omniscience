@@ -348,17 +348,27 @@ def import_queue_and_reports_for_bundle() -> dict[str, Any]:
 
 #: Row 831: an exception's class as a run journal's error line writes it (``failure.cls``, ``type(exc).__name__``).
 _FI_CLASS = re.compile(r"\A[A-Za-z_][A-Za-z0-9_.]{0,79}\Z")
-#: Row 831: how the Diagnostics zip's run-journal member differs from the Field data allowlist. It also keeps an error line's
-#: class, a beat's counter name (``runlog._COUNTER_SOURCES``) and its child-walk word; it keeps NO ``reason``: the discard
-#: line's reason (``runlog.mark_discarded``, #2628) is free text that can name the backup, and a lower-case label passes
-#: :data:`_FI_REASON`'s shape. The app's own reasons in the journal (the cap's and the promotion's) are sentences that shape
-#: refuses anyway.
+#: Row 831: a free-text value AFTER :func:`run_journal_text_scrubbed` has run over it. The shape admits any text, so a key mapped
+#: to it is kept only because :func:`_rj_prepared` scrubbed every value under that key first (never a key it did not visit).
+_RJ_FREE = re.compile(r"\A[\s\S]{0,8000}\Z")
+#: Row 831: the string values a ``knobs`` or ``import_scale`` line keeps: enum-like words the app resolves, never a name.
+_RJ_KNOB_ENUM = re.compile(r"\A(on|off|auto|memory|scratch|disk|none|default|true|false|yes|no|low|high|exclusive|shared)\Z")
+_RJ_KNOB_EVENTS = frozenset({"knobs", "import_scale"})
+#: Row 831: the operating system's family read from ``hardware.os`` (``platform.platform()``); the rest of that string (kernel,
+#: distribution, build) is withheld with the model and host strings.
+_RJ_OS_FAMILIES = ("linux", "windows", "macos", "darwin", "freebsd", "openbsd", "netbsd")
+#: Row 831: the keys whose text the Diagnostics zip keeps SCRUBBED rather than withheld: an error's message and traceback, a
+#: beat's SQL statement label (program text, as in ``merge-diag.json``) and a reason (a discard's, the cap's, the promotion's).
+#: The maintainer's diagnosis of a mass import leaned on the first three.
+_RJ_FREE_KEYS = frozenset({"msg", "traceback", "sql", "reason"})
+#: Row 831: how the run-journal member differs from the Field data allowlist (see above).
 _RJ_KEYS: dict[str, re.Pattern[str] | None] = {
     "cls": _FI_CLASS,
     "unreadable": _FI_CLASS,
     "counter": _FI_WORD,
     "child_walk": _FI_WORD,
-    "reason": None,
+    "os_family": _FI_WORD,
+    **dict.fromkeys(_RJ_FREE_KEYS, _RJ_FREE),
 }
 #: A stage line's ``name`` is the stage the app named (``merge_step:articles``); kept on those two events only.
 _RJ_STAGE_KEYS: dict[str, re.Pattern[str] | None] = {**_RJ_KEYS, "name": _FI_STAGE}
@@ -366,19 +376,182 @@ _RJ_STAGE_EVENTS = frozenset({"stage_begin", "stage_end"})
 #: Notes ``runlog.raw_runs`` writes beside a run's lines: the app's own words with counts in them, never a journal value.
 _RJ_RAW_NOTES = ("milestones_not_read_note", "beats_note")
 
+#: An absolute path: POSIX (``/x``, ``~/x``, ``~user/x``, after ``file:``), a Windows drive (``C:\x``, ``C:/x``) or a UNC share.
+#: A ``/`` after a letter or a digit is not a path's start (``3/19``, ``I/O``, ``ids/s``).
+_RJ_PATH_SPACE = r"""|\s(?=[^\s'"`<>|,;\\/]*[\\/])"""
+_RJ_PATHS = (
+    re.compile(r"\\\\[^\s'\"`<>|,;]+"),
+    re.compile(r"(?<![A-Za-z0-9])[A-Za-z]:[\\/](?:[^\s'\"`<>|,;]" + _RJ_PATH_SPACE + r")*"),
+    re.compile(r"(?<![\w.~-])(?:~[\w.-]*)?/(?:[^\s'\"`<>|,;()\[\]{}]" + _RJ_PATH_SPACE + r")+"),
+)
+#: A secret written as ``name=value`` or ``name: value`` in a message: the value goes, the name stays.
+_RJ_SECRET_ASSIGN = re.compile(
+    r"(?i)\b(passphrase|password|passwd|secret|token|api[_-]?key|private[_-]?key|key)\b(\s*[=:]\s*)"
+    r"(\"[^\"]*\"|'[^']*'|[^\s,;)]+)"
+)
+_RJ_FRAME = re.compile(r'^\s*File "(?P<file>[^"]*)", line (?P<line>\d+), in (?P<fn>\S+)')
+_RJ_LABEL_MIN = 3
 
-def run_journal_record_projected(rec: Any, counts: dict[str, int]) -> Any:
+
+def _rj_local_roots() -> list[str]:
+    """The home folder and the data folder as text, longest first: replaced whole before the path patterns, so a folder name
+    with a space in it cannot leave its tail behind."""
+    roots: list[str] = []
+    try:
+        from pathlib import Path
+
+        roots.append(str(Path.home()))
+    except Exception:  # noqa: BLE001 - no home is no root to replace
+        pass
+    try:
+        from src.paths import data_dir
+
+        roots.append(str(data_dir()))
+    except Exception:  # noqa: BLE001
+        pass
+    return sorted({r for r in roots if len(r) > 1}, key=len, reverse=True)
+
+
+def run_journal_text_scrubbed(text: str, labels: tuple[str, ...] = (), *, limit: int = 2000) -> str:
+    """Row 831: a journal's free text with what names the user taken out: every backup label in ``labels`` (exact, after the paths) is
+    ``<label>``, the home and data folders and every absolute path are ``<path>``, a ``name=value`` secret keeps its name and
+    loses its value, and the shared scrubber (``scrubbed_value``) takes out the passphrases the process holds. The rest of the
+    words stay. Cut to ``limit`` AFTER the scrub (a cut through a path would leave a part no pattern recognises)."""
+    from src.monitoring.secret_scrub import scrubbed_value
+
+    out = str(text)
+    # Folders first: a label is often a folder's last part, and "<label>" inside a path would stop the path's pattern there.
+    for root in _rj_local_roots():
+        out = out.replace(root, "<path>")
+    for pat in _RJ_PATHS:
+        out = pat.sub("<path>", out)
+    out = re.sub(r"(?:<path>)+", "<path>", out)  # a root replaced whole, then the rest of the same path after it
+    for label in sorted({x for x in labels if isinstance(x, str) and len(x) >= _RJ_LABEL_MIN}, key=len, reverse=True):
+        out = out.replace(label, "<label>")
+    out = _RJ_SECRET_ASSIGN.sub(lambda m: f"{m.group(1)}{m.group(2)}<secret>", out)
+    checked = scrubbed_value(out)
+    return (checked if isinstance(checked, str) else "<withheld>")[:limit]
+
+
+def _rj_module_of(path: str) -> str:
+    """A traceback frame's file as a module name: dotted from ``src/`` or from the installed packages' folder; any other file is
+    ``<file>`` (its name could be the user's)."""
+    parts = [x for x in re.split(r"[\\/]+", path) if x]
+    if not parts or not parts[-1].endswith(".py"):
+        return "<file>"
+    parts[-1] = parts[-1][:-3]
+    for anchor in ("site-packages", "dist-packages"):
+        if anchor in parts:
+            return ".".join(parts[len(parts) - parts[::-1].index(anchor):]) or "<file>"
+    if "src" in parts:
+        return ".".join(parts[len(parts) - 1 - parts[::-1].index("src"):])
+    for i in range(len(parts) - 1, -1, -1):
+        if re.fullmatch(r"python3(\.\d+)?", parts[i]):
+            return ".".join(parts[i + 1:]) or "<file>"
+    return "<file>"
+
+
+def run_journal_traceback_reduced(text: str, labels: tuple[str, ...] = ()) -> str:
+    """Row 831: a traceback as the Diagnostics zip carries it: one ``module:function:lineno`` line a frame, in order, then its
+    last line (the exception's class and words) scrubbed by :func:`run_journal_text_scrubbed`. The source lines and the files'
+    paths do not leave."""
+    lines = [ln for ln in str(text).splitlines() if ln.strip()]
+    frames = []
+    for ln in lines:
+        m = _RJ_FRAME.match(ln)
+        if m:
+            module = _rj_module_of(m.group("file"))
+            # A function in a file that is not the app's or a package's is named by whoever wrote that file.
+            ok = module != "<file>" and re.fullmatch(r"[<>\w.]{1,80}", m.group("fn"))
+            frames.append(f"{module}:{m.group('fn') if ok else '<function>'}:{m.group('line')}")
+    last = run_journal_text_scrubbed(lines[-1], labels, limit=1000) if lines else ""
+    return "\n".join([*frames[-60:], last])[:8000]
+
+
+def _rj_os_family(os_name: Any) -> str | None:
+    if not isinstance(os_name, str):
+        return None
+    low = os_name.lower()
+    return next((f for f in _RJ_OS_FAMILIES if low.startswith(f)), None)
+
+
+def _rj_prepared(v: Any, labels: tuple[str, ...], depth: int = 0) -> Any:
+    """Row 831: scrub the free-text keys (:data:`_RJ_FREE_KEYS`) wherever they are, and add ``os_family`` beside a ``hardware``
+    block's ``os``, BEFORE :func:`projected` runs; projected keeps a free-text key only because this has visited it."""
+    if depth > 24:
+        return None
+    if isinstance(v, dict):
+        out: dict[Any, Any] = {}
+        for k, x in v.items():
+            if k in _RJ_FREE_KEYS and isinstance(x, str):
+                out[k] = (
+                    run_journal_traceback_reduced(x, labels) if k == "traceback" else run_journal_text_scrubbed(x, labels)
+                )
+            elif k in _RJ_FREE_KEYS and x is not None:
+                out[k] = None  # a free-text key that holds a structure is not walked as text: withheld whole
+            elif k == "hardware" and isinstance(x, dict):
+                hw = _rj_prepared(x, labels, depth + 1)
+                fam = _rj_os_family(x.get("os"))
+                if fam:
+                    hw["os_family"] = fam
+                out[k] = hw
+            else:
+                out[k] = _rj_prepared(x, labels, depth + 1)
+        return out
+    if isinstance(v, list | tuple):
+        return [_rj_prepared(x, labels, depth + 1) for x in v]
+    return v
+
+
+def run_journal_record_projected(rec: Any, counts: dict[str, int], labels: tuple[str, ...] = ()) -> Any:
     """Row 831: ONE run-journal record (a summary, a listing row, a milestone or a beat) as the Diagnostics zip carries it:
-    :func:`projected` with :data:`_RJ_KEYS`, and a stage line's name kept."""
-    stage = isinstance(rec, dict) and rec.get("ev") in _RJ_STAGE_EVENTS
-    return projected(rec, counts=counts, keys=_RJ_STAGE_KEYS if stage else _RJ_KEYS)
+    free text scrubbed (:func:`_rj_prepared`), then :func:`projected` with :data:`_RJ_KEYS`; a stage line's name and a knobs
+    line's enum-like words kept."""
+    keys: dict[str, re.Pattern[str] | None] = _RJ_KEYS
+    if isinstance(rec, dict):
+        ev = rec.get("ev")
+        if ev in _RJ_STAGE_EVENTS:
+            keys = _RJ_STAGE_KEYS
+        elif ev in _RJ_KNOB_EVENTS:
+            enum_keys = {
+                k: _RJ_KNOB_ENUM
+                for k, x in rec.items()
+                if isinstance(k, str) and isinstance(x, str) and k not in ("ev", "t")
+            }
+            keys = {**_RJ_KEYS, **enum_keys}
+    return projected(_rj_prepared(rec, labels), counts=counts, keys=keys)
 
 
-def run_journal_lines_projected(raw: Any, counts: dict[str, int]) -> dict[str, Any]:
+def run_journal_labels(*sources: Any) -> tuple[str, ...]:
+    """Row 831: every backup label the journals name (``runs[].label``, ``detail[].label``, a ``run_begin`` line's), for
+    :func:`run_journal_text_scrubbed`. A label is taken out of EVERY run's text, not only its own run's."""
+    found: set[str] = set()
+
+    def walk(v: Any, depth: int) -> None:
+        if depth > 6:
+            return
+        if isinstance(v, dict):
+            lab = v.get("label")
+            if isinstance(lab, str) and lab.strip():
+                found.add(lab)
+                found.add(lab.strip())
+            for x in v.values():
+                if isinstance(x, dict | list):
+                    walk(x, depth + 1)
+        elif isinstance(v, list):
+            for x in v:
+                walk(x, depth + 1)
+
+    for s in sources:
+        walk(s, 0)
+    return tuple(sorted(found))
+
+
+def run_journal_lines_projected(raw: Any, counts: dict[str, int], labels: tuple[str, ...] = ()) -> dict[str, Any]:
     """Row 831: ``runlog.raw_runs()`` as the Diagnostics zip carries it. Each line is projected ON ITS OWN (projected() writes a
     list longer than :data:`FIELD_IMPORT_MAX_LIST` as its length, and a run has thousands of beats), so the shape of a stall
-    across the beats stays: the times, the counters, CPU, memory, swap, disk, WAL and the gate. A run is keyed by its id only
-    when the id has the run journal's own shape; a run under any other key is withheld and counted."""
+    across the beats stays: the times, the counters, CPU, memory, swap, disk, WAL, the gate and the statement in flight. A run
+    is keyed by its id only when the id has the run journal's own shape; a run under any other key is withheld and counted."""
     from src.monitoring.secret_scrub import scrubbed_value
 
     out: dict[str, Any] = {}
@@ -390,16 +563,16 @@ def run_journal_lines_projected(raw: Any, counts: dict[str, int]) -> dict[str, A
             counts["keys"] = counts.get("keys", 0) + 1
             continue
         if not isinstance(entry, dict):
-            out[rid] = run_journal_record_projected(entry, counts)
+            out[rid] = run_journal_record_projected(entry, counts, labels)
             continue
         kept: dict[str, Any] = {}
         for k, v in entry.items():
             if k in ("milestones", "beats") and isinstance(v, list):
-                kept[k] = [run_journal_record_projected(rec, counts) for rec in v]
+                kept[k] = [run_journal_record_projected(rec, counts, labels) for rec in v]
             elif k in _RJ_RAW_NOTES and isinstance(v, str):
                 kept[k] = v
             else:
-                kept[k] = projected(v, key=k, counts=counts, keys=_RJ_KEYS)
+                kept[k] = run_journal_record_projected({k: v}, counts, labels).get(k)
         out[rid] = kept
     return out
 

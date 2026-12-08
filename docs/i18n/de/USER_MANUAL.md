@@ -1833,7 +1833,7 @@ Amtliche **Zahlen** stehen hier überhaupt nicht — sie sind Daten und liegen d
   Schaltfläche (mehrere enthalten mehr als einen Bericht: `selftests.json` enthält die dreizehn Selbsttests der Mechanismen
   mit je einem Ergebnis, `storage.json` die Messungen zu Platzbedarf, Zusammensetzung, Volume und Persistenz,
   `contention.json` die Schreibsperre und die Zuordnung von Stockungen, `ai-runs.json` die letzten Ergebnisse der KI-Aufträge,
-  `run-journal.json` die Zusammenfassung und ihre Rohzeilen; bei einem zusammengelegten Bestandteil nennt `merged.replaces` im Manifest
+  `run-journal.json` die Zusammenfassung und ihre Zeilen, ohne die Namen der Sicherungen und die Ordnerpfade; bei einem zusammengelegten Bestandteil nennt `merged.replaces` im Manifest
   die Dateien, die er ersetzt hat, sodass ein altes Archiv neben einem neuen gelesen werden kann):
 
   | Export oder Archivbestandteil | Was es ist |

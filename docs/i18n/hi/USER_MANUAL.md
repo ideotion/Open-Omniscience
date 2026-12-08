@@ -1807,7 +1807,7 @@ OpenStreetMap · कार्यसूची · डेटा और बैकअ
   बटन नहीं (कई में एक से अधिक रिपोर्ट हैं: `selftests.json` में तेरह mechanism self-tests हैं,
   हर एक के फ़ैसले के साथ, `storage.json` में footprint, संरचना, volume और persistence के माप,
   `contention.json` में write gate और stall किसके कारण हुआ, `ai-runs.json` में पिछले AI-job के परिणाम,
-  `run-journal.json` में सारांश और उसकी कच्ची पंक्तियाँ; manifest में किसी merged सदस्य का `merged.replaces`
+  `run-journal.json` में सारांश और उसकी पंक्तियाँ, बैकअप के नाम और फ़ोल्डर के पथ हटाकर; manifest में किसी merged सदस्य का `merged.replaces`
   उन फ़ाइलों के नाम बताता है जिनकी जगह इसने ली, ताकि किसी पुराने archive को नए के सामने रखकर पढ़ा जा सके):
 
   | निर्यात या archive सदस्य | यह क्या है |

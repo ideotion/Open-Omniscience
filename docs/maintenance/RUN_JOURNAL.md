@@ -69,9 +69,14 @@ member, `run-journal.json` (it was two files until 2026-10-06, `run-journal.json
 
 Both pass through the Field data projection (row 831, `field_import.projected`, an
 allowlist): numbers, booleans, run ids, times, event kinds, stage names, outcomes,
-one-word causes and error classes stay; a backup's label, its folder, file names, an
-error's message and traceback and a discard line's reason are withheld (null) and
-counted in the member's `withheld`. The archive is a file the user may share; the
+one-word causes, error classes, enum-like knob words and the OS family stay. The texts
+diagnosis leans on stay SCRUBBED: an error's message, a reason and a beat's SQL label
+keep their words with every backup label as `<label>`, every absolute path (POSIX,
+Windows, UNC, the home and data folders) as `<path>`, a `name=value` secret as
+`<secret>` and the held passphrases taken out; a traceback is reduced to
+`module:function:line` frames and its scrubbed last line. Other strings (a backup's
+label, its folder, file names, titles, CPU model, host and kernel) are withheld (null)
+and counted in the member's `withheld`. The archive is a file the user may share; the
 journals themselves stay whole in the data folder's `run_logs/` for a local read.
 
 ## What a heartbeat carries

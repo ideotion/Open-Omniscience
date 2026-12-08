@@ -1928,7 +1928,7 @@ Les **chiffres** officiels ne sont pas du tout ici — ce sont des données, ils
   part (plusieurs contiennent plus d'un rapport : `selftests.json` contient les treize auto-tests de mécanismes
   avec un verdict chacun, `storage.json` les lectures d'empreinte, de composition, de volume et de persistance,
   `contention.json` le verrou d'écriture et l'attribution des blocages, `ai-runs.json` les résultats des dernières tâches d'IA,
-  `run-journal.json` le résumé et ses lignes brutes ; le `merged.replaces` d'un membre fusionné dans le manifeste
+  `run-journal.json` le résumé et ses lignes, sans les noms des sauvegardes ni les chemins des dossiers ; le `merged.replaces` d'un membre fusionné dans le manifeste
   nomme les fichiers qu'il a remplacés, afin qu'une ancienne archive puisse être lue en regard d'une nouvelle) :
 
   | Export ou membre de l'archive | Ce que c'est |

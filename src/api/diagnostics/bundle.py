@@ -2400,39 +2400,57 @@ def _run_journal_member() -> dict:
     ROW 831: EVERY JOURNAL VALUE IN THIS MEMBER GOES THROUGH THE FIELD DATA PROJECTION (``field_import.projected``, an allowlist:
     numbers, booleans, run ids, times, event kinds, stage names, outcomes, one-word causes, error classes). It carried the lines
     raw, so a backup's label (``run_begin``, ``runs[].label``), its destination folder, an error's message and traceback, and
-    the free-text reason of a discard line (#2628) reached a zip the user may share. What was withheld is counted in
-    ``withheld``; the journals themselves are untouched in the data folder's ``run_logs/``. The member's own notes are the
-    app's words and stay as written."""
-    from .field_import import run_journal_lines_projected, run_journal_record_projected
+    the free-text reason of a discard line (#2628) reached a zip the user may share. The texts diagnosis leans on (an error's
+    message, a reason, a beat's SQL label) are kept SCRUBBED (``field_import.run_journal_text_scrubbed``: every label the
+    journals name, every absolute path, a name=value secret, the held passphrases), a traceback as its frames and last line.
+    What was withheld is counted in ``withheld``; the journals themselves are untouched in the data folder's ``run_logs/``.
+    The member's own notes are the app's words and stay as written."""
+    from .field_import import (
+        run_journal_labels,
+        run_journal_lines_projected,
+        run_journal_record_projected,
+        run_journal_text_scrubbed,
+    )
 
     summary = _section_value(run_journal(download=False, limit=20))
+    raw: Any = None
+    raw_error: tuple[str, str] | None = None  # the class and the words, through the one scrub; the labels are taken out below
+    try:
+        raw = _section_value(_run_journal_raw())
+    except Exception as exc:  # noqa: BLE001 - the summary stands without its raw lines
+        raw_error = (type(exc).__name__, _all_diag_err_str(exc))
+    # Every label any journal names is taken out of every run's text, not only its own run's.
+    labels = run_journal_labels(summary, raw)
     counts: dict[str, int] = {}
     out: dict[str, Any] = {}
     for k, v in (summary.items() if isinstance(summary, dict) else ()):
         if k in ("runs", "detail") and isinstance(v, list):
-            out[k] = [run_journal_record_projected(r, counts) for r in v]
+            out[k] = [run_journal_record_projected(r, counts, labels) for r in v]
         elif k in ("detail_note", "note") and isinstance(v, str):
             out[k] = v
         else:
-            out[k] = run_journal_record_projected({k: v}, counts).get(k)
+            out[k] = run_journal_record_projected({k: v}, counts, labels).get(k)
     out["merged"] = {
         "replaces": ["run-journal-raw.json"],
         "why": "one subject: the summary and the lines it is read from; the raw lines stay "
                "bounded by their own producer, which says what it dropped",
     }
-    try:
-        out["raw"] = run_journal_lines_projected(_section_value(_run_journal_raw()), counts)
+    if raw_error is None:
+        out["raw"] = run_journal_lines_projected(raw, counts, labels)
         out["complete"] = True
-    except Exception as exc:  # noqa: BLE001 - the summary stands without its raw lines
-        # The class only: an OSError's words name the data folder's path.
-        out["raw"] = {"error": type(exc).__name__}
+    else:
+        # The class and the words scrubbed like an error line's: an OSError's words name the data folder.
+        out["raw"] = {"error": raw_error[0], "msg": run_journal_text_scrubbed(raw_error[1], labels)}
         out["complete"] = False
         out["sections_not_collected"] = ["raw"]
     out["withheld"] = counts
     out["projection"] = (
-        "row 831: every value read from the journals is numbers, booleans, run ids, times, event kinds, stage names, "
-        "outcomes, one-word causes and error classes; labels, folders, file names, messages, tracebacks and a discard's "
-        "reason are withheld (null) and counted in 'withheld'. The journals are whole in the data folder's run_logs/"
+        "row 831: values read from the journals are numbers, booleans, run ids, times, event kinds, stage names, outcomes, "
+        "one-word causes, error classes, enum-like knob words and the OS family; an error's message, a reason and a beat's SQL "
+        "label are kept with every backup label as <label>, every absolute path as <path> and a name=value secret as <secret>, "
+        "and a traceback as module:function:line frames and its scrubbed last line. Other strings (labels, folders, file "
+        "names, titles, host and model names) are withheld (null) and counted in 'withheld'. The journals are whole in the "
+        "data folder's run_logs/"
     )
     try:
         _fit_run_journal_member(out, _all_diag_member_max_bytes())
