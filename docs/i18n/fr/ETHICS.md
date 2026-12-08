@@ -2,7 +2,7 @@
 
 # Lignes directrices éthiques d'Open Omniscience
 
-> **État (revérifié le 2026-10-08) :** le logiciel est une **alpha** fonctionnelle et testée
+> **État (revérifié le 2026-10-26) :** le logiciel est une **alpha** fonctionnelle et testée
 > (`v0.5.0` — voir le README du dépôt pour ce qui fonctionne aujourd'hui ; la formulation de l'époque 0.0.9 ci-dessous est
 > conservée comme trace historique du moment où ces lignes directrices sont entrées en vigueur). Les premières versions portaient ici un
 > bandeau « non fonctionnel » ; cela a cessé d'être vrai et le bandeau a été retiré —
@@ -345,7 +345,7 @@ version 3 (GPLv3). Elle s'applique au logiciel fonctionnel tel qu'il est livré.
 **Fichier de licence :** [LICENSE](../LICENSE)
 
 Open Omniscience est entièrement placé sous GPLv3, qui accorde aux utilisateurs les
-libertés suivantes (le logiciel est une pré-alpha fonctionnelle et testée — elles s'appliquent dès maintenant) :
+libertés suivantes (le logiciel est une alpha fonctionnelle et testée — elles s'appliquent dès maintenant) :
 
 1. **Liberté 0 :** la liberté d'exécuter le programme, pour tous les usages
 2. **Liberté 1 :** la liberté d'étudier le fonctionnement du programme et de le modifier

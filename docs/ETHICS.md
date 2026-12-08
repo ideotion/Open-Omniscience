@@ -1,6 +1,6 @@
 # Ethical Guidelines for Open Omniscience
 
-> **Status (re-checked 2026-10-08):** the software is a working, tested **alpha**
+> **Status (re-checked 2026-10-26):** the software is a working, tested **alpha**
 > (`v0.5.0` — see the repo README for what works today; the 0.0.9-era wording below is
 > kept as the historical record of when these guidelines came into force). Early releases carried a
 > "not functional" banner here; that stopped being true and was removed —
@@ -343,7 +343,7 @@ Public License Version 3 (GPLv3). It applies to the working software as shipped.
 **License File:** [LICENSE](../LICENSE)
 
 Open Omniscience is fully licensed under GPLv3, which provides users with the
-following freedoms (the software is a working, tested pre-alpha — these apply now):
+following freedoms (the software is a working, tested alpha — these apply now):
 
 1. **Freedom 0:** The freedom to run the program for any purpose
 2. **Freedom 1:** The freedom to study how the program works and change it

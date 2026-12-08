@@ -11,10 +11,10 @@ A consolidated archive of point-in-time records: audits, the security proof trai
 - [Salvage Map — what's real, what's broken, what's fabricated](#salvage-map--whats-real-whats-broken-whats-fabricated)
 - [Phase 3: Line-by-Line Code Analysis Report](#phase-3-line-by-line-code-analysis-report)
 - [Phase 4: Static & Dynamic Analysis Report](#phase-4-static--dynamic-analysis-report)
-- [Phase 1: Recursive Codebase Mapping - 0.02_Qubes Branch](#phase-1-recursive-codebase-mapping--002_qubes-branch)
-- [Phase 2: Dependency & Link Verification - 0.02_Qubes Branch](#phase-2-dependency--link-verification--002_qubes-branch)
-- [Open Omniscience - Complete Optimization Summary](#open-omniscience--complete-optimization-summary)
-- [Open Omniscience - Medium Priority Optimization Summary (P2 Tasks)](#open-omniscience--medium-priority-optimization-summary-p2-tasks)
+- [Phase 1: Recursive Codebase Mapping - 0.02_Qubes Branch](#phase-1-recursive-codebase-mapping---002_qubes-branch)
+- [Phase 2: Dependency & Link Verification - 0.02_Qubes Branch](#phase-2-dependency--link-verification---002_qubes-branch)
+- [Open Omniscience - Complete Optimization Summary](#open-omniscience---complete-optimization-summary)
+- [Open Omniscience - Medium Priority Optimization Summary (P2 Tasks)](#open-omniscience---medium-priority-optimization-summary-p2-tasks)
 
 
 ---
