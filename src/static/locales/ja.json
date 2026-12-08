@@ -8108,6 +8108,7 @@
   "note": "メモ",
   "note for the log (optional, e.g. '10-day run, 1M corpus')": "ログ用メモ（任意、例：「10日間の実行、100万件のコーパス」）",
   "nothing imported": "インポートなし",
+  "Interrupted by a restart before the result was recorded: this import may or may not have been saved. Importing it again is safe; anything already in your corpus is skipped.": "結果が記録される前に再起動で中断されました。このインポートは保存されている場合も、されていない場合もあります。もう一度インポートしても安全です。コーパスにすでにあるものはスキップされます。",
   "nothing is holding it back — the full configured maximum is available": "妨げるものはありません — 設定した最大値をすべて使えます",
   "nothing listed after {year}": "{year} 年以降は掲載なし",
   "nothing new": "新着なし",

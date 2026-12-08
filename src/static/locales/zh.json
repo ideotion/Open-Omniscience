@@ -8108,6 +8108,7 @@
   "note": "备注",
   "note for the log (optional, e.g. '10-day run, 1M corpus')": "日志备注（可选，例如“10 天运行，100 万篇语料”）",
   "nothing imported": "未导入任何内容",
+  "Interrupted by a restart before the result was recorded: this import may or may not have been saved. Importing it again is safe; anything already in your corpus is skipped.": "在结果记录之前因重启而中断：本次导入可能已保存，也可能没有。再次导入是安全的；语料库中已有的内容会被跳过。",
   "nothing is holding it back — the full configured maximum is available": "没有任何限制——已配置的最大值可全部使用",
   "nothing listed after {year}": "{year} 之后没有列出任何内容",
   "nothing new": "没有新内容",

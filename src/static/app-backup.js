@@ -2306,7 +2306,8 @@
         // and landed in the aggregate as a silent zero -- under a header that read
         // "Import successful". A six-backup run with two failures looked identical
         // to one with none.
-        const base = { title: it.label, state: it.state, error: it.error, elapsed_s: it.elapsed_s, kind: it.kind };
+        const base = { title: it.label, state: it.state, error: it.error, elapsed_s: it.elapsed_s, kind: it.kind,
+          discarded_cause: it.discarded_cause };
         // An artifact this corpus had ALREADY merged completes in milliseconds with an
         // empty report. Its row read "nothing imported" -- true, and indistinguishable
         // from a backup that held nothing -- while the server's summary said WHEN and as
@@ -2401,6 +2402,17 @@
       staged: "Merged — not yet saved",
       discarded: "Discarded — import it again",
     };
+
+    // Row 832 (DEC-2026-12-08-04): an item that was still STAGED when the app stopped reads back "interrupted" with the
+    // cause "commit-not-recorded" (import_queue._load_persisted): its merge may already be in your corpus, the commit was
+    // simply never recorded. It carries no error, so its row fell through to "nothing imported", which can be false.
+    // Pure: the sentence for THAT state only, "" for every other item. Its second half holds because a re-import of a
+    // backup whose merge reached the corpus is skipped by digest before anything is staged (volume_job:
+    // find_completed_import), and one whose swap never landed has nothing in the corpus to collide with.
+    function _uxImLandingUnknownLine(it, t) {
+      if (!it || it.state !== "interrupted" || it.discarded_cause !== "commit-not-recorded") return "";
+      return t("Interrupted by a restart before the result was recorded: this import may or may not have been saved. Importing it again is safe; anything already in your corpus is skipped.");
+    }
 
     // The four stage rows, in order. `key` matches the backend's own (import_queue
     // ._stage_rows), so neither side invents a stage the other does not have.
@@ -2599,7 +2611,7 @@
         + tailLine
         + collHtml
         + swapWaitLine
-        + (st.state === "interrupted" ? _uxImInterruptedHtml(t) : "");
+        + (st.state === "interrupted" ? _uxImInterruptedHtml(t, st) : "");
       if (note) {
         _uxPatchRow(note, "head", headHtml, headHtml);
         _uxPatchRow(note, "body", bodyHtml, bodyHtml);
@@ -2634,6 +2646,11 @@
           : "";
         // Row 498 (R861 c): an item its own job row paused or stopped part way says so ON ITS ROW, with what to do next, and the
         // Simple view keeps it (it is the one row that needs a click).
+        // Row 832: an item a restart left undecided says so on its own row (it has no error to show).
+        const unknownLine = (typeof _uxImLandingUnknownLine === "function") ? _uxImLandingUnknownLine(it, t) : "";
+        const landing = unknownLine
+          ? `<div class="hint" style="color:var(--warn);margin:2px 0 0;margin-inline-start:14px;overflow-wrap:anywhere">${esc(unknownLine)}</div>`
+          : "";
         const partWay = (it.state === "stopped" && it.summary && it.summary.paused_part_way)
           ? `<div class="hint" style="color:var(--warn);margin:2px 0 0;margin-inline-start:14px;overflow-wrap:anywhere">${esc(_uxPartWayLines(it.summary, t, _uxImHasLater(items, it)).join(" "))}</div>`
           : "";
@@ -2667,7 +2684,7 @@
         const alertRow = !!(err || partWay || it.state === "staged" || it.state === "error" || it.state === "cancelled"
           || it.state === "discarded" || it.state === "interrupted");
         const html = `<div class="imp-row${alertRow ? " imp-row-alert" : ""}" style="overflow-wrap:anywhere"><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${dot};margin-inline-end:6px"></span>`
-          + `<b style="word-break:break-all">${label}</b> <span class="muted">— ${state}${el}</span>${stg}${live}</div>${err}${partWay}`;
+          + `<b style="word-break:break-all">${label}</b> <span class="muted">— ${state}${el}</span>${stg}${live}</div>${err}${landing}${partWay}`;
         _uxPatchRow(rows, String(it.id || it.label || it.kind), html, html);
       }
       _uxPruneRows(rows, items.map((it) => String(it.id || it.label || it.kind)));
@@ -3826,8 +3843,14 @@
 
     // The one quiet line an INTERRUPTED run keeps on a fresh page, and the same line in
     // the live header. Coloured text, not the toast box (I9).
-    function _uxImInterruptedHtml(t) {
-      return `<div style="color:var(--err)">${esc(t("This import was interrupted when the app stopped. It cannot resume (the passphrase is never stored) — start it again."))}</div>`;
+    // Row 832: when a backup of the run may have been saved before the stop (see _uxImLandingUnknownLine), the line says so,
+    // once, so "start it again" is not read as "everything was lost".
+    function _uxImInterruptedHtml(t, st) {
+      const unknown = (typeof _uxImLandingUnknownLine === "function")
+        ? ((st && st.items) || []).map((it) => _uxImLandingUnknownLine(it, t)).find(Boolean) || ""
+        : "";
+      return `<div style="color:var(--err)">${esc(t("This import was interrupted when the app stopped. It cannot resume (the passphrase is never stored) — start it again."))}</div>`
+        + (unknown ? `<div style="color:var(--warn)">${esc(unknown)}</div>` : "");
     }
 
     // Empty every surface of the run view, signatures included, so nothing a previous
@@ -3866,7 +3889,7 @@
       box.style.display = "";
       if (note) {
         _uxPruneRows(note, ["body"]);
-        const body = view.interrupted ? _uxImInterruptedHtml(t) : "";
+        const body = view.interrupted ? _uxImInterruptedHtml(t, st) : "";
         _uxPatchRow(note, "body", body, body);
       }
       if (view.stage4) {
@@ -4031,12 +4054,15 @@
         // states, which merged something and then lost it before it was saved, so
         // those say what actually happened to them instead.
         const _lostIts = (r.state === "staged" || r.state === "discarded");
+        // Row 832: and an item a restart left undecided says that, never "nothing imported" (its save may have landed).
+        const _unknownIts = (typeof _uxImLandingUnknownLine === "function") ? _uxImLandingUnknownLine(r, t) : "";
         const bar = r.total > 0
           ? `<div style="width:${pct.toFixed(1)}%;min-width:2px;display:flex;height:10px;border-radius:5px;overflow:hidden">`
             + seg(r.new, "var(--accent, #4a90d9)") + seg(r.dup, "var(--muted-bg, #888)")
             + seg(r.conf, "var(--err, #d9534f)") + `</div>`
           : `<div class="muted" style="font-size:11px">${esc(
               (r.error && r.state !== "stopped") ? ooServerText(r.error).slice(0, 120)
+                      : _unknownIts ? _unknownIts
                       : (!_lostIts && r.merged) ? _uxMergedLine(r.merged, t, tf)
                       : t(_lostIts ? _UX_IM_STATE_LABEL[r.state] : "nothing imported")
             )}</div>`;
@@ -4221,7 +4247,7 @@
           const a = sm.plan.articles || {};
           perItem.push({
             title: sm.title, state: sm.state, error: sm.error, elapsed_s: sm.elapsed_s,
-            kind: sm.kind, merged: sm.merged,
+            kind: sm.kind, merged: sm.merged, discarded_cause: sm.discarded_cause,
             new: counted ? (a.new || 0) : 0, dup: counted ? (a.duplicate || 0) : 0,
             conf: counted ? (a.conflict || 0) : 0,
             total: counted ? ((a.new || 0) + (a.duplicate || 0) + (a.conflict || 0)) : 0,
@@ -4232,7 +4258,7 @@
           const nDup = counted ? ((tl0.duplicate || 0) + (tl0.skipped || 0)) : 0;
           perItem.push({
             title: sm.title, state: sm.state, error: sm.error, elapsed_s: sm.elapsed_s,
-            kind: sm.kind, merged: sm.merged,
+            kind: sm.kind, merged: sm.merged, discarded_cause: sm.discarded_cause,
             new: nNew, dup: nDup, conf: 0, total: nNew + nDup,
           });
         }

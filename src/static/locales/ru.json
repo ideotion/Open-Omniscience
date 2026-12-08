@@ -8108,6 +8108,7 @@
   "note": "примечание",
   "note for the log (optional, e.g. '10-day run, 1M corpus')": "заметка для журнала (необязательно, напр. «10-дневный запуск, корпус 1 млн»)",
   "nothing imported": "ничего не импортировано",
+  "Interrupted by a restart before the result was recorded: this import may or may not have been saved. Importing it again is safe; anything already in your corpus is skipped.": "Прервано перезапуском до того, как результат был записан: этот импорт мог сохраниться, а мог и нет. Импортировать его снова безопасно: всё, что уже есть в вашем корпусе, пропускается.",
   "nothing is holding it back — the full configured maximum is available": "ничто не сдерживает — доступен весь настроенный максимум",
   "nothing listed after {year}": "после {year} ничего не указано",
   "nothing new": "ничего нового",

@@ -8108,6 +8108,7 @@
   "note": "Notiz",
   "note for the log (optional, e.g. '10-day run, 1M corpus')": "Notiz für das Protokoll (optional, z. B. „10-Tage-Lauf, 1 Mio. Korpus“)",
   "nothing imported": "nichts importiert",
+  "Interrupted by a restart before the result was recorded: this import may or may not have been saved. Importing it again is safe; anything already in your corpus is skipped.": "Durch einen Neustart unterbrochen, bevor das Ergebnis festgehalten wurde: Dieser Import wurde möglicherweise gespeichert, möglicherweise auch nicht. Ein erneuter Import ist sicher; alles, was bereits in Ihrem Korpus ist, wird übersprungen.",
   "nothing is holding it back — the full configured maximum is available": "nichts bremst sie — das volle konfigurierte Maximum steht zur Verfügung",
   "nothing listed after {year}": "nach {year} ist nichts gelistet",
   "nothing new": "nichts Neues",

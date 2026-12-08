@@ -8108,6 +8108,7 @@
   "note": "टिप्पणी",
   "note for the log (optional, e.g. '10-day run, 1M corpus')": "लॉग के लिए टिप्पणी (वैकल्पिक, जैसे '10-दिन का रन, 10 लाख कॉर्पस')",
   "nothing imported": "कुछ भी आयात नहीं हुआ",
+  "Interrupted by a restart before the result was recorded: this import may or may not have been saved. Importing it again is safe; anything already in your corpus is skipped.": "परिणाम दर्ज होने से पहले रीस्टार्ट के कारण बाधित हुआ: यह आयात सहेजा गया हो भी सकता है और नहीं भी। इसे दोबारा आयात करना सुरक्षित है; जो कुछ आपके संग्रह में पहले से है, वह छोड़ दिया जाता है।",
   "nothing is holding it back — the full configured maximum is available": "कुछ भी नहीं रोक रहा — पूरा निर्धारित अधिकतम उपलब्ध है",
   "nothing listed after {year}": "{year} के बाद कुछ भी सूचीबद्ध नहीं",
   "nothing new": "कुछ नया नहीं",

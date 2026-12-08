@@ -8108,6 +8108,7 @@
   "note": "note",
   "note for the log (optional, e.g. '10-day run, 1M corpus')": "note pour le journal (facultatif, p. ex. « run de 10 jours, corpus de 1 M »)",
   "nothing imported": "rien importé",
+  "Interrupted by a restart before the result was recorded: this import may or may not have been saved. Importing it again is safe; anything already in your corpus is skipped.": "Interrompue par un redémarrage avant que le résultat soit enregistré : cette importation a peut-être été sauvegardée, ou peut-être pas. L'importer de nouveau est sans risque ; tout ce qui est déjà dans votre corpus est ignoré.",
   "nothing is holding it back — the full configured maximum is available": "rien ne le freine — le maximum configuré est entièrement disponible",
   "nothing listed after {year}": "rien de listé après {year}",
   "nothing new": "rien de nouveau",
