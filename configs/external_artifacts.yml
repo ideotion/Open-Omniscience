@@ -724,8 +724,34 @@ artifacts:
       - "pyproject.toml dependencies starlette carries the same floor (test-enforced)"
       - "requirements.lock pins exactly one release at or above the floor (1.8.0 today; test-enforced)"
       - "src/api/main.py GZipMiddleware stays the last add_middleware call (tests/test_sources_route_and_compression.py)"
-      - "the sites that name http.disconnect are pinned by tests/test_version_floor_legs.py: src/monitoring/diagnostics_runs.py, tests/test_backup_download_route.py, tests/test_diagnostics_runs.py, tests/test_keyword_export_bounded.py, tests/test_source_quality_export_memory.py (row 786: a StreamingResponse subclass, whose listening for a disconnect is older than 1.8.0; run on the installed 1.10.0 only, not on the 1.8.0 wheel), tests/test_sources_route_and_compression.py; a new one fails that test by name. Two files besides the row 786 one (which has an at-once case of its own) hand a response a disconnect AT ONCE and assert only cleanup, so they pass whether the body was sent or not: tests/test_keyword_export_bounded.py (two stubs; the scratch archive is deleted) and tests/test_backup_download_route.py (_receive_gone, on spec versions 2.0 and 2.4; the directory is removed and the slot freed). The others wait for an event or for the response to end"
+      - "the sites that name http.disconnect are pinned by tests/test_version_floor_legs.py: src/monitoring/diagnostics_runs.py, tests/test_backup_download_route.py, tests/test_diagnostics_runs.py, tests/test_keyword_export_bounded.py, tests/test_source_quality_export_memory.py (row 786: a StreamingResponse subclass, whose listening for a disconnect is older than 1.8.0; run on the installed 1.10.0 only, not on the 1.8.0 wheel), tests/test_export_slots_row798.py (row 798: the same StreamingResponse subclass through the whole app, a disconnect after 0.1 s, not at once; run on the installed 1.10.0 only, not on the 1.8.0 wheel), tests/test_sources_route_and_compression.py; a new one fails that test by name. Two files besides the row 786 one (which has an at-once case of its own) hand a response a disconnect AT ONCE and assert only cleanup, so they pass whether the body was sent or not: tests/test_keyword_export_bounded.py (two stubs; the scratch archive is deleted) and tests/test_backup_download_route.py (_receive_gone, on spec versions 2.0 and 2.4; the directory is removed and the slot freed). The others wait for an event or for the response to end"
     last_verified: "2026-11-05"
+
+  - id: uvicorn-incomplete-response-close
+    title: uvicorn (the server), what it does with an answer the app leaves unfinished
+    kind: runtime-coupling
+    description: >
+      Row 798 cuts a stalled diagnostics export VISIBLY: src/api/export_slots.py ExportCutLayer never passes on the end of a cut body
+      and returns, so the answer is never completed, and the reader must then see a broken download rather than a file that ends like a
+      whole one. That last step is the server's: uvicorn's h11 and httptools protocols, when the app returns with the response started
+      and not complete, log the fixed line "ASGI callable returned without completing response." (no path, no request detail) and close
+      the transport, so the chunked terminator is never written. READ in the installed 0.54.0 (protocols/http/h11_impl.py and
+      httptools_impl.py, run_asgi). RUN on 0.54.0 only, 2026-12-09: tests/test_export_slots_row798.py
+      ::test_over_a_real_socket_the_reader_of_a_cut_answer_sees_no_end_of_body serves a cut answer over a loopback socket and reads EOF
+      with no terminator (without the cut layer the same stall ended with one). NOT run on the floor (0.27) or on the release
+      requirements.lock pins (0.49.0): no wheel of either is on this machine. A server that ended an unfinished answer cleanly would make
+      the cut invisible again without failing anything but that test.
+    upstream: https://pypi.org/project/uvicorn/ (https://github.com/encode/uvicorn)
+    check_upstream: "pypi.org/pypi/uvicorn/json - compare info.version; 0.54.0 is the release the test was run on"
+    license: BSD-3-Clause
+    pin: {floor: "0.27", verified: "0.54.0"}
+    refresh: >
+      on a new uvicorn release, or before moving the floor or the lock, run the real-socket test of tests/test_export_slots_row798.py
+      on it; a release that changes run_asgi's handling of an incomplete response is read first.
+    couplings:
+      - "pyproject.toml dependencies uvicorn[standard]>=0.27 (not test-enforced against this entry)"
+      - "src/api/main.py registers ExportCutLayer after the http middlewares and before _ServingGate and GZipMiddleware"
+    last_verified: "2026-12-09"
 
   - id: vader-linear-reproduction
     title: vaderSentiment 3.3.2 internals, reproduced in linear time
