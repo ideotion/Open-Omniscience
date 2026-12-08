@@ -2584,13 +2584,21 @@
           + (exitWait.elapsed_s != null ? ` · ${_uxImDur(exitWait.elapsed_s)}` : "")
           + (otherSaid ? "" : otherWork));
       }
-      const collHover = esc(t("Paused: the collection loop and the Collect now button. Not paused: the background tasks (markets, calendars, law, hazards, crawling and backfill), Wikipedia updates, other background jobs, AI sweeps, start-up upkeep and anything you change in the app. Some background jobs wait at their next batch and carry on after the import, so a batch that is already running can still save to your corpus. Starting collection again yourself while the import runs (the Collection switch, the Start button, or switching the network back on) is not blocked. The import merges the backup into a copy of your corpus and then replaces your corpus with that copy. Whatever is saved to your corpus after the copy was made and before it is replaced is not in the copy, except your settings, agenda and interface choices, which are carried over. Before it makes each copy, the import waits up to 10 minutes for a collection pass that was still running; if one is still running after that, the import goes on and says so."));
+      const collHover = esc(t("Paused: the collection loop, the Collect now button and the saving of Wikipedia updates. Not paused: the background tasks (markets, calendars, law, hazards, crawling and backfill), other background jobs, AI sweeps, start-up upkeep and anything you change in the app. Wikipedia changes that arrive during the import wait in a limited buffer and are saved after it; on a long import the oldest are dropped and the gap is recorded. Some background jobs wait at their next batch and carry on after the import, so a batch that is already running can still save to your corpus. Starting collection again yourself while the import runs (the Collection switch, the Start button, or switching the network back on) is not blocked. The import merges the backup into a copy of your corpus and then replaces your corpus with that copy. Whatever is saved to your corpus after the copy was made and before it is replaced is not in the copy, except your settings, agenda and interface choices, which are carried over. Before it makes each copy, the import waits up to 10 minutes for a collection pass that was still running; if one is still running after that, the import goes on and says so."));
       const collHtml = collLines.map((line) => `<div title="${collHover}">${esc(line)}</div>`).join("");
+      // Row 823: the swap's wait for another job that is still writing (row 819: it can last hours, and the stage alone
+      // says only "swap"). Said while the server's own heartbeat says it waits, with the time since the swap began.
+      const swapWait = running ? st.swap_wait : null;
+      const swapWaitLine = swapWait
+        ? `<div>${esc(t("Waiting for another job to finish writing before the import is put in place. You can stop the import at any time.")
+          + (swapWait.elapsed_s != null ? ` · ${_uxImDur(swapWait.elapsed_s)}` : ""))}</div>`
+        : "";
       const bodyHtml = stagedLine
         + corpusCheckLine
         + safetyLine
         + tailLine
         + collHtml
+        + swapWaitLine
         + (st.state === "interrupted" ? _uxImInterruptedHtml(t) : "");
       if (note) {
         _uxPatchRow(note, "head", headHtml, headHtml);

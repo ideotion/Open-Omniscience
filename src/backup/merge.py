@@ -224,6 +224,7 @@ def _checkpoint_before_swap(
     timeout_s: float | None = None,
     why: list[str] | None = None,
     should_stop: Callable[[], bool] | None = None,
+    on_busy: Callable[[], None] | None = None,
 ) -> bool:
     """Flush the live WAL into the database file. True only if the checkpoint COMPLETED and its answer shows every frame of the log in the
     file (:func:`_log_is_folded`): the swap unlinks the log, and a log that still holds frames would take the old library's last saves
@@ -294,6 +295,8 @@ def _checkpoint_before_swap(
         return False
 
     def _stopped() -> bool:
+        if last_seen and on_busy is not None:
+            on_busy()  # row 823: another job was seen holding the corpus, so the dialog may say the swap waits for it
         return should_stop is not None and bool(should_stop())
 
     pause = 1.0
@@ -1827,6 +1830,7 @@ def check_memory_for_encrypted_merge(
     available_mb: float | None = None,
     floor_mb: float | None = None,
     incoming_rows: dict[str, int] | None = None,
+    app_rss_mb: float | None = None,
 ) -> str:
     """Refuse, before any row moves, when this machine cannot hold an encrypted merge's temp memory;
     otherwise say WHERE the whole-source groupings run: ``"memory"`` or ``"scratch"``.
@@ -1842,7 +1846,11 @@ def check_memory_for_encrypted_merge(
     keeps the in-RAM path every merge ran before: an unreadable figure is not a shortage (the memory
     guard's own rule). The sentence is fixed in shape, so the page reads it back into a keyed frame
     (``ooServerText``), the same way as the free-space refusals; the server's English stays the log
-    line and the API's answer."""
+    line and the API's answer.
+
+    Row 823: when this app's own resident memory (``app_rss_mb``, read from the process when not given) is at least the
+    shortfall, closing other programs is the wrong advice: the refusal names what the app holds and says to restart it
+    (:func:`_refuse_for_memory`). An unreadable figure keeps the old sentence."""
     from src.database.maintenance import _available_mb_now
 
     avail = available_mb if available_mb is not None else _available_mb_now()
@@ -1858,7 +1866,7 @@ def check_memory_for_encrypted_merge(
     need, need_scratch, grouping = _encrypted_merge_need(incoming_rows or {}, floor_mb)
     have = avail * 1024 * 1024
     if have < need_scratch:
-        _refuse_for_memory(need_scratch, have)
+        _refuse_for_memory(need_scratch, have, app_rss_mb)
     if have >= need + _INRAM_GROUPING_HEADROOM * grouping:
         return "memory"
     return "scratch"
@@ -1879,10 +1887,26 @@ def _encrypted_merge_need(rows: dict[str, int], floor_mb: float) -> tuple[int, i
     return need, need_scratch, grouping
 
 
-def _refuse_for_memory(need: float, have: float) -> NoReturn:
-    """The one memory refusal of an encrypted import, whichever step asked (the page reads its shape back)."""
+def _refuse_for_memory(need: float, have: float, app_rss_mb: float | None = None) -> NoReturn:
+    """The one memory refusal of an encrypted import, whichever step asked (the page reads its shape back).
+
+    Row 823: when this app's own resident memory (``app_rss_mb``, read from the process when not given) is at least
+    the shortfall, the refusal names what the app holds and says to restart it instead of closing other programs.
+    An unreadable figure keeps the old sentence."""
     from src.backup.folder_backup import human_bytes
 
+    if app_rss_mb is None:
+        from src.scheduler.hygiene import _rss_mb
+
+        app_rss_mb = _rss_mb()
+    held = int(app_rss_mb * 1024 * 1024) if app_rss_mb is not None and app_rss_mb > 0 else 0
+    if held and held >= need - have:
+        raise MergeError(
+            "Not enough free memory to merge into an encrypted corpus: needs about "
+            f"{human_bytes(int(need))}, only {human_bytes(int(have))} available, and Open Omniscience itself "
+            f"holds {human_bytes(held)} of this computer's memory. Restart the app and import again. "
+            "Nothing was written to your corpus."
+        )
     raise MergeError(
         "Not enough free memory to merge into an encrypted corpus: needs about "
         f"{human_bytes(int(need))}, only {human_bytes(int(have))} available. "
@@ -2004,7 +2028,10 @@ def _swap_figure_is_definite() -> bool:
 
 
 def check_memory_for_staged_upgrade(
-    staged_corpus: Path | str, original_rev: str, merge_rows: dict[str, int] | None = None
+    staged_corpus: Path | str,
+    original_rev: str,
+    merge_rows: dict[str, int] | None = None,
+    app_rss_mb: float | None = None,
 ) -> None:
     """Row 822: refuse BEFORE the staged schema upgrade when its largest index build cannot fit in memory even with
     swap; let it run, with a warning in the log, when it may need swap.
@@ -2027,7 +2054,9 @@ def check_memory_for_staged_upgrade(
     gated (its sorts spill to temp files, bounded by the page cache); an unreadable memory figure, an unreadable swap
     figure or a file that cannot be estimated is never a refusal (the memory guard's rule). Off Linux it never
     refuses either: macOS and Windows grow swap on demand, so the free swap they report understates what the
-    machine can still give, and the safe side of that unknown is to let the upgrade run (with the warning)."""
+    machine can still give, and the safe side of that unknown is to let the upgrade run (with the warning).
+    ``app_rss_mb`` is passed to :func:`_refuse_for_memory` (row 823: the restart sentence when the app holds the
+    shortfall)."""
     from src.backup.staged_key import is_keyed
     from src.backup.upgrade_memory import ESTIMATE_MARGIN, UPGRADE_BASE_BYTES, estimate_file
     from src.database.maintenance import _available_mb_now
@@ -2069,7 +2098,7 @@ def check_memory_for_staged_upgrade(
     have_ram = avail * mib
     have_all = (avail + swap) * mib
     if refuse_need > have_all and _swap_figure_is_definite():
-        _refuse_for_memory(refuse_need, have_all)
+        _refuse_for_memory(refuse_need, have_all, app_rss_mb)
     if warn_need > have_ram:
         _LOG.warning(
             "staged upgrade: memory need %d MiB (padded) may need swap: available %d MiB, swap free %d MiB",
@@ -12331,12 +12360,25 @@ def run_restore(
             long_swap = should_stop is not None and _owned
             swap_began = time.monotonic()  # a refusal names the time actually waited since here, never the time left
             swap_ends = swap_began + (_SWAP_PATIENCE_S if long_swap else _SWAP_QUIESCE_S + _SWAP_CHECKPOINT_S)
+            # Row 823: the dialog says the swap waits for another job, while it does (``swap_wait``: a heartbeat, so a wait
+            # that ends by any path stops being said within seconds). The barrier asks this only while a lease is held.
+            from src.backup import swap_wait
+
+            swap_began_wall = time.time() - (time.monotonic() - swap_began)
+
+            def _say_waiting() -> None:
+                swap_wait.beat(swap_began_wall)
+
+            def _stop_or_say_waiting() -> bool:
+                _say_waiting()
+                return should_stop is not None and bool(should_stop())
+
             first_round = True
             while True:
                 barrier_s = (
                     _SWAP_QUIESCE_S if first_round and not long_swap else max(0.0, swap_ends - time.monotonic())
                 )
-                still_held = wait_for_quiescence(barrier_s, should_stop=should_stop)
+                still_held = wait_for_quiescence(barrier_s, should_stop=_stop_or_say_waiting)
                 _abort_point("swap")
                 if still_held:
                     raise RestoreRefused(_barrier_refusal(still_held, time.monotonic() - swap_began))
@@ -12360,12 +12402,13 @@ def run_restore(
                 # busy writer.
                 why: list[str] = []
                 ckpt_wait_s = max(_SWAP_CHECKPOINT_S if first_round else 1.0, swap_ends - time.monotonic())
-                if not _checkpoint_before_swap(ckpt_wait_s, why=why, should_stop=should_stop):
+                if not _checkpoint_before_swap(ckpt_wait_s, why=why, should_stop=should_stop, on_busy=_say_waiting):
                     _abort_point("swap")
                     raise RestoreRefused(_swap_refusal(why[0] if why else _CKPT_BLOCKED, time.monotonic() - swap_began))
                 if not active_leases():
                     break  # folded, and no batch began while the checkpoint waited
                 first_round = False  # a batch began in the gap: wait it out and fold its log too
+            swap_wait.clear()
             # A Stop pressed during the last try is honoured here, while the live corpus is still untouched (row 819).
             _abort_point("swap")
             target = live_db_path()

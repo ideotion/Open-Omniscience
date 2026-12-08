@@ -160,9 +160,15 @@ def test_a_stop_during_the_wait_is_reported_as_a_stop_not_as_a_busy_writer() -> 
     assert wait < recheck < refusal, (
         "the post-wait abort re-check must sit between the wait and the busy-writer refusal"
     )
-    assert "should_stop=should_stop" in src[wait - 200 : wait + 200], (
-        "the wait must be given the stop callable, or it sits out the full timeout"
-    )
+    # Row 823: the wait is handed a wrapper that also tells the dialog the swap is waiting; it must still return the Stop's answer.
+    near = src[wait - 200 : wait + 200]
+    if "should_stop=_stop_or_say_waiting" in near:
+        assert "def _stop_or_say_waiting() -> bool:" in src
+        assert "return should_stop is not None and bool(should_stop())" in src, "the wrapper must return the Stop's answer"
+    else:
+        assert "should_stop=should_stop" in near, (
+            "the wait must be given the stop callable, or it sits out the full timeout"
+        )
 
 
 def test_a_holder_that_never_finishes_is_reported_not_waited_on_forever() -> None:
