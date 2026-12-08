@@ -35,6 +35,8 @@ RETRY_CAP_S = 3600.0
 RETRY_AFTER_CAP_S = 6 * 3600.0
 #: Attempts in a row without progress before the download stays failed: 60+120+...+3600 then hourly, about 25 hours in all.
 MAX_ATTEMPTS = 30
+#: A proxy that refuses or fails is retried too (Tor circuits come and go), but fewer times: it is more often a setting than a moment.
+PROXY_MAX_ATTEMPTS = 6
 
 # HTTP answers that say "try again later". 501 (not implemented) and 505 (version) are answers about the request, not the moment.
 _TRANSIENT_HTTP = frozenset({408, 425, 429, 500, 502, 503, 504, 507, 508, 509, 520, 521, 522, 523, 524})
@@ -53,7 +55,11 @@ _TRANSIENT_NAMES = frozenset(
         "IncompleteDownload",
     }
 )
-_PERMANENT_NAMES = frozenset({"TransportUnavailable", "ConnectTargetRefused", "RedirectRefused"})
+# A TLS failure is read as a certificate problem (an intercepting box, a wrong host, a clock far off): retrying sends the same
+# handshake to the same answer. ``SSLError`` is a ConnectionError in requests, so it is excluded by name first.
+_PERMANENT_NAMES = frozenset(
+    {"TransportUnavailable", "ConnectTargetRefused", "RedirectRefused", "SSLError", "SSLCertVerificationError", "CertificateError"}
+)
 
 
 class IncompleteDownload(Exception):  # noqa: N818 - the name says what happened, as the HTTP libraries name theirs
@@ -117,6 +123,26 @@ def backoff_delay(attempt: int, retry_after: float | None = None) -> float:
     if retry_after is not None and retry_after > own:
         return min(float(retry_after), RETRY_AFTER_CAP_S)
     return own
+
+
+def attempt_limit(label: str | None) -> int:
+    """How many attempts in a row a failure with this label (``download_failure_label``) gets: fewer for a proxy failure."""
+    return PROXY_MAX_ATTEMPTS if (label or "").startswith("ProxyError") else MAX_ATTEMPTS
+
+
+def range_already_complete(status_code: int, headers, have: int) -> bool:
+    """A 416 answer to ``Range: bytes=<have>-`` whose ``Content-Range: bytes */N`` says the file is exactly ``have`` bytes: the
+    partial file is the whole file (the process stopped after the last chunk, before it said "done")."""
+    if status_code != 416 or have <= 0:
+        return False
+    try:
+        raw = str(headers.get("Content-Range") or "").strip()
+    except Exception:  # noqa: BLE001 - an odd headers object is an absent header
+        return False
+    if not raw.startswith("bytes */"):
+        return False
+    tail = raw[len("bytes */"):]
+    return tail.isascii() and tail.isdigit() and len(tail) < 20 and int(tail) == have
 
 
 def download_failure_label(exc: BaseException) -> str:

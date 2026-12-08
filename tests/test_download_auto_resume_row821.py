@@ -371,6 +371,119 @@ def test_an_operator_pause_during_a_blocked_read_wins_over_the_failure_that_ends
     assert e.status == "paused" and e.paused_by == "operator" and e.error is None
 
 
+@pytest.mark.parametrize("kind", KINDS)
+def test_a_server_that_ignores_range_and_drops_at_the_same_place_runs_out_of_attempts(tmp_path, kind):
+    """Only NET growth past the most bytes ever on disk restarts the count: a 200 that always drops at 100 bytes is bounded."""
+    calls: list = []
+
+    def get(url, headers):
+        calls.append(dict(headers))
+        return _Resp(status_code=200, length=1000, chunks=[b"x" * 100], mid=requests.exceptions.ChunkedEncodingError("cut"))
+
+    m = _manager(kind, tmp_path, http_get=get)
+    e = _entry(kind, m)
+    for _ in range(dr.MAX_ATTEMPTS + 5):
+        m._download(e)
+        assert e.status == "error"
+    assert e.retry_at is None and e.attempts == dr.MAX_ATTEMPTS and e.high_water == 100
+    assert len(m.timers) == dr.MAX_ATTEMPTS
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_a_full_answer_without_a_length_is_not_judged_against_an_older_total(tmp_path, kind):
+    seq = [_Resp(status_code=200, length=1000, chunks=[b"a" * 400], mid=requests.exceptions.ChunkedEncodingError("cut"))]
+
+    def get(url, headers):
+        if seq:
+            return seq.pop(0)
+        r = _Resp(status_code=200, chunks=[b"b" * 900])
+        r.headers = {}
+        return r
+
+    m = _manager(kind, tmp_path, http_get=get)
+    e = _entry(kind, m)
+    m._download(e)
+    m._download(e)
+    assert e.status == "done" and e.total_bytes == 0 and e.downloaded_bytes == 900
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_a_416_saying_the_partial_file_is_the_whole_file_is_done(tmp_path, kind):
+    def get(url, headers):
+        assert headers.get("Range") == "bytes=8-"
+        r = _Resp(status_code=416, error=_http_error(416))
+        r.headers = {"Content-Range": "bytes */8"}
+        return r
+
+    m = _manager(kind, tmp_path, http_get=get)
+    e = _entry(kind, m)
+    Path(e.dest).write_bytes(b"12345678")
+    m._download(e)
+    assert e.status == "done" and e.downloaded_bytes == e.total_bytes == 8 and m.timers == []
+    # Another size in Content-Range: a permanent failure, kept for the user.
+    m2 = _manager(kind, tmp_path / "b", http_get=lambda url, headers: _Resp(status_code=416, error=_http_error(416)))
+    e2 = _entry(kind, m2)
+    Path(e2.dest).write_bytes(b"12345678")
+    m2._download(e2)
+    assert e2.status == "error" and e2.retry_at is None
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_a_pause_landing_after_the_handler_read_the_stop_event_still_wins(monkeypatch, tmp_path, kind):
+    import threading
+
+    m = _manager(kind, tmp_path)
+    e = _entry(kind, m)
+    e.status, e.error = "error", "ConnectionError"
+    stop = threading.Event()
+    stop.set()
+    assert m._plan_retry(e, requests.ConnectionError("reset"), stop) is None
+    assert e.status == "paused" and e.paused_by == "operator" and e.retry_at is None
+    # And once planned: the run's stop event, set after the plan, stops the due retry.
+    m2 = _manager(kind, tmp_path / "b", lambda url, headers: _Resp(error=_http_error(503)))
+    e2 = _entry(kind, m2)
+    m2._download(e2)
+    launched = _record_launches(monkeypatch, m2)
+    late = threading.Event()
+    late.set()
+    m2._stops[e2.key] = late
+    _d, fn, args = m2.timers[0]
+    assert fn(*args) is False and launched == [] and e2.status == "paused" and e2.paused_by == "operator"
+
+
+def test_a_certificate_error_is_permanent_and_a_proxy_error_retries_fewer_times():
+    assert dr.is_transient(requests.exceptions.SSLError("certificate verify failed")) is False
+    assert dr.is_transient(requests.exceptions.ProxyError("cannot connect to proxy")) is True
+    assert dr.attempt_limit(dr.download_failure_label(requests.exceptions.ProxyError("x"))) == dr.PROXY_MAX_ATTEMPTS
+    assert dr.attempt_limit("ConnectionError") == dr.MAX_ATTEMPTS
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_a_proxy_failure_stops_retrying_after_its_lower_cap(tmp_path, kind):
+    def get(url, headers):
+        raise requests.exceptions.ProxyError("cannot connect to proxy")
+
+    m = _manager(kind, tmp_path, http_get=get)
+    e = _entry(kind, m)
+    for _ in range(dr.PROXY_MAX_ATTEMPTS + 3):
+        m._download(e)
+    assert e.attempts == dr.PROXY_MAX_ATTEMPTS and e.retry_at is None and len(m.timers) == dr.PROXY_MAX_ATTEMPTS
+    row = next(d for d in m.list() if d["key"] == e.key)
+    assert row["max_attempts"] == dr.PROXY_MAX_ATTEMPTS
+    assert "proxy" in str(row["error"]).lower()  # the reason is shown (the dump: "ProxyError"; a map region: the scrubbed words)
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_pausing_a_retrying_download_clears_the_failure_text(tmp_path, kind):
+    m = _manager(kind, tmp_path, lambda url, headers: _Resp(error=_http_error(503)))
+    e = _entry(kind, m)
+    m._download(e)
+    assert e.error
+    m.pause(e.key)
+    row = next(d for d in m.list() if d["key"] == e.key)
+    assert row["status"] == "paused" and row["error"] is None
+
+
 # --------------------------------------------------------------------------- restart
 
 
@@ -493,6 +606,9 @@ def test_the_jobs_route_sends_all_to_both_managers_and_refuses_a_changed_transpo
     seen.clear()
     jobs.resume_held_queue(jobs.ResumeQueueBody(transport=tw.display_token()))
     assert seen == [("dump", False), ("osm", False)]
+    seen.clear()
+    assert jobs.resume_held_queue(jobs.ResumeQueueBody(transport=tw.display_token(), all=True, scope="wiki")) == {"resumed": 2}
+    assert seen == [("dump", True)]  # the Wikipedia panel's button: its dumps only
     with pytest.raises(HTTPException) as exc:
         jobs.resume_held_queue(jobs.ResumeQueueBody(transport="0" * 16, all=True))
     assert exc.value.status_code == 409
@@ -518,7 +634,7 @@ def test_the_pages_draw_resume_all_and_the_retry_line():
         assert "Resume all through your proxy" in src and "Resume all over the direct connection" in src
         assert "all: true" in src  # the same R768 route, with "all"
     assert "ensureOnline(t(\"Resume all\"))" in core  # the consent popup first (invariant #14)
-    assert "_resumeAllButton(tr, stuck)" in mp and "_retryLine(tr, e)" in mp  # the Wikipedia downloads panel
+    assert "_resumeAllButton(tr, stuck, \"wiki\")" in mp and "_retryLine(tr, e)" in mp  # the Wikipedia downloads panel
     assert "/^all:[0-9a-f]{0,16}$/" in boot and "jobResumeAll(token)" in boot  # the task manager's offline hand-over
     en = json.loads((_ROOT / "src/static/locales/en.json").read_text(encoding="utf-8"))
     for key in (

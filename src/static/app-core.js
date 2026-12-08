@@ -3434,18 +3434,20 @@
       return t("Resume all");
     }
     // Row 821: the button, when any download is paused, failed or held; ``rows`` carry resume_transport and resume_token.
-    function _resumeAllButton(t, rows) {
+    // ``scope`` "wiki" keeps it to the Wikipedia dumps (the Wikipedia downloads panel); empty = every download (the task manager).
+    function _resumeAllButton(t, rows, scope) {
       const r = (rows || []).find(x => x.resume_token);
       if (!r) return "";
-      return `<button class="tiny secondary" title="${esc(t("Resume every paused, failed or held download, in queue order, through the transport now in force."))}" data-on-click="jobResumeAll(${esc(JSON.stringify(r.resume_token || ""))})">${esc(_resumeAllLabel(t, r.resume_transport))}</button>`;
+      const sc = scope === "wiki" ? "wiki" : "";
+      return `<button class="tiny secondary" title="${esc(t("Resume every paused, failed or held download, in queue order, through the transport now in force."))}" data-on-click="jobResumeAll(${esc(JSON.stringify(r.resume_token || ""))}, ${esc(JSON.stringify(sc))})">${esc(_resumeAllLabel(t, r.resume_transport))}</button>`;
     }
     // Row 821: "Resume all" -- the queue's ONE resume (R768) over every paused and failed download too. It re-opens fetches, so
     // the ONE consent popup comes first (invariant #14); the server refuses the click if the transport changed since (R772).
-    async function jobResumeAll(token) {
+    async function jobResumeAll(token, scope) {
       const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((x) => x);
       if (typeof ensureOnline !== "function" || !await ensureOnline(t("Resume all"))) return;
       try {
-        await api("/api/jobs/queue/resume", {method: "POST", body: JSON.stringify({transport: String(token || ""), all: true})});
+        await api("/api/jobs/queue/resume", {method: "POST", body: JSON.stringify({transport: String(token || ""), all: true, scope: scope === "wiki" ? "wiki" : ""})});
         toast(t("Resumed."));
         _renderJobs();
         if (typeof loadWikiDumps === "function" && document.getElementById("dump-table")) loadWikiDumps();

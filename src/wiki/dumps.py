@@ -181,6 +181,11 @@ class DownloadEntry:
     # status is "error", None when it will not retry by itself (a permanent failure, or the attempts are used up).
     attempts: int = 0
     retry_at: float | None = None
+    # The most bytes any attempt had on disk: only growth past it counts as progress (a server that ignores Range and drops
+    # at the same place never restarts the count).
+    high_water: int = 0
+    # The attempts this failure gets (``download_retry.attempt_limit``: fewer for a proxy failure); 0 = the default.
+    attempt_cap: int = 0
 
     def state_dict(self) -> dict:
         """What the state file holds: the fields, with only the coarse transport kind (R772(b); never the keyed identity)."""
@@ -194,7 +199,7 @@ class DownloadEntry:
         d["paused_by"] = self.paused_by if self.status == "paused" else None
         d["held_by"] = self.held_by if self.status == "queued" else None
         d["retry_at"] = self.retry_at if self.status == "error" else None
-        d["max_attempts"] = download_retry.MAX_ATTEMPTS
+        d["max_attempts"] = self.attempt_cap or download_retry.MAX_ATTEMPTS
         d["percent"] = (
             round(100.0 * self.downloaded_bytes / self.total_bytes, 1) if self.total_bytes else 0.0
         )
@@ -727,7 +732,6 @@ class DumpDownloadManager:
 
         failure: Exception | None = None
         stopped = False
-        written = 0  # row 821: bytes this attempt wrote; any progress starts the retry count again
         retry_at: float | None = None
         try:
             # A segmented multi-circuit fetch ONLY on a fresh start (no partial
@@ -744,13 +748,24 @@ class DumpDownloadManager:
 
             headers = {"Range": f"bytes={resume}-"} if resume else {}
             resp = http_get(fetch_url, headers)
+            if download_retry.range_already_complete(getattr(resp, "status_code", 0), resp.headers, resume):
+                # Row 821: the partial file is already the whole file (stopped after its last chunk): done, nothing fetched.
+                entry.total_bytes = entry.downloaded_bytes = resume
+                entry.status = "done"
+                entry.error = None
+                entry.attempts = 0
+                entry.retry_at = None
+                self._save()
+                return entry
             resp.raise_for_status()
             status_code = getattr(resp, "status_code", 200)
             cl = int(resp.headers.get("Content-Length", 0) or 0)
             if status_code == 206:  # partial -> append
                 mode, entry.total_bytes = "ab", resume + cl
             else:  # full -> restart
-                resume, mode, entry.total_bytes = 0, "wb", (cl or entry.total_bytes)
+                # Row 821: the size THIS answer announces (0 when it announces none: then no short-body check), never a
+                # total left from an earlier answer for what may be another file.
+                resume, mode, entry.total_bytes = 0, "wb", cl
             entry.downloaded_bytes = resume
             entry.status = "downloading"
             entry.error = None
@@ -785,7 +800,6 @@ class DumpDownloadManager:
                         continue
                     fh.write(chunk)
                     entry.downloaded_bytes += len(chunk)
-                    written += len(chunk)
                     # PERF-09: measured where the bytes actually land. A client
                     # dividing two polled counters would be measuring the task
                     # manager's own adaptive poll as much as the transfer.
@@ -851,7 +865,7 @@ class DumpDownloadManager:
                 entry.status = "error"
                 entry.error = download_retry.download_failure_label(exc)
                 failure = exc
-                retry_at = self._plan_retry(entry, exc, written)
+                retry_at = self._plan_retry(entry, exc, stop_event)
         if failure is not None or stopped:
             # Saved and logged AFTER the handler, as osm_downloads does: a save that fails (a full disk is the likely reason a
             # download just failed) then raises with no exception to chain, and the thread's excepthook would otherwise print the
@@ -866,13 +880,20 @@ class DumpDownloadManager:
                 self._start_timer(max(0.0, retry_at - self._clock()), self._retry_due, entry.key, retry_at)
         return entry
 
-    def _plan_retry(self, entry: DownloadEntry, exc: BaseException, written: int) -> float | None:
+    def _plan_retry(self, entry: DownloadEntry, exc: BaseException, stop_event: threading.Event | None = None) -> float | None:
         """Row 821: when ``exc`` is transient and the attempts are not used up, the time the next attempt is due (set on the
-        entry); otherwise None, and the entry stays failed with its reason until the user resumes it."""
-        if written > 0:
-            entry.attempts = 0  # it was moving: a fresh run of attempts
+        entry); otherwise None, and the entry stays failed with its reason until the user resumes it. Only NET growth past the
+        most bytes any attempt had (``high_water``) starts a fresh run of attempts. A Pause that landed after the handler read
+        the stop event wins here: paused by the operator, no retry."""
+        if stop_event is not None and stop_event.is_set():
+            entry.status, entry.error, entry.paused_by, entry.retry_at = "paused", None, "operator", None
+            return None
+        if entry.downloaded_bytes > entry.high_water:
+            entry.high_water = entry.downloaded_bytes
+            entry.attempts = 0  # it got further than ever: a fresh run of attempts
         entry.retry_at = None
-        if not download_retry.is_transient(exc) or entry.attempts >= download_retry.MAX_ATTEMPTS:
+        entry.attempt_cap = download_retry.attempt_limit(download_retry.download_failure_label(exc))
+        if not download_retry.is_transient(exc) or entry.attempts >= entry.attempt_cap:
             return None
         entry.attempts += 1
         entry.retry_at = self._clock() + download_retry.backoff_delay(entry.attempts, download_retry.retry_after_s(exc))
@@ -887,6 +908,12 @@ class DumpDownloadManager:
         with self._lock:
             e = self._entries.get(key)
             if e is None or e.status != "error" or e.retry_at != at:
+                return False
+            stop = self._stops.get(key)
+            if stop is not None and stop.is_set():
+                # The last run's Pause was set after its retry was planned: the click wins, nothing is fetched.
+                e.status, e.error, e.paused_by, e.retry_at = "paused", None, "operator", None
+                self._save()
                 return False
             e.status = "queued"
             e.retry_at = None
@@ -1005,6 +1032,7 @@ class DumpDownloadManager:
                 e.status = "paused"
                 e.paused_by = "operator"
                 e.retry_at = None
+                e.error = None  # the panel reads "paused", not "paused ConnectionError"
                 self._save()
                 return True
             if e is not None and e.status == "queued":

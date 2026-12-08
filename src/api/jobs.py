@@ -1328,6 +1328,8 @@ class ResumeQueueBody(BaseModel):
     transport: str = ""
     #: Row 821's "Resume all": paused and failed downloads go back in the queue too, not only the held ones.
     all: bool = False
+    #: With ``all``: "wiki" keeps it to the Wikipedia dumps (the Wikipedia downloads panel's button); empty = every download.
+    scope: str = ""
 
 
 #: R772: the transport changed between the page naming it and the click. Nothing is resumed; the page draws the button again.
@@ -1359,7 +1361,9 @@ def resume_held_queue(body: ResumeQueueBody | None = None) -> dict:
         raise HTTPException(status_code=409, detail=TRANSPORT_CHANGED)
     from src.osm import update_job
 
-    if body is not None and body.all:
+    if body is not None and body.all and body.scope == "wiki":
+        held = dump_manager().resume_held(tid, everything=True)
+    elif body is not None and body.all:
         held = (
             dump_manager().resume_held(tid, everything=True)
             + osm_manager().resume_held(tid, everything=True)
