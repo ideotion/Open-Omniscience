@@ -68,16 +68,20 @@ member, `run-journal.json` (it was two files until 2026-10-06, `run-journal.json
   piling up) that no summary substitutes for.
 
 Both pass through the Field data projection (row 831, `field_import.projected`, an
-allowlist): numbers, booleans, run ids, times, event kinds, stage names, outcomes,
-one-word causes, error classes, enum-like knob words and the OS family stay. The texts
-diagnosis leans on stay SCRUBBED: an error's message, a reason and a beat's SQL label
-keep their words with every backup label as `<label>`, every absolute path (POSIX,
-Windows, UNC, the home and data folders) as `<path>`, a `name=value` secret as
-`<secret>` and the held passphrases taken out; a traceback is reduced to
-`module:function:line` frames and its scrubbed last line. Other strings (a backup's
+allowlist): numbers, booleans, run ids, times, event kinds, stage and merge-step names,
+outcomes, one-word causes, error classes, enum-like knob words and the OS family stay.
+The texts diagnosis leans on (an error's message, a reason, a beat's SQL label, what a
+beat could not measure) stay through a VOCABULARY MASK (`src/monitoring/vocab_mask.py`,
+also applied to `merge-diag.json`'s statements): a token survives only as a number, a
+word of the app's own source (identifiers and string literals of the backup, database,
+monitoring, safety and scheduler code), a fixed OS/SQLite/Python error phrase or an app
+thread name (a write gate's holder); anything quoted, any path, address or host, and the
+rest of a clause after a secret-ish word become `<x>`. A traceback is reduced to
+`module:function:line` frames and its masked last line. Other strings (a backup's
 label, its folder, file names, titles, CPU model, host and kernel) are withheld (null)
-and counted in the member's `withheld`. The archive is a file the user may share; the
-journals themselves stay whole in the data folder's `run_logs/` for a local read.
+and counted in the member's `withheld`. A private word that is also an app word (a label
+made of ordinary words) survives as that word. The archive is a file the user may share;
+the journals themselves stay whole in the data folder's `run_logs/` for a local read.
 
 ## What a heartbeat carries
 

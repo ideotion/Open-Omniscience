@@ -44,7 +44,7 @@ from contextlib import suppress
 from pathlib import Path
 from typing import Any
 
-from src.monitoring.secret_scrub import record_text, scrubbed, scrubbed_value
+from src.monitoring.secret_scrub import record_text
 
 #: Bytes read per milestone journal. The field artifact was 1.6 GB and ~8.7M
 #: statement records; parsing all of it costs ~90 s of CPU, which is too much to
@@ -306,7 +306,7 @@ def sampled_statements(max_runs: int = _MAX_JOURNALS) -> dict[str, Any]:
                     if not isinstance(sql, str):
                         sql = str(sql)
                     if sql not in clean:
-                        clean[sql] = scrubbed(sql)
+                        clean[sql] = _sql_masked(sql)
                     sql = clean[sql]
                     with_sql += 1
                     seen[sql] += 1
@@ -384,7 +384,7 @@ def _attribute(path: Path) -> dict[str, Any]:
             if not isinstance(el, (int, float)):
                 continue
             if lab not in clean:
-                clean[lab] = scrubbed(lab)
+                clean[lab] = _sql_masked(lab)
             lab = clean[lab]
             if lo is None:
                 lo = el
@@ -416,8 +416,36 @@ def _attribute(path: Path) -> dict[str, Any]:
         "complete": size <= _JOURNAL_HEAD_BYTES + _JOURNAL_TAIL_BYTES,
         "covered_spans_el_s": [[round(a, 1), round(b, 1)] for a, b in spans],
         "statements_by_time": rows,
-        "last_statement_begun": scrubbed_value(last),
+        "last_statement_begun": _record_masked(last),
     }
+
+
+#: The longest statement label kept after the mask (the merge cuts its labels at 120 characters; ``<x>`` can make one longer).
+_SQL_LABEL_KEEP = 400
+
+
+def _sql_masked(label: str) -> str:
+    """Row 831: a statement label as the Diagnostics zip carries it, through the same vocabulary mask as ``run-journal.json``'s
+    beats (``vocab_mask.masked(sql=True)``): the schema's names and SQL keywords stay, a quoted value or a path does not. The
+    held passphrases are checked by the mask as before."""
+    from src.monitoring.vocab_mask import masked
+
+    return masked(label, sql=True, limit=_SQL_LABEL_KEEP)
+
+
+def _record_masked(rec: Any) -> Any:
+    """Row 831: a legacy ``merge_statement_begin`` line: numbers kept, its ``sql`` masked as a statement, any other text masked."""
+    from src.monitoring.vocab_mask import masked
+
+    if not isinstance(rec, dict):
+        return None
+    out: dict[str, Any] = {}
+    for k, v in rec.items():
+        if isinstance(v, str):
+            out[str(k)] = _sql_masked(v) if k == "sql" else masked(v, limit=200)
+        elif v is None or isinstance(v, bool | int | float):
+            out[str(k)] = v
+    return out
 
 
 def attributed_statements(max_runs: int = _MAX_JOURNALS) -> dict[str, Any]:

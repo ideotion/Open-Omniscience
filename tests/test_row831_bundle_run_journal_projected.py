@@ -6,9 +6,11 @@ Copyright (C) 2026 Ideotion. GPL-3.0-or-later.
 ``run-journal.json`` carried the journals' lines verbatim: a backup's label (``run_begin`` and ``runs[].label``), the folder it
 was written to, an error's message and traceback, and the free-text reason of the discard line (#2628). The zip is the file the
 user may share, and it is also the maintainer's main diagnosis tool, so the texts diagnosis leans on (an error's message and
-traceback, a reason, a beat's SQL label) are kept SCRUBBED rather than dropped. These tests plant private values in real
-journals, including inside an error's message and traceback, build the archive through its own writer with the members that
-read the journals, and scan the bytes of EVERY member for them, while the diagnosis is still there.
+traceback, a reason, a beat's SQL label) are kept through an ALLOW-list (``src.monitoring.vocab_mask``: numbers, the app's own
+words and thread names; everything else is ``<x>``) rather than dropped. These tests plant private values in real journals,
+including inside an error's message and traceback, build the archive through its own writer with the members that read the
+journals, and scan the bytes of EVERY member for them, while the diagnosis is still there (the coordinator's reproduction with
+the real writers is the last test: a gate holder, a step label and the SQL come through unchanged).
 """
 
 from __future__ import annotations
@@ -22,10 +24,10 @@ import pytest
 from src.api.diagnostics import bundle
 from src.api.diagnostics.field_import import (
     run_journal_lines_projected,
-    run_journal_text_scrubbed,
     run_journal_traceback_reduced,
 )
 from src.backup import runlog
+from src.monitoring.vocab_mask import masked
 
 LABEL = "smith-family-photos-2026"
 FOLDER = "/home/jsmith/Backups/smith-family-photos-2026"
@@ -135,7 +137,7 @@ def test_no_label_folder_path_message_or_key_reaches_any_member_of_the_archive(j
     assert "prepare_staged" in detail[first]["stages"]
     err = detail[second]["errors"][0]
     assert err["cls"] == "OSError"
-    assert err["msg"] == "[Errno 28] No space left on device: '<path>' while writing <label> to <path> passphrase=<secret>"
+    assert err["msg"].startswith("[Errno 28] No space left on device: <x> while writing <x> to <x> passphrase")
     assert detail[second]["last_phase"] == "merge" and detail[second]["beats"] == 12
     hw = detail[first]["hardware"]
     assert hw["os_family"] in ("linux", "windows", "macos", "darwin", "freebsd", "openbsd", "netbsd")
@@ -146,7 +148,7 @@ def test_no_label_folder_path_message_or_key_reaches_any_member_of_the_archive(j
     assert evs_first == ["run_begin", "stage_begin", "stage_end", "knobs", "run_end", "settled_after_end"]
     settled = got["raw"][first]["milestones"][-1]
     assert settled["outcome"] == "discarded" and settled["cause"] == "group-discarded"
-    assert settled["reason"] == "refused while restoring <label> from <path> (passphrase: <secret>)"
+    assert settled["reason"].startswith("refused while restoring <x> from <x> (passphrase")
     stage_end = got["raw"][first]["milestones"][2]
     assert stage_end["name"] == "prepare_staged" and isinstance(stage_end["seconds"], int | float)
     knobs = got["raw"][first]["milestones"][3]
@@ -170,51 +172,74 @@ def test_no_label_folder_path_message_or_key_reaches_any_member_of_the_archive(j
     assert beats[-1]["counter"] == "merge" and beats[-1]["done"] == 3 and beats[-1]["moving"] is False
     assert beats[-1]["gate"] == {"held": True, "waiters": 2, "max_wait_s": 30.0} and beats[-1]["swap_used_mb"] == 111.0
     assert beats[-1]["sql"] == SQL_LABEL and beats[-1]["sql_s"] == 165.0
-    assert beats[-1]["unmeasured"] == [None]
+    assert beats[-1]["unmeasured"] == ["disk_free: <x>"]
     assert got["withheld"]["strings"] > 0 and "projection" in got
 
 
-def test_the_scrubbed_text_keeps_its_words_and_loses_paths_labels_and_secrets():
-    labels = (LABEL, "ab")  # a label under three characters is not replaced: it would eat ordinary words
-    text = (
-        f"merge 3/19 of {LABEL}: I/O error at C:\\Users\\Jane Doe\\oo\\data\\x.db and D:/b/c, "
-        f"\\\\nas\\share\\backups and ~/oo/x and file:///srv/oo/y; token={FAKE_PASS} api_key: 'abc' ids/s about"
-    )
-    got = run_journal_text_scrubbed(text, labels)
-    assert got == (
-        "merge 3/19 of <label>: I/O error at <path> and <path>, "
-        "<path> and <path> and file:<path>; token=<secret> api_key: <secret> ids/s about"
-    )
-    assert run_journal_text_scrubbed("x" * 5000, ()) == "x" * 2000
+@pytest.mark.parametrize(
+    "text",
+    [
+        # what the adversarial read found passing the first scrub: the label pass, case, spaces in paths, relative paths,
+        # bare file names, addresses, hosts, passphrases not written as name=value, quoted SQL values
+        f"pass{LABEL}=hunter2",
+        "the Smith-Family-Photos-2026icle of my photos",
+        "/home/jane/My Backups/set 1.oobak",
+        "./backup/set1",
+        "'photos-2026.oobak'",
+        "set1.oobak",
+        "jane.doe@example.com",
+        "my-laptop.local",
+        "JANE-PC",
+        "10.0.0.5:3128",
+        "C:\\Users\\Jane Doe\\oo\\x.db",
+        "\\\\nas\\share\\backups",
+        "wrong passphrase 'correct horse battery staple'",
+        "passphrase is hunter2",
+        "PASSWORD hunter2",
+        "articles.title ('Minister resigns over leak')",
+    ],
+)
+def test_every_private_shape_the_reader_listed_is_masked(text):
+    got = masked(text)
+    for private in ("smith", "Smith", "jane", "Jane", "photos-2026", "set1", "set 1", "hunter2", "laptop", "JANE-PC", "10.0.0.5",
+                    "nas", "share", "correct horse", "Minister", "resigns", "leak", "doe", "Doe", "My Backups"):
+        assert private not in got, (text, got)
+    assert "<x>" in got
 
 
-def test_the_home_and_data_folders_go_whole_even_with_a_space_in_them(monkeypatch, tmp_path):
-    from src.api.diagnostics import field_import
+def test_the_apps_own_messages_keep_their_wording():
+    from src.backup import merge
+    from src.database.writer import WriteGateBusy  # noqa: F401 - its message is built in write_lock; the text is reproduced here
 
-    home = tmp_path / "Jane Doe"
-    monkeypatch.setattr(field_import, "_rj_local_roots", lambda: [str(home)])
-    got = run_journal_text_scrubbed(f"cannot open {home}/run_logs/x.jsonl now", ())
-    assert got == "cannot open <path> now" and "Doe" not in got
+    gate = "write gate busy after 30.0s (holder='oo-wiki-drain', held_for_s=31.2, queued=1)"
+    texts = [gate, "database is locked", "disk I/O error", "UNIQUE constraint failed: articles.url",
+             "FOREIGN KEY constraint failed", "No such file or directory", "kids: backoff", "psutil: ImportError"]
+    texts += [merge._swap_refusal(why, 30.0) for why in (merge._CKPT_SWITCHED_OFF, merge._CKPT_NO_ANSWER, merge._CKPT_TIMED_OUT, "busy")]
+    for app_rss_mb in (None, 9000.0):
+        with pytest.raises(merge.MergeError) as refused:
+            merge._refuse_for_memory(8 * 2**30, 2 * 2**30, app_rss_mb=app_rss_mb if app_rss_mb else 1.0)
+        texts.append(str(refused.value))
+    for text in texts:
+        assert masked(text) == text, text
+    for sql in (
+        SQL_LABEL,
+        "SELECT value FROM temp.merge_options WHERE key = ?",
+        "INSERT OR IGNORE INTO main.article_keywords SELECT * FROM inc.article_keywords",
+        "merge articles: 1,234/5,678 ids, 99 rows in",
+    ):
+        assert masked(sql, sql=True) == sql, sql
+    # A secret-ish word that is a column or a dotted name is not a secret, outside SQL too.
+    assert masked("UPDATE x SET o.key = temp.law_key_inc.key") == "UPDATE x SET o.key = temp.law_key_inc.key"
 
 
-def test_a_held_passphrase_in_a_message_is_taken_out(monkeypatch):
-    from src.database import connect
-    from src.monitoring import secret_scrub
-
-    held = "Tr0ub4dor-held-passphrase-93"
-    monkeypatch.setattr(connect, "_passphrase", held)
-    secret_scrub.forget_held()
-    try:
-        got = run_journal_text_scrubbed(f"unlock failed with {held} near the end", ())
-    finally:
-        monkeypatch.undo()
-        secret_scrub.forget_held()
-    assert held not in got and "unlock failed with" in got
+def test_a_quoted_value_in_a_statement_is_masked_and_the_statement_kept():
+    got = masked("UPDATE main.articles SET title = 'Minister resigns' WHERE id = 7", sql=True)
+    assert got == "UPDATE main.articles SET title = <x> WHERE id = 7"
 
 
-def test_a_traceback_that_is_not_one_keeps_only_its_scrubbed_last_line():
-    assert run_journal_traceback_reduced(f"boom at {ERROR_PATH}\nsecond line {LABEL}", (LABEL,)) == "second line <label>"
-    assert run_journal_traceback_reduced("", ()) == ""
+def test_a_traceback_that_is_not_one_keeps_only_its_masked_last_line():
+    assert run_journal_traceback_reduced(f"boom at {ERROR_PATH}\nsecond line {LABEL}") == "second line <x>"
+    assert run_journal_traceback_reduced("") == ""
 
 
 def test_the_member_stays_under_the_cap_and_thins_projected_lines(journals, monkeypatch):
@@ -255,6 +280,81 @@ def test_the_raw_lines_unreadable_say_their_class_and_scrubbed_words(journals, m
     monkeypatch.setattr(bundle, "_run_journal_raw", _boom)
     member = bundle._run_journal_member()
     assert member["raw"]["error"] == "FileNotFoundError" and member["complete"] is False
-    assert "No such file or directory (<label>)" in member["raw"]["msg"] and "<path>" in member["raw"]["msg"]
+    assert member["raw"]["msg"].startswith("[Errno 2] No such file or directory (<x>)")
     data = bundle._member_bytes(member)
     assert ERROR_PATH.encode() not in data and LABEL.encode() not in data
+
+
+def test_the_coordinators_reproduction_keeps_holder_step_sql_and_figures(journals):
+    """The diagnostic-value read's reproduction (scratch/read-831b/repro.py) with the real writers: a merge step labelled
+    "articles", beats with the merge's SQL (main.articles, ``WHERE key = ?``), a swap refused by WriteGateBusy while
+    ``oo-wiki-drain`` held the gate, the group discarded. The holder, the step label and the SQL come through unchanged in
+    run-journal.json and merge-diag.json, with the stage seconds, the counters, the RSS and the discard's cause."""
+    import threading
+
+    from src.api.diagnostics.evals import merge_diag
+    from src.database import writer
+
+    label = "Archive Laptop 2025"
+    sql = "INSERT INTO main.articles (id, title, url) SELECT id, title, url FROM inc.articles WHERE id > ? ORDER BY id LIMIT ?"
+    sql3 = "SELECT value FROM temp.merge_options WHERE key = ?"
+
+    rl = runlog.begin("import", label=label, dest="/media/x/HDD/" + label)
+    assert rl is not None
+    r1 = rl.run_id
+    runlog.milestone("knobs", owns_the_machine=True, reindex_workers=4, merge_cache_mb=2048, phase_total=19)
+    for i, name in enumerate(["sources", "keywords", "articles", "keyword mentions", "wiki", "law"], 1):
+        runlog.milestone("merge_step", durable=False, step=i, steps=19, label=name)
+    runlog.milestone("stage_begin", name="merge_step:articles")
+    runlog.milestone("stage_end", name="merge_step:articles", seconds=165612.4)
+    for s in (sql, sql3):
+        rl.statement(s)
+        rl.progress({"phase": "merging", "merge_step": 3, "merge_steps": 19})
+        b = rl._beat({})
+        rl._write({k: v for k, v in b.items() if not k.startswith("_")}, beat=True, durable=False)
+    runlog.end("ok")
+
+    held, release = threading.Event(), threading.Event()
+
+    def holder():
+        with writer.write_lock():
+            held.set()
+            release.wait(10)
+
+    t = threading.Thread(target=holder, name="oo-wiki-drain")
+    t.start()
+    assert held.wait(5)
+    try:
+        with pytest.raises(writer.WriteGateBusy), runlog.run("import", label=label + " part 2") as rl2:
+            r2 = rl2.run_id
+            with writer.write_lock(timeout=0.3):
+                pass
+    finally:
+        release.set()
+        t.join()
+    assert runlog.mark_discarded(
+        r1, why="group-discarded",
+        reason="the checkpoint of the group was refused: write gate busy after 30.0s (holder='oo-wiki-drain', held_for_s=31.2, queued=1)",
+    )
+
+    got = json.loads(bundle._member_bytes(bundle._run_journal_member()))
+    detail = {x["run_id"]: x for x in got["detail"]}
+    assert detail[r1]["stages"]["merge_step:articles"] == 165612.4
+    assert detail[r1]["outcome"] == "discarded" and detail[r1]["discarded"]["cause"] == "group-discarded"
+    (err,) = detail[r2]["errors"]
+    assert err["cls"] == "WriteGateBusy" and "holder='oo-wiki-drain'" in err["msg"] and "write gate busy after" in err["msg"]
+
+    ms1 = got["raw"][r1]["milestones"]
+    assert [m["label"] for m in ms1 if m["ev"] == "merge_step"] == ["sources", "keywords", "articles", "keyword mentions", "wiki", "law"]
+    settled = next(m for m in ms1 if m["ev"] == "settled_after_end")
+    assert "holder='oo-wiki-drain', held_for_s=31.2, queued=1" in settled["reason"]
+    knobs = next(m for m in ms1 if m["ev"] == "knobs")
+    assert knobs["reindex_workers"] == 4 and knobs["merge_cache_mb"] == 2048
+    beats = got["raw"][r1]["beats"]
+    assert [b["sql"] for b in beats] == [sql, sql3]
+    assert all(b["counter"] == "merge" and b["done"] == 3 and b["total"] == 19 and b["rss_mb"] > 0 for b in beats)
+    data = bundle._member_bytes(bundle._run_journal_member())
+    assert label.encode() not in data and b"/media/x" not in data
+
+    md = merge_diag(download=False, probe=False).body.decode()
+    assert sql3 in md and "main.articles" in md and label not in md
