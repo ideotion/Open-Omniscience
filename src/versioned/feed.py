@@ -111,6 +111,9 @@ class IngestResult:
     unknown_kind: int
     gap_recorded: bool
     contiguous_advanced: bool
+    #: The refs of this batch the feed ALREADY held (a replay: a reconnect, or the wiki stream reading a dropped stretch again,
+    #: row 828). Nothing is written for them, and the pipeline fetches no text on their account.
+    duplicate_refs: frozenset[str] = frozenset()
 
 
 def detect_gap(
@@ -363,6 +366,7 @@ def record_batch(
         unknown_kind=unknown_kind,
         gap_recorded=gap is not None,
         contiguous_advanced=advanced,
+        duplicate_refs=frozenset(seen),
     )
 
 

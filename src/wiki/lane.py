@@ -129,7 +129,9 @@ class StreamBuffer:
     """A bounded, thread-safe queue of changes for ONE edition, with honest overflow."""
 
     def __init__(self, *, maxlen: int = DEFAULT_BUFFER_MAX) -> None:
-        self._items: deque[StreamChange] = deque(maxlen=maxlen)
+        #: Each change with the replay it came on (row 828): ``0`` for the live stream, else the number of the rewind
+        #: (``WikiEventStream.request_rewind``) whose connection delivered it.
+        self._items: deque[tuple[StreamChange, int]] = deque(maxlen=maxlen)
         self._lock = threading.Lock()
         #: Changes dropped because the reader fell behind. Never reset by a read:
         #: it is the count the gap report is built from.
@@ -138,34 +140,69 @@ class StreamBuffer:
         #: after — the two ends of the hole, in the feed's own vocabulary.
         self.drop_from: str | None = None
         self.drop_to: str | None = None
+        #: Row 828: the earliest and the latest event time (UTC milliseconds) among the changes this hole dropped. Times, not
+        #: tokens, because the stream is read again from a TIME (EventStreams' ``since``), and a time is what says whether the
+        #: hole is still inside the service's retention. ``None`` when no dropped change carried one.
+        self.drop_from_ms: int | None = None
+        self.drop_to_ms: int | None = None
+        #: Every drop since this buffer was made, never reset: a replay that lost changes again is told apart by it.
+        self.drops_total: int = 0
+        #: The replay being followed (``track``) and the latest event time among ITS changes handed to the drain: how far
+        #: saving has reached on that replay. Changes of the live stream or of another replay never move it.
+        self.tracked: int = 0
+        self.tracked_out_ms: int | None = None
 
     def __len__(self) -> int:
         with self._lock:
             return len(self._items)
 
-    def push(self, change: StreamChange) -> None:
+    @property
+    def maxlen(self) -> int | None:
+        return self._items.maxlen
+
+    def track(self, replay: int) -> None:
+        """Follow how far the drain gets on replay ``replay``, from nothing."""
+        with self._lock:
+            self.tracked = int(replay)
+            self.tracked_out_ms = None
+
+    def full(self) -> bool:
+        """Whether the next push would drop the oldest change."""
+        with self._lock:
+            return self._items.maxlen is not None and len(self._items) >= self._items.maxlen
+
+    def push(self, change: StreamChange, replay: int = 0) -> None:
         """Append, dropping the oldest when full and RECORDING that it happened."""
         with self._lock:
             if self._items.maxlen is not None and len(self._items) >= self._items.maxlen:
-                oldest = self._items[0]
+                oldest = self._items[0][0]
                 if self.drop_from is None:
                     self.drop_from = change_token(oldest)
                 self.dropped += 1
+                self.drops_total += 1
+                when = oldest.timestamp_ms
+                if when is not None:
+                    self.drop_from_ms = when if self.drop_from_ms is None else min(self.drop_from_ms, when)
+                    self.drop_to_ms = when if self.drop_to_ms is None else max(self.drop_to_ms, when)
                 # ``deque(maxlen=)`` would drop it for us; doing it explicitly is
                 # what makes the count and the token real rather than inferred.
                 self._items.popleft()
-                self.drop_to = change_token(self._items[0]) if self._items else None
-            self._items.append(change)
+                self.drop_to = change_token(self._items[0][0]) if self._items else None
+            self._items.append((change, int(replay)))
 
     def drain(self, limit: int | None = None) -> list[StreamChange]:
         """Remove and return up to ``limit`` changes, oldest first."""
         with self._lock:
             if limit is None or limit >= len(self._items):
-                out = list(self._items)
+                pairs = list(self._items)
                 self._items.clear()
-                return out
-            out = [self._items.popleft() for _ in range(max(0, limit))]
-            return out
+            else:
+                pairs = [self._items.popleft() for _ in range(max(0, limit))]
+            if self.tracked:
+                times = [c.timestamp_ms for c, r in pairs if r == self.tracked and c.timestamp_ms is not None]
+                if times and (self.tracked_out_ms is None or max(times) > self.tracked_out_ms):
+                    self.tracked_out_ms = max(times)
+            return [c for c, _ in pairs]
 
     def take_gap(self) -> GapReport | None:
         """The overflow gap, if any, CLEARING it so it is reported exactly once."""
@@ -176,11 +213,19 @@ class StreamBuffer:
                 reason="budget",
                 from_token=self.drop_from,
                 to_token=self.drop_to,
+                from_time=_from_ms(self.drop_from_ms),
+                to_time=_from_ms(self.drop_to_ms),
             )
             self.dropped = 0
             self.drop_from = None
             self.drop_to = None
+            self.drop_from_ms = None
+            self.drop_to_ms = None
             return report
+
+
+def _from_ms(ms: int | None) -> datetime | None:
+    return None if ms is None else datetime.fromtimestamp(ms / 1000.0, tz=UTC)
 
 
 def external_id_of(change: StreamChange) -> str | None:
@@ -289,7 +334,7 @@ class WikiStreamAdapter:
         with self._positions_lock:
             self._positions[edition] = token
 
-    def offer(self, change: StreamChange) -> bool:
+    def offer(self, change: StreamChange, replay: int = 0) -> bool:
         """Hand one streamed change to its edition's buffer. ``False`` when unwatched.
 
         This is the stream's ``on_change`` callback. It returns rather than raises
@@ -299,7 +344,7 @@ class WikiStreamAdapter:
         buf = self.buffers.get(change.wiki)
         if buf is None:
             return False
-        buf.push(change)
+        buf.push(change, replay)
         return True
 
     def read_changes(self, *, feed: str, since: str | None, budget: ReadBudget) -> ChangeBatch:
