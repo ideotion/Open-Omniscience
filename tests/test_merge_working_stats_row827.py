@@ -1,0 +1,316 @@
+"""Row 827: the merge refreshes the WORKING COPY's planner statistics, bounded, once per merge.
+
+Open Omniscience - Global Intelligence Platform for Investigative Journalism
+Copyright (C) 2026 Ideotion. GPL-3.0-or-later.
+
+During the maintainer's mass import the merge into a large working copy ran with the statistics the live file had when
+it was copied (a K > 1 group then merges item after item into that same copy). Row 826 fixed the join order of the one
+statement that went quadratic; row 827 keeps the statistics true for the others: ``PRAGMA analysis_limit`` then
+``PRAGMA main.optimize(0x10002)`` on the merge's own connection, before ``inc`` is attached. These tests pin
+
+  (a) it runs once per merge, on the working copy, and never sees another file;
+  (b) it is bounded: ``analysis_limit`` is set on the same connection before optimize, and a 200k-row table is
+      re-analysed in well under a generous wall bound, on the plain and the keyed engine;
+  (c) a stats-dependent join of the merge's shape (row 826's old one) scans the local table under stale statistics and
+      searches it through ``idx_article_hash`` after the refresh;
+  (d) a failure of the refresh never fails the merge (logged, journalled, the merge goes on).
+"""
+
+from __future__ import annotations
+
+import sqlite3
+import time
+from datetime import UTC, datetime
+from pathlib import Path
+
+import pytest
+
+pytest.importorskip("sqlalchemy")
+
+from sqlalchemy.orm import sessionmaker  # noqa: E402
+
+from src.backup import merge as merge_mod  # noqa: E402
+from src.backup.merge import merge_corpus  # noqa: E402
+from src.database.models import Article, Base, Source  # noqa: E402
+from tests._app_engine import app_sqlite_engine  # noqa: E402
+
+_BATCH_META = {
+    "artifact_kind": "oo-backup-2",
+    "origin_fingerprint": "test",
+    "app_version": "0.3.0",
+    "alembic_rev": "head",
+    "manifest": None,
+}
+
+#: The join whose order the planner chooses from the statistics: row 826's old tally statement, reduced to its join.
+_STATS_DEPENDENT_JOIN = (
+    "SELECT m.id FROM inc.articles i JOIN main.articles m ON m.hash = i.hash WHERE i.id > 0 AND i.id <= 5000"
+)
+
+
+def _corpus(path: Path, *, articles: int, first_hash: int = 0) -> None:
+    engine = app_sqlite_engine(path, future=True)
+    Base.metadata.create_all(engine)
+    now = datetime.now(UTC)
+    with sessionmaker(bind=engine, future=True)() as s:
+        src = Source(name="Wire", domain="wire.example")
+        s.add(src)
+        s.flush()
+        for i in range(first_hash, first_hash + articles):
+            s.add(Article(
+                url=f"https://wire.example/{i}", canonical_url=f"https://wire.example/{i}",
+                source_id=src.id, title=f"t{i}", content=f"body {i}", hash=f"h{i:08d}",
+                language="en", created_at=now,
+            ))
+        s.commit()
+    engine.dispose()
+
+
+def _engines() -> list[str]:
+    out = ["sqlite3"]
+    try:
+        import sqlcipher3  # noqa: F401
+    except ImportError:
+        return out
+    return [*out, "sqlcipher3"]
+
+
+def _open(engine: str, path: Path):  # noqa: ANN202
+    if engine == "sqlite3":
+        con = sqlite3.connect(path)
+    else:
+        import sqlcipher3
+
+        con = sqlcipher3.connect(str(path))
+        con.execute("PRAGMA key='row827-test-key'")
+    con.isolation_level = None
+    return con
+
+
+def _stale_store(engine: str, path: Path, rows: int) -> None:
+    """``articles`` analysed at 10 rows, then grown to ``rows``: the statistics a copied working file carries."""
+    con = _open(engine, path)
+    con.execute("CREATE TABLE articles (id INTEGER PRIMARY KEY, content TEXT, hash TEXT, published_at TEXT)")
+    con.execute("CREATE UNIQUE INDEX idx_article_hash ON articles (hash)")
+    con.executemany("INSERT INTO articles (content, hash) VALUES (?, ?)", [("x" * 50, f"h{i}") for i in range(10)])
+    con.execute("ANALYZE")
+    con.execute("BEGIN")
+    con.executemany("INSERT INTO articles (content, hash) VALUES (?, ?)", [("x" * 50, f"h{i}") for i in range(10, rows)])
+    con.execute("COMMIT")
+    con.close()
+
+
+def _incoming(engine: str, path: Path, rows: int) -> None:
+    """A staged copy with no statistics, as a backup's corpus arrives."""
+    con = _open(engine, path)
+    con.execute("CREATE TABLE articles (id INTEGER PRIMARY KEY, content TEXT, hash TEXT, published_at TEXT)")
+    con.execute("CREATE UNIQUE INDEX idx_article_hash ON articles (hash)")
+    con.execute("BEGIN")
+    con.executemany("INSERT INTO articles (content, hash) VALUES (?, ?)", [("y", f"h{i * 7}") for i in range(rows)])
+    con.execute("COMMIT")
+    con.close()
+
+
+def _stat1(con) -> list[tuple]:  # noqa: ANN001
+    return [tuple(r) for r in con.execute("SELECT tbl, idx, stat FROM main.sqlite_stat1 ORDER BY tbl, idx")]
+
+
+# --------------------------------------------------------------------------- #
+#  (a) once per merge, on the working copy only
+# --------------------------------------------------------------------------- #
+def test_it_runs_once_per_merge_on_the_working_copy_only(tmp_path, monkeypatch) -> None:
+    seen: list[list[tuple[str, str]]] = []
+    real = merge_mod._refresh_working_copy_stats
+
+    def spy(con):  # noqa: ANN001, ANN202
+        seen.append([(str(r[1]), str(r[2])) for r in con.execute("PRAGMA database_list")])
+        return real(con)
+
+    monkeypatch.setattr(merge_mod, "_refresh_working_copy_stats", spy)
+    working, first, second = tmp_path / "w.db", tmp_path / "s1.db", tmp_path / "s2.db"
+    _corpus(working, articles=3)
+    _corpus(first, articles=3, first_hash=100)
+    _corpus(second, articles=3, first_hash=200)
+
+    merge_corpus(first, working, _BATCH_META)
+    merge_corpus(second, working, _BATCH_META)  # a K > 1 group: the same working copy, a second merge
+
+    assert len(seen) == 2, "one refresh per merge"
+    for schemas in seen:
+        named = {name: file for name, file in schemas if file}
+        assert list(named) == ["main"], f"only the working copy may be open when it runs (inc not attached yet): {schemas}"
+        assert Path(named["main"]).resolve() == working.resolve()
+        from src.backup.sqlite_backup import live_db_path
+
+        assert Path(named["main"]).resolve() != Path(live_db_path()).resolve()
+
+
+def test_a_merge_leaves_the_working_copy_with_fresh_statistics(tmp_path) -> None:
+    """End to end: a working copy whose ``sqlite_stat1`` says ``articles`` holds 1 row is re-analysed by the merge."""
+    working, staged = tmp_path / "w.db", tmp_path / "s.db"
+    _corpus(working, articles=400)
+    _corpus(staged, articles=2, first_hash=1000)
+    con = sqlite3.connect(working)
+    con.execute("ANALYZE")
+    # Every index of the table says one row, as after an ANALYZE taken when the table was that small (SQLite reads the
+    # table's size from its indexes' rows, so one stale row among fresh ones would not be stale at all).
+    for idx, stat in con.execute("SELECT idx, stat FROM sqlite_stat1 WHERE tbl = 'articles'").fetchall():
+        con.execute(
+            "UPDATE sqlite_stat1 SET stat = ? WHERE tbl = 'articles' AND idx IS ?",
+            (" ".join("1" for p in stat.split() if p.isdigit()), idx),
+        )
+    con.commit()
+    stale = con.execute("SELECT stat FROM sqlite_stat1 WHERE tbl = 'articles' AND idx = 'idx_article_hash'").fetchone()
+    con.close()
+    assert stale == ("1 1",), "the premise: the working copy's statistics say articles holds one row"
+
+    merge_corpus(staged, working, _BATCH_META)
+
+    con = sqlite3.connect(working)
+    try:
+        stat = con.execute("SELECT stat FROM sqlite_stat1 WHERE tbl = 'articles' AND idx = 'idx_article_hash'").fetchone()
+    finally:
+        con.close()
+    assert stat is not None and int(stat[0].split()[0]) >= 400, stat
+
+
+# --------------------------------------------------------------------------- #
+#  (b) bounded
+# --------------------------------------------------------------------------- #
+@pytest.mark.parametrize("engine", _engines())
+def test_it_is_bounded_and_sets_the_limit_on_the_same_connection_first(tmp_path, engine) -> None:
+    path = tmp_path / f"big-{engine}.db"
+    _stale_store(engine, path, 200_000)
+    con = _open(engine, path)
+    traced: list[str] = []
+    con.set_trace_callback(traced.append)
+    try:
+        t0 = time.monotonic()
+        out = merge_mod._refresh_working_copy_stats(con)
+        wall = time.monotonic() - t0
+        stats = _stat1(con)
+    finally:
+        con.close()
+
+    assert out["state"] == "refreshed", out
+    assert isinstance(out["seconds"], float)
+    pragmas = [s.strip().lower() for s in traced if s.strip().lower().startswith("pragma")]
+    limit_at = next(i for i, s in enumerate(pragmas) if s.startswith("pragma analysis_limit="))
+    optimize_at = next(i for i, s in enumerate(pragmas) if "optimize" in s)
+    assert limit_at < optimize_at, pragmas
+    assert int(pragmas[limit_at].split("=")[1]) > 0, "0 means unlimited to SQLite"
+    assert "main.optimize(0x10002)" in pragmas[optimize_at], "a fresh connection's plain optimize checks no table"
+    # Generous: measured 16 ms (plain) and 29 ms (keyed) on a 2-core machine; the bound is the limit, not the corpus.
+    assert wall < 10.0, wall
+    assert ("articles", "idx_article_hash", "200000 1") in stats, stats
+
+
+# --------------------------------------------------------------------------- #
+#  (c) the planner then uses the index
+# --------------------------------------------------------------------------- #
+@pytest.mark.parametrize("engine", _engines())
+def test_the_stats_dependent_join_searches_the_local_table_after_the_refresh(tmp_path, engine) -> None:
+    working, staged = tmp_path / f"w-{engine}.db", tmp_path / f"s-{engine}.db"
+    _stale_store(engine, working, 50_000)
+    _incoming(engine, staged, 25_000)
+
+    def plan(con) -> list[str]:  # noqa: ANN001
+        return [str(r[-1]) for r in con.execute("EXPLAIN QUERY PLAN " + _STATS_DEPENDENT_JOIN)]
+
+    def attach(con) -> None:  # noqa: ANN001
+        if engine == "sqlite3":
+            con.execute("ATTACH DATABASE ? AS inc", (str(staged),))
+        else:
+            con.execute("ATTACH DATABASE ? AS inc KEY 'row827-test-key'", (str(staged),))
+
+    con = _open(engine, working)
+    try:
+        attach(con)
+        before = plan(con)
+    finally:
+        con.close()
+    assert any(p.startswith("SCAN m") for p in before), f"the premise: stale statistics scan the local table {before}"
+
+    con = _open(engine, working)
+    try:
+        merge_mod._refresh_working_copy_stats(con)  # as the merge runs it: before inc is attached
+        attach(con)
+        after = plan(con)
+    finally:
+        con.close()
+    assert not any(p.startswith("SCAN m") for p in after), after
+    assert any(p.startswith("SEARCH m USING") and "idx_article_hash" in p for p in after), after
+
+
+# --------------------------------------------------------------------------- #
+#  (d) a failure never fails the merge
+# --------------------------------------------------------------------------- #
+def test_a_failed_refresh_is_journalled_and_the_merge_goes_on(tmp_path, monkeypatch) -> None:
+    import src.config.power_profiles as pp
+    from src.backup import runlog
+
+    def boom() -> int:
+        raise RuntimeError("no limit today")
+
+    journal: list[tuple[str, dict]] = []
+    real_milestone = runlog.milestone
+
+    def spy_milestone(ev, *a, **kw):  # noqa: ANN001, ANN202
+        journal.append((ev, dict(kw)))
+        return real_milestone(ev, *a, **kw)
+
+    monkeypatch.setattr(pp, "fts_analysis_limit", boom)
+    monkeypatch.setattr(runlog, "milestone", spy_milestone)
+    working, staged = tmp_path / "w.db", tmp_path / "s.db"
+    _corpus(working, articles=2)
+    _corpus(staged, articles=3, first_hash=100)
+
+    counts, batch_id = merge_corpus(staged, working, _BATCH_META)
+
+    assert batch_id and counts["articles"]["new"] == 3, counts
+    refresh = [kw for ev, kw in journal if ev == "merge_stats_refresh"]
+    assert len(refresh) == 1 and refresh[0]["state"] == "failed" and refresh[0]["error"] == "RuntimeError", refresh
+    assert isinstance(refresh[0]["seconds"], float)
+
+
+def test_a_failure_inside_optimize_leaves_no_transaction_open() -> None:
+    """optimize runs its ANALYZE in an implicit transaction; a failure must not leave it for the merge's BEGIN IMMEDIATE."""
+    real = sqlite3.connect(":memory:")
+    real.isolation_level = None
+
+    class _Breaks:
+        def __init__(self) -> None:
+            self.in_transaction = False
+
+        def execute(self, sql: str, *a):  # noqa: ANN002, ANN202
+            if "optimize" in sql:
+                real.execute("BEGIN")
+                self.in_transaction = True
+                raise sqlite3.OperationalError("database is locked")
+            if sql == "ROLLBACK":
+                self.in_transaction = False
+            return real.execute(sql, *a)
+
+    con = _Breaks()
+    out = merge_mod._refresh_working_copy_stats(con)
+    assert out["state"] == "failed" and out["error"] == "OperationalError", out
+    assert not con.in_transaction and not real.in_transaction
+    real.execute("BEGIN IMMEDIATE")  # the merge's next statement
+    real.execute("ROLLBACK")
+    real.close()
+
+
+def test_an_old_library_is_skipped_and_says_why() -> None:
+    real = sqlite3.connect(":memory:")
+
+    class _Old:
+        in_transaction = False
+
+        def execute(self, sql: str, *a):  # noqa: ANN002, ANN202
+            if sql == "SELECT sqlite_version()":
+                return real.execute("SELECT '3.45.3'")
+            raise AssertionError(f"nothing else may run on an old library: {sql}")
+
+    out = merge_mod._refresh_working_copy_stats(_Old())
+    real.close()
+    assert out["state"] == "skipped" and "3.46" in out["reason"], out
