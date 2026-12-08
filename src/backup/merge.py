@@ -4989,31 +4989,60 @@ def _adopt_article_metadata(con) -> dict:
 
     Windowed over ``inc.articles.id`` on the same terms as the article INSERT: at a ~90%
     duplicate rate this join covers most of the incoming corpus, so an unwindowed
-    statement would hold the whole thing. The UPDATE carries its own guard so it only
-    ever touches rows that would actually change -- without it every duplicate would be
-    rewritten (and journalled) to write back the values it already had.
+    statement would hold the whole thing. Only rows that would actually change are
+    written -- without that guard every duplicate would be rewritten (and journalled) to
+    write back the values it already had.
+
+    ROW 826: BOUNDED, AND THE JOIN ORDER IS FIXED. Each window used to run two statements over the hash join, a
+    ``SELECT SUM(...)`` for the tally and an ``UPDATE ... FROM inc.articles``, and left the join order to the planner. On one
+    field import of a backup that largely duplicated a store of about 1.65 M articles (33 GB) the two ran about 23 h EACH.
+    The planner reads the working copy's ``sqlite_stat1``, which is the live file's and can be far older than the corpus (a
+    merged file keeps it); when it says ``articles`` is small and the staged copy has no statistics, the plan turns into
+    ``SCAN m`` + ``SEARCH i USING INDEX idx_article_hash`` -- the WHOLE local table per window, and ``hash`` sits after
+    ``content`` in the record, so each scanned row walks its text's overflow chain. That is windows x local rows: quadratic.
+    (Reproduced with EXPLAIN QUERY PLAN on SQLite 3.46 and SQLCipher's 3.54; that the field run took this plan is inferred,
+    its statistics are not in the diagnostics.) Even on the good plan every pair was read twice.
+    Now each window is ONE pass with the order fixed by ``CROSS JOIN`` (the incoming rowid range outer, the local twin found
+    through ``idx_article_hash``, whatever the statistics say), which keeps only the rows that will change in a small temp
+    table (window-bounded; ``temp_store`` is left as the merge set it, RAM on a keyed copy). The tally is read from that
+    table and each row is updated by its rowid, a plan that cannot become a scan. Same rows, same values, same counts:
+    ``tests/test_merge_article_metadata_row826.py`` compares it with the old two statements and pins the plan.
     """
-    sets, guards, counts_sql = [], [], []
-    for anchor, cols in _ADOPTABLE_ARTICLE_COLUMNS:
+    sets, opens, flags, values = [], [], [], []
+    for g, (anchor, cols) in enumerate(_ADOPTABLE_ARTICLE_COLUMNS):
         extra = _ADOPTION_EXTRA_GUARD.get(anchor)
         local_open = f'm."{anchor}" IS NULL' + (f" AND {extra}" if extra else "")
+        # Read ONCE, before the row is written: each local row has exactly one twin (``hash`` is unique on both sides), so
+        # nothing else changes it between this read and its UPDATE, and the CASE below sees what the old UPDATE saw.
+        opens.append(f"({local_open})")
+        flags.append(f'({local_open} AND i."{anchor}" IS NOT NULL)')  # the group adopts: the tally, and the row's guard
         for c in cols:
             # The anchor decides the whole group, so a pair moves together or not at all. A country is read as step 1 converted
             # it (row 439); the guards below only test it for NULL, which the conversion never changes.
-            value = _cc(con, "articles", c) if c == "country" else f'i."{c}"'
-            sets.append(f'"{c}" = CASE WHEN {local_open} THEN {value} ELSE m."{c}" END')
-        guards.append(f'({local_open} AND i."{anchor}" IS NOT NULL)')
-        counts_sql.append(f'SUM({local_open} AND i."{anchor}" IS NOT NULL)')
-
-    where = (
-        " FROM inc.articles i WHERE i.hash = m.hash"
-        " AND i.id > ? AND i.id <= ? AND (" + " OR ".join(guards) + ")"
+            values.append(_cc(con, "articles", c) if c == "country" else f'i."{c}"')
+            sets.append(f'CASE WHEN w.o{g} THEN w.v{len(values) - 1} ELSE m."{c}" END')
+    n_groups, n_values = len(_ADOPTABLE_ARTICLE_COLUMNS), len(values)
+    set_cols = [f'"{c}"' for _, cols in _ADOPTABLE_ARTICLE_COLUMNS for c in cols]
+    win_cols = (
+        ["mid INTEGER PRIMARY KEY"] + [f"o{g}" for g in range(n_groups)] + [f"f{g}" for g in range(n_groups)]
+        + [f"v{k}" for k in range(n_values)]  # no declared type: no affinity, so a value lands exactly as it was read
     )
-    update_sql = "UPDATE main.articles AS m SET " + ", ".join(sets) + where  # nosec B608 # every fragment is built from _ADOPTABLE_ARTICLE_COLUMNS, a module constant; the only inputs are bound window bounds
-    count_sql = (
-        "SELECT " + ", ".join(counts_sql)  # nosec B608 # column names come from _ADOPTABLE_ARTICLE_COLUMNS, a module constant; the only inputs are bound window bounds
-        + " FROM articles m JOIN inc.articles i ON i.hash = m.hash"
-        " WHERE i.id > ? AND i.id <= ?"
+    # OR IGNORE + ORDER BY i.id: a backup whose ``articles`` lacks the UNIQUE on ``hash`` (the staged-schema check does not
+    # require it) can carry two incoming twins of one local article. In one window the LOWEST incoming id among the twins with
+    # something to adopt wins and the others are ignored (the old UPDATE ... FROM took one of those, unspecified which, and
+    # would otherwise fail here on the window table's key, failing the merge); a twin in a later window is weighed
+    # against the row as the earlier window left it, as before. The tally is read from this table, so it counts what is adopted.
+    fill_sql = (
+        "INSERT OR IGNORE INTO temp.oo_adopt_window SELECT m.id, "  # nosec B608 # every fragment is built from _ADOPTABLE_ARTICLE_COLUMNS, a module constant; the only inputs are bound window bounds
+        + ", ".join(opens + flags + values)
+        # CROSS JOIN is the ORDER, not a product: SQLite never moves a table across it, so the incoming range stays the outer loop.
+        + " FROM inc.articles i CROSS JOIN main.articles m ON m.hash = i.hash"
+        " WHERE i.id > ? AND i.id <= ? AND (" + " OR ".join(flags) + ") ORDER BY i.id"
+    )
+    count_sql = "SELECT " + ", ".join(f"SUM(f{g})" for g in range(n_groups)) + " FROM temp.oo_adopt_window"  # nosec B608 # generated column names, no input
+    update_sql = (
+        "UPDATE main.articles AS m SET (" + ", ".join(set_cols) + ") = (SELECT "  # nosec B608 # column names come from _ADOPTABLE_ARTICLE_COLUMNS, a module constant; the only input is a bound rowid
+        + ", ".join(sets) + " FROM temp.oo_adopt_window w WHERE w.mid = ?1) WHERE m.id = ?1"
     )
 
     row = _q(con, "SELECT COALESCE(MIN(id), 1) - 1, COALESCE(MAX(id), 0) FROM inc.articles")[0]
@@ -5022,16 +5051,21 @@ def _adopt_article_metadata(con) -> dict:
 
     by_group: dict[str, int] = {}
     rows = 0
+    con.execute("DROP TABLE IF EXISTS temp.oo_adopt_window")
+    con.execute("CREATE TEMP TABLE oo_adopt_window (" + ", ".join(win_cols) + ")")  # nosec B608 # generated column names, no input
 
     def _one(lo: int, hi: int) -> None:
         nonlocal rows
-        for (anchor, _), n in zip(
-            _ADOPTABLE_ARTICLE_COLUMNS, _q(con, count_sql, (lo, hi))[0], strict=True
-        ):
+        con.execute("DELETE FROM temp.oo_adopt_window")
+        con.execute(fill_sql, (lo, hi))
+        for (anchor, _), n in zip(_ADOPTABLE_ARTICLE_COLUMNS, _q(con, count_sql)[0], strict=True):
             if n:
                 by_group[anchor] = by_group.get(anchor, 0) + int(n)
-        cur = con.execute(update_sql, (lo, hi))
-        rows += max(0, cur.rowcount or 0)
+        # Only the rowids pass through Python (a window's worth of integers at most); the values stay in SQLite.
+        mids = [(r[0],) for r in _q(con, "SELECT mid FROM temp.oo_adopt_window ORDER BY mid")]
+        if mids:
+            cur = con.executemany(update_sql, mids)
+            rows += max(0, cur.rowcount or 0)
 
     # A source that fits in ONE window runs the statement once and COMMITS NOTHING,
     # exactly as _insert_tracked does.
@@ -5055,17 +5089,19 @@ def _adopt_article_metadata(con) -> dict:
     # It stays because it is still free and still correct -- a single-window pass has no
     # reason to COMMIT/BEGIN at all -- not because anything depends on it. Anyone deleting
     # it should know they are trading a small saving, not breaking a contract.
+    # The temp table is dropped on the way out; after a failure it is left for the connection's close (or the next call's
+    # DROP) rather than dropped in a ``finally`` whose own error could mask the merge's.
     if hi_max - lo_min <= step:
         _one(lo_min, hi_max)
-        return {"articles_enriched": rows, "by_column": by_group}
-
-    lo = lo_min
-    while lo < hi_max:
-        hi = min(lo + step, hi_max)
-        _one(lo, hi)
-        con.execute("COMMIT")
-        con.execute("BEGIN IMMEDIATE")
-        lo = hi
+    else:
+        lo = lo_min
+        while lo < hi_max:
+            hi = min(lo + step, hi_max)
+            _one(lo, hi)
+            con.execute("COMMIT")
+            con.execute("BEGIN IMMEDIATE")
+            lo = hi
+    con.execute("DROP TABLE IF EXISTS temp.oo_adopt_window")
     return {"articles_enriched": rows, "by_column": by_group}
 
 
