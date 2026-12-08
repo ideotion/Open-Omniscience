@@ -45,7 +45,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from src.backup import collector_exit, restore_marker
+from src.backup import collector_exit, restore_marker, swap_wait
 from src.monitoring.secret_scrub import holding, log_failure, record_text, scrubbed, scrubbed_value
 from src.paths import data_dir
 
@@ -2388,6 +2388,10 @@ class ImportQueueManager:
             if waiting
             else None
         )
+        # Row 823: the swap's wait for another job that is still writing to the corpus (row 819's long swap), the same way:
+        # how long since the swap began, on the server's clock. ``swap_wait`` is a heartbeat, so a wait that ended is None.
+        swap_waiting = swap_wait.wait_state() if state == "running" else None
+        swap_wait_info = {"elapsed_s": round(max(0.0, now - swap_waiting["since"]), 1)} if swap_waiting else None
         # R835: the folder the copies are in, for the screen only: added here at read time, never stored with the run (the
         # queue file can travel in a diagnostic bundle or field data) and never logged.
         if isinstance(safety_copies, dict) and ((safety_copies.get("leftovers") or {}).get("count") or 0) > 0:
@@ -2449,6 +2453,9 @@ class ImportQueueManager:
             # While the restore waits for a collection pass to finish before it copies the corpus: how long, out of how
             # long, and what is still running. None otherwise.
             "collection_exit_wait": exit_wait,
+            # While the swap waits for another job to finish writing before the import is put in place (row 823): how long
+            # it has waited. None otherwise.
+            "swap_wait": swap_wait_info,
             # True when the run could not pause collection at all (the exclusive window failed to open). Not the same as
             # "unconfirmed": nothing was paused, so nothing was waited for either.
             "collection_window_failed": window_failed,

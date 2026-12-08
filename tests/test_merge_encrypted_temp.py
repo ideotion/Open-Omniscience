@@ -695,7 +695,8 @@ def test_the_refusal_sentence_is_read_back_by_the_page() -> None:
     )
 
     with pytest.raises(MergeError) as err:
-        check_memory_for_encrypted_merge(available_mb=100.0, floor_mb=256.0)
+        # app_rss_mb pinned: the other branch (the app holds the shortfall, row 823) is tests/test_import_wording_row823.py
+        check_memory_for_encrypted_merge(available_mb=100.0, floor_mb=256.0, app_rss_mb=0.0)
     js = app_js()
     size_re = re.search(r'const _OO_SIZE_RE = "[^"\n]*";', js)
     assert size_re

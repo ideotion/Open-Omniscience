@@ -437,7 +437,7 @@ test("a job with no unit at all is a plain count, never bytes", () => {
 const PAUSED_SENTENCE = "Background collection is paused for this whole import";
 const OTHER_WORK = "Other background work is not paused";
 const UNCONFIRMED = "It could not be confirmed that background collection had stopped";
-const HOVER_START = "Paused: the collection loop and the Collect now button.";
+const HOVER_START = "Paused: the collection loop, the Collect now button and the saving of Wikipedia updates.";
 
 test("R360: a running import says collection is paused AND that other work is not", () => {
   const note = render(Object.assign({}, TAIL_RUN, { collection_exit_unconfirmed: false }));
@@ -525,6 +525,33 @@ test("R360: nothing is said about waiting when no wait is in progress", () => {
   assert(render(TAIL_RUN).indexOf(WAITING) === -1);
   assert(render(Object.assign({}, TAIL_RUN, { collection_exit_wait: null })).indexOf(WAITING) === -1);
   assert(render(Object.assign({}, TAIL_RUN, { state: "done", collection_exit_wait: { elapsed_s: 5, bound_s: 600, still: [] } })).indexOf(WAITING) === -1,
+    "a finished run is not waiting for anything");
+});
+
+test("Row 823: the hover says Wikipedia updates are paused now (row 819), and no longer lists them as not paused", () => {
+  const note = render(TAIL_RUN);
+  const at = note.indexOf('title="' + HOVER_START);
+  assert(at !== -1, "the hover starts with what is paused, Wikipedia updates included: " + note);
+  const title = note.slice(at, note.indexOf('"', at + 7));
+  const notPaused = title.slice(title.indexOf("Not paused:"), title.indexOf(". ", title.indexOf("Not paused:")));
+  assert(notPaused.length > 20 && notPaused.indexOf("Wikipedia") === -1, "Wikipedia is not in the not-paused list: " + notPaused);
+  assert(title.indexOf("wait in a limited buffer and are saved after it") !== -1, "what happens to the changes meanwhile is said: " + title);
+});
+
+const SWAP_WAIT = "Waiting for another job to finish writing before the import is put in place. You can stop the import at any time.";
+
+test("Row 823: while the swap waits for another job, the dialog says so with the time waited", () => {
+  const note = render(Object.assign({}, TAIL_RUN, { swap_wait: { elapsed_s: 3725 } }));
+  assert(note.indexOf(SWAP_WAIT) !== -1, "the person is told what the swap stage is waiting for: " + note);
+  const tail = note.slice(note.indexOf(SWAP_WAIT) + SWAP_WAIT.length);
+  assert(/^ · \u2068?1\s*h\s*2\s*min/.test(tail), "and the time waited so far, from the server's clock: " + tail.slice(0, 40));
+  assert(!/left|remaining|ETA/i.test(tail.slice(0, 40)), "never an estimate of the time left: " + tail.slice(0, 40));
+});
+
+test("Row 823: no swap-wait sentence when the swap is not waiting, or the run is over", () => {
+  assert(render(TAIL_RUN).indexOf(SWAP_WAIT) === -1, "an absent field says nothing");
+  assert(render(Object.assign({}, TAIL_RUN, { swap_wait: null })).indexOf(SWAP_WAIT) === -1, "null says nothing");
+  assert(render(Object.assign({}, TAIL_RUN, { state: "done", swap_wait: { elapsed_s: 9 } })).indexOf(SWAP_WAIT) === -1,
     "a finished run is not waiting for anything");
 });
 

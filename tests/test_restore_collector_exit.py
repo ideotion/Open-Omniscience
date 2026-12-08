@@ -745,13 +745,16 @@ def test_the_hover_names_every_writer_class_the_window_does_not_stop():
     hover = _hover_key()
     for named in (
         "the background tasks (markets, calendars, law, hazards, crawling and backfill)",
-        "Wikipedia updates",
         "other background jobs",
         "AI sweeps",
         "start-up upkeep",
         "anything you change in the app",
     ):
         assert named in hover
+    # Row 823: the Wikipedia lane's drain waits while an import holds the machine (row 819), so it is listed as paused, not as not paused.
+    paused, _, rest = hover.partition(" Not paused: ")
+    assert "the saving of Wikipedia updates" in paused
+    assert "Wikipedia" not in rest.split(". ", 1)[0], "Wikipedia updates are no longer in the not-paused list"
     assert "settings, agenda and interface choices" in hover, "what the swap carries over is stated beside what it discards"
     # N2: the other jobs are listed as NOT paused (most have no hold check); only some wait at a batch boundary and resume.
     assert "Some background jobs wait at their next batch and carry on after the import" in hover

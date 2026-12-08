@@ -2510,6 +2510,11 @@
       [new RegExp("Not enough free memory to merge into an encrypted corpus: needs about "
         + _OO_SIZE_RE + ", only " + _OO_SIZE_RE + " available\\. Close other programs and "
         + "import again\\. Nothing was written to your corpus\\."), "memory"],
+      // merge.py: the same refusal when the app itself holds at least the memory that is missing (row 823)
+      [new RegExp("Not enough free memory to merge into an encrypted corpus: needs about "
+        + _OO_SIZE_RE + ", only " + _OO_SIZE_RE + " available, and Open Omniscience itself holds "
+        + _OO_SIZE_RE + " of this computer's memory\\. Restart the app and import again\\. "
+        + "Nothing was written to your corpus\\."), "memory_app"],
     ];
     function ooServerText(msg) {
       const s = String(msg == null ? "" : msg);
@@ -2665,7 +2670,11 @@
       for (const [re, kind] of _OO_SPACE_RES) {
         const m = re.exec(s);
         if (!m) continue;
-        const out = kind === "memory"
+        const out = kind === "memory_app"
+          ? tf("Not enough free memory to merge into an encrypted corpus: needs about {needed}, only {free} available, and Open Omniscience itself holds {held} of this computer's memory. Restart the app and import again. Nothing was written to your corpus.", {
+              needed: size(m[1], m[2]), free: size(m[3], m[4]), held: size(m[5], m[6]),
+            })
+          : kind === "memory"
           ? tf("Not enough free memory to merge into an encrypted corpus: needs about {needed}, only {free} available. Close other programs and import again. Nothing was written to your corpus.", {
               needed: size(m[1], m[2]), free: size(m[3], m[4]),
             })
