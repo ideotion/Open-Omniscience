@@ -168,6 +168,11 @@ TICK_RING: int = 20
 #: than the drain stores it; waiting for room, instead of dropping, is what lets a replay finish. Not a rate.
 REPLAY_ROOM_WAIT_S: float = 0.5
 
+#: The longest the stream waits for room in ONE full buffer during a replay before it drops the oldest change as it does without
+#: a replay (the drop is counted, becomes a gap, and the replay keeps what it saved: ``gap_refetch``). A drain that fails, or waits
+#: behind the corpus's write gate without a pause being named, must not stall the stream without limit. Four drain intervals.
+REPLAY_ROOM_MAX_WAIT_S: float = 4 * DRAIN_INTERVAL_S
+
 
 @dataclass(slots=True)
 class DrainReport:
@@ -365,12 +370,18 @@ def drain_once(
             # rows an earlier feed lost. Fail the drain, loudly and counted.
             raise
         except Exception as exc:  # noqa: BLE001 - one edition must not end the drain
+            # Row 828: what this edition handed out was not saved, so no gap of it may be read as filled past this batch.
+            if isinstance(adapter, WikiStreamAdapter):
+                adapter.discard_unsaved(feed)
             # NAMED, and the drain continues. Eleven editions still collecting while
             # one is broken is the honest outcome; a drain that died on the first
             # would lose the other eleven's buffers to the next overflow.
             log_failure(_LOG, f"the {feed} feed failed this drain", exc, level=logging.WARNING)
             report.errors.append(f"{edition_of(feed)}: {type(exc).__name__}")
             continue
+        # Row 828: recorded (in the drain's transaction; a failed commit is ``drain_failed``'s): it may move a gap re-read on.
+        if isinstance(adapter, WikiStreamAdapter):
+            adapter.confirm_saved(feed)
         report.add(feed, result)
     return report
 
@@ -802,17 +813,21 @@ class WikiLaneRunner:
     def _wait_for_room(self, buf: Any) -> None:
         from src.ingest import kill_switch_active
 
+        waited = 0.0
         while buf.full():
             refetch = self._refetch
             if (
                 refetch is None
                 or not refetch.replaying
+                or buf.tracked_broken  # this edition's replay already lost a change: waiting cannot save it
+                or waited >= REPLAY_ROOM_MAX_WAIT_S
                 or self.paused_reason is not None
                 or kill_switch_active()
                 or self._stream_should_stop()
             ):
                 return
             self._sleep(REPLAY_ROOM_WAIT_S)
+            waited += REPLAY_ROOM_WAIT_S
 
     def _refetch_step(self, lane: Any) -> None:
         """After a drain, on its lane session: one step of the gap re-read (row 828). Asks for nothing unless the stream is
@@ -959,6 +974,11 @@ class WikiLaneRunner:
                 # decided it.
                 self._refetch_step(lane)
             ok = True
+        except BaseException:
+            # Row 828: the drain or its commit failed: nothing handed out since the last confirmation was saved.
+            if isinstance(self._adapter, WikiStreamAdapter):
+                self._adapter.drain_failed()
+            raise
         finally:
             # A drain that failed while still building its hot sets spent that time THERE, not
             # holding the corpus connection: the stage it died in says where the time went.

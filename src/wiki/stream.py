@@ -91,10 +91,10 @@ READ_TIMEOUT_S: float = 60.0
 #: counters thinks it gave up.
 MAX_BACKOFF_S: float = 300.0
 
-#: How far back EventStreams can replay (row 828). FROM MEMORY of Wikitech's EventStreams page ("historical consumption" through
-#: ``since`` or ``Last-Event-ID`` reaches as far as the Kafka topics keep their events: about seven days); NOT re-checked from this
-#: machine, which reaches no Wikimedia host. It is only the PLAN: a gap whose start is older than this is recorded as lost without
-#: asking; one inside it is asked for, and what the replay's first event says decides (``src/wiki/gap_refetch.py``).
+#: How far back EventStreams can replay (row 828), FOR THE RECORD ONLY: nothing decides on it. Wikimedia's documentation gives
+#: between 7 and 31 days for how long the topics keep their events (Wikitech's EventStreams page, read from memory; not re-checked
+#: from this machine, which reaches no Wikimedia host). A gap is always asked for with ``since``, and only the replay's first event
+#: says whether the service still had it (``src/wiki/gap_refetch.py``): a local clock cannot know the service's retention.
 EVENTSTREAMS_RETENTION_S: float = 7 * 86400.0
 
 
@@ -285,6 +285,10 @@ class StreamChange:
     #: which is the honest direction -- excluding a page on a field the service did
     #: not send would silently narrow the corpus.
     is_redirect: bool = False
+    #: The event's own recentchange ``id`` and, for a log event, its ``log_id`` (row 828). They name the change on the wiki
+    #: itself, so a change read twice (a replay) gets the same ref however the stream positions differ.
+    rc_id: int | None = None
+    log_id: int | None = None
 
     @property
     def delta_bytes(self) -> int | None:
@@ -343,6 +347,8 @@ def parse_change(payload: str) -> StreamChange | None:
         log_action=raw.get("log_action") if isinstance(raw.get("log_action"), str) else None,
         event_id=None,
         is_redirect=bool(raw.get("page_is_redirect")),
+        rc_id=_as_int(raw.get("id")),
+        log_id=_as_int(raw.get("log_id")),
     )
 
 
@@ -691,6 +697,8 @@ class WikiEventStream:
             log_action=change.log_action,
             event_id=event_id,
             is_redirect=change.is_redirect,
+            rc_id=change.rc_id,
+            log_id=change.log_id,
         )
 
     # -- helpers ------------------------------------------------------------ #
@@ -738,14 +746,33 @@ def _as_int(value: Any) -> int | None:
         return None
 
 
+#: The earliest time a change can carry: Wikipedia's first day (2001-01-15 UTC), in milliseconds. Before it is not a time.
+EARLIEST_CHANGE_MS: int = 979_516_800_000
+
+#: How far in the future a change's time may lie and still be read as a time: the clocks of this machine and of the service
+#: disagree by seconds, never by minutes. Beyond it the time is UNKNOWN (row 828): a future time would end a gap's re-read early
+#: and ask the service for a ``since`` it cannot have.
+FUTURE_SKEW_MS: int = 5 * 60 * 1000
+
+
 def _timestamp_ms(raw: dict) -> int | None:
-    """Milliseconds since the epoch, from whichever field the event carries.
+    """Milliseconds since the epoch, from whichever field the event carries, or ``None`` when it is not a believable time.
 
     EventStreams sends a unix ``timestamp`` in SECONDS and a ``meta.dt`` ISO-8601
     string. Seconds are preferred because they need no parsing; the ISO field is the
     fallback. Neither present -> ``None``, and the caller records a change it cannot
-    place in time rather than inventing one.
+    place in time rather than inventing one. A time before :data:`EARLIEST_CHANGE_MS` or more than :data:`FUTURE_SKEW_MS`
+    ahead of this machine's clock is ``None`` too (row 828: ``10**12`` seconds overflowed a ``datetime`` and wedged a drain).
     """
+    ms = _raw_timestamp_ms(raw)
+    if ms is None:
+        return None
+    if ms < EARLIEST_CHANGE_MS or ms > time.time() * 1000 + FUTURE_SKEW_MS:
+        return None
+    return ms
+
+
+def _raw_timestamp_ms(raw: dict) -> int | None:
     seconds = _as_int(raw.get("timestamp"))
     if seconds is not None:
         return seconds * 1000
@@ -757,6 +784,6 @@ def _timestamp_ms(raw: dict) -> int | None:
 
     try:
         parsed = datetime.fromisoformat(dt.replace("Z", "+00:00"))
-    except ValueError:
+        return int(parsed.timestamp() * 1000)
+    except (ValueError, OverflowError, OSError):
         return None
-    return int(parsed.timestamp() * 1000)

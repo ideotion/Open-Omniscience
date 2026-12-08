@@ -5,8 +5,10 @@ Copyright (C) 2026 Ideotion. GPL-3.0-or-later.
 
 Every test here drives the REAL stream (``WikiEventStream``), the real buffer and adapter, the real substrate on a real lane file
 and the real re-read planner (``src/wiki/gap_refetch.py``), over a FAKE of EventStreams that serves a numbered list of changes and
-honours the two resume mechanisms the service documents: ``Last-Event-ID`` (events after that id) and ``since`` (events at or
-after that instant), with a retention floor below which it has nothing.
+honours the two resume mechanisms the service documents: ``Last-Event-ID`` (here: the next planned list) and ``since`` (events at
+or after that instant), with a retention floor below which it has nothing. Like the service, it names each DELIVERY with its own
+SSE id, so the same change read twice arrives under two ids. Changes 4 and 6 are log events with no revision (a deletion and a
+move), named only by the wiki's own recentchange id.
 """
 
 from __future__ import annotations
@@ -19,19 +21,22 @@ from sqlalchemy import select
 
 from src.ingest import activate_kill_switch, clear_kill_switch
 from src.testing.wiki_fixture import FixtureWikiClient
+from src.versioned.feed import ChangeBatch, record_batch
 from src.versioned.models import VersionedChange, VersionedGap
 from src.versioned.store import create_lane, dispose_all, lane_session
 from src.wiki import runner as runner_mod
 from src.wiki.gap_refetch import GapRefetcher
-from src.wiki.lane import WikiStreamAdapter
-from src.wiki.runner import IMPORTING, WikiLaneRunner
-from src.wiki.stream import StreamStopped, WikiEventStream
+from src.wiki.identity import external_id_for
+from src.wiki.lane import StreamBuffer, WikiStreamAdapter, to_feed_change
+from src.wiki.runner import IMPORTING, REPLAY_ROOM_MAX_WAIT_S, REPLAY_ROOM_WAIT_S, WikiLaneRunner
+from src.wiki.stream import StreamChange, StreamStopped, WikiEventStream, parse_change
 from src.wiki.tiers import HotSet, budget_state
 
 EDITION = "oo"
 FEED = f"stream:{EDITION}"
 ALPHA = 101  # a page the fixture client holds a text for
-#: The changes' times: one second apart, starting an hour ago, so the whole run is inside the stream's retention.
+LOG_EVENTS = {4: "delete", 6: "move"}
+#: The changes' times: one second apart, starting an hour ago.
 T0 = int((datetime.now(UTC) - timedelta(hours=1)).timestamp())
 
 
@@ -39,25 +44,28 @@ def _ts(n: int) -> int:
     return T0 + n
 
 
-def _event_lines(n: int) -> list[str]:
+def _payload(n: int, *, timestamp: int | None = None) -> dict:
     page = ALPHA if n == 1 else 1000 + n
-    title = "Fixture Alpha" if n == 1 else f"Page {n}"
-    data = {
-        "wiki": f"{EDITION}wiki", "title": title, "page_id": page, "namespace": 0, "type": "edit",
-        "revision": {"new": 5000 + n, "old": 4000 + n}, "timestamp": _ts(n), "user": "u", "bot": False,
-        "length": {"new": 10, "old": 9},
+    data: dict = {
+        "id": 900_000 + n, "wiki": f"{EDITION}wiki", "title": "Fixture Alpha" if n == 1 else f"Page {n}", "page_id": page,
+        "namespace": 0, "timestamp": _ts(n) if timestamp is None else timestamp, "user": "u", "bot": False,
     }
-    return [f"id: e{n}", f"data: {json.dumps(data)}", ""]
+    if n in LOG_EVENTS:
+        data.update({"type": "log", "log_type": LOG_EVENTS[n], "log_action": LOG_EVENTS[n], "log_id": 70_000 + n})
+    else:
+        data.update({"type": "edit", "revision": {"new": 5000 + n, "old": 4000 + n}, "length": {"new": 10, "old": 9}})
+    return data
 
 
 class _FakeEventStreams:
     """EventStreams, as far as this lane uses it. ``plan`` is the list of event numbers each successive connection serves when it
     resumes by position; a ``since`` connection serves every event at or after that instant, from ``oldest`` on."""
 
-    def __init__(self, events: int, *, plan: list[list[int]] | None = None, oldest: int = 1) -> None:
+    def __init__(self, events: int, *, plan: list[list[int]] | None = None, oldest: int = 1, odd: dict | None = None) -> None:
         self.events = list(range(1, events + 1))
         self.plan = list(plan or [])
         self.oldest = oldest
+        self.odd = dict(odd or {})  # event number -> a timestamp to send instead of the real one
         self.requests: list[dict] = []
 
     def get(self, url, headers=None, stream=False, timeout=None, params=None, **_kw):
@@ -67,15 +75,17 @@ class _FakeEventStreams:
         since = sent["params"].get("since")
         if since is not None:
             assert "Last-Event-ID" not in sent["headers"], "a rewind does not also send a position"
-            at = int(datetime.strptime(since, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC).timestamp())
+            at = _since_s(since)
             serve = [n for n in self.events if n >= self.oldest and _ts(n) >= at]
         elif self.plan:
             serve = self.plan.pop(0)
         else:
             serve = []
+        conn = len(self.requests)
         lines: list[str] = []
         for n in serve:
-            lines.extend(_event_lines(n))
+            # The DELIVERY's id: another connection gives the same change another id, as the service's partition offsets do.
+            lines += [f'id: [{{"partition":0,"offset":{conn * 1000 + n}}}]', f"data: {json.dumps(_payload(n, timestamp=self.odd.get(n)))}", ""]
         return _Response(lines)
 
 
@@ -141,14 +151,35 @@ def _runner(service, *, buffer_max=3, client=None):
 
 
 def _read(runner, connections, *, on_change=None):
-    """Run the runner's stream for ``connections`` more connections, through the runner's own ``_offer``."""
+    """Run the runner's stream for ``connections`` more connections, through ``on_change`` (default: the runner's ``_offer``)."""
     stream = runner._stream
     stream.run(on_change or runner._offer, max_connections=stream.counters.connections + connections)
 
 
+def _collect(runner) -> list:
+    """Run one connection and keep what it delivers, to be offered by hand (so a test chooses when each drain happens)."""
+    got: list = []
+    _read(runner, 1, on_change=got.append)
+    return got
+
+
+def _buf(runner) -> StreamBuffer:
+    return runner._adapter.buffers[EDITION]
+
+
+def _offer_all(runner, changes):
+    for c in changes:
+        runner._offer(c)
+
+
 def _gaps():
     with lane_session("wiki") as s:
-        return [(g.id, g.reason, g.from_time, g.to_time, g.closed_at) for g in s.execute(select(VersionedGap)).scalars()]
+        rows = s.execute(select(VersionedGap).order_by(VersionedGap.from_time)).scalars()
+        return [(g.id, g.reason, _sec(g.from_time), _sec(g.to_time), g.closed_at is not None) for g in rows]
+
+
+def _sec(value):
+    return None if value is None else int(value.replace(tzinfo=UTC).timestamp())
 
 
 def _change_count():
@@ -170,66 +201,128 @@ def _paused_overflow(runner):
     runner_mod._an_import_holds_the_corpus = lambda: holds["v"]  # undone by the fixture's monkeypatch
     assert runner.run_until_stopped(max_drains=1) == 0 and runner.paused_reason == IMPORTING
     _read(runner, 1)
-    assert runner._adapter.buffers[EDITION].dropped == 5
+    assert _buf(runner).dropped == 5
     holds["v"] = False
     runner.run_until_stopped(max_drains=1)
 
 
-def _replay(runner):
-    """Run one connection while the drain keeps up: the runner's ``_offer`` waits for room in a full buffer during a replay,
-    and on a single thread the room is made here, by draining when the buffer is full."""
-
-    def offer_and_drain(change):
-        runner._offer(change)
-        if runner._adapter.buffers[EDITION].full():
-            runner.drain()
-
-    _read(runner, 1, on_change=offer_and_drain)
+def _since_s(since: str) -> int:
+    return int(datetime.strptime(since, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC).timestamp())
 
 
 def _since_of(request) -> int:
-    return int(datetime.strptime(request["params"]["since"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC).timestamp())
+    return _since_s(request["params"]["since"])
+
+
+def _service():
+    return _FakeEventStreams(10, plan=[[1, 2], [3, 4, 5, 6, 7, 8, 9, 10]])
 
 
 # --------------------------------------------------------------------------- #
 def test_an_overflow_while_an_import_pauses_the_drain_records_the_gap_with_its_dates(lane):
-    runner = _runner(_FakeEventStreams(10, plan=[[1, 2], [3, 4, 5, 6, 7, 8, 9, 10]]))
+    runner = _runner(_service())
     _paused_overflow(runner)
     [(_id, reason, start, end, closed)] = _gaps()
-    assert reason == "budget" and closed is None
-    assert int(start.replace(tzinfo=UTC).timestamp()) == _ts(3), "the gap starts at the first dropped change"
-    assert int(end.replace(tzinfo=UTC).timestamp()) == _ts(7), "and ends at the last one"
+    assert reason == "budget" and not closed
+    assert (start, end) == (_ts(3), _ts(7)), "from the first dropped change to the last"
     assert _change_count() == (5, 5), "1, 2 and the three held (8, 9, 10) were saved"
 
 
-def test_on_resume_the_stream_reads_again_from_the_gap_and_fills_it_without_saving_anything_twice(lane, connected):
+def test_the_replay_fills_the_gap_only_once_SAVED_past_its_end_and_saves_nothing_twice(lane, connected):
     client = _CountingClient()
-    service = _FakeEventStreams(10, plan=[[1, 2], [3, 4, 5, 6, 7, 8, 9, 10]])
+    service = _service()
     runner = _runner(service, client=client)
     _paused_overflow(runner)
-    fetched_before = list(client.by_id)
-    assert fetched_before.count(ALPHA) == 1, "the followed page's text was fetched once, when event 1 was saved"
+    assert client.by_id.count(ALPHA) == 1, "the followed page's text was fetched once, when event 1 was saved"
+    assert runner._refetch.replaying and runner._stream.rewinds_requested == 1, "asked for after the first drain back"
 
-    asked = len(service.requests)
-    _tick(runner)
-    assert runner._stream.rewinds_requested == 1 and len(service.requests) == asked, "a request is made by the stream, not here"
-
-    _replay(runner)
+    replay = _collect(runner)
     rewind = service.requests[-1]
     assert "Last-Event-ID" not in rewind["headers"]
     assert _since_of(rewind) == _ts(3) - 60, "from just before the first dropped change, by the stream's own `since`"
-    runner.drain()
-    _tick(runner)
+    assert [c.timestamp_ms // 1000 for c in replay] == [_ts(n) for n in range(1, 11)]
 
+    # Batches of the drain: [1, 2, 3], [4, 5, 6], [7, 8, 9], [10]. The gap ends at 7: only a SAVED batch entirely after 7
+    # may close it, not the first change of the replay, nor a batch that merely reaches 7.
+    for i, batch in enumerate(([1, 2, 3], [4, 5, 6], [7, 8, 9])):
+        _offer_all(runner, replay[batch[0] - 1 : batch[-1]])
+        runner.drain()
+        assert not _gaps()[0][4], f"still open after saved batch {i + 1}"
+    _offer_all(runner, replay[9:])
+    runner.drain()
     [(_id, reason, _s, _e, closed)] = _gaps()
-    assert reason == "budget" and closed is not None, "the stretch was read again and the gap is closed"
-    assert _change_count() == (10, 10), "every change once: the re-read 1, 2, 8, 9, 10 were duplicates and not saved again"
+    assert reason == "budget" and closed, "filled: a saved batch of the replay lies after the gap's end"
+    assert _change_count() == (10, 10), (
+        "every change once: 1, 2, 8, 9, 10 and the log events 4 and 6, delivered under other stream ids, were duplicates"
+    )
     assert client.by_id.count(ALPHA) == 1, "and a duplicate fetched no text again"
-    assert runner.drain_status()["gap_refetch"]["filled"] == 1
+    assert runner.drain_status()["gap_refetch"]["filled"] == 1 and not runner._refetch.replaying
+
+
+def test_an_edition_that_fails_its_drain_during_a_replay_closes_nothing_past_what_was_saved(lane, connected, monkeypatch):
+    service = _service()
+    runner = _runner(service)
+    _paused_overflow(runner)
+    replay = _collect(runner)
+    _offer_all(runner, replay[0:3])
+    runner.drain()
+    _offer_all(runner, replay[3:6])
+    runner.drain()  # saved: [4, 5, 6] -> everything up to 4 is saved
+    _offer_all(runner, replay[6:9])
+    real = runner_mod.run_feed_once
+
+    def read_then_fail(lane_, adapter, feed, **kw):
+        adapter.read_changes(feed=feed, since=None, budget=kw["budget"])  # handed out of the buffer...
+        raise RuntimeError("disk")  # ...and never recorded
+
+    monkeypatch.setattr(runner_mod, "run_feed_once", read_then_fail)
+    runner.drain()  # [7, 8, 9] handed out and NOT saved
+    monkeypatch.setattr(runner_mod, "run_feed_once", real)
+    _offer_all(runner, replay[9:])
+    runner.drain()  # [10] saved: after the gap's end, but 7 was never saved
+    gaps = _gaps()
+    assert [(g[1], g[2], g[3], g[4]) for g in gaps] == [
+        ("budget", _ts(3), _ts(4), True),  # the saved part, closed
+        ("budget", _ts(4), _ts(7), False),  # the rest, open for the next re-read
+    ], gaps
+    # The next re-read (asked for at once, one at a time) starts where saving stopped, never again at the old start.
+    assert runner._stream.rewinds_requested == 2
+    _collect(runner)
+    assert _since_of(service.requests[-1]) == _ts(4) - 60
+
+
+def test_wait_for_room_waits_during_a_replay_instead_of_dropping_and_gives_up_after_its_bound(lane, connected):
+    runner = _runner(_service())
+    _paused_overflow(runner)
+    replay = _collect(runner)
+    _offer_all(runner, replay[0:3])
+    buf = _buf(runner)
+    assert buf.full()
+    drops = buf.drops_total
+    slept: list[float] = []
+
+    def drain_after_a_wait(s):
+        slept.append(s)
+        runner.drain()
+
+    runner._sleep = drain_after_a_wait
+    runner._offer(replay[3])
+    assert slept and buf.drops_total == drops, "it waited for the drain to make room, and dropped nothing"
+    # A drain that makes no room: the wait is bounded, then the change is dropped and counted, as without a replay.
+    _offer_all(runner, replay[4:6])
+    assert buf.full()
+    slept.clear()
+    runner._sleep = slept.append
+    runner._offer(replay[6])
+    assert len(slept) == int(REPLAY_ROOM_MAX_WAIT_S / REPLAY_ROOM_WAIT_S)
+    assert buf.drops_total == drops + 1 and buf.tracked_broken
+    slept.clear()
+    runner._offer(replay[7])
+    assert not slept, "a replay that already lost a change of this edition does not wait again"
 
 
 def test_airplane_mode_or_a_stream_that_is_off_never_reads_again(lane, monkeypatch):
-    service = _FakeEventStreams(10, plan=[[1, 2], [3, 4, 5, 6, 7, 8, 9, 10]])
+    service = _service()
     runner = _runner(service)
     _paused_overflow(runner)
     # The stream is not connected (no stream thread): the step asks for nothing.
@@ -250,59 +343,123 @@ def test_airplane_mode_or_a_stream_that_is_off_never_reads_again(lane, monkeypat
     assert len(service.requests) == asked
     clear_kill_switch()
     [(_id, reason, _s, _e, closed)] = _gaps()
-    assert reason == "budget" and closed is None, "the gap stays open, waiting"
+    assert reason == "budget" and not closed, "the gap stays open, waiting"
 
 
-def test_a_gap_older_than_the_stream_keeps_is_recorded_lost_with_its_dates_and_never_asked_for(lane):
-    runner = _runner(_FakeEventStreams(1))
-    start = datetime.now(UTC) - timedelta(days=8)
+def test_an_old_gap_is_still_ASKED_for_the_local_clock_never_decides_retention(lane, connected):
+    service = _FakeEventStreams(10)
+    runner = _runner(service, buffer_max=50)
+    start = datetime.now(UTC) - timedelta(days=20)
     with lane_session("wiki") as s:
         s.add(VersionedGap(feed=FEED, reason="budget", from_time=start, to_time=start + timedelta(hours=2)))
     _tick(runner)
+    assert runner._stream.rewinds_requested == 1, "asked, although older than seven days: the docs give 7 to 31"
+    _read(runner, 1)  # the service no longer holds it: it answers with what it has, all later than the gap
+    runner.drain()
     [(_id, reason, s_, e_, closed)] = _gaps()
-    assert reason == "retention" and closed is None, "lost, and never claimed filled"
-    assert s_.replace(tzinfo=UTC) == start and e_.replace(tzinfo=UTC) == start + timedelta(hours=2), "its dates kept"
-    assert runner._stream.rewinds_requested == 0
+    assert reason == "retention" and not closed, "lost, decided by the replay's first change, never claimed filled"
+    assert (s_, e_) == (_sec(start), _sec(start + timedelta(hours=2))), "its dates kept"
 
 
 def test_a_replay_that_begins_after_the_gap_records_it_lost_not_filled(lane, connected):
-    # The service no longer holds events 1-5: its replay starts at 6, after the gap's start (3).
     service = _FakeEventStreams(10, plan=[[1, 2], [3, 4, 5, 6, 7, 8, 9, 10]], oldest=6)
     runner = _runner(service)
     _paused_overflow(runner)
-    _tick(runner)
-    _replay(runner)
+    replay = _collect(runner)
+    _offer_all(runner, replay[:3])
     runner.drain()
-    _tick(runner)
     [(_id, reason, _s, _e, closed)] = _gaps()
-    assert reason == "retention" and closed is None
+    assert reason == "retention" and not closed
     assert runner._refetch.status()["lost"] == 1 and not runner._refetch.replaying
 
 
 def test_a_restart_in_the_middle_keeps_the_gap_and_reads_again_from_the_same_point(lane, connected):
-    service = _FakeEventStreams(10, plan=[[1, 2], [3, 4, 5, 6, 7, 8, 9, 10]])
+    service = _service()
     runner = _runner(service)
     _paused_overflow(runner)
-    _tick(runner)
-    # The replay starts and the drain is not there to keep up (the process is ending): the small buffer drops; then it ends.
-    _read(runner, 1, on_change=lambda c: runner._adapter.offer(c, runner._refetch.replay_of_push()))
+    _collect(runner)  # the replay starts; the process ends before anything of it is saved
     first_since = _since_of(service.requests[-1])
     [(_id, reason, _s, _e, closed)] = _gaps()
-    assert reason == "budget" and closed is None, "the marker is the gap row in the lane file, still open"
+    assert reason == "budget" and not closed, "the marker is the gap row in the lane file, still open"
 
-    # A new process: a new runner, a new stream, the same lane file.
     service2 = _FakeEventStreams(10)
-    again = _runner(service2, buffer_max=50)
+    again = _runner(service2, buffer_max=50)  # a new process: a new runner and stream, the same lane file
     assert not again._refetch.replaying
     _tick(again)
     assert again._stream.rewinds_requested == 1
     _read(again, 1)
     assert _since_of(service2.requests[-1]) == first_since
+    again.drain()  # one batch of 1-10: its earliest change is before the gap's end, so not yet
+    assert not _gaps()[0][4]
+    # The stream goes on past the gap on the same connection (event 11): a saved batch after the gap's end fills it.
+    again._offer(StreamChange(**_as_kept(_payload(11))))
     again.drain()
-    _tick(again)
     [(_id, reason, _s, _e, closed)] = _gaps()
-    assert closed is not None
-    assert _change_count() == (10, 10)
+    assert closed
+    assert _change_count() == (11, 11)
+
+
+def _as_kept(payload: dict) -> dict:
+    """A parsed change as the stream hands it on (the edition's code, not the wiki's database name)."""
+    change = parse_change(json.dumps(payload))
+    assert change is not None
+    fields = {f: getattr(change, f) for f in change.__slots__}  # type: ignore[attr-defined]
+    fields["wiki"] = EDITION
+    return fields
+
+
+def _parsed_ts(timestamp: int) -> int | None:
+    change = parse_change(json.dumps(_payload(3, timestamp=timestamp)))
+    assert change is not None
+    return change.timestamp_ms
+
+
+def test_a_bad_or_future_time_is_unknown_and_never_wedges_the_drain(lane, connected):
+    assert _parsed_ts(10**12) is None
+    future = int((datetime.now(UTC) + timedelta(hours=1)).timestamp())
+    assert _parsed_ts(future) is None
+    near = int(datetime.now(UTC).timestamp()) + 30
+    assert _parsed_ts(near) == near * 1000, "seconds of skew are a time"
+
+    # The dropped changes carry a huge and a future time: the gap is taken (its time from the good ones), the drain goes on.
+    service = _FakeEventStreams(10, plan=[[1, 2], [3, 4, 5, 6, 7, 8, 9, 10]], odd={3: 10**12, 5: future})
+    runner = _runner(service)
+    _paused_overflow(runner)
+    assert runner.consecutive_failures == 0
+    [(_id, reason, start, end, closed)] = _gaps()
+    assert (start, end) == (_ts(4), _ts(7)) and not closed
+    assert runner._stream._pending_rewind_ms == (_ts(4) - 60) * 1000, "the re-read is asked from the good times only"
+    runner.drain()
+    assert runner.consecutive_failures == 0
+    # A buffer whose drop times no datetime can hold still hands its gap over and clears (it raised here and wedged).
+    buf = StreamBuffer(maxlen=1)
+    buf.dropped, buf.drop_from_ms, buf.drop_to_ms = 1, 10**18, 10**18
+    report = buf.take_gap()
+    assert report is not None and report.from_time is None and buf.take_gap() is None
+
+
+def test_a_future_dated_gap_never_sets_a_future_since(lane, connected):
+    runner = _runner(_FakeEventStreams(1), buffer_max=50)
+    ahead = datetime.now(UTC) + timedelta(days=2)
+    with lane_session("wiki") as s:
+        s.add(VersionedGap(feed=FEED, reason="budget", from_time=ahead, to_time=ahead + timedelta(hours=1)))
+    _tick(runner)
+    assert runner._stream.rewinds_requested == 0 and not runner._refetch.replaying
+
+
+def test_a_log_change_saved_by_an_older_build_under_its_stream_position_is_not_saved_again(lane):
+    kept = StreamChange(**_as_kept(_payload(4)))
+    fc = to_feed_change(kept)
+    assert fc.change_ref == f"{EDITION}:rc{900_004}", "named by the wiki's own recentchange id"
+    with lane_session("wiki") as s:
+        s.add(VersionedChange(
+            external_id=external_id_for(EDITION, 1004), change_ref=f"{EDITION}:e0123456789abcdef", feed=FEED,
+            change_kind=fc.change_kind, occurred_at=fc.occurred_at,
+        ))
+    with lane_session("wiki") as s:
+        result = record_batch(s, ChangeBatch(feed=FEED, changes=(fc,), next_token="x"))
+    assert result.recorded == 0 and result.duplicates == 1 and fc.change_ref in result.duplicate_refs
+    assert _change_count() == (1, 1)
 
 
 def test_a_stream_that_cannot_be_rewound_has_no_refetcher():

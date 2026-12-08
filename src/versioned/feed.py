@@ -73,6 +73,10 @@ class FeedChange:
     occurred_at: datetime | None = None
     cursor_token: str | None = None
     byte_delta: int | None = None
+    #: Refs this change may have been saved under by an OLDER build, as prefixes (row 828's transition for the wiki stream):
+    #: a row of the feed whose ref starts with one of them and that holds the same ``external_id``, ``change_kind`` and
+    #: ``occurred_at`` is this change, and it is a duplicate. Empty for every lane whose refs never changed form.
+    legacy_ref_prefixes: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -216,6 +220,28 @@ def _existing_refs(session: Session, feed: str, refs: Iterable[str]) -> set[str]
     return found
 
 
+def _legacy_held(session: Session, feed: str, changes: Sequence[FeedChange]) -> set[str]:
+    """The refs among ``changes`` that the feed holds under an OLDER form of ref (``FeedChange.legacy_ref_prefixes``).
+
+    One query per change, and only for the changes that name a prefix (the wiki stream's changes with no revision, a small
+    share of its events); a change with no time or no entity is never matched, since nothing would tell two of them apart."""
+    found: set[str] = set()
+    for change in changes:
+        if change.occurred_at is None or not change.external_id:
+            continue
+        rows = session.execute(
+            select(VersionedChange.change_ref).where(
+                VersionedChange.feed == feed,
+                VersionedChange.external_id == change.external_id,
+                VersionedChange.change_kind == change.change_kind,
+                VersionedChange.occurred_at == change.occurred_at,
+            )
+        ).scalars()
+        if any(ref.startswith(change.legacy_ref_prefixes) for ref in rows):
+            found.add(change.change_ref)
+    return found
+
+
 def record_batch(
     session: Session,
     batch: ChangeBatch,
@@ -239,6 +265,7 @@ def record_batch(
     refs = [c.change_ref for c in changes]
     seen = _existing_refs(session, batch.feed, refs)
 
+    seen |= _legacy_held(session, batch.feed, [c for c in changes if c.legacy_ref_prefixes and c.change_ref not in seen])
     recorded = duplicates = unknown_kind = 0
     # Dedup WITHIN the batch too: a source that repeats a ref inside one delivery
     # would otherwise hit the unique constraint and roll the whole batch back.

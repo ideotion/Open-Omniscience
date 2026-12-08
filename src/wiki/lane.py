@@ -145,12 +145,20 @@ class StreamBuffer:
         #: hole is still inside the service's retention. ``None`` when no dropped change carried one.
         self.drop_from_ms: int | None = None
         self.drop_to_ms: int | None = None
-        #: Every drop since this buffer was made, never reset: a replay that lost changes again is told apart by it.
+        #: Every drop since this buffer was made, never reset.
         self.drops_total: int = 0
-        #: The replay being followed (``track``) and the latest event time among ITS changes handed to the drain: how far
-        #: saving has reached on that replay. Changes of the live stream or of another replay never move it.
+        #: Row 828. The replay being followed (``track``), and how far SAVING has reached on it: the largest, over the drained
+        #: batches of that replay the lane reported SAVED (``confirm``), of the batch's EARLIEST event time. The earliest, not
+        #: the latest, so one change dated wrongly cannot carry it past a stretch not yet stored; a batch handed out and not
+        #: yet confirmed is ``_pending``. Changes of the live stream or of another replay never move it.
         self.tracked: int = 0
         self.tracked_out_ms: int | None = None
+        #: Set when the followed replay can no longer vouch for what it saved: a change of it was dropped, or a batch was handed
+        #: out and never saved (``discard``, ``mark_failed``). ``tracked_out_ms`` then stays where it was, the last point
+        #: up to which everything was saved, and moves no more until the next ``track``.
+        self.tracked_broken: bool = False
+        self._pending_ms: int | None = None
+        self._awaiting: bool = False
 
     def __len__(self) -> int:
         with self._lock:
@@ -161,10 +169,43 @@ class StreamBuffer:
         return self._items.maxlen
 
     def track(self, replay: int) -> None:
-        """Follow how far the drain gets on replay ``replay``, from nothing."""
+        """Follow how far saving gets on replay ``replay``, from nothing."""
         with self._lock:
             self.tracked = int(replay)
             self.tracked_out_ms = None
+            self.tracked_broken = False
+            self._pending_ms = None
+            self._awaiting = False
+
+    def confirm(self) -> None:
+        """The batch last handed out was SAVED (its ``record_batch`` succeeded): it may move ``tracked_out_ms``."""
+        with self._lock:
+            pending = self._pending_ms
+            if (
+                self.tracked
+                and not self.tracked_broken
+                and pending is not None
+                and (self.tracked_out_ms is None or pending > self.tracked_out_ms)
+            ):
+                self.tracked_out_ms = pending
+            self._pending_ms = None
+            self._awaiting = False
+
+    def discard(self) -> None:
+        """The batch last handed out was NOT saved (its edition failed this drain): the followed replay is broken."""
+        with self._lock:
+            if self.tracked and self._awaiting:
+                self.tracked_broken = True
+            self._pending_ms = None
+            self._awaiting = False
+
+    def mark_failed(self) -> None:
+        """The whole drain failed (or its commit did): nothing handed out since the last confirmation can be vouched for."""
+        with self._lock:
+            if self.tracked:
+                self.tracked_broken = True
+            self._pending_ms = None
+            self._awaiting = False
 
     def full(self) -> bool:
         """Whether the next push would drop the oldest change."""
@@ -180,6 +221,8 @@ class StreamBuffer:
                     self.drop_from = change_token(oldest)
                 self.dropped += 1
                 self.drops_total += 1
+                if self.tracked:
+                    self.tracked_broken = True
                 when = oldest.timestamp_ms
                 if when is not None:
                     self.drop_from_ms = when if self.drop_from_ms is None else min(self.drop_from_ms, when)
@@ -199,9 +242,12 @@ class StreamBuffer:
             else:
                 pairs = [self._items.popleft() for _ in range(max(0, limit))]
             if self.tracked:
+                if self._awaiting:
+                    # The batch before this one was neither confirmed nor discarded: it was lost with its drain.
+                    self.tracked_broken = True
                 times = [c.timestamp_ms for c, r in pairs if r == self.tracked and c.timestamp_ms is not None]
-                if times and (self.tracked_out_ms is None or max(times) > self.tracked_out_ms):
-                    self.tracked_out_ms = max(times)
+                self._pending_ms = min(times) if times else None
+                self._awaiting = True
             return [c for c, _ in pairs]
 
     def take_gap(self) -> GapReport | None:
@@ -209,23 +255,31 @@ class StreamBuffer:
         with self._lock:
             if not self.dropped:
                 return None
-            report = GapReport(
-                reason="budget",
-                from_token=self.drop_from,
-                to_token=self.drop_to,
-                from_time=_from_ms(self.drop_from_ms),
-                to_time=_from_ms(self.drop_to_ms),
-            )
+            # The state is cleared FIRST: a value that could not be turned into a report must not keep the next one from
+            # being taken (row 828: a bad time raised here on every drain and wedged the edition).
+            from_token, to_token, from_ms, to_ms = self.drop_from, self.drop_to, self.drop_from_ms, self.drop_to_ms
             self.dropped = 0
             self.drop_from = None
             self.drop_to = None
             self.drop_from_ms = None
             self.drop_to_ms = None
-            return report
+        return GapReport(
+            reason="budget",
+            from_token=from_token,
+            to_token=to_token,
+            from_time=_from_ms(from_ms),
+            to_time=_from_ms(to_ms),
+        )
 
 
 def _from_ms(ms: int | None) -> datetime | None:
-    return None if ms is None else datetime.fromtimestamp(ms / 1000.0, tz=UTC)
+    """A UTC instant, or ``None`` for a value no ``datetime`` can hold."""
+    if ms is None:
+        return None
+    try:
+        return datetime.fromtimestamp(ms / 1000.0, tz=UTC)
+    except (ValueError, OverflowError, OSError):
+        return None
 
 
 def external_id_of(change: StreamChange) -> str | None:
@@ -261,6 +315,14 @@ def to_feed_change(change: StreamChange) -> FeedChange:
         occurred_at=_when(change),
         cursor_token=change_token(change),
         byte_delta=change.delta_bytes,
+        # THE TRANSITION (row 828): before this build a change with no revision was saved under a ref made from its stream
+        # position (``<wiki>:e<digest>``) or the composite (``<wiki>:<kind>:<title>:<ms>``). A replay of it now carries an
+        # ``rc``/``l`` ref, and is matched against those older rows by what they hold: the same page, kind and time.
+        legacy_ref_prefixes=(
+            (f"{change.wiki}:e", f"{change.wiki}:{change.change_kind}:")
+            if ref.startswith((f"{change.wiki}:rc", f"{change.wiki}:l"))
+            else ()
+        ),
     )
 
 
@@ -346,6 +408,23 @@ class WikiStreamAdapter:
             return False
         buf.push(change, replay)
         return True
+
+    def confirm_saved(self, feed: str) -> None:
+        """The batch just read from ``feed`` was recorded (row 828: only a saved batch moves a gap re-read forward)."""
+        buf = self.buffers.get(edition_of(feed))
+        if buf is not None:
+            buf.confirm()
+
+    def discard_unsaved(self, feed: str) -> None:
+        """The batch just read from ``feed`` was NOT recorded (its edition failed this drain)."""
+        buf = self.buffers.get(edition_of(feed))
+        if buf is not None:
+            buf.discard()
+
+    def drain_failed(self) -> None:
+        """The whole drain failed, or its commit did: no batch since the last confirmation was saved."""
+        for buf in self.buffers.values():
+            buf.mark_failed()
 
     def read_changes(self, *, feed: str, since: str | None, budget: ReadBudget) -> ChangeBatch:
         """Drain one edition's buffer into a batch.
@@ -514,6 +593,13 @@ def _change_ref(change: StreamChange) -> str:
     # of 0 is not a revision id.
     if change.revid is not None and change.revid > 0:
         return f"{change.wiki}:r{change.revid}"
+    # Row 828: a change with no revision (a deletion, a move, another log event) is named by the wiki's OWN ids for it, the
+    # recentchange id and then the log id. The stream position (below) names the DELIVERY, and a replay of the same change
+    # arrives at another position, so it was saved twice. ``rc``/``l`` refs never collide with ``r<revid>`` ones.
+    if change.rc_id is not None and change.rc_id > 0:
+        return f"{change.wiki}:rc{change.rc_id}"
+    if change.log_id is not None and change.log_id > 0:
+        return f"{change.wiki}:l{change.log_id}"
     if change.event_id:
         # DIGESTED, not embedded. EventStreams' Last-Event-ID is a JSON array with one
         # object per Kafka partition, so it is ~80 characters for one partition and
