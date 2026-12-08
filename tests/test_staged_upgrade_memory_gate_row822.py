@@ -308,9 +308,10 @@ def _warnings(caplog) -> list[str]:
 def test_refused_only_when_it_cannot_fit_even_with_swap(monkeypatch, tmp_path) -> None:
     # 1170 MiB estimated: 1000 MiB once its fitted margin is taken off, against 500 RAM + 400 swap
     asked = _machine(monkeypatch, avail_mb=500.0, swap_mb=400.0, need_mb=1170.0)
-    with pytest.raises(MergeError, match=_REFUSAL) as err:
-        merge_mod.check_memory_for_staged_upgrade(tmp_path / "s.db", "d4e9c1a7b036")
+    with pytest.raises(MergeError, match=_REFUSAL) as err:  # app_rss_mb pinned: the old sentence (the app holds nothing)
+        merge_mod.check_memory_for_staged_upgrade(tmp_path / "s.db", "d4e9c1a7b036", app_rss_mb=0.0)
     assert "needs about 1000.0 MB, only 900.0 MB available" in str(err.value), f"RAM plus swap: {err.value}"
+    assert "Close other programs and import again" in str(err.value), err.value
     assert asked and asked[0] == migrate.pending_revisions("d4e9c1a7b036"), "only the pending migrations are asked about"
 
 
@@ -326,8 +327,25 @@ def test_the_readers_example_runs_on_swap_and_is_not_refused(monkeypatch, tmp_pa
     assert re.fullmatch(r"[a-z :]+ 2956 MiB \(padded\) [a-z :]+ 1624 MiB, swap free 1024 MiB", warn[0]), warn[0]
     # the same build with 400 MiB less room: past even the unpadded need (2,317 > 2,248), refused
     _machine(monkeypatch, avail_mb=1224.0, swap_mb=1024.0, need_mb=2253.0 * 1.17, floor_mb=256.0, base_mb=64.0)
-    with pytest.raises(MergeError, match=_REFUSAL):
+    # unreadable app figure (row 823): the old sentence, whatever this test process holds
+    monkeypatch.setattr("src.scheduler.hygiene._rss_mb", lambda: None)
+    with pytest.raises(MergeError, match=_REFUSAL + r".*Close other programs"):
         merge_mod.check_memory_for_staged_upgrade(tmp_path / "s.db", "d4e9c1a7b036")
+
+
+def test_the_app_holding_the_shortfall_gets_the_restart_sentence(monkeypatch, tmp_path) -> None:
+    """Row 823 on the staged-upgrade path: the same refusal names what the app holds and says to restart it when the
+    app's own memory is at least what is missing (100 MiB here), whatever this test process holds."""
+    _machine(monkeypatch, avail_mb=500.0, swap_mb=400.0, need_mb=1170.0)
+    with pytest.raises(MergeError, match=_REFUSAL) as err:
+        merge_mod.check_memory_for_staged_upgrade(tmp_path / "s.db", "d4e9c1a7b036", app_rss_mb=100.0)
+    assert str(err.value) == (
+        "Not enough free memory to merge into an encrypted corpus: needs about 1000.0 MB, only 900.0 MB available, "
+        "and Open Omniscience itself holds 100.0 MB of this computer's memory. Restart the app and import again. "
+        "Nothing was written to your corpus."
+    ), err.value
+    with pytest.raises(MergeError, match=_REFUSAL + r".*Close other programs"):
+        merge_mod.check_memory_for_staged_upgrade(tmp_path / "s.db", "d4e9c1a7b036", app_rss_mb=99.0)
 
 
 def test_runs_silently_when_ram_holds_it(monkeypatch, tmp_path, caplog) -> None:
