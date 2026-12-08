@@ -152,9 +152,11 @@ def test_a_stop_during_the_wait_is_reported_as_a_stop_not_as_a_busy_writer() -> 
     import src.backup.merge as merge
 
     src = inspect.getsource(merge.run_restore)
-    wait = src.index("wait_for_quiescence(_SWAP_QUIESCE_S")
+    # Row 819: the bound is ``barrier_s`` (the long patience for an owned, stoppable restore; 180 s otherwise), and the refusal's
+    # words moved into ``_barrier_refusal`` (shared with the wait before the copy); the order asserted is unchanged.
+    wait = src.index("wait_for_quiescence(barrier_s")
     recheck = src.index('_abort_point("swap")', wait)  # the SECOND one, after the wait
-    refusal = src.index("still writing to your corpus", wait)
+    refusal = src.index("RestoreRefused(_barrier_refusal(still_held", wait)
     assert wait < recheck < refusal, (
         "the post-wait abort re-check must sit between the wait and the busy-writer refusal"
     )
@@ -207,7 +209,8 @@ def test_the_swap_waits_and_refuses_rather_than_replacing_under_a_writer() -> No
     # helper is the commit point in run_restore; the ordering property is the same.
     # Re-anchored 2026-10-13 (the write-gate hold): the helper call now sits inside ``_carry_and_swap``, which holds the write gate from the
     # settings carry to the replace, so run_restore's commit point is that call; the ordering property is the same.
-    CALL, SWAP = "wait_for_quiescence(_SWAP_QUIESCE_S", "_carry_and_swap("
+    # Re-anchored 2026-12-07 (row 819): the bound is now ``barrier_s``, chosen per restore; the ordering property is the same.
+    CALL, SWAP = "wait_for_quiescence(barrier_s", "_carry_and_swap("
     assert src.count(CALL) == 1 and src.count(SWAP) == 1
     # The barrier is INSIDE the timed swap stage (the wait is real time that stage
     # spends) but before the commit point. That ordering is the whole property: waiting
