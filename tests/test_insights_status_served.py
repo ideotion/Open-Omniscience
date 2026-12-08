@@ -104,7 +104,7 @@ def _add_article(indexed: bool = False) -> None:
         src = Source(name=f"s-{uuid.uuid4().hex[:8]}", domain=f"{uuid.uuid4().hex[:8]}.test")
         s.add(src)
         s.flush()
-        u = f"https://{src.domain}/{uuid.uuid4().hex[:6]}"
+        u = f"https://{src.domain}/{uuid.uuid4().hex}"
         a = Article(
             url=u, canonical_url=u, source_id=src.id, title="T", content="tariff steel industry policy diplomacy",
             hash=uuid.uuid4().hex[:16], language="en", word_count=5,

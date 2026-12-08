@@ -535,7 +535,7 @@ def test_ingest_without_the_library_keeps_the_batch_log_owes_each_entry_and_logs
     src = Source(name="c", domain="c.example", rss_url="https://c.example/feed.xml", language="en")
     s.add(src)
     s.flush()
-    tag = uuid.uuid4().hex[:6]
+    tag = uuid.uuid4().hex
     article = Article(url=f"https://c.example/{tag}", canonical_url=f"https://c.example/{tag}", source_id=src.id,
                       title="t", content="body", hash=f"hash-{tag}")
     s.add(article)

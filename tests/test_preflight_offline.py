@@ -367,7 +367,7 @@ def _two_committed_sources():
     with session_scope() as s:
         for n, prio in (("a", -2000), ("b", -1999)):
             src = Source(
-                name=f"Rollback {n}", domain=f"rollback-{n}-{uuid.uuid4().hex[:6]}.example", language="en", enabled=True, priority=prio
+                name=f"Rollback {n}", domain=f"rollback-{n}-{uuid.uuid4().hex}.example", language="en", enabled=True, priority=prio
             )
             s.add(src)
             s.flush()

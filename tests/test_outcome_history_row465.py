@@ -110,7 +110,7 @@ def db():
 
 
 def _source(db) -> Source:
-    src = Source(name=f"F {uuid.uuid4().hex[:6]}", domain=f"f-{uuid.uuid4().hex[:6]}.example",
+    src = Source(name=f"F {uuid.uuid4().hex[:6]}", domain=f"f-{uuid.uuid4().hex}.example",
                  rss_url="https://feed.example/rss", language="en", enabled=True, status="qualified")
     db.add(src)
     db.commit()

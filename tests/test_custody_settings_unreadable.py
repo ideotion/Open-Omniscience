@@ -62,7 +62,7 @@ def article():
     src = Source(name="c", domain="c.example", rss_url="https://c.example/feed.xml", language="en")
     s.add(src)
     s.flush()
-    tag = uuid.uuid4().hex[:6]
+    tag = uuid.uuid4().hex
     a = Article(url=f"https://c.example/{tag}", canonical_url=f"https://c.example/{tag}", source_id=src.id, title="t",
                 content="body", hash=f"hash-{tag}")
     s.add(a)
