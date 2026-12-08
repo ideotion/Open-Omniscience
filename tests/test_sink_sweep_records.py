@@ -29,6 +29,9 @@ ROOT = Path(__file__).resolve().parents[1]
 CALLS = {"type", "isinstance", "log_failure", "note_error", "log_failure_once", "refusal_text", "is_damaged", "refusal_token", "refusal_detail", "retry_after_of",
          "record_text", "record_traceback", "unicode_note", "is_driver_error","quotes_a_driver","is_locked_error","_is_integrity_error", "restore_failure_text", "http_detail", "is_driver_text", "_all_diag_err_str", "_err_str", "_record_text", "_restore_error", "bounded_error", "engine_text", "is_pool_timeout", "is_corruption", "_seal_refusal",
          "stop_reason_of", "stop_text_of",
+         # row 821: the download retry's classifiers (src/ingest/download_retry.py) read the class names, the HTTP status and the
+         # Retry-After header only; ``download_failure_label`` keeps the class name and the status code, never the words
+         "is_transient", "retry_after_s", "download_failure_label", "http_status_of", "_plan_retry",
          # row 236: the local-AI clients' error text -- record_text with every address in it masked (its other call sites are classified)
          "error_text"}
 #: Packages the earlier slices named one by one; every OTHER package of ``src/`` and the top-level modules are read by slice 5's glob (the
@@ -59,6 +62,9 @@ _S5_MODULES: set[str] = {m for m in MODULES if m.split("/")[1] not in _SWEEP_DON
 #: storage guard's choice of ``_LOG.warning`` or ``_LOG.info`` for one summary line. Matched by exact message and COUNTED, so a
 #: second one in the same file is reported.
 NOT_RECORDS: dict[str, dict[str, int]] = {
+    # Row 821: the retry classifiers read an exception's class names, ``response.status_code`` and its ``Retry-After`` header to
+    # tell a transient failure from a permanent one; ``download_failure_label`` returns the class name and the status code; no words are kept
+    "src/ingest/download_retry.py": {"the caught exception 'exc' is used outside a scrubbing call": 2},
     # R769: the pull worker compares the exception's text with the two fixed install notes and keeps it only when it IS one of them,
     # so what is stored is always one of those fixed sentences
     "src/llm/pull_queue.py": {"the caught exception 'exc' is used outside a scrubbing call": 2},

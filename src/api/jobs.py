@@ -36,7 +36,7 @@ _LOG = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/jobs", tags=["jobs"])
 
 
-def _dl_actions(state: str) -> list[str]:
+def _dl_actions(state: str, *, retrying: bool = False) -> list[str]:
     """Honest action set per download state, shared by the dump + OSM jobs.
 
     A 'cancel' on an already-paused download would re-call the owner's pause()
@@ -48,6 +48,8 @@ def _dl_actions(state: str) -> list[str]:
         return ["pause", "cancel"]
     if state == "queued":
         return ["reorder", "cancel"]
+    if state == "failed" and retrying:
+        return ["pause", "resume"]  # row 821: Pause stops the automatic retry; Resume tries now
     if state in ("paused", "failed"):
         return ["resume"]
     return []
@@ -165,7 +167,11 @@ def _dump_jobs() -> list[dict]:
                 "held_by": e.get("held_by"),
                 "resume_transport": e.get("resume_transport"),
                 "resume_token": e.get("resume_token"),
-                "actions": _dl_actions(state),
+                # Row 821: a transient failure retries by itself; while it waits, the seconds left and the attempt number.
+                "retry_in_s": e.get("retry_in_s"),
+                "attempts": e.get("attempts"),
+                "max_attempts": e.get("max_attempts"),
+                "actions": _dl_actions(state, retrying=e.get("retry_in_s") is not None),
             }
         )
     return jobs
@@ -217,7 +223,11 @@ def _osm_jobs() -> list[dict]:
                 "held_by": e.get("held_by"),
                 "resume_transport": e.get("resume_transport"),
                 "resume_token": e.get("resume_token"),
-                "actions": _dl_actions(state),
+                # Row 821: a transient failure retries by itself; while it waits, the seconds left and the attempt number.
+                "retry_in_s": e.get("retry_in_s"),
+                "attempts": e.get("attempts"),
+                "max_attempts": e.get("max_attempts"),
+                "actions": _dl_actions(state, retrying=e.get("retry_in_s") is not None),
             }
         )
     return jobs
@@ -1316,6 +1326,10 @@ def reorder_dumps(body: ReorderBody) -> dict:
 class ResumeQueueBody(BaseModel):
     #: The token of the transport the page named on the button (``resume_token``), sent back with the click (R772).
     transport: str = ""
+    #: Row 821's "Resume all": paused and failed downloads go back in the queue too, not only the held ones.
+    all: bool = False
+    #: With ``all``: "wiki" keeps it to the Wikipedia dumps (the Wikipedia downloads panel's button); empty = every download.
+    scope: str = ""
 
 
 #: R772: the transport changed between the page naming it and the click. Nothing is resumed; the page draws the button again.
@@ -1326,7 +1340,10 @@ TRANSPORT_CHANGED = "The transport changed since this page was drawn, so nothing
 def resume_held_queue(body: ResumeQueueBody | None = None) -> dict:
     """R768's queue ruling: the ONE control that resumes the whole download queue, in order, after protected mode came on (or the
     settings could not be read) under it. Wikipedia dumps first, then map regions, each in its own queue order; every entry then
-    starts under the transport now in force and its own rules. The page asks the go-online consent before it calls this."""
+    starts under the transport now in force and its own rules. The page asks the go-online consent before it calls this.
+
+    Row 821: with ``all`` it is "Resume all", the same click over every paused and failed download too (the button names the
+    transport first, as the queue's does)."""
     from src.geo.osm_downloads import get_manager as osm_manager
     from src.ingest import kill_switch_active
     from src.safety.transport_watch import display_token, mode_now
@@ -1344,7 +1361,16 @@ def resume_held_queue(body: ResumeQueueBody | None = None) -> dict:
         raise HTTPException(status_code=409, detail=TRANSPORT_CHANGED)
     from src.osm import update_job
 
-    held = dump_manager().resume_held(tid) + osm_manager().resume_held(tid) + update_job.resume_held(tid)
+    if body is not None and body.all and body.scope == "wiki":
+        held = dump_manager().resume_held(tid, everything=True)
+    elif body is not None and body.all:
+        held = (
+            dump_manager().resume_held(tid, everything=True)
+            + osm_manager().resume_held(tid, everything=True)
+            + update_job.resume_held(tid)
+        )
+    else:
+        held = dump_manager().resume_held(tid) + osm_manager().resume_held(tid) + update_job.resume_held(tid)
     return {"resumed": held}
 
 
