@@ -110,7 +110,8 @@ const CORE = ["_ooLiveWatch", "_ooLiveMark", "_ooLiveForeign", "_ooLiveDrop", "_
 const FNS = ["_paintHealth", "_paintCrashScreen", "_airplanePopup", "_renderNetLanes", "_laneState", "_transportKind",
   "_storeUnreadable", "_transportHint", "_laneHostTitle", "_laneLine", "_gwT", "_gwRenderFinish", "ensureAiEgress", "_ensureAiEgressAsk",
   "repaintTaskManager", "_paintJobs", "_jobRow", "_renderSchedule", "_renderCoverage", "loadTagCoverage",
-  "_renderEquilibrium", "_covBar", "_planNoteHtml", "_storagePausedText", "_resumeQueueLabel"];
+  "_renderEquilibrium", "_covBar", "_planNoteHtml", "_storagePausedText", "_resumeQueueLabel",
+  "_resumeAllButton", "_resumeAllLabel", "_retryLine"];
 
 function harness(answers) {
   const map = Object.assign({}, locale("en"));

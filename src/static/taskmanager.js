@@ -763,6 +763,12 @@
     else window.addEventListener("resize", set);
   })();
 
+  // Row 821's "Resume all" request, in a named function (the request sites outside one are the known delegated handlers).
+  async function postResumeAll(token) {
+    try { await api("/api/jobs/queue/resume", { method: "POST", body: JSON.stringify({ transport: token, all: true }) }); toast(t("Resumed.")); }
+    catch (e) { toast(t(e.message), "err"); }
+  }
+
   // ---- controls (POST the same endpoints the in-app window used) ---- //
   window.TM = {
     cancel: async function (id) {
@@ -801,8 +807,7 @@
       var online = null;
       try { online = (await api("/api/system/network")).online === true; } catch (e) { online = null; }
       if (online !== true) { location.href = "/?resume=" + encodeURIComponent("all:" + token); return; }
-      try { await api("/api/jobs/queue/resume", { method: "POST", body: JSON.stringify({ transport: token, all: true }) }); toast(t("Resumed.")); }
-      catch (e) { toast(t(e.message), "err"); }
+      await postResumeAll(token);
     },
     // The storage guard's "Resume anyway" (R112): the operator's OVERRIDE. The server grants it
     // within its bounds or refuses with a sentence frame, which is shown with the sizes through
