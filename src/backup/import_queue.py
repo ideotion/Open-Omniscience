@@ -2675,8 +2675,10 @@ _DIAG_ITEMS_MAX = 200
 
 def _item_for_diagnostics(position: int, it: dict) -> dict:
     """One queue item as numbers and the app's own one-word tokens: never its label, path, error or reason text."""
-    sm = it.get("summary") if isinstance(it.get("summary"), dict) else {}
-    rep = sm.get("report") if isinstance(sm.get("report"), dict) else {}
+    sm_raw = it.get("summary")
+    sm: dict = sm_raw if isinstance(sm_raw, dict) else {}
+    rep_raw = sm.get("report")
+    rep: dict = rep_raw if isinstance(rep_raw, dict) else {}
 
     def num(v: Any) -> int | float | None:
         return v if isinstance(v, int | float) and not isinstance(v, bool) else None
