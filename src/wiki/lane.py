@@ -159,6 +159,9 @@ class StreamBuffer:
         self.tracked_broken: bool = False
         self._pending_ms: int | None = None
         self._awaiting: bool = False
+        #: Whether the last batch this buffer handed out was NOT saved (row 828: no re-read is asked for an edition whose
+        #: drain is failing; it would only fail again).
+        self.last_batch_failed: bool = False
 
     def __len__(self) -> int:
         with self._lock:
@@ -190,6 +193,7 @@ class StreamBuffer:
                 self.tracked_out_ms = pending
             self._pending_ms = None
             self._awaiting = False
+            self.last_batch_failed = False
 
     def discard(self) -> None:
         """The batch last handed out was NOT saved (its edition failed this drain): the followed replay is broken."""
@@ -198,6 +202,7 @@ class StreamBuffer:
                 self.tracked_broken = True
             self._pending_ms = None
             self._awaiting = False
+            self.last_batch_failed = True
 
     def mark_failed(self) -> None:
         """The whole drain failed (or its commit did): nothing handed out since the last confirmation can be vouched for."""
@@ -206,6 +211,7 @@ class StreamBuffer:
                 self.tracked_broken = True
             self._pending_ms = None
             self._awaiting = False
+            self.last_batch_failed = True
 
     def full(self) -> bool:
         """Whether the next push would drop the oldest change."""

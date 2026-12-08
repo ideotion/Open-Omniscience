@@ -496,6 +496,27 @@ class WikiLaneTracked(LaneBase):
     __table_args__ = ({"sqlite_with_rowid": False},)
 
 
+class WikiGapRefetch(LaneBase):
+    """Row 828: how often a stream gap was asked for again, and when it may be asked next. One row per ``versioned_gaps`` id.
+
+    In the lane file beside the gap it belongs to, so a restart neither resets a wait nor forgets how many asks were spent
+    (``src/wiki/gap_refetch.py``). Like the walk's cursors it describes what THIS machine did, so it stays behind on a backup.
+    """
+
+    __tablename__ = "wiki_gap_refetch"
+
+    gap_id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    #: Rewinds asked for this stretch, including the ones asked for the gap it was split from.
+    asks: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    #: Asks in a row that saved nothing of it: the exponent of the wait.
+    empty: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    #: Not asked for again before this instant; ``None`` when it may be asked now.
+    not_before: Mapped[datetime | None] = mapped_column(LaneUTCDateTime)
+    updated_at: Mapped[datetime] = mapped_column(LaneUTCDateTime, nullable=False, default=_utcnow)
+
+    __table_args__ = ({"sqlite_with_rowid": False},)
+
+
 #: The wiki lane's own tables. ``src/versioned/store.create_schema`` materialises these in
 #: ``wiki.db`` ONLY, exactly as ``LAW_LANE_MODELS`` go to ``law.db`` only.
 WIKI_LANE_MODELS: tuple[type[LaneBase], ...] = (
@@ -510,4 +531,5 @@ WIKI_LANE_MODELS: tuple[type[LaneBase], ...] = (
     WikiLaneIndexQueue,
     WikiLaneIndexState,
     WikiLaneTracked,
+    WikiGapRefetch,
 )

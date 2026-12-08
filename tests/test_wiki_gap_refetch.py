@@ -467,3 +467,160 @@ def test_a_stream_that_cannot_be_rewound_has_no_refetcher():
         counters = None
 
     assert GapRefetcher.supported(_Plain()) is False
+
+
+# --------------------------------------------------------------------------- #
+# Bounded asks (the review's unbounded-rewind finding): a wait that grows, a cap, eligibility per edition.
+# --------------------------------------------------------------------------- #
+class _Clock:
+    def __init__(self, at: datetime) -> None:
+        self.at = at
+
+    def __call__(self) -> datetime:
+        return self.at
+
+
+class _RewindOnly:
+    """A stand-in stream for the planner alone: it records each rewind, and the test says when it was applied."""
+
+    def __init__(self) -> None:
+        self.rewinds_requested = 0
+        self.rewinds_applied = 0
+        self.rewind_first_ms: int | None = None
+        self.since: list[int] = []
+
+    def request_rewind(self, since_ms: int) -> int:
+        self.rewinds_requested += 1
+        self.since.append(since_ms)
+        return self.rewinds_requested
+
+    def apply(self, first_ms: int) -> None:
+        self.rewinds_applied = self.rewinds_requested
+        self.rewind_first_ms = first_ms
+
+
+def _planner(editions=(EDITION,), clock=None):
+    adapter = WikiStreamAdapter(client=FixtureWikiClient(), editions=editions, buffer_max=50)
+    stream = _RewindOnly()
+    return GapRefetcher(adapter=adapter, stream=stream, now=clock or _Clock(datetime.now(UTC))), adapter, stream
+
+
+def _gap(feed: str, start: datetime, minutes: int = 10) -> int:
+    with lane_session("wiki") as s:
+        g = VersionedGap(feed=feed, reason="budget", from_time=start, to_time=start + timedelta(minutes=minutes))
+        s.add(g)
+        s.flush()
+        return g.id
+
+
+def _kept_at(code: str, when: datetime, n: int) -> StreamChange:
+    fields = _as_kept(_payload(n))
+    fields.update(wiki=code, timestamp_ms=int(when.timestamp() * 1000))
+    return StreamChange(**fields)
+
+
+def _replay_batch(buf: StreamBuffer, request: int, when: datetime, *, saved: bool, n: int = 1) -> None:
+    """One drained batch of replay ``request`` with one change at ``when``, saved or not."""
+    buf.push(_kept_at(EDITION, when, n), request)
+    buf.drain()
+    buf.confirm() if saved else buf.discard()
+
+
+def _live_ok(buf: StreamBuffer) -> None:
+    """A drain of the live stream that saved: the edition's saving works again."""
+    buf.drain()
+    buf.confirm()
+
+
+def test_an_edition_whose_replay_never_saves_is_asked_with_growing_waits_then_given_up(lane):
+    start = datetime.now(UTC) - timedelta(days=1)
+    clock = _Clock(datetime.now(UTC))
+    planner, adapter, stream = _planner(clock=clock)
+    gap_id = _gap(FEED, start)
+    buf = adapter.buffers[EDITION]
+    asked_at: list[float] = []
+    t0 = clock.at
+    for _minute in range(24 * 60):  # a simulated day, one drain a minute
+        before = stream.rewinds_requested
+        with lane_session("wiki") as s:
+            planner.tick(s, may_reread=True)
+        if stream.rewinds_requested > before:
+            asked_at.append((clock.at - t0).total_seconds() / 60)
+            stream.apply(int((start - timedelta(seconds=60)).timestamp() * 1000))
+            _replay_batch(buf, stream.rewinds_requested, start + timedelta(seconds=1), saved=False)
+            with lane_session("wiki") as s:
+                planner.tick(s, may_reread=True)  # the replay saved nothing of the gap
+            assert not planner.replaying
+            with lane_session("wiki") as s:
+                planner.tick(s, may_reread=True)
+            assert stream.rewinds_requested == before + 1, "no re-ask while the edition's last batch was not saved"
+            _live_ok(buf)
+        clock.at += timedelta(minutes=1)
+    # Waits of 5, 10, 20, 40, 80, 160 and 320 minutes between the eight asks: bounded, and spread out.
+    assert len(asked_at) == 8, asked_at
+    gaps_between = [b - a for a, b in zip(asked_at, asked_at[1:], strict=False)]
+    assert gaps_between == [5, 10, 20, 40, 80, 160, 320], gaps_between
+    with lane_session("wiki") as s:
+        g = s.get(VersionedGap, gap_id)
+        assert g is not None
+        assert g.reason == "gave-up" and g.closed_at is None, "still open, still counted, never read as filled"
+        assert _sec(g.from_time) == _sec(start), "its dates kept"
+    assert planner.status()["gave_up"] == 1
+
+
+def test_the_wait_survives_a_restart(lane):
+    start = datetime.now(UTC) - timedelta(days=1)
+    clock = _Clock(datetime.now(UTC))
+    planner, adapter, stream = _planner(clock=clock)
+    _gap(FEED, start)
+    with lane_session("wiki") as s:
+        planner.tick(s, may_reread=True)
+    stream.apply(int(start.timestamp() * 1000) - 60_000)
+    _replay_batch(adapter.buffers[EDITION], 1, start, saved=False)
+    with lane_session("wiki") as s:
+        planner.tick(s, may_reread=True)
+    _live_ok(adapter.buffers[EDITION])
+
+    again, _adapter2, stream2 = _planner(clock=_Clock(clock.at + timedelta(minutes=4)))  # a new process, the same lane file
+    with lane_session("wiki") as s:
+        again.tick(s, may_reread=True)
+    assert stream2.rewinds_requested == 0, "the five-minute wait was kept in the lane file"
+    again._now = _Clock(clock.at + timedelta(minutes=6))
+    with lane_session("wiki") as s:
+        again.tick(s, may_reread=True)
+    assert stream2.rewinds_requested == 1
+    with lane_session("wiki") as s:
+        from src.wiki.lane_models import WikiGapRefetch
+
+        assert [r.asks for r in s.execute(select(WikiGapRefetch)).scalars()] == [2], "and the asks spent are counted on"
+
+
+def test_a_failing_edition_does_not_hold_back_or_drag_back_a_healthy_one(lane):
+    other = "xx"
+    clock = _Clock(datetime.now(UTC))
+    planner, adapter, stream = _planner(editions=(EDITION, other), clock=clock)
+    early = datetime.now(UTC) - timedelta(hours=5)
+    later = datetime.now(UTC) - timedelta(hours=2)
+    bad = _gap(f"stream:{other}", early)
+    good = _gap(FEED, later)
+    with lane_session("wiki") as s:
+        planner.tick(s, may_reread=True)
+    assert stream.since == [int((early - timedelta(seconds=60)).timestamp() * 1000)]
+    stream.apply(stream.since[-1])
+    adapter.buffers[other].push(_kept_at(other, early, 3), 1)
+    adapter.buffers[other].drain()
+    adapter.buffers[other].discard()  # the failing edition saves nothing
+    _replay_batch(adapter.buffers[EDITION], 1, later + timedelta(minutes=11), saved=True)
+    with lane_session("wiki") as s:
+        planner.tick(s, may_reread=True)
+    with lane_session("wiki") as s:
+        g_good, g_bad = s.get(VersionedGap, good), s.get(VersionedGap, bad)
+        assert g_good is not None and g_bad is not None
+        assert g_good.closed_at is not None, "the healthy edition's gap is filled"
+        assert g_bad.closed_at is None
+    # A new gap of the healthy edition: asked for from ITS start, not from the failing edition's older one.
+    newer = datetime.now(UTC) - timedelta(hours=1)
+    _gap(FEED, newer)
+    with lane_session("wiki") as s:
+        planner.tick(s, may_reread=True)
+    assert stream.since[-1] == int((newer - timedelta(seconds=60)).timestamp() * 1000)

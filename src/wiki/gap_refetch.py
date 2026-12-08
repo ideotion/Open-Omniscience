@@ -39,6 +39,13 @@ proof. A gap whose replay began inside it is recorded lost whole, although its l
 memory when the app stops (the drain had not run since the overflow) is not written; the next start resumes from the stored
 cursor, which is before it.
 
+EVERY STRETCH COSTS A BOUNDED NUMBER OF REWINDS. A rewind that saved nothing of a gap (its edition's drain failed, its replay
+was dropped) makes that gap wait ``BACKOFF_FIRST_S``, doubled after each such rewind in a row up to ``BACKOFF_CAP_S``; no gap is
+asked for while its edition's last batch was not saved; and after ``MAX_ASKS`` rewinds (counting those of the gap it was split
+from) a gap gets reason ``gave-up``: open, dated, counted under Open gaps, never asked for again and never read as filled. The
+waits and counts are rows of ``wiki_gap_refetch`` in the lane file, so a restart resets neither. A replay starts at the oldest
+ELIGIBLE gap, so one edition in its wait never holds back the others.
+
 NO NETWORK IN THIS FILE: the stream is handed in.
 """
 
@@ -56,6 +63,7 @@ from src.monitoring.secret_scrub import log_failure
 from src.versioned.feed import close_gap
 from src.versioned.models import VersionedGap
 from src.wiki.lane import WikiStreamAdapter, edition_of
+from src.wiki.lane_models import WikiGapRefetch
 
 _LOG = logging.getLogger("wiki.gap_refetch")
 
@@ -69,6 +77,19 @@ ROOM_SHARE: float = 0.5
 #: The reason an open overflow gap carries (``StreamBuffer.take_gap``), and the one a gap the service no longer holds gets.
 OPEN_REASON: str = "budget"
 LOST_REASON: str = "retention"
+#: The reason a gap gets once it has been asked for ``MAX_ASKS`` times without being filled: it stays OPEN with its dates (the
+#: Open gaps figure counts it), is never read as filled, and is not asked for again.
+GAVE_UP_REASON: str = "gave-up"
+
+#: How many rewinds one dropped stretch may cost, counting those asked for the gap it was split from. A bound on the volume a
+#: stretch can draw (every rewind re-reads the all-wiki stream from its start), not a tuning knob.
+MAX_ASKS: int = 8
+
+#: After a rewind that saved nothing of a gap, the wait before it is asked again: this, doubled after each such rewind in a row,
+#: up to ``BACKOFF_CAP_S``. An edition whose drain keeps failing would otherwise reconnect the stream every minute, each time
+#: re-reading days of every wiki, and the live stream would never catch up for any edition.
+BACKOFF_FIRST_S: float = 5 * 60.0
+BACKOFF_CAP_S: float = 6 * 3600.0
 
 
 @dataclass(slots=True)
@@ -98,6 +119,7 @@ class GapRefetcher:
         self.filled = 0
         self.lost = 0
         self.split = 0
+        self.gave_up = 0
         self.rewinds = 0
         self.last_error: str | None = None
 
@@ -121,6 +143,7 @@ class GapRefetcher:
             "filled": self.filled,
             "split": self.split,
             "lost": self.lost,
+            "gave_up": self.gave_up,
             "last_error": self.last_error,
         }
 
@@ -171,6 +194,21 @@ class GapRefetcher:
         # A start in the future is not a time this lane can ask for (the stream refuses such times at intake; a row from an
         # earlier build might hold one): it waits, and never decides when a replay begins.
         gaps = [g for g in self._open_gaps(lane) if g.from_time is not None and _aware(g.from_time) <= now]
+        # ELIGIBLE ONLY, and the rewind starts at the oldest eligible gap: one in its wait, or of an edition whose last batch
+        # was not saved, never holds back (or drags back) the others.
+        eligible = []
+        for gap in gaps:
+            buf = self._adapter.buffers.get(edition_of(gap.feed))
+            if buf is None or buf.last_batch_failed:
+                continue
+            state = lane.get(WikiGapRefetch, gap.id)
+            if state is not None and state.asks >= MAX_ASKS:
+                self._give_up(lane, gap, state)
+                continue
+            if state is not None and state.not_before is not None and _aware(state.not_before) > now:
+                continue
+            eligible.append(gap)
+        gaps = eligible
         if not gaps:
             return
         for buf in self._adapter.buffers.values():
@@ -182,6 +220,12 @@ class GapRefetcher:
         request = self._stream.request_rewind(int(since.timestamp() * 1000))
         for buf in self._adapter.buffers.values():
             buf.track(int(request))
+        for gap in gaps:
+            state = self._state(lane, gap.id)
+            state.asks += 1
+            state.not_before = None
+            state.updated_at = now
+        lane.flush()
         self._active = _Rewind(gap_ids={g.id for g in gaps}, request=int(request))
         self.rewinds += 1
         _LOG.info("the Wikipedia stream reads again from %s, for %d stretch(es) its buffer dropped", since.isoformat(), len(gaps))
@@ -216,7 +260,8 @@ class GapRefetcher:
                 continue
             if buf.tracked_broken:
                 # This replay can no longer vouch for the edition: keep what it saved, leave the rest for the next rewind.
-                self._split(lane, gap, reached)
+                if not self._split(lane, gap, reached):
+                    self._wait_after_empty(lane, gap)
                 active.gap_ids.discard(gap_id)
         if not active.gap_ids:
             self._active = None
@@ -230,9 +275,18 @@ class GapRefetcher:
         for gap_id in sorted(active.gap_ids):
             gap = self._live_gap(lane, gap_id)
             buf = self._adapter.buffers.get(edition_of(gap.feed)) if gap is not None else None
-            if gap is None or buf is None or gap.from_time is None or first_ms is None or int(first_ms) > _ms(gap.from_time):
+            if gap is None or buf is None or gap.from_time is None:
                 continue
-            self._split(lane, gap, buf.tracked_out_ms)
+            if first_ms is None:
+                # The replay delivered nothing at all (the stream ended first): this ask is given back, and nothing waits.
+                state = lane.get(WikiGapRefetch, gap.id)
+                if state is not None and state.asks > 0:
+                    state.asks -= 1
+                continue
+            if int(first_ms) > _ms(gap.from_time):
+                continue
+            if not self._split(lane, gap, buf.tracked_out_ms):
+                self._wait_after_empty(lane, gap)
 
     def _live_gap(self, lane: Any, gap_id: int) -> VersionedGap | None:
         gap = lane.get(VersionedGap, gap_id)
@@ -240,26 +294,59 @@ class GapRefetcher:
             return None
         return gap
 
-    def _split(self, lane: Any, gap: VersionedGap, reached: int | None) -> None:
-        """Close the part of ``gap`` the replay saved (up to ``reached``) and keep the rest open as a new gap. Nothing saved: the
-        gap stays exactly as it was."""
+    def _split(self, lane: Any, gap: VersionedGap, reached: int | None) -> bool:
+        """Close the part of ``gap`` the replay saved (up to ``reached``) and keep the rest open as a new gap, which inherits the
+        asks spent. Returns whether anything of the gap was saved; when nothing was, the gap stays exactly as it was."""
         if reached is None or gap.from_time is None or reached <= _ms(gap.from_time):
-            return
+            return False
         if gap.to_time is not None and reached > _ms(gap.to_time):
             if close_gap(lane, gap.id):
                 self.filled += 1
-            return
+            return True
         at = datetime.fromtimestamp(reached / 1000.0, tz=UTC)
-        lane.add(
-            VersionedGap(
-                feed=gap.feed, reason=OPEN_REASON, from_time=at, to_time=gap.to_time, from_token=None, to_token=gap.to_token,
-            )
+        rest = VersionedGap(
+            feed=gap.feed, reason=OPEN_REASON, from_time=at, to_time=gap.to_time, from_token=None, to_token=gap.to_token,
         )
+        lane.add(rest)
         gap.to_time = at
         gap.to_token = None
         close_gap(lane, gap.id)
+        lane.flush()
+        old = lane.get(WikiGapRefetch, gap.id)
+        lane.add(WikiGapRefetch(gap_id=rest.id, asks=old.asks if old is not None else 0, empty=0, not_before=None))
         self.split += 1
         _LOG.info("the Wikipedia feed %s: read again up to %s; the rest stays open for the next re-read", gap.feed, at.isoformat())
+        return True
+
+    def _state(self, lane: Any, gap_id: int) -> WikiGapRefetch:
+        state = lane.get(WikiGapRefetch, gap_id)
+        if state is None:
+            state = WikiGapRefetch(gap_id=gap_id, asks=0, empty=0, not_before=None)
+            lane.add(state)
+        return state
+
+    def _wait_after_empty(self, lane: Any, gap: VersionedGap) -> None:
+        """A rewind saved nothing of ``gap``: wait longer before asking again, or give it up after ``MAX_ASKS``."""
+        state = self._state(lane, gap.id)
+        state.empty += 1
+        now = _aware(self._now())
+        state.updated_at = now
+        if state.asks >= MAX_ASKS:
+            self._give_up(lane, gap, state)
+            return
+        wait = min(BACKOFF_CAP_S, BACKOFF_FIRST_S * (2 ** (state.empty - 1)))
+        state.not_before = now + timedelta(seconds=wait)
+        lane.flush()
+
+    def _give_up(self, lane: Any, gap: VersionedGap, state: WikiGapRefetch) -> None:
+        gap.reason = GAVE_UP_REASON
+        state.not_before = None
+        lane.flush()
+        self.gave_up += 1
+        _LOG.warning(
+            "the Wikipedia feed %s: the stretch %s -> %s was asked for %d times without being filled; it stays recorded as missed",
+            gap.feed, _iso(gap.from_time), _iso(gap.to_time), state.asks,
+        )
 
     def _mark_lost(self, lane: Any, gap: VersionedGap, why: str) -> None:
         gap.reason = LOST_REASON
