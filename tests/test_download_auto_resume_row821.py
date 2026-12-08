@@ -339,6 +339,38 @@ def test_a_retry_waits_its_turn_at_capacity_and_goes_first_when_a_slot_frees(mon
     assert launched == [e.key]
 
 
+@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("where", ["connect", "midstream", "short-body"])
+def test_an_operator_pause_during_a_blocked_read_wins_over_the_failure_that_ends_it(tmp_path, kind, where):
+    """The click lands while the request or a read is blocked; the transient failure arrives after it. Paused by the operator,
+    never "error", never a retry (it would fetch again against the click)."""
+    import threading
+
+    stop = threading.Event()
+
+    def get(url, headers):
+        if where == "connect":
+            stop.set()
+            raise requests.ConnectionError("timed out")
+
+        def it(_n):
+            yield b"x" * 10
+            stop.set()
+            if where == "midstream":
+                raise requests.exceptions.ChunkedEncodingError("reset")
+
+        r = _Resp(length=100)
+        r.iter_content = it
+        return r
+
+    m = _manager(kind, tmp_path, http_get=get)
+    e = _entry(kind, m)
+    e.status = "downloading"
+    m._download(e, stop)
+    assert m.timers == [] and e.retry_at is None
+    assert e.status == "paused" and e.paused_by == "operator" and e.error is None
+
+
 # --------------------------------------------------------------------------- restart
 
 

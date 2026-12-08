@@ -827,6 +827,15 @@ class DumpDownloadManager:
                         at += 1
                     self._order.insert(at, entry.key)
                 stopped = True
+            elif stop_event is not None and stop_event.is_set():
+                # Row 821: the operator pressed Pause (or Cancel / Delete) while the request or a read was blocked, and the
+                # failure that ended it arrived after the click. The click wins, as in the chunk loop above: PAUSED by the
+                # operator, never "error", never an automatic retry (a retry would fetch again against the click).
+                entry.status = "paused"
+                entry.error = None
+                entry.paused_by = "operator"
+                entry.retry_at = None
+                stopped = True
             elif isinstance(exc, NetworkBlocked) or kill_switch_engaged_since(epoch):
                 # R617 (R320, R614): the Stop refused or cut this attempt, still engaged or cleared again before the failure
                 # arrived. ``NetworkBlocked`` is raised only by the switch, so it also covers a Stop that landed after start()'s
