@@ -49,6 +49,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from src.database import damage
+from src.database.corpus_lease import corpus_lease
 from src.monitoring.secret_scrub import log_failure
 from src.safety import transport_watch as tw
 from src.versioned.adapters.base import ReadBudget
@@ -77,6 +78,28 @@ DAMAGED: str = "database-damaged"
 #: The check after an unexpected stop is reading the data files (``database/verify.py``): the lane's writers
 #: wait for it and carry on when it ends.
 CHECKING: str = "database-check"
+#: An import holds the machine (row 819): the drain waits, and carries on when the import ends.
+IMPORTING: str = "import-in-progress"
+#: The corpus lease the drain holds while it writes (row 819), so the import's waits before its copy and before its swap see it.
+CORPUS_LEASE: str = "wiki-lane-drain"
+
+
+def _an_import_holds_the_corpus() -> bool:
+    """True while an import holds the exclusive window or a restore holds the machine (row 819).
+
+    WHY THE DRAIN WAITS. An import merges into a COPY of the corpus and then puts the copy in place of the live file, so a page the
+    drain stores in the live corpus in between is gone after the swap, while this lane's own file records it as stored and the lane
+    never stores it again. And one drain commit held the write gate for 20 to 107 minutes on a slow store during an import, long
+    enough for the swap to give up and throw the finished import away. The other background writers that stand aside for an import
+    read the same two facts (``keyword_fold``, ``reindex_job``). Best-effort: an unreadable scheduler never parks the lane for good."""
+    try:
+        from src.scheduler.runner import exclusive_window_open, get_scheduler
+
+        if exclusive_window_open():
+            return True
+        return bool(get_scheduler().holds_exclusive())
+    except Exception:  # noqa: BLE001 - a courtesy check is never load-bearing
+        return False
 
 #: How many buffered changes one drain takes per edition. A bound, not a tuning knob:
 #: a drain that took an unbounded buffer would hold one transaction open across an
@@ -1157,6 +1180,14 @@ class WikiLaneRunner:
                     break  # a caller asking for a tick gets the pause, not an endless wait
                 self._sleep(self._interval)
                 continue
+            if _an_import_holds_the_corpus():
+                # Row 819: the lane's writers wait while an import holds the machine, as the damage pause above does; the stream
+                # keeps filling its bounded buffer (it writes nothing), and the drain stores it once the import has ended.
+                self.paused_reason = IMPORTING
+                if max_drains is not None:
+                    break  # a caller asking for a tick gets the pause, not an endless wait
+                self._wait(self._interval)
+                continue
             self.paused_reason = None
             try:
                 self.revive_stream()
@@ -1164,7 +1195,8 @@ class WikiLaneRunner:
                 self.last_restart_error = type(exc).__name__
                 log_failure(_LOG, "the Wikipedia stream could not be restarted", exc, level=logging.WARNING)
             try:
-                self.drain()
+                with corpus_lease(CORPUS_LEASE):
+                    self.drain()
                 self.consecutive_failures = 0
                 self._retry_wait_s = None
                 self._retry_due_at = None
