@@ -64,6 +64,19 @@ def known_revisions() -> list[str]:
     return [rev.revision for rev in script.walk_revisions()]
 
 
+def pending_revisions(from_rev: str, target: str = "head") -> list[str]:
+    """The revisions ``alembic upgrade`` would run on a file stamped ``from_rev``, oldest first (``from_rev`` itself
+    excluded; empty when it is the target): the target's ancestors minus the file revision's own, so the sibling
+    branch of a merge revision the file never ran is included. Read from the script directory only, nothing is
+    opened."""
+    from alembic.script import ScriptDirectory
+
+    script = ScriptDirectory.from_config(_alembic_config())
+    done = {r.revision for r in script.iterate_revisions(from_rev, "base")}
+    order = [r.revision for r in script.iterate_revisions(target, "base")]
+    return [rev for rev in reversed(order) if rev not in done]
+
+
 def schema_head() -> str | None:
     """The migration SCRIPT DIRECTORY's head revision -- the schema version the CODE
     expects, as distinct from ``file_revision`` (what a given database FILE is actually
