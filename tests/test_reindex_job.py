@@ -12,6 +12,7 @@ resumed/repeated run loses NO keyword rows and drifts NO counters (the no-loss p
 
 from __future__ import annotations
 
+import threading
 from datetime import UTC, datetime
 
 import pytest
@@ -205,6 +206,67 @@ def test_persisted_cursor_survives_an_app_restart(env):
         indexed = {row[0] for row in s.query(KeywordMention.article_id).distinct()}
         assert indexed == {art.id for art in s.query(Article).all()}
     assert not state.exists()  # the cursor file is cleared on completion
+
+
+class _OwnedLock:
+    """The manager's lock, which also answers whether the calling thread holds it."""
+
+    def __init__(self, inner):
+        self._inner = inner
+        self._mine = threading.local()
+
+    def __enter__(self):
+        self._inner.acquire()
+        self._mine.depth = getattr(self._mine, "depth", 0) + 1
+        return self
+
+    def __exit__(self, *exc_info):
+        self._mine.depth -= 1
+        self._inner.release()
+
+    def held_by_this_thread(self) -> bool:
+        return getattr(self._mine, "depth", 0) > 0
+
+
+def test_resume_carries_the_tally_before_the_worker_can_move(env, monkeypatch):
+    """Row 843: ``resume()`` started the worker, gave the lock back and only then put the earlier tally in place and saved. The restart test
+    above failed once on a loaded macOS runner on that order: the worker (three articles, a few tens of milliseconds) finished first, so the
+    carry replaced its counts with the old ones and wrote the state file it had just cleared. The order is forced here without a sleep: when
+    ``start()`` returns and the resuming thread no longer holds the lock, nothing holds the worker back and it is let run to its end before
+    the carry. When the lock is still held the worker cannot have moved, so there is nothing to force."""
+    Session, tmp = env
+    _seed(Session, 6)
+    ex = BaselineExtractor()
+    state = tmp / "reindex_state.json"
+    with Session() as s:
+        arts = s.query(Article).order_by(Article.id).all()
+        for art in arts[:3]:
+            index_article(s, art, extractor=ex, country=art.country)
+        cursor = arts[2].id
+    a = ReindexJobManager(state_path=state)
+    a._total, a._done, a._cursor, a._tally, a._state = 6, 3, cursor, {"reindexed": 3}, "running"
+    a._save()
+    b = ReindexJobManager(state_path=state)
+    b._session_factory = Session
+    b._extractor = ex
+    b._lock = lock = _OwnedLock(b._lock)
+    real_start = b.start
+    worker_ran_first = []
+
+    def start_then_lose_the_cpu(**kwargs):
+        out = real_start(**kwargs)
+        if not lock.held_by_this_thread():
+            b._thread.join(10.0)
+            worker_ran_first.append(not b._thread.is_alive())
+        return out
+
+    monkeypatch.setattr(b, "start", start_then_lose_the_cpu)
+    b.resume()
+    _join(b)
+    s = b.status()
+    assert s["state"] == "done" and s["articles_done"] == 6
+    assert s["tally"]["reindexed"] == 6, ("the worker's counts were replaced by the tally from before the resume", s["tally"], worker_ran_first)
+    assert not state.exists(), ("the state file the finished worker cleared was written again", state.read_text(encoding="utf-8"))
 
 
 def test_prune_after_chains_on_a_complete_pass(env):
