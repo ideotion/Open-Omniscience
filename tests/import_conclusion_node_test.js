@@ -517,4 +517,49 @@ test("row 844: a held corpus backup killed mid-merge keeps 'nothing imported' (i
   assert(html.includes("nothing imported"), "a merge that cannot have reached the corpus is unchanged: " + html);
 });
 
+// --------------------------------------------------------------------------- //
+// Row 857: a run of ONE item got no per-item table, so when that item did not complete the note "the rest are listed
+// with their outcome" pointed at nothing: no row, no error text, no state. The one row is now drawn in that case.
+const run857 = { state: "error", elapsed_s: 9, items_done: 0, items_total: 1 };
+const LISTED = "the rest are listed with their outcome";
+const rowOf = (html) => { const m = /<table class="ux-peritem"[^>]*>(.*?)<\/table>/.exec(html); return m ? m[1] : ""; };
+
+test("row 857: a sole item that did not complete is listed, with its outcome", () => {
+  const sole = {
+    error: [{ title: "only-one", state: "error", error: "volume 3 failed its checksum", elapsed_s: 3, kind: "corpus", plan: {} }, "volume 3 failed its checksum"],
+    interrupted: [{ ...interruptedRow("only-one"), kind: "corpus" }, "nothing imported"],
+    unknown: [{ ...interruptedRow("only-one", "commit-not-recorded"), kind: "corpus" }, UNKNOWN_832],
+    cancelled: [{ title: "only-one", state: "cancelled", elapsed_s: 0, kind: "corpus", plan: {} }, "nothing imported"],
+    stopped: [{ title: "only-one", state: "stopped", error: "interrupted", elapsed_s: 2, kind: "corpus", plan: {} }, "nothing imported"],
+    "killed newsletters": [killed844("only-one", "newsletters"), ">Interrupted<"],
+    "killed large data": [killed844("only-one", "blobs"), ">Interrupted<"],
+    "failed newsletters": [{ title: "only-one", state: "error", error: "the folder could not be read", elapsed_s: 1, kind: "newsletters", tally: {} }, "the folder could not be read"],
+  };
+  for (const [name, [item, outcome]] of Object.entries(sole)) {
+    const html = render([item], run857);
+    assert(html.includes(LISTED), name + ": the note is still made: " + html);
+    const row = rowOf(html);
+    assert(row.includes("only-one"), name + ": the item the note points at is listed: " + html);
+    assert(row.includes(outcome), name + ": with its outcome (" + outcome + "): " + row);
+    assert((html.match(/<tr>/g) || []).length === 1, name + ": one row");
+    // One row compares with nothing: no "largest of the 1 items", and still no n-of-m line.
+    assert(!html.includes("bars are relative") && !html.includes("backups imported"), name + ": " + html);
+  }
+});
+
+test("row 857: a sole item that completed still grows no table, and no note", () => {
+  for (const item of [ok("just-one", 42, 1), ok("empty", 0, 0), { title: "nl", state: "done", elapsed_s: 3, kind: "newsletters", tally: { stored: 5 } },
+                      { title: "no-state", elapsed_s: 3, plan: plan(4, 0) }]) {
+    const html = render([item], { state: "done", elapsed_s: 30, items_done: 1, items_total: 1 });
+    assert(!html.includes("ux-peritem") && !html.includes("What each backup brought") && !html.includes(LISTED), html);
+  }
+  assert(mod._uxPerItemView([], (s) => s, (s) => s) === "", "no rows, no table");
+});
+
+test("row 857: several items keep the heading's scale note", () => {
+  const html = render([ok("a", 10, 0), { title: "b", state: "error", error: "refused", elapsed_s: 1, plan: {} }],
+                      { state: "error", elapsed_s: 9, items_done: 1, items_total: 2 });
+  assert(html.includes("(bars are relative to the largest of the 2 items)") && html.includes(LISTED), html);
+});
+
 console.log(`\n${passed} passed`);

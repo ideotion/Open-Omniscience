@@ -2883,7 +2883,16 @@
           return out;
         }
         if (!restores.some(done)) {
-          out.push({ ok: false, text: t("Nothing from this import reached your corpus — it is exactly as it was before.") });
+          // Row 856: no backup reached the corpus, but a newsletters item of the same run may have: it commits as it goes
+          // (import_job: a chunk at a time), so one that stored something, or that was killed or failed part way with no
+          // count held (row 844), leaves "exactly as it was before" false or unknown. The sentence is then left out and
+          // nothing is claimed in its place; the advice to keep the files stands. A large-data copy (`blobs`) places
+          // files beside the corpus and never writes it, so it is not read here.
+          const stored = (i) => Number(i.summary && i.summary.tally && i.summary.tally.stored) > 0;
+          const mayHaveStored = (i) => i.kind === "newsletters" && (stored(i) || i.state === "interrupted" || i.state === "error");
+          if (!items.some(mayHaveStored)) {
+            out.push({ ok: false, text: t("Nothing from this import reached your corpus — it is exactly as it was before.") });
+          }
           // A Stop has no cause to fix: it was the operator's own choice.
           out.push({ ok: false, text: st.state === "stopped"
             ? t("Keep the import files to import them again.")
@@ -4091,7 +4100,9 @@
       return t("Already merged — nothing new to import.");
     }
     function _uxPerItemView(rows, t, tf) {
-      if (rows.length < 2) return "";   // one item: the headline already IS its story
+      // One item that completed: the headline already IS its story. Row 857: one that did NOT complete keeps its row,
+      // because the note above the totals says the rest "are listed with their outcome", and this is where they are.
+      if (rows.length < 2 && !(rows.length === 1 && !_uxOutcome(rows[0].state).ok)) return "";
       const num = (n) => fmtNum(Number(n || 0), 0);
       const max = rows.reduce((m, r) => Math.max(m, r.total), 0);
       const body = rows.map((r) => {
@@ -4152,7 +4163,7 @@
       }).join("");
       return `<div style="margin-top:10px">`
         + `<div class="muted" style="font-size:12px;margin-bottom:2px">`
-        + `${esc(t("What each backup brought"))} <span style="opacity:.7">${esc(tf("(bars are relative to the largest of the {n} items)", { n: rows.length }))}</span></div>`
+        + `${esc(t("What each backup brought"))}${rows.length > 1 ? ` <span style="opacity:.7">${esc(tf("(bars are relative to the largest of the {n} items)", { n: rows.length }))}</span>` : ""}</div>`
         // `ux-peritem` STACKS the four cells at phone width (W7, app.css): as a table the
         // name cell's `overflow-wrap:anywhere` let auto layout shrink it to ~3 characters
         // a line at 375 px while the bar kept its 40%.
