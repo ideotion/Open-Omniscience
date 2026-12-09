@@ -2758,6 +2758,7 @@
   "Importing": "আমদানি হচ্ছে",
   "Importing feed… (downloads a CSV, may take a moment)": "ফিড আমদানি করা হচ্ছে… (একটি CSV ডাউনলোড করে, কিছু সময় লাগতে পারে)",
   "Importing index feeds (official end-of-day CSVs; may take a moment)…": "সূচক ফিড আমদানি করা হচ্ছে (অফিসিয়াল দিন-শেষ CSV; কিছুক্ষণ লাগতে পারে)…",
+  "Importing it again is safe: what is already here is skipped, and nothing is overwritten.": "এটি আবার আমদানি করা নিরাপদ: এখানে আগে থেকে যা আছে তা বাদ দেওয়া হয়, এবং কিছুই প্রতিস্থাপিত হয় না।",
   "Importing market data (official price feeds)…": "বাজার তথ্য আমদানি করা হচ্ছে (অফিসিয়াল দাম ফিড)…",
   "Importing newsletters from {folder}": "{folder} থেকে নিউজলেটার আমদানি হচ্ছে",
   "Importing newsletters…": "নিউজলেটার আমদানি হচ্ছে…",

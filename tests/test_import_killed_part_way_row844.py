@@ -105,3 +105,79 @@ def test_large_data_files_are_placed_one_by_one(tmp_path):
     )
     assert res["restored"] == 2
     assert placed_at_each_report[0] == 1 and placed_at_each_report[-1] == 2
+
+
+# Row 859: the advice such an item reads, "Importing it again is safe: what is already here is skipped, and nothing is
+# overwritten." The three tests below are the sentence's wording (12 languages) and the two behaviours it states.
+AGAIN_859 = "Importing it again is safe: what is already here is skipped, and nothing is overwritten."
+
+
+def test_the_import_again_advice_is_keyed_in_twelve_languages_and_drawn_by_both_views():
+    from pathlib import Path
+
+    from tests.js_source_helper import function_source
+
+    static = Path(__file__).resolve().parent.parent / "src" / "static"
+    locales = sorted((static / "locales").glob("*.json"))
+    assert len(locales) == 12
+    for path in locales:
+        value = json.loads(path.read_text(encoding="utf-8")).get(AGAIN_859)
+        assert isinstance(value, str) and value.strip(), path.name
+        assert (value == AGAIN_859) == (path.stem == "en"), path.name
+    js = (static / "app-backup.js").read_text(encoding="utf-8")
+    helper = function_source(js, "_uxImAgainSafeLine")
+    assert f't("{AGAIN_859}")' in helper
+    # the item's row while the dialog is open, and its row in the conclusion
+    assert "_uxImAgainSafeLine(it, t)" in function_source(js, "_uxImRenderQueue")
+    assert "_uxImAgainSafeLine(r, t)" in function_source(js, "_uxPerItemView")
+
+
+def test_importing_the_same_newsletters_again_stores_nothing_twice(tmp_path):
+    engine = app_sqlite_engine(tmp_path / "store.sqlite", connect_args={"check_same_thread": False})
+    Base.metadata.create_all(engine)
+    Session = sessionmaker(bind=engine, future=True, autoflush=False)
+    folder = tmp_path / "nl"
+    folder.mkdir()
+    for n in range(3):
+        (folder / f"{n}.eml").write_bytes(
+            (
+                f"From: N <n@x.test>\nSubject: S{n}\nMessage-ID: <m{n}@x.test>\n"
+                "Date: Mon, 05 Jan 2026 18:00:00 +0000\nContent-Type: text/plain; charset=utf-8\n\n"
+                f"synthetic newsletter body number {n} about elections\n"
+            ).encode()
+        )
+    tallies = []
+    for run in range(2):
+        mgr = NewsletterImportManager(state_path=tmp_path / f"import_state_{run}.json")
+        mgr.start(str(folder), queued=True, _session_factory=Session)
+        assert mgr._thread is not None
+        mgr._thread.join(HANG_GUARD_S)
+        assert mgr.status()["state"] == "done"
+        tallies.append(mgr.status()["tally"])
+    assert tallies[0]["stored"] == 3
+    assert tallies[1]["stored"] == 0 and tallies[1]["duplicate"] == 3
+    with Session() as s:
+        assert s.query(Article).count() == 3
+
+
+def test_copying_the_same_large_data_again_keeps_every_file_already_there(tmp_path):
+    src = tmp_path / "src"
+    src.mkdir()
+    (src / "a.bz2").write_bytes(b"a" * 100)
+    (src / "b.bz2").write_bytes(b"b" * 50)
+    backup = tmp_path / "drive"
+    write_folder_backup(
+        backup,
+        [
+            BackupItem("wiki_dumps", WIKI_A, src / "a.bz2", 100),
+            BackupItem("wiki_dumps", WIKI_B, src / "b.bz2", 50),
+        ],
+    )
+    live = tmp_path / "live" / "wiki"
+    live.mkdir(parents=True)
+    # what a killed copy left: the first file only, and here with other bytes than the backup's, to see it is not replaced
+    (live / WIKI_A).write_bytes(b"k" * 100)
+    res = restore_folder_backup(backup, categories=["wiki_dumps"], targets={"wiki_dumps": live})
+    assert res["restored"] == 1 and res["skipped"] == 1
+    assert (live / WIKI_A).read_bytes() == b"k" * 100
+    assert (live / WIKI_B).read_bytes() == b"b" * 50

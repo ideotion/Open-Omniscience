@@ -2758,6 +2758,7 @@
   "Importing": "导入中",
   "Importing feed… (downloads a CSV, may take a moment)": "正在导入订阅源…（下载一个 CSV，可能需要片刻）",
   "Importing index feeds (official end-of-day CSVs; may take a moment)…": "正在导入指数数据源（官方收盘 CSV；可能需要片刻）…",
+  "Importing it again is safe: what is already here is skipped, and nothing is overwritten.": "再次导入是安全的：这里已有的内容会被跳过，不会覆盖任何内容。",
   "Importing market data (official price feeds)…": "正在导入行情数据（官方价格数据源）…",
   "Importing newsletters from {folder}": "正在从 {folder} 导入新闻邮件",
   "Importing newsletters…": "正在导入邮件通讯…",

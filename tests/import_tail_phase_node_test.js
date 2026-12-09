@@ -111,6 +111,8 @@ const src = [
   extract("function _uxImRenderStatements("),
   extract("function _uxImRenderStages("),
   extract("function _uxImRenderQueue("),
+  // Row 859: the advice an interrupted newsletters or large-data row reads.
+  extract("function _uxImAgainSafeLine("),
   // The interrupted line the header shares with the fresh page (I9), and the two pieces
   // of chain state the renderer now writes -- declared here, not left to sloppy-mode
   // globals, so a typo in the shipped name fails this suite instead of passing it.
@@ -619,6 +621,32 @@ test("row 836: an item killed in its own swap path reads the same sentence; a he
   const rowHtml = dom["ux-imp-queue-rows"].children.map((c) => c.innerHTML);
   assert(!rowHtml[0].includes(S832), "a held item killed mid-merge keeps its words: " + rowHtml[0]);
   assert(rowHtml[1].includes(S832), "the committing item's row says its save is unknown: " + rowHtml[1]);
+});
+
+// Row 859: a newsletters import or a large-data copy the app stopped under reads "Interrupted" with no cause and no
+// error. Its row adds what to do; a backup's row, and a row that ended another way, do not.
+const S859 = "Importing it again is safe: what is already here is skipped, and nothing is overwritten.";
+test("row 859: an interrupted newsletters or large-data row says importing it again is safe", () => {
+  resetDom();
+  mod._uxImRenderQueue({
+    state: "interrupted", elapsed_s: 40, items_done: 0, items_total: 5, stages_done: 0, stages_total: 4,
+    items: [
+      { id: "0", label: "nl", kind: "newsletters", state: "interrupted", stage_applicable: false },
+      { id: "1", label: "files", kind: "blobs", state: "interrupted", stage_applicable: false },
+      { id: "2", label: "b1", kind: "corpus", state: "interrupted", stage_applicable: true },
+      { id: "3", label: "b2", kind: "corpus", state: "interrupted", discarded_cause: "commit-not-recorded", stage_applicable: true },
+      { id: "4", label: "nl2", kind: "newsletters", state: "cancelled", stage_applicable: false },
+    ],
+  });
+  const rowHtml = dom["ux-imp-queue-rows"].children.map((c) => c.innerHTML);
+  assert(rowHtml.length === 5, "five rows: " + rowHtml.length);
+  for (const i of [0, 1]) {
+    assert(rowHtml[i].split(S859).length === 2, "the advice, once, on its own row: " + rowHtml[i]);
+    assert(rowHtml[i].includes("Interrupted") && !rowHtml[i].includes(S832), "under its state, without the unknown-save sentence: " + rowHtml[i]);
+  }
+  assert(!rowHtml[2].includes(S859), "a backup killed mid-merge keeps its words: " + rowHtml[2]);
+  assert(!rowHtml[3].includes(S859) && rowHtml[3].includes(S832), "an undecided backup keeps its own sentence: " + rowHtml[3]);
+  assert(!rowHtml[4].includes(S859), "a cancelled newsletters row gains nothing: " + rowHtml[4]);
 });
 
 console.log(`\n${passed} passed`);

@@ -2758,6 +2758,7 @@
   "Importing": "Mengimpor",
   "Importing feed… (downloads a CSV, may take a moment)": "Mengimpor umpan… (mengunduh CSV, mungkin perlu beberapa saat)",
   "Importing index feeds (official end-of-day CSVs; may take a moment)…": "Mengimpor umpan indeks (CSV resmi akhir hari; mungkin perlu waktu sejenak)…",
+  "Importing it again is safe: what is already here is skipped, and nothing is overwritten.": "Mengimpornya lagi aman: apa yang sudah ada di sini dilewati, dan tidak ada yang ditimpa.",
   "Importing market data (official price feeds)…": "Mengimpor data pasar (umpan harga resmi)…",
   "Importing newsletters from {folder}": "Mengimpor buletin dari {folder}",
   "Importing newsletters…": "Mengimpor buletin…",

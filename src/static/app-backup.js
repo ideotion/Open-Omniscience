@@ -2417,6 +2417,17 @@
       return t("Interrupted by a restart before the result was recorded: this import may or may not have been saved. Importing it again is safe; anything already in your corpus is skipped.");
     }
 
+    // Row 859: a newsletters import or a large-data copy the app stopped under reads "Interrupted" (row 844), and this is
+    // what to do about it. Pure: the sentence for THAT state of those two kinds, "" for every other item. It holds because
+    // a second import reads the same files again and stores only what is missing: a newsletter whose text or message id
+    // is already stored is counted as already present (email.ingest_emails), a file already at its name is kept and
+    // counted as skipped (folder_backup.restore_folder_backup), and neither replaces what is there. Not row 832's
+    // sentence: that one speaks of an unknown save and of "your corpus", and a large-data copy is files.
+    function _uxImAgainSafeLine(it, t) {
+      if (!it || it.state !== "interrupted" || (it.kind !== "blobs" && it.kind !== "newsletters")) return "";
+      return t("Importing it again is safe: what is already here is skipped, and nothing is overwritten.");
+    }
+
     // The four stage rows, in order. `key` matches the backend's own (import_queue
     // ._stage_rows), so neither side invents a stage the other does not have.
     // The run states a stage row can carry that mean "this run ended without finishing",
@@ -2659,6 +2670,11 @@
         const landing = unknownLine
           ? `<div class="hint" style="color:var(--warn);margin:2px 0 0;margin-inline-start:14px;overflow-wrap:anywhere">${esc(unknownLine)}</div>`
           : "";
+        // Row 859: a newsletters or large-data item the app stopped under says what to do next (it has no error to show either).
+        const againLine = (!unknownLine && typeof _uxImAgainSafeLine === "function") ? _uxImAgainSafeLine(it, t) : "";
+        const again = againLine
+          ? `<div class="hint" style="color:var(--warn);margin:2px 0 0;margin-inline-start:14px;overflow-wrap:anywhere">${esc(againLine)}</div>`
+          : "";
         const partWay = (it.state === "stopped" && it.summary && it.summary.paused_part_way)
           ? `<div class="hint" style="color:var(--warn);margin:2px 0 0;margin-inline-start:14px;overflow-wrap:anywhere">${esc(_uxPartWayLines(it.summary, t, _uxImHasLater(items, it)).join(" "))}</div>`
           : "";
@@ -2692,7 +2708,7 @@
         const alertRow = !!(err || partWay || it.state === "staged" || it.state === "error" || it.state === "cancelled"
           || it.state === "discarded" || it.state === "interrupted");
         const html = `<div class="imp-row${alertRow ? " imp-row-alert" : ""}" style="overflow-wrap:anywhere"><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${dot};margin-inline-end:6px"></span>`
-          + `<b style="word-break:break-all">${label}</b> <span class="muted">— ${state}${el}</span>${stg}${live}</div>${err}${partWay}${landing}`;
+          + `<b style="word-break:break-all">${label}</b> <span class="muted">— ${state}${el}</span>${stg}${live}</div>${err}${partWay}${landing}${again}`;
         _uxPatchRow(rows, String(it.id || it.label || it.kind), html, html);
       }
       _uxPruneRows(rows, items.map((it) => String(it.id || it.label || it.kind)));
@@ -4124,6 +4140,8 @@
         // holds no count for it. "nothing imported" is not known then: the row says its state, as the two above do.
         // Row 857: so does one stopped or paused part way (row 498): it says its state, with its figures when it holds any.
         const _partIts = (r.state === "interrupted" || r.state === "stopped") && (r.kind === "blobs" || r.kind === "newsletters");
+        // Row 859: under the word "Interrupted", the advice for those two kinds (an item with an error keeps its error alone).
+        const _againIts = (!r.error && !_unknownIts && typeof _uxImAgainSafeLine === "function") ? _uxImAgainSafeLine(r, t) : "";
         const bar = r.total > 0
           ? `<div style="width:${pct.toFixed(1)}%;min-width:2px;display:flex;height:10px;border-radius:5px;overflow:hidden">`
             + seg(r.new, "var(--accent, #4a90d9)") + seg(r.dup, "var(--muted-bg, #888)")
@@ -4133,7 +4151,7 @@
                       : _unknownIts ? _unknownIts
                       : (!_lostIts && r.merged) ? _uxMergedLine(r.merged, t, tf)
                       : t((_lostIts || _partIts) ? _UX_IM_STATE_LABEL[r.state] : "nothing imported")
-            )}</div>`;
+            )}</div>${_againIts ? `<div class="muted" style="font-size:11px">${esc(_againIts)}</div>` : ""}`;
         // Each count is ONE keyed frame chosen by number (R9): "1 200 imported" welded a
         // count to an English-ordered adjective, which read as "1 200 مستورد" -- a
         // singular adjective after a plural count -- and could agree with nothing.

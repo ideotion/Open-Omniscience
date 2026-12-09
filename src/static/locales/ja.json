@@ -2758,6 +2758,7 @@
   "Importing": "インポート中",
   "Importing feed… (downloads a CSV, may take a moment)": "フィードをインポート中…（CSV をダウンロードします。少々お待ちください）",
   "Importing index feeds (official end-of-day CSVs; may take a moment)…": "指数フィードを取り込み中（公式の終値 CSV。少し時間がかかる場合があります）…",
+  "Importing it again is safe: what is already here is skipped, and nothing is overwritten.": "もう一度インポートしても安全です。すでにここにあるものはスキップされ、何も上書きされません。",
   "Importing market data (official price feeds)…": "市場データを取り込み中（公式の価格フィード）…",
   "Importing newsletters from {folder}": "{folder} からニュースレターをインポート中",
   "Importing newsletters…": "ニュースレターをインポート中…",
