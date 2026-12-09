@@ -253,7 +253,7 @@ class ReindexJobManager:
             try:
                 self._thread = threading.Thread(target=self._run, daemon=True, name="reindex-job")
                 self._thread.start()
-            except BaseException:
+            except Exception:  # not BaseException: an interrupt can land after the worker exists, and that run must stay "running"
                 # Row 849: no worker runs (the interpreter answers "can't start new thread" when the process is out of them), so the job
                 # must not say "running", in memory or in the state file. Left that way, resume() refused it ("Nothing paused") and the
                 # next start() no longer saw the paused run and began again at article 0. Everything is put back, the file included,
