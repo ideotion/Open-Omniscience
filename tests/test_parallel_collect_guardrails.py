@@ -126,7 +126,7 @@ def test_pool_serialises_same_host_but_overlaps_different_hosts():
       * neither host ever has two concurrent in-flight requests (politeness);
       * yet the two HOSTS overlap (the real speedup is exercised).
     """
-    tag = "g" + uuid.uuid4().hex[:6]
+    tag = "g" + uuid.uuid4().hex
     host_a = f"{tag}-a.example"
     host_b = f"{tag}-b.example"
     _seed(tag, [host_a, host_a, host_b, host_b])
@@ -175,7 +175,7 @@ class _CountingSession:
 def test_kill_switch_halts_every_worker_and_pass_returns():
     """A tripped kill switch makes every worker raise (no fetch proceeds past
     it), the pass returns without deadlock, and no source aborts the batch."""
-    tag = "k" + uuid.uuid4().hex[:6]
+    tag = "k" + uuid.uuid4().hex
     _seed(tag, [f"{tag}-{i}.example" for i in range(8)])
 
     sess = _CountingSession(delay=0.05)
@@ -212,7 +212,7 @@ def test_kill_switch_tripped_mid_pass_stops_remaining_workers():
     """Trip the kill switch AFTER the pass starts: in-flight fetches finish, but
     the switch stops the rest, so far fewer than all sources are fetched — and
     still no deadlock."""
-    tag = "m" + uuid.uuid4().hex[:6]
+    tag = "m" + uuid.uuid4().hex
     n = 12
     _seed(tag, [f"{tag}-{i}.example" for i in range(n)])
 

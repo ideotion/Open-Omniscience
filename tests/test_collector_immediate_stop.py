@@ -148,7 +148,7 @@ def test_a_stop_mid_pass_defers_the_remainder_and_drops_nothing(monkeypatch):
     monkeypatch.setenv("OO_COLLECT_PARALLELISM", "1")  # deterministic ordering
 
     session = _mem_session()
-    tag = "st" + uuid.uuid4().hex[:6]
+    tag = "st" + uuid.uuid4().hex
     ids = _seed(session, 5, tag)
 
     stop = threading.Event()
@@ -181,7 +181,7 @@ def test_without_a_stop_the_whole_pass_still_runs(monkeypatch):
     monkeypatch.setenv("OO_PASS_BUDGET_MINUTES", "0")
     monkeypatch.setenv("OO_PASS_MAX_SOURCES", "0")
     session = _mem_session()
-    tag = "ns" + uuid.uuid4().hex[:6]
+    tag = "ns" + uuid.uuid4().hex
     _seed(session, 4, tag)
     fetcher = EthicalFetcher(min_interval_s=0.0, retry_backoff_s=0.0, session=_FeedSession())
 

@@ -126,7 +126,7 @@ def test_run_scrape_once_parallel_processes_all_sources():
     from src.database.session import SessionLocal, init_db, session_scope
 
     init_db()
-    tag = "par" + uuid.uuid4().hex[:6]
+    tag = "par" + uuid.uuid4().hex
     with session_scope() as s:
         for i in range(6):
             s.add(Source(
@@ -165,7 +165,7 @@ def test_no_worker_runs_sql_on_the_SELECTION_session():
     from src.database.session import SessionLocal, init_db, session_scope
 
     init_db()
-    tag = "own" + uuid.uuid4().hex[:6]
+    tag = "own" + uuid.uuid4().hex
     with session_scope() as s:
         for i in range(6):
             s.add(Source(
