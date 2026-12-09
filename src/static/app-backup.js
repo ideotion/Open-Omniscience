@@ -2715,8 +2715,7 @@
     function _uxImNothingMerged(st) {
       if (!st || !_UX_IM_RUN_ENDED[st.state]) return false;
       const restores = (st.items || []).filter((i) => i.kind === "corpus" || i.kind === "legacy");
-      const mayHaveMerged = (i) => i.state === "done" || i.state === "skipped"
-        || (i.state === "interrupted" && (i.discarded_cause === "commit-not-recorded" || i.discarded_cause === "app-stopped-before-commit-recorded"));
+      const mayHaveMerged = (i) => i.state === "done" || i.state === "skipped" || _uxImOutcomeUnknown(i);
       return restores.length > 0 && !restores.some(mayHaveMerged);
     }
 
@@ -2871,6 +2870,17 @@
       // "Analytics are complete -- every imported article is indexed" was vacuously true
       // of an import that brought in nothing. Once the run is over, say what it left.
       if (_UX_IM_RUN_ENDED[st.state] && restores.length > 0 && !saved) {
+        // Row 837: an item whose outcome is unknown may be in your corpus. The run then never says that nothing reached
+        // the corpus, nor that its backups have to be imported again: the app does not know either. With no backup known
+        // saved it says nothing here (the item's own row and the run's line carry the row-832 sentence, and a failed
+        // item its error); with one known saved it keeps the two statements that hold whatever the unknown item did.
+        if (items.some(_uxImOutcomeUnknown)) {
+          if (!restores.some(done)) return out;
+          // `lead: 1`: ONE line stands before the analytics ones here, not the usual two (_uxImRenderStatements).
+          out.push({ ok: true, lead: 1, text: t("Safe to close or update the app — the re-index picks up where it left off on the next start.") });
+          out.push(..._uxImAnalyticsStatement(st, rx, t, tf));
+          return out;
+        }
         if (!restores.some(done)) {
           out.push({ ok: false, text: t("Nothing from this import reached your corpus — it is exactly as it was before.") });
           // A Stop has no cause to fix: it was the operator's own choice.
@@ -2993,7 +3003,8 @@
       const host = document.getElementById("ux-imp-statements");
       if (!host) return;
       const all = _uxImStatements(st, rx, t, tf);
-      const lines = _uxImLibraryLines(st, rx, t, tf).concat(only === "reindex" ? all.slice(2) : all);
+      // "reindex" draws the analytics lines alone: they follow the run's first two statements (one where it says so).
+      const lines = _uxImLibraryLines(st, rx, t, tf).concat(only === "reindex" ? all.slice(all.length && all[0].lead === 1 ? 1 : 2) : all);
       const html = lines.map((l) =>
         `<div><span aria-hidden="true">${l.ok ? "✓" : "•"}</span> ${esc(l.text)}</div>`
       ).join("");

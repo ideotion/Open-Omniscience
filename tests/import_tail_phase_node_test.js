@@ -102,6 +102,9 @@ const src = [
   extract("function _uxImAnalyticsStatement("),
   extract("function _uxImStageLines("),
   extract("function _uxImNothingMerged("),
+  // Row 837: what makes an item's outcome unknown (the statements and "nothing merged" read it).
+  APP.slice(APP.indexOf("const _UX_IM_UNKNOWN_CAUSES"), APP.indexOf(";", APP.indexOf("const _UX_IM_UNKNOWN_CAUSES")) + 1),
+  extract("function _uxImOutcomeUnknown("),
   // Row 553: the statements open with the library-change lines.
   extract("function _uxImLibraryLines("),
   extract("function ooLibraryChangeLibs("),
