@@ -110,3 +110,24 @@ def test_a_test_that_leaves_a_short_job_running():
 def test_the_next_test_finds_that_job_ended(registered):
     job = bg.get_job(_KIND)
     assert job is not None and not job._alive() and job.status()["state"] == "done"
+
+
+def test_fakes_in_the_job_table_and_patched_helpers_are_not_judged(registered, monkeypatch):
+    """The guard reads only REAL live threads off the registry's own table: a fake a test put there (an object with only
+    ``is_alive``, as tests/test_vllm_endpoints.py does) and the jobs module's helpers patched to raise
+    (tests/test_panic_and_restart_close_jobs.py) are neither judged nor called."""
+
+    class _Alive:
+        def is_alive(self):
+            return True
+
+    def boom(*_a, **_k):
+        raise RuntimeError("a helper the test patched")
+
+    before = set(conftest._running_job_threads())
+    job = _job(lambda ctx: None)
+    job._thread = _Alive()
+    for name in ("running_job_threads", "stop_all_jobs", "get_job", "running_writer_jobs"):
+        monkeypatch.setattr(bg, name, boom)
+    assert conftest._running_job_threads() == {}
+    conftest._jobs_left_by("test-id", before, join_s=0.05)  # neither raises nor reaches a patched helper

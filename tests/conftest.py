@@ -795,32 +795,73 @@ _JOB_CANCEL_JOIN_S = 5.0
 _JOB_THREADS_REPORTED: weakref.WeakSet[threading.Thread] = weakref.WeakSet()
 
 
-def _running_job_threads() -> dict[threading.Thread, str]:
+#: The real ``threading.Thread`` methods, taken at import: the guard joins and asks with these, never through anything a test patched.
+_Thread = threading.Thread
+_thread_join = threading.Thread.join
+_thread_is_alive = threading.Thread.is_alive
+
+
+def _job_threads() -> dict[threading.Thread, object]:
+    """``{thread: job}`` for every registered job whose worker is a REAL, live ``threading.Thread``. Read from the registry's own table
+    with ``getattr``, never through the jobs module's helpers (a test may have patched ``running_job_threads`` and its siblings), and
+    never raises: a fake a test put in the table (an object with only ``is_alive``, a job without a thread) is not a job here."""
     bg = sys.modules.get("src.jobs.background")
-    return {} if bg is None else dict(bg.running_job_threads())
+    if bg is None:
+        return {}
+    try:
+        jobs = list(getattr(bg, "_REGISTRY", {}).values())
+    except Exception:  # noqa: BLE001 - a table a test replaced with something else: nothing to judge
+        return {}
+    out: dict[threading.Thread, object] = {}
+    for job in jobs:
+        t = getattr(job, "_thread", None)
+        try:
+            if isinstance(t, _Thread) and _thread_is_alive(t):
+                out[t] = job
+        except Exception:  # noqa: BLE001 - not a thread we can read: not judged
+            continue
+    return out
+
+
+def _running_job_threads() -> dict[threading.Thread, str]:
+    """``{thread: kind}`` of :func:`_job_threads`."""
+    return {t: str(getattr(job, "kind", "?")) for t, job in _job_threads().items()}
+
+
+def _ask_to_stop(job: object) -> None:
+    """The job's own cooperative stop, read off the object (the Event its worker polls), only when it says it can be cancelled."""
+    stop = getattr(job, "_stop", None)
+    if getattr(job, "cancellable", False) is True and isinstance(stop, threading.Event):
+        stop.set()
 
 
 def _jobs_left_by(nodeid: str, before: set, join_s: float = _JOB_JOIN_S, cancel_join_s: float = _JOB_CANCEL_JOIN_S) -> None:
-    """Wait for the registered jobs started since ``before`` (job threads alive then); ask the ones still running to stop (when they
-    can be), wait again, and raise naming them and the test. A job reported once is not waited on or reported again."""
-    started = {t: kind for t, kind in _running_job_threads().items() if t not in before and t not in _JOB_THREADS_REPORTED}
+    """Wait for the jobs whose REAL worker thread started since ``before`` (the threads alive then); ask the ones still running to
+    stop (when they can be), wait again, and raise naming them and the test. Only that failure is raised; a thread reported once is
+    not waited on or reported again."""
+    started = {t: job for t, job in _job_threads().items() if t not in before and t not in _JOB_THREADS_REPORTED}
     if not started:
         return
-    end = _monotonic() + join_s
-    for t in started:
-        t.join(timeout=max(0.0, end - _monotonic()))
-    left = {t: kind for t, kind in started.items() if t.is_alive()}
-    if not left:
+    left: dict[threading.Thread, str] = {}
+    try:
+        end = _monotonic() + join_s
+        for t in started:
+            with contextlib.suppress(RuntimeError):  # listed but not yet started
+                _thread_join(t, max(0.0, end - _monotonic()))
+        waiting = {t: job for t, job in started.items() if _thread_is_alive(t)}
+        if not waiting:
+            return
+        for job in waiting.values():
+            with contextlib.suppress(Exception):
+                _ask_to_stop(job)
+        end = _monotonic() + cancel_join_s
+        for t in waiting:
+            with contextlib.suppress(RuntimeError):
+                _thread_join(t, max(0.0, end - _monotonic()))
+        left = {t: str(getattr(job, "kind", "?")) for t, job in waiting.items()}
+        _JOB_THREADS_REPORTED.update(t for t in left if _thread_is_alive(t))
+    except Exception:  # noqa: BLE001 - the guard judges; it never fails a test for its own trouble
         return
-    bg = sys.modules["src.jobs.background"]
-    for kind in left.values():
-        job = bg.get_job(kind)
-        if job is not None and job.cancellable:
-            job.cancel()
-    end = _monotonic() + cancel_join_s
-    for t in left:
-        t.join(timeout=max(0.0, end - _monotonic()))
-    _JOB_THREADS_REPORTED.update(t for t in left if t.is_alive())
     raise AssertionError(
         f"{nodeid} left background jobs running {join_s:g} s after it ended: {', '.join(sorted(left.values()))} "
         "(asked to stop where it can be); a test that starts a job waits for it or stops it"
