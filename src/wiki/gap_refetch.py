@@ -50,6 +50,11 @@ shutdown or a restart costs no ask and no wait, and is asked again at a later dr
 pause ends a replay at once (saving is paused, so it could only overflow again), and none is planned while paused. A replay the
 stream thread DIED in (a fault, not the kill switch) counts as settled, so a replay that kills the stream every time is bounded.
 
+A CHANGE WHOSE HANDLING RAISED (row 842) IS RECORDED AS MISSED, AND NEVER ASKED FOR. The fault ends the connection and the next
+one resumes after that change by ``Last-Event-ID``, so nothing else says it is missing: ``record_unhandled`` writes it as a gap
+of its own reason (``unhandled``: open, dated, counted, never asked for, as a given-up one). No rewind is ever planned for it: a handling
+fault that lasts would otherwise turn every reconnect into a re-read of the all-wiki stream.
+
 NO NETWORK IN THIS FILE: the stream is handed in.
 """
 
@@ -65,8 +70,8 @@ from sqlalchemy import select
 
 from src.monitoring.secret_scrub import log_failure
 from src.versioned.feed import close_gap
-from src.versioned.models import VersionedGap
-from src.wiki.lane import WikiStreamAdapter, edition_of
+from src.versioned.models import VersionedChange, VersionedGap
+from src.wiki.lane import WikiStreamAdapter, _from_ms, edition_of, feed_name
 from src.wiki.lane_models import WikiGapRefetch
 
 _LOG = logging.getLogger("wiki.gap_refetch")
@@ -84,6 +89,17 @@ LOST_REASON: str = "retention"
 #: The reason a gap gets once it has been asked for ``MAX_ASKS`` times without being filled: it stays OPEN with its dates (the
 #: Open gaps figure counts it), is never read as filled, and is not asked for again.
 GAVE_UP_REASON: str = "gave-up"
+#: Row 842: the reason of a row written for a change that could not be handled. The same state as ``gave-up`` (open, dated,
+#: counted, never read as filled, never asked for: the planner reads ``OPEN_REASON`` rows only), under a name of its own so
+#: that row 842's cap and its widening concern these rows alone: a stretch row 828 gave up is never counted there nor widened.
+#: Every reader of gap rows counts by ``closed_at`` or groups by whatever reason it finds; none names a reason.
+UNHANDLED_REASON: str = "unhandled"
+
+#: Row 842: how many ``unhandled`` rows an edition may get in 24 hours for changes that could not be handled, each of its own
+#: instant; past it the newest is widened. Eight is room for the separate, rare faults of a day to keep their exact times, and
+#: a fixed cost for a fault that lasts: at most 8 rows a day per edition, whatever its rate.
+UNHANDLED_GAPS_PER_DAY: int = 8
+UNHANDLED_DAY: timedelta = timedelta(hours=24)
 
 #: How many rewinds one dropped stretch may cost, counting those asked for the gap it was split from. A bound on the volume a
 #: stretch can draw (every rewind re-reads the all-wiki stream from its start), not a tuning knob.
@@ -168,6 +184,10 @@ class GapRefetcher:
         if active is None or self._ending is not None:
             return 0
         return active.request if int(getattr(self._stream, "rewinds_applied", 0)) >= active.request else 0
+
+    def record_unhandled(self, lane: Any) -> int:
+        """Row 842, before the step: the changes that could not be handled are recorded as missed (this refetcher's clock)."""
+        return record_unhandled(lane, self._adapter, now=self._now)
 
     # -- the step ----------------------------------------------------------- #
     def tick(self, lane: Any, *, may_reread: bool) -> None:
@@ -389,6 +409,73 @@ class GapRefetcher:
             _iso(gap.to_time),
             why,
         )
+
+
+def record_unhandled(lane: Any, adapter: WikiStreamAdapter, *, now: Callable[[], datetime] | None = None) -> int:
+    """Row 842: record as MISSED each change whose handling raised on the stream thread (``WikiEventStream.on_unhandled``; the
+    stream resumed after it by position, so nothing else says it is missing). In the drain's thread, on the lane session the
+    caller commits. Returns how many gap rows were written. Never raises.
+
+    NO REQUEST, EVER. The row is written with ``UNHANDLED_REASON``: open, dated, counted with the stretches the lane did
+    not see, and never asked for (the planner reads ``OPEN_REASON`` rows only). A first design asked for these changes again
+    and was withdrawn: while a handling fault lasted, every reconnect became a re-read, each one starting earlier.
+
+    FEW ROWS. Nothing is written for a change the lane already holds (its ref is stored: a replay delivered it a second time),
+    nor while a gap that is not closed covers it. Otherwise it gets a row of its own instant while the edition has fewer than
+    ``UNHANDLED_GAPS_PER_DAY`` such rows found in the last 24 hours; past that the newest of those rows is WIDENED to
+    reach it, so a fault on every change costs that many rows a day and no more, and such a row then says "changes were
+    missed inside this stretch", not "all of it".
+
+    NOT CLAIMED. The change is in memory until the next drain: a stop before it loses the record, as it does an overflow not
+    yet drained. The cursor may pass the change one drain before its row is written. Past ``lane.UNHANDLED_KEEP`` changes
+    between two drains they are joined and their refs dropped, so one of them already stored is then recorded all the same;
+    and a change stored by an older build under another ref is not recognised. A change with no time gets a row with none,
+    and none once the day's rows are spent (it is then only counted, ``StreamBuffer.unhandled_total``)."""
+    at = _aware(now() if now is not None else datetime.now(UTC))
+    written = 0
+    for edition, buf in adapter.buffers.items():
+        try:
+            feed = feed_name(edition)  # this lane's name, never an address
+            for from_ms, to_ms, token, ref in buf.take_unhandled():
+                written += _record_one(lane, feed, from_ms, to_ms, token, ref, at)
+            buf.unhandled_recorded()
+        except Exception as exc:  # noqa: BLE001 - kept in the buffer and tried again after the next drain
+            log_failure(_LOG, "could not record a Wikipedia change that was not handled", exc, level=logging.WARNING)
+    return written
+
+
+def _record_one(lane: Any, feed: str, from_ms: int | None, to_ms: int | None, token: str | None, ref: str | None,
+                at: datetime) -> int:
+    if ref is not None and lane.execute(
+        select(VersionedChange.id).where(VersionedChange.feed == feed, VersionedChange.change_ref == ref).limit(1)
+    ).first() is not None:
+        return 0  # the lane holds it: this was a second delivery
+    unclosed = list(lane.execute(
+        select(VersionedGap).where(VersionedGap.feed == feed, VersionedGap.closed_at.is_(None)).order_by(VersionedGap.id)
+    ).scalars())
+    for gap in unclosed:
+        if from_ms is not None and to_ms is not None:
+            if gap.from_time is not None and _ms(gap.from_time) <= from_ms and to_ms <= _ms(gap.to_time or gap.from_time):
+                return 0
+        elif gap.from_time is None and token is not None and gap.from_token == token:
+            return 0
+    recent = [g for g in unclosed if g.reason == UNHANDLED_REASON and _aware(g.detected_at) > at - UNHANDLED_DAY]
+    if len(recent) < UNHANDLED_GAPS_PER_DAY:
+        lane.add(VersionedGap(
+            feed=feed, reason=UNHANDLED_REASON, detected_at=at, from_token=token, to_token=token,
+            from_time=_from_ms(from_ms), to_time=_from_ms(to_ms),
+        ))
+        lane.flush()
+        _LOG.warning("the Wikipedia feed %s: a change could not be handled and the stream went on after it; "
+                     "recorded as missed, not asked for again", feed)
+        return 1
+    dated = [g for g in recent if g.from_time is not None]
+    if from_ms is not None and to_ms is not None and dated:
+        gap = dated[-1]
+        start, end = _ms(gap.from_time), _ms(gap.to_time or gap.from_time)
+        gap.from_time, gap.to_time = _from_ms(min(start, from_ms)), _from_ms(max(end, to_ms))
+        lane.flush()
+    return 0
 
 
 def _aware(value: datetime) -> datetime:

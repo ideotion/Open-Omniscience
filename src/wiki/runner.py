@@ -55,7 +55,7 @@ from src.safety import transport_watch as tw
 from src.versioned.adapters.base import ReadBudget
 from src.versioned.pipeline import Admission, LaneTransactionLost, PassResult, run_feed_once
 from src.wiki.counters import record_size_sample
-from src.wiki.gap_refetch import GapRefetcher
+from src.wiki.gap_refetch import GapRefetcher, record_unhandled
 from src.wiki.history import (
     HistoryBuffer,
     per_edition_deltas,
@@ -546,6 +546,9 @@ class WikiLaneRunner:
         self._refetch: GapRefetcher | None = (
             GapRefetcher(adapter=adapter, stream=stream) if GapRefetcher.supported(stream) else None
         )
+        #: Row 842: the stream says when handling a change raised (it resumes after that change); a stand-in stream may not.
+        if hasattr(stream, "on_unhandled"):
+            stream.on_unhandled = self._note_unhandled
 
     def _ms_since(self, t0: float) -> int:
         return max(0, int((self._monotonic() - t0) * 1000))
@@ -820,6 +823,15 @@ class WikiLaneRunner:
                 self._wait_for_room(buf)
         return self._adapter.offer(change, replay)
 
+    def _note_unhandled(self, change: Any) -> None:
+        """The stream's ``on_unhandled`` (row 842), on the stream thread: the change is kept, to be recorded as missed at the
+        next drain, under the replay it came on (a fault inside a re-read breaks that re-read: its gap is not read as filled)."""
+        note = getattr(self._adapter, "note_unhandled", None)
+        if not callable(note):
+            return
+        refetch = self._refetch
+        note(change, refetch.replay_of_push() if refetch is not None else 0)
+
     def _wait_for_room(self, buf: Any) -> None:
         from src.ingest import kill_switch_active
 
@@ -849,7 +861,10 @@ class WikiLaneRunner:
         connected, the kill switch is clear and the lane is neither stopped nor held."""
         refetch = self._refetch
         if refetch is None:
+            if isinstance(self._adapter, WikiStreamAdapter):
+                record_unhandled(lane, self._adapter)  # row 842: recorded whatever the stream can do
             return
+        refetch.record_unhandled(lane)
         from src.ingest import kill_switch_active
 
         may = self.streaming and not kill_switch_active() and not self._stop.is_set() and self.held_by is None

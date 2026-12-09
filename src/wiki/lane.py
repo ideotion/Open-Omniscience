@@ -166,6 +166,16 @@ class StreamBuffer:
         #: Whether the last batch this buffer handed out was NOT saved (row 828: no re-read is asked for an edition whose
         #: drain is failing; it would only fail again).
         self.last_batch_failed: bool = False
+        #: Row 842: changes of this edition whose handling raised on the stream thread, so they were never held here and the
+        #: stream resumed after them. ``_unhandled`` gathers them, each as a stretch (its time twice, its stream id, its
+        #: change ref), until ``take_unhandled`` hands them out to be recorded as gaps; ``_unhandled_out`` is what was handed
+        #: out, kept until the lane commit that holds the rows succeeded. At most ``UNHANDLED_KEEP`` stretches each: past it a
+        #: new one is joined to the last (earliest start, latest end, no ref), so a fault on every event costs a bounded list.
+        #: ``unhandled_total`` counts them all, never reset.
+        self.unhandled_total: int = 0
+        self._unhandled: list[_Stretch] = []
+        self._unhandled_out: list[_Stretch] = []
+        self._unhandled_recorded: bool = False
 
     def __len__(self) -> int:
         with self._lock:
@@ -211,6 +221,33 @@ class StreamBuffer:
             if self._saved_this_drain:
                 self.last_batch_failed = False
             self._saved_this_drain = False
+            if self._unhandled_recorded:
+                self._unhandled_out = []
+            self._unhandled_recorded = False
+
+    def note_unhandled(self, when_ms: int | None, token: str | None, replay: int = 0, ref: str | None = None) -> None:
+        """Row 842: a change of this edition was not handled (the stream thread's fault on it) and the stream goes on after
+        it. On the followed replay it also breaks that replay: nothing later of it may read a gap as filled."""
+        with self._lock:
+            self.unhandled_total += 1
+            if replay and int(replay) == self.tracked:
+                self.tracked_broken = True
+            _keep_stretch(self._unhandled, (when_ms, when_ms, token, ref))
+
+    def take_unhandled(self) -> list[_Stretch]:
+        """The unhandled changes to record now, each ``(from_ms, to_ms, stream id, change ref)``. It includes those handed out before
+        whose commit did not succeed. ``unhandled_recorded`` then ``commit`` forget them."""
+        with self._lock:
+            for stretch in self._unhandled:
+                _keep_stretch(self._unhandled_out, stretch)
+            self._unhandled = []
+            self._unhandled_recorded = False
+            return list(self._unhandled_out)
+
+    def unhandled_recorded(self) -> None:
+        """What ``take_unhandled`` returned is in the drain's transaction (written, or already covered by a gap there)."""
+        with self._lock:
+            self._unhandled_recorded = True
 
     def discard(self) -> None:
         """The batch last handed out was NOT saved (its edition failed this drain): the followed replay is broken."""
@@ -300,6 +337,25 @@ class StreamBuffer:
             from_time=_from_ms(from_ms),
             to_time=_from_ms(to_ms),
         )
+
+
+#: Row 842: a stretch of changes that were not handled: its first and last time (UTC milliseconds, ``None`` when no change of
+#: it carried one), the stream id of its first change, and the change's ref while it is ONE change (``None`` once joined).
+_Stretch = tuple[int | None, int | None, str | None, str | None]
+
+#: How many such stretches a buffer keeps apart between two drains; past it they are joined (``StreamBuffer.note_unhandled``).
+UNHANDLED_KEEP: int = 32
+
+
+def _keep_stretch(kept: list[_Stretch], new: _Stretch) -> None:
+    """Add ``new`` to ``kept``; at ``UNHANDLED_KEEP`` it is joined to the last one: earliest start, latest end, first id."""
+    if len(kept) < UNHANDLED_KEEP:
+        kept.append(new)
+        return
+    last = kept[-1]
+    starts = [t for t in (last[0], new[0]) if t is not None]
+    ends = [t for t in (last[1], new[1]) if t is not None]
+    kept[-1] = (min(starts) if starts else None, max(ends) if ends else None, last[2] if last[2] is not None else new[2], None)
 
 
 def _from_ms(ms: int | None) -> datetime | None:
@@ -439,6 +495,19 @@ class WikiStreamAdapter:
             return False
         buf.push(change, replay)
         return True
+
+    def note_unhandled(self, change: StreamChange, replay: int = 0) -> None:
+        """Row 842, on the stream thread: handling ``change`` raised; its edition's buffer keeps it until the next drain
+        records it as a gap (``gap_refetch.record_unhandled``). Never raises: it runs while a fault is being reported."""
+        buf = self.buffers.get(change.wiki)
+        if buf is None:
+            return
+        try:
+            ref: str | None = _change_ref(change)
+        except Exception:  # noqa: BLE001 - whatever broke the handling may break this too: the change is kept without a ref
+            ref = None
+        token = change.event_id
+        buf.note_unhandled(change.timestamp_ms, token if token and len(token) <= CURSOR_TOKEN_MAX else None, replay, ref)
 
     def confirm_saved(self, feed: str) -> None:
         """The batch just read from ``feed`` was recorded in the drain's transaction; ``commit_saved`` makes it count (row
