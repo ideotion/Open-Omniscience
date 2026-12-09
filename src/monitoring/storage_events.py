@@ -1117,7 +1117,7 @@ def run_ended(note: RunNote | None, outcome: str, *, failure: str | None = None,
 SETTLED_OUTCOMES = frozenset({"discarded", "interrupted"})
 SETTLED_CAUSES = frozenset(
     {"group-item-failed", "group-item-stopped", "verification-refused", "run-ended-before-checkpoint", "group-discarded",
-     "commit-not-recorded"}
+     "commit-not-recorded", "app-stopped-before-commit-recorded"}
 )
 #: Row 824: the runs of THIS process a later settle may still reach, by the run journal's id (a token held here only, never written
 #: into an event), newest last and bounded: a checkpoint group is at most ``import_checkpoint_k`` items (``CHECKPOINT_K_MAX``).

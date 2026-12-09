@@ -2843,6 +2843,7 @@
   "Interleave languages": "भाषाओं को बारी-बारी से दिखाएँ",
   "International": "अंतरराष्ट्रीय",
   "Interrupted": "बाधित",
+  "Interrupted by a restart before the result was recorded: this import may or may not have been saved. Importing it again is safe; anything already in your corpus is skipped.": "परिणाम दर्ज होने से पहले रीस्टार्ट के कारण बाधित हुआ: यह आयात सहेजा गया हो भी सकता है और नहीं भी। इसे दोबारा आयात करना सुरक्षित है; जो कुछ आपके संग्रह में पहले से है, वह छोड़ दिया जाता है।",
   "Interrupted — the app restarted during phase": "बाधित — ऐप इस चरण के दौरान पुनः आरंभ हुआ",
   "Interval": "अंतराल",
   "Interval (minutes)": "अंतराल (मिनट)",
