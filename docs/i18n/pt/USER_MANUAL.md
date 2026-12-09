@@ -1825,7 +1825,7 @@ Os **números** oficiais não ficam aqui de jeito nenhum — eles são dados, po
   próprio (vários contêm mais de um relatório: `selftests.json` traz os treze autotestes de mecanismos,
   cada um com um veredicto, `storage.json` as leituras de ocupação, composição, volume e persistência,
   `contention.json` a barreira de gravação e a atribuição de travamentos, `ai-runs.json` os resultados das últimas tarefas de IA,
-  `run-journal.json` o resumo e as suas linhas brutas; o `merged.replaces` de um membro mesclado no manifesto
+  `run-journal.json` o resumo e as suas linhas, sem os nomes das cópias de segurança nem os caminhos das pastas; o `merged.replaces` de um membro mesclado no manifesto
   nomeia os arquivos que ele substituiu, para que um arquivo antigo possa ser lido em comparação com um novo):
 
   | Exportação ou membro do arquivo | O que é |

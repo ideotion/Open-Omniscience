@@ -1823,7 +1823,7 @@ dijelaskan di atas ([3.2](#32-kumpulkan-di-pengaturan--lanjutan--pengumpulan),
   tersendiri (beberapa memuat lebih dari satu laporan: `selftests.json` memuat tiga belas uji-mandiri mekanisme
   masing-masing dengan vonisnya, `storage.json` pembacaan jejak penyimpanan, komposisi, volume, dan persistensi,
   `contention.json` gerbang tulis dan atribusi kemacetan, `ai-runs.json` hasil tugas AI terakhir,
-  `run-journal.json` ringkasan beserta baris mentahnya; `merged.replaces` milik anggota yang digabung di manifes
+  `run-journal.json` ringkasan beserta barisnya, tanpa nama cadangan dan jalur folder; `merged.replaces` milik anggota yang digabung di manifes
   menyebutkan berkas yang digantikannya, sehingga arsip lama dapat dibaca berdampingan dengan arsip baru):
 
   | Ekspor atau anggota arsip | Apa itu |

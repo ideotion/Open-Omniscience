@@ -67,6 +67,31 @@ member, `run-journal.json` (it was two files until 2026-10-06, `run-journal.json
   of beats (swap climbing while CPU flatlines, the write gate held with waiters
   piling up) that no summary substitutes for.
 
+Both pass through the Field data projection (row 831, `field_import.projected`, an
+allowlist): numbers, booleans, run ids, times, event kinds, stage and merge-step names,
+outcomes, one-word causes, error classes, enum-like knob words and the OS family stay.
+The texts diagnosis leans on (an error's message, a reason, a beat's SQL label, what a
+beat could not measure) stay through a VOCABULARY MASK (`src/monitoring/vocab_mask.py`,
+also applied to `merge-diag.json`'s statements): the text is NFKC-normalised with NUL
+and invisible characters removed, and a token (Unicode letters included) survives only
+as a number of at most six digits (a unit such as `30.0s` allowed), a word of the app's
+own vocabulary (the identifiers of the backup, database, monitoring, safety and
+scheduler code and the diagnostics package, split into their parts, and the literals
+they raise, log, journal or send to the database; never data tables or UI text), a
+fixed OS/SQLite/Python error phrase, or an app thread name (a fixed name whole, a name
+built from a request as its prefix only: `oo-dump-<x>`). Anything quoted, any path,
+address or host, and everything after a secret-ish word become `<x>`. So does a run of
+numbers whose digits total more than six (a phone or card number split by spaces),
+a word carrying a combining mark, a symbol or emoji, and any word of the user's own
+labels, folders and file names (from the journals' begin lines and the import queue),
+even when it is also an app word; that last rule never touches SQL, a merge step's
+label or a thread name. A traceback is reduced to
+`module:function:line` frames and its masked last line. Other strings (a backup's
+label, its folder, file names, titles, CPU model, host and kernel) are withheld (null)
+and counted in the member's `withheld`. A private word that is also an app word (a label
+made of ordinary words) survives as that word. The archive is a file the user may share;
+the journals themselves stay whole in the data folder's `run_logs/` for a local read.
+
 ## What a heartbeat carries
 
 Every 15 s, and none of it touches the database:

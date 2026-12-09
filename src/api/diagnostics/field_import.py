@@ -40,6 +40,7 @@ from __future__ import annotations
 import json
 import math
 import re
+from collections.abc import Mapping
 from datetime import UTC, datetime
 from typing import Any
 
@@ -125,11 +126,21 @@ _FI_STAGE_KEY = re.compile(
 )
 
 
-def projected(value: Any, *, key: str = "", counts: dict[str, int] | None = None) -> Any:
-    """``value`` reduced to what may leave the machine (the module docstring's rules). ``counts`` gathers what was withheld."""
+def projected(
+    value: Any,
+    *,
+    key: str = "",
+    counts: dict[str, int] | None = None,
+    keys: Mapping[str, re.Pattern[str] | None] | None = None,
+) -> Any:
+    """``value`` reduced to what may leave the machine (the module docstring's rules). ``counts`` gathers what was withheld.
+
+    ``keys`` changes the string allowlist for one caller: a key mapped to a shape keeps a string of that shape, a key mapped to
+    ``None`` keeps no string at all (row 831: the Diagnostics zip's run-journal member, :func:`run_journal_lines_projected`)."""
     from src.monitoring.secret_scrub import scrubbed_value
 
     c = counts if counts is not None else {}
+    allowed: Mapping[str, re.Pattern[str] | None] = {**_FI_STRING_KEYS, **keys} if keys else _FI_STRING_KEYS
 
     def withhold(kind: str) -> None:
         c[kind] = c.get(kind, 0) + 1
@@ -146,7 +157,7 @@ def projected(value: Any, *, key: str = "", counts: dict[str, int] | None = None
             withhold("not_finite")
             return None
         if isinstance(v, str):
-            shape = _FI_STRING_KEYS.get(k)
+            shape = allowed.get(k)
             if shape is _FI_REASON and ":" in v:
                 # A reason may carry an exception's own text after a colon ("verify failed: no such table x"); only the
                 # app's part before it leaves (security re-read of row 414, residual 1).
@@ -331,8 +342,255 @@ def import_queue_and_reports_for_bundle() -> dict[str, Any]:
         cut = json.loads(bounded(env, limit=BUNDLE_IMPORT_QUEUE_MAX_BYTES))
         queue["items"] = list(reversed(cut["entries"]))
         queue["items_dropped_to_fit"] = cut["dropped_oldest"]
-    reports = json.loads(bounded(build_import_reports(), limit=BUNDLE_IMPORT_REPORTS_MAX_BYTES))
+    reports = json.loads(bounded(_stages_named_not_copied(build_import_reports()), limit=BUNDLE_IMPORT_REPORTS_MAX_BYTES))
     return {"import_queue": queue, "import_queue_withheld": counts, "import_reports": reports}
+
+
+#: Row 831: the member that owns a run's stage seconds in the Diagnostics zip (its ``detail[].stages``).
+_STAGES_MEMBER = "run-journal.json"
+#: The runs whose ``detail`` that member carries (``bundle._run_journal_member``: ``run_journal(limit=20)``, newest first); a
+#: report is pointed only at a run that is there.
+_STAGES_OWNER_RUNS = 20
+
+
+def _stages_named_not_copied(payload: dict[str, Any]) -> dict[str, Any]:
+    """Row 831: in the Diagnostics zip, an import report's ``timings.stages`` that is the same record as a run's stages in
+    ``run-journal.json`` is named there, not repeated (the archive's rule: no two members carry the same record;
+    ``tests/test_diagnostic_slots.py``). The run journal owns them: it is the record the run timeline and the stall reading are
+    made from, and it carries them for a run that wrote no report. The Field data button's own file keeps the report whole.
+    Compared as projected, the way both members write them; a report whose stages match no run stays as it is."""
+    from src.backup.runlog import list_runs, summarise
+
+    owners: dict[str, str] = {}
+    try:
+        for r in list_runs()[:_STAGES_OWNER_RUNS]:
+            rid = r.get("run_id")
+            # Only an id of the app's own shape is ever named: ``list_runs`` takes it from the file's name, so a journal
+            # somebody copied or renamed in that folder must not put its name in the archive (run-journal.json's rule too).
+            if not isinstance(rid, str) or not _FI_RUN_ID.match(rid):
+                continue
+            try:
+                stages = run_journal_record_projected({"stages": summarise(rid).get("stages")}, {}).get("stages")
+            except Exception:  # noqa: BLE001, S112 - an unreadable run owns nothing; the report keeps its copy
+                continue
+            if isinstance(stages, dict) and stages:
+                owners.setdefault(json.dumps(stages, sort_keys=True), rid)
+    except Exception:  # noqa: BLE001 - no run journal read: every report keeps its stages
+        return payload
+    for entry in payload.get("entries") or ():
+        timings = entry.get("report", {}).get("timings") if isinstance(entry, dict) and isinstance(entry.get("report"), dict) else None
+        if not isinstance(timings, dict) or not isinstance(timings.get("stages"), dict):
+            continue
+        rid = owners.get(json.dumps(timings["stages"], sort_keys=True))
+        if rid is not None:
+            timings["stages"] = {"see": _STAGES_MEMBER, "run_id": rid, "at": "detail[].stages"}
+    return payload
+
+
+#: Row 831: an exception's class as a run journal's error line writes it (``failure.cls``, ``type(exc).__name__``).
+_FI_CLASS = re.compile(r"\A[A-Za-z_][A-Za-z0-9_.]{0,79}\Z")
+#: Row 831: a free-text value AFTER :func:`run_journal_text_scrubbed` (the vocabulary mask) has run over it. The shape admits any text, so a key mapped
+#: to it is kept only because :func:`_rj_prepared` scrubbed every value under that key first (never a key it did not visit).
+_RJ_FREE = re.compile(r"\A[\s\S]{0,8000}\Z")
+#: Row 831: the string values a ``knobs`` or ``import_scale`` line keeps: enum-like words the app resolves, never a name.
+_RJ_KNOB_ENUM = re.compile(r"\A(on|off|auto|memory|scratch|disk|none|default|true|false|yes|no|low|high|exclusive|shared)\Z")
+_RJ_KNOB_EVENTS = frozenset({"knobs", "import_scale"})
+#: Row 831: the operating system's family read from ``hardware.os`` (``platform.platform()``); the rest of that string (kernel,
+#: distribution, build) is withheld with the model and host strings.
+_RJ_OS_FAMILIES = ("linux", "windows", "macos", "darwin", "freebsd", "openbsd", "netbsd")
+#: Row 831: the keys whose text the Diagnostics zip keeps SCRUBBED rather than withheld: an error's message and traceback, a
+#: beat's SQL statement label (program text, as in ``merge-diag.json``) and a reason (a discard's, the cap's, the promotion's).
+#: The maintainer's diagnosis of a mass import leaned on the first three.
+_RJ_FREE_KEYS = frozenset({"msg", "traceback", "sql", "reason", "unmeasured"})
+#: Row 831: how the run-journal member differs from the Field data allowlist (see above).
+_RJ_KEYS: dict[str, re.Pattern[str] | None] = {
+    "cls": _FI_CLASS,
+    "unreadable": _FI_CLASS,
+    "counter": _FI_WORD,
+    "child_walk": _FI_WORD,
+    "os_family": _FI_WORD,
+    **dict.fromkeys(_RJ_FREE_KEYS, _RJ_FREE),
+}
+#: A stage line's ``name`` is the stage the app named (``merge_step:articles``); kept on those two events only.
+_RJ_STAGE_KEYS: dict[str, re.Pattern[str] | None] = {**_RJ_KEYS, "name": _FI_STAGE}
+_RJ_STAGE_EVENTS = frozenset({"stage_begin", "stage_end"})
+#: A merge step's lines carry the step's name as ``label`` ("articles", "keyword mentions"): the app's step, never a backup's
+#: label (that one is on ``run_begin`` only), kept in the stage shape.
+_RJ_STEP_KEYS: dict[str, re.Pattern[str] | None] = {**_RJ_KEYS, "label": _FI_STAGE}
+_RJ_STEP_EVENTS = frozenset({"merge_step", "merge_step_tick", "merge_statement", "merge_statement_begin"})
+#: Notes ``runlog.raw_runs`` writes beside a run's lines: the app's own words with counts in them, never a journal value.
+_RJ_RAW_NOTES = ("milestones_not_read_note", "beats_note")
+
+_RJ_FRAME = re.compile(r'^\s*File "(?P<file>[^"]*)", line (?P<line>\d+), in (?P<fn>\S+)')
+
+
+def run_journal_text_scrubbed(text: str, *, sql: bool = False, limit: int = 2000, deny: frozenset[str] = frozenset()) -> str:
+    """Row 831: a journal's free text reduced to the app's own words (``src.monitoring.vocab_mask.masked``, an ALLOW-list):
+    a token survives only as a number or a word of the app's vocabulary, anything quoted, any path, address or host and the
+    rest of a clause after a secret-ish word become ``<x>``, the fixed OS, SQLite and Python error phrases keep their words."""
+    from src.monitoring.vocab_mask import masked
+
+    return masked(str(text), sql=sql, limit=limit, deny=deny)
+
+
+def _rj_module_of(path: str) -> str:
+    """A traceback frame's file as a module name: dotted from ``src/`` or from the installed packages' folder; any other file is
+    ``<file>`` (its name could be the user's)."""
+    parts = [x for x in re.split(r"[\\/]+", path) if x]
+    if not parts or not parts[-1].endswith(".py"):
+        return "<file>"
+    parts[-1] = parts[-1][:-3]
+    for anchor in ("site-packages", "dist-packages"):
+        if anchor in parts:
+            return ".".join(parts[len(parts) - parts[::-1].index(anchor):]) or "<file>"
+    if "src" in parts:
+        return ".".join(parts[len(parts) - 1 - parts[::-1].index("src"):])
+    for i in range(len(parts) - 1, -1, -1):
+        if re.fullmatch(r"python3(\.\d+)?", parts[i]):
+            return ".".join(parts[i + 1:]) or "<file>"
+    return "<file>"
+
+
+def run_journal_traceback_reduced(text: str, deny: frozenset[str] = frozenset()) -> str:
+    """Row 831: a traceback as the Diagnostics zip carries it: one ``module:function:lineno`` line a frame, in order, then its
+    last line (the exception's class and words) through :func:`run_journal_text_scrubbed`. The source lines and the files'
+    paths do not leave; a frame of a file outside the app and the installed packages is ``<file>:<function>``."""
+    lines = [ln for ln in str(text).splitlines() if ln.strip()]
+    frames = []
+    for ln in lines:
+        m = _RJ_FRAME.match(ln)
+        if m:
+            module = _rj_module_of(m.group("file"))
+            # A function in a file that is not the app's or a package's is named by whoever wrote that file.
+            ok = module != "<file>" and re.fullmatch(r"[<>\w.]{1,80}", m.group("fn"))
+            frames.append(f"{module}:{m.group('fn') if ok else '<function>'}:{m.group('line')}")
+    last = run_journal_text_scrubbed(lines[-1], limit=1000, deny=deny) if lines else ""
+    return "\n".join([*frames[-60:], last])[:8000]
+
+
+def _rj_os_family(os_name: Any) -> str | None:
+    if not isinstance(os_name, str):
+        return None
+    low = os_name.lower()
+    return next((f for f in _RJ_OS_FAMILIES if low.startswith(f)), None)
+
+
+def _rj_prepared(v: Any, depth: int = 0, deny: frozenset[str] = frozenset()) -> Any:
+    """Row 831: mask the free-text keys (:data:`_RJ_FREE_KEYS`) wherever they are, and add ``os_family`` beside a ``hardware``
+    block's ``os``, BEFORE :func:`projected` runs; projected keeps a free-text key only because this has visited it."""
+    if depth > 24:
+        return None
+    if isinstance(v, dict):
+        out: dict[Any, Any] = {}
+        for k, x in v.items():
+            if k in _RJ_FREE_KEYS and isinstance(x, str):
+                out[k] = (
+                    run_journal_traceback_reduced(x, deny=deny)
+                    if k == "traceback"
+                    else run_journal_text_scrubbed(x, sql=k == "sql", deny=deny)
+                )
+            elif k == "unmeasured" and isinstance(x, list):
+                # "kids: backoff", "psutil: ImportError": what the beat could not measure, in the app's words.
+                out[k] = [run_journal_text_scrubbed(y, limit=200, deny=deny) if isinstance(y, str) else None for y in x[:64]]
+            elif k in _RJ_FREE_KEYS and x is not None:
+                out[k] = None  # a free-text key that holds a structure is not walked as text: withheld whole
+            elif k == "hardware" and isinstance(x, dict):
+                hw = _rj_prepared(x, depth + 1, deny)
+                fam = _rj_os_family(x.get("os"))
+                if fam:
+                    hw["os_family"] = fam
+                out[k] = hw
+            else:
+                out[k] = _rj_prepared(x, depth + 1, deny)
+        return out
+    if isinstance(v, list | tuple):
+        return [_rj_prepared(x, depth + 1, deny) for x in v]
+    return v
+
+
+def run_journal_record_projected(rec: Any, counts: dict[str, int], deny: frozenset[str] = frozenset()) -> Any:
+    """Row 831: ONE run-journal record (a summary, a listing row, a milestone or a beat) as the Diagnostics zip carries it:
+    free text masked (:func:`_rj_prepared`), then :func:`projected` with :data:`_RJ_KEYS`; a stage line's name and a knobs
+    line's enum-like words kept."""
+    keys: dict[str, re.Pattern[str] | None] = _RJ_KEYS
+    if isinstance(rec, dict):
+        ev = rec.get("ev")
+        if ev in _RJ_STAGE_EVENTS:
+            keys = _RJ_STAGE_KEYS
+        elif ev in _RJ_STEP_EVENTS:
+            keys = _RJ_STEP_KEYS
+        elif ev in _RJ_KNOB_EVENTS:
+            enum_keys = {
+                k: _RJ_KNOB_ENUM
+                for k, x in rec.items()
+                if isinstance(k, str) and isinstance(x, str) and k not in ("ev", "t")
+            }
+            keys = {**_RJ_KEYS, **enum_keys}
+    return projected(_rj_prepared(rec, deny=deny), counts=counts, keys=keys)
+
+
+#: Row 831: the run_begin fields that are the app's own (everything else on that line, a label, a destination, a source's name,
+#: is the user's and feeds the deny-list).
+_RJ_BEGIN_APP_KEYS = frozenset({"ev", "t", "el_s", "run_id", "kind", "pid", "hardware"})
+
+
+def run_journal_private_words(summary: Any, raw: Any) -> frozenset[str]:
+    """Row 831: the deny-list for the run-journal member (``vocab_mask.private_words``): the labels of ``runs[]`` and
+    ``detail[]``, every string a ``run_begin`` line holds beyond the app's own fields (its label, its destination folder, a
+    source's name), and each import-queue item's label and path. Read from what is in hand and the queue's memory; never
+    raises (an unreadable queue adds nothing)."""
+    from src.monitoring.vocab_mask import private_words
+
+    texts: list[Any] = []
+    if isinstance(summary, dict):
+        for k in ("runs", "detail"):
+            for r in summary.get(k) or ():
+                if isinstance(r, dict):
+                    texts.append(r.get("label"))
+    if isinstance(raw, dict):
+        for entry in raw.values():
+            for rec in (entry.get("milestones") or ()) if isinstance(entry, dict) else ():
+                if isinstance(rec, dict) and rec.get("ev") == "run_begin":
+                    texts.append({k: v for k, v in rec.items() if k not in _RJ_BEGIN_APP_KEYS})
+    try:
+        from src.backup.import_queue import get_import_queue
+
+        mgr = get_import_queue()
+        with mgr._lock:
+            texts += [{"label": it.get("label"), "path": it.get("path")} for it in mgr._items if isinstance(it, dict)]
+    except Exception:  # noqa: BLE001, S110 - an unreadable queue adds no words; the allow-list still holds
+        pass
+    return private_words(*texts)
+
+
+def run_journal_lines_projected(raw: Any, counts: dict[str, int], deny: frozenset[str] = frozenset()) -> dict[str, Any]:
+    """Row 831: ``runlog.raw_runs()`` as the Diagnostics zip carries it. Each line is projected ON ITS OWN (projected() writes a
+    list longer than :data:`FIELD_IMPORT_MAX_LIST` as its length, and a run has thousands of beats), so the shape of a stall
+    across the beats stays: the times, the counters, CPU, memory, swap, disk, WAL, the gate and the statement in flight. A run
+    is keyed by its id only when the id has the run journal's own shape; a run under any other key is withheld and counted."""
+    from src.monitoring.secret_scrub import scrubbed_value
+
+    out: dict[str, Any] = {}
+    if not isinstance(raw, dict):
+        counts["other"] = counts.get("other", 0) + 1
+        return out
+    for rid, entry in raw.items():
+        if not isinstance(rid, str) or not _FI_RUN_ID.match(rid) or scrubbed_value(rid) != rid:
+            counts["keys"] = counts.get("keys", 0) + 1
+            continue
+        if not isinstance(entry, dict):
+            out[rid] = run_journal_record_projected(entry, counts, deny)
+            continue
+        kept: dict[str, Any] = {}
+        for k, v in entry.items():
+            if k in ("milestones", "beats") and isinstance(v, list):
+                kept[k] = [run_journal_record_projected(rec, counts, deny) for rec in v]
+            elif k in _RJ_RAW_NOTES and isinstance(v, str):
+                kept[k] = v
+            else:
+                kept[k] = run_journal_record_projected({k: v}, counts, deny).get(k)
+        out[rid] = kept
+    return out
 
 
 def _planted_counts() -> dict[str, Any]:
