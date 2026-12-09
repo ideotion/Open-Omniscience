@@ -45,6 +45,19 @@ def _reap_worker_processes() -> None:
         log_failure(_LOG, "shutdown: reaping worker processes failed", exc, level=logging.DEBUG)
 
 
+def _note_download_retries() -> None:
+    """Row 840: from here on a download retry (row 821) falling due starts nothing, and a new one gets no timer. Noted when the
+    stop is requested and again when the process signals itself, not only at the lifespan's shutdown, which uvicorn reaches
+    after waiting for the requests in flight (up to 30 s). A requested stop is never cancelled: the armed thread only sleeps,
+    reaps the worker processes (which never raises) and signals. Never raises."""
+    try:
+        from src.ingest.download_retry import note_shutdown
+
+        note_shutdown()
+    except Exception:  # noqa: BLE001 - a stop is never blocked on a retry note  # nosec B110
+        pass
+
+
 def stop_self() -> None:
     """Ask THIS process to take the one graceful path out (uvicorn's, which runs the lifespan shutdown).
 
@@ -52,6 +65,7 @@ def stop_self() -> None:
     shutdown, so the sentinel was never flipped and every in-app stop read UNCLEAN on the next boot (field bundle of 2026-11-07: 11 of 11
     sessions, each costing about 34 min of verify/warm-cache/rollup, and the user stops the app with this very button). A raised SIGINT
     reaches uvicorn's capture (Server.capture_signals) like Ctrl-C does. Elsewhere SIGTERM is the graceful signal and stays."""
+    _note_download_retries()  # for the stops that signal without request_shutdown (the uninstall, the exit after a panic erase)
     if os.name == "nt":
         try:
             from src.monitoring.forensics import note_stop_signal
@@ -90,4 +104,5 @@ def request_shutdown(*, confirm: bool, delay: float = 1.0, _arm=_default_arm) ->
     if not confirm:
         return {"ok": False, "detail": "confirmation required"}
     _arm(delay)
+    _note_download_retries()  # after the arm: a stop that could not be armed leaves the retries alone
     return {"ok": True, "detail": "The app is shutting down — you can close this tab."}

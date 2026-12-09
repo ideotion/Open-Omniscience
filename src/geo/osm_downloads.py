@@ -845,7 +845,9 @@ class OsmDownloadManager:
         if failure is not None:
             log_failure(_LOG, f"OSM region download failed for {entry.key}", failure, level=logging.WARNING)
             if retry_at is not None:
-                self._start_timer(max(0.0, retry_at - self._clock()), self._retry_due, entry.key, retry_at)
+                # Row 840: the timer is a daemon thread no stop joins; fired after a shutdown was noted, it does nothing.
+                due = download_retry.unless_shutdown(self._retry_due)
+                self._start_timer(max(0.0, retry_at - self._clock()), due, entry.key, retry_at)
         return entry
 
     def _plan_retry(self, entry: OsmDownloadEntry, exc: BaseException, stop_event: threading.Event | None = None) -> float | None:
@@ -1044,6 +1046,9 @@ def _start_retry_timer(delay_s: float, fn, *args) -> None:
             fn(*args)
         except Exception as exc:  # noqa: BLE001 - a retry that cannot be queued leaves the entry failed, never a dead thread's trace
             log_failure(_LOG, "a download retry could not be queued", exc, level=logging.WARNING)
+
+    if download_retry.exiting():
+        return  # row 840: the process is on its way out; a retry planned now gets no timer
 
     t = threading.Timer(delay_s, _fire)
     t.daemon = True

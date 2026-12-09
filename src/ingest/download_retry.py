@@ -145,6 +145,56 @@ def range_already_complete(status_code: int, headers, have: int) -> bool:
     return tail.isascii() and tail.isdigit() and len(tail) < 20 and int(tail) == have
 
 
+# --------------------------------------------------------------------------- a retry due after the shutdown began (row 840)
+
+#: How many shutdowns have begun in this process (``note_shutdown``). A count, not a flag, so an app started again in the same
+#: process (the tests' lifespans) needs no reset: a retry planned before a shutdown stays dead, one planned after it runs.
+_SHUTDOWNS = 0
+#: True while this process is on its way out (a stop was requested, signalled or reached the lifespan's shutdown): a retry
+#: planned from then on gets no timer (``exiting``). NOT set by the panic wipe's own stop, after which the process can
+#: legitimately live on and retry. Cleared when an app starts (``allow_retry_timers``).
+_EXITING = False
+
+
+def note_shutdown(*, exiting: bool = True) -> None:
+    """A shutdown has begun: every retry planned so far does nothing when its timer fires (the timers are daemon threads no stop
+    joins; they end with the process). Called where a stop is requested (the power button and the stops that reuse it), where
+    the process signals itself, at the lifespan shutdown's first step, and by the job stop of the panic wipe and the data-drive
+    restart. ``exiting=False`` is for a stop after which the process may go on living (the panic wipe): the retries planned
+    before it are dead, later ones are planned as usual. Two plain assignments: safe from a signal handler."""
+    global _SHUTDOWNS, _EXITING
+    _SHUTDOWNS += 1
+    if exiting:
+        _EXITING = True
+
+
+def exiting() -> bool:
+    """True while the process is on its way out: a retry planned now gets no timer (it could only fire into a process that is
+    closing its database). The entry keeps its planned time, so the next start shows it stopped by the restart."""
+    return _EXITING
+
+
+def allow_retry_timers() -> None:
+    """An app is starting: retries get their timers again (an earlier app in this process, the tests' lifespans, ended)."""
+    global _EXITING
+    _EXITING = False
+
+
+def unless_shutdown(fn):
+    """Wrap a retry timer's callback so it runs only while no shutdown has begun since this call (the moment the retry is
+    planned). Fired later, it returns False without calling ``fn``: nothing is queued and no fetch starts on a process that is
+    going down. The entry keeps its failed state in memory; the next start shows it stopped by the restart, as for any retry the
+    exit cut short."""
+    seen = _SHUTDOWNS
+
+    def _run(*args):
+        if seen != _SHUTDOWNS:
+            return False
+        return fn(*args)
+
+    return _run
+
+
 def download_failure_label(exc: BaseException) -> str:
     """The reason kept on a failed entry: the class name, and the HTTP status when there is one (never a URL or a body)."""
     code = http_status_of(exc)
