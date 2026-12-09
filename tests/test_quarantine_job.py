@@ -749,3 +749,122 @@ def test_a_pool_timeout_is_marked_so_the_release_run_can_resume_it(tmp_path):
     st = mgr.status()
     assert st["state"] == "error" and st["pool_timeout"] is True
     assert "QueuePool" not in (st["error"] or ""), "the words of a driver error are not kept"
+
+
+# -- Row 865: a worker thread that cannot start ------------------------------------------ #
+def _no_new_thread(monkeypatch):
+    """The job module's own ``threading`` name, and nothing wider: every other thread in the process starts as usual."""
+    import threading
+    import types
+
+    from src.analytics import quarantine_job
+
+    class _ThreadThatCannotStart(threading.Thread):
+        """What the interpreter answers when the process is out of threads: ``start()`` raises and nothing runs."""
+
+        def start(self):
+            raise RuntimeError("can't start new thread")
+
+    monkeypatch.setattr(
+        quarantine_job, "threading", types.SimpleNamespace(Thread=_ThreadThatCannotStart, RLock=threading.RLock, Event=threading.Event)
+    )
+
+
+def test_a_worker_that_cannot_start_leaves_no_running_job_behind(tmp_path, monkeypatch):
+    """Row 865: ``start()`` set the state to "running", saved it, and then started the worker. When the thread could not start, the
+    failure reached the caller but the job went on saying "running" with nothing running, and the state file said so too. The start is
+    taken back: the job is what it was before (here: never started, no state file, the default mode), and the next start runs."""
+    import pytest
+
+    Session = _env(tmp_path)
+    _seed(Session)
+    state_path = tmp_path / "q.json"
+    mgr = QuarantineJobManager(state_path=state_path)
+    kept = mgr._before_start()
+    with monkeypatch.context() as m:
+        _no_new_thread(m)
+        with pytest.raises(RuntimeError, match="can't start new thread"):
+            mgr.start(
+                _session_factory=Session, write=True, index_page_tiers={1}, include_prose_gate=False, include_stubs=True,
+                include_host_mismatch=True,
+            )
+    st = mgr.status()
+    assert st["state"] == "idle" and st["running"] is False, ("the job says it is running and no worker exists", st)
+    assert not state_path.exists(), "the state file records a run that never began"
+    assert mgr._before_start() == kept, "a field start() writes stayed changed"
+    assert not mgr._stop.is_set()
+    mgr.start(_session_factory=Session)
+    _join(mgr)
+    st = mgr.status()
+    assert st["state"] == "done" and st["tally"]["quarantined"] == 3, st
+
+
+def test_a_resume_whose_worker_cannot_start_keeps_the_paused_run(tmp_path, monkeypatch):
+    """Row 865, the costly half: a paused run whose resume could not start its worker was left "running". Pause and cancel then reached
+    no worker, ``resume()`` refused it ("Nothing paused to resume") and a new start began again at article 0. The run stays paused with
+    its cursor, its counts, its mode and its state file, and it still resumes from the cursor."""
+    import json
+
+    import pytest
+
+    Session = _env(tmp_path)
+    _seed(Session)
+    with Session() as s:
+        ids = [i for (i,) in s.query(Article.id).order_by(Article.id)]
+    state_path = tmp_path / "q.json"
+    state_path.write_text(json.dumps({
+        "cursor": ids[1], "total": 4, "done": 2, "tally": {"scanned": 2, "quarantined": 1, "reason:url_homepage": 1},
+        "state": "paused", "write": False, "samples": {"url_homepage": [ids[1]]}, "include_prose_gate": True,
+        "include_stubs": True, "include_host_mismatch": False, "index_page_tiers": [],
+    }), encoding="utf-8")
+    before = json.loads(state_path.read_text(encoding="utf-8"))
+    mgr = QuarantineJobManager(state_path=state_path)
+    mgr._session_factory = Session
+    mgr.pause()  # a paused run's stop flag is set; a failed resume must leave it so
+    kept = mgr._before_start()
+    with monkeypatch.context() as m:
+        _no_new_thread(m)
+        with pytest.raises(RuntimeError, match="can't start new thread"):
+            mgr.resume()
+        with pytest.raises(RuntimeError, match="can't start new thread"):
+            mgr.start(_session_factory=Session, write=True, include_prose_gate=False)  # a new run from article 0, in another mode
+    st = mgr.status()
+    assert st["state"] == "paused" and st["running"] is False, st
+    assert (st["articles_done"], st["articles_total"], st["tally"]) == (2, 4, before["tally"]), st
+    assert mgr._cursor == ids[1] and mgr._write is False and mgr._include_stubs is True and mgr._include_prose_gate is True
+    assert mgr.sample_ids() == {"url_homepage": [ids[1]]}
+    assert mgr._before_start() == kept, "a field start() writes stayed changed"
+    assert mgr._stop.is_set(), "the stop flag of the paused run was left cleared"
+    assert json.loads(state_path.read_text(encoding="utf-8")) == before, "the state file no longer describes the paused run"
+    # It still resumes from the cursor: the two articles after it are scanned, the two before it are not scanned again.
+    assert mgr.resume()["state"] == "running"
+    _join(mgr)
+    st = mgr.status()
+    assert st["state"] == "done" and st["articles_done"] == 4 and st["tally"]["scanned"] == 4 and st["tally"]["quarantined"] == 3, st
+
+
+def test_everything_start_writes_is_put_back_when_the_worker_cannot_start():
+    """Row 865: the snapshot names its fields one by one, so a field ``start()`` begins to write later could be left out of it and stay
+    changed after a failed start. Read from the parser: what ``start()`` assigns on the manager, what ``_before_start`` keeps and what
+    ``_put_back`` writes are the same set, and the last two are in the same order."""
+    import ast
+    from pathlib import Path
+
+    from tests.js_source_helper import python_function_source
+
+    src = (Path(__file__).resolve().parent.parent / "src" / "analytics" / "quarantine_job.py").read_text(encoding="utf-8")
+
+    def fields(name, ctx):
+        tree = ast.parse(python_function_source(src, name))
+        found = [
+            (n.lineno, n.col_offset, n.attr)
+            for n in ast.walk(tree)
+            if isinstance(n, ast.Attribute) and isinstance(n.ctx, ctx) and isinstance(n.value, ast.Name) and n.value.id == "self"
+        ]
+        return [attr for _, _, attr in sorted(found)]
+
+    written = set(fields("start", ast.Store))
+    kept, put_back = fields("_before_start", ast.Load), fields("_put_back", ast.Store)
+    assert len(written) >= 19 and "_state" in written and "_thread" in written, written
+    assert set(kept) == written, ("start() writes a field the snapshot does not keep, or the reverse", written ^ set(kept))
+    assert put_back == kept, "what is put back is not what was kept, field for field"

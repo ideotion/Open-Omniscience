@@ -536,6 +536,22 @@ class QuarantineJobManager:
         except Exception:  # noqa: BLE001 - a count hiccup must never stop the job
             return 0
 
+    def _before_start(self) -> tuple:
+        """Everything ``start()`` writes on the manager, as it is now: put back as one by ``_put_back`` when the worker cannot be started
+        (row 865). Each field is written out, here and there; a test compares both with what ``start()`` assigns."""
+        return (
+            self._thread, self._cancelled, self._state, self._cursor, self._done, self._done_at_start, self._total, self._tally,
+            self._samples, self._write, self._index_page_tiers, self._include_prose_gate, self._include_stubs,
+            self._include_host_mismatch, self._error, self._pool_timeout, self._started_at, self._session_factory, self._work_fn,
+        )
+
+    def _put_back(self, saved: tuple) -> None:
+        (
+            self._thread, self._cancelled, self._state, self._cursor, self._done, self._done_at_start, self._total, self._tally,
+            self._samples, self._write, self._index_page_tiers, self._include_prose_gate, self._include_stubs,
+            self._include_host_mismatch, self._error, self._pool_timeout, self._started_at, self._session_factory, self._work_fn,
+        ) = saved
+
     def start(
         self, *, _session_factory=None, _work_fn=None, _cursor: int = 0, _total: int = 0,
         _done: int = 0, write: bool = False,
@@ -558,6 +574,10 @@ class QuarantineJobManager:
         with self._lock:
             if self._alive():
                 raise RuntimeError("A quarantine job is already running.")
+            # Row 865: what the job is now, to put back if the worker cannot be started (see the end of this block).
+            before = self._before_start()
+            was_stopped = self._stop.is_set()
+            had_file = self._state_path().is_file()
             self._stop.clear()
             self._cancelled = False
             self._state = "running"
@@ -586,8 +606,22 @@ class QuarantineJobManager:
             if not self._total:
                 self._total = self._count_articles(_session_factory)
             self._save()
-            self._thread = threading.Thread(target=self._run, daemon=True, name="quarantine-job")
-            self._thread.start()
+            try:
+                self._thread = threading.Thread(target=self._run, daemon=True, name="quarantine-job")
+                self._thread.start()
+            except Exception:  # not BaseException: an interrupt can land after the worker exists, and that run must stay "running"
+                # Row 865: no worker runs (the interpreter answers "can't start new thread" when the process is out of them), so the job
+                # must not say "running", in memory or in the state file. Left that way, pause and cancel reached no worker, resume()
+                # refused it ("Nothing paused") and a new start began again at article 0. Everything is put back, the file included,
+                # and the failure goes to the caller as it did.
+                self._put_back(before)
+                if was_stopped:
+                    self._stop.set()
+                if had_file:
+                    self._save()  # the file describes the run that was there: written again from the fields just put back
+                else:
+                    self._clear_state()
+                raise
             return self.status()
 
     def _run(self) -> None:
