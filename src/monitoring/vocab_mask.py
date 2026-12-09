@@ -564,6 +564,10 @@ def _phrase_spans(s: str, deny: frozenset[str] = frozenset()) -> list[tuple[int,
     The positions are positions in ``s`` (:func:`_lowered`)."""
     low = _lowered(s)
     taken: list[tuple[int, int]] = []
+    # Row 853: which positions a taken phrase covers. A phrase is never empty and the taken ones never overlap, so "overlaps a
+    # taken one" is "one of its positions is covered": one look at its own length, where the scan of every taken span made a
+    # field of one repeated phrase ("Errno " 1,300 times) cost the square of their number.
+    covered = bytearray(len(low))
     for phrase in sorted(FIXED_PHRASES, key=len, reverse=True):
         p = phrase.lower()
         if deny and any(w in deny for w in re.findall(r"\w+", p.casefold())):
@@ -573,8 +577,9 @@ def _phrase_spans(s: str, deny: frozenset[str] = frozenset()) -> list[tuple[int,
             end = start + len(p)
             before_ok = start == 0 or not low[start - 1].isalnum()
             after_ok = end == len(low) or not low[end].isalnum()
-            if before_ok and after_ok and all(end <= a or start >= b for a, b in taken):
+            if before_ok and after_ok and covered.find(1, start, end) == -1:
                 taken.append((start, end))
+                covered[start:end] = b"\x01" * (end - start)
             start = low.find(p, start + 1)
     return sorted(taken)
 
@@ -584,10 +589,12 @@ def _secret_start(s: str, sql: bool, deny: frozenset[str] = frozenset()) -> int 
     inside a fixed phrase (``FOREIGN KEY constraint failed``)."""
     if sql:
         return None
-    phrases = _phrase_spans(s, deny)
+    in_phrase = bytearray(len(s))  # row 853: one look per word, not a scan of every phrase span for every word
+    for a, b in _phrase_spans(s, deny):
+        in_phrase[a:b] = b"\x01" * (b - a)
     low_s = _lowered(s)  # the same length as ``s``: a position found in it is a position in ``s``
     for m in _WORD_CHARS.finditer(s):
-        if any(a <= m.start() < b for a, b in phrases):
+        if in_phrase[m.start()]:
             continue
         tok = m.group(0)
         low = tok.lower()

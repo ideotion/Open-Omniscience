@@ -444,22 +444,56 @@ def test_a_statement_keeps_its_words_and_loses_its_values():
     assert got == "INSERT INTO articles VALUES(<x>, <x>) WHERE key = <x>"
 
 
+def _steps(fn) -> int:
+    """How many Python-level calls ``fn()`` makes on this thread (function calls, generator steps, builtin and method calls),
+    counted by the interpreter's profile hook. Row 853: the measure of the mask's WORK. It is the same number on a slow
+    runner and on a fast one, which the wall clock this test used to read was not (0.55 s against 0.5 s on a busy macOS job).
+    Not counted: what one call does inside C (a regular expression's own scan); the mask's patterns are linear by their shape
+    (the module docstring), and what cost the time here was Python-level scans, which this counts."""
+    import sys
+
+    n = [0]
+
+    def hook(_frame, event, _arg):
+        if event in ("call", "c_call"):
+            n[0] += 1
+
+    before = sys.getprofile()
+    sys.setprofile(hook)
+    try:
+        fn()
+    finally:
+        sys.setprofile(before)
+    return n[0]
+
+
+#: Row 853: calls per character the mask reads (it reads four times the field's limit). Measured 2026-12-09: the costliest
+#: linear input ("a " repeated) takes 14 per character; "Errno " repeated took 454 before the fix (two scans of every phrase
+#: span, per phrase and per word) and takes 9 after it.
+_STEPS_PER_CHAR = 40
+
+
 @pytest.mark.parametrize(
     "text",
     ["a" * 20000, "a" * 20000 + "/", "'" * 100000, "@" * 100000, "a " * 20000, "\x00" * 100000,
-     ("x" * 50 + " ") * 2000, "passphrase " * 9000, "'a" * 50000, "\"" * 100000, "Errno " * 20000],
+     ("x" * 50 + " ") * 2000, "passphrase " * 9000, "'a" * 50000, "\"" * 100000, "Errno " * 20000,
+     "errno," * 20000, "timed out " * 10000, "Errno 'x' " * 10000, "key Errno " * 10000, "interrupted\n" * 10000,
+     "FOREIGN KEY constraint failed " * 4000, "Errno key = ? " * 8000, "o.key Errno " * 8000],
 )
 def test_long_and_hostile_inputs_finish_fast(text):
-    import time
-
+    """The mask's work is bounded by the length it reads, and grows in step with it: a count of calls, never a wall clock."""
     from src.monitoring.vocab_mask import thread_names, vocabulary
 
     vocabulary()
     thread_names()
-    t = time.perf_counter()
-    got = masked(text)
-    assert time.perf_counter() - t < 0.5
-    assert len(got) <= 2000
+    masked("warm")  # everything the mask builds on first use (the started names too) is built before the count, whatever ran earlier
+    got: list[str] = []
+    small = _steps(lambda: got.append(masked(text, limit=2000)))
+    assert len(got[0]) <= 2000
+    assert small <= _STEPS_PER_CHAR * 4 * 2000, f"{small} calls for a field cut to {4 * 2000} characters"
+    # Four times the text read: linear work is four times the calls, quadratic work sixteen times.
+    large = _steps(lambda: masked(text, limit=8000))
+    assert large <= 6 * max(small, 1000), f"{small} calls at limit 2000, {large} at limit 8000"
 
 
 def test_the_vocabulary_is_the_apps_words_not_the_worlds():
