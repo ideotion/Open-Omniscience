@@ -54,7 +54,7 @@ import logging
 import threading
 import time
 from collections.abc import Callable, Iterator
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from src.ingest import kill_switch_active, kill_switch_engaged_since, kill_switch_epoch
@@ -414,6 +414,10 @@ class WikiEventStream:
         self.rewinds_applied = 0
         self.rewind_first_ms: int | None = None
         self._awaiting_first = False
+        #: Row 842: called with the change (as ``on_change`` would have got it) when handling a change this run keeps RAISED.
+        #: The fault still ends the connection, and the next one resumes AFTER that event by ``Last-Event-ID``: without this
+        #: call nothing recorded that the change was never stored. It asks for nothing. Set by the lane's runner.
+        self.on_unhandled: Callable[[StreamChange], None] | None = None
 
     # -- the loop ----------------------------------------------------------- #
     def run(
@@ -647,17 +651,35 @@ class WikiEventStream:
             if self._awaiting_first and change.timestamp_ms is not None:
                 self._awaiting_first = False
                 self.rewind_first_ms = change.timestamp_ms
-            if on_position is not None:
-                # EVERY decoded event, before the edition and namespace filters. The
-                # lane's cursor has to be able to move past what we chose not to keep;
-                # see ``src/wiki/lane.py``'s ``read_changes`` for the measured reason.
-                on_position(self._dbnames.get(change.wiki), self.parser.last_event_id)
-            kept = self._accept(change, event.last_event_id)
-            if kept is not None:
-                on_change(kept)
+            try:
+                if on_position is not None:
+                    # EVERY decoded event, before the edition and namespace filters. The
+                    # lane's cursor has to be able to move past what we chose not to keep;
+                    # see ``src/wiki/lane.py``'s ``read_changes`` for the measured reason.
+                    on_position(self._dbnames.get(change.wiki), self.parser.last_event_id)
+                kept = self._accept(change, event.last_event_id)
+                if kept is not None:
+                    on_change(kept)
+            except Exception:
+                # Row 842: the parser's position is already past this event, so the reconnect skips it. Said before the fault
+                # goes on its way (a transport fault to ``_run``, as before).
+                self._note_unhandled(change, event.last_event_id)
+                raise
             if ending:
                 break
         _ = last_seen
+
+    def _note_unhandled(self, change: StreamChange, event_id: str | None) -> None:
+        """Row 842: tell ``on_unhandled`` about a change this run keeps (its edition, namespace 0, not a redirect) whose
+        handling raised. A change the filters would have left out loses nothing and is not told. Never raises."""
+        hook = self.on_unhandled
+        code = self._dbnames.get(change.wiki)
+        if hook is None or code is None or change.namespace != ARTICLE_NAMESPACE or change.is_redirect:
+            return
+        try:
+            hook(replace(change, wiki=code, event_id=event_id))
+        except Exception as exc:  # noqa: BLE001 - the fault being reported is the one that matters
+            log_failure(_LOG, "could not note a Wikipedia change that was not handled", exc, level=logging.WARNING)
 
     def _events(self, response: Any) -> Iterator[SseEvent]:
         """Decoded events from one response, through the hand-rolled parser."""

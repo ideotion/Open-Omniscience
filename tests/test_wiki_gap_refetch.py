@@ -926,11 +926,17 @@ def test_a_replayed_event_that_breaks_the_reader_is_skipped_on_reconnect_not_rew
         if change.rc_id == 900_005:
             raise RuntimeError("cannot handle this one")
 
+    told: list = []
+    stream.on_unhandled = told.append
     stream.run(poisoned, max_connections=2)
     assert "since" in service.requests[0]["params"]
     again = service.requests[1]
     assert "since" not in again["params"] and '"offset":1005' in again["headers"].get("Last-Event-ID", "")
     assert stream.rewinds_requested == 1 and stream.counters.transport_errors == 1
+    [skipped] = told
+    assert (skipped.wiki, skipped.rc_id, skipped.timestamp_ms, skipped.event_id) == (
+        EDITION, 900_005, _ts(5) * 1000, '[{"partition":0,"offset":1005}]'
+    ), "row 842: and the skipped change is said"
 
 
 def test_the_wait_survives_a_restart(lane):
@@ -989,3 +995,318 @@ def test_a_failing_edition_does_not_hold_back_or_drag_back_a_healthy_one(lane):
     with lane_session("wiki") as s:
         planner.tick(s, may_reread=True)
     assert stream.since[-1] == int((newer - timedelta(seconds=60)).timestamp() * 1000)
+
+
+# --------------------------------------------------------------------------- #
+# Row 842: a change whose handling raised is skipped by the reconnect (above). It is recorded as missed; nothing asks for it.
+# --------------------------------------------------------------------------- #
+def _failing_offer(runner, numbers: set[int], *, times: int | None = None):
+    """The adapter's ``offer`` raises for the changes ``numbers`` (``times`` times in all; ``None``: every time)."""
+    real = runner._adapter.offer
+    left = {"n": times}
+
+    def offer(change, replay=0):
+        if change.rc_id is not None and change.rc_id - 900_000 in numbers and left["n"] != 0:
+            if left["n"] is not None:
+                left["n"] -= 1
+            raise RuntimeError("cannot handle this one")
+        return real(change, replay)
+
+    runner._adapter.offer = offer
+
+
+def _unhandled_runner():
+    """Events 1-5; handling 3 raises once; the reconnect resumes after 3 by position."""
+    service = _FakeEventStreams(5, plan=[[1, 2, 3, 4, 5], [4, 5]])
+    runner = _runner(service, buffer_max=50)
+    _failing_offer(runner, {3}, times=1)
+    _read(runner, 2)
+    assert "Last-Event-ID" in service.requests[1]["headers"] and runner._stream.counters.transport_errors == 1
+    return runner, service
+
+
+def test_a_change_whose_handling_fails_is_recorded_as_missed_and_never_asked_for(lane, connected):
+    runner, service = _unhandled_runner()
+    clock = _Clock(datetime.now(UTC))
+    runner._refetch._now = clock
+    runner.drain()
+    assert _change_count() == (4, 4), "3 was never stored"
+    for _hour in range(48):
+        runner.drain()
+        clock.at += timedelta(hours=1)
+    assert [(g[1], g[2], g[3], g[4]) for g in _gaps()] == [("unhandled", _ts(3), _ts(3), False)], "one dated row, open, once"
+    assert runner._stream.rewinds_requested == 0 and len(service.requests) == 2, "no request is ever made for it"
+    assert _buf(runner).unhandled_total == 1
+
+
+def test_an_unhandled_change_whose_drain_does_not_commit_is_recorded_at_the_next_one(lane):
+    runner, _service_ = _unhandled_runner()
+    real_session = runner._lane_session
+
+    @contextlib.contextmanager
+    def commit_fails():
+        with lane_session("wiki") as s:
+            yield s
+            s.flush()
+            raise OSError("disk full at commit")
+
+    runner._lane_session = commit_fails
+    with pytest.raises(OSError):
+        runner.drain()
+    assert _gaps() == [], "the row rolled back with its drain"
+    runner._lane_session = real_session
+    runner.drain()
+    runner.drain()
+    assert [(g[1], g[2], g[3], g[4]) for g in _gaps()] == [("unhandled", _ts(3), _ts(3), False)], "written once, not twice"
+
+
+def test_an_unhandled_change_that_could_not_be_recorded_is_kept_for_the_next_drain(lane, monkeypatch):
+    from src.wiki import gap_refetch
+
+    runner, _service_ = _unhandled_runner()
+    real = gap_refetch._record_one
+    calls = {"n": 0}
+
+    def unreadable_once(*args):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise OSError("the gaps could not be read")
+        return real(*args)
+
+    monkeypatch.setattr(gap_refetch, "_record_one", unreadable_once)
+    runner.drain()  # the drain itself commits; only the recording failed
+    assert _gaps() == [] and _change_count() == (4, 4)
+    runner.drain()
+    assert [(g[1], g[2], g[4]) for g in _gaps()] == [("unhandled", _ts(3), False)]
+
+
+def test_a_change_the_lane_already_holds_is_not_recorded_as_missed(lane):
+    """A second delivery (a replay) of a stored change whose handling raises: nothing was lost, nothing is written."""
+    runner = _runner(_FakeEventStreams(5, plan=[[1, 2, 3, 4, 5]]), buffer_max=50)
+    seen = _collect(runner)
+    _offer_all(runner, seen[:4])
+    runner.drain()
+    runner._note_unhandled(seen[2])  # 3 is stored
+    runner._note_unhandled(seen[4])  # 5 is not
+    runner.drain()
+    assert [(g[1], g[2]) for g in _gaps()] == [("unhandled", _ts(5))]
+
+
+def test_unhandled_changes_cost_eight_rows_a_day_whatever_their_number(lane):
+    from src.wiki.gap_refetch import UNHANDLED_GAPS_PER_DAY, record_unhandled
+
+    assert UNHANDLED_GAPS_PER_DAY == 8
+    clock = _Clock(datetime.now(UTC))
+    adapter = WikiStreamAdapter(client=FixtureWikiClient(), editions=(EDITION,), buffer_max=50)
+    base = datetime.now(UTC) - timedelta(hours=6)
+
+    def fail(minute: int) -> None:
+        adapter.note_unhandled(_kept_at(EDITION, base + timedelta(minutes=minute), 1000 + minute))
+        with lane_session("wiki") as s:
+            record_unhandled(s, adapter, now=clock)
+        adapter.commit_saved()
+
+    for minute in range(10, 110, 10):  # ten changes, ten minutes apart
+        fail(minute)
+    fail(5)  # and one that lies BEFORE them all
+    rows = [(g[1], g[2] - _sec(base), g[3] - _sec(base), g[4]) for g in _gaps()]
+    assert rows == [("unhandled", 5 * 60, 100 * 60, False)] + [("unhandled", m * 60, m * 60, False) for m in range(10, 80, 10)], (
+        "seven rows of their own instant; the eighth widened to hold every later one: no ninth row"
+    )
+    fail(50)
+    assert len(_gaps()) == 8, "covered: nothing written"
+    clock.at += timedelta(hours=24, minutes=1)
+    fail(200)
+    assert len(_gaps()) == 9, "a day later a change gets a row of its own again"
+    assert all(g[1] == "unhandled" for g in _gaps()), "never a row the re-read would ask for"
+
+
+def test_a_stretch_row_828_gave_up_takes_no_slot_and_is_never_widened(lane):
+    """The cap and the widening concern ``unhandled`` rows alone."""
+    from src.wiki.gap_refetch import GAVE_UP_REASON, UNHANDLED_GAPS_PER_DAY, record_unhandled
+
+    clock = _Clock(datetime.now(UTC))
+    adapter = WikiStreamAdapter(client=FixtureWikiClient(), editions=(EDITION,), buffer_max=50)
+    base = datetime.now(UTC) - timedelta(hours=6)
+    with lane_session("wiki") as s:  # an overflow stretch given up today, the NEWEST row when the cap is reached below
+        s.add(VersionedGap(feed=FEED, reason=GAVE_UP_REASON, detected_at=clock.at, from_time=base - timedelta(hours=2),
+                           to_time=base - timedelta(hours=1)))
+    for minute in range(10, 10 * (UNHANDLED_GAPS_PER_DAY + 3), 10):
+        adapter.note_unhandled(_kept_at(EDITION, base + timedelta(minutes=minute), 1000 + minute))
+        with lane_session("wiki") as s:
+            record_unhandled(s, adapter, now=clock)
+        adapter.commit_saved()
+    rows = [(g[1], g[2] - _sec(base), g[3] - _sec(base)) for g in _gaps()]
+    assert rows[0] == ("gave-up", -7200, -3600), "row 828's row keeps its dates"
+    assert [r[0] for r in rows[1:]] == ["unhandled"] * UNHANDLED_GAPS_PER_DAY, "and took none of the eight"
+    assert rows[-1] == ("unhandled", 80 * 60, 100 * 60), "the newest unhandled row was the one widened"
+
+
+def test_every_reader_counts_an_unhandled_row_as_it_counts_a_given_up_one(lane, connected):
+    """The readers of gap rows name no reason: the Living sources figure and the contiguity check count rows that are not
+    closed, the coverage report and the gap history group by the reason they find. And the planner asks for neither."""
+    from src.versioned.feed import _has_open_gap, open_gaps
+    from src.versioned.models import VersionedCursor
+    from src.wiki.counters import gap_history
+    from src.wiki.coverage import _gaps as coverage_gaps
+
+    def read(reason):
+        with lane_session("wiki") as s:
+            for g in s.execute(select(VersionedGap)).scalars():
+                s.delete(g)
+        with lane_session("wiki") as s:
+            s.add(VersionedGap(feed=FEED, reason=reason, from_time=datetime.now(UTC) - timedelta(hours=2),
+                               to_time=datetime.now(UTC) - timedelta(hours=2)))
+        with lane_session("wiki") as s:
+            block = coverage_gaps(s)[EDITION]
+            history = gap_history(s, window_days=7, now=datetime.now(UTC))
+            return (
+                _has_open_gap(s, FEED), len(open_gaps(s, FEED)), block["total"], block["by_reason"] == {reason: 1},
+                history["by_reason"] == {reason: 1},
+            )
+
+    assert read("unhandled") == read("gave-up") == (True, 1, 1, True, True)
+
+    # "Complete through" stops at the first unhandled change, as after any gap; and nothing is asked for.
+    with lane_session("wiki") as s:
+        for g in s.execute(select(VersionedGap)).scalars():
+            s.delete(g)
+    runner, _service_ = _unhandled_runner()
+    runner.drain()
+    with lane_session("wiki") as s:
+        before = s.execute(select(VersionedCursor.contiguous_through).where(VersionedCursor.feed == FEED)).scalar_one()
+    for c in [_kept_at(EDITION, datetime.now(UTC), 40 + i) for i in range(3)]:
+        runner._offer(c)
+    runner.drain()
+    with lane_session("wiki") as s:
+        after = s.execute(select(VersionedCursor.contiguous_through).where(VersionedCursor.feed == FEED)).scalar_one()
+    assert before is not None and after == before and runner._stream.rewinds_requested == 0
+
+
+def test_a_fault_inside_a_re_read_keeps_its_gap_from_reading_as_filled(lane):
+    """An overflow gap being read again (row 828), and handling one change inside it raises: the replay is broken there, so a
+    later saved batch does not close the gap; the change is covered by that open gap and gets no row of its own."""
+    start = datetime.now(UTC) - timedelta(hours=3)
+    planner, adapter, stream = _planner()
+    gap_id = _gap(FEED, start)
+    with lane_session("wiki") as s:
+        planner.tick(s, may_reread=True)
+    stream.apply(int(start.timestamp() * 1000) - 60_000)
+    adapter.note_unhandled(_kept_at(EDITION, start + timedelta(minutes=5), 5), planner.replay_of_push())
+    _replay_batch(adapter.buffers[EDITION], 1, start + timedelta(minutes=11), saved=True)  # after the gap's end
+    with lane_session("wiki") as s:
+        assert planner.record_unhandled(s) == 0
+        planner.tick(s, may_reread=True)
+    with lane_session("wiki") as s:
+        g = s.get(VersionedGap, gap_id)
+        assert g is not None and g.closed_at is None and g.reason == "budget", "not filled: a change inside it was not stored"
+    assert len(_gaps()) == 1 and _asks(gap_id)[0] == 1 and planner.status()["filled"] == 0
+
+
+# --------------------------------------------------------------------------- #
+# Row 842, over time: the real stream, runner and planner over a fake service for two simulated hours of a handling fault.
+# One change of the watched edition a second (change n at ``_ts(n)``), each after another wiki's; a drain every 30 s.
+# --------------------------------------------------------------------------- #
+SIM_START = 1000
+SIM_HOURS = 2
+
+
+class _Sim:
+    def __init__(self) -> None:
+        self.t = float(SIM_START)  # simulated seconds; change n exists once t >= n
+        self.end = SIM_START + SIM_HOURS * 3600
+        self.next_drain = self.t + runner_mod.DRAIN_INTERVAL_S
+        self.runner: WikiLaneRunner | None = None
+        self.requests: list[str] = []
+
+    def now(self) -> datetime:
+        return datetime.fromtimestamp(T0 + self.t, tz=UTC)
+
+    def advance(self, seconds: float) -> None:
+        self.t += seconds
+        while self.t >= self.next_drain:
+            self.next_drain += runner_mod.DRAIN_INTERVAL_S
+            assert self.runner is not None
+            self.runner.drain()
+
+    def get(self, url, headers=None, stream=False, timeout=None, params=None, **_kw):
+        since = (params or {}).get("since")
+        position = (headers or {}).get("Last-Event-ID")
+        self.requests.append("since" if since else "position")
+        if since:
+            first = 2 * max(1, _since_s(since) - T0)
+        else:
+            first = json.loads(position)[0]["offset"] % 1_000_000 + 1 if position else 2 * int(self.t)
+        conn = len(self.requests)
+
+        def lines():
+            i = first
+            while self.t < self.end:
+                n = i // 2
+                if n > self.t:  # at the head: the connection waits for the next change
+                    self.advance(1.0)
+                    continue
+                data = _payload(n)
+                if i % 2 == 0:
+                    data["wiki"] = "zzwiki"
+                yield f'id: [{{"partition":0,"offset":{conn * 1_000_000 + i}}}]'
+                yield f"data: {json.dumps(data)}"
+                yield ""
+                i += 1
+
+        return _Response(_Lazy(lines))
+
+
+class _Lazy:
+    def __init__(self, make) -> None:
+        self._make = make
+
+    def __iter__(self):
+        return self._make()
+
+
+def _simulate(fails):
+    sim = _Sim()
+    adapter = WikiStreamAdapter(client=_CountingClient(), editions=(EDITION,), buffer_max=100_000)
+    stream = WikiEventStream(session=sim, editions=(EDITION,), sleep=sim.advance)
+    runner = WikiLaneRunner(
+        adapter=adapter, stream=stream, lane_session=lambda: lane_session("wiki"), state_of=lambda: "running",
+        hot_sets=lambda: {EDITION: HotSet(EDITION, corpus_mention_titles=set())},
+        budget=lambda: budget_state(total_gb=20, disk_bytes=0, editions=1), sleep=lambda _s: None,
+    )
+    sim.runner = runner
+    runner._refetch._now = sim.now
+    real = adapter.offer
+
+    def offer(change, replay=0):
+        if fails(change.rc_id - 900_000):
+            raise RuntimeError("cannot handle this one")
+        return real(change, replay)
+
+    adapter.offer = offer
+    stream.run(runner._offer, should_stop=lambda: sim.t >= sim.end)
+    gaps = _gaps()
+    return {
+        "since": sim.requests.count("since"), "rewinds": stream.rewinds_requested, "connections": len(sim.requests),
+        "unhandled": adapter.buffers[EDITION].unhandled_total, "gaps": len(gaps),
+        "reasons": sorted({(g[1], g[4]) for g in gaps}), "earliest": min((g[2] - T0 for g in gaps), default=None),
+    }
+
+
+@pytest.mark.parametrize(("fails", "connections", "unhandled", "gaps"), [
+    (lambda n: True, 30, 30, 8),
+    (lambda n: n % 20 == 0, 30, 30, 8),
+    (lambda n: n % 60 == 0, 29, 29, 8),
+    (lambda n: n % 300 == 0, 24, 24, 8),
+    (lambda n: n == 1100, 2, 1, 1),
+], ids=["every change", "one in 20", "one in 60", "one in 300", "one change"])
+def test_two_hours_of_a_handling_fault_ask_for_nothing_and_cost_eight_rows_at_most(lane, connected, fails, connections,
+                                                                                    unhandled, gaps):
+    got = _simulate(fails)
+    assert got["since"] == 0 and got["rewinds"] == 0, "no re-read, whatever the fault's rate"
+    assert got["reasons"] == [("unhandled", False)], "recorded as missed: open, never asked for"
+    assert got["gaps"] <= 8
+    assert got["earliest"] >= SIM_START, "no row earlier than the first change read"
+    # The connections are the stream's own reconnects after each fault, by position, under its backoff: the same number as
+    # before row 842. The rows are capped at eight for the day; the newest is widened over the rest.
+    assert (got["connections"], got["unhandled"], got["gaps"]) == (connections, unhandled, gaps)
