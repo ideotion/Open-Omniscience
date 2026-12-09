@@ -562,4 +562,42 @@ test("row 857: several items keep the heading's scale note", () => {
   assert(html.includes("(bars are relative to the largest of the 2 items)") && html.includes(LISTED), html);
 });
 
+// Row 857 (review): a newsletters import or a large-data copy STOPPED or paused part way (row 498) keeps what it wrote
+// and carries its tally; its row read "nothing imported" under its own caveat "only part of it was imported".
+const PART = "Stopped before it finished, so only part of it was imported; import this part again.";
+const stoppedPart = (kind, n) => ({
+  title: "part-way", state: "stopped", elapsed_s: 12, kind, caveat: [PART], incomplete: true,
+  tally: kind === "blobs" ? { restored: n, skipped: 0 } : { stored: n, duplicate: 0, empty: 0, errors: 0 },
+});
+for (const kind of ["newsletters", "blobs"]) {
+  const figure = kind === "blobs" ? "5 files restored" : "5 newsletters stored";
+  for (const [shape, others] of [["alone", []], ["among others", [ok("other", 10, 0)]]]) {
+    test(`row 857: a ${kind} item stopped part way (${shape}) shows what it wrote and its state, never 'nothing imported'`, () => {
+      const run = { state: "stopped", elapsed_s: 20, items_done: others.length, items_total: others.length + 1 };
+      const row = rowOf(render([stoppedPart(kind, 5), ...others], run));
+      assert(row.includes("part-way") && !row.includes("nothing imported"), row);
+      assert(row.includes("Stopped · " + figure), "its state and its own figure: " + row);
+      // With no figure held (stored 0, or a Stop that left no summary) the state word alone, as for a killed one.
+      for (const item of [stoppedPart(kind, 0), { title: "part-way", state: "stopped", error: "interrupted", elapsed_s: 2, kind, tally: {} }]) {
+        const bare = rowOf(render([item, ...others], run));
+        assert(bare.includes(">Stopped<") && !bare.includes("nothing imported"), bare);
+      }
+      // The totals still cover only what completed: the part-way figure is on the row, not in the aggregate.
+      const html = render([stoppedPart(kind, 5), ...others], run);
+      assert(html.includes("the " + others.length + " that completed"), html);
+      assert(!/>\s*5 (imported|new)/.test(html.replace(rowOf(html), "")), "not added to the totals: " + html);
+    });
+  }
+}
+
+test("row 857 (review): a stopped corpus backup keeps 'nothing imported', and a sole item that never ran draws no row", () => {
+  const row = rowOf(render([{ title: "bk", state: "stopped", error: "interrupted", elapsed_s: 2, kind: "corpus", plan: plan(7, 0) }, ok("other", 10, 0)],
+                           { state: "stopped", elapsed_s: 9, items_done: 1, items_total: 2 }));
+  assert(row.includes("nothing imported") && !row.includes("7 articles imported"), row);
+  for (const state of ["queued", "skipped"]) {
+    const html = render([{ title: "never-ran", state, elapsed_s: 0, kind: "corpus", plan: {} }], { state: "stopped", elapsed_s: 1, items_done: 0, items_total: 1 });
+    assert(!html.includes("ux-peritem"), state + ": " + html);
+  }
+});
+
 console.log(`\n${passed} passed`);

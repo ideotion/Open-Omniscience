@@ -798,6 +798,7 @@ test("row 856: a run whose newsletters item may have stored something never says
     nl("stopped", { stored: 1 }),                 // paused or stopped part way (row 498), one already stored
     nl("interrupted"),                            // killed mid-run: no count is held
     nl("error"),                                  // failed mid-run: the chunks before the failure were committed
+    { kind: "newsletters", state: "stopped", error: "interrupted" },   // Stop while a chunk raised: no summary, earlier chunks committed
   ];
   for (const it of may) {
     for (const items of [[bad, it], [it, bad], [{ kind: "legacy", state: "cancelled" }, it, { kind: "blobs", state: "done" }]]) {
@@ -813,7 +814,8 @@ test("row 856: a run whose newsletters item may have stored something never says
   // Known to have stored nothing, or never started: the sentence holds and stays, word for word.
   const none = [
     nl("done", { stored: 0, duplicate: 4 }), nl("done", {}), nl("done"), nl("skipped"), nl("cancelled"), nl("queued"),
-    nl("stopped", { stored: 0 }), nl("done", { stored: "x" }),
+    nl("stopped", { stored: 0 }), nl("done", { stored: "x" }), nl("stopped", {}),
+    { kind: "blobs", state: "stopped", error: "interrupted" },   // a large-data copy stopped with no summary: not the corpus
   ];
   for (const it of none) {
     const got = texts([bad, it]);
