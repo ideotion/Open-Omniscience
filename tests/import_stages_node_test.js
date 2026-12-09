@@ -783,6 +783,58 @@ test("row 837: a run holding an unknown-outcome item never says the corpus is un
   assert(part[0].indexOf("Keep the import files of the backups that did not finish") === 0, "a run with no unknown item is unchanged: " + JSON.stringify(part));
 });
 
+// Row 856: a newsletters item commits as it goes (import_job: a chunk at a time), so a run whose backups all failed can
+// still have written to the corpus. "It is exactly as it was before" is then false (stored > 0) or not known (the item
+// was killed or failed part way and holds no count, row 844).
+test("row 856: a run whose newsletters item may have stored something never says the corpus is as it was before", () => {
+  const NOTHING = "Nothing from this import reached your corpus — it is exactly as it was before.";
+  const FIX = "Keep the import files: once the cause is fixed, import them again.";
+  const KEEP = "Keep the import files to import them again.";
+  const bad = { kind: "corpus", state: "error" };
+  const nl = (state, tally) => ({ kind: "newsletters", state, ...(tally ? { summary: { tally } } : {}) });
+  const texts = (items, state) => mod._uxImStatements({ state: state || "error", items }, RX_CLEAN, t, tf).map((l) => l.text);
+  const may = [
+    nl("done", { stored: 3, duplicate: 1 }),      // it stored three: the sentence would be false
+    nl("stopped", { stored: 1 }),                 // paused or stopped part way (row 498), one already stored
+    nl("interrupted"),                            // killed mid-run: no count is held
+    nl("error"),                                  // failed mid-run: the chunks before the failure were committed
+    { kind: "newsletters", state: "stopped", error: "interrupted" },   // Stop while a chunk raised: no summary, earlier chunks committed
+  ];
+  for (const it of may) {
+    for (const items of [[bad, it], [it, bad], [{ kind: "legacy", state: "cancelled" }, it, { kind: "blobs", state: "done" }]]) {
+      const got = texts(items);
+      assert(got.length === 1 && got[0] === FIX, JSON.stringify(it) + ": " + JSON.stringify(got));
+      assert(mod._uxImStatements({ state: "error", items }, RX_CLEAN, t, tf)[0].ok === false, "advice, not a check mark");
+    }
+    // A stopped run names no cause to fix, as before; and nothing is claimed about the corpus either way.
+    const stopped = texts([{ kind: "corpus", state: "stopped" }, it], "stopped");
+    assert(stopped.length === 1 && stopped[0] === KEEP, JSON.stringify(stopped));
+    assert(!texts([bad, it]).some((x) => /reached your corpus|is in your corpus|can be removed|Analytics/.test(x)), "no claim the other way");
+  }
+  // Known to have stored nothing, or never started: the sentence holds and stays, word for word.
+  const none = [
+    nl("done", { stored: 0, duplicate: 4 }), nl("done", {}), nl("done"), nl("skipped"), nl("cancelled"), nl("queued"),
+    nl("stopped", { stored: 0 }), nl("done", { stored: "x" }), nl("stopped", {}),
+    { kind: "blobs", state: "stopped", error: "interrupted" },   // a large-data copy stopped with no summary: not the corpus
+  ];
+  for (const it of none) {
+    const got = texts([bad, it]);
+    assert(got.length === 2 && got[0] === NOTHING && got[1] === FIX, JSON.stringify(it) + ": " + JSON.stringify(got));
+  }
+  // A large-data copy places files beside the corpus and never writes it: however it ended, the sentence stays.
+  for (const state of ["done", "error", "interrupted", "stopped", "cancelled"]) {
+    const got = texts([bad, { kind: "blobs", state, summary: { restored: 5, tally: { stored: 5 } } }]);
+    assert(got.length === 2 && got[0] === NOTHING, "blobs " + state + ": " + JSON.stringify(got));
+  }
+  // A backup that did land decides the run's words as before, whatever the newsletters did.
+  const part = texts([{ kind: "corpus", state: "done" }, bad, nl("interrupted")]);
+  assert(part[0].indexOf("Keep the import files of the backups that did not finish") === 0 && part.length === 3, JSON.stringify(part));
+  // The stage rows speak of BACKUPS, which stays true: none was imported.
+  resetDom();
+  mod._uxImRenderStages({ state: "error", items: [bad, bad, nl("done", { stored: 3 })], stages: ENDED_STAGES }, RX_CLEAN, t, tf);
+  assert((text("ux-imp-stages").match(/nothing to do — no backup was imported/g) || []).length === 2, text("ux-imp-stages"));
+});
+
 test("walk: a run that saved part of its backups names the ones to import again", () => {
   const st = { state: "error", items: [{ kind: "corpus", state: "done" }, { kind: "corpus", state: "error" }] };
   const out = mod._uxImStatements(st, RX_CLEAN, t, tf);
