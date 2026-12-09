@@ -350,7 +350,25 @@ def _checkpoint_before_swap(
         """Row 833: may the wait go on past ``deadline``? Only in ``until_stop`` and only while another thread holds the gate."""
         return until_stop and (last_seen == "gate busy" or _gate_held_by_another(try_ident[0]) is not None)
 
+    was_held = False
     pause = 1.0
+
+    def _may_go_on(with_pause: bool) -> bool:
+        """Is there time left for this try (``with_pause``: for the pause and the next try)? While another thread holds the gate in
+        ``until_stop``, always. When that holder has just let go, the tries that follow get a FRESH ordinary budget from that
+        moment (``_SWAP_CHECKPOINT_S``) and the pause starts again from one second: the deadline was computed before an
+        unbounded wait, and comparing it after the wait would refuse the first try that meets a pinned log or a busy pool
+        right after the release, discarding the merged work this wait exists to keep (row 833, found under load)."""
+        nonlocal deadline, pause, was_held
+        if _held_by_another_job():
+            was_held = True
+            return True
+        if was_held:
+            was_held = False
+            deadline = max(deadline, _swap_clock() + _SWAP_CHECKPOINT_S)
+            pause = 1.0
+        return _swap_clock() + (pause if with_pause else 0.0) < deadline
+
     while True:
         done = threading.Event()
         answer: dict[str, Any] = {}
@@ -381,7 +399,7 @@ def _checkpoint_before_swap(
         while not done.wait(min(0.25, max(0.0, deadline - _swap_clock())) or 0.25):
             if _stopped():
                 return _because(_CKPT_STOPPED)
-            if _swap_clock() >= deadline and not _held_by_another_job():
+            if not _may_go_on(with_pause=False):
                 return _because(_CKPT_TIMED_OUT)
         live = live_db_path()
         record = answer.get("record")
@@ -400,7 +418,7 @@ def _checkpoint_before_swap(
             str(answer.get("failure")) if record is None
             else "gate busy" if isinstance(record, dict) and "skipped" in record else "log pinned"
         )
-        if _swap_clock() + pause >= deadline and not _held_by_another_job():
+        if not _may_go_on(with_pause=True):
             return _because(_CKPT_BLOCKED)
         resume_at = _swap_clock() + pause
         while _swap_clock() < resume_at:
@@ -458,9 +476,13 @@ def _lease_wait_ends(held: list[str], began: float, named_ends: float, unnamed_e
     ends = named_ends
     try:
         from src.database.corpus_lease import held_by_current_thread, unjudgeable_leases
+        from src.database.writer import write_gate
 
         names = set(held)
-        if names & set(held_by_current_thread()):
+        if names and write_gate.held_by_current_thread():
+            # a lease holder may be queued on the gate this thread holds: the old 180 s, never for ever
+            ends = min(unnamed_ends, began + _SWAP_QUIESCE_S)
+        elif names & set(held_by_current_thread()):
             ends = min(unnamed_ends, began + _SWAP_QUIESCE_S)
         elif names & set(unjudgeable_leases()):
             ends = min(ends, unnamed_ends)
@@ -470,6 +492,47 @@ def _lease_wait_ends(held: list[str], began: float, named_ends: float, unnamed_e
     if short:
         ends = min(ends, began + _SWAP_QUIESCE_S)
     return ends
+
+
+def _swap_bounds(long_swap: bool, began: float) -> tuple[float, float]:
+    """``(named_ends, swap_ends)`` on the ``_swap_clock`` (row 833). For a restore that owns the machine and that a Stop can end:
+    a named holder is waited for until Stop (infinity) unless ``OO_SWAP_PATIENCE_S`` is set, and what names no holder until the
+    bounded patience. For any other: the old 180 s barrier plus 60 s checkpoint, for both."""
+    if not long_swap:
+        ends = began + _SWAP_QUIESCE_S + _SWAP_CHECKPOINT_S
+        return ends, ends
+    named = math.inf if _SWAP_PATIENCE_S is None else began + _SWAP_PATIENCE_S
+    return named, began + _bounded_patience_s()
+
+
+def _wait_for_leases_at_swap(
+    began: float,
+    named_ends: float,
+    unnamed_ends: float,
+    *,
+    short: bool,
+    stop_or_say: Callable[[], bool],
+    abort_point: Callable[[], None],
+    say: Callable[[str], None],
+) -> list[str]:
+    """The swap's lease barrier (row 819, row 833): wait in slices of ``_SWAP_LEASE_SLICE_S`` until no lease is held, the bound for
+    WHAT is held (``_lease_wait_ends``) passes, or a Stop. ``stop_or_say`` is the barrier's ``should_stop`` (it also beats the
+    dialog); ``abort_point`` is the restore's, called after every slice so a Stop raises as a stop at once; ``say`` gets the names
+    held. Returns the names still held (the caller refuses), or [] (go on)."""
+    from src.database.corpus_lease import active_leases, wait_for_quiescence
+
+    still_held = active_leases()
+    lease_ends = _lease_wait_ends(still_held, began, named_ends, unnamed_ends, short=short)
+    while True:  # the guard-clause form (src/utils/interrupts.py)
+        if not still_held or _swap_clock() >= lease_ends:
+            break
+        say(", ".join(still_held))
+        barrier_s = max(0.0, min(_SWAP_LEASE_SLICE_S, lease_ends - _swap_clock()))
+        still_held = wait_for_quiescence(barrier_s, should_stop=stop_or_say)
+        abort_point()
+        lease_ends = _lease_wait_ends(still_held, began, named_ends, unnamed_ends, short=short)
+    abort_point()
+    return still_held
 
 
 class _SwapWaitJournal:
@@ -12497,7 +12560,7 @@ def run_restore(
             # would commit anyway -- ruling item 15 says a pre-swap Stop aborts NOW. The
             # re-check must come BEFORE the still_held refusal, or a user who stopped is
             # told "another job is writing", which is the wrong cause.
-            from src.database.corpus_lease import active_leases, wait_for_quiescence
+            from src.database.corpus_lease import active_leases
 
             # ROW 819. The long patience is only for a restore that OWNS the machine (its window keeps collection and the parked writers
             # off the corpus) and that a Stop can end: the single-file restore route passes no Stop and opens no window, and keeps the
@@ -12511,11 +12574,7 @@ def run_restore(
             # old 180 s (``_lease_wait_ends``), as a gate it holds keeps the old 60 s (``_checkpoint_before_swap``).
             long_swap = should_stop is not None and _owned
             swap_began = _swap_clock()  # a refusal names the time actually waited since here, never the time left
-            if long_swap:
-                named_ends = math.inf if _SWAP_PATIENCE_S is None else swap_began + _SWAP_PATIENCE_S
-                swap_ends = swap_began + _bounded_patience_s()
-            else:
-                named_ends = swap_ends = swap_began + _SWAP_QUIESCE_S + _SWAP_CHECKPOINT_S
+            named_ends, swap_ends = _swap_bounds(long_swap, swap_began)
             # Row 823: the dialog says the swap waits for another job, while it does (``swap_wait``: a heartbeat, so a wait
             # that ends by any path stops being said within seconds). The barrier asks this only while a lease is held. Row 833: with
             # what it waits for, and a line in the run journal every ten minutes (``_SwapWaitJournal``).
@@ -12537,20 +12596,20 @@ def run_restore(
                 journal.tick(waited_on[0])
                 return should_stop is not None and bool(should_stop())
 
+            def _say_leases(names: str) -> None:
+                waited_on[0] = names
+
             first_round = True
             while True:
+                if not first_round and named_ends == math.inf:
+                    # Row 833: a round after a wait without a deadline gets the ordinary budgets again from now, never a bound
+                    # computed before that wait (which would refuse at once what names no holder)
+                    swap_ends = max(swap_ends, _swap_clock() + _SWAP_QUIESCE_S + _SWAP_CHECKPOINT_S)
                 # In slices, so the bound follows WHAT is held (row 833: a named lease, one of this thread, one nobody can judge).
-                still_held = active_leases()
-                lease_ends = _lease_wait_ends(still_held, swap_began, named_ends, swap_ends, short=first_round and not long_swap)
-                while True:  # the guard-clause form (src/utils/interrupts.py): the back-edge stays inside the stage's cleanup
-                    if not still_held or _swap_clock() >= lease_ends:
-                        break
-                    waited_on[0] = ", ".join(still_held)
-                    barrier_s = max(0.0, min(_SWAP_LEASE_SLICE_S, lease_ends - _swap_clock()))
-                    still_held = wait_for_quiescence(barrier_s, should_stop=_stop_or_say_waiting)
-                    _abort_point("swap")
-                    lease_ends = _lease_wait_ends(still_held, swap_began, named_ends, swap_ends, short=first_round and not long_swap)
-                _abort_point("swap")
+                still_held = _wait_for_leases_at_swap(
+                    swap_began, named_ends, swap_ends, short=first_round and not long_swap,
+                    stop_or_say=_stop_or_say_waiting, abort_point=lambda: _abort_point("swap"), say=_say_leases,
+                )
                 if still_held:
                     raise RestoreRefused(_barrier_refusal(still_held, _swap_clock() - swap_began))
                 # Empty the live WAL BEFORE letting go of the engine. Two reasons, and
@@ -12572,7 +12631,7 @@ def run_restore(
                 # round never less than the old 60 s budget); a Stop during that wait reads as a stop (the abort point), never as a
                 # busy writer. Row 833: while another thread holds the gate, until that thread lets go or a Stop (``until_stop``).
                 why: list[str] = []
-                ckpt_wait_s = max(_SWAP_CHECKPOINT_S if first_round else 1.0, swap_ends - _swap_clock())
+                ckpt_wait_s = max(_SWAP_CHECKPOINT_S if first_round or named_ends == math.inf else 1.0, swap_ends - _swap_clock())
                 until_stop = named_ends == math.inf
                 if not _checkpoint_before_swap(ckpt_wait_s, why=why, until_stop=until_stop, should_stop=should_stop, on_busy=_say_waiting):
                     _abort_point("swap")

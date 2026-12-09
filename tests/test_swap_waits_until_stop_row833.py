@@ -173,10 +173,141 @@ def test_a_real_holder_is_waited_for_past_the_bound_and_named(monkeypatch, tmp_p
     assert len(tries) >= 2 and "row819-long-writer" in names
 
 
+def _answers_in_order(monkeypatch, clock: _Clock, plan: list[tuple[float, dict | None, str | None]]) -> list[float]:
+    """``checkpoint_wal`` answering by simulated time: ``plan`` is ``(until_s, record, failure)`` rows, the last one for ever."""
+    import src.scheduler.hygiene as hygiene
+
+    t0 = clock()
+    tries: list[float] = []
+    failure: list[str | None] = [None]
+
+    def checkpoint(force=False):
+        at = clock() - t0
+        tries.append(at)
+        for until, record, fail in plan:
+            if at < until:
+                failure[0] = fail
+                return dict(record) if record is not None else None
+        failure[0] = None
+        return dict(_FOLDED)
+
+    monkeypatch.setattr(hygiene, "checkpoint_wal", checkpoint)
+    monkeypatch.setattr(hygiene, "last_failure", lambda: failure[0])
+    return tries
+
+
+@pytest.mark.parametrize(
+    ("after", "failure"),
+    [(_PINNED, None), (None, "TimeoutError")],
+    ids=["log-pinned-after-release", "pool-busy-after-release"],
+)
+def test_the_try_right_after_the_holder_lets_go_gets_a_fresh_budget(monkeypatch, clock, tmp_path, after, failure):
+    """THE BUG THE LOAD RUN FOUND (12 h gate wait, refused at 44,151 s just after the release): once the holder let go, the next
+    try met a pinned log (or a busy pool) while nobody held the gate, the deadline computed BEFORE the wait had long passed, and it
+    refused at once, discarding the merged work. The tries after a release now get a fresh ordinary budget from that moment."""
+    (tmp_path / "live.db-wal").write_bytes(b"frames" * 100)  # a log with content: a pool that gave no answer has not folded it
+    tries = _answers_in_order(monkeypatch, clock, [(12 * _HOURS, _GATE_BUSY, None), (12 * _HOURS + 20.0, after, failure)])
+    why: list[str] = []
+    assert merge._checkpoint_before_swap(6 * _HOURS, why=why, until_stop=True, should_stop=lambda: False) is True, why
+    assert any(12 * _HOURS <= t < 12 * _HOURS + 20.0 for t in tries), "anti-vacuity: a try met the post-release answer"
+
+
+def test_after_a_release_a_log_that_stays_pinned_is_still_refused_within_the_fresh_budget(monkeypatch, clock):
+    _answers_in_order(monkeypatch, clock, [(12 * _HOURS, _GATE_BUSY, None), (1000 * _HOURS, _PINNED, None)])
+    why: list[str] = []
+    assert merge._checkpoint_before_swap(6 * _HOURS, why=why, until_stop=True, should_stop=lambda: False) is False
+    assert why == [merge._CKPT_BLOCKED]
+    assert clock() - 1000.0 <= 12 * _HOURS + 2 * merge._SWAP_CHECKPOINT_S + merge._SWAP_RETRY_PAUSE_MAX_S
+
+
+def test_the_bounds_of_the_swap(monkeypatch):
+    """In-process: a named holder is waited for without a deadline (killing a cap at six hours); the operator's bound and the
+    short path as before."""
+    monkeypatch.setattr(merge, "_SWAP_PATIENCE_S", None)
+    assert merge._swap_bounds(True, 100.0) == (float("inf"), 100.0 + 6 * _HOURS)
+    assert merge._swap_bounds(False, 100.0) == (100.0 + 240.0, 100.0 + 240.0)
+    monkeypatch.setattr(merge, "_SWAP_PATIENCE_S", 1800.0)
+    assert merge._swap_bounds(True, 100.0) == (1900.0, 1900.0)
+
+
+class _Leases:
+    """``active_leases`` / ``wait_for_quiescence`` on the simulated clock: ``held`` until ``free_at`` (simulated seconds)."""
+
+    def __init__(self, clock: _Clock, names: list[str], free_at: float) -> None:
+        self.clock, self.names, self.free_at, self.t0 = clock, names, free_at, clock()
+        self.calls_after_stop = 0
+
+    def held(self) -> list[str]:
+        return [] if self.clock() - self.t0 >= self.free_at else list(self.names)
+
+    def wait(self, timeout: float, *, should_stop=None, poll: float = 0.25) -> list[str]:
+        end = self.clock() + timeout
+        while True:
+            held = self.held()
+            if not held:
+                return []
+            if should_stop is not None and should_stop():
+                self.calls_after_stop += 1
+                assert self.calls_after_stop <= 2, "the lease barrier went on waiting after a Stop"
+                return held
+            if self.clock() >= end:
+                return held
+            self.clock.sleep(poll)
+
+
+def _barrier(monkeypatch, clock: _Clock, leases: _Leases, named_ends: float, unnamed_ends: float, stop_at: float | None = None):
+    monkeypatch.setattr(cl, "active_leases", leases.held)
+    monkeypatch.setattr(cl, "wait_for_quiescence", leases.wait)
+    said: list[str] = []
+
+    def stop() -> bool:
+        return stop_at is not None and clock() >= stop_at
+
+    def abort_point() -> None:
+        if stop():
+            raise merge.RestoreAborted("stopped before 'swap' — nothing was written to your corpus")
+
+    return merge._wait_for_leases_at_swap(
+        clock(), named_ends, unnamed_ends, short=False, stop_or_say=stop, abort_point=abort_point, say=said.append
+    ), said
+
+
+def test_the_lease_barrier_waits_past_six_hours_for_a_named_lease(monkeypatch, clock):
+    leases = _Leases(clock, ["row833-batch"], free_at=9 * _HOURS)
+    out, said = _barrier(monkeypatch, clock, leases, float("inf"), clock() + 6 * _HOURS)
+    assert out == [] and clock() - leases.t0 >= 9 * _HOURS
+    assert said and said[0] == "row833-batch"
+
+
+def test_a_stop_in_the_lease_barrier_raises_as_a_stop_at_once(monkeypatch, clock):
+    leases = _Leases(clock, ["row833-batch"], free_at=1000 * _HOURS)
+    stop_at = clock() + 7 * _HOURS
+    with pytest.raises(merge.RestoreAborted):
+        _barrier(monkeypatch, clock, leases, float("inf"), clock() + 6 * _HOURS, stop_at=stop_at)
+    assert clock() <= stop_at + 0.25 + 1e-9
+
+
+def test_a_lease_nobody_can_judge_is_refused_at_the_bound_in_the_barrier(monkeypatch, clock):
+    monkeypatch.setattr(cl, "unjudgeable_leases", lambda: ["row833-foreign"])
+    leases = _Leases(clock, ["row833-foreign"], free_at=1000 * _HOURS)
+    out, _said = _barrier(monkeypatch, clock, leases, float("inf"), clock() + 6 * _HOURS)
+    assert out == ["row833-foreign"] and clock() - leases.t0 <= 6 * _HOURS + 0.25
+
+
+def test_the_lease_barrier_never_waits_for_ever_while_this_thread_holds_the_gate():
+    """A lease holder can queue on the gate the swap's thread holds: then the barrier keeps the old 180 s (the swap's own thread
+    holds no gate there: the checkpoint asks ``held_by_current_thread`` and so does this)."""
+    with write_lock():
+        assert merge._lease_wait_ends(["row833-other"], 100.0, float("inf"), 100.0 + 6 * _HOURS) == 100.0 + merge._SWAP_QUIESCE_S
+    assert merge._lease_wait_ends(["row833-other"], 100.0, float("inf"), 100.0 + 6 * _HOURS) == float("inf")
+
+
 # --------------------------------------------------------------------------- #
 #  2. no self-deadlock: what the swap would wait on itself keeps a short bound
 # --------------------------------------------------------------------------- #
 def test_when_this_thread_holds_the_gate_until_stop_does_not_apply(monkeypatch, tmp_path):
+    """Run on a thread of its own with a late safety Stop, so a removed guard fails HERE by assertion within seconds (the answer
+    would be a stop at 8 s, not a refusal at the 1 s bound) instead of hanging the run."""
     import src.backup.sqlite_backup as sqlite_backup
     import src.scheduler.hygiene as hygiene
     from tests.test_swap_keeps_finished_import_row819 import _gate_bounded_checkpoint
@@ -186,9 +317,22 @@ def test_when_this_thread_holds_the_gate_until_stop_does_not_apply(monkeypatch, 
     checkpoint, _tries = _gate_bounded_checkpoint(0.2)
     monkeypatch.setattr(hygiene, "checkpoint_wal", checkpoint)
     t0 = time.monotonic()
-    with write_lock():
-        assert merge._checkpoint_before_swap(10 * _GUARD_S, until_stop=True, should_stop=lambda: False) is False
-    assert time.monotonic() - t0 < 1.0 + 2.0
+    out: dict = {}
+
+    def run() -> None:
+        why: list[str] = []
+        with write_lock():
+            out["ok"] = merge._checkpoint_before_swap(
+                10 * _GUARD_S, why=why, until_stop=True, should_stop=lambda: time.monotonic() - t0 > 8.0
+            )
+        out["why"], out["took"] = why, time.monotonic() - t0
+
+    t = threading.Thread(target=run, daemon=True)
+    t.start()
+    t.join(_GUARD_S)
+    assert not t.is_alive(), "the swap waited on its own gate"
+    assert out["ok"] is False and out["why"] != [merge._CKPT_STOPPED], out
+    assert out["took"] < 1.0 + 2.0, out
 
 
 def test_the_swaps_own_checkpoint_try_is_never_another_job():

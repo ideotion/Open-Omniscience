@@ -172,10 +172,9 @@ def test_the_swap_gives_the_checkpoint_the_patience_and_reads_a_stop_as_a_stop()
     assert tail.index('_abort_point("swap")') < tail.index("raise RestoreRefused(")
     assert "long_swap = should_stop is not None and _owned" in src
     # Row 833: the long swap waits for a named holder until Stop unless the operator set a bound; the short path is unchanged.
-    assert "named_ends = math.inf if _SWAP_PATIENCE_S is None else swap_began + _SWAP_PATIENCE_S" in src
-    assert "named_ends = swap_ends = swap_began + _SWAP_QUIESCE_S + _SWAP_CHECKPOINT_S" in src
+    assert "named_ends, swap_ends = _swap_bounds(long_swap, swap_began)" in src  # row 833: the bounds' values are pinned in-process
     assert "short=first_round and not long_swap" in src
-    assert src.index("long_swap = ") < src.index("wait_for_quiescence(barrier_s")
+    assert src.index("long_swap = ") < src.index("_wait_for_leases_at_swap(")
     assert merge._bounded_patience_s() >= 3 * 3600, "shorter than the longest single hold the field measured"
     assert merge._SWAP_QUIESCE_S == 180.0 and merge._SWAP_CHECKPOINT_S == 60.0, "the short path keeps the old bounds"
 
