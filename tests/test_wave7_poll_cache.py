@@ -421,3 +421,50 @@ def test_rollup_serve_bind_mismatch_falls_back_to_live(monkeypatch):
         except Exception:  # noqa: BLE001
             pass
         rollup_serve._STATE.update({"con": None, "built_at": 0.0, "rows": 0, "bind": None})
+
+
+# --------------------------------------------------------------------------- #
+#  Row 866: a refresh thread that cannot start does not keep the build lock.
+# --------------------------------------------------------------------------- #
+class _ThreadingStandIn:
+    """The ``threading`` module as ``poll_cache`` sees it, with a ``Thread`` whose start is recorded or refused."""
+
+    def __init__(self, *, refuse: bool):
+        self.refuse, self.started = refuse, 0
+
+    def __getattr__(self, name):
+        import threading
+
+        return getattr(threading, name)
+
+    def Thread(self, *args, **kwargs):  # noqa: N802 - stands for threading.Thread
+        outer = self
+
+        class _T:
+            def start(self):
+                if outer.refuse:
+                    raise RuntimeError("can't start new thread")
+                outer.started += 1
+
+        return _T()
+
+
+def test_a_refresh_thread_that_cannot_start_leaves_the_build_lock_free_row866(monkeypatch):
+    # A refresh an earlier test kicked can still hold the lock (the row 592 hazard above): wait for it to end, then start free.
+    assert poll_cache._BUILD_LOCK.acquire(timeout=120), "a background alerts refresh did not end within 120 s"
+    poll_cache._BUILD_LOCK.release()
+    refused = _ThreadingStandIn(refuse=True)
+    monkeypatch.setattr(poll_cache, "threading", refused)
+    poll_cache._kick_background_refresh(48, 48, 45)  # logged, never raised: the callers are a poll and the warm hook
+    assert not poll_cache._BUILD_LOCK.locked(), "the lock stayed held by a thread that never ran"
+    assert poll_cache.status()["refreshing"] is False
+
+    recorded = _ThreadingStandIn(refuse=False)
+    monkeypatch.setattr(poll_cache, "threading", recorded)
+    try:
+        poll_cache._kick_background_refresh(48, 48, 45)
+        assert recorded.started == 1, "the next kick did not start a refresh"
+        assert poll_cache._BUILD_LOCK.locked()  # held for the thread the stand-in did not run
+    finally:
+        if poll_cache._BUILD_LOCK.locked():
+            poll_cache._BUILD_LOCK.release()

@@ -288,3 +288,42 @@ def test_the_page_wiring_reads_the_source_in_both_prior_blocks_and_never_asks_fo
     assert "_osmPriorSource(p)" in function_source(js, "_osmProfileBody")
     assert "_osmPriorEnsure(" in function_source(js, "_renderOsmTrends") and "_osmPriorEnsure(" in function_source(js, "_osmProfileFetch")
     assert "ensureOnline" not in function_source(js, "_osmPriorEnsure"), "building a local summary asked for the network consent"
+
+
+class _ThreadingStandIn:
+    """The ``threading`` module as the module under test sees it, with a ``Thread`` whose start is recorded or refused."""
+
+    def __init__(self, *, refuse: bool):
+        self.refuse, self.started = refuse, 0
+
+    def __getattr__(self, name):
+        import threading
+
+        return getattr(threading, name)
+
+    def Thread(self, *args, **kwargs):  # noqa: N802 - stands for threading.Thread
+        outer = self
+
+        class _T:
+            def start(self):
+                if outer.refuse:
+                    raise RuntimeError("can't start new thread")
+                outer.started += 1
+
+        return _T()
+
+
+def test_a_build_thread_that_cannot_start_does_not_leave_the_country_building_row867(monkeypatch):
+    monkeypatch.setattr(PS, "threading", _ThreadingStandIn(refuse=True))
+    with pytest.raises(RuntimeError, match="can't start new thread"):
+        PS.start_build("QQQ")
+    assert not PS.is_building("QQQ"), "the country stayed building with no thread to end it"
+
+    recorded = _ThreadingStandIn(refuse=False)
+    monkeypatch.setattr(PS, "threading", recorded)
+    try:
+        assert PS.start_build("QQQ") == {"started": True, "status": "building"}
+        assert recorded.started == 1
+    finally:
+        with PS._RUN_LOCK:
+            PS._RUNNING.discard("QQQ")  # the stand-in ran no thread to do it
