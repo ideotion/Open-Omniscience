@@ -54,6 +54,11 @@ _STATS_DEPENDENT_JOIN = (
 
 
 def _corpus(path: Path, *, articles: int, first_hash: int = 0) -> None:
+    con = sqlite3.connect(path)  # INCREMENTAL auto-vacuum, as the app creates a store (row 834 scopes only that kind)
+    con.execute("PRAGMA auto_vacuum = 2")
+    con.execute("CREATE TABLE _init (x)")
+    con.execute("DROP TABLE _init")
+    con.close()
     engine = app_sqlite_engine(path, future=True)
     Base.metadata.create_all(engine)
     now = datetime.now(UTC)
@@ -585,9 +590,9 @@ def test_the_scoped_check_always_reads_the_schema_and_the_statistics_tables(tmp_
 
 
 def test_a_merge_records_the_same_write_set_with_and_without_the_refresh(tmp_path, monkeypatch) -> None:
-    """The refresh adds nothing to a merge's write set. (Today a merge's set already holds "*" whatever row 827 does:
-    ``attach`` binds the staged path as a parameter, and SQLite hands the authorizer no file name for that ATTACH, so the
-    recorder makes the set unknown. Pre-existing, fail-safe, and reported separately; not changed here.)"""
+    """The refresh adds nothing to a merge's write set. (A merge's set holds "*" whatever row 827 does: every ATTACH,
+    the merge's own of the staged copy included, makes the set unknown, so a real merge always takes the whole-file
+    check (row 834, maintainer 2026-12-09; pinned in tests/test_recorder_hardening_row834.py).)"""
     from src.database.connect import unwatch_writes, watch_writes, watched_writes
 
     def merged_write_set(name: str) -> set[str] | None:

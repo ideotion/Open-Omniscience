@@ -1374,6 +1374,10 @@ def connect(
 # fired by a trigger counts, a virtual table's write counts its shadow tables (the caller adds them), and
 # anything that changes the schema of a table or an index, or rewrites the file (REINDEX, writable_schema,
 # incremental_vacuum), or a callback that fails, records ``"*"``: unknown, so the whole file is checked.
+#
+# Row 834 (maintainer, 2026-12-09): every ATTACH records ``"*"``, the merge's own ATTACH of the staged copy included, so
+# a real merge is always followed by the whole-file check before its swap. The scoped check is reached only by a write
+# set with no ATTACH in it, and only on a store with incremental auto-vacuum (src.backup.merge._scoped_check_tables).
 
 #: The write set of a watched path: table names, plus "*" when it cannot be known.
 WRITE_SET_UNKNOWN = "*"
@@ -1402,9 +1406,13 @@ def unknown_reason(path: Path | str) -> str | None:
 
 _WRITE_WATCH: dict[str, set[str]] = {}
 _WRITE_WATCH_LOCK = threading.Lock()
-_FILE_WIDE_PRAGMAS = frozenset({"writable_schema", "incremental_vacuum", "schema_version"})
-#: Pragmas that write the file even with no argument.
-_ALWAYS_FILE_WIDE_PRAGMAS = frozenset({"incremental_vacuum", "optimize"})
+#: Pragmas that rewrite pages of the file when given a value (row 834 adds SQLCipher's re-key, which re-encrypts every
+#: page, and ``auto_vacuum``, whose FULL mode moves pages of any table at every commit).
+_FILE_WIDE_PRAGMAS = frozenset(
+    {"writable_schema", "incremental_vacuum", "schema_version", "rekey", "hexrekey", "auto_vacuum"}
+)
+#: Pragmas that write the file even with no argument (row 834: ``cipher_migrate`` rewrites an older SQLCipher file whole).
+_ALWAYS_FILE_WIDE_PRAGMAS = frozenset({"incremental_vacuum", "optimize", "cipher_migrate"})
 #: Row 827: the ONE named allowance. While :func:`planner_stats_refresh_unrecorded` holds a connection, its planner
 #: statistics refresh (``PRAGMA analysis_limit``, ``PRAGMA optimize``, the ANALYZE it runs and that ANALYZE's rows in the
 #: statistics tables) is left out of the write set. A refresh that has to CREATE a statistics table (``sqlite_stat1`` on a
@@ -1535,7 +1543,64 @@ def watch_writes(path: Path | str) -> set[str]:
     if key is None:
         return {WRITE_SET_UNKNOWN}
     with _WRITE_WATCH_LOCK:
-        return _WRITE_WATCH.setdefault(key, _WriteSet())
+        fresh = key not in _WRITE_WATCH
+        seen = _WRITE_WATCH.setdefault(key, _WriteSet())
+    # Row 834: a connection this process opened BEFORE the watch has no recorder, so what it writes would leave the set
+    # empty. Only on a fresh set: a later call shares a set whose connections were recorded from its start.
+    if fresh and _open_in_this_process(path):
+        with _WRITE_WATCH_LOCK:
+            _unknown(seen, "open_before_watch")
+    return seen
+
+
+def _open_in_this_process(path: Path | str) -> bool | None:
+    """Whether this process holds a descriptor on ``path`` right now (every SQLite connection keeps its main file open
+    for its whole life, whatever its driver or journal mode). Read from ``/proc/self/fd`` with ``stat`` only, so no
+    descriptor is opened on the file (R789). None where it cannot be told: the systems without ``/proc``, where
+    :func:`_another_process_holds` cannot tell either and every set is already unknown at every read. Where ``/proc``
+    exists, anything else it cannot tell (an EMFILE from the listing, say) is True: the set becomes unknown.
+    The read-only descriptors R789's header reads keep parked on the file (:func:`store_reader`) are not connections and
+    are left out, each only while :func:`_still_ours_locked` says the number is still that reader (a foreign double close
+    can hand a recorded number to a SQLite connection, row 335; SQLite's descriptors are read-write and fail it)."""
+    if not Path("/proc/self/fd").is_dir():
+        return None
+    try:
+        want = os.stat(path)
+    except FileNotFoundError:
+        return False  # no file yet: nothing can hold it
+    except OSError:
+        return True
+    try:
+        fds = os.listdir("/proc/self/fd")
+        readers = _parked_reader_numbers()
+    except Exception:  # noqa: BLE001 - cannot tell: the set becomes unknown
+        return True
+    return _fd_on([fd for fd in fds if fd not in readers], (want.st_dev, want.st_ino))
+
+
+def _parked_reader_numbers() -> set[str]:
+    """The descriptor numbers that are still R789's parked header readers, each checked (row 335). A loop of its own (R163)."""
+    out: set[str] = set()
+    with _hdr_lock:
+        for key, held in _hdr_fds.items():
+            for fd in held:
+                if not _still_ours_locked(fd, key):
+                    continue
+                out.add(str(fd))
+    return out
+
+
+def _fd_on(fds: list[str], ident: tuple[int, int]) -> bool:
+    """Whether one of this process's descriptors ``fds`` (names in ``/proc/self/fd``) is the file ``ident``. A loop of
+    its own (R163)."""
+    for fd in fds:
+        try:
+            st = os.stat(f"/proc/self/fd/{fd}")
+        except OSError:
+            continue  # closed meanwhile, or the directory's own descriptor
+        if (st.st_dev, st.st_ino) == ident:
+            return True
+    return False
 
 
 def watched_writes(path: Path | str) -> set[str] | None:
@@ -1635,8 +1700,10 @@ def _watch_this_connection(path: Path | str, conn) -> None:
             if action == attach:
                 # VACUUM attaches a scratch database ('') and rewrites every page through it; an ATTACH of a watched file
                 # writes it under another name. Either way the set cannot say what changed (security reads, 2026-11-24).
-                if not arg1 or _watch_key(arg1) in _WRITE_WATCH:
-                    _unknown(seen, _why(action, arg1, db))
+                # Row 834: EVERY ATTACH, a literal name of an unwatched file included (a name the authorizer is shown
+                # can still reach the watched file: a link, a URI). The merge's own bound ATTACH of the staged copy is
+                # one of them, on purpose (maintainer, 2026-12-09): a real merge keeps the whole-file check.
+                _unknown(seen, _why(action, arg1, db))
                 return ok
             if isinstance(db, str) and db.startswith("vacuum_"):
                 _unknown(seen, _why(action, arg1, db))
