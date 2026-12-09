@@ -2871,13 +2871,14 @@
       // of an import that brought in nothing. Once the run is over, say what it left.
       if (_UX_IM_RUN_ENDED[st.state] && restores.length > 0 && !saved) {
         // Row 837: an item whose outcome is unknown may be in your corpus. The run then never says that nothing reached
-        // the corpus, nor that its backups have to be imported again: the app does not know either. With no backup known
-        // saved it says nothing here (the item's own row and the run's line carry the row-832 sentence, and a failed
-        // item its error); with one known saved it keeps the two statements that hold whatever the unknown item did.
+        // the corpus, nor that its backups have to be imported again: the app does not know either. The advice to keep
+        // the files stays, in the words that claim neither (the item's own row and the run's line carry the row-832
+        // sentence, and a failed item its error); with a backup known saved, the two statements that hold whatever the
+        // unknown item did follow it. Two lines stand before the analytics ones, as everywhere (_uxImRenderStatements).
         if (items.some(_uxImOutcomeUnknown)) {
+          out.push({ ok: false, text: t("Keep the import files to import them again.") });
           if (!restores.some(done)) return out;
-          // `lead: 1`: ONE line stands before the analytics ones here, not the usual two (_uxImRenderStatements).
-          out.push({ ok: true, lead: 1, text: t("Safe to close or update the app — the re-index picks up where it left off on the next start.") });
+          out.push({ ok: true, text: t("Safe to close or update the app — the re-index picks up where it left off on the next start.") });
           out.push(..._uxImAnalyticsStatement(st, rx, t, tf));
           return out;
         }
@@ -3003,8 +3004,7 @@
       const host = document.getElementById("ux-imp-statements");
       if (!host) return;
       const all = _uxImStatements(st, rx, t, tf);
-      // "reindex" draws the analytics lines alone: they follow the run's first two statements (one where it says so).
-      const lines = _uxImLibraryLines(st, rx, t, tf).concat(only === "reindex" ? all.slice(all.length && all[0].lead === 1 ? 1 : 2) : all);
+      const lines = _uxImLibraryLines(st, rx, t, tf).concat(only === "reindex" ? all.slice(2) : all);
       const html = lines.map((l) =>
         `<div><span aria-hidden="true">${l.ok ? "✓" : "•"}</span> ${esc(l.text)}</div>`
       ).join("");

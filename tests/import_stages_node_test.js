@@ -744,22 +744,26 @@ test("row 837: a run whose only backup has an unknown outcome never says 'no bac
 test("row 837: a run holding an unknown-outcome item never says the corpus is unchanged or what must be imported again", () => {
   const U = { kind: "corpus", state: "interrupted", discarded_cause: "app-stopped-before-commit-recorded" };
   const U2 = { kind: "corpus", state: "interrupted", discarded_cause: "commit-not-recorded" };
-  const banned = /Nothing from this import reached your corpus|import them again|have to be imported again|can be removed/;
+  const KEEP = "Keep the import files to import them again.";
+  const banned = /Nothing from this import reached your corpus|once the cause is fixed|have to be imported again|can be removed/;
+  const one = (got) => got.length === 1 && got[0] === KEEP;
   const texts = (items, rx, state) => mod._uxImStatements({ state: state || "interrupted", items }, rx, t, tf).map((l) => l.text);
-  // Only unknown: nothing here; the row-832 sentence on the item's row and the run's line is the whole statement.
-  assert(texts([U], RX_CLEAN).length === 0 && texts([U2], RX_PENDING).length === 0 && texts([U, U2], RX_CLEAN).length === 0,
-    JSON.stringify(texts([U], RX_CLEAN)));
-  // Unknown + failed: no backup is known saved, so still nothing (the failed item's row carries its error).
+  // Only unknown: the advice to keep the files, alone; the row-832 sentence is on the item's row and the run's line.
+  assert(one(texts([U], RX_CLEAN)) && one(texts([U2], RX_PENDING)) && one(texts([U, U2], RX_CLEAN)), JSON.stringify(texts([U], RX_CLEAN)));
+  assert(mod._uxImStatements({ state: "interrupted", items: [U] }, RX_CLEAN, t, tf)[0].ok === false, "advice, not a check mark");
+  // Unknown + failed: no backup is known saved, so the same one line (the failed item's row carries its error).
   for (const bad of ["error", "cancelled", "discarded", "interrupted"]) {
-    assert(texts([U, { kind: "corpus", state: bad }], RX_CLEAN).length === 0, bad + ": " + JSON.stringify(texts([U, { kind: "corpus", state: bad }], RX_CLEAN)));
+    assert(one(texts([U, { kind: "corpus", state: bad }], RX_CLEAN)), bad + ": " + JSON.stringify(texts([U, { kind: "corpus", state: bad }], RX_CLEAN)));
   }
   // Unknown + done: what holds whatever the unknown item did.
   for (const items of [[{ kind: "corpus", state: "done" }, U], [{ kind: "legacy", state: "skipped" }, U2, { kind: "corpus", state: "error" }]]) {
     const got = texts(items, RX_CLEAN);
-    assert(got.length === 2 && got[0].indexOf("Safe to close") === 0 && got[1].indexOf("Analytics are complete") === 0, JSON.stringify(got));
+    assert(got.length === 3 && got[0] === KEEP
+      && got[1] === "Safe to close or update the app — the re-index picks up where it left off on the next start."
+      && got[2] === "Analytics are complete — every imported article is indexed.", JSON.stringify(got));
     assert(!got.some((x) => banned.test(x)), JSON.stringify(got));
     const owed = texts(items, RX_PENDING);
-    assert(owed[0].indexOf("Safe to close") === 0 && owed[1].indexOf("Analytics are still catching up: 900") === 0 && !owed.some((x) => banned.test(x)), JSON.stringify(owed));
+    assert(owed[0] === KEEP && owed[1].indexOf("Safe to close") === 0 && owed[2].indexOf("Analytics are still catching up: 900") === 0 && !owed.some((x) => banned.test(x)), JSON.stringify(owed));
   }
   // A damaged cause is no known cause, and a plain interruption (no cause) keeps its two statements, word for word.
   for (const it of [{ kind: "corpus", state: "interrupted" }, { kind: "corpus", state: "interrupted", discarded_cause: ["commit-not-recorded"] }]) {
@@ -767,11 +771,14 @@ test("row 837: a run holding an unknown-outcome item never says the corpus is un
     assert(plain.length === 2 && plain[0] === "Nothing from this import reached your corpus — it is exactly as it was before."
       && plain[1] === "Keep the import files: once the cause is fixed, import them again.", JSON.stringify(plain));
   }
-  // The fresh page draws the analytics lines alone ("reindex"): with one line before them here, it still finds them.
+  // The fresh page draws the analytics lines alone ("reindex"): two lines stand before them, as in every other shape.
   resetDom();
   mod._uxImRenderStatements({ state: "interrupted", items: [{ kind: "corpus", state: "done" }, U] }, RX_PENDING, t, tf, "reindex");
   const alone = dom["ux-imp-statements"].innerHTML;
-  assert(alone.indexOf("Analytics are still catching up: 900") !== -1 && alone.indexOf("Safe to close") === -1, alone);
+  assert(alone.indexOf("Analytics are still catching up: 900") !== -1 && alone.indexOf("Safe to close") === -1 && alone.indexOf("Keep the import") === -1, alone);
+  resetDom();
+  mod._uxImRenderStatements({ state: "interrupted", items: [U] }, RX_PENDING, t, tf, "reindex");
+  assert(dom["ux-imp-statements"].innerHTML === "", "and an only-unknown run has no analytics line to draw: " + dom["ux-imp-statements"].innerHTML);
   const part = texts([{ kind: "corpus", state: "done" }, { kind: "corpus", state: "interrupted" }], RX_CLEAN);
   assert(part[0].indexOf("Keep the import files of the backups that did not finish") === 0, "a run with no unknown item is unchanged: " + JSON.stringify(part));
 });
