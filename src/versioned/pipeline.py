@@ -443,8 +443,11 @@ def run_feed_once(
                 if backlog_id not in batch_ids:
                     backlog_only.add(backlog_id)
         result.text_backlog = len(backlog_only)
+    # A change the feed already held (a replay, row 828) is not a reason to fetch: the pass that first recorded it touched its
+    # page, and a text it left unfetched is the backlog's above.
+    already = ingest.duplicate_refs
     for change in sorted(
-        (c for c in batch.changes if c.external_id in entity_ids),
+        (c for c in batch.changes if c.external_id in entity_ids and c.change_ref not in already),
         key=lambda c: (c.occurred_at is None, c.occurred_at),
     ):
         if change.external_id not in seen:

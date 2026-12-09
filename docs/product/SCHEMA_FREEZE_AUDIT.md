@@ -230,6 +230,7 @@ lane versioned_entity_facts: id, entity_id, name, value_json, revision_ref, obse
 lane versioned_gaps: id, feed, detected_at, from_token, to_token, from_time, to_time, reason, closed_at
 lane versioned_revisions: id, entity_id, revision_ref, observed_at, revised_at, content_hash, content, byte_size, diff_from_ref, diff_added, diff_removed, diff_byte_delta, diff_text, diff_method, article_id
 lane versioned_size_samples: id, measured_at, file_bytes, method
+lane wiki_gap_refetch: gap_id, asks, empty, not_before, updated_at
 lane wiki_lane_docs: id, source, owner_id, edition, page_id, title, revid, extent, successor_revid, revised_at, mask, chars, indexed_at
 lane wiki_lane_hourly: id, hour_start, metric, edition, kind, n, sum_ms, max_ms, sum_bytes, sum_pages, max_retry_after_s, last_detail, last_at
 lane wiki_lane_index_queue: kind, ref, failed_at
