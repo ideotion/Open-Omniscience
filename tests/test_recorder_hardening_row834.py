@@ -38,6 +38,7 @@ from src.backup import staged_key  # noqa: E402
 from src.backup.merge import merge_corpus, verify_copy, verify_file  # noqa: E402
 from src.database.models import Article, Base, Source  # noqa: E402
 from tests._app_engine import app_sqlite_engine  # noqa: E402
+from tests.os_scope import scope_os  # noqa: E402
 
 _META = {"artifact_kind": "oo-backup-2", "origin_fingerprint": "t", "app_version": "0.6", "alembic_rev": "head",
          "manifest": None}
@@ -324,8 +325,10 @@ def test_a_stale_header_reader_number_taken_by_a_writer_is_not_skipped(tmp_path,
         if not numbers:
             pytest.skip("the header reader was not parked here")
         os.close(numbers[0])  # a foreign double close
+        filler = tmp_path / "plug"
+        filler.write_bytes(b"")
         while True:  # fill every lower free number, so the writer's open takes the freed one (the lowest free)
-            plug = os.open(os.devnull, os.O_RDONLY)
+            plug = os.open(filler, os.O_RDONLY)
             if plug >= numbers[0]:
                 os.close(plug)
                 break
@@ -359,7 +362,7 @@ def test_an_open_check_that_cannot_list_the_descriptors_makes_the_set_unknown(tm
             raise OSError(24, "Too many open files")
         return real(path)
 
-    monkeypatch.setattr(c.os, "listdir", _emfile)
+    scope_os(monkeypatch, c, listdir=_emfile)  # connect.py's own os only (R351), never the whole process
     seen = c.watch_writes(db)
     try:
         assert c.WRITE_SET_UNKNOWN in seen, seen
