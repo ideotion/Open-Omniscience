@@ -141,8 +141,9 @@ def test_scoped_check_covers_written_tables_and_fk_children(tmp_path, monkeypatc
     db = _schema(tmp_path / "w.db")
     v = verify_file(db, write_set={"sources"}, full=False)
     assert v["file_check"] == "scoped" and v["file_ok"]
-    # sources quick-checked; sources and its FK child articles fk-checked; notes untouched
-    assert v["file_check_tables"] == {"quick_check": 1, "foreign_key_check": 2}
+    # sources quick-checked, and sqlite_master always (row 834's rule, taken early by row 827); sources and its FK child
+    # articles fk-checked; notes untouched
+    assert v["file_check_tables"] == {"quick_check": 2, "foreign_key_check": 2}
 
 
 def test_a_deleted_parent_is_caught_in_the_child_the_merge_never_wrote(tmp_path, monkeypatch):

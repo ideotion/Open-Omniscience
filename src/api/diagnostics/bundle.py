@@ -1870,7 +1870,7 @@ _DIAG_COVERAGE_EXEMPT: dict[str, str] = {
     ),
     "/source-quality": "whole-corpus decrypt ZIP export — saved by the Field data button (R654; manifest 'excluded')",
     "/source-samples": "one-article-per-source ZIP walk, 4 MB per zip — saved by the Field data button (R654; manifest 'excluded')",
-    "/field-run-journal": "a numbers-only cut of the run journal for the Field data button (row 414); the bundle carries the journal in full as run-journal.json",
+    "/field-run-journal": "a numbers-only cut of the run journal for the Field data button (row 414); the bundle carries the summaries and the lines, through the same projection, as run-journal.json (row 831)",
     "/field-import-reports": "a numbers-only cut of the import reports for the Field data button (row 414), not new data",
     "/field-drain-status": "a numbers-only cut of the re-index drain's job status for the Field data button (row 414), not new data",
     "/rollup-benchmark": "heavy operator-run benchmark (manifest 'excluded')",
@@ -2395,20 +2395,64 @@ def _fit_run_journal_member(out: dict, cap: int) -> None:
 def _run_journal_member() -> dict:
     """The import/export run journal: the summary and the lines behind it in one member (the
     summary keeps its own keys at the top, the raw lines are under ``raw``). Over the per-member
-    cap it is thinned, not left out (:func:`_fit_run_journal_member`)."""
-    out = dict(_section_value(run_journal(download=False, limit=20)))
+    cap it is thinned, not left out (:func:`_fit_run_journal_member`).
+
+    ROW 831: EVERY JOURNAL VALUE IN THIS MEMBER GOES THROUGH THE FIELD DATA PROJECTION (``field_import.projected``, an allowlist:
+    numbers, booleans, run ids, times, event kinds, stage names, outcomes, one-word causes, error classes). It carried the lines
+    raw, so a backup's label (``run_begin``, ``runs[].label``), its destination folder, an error's message and traceback, and
+    the free-text reason of a discard line (#2628) reached a zip the user may share. The texts diagnosis leans on (an error's
+    message, a reason, a beat's SQL label) are kept through an ALLOW-list (``src.monitoring.vocab_mask``: numbers, the app's
+    own words and thread names survive, every other token is ``<x>``), a traceback as its frames and last line.
+    What was withheld is counted in ``withheld``; the journals themselves are untouched in the data folder's ``run_logs/``.
+    The member's own notes are the app's words and stay as written."""
+    from .field_import import (
+        run_journal_lines_projected,
+        run_journal_private_words,
+        run_journal_record_projected,
+        run_journal_text_scrubbed,
+    )
+
+    summary = _section_value(run_journal(download=False, limit=20))
+    raw: Any = None
+    raw_error: tuple[str, str] | None = None  # the class and the words, through the one scrub; masked below
+    try:
+        raw = _section_value(_run_journal_raw())
+    except Exception as exc:  # noqa: BLE001 - the summary stands without its raw lines
+        raw_error = (type(exc).__name__, _all_diag_err_str(exc))
+    # Row 831: the user's own words (labels, folders, file names) are masked in messages even when they are app words.
+    deny = run_journal_private_words(summary, raw)
+    counts: dict[str, int] = {}
+    out: dict[str, Any] = {}
+    for k, v in (summary.items() if isinstance(summary, dict) else ()):
+        if k in ("runs", "detail") and isinstance(v, list):
+            out[k] = [run_journal_record_projected(r, counts, deny) for r in v]
+        elif k in ("detail_note", "note") and isinstance(v, str):
+            out[k] = v
+        else:
+            out[k] = run_journal_record_projected({k: v}, counts, deny).get(k)
     out["merged"] = {
         "replaces": ["run-journal-raw.json"],
         "why": "one subject: the summary and the lines it is read from; the raw lines stay "
                "bounded by their own producer, which says what it dropped",
     }
-    try:
-        out["raw"] = _section_value(_run_journal_raw())
+    if raw_error is None:
+        out["raw"] = run_journal_lines_projected(raw, counts, deny)
         out["complete"] = True
-    except Exception as exc:  # noqa: BLE001 - the summary stands without its raw lines
-        out["raw"] = {"error": _all_diag_err_str(exc)}
+    else:
+        # The class and the words masked like an error line's: an OSError's words name the data folder.
+        out["raw"] = {"error": raw_error[0], "msg": run_journal_text_scrubbed(raw_error[1], deny=deny)}
         out["complete"] = False
         out["sections_not_collected"] = ["raw"]
+    out["withheld"] = counts
+    out["projection"] = (
+        "row 831: values read from the journals are numbers, booleans, run ids, times, event kinds, stage and step names, "
+        "outcomes, one-word causes, error classes, enum-like knob words and the OS family; an error's message, a reason, a "
+        "beat's SQL label and what a beat could not measure keep only numbers, the app's own words and thread names (every "
+        "other token, anything quoted, any path, address or host, and the rest of a clause after a secret-ish word are <x>); "
+        "a traceback is module:function:line frames and its masked last line. Other strings (a backup's label, its folder, "
+        "file names, titles, CPU model, host and kernel) are withheld (null) and counted in 'withheld'. The journals are "
+        "whole in the data folder's run_logs/"
+    )
     try:
         _fit_run_journal_member(out, _all_diag_member_max_bytes())
     except Exception as exc:  # noqa: BLE001 - the member stands as it is; the cap's own omission record still applies
@@ -2737,23 +2781,26 @@ def _hardware_profile() -> dict:
         "cpu_model": _cpu_model_safe(),
         "machine_label": os.environ.get("OO_MACHINE_LABEL") or None,
     }
+    # Each read on its own (row 831): ``psutil.cpu_freq()`` raises or is missing on some macOS machines, and one try around them all wrote
+    # "unavailable" for the RAM and swap totals it had not reached, though they read fine there.
     try:
         import psutil
-
-        profile["cpu_physical_cores"] = psutil.cpu_count(logical=False) or "unavailable"
-        profile["cpu_logical_cores"] = psutil.cpu_count(logical=True) or "unavailable"
-        freq = psutil.cpu_freq()
-        profile["cpu_freq_mhz"] = round(freq.current, 1) if freq and freq.current else "unavailable"
-        vm = psutil.virtual_memory()
-        sm = psutil.swap_memory()
-        profile["ram_total_bytes"] = int(vm.total)
-        profile["swap_total_bytes"] = int(sm.total)
     except Exception:  # noqa: BLE001 - psutil unavailable/unsupported on this platform
-        for k in (
-            "cpu_physical_cores", "cpu_logical_cores", "cpu_freq_mhz",
-            "ram_total_bytes", "swap_total_bytes",
-        ):
-            profile.setdefault(k, "unavailable")
+        psutil = None
+    reads = {
+        "cpu_physical_cores": lambda: psutil.cpu_count(logical=False) or "unavailable",
+        "cpu_logical_cores": lambda: psutil.cpu_count(logical=True) or "unavailable",
+        "cpu_freq_mhz": lambda: (
+            round(f.current, 1) if (f := psutil.cpu_freq()) and f.current else "unavailable"
+        ),
+        "ram_total_bytes": lambda: int(psutil.virtual_memory().total),
+        "swap_total_bytes": lambda: int(psutil.swap_memory().total),
+    }
+    for k, read in reads.items():
+        try:
+            profile[k] = read() if psutil is not None else "unavailable"
+        except Exception:  # noqa: BLE001 - this one figure is unavailable, never the ones beside it
+            profile[k] = "unavailable"
     try:
         target = str(_all_diagnostics_dir())
         profile["disk_free_bytes"] = int(_shutil.disk_usage(target).free)

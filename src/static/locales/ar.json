@@ -2843,6 +2843,7 @@
   "Interleave languages": "تناوب اللغات",
   "International": "دولي",
   "Interrupted": "انقطع",
+  "Interrupted by a restart before the result was recorded: this import may or may not have been saved. Importing it again is safe; anything already in your corpus is skipped.": "انقطع بسبب إعادة تشغيل قبل تسجيل النتيجة: ربما حُفظ هذا الاستيراد وربما لم يُحفظ. استيراده مرة أخرى آمن؛ وكل ما هو موجود بالفعل في مجموعتك يُتخطّى.",
   "Interrupted — the app restarted during phase": "توقّف — أُعيد تشغيل التطبيق أثناء المرحلة",
   "Interval": "الفاصل",
   "Interval (minutes)": "الفاصل (دقائق)",

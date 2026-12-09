@@ -1887,7 +1887,7 @@ Official **figures** are not here at all — they are data, so they live under
   own (several hold more than one report: `selftests.json` carries the thirteen mechanism self-tests
   with a verdict each, `storage.json` the footprint, composition, volume and persistence reads,
   `contention.json` the write gate and the stall attribution, `ai-runs.json` the last AI-job results,
-  `run-journal.json` the summary and its raw lines; a merged member's `merged.replaces` in the manifest
+  `run-journal.json` the summary and its lines, with backup labels and folder paths taken out; a merged member's `merged.replaces` in the manifest
   names the files it replaced, so an old archive can be read against a new one):
 
   | Export or archive member | What it is |

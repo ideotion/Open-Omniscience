@@ -632,6 +632,19 @@ class ImportQueueManager:
             for it in self._items:
                 if it.get("state") == "running":
                     it["state"] = "interrupted"
+                    # Row 836: an item killed while running its OWN swap path may have landed: the swap is an atomic,
+                    # durable rename (``merge._replace_live_corpus``) and the queue file is not saved again until the
+                    # item returns, so a kill after the rename and before that save reads back as "running". Nothing on
+                    # disk here tells the two apart (the stage reached is not saved mid-item), so it is said as
+                    # undecided, like a staged item below. A HELD item (``commits_itself`` False) never swaps and stays
+                    # a plain interruption; an item from a file written before the flag is undecided too.
+                    if it.get("kind") in STAGE_WALKING_KINDS and it.get("commits_itself") is not False:
+                        it["interrupted_reason"] = (
+                            "the app stopped while this backup was being merged and written to your corpus, before the "
+                            "result was recorded, so whether the save landed cannot be told from here — importing it "
+                            "again is safe, a backup already in your corpus is recognised and skipped"
+                        )
+                        it["discarded_cause"] = "app-stopped-before-commit-recorded"
         else:
             self._state = state
             # A file written before ``tuning_done`` was persisted: a run recorded as
@@ -1097,6 +1110,10 @@ class ImportQueueManager:
                     self._cursor = idx
                     item["state"] = "running"
                     item["started_at"] = time.time()
+                    # Row 836: whether this item's own restore ends in a swap of the live corpus (False: a HELD item, whose
+                    # merge stays in the working copy, ``merge.run_restore`` returns before its commit path). Saved with
+                    # the "running" state, so a restart can tell a kill that cannot have changed the corpus from one that may.
+                    item["commits_itself"] = not hold
                     self._save()
                 try:
                     summary = self._run_item(item, hold=hold)

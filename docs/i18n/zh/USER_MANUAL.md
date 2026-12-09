@@ -1787,7 +1787,7 @@ OpenStreetMap · 日程 · 数据与备份 · 高级**。
   按钮（有几个成员包含不止一份报告：`selftests.json` 包含十三项机制自检，
   每项附一个判定结果；`storage.json` 包含占用空间、构成、卷和持久化读数；
   `contention.json` 包含写入闸门和卡顿归因；`ai-runs.json` 包含最近的 AI 任务结果；
-  `run-journal.json` 包含摘要及其原始行；清单中合并成员的 `merged.replaces`
+  `run-journal.json` 包含摘要及其各行（已去除备份名称和文件夹路径）；清单中合并成员的 `merged.replaces`
   列出了它所替代的文件，因此可以对照新归档来阅读旧归档）：
 
   | 导出项或归档成员 | 说明 |

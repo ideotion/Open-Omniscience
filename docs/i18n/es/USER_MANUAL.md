@@ -1852,7 +1852,7 @@ Las **cifras** oficiales no están aquí en absoluto: son datos, así que viven 
   propio (varios contienen más de un informe: `selftests.json` lleva las trece autopruebas de mecanismos
   con un veredicto cada una, `storage.json` las lecturas de huella, composición, volumen y persistencia,
   `contention.json` la compuerta de escritura y la atribución de bloqueos, `ai-runs.json` los resultados de las últimas tareas de IA,
-  `run-journal.json` el resumen y sus líneas sin procesar; el `merged.replaces` de un miembro fusionado en el manifiesto
+  `run-journal.json` el resumen y sus líneas, sin los nombres de las copias de seguridad ni las rutas de carpetas; el `merged.replaces` de un miembro fusionado en el manifiesto
   nombra los archivos que sustituyó, de modo que un archivo antiguo se pueda leer frente a uno nuevo):
 
   | Exportación o miembro del archivo | Qué es |

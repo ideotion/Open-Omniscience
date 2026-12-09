@@ -2843,6 +2843,7 @@
   "Interleave languages": "Intercalar idiomas",
   "International": "Internacional",
   "Interrupted": "Interrompido",
+  "Interrupted by a restart before the result was recorded: this import may or may not have been saved. Importing it again is safe; anything already in your corpus is skipped.": "Interrompida por um reinício antes de o resultado ser registado: esta importação pode ter sido guardada ou não. Importá-la novamente é seguro; tudo o que já está no seu corpus é ignorado.",
   "Interrupted — the app restarted during phase": "Interrompido — a aplicação reiniciou durante a fase",
   "Interval": "Intervalo",
   "Interval (minutes)": "Intervalo (minutos)",

@@ -2843,6 +2843,7 @@
   "Interleave languages": "Interleave languages",
   "International": "International",
   "Interrupted": "Interrupted",
+  "Interrupted by a restart before the result was recorded: this import may or may not have been saved. Importing it again is safe; anything already in your corpus is skipped.": "Interrupted by a restart before the result was recorded: this import may or may not have been saved. Importing it again is safe; anything already in your corpus is skipped.",
   "Interrupted — the app restarted during phase": "Interrupted — the app restarted during phase",
   "Interval": "Interval",
   "Interval (minutes)": "Interval (minutes)",
