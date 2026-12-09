@@ -174,6 +174,10 @@ the encrypted round trip — that in-lane checksum is **never** written back int
   release that is not the newest on hand, put its unpacked wheel first on `PYTHONPATH`); then move the registry `{verified}` and
   `upstream_check.current` together. The floor is verified by a hand run on the 1.8.0 wheel: the `test` job resolves the newest release, and
   `lockfile-install` imports and type-checks the app but runs no test.
+- **uvicorn** (`uvicorn-incomplete-response-close`) — row 798 cuts a stalled diagnostics export by never completing its answer
+  (`ExportCutLayer`, `src/api/export_slots.py`); uvicorn then closes the connection without the chunked terminator, so the reader sees a
+  broken download, not a file that ends like a whole one. Read and run on 0.54.0 only (the real-socket test in
+  `tests/test_export_slots_row798.py`); not run on the floor or the locked release. Run that test on a new release before moving either.
 
 ## Clearing an `on-security` artifact without re-vendoring (`reviewed_through`)
 

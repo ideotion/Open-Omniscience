@@ -62,6 +62,9 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setattr(R, "resume_after_exclusive_operation", lambda *a, **k: None)
     vols = _MergingVolumes()
     monkeypatch.setattr(VJ, "get_volume_manager", lambda: vols)
+    # Row 838: the run's end starts the app's re-index drain, a background job of its own that would outlive the test;
+    # nothing here is about the drain (tests/test_restore_collector_exit.py stands it in the same way).
+    monkeypatch.setattr(VJ, "start_reindex_drain", lambda: (False, "test"))
     monkeypatch.setattr(V, "load_manifest", lambda p: {"kind": SB.STREAM_KIND})
     monkeypatch.setattr(M, "artifact_source_digest", lambda p: f"digest-of-{Path(p).name}")
     monkeypatch.setattr(M, "find_completed_import", lambda d: None)
@@ -86,7 +89,23 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setattr(SB, "backup_key_opens", _opens)
     mgr = ImportQueueManager(state_path=tmp_path / "q.json")
     mgr._checkpoint_k = 1
-    return SimpleNamespace(mgr=mgr, vols=vols, reads=reads, cleaned=cleaned, tmp=tmp_path, keys_seen=keys_seen)
+    yield SimpleNamespace(mgr=mgr, vols=vols, reads=reads, cleaned=cleaned, tmp=tmp_path, keys_seen=keys_seen)
+    _end_the_queue_thread(mgr)
+
+
+def _end_the_queue_thread(mgr) -> None:
+    """Row 838: the run's ``import-queue`` thread is this test's, and it ends here, under the test's patches. ``_drain`` returns
+    when the state leaves "running", which the run reaches before its thread has finished (the window closes, the drain
+    hand-off and the claim's release follow), so without this join the thread runs on into the next test in the worker.
+    A run the test left going (a failure mid-way) is stopped first; a thread still alive after that fails the test."""
+    t = mgr._thread
+    if t is None:
+        return
+    t.join(timeout=10)
+    if t.is_alive():
+        mgr.stop()
+        t.join(timeout=10)
+    assert not t.is_alive(), "the import-queue thread outlived its test"
 
 
 def _drain(mgr, timeout=10.0):

@@ -1085,6 +1085,7 @@ metrics_app = make_asgi_app()
 app.mount("/metrics", metrics_app)
 
 # Rate limiter setup
+from src.api.export_slots import ExportCutLayer  # row 798, registered with the middlewares below
 from src.api.ratelimit import limiter
 
 app.state.limiter = limiter
@@ -1564,6 +1565,9 @@ class _ServingGate:
         await self.inner(scope, receive, send)
 
 
+# Row 798: outside every http middleware (they end a body cleanly when the route below them stops), so a stalled
+# diagnostics export is cut visibly: the connection closes without the end of the body. Pure ASGI; inside the gate.
+app.add_middleware(ExportCutLayer)
 app.add_middleware(_ServingGate)
 app.add_middleware(GZipMiddleware, minimum_size=500)
 

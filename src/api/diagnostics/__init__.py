@@ -57,6 +57,7 @@ from ._base import (
 )
 from .keywords import (
     _ZIP_HOOKS,
+    _ExportStream,
     _ScratchFileResponse,
     _DIGEST_SAMPLE,
     _DigestPass,
@@ -862,6 +863,7 @@ __all__ = [
     "_profile_block",
     "_write_member_omission",
     "_ZIP_HOOKS",
+    "_ExportStream",
     "_ScratchFileResponse",
     "_WatchedStream",
     "ai_activity",
