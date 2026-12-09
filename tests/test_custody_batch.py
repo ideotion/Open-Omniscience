@@ -98,7 +98,7 @@ def _stored(db, n: int) -> list[Article]:
     src = Source(name="c", domain="c.example", rss_url="https://c.example/feed.xml", language="en")
     db.add(src)
     db.flush()
-    tag = uuid.uuid4().hex[:6]
+    tag = uuid.uuid4().hex
     arts = []
     for i in range(n):
         a = Article(

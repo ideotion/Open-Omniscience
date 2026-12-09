@@ -151,7 +151,7 @@ def test_citation_channel_skips_commerce_keeps_journalism(db) -> None:
     shop = "shop.popsci.example"  # leftmost storefront label
     prints = "popularscienceprints.example"  # …prints name
     hyphen_store = "acme-store.example"  # hyphen-delimited suffix
-    legit = f"news-{uuid.uuid4().hex[:6]}.example"
+    legit = f"news-{uuid.uuid4().hex}.example"
     for d in (shop, prints, hyphen_store, legit):
         _seed_citations(db, d, 4)  # all above the min_citations of 3
 

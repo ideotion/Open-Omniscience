@@ -170,7 +170,7 @@ def test_f14_read_query_on_a_dirty_session_never_acquires_the_write_gate():
     with session_scope() as s:
         # run_rule "left the session dirty": a pending, un-flushed write.
         s.add(Source(name=f"dirty-{uuid.uuid4().hex[:6]}",
-                     domain=f"dirty-{uuid.uuid4().hex[:6]}.example",
+                     domain=f"dirty-{uuid.uuid4().hex}.example",
                      language="en", enabled=False))
         assert write_gate.stats()["held"] is False  # nothing flushed yet
         # The exact freshness read import_due_feeds runs per feed. With
@@ -237,7 +237,7 @@ def test_f13_batched_flush_runs_extraction_OUTSIDE_the_gate(monkeypatch):
 
     monkeypatch.setattr(extract_mod, "get_extractor", lambda name: _ProbeExtractor(real_get(name)))
 
-    dom = f"f13-{uuid.uuid4().hex[:6]}.example"
+    dom = f"f13-{uuid.uuid4().hex}.example"
     sess = _GateProbeSession()
     _routed_source(sess, dom, 4)
     with session_scope() as s:

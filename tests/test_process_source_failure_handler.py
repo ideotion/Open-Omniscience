@@ -60,7 +60,7 @@ def _seed(n: int) -> tuple[str, str]:
     from src.database.session import init_db, session_scope
 
     init_db()
-    word = "hnd" + uuid.uuid4().hex[:6]
+    word = "hnd" + uuid.uuid4().hex
     with session_scope() as s:
         for i in range(n):
             s.add(Source(

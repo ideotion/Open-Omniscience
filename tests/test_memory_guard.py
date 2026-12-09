@@ -206,7 +206,7 @@ def test_engaged_guard_winds_a_pass_down_and_never_touches_the_gate(monkeypatch)
     fake = _engaged_guard()
     monkeypatch.setattr(memguard, "memory_guard", fake)
     session = _mem_session()
-    tag = "mg" + uuid.uuid4().hex[:6]
+    tag = "mg" + uuid.uuid4().hex
     for i in range(4):
         session.add(Source(
             name=f"M{i}", domain=f"{tag}-{i}.example",
