@@ -597,3 +597,29 @@ def test_an_import_reports_stages_point_at_the_run_journal_that_owns_them(journa
     assert got["entries"][1]["report"]["timings"]["stages"] == {"other": 1.0}
     member = bundle._run_journal_member()
     assert next(d for d in member["detail"] if d["run_id"] == rl.run_id)["stages"] == stages
+
+
+def test_a_renamed_copy_of_a_journal_is_never_named_in_the_archive(journals, monkeypatch):
+    """The pointer's run id comes from a file's name: a copy somebody renamed in the run-journal folder, carrying the same
+    stages, must not put that name in the zip; the report then keeps its own copy of the stages."""
+    import shutil
+
+    from src.api.diagnostics import field_import
+
+    rl = runlog.begin("import", label="x")
+    assert rl is not None
+    with runlog.stage("prepare_staged"):
+        pass
+    runlog.end("ok")
+    stages = runlog.summarise(rl.run_id)["stages"]
+    folder = runlog.run_logs_dir()
+    own = [p for p in folder.iterdir() if p.name.startswith(rl.run_id)]
+    assert own
+    for p in own:  # only the renamed copy is left, newest in the folder
+        shutil.copy2(p, folder / p.name.replace(rl.run_id, "my private notes"))
+        p.unlink()
+    assert any(r.get("run_id") == "my private notes" for r in runlog.list_runs())
+    report = {"entries": [{"kind": "corpus", "report": {"timings": {"stages": dict(stages)}}}]}
+    got = field_import._stages_named_not_copied(json.loads(json.dumps(report)))
+    assert got["entries"][0]["report"]["timings"]["stages"] == stages
+    assert "my private notes" not in json.dumps(got)

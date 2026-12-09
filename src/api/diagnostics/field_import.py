@@ -365,7 +365,9 @@ def _stages_named_not_copied(payload: dict[str, Any]) -> dict[str, Any]:
     try:
         for r in list_runs()[:_STAGES_OWNER_RUNS]:
             rid = r.get("run_id")
-            if not isinstance(rid, str):
+            # Only an id of the app's own shape is ever named: ``list_runs`` takes it from the file's name, so a journal
+            # somebody copied or renamed in that folder must not put its name in the archive (run-journal.json's rule too).
+            if not isinstance(rid, str) or not _FI_RUN_ID.match(rid):
                 continue
             try:
                 stages = run_journal_record_projected({"stages": summarise(rid).get("stages")}, {}).get("stages")
