@@ -3563,7 +3563,7 @@
     }
     // Row 839. An export refused as busy (429) is asked again before it is skipped, only as the server's own Retry-After
     // says (no header, or one that is not a number: no figure, so no retry, never a guessed wait). Bounded: at most
-    // FIELD_BUSY_TRIES retries per export and FIELD_BUSY_WAIT_MS of waiting per press; a stated wait that would pass
+    // FIELD_BUSY_TRIES retries per export and FIELD_BUSY_WAIT_MS of waiting per press, measured on the clock; a stated wait that would pass
     // that total is not started (waiting less than the server said answers nothing). A wait is at least 1 s.
     const FIELD_BUSY_TRIES = 3;
     const FIELD_BUSY_WAIT_MS = 60 * 1000;
@@ -3600,11 +3600,15 @@
           if (!isFinite(s)) return r;
           const ms = Math.max(1000, Math.ceil(s * 1000));
           if (waited + ms > FIELD_BUSY_WAIT_MS) return r;
-          for (let left = ms; left > 0; left -= 1000) {
+          // The clock, not the count of slices: a throttled background tab stretches a 1 s timer, and the time it really
+          // took is what is charged to the wait and to the press total (it can pass the total by one such slice at most).
+          for (let left = ms; left > 0;) {
             if (out && out.isConnected === false) return r;
-            const slice = Math.min(1000, left);
+            const slice = Math.min(1000, left), t0 = Date.now();
             await new Promise((res) => setTimeout(res, slice));
-            waited += slice;
+            const took = Math.max(slice, Date.now() - t0);
+            waited += took;
+            left -= took;
           }
         }
       };

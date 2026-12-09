@@ -9,7 +9,8 @@
  * at all without a figure, and none once the status line has left the page).
  *
  * This suite EXECUTES the shipped `downloadFieldData` (extracted from the module by name, with its own two
- * constants) against a fetch that answers 429, with a timer that records every wait instead of sleeping.
+ * constants) against a fetch that answers 429, with a timer that records every wait instead of sleeping and a clock
+ * the timer moves.
  *
  * Open Omniscience - Global Intelligence Platform for Investigative Journalism
  * Copyright (C) 2026 Ideotion. GPL-3.0-or-later.
@@ -55,9 +56,16 @@ const sandbox = `
   return {downloadFieldData, TRIES: FIELD_BUSY_TRIES, CAP: FIELD_BUSY_WAIT_MS, setExports: (e) => { FIELD_DATA_EXPORTS = e; }};
 `;
 let ON_WAIT = null;
-const api = new Function("OUT", "SAVED", "fetch", "setTimeout", "let FIELD_DATA_EXPORTS = [];" + sandbox)(
+// The clock the button reads: each busy-wait timer moves it by its own length, or by TIMER_TAKES_MS when set (a
+// throttled background tab, where a 1 s timer fires much later).
+let CLOCK = 0, TIMER_TAKES_MS = null;
+class FakeDate extends Date { static now() { return CLOCK; } }
+const api = new Function("OUT", "SAVED", "fetch", "setTimeout", "Date", "let FIELD_DATA_EXPORTS = [];" + sandbox)(
   out, saved, (url, init) => FETCH(url, init),
-  (fn, ms) => { if (ms !== PAUSE_MS) { waits.push(ms); if (ON_WAIT) ON_WAIT(); } fn(); return 0; });
+  (fn, ms) => {
+    if (ms !== PAUSE_MS) { waits.push(ms); CLOCK += TIMER_TAKES_MS == null ? ms : TIMER_TAKES_MS; if (ON_WAIT) ON_WAIT(); }
+    fn(); return 0;
+  }, FakeDate);
 let FETCH = null;
 
 const BUSY = "server busy — too many heavy analytics requests in flight";
@@ -153,6 +161,18 @@ async function main() {
   const asks = await run;
   assert(asks === 1 && waits.length === 2, "gone: " + asks + " asks, " + waits.length + " slices");
   delete out.isConnected;
+  passed += 1;
+
+  // a throttled tab: every 1 s timer really takes 30 s. The time that passed is what counts, for the wait (10 s is
+  // over after one slice) and for the press total (60 s): two slices, not thirty, and the press ends within the
+  // total plus at most one stretched slice.
+  TIMER_TAKES_MS = 30000;
+  const t0 = CLOCK;
+  calls = await press([A, B], {"/a": [busy("10")], "/b": [ok()]});
+  TIMER_TAKES_MS = null;
+  assert(waits.length === 2 && count(calls, "/a") === 3, "throttled: " + waits.length + " slices, " + count(calls, "/a") + " asks");
+  assert(CLOCK - t0 <= api.CAP + 30000, "throttled: the press waited " + (CLOCK - t0) + " ms");
+  assert(saved.length === 1 && out.text === "Done: 1 files. " + BUSY, "throttled: " + out.text);
   passed += 1;
 
   // any other failure is not retried
