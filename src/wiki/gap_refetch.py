@@ -243,6 +243,10 @@ class GapRefetcher:
             state.not_before = None
             state.updated_at = now
         lane.flush()
+        # Row 841: ``interrupt`` reads ``_active`` and then sets ``_ending``, on another thread. One that read the replay before
+        # this one as it ended would leave the flag set with no replay to end, and the next tick would end THIS replay before it
+        # was followed: one rewind spent for nothing. A new replay starts with no ending asked for.
+        self._ending = None
         self._active = _Rewind(gap_ids={g.id for g in gaps}, request=int(request))
         self.rewinds += 1
         _LOG.info("the Wikipedia stream reads again from %s, for %d stretch(es) its buffer dropped", since.isoformat(), len(gaps))
