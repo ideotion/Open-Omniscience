@@ -33,6 +33,12 @@ function extract(head) {
   assert(false, "unbalanced braces in " + head);
 }
 
+function constant(name) {
+  const m = APP.match(new RegExp("const " + name + " = [^;]+;"));
+  assert(m, "could not find the constant " + name);
+  return m[0];
+}
+
 function eocd(comment) {
   const c = Buffer.from(comment, "latin1");
   const rec = Buffer.alloc(22);
@@ -49,10 +55,13 @@ const saved = [];
 const out = {text: ""};
 const sandbox = `
   const FIELD_PART_BYTES = 200 * 1000;
+  ${constant("FIELD_BUSY_TRIES")}
+  ${constant("FIELD_BUSY_WAIT_MS")}
   const window = {};
   const location = {port: "8000"};
   const $ = () => OUT;
   const ooLive = (el, render) => { el.text = render(); };
+  ${extract("function ooListJoin(")}
   ${extract("function _fieldZipEnd(")}
   ${extract("async function _fieldSaveParts(")}
   function _fieldSave(blob, name) { SAVED.push({name, size: blob.size}); }
@@ -120,20 +129,20 @@ async function main() {
   passed += 1;
 
   // Row 798: the source-quality export is already running (another tab): it is refused with a 429 and the server's
-  // busy sentence. The other exports are still saved, and the line ends with the server's words, not "HTTP 429".
+  // busy sentence. The other exports are still saved, and the line names the one that was not (row 839).
   const BUSY = "server busy — too many heavy analytics requests in flight";
   const refused = async () => ({ok: false, status: 429, headers: {get: () => null},
     json: async () => ({detail: BUSY}), blob: async () => new Blob([])});
   calls = await press([ZIP, NEXT], {[ZIP.url]: refused, "/next": answer(Buffer.from("{}"))});
   assert(calls.length === 2, "busy: the export after the refused one is still fetched");
   assert(saved.length === 1 && saved[0].name.endsWith("-next.json"), "busy: the other export is saved: " + JSON.stringify(saved));
-  assert(out.text === "Done: 1 files. " + BUSY, "busy: " + out.text);
+  assert(out.text === "Done: 1 files. Not saved, the app was busy: source-quality.zip.", "busy: " + out.text);
   passed += 1;
 
-  // a 429 with no readable body still says what happened
+  // a 429 with no readable body reads the same: the body is not what the line is made of
   const bare = async () => ({ok: false, status: 429, headers: {get: () => null}, json: async () => { throw new Error("no json"); }});
   calls = await press([NEXT, ZIP], {[ZIP.url]: bare, "/next": answer(Buffer.from("{}"))});
-  assert(saved.length === 1 && out.text === "Done: 1 files. HTTP 429", "busy, no body: " + out.text);
+  assert(saved.length === 1 && out.text === "Done: 1 files. Not saved, the app was busy: source-quality.zip.", "busy, no body: " + out.text);
   passed += 1;
 
   console.log(`${passed} checks passed`);

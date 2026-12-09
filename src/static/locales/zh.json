@@ -3935,6 +3935,7 @@
   "Not running now": "当前未运行",
   "Not running.": "未运行。",
   "Not saved": "未保存",
+  "Not saved, the app was busy: {names}.": "未保存，应用繁忙：{names}。",
   "Not saved:": "未保存：",
   "Not set": "未设置",
   "Not set up on this machine yet": "尚未在此计算机上设置",

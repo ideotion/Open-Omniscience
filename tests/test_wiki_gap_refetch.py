@@ -833,6 +833,61 @@ def test_a_replay_the_stream_thread_died_in_counts_and_stays_bounded(lane):
     assert _asks(gap_id)[0] == MAX_ASKS
 
 
+class _InterruptedAsItEnds(GapRefetcher):
+    """Row 841's interleaving, made exact: ``interrupt`` reads ``_active`` and then writes ``_ending``, and ``between`` (set by
+    the test) runs once between the two, as the drain thread can. No thread and no wait: the order is the test's."""
+
+    between = None
+
+    @property
+    def _active(self):
+        value = self.__dict__.get("active_now")
+        step, self.between = self.between, None
+        if step is not None:
+            step()
+        return value
+
+    @_active.setter
+    def _active(self, value):
+        self.__dict__["active_now"] = value
+
+
+def test_an_interrupt_that_lands_as_a_replay_ends_does_not_end_the_next_replay(lane):
+    """Row 841: the interrupt saw the first replay, the drain ended that replay, then the interrupt set its flag. The flag
+    must not end the replay planned next."""
+    first = datetime.now(UTC) - timedelta(hours=5)
+    second = datetime.now(UTC) - timedelta(hours=2)
+    adapter = WikiStreamAdapter(client=FixtureWikiClient(), editions=(EDITION,), buffer_max=50)
+    stream = _RewindOnly()
+    planner = _InterruptedAsItEnds(adapter=adapter, stream=stream)
+    buf = adapter.buffers[EDITION]
+    one = _gap(FEED, first)
+
+    def tick():
+        with lane_session("wiki") as s:
+            planner.tick(s, may_reread=True)
+
+    tick()
+    stream.apply(int(first.timestamp() * 1000) - 60_000)
+    _replay_batch(buf, 1, first + timedelta(minutes=11), saved=True)
+    planner.between = tick  # the drain fills the gap and ends the replay between the interrupt's read and its write
+    planner.interrupt(settled=False)
+    assert not planner.replaying and planner.status()["filled"] == 1
+
+    two = _gap(FEED, second)
+    tick()
+    assert planner.replaying and stream.rewinds_requested == 2
+    stream.apply(int(second.timestamp() * 1000) - 60_000)
+    assert planner.replay_of_push() == 2, "what the stream hands on is filed under the new replay"
+    _replay_batch(buf, 2, second + timedelta(minutes=11), saved=True)
+    tick()
+    tick()
+    assert stream.rewinds_requested == 2, "the second replay was followed, not ended and asked for again"
+    assert planner.status()["filled"] == 2
+    with lane_session("wiki") as s:
+        assert all(s.get(VersionedGap, g).closed_at is not None for g in (one, two))
+
+
 def test_the_runner_counts_a_stream_death_during_a_replay_and_not_a_kill_switch_stop(lane, monkeypatch):
     on = {"v": True}
     monkeypatch.setattr(WikiLaneRunner, "streaming", property(lambda _self: on["v"]))

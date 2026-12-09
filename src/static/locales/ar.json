@@ -3935,6 +3935,7 @@
   "Not running now": "لا يعمل الآن",
   "Not running.": "غير جارٍ.",
   "Not saved": "لم يُحفظ",
+  "Not saved, the app was busy: {names}.": "لم يُحفظ، كان التطبيق مشغولًا: {names}.",
   "Not saved:": "لم يُحفظ:",
   "Not set": "غير مُعيَّن",
   "Not set up on this machine yet": "لم يُعد إعداده على هذا الجهاز بعد",

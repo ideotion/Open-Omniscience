@@ -576,9 +576,43 @@ def test_in_the_slow_regime_the_original_design_bug_is_inconclusive_not_a_pass(t
     monkeypatch.setattr(registry._WalGuardResult, "fetchmany", _unclosed_fetchmany(True))
     r = _run_one_round(tmp_path, 0, monkeypatch, attempt_delay_s=0.45)
     v = _round_verdict(r)
+    _inconclusive_for_the_property_and_never_a_pass(r, v)
+    print(f"SOAK slow-attempt mutant round INCONCLUSIVE FOR THE PROPERTY: {r['attempts_in_scan']} attempt(s) answered inside the scan, none cleared"
+          + (f"; RED FOR THE BYTES: {v['red_bytes']}" if v["red_bytes"] else ""))
+
+
+def _inconclusive_for_the_property_and_never_a_pass(r: dict, v: dict) -> None:
+    """What the slow-regime mutant round must say, and nothing about the bytes (row 843). No attempt cleared inside the scan, too few answered
+    to judge, and the property gives no red reason: inconclusive, which is never a pass. The round used to be asserted free of ANY red reason,
+    which also claimed that the byte check stayed silent. That is a claim about the writer's speed, not about the property: this mutant
+    never lets go of its snapshot, so no checkpoint resets the log and it ends holding every row the writer committed, while the allowance is
+    the headroom plus the rate times one 0.45 s attempt. With the scan lasting 0.94 s the log passes the allowance once the writer is above
+    about 12 MB/s (a row every 22 ms or less; its pause alone is 20 ms), and the round is then red for the bytes: a true answer about a
+    build that is broken. Measured with nothing changed, rounds whose writer met no lock error ran at 12.3 to 12.5 MB/s and ended 0.39 to
+    0.59 MB under the allowance (two of the writer's rows at most); with the pause cut to 16 ms, every such round was over it (4 of 6)."""
     assert not r["in_scan_success"], r
-    assert not v["property_conclusive"] and v["red"] == [], (r, v)
-    print(f"SOAK slow-attempt mutant round INCONCLUSIVE FOR THE PROPERTY: {r['attempts_in_scan']} attempt(s) answered inside the scan, none cleared")
+    assert not v["property_conclusive"] and v["red_property"] == [], (r, v)
+
+
+def test_the_slow_regime_mutant_is_judged_on_the_property_whatever_the_bytes_say():
+    """Row 843, on two measured rounds of the slow-regime mutant, so it does not depend on timing: one where the writer stayed under the rate
+    at which the byte check can fail (the usual case), and one where a faster writer (forced: its pause cut from 20 to 14 ms, a row every 15 ms)
+    left the log over the allowance. Both
+    are inconclusive for the property; the second is red for the bytes and for nothing else, which the old assertion took for a failure."""
+    usual = {"wal_bytes_during_window": 9_389_512, "writer_bytes_per_s": 9_512_191.0, "bytes_possible": 10_052_832,
+             "longest_attempt_in_scan_s": 0.4594, "in_scan_success": False, "checkpoint_attempts": 1, "attempts_began": 2,
+             "attempt_errors": ["OperationalError"], "attempts_in_scan": 0, "wal_releases": 11}
+    fast_writer = usual | {"wal_bytes_during_window": 15_112_192, "writer_bytes_per_s": 16_916_364.0, "bytes_possible": 15_849_672,
+                           "longest_attempt_in_scan_s": 0.4516}
+    for r in (usual, fast_writer):
+        _inconclusive_for_the_property_and_never_a_pass(r, _round_verdict(r))
+    assert _round_verdict(usual)["red"] == []
+    v = _round_verdict(fast_writer)
+    assert v["bytes_conclusive"] and v["red"] == v["red_bytes"] and len(v["red_bytes"]) == 1, v
+    # the helper still refuses what it must: a cleared checkpoint inside the scan, a round with enough attempts to judge, a property red
+    for bad in ({"in_scan_success": True}, {"attempts_in_scan": _MIN_ATTEMPTS_TO_JUDGE}, {"wal_releases": _MIN_RELEASES_PER_ROUND - 1}):
+        with pytest.raises(AssertionError):
+            _inconclusive_for_the_property_and_never_a_pass(usual | bad, _round_verdict(usual | bad))
 
 
 def test_an_attempt_that_finishes_after_the_scan_is_not_evidence_and_its_bytes_are_capped_at_the_scans_end(tmp_path, monkeypatch):

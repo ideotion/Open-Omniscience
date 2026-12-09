@@ -84,8 +84,17 @@ address or host, and everything after a secret-ish word become `<x>`. So does a 
 numbers whose digits total more than six (a phone or card number split by spaces),
 a word carrying a combining mark, a symbol or emoji, and any word of the user's own
 labels, folders and file names (from the journals' begin lines and the import queue),
-even when it is also an app word; that last rule never touches SQL, a merge step's
-label or a thread name. A traceback is reduced to
+even when it is also an app word; that last rule never touches SQL or a merge step's
+label. Row 835: the quoted name right after `holder=` (the write gate's refusal) is kept
+when it is any name the source gives a thread it starts (`import-queue`, a pool's
+`oo-collect_0`, a built one as `bgjob-<x>`); the names this adds are kept nowhere else
+(the `oo-` names and prefixes above stay kept wherever they stand). Every span is
+computed on the text it is applied to, never on a lowered copy. A thread name is `<x>` when
+every word of it is a word of a label, folder or file name (a backup labelled
+`oo-wiki-drain`), and a fixed phrase keeps its wording only when none of its words is
+one (with a backup labelled "my database", `database is locked` reads `<x> is locked`).
+The deny-list still masks a label's words inside the app's own sentences: the finished
+text does not say which words the app wrote. A traceback is reduced to
 `module:function:line` frames and its masked last line. Other strings (a backup's
 label, its folder, file names, titles, CPU model, host and kernel) are withheld (null)
 and counted in the member's `withheld`. A private word that is also an app word (a label
