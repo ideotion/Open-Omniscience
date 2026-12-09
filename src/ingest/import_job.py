@@ -469,13 +469,15 @@ class NewsletterImportManager:
             folder, files, sf, cursor = self._folder, list(self._files), self._session_factory, self._cursor
             tally = dict(self._tally)
             queued = self._queued  # re-supplied EXPLICITLY: see start()'s own note
-        if folder is None:
-            raise RuntimeError("No previous import to resume.")
-        out = self.start(folder, queued=queued, _files=files, _session_factory=sf, _cursor=cursor)
-        with self._lock:  # carry the prior tally forward (progress continues)
-            self._tally = tally
+            if folder is None:
+                raise RuntimeError("No previous import to resume.")
+            # Row 848 (row 843's shape): the start and the carry are ONE step under the lock (it is re-entrant). The worker adds its
+            # counts and saves under this lock, so it waits here. Carried after the lock was given back, a worker that got ahead lost its
+            # own counts to the old tally, and one that had already finished had its cleared state file written again (as "done").
+            out = self.start(folder, queued=queued, _files=files, _session_factory=sf, _cursor=cursor)
+            self._tally = tally  # carry the prior tally forward (progress continues)
             self._save()
-        return out
+            return out
 
     def cancel(self) -> None:
         with self._lock:

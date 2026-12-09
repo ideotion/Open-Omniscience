@@ -93,18 +93,35 @@ class ScreeningDrain:
 
     def kick(self) -> bool:
         """Start the worker if it is not running. Returns whether this call started it. A kick while it runs makes it read
-        the queue once more before it ends, so rows queued just as it found the queue empty are never left waiting."""
+        the queue once more before it ends, so rows queued just as it found the queue empty are never left waiting. Raises
+        when the thread cannot start, with the state as it was before the call (``kick_if_allowed`` and ``kick_if_pending``,
+        the only callers in the app, log that and answer False)."""
         with self._lock:
             if self._running:
                 self._again = True
                 return False
+            before = (self._again, self._stop.is_set(), self._error, self._state, self._thread)
             self._running = True
             self._again = False
             self._stop.clear()
             self._error = None
             self._state = "running"
             self._thread = threading.Thread(target=self._run, name="oo-screening-drain", daemon=True)
-            self._thread.start()
+            try:
+                self._thread.start()
+            except Exception:
+                # Row 864: ``Thread.start()`` raises RuntimeError ("can't start new thread") when the process or the machine
+                # is out of threads, and then no worker runs. Left as written above, the worker would read as running for the
+                # life of the process and every later kick would be declined, so the queue would wait for a restart. Everything
+                # this call wrote is put back (the old thread too: ``stop()`` joins it, and a thread that never started cannot
+                # be joined), so the next kick tries again, and the error goes on to the caller, which logs it. Only an
+                # ``Exception`` is taken: an interrupt that lands while ``start()`` waits for the new thread leaves the OS
+                # thread created and about to run the worker.
+                self._running = False
+                self._again, was_stopped, self._error, self._state, self._thread = before
+                if was_stopped:
+                    self._stop.set()
+                raise
             return True
 
     def stop(self, timeout: float | None = None) -> None:
@@ -243,7 +260,7 @@ def kick_if_allowed() -> bool:
         return False
     try:
         return get_screening_drain().kick()
-    except Exception as exc:  # noqa: BLE001 - the queue stays; the next start tries again
+    except Exception as exc:  # noqa: BLE001 - the queue stays; the next kick (a status read, an import, a boot) tries again
         log_failure(_LOG, "could not start the background screening of imported articles", exc, level=logging.WARNING)
         return False
 
@@ -260,6 +277,6 @@ def kick_if_pending() -> bool:
             if not any_pending(s):
                 return False
         return get_screening_drain().kick()
-    except Exception as exc:  # noqa: BLE001 - the queue stays; the next start tries again
+    except Exception as exc:  # noqa: BLE001 - the queue stays; the next kick (a status read, an import, a boot) tries again
         log_failure(_LOG, "could not start the background screening of imported articles", exc, level=logging.WARNING)
         return False

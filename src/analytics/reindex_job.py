@@ -172,6 +172,22 @@ class ReindexJobManager:
         except Exception:  # noqa: BLE001 - a count hiccup must never stop the re-index
             return 0
 
+    def _before_start(self) -> tuple:
+        """Everything ``start()`` writes on the manager, as it is now: put back as one by ``_put_back`` when the worker cannot be started
+        (row 849). Each field is written out, here and there; a test compares both with what ``start()`` assigns."""
+        return (
+            self._thread, self._cancelled, self._state, self._scope, self._prune_after, self._cursor, self._done, self._done_at_start,
+            self._mentions_at_start, self._total, self._tally, self._error, self._pool_timeout, self._started_at,
+            self._session_factory, self._extractor,
+        )
+
+    def _put_back(self, saved: tuple) -> None:
+        (
+            self._thread, self._cancelled, self._state, self._scope, self._prune_after, self._cursor, self._done, self._done_at_start,
+            self._mentions_at_start, self._total, self._tally, self._error, self._pool_timeout, self._started_at,
+            self._session_factory, self._extractor,
+        ) = saved
+
     def start(
         self,
         *,
@@ -219,6 +235,9 @@ class ReindexJobManager:
                         f"{', pruning' if self._prune_after else ''}). Resume or cancel "
                         "it first, or start over explicitly to discard that progress."
                     )
+            # Row 849: what the job is now, to put back if the worker cannot be started (see the end of this block).
+            before = self._before_start()
+            was_stopped = self._stop.is_set()
             self._stop.clear()
             self._cancelled = False
             self._state = "running"
@@ -240,8 +259,22 @@ class ReindexJobManager:
             if not self._total:
                 self._total = self._count_articles(_session_factory)
             self._save()
-            self._thread = threading.Thread(target=self._run, daemon=True, name="reindex-job")
-            self._thread.start()
+            try:
+                self._thread = threading.Thread(target=self._run, daemon=True, name="reindex-job")
+                self._thread.start()
+            except Exception:  # not BaseException: an interrupt can land after the worker exists, and that run must stay "running"
+                # Row 849: no worker runs (the interpreter answers "can't start new thread" when the process is out of them), so the job
+                # must not say "running", in memory or in the state file. Left that way, resume() refused it ("Nothing paused") and the
+                # next start() no longer saw the paused run and began again at article 0. Everything is put back, the file included,
+                # and the failure goes to the caller as it did.
+                self._put_back(before)
+                if was_stopped:
+                    self._stop.set()
+                if self._state in ("idle", "done", "cancelled"):
+                    self._clear_state()  # these states keep no file (a finished or cancelled run clears it)
+                else:
+                    self._save()
+                raise
             return self.status()
 
     def _run(self) -> None:

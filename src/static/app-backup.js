@@ -2883,7 +2883,18 @@
           return out;
         }
         if (!restores.some(done)) {
-          out.push({ ok: false, text: t("Nothing from this import reached your corpus — it is exactly as it was before.") });
+          // Row 856: no backup reached the corpus, but a newsletters item of the same run may have: it commits as it goes
+          // (import_job: a chunk at a time), so one that stored something, or that was killed or failed part way with no
+          // count held (row 844), leaves "exactly as it was before" false or unknown. The sentence is then left out and
+          // nothing is claimed in its place; the advice to keep the files stands. A large-data copy (`blobs`) places
+          // files beside the corpus and never writes it, so it is not read here.
+          const stored = (i) => Number(i.summary && i.summary.tally && i.summary.tally.stored) > 0;
+          // Stopped with no summary: Stop was pressed while a chunk raised, and the chunks before it were committed.
+          const mayHaveStored = (i) => i.kind === "newsletters"
+            && (stored(i) || i.state === "interrupted" || i.state === "error" || (i.state === "stopped" && !i.summary));
+          if (!items.some(mayHaveStored)) {
+            out.push({ ok: false, text: t("Nothing from this import reached your corpus — it is exactly as it was before.") });
+          }
           // A Stop has no cause to fix: it was the operator's own choice.
           out.push({ ok: false, text: st.state === "stopped"
             ? t("Keep the import files to import them again.")
@@ -4091,7 +4102,10 @@
       return t("Already merged — nothing new to import.");
     }
     function _uxPerItemView(rows, t, tf) {
-      if (rows.length < 2) return "";   // one item: the headline already IS its story
+      // One item that completed: the headline already IS its story. Row 857: one that did NOT complete keeps its row,
+      // because the note above the totals says the rest "are listed with their outcome", and this is where they are.
+      // (An item that never ran, still waiting or skipped as already there, has no outcome to list.)
+      if (rows.length < 2 && !(rows.length === 1 && !_uxOutcome(rows[0].state).ok && rows[0].state !== "queued" && rows[0].state !== "skipped")) return "";
       const num = (n) => fmtNum(Number(n || 0), 0);
       const max = rows.reduce((m, r) => Math.max(m, r.total), 0);
       const body = rows.map((r) => {
@@ -4105,6 +4119,11 @@
         const _lostIts = (r.state === "staged" || r.state === "discarded");
         // Row 832: and an item a restart left undecided says that, never "nothing imported" (its save may have landed).
         const _unknownIts = (typeof _uxImLandingUnknownLine === "function") ? _uxImLandingUnknownLine(r, t) : "";
+        // Row 844: a large-data copy and a newsletters import write as they go (a file placed, a chunk of newsletters
+        // committed, before the next), so one the app stopped under usually left part of itself behind, and the queue
+        // holds no count for it. "nothing imported" is not known then: the row says its state, as the two above do.
+        // Row 857: so does one stopped or paused part way (row 498): it says its state, with its figures when it holds any.
+        const _partIts = (r.state === "interrupted" || r.state === "stopped") && (r.kind === "blobs" || r.kind === "newsletters");
         const bar = r.total > 0
           ? `<div style="width:${pct.toFixed(1)}%;min-width:2px;display:flex;height:10px;border-radius:5px;overflow:hidden">`
             + seg(r.new, "var(--accent, #4a90d9)") + seg(r.dup, "var(--muted-bg, #888)")
@@ -4113,7 +4132,7 @@
               (r.error && r.state !== "stopped") ? ooServerText(r.error).slice(0, 120)
                       : _unknownIts ? _unknownIts
                       : (!_lostIts && r.merged) ? _uxMergedLine(r.merged, t, tf)
-                      : t(_lostIts ? _UX_IM_STATE_LABEL[r.state] : "nothing imported")
+                      : t((_lostIts || _partIts) ? _UX_IM_STATE_LABEL[r.state] : "nothing imported")
             )}</div>`;
         // Each count is ONE keyed frame chosen by number (R9): "1 200 imported" welded a
         // count to an English-ordered adjective, which read as "1 200 مستورد" -- a
@@ -4130,6 +4149,7 @@
             cnt.push(r.new === 1 ? tf("{n} article imported", { n: num(r.new) }) : tf("{n} articles imported", { n: num(r.new) }));
             cnt.push(r.dup === 1 ? tf("{n} duplicate", { n: num(r.dup) }) : tf("{n} duplicates", { n: num(r.dup) }));
           }
+          if (r.state === "stopped") cnt.unshift(t(_UX_IM_STATE_LABEL.stopped));   // a part-way row: its figures are not a finished item's
           if (r.conf) {
             cnt.push(r.conf === 1 ? tf("{n} conflict (your version kept)", { n: num(r.conf) })
               : tf("{n} conflicts (your version kept)", { n: num(r.conf) }));
@@ -4148,7 +4168,7 @@
       }).join("");
       return `<div style="margin-top:10px">`
         + `<div class="muted" style="font-size:12px;margin-bottom:2px">`
-        + `${esc(t("What each backup brought"))} <span style="opacity:.7">${esc(tf("(bars are relative to the largest of the {n} items)", { n: rows.length }))}</span></div>`
+        + `${esc(t("What each backup brought"))}${rows.length > 1 ? ` <span style="opacity:.7">${esc(tf("(bars are relative to the largest of the {n} items)", { n: rows.length }))}</span>` : ""}</div>`
         // `ux-peritem` STACKS the four cells at phone width (W7, app.css): as a table the
         // name cell's `overflow-wrap:anywhere` let auto layout shrink it to ~3 characters
         // a line at 375 px while the bar kept its 40%.
@@ -4303,8 +4323,11 @@
           });
         } else {
           const tl0 = sm.tally || {};
-          const nNew = counted ? ((tl0.stored || 0) + (tl0.restored || 0)) : 0;
-          const nDup = counted ? ((tl0.duplicate || 0) + (tl0.skipped || 0)) : 0;
+          // Row 857: a newsletters import or a large-data copy stopped or paused part way kept what it wrote (row 498), so
+          // its ROW shows its own figures. They stay out of the totals below, which cover only what completed.
+          const rowCounted = counted || (sm.state === "stopped" && (sm.kind === "newsletters" || sm.kind === "blobs"));
+          const nNew = rowCounted ? ((tl0.stored || 0) + (tl0.restored || 0)) : 0;
+          const nDup = rowCounted ? ((tl0.duplicate || 0) + (tl0.skipped || 0)) : 0;
           perItem.push({
             title: sm.title, state: sm.state, error: sm.error, elapsed_s: sm.elapsed_s,
             kind: sm.kind, merged: sm.merged, discarded_cause: sm.discarded_cause,

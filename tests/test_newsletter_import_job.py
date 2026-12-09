@@ -10,6 +10,8 @@ upload path can't handle). Reuses the batched ingest_emails; resume is idempoten
 
 from __future__ import annotations
 
+import threading
+
 import pytest
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
@@ -137,6 +139,65 @@ def test_persisted_cursor_survives_an_app_restart(env):
     with Session() as sess:
         assert sess.query(Article).count() == 6
     assert not state.exists()  # the cursor file is cleared on completion
+
+
+class _OwnedLock:
+    """The manager's lock, which also answers whether the calling thread holds it."""
+
+    def __init__(self, inner):
+        self._inner = inner
+        self._mine = threading.local()
+
+    def __enter__(self):
+        self._inner.acquire()
+        self._mine.depth = getattr(self._mine, "depth", 0) + 1
+        return self
+
+    def __exit__(self, *exc_info):
+        self._mine.depth -= 1
+        self._inner.release()
+
+    def held_by_this_thread(self) -> bool:
+        return getattr(self._mine, "depth", 0) > 0
+
+
+def test_resume_carries_the_tally_before_the_worker_can_move(env, monkeypatch):
+    """Row 848, the shape row 843 fixed in the re-index job: ``resume()`` started the worker, gave the lock back and only then put the
+    earlier tally in place and saved. A worker that got ahead lost its own counts to the old tally, and one that had finished had the state
+    file it cleared written again. The order is forced without a sleep: when ``start()`` returns and the resuming thread no longer holds
+    the lock, nothing holds the worker back and it is let run to its end before the carry. When the lock is still held the worker cannot
+    have added a count, so there is nothing to force."""
+    engine, Session, tmp = env
+    folder = tmp / "nl"
+    folder.mkdir()
+    files = sorted((_eml(folder, i, f"body {i} carry")).resolve() for i in range(6))
+    state = tmp / "import_state.json"
+    with Session() as sess:
+        src = _import_source(sess)
+        ingest_emails(sess, src, [p.read_bytes() for p in files[:3]])
+    a = NewsletterImportManager(state_path=state)
+    a._folder, a._files, a._cursor, a._tally, a._state = str(folder), files, 3, {"stored": 3}, "running"
+    a._save()
+    b = NewsletterImportManager(state_path=state)
+    b._session_factory = Session
+    b._lock = lock = _OwnedLock(b._lock)
+    real_start = b.start
+    worker_ran_first = []
+
+    def start_then_lose_the_cpu(*args, **kwargs):
+        out = real_start(*args, **kwargs)
+        if not lock.held_by_this_thread():
+            b._thread.join(10.0)
+            worker_ran_first.append(not b._thread.is_alive())
+        return out
+
+    monkeypatch.setattr(b, "start", start_then_lose_the_cpu)
+    b.resume()
+    _join(b)
+    s = b.status()
+    assert s["state"] == "done" and s["files_done"] == 6
+    assert s["tally"]["stored"] == 6, ("the worker's counts were replaced by the tally from before the resume", s["tally"], worker_ran_first)
+    assert not state.exists(), ("the state file the finished worker cleared was written again", state.read_text(encoding="utf-8"))
 
 
 def test_bad_folder_and_concurrent_start(env):

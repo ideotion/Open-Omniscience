@@ -121,6 +121,10 @@ def request_update(
     with _LOCK:
         job = _JOBS.get(alpha3)
         if job is not None and job["state"] in ("queued", "running"):
+            if job["state"] == "queued" and not job.get("held_by"):
+                # Row 867: the worker that was to take this job may never have started ("can't start new thread"); ask again.
+                # Nothing happens while a worker is alive, and a held job still waits for "Resume the queue".
+                _ensure_worker()
             return {**_public(job), "started": False}
         job = {
             "alpha3": alpha3,
@@ -163,8 +167,9 @@ def _ensure_worker() -> None:
     global _WORKER
     if _WORKER is not None and _WORKER.is_alive():
         return
-    _WORKER = threading.Thread(target=_work, name="osm-update-worker", daemon=True)
-    _WORKER.start()
+    worker = threading.Thread(target=_work, name="osm-update-worker", daemon=True)
+    worker.start()  # row 867: registered only once started, so a start that raises leaves no thread ``wait_idle`` cannot join
+    _WORKER = worker
 
 
 def _work() -> None:

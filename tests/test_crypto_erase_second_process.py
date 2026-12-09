@@ -270,27 +270,88 @@ def test_a_process_writing_through_the_erase_never_leaves_a_clean_report_with_a_
     assert report["other_holder"] == ce.HOLDER_HELD
 
 
-def test_with_no_other_process_the_erase_is_clean_and_does_not_wait(tmp_path):
-    """R792 (3): the user-visible erase is not slower when no second process exists -- one probe per kept file, no wait."""
-    import time
+class _RecordedTime:
+    """``time`` as ``crypto_erase`` alone sees it: ``sleep`` is recorded and returns at once, every other name is the real
+    module's. Bound to the one name the erase reads, so no other thread or module of the run loses its sleep."""
 
-    from src.safety import crypto_erase as ce
+    def __init__(self) -> None:
+        import time
 
+        self._real = time
+        self.sleeps: list[float] = []
+
+    def sleep(self, seconds: float) -> None:
+        self.sleeps.append(seconds)
+
+    def __getattr__(self, name):
+        return getattr(self._real, name)
+
+
+def _recorded(monkeypatch, ce) -> tuple[_RecordedTime, list[dict]]:
+    """The two things a wait step is made of, recorded: every sleep the erase asks for, and every rewrite pass through the
+    kept descriptors (the real pass still runs)."""
+    clock = _RecordedTime()
+    monkeypatch.setattr(ce, "time", clock)
+    passes: list[dict] = []
+    real = ce.rescrub_held
+
+    def rescrub(**kwargs):
+        passes.append(kwargs)
+        return real(**kwargs)
+
+    monkeypatch.setattr(ce, "rescrub_held", rescrub)
+    return clock, passes
+
+
+def _kept_store(tmp_path: Path, ce) -> tuple[Path, int]:
     data, _salt = _store(tmp_path)
     generation = ce.new_hold_generation()
     for name in (ce._MAIN_DB, ce._MAIN_DB + "-wal"):
         if (data / name).exists():
             assert ce._hold(data / name, whole=name.endswith("-wal"), generation=generation)
+    return data, generation
+
+
+def test_with_no_other_process_the_erase_is_clean_and_does_not_wait(tmp_path, monkeypatch):
+    """R792 (3): the user-visible erase is not slower when no second process exists: no wait step runs. Row 854: asserted as
+    that (no sleep asked for, and the one rewrite pass R796 always makes, never a second), not as an elapsed time, which a
+    busy runner once measured at 0.10003 s against the 0.1 s step with no sleep in it."""
+    from src.safety import crypto_erase as ce
+
+    data, generation = _kept_store(tmp_path, ce)
+    clock, passes = _recorded(monkeypatch, ce)
     try:
-        t0 = time.monotonic()
         state = ce.settle_other_holders(generation)
-        elapsed = time.monotonic() - t0
+        settle_passes = list(passes)
     finally:
         ce.rescrub_held(close=True, generation=generation, settle=False)
     assert state == ce.HOLDER_NONE
-    assert elapsed < ce._HOLDER_STEP_S, f"the check waited {elapsed:.3f} s with no other process"
+    assert clock.sleeps == [], f"the check waited with no other process: {clock.sleeps}"
+    assert len(settle_passes) == 1 and settle_passes[0]["close"] is False, settle_passes
     report = ce.quick_crypto_erase(confirm=True, data_dir=data)
     assert report["other_holder"] == ce.HOLDER_NONE
+    assert clock.sleeps == [], f"the erase waited with no other process: {clock.sleeps}"
+
+
+def test_the_wait_step_the_no_wait_test_watches_is_the_one_the_erase_takes(tmp_path, monkeypatch):
+    """Row 854: the record above is not empty by construction. When a holder is seen (here the probe is made to say so
+    once), the wait step runs through the very ``sleep`` and rewrite pass that test records: one step of
+    :data:`_HOLDER_STEP_S`, one rewrite before it and the one that always follows."""
+    from src.safety import crypto_erase as ce
+
+    _data, generation = _kept_store(tmp_path, ce)
+    clock, passes = _recorded(monkeypatch, ce)
+    real_state = ce._holder_state
+    answers = [ce.HOLDER_HELD]
+    monkeypatch.setattr(ce, "_holder_state", lambda entries: answers.pop() if answers else real_state(entries))
+    try:
+        state = ce.settle_other_holders(generation)
+        settle_passes = list(passes)
+    finally:
+        ce.rescrub_held(close=True, generation=generation, settle=False)
+    assert state == ce.HOLDER_HELD
+    assert clock.sleeps == [ce._HOLDER_STEP_S]
+    assert len(settle_passes) == 2, settle_passes
 
 
 def test_an_erase_that_cannot_check_says_so(tmp_path, monkeypatch):
