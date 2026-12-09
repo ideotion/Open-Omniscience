@@ -8818,6 +8818,7 @@
   "{missing} of {members} members did not report this indicator for this period ({who}). A figure over the members that happen to have reported is not the group's figure, and nothing downstream could tell the difference. Choose “{action}” to compute it anyway — the missing members travel with the result.": "{missing} of {members} members did not report this indicator for this period ({who}). A figure over the members that happen to have reported is not the group's figure, and nothing downstream could tell the difference. Choose “{action}” to compute it anyway — the missing members travel with the result.",
   "{m} min {s} s": "{m} min {s} s",
   "{m}m {s}s": "{m}m {s}s",
+  "{name} and the ones after it": "{name} and the ones after it",
   "{name}: {k} of {n} articles read": "{name}: {k} of {n} articles read",
   "{n} Articles": "{n} Articles",
   "{n} B": "{n} B",

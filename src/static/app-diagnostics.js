@@ -3579,10 +3579,12 @@
       // skipped (row 839: once asking again as the server said has not helped) and the others are still saved. Row 839:
       // the line then names what was not saved, by the end of the file name it would have had (the part after the press
       // stamp, which every file of a press shares; a refused 429 carries no instance tag to build the whole name from).
+      // Row 855: a refused page of a paged export ends its walk, so the pieces after it are not saved either, and how
+      // many there are is the server's to know: its name then reads "{name} and the ones after it" (after = true).
       const skipped = [];
-      const refused = (name) => {
+      const refused = (name, after) => {
         const tail = name.replace("oo-field-{press}-", "");
-        if (skipped.indexOf(tail) === -1) skipped.push(tail);
+        if (!skipped.some((m) => m.name === tail)) skipped.push({name: tail, after: !!after});
       };
       const zipEnd = async (blob) => {
         const end = _fieldZipEnd(new Uint8Array(await blob.slice(Math.max(0, blob.size - 64)).arrayBuffer()));
@@ -3635,7 +3637,7 @@
           for (;;) {
             { const n = files; say(() => tf("Saving… {files} files so far.", {files: n})); }
             const r = await ask(ex.url + after);
-            if (r.status === 429) { refused(ex.name.replace("{n}", () => String(part + 1).padStart(3, "0"))); break; }
+            if (r.status === 429) { refused(ex.name.replace("{n}", () => String(part + 1).padStart(3, "0")), true); break; }
             if (!r.ok) throw new Error("HTTP " + r.status);
             part += 1;
             files += await _fieldSaveParts(await r.blob(), named(ex.name, r).replace("{n}", () => String(part).padStart(3, "0")), pause);
@@ -3647,8 +3649,10 @@
         }
         // A zip the server ended early was saved (it opens, and its manifest says what is missing): the line says so.
         // Row 839: the exports still refused as busy after the retries are named (this sentence is about those only).
-        { const n = files, cut = partial, miss = skipped.slice(); say(() => tf("Done: {files} files.", {files: n}) + (cut ? " " + t("(stopped early — partial)") : "")
-          + (miss.length ? " " + tf("Not saved, the app was busy: {names}.", {names: ooListJoin(miss)}) : "")); }
+        { const n = files, cut = partial, gone = skipped.slice(); say(() => {
+          const miss = gone.map((m) => (m.after ? tf("{name} and the ones after it", {name: m.name}) : m.name));
+          return tf("Done: {files} files.", {files: n}) + (cut ? " " + t("(stopped early — partial)") : "")
+            + (miss.length ? " " + tf("Not saved, the app was busy: {names}.", {names: ooListJoin(miss)}) : ""); }); }
       } catch (e) {
         const n = files, msg = e && e.message;   // the server's words are data
         say(() => tf("Stopped after {files} files: {why}", {files: n, why: msg || t("unknown error")}));

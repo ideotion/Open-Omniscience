@@ -152,10 +152,25 @@ async function main() {
   passed += 1;
 
   // a cursor page still refused: the piece that was not saved is named by its number, and named once; what was saved
-  // before it stays saved, and the sentence says nothing when nothing was skipped (the "Done: N files." lines above)
+  // before it stays saved, and the sentence says nothing when nothing was skipped (the "Done: N files." lines above).
+  // Row 855: the walk stops there, so the pieces after it are not saved either; their count is the server's, so the
+  // name says "and the ones after it". An export that is one file keeps its plain name.
   calls = await press([C, A, A], {"/c?after=0": [page("5")], "/c?after=5": [busy(null)], "/a": [busy(null)]});
-  assert(saved.length === 1 && out.text === "Done: 1 files. " + NOT_SAVED("c-002.zip, a.zip"), "named: " + out.text);
+  assert(saved.length === 1 && out.text === "Done: 1 files. " + NOT_SAVED("c-002.zip and the ones after it, a.zip"), "named: " + out.text);
   assert(out.text.indexOf(BUSY) === -1 && out.text.indexOf("/") === -1 && out.text.indexOf("oo-field-") === -1, "named: no server words, path or address: " + out.text);
+  passed += 1;
+
+  // Row 855: page 2 refused through every retry while a page 3 exists: page 1 stays saved, nothing is written for
+  // page 2, the later cursor is never asked, and the line says the pieces after page 2 are missing too
+  calls = await press([C, B], {"/c?after=0": [page("5")], "/c?after=5": [busy("1")], "/c?after=9": [page(null)], "/b": [ok()]});
+  assert(count(calls, "/c?after=5") === 1 + api.TRIES && count(calls, "/c?after=9") === 0, "later page: " + JSON.stringify(calls));
+  assert(saved.length === 2 && saved[0].name.endsWith("-c-001.zip") && saved[1].name.endsWith("-b.json"), "later page: " + JSON.stringify(saved));
+  assert(out.text === "Done: 2 files. " + NOT_SAVED("c-002.zip and the ones after it"), "later page: " + out.text);
+  passed += 1;
+
+  // the first page refused: how many pieces there would have been is just as unknown, so the same words
+  calls = await press([C, A], {"/c?after=0": [busy(null)], "/a": [busy(null)]});
+  assert(saved.length === 0 && out.text === "Done: 0 files. " + NOT_SAVED("c-001.zip and the ones after it, a.zip"), "first page: " + out.text);
   passed += 1;
 
   // the status line leaves the page during a wait: the wait is given up, no further ask of that export

@@ -154,3 +154,20 @@ def test_the_done_line_names_the_exports_still_refused_as_busy_in_twelve_languag
     assert 'name.replace("oo-field-{press}-", "")' in run
     # the server's busy words are no longer read for the line: the sentence says it once
     assert "body.detail" not in run and '"HTTP " + r.status)' in run
+
+
+def test_a_refused_page_of_a_paged_export_says_the_later_pieces_are_missing_too_in_twelve_languages():
+    """Row 855: a cursor page refused for good ends the walk, so the pieces after it are not saved either and their count
+    is unknown. Its name in the Not saved line is "{name} and the ones after it", keyed in the 12 locales; the node suite
+    executes it, and shows an export that is one file keeps its plain name."""
+    import json
+
+    key = "{name} and the ones after it"
+    locales = sorted((STATIC / "locales").glob("*.json"))
+    assert len(locales) == 12
+    for path in locales:
+        value = json.loads(path.read_text(encoding="utf-8")).get(key)
+        assert isinstance(value, str) and value.count("{name}") == 1, path.name
+        assert (value == key) == (path.stem == "en"), path.name
+    run = function_body(_js(), "downloadFieldData")
+    assert f'tf("{key}", {{name: m.name}})' in run
