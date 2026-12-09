@@ -429,7 +429,7 @@ def _lines(node: ast.AST, name: str) -> list[int]:
 
 def test_the_restore_holds_after_the_checkpoint_and_never_carries_or_swaps_outside_the_hold():
     run = _func("run_restore")
-    quiet, ckpt, hold = (_lines(run, "wait_for_quiescence"), _lines(run, "_checkpoint_before_swap"), _lines(run, "_carry_and_swap"))
+    quiet, ckpt, hold = (_lines(run, "_wait_for_leases_at_swap"), _lines(run, "_checkpoint_before_swap"), _lines(run, "_carry_and_swap"))
     assert len(quiet) == len(ckpt) == len(hold) == 1
     assert quiet[0] < ckpt[0] < hold[0]
     assert _lines(run, "_carry_live_settings") == [] and _lines(run, "swap_in_corpus") == [], "outside the hold, the gap is open again"

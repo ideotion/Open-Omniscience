@@ -191,6 +191,7 @@ def corpus_lease(name: str) -> Iterator[None]:
     """
     took = False
     wrote = False
+    mine = False
     try:
         with _FILE_LOCK:
             with _LOCK:
@@ -201,8 +202,12 @@ def corpus_lease(name: str) -> Iterator[None]:
             with _LOCK:
                 _HELD[name] = _HELD.get(name, 0) + 1
                 took = True  # no call between the store and this line: an interrupt later (even in the lock's own exit) finds the lease taken and gives it back
+        _mine_add(name)
+        mine = True
         yield
     finally:
+        if mine:
+            _mine_drop(name)
         if took:
             with _FILE_LOCK:
                 with _LOCK:
@@ -216,6 +221,37 @@ def corpus_lease(name: str) -> Iterator[None]:
                     free = _HELD.get(name, 0) == 0  # another thread may have taken the name in the gap and own that file now
                 if free:
                     _remove_file(name)
+
+
+#: Row 833: the leases the CURRENT thread holds, by name and depth. Only for the swap's question "would I wait on myself?": a
+#: restore whose own thread held a lease would wait for it forever, so the swap keeps a short bound then. Kept apart from ``_HELD``
+#: and maintained outside its locked steps: an interrupt that leaves this count off can only make a swap's wait the bounded one.
+_MINE = threading.local()
+
+
+def _mine_add(name: str) -> None:
+    held: dict[str, int] = _MINE.__dict__.setdefault("held", {})
+    held[name] = held.get(name, 0) + 1
+
+
+def _mine_drop(name: str) -> None:
+    held: dict[str, int] = _MINE.__dict__.setdefault("held", {})
+    left = held.get(name, 0) - 1
+    if left > 0:
+        held[name] = left
+    else:
+        held.pop(name, None)
+
+
+def held_by_current_thread() -> list[str]:
+    """The lease names THIS thread holds right now, sorted (row 833)."""
+    return sorted(_MINE.__dict__.get("held", {}))
+
+
+def unjudgeable_leases() -> list[str]:
+    """Names held by another process's lease file whose owner cannot be judged (another host, an unreadable record), sorted (row 833).
+    Nothing on this machine ends such a lease, so the swap does not wait for it without a bound."""
+    return sorted({name for name, _f, _r, state in _scan() if state == "unknown"})
 
 
 def active_leases() -> list[str]:

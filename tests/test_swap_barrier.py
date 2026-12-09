@@ -154,7 +154,7 @@ def test_a_stop_during_the_wait_is_reported_as_a_stop_not_as_a_busy_writer() -> 
     src = inspect.getsource(merge.run_restore)
     # Row 819: the bound is ``barrier_s`` (the long patience for an owned, stoppable restore; 180 s otherwise), and the refusal's
     # words moved into ``_barrier_refusal`` (shared with the wait before the copy); the order asserted is unchanged.
-    wait = src.index("wait_for_quiescence(barrier_s")
+    wait = src.index("_wait_for_leases_at_swap(")  # row 833: the barrier became a helper; its abort point is pinned in test_swap_waits_until_stop_row833
     recheck = src.index('_abort_point("swap")', wait)  # the SECOND one, after the wait
     refusal = src.index("RestoreRefused(_barrier_refusal(still_held", wait)
     assert wait < recheck < refusal, (
@@ -162,7 +162,7 @@ def test_a_stop_during_the_wait_is_reported_as_a_stop_not_as_a_busy_writer() -> 
     )
     # Row 823: the wait is handed a wrapper that also tells the dialog the swap is waiting; it must still return the Stop's answer.
     near = src[wait - 200 : wait + 200]
-    if "should_stop=_stop_or_say_waiting" in near:
+    if "should_stop=_stop_or_say_waiting" in near or "stop_or_say=_stop_or_say_waiting" in near:
         assert "def _stop_or_say_waiting() -> bool:" in src
         assert "return should_stop is not None and bool(should_stop())" in src, "the wrapper must return the Stop's answer"
     else:
@@ -216,7 +216,8 @@ def test_the_swap_waits_and_refuses_rather_than_replacing_under_a_writer() -> No
     # Re-anchored 2026-10-13 (the write-gate hold): the helper call now sits inside ``_carry_and_swap``, which holds the write gate from the
     # settings carry to the replace, so run_restore's commit point is that call; the ordering property is the same.
     # Re-anchored 2026-12-07 (row 819): the bound is now ``barrier_s``, chosen per restore; the ordering property is the same.
-    CALL, SWAP = "wait_for_quiescence(barrier_s", "_carry_and_swap("
+    # Re-anchored 2026-12-09 (row 833): the barrier is the helper ``_wait_for_leases_at_swap``; the ordering property is the same.
+    CALL, SWAP = "_wait_for_leases_at_swap(", "_carry_and_swap("
     assert src.count(CALL) == 1 and src.count(SWAP) == 1
     # The barrier is INSIDE the timed swap stage (the wait is real time that stage
     # spends) but before the commit point. That ordering is the whole property: waiting

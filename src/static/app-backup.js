@@ -2606,7 +2606,12 @@
       const swapWait = running ? st.swap_wait : null;
       const swapWaitLine = swapWait
         ? `<div>${esc(t("Waiting for another job to finish writing before the import is put in place. You can stop the import at any time.")
-          + (swapWait.elapsed_s != null ? ` · ${_uxImDur(swapWait.elapsed_s)}` : ""))}</div>`
+          + (swapWait.elapsed_s != null ? ` · ${_uxImDur(swapWait.elapsed_s)}` : ""))}${
+          // Row 833 (wording approved 2026-12-09): what it waits for, as job labels the app already shows and translates
+          // (the server sends locale keys, never a raw thread or lease name); with no label, the sentence above alone.
+          Array.isArray(swapWait.holder_labels) && swapWait.holder_labels.length
+            ? ` ${esc(tf("It is waiting for: {holder}.", { holder: swapWait.holder_labels.map((l) => t(String(l))).join(", ") }))}`
+            : ""}</div>`
         : "";
       const bodyHtml = stagedLine
         + corpusCheckLine

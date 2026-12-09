@@ -674,6 +674,16 @@ def write_gate_waiters() -> int:
     return write_gate.waiters()
 
 
+def write_gate_holder() -> tuple[str | None, int | None]:
+    """Who holds the write window right now: ``(thread name, thread ident)``, the name scrubbed as ``stats`` scrubs it, or
+    ``(None, None)`` when it is free. Row 833: the swap that waits for the gate names what it waits for, and tells another
+    thread's hold from its own checkpoint's."""
+    name, _since, ident = write_gate._holder_snapshot()
+    if ident is None:
+        return (None, None)
+    return (_scrubbed_name(name), ident)
+
+
 def watch_holder(ident: int) -> None:
     """Ask the gate to keep the holds of the thread with this ident (see ``take_watched_holder``)."""
     write_gate.watch(ident)

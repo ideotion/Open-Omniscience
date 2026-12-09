@@ -165,8 +165,28 @@ def test_both_swap_barriers_raise_the_refusal_not_the_operators_stop():
     # The commit point is the call of the ONE swap helper (``swap_in_corpus``: the engine's disposal, the side files and the replace
     # inside the library's swap window); the replace itself moved into it with the E3 fold, so the helper's call is the anchor.
     # (since 2026-10-13 the call in run_restore is ``_carry_and_swap``, which holds the write gate across the carry and that helper)
-    start, end = _line_of("wait_for_quiescence"), _line_of("_carry_and_swap")
+    # Row 833: the swap's quiescence wait moved into ONE helper, ``_wait_for_leases_at_swap`` (slices, the bound per what is held),
+    # so run_restore's barrier is the helper's call; the helper's own exits are pinned below with the same strength.
+    start, end = _line_of("_wait_for_leases_at_swap"), _line_of("_carry_and_swap")
     assert start < end
+    call = next(n for n in ast.walk(fn) if isinstance(n, ast.Call) and ast.unparse(n.func) == "_wait_for_leases_at_swap")
+    kw = {k.arg: ast.unparse(k.value) for k in call.keywords}
+    assert kw.get("abort_point") == "lambda: _abort_point('swap')", "a Stop in the barrier must be raised as the operator's stop"
+    assert kw.get("stop_or_say") == "_stop_or_say_waiting", "the barrier's wait must see the Stop"
+    # the barrier's timeout: what is still held comes back and the very next raise is the refusal naming the holder
+    first = min((n for n in ast.walk(fn) if isinstance(n, ast.Raise) and n.exc is not None and n.lineno > start), key=lambda n: n.lineno)
+    assert ast.unparse(first.exc).startswith("RestoreRefused(_barrier_refusal(still_held"), ast.unparse(first.exc)
+
+    # The helper: ONE quiescence wait that sees the Stop, the operator's abort point after every slice and before it returns, and no
+    # raise of its own (a timeout is RETURNED as the names still held, so only the caller's refusal can report it).
+    helper = next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == "_wait_for_leases_at_swap")
+    waits = [n for n in ast.walk(helper) if isinstance(n, ast.Call) and ast.unparse(n.func) == "wait_for_quiescence"]
+    assert len(waits) == 1, f"expected exactly one wait_for_quiescence call in _wait_for_leases_at_swap, got {len(waits)}"
+    assert [ast.unparse(k.value) for k in waits[0].keywords if k.arg == "should_stop"] == ["stop_or_say"]
+    aborts = sorted(n.lineno for n in ast.walk(helper) if isinstance(n, ast.Call) and ast.unparse(n.func) == "abort_point")
+    assert len(aborts) == 2 and aborts[0] > waits[0].lineno, "the abort point after the slice and before the return"
+    assert not [n for n in ast.walk(helper) if isinstance(n, ast.Raise)], "the barrier helper must not raise its own outcome"
+    assert isinstance(helper.body[-1], ast.Return) and ast.unparse(helper.body[-1].value) == "still_held"
 
     barrier_raises = [
         n for n in ast.walk(fn)

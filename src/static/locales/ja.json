@@ -2875,6 +2875,7 @@
   "It is signed with this install's evidence key. That proves this install made it, and the same key on every bundle you send links all of them to this install.": "このインストールのエビデンス鍵で署名されます。これはこのインストールが作成したことの証明になり、送るすべてのパッケージに同じ鍵が付くため、それらはすべてこのインストールに結び付きます。",
   "It is the only guard that still fires when a whole same-language cohort is degrading, which is exactly when the cohort tail goes blind. A rare-catastrophe detector that never fires in a healthy corpus is doing its job.": "同じ言語のコホート全体が劣化しているときにもなお作動する唯一の安全装置であり、それはまさにコホートの裾が機能しなくなるときです。健全なコーパスでは決して作動しない、まれな破局の検知器は、役目を果たしているのです。",
   "It is the only safety copy of your corpus.": "これはコーパスの唯一の安全コピーです。",
+  "It is waiting for: {holder}.": "待機中のジョブ: {holder}。",
   "It removes the articles and all their analysis (keywords, dates, places); the empty newsletter source stays so a clean re-import re-attaches.": "記事とそのすべての分析（キーワード、日付、場所）を削除します。空のニュースレターソースは残るので、クリーンな再インポートが再び関連付けられます。",
   "It runs the frozen input set through the model task by task and is resumable, because it takes tens of minutes. A quick check is minutes, so the two are one button with a choice rather than two buttons.": "固定した入力セットをタスクごとにモデルへ通し、数十分かかるため再開できます。クイックチェックは数分なので、2 つのボタンではなく、選択肢付きの 1 つのボタンにしています。",
   "It was deleted.": "削除しました。",

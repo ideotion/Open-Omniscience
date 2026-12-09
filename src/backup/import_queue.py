@@ -2518,6 +2518,9 @@ class ImportQueueManager:
         # how long since the swap began, on the server's clock. ``swap_wait`` is a heartbeat, so a wait that ended is None.
         swap_waiting = swap_wait.wait_state() if state == "running" else None
         swap_wait_info = {"elapsed_s": round(max(0.0, now - swap_waiting["since"]), 1)} if swap_waiting else None
+        if swap_wait_info is not None and swap_waiting and swap_waiting.get("holder_labels"):
+            # row 833: what it waits for, as job labels the app already shows (locale keys); never a raw thread or lease name
+            swap_wait_info["holder_labels"] = list(swap_waiting["holder_labels"])
         # R835: the folder the copies are in, for the screen only: added here at read time, never stored with the run (the
         # queue file can travel in a diagnostic bundle or field data) and never logged.
         if isinstance(safety_copies, dict) and ((safety_copies.get("leftovers") or {}).get("count") or 0) > 0:
