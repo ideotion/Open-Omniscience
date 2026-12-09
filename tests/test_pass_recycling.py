@@ -148,7 +148,7 @@ def test_expired_budget_defers_the_rest_after_the_progress_floor(monkeypatch):
     yield zero progress forever) and defers the rest, exactly."""
     monkeypatch.setenv("OO_PASS_BUDGET_MINUTES", "0.0000001")  # already expired
     session = _mem_session()
-    tag = "rc" + uuid.uuid4().hex[:6]
+    tag = "rc" + uuid.uuid4().hex
     ids = _seed_sources(session, 4, tag)
     fetcher = EthicalFetcher(min_interval_s=0.0, retry_backoff_s=0.0,
                              session=_RecordingFeedSession())
@@ -167,7 +167,7 @@ def test_expired_budget_defers_the_rest_after_the_progress_floor(monkeypatch):
 def test_zero_budget_disables_recycling_entirely(monkeypatch):
     monkeypatch.setenv("OO_PASS_BUDGET_MINUTES", "0")
     session = _mem_session()
-    tag = "rz" + uuid.uuid4().hex[:6]
+    tag = "rz" + uuid.uuid4().hex
     _seed_sources(session, 3, tag)
     fetcher = EthicalFetcher(min_interval_s=0.0, retry_backoff_s=0.0,
                              session=_RecordingFeedSession())
@@ -182,7 +182,7 @@ def test_zero_budget_disables_recycling_entirely(monkeypatch):
 def test_work_cap_processes_exactly_n_and_defers_the_rest(monkeypatch):
     monkeypatch.setenv("OO_PASS_MAX_SOURCES", "2")
     session = _mem_session()
-    tag = "rw" + uuid.uuid4().hex[:6]
+    tag = "rw" + uuid.uuid4().hex
     ids = _seed_sources(session, 5, tag)
     fetcher = EthicalFetcher(min_interval_s=0.0, retry_backoff_s=0.0,
                              session=_RecordingFeedSession())
@@ -199,7 +199,7 @@ def test_work_cap_processes_exactly_n_and_defers_the_rest(monkeypatch):
 
 def test_carryover_sources_run_first_next_pass():
     session = _mem_session()
-    tag = "rf" + uuid.uuid4().hex[:6]
+    tag = "rf" + uuid.uuid4().hex
     ids = _seed_sources(session, 6, tag)
     # Simulate a prior pass boundary having deferred sources 5 and 3 (in that order).
     runner._record_deferred([ids[4], ids[2]])
@@ -222,7 +222,7 @@ def test_parallel_pool_exactness_processed_plus_deferred_covers_all(monkeypatch)
 
     monkeypatch.setenv("OO_PASS_MAX_SOURCES", "3")
     init_db()
-    tag = "rp" + uuid.uuid4().hex[:6]
+    tag = "rp" + uuid.uuid4().hex
     with session_scope() as s:
         for i in range(7):
             s.add(Source(

@@ -102,7 +102,10 @@ def db():
 
 
 def _source(s, *, etag: str | None = '"old"', unchanged: int = 0, skip_until: datetime | None = None) -> Source:
-    src = Source(name=f"F {uuid.uuid4().hex[:6]}", domain=f"f-{uuid.uuid4().hex[:6]}.example", rss_url=_FEED, language="en",
+    # Row 811 (b): the database is the worker's own, shared with every file it ran before, and four of them store sources
+    # with the same feed URL under ``f-<6 hex>.example`` too. Six hex digits are 24 bits: a domain already taken there
+    # broke UNIQUE(domain, feed_key) here once. The whole uuid cannot meet another.
+    src = Source(name=f"F {uuid.uuid4().hex[:6]}", domain=f"f-{uuid.uuid4().hex}.example", rss_url=_FEED, language="en",
                  enabled=True, status="qualified")
     s.add(src)
     s.commit()

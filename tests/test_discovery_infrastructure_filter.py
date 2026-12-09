@@ -135,7 +135,7 @@ def test_citation_channel_skips_noise_keeps_journalism(db) -> None:
         "bsky.app",               # social (the citation channel now calls is_social)
         "t.me",                   # social
     ]
-    legit = f"news-{uuid.uuid4().hex[:6]}.example"
+    legit = f"news-{uuid.uuid4().hex}.example"
     for d in (*noise, legit):
         _seed_citations(db, d, 5)  # all well above the min_citations of 3
 

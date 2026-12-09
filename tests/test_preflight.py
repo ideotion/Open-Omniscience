@@ -92,9 +92,9 @@ def test_preflight_verdicts_metadata_and_log(tmp_path, monkeypatch):
     init_db()
     db = SessionLocal()
     try:
-        ok = _mk(db, f"ok-{uuid.uuid4().hex[:6]}.example")
-        denied = _mk(db, f"deny-{uuid.uuid4().hex[:6]}.example")
-        delayed = _mk(db, f"slow-{uuid.uuid4().hex[:6]}.example")
+        ok = _mk(db, f"ok-{uuid.uuid4().hex}.example")
+        denied = _mk(db, f"deny-{uuid.uuid4().hex}.example")
+        delayed = _mk(db, f"slow-{uuid.uuid4().hex}.example")
         fetcher = _F(_Sess({
             denied.domain: "User-agent: *\nDisallow: /",
             delayed.domain: "User-agent: *\nAllow: /\nCrawl-delay: 7",
@@ -161,8 +161,8 @@ def test_a_refused_robots_read_is_its_own_verdict_and_never_a_disallow(tmp_path,
     init_db()
     db = SessionLocal()
     try:
-        denied = _mk(db, f"deny-{uuid.uuid4().hex[:6]}.example")
-        refused = {code: _mk(db, f"refused{code}-{uuid.uuid4().hex[:6]}.example") for code in (401, 403)}
+        denied = _mk(db, f"deny-{uuid.uuid4().hex}.example")
+        refused = {code: _mk(db, f"refused{code}-{uuid.uuid4().hex}.example") for code in (401, 403)}
         fetcher = _F(_Sess({denied.domain: "User-agent: *\nDisallow: /", **{s.domain: code for code, s in refused.items()}}))
         summary = preflight_sources(db, fetcher, limit=500)
         assert denied.domain in summary["robots_denied"]
@@ -214,7 +214,7 @@ def test_a_first_check_that_learns_nothing_stores_unknown_not_the_columns_defaul
     init_db()
     db = SessionLocal()
     try:
-        down = _mk(db, f"down-{uuid.uuid4().hex[:6]}.example")
+        down = _mk(db, f"down-{uuid.uuid4().hex}.example")
         fetcher = _F(_Sess({down.domain: ConnectionError("no route")}))
         preflight_sources(db, fetcher, limit=500)
         db.expire_all()

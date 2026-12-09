@@ -138,7 +138,7 @@ def test_ingest_source_stores_validators_then_skips_on_304():
     s = SessionLocal()
     init_db()
     try:
-        src = Source(name=f"F {uuid.uuid4().hex[:6]}", domain=f"f-{uuid.uuid4().hex[:6]}.example",
+        src = Source(name=f"F {uuid.uuid4().hex[:6]}", domain=f"f-{uuid.uuid4().hex}.example",
                      rss_url="https://feed.example/rss", language="en")
         s.add(src)
         s.commit()

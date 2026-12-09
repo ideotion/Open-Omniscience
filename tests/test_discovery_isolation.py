@@ -67,7 +67,7 @@ def test_discovery_failure_never_rolls_back_the_scrape(db, monkeypatch):
     """A UNIQUE collision inside discovery must be contained to its savepoint:
     run_discovery returns cleanly (never raises), the session stays usable, and
     the article the scrape stored before discovery survives the commit."""
-    tag = uuid.uuid4().hex[:6]
+    tag = uuid.uuid4().hex
     src = Source(name="S", domain=f"s-{tag}.{_MARK}", language="en")
     collide = f"collide-{tag}.{_MARK}"
     db.add(src)
