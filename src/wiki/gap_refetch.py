@@ -63,7 +63,6 @@ from typing import Any
 
 from sqlalchemy import select
 
-from src.database.feed_key import shown_feed_key
 from src.monitoring.secret_scrub import log_failure
 from src.versioned.feed import close_gap
 from src.versioned.models import VersionedGap
@@ -280,7 +279,8 @@ class GapRefetcher:
             if first_ms is not None and reached is not None and reached > end:
                 if close_gap(lane, gap.id):
                     self.filled += 1
-                    _LOG.info("the Wikipedia feed %s: the stretch %s -> %s was read again and filled", shown_feed_key(gap.feed),
+                    feed = gap.feed  # this lane's name (stream:<edition>), never an address: logged as runner.drain_once does
+                    _LOG.info("the Wikipedia feed %s: the stretch %s -> %s was read again and filled", feed,
                               _iso(gap.from_time), _iso(gap.to_time))
                 active.gap_ids.discard(gap_id)
         if not active.gap_ids:
@@ -335,8 +335,9 @@ class GapRefetcher:
         spent = (old.asks if old is not None else 0) + (1 if settled else 0)
         lane.add(WikiGapRefetch(gap_id=rest.id, asks=spent, empty=0, not_before=None))
         self.split += 1
+        feed = gap.feed  # this lane's name, never an address
         _LOG.info("the Wikipedia feed %s: read again up to %s; the rest stays open for the next re-read",
-                  shown_feed_key(gap.feed), at.isoformat())
+                  feed, at.isoformat())
         return True
 
     def _state(self, lane: Any, gap_id: int) -> WikiGapRefetch:
@@ -366,18 +367,20 @@ class GapRefetcher:
         state.not_before = None
         lane.flush()
         self.gave_up += 1
+        feed = gap.feed  # this lane's name, never an address
         _LOG.warning(
             "the Wikipedia feed %s: the stretch %s -> %s was asked for %d times without being filled; it stays recorded as missed",
-            shown_feed_key(gap.feed), _iso(gap.from_time), _iso(gap.to_time), state.asks,
+            feed, _iso(gap.from_time), _iso(gap.to_time), state.asks,
         )
 
     def _mark_lost(self, lane: Any, gap: VersionedGap, why: str) -> None:
         gap.reason = LOST_REASON
         lane.flush()
         self.lost += 1
+        feed = gap.feed  # this lane's name, never an address
         _LOG.warning(
             "the Wikipedia feed %s: the stretch %s -> %s could not be read again (%s); it stays recorded as missed",
-            shown_feed_key(gap.feed),
+            feed,
             _iso(gap.from_time),
             _iso(gap.to_time),
             why,
