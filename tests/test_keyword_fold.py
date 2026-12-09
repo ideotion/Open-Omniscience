@@ -532,3 +532,127 @@ def test_the_article_language_map_matches_index_article_and_reads_an_index(tmp_p
     assert m.extraction_language(10_000) == "en"
     plan = " ".join(str(r) for r in s.execute(text("EXPLAIN QUERY PLAN " + MAP_SQL)))
     assert "COVERING INDEX" in plan, plan
+
+
+# -- Row 865: a worker thread that cannot start ------------------------------------------ #
+class _ThreadThatCannotStart(keyword_fold.threading.Thread):
+    """What the interpreter answers when the process is out of threads: ``start()`` raises and nothing runs."""
+
+    def start(self):
+        raise RuntimeError("can't start new thread")
+
+
+def _no_new_thread(monkeypatch):
+    """The job module's own ``threading`` name, and nothing wider: every other thread in the process starts as usual."""
+    import threading
+    import types
+
+    monkeypatch.setattr(
+        keyword_fold,
+        "threading",
+        types.SimpleNamespace(Thread=_ThreadThatCannotStart, RLock=threading.RLock, Event=threading.Event, Lock=threading.Lock),
+    )
+
+
+def test_a_fold_whose_worker_cannot_start_leaves_no_running_job_behind(tmp_path, monkeypatch):
+    """Row 865: ``start()`` set the state to "running", saved it, and then started the worker. When the thread could not start, the
+    failure reached the caller but the job went on saying "running" with nothing running, and the state file said so too. The start is
+    taken back: the job is what it was before (here: never started, no state file), and the next start runs."""
+    eng, _s = _corpus(tmp_path, "c.db", lemma=False, monkeypatch=monkeypatch)
+    monkeypatch.setattr(keyword_fold, "_import_owns_the_machine", lambda: False)
+    state = tmp_path / "state.json"
+    mgr = KeywordFoldJobManager(state_path=state, report_path=tmp_path / "report.json")
+    with monkeypatch.context() as m:
+        _no_new_thread(m)
+        with pytest.raises(RuntimeError, match="can't start new thread"):
+            mgr.start(_session_factory=sessionmaker(bind=eng), _page=7)
+    st = mgr.status()
+    assert st["state"] == "idle" and st["running"] is False, ("the job says it is running and no worker exists", st)
+    assert not state.exists(), "the state file records a run that never began"
+    assert mgr._thread is None and mgr._started_at is None and mgr._session_factory is None and mgr._page == keyword_fold._PAGE
+    assert not mgr._stop.is_set()
+    mgr.start(_session_factory=sessionmaker(bind=eng))
+    mgr.join(60)
+    assert mgr.status()["state"] == "done", mgr.status()
+
+
+def test_a_fold_resume_whose_worker_cannot_start_keeps_the_paused_run(tmp_path, monkeypatch):
+    """Row 865, the costly half: a paused fold whose resume could not start its worker was left "running". Pause and cancel then reached
+    no worker, ``resume()`` refused it (nothing paused), and the next ``start()`` took "running" for a fresh run and reset the counts.
+    The run stays paused with its position, its counts and its state file, and it still resumes to the result of an uninterrupted run."""
+    ref_eng, ref = _corpus(tmp_path, "ref.db", lemma=False, monkeypatch=monkeypatch)
+    _run_fold(tmp_path, ref_eng, monkeypatch)
+    ref.expire_all()
+
+    eng, s = _corpus(tmp_path, "c.db", lemma=False, monkeypatch=monkeypatch)
+    monkeypatch.setattr(keyword_fold, "_import_owns_the_machine", lambda: False)
+    state = tmp_path / "state.json"
+    mgr = KeywordFoldJobManager(state_path=state, report_path=tmp_path / "report.json")
+    real_fold_page = keyword_fold.fold_page
+
+    def _one_page_then_stop(*a, **kw):
+        r = real_fold_page(*a, **kw)
+        mgr.pause()
+        return r
+
+    with monkeypatch.context() as m:
+        m.setattr(keyword_fold, "fold_page", _one_page_then_stop)
+        mgr.start(_session_factory=sessionmaker(bind=eng), _page=1)
+        mgr.join(60)
+    paused = mgr.status()
+    assert paused["state"] == "paused" and paused["keywords_done"] > 0 and paused["tally"], ("the fixture never paused mid-run", paused)
+    snapshot = json.loads(json.dumps(mgr._snapshot()))
+    on_disk = json.loads(state.read_text(encoding="utf-8"))
+    kept = mgr._before_start()
+
+    with monkeypatch.context() as m:
+        _no_new_thread(m)
+        with pytest.raises(RuntimeError, match="can't start new thread"):
+            mgr.resume()
+        with pytest.raises(RuntimeError, match="can't start new thread"):
+            mgr.start(_session_factory=sessionmaker(bind=eng), _page=3)
+
+    st = mgr.status()
+    assert st["state"] == "paused" and st["running"] is False, st
+    assert (st["keywords_done"], st["keywords_total"], st["tally"]) == (
+        paused["keywords_done"], paused["keywords_total"], paused["tally"]
+    ), st
+    assert mgr._snapshot() == snapshot, "the position or the counts of the paused run moved"
+    after = mgr._before_start()
+    assert len(after) == len(kept) and all(a is b or a == b for a, b in zip(after, kept, strict=True)), "a field start() writes stayed changed"
+    assert mgr._stop.is_set(), "the stop flag of the paused run was left cleared"
+    assert json.loads(state.read_text(encoding="utf-8")) == on_disk, "the state file no longer describes the paused run"
+
+    mgr.resume()
+    mgr.join(60)
+    assert mgr.status()["state"] == "done", mgr.status()
+    s.expire_all()
+    assert _mentions(s) == _mentions(ref)
+    _counters_are_exact(s)
+
+
+def test_everything_the_fold_start_writes_is_put_back_when_the_worker_cannot_start():
+    """Row 865: the snapshot names its fields one by one, so a field ``start()`` begins to write later could be left out of it and stay
+    changed after a failed start. Read from the parser: what ``start()`` assigns on the manager, what ``_before_start`` keeps and what
+    ``_put_back`` writes are the same set, and the last two are in the same order."""
+    import ast
+    from pathlib import Path
+
+    from tests.js_source_helper import python_function_source
+
+    src = (Path(__file__).resolve().parent.parent / "src" / "analytics" / "keyword_fold.py").read_text(encoding="utf-8")
+
+    def fields(name, ctx):
+        tree = ast.parse(python_function_source(src, name))
+        found = [
+            (n.lineno, n.col_offset, n.attr)
+            for n in ast.walk(tree)
+            if isinstance(n, ast.Attribute) and isinstance(n.ctx, ctx) and isinstance(n.value, ast.Name) and n.value.id == "self"
+        ]
+        return [attr for _, _, attr in sorted(found)]
+
+    written = set(fields("start", ast.Store))
+    kept, put_back = fields("_before_start", ast.Load), fields("_put_back", ast.Store)
+    assert len(written) >= 21 and "_state" in written and "_thread" in written, written
+    assert set(kept) == written, ("start() writes a field the snapshot does not keep, or the reverse", written ^ set(kept))
+    assert put_back == kept, "what is put back is not what was kept, field for field"

@@ -570,6 +570,22 @@ class KeywordFoldJobManager:
     def _alive(self) -> bool:
         return self._thread is not None and self._thread.is_alive()
 
+    def _before_start(self) -> tuple:
+        """Everything ``start()`` writes on the manager, as it is now: put back as one by ``_put_back`` when the worker cannot be started
+        (row 865). Each field is written out, here and there; a test compares both with what ``start()`` assigns."""
+        return (
+            self._thread, self._cancelled, self._state, self._phase, self._kw_done, self._in_kw, self._in_aid, self._in_stayed,
+            self._in_folds, self._tally, self._examples, self._curated_sample, self._language, self._done, self._total, self._unbumped,
+            self._error, self._done_at_start, self._started_at, self._session_factory, self._page,
+        )
+
+    def _put_back(self, saved: tuple) -> None:
+        (
+            self._thread, self._cancelled, self._state, self._phase, self._kw_done, self._in_kw, self._in_aid, self._in_stayed,
+            self._in_folds, self._tally, self._examples, self._curated_sample, self._language, self._done, self._total, self._unbumped,
+            self._error, self._done_at_start, self._started_at, self._session_factory, self._page,
+        ) = saved
+
     def start(self, *, _session_factory=None, _page: int | None = None) -> dict:
         """Start a FRESH run, or continue a paused one (a paused run is never discarded
         by a start: that is what the re-index job's field report taught)."""
@@ -580,6 +596,10 @@ class KeywordFoldJobManager:
             if why is not None:
                 raise FoldRefused(why)
             fresh = self._state not in ("paused", "error")
+            # Row 865: what the job is now, to put back if the worker cannot be started (see the end of this block).
+            before = self._before_start()
+            was_stopped = self._stop.is_set()
+            had_file = self._state_path().is_file()
             if fresh:
                 self._phase = "fold"
                 self._kw_done = self._in_kw = self._in_aid = self._in_stayed = 0
@@ -601,8 +621,22 @@ class KeywordFoldJobManager:
             if _page is not None:
                 self._page = max(1, int(_page))
             self._save()
-            self._thread = threading.Thread(target=self._run, daemon=True, name="keyword-fold-job")
-            self._thread.start()
+            try:
+                self._thread = threading.Thread(target=self._run, daemon=True, name="keyword-fold-job")
+                self._thread.start()
+            except Exception:  # not BaseException: an interrupt can land after the worker exists, and that run must stay "running"
+                # Row 865: no worker runs (the interpreter answers "can't start new thread" when the process is out of them), so the job
+                # must not say "running", in memory or in the state file. Left that way, pause and cancel reached no worker, resume()
+                # refused it (nothing paused) and the next start() took it for a fresh run and reset a paused run's counts. Everything
+                # is put back, the file included, and the failure goes to the caller as it did.
+                self._put_back(before)
+                if was_stopped:
+                    self._stop.set()
+                if had_file:
+                    self._save()  # the file describes the run that was there: written again from the fields just put back
+                else:
+                    self._clear_state()
+                raise
             return self.status()
 
     def resume(self) -> dict:
