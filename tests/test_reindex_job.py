@@ -621,3 +621,78 @@ def test_a_pool_timeout_is_classified_where_it_happens_not_read_back_from_the_wo
     mgr2.start(_session_factory=Session, _extractor=BaselineExtractor())
     _join(mgr2)
     assert mgr2.status()["state"] == "error" and mgr2.status()["pool_timeout"] is False
+
+
+class _ThreadThatCannotStart(threading.Thread):
+    """What the interpreter answers when the process is out of threads: ``start()`` raises and nothing runs."""
+
+    def start(self):
+        raise RuntimeError("can't start new thread")
+
+
+def _no_new_thread(monkeypatch):
+    """The job module's own ``threading`` name, and nothing wider: every other thread in the process starts as usual."""
+    import types
+
+    from src.analytics import reindex_job
+
+    monkeypatch.setattr(
+        reindex_job, "threading", types.SimpleNamespace(Thread=_ThreadThatCannotStart, RLock=threading.RLock, Event=threading.Event)
+    )
+
+
+def test_a_worker_that_cannot_start_leaves_no_running_job_behind(env, monkeypatch):
+    """Row 849: ``start()`` set the state to "running", saved it, and then started the worker. When the thread could not start, the failure
+    reached the caller but the job went on saying "running" with nothing running, and the state file said so too. The start is taken back:
+    the job is what it was before (here: never started, no state file), and the next start runs."""
+    Session, tmp = env
+    _seed(Session, 4)
+    mgr = _new_mgr(tmp)
+    with monkeypatch.context() as m:
+        _no_new_thread(m)
+        with pytest.raises(RuntimeError, match="can't start new thread"):
+            mgr.start(_session_factory=Session, _extractor=BaselineExtractor())
+    s = mgr.status()
+    assert s["state"] == "idle" and s["running"] is False, ("the job says it is running and no worker exists", s)
+    assert not (tmp / "reindex_state.json").exists(), "the state file records a run that never began"
+    st = mgr.start(_session_factory=Session, _extractor=BaselineExtractor())
+    assert st["state"] == "running"
+    _join(mgr)
+    s = mgr.status()
+    assert s["state"] == "done" and s["tally"]["reindexed"] == 4
+
+
+def test_a_resume_whose_worker_cannot_start_keeps_the_paused_run(tmp_path, env, monkeypatch):
+    """Row 849, the costly half: a paused run whose resume could not start its worker was left "running". ``resume()`` then refused it
+    ("Nothing paused to resume") and the ordinary button, which continues a paused run, no longer saw one and began again at article 0.
+    The run stays paused with its cursor, its counts and its state file, and both ways of continuing it still do."""
+    import json
+
+    Session, _ = env
+    _seed(Session, 6)
+    ex = BaselineExtractor()
+    with Session() as s:
+        arts = s.query(Article).order_by(Article.id).all()
+        for art in arts[:3]:
+            index_article(s, art, extractor=ex, country=art.country)
+        cursor = arts[2].id
+    state = _paused_state(tmp_path, cursor=cursor, total=6, done=3, tally={"reindexed": 3}, state="paused", scope="full", prune_after=False)
+    before = json.loads(state.read_text(encoding="utf-8"))
+    mgr = ReindexJobManager(state_path=state)
+    mgr._session_factory, mgr._extractor = Session, ex
+    with monkeypatch.context() as m:
+        _no_new_thread(m)
+        with pytest.raises(RuntimeError, match="can't start new thread"):
+            mgr.resume()
+        with pytest.raises(RuntimeError, match="can't start new thread"):
+            mgr.start(_session_factory=Session, _extractor=ex)
+    s = mgr.status()
+    assert s["state"] == "paused" and s["running"] is False, s
+    assert (s["articles_done"], s["articles_total"], s["tally"]) == (3, 6, {"reindexed": 3}), s
+    assert mgr._cursor == cursor
+    assert json.loads(state.read_text(encoding="utf-8")) == before, "the state file no longer describes the paused run"
+    # The ordinary button continues it from the cursor (never from article 0), as it did before the failed attempts.
+    mgr.start(_session_factory=Session, _extractor=ex)
+    _join(mgr)
+    s = mgr.status()
+    assert s["state"] == "done" and s["articles_done"] == 6 and s["tally"]["reindexed"] == 6, s
