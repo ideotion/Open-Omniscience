@@ -486,6 +486,7 @@ def test_long_and_hostile_inputs_finish_fast(text):
 
     vocabulary()
     thread_names()
+    masked("warm")  # everything the mask builds on first use (the started names too) is built before the count, whatever ran earlier
     got: list[str] = []
     small = _steps(lambda: got.append(masked(text, limit=2000)))
     assert len(got[0]) <= 2000
