@@ -84,6 +84,7 @@ def test_a_retry_due_after_the_shutdown_began_starts_nothing(monkeypatch, tmp_pa
 @pytest.mark.parametrize("kind", KINDS)
 def test_a_retry_planned_after_an_earlier_shutdown_still_runs_the_control(monkeypatch, tmp_path, kind):
     dr.note_shutdown()  # an earlier app in this process ended; this retry is planned by the next one
+    dr.allow_retry_timers()  # the next app's start (the lifespan): row 851's queue reads the exiting note, as the timers do
     m, e, launched = _plan_a_retry(monkeypatch, kind, tmp_path)
     _d, fn, args = m.timers[0]
     assert fn(*args) is True

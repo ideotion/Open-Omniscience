@@ -391,6 +391,11 @@ class DumpDownloadManager:
         from src.ingest import kill_switch_active
         from src.safety.transport_watch import hold_reason, mode_now
 
+        if download_retry.exiting():
+            # Row 851: the app is stopping (the note the retry timers read, row 840). A download that ends now frees its slot
+            # and pumps; nothing is started on a process that is going down. Every entry stays as it is, queued, as after any
+            # stop: the next start reads it queued, and the operator's Resume or Download click starts it.
+            return
         mode = mode_now()  # one reading of the transport identity for the whole queue, taken before the lock
         to_launch: list[DownloadEntry] = []
         with self._lock:
