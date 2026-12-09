@@ -501,13 +501,15 @@ class ReindexJobManager:
             sf, ex = self._session_factory, self._extractor
             cur, tot, done, pa, sc = self._cursor, self._total, self._done, self._prune_after, self._scope
             tally = dict(self._tally)
-        out = self.start(
-            scope=sc, prune_after=pa, _session_factory=sf, _extractor=ex, _cursor=cur, _total=tot, _done=done
-        )
-        with self._lock:  # carry the prior tally forward (progress continues)
-            self._tally = tally
+            # Row 843: the start and the carry are ONE step under the lock (it is re-entrant). The worker takes this lock before it reads or
+            # writes anything, so it waits here. Carried after the lock was given back, a worker that got ahead lost its own counts to the
+            # old tally, and one that had already finished had its cleared state file written again (as "done").
+            out = self.start(
+                scope=sc, prune_after=pa, _session_factory=sf, _extractor=ex, _cursor=cur, _total=tot, _done=done
+            )
+            self._tally = tally  # carry the prior tally forward (progress continues)
             self._save()
-        return out
+            return out
 
     def cancel(self) -> None:
         with self._lock:

@@ -3561,6 +3561,12 @@
       a.remove();
       setTimeout(() => URL.revokeObjectURL(a.href), 60000);
     }
+    // Row 839. An export refused as busy (429) is asked again before it is skipped, only as the server's own Retry-After
+    // says (no header, or one that is not a number: no figure, so no retry, never a guessed wait). Bounded: at most
+    // FIELD_BUSY_TRIES retries per export and FIELD_BUSY_WAIT_MS of waiting per press, measured on the clock; a stated wait that would pass
+    // that total is not started (waiting less than the server said answers nothing). A wait is at least 1 s.
+    const FIELD_BUSY_TRIES = 3;
+    const FIELD_BUSY_WAIT_MS = 60 * 1000;
     async function downloadFieldData(btn) {
       const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
       const tf = (window.OOI18N && OOI18N.tf) ? OOI18N.tf
@@ -3570,7 +3576,7 @@
       if (btn) btn.disabled = true;
       let files = 0, partial = false, busy = "";
       // Row 798: one export of each kind runs at a time (another tab, or a press still running). The refused one is
-      // skipped, the others are still saved, and the line ends with the server's own busy sentence (its words are data).
+      // skipped (row 839: once asking again as the server said has not helped), the others are still saved, and the line ends with the server's own busy sentence (its words are data).
       const refused = async (r) => {
         let why = "";
         try { const body = await r.json(); why = (body && typeof body.detail === "string") ? body.detail : ""; } catch (_e) { why = ""; }
@@ -3582,6 +3588,30 @@
         if (end === "stopped") partial = true;
       };
       const pause = () => new Promise((res) => setTimeout(res, 400));   // let the browser take each download
+      // Row 839: the fetch of one export, asked again after a 429 as described above. The wait runs in timer slices of at
+      // most 1 s and is given up (the export is then skipped as before) once the status line has left the page.
+      let waited = 0;
+      const ask = async (url, init) => {
+        for (let tries = 0; ; tries++) {
+          const r = await fetch(url, init);
+          if (r.status !== 429 || tries >= FIELD_BUSY_TRIES) return r;
+          const raw = r.headers.get("Retry-After");
+          const s = /^\s*\d+(\.\d+)?\s*$/.test(raw || "") ? Number(raw) : NaN;
+          if (!isFinite(s)) return r;
+          const ms = Math.max(1000, Math.ceil(s * 1000));
+          if (waited + ms > FIELD_BUSY_WAIT_MS) return r;
+          // The clock, not the count of slices: a throttled background tab stretches a 1 s timer, and the time it really
+          // took is what is charged to the wait and to the press total (it can pass the total by one such slice at most).
+          for (let left = ms; left > 0;) {
+            if (out && out.isConnected === false) return r;
+            const slice = Math.min(1000, left), t0 = Date.now();
+            await new Promise((res) => setTimeout(res, slice));
+            const took = Math.max(slice, Date.now() - t0);
+            waited += took;
+            left -= took;
+          }
+        }
+      };
       // Every file of one press carries the press time and the instance (several instances, each with its own data folder,
       // send their files back together): {press} = YYYYMMDD-HHMM-<the server's X-OO-Instance: a random tag kept in its data folder, nothing about its path>.
       const d = new Date();
@@ -3592,7 +3622,7 @@
         for (const ex of FIELD_DATA_EXPORTS) {
           if (ex.kind === "file") {
             { const n = files; say(() => tf("Saving… {files} files so far.", {files: n})); }
-            const r = await fetch(ex.url, ex.method ? {method: ex.method} : undefined);
+            const r = await ask(ex.url, ex.method ? {method: ex.method} : undefined);
             if (r.status === 429) { await refused(r); continue; }
             if (!r.ok) throw new Error("HTTP " + r.status);
             files += await _fieldSaveParts(await r.blob(), named(ex.name, r), pause, ex.zipEnd ? zipEnd : null);
@@ -3602,7 +3632,7 @@
           let after = 0, part = 0;
           for (;;) {
             { const n = files; say(() => tf("Saving… {files} files so far.", {files: n})); }
-            const r = await fetch(ex.url + after);
+            const r = await ask(ex.url + after);
             if (r.status === 429) { await refused(r); break; }
             if (!r.ok) throw new Error("HTTP " + r.status);
             part += 1;
