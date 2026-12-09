@@ -40,7 +40,7 @@ from html import unescape
 from pathlib import Path
 from typing import Any, cast
 
-from sqlalchemy import Table, or_
+from sqlalchemy import ColumnElement, Table, and_
 from sqlalchemy.orm import Session
 
 from src.database.models import Article, Source
@@ -1472,7 +1472,7 @@ def ingest_emails(
             tally["empty"] += 1
             continue
         content_hash = generate_content_hash(parsed.body_text)
-        canonical = f"imap:{parsed.message_id}"
+        canonical = f"{EMAIL_CANONICAL_PREFIX}{parsed.message_id}"
         # In-batch dedup on the unique column (hash) + the canonical (nicety): two
         # identical-body messages in the SAME uncommitted batch would collide on
         # `UNIQUE articles.hash` at flush — count the later one a duplicate now.
@@ -1540,8 +1540,36 @@ NEWSLETTER_SOURCE_DOMAINS: tuple[str, ...] = (
 )
 
 
+#: Every article the newsletter import stores has ``canonical_url = "imap:<message id>"`` (``ingest_emails`` below, since the
+#: first version of that import; a merge carries the column as it is), and that import is the only writer of
+#: ``newsletter_attached_via``. So every attached article sits inside one range of the EXISTING ``idx_article_canonical_url``
+#: (rows 788, 797): ``EMAIL_CANONICAL_LO <= canonical_url < EMAIL_CANONICAL_HI`` is exactly "starts with imap:", byte for byte.
+EMAIL_CANONICAL_PREFIX = "imap:"
+EMAIL_CANONICAL_LO = EMAIL_CANONICAL_PREFIX
+EMAIL_CANONICAL_HI = "imap;"  # the next string after every "imap:..." (";" follows ":")
+
+
+def attached_newsletter_clause() -> ColumnElement[bool]:
+    """The articles the attach moved (``newsletter_attached_via IS NOT NULL``), found through the canonical-URL index.
+
+    Row 797. ``newsletter_attached_via`` has no index, so a filter on it alone walks every article row, each carrying its
+    text (384 s for the imported-newsletter count in a field bundle). The range of ``idx_article_canonical_url`` that holds
+    the imported e-mails bounds the read to them; the column is then read on those rows only. A partial index on the column
+    is a first-schema-bump item, not this.
+
+    LIMIT, stated (the same as row 788's summary): an article carrying ``newsletter_attached_via`` whose canonical URL does
+    not start with ``imap:`` is not found. Nothing in the tree writes such a row; ``tests/test_newsletter_ids_range_row797.py``
+    and ``tests/test_newsletter_attach_summary_row788.py`` hold the import to it.
+    """
+    return and_(
+        Article.canonical_url >= EMAIL_CANONICAL_LO,
+        Article.canonical_url < EMAIL_CANONICAL_HI,
+        Article.newsletter_attached_via.isnot(None),
+    )
+
+
 def _newsletter_article_ids(session: Session) -> list[int]:
-    """Live ids of every article that ARRIVED as an imported newsletter.
+    """Live ids of every article that ARRIVED as an imported newsletter, ascending.
 
     TWO CLAUSES SINCE THE AUTO-ATTACH (Q1151), and the second one is the whole point. Before
     it, "an imported newsletter" and "an article in a newsletter bucket source" were the same
@@ -1553,14 +1581,18 @@ def _newsletter_article_ids(session: Session) -> list[int]:
     ``newsletter_attached_via IS NOT NULL`` is exactly the set the app moved, so the union is
     the true arrival set with no double counting and no guessing: nothing else in the tree
     writes that column.
+
+    Row 797: two index reads, joined here. The bucket articles come from ``idx_article_source_id``; the attached ones from
+    the e-mail range of ``idx_article_canonical_url`` (:func:`attached_newsletter_clause`, with its stated limit). One
+    statement with ``OR`` would put the unindexed column beside the indexed one and walk the table again.
     """
     src_ids = [
         s for (s,) in session.query(Source.id).filter(Source.domain.in_(NEWSLETTER_SOURCE_DOMAINS))
     ]
-    clauses = [Article.newsletter_attached_via.isnot(None)]
+    found = {int(a) for (a,) in session.query(Article.id).filter(attached_newsletter_clause())}
     if src_ids:
-        clauses.append(Article.source_id.in_(src_ids))
-    return [a for (a,) in session.query(Article.id).filter(or_(*clauses))]
+        found.update(int(a) for (a,) in session.query(Article.id).filter(Article.source_id.in_(src_ids)))
+    return sorted(found)
 
 
 def count_imported_newsletters(session: Session) -> int:

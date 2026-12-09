@@ -1765,24 +1765,25 @@ def _peak_python_bytes(fn) -> int:
         tracemalloc.stop()
 
 
-def test_what_the_zip_holds_does_not_grow_with_the_window(tmp_path_factory, monkeypatch):
-    """THE property the fix is for: 6x the keywords must not cost 6x the memory. The ranking is
-    forced onto disk (the mode a small machine is in), so what remains is what the archive
-    itself holds -- one batch, the article arrays, the digests -- and tracemalloc sees every
-    Python allocation of it. (The old builder measured ~2 KB per keyword here.)"""
+def _window_peaks(root: str) -> dict[int, int]:
+    """The measurement of the test below, run in a process of its own (row 811 a).
+
+    tracemalloc counts every Python allocation of the PROCESS, whichever thread makes it. In a test worker that has run
+    other files, a thread one of them left running (a warm-up, a worker, a pool) can allocate while the export is being
+    measured, and its bytes land in the export's peak: CI once measured 19.4 MB against a bound of 3.4 MB. A fresh
+    interpreter runs the export with no other thread alive, which is checked before each measurement, not assumed."""
+    import threading
+
     import src.api.diagnostics.keywords as kw_mod
 
-    root = tmp_path_factory.mktemp("kw-flat")
-    monkeypatch.setenv("OO_DATA_DIR", str(root))
     # The families are grouped over what fits a memory budget (production: a tenth of the
     # memory available at the start, 2.5 KB per keyword: FAMILY_ROW_BYTES); both windows below are LARGER than
     # the budget used here, so what is held has reached its bound.
-    monkeypatch.setattr(
-        kls, "memory_plan", lambda _a: {"heap_rows": 500, "batch": 800, "family_rows": 900}
-    )
-    monkeypatch.setattr(kw_mod, "memory_plan", kls.memory_plan)
+    kls.memory_plan = lambda _a: {"heap_rows": 500, "batch": 800, "family_rows": 900}
+    kw_mod.memory_plan = kls.memory_plan
+
     def one(n: int) -> int:
-        p = root / f"flat{n}.db"
+        p = Path(root) / f"flat{n}.db"
         _build(p, 5, articles=300, keywords=n, with_boilerplate=False)
         db = _session(p)
 
@@ -1790,6 +1791,8 @@ def test_what_the_zip_holds_does_not_grow_with_the_window(tmp_path_factory, monk
             resp = _call(db)
             kle.unlink_quietly(Path(resp.path))
 
+        others = [t.name for t in threading.enumerate() if t is not threading.main_thread()]
+        assert not others, f"another thread would be measured with the export: {others}"
         try:
             return _peak_python_bytes(run)
         finally:
@@ -1798,8 +1801,35 @@ def test_what_the_zip_holds_does_not_grow_with_the_window(tmp_path_factory, monk
     # A warm-up run first: the first export of a process loads lazy tables (the ring and
     # stop-word data) that are not this export's own memory and would swamp the small window.
     one(2_000)
-    small, big = one(4_000), one(24_000)
-    peaks = {4_000: small, 24_000: big}
+    return {4_000: one(4_000), 24_000: one(24_000)}
+
+
+_WINDOW_PEAKS_CHILD = (
+    "import json, sys\n"
+    "from tests.test_keyword_export_bounded import _window_peaks\n"
+    "print('PEAKS ' + json.dumps(_window_peaks(sys.argv[1])))\n"
+)
+
+
+def test_what_the_zip_holds_does_not_grow_with_the_window(tmp_path_factory):
+    """THE property the fix is for: 6x the keywords must not cost 6x the memory. The ranking is
+    forced onto disk (the mode a small machine is in), so what remains is what the archive
+    itself holds -- one batch, the article arrays, the digests -- and tracemalloc sees every
+    Python allocation of it. (The old builder measured ~2 KB per keyword here.) Measured in a
+    child process, so nothing else of the test worker is counted with it (row 811 a)."""
+    import subprocess
+    import sys
+
+    root = tmp_path_factory.mktemp("kw-flat")
+    repo = Path(__file__).resolve().parents[1]
+    env = {**os.environ, "OO_DATA_DIR": str(root)}
+    env["PYTHONPATH"] = os.pathsep.join(x for x in (str(repo), env.get("PYTHONPATH")) if x)
+    done = subprocess.run([sys.executable, "-c", _WINDOW_PEAKS_CHILD, str(root)], cwd=repo, env=env,
+                          capture_output=True, text=True, timeout=600, check=False)
+    assert done.returncode == 0, done.stderr[-4000:]
+    line = next(x for x in done.stdout.splitlines() if x.startswith("PEAKS "))
+    peaks = {int(k): v for k, v in json.loads(line[len("PEAKS "):]).items()}
+    small, big = peaks[4_000], peaks[24_000]
     # 6x the keywords; allow the digests and the window's own bookkeeping to grow a little, but
     # nowhere near linearly (the old builder was ~2 KB per keyword = +60 MB for this step).
     assert big < small * 1.5 + 2_000_000, peaks

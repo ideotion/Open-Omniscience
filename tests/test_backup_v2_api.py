@@ -24,10 +24,20 @@ from fastapi.testclient import TestClient
 
 @pytest.fixture()
 def client():
+    """The app, and (row 775 (c)) no safety copy left behind: a committed restore here runs on the suite's own corpus and leaves
+    its ``pre-restore-<stamp>.db`` in the suite's shared data folder, where a later test of the worker found it (an import run's
+    status lists the copies there). The copies these tests made are removed after each."""
     from src.api.main import app
+    from src.paths import data_dir
 
+    def copies() -> set:
+        return set(data_dir().glob("pre-restore-*.db"))
+
+    before = copies()
     with TestClient(app) as c:
         yield c
+    for made in copies() - before:
+        made.unlink(missing_ok=True)
 
 
 def _build_backup(passphrase=None) -> bytes:

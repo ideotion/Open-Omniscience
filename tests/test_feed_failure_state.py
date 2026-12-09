@@ -39,7 +39,7 @@ def db():
 def _make_source(s) -> Source:
     src = Source(
         name=f"F {uuid.uuid4().hex[:6]}",
-        domain=f"f-{uuid.uuid4().hex[:6]}.example",
+        domain=f"f-{uuid.uuid4().hex}.example",
         rss_url="https://feed.example/rss",
         language="en",
         enabled=True,

@@ -427,7 +427,7 @@ def _run_a_pool_pass(monkeypatch, per_source):
     from src.scheduler.settings import SchedulerSettings
 
     init_db()
-    tag = "xls" + uuid.uuid4().hex[:6]
+    tag = "xls" + uuid.uuid4().hex
     with session_scope() as s:
         for i in range(5):
             s.add(Source(

@@ -58,7 +58,7 @@ def _seed_citations(s, domain: str, n_articles: int) -> None:
 
 
 def test_citation_channel_stages_candidate_with_evidence(db):
-    domain = f"cited-{uuid.uuid4().hex[:6]}.example"
+    domain = f"cited-{uuid.uuid4().hex}.example"
     _seed_citations(db, domain, 4)  # >= the min of 3
     created = citation_channel(db, cap=10)
     assert domain in created
@@ -70,10 +70,10 @@ def test_citation_channel_stages_candidate_with_evidence(db):
 
 
 def test_citation_channel_skips_known_and_dismissed_domains(db):
-    known = f"known-{uuid.uuid4().hex[:6]}.example"
+    known = f"known-{uuid.uuid4().hex}.example"
     _seed_citations(db, known, 4)
     db.add(Source(name="Already here", domain=known, language="en"))
-    dismissed = f"dis-{uuid.uuid4().hex[:6]}.example"
+    dismissed = f"dis-{uuid.uuid4().hex}.example"
     _seed_citations(db, dismissed, 4)
     db.add(SourceCandidate(domain=dismissed, channel="citation", status="dismissed"))
     db.flush()
@@ -91,7 +91,7 @@ def test_citation_channel_never_re_proposes_a_disqualified_domain(db):
     pins that property explicitly rather than leaving it an implicit side effect."""
     from src.catalog.qualification import STATUS_DISQUALIFIED
 
-    disq = f"disqualified-{uuid.uuid4().hex[:6]}.example"
+    disq = f"disqualified-{uuid.uuid4().hex}.example"
     _seed_citations(db, disq, 4)  # enough citations to WOULD qualify as a candidate
     db.add(Source(name="Was disqualified", domain=disq, language="en", enabled=True,
                   status=STATUS_DISQUALIFIED))
@@ -121,7 +121,7 @@ def test_citation_channel_skips_commerce_storefronts(db):
     # A frequently-cited storefront is still not a journalism source.
     shop = "shop.popsci.example"  # leftmost storefront label
     prints = "popularscienceprints.example"  # …prints name
-    legit = f"news-{uuid.uuid4().hex[:6]}.example"
+    legit = f"news-{uuid.uuid4().hex}.example"
     for d in (shop, prints, legit):
         _seed_citations(db, d, 4)  # all above the min
     created = citation_channel(db, cap=50)
@@ -134,7 +134,7 @@ def test_citation_channel_skips_commerce_storefronts(db):
 
 
 def test_citation_channel_honours_the_cap(db):
-    doms = [f"cap-{uuid.uuid4().hex[:6]}.example" for _ in range(4)]
+    doms = [f"cap-{uuid.uuid4().hex}.example" for _ in range(4)]
     for d in doms:
         _seed_citations(db, d, 3)
     created = citation_channel(db, cap=2)
@@ -147,7 +147,7 @@ def test_run_discovery_disabled_at_zero_budget(db):
 
 
 def test_run_discovery_reports_what_it_did(db):
-    domain = f"rep-{uuid.uuid4().hex[:6]}.example"
+    domain = f"rep-{uuid.uuid4().hex}.example"
     _seed_citations(db, domain, 5)
     report = run_discovery(db, per_run=6)
     assert report["enabled"] is True and report["budget"] == 6
@@ -156,8 +156,8 @@ def test_run_discovery_reports_what_it_did(db):
 
 
 def test_promote_creates_disabled_source_and_dismiss_round_trip(db):
-    d1 = f"pr-{uuid.uuid4().hex[:6]}.example"
-    d2 = f"dm-{uuid.uuid4().hex[:6]}.example"
+    d1 = f"pr-{uuid.uuid4().hex}.example"
+    d2 = f"dm-{uuid.uuid4().hex}.example"
     db.add(SourceCandidate(domain=d1, channel="citation", status="candidate"))
     db.add(SourceCandidate(domain=d2, channel="catalog", status="candidate"))
     db.commit()
