@@ -3574,13 +3574,15 @@
       const out = $("field-data-status");
       const say = (render) => ooLive(out, render);   // row 361/365: the line follows a language switch
       if (btn) btn.disabled = true;
-      let files = 0, partial = false, busy = "";
+      let files = 0, partial = false;
       // Row 798: one export of each kind runs at a time (another tab, or a press still running). The refused one is
-      // skipped (row 839: once asking again as the server said has not helped), the others are still saved, and the line ends with the server's own busy sentence (its words are data).
-      const refused = async (r) => {
-        let why = "";
-        try { const body = await r.json(); why = (body && typeof body.detail === "string") ? body.detail : ""; } catch (_e) { why = ""; }
-        busy = why || ("HTTP " + r.status);
+      // skipped (row 839: once asking again as the server said has not helped) and the others are still saved. Row 839:
+      // the line then names what was not saved, by the end of the file name it would have had (the part after the press
+      // stamp, which every file of a press shares; a refused 429 carries no instance tag to build the whole name from).
+      const skipped = [];
+      const refused = (name) => {
+        const tail = name.replace("oo-field-{press}-", "");
+        if (skipped.indexOf(tail) === -1) skipped.push(tail);
       };
       const zipEnd = async (blob) => {
         const end = _fieldZipEnd(new Uint8Array(await blob.slice(Math.max(0, blob.size - 64)).arrayBuffer()));
@@ -3623,7 +3625,7 @@
           if (ex.kind === "file") {
             { const n = files; say(() => tf("Saving… {files} files so far.", {files: n})); }
             const r = await ask(ex.url, ex.method ? {method: ex.method} : undefined);
-            if (r.status === 429) { await refused(r); continue; }
+            if (r.status === 429) { refused(ex.name); continue; }
             if (!r.ok) throw new Error("HTTP " + r.status);
             files += await _fieldSaveParts(await r.blob(), named(ex.name, r), pause, ex.zipEnd ? zipEnd : null);
             await pause();
@@ -3633,7 +3635,7 @@
           for (;;) {
             { const n = files; say(() => tf("Saving… {files} files so far.", {files: n})); }
             const r = await ask(ex.url + after);
-            if (r.status === 429) { await refused(r); break; }
+            if (r.status === 429) { refused(ex.name.replace("{n}", () => String(part + 1).padStart(3, "0"))); break; }
             if (!r.ok) throw new Error("HTTP " + r.status);
             part += 1;
             files += await _fieldSaveParts(await r.blob(), named(ex.name, r).replace("{n}", () => String(part).padStart(3, "0")), pause);
@@ -3644,7 +3646,9 @@
           }
         }
         // A zip the server ended early was saved (it opens, and its manifest says what is missing): the line says so.
-        { const n = files, cut = partial, why = busy; say(() => tf("Done: {files} files.", {files: n}) + (cut ? " " + t("(stopped early — partial)") : "") + (why ? " " + why : "")); }
+        // Row 839: the exports still refused as busy after the retries are named (this sentence is about those only).
+        { const n = files, cut = partial, miss = skipped.slice(); say(() => tf("Done: {files} files.", {files: n}) + (cut ? " " + t("(stopped early — partial)") : "")
+          + (miss.length ? " " + tf("Not saved, the app was busy: {names}.", {names: ooListJoin(miss)}) : "")); }
       } catch (e) {
         const n = files, msg = e && e.message;   // the server's words are data
         say(() => tf("Stopped after {files} files: {why}", {files: n, why: msg || t("unknown error")}));

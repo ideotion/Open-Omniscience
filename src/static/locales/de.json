@@ -3935,6 +3935,7 @@
   "Not running now": "Läuft gerade nicht",
   "Not running.": "Läuft nicht.",
   "Not saved": "Nicht gespeichert",
+  "Not saved, the app was busy: {names}.": "Nicht gespeichert, die App war ausgelastet: {names}.",
   "Not saved:": "Nicht gespeichert:",
   "Not set": "Nicht festgelegt",
   "Not set up on this machine yet": "Auf diesem Rechner noch nicht eingerichtet",

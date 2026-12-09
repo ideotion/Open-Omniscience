@@ -3935,6 +3935,7 @@
   "Not running now": "Сейчас не выполняется",
   "Not running.": "Не выполняется.",
   "Not saved": "Не сохранено",
+  "Not saved, the app was busy: {names}.": "Не сохранено, приложение было занято: {names}.",
   "Not saved:": "Не сохранено:",
   "Not set": "Не задано",
   "Not set up on this machine yet": "Ещё не настроен на этом компьютере",

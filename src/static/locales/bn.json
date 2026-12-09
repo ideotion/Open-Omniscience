@@ -3935,6 +3935,7 @@
   "Not running now": "এখন চলছে না",
   "Not running.": "চলছে না।",
   "Not saved": "সংরক্ষিত হয়নি",
+  "Not saved, the app was busy: {names}.": "সংরক্ষিত হয়নি, অ্যাপ ব্যস্ত ছিল: {names}।",
   "Not saved:": "সংরক্ষিত হয়নি:",
   "Not set": "নির্ধারিত নয়",
   "Not set up on this machine yet": "এই মেশিনে এখনও সেট আপ করা হয়নি",

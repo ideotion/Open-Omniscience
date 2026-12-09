@@ -3935,6 +3935,7 @@
   "Not running now": "Tidak berjalan saat ini",
   "Not running.": "Tidak berjalan.",
   "Not saved": "Tidak tersimpan",
+  "Not saved, the app was busy: {names}.": "Tidak tersimpan, aplikasi sedang sibuk: {names}.",
   "Not saved:": "Tidak tersimpan:",
   "Not set": "Belum diatur",
   "Not set up on this machine yet": "Belum disiapkan di mesin ini",
