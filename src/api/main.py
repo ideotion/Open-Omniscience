@@ -752,11 +752,6 @@ async def lifespan(app: FastAPI):
         allow_retry_timers()
     except Exception as exc:  # noqa: BLE001 - never blocks a start
         log_failure(logger, "could not reset the download retries' shutdown latch", exc, level=logging.WARNING)
-    # Row 851: a Ctrl-C or a SIGTERM from outside is noted when it arrives, in front of the server's own handler (which still runs).
-    try:
-        note_shutdown_at_signal()
-    except Exception as exc:  # noqa: BLE001 - never blocks a start
-        log_failure(logger, "could not chain the shutdown note to the stop signals", exc, level=logging.DEBUG)
     # Row 567: the keyword-index retry's shutdown latch is the same kind of thing: an earlier shutdown set it, and this is a new app.
     try:
         from src.analytics.bulk_build import allow_heal_retry
@@ -925,8 +920,8 @@ async def lifespan(app: FastAPI):
 
     # Row 840: a download retry (row 821) waits on a daemon timer no step below joins. Noted here, before the scheduler's
     # stop (a join of up to 10 s), so one falling due from this step on queues nothing and starts no fetch. The in-app stops
-    # noted it earlier, when they were requested (src/safety/shutdown.py), and a Ctrl-C or a SIGTERM from outside when the
-    # signal arrived (row 851, ``note_shutdown_at_signal``); where that chain could not be set, this is the first note.
+    # noted it earlier, when they were requested (src/safety/shutdown.py); for a Ctrl-C or a SIGTERM from outside this is the
+    # first note, so a retry due while uvicorn waited for the requests in flight (up to 30 s) is not covered.
     try:
         from src.ingest.download_retry import note_shutdown
 
@@ -4827,50 +4822,6 @@ def install_signal_handlers() -> list[str]:
         except (ValueError, OSError):  # pragma: no cover - not the main thread
             logger.debug("could not install a %s handler", name)
     return installed
-
-
-def note_shutdown_at_signal() -> list[str]:
-    """Row 851: note the shutdown (``download_retry.note_shutdown``) when SIGINT or SIGTERM ARRIVES, not only when the lifespan's
-    shutdown begins, which uvicorn reaches after its wait for the requests in flight (up to 30 s). Until then a download retry
-    falling due, or a queued download whose turn came, could still start a fetch. Returns the signal names chained.
-
-    uvicorn's handling is kept, not replaced: this runs from the lifespan's startup, which uvicorn runs inside its own signal
-    capture, and puts a wrapper in front of the handler it finds that takes the note (two plain assignments) and then calls
-    that handler with the same arguments. On its way out uvicorn puts back the handlers it found before it started and raises
-    the signal again, as before; the wrapper goes with the capture. Chained ONLY when the handler found is uvicorn's own
-    ``Server.handle_exit``, on the main thread: under anything else (a test client's thread, another server, an older uvicorn
-    that listens through the event loop, a default or ignored signal) nothing is touched and the lifespan's note stays the
-    first one, as before. Never raises."""
-    import signal as _signal
-
-    chained: list[str] = []
-    try:
-        if threading.current_thread() is not threading.main_thread():
-            return chained
-        # Resolved now: the handler itself imports nothing.
-        from src.ingest.download_retry import note_shutdown
-
-        def _noting(found):
-            def _handler(signum, frame):
-                with suppress(Exception):  # the server's own handler must run whatever the note did
-                    note_shutdown()
-                return found(signum, frame)
-
-            return _handler
-
-        handled = [_signal.SIGINT, _signal.SIGTERM]
-        if hasattr(_signal, "SIGBREAK"):  # Windows only
-            handled.append(_signal.SIGBREAK)
-        for sig in handled:
-            found = _signal.getsignal(sig)
-            owner = getattr(found, "__self__", None)
-            if owner is None or found != getattr(owner, "handle_exit", None) or not type(owner).__module__.startswith("uvicorn."):
-                continue  # not uvicorn's handler (or already chained: the wrapper is a plain function)
-            _signal.signal(sig, _noting(found))
-            chained.append(sig.name)
-    except Exception as exc:  # noqa: BLE001 - a start is never blocked on this; the lifespan's own note still stands
-        log_failure(logger, "could not chain the shutdown note to a stop signal", exc, level=logging.DEBUG)
-    return chained
 
 
 def main() -> None:

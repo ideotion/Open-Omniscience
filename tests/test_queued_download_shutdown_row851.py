@@ -1,12 +1,12 @@
-"""Row 851, a follow-up to row 840: once the app's shutdown has begun, the download queue starts nothing, and a Ctrl-C or a
-SIGTERM from outside is noted when the signal arrives.
+"""Row 851, a follow-up to row 840: once the app's shutdown has begun, the download queue starts nothing.
 
-1. A download that ends while the app is stopping frees its slot and pumps the queue. The pump now reads the same note as the
-   retry timers (``src.ingest.download_retry.exiting``) and launches nothing; the waiting entry stays queued, as it is after any
-   stop, and the next start reads it queued.
-2. uvicorn's own handler takes SIGINT and SIGTERM and the lifespan's shutdown runs only after its wait for the requests in
-   flight. ``src.api.main.note_shutdown_at_signal`` (called by the lifespan's startup) chains a note in front of uvicorn's
-   handler, which still runs, unchanged.
+A download that ends while the app is stopping frees its slot and pumps the queue. The pump now reads the same note as the retry
+timers (``src.ingest.download_retry.exiting``) and launches nothing; the waiting entry stays queued, as it is after any stop,
+and the next start reads it queued.
+
+Not done here: noting the stop when a Ctrl-C or a SIGTERM from outside ARRIVES. uvicorn's own handler takes those signals and
+R165 allows no other handler for them (``tests/test_event_loop_signal_exemption.py``), so for such a stop the first note stays
+the lifespan's shutdown, after uvicorn's wait for the requests in flight.
 
 Offline: every HTTP answer is a fake; the worker threads are released and joined by events, nothing waits on a clock.
 
@@ -17,17 +17,13 @@ Copyright (C) 2026 Ideotion. GPL-3.0-or-later.
 from __future__ import annotations
 
 import json
-import signal
 import threading
-from pathlib import Path
 
 import pytest
 
 from src.ingest import download_retry as dr
 from src.safety import transport_watch as tw
-from tests.js_source_helper import python_function_source
 
-_ROOT = Path(__file__).resolve().parents[1]
 KINDS = ["dump", "osm"]
 
 
@@ -144,87 +140,3 @@ def test_the_queue_starts_again_once_an_app_starts_in_the_same_process(monkeypat
     dr.note_shutdown(exiting=False)
     m._pump()
     assert launched == [entry.key] and entry.status == "downloading"
-
-
-# --------------------------------------------------------------------------- noted when the signal arrives
-
-
-def _uvicorn_server():
-    import uvicorn
-
-    async def _app(scope, receive, send):  # never served
-        return None
-
-    return uvicorn.Server(uvicorn.Config(_app, log_config=None))
-
-
-def test_a_signal_from_outside_is_noted_when_it_arrives_and_uvicorn_handles_it_as_before():
-    """Inside uvicorn's own capture: the note is taken at the signal, uvicorn's handler still asks the server to exit, and on
-    the way out uvicorn puts back the handler it found and raises the signal again, as it always did."""
-    from src.api import main
-
-    assert threading.current_thread() is threading.main_thread()
-    server = _uvicorn_server()
-    seen: list[int] = []
-
-    def found(signum, _frame):
-        seen.append(signum)
-
-    before_handler = signal.signal(signal.SIGTERM, found)
-    before_int = signal.getsignal(signal.SIGINT)
-    try:
-        shutdowns = dr._SHUTDOWNS
-        with server.capture_signals():
-            chained = main.note_shutdown_at_signal()
-            assert "SIGTERM" in chained and "SIGINT" in chained
-            assert main.note_shutdown_at_signal() == [], "a second call must not chain a second note"
-            assert dr.exiting() is False and server.should_exit is False
-            signal.raise_signal(signal.SIGTERM)
-            assert dr.exiting() is True and dr._SHUTDOWNS - shutdowns == 1
-            assert server.should_exit is True and server.force_exit is False
-            assert seen == []
-        assert seen == [signal.SIGTERM], "uvicorn raises the captured signal again for the handler it found"
-        assert signal.getsignal(signal.SIGTERM) is found
-        assert signal.getsignal(signal.SIGINT) is before_int
-    finally:
-        signal.signal(signal.SIGTERM, before_handler)
-        signal.signal(signal.SIGINT, before_int)
-
-
-def test_only_uvicorns_own_handler_is_chained():
-    """Any other handler (the default, an ignored signal, another server's, a test runner's) is left exactly as it is: the
-    lifespan's own note then stays the first one, as before."""
-    from src.api import main
-
-    def other(_signum, _frame):
-        return None
-
-    before = {sig: signal.getsignal(sig) for sig in (signal.SIGINT, signal.SIGTERM)}
-    try:
-        assert main.note_shutdown_at_signal() == []
-        assert {sig: signal.getsignal(sig) for sig in before} == before
-        signal.signal(signal.SIGTERM, other)
-        assert main.note_shutdown_at_signal() == []
-        assert signal.getsignal(signal.SIGTERM) is other
-    finally:
-        for sig, handler in before.items():
-            signal.signal(sig, handler)
-
-
-def test_off_the_main_thread_nothing_is_chained():
-    """A lifespan run off the main thread (the tests' clients) cannot set a handler and must not try."""
-    from src.api import main
-
-    out: list[object] = []
-    t = threading.Thread(target=lambda: out.append(main.note_shutdown_at_signal()))
-    t.start()
-    t.join(30.0)
-    assert out == [[]]
-
-
-def test_the_lifespan_chains_the_note_at_its_start():
-    src = (_ROOT / "src" / "api" / "main.py").read_text(encoding="utf-8")
-    body = python_function_source(src, "lifespan")
-    before_yield = body[: body.index("\n    yield\n")]
-    assert "note_shutdown_at_signal()" in before_yield
-    assert before_yield.index("allow_retry_timers()") < before_yield.index("note_shutdown_at_signal()")
