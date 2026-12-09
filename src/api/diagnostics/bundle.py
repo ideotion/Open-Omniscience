@@ -2781,7 +2781,7 @@ def _hardware_profile() -> dict:
         "cpu_model": _cpu_model_safe(),
         "machine_label": os.environ.get("OO_MACHINE_LABEL") or None,
     }
-    # Each read on its own (row 831): ``psutil.cpu_freq()`` raises on some macOS machines, and one try around them all wrote
+    # Each read on its own (row 831): ``psutil.cpu_freq()`` raises or is missing on some macOS machines, and one try around them all wrote
     # "unavailable" for the RAM and swap totals it had not reached, though they read fine there.
     try:
         import psutil

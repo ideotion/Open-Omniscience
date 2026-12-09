@@ -553,13 +553,24 @@ def test_the_deny_list_takes_the_import_queues_labels_and_paths(monkeypatch):
 
 def test_one_unreadable_psutil_figure_leaves_the_others(monkeypatch):
     """CI on macOS: the run header read ``cpu_logical_cores`` 3 and ``ram_total_bytes`` "unavailable", because one try
-    around every psutil read gave up at ``cpu_freq()`` (it raises on some macOS machines) before reaching the RAM total."""
+    around every psutil read gave up at ``cpu_freq()`` (it raises, or is missing from psutil, on some macOS machines) before reaching the RAM total."""
     import psutil
 
     def _boom():
         raise FileNotFoundError("cpu frequency is not readable here")
 
-    monkeypatch.setattr(psutil, "cpu_freq", _boom)
+    monkeypatch.setattr(psutil, "cpu_freq", _boom, raising=False)  # absent from psutil on some macOS builds
+    hw = bundle._hardware_profile()
+    assert hw["cpu_freq_mhz"] == "unavailable"
+    assert isinstance(hw["ram_total_bytes"], int) and isinstance(hw["swap_total_bytes"], int)
+    assert isinstance(hw["cpu_logical_cores"], int)
+
+
+def test_a_psutil_without_the_function_leaves_the_others(monkeypatch):
+    """CI on macOS again: that runner's psutil has no ``cpu_freq`` at all (AttributeError, not a raise inside it)."""
+    import psutil
+
+    monkeypatch.delattr(psutil, "cpu_freq", raising=False)
     hw = bundle._hardware_profile()
     assert hw["cpu_freq_mhz"] == "unavailable"
     assert isinstance(hw["ram_total_bytes"], int) and isinstance(hw["swap_total_bytes"], int)
