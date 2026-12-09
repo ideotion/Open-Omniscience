@@ -19,6 +19,7 @@ from pathlib import Path
 import pytest
 
 from src.backup.import_queue import ImportQueueManager
+from tests.js_source_helper import function_source
 
 _ROOT = Path(__file__).resolve().parents[1]
 #: Written out here, not imported: the tests below then fail on the counts, and the last one pins the code's own list.
@@ -110,6 +111,6 @@ def test_the_page_and_the_server_name_the_same_causes():
     line = re.search(r"const _UX_IM_UNKNOWN_CAUSES = \{([^}]*)\};", js)
     assert line, "the page's list of unknown-outcome causes moved"
     assert set(re.findall(r'"([^"]+)"\s*:', line.group(1))) == set(UNKNOWN_OUTCOME_CAUSES)
-    sentence = js[js.index("function _uxImLandingUnknownLine(") :][:600]
+    sentence = function_source(js, "_uxImLandingUnknownLine")
     for cause in UNKNOWN_OUTCOME_CAUSES:
         assert f'"{cause}"' in sentence, "the row-832 sentence and the Unknown count must cover the same items"
