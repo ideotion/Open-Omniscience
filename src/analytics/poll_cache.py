@@ -290,6 +290,7 @@ def get_alerts(
     #
     # Row 789: the kick always starts a build when none is running (a wait after a stopped scan puts off the scan
     # only, never the build), so "building" is answered only while a build is in fact running.
+    # Row 866: one exception, a build thread the system refused to start; that one poll is answered "building" and the next kicks again.
     if _is_default(within_hours, hazard_max_age_hours, convergence_lookback_days):
         _kick_background_refresh(within_hours, hazard_max_age_hours, convergence_lookback_days)
         return _building_payload()

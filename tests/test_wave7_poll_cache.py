@@ -450,6 +450,9 @@ class _ThreadingStandIn:
 
 
 def test_a_refresh_thread_that_cannot_start_leaves_the_build_lock_free_row866(monkeypatch):
+    # A refresh an earlier test kicked can still hold the lock (the row 592 hazard above): wait for it to end, then start free.
+    assert poll_cache._BUILD_LOCK.acquire(timeout=120), "a background alerts refresh did not end within 120 s"
+    poll_cache._BUILD_LOCK.release()
     refused = _ThreadingStandIn(refuse=True)
     monkeypatch.setattr(poll_cache, "threading", refused)
     poll_cache._kick_background_refresh(48, 48, 45)  # logged, never raised: the callers are a poll and the warm hook
