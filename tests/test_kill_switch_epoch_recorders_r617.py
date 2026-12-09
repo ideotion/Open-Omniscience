@@ -741,12 +741,31 @@ _KINDS = {
 }
 
 
-def _manager(kind, tmp_path, http_get):
+@pytest.fixture()
+def managers():
+    """Row 838: every download manager a test makes, ended with the test. A genuine reset plans a row 821 retry on a real
+    60 s timer thread, which outlived the test and, when it fired, re-ran the download in whatever test the worker had
+    reached, writing this test's ``downloads.json.tmp`` there (seen on CI under the export memory test's file watch). The
+    retry is recorded instead of started, the workers are joined, and no state file is left half-written."""
+    made: list = []
+    yield made
+    for mgr in made:
+        for t in list(mgr._threads.values()):
+            t.join(10)
+            assert not t.is_alive(), f"the download worker {t.name} outlived its test"
+        assert not list(mgr.base_dir.rglob("*.tmp")), "a state file was left half-written"
+
+
+def _manager(managers, kind, tmp_path, http_get):
     import importlib
 
     mod_name, cls_name, *_ = _KINDS[kind]
     cls = getattr(importlib.import_module(mod_name), cls_name)
-    return cls(base_dir=tmp_path / kind, http_get=http_get, max_concurrent=1)
+    mgr = cls(base_dir=tmp_path / kind, http_get=http_get, max_concurrent=1)
+    mgr.retries = []
+    mgr._start_timer = lambda delay, fn, *args: mgr.retries.append((delay, fn, args))  # the row 821 seam its own tests use
+    managers.append(mgr)
+    return mgr
 
 
 def _entry(mgr, key):
@@ -761,9 +780,9 @@ def _join(mgr, key):
 
 
 @pytest.mark.parametrize("kind", ["dump", "osm"])
-def test_downloads_a_stop_cleared_inside_the_connect_is_paused_not_error(tmp_path, kind):
+def test_downloads_a_stop_cleared_inside_the_connect_is_paused_not_error(managers, tmp_path, kind):
     _m, _c, (code, _), (key, _), _ = _KINDS[kind]
-    mgr = _manager(kind, tmp_path, lambda url, headers: _cut_and_clear())
+    mgr = _manager(managers, kind, tmp_path, lambda url, headers: _cut_and_clear())
     mgr.start(code)
     _join(mgr, key)
     e = _entry(mgr, key)
@@ -772,7 +791,7 @@ def test_downloads_a_stop_cleared_inside_the_connect_is_paused_not_error(tmp_pat
 
 
 @pytest.mark.parametrize("kind", ["dump", "osm"])
-def test_downloads_a_stop_landing_after_the_start_check_is_paused_not_error(tmp_path, monkeypatch, kind):
+def test_downloads_a_stop_landing_after_the_start_check_is_paused_not_error(managers, tmp_path, monkeypatch, kind):
     """Refused by name in the worker, then cleared before the failure is read: the worker's window opened after the Stop, and only the
     class of the refusal (raised by the switch alone) can say it was a Stop."""
     import importlib
@@ -786,7 +805,7 @@ def test_downloads_a_stop_landing_after_the_start_check_is_paused_not_error(tmp_
         finally:
             clear_kill_switch()
 
-    mgr = _manager(kind, tmp_path, get)
+    mgr = _manager(managers, kind, tmp_path, get)
     fired = _stop_right_after_the_check(monkeypatch, cls.start, "from src.ingest import kill_switch_active")
     mgr.start(code)
     _join(mgr, key)
@@ -799,7 +818,7 @@ _THIRD = {"dump": ("de", "de:pages-articles"), "osm": ("liechtenstein", "liechte
 
 
 @pytest.mark.parametrize("kind", ["dump", "osm"])
-def test_downloads_every_queued_entry_is_paused_not_launched_when_airplane_mode_pauses_the_worker(tmp_path, kind):
+def test_downloads_every_queued_entry_is_paused_not_launched_when_airplane_mode_pauses_the_worker(managers, tmp_path, kind):
     """The worker airplane mode paused pumps the queue: EVERY queued entry is presented paused, not only as many as the freed slots (the
     one-slot queue of two behind it would otherwise leave the second "queued" with no worker, since going back online starts nothing),
     and no request is even attempted for any of them."""
@@ -814,7 +833,7 @@ def test_downloads_every_queued_entry_is_paused_not_launched_when_airplane_mode_
             return _GatedResp(gate)
         return _refused_by_the_guarded_session(headers)
 
-    mgr = _manager(kind, tmp_path, get)
+    mgr = _manager(managers, kind, tmp_path, get)
     try:
         mgr.start(first)
         assert _wait_until(lambda: _entry(mgr, key1)["status"] == "downloading")
@@ -857,7 +876,7 @@ class _ChunkedResp:
 
 
 @pytest.mark.parametrize("kind", ["dump", "osm"])
-def test_downloads_a_transfer_that_fails_genuinely_after_a_cleared_stop_is_an_error(tmp_path, kind):
+def test_downloads_a_transfer_that_fails_genuinely_after_a_cleared_stop_is_an_error(managers, tmp_path, kind):
     """A Stop pressed and cleared while the first chunk was read, then a genuine reset two chunks later: the transfer's window is one
     chunk (the socket guard never cuts an open stream), so the reset is the transfer's own, an error, never "paused by airplane"."""
     _m, _c, (code, _), (key, _), _ = _KINDS[kind]
@@ -869,19 +888,20 @@ def test_downloads_a_transfer_that_fails_genuinely_after_a_cleared_stop_is_an_er
             stops.append(1)
             yield from super().iter_content(_chunk)
 
-    mgr = _manager(kind, tmp_path, lambda url, headers: _Resp(lambda: None))
+    mgr = _manager(managers, kind, tmp_path, lambda url, headers: _Resp(lambda: None))
     mgr.start(code)
     _join(mgr, key)
     assert stops, "premise: the Stop was pressed and cleared inside the transfer"
     e = _entry(mgr, key)
     assert e["status"] == "error" and e["error"] and not e.get("paused_by"), e
+    assert len(mgr.retries) == 1, "a genuine reset plans its row 821 retry (recorded, never started: see ``managers``)"
 
 
 @pytest.mark.parametrize("kind", ["dump", "osm"])
-def test_downloads_a_chunk_read_a_stop_cut_and_cleared_is_paused_not_error(tmp_path, kind):
+def test_downloads_a_chunk_read_a_stop_cut_and_cleared_is_paused_not_error(managers, tmp_path, kind):
     """The other side of the one-chunk window: a Stop pressed and cleared inside a chunk's read that then fails is the Stop's."""
     _m, _c, (code, _), (key, _), _ = _KINDS[kind]
-    mgr = _manager(kind, tmp_path, lambda url, headers: _ChunkedResp(_stop_and_clear))
+    mgr = _manager(managers, kind, tmp_path, lambda url, headers: _ChunkedResp(_stop_and_clear))
     mgr.start(code)
     _join(mgr, key)
     e = _entry(mgr, key)
@@ -890,17 +910,18 @@ def test_downloads_a_chunk_read_a_stop_cut_and_cleared_is_paused_not_error(tmp_p
 
 
 @pytest.mark.parametrize("kind", ["dump", "osm"])
-def test_downloads_a_genuine_failure_with_no_stop_is_an_error_the_control(tmp_path, kind):
+def test_downloads_a_genuine_failure_with_no_stop_is_an_error_the_control(managers, tmp_path, kind):
     _m, _c, (code, _), (key, _), _ = _KINDS[kind]
 
     def get(url, headers):
         raise requests.exceptions.ConnectionError(RESET)
 
-    mgr = _manager(kind, tmp_path, get)
+    mgr = _manager(managers, kind, tmp_path, get)
     mgr.start(code)
     _join(mgr, key)
     e = _entry(mgr, key)
     assert e["status"] == "error" and e["error"] and not e.get("paused_by"), e
+    assert len(mgr.retries) == 1, "a genuine reset plans its row 821 retry (recorded, never started: see ``managers``)"
 
 
 def test_the_guarded_download_session_refuses_by_name_the_premise():
