@@ -3935,7 +3935,7 @@
   "Not running now": "現在は実行されていません",
   "Not running.": "実行されていません。",
   "Not saved": "保存されませんでした",
-  "Not saved, the app was busy: {names}.": "アプリがビジー状態だったため保存されませんでした: {names}。",
+  "Not saved, the app was busy: {names}.": "アプリがビジー状態だったため保存されませんでした：{names}。",
   "Not saved:": "保存されませんでした：",
   "Not set": "未設定",
   "Not set up on this machine yet": "このマシンではまだ設定されていません",
