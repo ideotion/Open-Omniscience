@@ -263,5 +263,10 @@ def start_build(alpha3: str) -> dict[str, Any]:
             with _RUN_LOCK:
                 _RUNNING.discard(alpha3)
 
-    threading.Thread(target=run, name=f"osm-prior-summary-{alpha3}", daemon=True).start()
+    try:
+        threading.Thread(target=run, name=f"osm-prior-summary-{alpha3}", daemon=True).start()
+    except Exception:
+        with _RUN_LOCK:
+            _RUNNING.discard(alpha3)  # row 867: a thread that never started would leave the country "building" for good
+        raise
     return {"started": True, "status": "building"}
