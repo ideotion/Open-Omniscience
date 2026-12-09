@@ -170,4 +170,5 @@ def test_a_refused_page_of_a_paged_export_says_the_later_pieces_are_missing_too_
         assert isinstance(value, str) and value.count("{name}") == 1, path.name
         assert (value == key) == (path.stem == "en"), path.name
     run = function_body(_js(), "downloadFieldData")
-    assert f'tf("{key}", {{name: m.name}})' in run
+    # every name, flagged or not, is its own left-to-right run (two names side by side in a right-to-left line)
+    assert "const nm = _ltrIsolate(m.name)" in run and f'tf("{key}", {{name: nm}})' in run

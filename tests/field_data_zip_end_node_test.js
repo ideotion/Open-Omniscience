@@ -62,6 +62,8 @@ const sandbox = `
   const $ = () => OUT;
   const ooLive = (el, render) => { el.text = render(); };
   ${extract("function ooListJoin(")}
+  ${constant("_LTR_ISOLATE")}
+  ${extract("function _ltrIsolate(")}
   ${extract("function _fieldZipEnd(")}
   ${extract("async function _fieldSaveParts(")}
   function _fieldSave(blob, name) { SAVED.push({name, size: blob.size}); }
@@ -136,13 +138,13 @@ async function main() {
   calls = await press([ZIP, NEXT], {[ZIP.url]: refused, "/next": answer(Buffer.from("{}"))});
   assert(calls.length === 2, "busy: the export after the refused one is still fetched");
   assert(saved.length === 1 && saved[0].name.endsWith("-next.json"), "busy: the other export is saved: " + JSON.stringify(saved));
-  assert(out.text === "Done: 1 files. Not saved, the app was busy: source-quality.zip.", "busy: " + out.text);
+  assert(out.text === "Done: 1 files. Not saved, the app was busy: \u2068source-quality.zip\u2069.", "busy: " + out.text);
   passed += 1;
 
   // a 429 with no readable body reads the same: the body is not what the line is made of
   const bare = async () => ({ok: false, status: 429, headers: {get: () => null}, json: async () => { throw new Error("no json"); }});
   calls = await press([NEXT, ZIP], {[ZIP.url]: bare, "/next": answer(Buffer.from("{}"))});
-  assert(saved.length === 1 && out.text === "Done: 1 files. Not saved, the app was busy: source-quality.zip.", "busy, no body: " + out.text);
+  assert(saved.length === 1 && out.text === "Done: 1 files. Not saved, the app was busy: \u2068source-quality.zip\u2069.", "busy, no body: " + out.text);
   passed += 1;
 
   console.log(`${passed} checks passed`);

@@ -47,14 +47,18 @@ const sandbox = `
   ${constant("FIELD_BUSY_TRIES")}
   ${constant("FIELD_BUSY_WAIT_MS")}
   const window = {};
+  let OOI18N;
   const location = {port: "8000"};
   const $ = () => OUT;
   const ooLive = (el, render) => { el.text = render(); };
   ${extract("function ooListJoin(")}
+  ${constant("_LTR_ISOLATE")}
+  ${extract("function _ltrIsolate(")}
   ${extract("async function _fieldSaveParts(")}
   function _fieldSave(blob, name) { SAVED.push({name, size: blob.size}); }
   ${extract("async function downloadFieldData(")}
-  return {downloadFieldData, TRIES: FIELD_BUSY_TRIES, CAP: FIELD_BUSY_WAIT_MS, setExports: (e) => { FIELD_DATA_EXPORTS = e; }};
+  return {downloadFieldData, TRIES: FIELD_BUSY_TRIES, CAP: FIELD_BUSY_WAIT_MS, setExports: (e) => { FIELD_DATA_EXPORTS = e; },
+    setI18n: (x) => { window.OOI18N = OOI18N = x; }};
 `;
 let ON_WAIT = null;
 // The clock the button reads: each busy-wait timer moves it by its own length, or by TIMER_TAKES_MS when set (a
@@ -72,7 +76,11 @@ let FETCH = null;
 const BUSY = "server busy — too many heavy analytics requests in flight";
 // The sentence the maintainer approved (2026-12-09): the Done line names what is still refused after the retries, by
 // the end of the file name it would have had. The server's busy words are no longer repeated beside it.
-const NOT_SAVED = (names) => "Not saved, the app was busy: " + names + ".";
+// Row 855: every name is its own left-to-right run (U+2068 ... U+2069, the app's _ltrIsolate), and a refused page of a
+// paged export says the pieces after it are missing too.
+const I = (name) => "\u2068" + name + "\u2069";
+const AFTER = (name) => I(name) + " and the ones after it";
+const NOT_SAVED = (...names) => "Not saved, the app was busy: " + names.join(", ") + ".";
 const ok = () => ({ok: true, status: 200, headers: {get: () => null}, blob: async () => new Blob(["{}"])});
 const busy = (retryAfter) => ({ok: false, status: 429,
   headers: {get: (h) => (h === "Retry-After" ? retryAfter : null)},
@@ -116,14 +124,14 @@ async function main() {
   calls = await press([A, B], {"/a": [busy("2")], "/b": [ok()]});
   assert(count(calls, "/a") === 1 + api.TRIES, "bounded: " + count(calls, "/a") + " asks");
   assert(sum() === 2000 * api.TRIES, "bounded: waited " + sum());
-  assert(saved.length === 1 && out.text === "Done: 1 files. " + NOT_SAVED("a.zip"), "bounded: " + out.text);
+  assert(saved.length === 1 && out.text === "Done: 1 files. " + NOT_SAVED(I("a.zip")), "bounded: " + out.text);
   passed += 1;
 
   // no Retry-After, or one that is not a number of seconds: no figure, so no wait and no second ask
   for (const h of [null, "", "soon", "Wed, 09 Dec 2026 10:00:00 GMT", "-3", "Infinity"]) {
     calls = await press([A, B], {"/a": [busy(h), ok()], "/b": [ok()]});
     assert(count(calls, "/a") === 1 && waits.length === 0, "no figure (" + h + "): asked once, no wait");
-    assert(saved.length === 1 && out.text === "Done: 1 files. " + NOT_SAVED("a.zip"), "no figure (" + h + "): " + out.text);
+    assert(saved.length === 1 && out.text === "Done: 1 files. " + NOT_SAVED(I("a.zip")), "no figure (" + h + "): " + out.text);
   }
   passed += 1;
 
@@ -134,14 +142,14 @@ async function main() {
 
   // a stated wait longer than the press may wait is not started: skipped at once
   calls = await press([A, B], {"/a": [busy(String(api.CAP / 1000 + 1)), ok()], "/b": [ok()]});
-  assert(count(calls, "/a") === 1 && waits.length === 0 && out.text === "Done: 1 files. " + NOT_SAVED("a.zip"), "too long: " + out.text);
+  assert(count(calls, "/a") === 1 && waits.length === 0 && out.text === "Done: 1 files. " + NOT_SAVED(I("a.zip")), "too long: " + out.text);
   passed += 1;
 
   // the total is per press: once it is spent, a later refused export is skipped without a wait
   const half = String(api.CAP / 2000);
   calls = await press([A, B], {"/a": [busy(half), busy(half), busy(half)], "/b": [busy(half), ok()]});
   assert(sum() === api.CAP && count(calls, "/a") === 3 && count(calls, "/b") === 1, "total: waited " + sum() + " " + JSON.stringify(calls));
-  assert(saved.length === 0 && out.text === "Done: 0 files. " + NOT_SAVED("a.zip, b.json"), "total: " + out.text);
+  assert(saved.length === 0 && out.text === "Done: 0 files. " + NOT_SAVED(I("a.zip"), I("b.json")), "total: " + out.text);
   passed += 1;
 
   // the cursor export: a refused page is asked again and the walk goes on from the same cursor
@@ -156,7 +164,7 @@ async function main() {
   // Row 855: the walk stops there, so the pieces after it are not saved either; their count is the server's, so the
   // name says "and the ones after it". An export that is one file keeps its plain name.
   calls = await press([C, A, A], {"/c?after=0": [page("5")], "/c?after=5": [busy(null)], "/a": [busy(null)]});
-  assert(saved.length === 1 && out.text === "Done: 1 files. " + NOT_SAVED("c-002.zip and the ones after it, a.zip"), "named: " + out.text);
+  assert(saved.length === 1 && out.text === "Done: 1 files. " + NOT_SAVED(AFTER("c-002.zip"), I("a.zip")), "named: " + out.text);
   assert(out.text.indexOf(BUSY) === -1 && out.text.indexOf("/") === -1 && out.text.indexOf("oo-field-") === -1, "named: no server words, path or address: " + out.text);
   passed += 1;
 
@@ -165,12 +173,28 @@ async function main() {
   calls = await press([C, B], {"/c?after=0": [page("5")], "/c?after=5": [busy("1")], "/c?after=9": [page(null)], "/b": [ok()]});
   assert(count(calls, "/c?after=5") === 1 + api.TRIES && count(calls, "/c?after=9") === 0, "later page: " + JSON.stringify(calls));
   assert(saved.length === 2 && saved[0].name.endsWith("-c-001.zip") && saved[1].name.endsWith("-b.json"), "later page: " + JSON.stringify(saved));
-  assert(out.text === "Done: 2 files. " + NOT_SAVED("c-002.zip and the ones after it"), "later page: " + out.text);
+  assert(out.text === "Done: 2 files. " + NOT_SAVED(AFTER("c-002.zip")), "later page: " + out.text);
   passed += 1;
 
   // the first page refused: how many pieces there would have been is just as unknown, so the same words
   calls = await press([C, A], {"/c?after=0": [busy(null)], "/a": [busy(null)]});
-  assert(saved.length === 0 && out.text === "Done: 0 files. " + NOT_SAVED("c-001.zip and the ones after it, a.zip"), "first page: " + out.text);
+  assert(saved.length === 0 && out.text === "Done: 0 files. " + NOT_SAVED(AFTER("c-001.zip"), I("a.zip")), "first page: " + out.text);
+  passed += 1;
+
+  // In Arabic (right to left) with two names, the second a refused page: each name is isolated, so the two do not
+  // join into one left-to-right run, and the words about the later pieces follow the SECOND name in logical order.
+  const AR = JSON.parse(require("fs").readFileSync(require("path").join(__dirname, "..", "src", "static", "locales", "ar.json"), "utf8"));
+  const arTf = (k, v) => String(AR[k]).replace(/\{(\w+)\}/g, (m, name) => (v && v[name] != null ? String(v[name]) : m));
+  api.setI18n({t: (k) => AR[k], tf: arTf});
+  calls = await press([A, C], {"/a": [busy(null)], "/c?after=0": [page("5")], "/c?after=5": [busy(null)]});
+  api.setI18n(undefined);
+  const arAfter = AR["{name} and the ones after it"].replace("{name}", "");
+  assert(/[\u0600-\u06FF]/.test(arAfter) && arAfter.indexOf("{") === -1, "arabic: the fragment is translated: " + arAfter);
+  const first = out.text.indexOf(I("a.zip")), second = out.text.indexOf(I("c-002.zip"));
+  assert(first !== -1 && second > first, "arabic: each name is isolated: " + JSON.stringify(out.text));
+  assert(out.text.slice(first + I("a.zip").length, second).indexOf(arAfter.trim()) === -1, "arabic: nothing about later pieces after the first name");
+  assert(out.text.slice(second + I("c-002.zip").length).startsWith(arAfter), "arabic: the fragment follows the second name: " + JSON.stringify(out.text));
+  assert((out.text.match(/\u2068/g) || []).length === 2 && (out.text.match(/\u2069/g) || []).length === 2, "arabic: two isolates: " + JSON.stringify(out.text));
   passed += 1;
 
   // the status line leaves the page during a wait: the wait is given up, no further ask of that export
@@ -198,7 +222,7 @@ async function main() {
   TIMER_TAKES_MS = null;
   assert(waits.length === 2 && count(calls, "/a") === 3, "throttled: " + waits.length + " slices, " + count(calls, "/a") + " asks");
   assert(CLOCK - t0 <= api.CAP + 30000, "throttled: the press waited " + (CLOCK - t0) + " ms");
-  assert(saved.length === 1 && out.text === "Done: 1 files. " + NOT_SAVED("a.zip"), "throttled: " + out.text);
+  assert(saved.length === 1 && out.text === "Done: 1 files. " + NOT_SAVED(I("a.zip")), "throttled: " + out.text);
   passed += 1;
 
   // any other failure is not retried

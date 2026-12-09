@@ -8818,7 +8818,7 @@
   "{missing} of {members} members did not report this indicator for this period ({who}). A figure over the members that happen to have reported is not the group's figure, and nothing downstream could tell the difference. Choose “{action}” to compute it anyway — the missing members travel with the result.": "この期間にこの指標を報告していない構成国: {members} 中 {missing}（{who}）。たまたま報告した構成国だけで出した数値はグループの数値ではなく、後段のどこもその違いを見分けられません。それでも計算するには「{action}」を選んでください — 欠けている構成国は結果と一緒に示されます。",
   "{m} min {s} s": "{m} 分 {s} 秒",
   "{m}m {s}s": "{m}分{s}秒",
-  "{name} and the ones after it": "{name} とそれ以降",
+  "{name} and the ones after it": "{name} とそれ以降のファイル",
   "{name}: {k} of {n} articles read": "{name}：{n} 件中 {k} 件の記事を読み込み",
   "{n} Articles": "{n} 件の記事",
   "{n} B": "{n} B",

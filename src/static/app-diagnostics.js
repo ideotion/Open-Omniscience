@@ -3650,7 +3650,9 @@
         // A zip the server ended early was saved (it opens, and its manifest says what is missing): the line says so.
         // Row 839: the exports still refused as busy after the retries are named (this sentence is about those only).
         { const n = files, cut = partial, gone = skipped.slice(); say(() => {
-          const miss = gone.map((m) => (m.after ? tf("{name} and the ones after it", {name: m.name}) : m.name));
+          // each name is its own left-to-right run: in a right-to-left line two names beside each other would join into
+          // one run and the words about the later pieces would show beside the wrong file
+          const miss = gone.map((m) => { const nm = _ltrIsolate(m.name); return m.after ? tf("{name} and the ones after it", {name: nm}) : nm; });
           return tf("Done: {files} files.", {files: n}) + (cut ? " " + t("(stopped early — partial)") : "")
             + (miss.length ? " " + tf("Not saved, the app was busy: {names}.", {names: ooListJoin(miss)}) : ""); }); }
       } catch (e) {
