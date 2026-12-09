@@ -1276,8 +1276,10 @@ def _database_open_to_jobs():
     """R689: a client's shutdown closes the database to background jobs until the next start, and a test that starts a job with no
     client of its own must not inherit an earlier test's shutdown."""
     from src.database import after_shutdown
+    from src.ingest import download_retry
 
     after_shutdown.clear()
+    download_retry.allow_retry_timers()  # row 840: a noted shutdown must not leave a later test with no retry timers
     yield
 
 
