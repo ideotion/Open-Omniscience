@@ -112,6 +112,8 @@ const src = [
   // of chain state the renderer now writes -- declared here, not left to sloppy-mode
   // globals, so a typo in the shipped name fails this suite instead of passing it.
   extract("function _uxImInterruptedHtml("),
+  // Row 832: the line beside it when a backup of the run may have been saved.
+  extract("function _uxImLandingUnknownRunHtml("),
   "let _uxImLastStatus = null; let _uxImView = null;",
   extract("function _jobRow("),
   extract("function _fmtBytes("),
@@ -148,7 +150,7 @@ const src = [
     assert(at !== -1, "could not find const _LOCAL_JOB_KINDS");
     return APP.slice(at, APP.indexOf(";", at) + 1);
   })(),
-  "return { _uxImRenderQueue, _uxImLive, _uxImPhaseBits, _uxVolPhase, _jobRow, _uxImInterruptedHtml };",
+  "return { _uxImRenderQueue, _uxImLive, _uxImPhaseBits, _uxVolPhase, _jobRow, _uxImInterruptedHtml, _uxImLandingUnknownRunHtml };",
 ].join("\n");
 
 // A DOM small enough to be obviously faithful: the elements the renderer asks for,
@@ -587,12 +589,33 @@ test("row 832: the undecided item's own row carries the sentence, the others do 
 
 test("row 832: the run's interrupted line adds the sentence once, only when an item is undecided", () => {
   const t = (s) => s;
-  const withIt = mod._uxImInterruptedHtml(t, RESTARTED_RUN);
-  assert(withIt.split(S832).length === 2, "said exactly once: " + withIt);
-  assert(withIt.includes("start it again"), "the run's own line stays");
-  const without = mod._uxImInterruptedHtml(t, Object.assign({}, RESTARTED_RUN, { items: RESTARTED_RUN.items.slice(1) }));
-  assert(!without.includes(S832), "no undecided item, no sentence: " + without);
-  assert(!mod._uxImInterruptedHtml(t).includes(S832), "no status at all, no sentence");
+  const note = render(RESTARTED_RUN);
+  assert(note.split(S832).length === 2, "said exactly once in the header: " + note);
+  assert(note.includes("start it again"), "the run's own line stays");
+  const withIt = mod._uxImLandingUnknownRunHtml(t, RESTARTED_RUN);
+  assert(withIt.includes(S832), "the helper says it: " + withIt);
+  const without = mod._uxImLandingUnknownRunHtml(t, Object.assign({}, RESTARTED_RUN, { items: RESTARTED_RUN.items.slice(1) }));
+  assert(without === "", "no undecided item, no sentence: " + without);
+  assert(mod._uxImLandingUnknownRunHtml(t) === "", "no status at all, no sentence");
+  assert(!mod._uxImInterruptedHtml(t).includes(S832), "the interrupted line itself is unchanged");
+});
+
+// Row 836: an item killed while running its OWN swap comes back with cause
+// "app-stopped-before-commit-recorded" (import_queue._load_persisted) and reads the same
+// sentence; a held item killed mid-merge carries no cause and keeps its plain words.
+test("row 836: an item killed in its own swap path reads the same sentence; a held one does not", () => {
+  resetDom();
+  mod._uxImRenderQueue({
+    state: "interrupted", elapsed_s: 40, items_done: 0, items_total: 2, stages_done: 0, stages_total: 4,
+    items: [
+      { id: "0", label: "b1", kind: "corpus", state: "interrupted", stage_applicable: true, commits_itself: false },
+      { id: "1", label: "b2", kind: "corpus", state: "interrupted", discarded_cause: "app-stopped-before-commit-recorded",
+        stage_applicable: true, commits_itself: true },
+    ],
+  });
+  const rowHtml = dom["ux-imp-queue-rows"].children.map((c) => c.innerHTML);
+  assert(!rowHtml[0].includes(S832), "a held item killed mid-merge keeps its words: " + rowHtml[0]);
+  assert(rowHtml[1].includes(S832), "the committing item's row says its save is unknown: " + rowHtml[1]);
 });
 
 console.log(`\n${passed} passed`);

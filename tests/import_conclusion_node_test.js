@@ -466,9 +466,16 @@ test("row 832: an error outcome is unchanged", () => {
   assert(!html.includes(UNKNOWN_832), "no restart sentence on an error");
 });
 
+test("row 836: an item killed in its own swap path reads the sentence, not 'nothing imported'", () => {
+  const html = render([interruptedRow("committing", "app-stopped-before-commit-recorded"), ok("other", 10, 0)], run832);
+  assert(html.includes(UNKNOWN_832), "the approved sentence is shown: " + html);
+  assert(!html.includes("nothing imported"), "no 'nothing imported': " + html);
+});
+
 test("row 832: the helper answers for that one state and cause only", () => {
   const t = (s) => s;
   assert(mod._uxImLandingUnknownLine({ state: "interrupted", discarded_cause: "commit-not-recorded" }, t).includes(UNKNOWN_832), "yes");
+  assert(mod._uxImLandingUnknownLine({ state: "interrupted", discarded_cause: "app-stopped-before-commit-recorded" }, t).includes(UNKNOWN_832), "yes (row 836)");
   for (const it of [{ state: "interrupted" }, { state: "discarded", discarded_cause: "commit-not-recorded" },
                     { state: "interrupted", discarded_cause: "group-discarded" }, { state: "done" }, null]) {
     assert(mod._uxImLandingUnknownLine(it, t) === "", "no sentence for " + JSON.stringify(it));

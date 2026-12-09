@@ -2406,11 +2406,14 @@
     // Row 832 (DEC-2026-12-08-04): an item that was still STAGED when the app stopped reads back "interrupted" with the
     // cause "commit-not-recorded" (import_queue._load_persisted): its merge may already be in your corpus, the commit was
     // simply never recorded. It carries no error, so its row fell through to "nothing imported", which can be false.
+    // Row 836: so does an item killed while running its own swap ("app-stopped-before-commit-recorded"): the swap may
+    // have landed before the queue recorded it. A held item killed mid-merge carries no cause and keeps its words.
     // Pure: the sentence for THAT state only, "" for every other item. Its second half holds because a re-import of a
     // backup whose merge reached the corpus is skipped by digest before anything is staged (volume_job:
     // find_completed_import), and one whose swap never landed has nothing in the corpus to collide with.
     function _uxImLandingUnknownLine(it, t) {
-      if (!it || it.state !== "interrupted" || it.discarded_cause !== "commit-not-recorded") return "";
+      if (!it || it.state !== "interrupted") return "";
+      if (it.discarded_cause !== "commit-not-recorded" && it.discarded_cause !== "app-stopped-before-commit-recorded") return "";
       return t("Interrupted by a restart before the result was recorded: this import may or may not have been saved. Importing it again is safe; anything already in your corpus is skipped.");
     }
 
@@ -2611,7 +2614,7 @@
         + tailLine
         + collHtml
         + swapWaitLine
-        + (st.state === "interrupted" ? _uxImInterruptedHtml(t, st) : "");
+        + (st.state === "interrupted" ? _uxImInterruptedHtml(t) + (typeof _uxImLandingUnknownRunHtml === "function" ? _uxImLandingUnknownRunHtml(t, st) : "") : "");
       if (note) {
         _uxPatchRow(note, "head", headHtml, headHtml);
         _uxPatchRow(note, "body", bodyHtml, bodyHtml);
@@ -2684,7 +2687,7 @@
         const alertRow = !!(err || partWay || it.state === "staged" || it.state === "error" || it.state === "cancelled"
           || it.state === "discarded" || it.state === "interrupted");
         const html = `<div class="imp-row${alertRow ? " imp-row-alert" : ""}" style="overflow-wrap:anywhere"><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${dot};margin-inline-end:6px"></span>`
-          + `<b style="word-break:break-all">${label}</b> <span class="muted">— ${state}${el}</span>${stg}${live}</div>${err}${landing}${partWay}`;
+          + `<b style="word-break:break-all">${label}</b> <span class="muted">— ${state}${el}</span>${stg}${live}</div>${err}${partWay}${landing}`;
         _uxPatchRow(rows, String(it.id || it.label || it.kind), html, html);
       }
       _uxPruneRows(rows, items.map((it) => String(it.id || it.label || it.kind)));
@@ -3843,14 +3846,17 @@
 
     // The one quiet line an INTERRUPTED run keeps on a fresh page, and the same line in
     // the live header. Coloured text, not the toast box (I9).
-    // Row 832: when a backup of the run may have been saved before the stop (see _uxImLandingUnknownLine), the line says so,
-    // once, so "start it again" is not read as "everything was lost".
-    function _uxImInterruptedHtml(t, st) {
-      const unknown = (typeof _uxImLandingUnknownLine === "function")
-        ? ((st && st.items) || []).map((it) => _uxImLandingUnknownLine(it, t)).find(Boolean) || ""
-        : "";
-      return `<div style="color:var(--err)">${esc(t("This import was interrupted when the app stopped. It cannot resume (the passphrase is never stored) — start it again."))}</div>`
-        + (unknown ? `<div style="color:var(--warn)">${esc(unknown)}</div>` : "");
+    function _uxImInterruptedHtml(t) {
+      return `<div style="color:var(--err)">${esc(t("This import was interrupted when the app stopped. It cannot resume (the passphrase is never stored) — start it again."))}</div>`;
+    }
+
+    // Row 832: beside that line, when a backup of the run may have been saved before the stop (see
+    // _uxImLandingUnknownLine), it says so once, so "start it again" is not read as "everything was lost". "" otherwise,
+    // and "" for a harness that does not load the helper.
+    function _uxImLandingUnknownRunHtml(t, st) {
+      if (typeof _uxImLandingUnknownLine !== "function") return "";
+      const unknown = ((st && st.items) || []).map((it) => _uxImLandingUnknownLine(it, t)).find(Boolean) || "";
+      return unknown ? `<div style="color:var(--warn)">${esc(unknown)}</div>` : "";
     }
 
     // Empty every surface of the run view, signatures included, so nothing a previous
@@ -3889,7 +3895,7 @@
       box.style.display = "";
       if (note) {
         _uxPruneRows(note, ["body"]);
-        const body = view.interrupted ? _uxImInterruptedHtml(t, st) : "";
+        const body = view.interrupted ? _uxImInterruptedHtml(t) + (typeof _uxImLandingUnknownRunHtml === "function" ? _uxImLandingUnknownRunHtml(t, st) : "") : "";
         _uxPatchRow(note, "body", body, body);
       }
       if (view.stage4) {
