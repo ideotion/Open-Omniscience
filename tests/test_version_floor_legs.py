@@ -106,6 +106,11 @@ _DISCONNECT_SITES = {
     "src/monitoring/diagnostics_runs.py": "RecordedFileResponse listens to receive() beside the response, for the one disconnect it must record",
     "tests/test_backup_download_route.py": "_receive_gone hands the backup response an immediate disconnect and asserts only the cleanup, on both spec versions",
     "tests/test_diagnostics_runs.py": "the fake server's receive() waits on an event the test sets, then disconnects: not immediate",
+    "tests/test_export_slots_row798.py": (
+        "row 798, through the whole app and a StreamingResponse subclass: one receive() disconnects after 0.1 s while the zip is "
+        "being made (not at once) and asserts that nothing is measured and the slot is freed; the stall cases' receive() never "
+        "disconnects. Run on the installed 1.10.0 only, NOT on the 1.8.0 wheel (none on this machine)"
+    ),
     "tests/test_keyword_export_bounded.py": "two stubs disconnect AT ONCE and assert only that the scratch archive is deleted, so they pass whether the body was sent or not",
     "tests/test_source_quality_export_memory.py": (
         "row 786, a StreamingResponse subclass (Starlette has raced a streamed response against receive() since before 1.8.0; the 1.8.0 "
