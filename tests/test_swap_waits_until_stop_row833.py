@@ -31,9 +31,12 @@ WHO CAN HOLD WHAT THE SWAP WAITS FOR, AND WHY EACH ENDS (the deadlock read; the 
   and Stop ends the wait; the unnamed cases keep the six hours.
 * second read (2026-12-09): time spent on a named wait never shortens the bound of what names no holder (it is counted again from the
   end of that wait, and a fold already running is let finish); and the hold of settings writes after the waits waits, outside the
-  hold, for a named gate holder a settings save is queued behind, instead of refusing after 60 s. The two later exits of the swap
-  name no gate or lease holder: the window (60 s) waits for connection opens and another swap of the library, the file handles
-  (300 s) for a Windows sharing violation; both keep their bounds.
+  hold, for a named gate holder a settings save is queued behind, instead of refusing after 60 s. The window exit (60 s) names
+  no gate or lease holder (it waits only for connection opens and another swap of the library). The file-handle exit (Windows) CAN
+  be caused by a gate holder of this process that keeps a connection checked out: refused after the 5 s own-holder grace (R741).
+  A follow-up, unchanged here.
+* final read: the hold is asked for in pieces of about a second (a Stop is seen between them), and a fold let finish past its bound
+  gets at most the fresh ordinary bound more, then is refused: no unbounded wait without a named holder.
 """
 
 from __future__ import annotations
@@ -349,6 +352,33 @@ def test_a_fold_slower_than_the_bound_left_after_a_long_wait_is_let_finish(monke
     assert merge._checkpoint_before_swap(60.0, why=why, until_stop=True, should_stop=lambda: False) is True, why
     assert merge._checkpoint_before_swap(60.0, why=why, until_stop=False, should_stop=lambda: False) is False
     assert why == [merge._CKPT_TIMED_OUT]
+
+
+def test_a_fold_that_never_returns_is_refused_at_the_fresh_bound_past_the_deadline(monkeypatch, clock):
+    """Final read (2): nobody holds the gate and the fold never returns. "Let finish" lasts at most the fresh ordinary bound past the
+    deadline (here 60 s + 2 h), then the swap is refused as timed out, as before this row: no unbounded wait without a named holder.
+    A safety Stop at 30 simulated hours makes a wait without that limit fail here by assertion instead of hanging."""
+    import src.scheduler.hygiene as hygiene
+
+    release = threading.Event()
+
+    def checkpoint(force=False):
+        while not release.is_set():
+            clock.sleep(60.0)  # a simulated minute per few real milliseconds
+            time.sleep(0.005)
+        return dict(_FOLDED)
+
+    monkeypatch.setattr(hygiene, "checkpoint_wal", checkpoint)
+    t0 = clock()
+    why: list[str] = []
+    try:
+        ok = merge._checkpoint_before_swap(
+            60.0, why=why, until_stop=True, fresh_s=2 * _HOURS, should_stop=lambda: clock() - t0 >= 30 * _HOURS
+        )
+    finally:
+        release.set()
+    assert ok is False and why == [merge._CKPT_TIMED_OUT], why
+    assert 60.0 + 2 * _HOURS <= clock() - t0 < 60.0 + 3 * _HOURS
 
 
 def test_after_a_gate_holder_lets_go_a_pinned_log_gets_the_fresh_budget_the_swap_passes(monkeypatch, clock):
@@ -768,6 +798,32 @@ def test_a_stop_while_the_settings_hold_waits_for_a_holder_is_a_stop(monkeypatch
             merge._carry_and_swap(tmp_path / "w.db", tmp_path / "live.db", {}, stop_point=stop_point)
         assert time.monotonic() - t0 < 3.0
     finally:
+        release.set()
+        h.join(_GUARD_S)
+        saved.wait(_GUARD_S)
+    assert done == []
+
+
+def test_a_stop_pressed_during_a_settings_hold_attempt_is_seen_within_a_second(monkeypatch, tmp_path):
+    """Final read (1): the hold is asked for in pieces of about a second inside its budget (here 8 s), so a Stop pressed while a save is
+    still in flight ends the restore as a Stop within ~1.5 s, not at the end of the budget (60 s in production)."""
+    done = _carry_without_files(monkeypatch)
+    monkeypatch.setattr(merge, "_SWAP_SETTINGS_HOLD_S", 8.0)
+    h, release, saved = _settings_save_queued_behind("oo-row833-holder", 30.0)
+    pressed: list[float] = []
+    press = threading.Timer(1.2, lambda: pressed.append(time.monotonic()))  # the press, whatever the swap is doing then
+    press.start()
+
+    def stop_point() -> None:
+        if pressed:
+            raise merge.RestoreAborted("stopped before 'swap' — nothing was written to your corpus")
+
+    try:
+        with pytest.raises(merge.RestoreAborted):
+            merge._carry_and_swap(tmp_path / "w.db", tmp_path / "live.db", {}, stop_point=stop_point)
+        assert pressed and time.monotonic() - pressed[0] < 1.5, "the Stop waited for the end of a hold attempt"
+    finally:
+        press.cancel()
         release.set()
         h.join(_GUARD_S)
         saved.wait(_GUARD_S)

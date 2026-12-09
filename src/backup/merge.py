@@ -281,8 +281,8 @@ def _checkpoint_before_swap(
     (a try queued behind it, or the last answer was a busy gate) ``timeout_s`` does not end the wait; only a Stop does, or the holder
     letting go. ``timeout_s`` still bounds what names no holder (a reader that keeps the log pinned, a pool with no connection free),
     counted again from the moment such a holder lets go (``fresh_s``, default ``_SWAP_CHECKPOINT_S``; the swap passes the bounded
-    patience), and in ``until_stop`` a try that is still running at the bound is let finish (it is bounded by the gate's own wait and
-    the fold; a Stop still ends the wait at once). ``should_stop`` ends the wait within a quarter second
+    patience), and in ``until_stop`` a try that is still running at the bound is let finish for at most ``fresh_s`` more, then
+    refused as timed out (a Stop still ends the wait at once). ``should_stop`` ends the wait within a quarter second
     (``_CKPT_STOPPED``); the caller's abort point then reports the stop. When THIS thread holds the write gate, the checkpoint can never
     get it, so the wait is cut to the old ``_SWAP_CHECKPOINT_S`` rather than spent on itself.
 
@@ -403,9 +403,12 @@ def _checkpoint_before_swap(
         while not done.wait(min(0.25, max(0.0, deadline - _swap_clock())) or 0.25):
             if _stopped():
                 return _because(_CKPT_STOPPED)
-            # row 833: in ``until_stop`` a try still running at the bound is let finish (it names no holder, and the bound may be
-            # what is left after hours spent on one); asked anyway, so a release seen here restarts the budget
-            if not _may_go_on(with_pause=False) and not until_stop:
+            # row 833: in ``until_stop`` a try still running at the bound is let finish, for at most the fresh ordinary bound past
+            # it (it names no holder, and the bound may be what is left after hours spent on one): a fold that never returns is
+            # refused then, as before this row. Asked anyway, so a release seen here restarts the budget.
+            if not _may_go_on(with_pause=False) and (
+                not until_stop or _swap_clock() >= deadline + (_SWAP_CHECKPOINT_S if fresh_s is None else fresh_s)
+            ):
                 return _because(_CKPT_TIMED_OUT)
         live = live_db_path()
         record = answer.get("record")
@@ -9047,6 +9050,10 @@ def _carry_live_settings(working: Path) -> dict:
         return {"carried": 0, "skipped": type(exc).__name__}
 
 
+#: Row 833: the piece of the settings hold's budget a long swap asks for at a time, so a Stop is seen between pieces.
+_SWAP_HOLD_PIECE_S = 1.0
+
+
 def _waited_for_a_named_gate_holder(
     stop_point: Callable[[], None] | None = None, on_busy: Callable[[], None] | None = None
 ) -> bool:
@@ -9109,16 +9116,24 @@ def _carry_and_swap(
 
     with ExitStack() as hold:
         try:
+            # Row 833: a long swap (``stop_point``) asks for the hold in pieces of about a second inside the same budget, so a Stop
+            # pressed while a save is still in flight is seen within a second, not at the end of the budget.
             held = False
+            hold_ends = _swap_clock() + _SWAP_SETTINGS_HOLD_S
             while True:  # the guard-clause form (src/utils/interrupts.py)
                 if held:
                     break
+                if stop_point is not None:
+                    stop_point()
+                piece = _SWAP_SETTINGS_HOLD_S if stop_point is None else max(0.0, min(_SWAP_HOLD_PIECE_S, hold_ends - _swap_clock()))
                 try:
-                    hold.enter_context(hold_writes(_SWAP_SETTINGS_HOLD_S))
+                    hold.enter_context(hold_writes(piece))
                     held = True
                 except KvWriteBusy:
-                    if not _waited_for_a_named_gate_holder(stop_point, on_busy):
-                        raise
+                    if stop_point is None or _swap_clock() >= hold_ends:
+                        if not _waited_for_a_named_gate_holder(stop_point, on_busy):
+                            raise
+                        hold_ends = _swap_clock() + _SWAP_SETTINGS_HOLD_S
         except KvWriteBusy:
             raise RestoreRefused(
                 f"a setting was still being saved after {_SWAP_SETTINGS_HOLD_S:.0f}s (your corpus is being written to) — nothing was "
