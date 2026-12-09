@@ -12,6 +12,7 @@ read-only export that already exists and scrubs what it writes.
 from __future__ import annotations
 
 import re
+import subprocess
 from pathlib import Path
 
 from tests.js_source_helper import array_literal, function_body, object_literal
@@ -93,7 +94,9 @@ def test_sources_and_articles_come_first_and_every_export_is_a_loopback_read():
     assert 'method: "POST", url: "/api/diagnostics/field-cards"' in exports
     assert 'method: "POST", url: "/api/diagnostics/field-candidate-sources"' in exports
     run = function_body(js, "downloadFieldData")
-    assert "fetch(ex.url, ex.method ? {method: ex.method} : undefined)" in run and "fetch(ex.url + after)" in run
+    # row 839: both kinds go through the one asker (it asks a busy export again), which holds the function's only fetch
+    assert "ask(ex.url, ex.method ? {method: ex.method} : undefined)" in run and "ask(ex.url + after)" in run
+    assert run.count("fetch(") == 1 and "await fetch(url, init)" in run
     assert "ensureOnline(" not in run
     # a cursor that does not advance ends the walk; the button is given back whatever happens
     assert "!(Number(nxt) > after)" in run
@@ -122,3 +125,13 @@ def test_the_button_is_wired_through_the_one_dispatcher():
     table = object_literal(on, "EVENT_ACTION_NAMES")
     click_row = re.search(r"click:\s*\[(.*?)\]", table, re.S)
     assert click_row and '"downloadFieldData"' in click_row.group(1)
+
+
+def test_an_export_refused_as_busy_is_asked_again_as_the_server_says_in_node():
+    """Row 839: ``tests/field_data_busy_retry_node_test.js`` EXECUTES the shipped button code against exports that answer 429."""
+    proc = subprocess.run(
+        ["node", str(Path(__file__).resolve().parent / "field_data_busy_retry_node_test.js")],  # noqa: S607
+        capture_output=True, text=True, encoding="utf-8", check=False, timeout=120,
+    )
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert "checks passed" in proc.stdout

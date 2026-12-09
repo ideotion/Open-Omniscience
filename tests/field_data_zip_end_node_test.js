@@ -33,6 +33,12 @@ function extract(head) {
   assert(false, "unbalanced braces in " + head);
 }
 
+function constant(name) {
+  const m = APP.match(new RegExp("const " + name + " = [^;]+;"));
+  assert(m, "could not find the constant " + name);
+  return m[0];
+}
+
 function eocd(comment) {
   const c = Buffer.from(comment, "latin1");
   const rec = Buffer.alloc(22);
@@ -49,6 +55,8 @@ const saved = [];
 const out = {text: ""};
 const sandbox = `
   const FIELD_PART_BYTES = 200 * 1000;
+  ${constant("FIELD_BUSY_TRIES")}
+  ${constant("FIELD_BUSY_WAIT_MS")}
   const window = {};
   const location = {port: "8000"};
   const $ = () => OUT;
