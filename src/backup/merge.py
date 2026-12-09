@@ -8465,10 +8465,21 @@ def _scoped_check_tables(con, written: set[str]) -> tuple[list[str], list[str]] 
     """R827 R7(a): ``(tables to quick_check, tables to foreign_key_check)`` for a write set.
 
     Quick-checked: every written ordinary table (its indexes come with it), the shadow tables of a written
-    virtual table (``<name>_%``), and ``sqlite_master`` when the schema was written. FK-checked: every written
+    virtual table (``<name>_%``), and ``sqlite_master`` always (below). FK-checked: every written
     table, plus every table whose foreign key points at a written one (a deleted parent row leaves its children
     dangling in a table the merge never wrote). None when the set names a table the schema does not hold (it
-    was renamed or dropped after the write): the scope is then unknown, and the caller checks the whole file."""
+    was renamed or dropped after the write): the scope is then unknown, and the caller checks the whole file.
+
+    Row 834: ``sqlite_master`` is quick-checked written or not: a partial ``quick_check`` walks the freelist only when
+    the schema table is among its trees. And None (the whole file) on every store whose ``auto_vacuum`` is not
+    INCREMENTAL, the mode the app creates. Under FULL every commit moves pages of ANY table to the freed slots, so a
+    write to one table changes pages of tables it never wrote. Under NONE there is no pointer map, and the pointer map
+    is what lets a partial check see a page claimed twice: a page referenced from two trees, or from the freelist and a
+    tree, passes ``quick_check(<table>)`` and ``quick_check(sqlite_master)`` alike there (measured; only the whole-file
+    walk counts every page's references). Under INCREMENTAL a tree's child or a freelist entry whose pointer-map entry
+    names another parent is caught by the partial check that walks it."""
+    if int(con.execute("PRAGMA auto_vacuum").fetchone()[0]) != 2:  # 2 = INCREMENTAL
+        return None
     rows = con.execute("SELECT name, sql FROM sqlite_master WHERE type = 'table'").fetchall()
     ordinary = {str(n) for n, sql in rows if not str(sql or "").lstrip().upper().startswith("CREATE VIRTUAL")}
     virtual = {str(n) for n, sql in rows if str(sql or "").lstrip().upper().startswith("CREATE VIRTUAL")}
@@ -8487,6 +8498,14 @@ def _scoped_check_tables(con, written: set[str]) -> tuple[list[str], list[str]] 
         if refs & check:
             fk.add(t)
     return sorted(check), sorted(fk)
+
+
+def _tables_left_out(con, checked: list[str]) -> int:
+    """How many of the file's tables with pages a scoped check did not quick-check (row 834). A virtual table has no
+    pages of its own (its shadow tables are counted instead), so it is not counted. A function of its own (R163)."""
+    rows = con.execute("SELECT name, sql FROM sqlite_master WHERE type = 'table'").fetchall()
+    paged = {str(n) for n, sql in rows if not str(sql or "").lstrip().upper().startswith("CREATE VIRTUAL")}
+    return len(paged - set(checked))
 
 
 def _quick_check_each(con, tables: list[str]) -> int:
@@ -8554,7 +8573,11 @@ def verify_file(
         if scope is not None:
             qc_tables, fk_tables = scope
             v["file_check"] = "scoped"
-            v["file_check_tables"] = {"quick_check": len(qc_tables), "foreign_key_check": len(fk_tables)}
+            # row 834: what the scoped check left out, counted (the whole-file walk owed later covers it)
+            v["file_check_tables"] = {
+                "quick_check": len(qc_tables), "foreign_key_check": len(fk_tables),
+                "not_quick_checked": _tables_left_out(con, qc_tables),
+            }
             with _sub("verify:quick_check"):
                 bad = _quick_check_each(con, qc_tables)
             v["quick_check"] = "ok" if not bad else f"not ok in {bad} table(s)"

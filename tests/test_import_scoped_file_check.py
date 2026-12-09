@@ -40,6 +40,7 @@ def _schema(path: Path) -> Path:
     con = sqlite3.connect(path)
     con.executescript(
         """
+        PRAGMA auto_vacuum = 2;  -- INCREMENTAL, as the app creates a store: the one kind row 834 lets the check scope
         PRAGMA foreign_keys = ON;
         CREATE TABLE sources (id INTEGER PRIMARY KEY, name TEXT);
         CREATE TABLE articles (id INTEGER PRIMARY KEY, source_id INT REFERENCES sources(id), body TEXT);
@@ -142,8 +143,8 @@ def test_scoped_check_covers_written_tables_and_fk_children(tmp_path, monkeypatc
     v = verify_file(db, write_set={"sources"}, full=False)
     assert v["file_check"] == "scoped" and v["file_ok"]
     # sources quick-checked, and sqlite_master always (row 834's rule, taken early by row 827); sources and its FK child
-    # articles fk-checked; notes untouched
-    assert v["file_check_tables"] == {"quick_check": 2, "foreign_key_check": 2}
+    # articles fk-checked; articles and notes left out of the quick_check, and counted (row 834)
+    assert v["file_check_tables"] == {"quick_check": 2, "foreign_key_check": 2, "not_quick_checked": 2}
 
 
 def test_a_deleted_parent_is_caught_in_the_child_the_merge_never_wrote(tmp_path, monkeypatch):
