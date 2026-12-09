@@ -29,7 +29,8 @@ THE RULES (R729, ruled 2026-11-16; design /mnt/project-files/living-sources-back
     the two newest kept; the report counts the texts dropped that way.
   * L5 this machine's own measurements, bookmarks and consent records stay behind
     (``lane_meta``, ``versioned_cursors``/``gaps``/``size_samples``/``disclosures``, the walk's
-    cursors and samples, ``wiki_lane_hourly``, ``wiki_warm_editions``/``scan``); the lane's
+    cursors and samples, ``wiki_lane_hourly``, ``wiki_warm_editions``/``scan``, and ``wiki_gap_refetch``, row 828's
+    re-read waits keyed by this machine's own gap ids, so a table it does not read is neither copied nor touched); the lane's
     search index is derived and its own triggers queue every merged text for indexing.
 
   * R746 (the medical store) a PubMed record (PMID, version) only the backup holds is copied
