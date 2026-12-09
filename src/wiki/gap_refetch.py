@@ -44,7 +44,9 @@ was dropped) makes that gap wait ``BACKOFF_FIRST_S``, doubled after each such re
 asked for while its edition's last batch was not saved; and after ``MAX_ASKS`` rewinds (counting those of the gap it was split
 from) a gap gets reason ``gave-up``: open, dated, counted under Open gaps, never asked for again and never read as filled. The
 waits and counts are rows of ``wiki_gap_refetch`` in the lane file, so a restart resets neither. A replay starts at the oldest
-ELIGIBLE gap, so one edition in its wait never holds back the others.
+ELIGIBLE gap, so one edition in its wait never holds back the others. ONLY A REWIND THAT SETTLED counts (it was followed to the
+gap's end, or broke on a drop or an unsaved batch): one interrupted by Stop, the kill switch, a transport hold, a pause, a
+shutdown or a restart costs no ask and no wait, and is asked again at a later drain, only while the lane is online.
 
 NO NETWORK IN THIS FILE: the stream is handed in.
 """
@@ -220,9 +222,12 @@ class GapRefetcher:
         request = self._stream.request_rewind(int(since.timestamp() * 1000))
         for buf in self._adapter.buffers.values():
             buf.track(int(request))
+        # NO ask is counted here: an ask counts only when its rewind SETTLES on its own (``_follow``: saved past the gap,
+        # broken by a drop or an unsaved batch). A rewind interrupted by Stop, the kill switch, a transport hold, a pause or a
+        # restart (``_end``, or a runner that never comes back to it) costs no ask and no wait; it is planned again at a later
+        # drain, only while the lane is online, one rewind at a time.
         for gap in gaps:
             state = self._state(lane, gap.id)
-            state.asks += 1
             state.not_before = None
             state.updated_at = now
         lane.flush()
@@ -254,7 +259,7 @@ class GapRefetcher:
             # leaves the rest for the next rewind; never read as filled on the strength of a later, unsaved batch.
             reached = buf.tracked_out_ms
             if buf.tracked_broken:
-                if not self._split(lane, gap, reached):
+                if not self._split(lane, gap, reached, settled=True):
                     self._wait_after_empty(lane, gap)
                 active.gap_ids.discard(gap_id)
                 continue
@@ -269,7 +274,8 @@ class GapRefetcher:
             self._active = None
 
     def _end(self, lane: Any) -> None:
-        """The replay stops (the stream ended, the lane is held or stopped): each gap is split at what was saved."""
+        """The replay was INTERRUPTED (the stream is not connected, the kill switch holds, the lane is held or stopped): each gap
+        keeps what was saved (split there), and the interruption costs no ask and no wait."""
         active, self._active = self._active, None
         if active is None:
             return
@@ -279,16 +285,9 @@ class GapRefetcher:
             buf = self._adapter.buffers.get(edition_of(gap.feed)) if gap is not None else None
             if gap is None or buf is None or gap.from_time is None:
                 continue
-            if first_ms is None:
-                # The replay delivered nothing at all (the stream ended first): this ask is given back, and nothing waits.
-                state = lane.get(WikiGapRefetch, gap.id)
-                if state is not None and state.asks > 0:
-                    state.asks -= 1
+            if first_ms is None or int(first_ms) > _ms(gap.from_time):
                 continue
-            if int(first_ms) > _ms(gap.from_time):
-                continue
-            if not self._split(lane, gap, buf.tracked_out_ms):
-                self._wait_after_empty(lane, gap)
+            self._split(lane, gap, buf.tracked_out_ms, settled=False)
 
     def _live_gap(self, lane: Any, gap_id: int) -> VersionedGap | None:
         gap = lane.get(VersionedGap, gap_id)
@@ -296,9 +295,10 @@ class GapRefetcher:
             return None
         return gap
 
-    def _split(self, lane: Any, gap: VersionedGap, reached: int | None) -> bool:
+    def _split(self, lane: Any, gap: VersionedGap, reached: int | None, *, settled: bool) -> bool:
         """Close the part of ``gap`` the replay saved (up to ``reached``) and keep the rest open as a new gap, which inherits the
-        asks spent. Returns whether anything of the gap was saved; when nothing was, the gap stays exactly as it was."""
+        asks spent, plus this one when the rewind ``settled`` on its own (an interrupted one costs none). Returns whether anything
+        of the gap was saved; when nothing was, the gap stays exactly as it was."""
         if reached is None or gap.from_time is None or reached <= _ms(gap.from_time):
             return False
         if gap.to_time is not None and reached > _ms(gap.to_time):
@@ -315,7 +315,8 @@ class GapRefetcher:
         close_gap(lane, gap.id)
         lane.flush()
         old = lane.get(WikiGapRefetch, gap.id)
-        lane.add(WikiGapRefetch(gap_id=rest.id, asks=old.asks if old is not None else 0, empty=0, not_before=None))
+        spent = (old.asks if old is not None else 0) + (1 if settled else 0)
+        lane.add(WikiGapRefetch(gap_id=rest.id, asks=spent, empty=0, not_before=None))
         self.split += 1
         _LOG.info("the Wikipedia feed %s: read again up to %s; the rest stays open for the next re-read", gap.feed, at.isoformat())
         return True
@@ -328,8 +329,10 @@ class GapRefetcher:
         return state
 
     def _wait_after_empty(self, lane: Any, gap: VersionedGap) -> None:
-        """A rewind saved nothing of ``gap``: wait longer before asking again, or give it up after ``MAX_ASKS``."""
+        """A rewind SETTLED and saved nothing of ``gap``: the ask counts; wait longer before asking again, or give it up after
+        ``MAX_ASKS``."""
         state = self._state(lane, gap.id)
+        state.asks += 1
         state.empty += 1
         now = _aware(self._now())
         state.updated_at = now

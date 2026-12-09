@@ -29,7 +29,7 @@ from src.versioned.feed import ChangeBatch, record_batch
 from src.versioned.models import VersionedChange, VersionedGap
 from src.versioned.store import create_lane, dispose_all, lane_session
 from src.wiki import runner as runner_mod
-from src.wiki.gap_refetch import GapRefetcher
+from src.wiki.gap_refetch import MAX_ASKS, GapRefetcher
 from src.wiki.lane import StreamBuffer, WikiStreamAdapter, to_feed_change
 from src.wiki.runner import IMPORTING, REPLAY_ROOM_MAX_WAIT_S, REPLAY_ROOM_WAIT_S, WikiLaneRunner
 from src.wiki.stream import StreamChange, StreamStopped, WikiEventStream, parse_change
@@ -706,6 +706,74 @@ def test_an_edition_whose_replay_never_saves_is_asked_with_growing_waits_then_gi
         assert g.reason == "gave-up" and g.closed_at is None, "still open, still counted, never read as filled"
         assert _sec(g.from_time) == _sec(start), "its dates kept"
     assert planner.status()["gave_up"] == 1
+    assert _asks(gap_id)[0] == MAX_ASKS, "exactly eight asks, each one a rewind that ran and saved nothing"
+
+
+def _asks(gap_id: int):
+    """(asks, not_before) of a gap; (0, None) when no ask was ever settled for it."""
+    from src.wiki.lane_models import WikiGapRefetch
+
+    with lane_session("wiki") as s:
+        state = s.get(WikiGapRefetch, gap_id)
+        return (0, None) if state is None else (state.asks, state.not_before)
+
+
+def test_a_restart_in_the_middle_of_a_replay_spends_no_ask(lane):
+    start = datetime.now(UTC) - timedelta(hours=3)
+    planner, adapter, stream = _planner()
+    gap_id = _gap(FEED, start)
+    with lane_session("wiki") as s:
+        planner.tick(s, may_reread=True)
+    stream.apply(int(start.timestamp() * 1000) - 60_000)
+    adapter.buffers[EDITION].push(_kept_at(EDITION, start - timedelta(seconds=30), 1), 1)  # the replay's first event
+    assert _asks(gap_id) == (0, None), "asking is not spending"
+    again, _adapter2, stream2 = _planner()  # the process ends mid-replay; a new one, the same lane file
+    with lane_session("wiki") as s:
+        again.tick(s, may_reread=True)
+    assert stream2.rewinds_requested == 1, "asked again at once: no wait was charged"
+    assert _asks(gap_id) == (0, None)
+
+
+def test_stop_or_airplane_mode_in_the_middle_of_a_replay_spends_no_ask_and_no_wait(lane):
+    start = datetime.now(UTC) - timedelta(hours=3)
+    planner, adapter, stream = _planner()
+    gap_id = _gap(FEED, start)
+    for _round in range(MAX_ASKS + 2):  # more interruptions than the cap: none of them counts
+        with lane_session("wiki") as s:
+            planner.tick(s, may_reread=True)
+        assert planner.replaying
+        stream.apply(int(start.timestamp() * 1000) - 60_000)
+        _replay_batch(adapter.buffers[EDITION], stream.rewinds_requested, start - timedelta(seconds=30), saved=True)
+        with lane_session("wiki") as s:
+            planner.tick(s, may_reread=False)  # Stop, the kill switch, a hold: the replay is cut short
+        assert not planner.replaying
+        assert _asks(gap_id) == (0, None)
+    assert stream.rewinds_requested == MAX_ASKS + 2
+    with lane_session("wiki") as s:
+        g = s.get(VersionedGap, gap_id)
+        assert g is not None and g.reason == "budget" and g.closed_at is None
+
+
+def test_airplane_mode_after_the_first_replayed_event_spends_no_ask_and_nothing_is_asked_offline(lane, connected):
+    service = _service()
+    runner = _runner(service)
+    _paused_overflow(runner)
+    [(gap_id, *_rest)] = _gaps()
+    replay = _collect(runner)
+    _offer_all(runner, replay[0:3])  # 1, 2, 3: the replay's first events, saved; nothing past the gap's start yet
+    runner.drain()
+    activate_kill_switch()
+    try:
+        runner.drain()  # the replay is cut short by airplane mode
+        assert not runner._refetch.replaying
+        assert _asks(gap_id) == (0, None), "no ask spent, no wait charged"
+        runner.drain()
+        assert runner._stream.rewinds_requested == 1, "offline, nothing is asked for"
+    finally:
+        clear_kill_switch()
+    runner.drain()
+    assert runner._stream.rewinds_requested == 2, "online again: asked again at the next drain"
+    assert _gaps()[0][1] == "budget" and not _gaps()[0][4]
 
 
 def test_the_wait_survives_a_restart(lane):
@@ -732,7 +800,7 @@ def test_the_wait_survives_a_restart(lane):
     with lane_session("wiki") as s:
         from src.wiki.lane_models import WikiGapRefetch
 
-        assert [r.asks for r in s.execute(select(WikiGapRefetch)).scalars()] == [2], "and the asks spent are counted on"
+        assert [r.asks for r in s.execute(select(WikiGapRefetch)).scalars()] == [1], "the settled ask is counted on; the new one counts when it settles"
 
 
 def test_a_failing_edition_does_not_hold_back_or_drag_back_a_healthy_one(lane):
