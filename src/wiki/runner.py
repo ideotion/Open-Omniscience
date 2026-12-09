@@ -379,7 +379,8 @@ def drain_once(
             log_failure(_LOG, f"the {feed} feed failed this drain", exc, level=logging.WARNING)
             report.errors.append(f"{edition_of(feed)}: {type(exc).__name__}")
             continue
-        # Row 828: recorded (in the drain's transaction; a failed commit is ``drain_failed``'s): it may move a gap re-read on.
+        # Row 828: recorded in the drain's transaction. Held until the lane commits (``commit_saved`` in ``drain``); a
+        # failed commit is ``drain_failed``'s, and the held batch never counts.
         if isinstance(adapter, WikiStreamAdapter):
             adapter.confirm_saved(feed)
         report.add(feed, result)
@@ -970,9 +971,12 @@ class WikiLaneRunner:
                             monotonic=self._monotonic, on_feed=_note_feed, rotate=self.drains,
                             attempts=self._attempts, store_failures=self._store_failures,
                         )
-                # In the drain's own transaction: a gap is closed (or found lost) in the same commit as the changes that
-                # decided it.
+                # In the drain's own transaction, on COMMITTED progress only (this drain's batches count once its commit
+                # succeeded, so a gap closes one drain later, never on rows that could still roll back).
                 self._refetch_step(lane)
+            # Row 828: the lane committed: the batches this drain saved may now move a gap re-read on.
+            if isinstance(self._adapter, WikiStreamAdapter):
+                self._adapter.commit_saved()
             ok = True
         except BaseException:
             # Row 828: the drain or its commit failed: nothing handed out since the last confirmation was saved.

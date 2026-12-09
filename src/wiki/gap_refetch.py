@@ -249,19 +249,21 @@ class GapRefetcher:
                 self._mark_lost(lane, gap, "the stream's replay began after it")
                 active.gap_ids.discard(gap_id)
                 continue
+            # ``tracked_out_ms`` is COMMITTED progress only (``StreamBuffer.commit``). A broken replay is looked at FIRST:
+            # it keeps what was committed (``_split`` closes the whole gap only when that already passed its end) and
+            # leaves the rest for the next rewind; never read as filled on the strength of a later, unsaved batch.
             reached = buf.tracked_out_ms
+            if buf.tracked_broken:
+                if not self._split(lane, gap, reached):
+                    self._wait_after_empty(lane, gap)
+                active.gap_ids.discard(gap_id)
+                continue
             end = _ms(gap.to_time) if gap.to_time is not None else _ms(gap.from_time)
             if first_ms is not None and reached is not None and reached > end:
                 if close_gap(lane, gap.id):
                     self.filled += 1
                     _LOG.info("the Wikipedia feed %s: the stretch %s -> %s was read again and filled", gap.feed,
                               _iso(gap.from_time), _iso(gap.to_time))
-                active.gap_ids.discard(gap_id)
-                continue
-            if buf.tracked_broken:
-                # This replay can no longer vouch for the edition: keep what it saved, leave the rest for the next rewind.
-                if not self._split(lane, gap, reached):
-                    self._wait_after_empty(lane, gap)
                 active.gap_ids.discard(gap_id)
         if not active.gap_ids:
             self._active = None

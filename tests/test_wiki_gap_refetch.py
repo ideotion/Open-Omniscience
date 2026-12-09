@@ -8,11 +8,15 @@ and the real re-read planner (``src/wiki/gap_refetch.py``), over a FAKE of Event
 honours the two resume mechanisms the service documents: ``Last-Event-ID`` (here: the next planned list) and ``since`` (events at
 or after that instant), with a retention floor below which it has nothing. Like the service, it names each DELIVERY with its own
 SSE id, so the same change read twice arrives under two ids. Changes 4 and 6 are log events with no revision (a deletion and a
-move), named only by the wiki's own recentchange id.
+move); 4 carries a log id and 6 does not, so 6 is named ONLY by the wiki's own recentchange id.
+
+A batch counts towards a re-read only once the drain's lane COMMIT succeeded, so a gap closes on the drain AFTER the one that
+saved past its end.
 """
 
 from __future__ import annotations
 
+import contextlib
 import json
 from datetime import UTC, datetime, timedelta
 
@@ -26,7 +30,6 @@ from src.versioned.models import VersionedChange, VersionedGap
 from src.versioned.store import create_lane, dispose_all, lane_session
 from src.wiki import runner as runner_mod
 from src.wiki.gap_refetch import GapRefetcher
-from src.wiki.identity import external_id_for
 from src.wiki.lane import StreamBuffer, WikiStreamAdapter, to_feed_change
 from src.wiki.runner import IMPORTING, REPLAY_ROOM_MAX_WAIT_S, REPLAY_ROOM_WAIT_S, WikiLaneRunner
 from src.wiki.stream import StreamChange, StreamStopped, WikiEventStream, parse_change
@@ -51,7 +54,9 @@ def _payload(n: int, *, timestamp: int | None = None) -> dict:
         "namespace": 0, "timestamp": _ts(n) if timestamp is None else timestamp, "user": "u", "bot": False,
     }
     if n in LOG_EVENTS:
-        data.update({"type": "log", "log_type": LOG_EVENTS[n], "log_action": LOG_EVENTS[n], "log_id": 70_000 + n})
+        data.update({"type": "log", "log_type": LOG_EVENTS[n], "log_action": LOG_EVENTS[n]})
+        if n == 4:
+            data["log_id"] = 70_000 + n
     else:
         data.update({"type": "edit", "revision": {"new": 5000 + n, "old": 4000 + n}, "length": {"new": 10, "old": 9}})
     return data
@@ -250,6 +255,8 @@ def test_the_replay_fills_the_gap_only_once_SAVED_past_its_end_and_saves_nothing
         assert not _gaps()[0][4], f"still open after saved batch {i + 1}"
     _offer_all(runner, replay[9:])
     runner.drain()
+    assert not _gaps()[0][4], "[10] is saved in this drain's transaction: it counts once that has committed"
+    runner.drain()
     [(_id, reason, _s, _e, closed)] = _gaps()
     assert reason == "budget" and closed, "filled: a saved batch of the replay lies after the gap's end"
     assert _change_count() == (10, 10), (
@@ -285,10 +292,95 @@ def test_an_edition_that_fails_its_drain_during_a_replay_closes_nothing_past_wha
         ("budget", _ts(3), _ts(4), True),  # the saved part, closed
         ("budget", _ts(4), _ts(7), False),  # the rest, open for the next re-read
     ], gaps
-    # The next re-read (asked for at once, one at a time) starts where saving stopped, never again at the old start.
+    # The next re-read waits for the edition's saving to have COMMITTED again ([10]'s drain), then starts where saving
+    # stopped, never again at the old start.
+    assert runner._stream.rewinds_requested == 1
+    runner.drain()
     assert runner._stream.rewinds_requested == 2
     _collect(runner)
     assert _since_of(service.requests[-1]) == _ts(4) - 60
+
+
+def test_a_batch_whose_lane_commit_fails_never_counts_and_the_gap_is_filled_once_a_commit_succeeds(lane, connected):
+    """``record_batch`` succeeded, then the lane's COMMIT failed and its rows rolled back: the batch past the gap's end must
+    not read as saved (the review's false "filled" path)."""
+    service = _service()
+    runner = _runner(service)
+    _paused_overflow(runner)
+    replay = _collect(runner)
+    for batch in ([1, 2, 3], [4, 5, 6], [7, 8, 9]):
+        _offer_all(runner, replay[batch[0] - 1 : batch[-1]])
+        runner.drain()
+    assert not _gaps()[0][4]
+    real_session = runner._lane_session
+
+    @contextlib.contextmanager
+    def commit_fails():
+        with lane_session("wiki") as s:
+            yield s
+            s.flush()  # [10] is recorded in the transaction...
+            raise OSError("disk full at commit")  # ...which then rolls back
+
+    runner._lane_session = commit_fails
+    _offer_all(runner, replay[9:])
+    with pytest.raises(OSError):
+        runner.drain()
+    runner._lane_session = real_session
+    runner.drain()
+    gaps = _gaps()
+    assert [(g[1], g[2], g[3], g[4]) for g in gaps] == [
+        ("budget", _ts(3), _ts(7), True),  # what [7, 8, 9]'s committed drain vouched for
+        ("budget", _ts(7), _ts(7), False),  # never read as filled on the strength of the rolled-back [10]
+    ], gaps
+    assert runner._refetch.status()["filled"] == 0
+    # Asked again once the edition's saving has committed again, from where saving stopped; this time the commit holds.
+    assert runner._stream.rewinds_requested == 1
+    runner.drain()
+    assert runner._stream.rewinds_requested == 2
+    again = _collect(runner)
+    assert _since_of(service.requests[-1]) == _ts(7) - 60
+    for batch in ([1, 2, 3], [4, 5, 6], [7, 8, 9], [10]):
+        _offer_all(runner, again[batch[0] - 1 : batch[-1]])
+        runner.drain()
+    runner.drain()
+    assert [g[4] for g in _gaps()] == [True, True]
+    assert _change_count() == (10, 10)
+
+
+def test_no_re_ask_while_the_editions_last_batch_failed_whatever_the_wait(lane):
+    """A fresh gap (no wait recorded) of an edition whose last drain did not save: nothing is asked until it saves again."""
+    planner, adapter, stream = _planner()
+    _gap(FEED, datetime.now(UTC) - timedelta(hours=1))
+    buf = adapter.buffers[EDITION]
+    buf.push(_kept_at(EDITION, datetime.now(UTC), 1))
+    buf.drain()
+    buf.discard()
+    with lane_session("wiki") as s:
+        planner.tick(s, may_reread=True)
+    assert stream.rewinds_requested == 0
+    buf.drain()
+    buf.confirm()
+    with lane_session("wiki") as s:
+        planner.tick(s, may_reread=True)
+    assert stream.rewinds_requested == 0, "saved in a transaction that has not committed yet"
+    buf.commit()
+    with lane_session("wiki") as s:
+        planner.tick(s, may_reread=True)
+    assert stream.rewinds_requested == 1
+
+
+def test_a_change_named_only_by_its_recentchange_id_is_saved_once_across_a_replay(lane, connected):
+    """Change 6 (a move) has no revision and no log id: only the recentchange id names it across two deliveries."""
+    service = _service()
+    runner = _runner(service, buffer_max=50)
+    _read(runner, 1)
+    _read(runner, 1)
+    runner.drain()
+    assert _change_count() == (10, 10)
+    runner._stream.request_rewind(_ts(1) * 1000)
+    _read(runner, 1)  # every change again, each under a new stream id
+    runner.drain()
+    assert _change_count() == (10, 10)
 
 
 def test_wait_for_room_waits_during_a_replay_instead_of_dropping_and_gives_up_after_its_bound(lane, connected):
@@ -394,6 +486,7 @@ def test_a_restart_in_the_middle_keeps_the_gap_and_reads_again_from_the_same_poi
     # The stream goes on past the gap on the same connection (event 11): a saved batch after the gap's end fills it.
     again._offer(StreamChange(**_as_kept(_payload(11))))
     again.drain()
+    again.drain()
     [(_id, reason, _s, _e, closed)] = _gaps()
     assert closed
     assert _change_count() == (11, 11)
@@ -447,19 +540,61 @@ def test_a_future_dated_gap_never_sets_a_future_since(lane, connected):
     assert runner._stream.rewinds_requested == 0 and not runner._refetch.replaying
 
 
-def test_a_log_change_saved_by_an_older_build_under_its_stream_position_is_not_saved_again(lane):
-    kept = StreamChange(**_as_kept(_payload(4)))
-    fc = to_feed_change(kept)
-    assert fc.change_ref == f"{EDITION}:rc{900_004}", "named by the wiki's own recentchange id"
+def _old_row(ref: str, fc) -> None:
+    """A row an older build saved: the same change under its older ref."""
     with lane_session("wiki") as s:
         s.add(VersionedChange(
-            external_id=external_id_for(EDITION, 1004), change_ref=f"{EDITION}:e0123456789abcdef", feed=FEED,
-            change_kind=fc.change_kind, occurred_at=fc.occurred_at,
+            external_id=fc.external_id, change_ref=ref, feed=FEED, change_kind=fc.change_kind, occurred_at=fc.occurred_at,
         ))
+
+
+def _record(*changes):
     with lane_session("wiki") as s:
-        result = record_batch(s, ChangeBatch(feed=FEED, changes=(fc,), next_token="x"))
+        return record_batch(s, ChangeBatch(feed=FEED, changes=tuple(changes), next_token="x"))
+
+
+def test_a_log_change_saved_by_an_older_build_under_its_stream_position_is_not_saved_again(lane):
+    kept = StreamChange(**_as_kept(_payload(4)))
+    fc = to_feed_change(kept, replay=True)
+    assert fc.change_ref == f"{EDITION}:rc{900_004}", "named by the wiki's own recentchange id"
+    _old_row(f"{EDITION}:e0123456789abcdef", fc)
+    result = _record(fc)
     assert result.recorded == 0 and result.duplicates == 1 and fc.change_ref in result.duplicate_refs
     assert _change_count() == (1, 1)
+    # Only a REPLAY is matched against the older forms: the live stream's changes are new by construction.
+    assert to_feed_change(kept).legacy_ref_prefixes == () and to_feed_change(kept).legacy_refs == ()
+
+
+def test_the_older_composite_ref_matches_only_its_own_page_and_millisecond(lane):
+    kept = StreamChange(**_as_kept(_payload(4)))
+    fc = to_feed_change(kept, replay=True)
+    composite = f"{EDITION}:{kept.change_kind}:{kept.title}:{kept.timestamp_ms}"
+    assert fc.legacy_refs == (composite,)
+    _old_row(f"{EDITION}:{kept.change_kind}:{kept.title}:{(kept.timestamp_ms or 0) + 1}", fc)  # another millisecond
+    _old_row(f"{EDITION}:{kept.change_kind}:Another page:{kept.timestamp_ms}", fc)  # another title
+    assert _record(fc).recorded == 1, "neither names this change"
+    other = StreamChange(**{**_as_kept(_payload(4)), "rc_id": 900_204, "log_id": None})
+    fc2 = to_feed_change(other, replay=True)
+    _old_row(f"{EDITION}:{other.change_kind}:{other.title}:{other.timestamp_ms}", fc2)
+    held = _record(fc2)
+    assert held.duplicates == 1 and fc2.change_ref in held.duplicate_refs
+
+
+def test_a_deletion_and_a_restore_in_the_same_second_are_both_kept(lane):
+    """Both map to the kind ``delete`` with the same page and time; the older build saved ONE of them under its stream
+    position. A replay brings both: one is that row, the other is new, and neither swallows the other."""
+    delete = StreamChange(**_as_kept(_payload(4)))
+    restore = StreamChange(**{**_as_kept(_payload(4)), "log_action": "restore", "rc_id": 900_104, "log_id": 70_104})
+    fd, fr = to_feed_change(delete, replay=True), to_feed_change(restore, replay=True)
+    assert (fd.change_kind, fd.external_id, fd.occurred_at) == (fr.change_kind, fr.external_id, fr.occurred_at)
+    assert fd.change_ref != fr.change_ref
+    _old_row(f"{EDITION}:e0123456789abcdef", fd)
+    result = _record(fd, fr)
+    assert (result.recorded, result.duplicates) == (1, 1)
+    assert _change_count() == (2, 2), "the older row and one new row: two events, two rows"
+    # The next replay of the same pair saves nothing more.
+    again = _record(to_feed_change(delete, replay=True), to_feed_change(restore, replay=True))
+    assert (again.recorded, again.duplicates) == (0, 2) and _change_count() == (2, 2)
 
 
 def test_a_stream_that_cannot_be_rewound_has_no_refetcher():
@@ -523,13 +658,18 @@ def _replay_batch(buf: StreamBuffer, request: int, when: datetime, *, saved: boo
     """One drained batch of replay ``request`` with one change at ``when``, saved or not."""
     buf.push(_kept_at(EDITION, when, n), request)
     buf.drain()
-    buf.confirm() if saved else buf.discard()
+    if saved:
+        buf.confirm()
+        buf.commit()
+    else:
+        buf.discard()
 
 
 def _live_ok(buf: StreamBuffer) -> None:
     """A drain of the live stream that saved: the edition's saving works again."""
     buf.drain()
     buf.confirm()
+    buf.commit()
 
 
 def test_an_edition_whose_replay_never_saves_is_asked_with_growing_waits_then_given_up(lane):

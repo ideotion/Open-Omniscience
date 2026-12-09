@@ -159,6 +159,10 @@ class StreamBuffer:
         self.tracked_broken: bool = False
         self._pending_ms: int | None = None
         self._awaiting: bool = False
+        #: A confirmed batch is SAVED IN THE DRAIN'S TRANSACTION, not yet committed: its time is held here and moves
+        #: ``tracked_out_ms`` only on ``commit`` (after the lane's commit succeeded). A failed commit drops it.
+        self._staged_ms: int | None = None
+        self._saved_this_drain: bool = False
         #: Whether the last batch this buffer handed out was NOT saved (row 828: no re-read is asked for an edition whose
         #: drain is failing; it would only fail again).
         self.last_batch_failed: bool = False
@@ -179,21 +183,34 @@ class StreamBuffer:
             self.tracked_broken = False
             self._pending_ms = None
             self._awaiting = False
+            self._staged_ms = None
 
     def confirm(self) -> None:
-        """The batch last handed out was SAVED (its ``record_batch`` succeeded): it may move ``tracked_out_ms``."""
+        """The batch last handed out was recorded IN THE DRAIN'S TRANSACTION (its ``record_batch`` succeeded). It is held
+        until ``commit``: rows that roll back with a failed commit must never move ``tracked_out_ms``."""
         with self._lock:
             pending = self._pending_ms
+            if self.tracked and not self.tracked_broken and pending is not None:
+                self._staged_ms = pending if self._staged_ms is None else max(self._staged_ms, pending)
+            self._pending_ms = None
+            self._awaiting = False
+            self._saved_this_drain = True
+
+    def commit(self) -> None:
+        """The lane's commit succeeded: what ``confirm`` held is now saved and may move ``tracked_out_ms``."""
+        with self._lock:
+            staged = self._staged_ms
             if (
                 self.tracked
                 and not self.tracked_broken
-                and pending is not None
-                and (self.tracked_out_ms is None or pending > self.tracked_out_ms)
+                and staged is not None
+                and (self.tracked_out_ms is None or staged > self.tracked_out_ms)
             ):
-                self.tracked_out_ms = pending
-            self._pending_ms = None
-            self._awaiting = False
-            self.last_batch_failed = False
+                self.tracked_out_ms = staged
+            self._staged_ms = None
+            if self._saved_this_drain:
+                self.last_batch_failed = False
+            self._saved_this_drain = False
 
     def discard(self) -> None:
         """The batch last handed out was NOT saved (its edition failed this drain): the followed replay is broken."""
@@ -202,6 +219,7 @@ class StreamBuffer:
                 self.tracked_broken = True
             self._pending_ms = None
             self._awaiting = False
+            self._saved_this_drain = False
             self.last_batch_failed = True
 
     def mark_failed(self) -> None:
@@ -211,6 +229,8 @@ class StreamBuffer:
                 self.tracked_broken = True
             self._pending_ms = None
             self._awaiting = False
+            self._staged_ms = None
+            self._saved_this_drain = False
             self.last_batch_failed = True
 
     def full(self) -> bool:
@@ -241,6 +261,10 @@ class StreamBuffer:
 
     def drain(self, limit: int | None = None) -> list[StreamChange]:
         """Remove and return up to ``limit`` changes, oldest first."""
+        return [c for c, _ in self.drain_tagged(limit)]
+
+    def drain_tagged(self, limit: int | None = None) -> list[tuple[StreamChange, int]]:
+        """``drain``, each change with the replay it came from (0: the live stream)."""
         with self._lock:
             if limit is None or limit >= len(self._items):
                 pairs = list(self._items)
@@ -254,7 +278,7 @@ class StreamBuffer:
                 times = [c.timestamp_ms for c, r in pairs if r == self.tracked and c.timestamp_ms is not None]
                 self._pending_ms = min(times) if times else None
                 self._awaiting = True
-            return [c for c, _ in pairs]
+            return pairs
 
     def take_gap(self) -> GapReport | None:
         """The overflow gap, if any, CLEARING it so it is reported exactly once."""
@@ -304,16 +328,20 @@ def external_id_of(change: StreamChange) -> str | None:
     return None
 
 
-def to_feed_change(change: StreamChange) -> FeedChange:
+def to_feed_change(change: StreamChange, *, replay: bool = False) -> FeedChange:
     """One stream change in the substrate's vocabulary.
 
     ``external_id`` is the RULED one (Q715) whenever the event carries a page id, and
     the legacy title form ONLY when it does not — some log events omit it. That
     fallback is why :func:`src.wiki.identity.parse_external_id` must read both forms
     rather than the lane declaring a cut-over date it cannot enforce.
+
+    ``replay``: the change came from a gap re-read (row 828), so it may already be stored under the ref an older build
+    gave it. Only then are the older forms named; a live change is never matched against them.
     """
     external = external_id_of(change)
     ref = _change_ref(change)
+    legacy = replay and ref.startswith((f"{change.wiki}:rc", f"{change.wiki}:l"))
     return FeedChange(
         change_ref=ref,
         change_kind=_change_kind(change),
@@ -321,14 +349,11 @@ def to_feed_change(change: StreamChange) -> FeedChange:
         occurred_at=_when(change),
         cursor_token=change_token(change),
         byte_delta=change.delta_bytes,
-        # THE TRANSITION (row 828): before this build a change with no revision was saved under a ref made from its stream
-        # position (``<wiki>:e<digest>``) or the composite (``<wiki>:<kind>:<title>:<ms>``). A replay of it now carries an
-        # ``rc``/``l`` ref, and is matched against those older rows by what they hold: the same page, kind and time.
-        legacy_ref_prefixes=(
-            (f"{change.wiki}:e", f"{change.wiki}:{change.change_kind}:")
-            if ref.startswith((f"{change.wiki}:rc", f"{change.wiki}:l"))
-            else ()
-        ),
+        # THE TRANSITION (row 828): before this build a change with no revision was saved under the composite
+        # (``<wiki>:<kind>:<title>:<ms>``, EXACT: it names the page and the millisecond) or its stream position
+        # (``<wiki>:e<digest>``, which names nothing of the change and is matched by page, kind and time, one row for one).
+        legacy_refs=(_composite_ref(change),) if legacy else (),
+        legacy_ref_prefixes=(f"{change.wiki}:e",) if legacy else (),
     )
 
 
@@ -416,10 +441,16 @@ class WikiStreamAdapter:
         return True
 
     def confirm_saved(self, feed: str) -> None:
-        """The batch just read from ``feed`` was recorded (row 828: only a saved batch moves a gap re-read forward)."""
+        """The batch just read from ``feed`` was recorded in the drain's transaction; ``commit_saved`` makes it count (row
+        828: only a COMMITTED batch moves a gap re-read forward)."""
         buf = self.buffers.get(edition_of(feed))
         if buf is not None:
             buf.confirm()
+
+    def commit_saved(self) -> None:
+        """The drain's lane commit succeeded: every batch ``confirm_saved`` held is saved now (row 828)."""
+        for buf in self.buffers.values():
+            buf.commit()
 
     def discard_unsaved(self, feed: str) -> None:
         """The batch just read from ``feed`` was NOT recorded (its edition failed this drain)."""
@@ -447,8 +478,9 @@ class WikiStreamAdapter:
         buf = self.buffers.get(code)
         if buf is None:
             raise ValueError(f"{feed!r} is not a feed of this adapter")
-        drained = buf.drain(budget.max_requests if budget.max_requests else None)
-        changes = [to_feed_change(c) for c in drained]
+        tagged = buf.drain_tagged(budget.max_requests if budget.max_requests else None)
+        drained = [c for c, _ in tagged]
+        changes = [to_feed_change(c, replay=bool(r)) for c, r in tagged]
         self._seen = {}
         for c in drained:
             eid = external_id_of(c)
@@ -617,6 +649,11 @@ def _change_ref(change: StreamChange) -> str:
         # rate far below the number of events any corpus will ever hold.
         digest = hashlib.blake2b(change.event_id.encode("utf-8"), digest_size=8).hexdigest()
         return f"{change.wiki}:e{digest}"
+    return _composite_ref(change)
+
+
+def _composite_ref(change: StreamChange) -> str:
+    """The last-resort ref, and the exact form an older build saved a change with no revision and no event id under."""
     return f"{change.wiki}:{change.change_kind}:{change.title}:{change.timestamp_ms or 0}"
 
 
