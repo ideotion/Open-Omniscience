@@ -3586,6 +3586,13 @@
         const tail = name.replace("oo-field-{press}-", "");
         if (!skipped.some((m) => m.name === tail)) skipped.push({name: tail, after: !!after});
       };
+      // The "Not saved" sentence for the names collected so far ("" when there is none), for the Done line and, since
+      // row 860, the Stopped line. Each name is its own left-to-right run: in a right-to-left line two names beside each
+      // other would join into one run and the words about the later pieces would show beside the wrong file.
+      const notSaved = (gone) => {
+        const miss = gone.map((m) => { const nm = _ltrIsolate(m.name); return m.after ? tf("{name} and the ones after it", {name: nm}) : nm; });
+        return miss.length ? tf("Not saved, the app was busy: {names}.", {names: ooListJoin(miss)}) : "";
+      };
       const zipEnd = async (blob) => {
         const end = _fieldZipEnd(new Uint8Array(await blob.slice(Math.max(0, blob.size - 64)).arrayBuffer()));
         if (end === "broken") throw new Error(t("Incomplete"));
@@ -3650,14 +3657,15 @@
         // A zip the server ended early was saved (it opens, and its manifest says what is missing): the line says so.
         // Row 839: the exports still refused as busy after the retries are named (this sentence is about those only).
         { const n = files, cut = partial, gone = skipped.slice(); say(() => {
-          // each name is its own left-to-right run: in a right-to-left line two names beside each other would join into
-          // one run and the words about the later pieces would show beside the wrong file
-          const miss = gone.map((m) => { const nm = _ltrIsolate(m.name); return m.after ? tf("{name} and the ones after it", {name: nm}) : nm; });
-          return tf("Done: {files} files.", {files: n}) + (cut ? " " + t("(stopped early — partial)") : "")
-            + (miss.length ? " " + tf("Not saved, the app was busy: {names}.", {names: ooListJoin(miss)}) : ""); }); }
+          const miss = notSaved(gone);
+          return tf("Done: {files} files.", {files: n}) + (cut ? " " + t("(stopped early — partial)") : "") + (miss ? " " + miss : ""); }); }
       } catch (e) {
-        const n = files, msg = e && e.message;   // the server's words are data
-        say(() => tf("Stopped after {files} files: {why}", {files: n, why: msg || t("unknown error")}));
+        // Row 860: a press that stops (a network error, an HTTP 500) still names what was refused as busy before the
+        // stop. That sentence comes first: it ends with its own full stop, and the reason, which is data, stays last.
+        const n = files, msg = e && e.message, gone = skipped.slice();   // the server's words are data
+        say(() => {
+          const miss = notSaved(gone);
+          return (miss ? miss + " " : "") + tf("Stopped after {files} files: {why}", {files: n, why: msg || t("unknown error")}); });
       } finally {
         if (btn) btn.disabled = false;
       }

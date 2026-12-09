@@ -15,7 +15,7 @@ import re
 import subprocess
 from pathlib import Path
 
-from tests.js_source_helper import array_literal, function_body, object_literal
+from tests.js_source_helper import array_literal, function_body, function_source, object_literal
 
 STATIC = Path(__file__).resolve().parent.parent / "src" / "static"
 
@@ -172,3 +172,16 @@ def test_a_refused_page_of_a_paged_export_says_the_later_pieces_are_missing_too_
     run = function_body(_js(), "downloadFieldData")
     # every name, flagged or not, is its own left-to-right run (two names side by side in a right-to-left line)
     assert "const nm = _ltrIsolate(m.name)" in run and f'tf("{key}", {{name: nm}})' in run
+
+
+def test_a_press_that_stops_still_names_the_exports_refused_as_busy():
+    """Row 860: a network error or an HTTP 500 ended the press with "Stopped after {files} files: {why}" alone, which
+    dropped the names already collected as not saved. The stopped line now carries the same "Not saved" sentence, built
+    by the one helper the Done line uses (no new sentence, no new locale key); the node suite executes both lines."""
+    run = function_source(_js(), "downloadFieldData")
+    # one builder of the sentence, used by the Done line and by the stopped line
+    assert run.count('tf("Not saved, the app was busy: {names}."') == 1
+    assert run.count("notSaved(gone)") == 2
+    stopped = run[run.rindex("} catch (e) {"):run.rindex("} finally {")]
+    assert "gone = skipped.slice()" in stopped and "notSaved(gone)" in stopped
+    assert 'tf("Stopped after {files} files: {why}"' in stopped
