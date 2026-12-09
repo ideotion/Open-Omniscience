@@ -911,6 +911,15 @@ async def lifespan(app: FastAPI):
     except Exception as exc:  # noqa: BLE001 - best-effort
         log_failure(logger, "could not stamp the shutdown phase", exc, level=logging.DEBUG)
 
+    # Row 840: a download retry (row 821) waits on a daemon timer no step below joins. Noted first, before the scheduler's
+    # stop (a join of up to 10 s), so one falling due anywhere in this window queues nothing and starts no fetch.
+    try:
+        from src.ingest.download_retry import note_shutdown
+
+        note_shutdown()
+    except Exception as exc:  # noqa: BLE001 - best-effort shutdown
+        log_failure(logger, "Error stopping the download retries on shutdown", exc, level=logging.WARNING)
+
     # Stop the scheduler thread cleanly if it is running (no-op otherwise). A pending
     # resume is retired FIRST, so its watcher cannot start collection again on a
     # process that is going down (SCHED-1).

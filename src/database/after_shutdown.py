@@ -94,6 +94,13 @@ def stop_jobs_and_close(timeout: float) -> list[str]:
     data-drive restart before its execve with the graceful stop's 5 s). Returns the kinds still running. Never raises."""
     left: list[str] = []
     try:
+        # Row 840: a download retry timer falling due from here on starts nothing (the lifespan notes it for itself).
+        from src.ingest.download_retry import note_shutdown
+
+        note_shutdown()
+    except Exception:  # noqa: BLE001 - a stop step never raises  # nosec B110
+        pass
+    try:
         from src.jobs.background import stop_all_jobs
 
         left = stop_all_jobs(timeout)

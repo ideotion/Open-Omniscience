@@ -145,6 +145,35 @@ def range_already_complete(status_code: int, headers, have: int) -> bool:
     return tail.isascii() and tail.isdigit() and len(tail) < 20 and int(tail) == have
 
 
+# --------------------------------------------------------------------------- a retry due after the shutdown began (row 840)
+
+#: How many shutdowns have begun in this process (``note_shutdown``). A count, not a flag, so an app started again in the same
+#: process (the tests' lifespans) needs no reset: a retry planned before a shutdown stays dead, one planned after it runs.
+_SHUTDOWNS = 0
+
+
+def note_shutdown() -> None:
+    """The app's shutdown has begun (its first step, and the stops that skip the lifespan): every retry planned so far does
+    nothing when its timer fires. The timers are daemon threads no stop joins; they end with the process."""
+    global _SHUTDOWNS
+    _SHUTDOWNS += 1
+
+
+def unless_shutdown(fn):
+    """Wrap a retry timer's callback so it runs only while no shutdown has begun since this call (the moment the retry is
+    planned). Fired later, it returns False without calling ``fn``: nothing is queued and no fetch starts on a process that is
+    going down. The entry keeps its failed state in memory; the next start shows it stopped by the restart, as for any retry the
+    exit cut short."""
+    seen = _SHUTDOWNS
+
+    def _run(*args):
+        if seen != _SHUTDOWNS:
+            return False
+        return fn(*args)
+
+    return _run
+
+
 def download_failure_label(exc: BaseException) -> str:
     """The reason kept on a failed entry: the class name, and the HTTP status when there is one (never a URL or a body)."""
     code = http_status_of(exc)
