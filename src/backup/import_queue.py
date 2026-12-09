@@ -2321,8 +2321,11 @@ class ImportQueueManager:
             it for it in walking
             if it.get("state") in ("error", "cancelled", "discarded", "interrupted")
         ]
-        failed = len(failed_items)
         failed_ids = {id(it) for it in failed_items}
+        # Row 837: an item whose outcome is unknown (``outcome_unknown``) is counted on its own, never under "failed": it
+        # may be in the corpus. It still counts once per row and never as passed, so done + failed + unknown <= total.
+        unknown = sum(1 for it in failed_items if outcome_unknown(it))
+        failed = len(failed_items) - unknown
         # EVERY ITEM COUNTS ONCE PER ROW. A discarded item can carry `stage_reached >= 2`
         # (it really did verify and merge, before the group was thrown away), and the
         # first version of this counted it as passed_1 AND as failed -- so `done +
@@ -2381,6 +2384,7 @@ class ImportQueueManager:
                 "done": passed_1,
                 "total": total,
                 "failed": failed,
+                "unknown": unknown,
                 "measured": True,
                 "unit": "backups",
             },
@@ -2391,6 +2395,7 @@ class ImportQueueManager:
                 "done": passed_2,
                 "total": total,
                 "failed": failed,
+                "unknown": unknown,
                 "measured": True,
                 "unit": "backups",
             },
@@ -2616,6 +2621,16 @@ class ImportQueueManager:
 
 _MANAGER: ImportQueueManager | None = None
 _MANAGER_LOCK = threading.Lock()
+
+#: Row 837: the causes that make an "interrupted" item's outcome UNKNOWN (rows 832, 836; set in ``_load_persisted``): the app
+#: stopped before the result was recorded, so the save may or may not have landed. The page reads the same two
+#: (``app-backup.js`` ``_UX_IM_UNKNOWN_CAUSES``).
+UNKNOWN_OUTCOME_CAUSES = frozenset({"commit-not-recorded", "app-stopped-before-commit-recorded"})
+
+
+def outcome_unknown(item: dict) -> bool:
+    """True for an item a restart left undecided: counted as "unknown", never as failed (row 837)."""
+    return item.get("state") == "interrupted" and item.get("discarded_cause") in UNKNOWN_OUTCOME_CAUSES
 
 
 def _live_corpus_identity() -> tuple[int, int] | None:

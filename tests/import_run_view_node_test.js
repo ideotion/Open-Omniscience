@@ -43,6 +43,9 @@ function constLine(head) {
 
 const src = [
   constLine("const _UX_IM_FAILED_STATES"),
+  // Row 837: an item whose outcome is unknown is counted apart from the failed ones.
+  constLine("const _UX_IM_UNKNOWN_CAUSES"),
+  extract("function _uxImOutcomeUnknown("),
   extract("function _uxImRunModel("),
   extract("function _uxImRunTitle("),
   extract("function _uxImPctHover("),
@@ -125,6 +128,55 @@ test("the current phase's bar is drawn only over a counter", () => {
   assert(unmeasured.indexOf("imp-pbar-ind") !== -1, "a phase with no counter is indeterminate");
   assert(unmeasured.indexOf("aria-valuenow") === -1, "and carries no value");
   assert(unmeasured.indexOf("publishes no counter") !== -1, "and says why");
+});
+
+// Row 837: the two states rows 832 and 836 call undecided (the app stopped before the result was recorded).
+const UNKNOWN_837 = [
+  { id: "u1", state: "interrupted", discarded_cause: "commit-not-recorded" },
+  { id: "u2", state: "interrupted", discarded_cause: "app-stopped-before-commit-recorded" },
+];
+
+test("row 837: an unknown-outcome item is counted under Unknown, never under Failed", () => {
+  const items = [{ id: "a", state: "done" }, { id: "b", state: "error" },
+    // a held item killed mid-merge carries no cause: it cannot have changed the corpus and stays failed
+    { id: "c", state: "interrupted" }, { id: "d", state: "discarded", discarded_cause: "group-discarded" },
+    { id: "e", state: "cancelled" }].concat(UNKNOWN_837);
+  const m = M._uxImRunModel(run({ state: "interrupted", items, cursor: -1 }));
+  assert(m.tally.unknown === 2 && m.tally.failed === 4 && m.tally.done === 1, "tally " + JSON.stringify(m.tally));
+  const sum = Object.keys(m.tally).reduce((n, k) => n + m.tally[k], 0);
+  assert(sum === m.total && m.total === items.length, "every item is counted once: " + sum + " of " + m.total);
+  const html = M._uxImHeroHtml(m, t, tf);
+  assert(html.indexOf('<span class="imp-chip imp-chip-warn">Unknown: 2</span>') !== -1, "the hero has its own Unknown chip: " + html);
+  assert(html.indexOf("Failed: 4") !== -1 && html.indexOf("Failed: 6") === -1, "and Failed no longer includes them");
+  DOM = pillDom();
+  M._ooImportPillPaint(run({ items: [{ id: "x", state: "running" }], cursor: 0 }), false);   // the pill is in sight
+  M._ooImportPillPaint(run({ state: "interrupted", items, cursor: -1 }), false);
+  const title = DOM["imp-pill"].title;
+  assert(title.indexOf("Unknown: 2") !== -1 && title.indexOf("Failed: 4") !== -1, "the pill says both counts: " + title);
+});
+
+test("row 837: only unknown items: no Failed count at all, and a zero Unknown is not shown", () => {
+  const m = M._uxImRunModel(run({ state: "interrupted", items: [{ id: "a", state: "done" }].concat(UNKNOWN_837), cursor: -1 }));
+  assert(m.tally.failed === 0 && m.tally.unknown === 2, "tally " + JSON.stringify(m.tally));
+  const html = M._uxImHeroHtml(m, t, tf);
+  assert(html.indexOf("Failed") === -1 && html.indexOf("Unknown: 2") !== -1, html);
+  assert(html.indexOf("imp-tone-err") !== -1, "an interrupted run keeps its tone");
+  DOM = pillDom();
+  M._ooImportPillPaint(run({ items: [{ id: "x", state: "running" }], cursor: 0 }), false);
+  M._ooImportPillPaint(run({ state: "interrupted", items: [{ id: "a", state: "done" }].concat(UNKNOWN_837), cursor: -1 }), false);
+  assert(DOM["imp-pill"].title.indexOf("Failed") === -1 && DOM["imp-pill"].title.indexOf("Unknown: 2") !== -1, DOM["imp-pill"].title);
+  assert(DOM["imp-pill"].className === "imp-pill imp-pill-err" && DOM["imp-pill-pct"].textContent === "!", "the pill keeps its ending");
+  // zero: like every other zero count but Done, no chip and no pill line
+  const failedOnly = M._uxImRunModel(run({ state: "error", items: [{ id: "a", state: "error" }, { id: "b", state: "interrupted" }], cursor: -1 }));
+  assert(failedOnly.tally.unknown === 0 && failedOnly.tally.failed === 2, "tally " + JSON.stringify(failedOnly.tally));
+  assert(M._uxImHeroHtml(failedOnly, t, tf).indexOf("Unknown") === -1, "no Unknown chip at zero");
+  assert(M._uxImHeroHtml(M._uxImRunModel(run()), t, tf).indexOf("Unknown") === -1, "nor on a clean run");
+});
+
+test("row 837: a finished run holding an unknown item is not a clean finish (as before the split)", () => {
+  const m = M._uxImRunModel(run({ state: "done", items: [{ id: "a", state: "done" }, UNKNOWN_837[0]], cursor: -1 }));
+  assert(M._uxImRunTitle(m, t) === "Import finished with errors", M._uxImRunTitle(m, t));
+  assert(M._uxImHeroHtml(m, t, tf).indexOf("imp-tone-err") !== -1, "the hero is not the ok tone");
 });
 
 test("re-indexed articles count as the phase's counter too", () => {

@@ -91,6 +91,8 @@ const src = [
   // writer (Y3), and the "Last import" line reads only FINISHED runs' reports (Y7).
   extract("function fmtNum("),
   extract("function _uxImFinishedReports("),
+  // Row 837: the stage row's Unknown count is label: value, through the page's own frame.
+  "function ooLabelText(label, value) { return String(label) + ': ' + String(value); }",
   "let _uxImLastStatus = null; let _uxImView = null;",
   "let __api = null; function api(u, o) { return __api(u, o); }",
   "function __setApi(f) { __api = f; }",
@@ -324,6 +326,16 @@ test("a failed count is shown beside the fraction, never folded into it", () => 
 });
 
 // ── Q206: patched in place, and the no-write property ────────────────────────
+test("row 837: an unknown count is shown apart from the failed one, and not at zero", () => {
+  resetDom();
+  mod._uxImRenderStages({ stages: [{ ...STAGES[0], done: 1, total: 4, failed: 1, unknown: 2 }] }, RX_CLEAN, t, tf);
+  const out = text("ux-imp-stages");
+  assert(out.indexOf("1 of 4 backups") !== -1 && out.indexOf("1 failed") !== -1 && out.indexOf("Unknown: 2") !== -1, out);
+  resetDom();
+  mod._uxImRenderStages({ stages: [{ ...STAGES[0], done: 1, total: 3, failed: 2, unknown: 0 }] }, RX_CLEAN, t, tf);
+  assert(text("ux-imp-stages").indexOf("Unknown") === -1, "no Unknown at zero");
+});
+
 test("an unchanged row is not rewritten at all", () => {
   const host = makeNode();
   const el = mod._uxPatchRow(host, "k", "sig-1", "<b>one</b>");

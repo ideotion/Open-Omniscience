@@ -2751,6 +2751,8 @@
         } else if (sRow.measured && sRow.total) {
           bits.push(esc(tf("{done} of {total} backups", { done: sRow.done || 0, total: sRow.total })));
           if (sRow.failed) bits.push(`<span style="color:var(--err)">${esc(tf("{n} failed", { n: sRow.failed }))}</span>`);
+          // Row 837: the backups whose outcome is unknown, counted apart by the server (never under "failed").
+          if (sRow.unknown) bits.push(`<span style="color:var(--warn)">${esc(ooLabelText(t("Unknown"), fmtNum(sRow.unknown, 0)))}</span>`);
         } else if (sRow.state === "done") {
           bits.push(esc(t("done")));
         } else if (sRow.state === "running") {
@@ -3057,11 +3059,18 @@
     // No time remaining is shown anywhere: the server emits none for a run, because
     // its items are different kinds of work.
     const _UX_IM_FAILED_STATES = { error: 1, cancelled: 1, discarded: 1, interrupted: 1 };
+    // Row 837: an item whose outcome is unknown (rows 832, 836: the app stopped before the result was recorded, so its
+    // save may or may not have landed; the two causes _uxImLandingUnknownLine reads) is counted apart, never as failed.
+    // The server's stage rows count the same items the same way (import_queue.outcome_unknown).
+    const _UX_IM_UNKNOWN_CAUSES = { "commit-not-recorded": 1, "app-stopped-before-commit-recorded": 1 };
+    function _uxImOutcomeUnknown(it) {
+      return !!(it && it.state === "interrupted" && _UX_IM_UNKNOWN_CAUSES[it.discarded_cause] === 1);
+    }
 
     // Pure: the run's measured facts, in the shape the hero and the top-bar pill draw.
     function _uxImRunModel(st) {
       const items = (st && st.items) || [];
-      const tally = { done: 0, skipped: 0, running: 0, waiting: 0, failed: 0, staged: 0, stopped: 0 };
+      const tally = { done: 0, skipped: 0, running: 0, waiting: 0, failed: 0, unknown: 0, staged: 0, stopped: 0 };
       for (const it of items) {
         // Apart, as the item rows and the run header count them: "Done" is a backup this
         // import wrote, "Skipped" one that was already in your corpus.
@@ -3071,6 +3080,7 @@
         else if (it.state === "queued") tally.waiting++;
         else if (it.state === "staged") tally.staged++;
         else if (it.state === "stopped") tally.stopped++;
+        else if (_uxImOutcomeUnknown(it)) tally.unknown++;
         else if (_UX_IM_FAILED_STATES[it.state]) tally.failed++;
       }
       const sd = Number(st && st.stages_done), stt = Number(st && st.stages_total);
@@ -3100,7 +3110,7 @@
     // does not say "finished" on its own.
     function _uxImRunTitle(m, t) {
       if (m.running) return m.current || m.phase ? t("Importing") : t("Preparing the import");
-      if (m.state === "done") return m.tally.failed ? t("Import finished with errors") : t("Import finished");
+      if (m.state === "done") return (m.tally.failed || m.tally.unknown) ? t("Import finished with errors") : t("Import finished");
       if (m.state === "stopped") return t("Import stopped");
       if (m.state === "interrupted") return t("Import interrupted");
       if (m.state === "error") return t("Import finished with errors");
@@ -3129,7 +3139,7 @@
     // Pure: the hero card's HTML. Every number in it comes from `m`.
     function _uxImHeroHtml(m, t, tf) {
       const hover = esc(_uxImPctHover(t));
-      const tone = m.running ? "run" : (m.state === "done" && !m.tally.failed) ? "ok"
+      const tone = m.running ? "run" : (m.state === "done" && !m.tally.failed && !m.tally.unknown) ? "ok"
         : (m.state === "stopped") ? "warn" : (m.state === "done" || m.state === "error" || m.state === "interrupted") ? "err" : "run";
       const pctTxt = m.pct == null ? "—" : esc(_uxImPctText(m.pct, tf));
       const steps = m.stepsTotal != null
@@ -3158,6 +3168,7 @@
       if (m.tally.staged) chips.push(chip("warn", t("Merged — not yet saved"), m.tally.staged));
       if (m.tally.stopped) chips.push(chip("warn", t("Stopped"), m.tally.stopped));
       if (m.tally.failed) chips.push(chip("err", t("Failed"), m.tally.failed));
+      if (m.tally.unknown) chips.push(chip("warn", t("Unknown"), m.tally.unknown));
       // The elapsed time is filled in apart (_uxImRenderHero): it changes every tick, and
       // in this HTML it would rewrite the whole card once a second.
       const elapsed = `<span class="imp-hero-time"></span>`;
@@ -3305,7 +3316,7 @@
       if (!st || !(st.items || []).length) { pill.hidden = true; return; }
       const m = _uxImRunModel(st);
       if (!m.running && pill.hidden) return;        // a finished run never brings the pill back
-      const tone = m.running ? "run" : (m.state === "done" && !m.tally.failed) ? "ok" : m.state === "stopped" ? "warn" : "err";
+      const tone = m.running ? "run" : (m.state === "done" && !m.tally.failed && !m.tally.unknown) ? "ok" : m.state === "stopped" ? "warn" : "err";
       pill.className = "imp-pill imp-pill-" + tone;
       pill.hidden = false;
       const pctTxt = m.pct == null ? "—" : _uxImPctText(m.pct, tf);
@@ -3318,6 +3329,7 @@
       if (m.current) lines.push(ooLabelText(t("Now"), String(m.current.label || m.current.kind || "")));
       if (m.running && m.phase) lines.push(_uxVolPhase(m.phase, "restore", t) + (m.phaseFrac != null ? " · " + _uxImPctText(Math.floor(m.phaseFrac * 100), tf) : ""));
       if (m.tally.failed) lines.push(ooLabelText(t("Failed"), fmtNum(m.tally.failed, 0)));
+      if (m.tally.unknown) lines.push(ooLabelText(t("Unknown"), fmtNum(m.tally.unknown, 0)));
       lines.push(_uxImPctHover(t));
       lines.push(t("Click to open the import."));
       // One sentence after another: the shared hover bubble shows a title as flowing text.
