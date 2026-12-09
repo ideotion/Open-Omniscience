@@ -29,8 +29,13 @@ WHAT SURVIVES. A token (a run of Unicode word characters, joined by ``-`` or ``.
   (``oo-dump-{key}``, see ``secret_scrub.scrubbed_name``) keeps only its fixed prefix: ``oo-dump-<x>``;
 * row 835: ANY name the source gives a thread it starts (:func:`build_started_names`: ``import-queue``, ``reindex-job``, a
   pool's ``oo-collect_0``, a built one as its prefix, ``bgjob-<x>``), but ONLY where the app writes a thread name: the quoted
-  value right after ``holder=`` (the write gate's refusal). Anywhere else such a name is judged like any other token (these
-  names are ordinary words, ``folder-backup``, and a quoted value is a user's until shown otherwise).
+  value right after ``holder=`` (the write gate's refusal). Anywhere else a name this rule adds is judged like any other
+  token (these names are ordinary words, ``folder-backup``, and a quoted value is a user's until shown otherwise); the
+  ``oo-`` names of the rule above stay kept wherever they stand, as before.
+
+POSITIONS (row 835). Every span (a quote, a fixed phrase, the end of a secret-ish word) is computed on the text it is applied
+to, never on a lowered or otherwise rewritten copy whose length may differ (:func:`_lowered`). The text is cleaned and
+normalised ONCE, first, and everything after reads that one text.
 
 WHAT IS MASKED WHOLE. Anything inside quotes (a lone thread name excepted, which is how a write gate names its holder); any chunk
 that holds ``/``, ``\\``, ``@`` or ``://`` (a path, an address, a URL), unless the chunk is a vocabulary word (``I/O``) or only
@@ -404,12 +409,11 @@ def _holder_name(inner: str, started: StartedNames, deny: frozenset[str] = froze
     return kept
 
 
-def build_thread_names(root: Path | None = None, started: StartedNames | None = None) -> tuple[frozenset[str], tuple[str, ...]]:
+def build_thread_names(root: Path | None = None) -> tuple[frozenset[str], tuple[str, ...]]:
     """The app's thread names, from the WHOLE source tree: every fixed ``"oo-..."`` literal, and the fixed prefix of every
-    f-string ``f"oo-...-{"`` (``oo-dump-{entry.key}``: its suffix comes from a request, so only ``oo-dump-`` is the app's),
-    plus the ``oo-`` names and prefixes of the started threads (``started``, row 835: ``oo-llmbatch_{n}``)."""
+    f-string ``f"oo-...-{"`` (``oo-dump-{entry.key}``: its suffix comes from a request, so only ``oo-dump-`` is the app's).
+    These are kept wherever they stand; what :func:`build_started_names` adds (row 835) is kept in the holder slot only."""
     base = root or _src_root()
-    st = started if started is not None else build_started_names(base)
     whole: set[str] = set()
     prefixes: set[str] = set()
     for f in sorted(base.rglob("*.py")):
@@ -421,17 +425,14 @@ def build_thread_names(root: Path | None = None, started: StartedNames | None = 
             continue
         whole.update(_THREAD_WHOLE.findall(text))
         prefixes.update(_THREAD_PREFIX.findall(text))
-    whole.update(n for n in st[0] if n.startswith("oo-"))
-    prefixes.update(p for p in st[1] if p.startswith("oo-"))
     return frozenset(whole), tuple(sorted((p for p in prefixes if len(p) > 3), key=len, reverse=True))
 
 
 def thread_names() -> tuple[frozenset[str], tuple[str, ...]]:
     global _THREADS
-    started = started_names()
     with _LOCK:
         if _THREADS is None:
-            _THREADS = build_thread_names(started=started)
+            _THREADS = build_thread_names()
         return _THREADS
 
 
@@ -545,10 +546,23 @@ def _quote_spans(s: str) -> list[tuple[int, int]]:
     return spans
 
 
+def _lowered(s: str) -> str:
+    """``s`` lower-cased with its LENGTH KEPT, so a position found in the result is the same position in ``s``. THE RULE (row
+    835): a span is computed on the text it is applied to. ``str.lower()`` can lengthen a text (one capital of some scripts
+    lowers to two characters), and a span found in the longer copy then sits further right in the original than the words it
+    was meant for. A character whose lower case is not one character is left as it is: it then matches no phrase and no
+    marker, and is judged (and masked) as part of its own token."""
+    low = s.lower()
+    if len(low) == len(s):  # no character lowers to fewer than one, so equal lengths mean one for one
+        return low
+    return "".join(c if len(c.lower()) != 1 else c.lower() for c in s)
+
+
 def _phrase_spans(s: str, deny: frozenset[str] = frozenset()) -> list[tuple[int, int]]:
     """Where the fixed phrases are, at word boundaries, case-insensitive; the longest first wins an overlap. Row 835: a phrase
-    one of whose words is a deny word is not looked for (its words are then judged one by one, the deny-list included)."""
-    low = s.lower()
+    one of whose words is a deny word is not looked for (its words are then judged one by one, the deny-list included).
+    The positions are positions in ``s`` (:func:`_lowered`)."""
+    low = _lowered(s)
     taken: list[tuple[int, int]] = []
     for phrase in sorted(FIXED_PHRASES, key=len, reverse=True):
         p = phrase.lower()
@@ -571,6 +585,7 @@ def _secret_start(s: str, sql: bool, deny: frozenset[str] = frozenset()) -> int 
     if sql:
         return None
     phrases = _phrase_spans(s, deny)
+    low_s = _lowered(s)  # the same length as ``s``: a position found in it is a position in ``s``
     for m in _WORD_CHARS.finditer(s):
         if any(a <= m.start() < b for a, b in phrases):
             continue
@@ -580,9 +595,9 @@ def _secret_start(s: str, sql: bool, deny: frozenset[str] = frozenset()) -> int 
         hit = False
         if low in _SECRET_WORDS:
             hit = True
-        elif low == "pass" and s[word_end:word_end + 8].lower().lstrip().startswith("phrase"):
+        elif low == "pass" and low_s[word_end:word_end + 8].lstrip().startswith("phrase"):
             hit = True
-            word_end = s.lower().find("phrase", word_end) + len("phrase")
+            word_end = low_s.find("phrase", word_end) + len("phrase")
         elif low == "value" and s[word_end:].lstrip()[:1] in ("=", ":"):
             hit = True
         if not hit:

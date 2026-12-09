@@ -218,3 +218,93 @@ def test_the_archive_member_carries_no_label_that_is_a_thread_name_or_a_phrase(j
     assert msg == "the <x> backup failed (<x>): " + GATE.format(other)
     assert next(m for m in ms if m["ev"] == "settled_after_end")["reason"] == "the <x> group was refused"
     assert label.encode() not in bundle._member_bytes(got).replace(other.encode(), b"")
+
+
+# ------------------------------------------------------------------------------------------------- positions (privacy read)
+# THE RULE: a span (a fixed phrase, the end of a secret-ish word) is computed on the text it is applied to. Lower-casing can
+# lengthen a text, so a position found in a lowered copy is not that position in the original. The words below are
+# placeholders that are in no vocabulary.
+LONGER_WHEN_LOWERED = "İ"
+PRIVATE_WORDS = ("janedoe", "Quuxberg", "fnordsen", "WIBBLETHORPE", "zzyzxville")
+
+
+def _pieces(word: str) -> set[str]:
+    w = word.lower()
+    return {w[i:i + 4] for i in range(len(w) - 3)}
+
+
+def _assert_nothing_private(text: str, got: str) -> None:
+    low = got.lower()
+    for word in PRIVATE_WORDS:
+        for piece in _pieces(word):
+            assert piece not in low, (text, got, piece)
+
+
+def test_the_placeholders_are_in_no_phrase_and_the_character_does_lengthen():
+    assert len(LONGER_WHEN_LOWERED.lower()) > 1
+    phrases = " ".join(vocab_mask.FIXED_PHRASES).lower()
+    assert not any(piece in phrases for w in PRIVATE_WORDS for piece in _pieces(w))
+    assert all(w.lower() not in vocab_mask.vocabulary() for w in PRIVATE_WORDS)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        LONGER_WHEN_LOWERED * 20 + " database is locked Quuxberg janedoe",
+        LONGER_WHEN_LOWERED * 6 + " timed out janedoe",
+        f"janedoe {LONGER_WHEN_LOWERED * 9} No such file or directory /srv/fnordsen/zzyzxville.db",
+        # mixed scripts: Greek with a final sigma, Cyrillic, a sharp s, fullwidth letters, beside the lengthening capital
+        f"ΟΔΟΣ {LONGER_WHEN_LOWERED * 5} Привет Straße ＷＩＢＢＬＥ database is locked WIBBLETHORPE Quuxberg",
+        f"{LONGER_WHEN_LOWERED * 12} pass phrase fnordsen then janedoe",
+        f"{LONGER_WHEN_LOWERED * 8} Traceback (most recent call last) zzyzxville",
+    ],
+)
+def test_a_phrase_after_a_character_that_lengthens_when_lowered_keeps_only_itself(text):
+    for deny in (frozenset(), private_words("Quuxberg archive")):
+        _assert_nothing_private(text, masked(text, deny=deny))
+    assert "<x>" in masked(text)
+
+
+def test_a_phrase_is_still_kept_where_it_stands_beside_such_a_character():
+    assert masked(f"{LONGER_WHEN_LOWERED * 7} database is locked janedoe") == "<x> database is locked <x>"
+    assert vocab_mask._lowered("AB" + LONGER_WHEN_LOWERED + "C") == "ab" + LONGER_WHEN_LOWERED + "c"
+
+
+def test_seeded_random_texts_of_private_words_phrases_and_lengthening_characters_keep_no_private_piece():
+    import random
+
+    rng = random.Random(835)
+    fillers = (LONGER_WHEN_LOWERED, LONGER_WHEN_LOWERED * 3, "ẞ", "Σ", "ﬁ", "㏏", "½", "'", '"', " ", "  ", ": ", "-", "/")
+    parts = (*PRIVATE_WORDS, *vocab_mask.FIXED_PHRASES, "pass phrase", "holder='import-queue'", "write gate busy after 30.0s")
+    deny = private_words(*PRIVATE_WORDS[:2])
+    for _ in range(400):
+        text = "".join(
+            rng.choice(fillers) * rng.randint(0, 4) + " " * rng.randint(0, 1) + rng.choice(parts) + " " * rng.randint(0, 1)
+            for _ in range(rng.randint(2, 9))
+        )
+        _assert_nothing_private(text, masked(text))
+        _assert_nothing_private(text, masked(text, deny=deny))
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["thread oo-llmbatch_2 held", "backup 'oo-llmbatch_2' failed", "the oo-collect_0 of it"],
+)
+def test_a_name_this_row_adds_is_kept_nowhere_but_the_holder_slot(text):
+    assert "llmbatch" not in masked(text) and "collect_0" not in masked(text)
+    assert masked(GATE.format("oo-llmbatch_2")) == GATE.format("oo-llmbatch_<x>")
+
+
+def test_the_archive_member_keeps_no_piece_of_a_label_that_lengthens_when_lowered(journals):
+    label = f"{LONGER_WHEN_LOWERED * 6} zzyzxville"
+    rl = runlog.begin("import", label="fnordsen", dest="/srv/backups")
+    assert rl is not None
+    rid = rl.run_id
+    runlog.milestone("error", cls="MergeError", msg=f"{label[:6]} database is locked {label[7:]} Quuxberg")
+    runlog.end("error")
+    got = json.loads(bundle._member_bytes(bundle._run_journal_member()))
+    msg = next(m for m in got["raw"][rid]["milestones"] if m["ev"] == "error")["msg"]
+    assert msg == "<x> database is locked <x>"
+    data = bundle._member_bytes(got).decode("utf-8").lower()
+    # The member's own notes are English prose, so pieces of five letters are looked for here.
+    assert not any(w[i:i + 5] in data for w in ("zzyzxville", "quuxberg") for i in range(len(w) - 4))
