@@ -26,8 +26,14 @@ WHO CAN HOLD WHAT THE SWAP WAITS FOR, AND WHY EACH ENDS (the deadlock read; the 
   for the import while it holds a lease (pinned below by an AST walk over ``src``).
 * two imports cannot wait on each other: one restore at a time per data folder, across processes (``restore_claim``, R907), and a
   restore holds no lease and no gate while it waits.
-* a holder that never ends (a hung job, a reader pinned for ever): the dialog names it (``swap_wait``'s holder, a thread or lease
-  name), the run journal has a numeric line every ten minutes, and Stop ends the wait; the unnamed cases keep the six hours.
+* a holder that never ends (a hung job, a reader pinned for ever): the dialog names it (``swap_wait``'s holder, when it is a lease name
+  the code gives or an ``oo-`` thread; any other name in the run journal only), the run journal has a numeric line every ten minutes,
+  and Stop ends the wait; the unnamed cases keep the six hours.
+* second read (2026-12-09): time spent on a named wait never shortens the bound of what names no holder (it is counted again from the
+  end of that wait, and a fold already running is let finish); and the hold of settings writes after the waits waits, outside the
+  hold, for a named gate holder a settings save is queued behind, instead of refusing after 60 s. The two later exits of the swap
+  name no gate or lease holder: the window (60 s) waits for connection opens and another swap of the library, the file handles
+  (300 s) for a Windows sharing violation; both keep their bounds.
 """
 
 from __future__ import annotations
@@ -35,6 +41,7 @@ from __future__ import annotations
 import ast
 import json
 import os
+import shutil
 import subprocess
 import sys
 import threading
@@ -280,11 +287,77 @@ def test_the_lease_barrier_waits_past_six_hours_for_a_named_lease(monkeypatch, c
 
 
 def test_a_stop_in_the_lease_barrier_raises_as_a_stop_at_once(monkeypatch, clock):
+    """The press lands in the middle of a 5 s slice (1.3 s past a slice boundary), so a barrier that does not hand the Stop to its wait
+    (``should_stop``) only sees it at the slice's end, 3.7 s late, and fails here; one that does not call the abort point after the
+    slice that saw it waits again and fails in the fake."""
     leases = _Leases(clock, ["row833-batch"], free_at=1000 * _HOURS)
-    stop_at = clock() + 7 * _HOURS
+    stop_at = clock() + 7 * _HOURS + 1.3
     with pytest.raises(merge.RestoreAborted):
         _barrier(monkeypatch, clock, leases, float("inf"), clock() + 6 * _HOURS, stop_at=stop_at)
-    assert clock() <= stop_at + 0.25 + 1e-9
+    assert stop_at <= clock() <= stop_at + 0.25 + 1e-9, "seen within one poll of the press, not at the end of the slice"
+    assert leases.calls_after_stop >= 1, "the wait itself saw the Stop"
+
+
+class _LeasesInTurn(_Leases):
+    """A named lease until ``named_until``, then one nobody can judge until ``free_at``."""
+
+    def __init__(self, clock: _Clock, named_until: float, free_at: float) -> None:
+        super().__init__(clock, ["row833-batch"], free_at)
+        self.named_until = named_until
+
+    def held(self) -> list[str]:
+        at = self.clock() - self.t0
+        return [] if at >= self.free_at else ["row833-batch"] if at < self.named_until else ["row833-foreign"]
+
+
+def test_after_a_named_lease_held_for_hours_what_names_no_holder_gets_its_bound_again(monkeypatch, clock):
+    """Row 833, second read (A): after nine hours on a named lease, a lease nobody can judge met next has the ordinary bound counted
+    from the end of that wait. The bound computed before it (six hours from the start, long past) refused it at once."""
+    monkeypatch.setattr(cl, "unjudgeable_leases", lambda: ["row833-foreign"])
+    leases = _LeasesInTurn(clock, named_until=9 * _HOURS, free_at=10 * _HOURS)
+    monkeypatch.setattr(cl, "active_leases", leases.held)
+    monkeypatch.setattr(cl, "wait_for_quiescence", leases.wait)
+    named: list[float] = []
+    out = merge._wait_for_leases_at_swap(
+        clock(), float("inf"), clock() + 6 * _HOURS, short=False, stop_or_say=lambda: False, abort_point=lambda: None,
+        say=lambda names: None, renew_s=6 * _HOURS, on_named=lambda: named.append(clock()),
+    )
+    assert out == [] and clock() - leases.t0 >= 10 * _HOURS, out
+    assert named and named[-1] - leases.t0 >= 9 * _HOURS - merge._SWAP_LEASE_SLICE_S, "the end of the named wait was reported"
+    leases2 = _LeasesInTurn(clock, named_until=9 * _HOURS, free_at=1000 * _HOURS)
+    monkeypatch.setattr(cl, "active_leases", leases2.held)
+    monkeypatch.setattr(cl, "wait_for_quiescence", leases2.wait)
+    out = merge._wait_for_leases_at_swap(
+        clock(), float("inf"), clock() + 6 * _HOURS, short=False, stop_or_say=lambda: False, abort_point=lambda: None,
+        say=lambda names: None, renew_s=6 * _HOURS,
+    )
+    assert out == ["row833-foreign"] and clock() - leases2.t0 <= 15 * _HOURS + merge._SWAP_LEASE_SLICE_S, "still bounded"
+
+
+def test_a_fold_slower_than_the_bound_left_after_a_long_wait_is_let_finish(monkeypatch, clock):
+    """Row 833, second read (A, probe P1): nobody holds the gate, the try takes 90 s and the bound left is 60 s. ``until_stop``: the
+    try is let finish (it names no holder, and the bound may be all that was left after hours on one). Without it: refused as before."""
+    import src.scheduler.hygiene as hygiene
+
+    def checkpoint(force=False):
+        clock.sleep(90.0)  # the fold takes 90 simulated seconds
+        time.sleep(0.6)  # and the wait sees the bound pass while it runs
+        return dict(_FOLDED)
+
+    monkeypatch.setattr(hygiene, "checkpoint_wal", checkpoint)
+    why: list[str] = []
+    assert merge._checkpoint_before_swap(60.0, why=why, until_stop=True, should_stop=lambda: False) is True, why
+    assert merge._checkpoint_before_swap(60.0, why=why, until_stop=False, should_stop=lambda: False) is False
+    assert why == [merge._CKPT_TIMED_OUT]
+
+
+def test_after_a_gate_holder_lets_go_a_pinned_log_gets_the_fresh_budget_the_swap_passes(monkeypatch, clock):
+    """``fresh_s``: the swap passes the bounded patience, so a log pinned for an hour after a release of twelve is waited out."""
+    _answers_in_order(monkeypatch, clock, [(12 * _HOURS, _GATE_BUSY, None), (13 * _HOURS, _PINNED, None)])
+    why: list[str] = []
+    assert merge._checkpoint_before_swap(
+        6 * _HOURS, why=why, until_stop=True, should_stop=lambda: False, fresh_s=6 * _HOURS
+    ) is True, why
 
 
 def test_a_lease_nobody_can_judge_is_refused_at_the_bound_in_the_barrier(monkeypatch, clock):
@@ -487,31 +560,240 @@ def test_the_status_names_what_the_swap_waits_for_and_a_new_wait_forgets_it(wait
     assert swap_wait.wait_state() == {"since": 4900.0}, "no name before one is known"
     swap_wait.beat(4900.0, "wiki-lane-drain")
     swap_wait.beat(4900.0)
-    assert swap_wait.wait_state() == {"since": 4900.0, "holder": "wiki-lane-drain"}, "a beat without a name keeps it"
+    assert swap_wait.wait_state() == {"since": 4900.0, "holder_labels": ["Wikipedia live stream"]}, "a beat without a name keeps it"
     wait_clocks["mono"] += swap_wait.STALE_S + 1
     swap_wait.beat(4999.0)
     assert swap_wait.wait_state() == {"since": 4999.0}, "an old wait's name is not the new wait's"
 
 
-def test_the_queue_status_serves_the_holder(tmp_path):
+def test_the_queue_status_serves_job_labels_and_never_a_raw_name(tmp_path):
+    """Row 833 (wording approved 2026-12-09): the dialog gets job labels the app already shows (locale keys); a holder with no
+    label gets nothing beyond the approved sentence, and its raw name is nowhere in the payload (the run journal keeps it)."""
     from tests.test_restore_collector_exit import _running_queue
 
     swap_wait.clear()
     q = _running_queue(tmp_path)
     try:
-        swap_wait.beat(time.time() - 5.0, "row833-long-writer")
-        got = q.status()["swap_wait"]
-        assert got is not None and got["holder"] == "row833-long-writer", got
+        for holder, labels in (
+            ("oo-wiki-drain", ["Wikipedia live stream"]),
+            ("wiki-lane-drain", ["Wikipedia live stream"]),
+            ("reindex", ["Re-indexing the corpus"]),
+            ("keyword-fold, reindex", ["Folding keyword forms into their base form", "Re-indexing the corpus"]),
+        ):
+            swap_wait.clear()
+            swap_wait.beat(time.time() - 5.0, holder)
+            got = q.status()["swap_wait"]
+            assert got is not None and got.get("holder_labels") == labels, (holder, got)
+        for raw in ("row833-long-writer", "oo-row833-long-writer", "screening", "reindex, row833-foreign"):
+            swap_wait.clear()
+            swap_wait.beat(time.time() - 5.0, raw)
+            got = q.status()["swap_wait"]
+            assert got is not None and "holder_labels" not in got and "holder" not in got, (raw, got)
+            assert "row833" not in json.dumps(got) and "screening" not in json.dumps(got), got
     finally:
         swap_wait.clear()
 
 
-def test_the_dialog_shows_the_holder_beside_the_approved_sentence_and_adds_no_sentence():
+def test_every_holder_label_is_a_job_label_keyed_in_all_twelve_locales_and_shown_elsewhere():
+    """No new label: each is a locale key in the twelve files AND a string the app already shows somewhere other than this map."""
+    shown_elsewhere = "".join(
+        p.read_text(encoding="utf-8")
+        for p in [*(_REPO / "src" / "static").glob("*.js"), _REPO / "src" / "static" / "index.html", *(_REPO / "src" / "api").glob("*.py"),
+                  _REPO / "src" / "analytics" / "bulk_build.py"]
+    )
+    for lang in ("ar", "bn", "de", "en", "es", "fr", "hi", "id", "ja", "pt", "ru", "zh"):
+        data = json.loads((_REPO / "src" / "static" / "locales" / f"{lang}.json").read_text(encoding="utf-8"))
+        for name, label in swap_wait.HOLDER_LABELS.items():
+            assert label in data and data[label], f"{lang}: no translation for {label!r} ({name})"
+        value = data["It is waiting for: {holder}."]
+        assert value.count("{holder}") == 1, f"{lang}: the placeholder is not intact"
+    for label in set(swap_wait.HOLDER_LABELS.values()):
+        assert f'"{label}"' in shown_elsewhere, f"{label!r} is not a label the app already shows"
+    assert set(swap_wait.HOLDER_LABELS) - set(swap_wait.FIXED_LEASES) <= {"oo-wiki-drain", "oo-wiki-stream"}
+
+
+def test_the_fixed_lease_names_are_the_ones_src_gives():
+    """Every ``corpus_lease(...)`` in src is a literal or one of three named constants, and the list is exactly their names."""
+    import re
+
+    from src.analytics.bulk_build import HEAL_JOB_KIND
+    from src.scheduler.offline_maintenance import _LEASE
+    from src.wiki.runner import CORPUS_LEASE
+
+    constants = {"CORPUS_LEASE": CORPUS_LEASE, "HEAL_JOB_KIND": HEAL_JOB_KIND, "_LEASE": _LEASE}
+    names: set[str] = set()
+    for path in (_REPO / "src").rglob("*.py"):
+        for arg in re.findall(r"\bcorpus_lease\(\s*([^)]*?)\s*\)", path.read_text(encoding="utf-8")):
+            if arg.startswith('"'):
+                names.add(arg.strip('"'))
+            elif arg in constants:
+                names.add(constants[arg])
+            else:
+                assert path.name == "corpus_lease.py" and arg == "name: str", (path, arg)
+    assert names == set(swap_wait.FIXED_LEASES), sorted(names ^ set(swap_wait.FIXED_LEASES))
+
+
+_RENDER = r"""
+const fs = require("fs");
+const js = fs.readFileSync(process.argv[2], "utf8");
+const map = JSON.parse(fs.readFileSync(process.argv[3], "utf8"));
+const start = js.indexOf("const swapWait = running ? st.swap_wait : null;");
+const end = js.indexOf("const bodyHtml", start);
+const body = js.slice(start, end) + "\nreturn swapWaitLine;";
+const t = (s) => (map[s] != null ? map[s] : s);
+const tf = (s, vars) => t(s).replace(/\{(\w+)\}/g, (m, k) => (vars && vars[k] != null ? String(vars[k]) : m));
+const esc = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;");
+const _uxImDur = (s) => `${s}s`;
+const render = new Function("running", "st", "t", "tf", "esc", "_uxImDur", body);
+for (const sw of JSON.parse(process.argv[4])) console.log(render(true, { swap_wait: sw }, t, tf, esc, _uxImDur));
+"""
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="node is not installed")
+@pytest.mark.parametrize("lang", ["en", "fr"])
+def test_the_dialog_says_what_it_waits_for_with_the_mapped_label_and_nothing_for_an_unmapped_holder(tmp_path, lang):
+    """The dialog's own line, run in node with the locale file: the approved sentence, then "It is waiting for: {holder}." with the
+    translated label for the Wikipedia drain and the re-index; for a holder with no label, the approved sentence alone."""
+    locale = json.loads((_REPO / "src" / "static" / "locales" / f"{lang}.json").read_text(encoding="utf-8"))
+    script = tmp_path / "render.js"
+    script.write_text(_RENDER, encoding="utf-8")
+    waits = [
+        {"elapsed_s": 5, "holder_labels": ["Wikipedia live stream"]},
+        {"elapsed_s": 5, "holder_labels": ["Re-indexing the corpus"]},
+        {"elapsed_s": 5},
+    ]
+    (tmp_path / "map.json").write_text(json.dumps(locale), encoding="utf-8")
+    out = subprocess.run(
+        ["node", str(script), str(_REPO / "src" / "static" / "app-backup.js"), str(tmp_path / "map.json"), json.dumps(waits)],
+        capture_output=True, text=True, timeout=60,
+    )
+    assert out.returncode == 0, out.stderr
+    wiki, reindex, alone = out.stdout.strip().splitlines()
+    approved = locale["Waiting for another job to finish writing before the import is put in place. You can stop the import at any time."]
+    frame = locale["It is waiting for: {holder}."]
+    for line, label in ((wiki, "Wikipedia live stream"), (reindex, "Re-indexing the corpus")):
+        assert approved in line and frame.replace("{holder}", locale[label]) in line, line
+    assert approved in alone and frame.split("{holder}")[0] not in alone, alone
+
+
+def test_the_dialog_adds_only_the_approved_holder_sentence():
     js = (_REPO / "src" / "static" / "app-backup.js").read_text(encoding="utf-8")
     line = js.index('t("Waiting for another job to finish writing before the import is put in place. You can stop the import at any time.")')
-    tail = js[line : line + 600]
-    assert "swapWait.holder ? ` · <bdi>${esc(String(swapWait.holder))}</bdi>`" in tail
-    assert tail.count('t("') == 1, "no new translated sentence"
+    tail = js[line : line + 900]
+    assert tail.count('t("') == 1 and tail.count('tf("It is waiting for: {holder}."') == 1, "only the approved sentence is added"
+    assert "swapWait.holder_labels.map((l) => t(String(l)))" in tail and "swapWait.holder)" not in tail
+
+
+# --------------------------------------------------------------------------- #
+#  3b. the settings hold after the waits (second read, B; probe P5)
+# --------------------------------------------------------------------------- #
+def _settings_save_queued_behind(holder_name: str, hold_s: float):
+    """A thread named ``holder_name`` holds the real gate for ``hold_s``; a settings save is queued on the gate behind it."""
+    from src.config import kv_store
+
+    taken, release, saved = threading.Event(), threading.Event(), threading.Event()
+
+    def holder() -> None:
+        with write_lock():
+            taken.set()
+            release.wait(hold_s)
+
+    def save() -> None:
+        try:
+            kv_store.kv_set_json("row833.settings-hold", {"saved": True})
+        finally:
+            saved.set()
+
+    h = threading.Thread(target=holder, name=holder_name, daemon=True)
+    h.start()
+    assert taken.wait(5)
+    threading.Thread(target=save, name="row833-save", daemon=True).start()
+    time.sleep(0.3)  # the save is in flight, queued on the gate
+    return h, release, saved
+
+
+def _carry_without_files(monkeypatch) -> list[str]:
+    done: list[str] = []
+    monkeypatch.setattr(merge, "_carry_live_settings", lambda working: done.append("carry") or {})
+    monkeypatch.setattr(merge, "swap_in_corpus", lambda working, target: done.append("swap"))
+    monkeypatch.setattr(merge, "_SWAP_SETTINGS_HOLD_S", 0.3)
+    return done
+
+
+def test_a_long_swap_waits_for_a_named_gate_holder_a_settings_save_is_queued_behind(monkeypatch, tmp_path):
+    """THE EXIT AFTER THE WAITS: the hold of settings writes could not start within its 60 s (here 0.3 s) because the save in flight
+    waited for the gate a named thread held, and the restore was refused with the merged work discarded. A long swap now waits for
+    that thread (outside the hold, so the save lands meanwhile) and swaps; a short one is refused as before."""
+    done = _carry_without_files(monkeypatch)
+    said: list[str | None] = []
+    h, release, saved = _settings_save_queued_behind("oo-row833-holder", 30.0)
+    threading.Timer(1.5, release.set).start()
+    t0 = time.monotonic()
+    try:
+        merge._carry_and_swap(
+            tmp_path / "w.db", tmp_path / "live.db", {}, stop_point=lambda: None,
+            on_busy=lambda: said.append(merge._gate_held_by_another()),
+        )
+    finally:
+        release.set()
+        h.join(_GUARD_S)
+    assert done == ["carry", "swap"] and saved.is_set()
+    assert time.monotonic() - t0 >= 1.0 and "oo-row833-holder" in said, "anti-vacuity: it waited for the named holder"
+
+
+def test_without_a_stop_point_the_settings_hold_is_refused_as_before(monkeypatch, tmp_path):
+    done = _carry_without_files(monkeypatch)
+    h, release, saved = _settings_save_queued_behind("oo-row833-holder", 30.0)
+    try:
+        with pytest.raises(merge.RestoreRefused, match="a setting was still being saved"):
+            merge._carry_and_swap(tmp_path / "w.db", tmp_path / "live.db", {})
+    finally:
+        release.set()
+        h.join(_GUARD_S)
+        saved.wait(_GUARD_S)
+    assert done == []
+
+
+def test_a_stop_while_the_settings_hold_waits_for_a_holder_is_a_stop(monkeypatch, tmp_path):
+    done = _carry_without_files(monkeypatch)
+    h, release, saved = _settings_save_queued_behind("oo-row833-holder", 30.0)
+    t0 = time.monotonic()
+
+    def stop_point() -> None:
+        if time.monotonic() - t0 > 1.0:
+            raise merge.RestoreAborted("stopped before 'swap' — nothing was written to your corpus")
+
+    try:
+        with pytest.raises(merge.RestoreAborted):
+            merge._carry_and_swap(tmp_path / "w.db", tmp_path / "live.db", {}, stop_point=stop_point)
+        assert time.monotonic() - t0 < 3.0
+    finally:
+        release.set()
+        h.join(_GUARD_S)
+        saved.wait(_GUARD_S)
+    assert done == []
+
+
+def test_the_settings_hold_never_waits_on_this_thread(monkeypatch, tmp_path):
+    """The own-thread guard: with the gate held by the swap's own thread nothing names a holder, so it is refused at the bound."""
+    from src.config import kv_store
+
+    done = _carry_without_files(monkeypatch)
+
+    class _Busy:
+        def __init__(self, *a, **k) -> None:
+            pass
+
+        def __enter__(self):
+            raise kv_store.KvWriteBusy("a settings save was still in flight")
+
+        def __exit__(self, *exc) -> bool:
+            return False
+
+    monkeypatch.setattr(kv_store, "hold_writes", _Busy)
+    with write_lock(), pytest.raises(merge.RestoreRefused, match="a setting was still being saved"):
+        merge._carry_and_swap(tmp_path / "w.db", tmp_path / "live.db", {}, stop_point=lambda: None)
+    assert done == []
 
 
 def test_the_patience_defaults_to_until_stop_and_the_six_hours_bound_what_names_no_holder(monkeypatch):
@@ -569,9 +851,20 @@ def stop_later():
 
 def on_stage(name):
     if name == "swap":
-        threading.Thread(target=holder, name="row833-long-writer", daemon=True).start()
+        threading.Thread(target=holder, name="oo-row833-long-writer", daemon=True).start()
         held.wait(10)
         T0.append(real())
+        if mode == "lease-pinned":
+            # a reader keeps the log pinned for two simulated hours after the lease is let go: what names no holder
+            import src.scheduler.hygiene as H
+            real_ckpt, first = H.checkpoint_wal, []
+            def ckpt(force=False):
+                if not first:
+                    first.append(M._swap_clock())
+                if M._swap_clock() - first[0] < 7200.0:
+                    return {"busy": 1, "log_frames": 9, "checkpointed_frames": 2}
+                return real_ckpt(force=force)
+            H.checkpoint_wal = ckpt
         threading.Thread(target=sample, daemon=True).start()
         if mode.endswith("-stop"):
             threading.Thread(target=stop_later, daemon=True).start()
@@ -589,10 +882,11 @@ except M.RestoreAborted as exc:
 ended = real()
 with session_scope() as s:
     imported = s.query(Article).filter(Article.canonical_url == "https://wire.example/B").count()
-holders = sorted({s.get("holder") for s in seen if s and s.get("holder")})
+holders = sorted({l for s in seen if s for l in (s.get("holder_labels") or [])})
+raw_in_status = any("row833" in json.dumps(s) for s in seen if s)
 print(json.dumps({"committed": report.get("committed"), "imported": imported, "refused": refused,
                   "journal": [j for j in journal if j["ev"].startswith("swap_wait")], "holders": holders,
-                  "shown": len([s for s in seen if s]), "stop_took_s": (ended - pressed[0]) if pressed else None}), flush=True)
+                  "shown": len([s for s in seen if s]), "raw_in_status": raw_in_status, "stop_took_s": (ended - pressed[0]) if pressed else None}), flush=True)
 '''
 
 
@@ -635,8 +929,20 @@ def test_the_swap_waits_past_the_old_six_hours_for_a_named_holder_and_lands_when
     assert end and end[0]["waited_s"] > 6 * _HOURS, f"anti-vacuity: the wait passed the old six hours: {out}"
     lines = [j for j in out["journal"] if j["ev"] == "swap_wait"]
     assert len(lines) >= 2 and all(isinstance(j["waited_s"], float | int) for j in lines), out
-    expected = "row833-batch" if mode == "lease" else "row833-long-writer"
-    assert expected in out["holders"] and any(j["holder"] == expected for j in lines), out
+    expected = "row833-batch" if mode == "lease" else "oo-row833-long-writer"
+    assert any(j["holder"] == expected for j in lines), out
+    # the dialog names a holder only by a job label the app already shows; these test holders have none, so their raw names stay
+    # in the run journal only and the status carries the approved sentence's wait alone
+    assert out["holders"] == [] and out["raw_in_status"] is False and out["shown"] > 0, out
+
+
+@_POSIX
+def test_after_twelve_hours_on_a_named_lease_a_pinned_log_gets_the_ordinary_bound_again(tmp_path):
+    """Second read (A), through ``run_restore``: twelve simulated hours on a lease, then a log pinned for two hours (nobody holds the
+    gate). The checkpoint got the 60 s left of a bound computed before the wait and the finished import was refused; it now gets the
+    ordinary bound counted from the end of the named wait, and lands."""
+    out = _scenario(tmp_path, "lease-pinned", 4.0, OO_SWAP_PATIENCE_S="")
+    assert out["refused"] is None and out["committed"] is True and out["imported"] == 1, out
 
 
 @_POSIX

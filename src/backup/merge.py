@@ -265,6 +265,7 @@ def _checkpoint_before_swap(
     should_stop: Callable[[], bool] | None = None,
     on_busy: Callable[[], None] | None = None,
     until_stop: bool = False,
+    fresh_s: float | None = None,
 ) -> bool:
     """Flush the live WAL into the database file. True only if the checkpoint COMPLETED and its answer shows every frame of the log in the
     file (:func:`_log_is_folded`): the swap unlinks the log, and a log that still holds frames would take the old library's last saves
@@ -278,7 +279,10 @@ def _checkpoint_before_swap(
     between tries it pauses one second, doubling up to ``_SWAP_RETRY_PAUSE_MAX_S``. A checkpoint that gave no answer, or one that is
     switched off, is refused at once as before: waiting changes neither. ``until_stop`` (row 833): while ANOTHER thread holds the gate
     (a try queued behind it, or the last answer was a busy gate) ``timeout_s`` does not end the wait; only a Stop does, or the holder
-    letting go. ``timeout_s`` still bounds what names no holder (a reader that keeps the log pinned, a pool with no connection free). ``should_stop`` ends the wait within a quarter second
+    letting go. ``timeout_s`` still bounds what names no holder (a reader that keeps the log pinned, a pool with no connection free),
+    counted again from the moment such a holder lets go (``fresh_s``, default ``_SWAP_CHECKPOINT_S``; the swap passes the bounded
+    patience), and in ``until_stop`` a try that is still running at the bound is let finish (it is bounded by the gate's own wait and
+    the fold; a Stop still ends the wait at once). ``should_stop`` ends the wait within a quarter second
     (``_CKPT_STOPPED``); the caller's abort point then reports the stop. When THIS thread holds the write gate, the checkpoint can never
     get it, so the wait is cut to the old ``_SWAP_CHECKPOINT_S`` rather than spent on itself.
 
@@ -356,7 +360,7 @@ def _checkpoint_before_swap(
     def _may_go_on(with_pause: bool) -> bool:
         """Is there time left for this try (``with_pause``: for the pause and the next try)? While another thread holds the gate in
         ``until_stop``, always. When that holder has just let go, the tries that follow get a FRESH ordinary budget from that
-        moment (``_SWAP_CHECKPOINT_S``) and the pause starts again from one second: the deadline was computed before an
+        moment (``fresh_s``) and the pause starts again from one second: the deadline was computed before an
         unbounded wait, and comparing it after the wait would refuse the first try that meets a pinned log or a busy pool
         right after the release, discarding the merged work this wait exists to keep (row 833, found under load)."""
         nonlocal deadline, pause, was_held
@@ -365,7 +369,7 @@ def _checkpoint_before_swap(
             return True
         if was_held:
             was_held = False
-            deadline = max(deadline, _swap_clock() + _SWAP_CHECKPOINT_S)
+            deadline = max(deadline, _swap_clock() + (_SWAP_CHECKPOINT_S if fresh_s is None else fresh_s))
             pause = 1.0
         return _swap_clock() + (pause if with_pause else 0.0) < deadline
 
@@ -399,7 +403,9 @@ def _checkpoint_before_swap(
         while not done.wait(min(0.25, max(0.0, deadline - _swap_clock())) or 0.25):
             if _stopped():
                 return _because(_CKPT_STOPPED)
-            if not _may_go_on(with_pause=False):
+            # row 833: in ``until_stop`` a try still running at the bound is let finish (it names no holder, and the bound may be
+            # what is left after hours spent on one); asked anyway, so a release seen here restarts the budget
+            if not _may_go_on(with_pause=False) and not until_stop:
                 return _because(_CKPT_TIMED_OUT)
         live = live_db_path()
         record = answer.get("record")
@@ -514,11 +520,15 @@ def _wait_for_leases_at_swap(
     stop_or_say: Callable[[], bool],
     abort_point: Callable[[], None],
     say: Callable[[str], None],
+    renew_s: float | None = None,
+    on_named: Callable[[], None] | None = None,
 ) -> list[str]:
     """The swap's lease barrier (row 819, row 833): wait in slices of ``_SWAP_LEASE_SLICE_S`` until no lease is held, the bound for
     WHAT is held (``_lease_wait_ends``) passes, or a Stop. ``stop_or_say`` is the barrier's ``should_stop`` (it also beats the
     dialog); ``abort_point`` is the restore's, called after every slice so a Stop raises as a stop at once; ``say`` gets the names
-    held. Returns the names still held (the caller refuses), or [] (go on)."""
+    held. Returns the names still held (the caller refuses), or [] (go on). After a slice spent on a named holder with no deadline,
+    ``on_named`` is called and the bound of what names no holder is ``renew_s`` from then at the least: time spent on a named wait
+    never shortens it (row 833)."""
     from src.database.corpus_lease import active_leases, wait_for_quiescence
 
     still_held = active_leases()
@@ -530,6 +540,11 @@ def _wait_for_leases_at_swap(
         barrier_s = max(0.0, min(_SWAP_LEASE_SLICE_S, lease_ends - _swap_clock()))
         still_held = wait_for_quiescence(barrier_s, should_stop=stop_or_say)
         abort_point()
+        if lease_ends == math.inf:
+            if renew_s is not None:
+                unnamed_ends = max(unnamed_ends, _swap_clock() + renew_s)
+            if on_named is not None:
+                on_named()
         lease_ends = _lease_wait_ends(still_held, began, named_ends, unnamed_ends, short=short)
     abort_point()
     return still_held
@@ -8913,7 +8928,35 @@ def _carry_live_settings(working: Path) -> dict:
         return {"carried": 0, "skipped": type(exc).__name__}
 
 
-def _carry_and_swap(working: Path, target: Path, report: dict) -> None:
+def _waited_for_a_named_gate_holder(
+    stop_point: Callable[[], None] | None = None, on_busy: Callable[[], None] | None = None
+) -> bool:
+    """After the hold of settings writes could not start (:class:`KvWriteBusy`): may it be tried again? Row 833: only in a long swap
+    (``stop_point`` given) and only while ANOTHER thread holds the write gate (the save in flight is queued behind it). Then this
+    waits, outside the hold so settings saves go on meanwhile, in quarter seconds until that thread lets go (``stop_point`` raises
+    at a Stop, ``on_busy`` says what it waits for) and answers True: the hold is tried again with its bound counted afresh. False
+    (refused as before) when nothing names a holder: the gate is free, or this thread or the swap's checkpoint holds it. Nothing
+    grows while it waits."""
+    if stop_point is None or _gate_held_by_another() is None:
+        return False
+    while True:  # the guard-clause form (src/utils/interrupts.py)
+        stop_point()
+        if _gate_held_by_another() is None:
+            break
+        if on_busy is not None:
+            on_busy()
+        _swap_sleep(0.25)
+    return True
+
+
+def _carry_and_swap(
+    working: Path,
+    target: Path,
+    report: dict,
+    *,
+    stop_point: Callable[[], None] | None = None,
+    on_busy: Callable[[], None] | None = None,
+) -> None:
     """The settings carry and the replace, under ONE hold of settings writes, then the settings cache emptied.
 
     A settings save (``kv_set_json``) holds neither the corpus lease nor a guard of the swap window, and reads its file through a raw
@@ -8933,7 +8976,9 @@ def _carry_and_swap(working: Path, target: Path, report: dict) -> None:
 
     WHERE THE HOLD STARTS. After :func:`_checkpoint_before_swap` returned (it holds nothing now, but a settings save is not what it
     waits for either way). A restore that cannot start the hold within ``_SWAP_SETTINGS_HOLD_S`` (a save is in flight, perhaps queued
-    behind a long writer for the gate) refuses and nothing was written to the corpus; ``0`` does not wait at all."""
+    behind a long writer for the gate) refuses and nothing was written to the corpus; ``0`` does not wait at all. Row 833: unless
+    ``stop_point`` is given and another thread holds the gate: then it waits for that thread until it lets go or a Stop
+    (:func:`_waited_for_a_named_gate_holder`)."""
     from src.config.kv_store import (
         KvHoldTaken,
         KvLockStuck,
@@ -8945,7 +8990,16 @@ def _carry_and_swap(working: Path, target: Path, report: dict) -> None:
 
     with ExitStack() as hold:
         try:
-            hold.enter_context(hold_writes(_SWAP_SETTINGS_HOLD_S))
+            held = False
+            while True:  # the guard-clause form (src/utils/interrupts.py)
+                if held:
+                    break
+                try:
+                    hold.enter_context(hold_writes(_SWAP_SETTINGS_HOLD_S))
+                    held = True
+                except KvWriteBusy:
+                    if not _waited_for_a_named_gate_holder(stop_point, on_busy):
+                        raise
         except KvWriteBusy:
             raise RestoreRefused(
                 f"a setting was still being saved after {_SWAP_SETTINGS_HOLD_S:.0f}s (your corpus is being written to) — nothing was "
@@ -12582,12 +12636,19 @@ def run_restore(
 
             swap_began_wall = time.time()
             waited_on: list[str | None] = [None]  # the lease names or the gate holder last seen
+            # Row 833: when a named holder was last waited for with no deadline. What names no holder (a pinned log, a busy pool, a
+            # slow fold, a settings save) gets the ordinary bounded patience counted from THEN, never what was left before that wait.
+            last_named: list[float | None] = [None]
             journal = _SwapWaitJournal(swap_began)
+
+            def _named_seen() -> None:
+                last_named[0] = _swap_clock()
 
             def _say_waiting() -> None:
                 gate_holder = _gate_held_by_another()
                 if gate_holder is not None:
                     waited_on[0] = gate_holder
+                    _named_seen()
                 swap_wait.beat(swap_began_wall, waited_on[0])
                 journal.tick(waited_on[0])
 
@@ -12609,9 +12670,12 @@ def run_restore(
                 still_held = _wait_for_leases_at_swap(
                     swap_began, named_ends, swap_ends, short=first_round and not long_swap,
                     stop_or_say=_stop_or_say_waiting, abort_point=lambda: _abort_point("swap"), say=_say_leases,
+                    renew_s=_bounded_patience_s() if named_ends == math.inf else None, on_named=_named_seen,
                 )
                 if still_held:
                     raise RestoreRefused(_barrier_refusal(still_held, _swap_clock() - swap_began))
+                if named_ends == math.inf and last_named[0] is not None:
+                    swap_ends = max(swap_ends, last_named[0] + _bounded_patience_s())
                 # Empty the live WAL BEFORE letting go of the engine. Two reasons, and
                 # the second is the data-safety one:
                 #   * a checkpointed WAL is usually removed by SQLite's own clean close,
@@ -12633,14 +12697,18 @@ def run_restore(
                 why: list[str] = []
                 ckpt_wait_s = max(_SWAP_CHECKPOINT_S if first_round or named_ends == math.inf else 1.0, swap_ends - _swap_clock())
                 until_stop = named_ends == math.inf
-                if not _checkpoint_before_swap(ckpt_wait_s, why=why, until_stop=until_stop, should_stop=should_stop, on_busy=_say_waiting):
+                fresh_s = _bounded_patience_s() if until_stop else None
+                if not _checkpoint_before_swap(ckpt_wait_s, why=why, until_stop=until_stop, fresh_s=fresh_s, should_stop=should_stop, on_busy=_say_waiting):
                     _abort_point("swap")
                     raise RestoreRefused(_swap_refusal(why[0] if why else _CKPT_BLOCKED, _swap_clock() - swap_began))
                 if not active_leases():
                     break  # folded, and no batch began while the checkpoint waited
                 first_round = False  # a batch began in the gap: wait it out and fold its log too
+                if named_ends == math.inf and last_named[0] is not None:
+                    swap_ends = max(swap_ends, last_named[0] + _bounded_patience_s())
             journal.done()
             swap_wait.clear()
+            swap_stop_point = (lambda: _abort_point("swap")) if named_ends == math.inf else None
             # A Stop pressed during the last try is honoured here, while the live corpus is still untouched (row 819).
             _abort_point("swap")
             target = live_db_path()
@@ -12657,7 +12725,8 @@ def run_restore(
                 # still reading the file this replaces never writes, latches or clears against the new one.
                 _supersede_unverified_activation()
             # The carry and the replace under one hold of settings writes, so a settings save in between waits for the new file.
-            _carry_and_swap(working, target, report)
+            # Row 833: a long swap waits there too while another thread holds the gate a settings save is queued behind.
+            _carry_and_swap(working, target, report, stop_point=swap_stop_point, on_busy=_say_waiting)
             init_db()
             if not _scoped:
                 _clear_unverified_activation()  # the corpus now in place passed the whole-file walk

@@ -2874,6 +2874,7 @@
   "It is signed with this install's evidence key. That proves this install made it, and the same key on every bundle you send links all of them to this install.": "وُقِّع بمفتاح الأدلة الخاص بهذا التثبيت. وهذا يثبت أن هذا التثبيت أنشأه، والمفتاح نفسه على كل حزمة ترسلها يربطها جميعًا بهذا التثبيت.",
   "It is the only guard that still fires when a whole same-language cohort is degrading, which is exactly when the cohort tail goes blind. A rare-catastrophe detector that never fires in a healthy corpus is doing its job.": "إنه الحارس الوحيد الذي يظل يُفعَّل حين تتدهور مجموعة مرجعية كاملة من اللغة نفسها، وهي بالضبط اللحظة التي يعمى فيها ذيل المجموعة. كاشف الكوارث النادرة الذي لا يُفعَّل أبدًا في متن سليم يؤدي عمله.",
   "It is the only safety copy of your corpus.": "إنها نسخة الأمان الوحيدة لمجموعتك.",
+  "It is waiting for: {holder}.": "إنه بانتظار: {holder}.",
   "It removes the articles and all their analysis (keywords, dates, places); the empty newsletter source stays so a clean re-import re-attaches.": "يزيل المقالات وكل تحليلها (الكلمات المفتاحية، التواريخ، الأماكن)؛ يبقى مصدر النشرة الفارغ كي تعيد إعادة الاستيراد النظيفة الارتباط به.",
   "It runs the frozen input set through the model task by task and is resumable, because it takes tens of minutes. A quick check is minutes, so the two are one button with a choice rather than two buttons.": "يمرّر مجموعة المدخلات المجمّدة عبر النموذج مهمةً بعد مهمة، ويمكن استئنافه لأنه يستغرق عشرات الدقائق. أما الفحص السريع فيستغرق دقائق، لذا فهما زرّ واحد مع خيار بدلًا من زرّين.",
   "It was deleted.": "حُذفت.",

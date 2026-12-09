@@ -2874,6 +2874,7 @@
   "It is signed with this install's evidence key. That proves this install made it, and the same key on every bundle you send links all of them to this install.": "它用此安装的证据密钥签名。这证明它由此安装生成，而您发送的每个包上都是同一把密钥，因此它们全都与此安装关联。",
   "It is the only guard that still fires when a whole same-language cohort is degrading, which is exactly when the cohort tail goes blind. A rare-catastrophe detector that never fires in a healthy corpus is doing its job.": "当同一语言的整个同类群都在退化时，它是唯一仍会触发的防护，而那正是同类群尾部失灵的时候。一个在健康语料库中从不触发的罕见灾难探测器，正是在履行职责。",
   "It is the only safety copy of your corpus.": "这是您语料库唯一的安全副本。",
+  "It is waiting for: {holder}.": "正在等待：{holder}。",
   "It removes the articles and all their analysis (keywords, dates, places); the empty newsletter source stays so a clean re-import re-attaches.": "它会移除文章及其全部分析（关键词、日期、地点）；空的简报来源会保留，以便干净的重新导入重新关联。",
   "It runs the frozen input set through the model task by task and is resumable, because it takes tens of minutes. A quick check is minutes, so the two are one button with a choice rather than two buttons.": "它将冻结的输入集逐个任务地交给模型处理,并且可以续跑,因为它需要几十分钟。快速检查只需几分钟,所以二者是一个带选项的按钮,而不是两个按钮。",
   "It was deleted.": "它已被删除。",

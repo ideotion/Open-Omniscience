@@ -220,7 +220,7 @@ def test_the_state_never_holds_corpus_bytes(folder):
 def test_the_wiring_marks_activation_before_the_swap_and_settles_before_the_run_writes():
     src = (_ROOT / "src/backup/merge.py").read_text(encoding="utf-8")
     restore = python_function_source(src, "run_restore")
-    assert restore.index("_own_net().note_activation(") < restore.index("_carry_and_swap(working, target, report)")
+    assert restore.index("_own_net().note_activation(") < restore.index("_carry_and_swap(working, target, report")
     assert "_own_net().note_made(snapshot)" in restore
     take = python_function_source(src, "_take_safety_net_with_the_copy")
     assert "_own_net().note_made(net)" in take

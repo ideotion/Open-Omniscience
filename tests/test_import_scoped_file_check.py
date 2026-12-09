@@ -692,7 +692,7 @@ def test_a_whole_file_activation_supersedes_the_record_before_its_swap():
 
     src = inspect.getsource(merge)
     head = src.index("_note_unverified_activation(_run_scoped_snapshot()")
-    swap = src.index("_carry_and_swap(working, target, report)", head)
+    swap = src.index("_carry_and_swap(working, target, report", head)
     assert "_supersede_unverified_activation()" in src[head:swap]
 
 
