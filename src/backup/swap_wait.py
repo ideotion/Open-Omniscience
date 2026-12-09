@@ -28,37 +28,47 @@ STALE_S = 5.0
 _LOCK = threading.Lock()
 _SINCE_WALL: float | None = None
 _LAST_BEAT: float | None = None
+#: Row 833: what the swap waits for (the write gate's holder thread, or the names of the leases still held), so the status can name
+#: it; None when the swap does not know yet.
+_HOLDER: str | None = None
 #: The clocks, bound here so a test can step them.
 _wall = time.time
 _mono = time.monotonic
 
 
-def beat(since: float | None = None) -> None:
+def beat(since: float | None = None, holder: str | None = None) -> None:
     """The swap is waiting for another job right now. ``since`` (epoch seconds) is when the swap began, so the time shown is
-    the time the refusal would name; without it, the first beat of this run of beats. Never raises (a display hint must not
-    touch the swap)."""
-    global _SINCE_WALL, _LAST_BEAT
+    the time the refusal would name; without it, the first beat of this run of beats. ``holder`` names what it waits for (row
+    833); a beat without one keeps the name the last beat gave. Never raises (a display hint must not touch the swap)."""
+    global _SINCE_WALL, _LAST_BEAT, _HOLDER
     with suppress(Exception):  # a display hint never fails the swap
         now = _mono()
         with _LOCK:
+            if _LAST_BEAT is None or now - _LAST_BEAT > STALE_S:
+                _HOLDER = None  # a new wait: an old name is not this wait's
+                if since is None:
+                    _SINCE_WALL = _wall()
             if since is not None:
                 _SINCE_WALL = float(since)
-            elif _LAST_BEAT is None or now - _LAST_BEAT > STALE_S:
-                _SINCE_WALL = _wall()
+            if holder is not None:
+                _HOLDER = str(holder)
             _LAST_BEAT = now
 
 
 def clear() -> None:
     """The wait is over (the swap goes on)."""
-    global _SINCE_WALL, _LAST_BEAT
+    global _SINCE_WALL, _LAST_BEAT, _HOLDER
     with _LOCK:
         _SINCE_WALL = None
         _LAST_BEAT = None
+        _HOLDER = None
 
 
 def wait_state() -> dict | None:
-    """``{"since": epoch seconds}`` while the swap waits, else None."""
+    """``{"since": epoch seconds}`` while the swap waits, else None; with ``"holder"`` when the swap knows what it waits for."""
     with _LOCK:
         if _LAST_BEAT is None or _SINCE_WALL is None or _mono() - _LAST_BEAT > STALE_S:
             return None
-        return {"since": _SINCE_WALL}
+        if _HOLDER is None:
+            return {"since": _SINCE_WALL}
+        return {"since": _SINCE_WALL, "holder": _HOLDER}

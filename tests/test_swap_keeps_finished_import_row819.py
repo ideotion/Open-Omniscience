@@ -171,10 +171,12 @@ def test_the_swap_gives_the_checkpoint_the_patience_and_reads_a_stop_as_a_stop()
     assert "should_stop=should_stop" in tail
     assert tail.index('_abort_point("swap")') < tail.index("raise RestoreRefused(")
     assert "long_swap = should_stop is not None and _owned" in src
-    assert "(_SWAP_PATIENCE_S if long_swap else _SWAP_QUIESCE_S + _SWAP_CHECKPOINT_S)" in src
-    assert "_SWAP_QUIESCE_S if first_round and not long_swap else" in src
+    # Row 833: the long swap waits for a named holder until Stop unless the operator set a bound; the short path is unchanged.
+    assert "named_ends = math.inf if _SWAP_PATIENCE_S is None else swap_began + _SWAP_PATIENCE_S" in src
+    assert "named_ends = swap_ends = swap_began + _SWAP_QUIESCE_S + _SWAP_CHECKPOINT_S" in src
+    assert "short=first_round and not long_swap" in src
     assert src.index("long_swap = ") < src.index("wait_for_quiescence(barrier_s")
-    assert merge._SWAP_PATIENCE_S >= 3 * 3600, "shorter than the longest single hold the field measured"
+    assert merge._bounded_patience_s() >= 3 * 3600, "shorter than the longest single hold the field measured"
     assert merge._SWAP_QUIESCE_S == 180.0 and merge._SWAP_CHECKPOINT_S == 60.0, "the short path keeps the old bounds"
 
 
@@ -193,8 +195,9 @@ def test_the_single_file_restore_route_passes_no_stop_so_it_keeps_the_short_boun
 @pytest.mark.parametrize(
     ("raw", "expected"),
     [
-        (None, 21600.0), ("", 21600.0), ("abc", 21600.0), ("nan", 21600.0), ("inf", 21600.0), ("-inf", 21600.0),
-        ("0", 21600.0), ("-5", 21600.0), ("3600", 3600.0), ("1e12", 86400.0), ("86400", 86400.0),
+        # Row 833: unset, 0 and every value that is not a usable number mean "until Stop" (None); a number is the operator's bound.
+        (None, None), ("", None), ("abc", None), ("nan", None), ("inf", None), ("-inf", None),
+        ("0", None), ("-5", None), ("3600", 3600.0), ("1e12", 86400.0), ("86400", 86400.0),
     ],
 )
 def test_the_patience_setting_can_never_be_a_bad_number(raw, expected):
@@ -209,7 +212,7 @@ def test_a_bad_patience_setting_does_not_break_importing_the_module(raw):
         env={**os.environ, "PYTHONPATH": str(_REPO), "OO_SWAP_PATIENCE_S": raw},
     )
     assert out.returncode == 0, out.stderr[-2000:]
-    assert float(out.stdout.strip().splitlines()[-1]) == 21600.0
+    assert out.stdout.strip().splitlines()[-1] == "None"  # row 833: until Stop
 
 
 # --------------------------------------------------------------------------- #
@@ -749,8 +752,8 @@ def test_a_refusal_at_the_swap_names_the_time_actually_waited():
     import inspect
 
     src = inspect.getsource(merge.run_restore)
-    assert "swap_began = time.monotonic()" in src
-    assert "RestoreRefused(_barrier_refusal(still_held, time.monotonic() - swap_began))" in src
-    assert "RestoreRefused(_swap_refusal(why[0] if why else _CKPT_BLOCKED, time.monotonic() - swap_began))" in src
+    assert "swap_began = _swap_clock()" in src
+    assert "RestoreRefused(_barrier_refusal(still_held, _swap_clock() - swap_began))" in src
+    assert "RestoreRefused(_swap_refusal(why[0] if why else _CKPT_BLOCKED, _swap_clock() - swap_began))" in src
     loop_end = src.index("break  # folded, and no batch began")
     assert src.index('_abort_point("swap")', loop_end) < src.index("note_activation(", loop_end)

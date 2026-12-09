@@ -1,0 +1,524 @@
+"""Row 833, "wait until Stop": the swap of an import that owns the machine waits for a named holder until it lets go or the user stops.
+
+Open Omniscience - Global Intelligence Platform for Investigative Journalism
+Copyright (C) 2026 Ideotion. GPL-3.0-or-later.
+
+The field: a mass import's final swap was refused six times (about 143 h of merged work discarded) because another job held the write
+gate longer than the swap would wait. Row 819 raised the wait to 6 h; this makes it "until the holder lets go or Stop" for a holder
+that is named (another thread holding the gate, a lease of this process or of a live server). What still bounds a wait:
+
+* Stop, at every wait point within about a second (the lease barrier polls every 0.25 s, the checkpoint wait in 0.25 s slices);
+* quitting the app (the import thread is a daemon, and nothing is written before the replace);
+* ``OO_SWAP_PATIENCE_S`` when the operator sets it (unset or 0: until Stop);
+* the old six hours for what names no holder (a reader that keeps the log pinned, a pool with no connection free, another
+  machine's lease file that cannot be judged) and for the wait before the copy;
+* the old short bounds when the swap would wait on itself (this thread holds the gate: 60 s; this thread holds a lease: 180 s).
+
+WHO CAN HOLD WHAT THE SWAP WAITS FOR, AND WHY EACH ENDS (the deadlock read; the guards below pin the parts a later change could break):
+
+* the write gate: an ORM flush or a ``write_lock()`` block of any thread; it is held across one statement batch and its commit, and
+  nothing that holds it waits for the import's window, its restore claim (``restore_claim.claim`` raises, it never blocks) or the
+  import thread. The import thread itself holds no gate at the swap (and if it did, the old 60 s bound applies); a checkpoint try of
+  the swap that is still running is the swap's own thread and never counts as "another job" (``_SWAP_CKPT_THREAD``).
+* the corpus leases (16 sites in ``src``): each wraps one bounded unit of work, and every writer that stands aside for an import
+  parks OUTSIDE its lease (``_park`` / its wait loop runs before the ``with corpus_lease``) or, inside it, yields and returns
+  (screening, the storage-guard drain, the language pass, the off-peak window, the re-index drain's ``should_stop``). So none waits
+  for the import while it holds a lease (pinned below by an AST walk over ``src``).
+* two imports cannot wait on each other: one restore at a time per data folder, across processes (``restore_claim``, R907), and a
+  restore holds no lease and no gate while it waits.
+* a holder that never ends (a hung job, a reader pinned for ever): the dialog names it (``swap_wait``'s holder, a thread or lease
+  name), the run journal has a numeric line every ten minutes, and Stop ends the wait; the unnamed cases keep the six hours.
+"""
+
+from __future__ import annotations
+
+import ast
+import json
+import os
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+
+import pytest
+
+from src.backup import merge, swap_wait
+from src.database import corpus_lease as cl
+from src.database.writer import write_gate_holder, write_lock
+
+_REPO = Path(__file__).resolve().parents[1]
+_GUARD_S = 20.0
+_HOURS = 3600.0
+_FOLDED = {"busy": 0, "log_frames": 3, "checkpointed_frames": 3}
+_GATE_BUSY = {"skipped": "gate busy", "detail": "WriteGateBusy", "waited_s": 30.0}
+_PINNED = {"busy": 1, "log_frames": 9, "checkpointed_frames": 2}
+
+
+# --------------------------------------------------------------------------- #
+#  a simulated clock for the swap's waits
+# --------------------------------------------------------------------------- #
+class _Clock:
+    """``merge._swap_clock`` / ``merge._swap_sleep`` on simulated time: a pause advances it, nothing really sleeps."""
+
+    def __init__(self) -> None:
+        self.now = 1000.0
+        self.lock = threading.Lock()
+
+    def __call__(self) -> float:
+        with self.lock:
+            return self.now
+
+    def sleep(self, seconds: float) -> None:
+        with self.lock:
+            self.now += max(seconds, 0.0)
+
+
+@pytest.fixture
+def clock(monkeypatch, tmp_path):
+    import src.backup.sqlite_backup as sqlite_backup
+
+    c = _Clock()
+    monkeypatch.setattr(merge, "_swap_clock", c)
+    monkeypatch.setattr(merge, "_swap_sleep", c.sleep)
+    monkeypatch.setattr(sqlite_backup, "live_db_path", lambda: tmp_path / "live.db")
+    return c
+
+
+def _answers_until(monkeypatch, clock: _Clock, busy: dict, free_after_s: float) -> list[float]:
+    """``checkpoint_wal`` answering ``busy`` until ``free_after_s`` of simulated time have passed, then a folded log."""
+    import src.scheduler.hygiene as hygiene
+
+    t0 = clock()
+    tries: list[float] = []
+
+    def checkpoint(force=False):
+        tries.append(clock() - t0)
+        return dict(busy) if clock() - t0 < free_after_s else dict(_FOLDED)
+
+    monkeypatch.setattr(hygiene, "checkpoint_wal", checkpoint)
+    return tries
+
+
+# --------------------------------------------------------------------------- #
+#  1. the gate: past the old six hours, until the holder lets go
+# --------------------------------------------------------------------------- #
+def test_a_gate_held_past_the_old_six_hours_is_waited_out_and_the_swap_may_go_on(monkeypatch, clock):
+    tries = _answers_until(monkeypatch, clock, _GATE_BUSY, free_after_s=9 * _HOURS)
+    beats: list[float] = []
+    why: list[str] = []
+    assert merge._checkpoint_before_swap(
+        6 * _HOURS, why=why, until_stop=True, should_stop=lambda: False, on_busy=lambda: beats.append(clock())
+    ) is True, why
+    assert why == []
+    assert tries[-1] >= 9 * _HOURS and len(tries) >= 9 * 60, "anti-vacuity: it tried past nine simulated hours, a minute apart at most"
+    assert max(b - a for a, b in zip(beats, beats[1:], strict=False)) <= 0.25 + 1e-9, "said waiting for the whole wait"
+
+
+def test_the_operators_bound_still_refuses_as_before(monkeypatch, clock):
+    """``until_stop`` off (``OO_SWAP_PATIENCE_S`` set, or a restore that does not own the machine): refused at the bound."""
+    _answers_until(monkeypatch, clock, _GATE_BUSY, free_after_s=9 * _HOURS)
+    why: list[str] = []
+    t0 = clock()
+    assert merge._checkpoint_before_swap(2 * _HOURS, why=why, until_stop=False, should_stop=lambda: False) is False
+    assert why == [merge._CKPT_BLOCKED] and clock() - t0 <= 2 * _HOURS
+
+
+def test_a_stop_during_a_wait_of_hours_ends_it_at_once_and_is_named_as_a_stop(monkeypatch, clock):
+    _answers_until(monkeypatch, clock, _GATE_BUSY, free_after_s=1000 * _HOURS)
+    t0 = clock()
+    stop_at = t0 + 10 * _HOURS
+    why: list[str] = []
+    began = time.monotonic()
+    assert merge._checkpoint_before_swap(
+        6 * _HOURS, why=why, until_stop=True, should_stop=lambda: clock() >= stop_at
+    ) is False
+    assert why == [merge._CKPT_STOPPED]
+    assert stop_at <= clock() <= stop_at + 0.25 + 1e-9, "seen within one quarter-second slice of the press"
+    assert time.monotonic() - began < _GUARD_S
+
+
+def test_a_log_a_reader_keeps_pinned_names_no_holder_and_keeps_the_bound(monkeypatch, clock):
+    """No thread holds the gate: waiting may never end, so ``until_stop`` does not apply and the six hours (here 2 h) refuse."""
+    _answers_until(monkeypatch, clock, _PINNED, free_after_s=1000 * _HOURS)
+    why: list[str] = []
+    assert merge._checkpoint_before_swap(2 * _HOURS, why=why, until_stop=True, should_stop=lambda: False) is False
+    assert why == [merge._CKPT_BLOCKED]
+
+
+def test_a_real_holder_is_waited_for_past_the_bound_and_named(monkeypatch, tmp_path):
+    """On the real gate and the real clock: the bound (1 s) passes while another thread holds the gate; the try queued behind it
+    waits on, gets the gate when the holder lets go, and the beats name the holder."""
+    import src.backup.sqlite_backup as sqlite_backup
+    import src.scheduler.hygiene as hygiene
+    from tests.test_swap_keeps_finished_import_row819 import (
+        _gate_bounded_checkpoint,
+        _hold_gate_for,
+    )
+
+    monkeypatch.setattr(sqlite_backup, "live_db_path", lambda: tmp_path / "live.db")
+    checkpoint, tries = _gate_bounded_checkpoint(0.4)
+    monkeypatch.setattr(hygiene, "checkpoint_wal", checkpoint)
+    names: list[str | None] = []
+    holder, _taken, release = _hold_gate_for(3.0)  # "row819-long-writer", lets go after 3 s
+    t0 = time.monotonic()
+    try:
+        assert merge._checkpoint_before_swap(
+            1.0, until_stop=True, should_stop=lambda: False, on_busy=lambda: names.append(merge._gate_held_by_another())
+        ) is True
+    finally:
+        release.set()
+        holder.join(_GUARD_S)
+    assert time.monotonic() - t0 >= 2.0, "anti-vacuity: it waited past its 1 s bound"
+    assert len(tries) >= 2 and "row819-long-writer" in names
+
+
+# --------------------------------------------------------------------------- #
+#  2. no self-deadlock: what the swap would wait on itself keeps a short bound
+# --------------------------------------------------------------------------- #
+def test_when_this_thread_holds_the_gate_until_stop_does_not_apply(monkeypatch, tmp_path):
+    import src.backup.sqlite_backup as sqlite_backup
+    import src.scheduler.hygiene as hygiene
+    from tests.test_swap_keeps_finished_import_row819 import _gate_bounded_checkpoint
+
+    monkeypatch.setattr(sqlite_backup, "live_db_path", lambda: tmp_path / "live.db")
+    monkeypatch.setattr(merge, "_SWAP_CHECKPOINT_S", 1.0)
+    checkpoint, _tries = _gate_bounded_checkpoint(0.2)
+    monkeypatch.setattr(hygiene, "checkpoint_wal", checkpoint)
+    t0 = time.monotonic()
+    with write_lock():
+        assert merge._checkpoint_before_swap(10 * _GUARD_S, until_stop=True, should_stop=lambda: False) is False
+    assert time.monotonic() - t0 < 1.0 + 2.0
+
+
+def test_the_swaps_own_checkpoint_try_is_never_another_job():
+    """A try left running by an earlier round (it is named ``_SWAP_CKPT_THREAD``) holds the gate: not a holder to wait on for ever."""
+    for name, expected in ((merge._SWAP_CKPT_THREAD, None), ("row833-other-writer", "row833-other-writer")):
+        taken, release = threading.Event(), threading.Event()
+
+        def hold(taken: threading.Event = taken, release: threading.Event = release) -> None:
+            with write_lock():
+                taken.set()
+                release.wait(_GUARD_S)
+
+        t = threading.Thread(target=hold, name=name, daemon=True)
+        t.start()
+        try:
+            assert taken.wait(_GUARD_S)
+            assert merge._gate_held_by_another() == expected
+            assert write_gate_holder()[0] == name
+        finally:
+            release.set()
+            t.join(_GUARD_S)
+    with write_lock():
+        assert merge._gate_held_by_another() is None, "this thread is never 'another job'"
+    assert write_gate_holder() == (None, None)
+
+
+def test_a_lease_this_thread_holds_keeps_the_old_barrier_and_others_are_until_stop():
+    began, inf, unnamed = 100.0, float("inf"), 100.0 + 6 * _HOURS
+    seen_in_thread: list[list[str]] = []
+    with cl.corpus_lease("row833-own"):
+        with cl.corpus_lease("row833-own"):
+            assert cl.held_by_current_thread() == ["row833-own"]
+        assert cl.held_by_current_thread() == ["row833-own"], "nesting is counted"
+        assert merge._lease_wait_ends(["row833-own"], began, inf, unnamed) == began + merge._SWAP_QUIESCE_S
+        t = threading.Thread(target=lambda: seen_in_thread.append(cl.held_by_current_thread()))
+        t.start()
+        t.join(_GUARD_S)
+    assert seen_in_thread == [[]], "another thread does not hold this thread's lease"
+    assert cl.held_by_current_thread() == []
+    assert merge._lease_wait_ends(["row833-other"], began, inf, unnamed) == inf
+    assert merge._lease_wait_ends(["row833-other"], began, inf, unnamed, short=True) == began + merge._SWAP_QUIESCE_S
+
+
+def test_a_lease_file_nobody_here_can_judge_keeps_the_six_hours(monkeypatch):
+    monkeypatch.setattr(cl, "unjudgeable_leases", lambda: ["row833-foreign"])
+    assert merge._lease_wait_ends(["row833-foreign"], 0.0, float("inf"), 6 * _HOURS) == 6 * _HOURS
+    monkeypatch.setattr(cl, "unjudgeable_leases", lambda: (_ for _ in ()).throw(OSError("unreadable folder")))
+    assert merge._lease_wait_ends(["row833-x"], 0.0, float("inf"), 6 * _HOURS) == 6 * _HOURS, "what cannot be judged is bounded"
+
+
+_PARK_PREDICATES = frozenset(
+    {"_import_owns_the_machine", "owns_the_machine", "exclusive_window_open", "holds_exclusive", "_an_import_holds_the_corpus"}
+)
+_PARK_CALLS = frozenset({"_park", "exclusive_window", "pause_for_exclusive_operation", "wait_for_quiescence"})
+
+
+def _called(node: ast.AST) -> set[str]:
+    return {
+        getattr(c.func, "id", None) or getattr(c.func, "attr", None) or ""
+        for c in ast.walk(node)
+        if isinstance(c, ast.Call)
+    }
+
+
+def _held_blocks(tree: ast.AST) -> list[ast.With]:
+    """Every ``with`` that takes a corpus lease or the write gate."""
+    return [
+        w for w in ast.walk(tree)
+        if isinstance(w, ast.With | ast.AsyncWith)
+        and any(isinstance(i.context_expr, ast.Call) and _called(i.context_expr) & {"corpus_lease", "write_lock"} for i in w.items)
+    ]
+
+
+def test_no_writer_waits_for_the_import_while_it_holds_a_lease_or_the_gate():
+    """THE DEADLOCK GUARD over ``src``: inside a ``with corpus_lease(...)`` or ``with write_lock()`` no loop waits while an import
+    holds the machine, and no call parks, opens an exclusive window or waits for leases. A writer that stands aside does it before it
+    takes its lease (or yields and returns inside it), so whatever the swap waits for always ends by itself."""
+    offenders: list[str] = []
+    scanned = 0
+    for path in sorted((_REPO / "src").rglob("*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for block in _held_blocks(tree):
+            scanned += 1
+            body = ast.Module(body=block.body, type_ignores=[])
+            for loop in (n for n in ast.walk(body) if isinstance(n, ast.While)):
+                if _called(loop.test) & _PARK_PREDICATES:
+                    offenders.append(f"{path.relative_to(_REPO)}:{loop.lineno} waits for the import inside a lease or the gate")
+            for name in sorted(_called(body) & _PARK_CALLS):
+                offenders.append(f"{path.relative_to(_REPO)}:{block.lineno} calls {name} inside a lease or the gate")
+    assert scanned >= 20, f"anti-vacuity: only {scanned} lease/gate blocks found"
+    assert offenders == [], offenders
+
+
+@pytest.mark.parametrize(
+    ("path", "park"),
+    [
+        ("src/database/fts_reindex.py", "self._park()"),
+        ("src/analytics/keyword_fold.py", "self._park()"),
+        ("src/analytics/quarantine_job.py", "while not self._stop.is_set() and _import_owns_the_machine():"),
+        ("src/wiki/runner.py", "if _an_import_holds_the_corpus():"),
+    ],
+)
+def test_each_parking_writer_parks_before_it_takes_its_lease(path, park):
+    """The writers the import parks (search re-index, keyword fold, quarantine, the Wikipedia drain) look at the window BEFORE
+    their lease, so a parked writer holds nothing the swap waits for."""
+    src = (_REPO / path).read_text(encoding="utf-8")
+    at = src.index(park)
+    assert at < src.index("with corpus_lease(", at), f"{path}: the park is not before the lease"
+
+
+# --------------------------------------------------------------------------- #
+#  3. what the wait says: the run journal and the status
+# --------------------------------------------------------------------------- #
+def test_the_run_journal_gets_a_numeric_line_every_ten_minutes_and_one_at_the_end(monkeypatch, clock):
+    from src.backup import runlog
+
+    lines: list[tuple[str, dict]] = []
+    monkeypatch.setattr(runlog, "milestone", lambda ev, **kw: lines.append((ev, kw)))
+    journal = merge._SwapWaitJournal(clock())
+    for _ in range(int(3 * _HOURS / 0.25)):  # three simulated hours of beats, one every quarter second
+        journal.tick("row833-long-writer")
+        clock.sleep(0.25)
+    journal.done()
+    waits = [kw for ev, kw in lines if ev == "swap_wait"]
+    assert len(waits) == 3 * _HOURS / merge._SWAP_REPORT_EVERY_S, len(waits)
+    assert [w["waited_s"] for w in waits[:3]] == [0.0, 600.0, 1200.0]
+    assert all(w["holder"] == "row833-long-writer" for w in waits)
+    assert lines[-1][0] == "swap_wait_end" and lines[-1][1]["waited_s"] == 3 * _HOURS and lines[-1][1]["lines"] == len(waits)
+
+
+def test_a_swap_that_never_waited_writes_no_journal_line(monkeypatch, clock):
+    from src.backup import runlog
+
+    lines: list[str] = []
+    monkeypatch.setattr(runlog, "milestone", lambda ev, **kw: lines.append(ev))
+    merge._SwapWaitJournal(clock()).done()
+    assert lines == []
+
+
+@pytest.fixture
+def wait_clocks(monkeypatch):
+    now = {"mono": 1000.0, "wall": 5000.0}
+    monkeypatch.setattr(swap_wait, "_mono", lambda: now["mono"])
+    monkeypatch.setattr(swap_wait, "_wall", lambda: now["wall"])
+    swap_wait.clear()
+    yield now
+    swap_wait.clear()
+
+
+def test_the_status_names_what_the_swap_waits_for_and_a_new_wait_forgets_it(wait_clocks):
+    swap_wait.beat(4900.0)
+    assert swap_wait.wait_state() == {"since": 4900.0}, "no name before one is known"
+    swap_wait.beat(4900.0, "wiki-lane-drain")
+    swap_wait.beat(4900.0)
+    assert swap_wait.wait_state() == {"since": 4900.0, "holder": "wiki-lane-drain"}, "a beat without a name keeps it"
+    wait_clocks["mono"] += swap_wait.STALE_S + 1
+    swap_wait.beat(4999.0)
+    assert swap_wait.wait_state() == {"since": 4999.0}, "an old wait's name is not the new wait's"
+
+
+def test_the_queue_status_serves_the_holder(tmp_path):
+    from tests.test_restore_collector_exit import _running_queue
+
+    swap_wait.clear()
+    q = _running_queue(tmp_path)
+    try:
+        swap_wait.beat(time.time() - 5.0, "row833-long-writer")
+        got = q.status()["swap_wait"]
+        assert got is not None and got["holder"] == "row833-long-writer", got
+    finally:
+        swap_wait.clear()
+
+
+def test_the_dialog_shows_the_holder_beside_the_approved_sentence_and_adds_no_sentence():
+    js = (_REPO / "src" / "static" / "app-backup.js").read_text(encoding="utf-8")
+    line = js.index('t("Waiting for another job to finish writing before the import is put in place. You can stop the import at any time.")')
+    tail = js[line : line + 600]
+    assert "swapWait.holder ? ` · <bdi>${esc(String(swapWait.holder))}</bdi>`" in tail
+    assert tail.count('t("') == 1, "no new translated sentence"
+
+
+def test_the_patience_defaults_to_until_stop_and_the_six_hours_bound_what_names_no_holder(monkeypatch):
+    assert merge._swap_patience_from(None) is None and merge._swap_patience_from("0") is None
+    monkeypatch.setattr(merge, "_SWAP_PATIENCE_S", None)
+    assert merge._bounded_patience_s() == 6 * _HOURS
+    monkeypatch.setattr(merge, "_SWAP_PATIENCE_S", 1800.0)
+    assert merge._bounded_patience_s() == 1800.0
+
+
+# --------------------------------------------------------------------------- #
+#  4. end to end on synthetic stores, the swap's own loop on a simulated clock (three hours per real second)
+# --------------------------------------------------------------------------- #
+_SCRIPT = r'''
+import json, sys, threading, time
+sys.path.insert(0, %(repo)r)
+import src.backup.merge as M
+from src.backup import runlog, swap_wait
+from src.backup.artifact import read_artifact
+from src.backup.merge import run_restore
+from src.database.corpus_lease import corpus_lease
+from src.database.models import Article
+from src.database.session import init_db, session_scope
+from src.database.writer import write_lock
+
+mode, artifact, passphrase = sys.argv[1], sys.argv[2], sys.argv[3]
+hold_s = float(sys.argv[4])
+init_db()
+T0 = []
+real = time.monotonic
+M._swap_clock = lambda: real() + (max(0.0, real() - T0[0]) * 10800.0 if T0 else 0.0)  # three simulated hours per real second
+journal, seen, stopped, pressed = [], [], [], []
+runlog.milestone = lambda ev, **kw: journal.append(dict(kw, ev=ev))
+held = threading.Event()
+
+def holder():
+    if mode == "gate":
+        with write_lock():
+            held.set()
+            time.sleep(hold_s)
+    else:
+        with corpus_lease("row833-batch"):
+            held.set()
+            time.sleep(hold_s)
+
+def sample():
+    while True:
+        seen.append(swap_wait.wait_state())
+        time.sleep(0.05)
+
+def stop_later():
+    time.sleep(2.5)
+    pressed.append(real())
+    stopped.append(True)
+
+def on_stage(name):
+    if name == "swap":
+        threading.Thread(target=holder, name="row833-long-writer", daemon=True).start()
+        held.wait(10)
+        T0.append(real())
+        threading.Thread(target=sample, daemon=True).start()
+        if mode.endswith("-stop"):
+            threading.Thread(target=stop_later, daemon=True).start()
+
+staged = read_artifact(open(artifact, "rb").read(), passphrase=passphrase)
+refused = None
+report = {}
+try:
+    report = run_restore(staged, commit=True, reindex_imported=False, exclusive=True, stage_progress_cb=on_stage,
+                         should_stop=lambda: bool(stopped))
+except M.RestoreRefused as exc:
+    refused = str(exc)
+except M.RestoreAborted as exc:
+    refused = "aborted: " + str(exc)
+ended = real()
+with session_scope() as s:
+    imported = s.query(Article).filter(Article.canonical_url == "https://wire.example/B").count()
+holders = sorted({s.get("holder") for s in seen if s and s.get("holder")})
+print(json.dumps({"committed": report.get("committed"), "imported": imported, "refused": refused,
+                  "journal": [j for j in journal if j["ev"].startswith("swap_wait")], "holders": holders,
+                  "shown": len([s for s in seen if s]), "stop_took_s": (ended - pressed[0]) if pressed else None}), flush=True)
+'''
+
+
+def _scenario(tmp_path: Path, mode: str, hold_s: float, **env: str) -> dict:
+    from tests.test_swap_keeps_finished_import_row819 import _env
+
+    helper = str(_REPO / "tests" / "torture_helper.py")
+    src_dir, data = tmp_path / "src", tmp_path / "data"
+    src_dir.mkdir()
+    data.mkdir()
+    art = tmp_path / "incoming.oobak.ooenc"
+    build = subprocess.run(
+        [sys.executable, helper, "build", "B", "--artifact", str(art), "--passphrase", "row833-pw"],
+        capture_output=True, text=True, env=_env(src_dir), timeout=300,
+    )
+    assert build.returncode == 0, build.stderr[-2000:]
+    seed = subprocess.run([sys.executable, helper, "build", "A"], capture_output=True, text=True, env=_env(data), timeout=300)
+    assert seed.returncode == 0, seed.stderr[-2000:]
+    script = tmp_path / "scenario.py"
+    script.write_text(_SCRIPT % {"repo": str(_REPO)}, encoding="utf-8")
+    run = subprocess.run(
+        [sys.executable, str(script), mode, str(art), "row833-pw", str(hold_s)],
+        capture_output=True, text=True, env={**_env(data), **env}, timeout=300,
+    )
+    assert run.returncode == 0, run.stderr[-3000:]
+    return json.loads(run.stdout.strip().splitlines()[-1])
+
+
+_POSIX = pytest.mark.skipif(sys.platform == "win32", reason="the subprocess store harness is POSIX-shaped")
+
+
+@_POSIX
+@pytest.mark.parametrize("mode", ["lease", "gate"])
+def test_the_swap_waits_past_the_old_six_hours_for_a_named_holder_and_lands_when_it_lets_go(tmp_path, mode):
+    """Four real seconds, twelve simulated hours: the old code refused at six. The import lands, the dialog named the holder for the
+    wait, and the journal has its numeric lines."""
+    out = _scenario(tmp_path, mode, 4.0, OO_SWAP_PATIENCE_S="")
+    assert out["refused"] is None and out["committed"] is True and out["imported"] == 1, out
+    end = [j for j in out["journal"] if j["ev"] == "swap_wait_end"]
+    assert end and end[0]["waited_s"] > 6 * _HOURS, f"anti-vacuity: the wait passed the old six hours: {out}"
+    lines = [j for j in out["journal"] if j["ev"] == "swap_wait"]
+    assert len(lines) >= 2 and all(isinstance(j["waited_s"], float | int) for j in lines), out
+    expected = "row833-batch" if mode == "lease" else "row833-long-writer"
+    assert expected in out["holders"] and any(j["holder"] == expected for j in lines), out
+
+
+@_POSIX
+@pytest.mark.parametrize("mode", ["lease-stop", "gate-stop"])
+def test_a_stop_during_the_wait_aborts_cleanly_with_nothing_written(tmp_path, mode):
+    """Stop pressed seven and a half simulated hours into a wait for a holder that would hold for days: the restore ends as a Stop
+    ends it today (``RestoreAborted`` at the swap's abort point, the corpus unchanged), within a second or two of the press."""
+    out = _scenario(tmp_path, mode, 60.0, OO_SWAP_PATIENCE_S="")
+    assert out["refused"] and out["refused"].startswith("aborted: stopped before 'swap'"), out
+    assert out["imported"] == 0 and out["committed"] is None, out
+    assert out["stop_took_s"] is not None and out["stop_took_s"] < 2.0, out
+
+
+@_POSIX
+def test_the_operators_bound_still_refuses_the_swap_as_before(tmp_path):
+    """``OO_SWAP_PATIENCE_S`` set (one hour, a third of a real second here): refused with the barrier's words, nothing written."""
+    out = _scenario(tmp_path, "lease", 6.0, OO_SWAP_PATIENCE_S="3600")
+    assert out["refused"] and "row833-batch" in out["refused"] and "nothing was written to your corpus" in out["refused"], out
+    assert out["imported"] == 0 and out["committed"] is None, out
+
+
+def test_reading_the_patience_never_breaks_importing_the_module():
+    out = subprocess.run(
+        [sys.executable, "-c", "import src.backup.merge as m; print(m._SWAP_PATIENCE_S, m._bounded_patience_s())"],
+        capture_output=True, text=True, timeout=120, cwd=str(_REPO),
+        env={**os.environ, "PYTHONPATH": str(_REPO), "OO_SWAP_PATIENCE_S": "0"},
+    )
+    assert out.returncode == 0, out.stderr[-2000:]
+    assert out.stdout.split() == ["None", "21600.0"]

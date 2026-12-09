@@ -2591,7 +2591,9 @@
       const swapWait = running ? st.swap_wait : null;
       const swapWaitLine = swapWait
         ? `<div>${esc(t("Waiting for another job to finish writing before the import is put in place. You can stop the import at any time.")
-          + (swapWait.elapsed_s != null ? ` · ${_uxImDur(swapWait.elapsed_s)}` : ""))}</div>`
+          + (swapWait.elapsed_s != null ? ` · ${_uxImDur(swapWait.elapsed_s)}` : ""))}${
+          // Row 833: what it waits for, as the server names it (a thread or lease name, the words a refusal already shows).
+          swapWait.holder ? ` · <bdi>${esc(String(swapWait.holder))}</bdi>` : ""}</div>`
         : "";
       const bodyHtml = stagedLine
         + corpusCheckLine

@@ -94,24 +94,42 @@ _SNAPSHOT_KEEP = 3
 #: never lets go (a stuck thread) must still end in an answer rather than a hang. Only for a restore that owns the machine and that a
 #: Stop can end; the others keep 180 s and 60 s (``run_restore``). Keeping the finished copy for a retry on the next start
 #: is the one design that never loses it, and it is a larger change that needs a ruling; this wait makes that case rare.
+#:
+#: ROW 833, "WAIT UNTIL STOP". Six hours still lost the field's work: the mass import's swap was refused six times (about 143 h of
+#: merged work) while one job held the gate. So a restore that owns the machine and that a Stop can end now waits for a NAMED
+#: holder (another thread that holds the write gate, a corpus lease of this process or of a live server on the same data folder)
+#: until that holder lets go or the operator presses Stop, with no time limit; quitting the app ends it too (the import thread is a
+#: daemon, and the live corpus is untouched until the replace). Every such holder ends by itself (the list is in
+#: ``tests/test_swap_waits_until_stop_row833.py``); one that hangs is named in the import dialog, and Stop is the way out.
+#: ``OO_SWAP_PATIENCE_S`` stays as an optional upper bound for an operator who wants one: set, it bounds every wait as before; unset
+#: or 0, it is "until Stop". The six hours become the bound of the waits that name no holder, which waiting may never end: a log a
+#: reader keeps pinned, a pool with no connection free, another machine's lease file that cannot be judged; and of the wait for
+#: leases before the copy, where a refusal costs no merged work. A wait on itself (this thread holds the gate or a lease) keeps
+#: the old short bounds.
 _SWAP_PATIENCE_DEFAULT_S = 21600.0
 #: The most ``OO_SWAP_PATIENCE_S`` may ask for: a day. Past it a wait is a hang in all but name.
 _SWAP_PATIENCE_MAX_S = 86400.0
 
 
-def _swap_patience_from(raw: str | None) -> float:
-    """``OO_SWAP_PATIENCE_S`` read so that no value can break the import of this module or the swap: absent, empty, not a number,
-    not finite or not above zero is the default; above a day is a day."""
+def _swap_patience_from(raw: str | None) -> float | None:
+    """``OO_SWAP_PATIENCE_S`` read so that no value can break the import of this module or the swap: absent, empty, 0, not a
+    number, not finite or not above zero is None, "until Stop" (row 833); above a day is a day."""
     try:
-        value = float(raw) if raw not in (None, "") else _SWAP_PATIENCE_DEFAULT_S
+        value = float(raw) if raw not in (None, "") else 0.0
     except (TypeError, ValueError):
-        return _SWAP_PATIENCE_DEFAULT_S
+        return None
     if not math.isfinite(value) or value <= 0:
-        return _SWAP_PATIENCE_DEFAULT_S
+        return None
     return min(value, _SWAP_PATIENCE_MAX_S)
 
 
+#: None: a restore a Stop can end waits for a named holder until Stop (row 833). A number: the operator's bound on every wait.
 _SWAP_PATIENCE_S = _swap_patience_from(os.environ.get("OO_SWAP_PATIENCE_S"))
+
+
+def _bounded_patience_s() -> float:
+    """The bound of the waits that name no holder, and of the wait before the copy: the operator's, else the six hours (row 833)."""
+    return _SWAP_PATIENCE_DEFAULT_S if _SWAP_PATIENCE_S is None else _SWAP_PATIENCE_S
 
 #: How long the swap waits for another job's in-flight batch to finish before refusing.
 #: Generous on purpose: a re-index batch is 300 articles, and the alternative to waiting
@@ -220,11 +238,33 @@ def _swap_refusal(why: str, waited_s: float | None = None) -> str:
     )
 
 
+#: The clock and the pause of the swap's waits (row 833), module attributes so a test can run a wait of many hours on a simulated clock.
+_swap_clock = time.monotonic
+_swap_sleep = time.sleep
+#: The name of the thread each checkpoint try runs on: the swap's own, never "another job" it waits for.
+_SWAP_CKPT_THREAD = "oo-swap-checkpoint"
+
+
+def _gate_held_by_another(*own: int | None) -> str | None:
+    """The name of the thread that holds the write gate when it is neither this thread nor one of ``own`` (the swap's checkpoint try);
+    None when the gate is free or held by the swap itself (row 833). Never raises: an unreadable gate names nobody."""
+    try:
+        from src.database.writer import write_gate_holder
+
+        name, ident = write_gate_holder()
+    except Exception:  # noqa: BLE001 - a name for the dialog and the journal, never a reason to refuse
+        return None
+    if ident is None or ident == threading.get_ident() or ident in own or name == _SWAP_CKPT_THREAD:
+        return None  # free, or the swap's own thread or checkpoint try (one left over from an earlier round included)
+    return name or "?"
+
+
 def _checkpoint_before_swap(
     timeout_s: float | None = None,
     why: list[str] | None = None,
     should_stop: Callable[[], bool] | None = None,
     on_busy: Callable[[], None] | None = None,
+    until_stop: bool = False,
 ) -> bool:
     """Flush the live WAL into the database file. True only if the checkpoint COMPLETED and its answer shows every frame of the log in the
     file (:func:`_log_is_folded`): the swap unlinks the log, and a log that still holds frames would take the old library's last saves
@@ -236,7 +276,9 @@ def _checkpoint_before_swap(
     of a background writer that held the gate for more than 30 s (``OO_CKPT_GATE_TIMEOUT_S``) cost the whole finished import. Each try
     queues on the gate behind the holder (the gate is first come, first served, so a writer that asks after it waits for it), and
     between tries it pauses one second, doubling up to ``_SWAP_RETRY_PAUSE_MAX_S``. A checkpoint that gave no answer, or one that is
-    switched off, is refused at once as before: waiting changes neither. ``should_stop`` ends the wait within a quarter second
+    switched off, is refused at once as before: waiting changes neither. ``until_stop`` (row 833): while ANOTHER thread holds the gate
+    (a try queued behind it, or the last answer was a busy gate) ``timeout_s`` does not end the wait; only a Stop does, or the holder
+    letting go. ``timeout_s`` still bounds what names no holder (a reader that keeps the log pinned, a pool with no connection free). ``should_stop`` ends the wait within a quarter second
     (``_CKPT_STOPPED``); the caller's abort point then reports the stop. When THIS thread holds the write gate, the checkpoint can never
     get it, so the wait is cut to the old ``_SWAP_CHECKPOINT_S`` rather than spent on itself.
 
@@ -261,12 +303,13 @@ def _checkpoint_before_swap(
     from src.backup.sqlite_backup import live_db_path
     from src.database.writer import write_gate
 
-    budget = _SWAP_PATIENCE_S if timeout_s is None else timeout_s
+    budget = _bounded_patience_s() if timeout_s is None else timeout_s
     if write_gate.held_by_current_thread():
         budget = min(budget, _SWAP_CHECKPOINT_S)  # the checkpoint thread would queue behind this very thread
-    deadline = time.monotonic() + max(0.0, budget)
+        until_stop = False  # row 833: and it would wait on itself for ever
+    deadline = _swap_clock() + max(0.0, budget)
 
-    started = time.monotonic()
+    started = _swap_clock()
     tries = 0
     last_reported: float | None = None
     last_seen = ""
@@ -276,7 +319,7 @@ def _checkpoint_before_swap(
         """Row 819: ONE record of a wait that took more than one try, in the log and in the storage journal, whatever its end."""
         if tries <= 1:
             return  # the single try reported itself
-        waited = round(time.monotonic() - started, 1)
+        waited = round(_swap_clock() - started, 1)
         _LOG.warning("checkpoint before the swap: %s after %d tries over %.0f s (last answer: %s)", outcome, tries, waited, last_seen)
         try:
             from src.monitoring import storage_events
@@ -294,17 +337,25 @@ def _checkpoint_before_swap(
             why.append(reason)
         return False
 
+    try_ident: list[int | None] = [None]
+
     def _stopped() -> bool:
-        if last_seen and on_busy is not None:
-            on_busy()  # row 823: another job was seen holding the corpus, so the dialog may say the swap waits for it
+        if on_busy is not None and (last_seen or _gate_held_by_another(try_ident[0])):
+            # row 823: another job was seen holding the corpus, so the dialog may say the swap waits for it; row 833: from the
+            # first try on, when another thread holds the gate it queues behind
+            on_busy()
         return should_stop is not None and bool(should_stop())
+
+    def _held_by_another_job() -> bool:
+        """Row 833: may the wait go on past ``deadline``? Only in ``until_stop`` and only while another thread holds the gate."""
+        return until_stop and (last_seen == "gate busy" or _gate_held_by_another(try_ident[0]) is not None)
 
     pause = 1.0
     while True:
         done = threading.Event()
         answer: dict[str, Any] = {}
         # The first try reports a skip or a failure as before; later ones only every ten minutes or when the pause reaches its cap.
-        now = time.monotonic()
+        now = _swap_clock()
         at_cap = pause >= _SWAP_RETRY_PAUSE_MAX_S and not cap_reported
         report_try = last_reported is None or now - last_reported >= _SWAP_REPORT_EVERY_S or at_cap
         if report_try:
@@ -322,12 +373,15 @@ def _checkpoint_before_swap(
             finally:
                 done.set()
 
-        threading.Thread(target=_run, name="oo-swap-checkpoint", daemon=True).start()
+        worker = threading.Thread(target=_run, name=_SWAP_CKPT_THREAD, daemon=True)
+        worker.start()
+        try_ident[0] = worker.ident
         # In slices, so a Stop is seen while a try waits on the gate; a try still running at the deadline is left to finish (see above).
-        while not done.wait(min(0.25, max(0.0, deadline - time.monotonic()))):
+        # Past the deadline (a wait that goes on for another job's hold, row 833) the slice stays a quarter second, never a spin.
+        while not done.wait(min(0.25, max(0.0, deadline - _swap_clock())) or 0.25):
             if _stopped():
                 return _because(_CKPT_STOPPED)
-            if time.monotonic() >= deadline:
+            if _swap_clock() >= deadline and not _held_by_another_job():
                 return _because(_CKPT_TIMED_OUT)
         live = live_db_path()
         record = answer.get("record")
@@ -346,13 +400,13 @@ def _checkpoint_before_swap(
             str(answer.get("failure")) if record is None
             else "gate busy" if isinstance(record, dict) and "skipped" in record else "log pinned"
         )
-        if time.monotonic() + pause >= deadline:
+        if _swap_clock() + pause >= deadline and not _held_by_another_job():
             return _because(_CKPT_BLOCKED)
-        resume_at = time.monotonic() + pause
-        while time.monotonic() < resume_at:
+        resume_at = _swap_clock() + pause
+        while _swap_clock() < resume_at:
             if _stopped():
                 return _because(_CKPT_STOPPED)
-            time.sleep(min(0.25, max(0.0, resume_at - time.monotonic())))
+            _swap_sleep(min(0.25, max(0.0, resume_at - _swap_clock())))
         pause = min(pause * 2.0, _SWAP_RETRY_PAUSE_MAX_S)
 
 
@@ -389,6 +443,64 @@ def _wait_for_leases_before_copy(should_stop: Callable[[], bool] | None = None, 
         log_failure(_LOG, "the wait for corpus leases before the copy failed", exc, level=logging.WARNING)
         return {"confirmed": False, "held": [], "error": type(exc).__name__, "waited_s": round(time.monotonic() - started, 1)}
     return {"confirmed": not held, "held": list(held), "waited_s": round(time.monotonic() - started, 1)}
+
+
+#: Row 833: how long one call of the lease barrier waits before the swap looks again at WHAT is held (whose bound applies) and names it.
+_SWAP_LEASE_SLICE_S = 5.0
+
+
+def _lease_wait_ends(held: list[str], began: float, named_ends: float, unnamed_ends: float, *, short: bool = False) -> float:
+    """Until when the swap may wait for the leases in ``held`` (row 833), on the ``_swap_clock``. ``named_ends`` for leases that end by
+    themselves (this process's other threads, a live server's), which is "until Stop" (infinity) for a restore that owns the machine
+    and that a Stop can end; ``unnamed_ends`` for a lease file of another machine or an unreadable one (nothing here ends it); the old
+    180 s barrier for a lease THIS thread holds, which would otherwise be waited for by its own holder for ever. ``short``: the first
+    barrier of a restore that does not own the machine keeps its old 180 s too. Never raises: a scan that fails is the bounded case."""
+    ends = named_ends
+    try:
+        from src.database.corpus_lease import held_by_current_thread, unjudgeable_leases
+
+        names = set(held)
+        if names & set(held_by_current_thread()):
+            ends = min(unnamed_ends, began + _SWAP_QUIESCE_S)
+        elif names & set(unjudgeable_leases()):
+            ends = min(ends, unnamed_ends)
+    except Exception as exc:  # noqa: BLE001 - what cannot be judged is waited for with a bound, never for ever
+        log_failure(_LOG, "the swap could not judge the leases it waits for", exc, level=logging.DEBUG)
+        ends = min(ends, unnamed_ends)
+    if short:
+        ends = min(ends, began + _SWAP_QUIESCE_S)
+    return ends
+
+
+class _SwapWaitJournal:
+    """Row 833: while the swap waits for another job, one ``swap_wait`` line in the run journal at the start of the wait and then
+    every ``_SWAP_REPORT_EVERY_S``, with the seconds waited and what it waits for (a thread or lease name), so a wait of hours is
+    visible in the diagnostics; and a ``swap_wait_end`` line when a wait that was written ends in the swap. One float and two ints:
+    nothing grows while the swap waits, the journal by one short line every ten minutes."""
+
+    def __init__(self, began: float) -> None:
+        self._began = began
+        self._last: float | None = None
+        self.lines = 0
+
+    def tick(self, holder: str | None) -> None:
+        now = _swap_clock()
+        if self._last is not None and now - self._last < _SWAP_REPORT_EVERY_S:
+            return
+        self._last = now
+        self.lines += 1
+        with suppress(Exception):  # a record never changes the swap's answer
+            from src.backup import runlog
+
+            runlog.milestone("swap_wait", waited_s=round(now - self._began, 1), holder=holder)
+
+    def done(self) -> None:
+        if not self.lines:
+            return
+        with suppress(Exception):
+            from src.backup import runlog
+
+            runlog.milestone("swap_wait_end", waited_s=round(_swap_clock() - self._began, 1), lines=self.lines)
 
 
 def _file_is_locked(exc: BaseException) -> bool:
@@ -11987,7 +12099,7 @@ def run_restore(
         # refused here, before anything is merged, with the swap barrier's words: copying under it would lose its commit silently.
         with _sub_timer(timings)("snapshot_working_copy:wait_for_leases"):
             leases_before_copy = _wait_for_leases_before_copy(
-                should_stop, _SWAP_PATIENCE_S if should_stop is not None else None
+                should_stop, _bounded_patience_s() if should_stop is not None else None
             )
         runlog.milestone("leases_before_copy", **leases_before_copy)
         _abort_point("snapshot_working_copy")
@@ -12393,31 +12505,54 @@ def run_restore(
             # not get again. And a LOOP: a long checkpoint wait leaves a gap in which a leased batch can begin (the window stops new
             # batches of parked writers only at their next look); once the log is folded, the leases are looked at again, and a batch
             # found there is waited out and the log folded once more, within the same deadline, so none is swapped under.
+            # ROW 833: for such a restore the wait for a NAMED holder (a lease of this process or of a live server, another thread
+            # holding the gate) has no deadline unless the operator set ``OO_SWAP_PATIENCE_S``: it ends when the holder lets go or at a
+            # Stop. ``swap_ends`` is the bound of everything else (``_bounded_patience_s``); a lease this thread holds itself keeps the
+            # old 180 s (``_lease_wait_ends``), as a gate it holds keeps the old 60 s (``_checkpoint_before_swap``).
             long_swap = should_stop is not None and _owned
-            swap_began = time.monotonic()  # a refusal names the time actually waited since here, never the time left
-            swap_ends = swap_began + (_SWAP_PATIENCE_S if long_swap else _SWAP_QUIESCE_S + _SWAP_CHECKPOINT_S)
+            swap_began = _swap_clock()  # a refusal names the time actually waited since here, never the time left
+            if long_swap:
+                named_ends = math.inf if _SWAP_PATIENCE_S is None else swap_began + _SWAP_PATIENCE_S
+                swap_ends = swap_began + _bounded_patience_s()
+            else:
+                named_ends = swap_ends = swap_began + _SWAP_QUIESCE_S + _SWAP_CHECKPOINT_S
             # Row 823: the dialog says the swap waits for another job, while it does (``swap_wait``: a heartbeat, so a wait
-            # that ends by any path stops being said within seconds). The barrier asks this only while a lease is held.
+            # that ends by any path stops being said within seconds). The barrier asks this only while a lease is held. Row 833: with
+            # what it waits for, and a line in the run journal every ten minutes (``_SwapWaitJournal``).
             from src.backup import swap_wait
 
-            swap_began_wall = time.time() - (time.monotonic() - swap_began)
+            swap_began_wall = time.time()
+            waited_on: list[str | None] = [None]  # the lease names or the gate holder last seen
+            journal = _SwapWaitJournal(swap_began)
 
             def _say_waiting() -> None:
-                swap_wait.beat(swap_began_wall)
+                gate_holder = _gate_held_by_another()
+                if gate_holder is not None:
+                    waited_on[0] = gate_holder
+                swap_wait.beat(swap_began_wall, waited_on[0])
+                journal.tick(waited_on[0])
 
             def _stop_or_say_waiting() -> bool:
-                _say_waiting()
+                swap_wait.beat(swap_began_wall, waited_on[0])
+                journal.tick(waited_on[0])
                 return should_stop is not None and bool(should_stop())
 
             first_round = True
             while True:
-                barrier_s = (
-                    _SWAP_QUIESCE_S if first_round and not long_swap else max(0.0, swap_ends - time.monotonic())
-                )
-                still_held = wait_for_quiescence(barrier_s, should_stop=_stop_or_say_waiting)
+                # In slices, so the bound follows WHAT is held (row 833: a named lease, one of this thread, one nobody can judge).
+                still_held = active_leases()
+                lease_ends = _lease_wait_ends(still_held, swap_began, named_ends, swap_ends, short=first_round and not long_swap)
+                while True:  # the guard-clause form (src/utils/interrupts.py): the back-edge stays inside the stage's cleanup
+                    if not still_held or _swap_clock() >= lease_ends:
+                        break
+                    waited_on[0] = ", ".join(still_held)
+                    barrier_s = max(0.0, min(_SWAP_LEASE_SLICE_S, lease_ends - _swap_clock()))
+                    still_held = wait_for_quiescence(barrier_s, should_stop=_stop_or_say_waiting)
+                    _abort_point("swap")
+                    lease_ends = _lease_wait_ends(still_held, swap_began, named_ends, swap_ends, short=first_round and not long_swap)
                 _abort_point("swap")
                 if still_held:
-                    raise RestoreRefused(_barrier_refusal(still_held, time.monotonic() - swap_began))
+                    raise RestoreRefused(_barrier_refusal(still_held, _swap_clock() - swap_began))
                 # Empty the live WAL BEFORE letting go of the engine. Two reasons, and
                 # the second is the data-safety one:
                 #   * a checkpointed WAL is usually removed by SQLite's own clean close,
@@ -12435,15 +12570,17 @@ def run_restore(
                 # nothing, and the honest reason is the actionable half of the message.
                 # Row 819: it waits, and tries again, while another job holds the gate, for what is left of the deadline (the first
                 # round never less than the old 60 s budget); a Stop during that wait reads as a stop (the abort point), never as a
-                # busy writer.
+                # busy writer. Row 833: while another thread holds the gate, until that thread lets go or a Stop (``until_stop``).
                 why: list[str] = []
-                ckpt_wait_s = max(_SWAP_CHECKPOINT_S if first_round else 1.0, swap_ends - time.monotonic())
-                if not _checkpoint_before_swap(ckpt_wait_s, why=why, should_stop=should_stop, on_busy=_say_waiting):
+                ckpt_wait_s = max(_SWAP_CHECKPOINT_S if first_round else 1.0, swap_ends - _swap_clock())
+                until_stop = named_ends == math.inf
+                if not _checkpoint_before_swap(ckpt_wait_s, why=why, until_stop=until_stop, should_stop=should_stop, on_busy=_say_waiting):
                     _abort_point("swap")
-                    raise RestoreRefused(_swap_refusal(why[0] if why else _CKPT_BLOCKED, time.monotonic() - swap_began))
+                    raise RestoreRefused(_swap_refusal(why[0] if why else _CKPT_BLOCKED, _swap_clock() - swap_began))
                 if not active_leases():
                     break  # folded, and no batch began while the checkpoint waited
                 first_round = False  # a batch began in the gap: wait it out and fold its log too
+            journal.done()
             swap_wait.clear()
             # A Stop pressed during the last try is honoured here, while the live corpus is still untouched (row 819).
             _abort_point("swap")
