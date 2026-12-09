@@ -32,6 +32,7 @@ protection is the artifact's own OOENC1 envelope).
 from __future__ import annotations
 
 import contextlib
+import contextvars
 import errno
 import hashlib
 import logging
@@ -42,6 +43,7 @@ import stat
 import sys
 import threading
 import time
+from collections.abc import Iterator
 from pathlib import Path, PurePath, PureWindowsPath
 
 if os.name != "nt":
@@ -1375,11 +1377,54 @@ def connect(
 
 #: The write set of a watched path: table names, plus "*" when it cannot be known.
 WRITE_SET_UNKNOWN = "*"
+
+
+class _WriteSet(set):
+    """A watched write set that also remembers WHY it first became unknown (row 827, a debug aid for CI logs): the
+    authorizer action's name and its first argument (a table or pragma name), never a value, a key or a path."""
+
+    first_unknown: str | None = None
+
+
+def _unknown(seen: set[str], reason: str) -> None:
+    if WRITE_SET_UNKNOWN not in seen and isinstance(seen, _WriteSet):
+        seen.first_unknown = reason
+    seen.add(WRITE_SET_UNKNOWN)
+
+
+def unknown_reason(path: Path | str) -> str | None:
+    """Why the write set of ``path`` first became ``"*"``, or None (not watched, or still known). Debug only."""
+    key = _watch_key(path)
+    with _WRITE_WATCH_LOCK:
+        got = _WRITE_WATCH.get(key) if key is not None else None
+    return got.first_unknown if isinstance(got, _WriteSet) else None
+
+
 _WRITE_WATCH: dict[str, set[str]] = {}
 _WRITE_WATCH_LOCK = threading.Lock()
 _FILE_WIDE_PRAGMAS = frozenset({"writable_schema", "incremental_vacuum", "schema_version"})
 #: Pragmas that write the file even with no argument.
 _ALWAYS_FILE_WIDE_PRAGMAS = frozenset({"incremental_vacuum", "optimize"})
+#: Row 827: the ONE named allowance. While :func:`planner_stats_refresh_unrecorded` holds a connection, its planner
+#: statistics refresh (``PRAGMA analysis_limit``, ``PRAGMA optimize``, the ANALYZE it runs and that ANALYZE's rows in the
+#: statistics tables) is left out of the write set. A refresh that has to CREATE a statistics table (``sqlite_stat1`` on a
+#: store never analysed; ``sqlite_stat4`` the first time a STAT4 build -- sqlcipher3, macOS's system SQLite -- analyses
+#: it) records ``sqlite_master`` and that table's name, never ``"*"``; creating a table under ANY other name, and any other
+#: write on that connection, is recorded as always. Safe because :func:`src.backup.merge._scoped_check_tables` always
+#: quick-checks ``sqlite_master`` and the statistics tables when they exist, written or not.
+_STATS_TABLES = frozenset({"sqlite_stat1", "sqlite_stat4"})
+_STATS_REFRESH_PRAGMAS = frozenset({"analysis_limit", "optimize"})
+_STATS_REFRESH_CONN: contextvars.ContextVar[object | None] = contextvars.ContextVar("oo_stats_refresh_conn", default=None)
+
+
+@contextlib.contextmanager
+def planner_stats_refresh_unrecorded(conn: object) -> Iterator[None]:
+    """Leave ``conn``'s planner statistics refresh out of its watched write set (row 827); see :data:`_STATS_TABLES`."""
+    token = _STATS_REFRESH_CONN.set(conn)
+    try:
+        yield
+    finally:
+        _STATS_REFRESH_CONN.reset(token)
 
 
 def _watch_key(path: Path | str) -> str | None:
@@ -1417,11 +1462,11 @@ def _unrecorded_open(event: str, args: tuple) -> None:
         with _WRITE_WATCH_LOCK:
             seen = _WRITE_WATCH.get(key) if key is not None else None
         if seen is not None:
-            seen.add(WRITE_SET_UNKNOWN)
+            _unknown(seen, "unrecorded_open")
     except Exception:  # noqa: BLE001 - when this cannot tell, every watched set becomes unknown: the whole file is checked
         with _WRITE_WATCH_LOCK:
             for seen in _WRITE_WATCH.values():
-                seen.add(WRITE_SET_UNKNOWN)
+                _unknown(seen, "open_target_unknown")
 
 
 _AUDIT_HOOK_ADDED = False
@@ -1490,7 +1535,7 @@ def watch_writes(path: Path | str) -> set[str]:
     if key is None:
         return {WRITE_SET_UNKNOWN}
     with _WRITE_WATCH_LOCK:
-        return _WRITE_WATCH.setdefault(key, set())
+        return _WRITE_WATCH.setdefault(key, _WriteSet())
 
 
 def watched_writes(path: Path | str) -> set[str] | None:
@@ -1519,7 +1564,7 @@ def _note_foreign_holder(path: Path | str, seen: set[str]) -> None:
         held = None
     if held is not False:
         with _WRITE_WATCH_LOCK:
-            seen.add(WRITE_SET_UNKNOWN)
+            _unknown(seen, "foreign_holder" if held else "holders_unknown")
 
 
 def unwatch_writes(path: Path | str) -> None:
@@ -1549,8 +1594,41 @@ def _watch_this_connection(path: Path | str, conn) -> None:
         _s.SQLITE_ALTER_TABLE, _s.SQLITE_CREATE_VTABLE, _s.SQLITE_DROP_VTABLE, _s.SQLITE_REINDEX,
     }
     pragma = _s.SQLITE_PRAGMA
+    create_table = _s.SQLITE_CREATE_TABLE
     attach = _s.SQLITE_ATTACH
     analyze = _s.SQLITE_ANALYZE
+
+    names = {  # the authorizer's action codes, by their C names (for the first-unknown reason only)
+        _s.SQLITE_CREATE_INDEX: "SQLITE_CREATE_INDEX",
+        _s.SQLITE_CREATE_TABLE: "SQLITE_CREATE_TABLE",
+        _s.SQLITE_CREATE_TRIGGER: "SQLITE_CREATE_TRIGGER",
+        _s.SQLITE_CREATE_VIEW: "SQLITE_CREATE_VIEW",
+        _s.SQLITE_DELETE: "SQLITE_DELETE",
+        _s.SQLITE_DROP_INDEX: "SQLITE_DROP_INDEX",
+        _s.SQLITE_DROP_TABLE: "SQLITE_DROP_TABLE",
+        _s.SQLITE_DROP_TRIGGER: "SQLITE_DROP_TRIGGER",
+        _s.SQLITE_DROP_VIEW: "SQLITE_DROP_VIEW",
+        _s.SQLITE_INSERT: "SQLITE_INSERT",
+        _s.SQLITE_PRAGMA: "SQLITE_PRAGMA",
+        _s.SQLITE_READ: "SQLITE_READ",
+        _s.SQLITE_SELECT: "SQLITE_SELECT",
+        _s.SQLITE_TRANSACTION: "SQLITE_TRANSACTION",
+        _s.SQLITE_UPDATE: "SQLITE_UPDATE",
+        _s.SQLITE_ATTACH: "SQLITE_ATTACH",
+        _s.SQLITE_DETACH: "SQLITE_DETACH",
+        _s.SQLITE_ALTER_TABLE: "SQLITE_ALTER_TABLE",
+        _s.SQLITE_REINDEX: "SQLITE_REINDEX",
+        _s.SQLITE_ANALYZE: "SQLITE_ANALYZE",
+        _s.SQLITE_CREATE_VTABLE: "SQLITE_CREATE_VTABLE",
+        _s.SQLITE_DROP_VTABLE: "SQLITE_DROP_VTABLE",
+        _s.SQLITE_FUNCTION: "SQLITE_FUNCTION",
+        _s.SQLITE_SAVEPOINT: "SQLITE_SAVEPOINT",
+        _s.SQLITE_RECURSIVE: "SQLITE_RECURSIVE",
+    }
+
+    def _why(action, arg1, db) -> str:  # the action and a name, never arg2 (a PRAGMA's value can be a key) or a path
+        name = None if action == attach else arg1
+        return f"{names.get(action, action)}({name!r}, db={db!r})"
 
     def _record(action, arg1, arg2, db, _trigger):  # names only: a PRAGMA's value (a key, say) is never kept
         try:
@@ -1558,33 +1636,42 @@ def _watch_this_connection(path: Path | str, conn) -> None:
                 # VACUUM attaches a scratch database ('') and rewrites every page through it; an ATTACH of a watched file
                 # writes it under another name. Either way the set cannot say what changed (security reads, 2026-11-24).
                 if not arg1 or _watch_key(arg1) in _WRITE_WATCH:
-                    seen.add(WRITE_SET_UNKNOWN)
+                    _unknown(seen, _why(action, arg1, db))
                 return ok
             if isinstance(db, str) and db.startswith("vacuum_"):
-                seen.add(WRITE_SET_UNKNOWN)
+                _unknown(seen, _why(action, arg1, db))
                 return ok
             if db not in (None, "main"):
                 return ok
+            if _STATS_REFRESH_CONN.get() is conn and (
+                action == analyze
+                or (action == pragma and str(arg1 or "").lower() in _STATS_REFRESH_PRAGMAS)
+                or (action in writes and str(arg1 or "") in _STATS_TABLES)
+            ):
+                return ok  # row 827's named allowance: the statistics refresh only, never the schema or "*"
+            if _STATS_REFRESH_CONN.get() is conn and action == create_table and str(arg1 or "") in _STATS_TABLES:
+                seen.update(("sqlite_master", str(arg1)))  # the schema row and the new table, both checked by name
+                return ok
             if action == analyze:
-                seen.add(WRITE_SET_UNKNOWN)  # a repeat ANALYZE rewrites sqlite_stat1 with no INSERT the authorizer sees
+                _unknown(seen, _why(action, arg1, db))  # a repeat ANALYZE rewrites sqlite_stat1 with no INSERT the authorizer sees
             elif action in writes and arg1:
                 seen.add(str(arg1))
             elif action in triggers:
                 seen.add("sqlite_master")  # the schema itself is checked; the tables keep their pages
             elif action in file_wide:
-                seen.add(WRITE_SET_UNKNOWN)
+                _unknown(seen, _why(action, arg1, db))
             elif action == pragma and str(arg1 or "").lower() in _ALWAYS_FILE_WIDE_PRAGMAS:
-                seen.add(WRITE_SET_UNKNOWN)  # these write with no argument (``incremental_vacuum``, ``optimize``)
+                _unknown(seen, _why(action, arg1, db))  # these write with no argument (``incremental_vacuum``, ``optimize``)
             elif action == pragma and arg2 is not None and str(arg1 or "").lower() in _FILE_WIDE_PRAGMAS:
-                seen.add(WRITE_SET_UNKNOWN)
+                _unknown(seen, _why(action, arg1, db))
         except Exception:  # noqa: BLE001 - recording never refuses a statement; it makes the set unknown instead
-            seen.add(WRITE_SET_UNKNOWN)
+            _unknown(seen, "recorder_error")
         return ok
 
     try:
         conn.set_authorizer(_record)
     except Exception:  # noqa: BLE001 - a connection that cannot record makes the set unknown: the whole file is checked
-        seen.add(WRITE_SET_UNKNOWN)
+        _unknown(seen, "set_authorizer_failed")
 
 
 def state_for_header(header: bool | None) -> str:

@@ -3157,6 +3157,118 @@ def _build_map(con: sqlite3.Connection, name: str, select_old_new: str) -> None:
 # --------------------------------------------------------------------------- #
 #  The corpus merge (single transaction on the working copy)
 # --------------------------------------------------------------------------- #
+#: Row 827: the ``analysis_limit`` used when the operator's knob (``OO_FTS_ANALYSIS_LIMIT``, "the PRAGMA optimize analysis
+#: bound after a bulk load") reads 0, which means no limit to SQLite. It caps how many entries per index key the analysis
+#: SAMPLES for its estimates; it does NOT cap what is read: see _refresh_working_copy_stats for the cost.
+_MERGE_STATS_ANALYSIS_LIMIT = 1000
+
+#: ``PRAGMA optimize``'s mask: 0x02 = ANALYZE the tables that may benefit, 0x10000 = consider EVERY table, not only those the
+#: current connection has already queried. The merge's connection is new, so without 0x10000 the pragma checks no table at
+#: all (measured: on SQLite 3.46.1 and SQLCipher's 3.54.1 a plain ``PRAGMA optimize`` left a stale ``sqlite_stat1`` exactly
+#: as it was). 0x10000 arrived in SQLite 3.46.0; an older library ignores the bit, so the refresh is skipped there and says so.
+_MERGE_STATS_OPTIMIZE_MASK = 0x10002
+_MERGE_STATS_MIN_SQLITE = (3, 46, 0)
+
+
+def _refresh_working_copy_stats(con: Any, should_stop: Callable[[], bool] | None = None) -> dict:
+    """Refresh the WORKING COPY's planner statistics before the merge's heavy queries (row 827).
+
+    A working copy is a copy of the live file, and keeps its ``sqlite_stat1``; a K > 1 import group then merges into it item
+    after item. On the maintainer's mass import the statistics said ``articles`` was small long after it was not, and a
+    statement whose join order was the planner's choice scanned the local table per window (row 826 fixed that statement's
+    order; this keeps the statistics every other statement reads true).
+
+    WHAT IT COSTS, honestly. ``PRAGMA main.optimize`` re-analyses a table only when its statistics are missing or its row
+    count has drifted about tenfold from what they say (SQLite's own rule); otherwise it reads nothing and takes
+    milliseconds. When it does re-analyse a table, ANALYZE reads EVERY index of that table in full: ``analysis_limit``
+    caps the per-key sampling, not the reading. So the cost is the full size of the stale tables' indexes. Measured by
+    the coordinator on a 2 M-article / 6 M-mention store about 100x stale: 7.8-8.6 s warm, 56.8 s cold, 9.8 s keyed, 2.26 GB
+    read, the same bytes at limit 100 and 1000. The journal's ``seconds`` is the real cost of each run.
+
+    WHERE: ``merge_corpus`` calls it INSIDE the merge's own transaction, after the last check that can refuse a restore
+    (step 1, the country-code plan, which writes nothing) and before the first step that writes, so a refused restore
+    writes nothing, the statistics land with the merge's first commit, and a merge that fails before it rolls them back
+    with everything else. ``main`` only (the staged copy and a scratch file are not analysed); the live corpus is never
+    opened; no write gate is taken. Its own writes (the statistics rows) stay out of the working copy's recorded write set
+    through the one named allowance, :func:`src.database.connect.planner_stats_refresh_unrecorded`.
+
+    STOP: ``should_stop`` is polled through a progress handler for the refresh only. SQLite rolls an interrupted
+    statement's WHOLE transaction back, so a Stop returns ``state = "stopped"`` and the caller stops the merge. A failure
+    runs inside a savepoint and is rolled back to it, journalled, and the merge goes on with the statistics it had -- unless
+    the failure took the merge's transaction with it, which is then raised: nothing of a merge may continue outside its
+    transaction. Journalled as ``merge_stats_refresh`` with ``seconds`` as a number; reasons are codes, never sentences."""
+    from src.database.connect import planner_stats_refresh_unrecorded
+
+    out: dict[str, Any] = {}
+    stopped = {"yes": False}
+
+    def _stop_tick() -> int:
+        try:
+            if should_stop is not None and should_stop():
+                stopped["yes"] = True
+                return 1
+        except Exception:  # noqa: BLE001 - a failing stop check never interrupts the refresh
+            return 0
+        return 0
+
+    def _journal() -> None:
+        out["seconds"] = round(time.monotonic() - t0, 3)
+        if out["state"] != "failed":
+            _LOG.info(f"merge: working copy planner statistics {out['state']} in {out['seconds']} s")
+        with suppress(Exception):  # reporting never breaks a merge
+            from src.backup import runlog
+
+            runlog.milestone("merge_stats_refresh", **out)
+
+    t0 = time.monotonic()
+    held = bool(con.in_transaction)
+    try:
+        raw = str(con.execute("SELECT sqlite_version()").fetchone()[0])
+        out["sqlite"] = raw
+        version = tuple(int(p) for p in raw.split(".")[:3])
+        if version < _MERGE_STATS_MIN_SQLITE:
+            out["state"] = "skipped"
+            out["reason"] = "sqlite_below_3_46"
+        else:
+            from src.config.power_profiles import fts_analysis_limit
+
+            limit = fts_analysis_limit() or _MERGE_STATS_ANALYSIS_LIMIT
+            con.execute("SAVEPOINT oo_stats_refresh")
+            if should_stop is not None:
+                con.set_progress_handler(_stop_tick, _STEP_WATCH_OPS)
+            try:
+                with planner_stats_refresh_unrecorded(con):
+                    # nosec B608 # both are ints: a clamped int from power_profiles (or the module constant) and a module constant
+                    con.execute(f"PRAGMA analysis_limit={int(limit)}")  # noqa: S608
+                    con.execute(f"PRAGMA main.optimize({_MERGE_STATS_OPTIMIZE_MASK:#x})").fetchall()  # noqa: S608
+            finally:
+                if should_stop is not None:
+                    with suppress(Exception):
+                        con.set_progress_handler(None, 0)
+            con.execute("RELEASE oo_stats_refresh")
+            out["state"] = "refreshed"
+            out["analysis_limit"] = int(limit)
+    except Exception as exc:  # noqa: BLE001 - a statistics refresh must never fail a merge by itself
+        out["state"] = "stopped" if stopped["yes"] else "failed"
+        if not stopped["yes"]:
+            out["error"] = type(exc).__name__
+        if con.in_transaction:
+            with suppress(Exception):
+                con.execute("ROLLBACK TO oo_stats_refresh")
+                con.execute("RELEASE oo_stats_refresh")
+        if not stopped["yes"]:
+            _LOG.warning(f"merge: the working copy's planner statistics were not refreshed ({type(exc).__name__})")
+        if held and not stopped["yes"] and not con.in_transaction:
+            _journal()
+            raise  # the merge's transaction went with it: nothing of the merge may continue outside it
+    _journal()
+    return out
+
+
+def _stopped_before_step(name: str) -> str:
+    return f"stopped during the merge (before the '{name}' step) — nothing was written to your corpus"
+
+
 def merge_corpus(
     staged_corpus: Path, working_copy: Path, batch_meta: dict, progress_cb=None,
     cache_mb: int | None = None, should_stop: Callable[[], bool] | None = None,
@@ -3303,10 +3415,7 @@ def merge_corpus(
                 if should_stop is not None and should_stop():
                     # The `except` below rolls this BEGIN IMMEDIATE back; the working
                     # copy is disposable and the live corpus was never opened.
-                    raise RestoreAborted(
-                        f"stopped during the merge (before the '{name}' step) — "
-                        "nothing was written to your corpus"
-                    )
+                    raise RestoreAborted(_stopped_before_step(name))
                 # INSIDE the step, not just between steps. A single step can run for
                 # HOURS (field 2026-08-03: 15.9 h in 'articles' alone), and for that
                 # whole time the between-steps checks above are unreachable -- so a
@@ -3314,6 +3423,10 @@ def merge_corpus(
                 # journal's counter could not move. See _step_watch.
                 with _step_watch(con, i, total, name, should_stop, step_cb, stmt_cb):
                     fn(con, batch_id, results)
+                if i == _LAST_REFUSING_STEP_AT and _refresh_working_copy_stats(con, should_stop).get("state") == "stopped":
+                    # Row 827: after the last check that can refuse a restore, before the first step that writes. A Stop
+                    # inside it has rolled the merge's transaction back; the merge stops here, as at any step boundary.
+                    raise RestoreAborted(_stopped_before_step(steps[i][0] if i < len(steps) else "search index"))
                 # the guard-clause form: a loop whose body ends in a bare ``if`` has its back-edge outside the exception table of the ``try``
                 # around it on CPython 3.13, so an interrupt delivered there would skip the ``except`` that rolls the merge back (R163)
                 if progress_cb is None:
@@ -4082,6 +4195,13 @@ def _normalise_country_codes(con, batch_id, results) -> None:
     except StagedKeysDiffer:
         # The file's own words (its column and index names) are never repeated: the refusal is this module's fixed sentence.
         raise MergeError(STAGED_KEYS_DIFFER) from None
+
+
+#: Row 827: the 1-based position in _merge_steps of the last step that can refuse a restore before any step writes (step 1,
+#: the country-code plan, reads the staged copy and writes nothing); the working copy's statistics are refreshed right
+#: after it. A position, not the function: a caller (or a test) that swaps the step's handler still gets the refresh at the
+#: same point. tests/test_merge_working_stats_row827.py pins that the step at this position is the country-code plan.
+_LAST_REFUSING_STEP_AT = 1
 
 
 def _merge_keyword_categories(con, batch_id, results) -> None:
@@ -8357,8 +8477,7 @@ def _scoped_check_tables(con, written: set[str]) -> tuple[list[str], list[str]] 
     check = {t for t in written if t in ordinary}
     for vt in virtual & written:
         check |= {t for t in ordinary if t.startswith(vt + "_")}
-    if "sqlite_master" in written or "sqlite_schema" in written:
-        check.add("sqlite_master")
+    check.add("sqlite_master")  # row 834: the schema AND the freelist (see above)
     # SQLite's own bookkeeping tables are written beside a row with no write the authorizer reports (AUTOINCREMENT's
     # sqlite_sequence, ANALYZE's statistics): always in scope when present, and they are small (security read).
     check |= {t for t in ordinary if t in ("sqlite_sequence", "sqlite_stat1", "sqlite_stat4")}
