@@ -271,3 +271,46 @@ def test_a_kick_while_the_worker_runs_makes_it_read_the_queue_again():
     assert calls["n"] == 2, "the second kick was honoured by one more read"
     assert drain.kick() is True  # and a later kick starts a fresh run
     drain._thread.join(5)
+
+
+def test_a_worker_thread_that_cannot_start_leaves_the_next_kick_free_to_try_again(monkeypatch):
+    """Row 864: a machine out of threads refuses ``Thread.start()``. The kick had already written "running", and nothing put
+    it back, so every later kick was declined and the queue waited for a restart behind a status that said running."""
+    import types
+
+    import pytest
+
+    import src.analytics.screening_drain as sd
+
+    class _Refused:
+        def __init__(self, *_a, **_k) -> None:
+            pass
+
+        def start(self) -> None:
+            raise RuntimeError("can't start new thread")
+
+    monkeypatch.setenv("OO_SCREENING_AUTOSTART", "1")
+    monkeypatch.setattr(sd, "_import_owns_the_machine", lambda: False)
+    drain = sd.ScreeningDrain()
+    chunks = {"n": 0}
+
+    def _chunk() -> int:
+        chunks["n"] += 1
+        return 0
+
+    drain._one_chunk = _chunk  # type: ignore[method-assign]
+    drain._pay_bump = lambda *, force: None  # type: ignore[method-assign]
+    monkeypatch.setattr(sd, "_DRAIN", drain)
+    with monkeypatch.context() as starved:
+        # Only this module's name for ``threading`` is replaced: every other thread of the process starts as usual.
+        starved.setattr(sd, "threading", types.SimpleNamespace(Thread=_Refused, Lock=threading.Lock, Event=threading.Event))
+        with pytest.raises(RuntimeError):
+            drain.kick()
+        assert drain.status() == {"state": "idle", "screened": 0, "quarantined": 0, "chunks": 0}
+        assert drain._running is False and drain._thread is None
+        drain.stop(1)  # nothing to join: the thread that never started was not kept
+        assert sd.kick_if_allowed() is False  # the callers' path: logged, answered, never raised
+        assert drain.status()["state"] == "idle"
+    assert drain.kick() is True, "the refused start left the worker marked as running"
+    drain._thread.join(5)
+    assert chunks["n"] == 1 and drain.status()["state"] == "idle"
