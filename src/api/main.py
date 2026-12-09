@@ -745,6 +745,13 @@ async def lifespan(app: FastAPI):
         arm_exit_disposal()  # a stop that skips the lifespan's shutdown still closes the jobs out and disposes, at exit
     except Exception as exc:  # noqa: BLE001 - never blocks a start
         log_failure(logger, "could not reset the shutdown's job refusal", exc, level=logging.WARNING)
+    # Row 840: the same for the download retries' timers, which a process on its way out no longer starts.
+    try:
+        from src.ingest.download_retry import allow_retry_timers
+
+        allow_retry_timers()
+    except Exception as exc:  # noqa: BLE001 - never blocks a start
+        log_failure(logger, "could not reset the download retries' shutdown latch", exc, level=logging.WARNING)
     # Row 567: the keyword-index retry's shutdown latch is the same kind of thing: an earlier shutdown set it, and this is a new app.
     try:
         from src.analytics.bulk_build import allow_heal_retry
@@ -911,8 +918,10 @@ async def lifespan(app: FastAPI):
     except Exception as exc:  # noqa: BLE001 - best-effort
         log_failure(logger, "could not stamp the shutdown phase", exc, level=logging.DEBUG)
 
-    # Row 840: a download retry (row 821) waits on a daemon timer no step below joins. Noted first, before the scheduler's
-    # stop (a join of up to 10 s), so one falling due anywhere in this window queues nothing and starts no fetch.
+    # Row 840: a download retry (row 821) waits on a daemon timer no step below joins. Noted here, before the scheduler's
+    # stop (a join of up to 10 s), so one falling due from this step on queues nothing and starts no fetch. The in-app stops
+    # noted it earlier, when they were requested (src/safety/shutdown.py); for a Ctrl-C or a SIGTERM from outside this is the
+    # first note, so a retry due while uvicorn waited for the requests in flight (up to 30 s) is not covered.
     try:
         from src.ingest.download_retry import note_shutdown
 
@@ -4793,6 +4802,12 @@ def install_signal_handlers() -> list[str]:
         except Exception:  # noqa: BLE001 - never block a shutdown on forensics
             pass
         logger.info("received %s — shutting down gracefully", name)
+        try:
+            from src.ingest.download_retry import note_shutdown
+
+            note_shutdown()  # row 840: a download retry due while uvicorn waits for the requests in flight starts nothing
+        except Exception:  # noqa: BLE001 - never block a shutdown on a retry note
+            pass
         # Hand over to the ONE graceful path (uvicorn's SIGTERM handler) rather than
         # tearing down here: two shutdown implementations drift.
         os.kill(os.getpid(), _signal.SIGTERM)
