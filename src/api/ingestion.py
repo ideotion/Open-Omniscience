@@ -26,9 +26,12 @@ from src.database.source_lookup import source_for_domain
 from src.database.stand_in import not_a_stand_in_source
 from src.ingest import EthicalFetcher  # noqa: F401 (kept for type/back-compat)
 from src.ingest.email import (
+    EMAIL_CANONICAL_HI,
+    EMAIL_CANONICAL_LO,
     MailboxServerError,
     MailboxTlsRefusal,
     NewsletterRemovalStopped,
+    attached_newsletter_clause,
     count_imported_newsletters,
     delete_imported_newsletters,
     fetch_imap,
@@ -285,8 +288,9 @@ def newsletter_attach_summary(db: Session = Depends(get_db)) -> dict:
 #: Every article the newsletter import stores has ``canonical_url = "imap:<message id>"`` (``src.ingest.email``, since the
 #: first version of that import, and a merge carries the column as it is), and that import is the only writer of
 #: ``newsletter_attached_via``. So the attached articles are all inside this range of the EXISTING canonical-URL index.
-_EMAIL_CANONICAL_LO = "imap:"
-_EMAIL_CANONICAL_HI = "imap;"  # the next string after every "imap:..." (";" follows ":")
+#: Defined once, beside the import that writes it (row 797 reads the same range).
+_EMAIL_CANONICAL_LO = EMAIL_CANONICAL_LO
+_EMAIL_CANONICAL_HI = EMAIL_CANONICAL_HI
 
 
 def _attached_rows(db: Session) -> list[tuple[int, str, int]]:
@@ -403,8 +407,10 @@ def newsletter_attach_undo(db: Session = Depends(get_db)) -> dict:
     except Exception:  # noqa: BLE001 - not known: said as None, never as 0
         db.rollback()  # the failed read only: nothing was written
         segments_not_read = None
+    # Row 797: the attached articles through the e-mail range of the canonical-URL index, not a walk of every article row on
+    # the unindexed column (attached_newsletter_clause states the one limit). Which rows move is unchanged.
     rows = db.query(Article.id, Article.source_id, Article.newsletter_attached_via).filter(
-        Article.newsletter_attached_via.isnot(None)
+        attached_newsletter_clause()
     ).all()
     if not rows:
         return {"restored": 0, "sources_emptied": 0, "sources_deleted": [], "sources_kept": [],

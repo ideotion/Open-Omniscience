@@ -67,7 +67,7 @@ def _seed(n: int) -> str:
     from src.database.session import init_db, session_scope
 
     init_db()
-    word = "rec" + uuid.uuid4().hex[:6]
+    word = "rec" + uuid.uuid4().hex
     with session_scope() as s:
         for i in range(n):
             s.add(Source(
