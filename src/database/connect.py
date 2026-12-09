@@ -1557,19 +1557,37 @@ def _open_in_this_process(path: Path | str) -> bool | None:
     """Whether this process holds a descriptor on ``path`` right now (every SQLite connection keeps its main file open
     for its whole life, whatever its driver or journal mode). Read from ``/proc/self/fd`` with ``stat`` only, so no
     descriptor is opened on the file (R789). None where it cannot be told: the systems without ``/proc``, where
-    :func:`_another_process_holds` cannot tell either and every set is already unknown at every read.
+    :func:`_another_process_holds` cannot tell either and every set is already unknown at every read. Where ``/proc``
+    exists, anything else it cannot tell (an EMFILE from the listing, say) is True: the set becomes unknown.
     The read-only descriptors R789's header reads keep parked on the file (:func:`store_reader`) are not connections and
-    are left out."""
+    are left out, each only while :func:`_still_ours_locked` says the number is still that reader (a foreign double close
+    can hand a recorded number to a SQLite connection, row 335; SQLite's descriptors are read-write and fail it)."""
+    if not Path("/proc/self/fd").is_dir():
+        return None
     try:
         want = os.stat(path)
-        fds = os.listdir("/proc/self/fd")
     except FileNotFoundError:
-        return False if Path("/proc/self/fd").is_dir() else None  # no file yet: nothing can hold it
+        return False  # no file yet: nothing can hold it
     except OSError:
-        return None
-    with _hdr_lock:
-        readers = {str(fd) for held in _hdr_fds.values() for fd in held}
+        return True
+    try:
+        fds = os.listdir("/proc/self/fd")
+        readers = _parked_reader_numbers()
+    except Exception:  # noqa: BLE001 - cannot tell: the set becomes unknown
+        return True
     return _fd_on([fd for fd in fds if fd not in readers], (want.st_dev, want.st_ino))
+
+
+def _parked_reader_numbers() -> set[str]:
+    """The descriptor numbers that are still R789's parked header readers, each checked (row 335). A loop of its own (R163)."""
+    out: set[str] = set()
+    with _hdr_lock:
+        for key, held in _hdr_fds.items():
+            for fd in held:
+                if not _still_ours_locked(fd, key):
+                    continue
+                out.add(str(fd))
+    return out
 
 
 def _fd_on(fds: list[str], ident: tuple[int, int]) -> bool:

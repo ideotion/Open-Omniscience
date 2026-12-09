@@ -307,6 +307,66 @@ def test_a_connection_opened_before_the_watch_makes_the_set_unknown(tmp_path, mo
         c.unwatch_writes(db)
 
 
+@pytest.mark.skipif(not _PROC_FD or os.name == "nt", reason="no /proc/self/fd")
+def test_a_stale_header_reader_number_taken_by_a_writer_is_not_skipped(tmp_path, monkeypatch) -> None:
+    """Row 335's case: a parked header-reader number is closed by someone else and a standard-driver writer opened before
+    the watch takes it. The registry still lists the number; it is skipped only while it is still the reader."""
+    monkeypatch.setenv("OO_DB_PLAINTEXT", "1")
+    c.set_passphrase(None)
+    db = _plain_store(tmp_path / "w.db")
+    other = _plain_store(tmp_path / "other.db")
+    held = c.connect(other, check_same_thread=False)  # its header read stays parked while the connection holds the file
+    writer = None
+    plugs: list[int] = []
+    try:
+        key = (other.stat().st_dev, other.stat().st_ino)
+        numbers = list(c._hdr_fds.get(key, []))
+        if not numbers:
+            pytest.skip("the header reader was not parked here")
+        os.close(numbers[0])  # a foreign double close
+        while True:  # fill every lower free number, so the writer's open takes the freed one (the lowest free)
+            plug = os.open(os.devnull, os.O_RDONLY)
+            if plug >= numbers[0]:
+                os.close(plug)
+                break
+            plugs.append(plug)
+        writer = sqlite3.connect(db, check_same_thread=False)
+        writer.execute("SELECT 1 FROM t").fetchall()
+        assert os.path.samefile(f"/proc/self/fd/{numbers[0]}", db), "the premise: the writer took the freed number"
+        assert numbers[0] in c._hdr_fds.get(key, []), "the premise: the registry still lists the number"
+        seen = c.watch_writes(db)
+        writer.execute("INSERT INTO t (v) VALUES ('unseen')")
+        writer.commit()
+        assert c.WRITE_SET_UNKNOWN in seen, seen
+        assert c.unknown_reason(db) == "open_before_watch"
+    finally:
+        for plug in plugs:
+            os.close(plug)
+        if writer is not None:
+            writer.close()
+        held.close()
+        c.unwatch_writes(db)
+
+
+@pytest.mark.skipif(not _PROC_FD, reason="no /proc/self/fd")
+def test_an_open_check_that_cannot_list_the_descriptors_makes_the_set_unknown(tmp_path, monkeypatch) -> None:
+    monkeypatch.setenv("OO_DB_PLAINTEXT", "1")
+    db = _plain_store(tmp_path / "w.db")
+    real = os.listdir
+
+    def _emfile(path):  # noqa: ANN001, ANN202
+        if str(path) == "/proc/self/fd":
+            raise OSError(24, "Too many open files")
+        return real(path)
+
+    monkeypatch.setattr(c.os, "listdir", _emfile)
+    seen = c.watch_writes(db)
+    try:
+        assert c.WRITE_SET_UNKNOWN in seen, seen
+    finally:
+        c.unwatch_writes(db)
+
+
 def test_a_connection_closed_before_the_watch_leaves_the_set_known(tmp_path, monkeypatch) -> None:
     monkeypatch.setenv("OO_DB_PLAINTEXT", "1")
     c.set_passphrase(None)
