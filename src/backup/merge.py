@@ -8477,8 +8477,7 @@ def _scoped_check_tables(con, written: set[str]) -> tuple[list[str], list[str]] 
     check = {t for t in written if t in ordinary}
     for vt in virtual & written:
         check |= {t for t in ordinary if t.startswith(vt + "_")}
-    if "sqlite_master" in written or "sqlite_schema" in written:
-        check.add("sqlite_master")
+    check.add("sqlite_master")  # row 834: the schema AND the freelist (see above)
     # SQLite's own bookkeeping tables are written beside a row with no write the authorizer reports (AUTOINCREMENT's
     # sqlite_sequence, ANALYZE's statistics): always in scope when present, and they are small (security read).
     check |= {t for t in ordinary if t in ("sqlite_sequence", "sqlite_stat1", "sqlite_stat4")}

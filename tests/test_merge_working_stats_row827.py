@@ -392,48 +392,81 @@ def test_a_stop_during_the_refresh_stops_the_merge(tmp_path, monkeypatch) -> Non
 # --------------------------------------------------------------------------- #
 #  (f) the write set and the scoped checkpoint check
 # --------------------------------------------------------------------------- #
-def test_the_refresh_alone_leaves_the_write_set_unchanged(tmp_path) -> None:
-    from src.database.connect import connect as db_connect
-    from src.database.connect import unwatch_writes, watch_writes, watched_writes
-
-    path = tmp_path / "stale.db"
-    _stale_store("sqlite3", path, 20_000)
-    unwatch_writes(path)
-    watch_writes(path)
+def _stat_tables(path: Path) -> set[str]:
+    con = sqlite3.connect(path)
     try:
-        con = db_connect(path, check_same_thread=False)
-        try:
-            out = merge_mod._refresh_working_copy_stats(con)
-            got = watched_writes(path)
-            assert out["state"] == "refreshed", out
-            assert ("articles", "idx_article_hash", "20000 1") in _stat1(con), "the premise: it did re-analyse"
-            # Without the allowance the same refresh records "*" and sqlite_stat1 (the control).
-            con.execute("PRAGMA main.optimize(0x10002)")
-            con.execute("ANALYZE")
-            control = watched_writes(path)
-        finally:
-            con.close()
+        return {str(r[0]) for r in con.execute("SELECT name FROM sqlite_master WHERE name IN ('sqlite_stat1', 'sqlite_stat4')")}
     finally:
-        unwatch_writes(path)
-    assert got == set(), got
-    assert control is not None and "*" in control, control
+        con.close()
 
 
-def test_the_scoped_check_is_still_picked_after_writes_and_a_refresh(tmp_path) -> None:
-    """A working copy written row by row, then refreshed: the scoped check is chosen, exactly as without the refresh."""
+def _drop_stat_tables(path: Path) -> None:
+    con = sqlite3.connect(path)
+    con.execute("DROP TABLE IF EXISTS sqlite_stat1")
+    con.execute("DROP TABLE IF EXISTS sqlite_stat4")
+    con.commit()
+    con.close()
+
+
+def _analyse_with_stat4(path: Path) -> None:
+    """Both statistics tables, as a STAT4 build (sqlcipher3; macOS's system SQLite) leaves them after an ANALYZE."""
+    sqlcipher3 = pytest.importorskip("sqlcipher3")
+    con = sqlcipher3.connect(str(path))
+    con.execute("ANALYZE")
+    con.commit()
+    con.close()
+
+
+def _stat4_build() -> bool:
+    try:
+        import sqlcipher3
+    except ImportError:
+        return False
+    con = sqlcipher3.connect(":memory:")
+    try:
+        return "ENABLE_STAT4" in {str(r[0]) for r in con.execute("PRAGMA compile_options")}
+    finally:
+        con.close()
+
+
+#: (driver, the statistics tables the store holds before the refresh). ``stat4`` = the connection is made through the
+#: encrypting driver (``sqlcipher_host``), a STAT4 build, which is what CI's macOS shard had through its system SQLite.
+_STATS_CASES = [
+    ("plain", "none"), ("plain", "stat1"), ("stat4", "none"), ("stat4", "stat1"), ("stat4", "both"),
+]
+
+
+def _prepare(path: Path, before: str) -> None:
+    if before == "none":
+        _drop_stat_tables(path)
+    elif before == "both":
+        _analyse_with_stat4(path)
+        _make_articles_stale_keeping(path)
+
+
+def _make_articles_stale_keeping(path: Path) -> None:
+    """Grow ``articles`` tenfold past what both statistics tables say, so the refresh re-analyses it."""
+    con = sqlite3.connect(path)
+    con.execute("BEGIN")
+    con.executemany(
+        "INSERT INTO articles (content, hash) VALUES (?, ?)", [("x" * 50, f"g{i}") for i in range(200_000)]
+    )
+    con.execute("COMMIT")
+    con.close()
+
+
+def _refresh_watched(path: Path, driver: str, *, write_first: str | None = None) -> tuple[set[str] | None, set[str] | None, dict]:
     from src.database.connect import connect as db_connect
     from src.database.connect import unwatch_writes, watch_writes, watched_writes
 
-    path = tmp_path / "w.db"
-    _corpus(path, articles=400)
-    _make_articles_stale(path)
     unwatch_writes(path)
     watch_writes(path)
     try:
-        con = db_connect(path, check_same_thread=False)
+        con = db_connect(path, check_same_thread=False, sqlcipher_host=(driver == "stat4"))
         try:
-            con.execute("UPDATE articles SET title = title || '.' WHERE id <= 3")
-            con.commit()
+            if write_first:
+                con.execute(write_first)
+                con.commit()
             before = watched_writes(path)
             out = merge_mod._refresh_working_copy_stats(con)
             after = watched_writes(path)
@@ -441,11 +474,93 @@ def test_the_scoped_check_is_still_picked_after_writes_and_a_refresh(tmp_path) -
             con.close()
     finally:
         unwatch_writes(path)
+    return before, after, out
+
+
+@pytest.mark.parametrize(("driver", "stats_before"), _STATS_CASES)
+def test_the_refresh_alone_records_only_the_statistics_tables_it_creates(tmp_path, driver, stats_before) -> None:
+    if driver == "stat4" and not _stat4_build():
+        pytest.skip("no STAT4 build of the encrypting driver here")
+    path = tmp_path / "stale.db"
+    _stale_store("sqlite3", path, 20_000)
+    _prepare(path, stats_before)
+    had = _stat_tables(path)
+    _, got, out = _refresh_watched(path, driver)
+    made = _stat_tables(path) - had
+
+    assert out["state"] == "refreshed", out
+    assert got is not None and "*" not in got, got
+    assert got == (({"sqlite_master"} | made) if made else set()), (got, made)
+    if driver == "stat4" and stats_before != "both":
+        assert "sqlite_stat4" in made, "the premise: a STAT4 build creates sqlite_stat4 on its first analysis here"
+    if stats_before == "none":
+        assert "sqlite_stat1" in made, "the premise: a store never analysed gets sqlite_stat1"
+    if stats_before == "both" or (driver == "plain" and stats_before == "stat1"):
+        assert got == set(), "a store that already has its statistics tables: nothing recorded, as before"
+
+
+def test_a_create_table_of_any_other_name_inside_the_allowance_is_unknown(tmp_path) -> None:
+    from src.database.connect import connect as db_connect
+    from src.database.connect import (
+        planner_stats_refresh_unrecorded,
+        unwatch_writes,
+        watch_writes,
+        watched_writes,
+    )
+
+    path = tmp_path / "w.db"
+    _stale_store("sqlite3", path, 100)
+    unwatch_writes(path)
+    watch_writes(path)
+    try:
+        con = db_connect(path, check_same_thread=False)
+        try:
+            with planner_stats_refresh_unrecorded(con):
+                con.execute("CREATE TABLE stat1_lookalike (x)")
+            con.commit()
+            got = watched_writes(path)
+        finally:
+            con.close()
+    finally:
+        unwatch_writes(path)
+    assert got is not None and "*" in got, got
+
+
+@pytest.mark.parametrize(("driver", "stats_before"), _STATS_CASES)
+def test_the_scoped_check_is_still_picked_after_writes_and_a_refresh(tmp_path, driver, stats_before) -> None:
+    """A working copy written row by row, then refreshed: the scoped check is chosen, on every build and statistics state."""
+    if driver == "stat4" and not _stat4_build():
+        pytest.skip("no STAT4 build of the encrypting driver here")
+    path = tmp_path / "w.db"
+    _corpus(path, articles=400)
+    if stats_before == "both":
+        _analyse_with_stat4(path)
+    if stats_before != "none":
+        _make_articles_stale(path)
+    else:
+        _drop_stat_tables(path)
+    had = _stat_tables(path)
+    before, after, out = _refresh_watched(path, driver, write_first="UPDATE articles SET title = title || '.' WHERE id <= 3")
+    made = _stat_tables(path) - had
+
     assert out["state"] == "refreshed", out
     assert before == {"articles"}, before
-    assert after == before, after
+    assert after == before | (({"sqlite_master"} | made) if made else set()), (after, made)
     v = merge_mod.verify_file(path, write_set=after, full=False)
     assert v["file_check"] == "scoped" and v["file_ok"], v
+
+
+def test_the_scoped_check_always_reads_the_schema_and_the_statistics_tables(tmp_path) -> None:
+    path = tmp_path / "w.db"
+    _corpus(path, articles=20)
+    con = sqlite3.connect(path)
+    con.execute("ANALYZE")
+    con.commit()
+    try:
+        qc, _ = merge_mod._scoped_check_tables(con, {"articles"})
+    finally:
+        con.close()
+    assert {"sqlite_master", "sqlite_stat1", "articles"} <= set(qc), qc
 
 
 def test_a_merge_records_the_same_write_set_with_and_without_the_refresh(tmp_path, monkeypatch) -> None:

@@ -1384,9 +1384,11 @@ _FILE_WIDE_PRAGMAS = frozenset({"writable_schema", "incremental_vacuum", "schema
 _ALWAYS_FILE_WIDE_PRAGMAS = frozenset({"incremental_vacuum", "optimize"})
 #: Row 827: the ONE named allowance. While :func:`planner_stats_refresh_unrecorded` holds a connection, its planner
 #: statistics refresh (``PRAGMA analysis_limit``, ``PRAGMA optimize``, the ANALYZE it runs and that ANALYZE's rows in the
-#: statistics tables) is left out of the write set. Nothing else is: a refresh that has to CREATE ``sqlite_stat1`` still
-#: records ``"*"`` and ``sqlite_master``, and any other write on that connection is recorded as always. Safe because
-#: :func:`src.backup.merge._scoped_check_tables` always checks the statistics tables when they exist, written or not.
+#: statistics tables) is left out of the write set. A refresh that has to CREATE a statistics table (``sqlite_stat1`` on a
+#: store never analysed; ``sqlite_stat4`` the first time a STAT4 build -- sqlcipher3, macOS's system SQLite -- analyses
+#: it) records ``sqlite_master`` and that table's name, never ``"*"``; a CREATE TABLE of ANY other name, and any other
+#: write on that connection, is recorded as always. Safe because :func:`src.backup.merge._scoped_check_tables` always
+#: quick-checks ``sqlite_master`` and the statistics tables when they exist, written or not.
 _STATS_TABLES = frozenset({"sqlite_stat1", "sqlite_stat4"})
 _STATS_REFRESH_PRAGMAS = frozenset({"analysis_limit", "optimize"})
 _STATS_REFRESH_CONN: contextvars.ContextVar[object | None] = contextvars.ContextVar("oo_stats_refresh_conn", default=None)
@@ -1569,6 +1571,7 @@ def _watch_this_connection(path: Path | str, conn) -> None:
         _s.SQLITE_ALTER_TABLE, _s.SQLITE_CREATE_VTABLE, _s.SQLITE_DROP_VTABLE, _s.SQLITE_REINDEX,
     }
     pragma = _s.SQLITE_PRAGMA
+    create_table = _s.SQLITE_CREATE_TABLE
     attach = _s.SQLITE_ATTACH
     analyze = _s.SQLITE_ANALYZE
 
@@ -1591,6 +1594,9 @@ def _watch_this_connection(path: Path | str, conn) -> None:
                 or (action in writes and str(arg1 or "") in _STATS_TABLES)
             ):
                 return ok  # row 827's named allowance: the statistics refresh only, never the schema or "*"
+            if _STATS_REFRESH_CONN.get() is conn and action == create_table and str(arg1 or "") in _STATS_TABLES:
+                seen.update(("sqlite_master", str(arg1)))  # the schema row and the new table, both checked by name
+                return ok
             if action == analyze:
                 seen.add(WRITE_SET_UNKNOWN)  # a repeat ANALYZE rewrites sqlite_stat1 with no INSERT the authorizer sees
             elif action in writes and arg1:
