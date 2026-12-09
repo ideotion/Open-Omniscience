@@ -49,13 +49,6 @@ _STATE_FILE = "reindex_job.json"
 _EXCLUSIVE_POLL_S = 5.0
 
 
-#: Everything ``start()`` writes on the manager before it starts the worker: put back as one when the worker cannot be started (row 849).
-_START_WRITES = (
-    "_thread", "_cancelled", "_state", "_scope", "_prune_after", "_cursor", "_done", "_done_at_start", "_mentions_at_start", "_total",
-    "_tally", "_error", "_pool_timeout", "_started_at", "_session_factory", "_extractor",
-)
-
-
 def _default_session():
     from src.database.session import SessionLocal
 
@@ -179,6 +172,22 @@ class ReindexJobManager:
         except Exception:  # noqa: BLE001 - a count hiccup must never stop the re-index
             return 0
 
+    def _before_start(self) -> tuple:
+        """Everything ``start()`` writes on the manager, as it is now: put back as one by ``_put_back`` when the worker cannot be started
+        (row 849). Each field is written out, here and there; a test compares both with what ``start()`` assigns."""
+        return (
+            self._thread, self._cancelled, self._state, self._scope, self._prune_after, self._cursor, self._done, self._done_at_start,
+            self._mentions_at_start, self._total, self._tally, self._error, self._pool_timeout, self._started_at,
+            self._session_factory, self._extractor,
+        )
+
+    def _put_back(self, saved: tuple) -> None:
+        (
+            self._thread, self._cancelled, self._state, self._scope, self._prune_after, self._cursor, self._done, self._done_at_start,
+            self._mentions_at_start, self._total, self._tally, self._error, self._pool_timeout, self._started_at,
+            self._session_factory, self._extractor,
+        ) = saved
+
     def start(
         self,
         *,
@@ -227,7 +236,7 @@ class ReindexJobManager:
                         "it first, or start over explicitly to discard that progress."
                     )
             # Row 849: what the job is now, to put back if the worker cannot be started (see the end of this block).
-            before = {name: getattr(self, name) for name in _START_WRITES}
+            before = self._before_start()
             was_stopped = self._stop.is_set()
             self._stop.clear()
             self._cancelled = False
@@ -258,8 +267,7 @@ class ReindexJobManager:
                 # must not say "running", in memory or in the state file. Left that way, resume() refused it ("Nothing paused") and the
                 # next start() no longer saw the paused run and began again at article 0. Everything is put back, the file included,
                 # and the failure goes to the caller as it did.
-                for name, value in before.items():
-                    setattr(self, name, value)
+                self._put_back(before)
                 if was_stopped:
                     self._stop.set()
                 if self._state in ("idle", "done", "cancelled"):

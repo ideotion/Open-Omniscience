@@ -696,3 +696,30 @@ def test_a_resume_whose_worker_cannot_start_keeps_the_paused_run(tmp_path, env, 
     _join(mgr)
     s = mgr.status()
     assert s["state"] == "done" and s["articles_done"] == 6 and s["tally"]["reindexed"] == 6, s
+
+
+def test_everything_start_writes_is_put_back_when_the_worker_cannot_start():
+    """Row 849: the snapshot names its fields one by one, so a field ``start()`` begins to write later could be left out of it and stay
+    changed after a failed start. Read from the parser: what ``start()`` assigns on the manager, what ``_before_start`` keeps and what
+    ``_put_back`` writes are the same set, and the last two are in the same order."""
+    import ast
+    from pathlib import Path
+
+    from tests.js_source_helper import python_function_source
+
+    src = (Path(__file__).resolve().parent.parent / "src" / "analytics" / "reindex_job.py").read_text(encoding="utf-8")
+
+    def fields(name, ctx):
+        tree = ast.parse(python_function_source(src, name))
+        found = [
+            (n.lineno, n.col_offset, n.attr)
+            for n in ast.walk(tree)
+            if isinstance(n, ast.Attribute) and isinstance(n.ctx, ctx) and isinstance(n.value, ast.Name) and n.value.id == "self"
+        ]
+        return [attr for _, _, attr in sorted(found)]
+
+    written = set(fields("start", ast.Store))
+    kept, put_back = fields("_before_start", ast.Load), fields("_put_back", ast.Store)
+    assert len(written) >= 16 and "_state" in written and "_thread" in written, written
+    assert set(kept) == written, ("start() writes a field the snapshot does not keep, or the reverse", written ^ set(kept))
+    assert put_back == kept, "what is put back is not what was kept, field for field"
