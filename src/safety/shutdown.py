@@ -65,7 +65,7 @@ def stop_self() -> None:
     shutdown, so the sentinel was never flipped and every in-app stop read UNCLEAN on the next boot (field bundle of 2026-11-07: 11 of 11
     sessions, each costing about 34 min of verify/warm-cache/rollup, and the user stops the app with this very button). A raised SIGINT
     reaches uvicorn's capture (Server.capture_signals) like Ctrl-C does. Elsewhere SIGTERM is the graceful signal and stays."""
-    _note_download_retries()  # for the stops that signal without request_shutdown (the uninstall, the exit after a panic wipe)
+    _note_download_retries()  # for the stops that signal without request_shutdown (the uninstall, the exit after a panic erase)
     if os.name == "nt":
         try:
             from src.monitoring.forensics import note_stop_signal

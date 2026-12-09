@@ -18,6 +18,8 @@ import requests
 
 from src.ingest import download_retry as dr
 from src.safety import transport_watch as tw
+from tests.js_source_helper import python_function_source
+from tests.os_scope import scope_os
 
 _ROOT = Path(__file__).resolve().parents[1]
 KINDS = ["dump", "osm"]
@@ -128,13 +130,13 @@ def test_the_lifespan_notes_the_shutdown_before_its_first_wait():
     """Source order: the note comes after the lifespan's ``yield`` and before the scheduler's stop (a join of up to 10 s), so
     the whole graceful window is covered, not only the part after the jobs were asked to stop."""
     src = (_ROOT / "src" / "api" / "main.py").read_text(encoding="utf-8")
-    body = src[src.index("async def lifespan(") :]
+    body = python_function_source(src, "lifespan")
     after_yield = body[body.index("\n    yield\n") :]
     note = after_yield.index("note_shutdown()")
     assert note < after_yield.index("get_scheduler().stop()")
     assert note < after_yield.index("stop_all_jobs(")
     assert "allow_retry_timers()" in body[: body.index("\n    yield\n")], "a new app in the same process gets its timers back"
-    sighup = src[src.index("def install_signal_handlers(") : src.index("\ndef main(")]
+    sighup = python_function_source(src, "install_signal_handlers")
     assert sighup.index("note_shutdown()") < sighup.index("os.kill(os.getpid(), _signal.SIGTERM)")
 
 
@@ -173,7 +175,7 @@ def test_the_signal_to_self_notes_the_shutdown_for_the_stops_that_skip_request_s
     from src.safety import shutdown
 
     sent: list[object] = []
-    monkeypatch.setattr(shutdown.os, "kill", lambda pid, sig: sent.append(sig))
+    scope_os(monkeypatch, shutdown, kill=lambda pid, sig: sent.append(sig))
     monkeypatch.setattr(shutdown.signal, "raise_signal", sent.append)
     before = dr._SHUTDOWNS
     shutdown.stop_self()
