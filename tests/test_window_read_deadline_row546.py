@@ -56,6 +56,27 @@ def _slow_stats(seen: list):
     return fake
 
 
+def _as_of_set_aside(payload, path: str = "", seen: list | None = None):
+    """``payload`` with every ``as_of`` value replaced by a mark, and the paths where one stood (row 810).
+
+    An ``as_of`` is the instant the figures were read (``now_iso``, to the second, e.g. /top's ``counts``), so two reads
+    a moment apart can straddle a second and differ there and nowhere else. The key itself stays: an answer that
+    gained or lost an ``as_of`` is still a difference."""
+    seen = [] if seen is None else seen
+    if isinstance(payload, dict):
+        out = {}
+        for k, v in payload.items():
+            if k == "as_of" and isinstance(v, str):
+                seen.append(f"{path}.as_of")
+                out[k] = "<as_of>"
+            else:
+                out[k] = _as_of_set_aside(v, f"{path}.{k}", seen)[0]
+        return out, seen
+    if isinstance(payload, list):
+        return [_as_of_set_aside(v, f"{path}[{i}]", seen)[0] for i, v in enumerate(payload)], seen
+    return payload, seen
+
+
 @pytest.mark.parametrize("route", ROUTES)
 def test_marker_cleared_read_now_changes_nothing(env, route):
     c, TS = env
@@ -64,8 +85,19 @@ def test_marker_cleared_read_now_changes_nothing(env, route):
     sep = "&" if "?" in route else "?"
     clicked = c.get(route + sep + "read_now=1")
     assert plain.status_code == clicked.status_code == 200
-    assert plain.json() == clicked.json()
+    # Row 810: the two reads can fall on different seconds; everything but the reading instant must be the same.
+    assert _as_of_set_aside(plain.json()) == _as_of_set_aside(clicked.json())
     assert not plain.json().get("rebuilding")
+
+
+def test_the_comparison_sets_aside_only_the_reading_instant():
+    """The helper above is what keeps that test meaningful: a figure that differs still differs."""
+    a = {"terms": [{"t": "x", "n": 3}], "counts": {"value": 23, "as_of": "2026-12-08T12:00:01+00:00"}}
+    b = {"terms": [{"t": "x", "n": 3}], "counts": {"value": 23, "as_of": "2026-12-08T12:00:02+00:00"}}
+    assert _as_of_set_aside(a) == _as_of_set_aside(b)
+    assert _as_of_set_aside(a) != _as_of_set_aside({**b, "counts": {"value": 24, "as_of": b["counts"]["as_of"]}})
+    assert _as_of_set_aside(a) != _as_of_set_aside({**b, "counts": {"value": 23}}), "an as_of gained or lost still counts"
+    assert _as_of_set_aside(a)[1] == [".counts.as_of"]
 
 
 def test_marker_cleared_the_read_is_not_a_window_read(env, monkeypatch):

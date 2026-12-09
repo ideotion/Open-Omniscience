@@ -91,7 +91,7 @@ def test_run_discovery_does_not_hold_the_gate_during_the_citation_scan(db, monke
     import src.catalog.normalize as normalize_mod
     from src.discovery import channels as channels_mod
 
-    domain = f"scan-probe-{uuid.uuid4().hex[:6]}.example"
+    domain = f"scan-probe-{uuid.uuid4().hex}.example"
     _seed_citations(db, domain, 4)  # >= the citation-channel minimum
 
     held_during_scan: list[bool] = []
@@ -189,7 +189,7 @@ def test_partial_citation_scan_reports_incomplete_with_a_reason(db, monkeypatch)
     floor, not the true count."""
     from src.discovery.channels import citation_candidates
 
-    domain = f"partial-{uuid.uuid4().hex[:6]}.example"
+    domain = f"partial-{uuid.uuid4().hex}.example"
     total_citations = 8
     _seed_citations(db, domain, total_citations)  # 8 distinct citing articles
 
@@ -234,7 +234,7 @@ def test_complete_citation_scan_uses_the_definite_count_key(db):
     genuine incompleteness, not always-on."""
     from src.discovery.channels import citation_candidates
 
-    domain = f"complete-{uuid.uuid4().hex[:6]}.example"
+    domain = f"complete-{uuid.uuid4().hex}.example"
     _seed_citations(db, domain, 4)
 
     result = citation_candidates(db, cap=10, budget_s=30.0)  # ample budget

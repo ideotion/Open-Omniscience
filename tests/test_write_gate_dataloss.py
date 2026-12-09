@@ -117,7 +117,7 @@ def test_concurrent_import_and_scrape_lose_no_data():
     real article store, run concurrently against the app ``SessionLocal``, both
     persist EVERY row with zero "database is locked"."""
     init_db()
-    tag = "dl" + uuid.uuid4().hex[:6]
+    tag = "dl" + uuid.uuid4().hex
     source_id = _make_source(tag)
 
     symbols = [f"{tag}_Cu", f"{tag}_Al", f"{tag}_Ni", f"{tag}_Zn"]  # the field-log metals
@@ -223,7 +223,7 @@ def test_parallel_index_article_loses_no_keyword_or_date_rows():
     date "15 September 2024", so those keywords' counter deltas + that date's row
     are written under maximum contention — the strongest test of the gate."""
     init_db()
-    tag = "ix" + uuid.uuid4().hex[:6]
+    tag = "ix" + uuid.uuid4().hex
     source_id = _make_source(tag)
     ext = BaselineExtractor()
 
@@ -468,7 +468,7 @@ def test_read_proceeds_while_a_write_holds_the_gate():
     if not gate_enabled():  # pragma: no cover - escape hatch only
         return
     init_db()
-    tag = "rd" + uuid.uuid4().hex[:6]
+    tag = "rd" + uuid.uuid4().hex
     source_id = _make_source(tag)
     _store_article(source_id, tag, 0)  # seed one committed row for the read to see
 
@@ -537,7 +537,7 @@ def test_batched_reindex_under_concurrent_ingest_loses_nothing():
     from src.analytics.store import index_article, reindex_all_batch
 
     init_db()
-    tag = "rb" + uuid.uuid4().hex[:6]
+    tag = "rb" + uuid.uuid4().hex
     source_id = _make_source(tag)
     ext = BaselineExtractor()
     sentinel = "zzqxrebatch"  # pure letters: the code-token filter keeps it; mine-only

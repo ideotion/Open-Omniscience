@@ -91,7 +91,7 @@ def test_recipe_survives_to_dict():
 
 
 def test_promises_due_fires_on_an_arrived_future_date(db):
-    src = _mk_source(db, uuid.uuid4().hex[:6])
+    src = _mk_source(db, uuid.uuid4().hex)
     art = _mk_article(db, src, title="Bridge will reopen", days_ago=30)
     db.add(ArticleMentionedDate(
         article_id=art.id,
@@ -117,7 +117,7 @@ def test_promises_due_fires_on_an_arrived_future_date(db):
 
 
 def test_promises_due_ignores_past_dates_and_rejected_tags(db):
-    src = _mk_source(db, uuid.uuid4().hex[:6])
+    src = _mk_source(db, uuid.uuid4().hex)
     art = _mk_article(db, src, title="Old report", days_ago=30)
     # date BEFORE publication (a historical reference, not a promise)
     db.add(ArticleMentionedDate(
@@ -198,7 +198,7 @@ def test_edit_war_burst_quiet_on_steady_editing(db):
 
 
 def test_region_gone_quiet_fires_when_a_covered_country_stops(db):
-    src = _mk_source(db, uuid.uuid4().hex[:6])
+    src = _mk_source(db, uuid.uuid4().hex)
     country = f"testland-{uuid.uuid4().hex[:4]}"
     for i in range(12):  # plenty in the prior window…
         _mk_article(db, src, country=country, created_days_ago=10 + (i % 20))
@@ -214,7 +214,7 @@ def test_region_gone_quiet_fires_when_a_covered_country_stops(db):
 
 
 def test_disabled_recipe_yields_no_cards(db, monkeypatch):
-    src = _mk_source(db, uuid.uuid4().hex[:6])
+    src = _mk_source(db, uuid.uuid4().hex)
     art = _mk_article(db, src, title="Gated promise", days_ago=30)
     db.add(ArticleMentionedDate(
         article_id=art.id,

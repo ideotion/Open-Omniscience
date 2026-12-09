@@ -359,8 +359,8 @@ def test_batched_path_takes_fewer_gate_windows_than_legacy(monkeypatch):
     init_db()
     counts = {}
     for label, batch_env, dom in (
-        ("legacy", "0", f"gw-legacy-{uuid.uuid4().hex[:6]}.example"),
-        ("batched", "8", f"gw-batched-{uuid.uuid4().hex[:6]}.example"),
+        ("legacy", "0", f"gw-legacy-{uuid.uuid4().hex}.example"),
+        ("batched", "8", f"gw-batched-{uuid.uuid4().hex}.example"),
     ):
         monkeypatch.setenv("OO_COLLECT_COMMIT_BATCH", batch_env)
         sess = FakeSession()
@@ -467,7 +467,7 @@ def test_gate_is_never_held_during_an_article_fetch(monkeypatch):
     init_db()
     for env in ("0", "8"):  # legacy AND batched
         monkeypatch.setenv("OO_COLLECT_COMMIT_BATCH", env)
-        dom = f"gatehold{env}-{uuid.uuid4().hex[:6]}.example"
+        dom = f"gatehold{env}-{uuid.uuid4().hex}.example"
         sess = _GateProbeSession()
         _routed_source(sess, dom, 4)
         with session_scope() as s:
@@ -489,7 +489,7 @@ def test_sequential_next_source_never_inherits_a_dirty_gate(monkeypatch):
 
     init_db()
     monkeypatch.setenv("OO_COLLECT_COMMIT_BATCH", "8")
-    doms = [f"seq{i}-{uuid.uuid4().hex[:6]}.example" for i in range(2)]
+    doms = [f"seq{i}-{uuid.uuid4().hex}.example" for i in range(2)]
     sess = _GateProbeSession()
     for d in doms:
         _routed_source(sess, d, 3)
