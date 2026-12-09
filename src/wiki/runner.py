@@ -499,6 +499,9 @@ class WikiLaneRunner:
         #: unexpected fault), and why the loop's latest attempt to start it again failed.
         self.last_stream_end: str | None = None
         self.last_stream_end_at: str | None = None
+        #: Row 828: whether the stream thread's LAST run ended in a fault (neither the kill switch's refusal, a transport hold,
+        #: nor an ordinary return). Reset each time the thread starts.
+        self._stream_died: bool = False
         self.last_restart_error: str | None = None
         #: When the latest failed drain was seen, and when the next try is due.
         self.last_error_at: str | None = None
@@ -765,6 +768,7 @@ class WikiLaneRunner:
         return self._should_stop() or damage.registry.writes_paused(WIKI_FILE)
 
     def _stream_body(self) -> None:
+        self._stream_died = False
         resume = None
         if self._resume_from is not None:
             try:
@@ -797,6 +801,7 @@ class WikiLaneRunner:
             if type(exc).__name__ == "StreamStopped":
                 log_failure(_LOG, "the Wikipedia stream ended", exc, level=logging.INFO)
             else:
+                self._stream_died = True
                 log_failure(_LOG, "the Wikipedia stream ended unexpectedly", exc, level=logging.WARNING)
 
     def _offer(self, change: Any) -> bool:
@@ -804,6 +809,10 @@ class WikiLaneRunner:
         room in a full buffer instead of a drop (row 828). The wait ends at once on a stop, a hold, the kill switch or a drain
         pause: the drop then happens, is counted and becomes a gap, as it does without a replay."""
         refetch = self._refetch
+        if refetch is not None and self.paused_reason is not None:
+            # Row 828: saving is paused, so a replay cannot make progress, only overflow again: it ends, at no cost, and is
+            # asked again after the pause.
+            refetch.interrupt(settled=False)
         replay = refetch.replay_of_push() if refetch is not None else 0
         if replay:
             buf = self._adapter.buffers.get(change.wiki)
@@ -829,6 +838,11 @@ class WikiLaneRunner:
                 return
             self._sleep(REPLAY_ROOM_WAIT_S)
             waited += REPLAY_ROOM_WAIT_S
+
+    def _interrupt_replay(self) -> None:
+        """A drain pause began (row 828): a replay in progress ends at no cost; none is planned while paused (no drain runs)."""
+        if self._refetch is not None:
+            self._refetch.interrupt(settled=False)
 
     def _refetch_step(self, lane: Any) -> None:
         """After a drain, on its lane session: one step of the gap re-read (row 828). Asks for nothing unless the stream is
@@ -893,6 +907,10 @@ class WikiLaneRunner:
                     return False
             except Exception:  # noqa: BLE001 - an unreadable setting is a lane that stays down
                 return False
+            # Row 828: a replay the stream died in ends. A death the kill switch did not cause (``StreamStopped`` is its
+            # refusal) counts as an ask, so a replay that kills the stream every time is bounded rather than re-asked forever.
+            if self._refetch is not None:
+                self._refetch.interrupt(settled=self._stream_died)
             # ``start`` treats a dead thread as restartable, and a failed start leaves the
             # dead thread in place, so the next tick tries again.
             if not self.start():
@@ -1253,6 +1271,7 @@ class WikiLaneRunner:
                 # again; the stream thread keeps filling its bounded buffer meanwhile. The check after
                 # an unexpected stop pauses it the same way while it reads the files, and ends by itself.
                 self.paused_reason = DAMAGED if damage.registry.latched(WIKI_FILE) else CHECKING
+                self._interrupt_replay()
                 if max_drains is not None:
                     break  # a caller asking for a tick gets the pause, not an endless wait
                 self._sleep(self._interval)
@@ -1261,6 +1280,7 @@ class WikiLaneRunner:
                 # Row 819: the lane's writers wait while an import holds the machine, as the damage pause above does; the stream
                 # keeps filling its bounded buffer (it writes nothing), and the drain stores it once the import has ended.
                 self.paused_reason = IMPORTING
+                self._interrupt_replay()
                 if max_drains is not None:
                     break  # a caller asking for a tick gets the pause, not an endless wait
                 self._wait(self._interval)

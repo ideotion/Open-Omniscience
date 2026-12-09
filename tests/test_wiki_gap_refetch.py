@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import threading
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -774,6 +775,107 @@ def test_airplane_mode_after_the_first_replayed_event_spends_no_ask_and_nothing_
     runner.drain()
     assert runner._stream.rewinds_requested == 2, "online again: asked again at the next drain"
     assert _gaps()[0][1] == "budget" and not _gaps()[0][4]
+
+
+def _set_import(value: bool) -> None:
+    runner_mod._an_import_holds_the_corpus = lambda: value  # undone by the lane fixture's monkeypatch
+
+
+def test_imports_that_pause_saving_during_replays_spend_no_ask_and_the_gap_is_filled_after(lane, connected):
+    """The field case: a series of imports, each pausing the drain while a replay runs. A pause ends the replay at no cost."""
+    runner = _runner(_service())
+    _paused_overflow(runner)
+    [(gap_id, *_rest)] = _gaps()
+    for round_ in range(MAX_ASKS):
+        assert runner._stream.rewinds_requested == round_ + 1
+        replay = _collect(runner)
+        _set_import(True)
+        assert runner.run_until_stopped(max_drains=1) == 0 and runner.paused_reason == IMPORTING
+        _offer_all(runner, replay)  # saving is paused: the buffer overflows, and nothing of it is filed under the replay
+        _set_import(False)
+        runner.run_until_stopped(max_drains=1)  # the replay ends, interrupted
+        assert not runner._refetch.replaying
+        assert all(_asks(g[0]) == (0, None) for g in _gaps()), f"round {round_}: no ask, no wait"
+        assert [g[4] for g in _gaps() if g[0] == gap_id] == [False], "the gap stays open"
+        runner.run_until_stopped(max_drains=1)  # asked again after the pause
+    assert runner._stream.rewinds_requested == MAX_ASKS + 1
+    assert all(g[1] == "budget" for g in _gaps()), "none gave up"
+    replay = _collect(runner)
+    for start in range(0, 10, 3):
+        _offer_all(runner, replay[start : start + 3])
+        runner.drain()
+    runner.drain()
+    assert all(g[4] for g in _gaps()), _gaps()
+    assert _change_count() == (10, 10)
+
+
+def test_a_replay_the_stream_thread_died_in_counts_and_stays_bounded(lane):
+    """A replay whose stream thread dies (a fault, not the kill switch) is settled: an ask and a wait, then gave-up."""
+    start = datetime.now(UTC) - timedelta(days=1)
+    clock = _Clock(datetime.now(UTC))
+    planner, _adapter, stream = _planner(clock=clock)
+    gap_id = _gap(FEED, start)
+    for _minute in range(24 * 60):
+        with lane_session("wiki") as s:
+            planner.tick(s, may_reread=True)
+        if planner.replaying:
+            stream.apply(int(start.timestamp() * 1000) - 60_000)
+            planner.interrupt(settled=True)  # the stream thread died on the replay, again
+            assert planner.replay_of_push() == 0, "nothing more is filed under the replay"
+            with lane_session("wiki") as s:
+                planner.tick(s, may_reread=True)
+            assert not planner.replaying
+        clock.at += timedelta(minutes=1)
+    assert stream.rewinds_requested == MAX_ASKS
+    with lane_session("wiki") as s:
+        g = s.get(VersionedGap, gap_id)
+        assert g is not None and g.reason == "gave-up" and g.closed_at is None
+    assert _asks(gap_id)[0] == MAX_ASKS
+
+
+def test_the_runner_counts_a_stream_death_during_a_replay_and_not_a_kill_switch_stop(lane, monkeypatch):
+    on = {"v": True}
+    monkeypatch.setattr(WikiLaneRunner, "streaming", property(lambda _self: on["v"]))
+    for died, expected in ((False, 0), (True, 1)):
+        runner = _runner(_FakeEventStreams(1), buffer_max=50)
+        monkeypatch.setattr(runner, "start", lambda: True)
+        dead = threading.Thread(target=lambda: None)
+        dead.start()
+        dead.join()
+        with lane_session("wiki") as s:
+            for g in s.execute(select(VersionedGap)).scalars():
+                s.delete(g)
+        gap_id = _gap(FEED, datetime.now(UTC) - timedelta(hours=2))
+        on["v"] = True
+        runner.drain()
+        assert runner._refetch.replaying
+        on["v"] = False
+        runner._thread = dead
+        runner._stream_died = died  # what ``_stream_body`` records: a fault, or the kill switch's refusal
+        assert runner.revive_stream()
+        on["v"] = True
+        runner.drain()
+        assert not runner._refetch.replaying
+        asks, wait = _asks(gap_id)
+        assert asks == expected and (wait is not None) == bool(expected), (died, asks, wait)
+
+
+def test_a_replayed_event_that_breaks_the_reader_is_skipped_on_reconnect_not_rewound_again(lane):
+    """Refutes a loop inside the stream thread: a fault on one replayed event is a transport fault; the reconnect resumes AFTER
+    that event by its position (Last-Event-ID), never by a new rewind."""
+    service = _FakeEventStreams(10)
+    stream = WikiEventStream(session=service, editions=(EDITION,), sleep=lambda _s: None)
+    stream.request_rewind(_ts(1) * 1000)
+
+    def poisoned(change):
+        if change.rc_id == 900_005:
+            raise RuntimeError("cannot handle this one")
+
+    stream.run(poisoned, max_connections=2)
+    assert "since" in service.requests[0]["params"]
+    again = service.requests[1]
+    assert "since" not in again["params"] and '"offset":1005' in again["headers"].get("Last-Event-ID", "")
+    assert stream.rewinds_requested == 1 and stream.counters.transport_errors == 1
 
 
 def test_the_wait_survives_a_restart(lane):
