@@ -455,9 +455,24 @@ def _make_articles_stale_keeping(path: Path) -> None:
     con.close()
 
 
+@pytest.fixture
+def holders_told(monkeypatch):
+    """Where /proc/locks is absent (macOS, Windows) the recorder cannot tell whether another process holds the file and
+    rightly makes every set unknown ("holders_unknown": CI's macOS shard). These tests pin what the recorder sees within
+    this process, so they take "no other holder" as told on every system, as tests/test_import_scoped_file_check.py does;
+    on Linux the real reader runs."""
+    if not Path("/proc/locks").exists():
+        import src.database.connect as c
+
+        monkeypatch.setattr(c, "_another_process_holds", lambda _p: False)
+
+
+_WHY: dict[str, str | None] = {}
+
+
 def _refresh_watched(path: Path, driver: str, *, write_first: str | None = None) -> tuple[set[str] | None, set[str] | None, dict]:
     from src.database.connect import connect as db_connect
-    from src.database.connect import unwatch_writes, watch_writes, watched_writes
+    from src.database.connect import unknown_reason, unwatch_writes, watch_writes, watched_writes
 
     unwatch_writes(path)
     watch_writes(path)
@@ -470,6 +485,7 @@ def _refresh_watched(path: Path, driver: str, *, write_first: str | None = None)
             before = watched_writes(path)
             out = merge_mod._refresh_working_copy_stats(con)
             after = watched_writes(path)
+            _WHY[str(path)] = unknown_reason(path)  # the first cause of a "*", named in the assertion messages below
         finally:
             con.close()
     finally:
@@ -478,7 +494,7 @@ def _refresh_watched(path: Path, driver: str, *, write_first: str | None = None)
 
 
 @pytest.mark.parametrize(("driver", "stats_before"), _STATS_CASES)
-def test_the_refresh_alone_records_only_the_statistics_tables_it_creates(tmp_path, driver, stats_before) -> None:
+def test_the_refresh_alone_records_only_the_statistics_tables_it_creates(tmp_path, holders_told, driver, stats_before) -> None:
     if driver == "stat4" and not _stat4_build():
         pytest.skip("no STAT4 build of the encrypting driver here")
     path = tmp_path / "stale.db"
@@ -489,8 +505,9 @@ def test_the_refresh_alone_records_only_the_statistics_tables_it_creates(tmp_pat
     made = _stat_tables(path) - had
 
     assert out["state"] == "refreshed", out
-    assert got is not None and "*" not in got, got
-    assert got == (({"sqlite_master"} | made) if made else set()), (got, made)
+    why = _WHY.get(str(path))
+    assert got is not None and "*" not in got, f"{got}; first unknown: {why}"
+    assert got == (({"sqlite_master"} | made) if made else set()), (got, made, why)
     if driver == "stat4" and stats_before != "both":
         assert "sqlite_stat4" in made, "the premise: a STAT4 build creates sqlite_stat4 on its first analysis here"
     if stats_before == "none":
@@ -499,10 +516,11 @@ def test_the_refresh_alone_records_only_the_statistics_tables_it_creates(tmp_pat
         assert got == set(), "a store that already has its statistics tables: nothing recorded, as before"
 
 
-def test_a_create_table_of_any_other_name_inside_the_allowance_is_unknown(tmp_path) -> None:
+def test_a_create_table_of_any_other_name_inside_the_allowance_is_unknown(tmp_path, holders_told) -> None:
     from src.database.connect import connect as db_connect
     from src.database.connect import (
         planner_stats_refresh_unrecorded,
+        unknown_reason,
         unwatch_writes,
         watch_writes,
         watched_writes,
@@ -519,15 +537,17 @@ def test_a_create_table_of_any_other_name_inside_the_allowance_is_unknown(tmp_pa
                 con.execute("CREATE TABLE stat1_lookalike (x)")
             con.commit()
             got = watched_writes(path)
+            why = unknown_reason(path)
         finally:
             con.close()
     finally:
         unwatch_writes(path)
     assert got is not None and "*" in got, got
+    assert why is not None and why.startswith("SQLITE_CREATE_TABLE('stat1_lookalike'"), why
 
 
 @pytest.mark.parametrize(("driver", "stats_before"), _STATS_CASES)
-def test_the_scoped_check_is_still_picked_after_writes_and_a_refresh(tmp_path, driver, stats_before) -> None:
+def test_the_scoped_check_is_still_picked_after_writes_and_a_refresh(tmp_path, holders_told, driver, stats_before) -> None:
     """A working copy written row by row, then refreshed: the scoped check is chosen, on every build and statistics state."""
     if driver == "stat4" and not _stat4_build():
         pytest.skip("no STAT4 build of the encrypting driver here")
@@ -544,8 +564,9 @@ def test_the_scoped_check_is_still_picked_after_writes_and_a_refresh(tmp_path, d
     made = _stat_tables(path) - had
 
     assert out["state"] == "refreshed", out
-    assert before == {"articles"}, before
-    assert after == before | (({"sqlite_master"} | made) if made else set()), (after, made)
+    why = _WHY.get(str(path))
+    assert before == {"articles"}, f"{before}; first unknown: {why}"
+    assert after == before | (({"sqlite_master"} | made) if made else set()), (after, made, why)
     v = merge_mod.verify_file(path, write_set=after, full=False)
     assert v["file_check"] == "scoped" and v["file_ok"], v
 
@@ -624,3 +645,14 @@ def test_a_skip_reason_is_a_code_not_a_sentence() -> None:
     out = merge_mod._refresh_working_copy_stats(_Old())
     real.close()
     assert out["reason"] == "sqlite_below_3_46", out
+
+
+def test_the_first_unknown_reason_names_the_holder_probe_where_it_cannot_be_told(tmp_path, monkeypatch) -> None:
+    """The macOS shard's cause, reproduced on Linux: no /proc/locks, so every set is unknown, and the reason says so."""
+    import src.database.connect as c
+
+    monkeypatch.setattr(c, "_another_process_holds", lambda _p: None)
+    path = tmp_path / "stale.db"
+    _stale_store("sqlite3", path, 100)
+    _, got, _ = _refresh_watched(path, "plain")
+    assert got == {"*"} and _WHY[str(path)] == "holders_unknown", (got, _WHY[str(path)])
