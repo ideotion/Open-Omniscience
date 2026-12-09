@@ -73,6 +73,14 @@ class FeedChange:
     occurred_at: datetime | None = None
     cursor_token: str | None = None
     byte_delta: int | None = None
+    #: Row 828's transition for the wiki stream: the refs an OLDER build may have saved this same change under. Set by the
+    #: adapter only for a change of a REPLAY (a re-read of what may already be stored); empty for every other change and
+    #: every lane whose refs never changed form. ``legacy_refs`` are EXACT older refs (they name the page and the time
+    #: themselves); ``legacy_ref_prefixes`` name an older form that carries nothing of the change (a stream-position
+    #: digest), so such a row counts only when it holds the same ``external_id``, ``change_kind`` and ``occurred_at``, and
+    #: one older row answers for ONE change at most.
+    legacy_refs: tuple[str, ...] = ()
+    legacy_ref_prefixes: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -111,6 +119,9 @@ class IngestResult:
     unknown_kind: int
     gap_recorded: bool
     contiguous_advanced: bool
+    #: The refs of this batch the feed ALREADY held (a replay: a reconnect, or the wiki stream reading a dropped stretch again,
+    #: row 828). Nothing is written for them, and the pipeline fetches no text on their account.
+    duplicate_refs: frozenset[str] = frozenset()
 
 
 def detect_gap(
@@ -213,6 +224,42 @@ def _existing_refs(session: Session, feed: str, refs: Iterable[str]) -> set[str]
     return found
 
 
+def _legacy_held(session: Session, feed: str, changes: Sequence[FeedChange]) -> set[str]:
+    """The refs among ``changes`` that the feed holds under an OLDER form of ref (``FeedChange.legacy_refs`` and
+    ``legacy_ref_prefixes``; row 828).
+
+    A wrong match drops a real change for good, so it is narrow: an exact older ref first (it names the page, the kind and
+    the millisecond), and only then a row of the content-free older form with the same entity, kind and time. Each older
+    row answers for ONE change at most: a deletion and a restore of one page in the same second map to the same kind and
+    time, and one stored row must not swallow both. One query per change, and only for the changes of a replay that name
+    an older form (the wiki stream's changes with no revision, a small share of its events)."""
+    found: set[str] = set()
+    used: set[str] = set()
+    for change in changes:
+        exact = [ref for ref in change.legacy_refs if ref not in used]
+        if exact:
+            held = sorted(_existing_refs(session, feed, exact) - used)
+            if held:
+                used.add(held[0])
+                found.add(change.change_ref)
+                continue
+        if not change.legacy_ref_prefixes or change.occurred_at is None or not change.external_id:
+            continue
+        rows = session.execute(
+            select(VersionedChange.change_ref).where(
+                VersionedChange.feed == feed,
+                VersionedChange.external_id == change.external_id,
+                VersionedChange.change_kind == change.change_kind,
+                VersionedChange.occurred_at == change.occurred_at,
+            )
+        ).scalars()
+        candidates = sorted(ref for ref in rows if ref.startswith(change.legacy_ref_prefixes) and ref not in used)
+        if candidates:
+            used.add(candidates[0])
+            found.add(change.change_ref)
+    return found
+
+
 def record_batch(
     session: Session,
     batch: ChangeBatch,
@@ -236,6 +283,10 @@ def record_batch(
     refs = [c.change_ref for c in changes]
     seen = _existing_refs(session, batch.feed, refs)
 
+    seen |= _legacy_held(
+        session, batch.feed,
+        [c for c in changes if (c.legacy_refs or c.legacy_ref_prefixes) and c.change_ref not in seen],
+    )
     recorded = duplicates = unknown_kind = 0
     # Dedup WITHIN the batch too: a source that repeats a ref inside one delivery
     # would otherwise hit the unique constraint and roll the whole batch back.
@@ -363,6 +414,7 @@ def record_batch(
         unknown_kind=unknown_kind,
         gap_recorded=gap is not None,
         contiguous_advanced=advanced,
+        duplicate_refs=frozenset(seen),
     )
 
 

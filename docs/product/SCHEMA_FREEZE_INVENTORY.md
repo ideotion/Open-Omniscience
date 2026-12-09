@@ -1100,7 +1100,7 @@ Head: `c3f7a1e9d5b2` (93 migrations, base first).
 | `lastrevid` | INTEGER | yes |  |
 | `fetched_at` | DATETIME | yes |  |
 
-## 3. Lane stores: tables (45, each under the module that declares it)
+## 3. Lane stores: tables (46, each under the module that declares it)
 
 One file per lane kind; each lane file holds the shared versioned tables and its own.
 
@@ -1718,6 +1718,16 @@ One file per lane kind; each lane file holds the shared versioned tables and its
 | `measured_at` | DATETIME | no |  |
 | `file_bytes` | INTEGER | no |  |
 | `method` | VARCHAR(32) | no |  |
+
+### `wiki_gap_refetch` (`src.wiki.lane_models`)
+
+| column | type | null | key |
+|---|---|---|---|
+| `gap_id` | INTEGER | no | primary |
+| `asks` | INTEGER | no |  |
+| `empty` | INTEGER | no |  |
+| `not_before` | DATETIME | yes |  |
+| `updated_at` | DATETIME | no |  |
 
 ### `wiki_lane_docs` (`src.wiki.lane_models`)
 
