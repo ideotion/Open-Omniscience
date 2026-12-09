@@ -91,6 +91,12 @@ READ_TIMEOUT_S: float = 60.0
 #: counters thinks it gave up.
 MAX_BACKOFF_S: float = 300.0
 
+#: How far back EventStreams can replay (row 828), FOR THE RECORD ONLY: nothing decides on it. Wikimedia's documentation gives
+#: between 7 and 31 days for how long the topics keep their events (Wikitech's EventStreams page, read from memory; not re-checked
+#: from this machine, which reaches no Wikimedia host). A gap is always asked for with ``since``, and only the replay's first event
+#: says whether the service still had it (``src/wiki/gap_refetch.py``): a local clock cannot know the service's retention.
+EVENTSTREAMS_RETENTION_S: float = 7 * 86400.0
+
 
 #: Every stream currently inside its read loop, by the editions it is reading.
 #:
@@ -126,6 +132,10 @@ class StreamStopped(RuntimeError):
     two the same would log "stream ended" for a withheld permission. One signal for
     two meanings is how a refusal becomes invisible.
     """
+
+
+class _Rewind(RuntimeError):
+    """Internal: ends the connection in hand so the next one opens at a rewind point (row 828). Never crosses ``run``."""
 
 
 class _CallerStop(RuntimeError):
@@ -194,6 +204,8 @@ class StreamCounters:
     clock: Callable[[], float] = time.monotonic
     #: Per-edition kept counts, for the diagnostics member the >= 72 h run reads.
     per_edition: dict[str, int] = field(default_factory=dict)
+    #: Connections opened at a rewind point (row 828: a stretch the buffer dropped, read again).
+    rewinds: int = 0
 
     def idle_seconds(self) -> float | None:
         """Seconds since the last event, computed AGAINST A FRESH CLOCK at read time.
@@ -236,6 +248,7 @@ class StreamCounters:
             "consecutive_failures": self.consecutive_failures,
             "last_failure": self.last_failure,
             "per_edition": dict(self.per_edition),
+            "rewinds": self.rewinds,
         }
 
 
@@ -272,6 +285,10 @@ class StreamChange:
     #: which is the honest direction -- excluding a page on a field the service did
     #: not send would silently narrow the corpus.
     is_redirect: bool = False
+    #: The event's own recentchange ``id`` and, for a log event, its ``log_id`` (row 828). They name the change on the wiki
+    #: itself, so a change read twice (a replay) gets the same ref however the stream positions differ.
+    rc_id: int | None = None
+    log_id: int | None = None
 
     @property
     def delta_bytes(self) -> int | None:
@@ -330,6 +347,8 @@ def parse_change(payload: str) -> StreamChange | None:
         log_action=raw.get("log_action") if isinstance(raw.get("log_action"), str) else None,
         event_id=None,
         is_redirect=bool(raw.get("page_is_redirect")),
+        rc_id=_as_int(raw.get("id")),
+        log_id=_as_int(raw.get("log_id")),
     )
 
 
@@ -385,6 +404,16 @@ class WikiEventStream:
         self._monotonic = monotonic
         self.parser = SseParser()
         self.counters = StreamCounters(clock=monotonic)
+        #: Row 828: a rewind asked for (a UTC instant in milliseconds) and not yet applied; the ``since`` the NEXT connection
+        #: opens with, until an event arrives on it; how many rewinds were asked for and applied; and the time of the first
+        #: change the latest applied rewind delivered (any edition), which is what says how far back the service really went.
+        self._rewind_lock = threading.Lock()
+        self._pending_rewind_ms: int | None = None
+        self._since_ms: int | None = None
+        self.rewinds_requested = 0
+        self.rewinds_applied = 0
+        self.rewind_first_ms: int | None = None
+        self._awaiting_first = False
 
     # -- the loop ----------------------------------------------------------- #
     def run(
@@ -419,6 +448,36 @@ class WikiEventStream:
             with _LIVE_LOCK:
                 _LIVE.pop(id(self), None)
 
+    def request_rewind(self, since_ms: int) -> int:
+        """Ask this stream to read again from the instant ``since_ms`` (UTC, milliseconds). Returns the request's number.
+
+        Row 828: the buffer dropped changes while the drain was paused, and the stream is asked to read that stretch again with
+        its OWN resume mechanism (EventStreams' ``since``) over the SAME connection path: the same session provider, the same
+        per-event kill-switch and transport checks. It opens nothing by itself: the rewind is applied by the read loop at its next
+        event or its next connection, so a stream that is not running (switched off, airplane mode) never acts on it."""
+        with self._rewind_lock:
+            self._pending_rewind_ms = int(since_ms)
+            self.rewinds_requested += 1
+            return self.rewinds_requested
+
+    def _rewind_pending(self) -> bool:
+        with self._rewind_lock:
+            return self._pending_rewind_ms is not None
+
+    def _apply_rewind(self) -> None:
+        """Turn a pending rewind into the next connection's ``since``. The parser forgets its position: the next connection
+        sends ``since`` and no ``Last-Event-ID``, and the position comes back from the first event the replay delivers."""
+        with self._rewind_lock:
+            since, self._pending_rewind_ms = self._pending_rewind_ms, None
+            if since is None:
+                return
+            self._since_ms = since
+            self.parser.last_event_id = None
+            self.rewind_first_ms = None
+            self._awaiting_first = True
+            self.rewinds_applied = self.rewinds_requested
+        self.counters.rewinds += 1
+
     def _run(
         self,
         on_change: Callable[[StreamChange], None],
@@ -436,6 +495,8 @@ class WikiEventStream:
             self._refuse_if_offline("opening the Wikipedia change stream")
             if max_connections is not None and self.counters.connections >= max_connections:
                 return self.counters
+            # AFTER the kill switch: a rewind is applied only by a connection that is allowed to open.
+            self._apply_rewind()
             self.counters.connections += 1
             try:
                 self._one_connection(on_change, should_stop, on_position)
@@ -443,6 +504,10 @@ class WikiEventStream:
             except _CallerStop:
                 # An ordinary, requested end: the counters are the answer.
                 return self.counters
+            except _Rewind:
+                # Row 828: not a fault and not a backoff; the loop top re-checks the stop and the kill switch, then reconnects.
+                backoff = 0.0
+                continue
             except (StreamStopped, TransportStopped):
                 # R772(a): a transport change is not a transport FAULT. The stream was approved over one transport and does not go
                 # on over another: no backoff, no reconnect, no count against the connection. The lane holds it, by name.
@@ -495,8 +560,13 @@ class WikiEventStream:
         on_position: Callable[[str | None, str | None], None] | None = None,
     ) -> None:
         headers = {"Accept": "text/event-stream"}
+        extra: dict[str, Any] = {}
         if self.parser.last_event_id:
             headers["Last-Event-ID"] = self.parser.last_event_id
+        elif self._since_ms is not None:
+            # Row 828: a rewind. EventStreams' own historical read, on the same URL and host; until an event arrives on this
+            # connection, a reconnect asks for the same instant again rather than for the service's head.
+            extra["params"] = {"since": _iso_utc(self._since_ms)}
         # ``stream=True`` is what makes this a stream rather than a download: the
         # body is not materialised, so a firehose never becomes a memory figure.
         session = self._current_session()
@@ -505,6 +575,7 @@ class WikiEventStream:
             headers=headers,
             stream=True,
             timeout=(self._read_timeout_s, self._read_timeout_s),
+            **extra,
         )
         try:
             raise_for_status = getattr(response, "raise_for_status", None)
@@ -545,6 +616,9 @@ class WikiEventStream:
                 run.check()
             if should_stop is not None and should_stop():
                 raise _CallerStop()
+            if self._rewind_pending():
+                # Row 828: the event in hand is not acted on; the replay delivers it again.
+                raise _Rewind()
             now = self._monotonic()
             last_seen = now
             self.counters.last_event_at = now
@@ -567,6 +641,12 @@ class WikiEventStream:
                 if ending:
                     break
                 continue
+            # Row 828: the parser holds a position again, so a reconnect resumes from it rather than from ``since``; and the first
+            # dated change after a rewind, of any edition, says how far back the service actually went.
+            self._since_ms = None
+            if self._awaiting_first and change.timestamp_ms is not None:
+                self._awaiting_first = False
+                self.rewind_first_ms = change.timestamp_ms
             if on_position is not None:
                 # EVERY decoded event, before the edition and namespace filters. The
                 # lane's cursor has to be able to move past what we chose not to keep;
@@ -617,6 +697,8 @@ class WikiEventStream:
             log_action=change.log_action,
             event_id=event_id,
             is_redirect=change.is_redirect,
+            rc_id=change.rc_id,
+            log_id=change.log_id,
         )
 
     # -- helpers ------------------------------------------------------------ #
@@ -645,6 +727,13 @@ class WikiEventStream:
         return min(nxt, self._max_backoff_s)
 
 
+def _iso_utc(ms: int) -> str:
+    """``since``'s value: an ISO-8601 UTC instant to the second, the form EventStreams documents (FROM MEMORY)."""
+    from datetime import UTC, datetime
+
+    return datetime.fromtimestamp(ms / 1000.0, tz=UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
 def _as_int(value: Any) -> int | None:
     """Best-effort int, ``None`` on anything else. Never raises on foreign input."""
     if isinstance(value, bool):
@@ -657,14 +746,33 @@ def _as_int(value: Any) -> int | None:
         return None
 
 
+#: The earliest time a change can carry: Wikipedia's first day (2001-01-15 UTC), in milliseconds. Before it is not a time.
+EARLIEST_CHANGE_MS: int = 979_516_800_000
+
+#: How far in the future a change's time may lie and still be read as a time: the clocks of this machine and of the service
+#: disagree by seconds, never by minutes. Beyond it the time is UNKNOWN (row 828): a future time would end a gap's re-read early
+#: and ask the service for a ``since`` it cannot have.
+FUTURE_SKEW_MS: int = 5 * 60 * 1000
+
+
 def _timestamp_ms(raw: dict) -> int | None:
-    """Milliseconds since the epoch, from whichever field the event carries.
+    """Milliseconds since the epoch, from whichever field the event carries, or ``None`` when it is not a believable time.
 
     EventStreams sends a unix ``timestamp`` in SECONDS and a ``meta.dt`` ISO-8601
     string. Seconds are preferred because they need no parsing; the ISO field is the
     fallback. Neither present -> ``None``, and the caller records a change it cannot
-    place in time rather than inventing one.
+    place in time rather than inventing one. A time before :data:`EARLIEST_CHANGE_MS` or more than :data:`FUTURE_SKEW_MS`
+    ahead of this machine's clock is ``None`` too (row 828: ``10**12`` seconds overflowed a ``datetime`` and wedged a drain).
     """
+    ms = _raw_timestamp_ms(raw)
+    if ms is None:
+        return None
+    if ms < EARLIEST_CHANGE_MS or ms > time.time() * 1000 + FUTURE_SKEW_MS:
+        return None
+    return ms
+
+
+def _raw_timestamp_ms(raw: dict) -> int | None:
     seconds = _as_int(raw.get("timestamp"))
     if seconds is not None:
         return seconds * 1000
@@ -676,6 +784,6 @@ def _timestamp_ms(raw: dict) -> int | None:
 
     try:
         parsed = datetime.fromisoformat(dt.replace("Z", "+00:00"))
-    except ValueError:
+        return int(parsed.timestamp() * 1000)
+    except (ValueError, OverflowError, OSError):
         return None
-    return int(parsed.timestamp() * 1000)
