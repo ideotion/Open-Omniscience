@@ -309,7 +309,7 @@ def test_an_article_slipping_past_the_lock_is_never_deleted_with_the_source(data
 def _attached_article(session, sid: int = 9) -> None:
     from src.database.models import Article
 
-    session.add(Article(url="https://letter.test/1", canonical_url="https://letter.test/1", title="Letter", content="body", source_id=sid, hash="hletter1",
+    session.add(Article(url="imap:<letter1@x>", canonical_url="imap:<letter1@x>", title="Letter", content="body", source_id=sid, hash="hletter1",
                         newsletter_attached_via=_LADDER))
     session.commit()
 
@@ -361,7 +361,7 @@ def test_the_undo_answers_what_it_kept_and_why_and_what_it_did_not_read(data, se
     _attached_article(session, 9)
     from src.database.models import Article
 
-    session.add(Article(url="https://letter.test/2", canonical_url="https://letter.test/2", title="Letter",
+    session.add(Article(url="imap:<letter2@x>", canonical_url="imap:<letter2@x>", title="Letter",
                         content="body", source_id=10, hash="hletter2", newsletter_attached_via=_LADDER))
     session.commit()
     out = _undo(session)
