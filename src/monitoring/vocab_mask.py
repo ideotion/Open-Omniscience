@@ -26,7 +26,11 @@ WHAT SURVIVES. A token (a run of Unicode word characters, joined by ``-`` or ``.
   WHOLE (``group-discarded``); a dotted one survives when every part is a word (``inc.articles``), never when a part is a number;
   a snake_case one when every part is a word (``disk_free``);
 * an app THREAD NAME: a fixed ``"oo-..."`` literal of the source whole (``oo-wiki-drain``); a name built from a request
-  (``oo-dump-{key}``, see ``secret_scrub.scrubbed_name``) keeps only its fixed prefix: ``oo-dump-<x>``.
+  (``oo-dump-{key}``, see ``secret_scrub.scrubbed_name``) keeps only its fixed prefix: ``oo-dump-<x>``;
+* row 835: ANY name the source gives a thread it starts (:func:`build_started_names`: ``import-queue``, ``reindex-job``, a
+  pool's ``oo-collect_0``, a built one as its prefix, ``bgjob-<x>``), but ONLY where the app writes a thread name: the quoted
+  value right after ``holder=`` (the write gate's refusal). Anywhere else such a name is judged like any other token (these
+  names are ordinary words, ``folder-backup``, and a quoted value is a user's until shown otherwise).
 
 WHAT IS MASKED WHOLE. Anything inside quotes (a lone thread name excepted, which is how a write gate names its holder); any chunk
 that holds ``/``, ``\\``, ``@`` or ``://`` (a path, an address, a URL), unless the chunk is a vocabulary word (``I/O``) or only
@@ -40,8 +44,18 @@ total more than six. A combining mark is part of the word it sits on (``jan̈e``
 an unknown token.
 
 A DENY-LIST ON TOP (``deny``): the words of the user's own labels, folders and file names that the journals and the import queue
-hold are ``<x>`` even when they are app words ("family" in a message, when a backup is labelled "articles family"); never in SQL,
-a merge step's label or a thread name, which are the app's own texts.
+hold are ``<x>`` even when they are app words ("family" in a message, when a backup is labelled "articles family"); never in SQL
+or a merge step's label, which are the app's own texts. Row 835, two holes closed: a thread name is ``<x>`` when EVERY word of
+it is a deny word (a backup labelled "oo-wiki-drain" passed whole inside a message; a folder named "Wiki Drain Archive" still
+leaves the holder's name, "oo" is not one of its words), and a fixed phrase is kept as a phrase only when NONE of its words
+is a deny word (a backup labelled "interrupted" or "Permission denied" passed as the phrase); otherwise its words are judged
+one by one like any other text.
+
+WHY THE DENY-LIST STILL MASKS THE APP'S OWN SENTENCES (row 835 b, not done). "the <x> gate busy" when a backup is labelled
+"write" loses an app word, and it cannot be given back here: the mask reads the finished text, where a word the app wrote and
+the same word from a label are the same characters, so any rule that keeps "the app's sentence" keeps a label that is, or
+completes, that sentence (the two holes above were exactly that rule, for phrases and thread names). Telling them apart needs
+the writer to hand over the sentence and its values separately, which is a change to the writers, not to this mask.
 
 STATED LIMIT. A private word that is also an app word, and that no label, folder or file name holds, survives as that word.
 """
@@ -130,6 +144,16 @@ _VOCAB: frozenset[str] | None = None
 _THREADS: tuple[frozenset[str], tuple[str, ...]] | None = None
 _THREAD_WHOLE = re.compile(r"[\"'](oo-[a-z0-9][a-z0-9-]{0,60}[a-z0-9])[\"']")
 _THREAD_PREFIX = re.compile(r"f[\"'](oo-[a-z0-9-]{0,40}-)\{")
+#: Row 835: the calls that start a thread under the ``name=`` they are given (``detached`` is ``api.detached_stream``'s), and
+#: the shape a harvested name must have to be one.
+_THREAD_STARTERS = frozenset({"Thread", "Timer", "detached"})
+_STARTED_SHAPE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]{2,62}")
+_STARTED_HINTS = ("Thread(", "Timer(", "thread_name_prefix", "detached(", ".name =")
+_NAMED_AFTER = re.compile(r"(?i)thread|timer|worker")
+_POOL_MEMBER = re.compile(r"(.+)_[0-9]{1,4}")
+_HOLDER_SLOT = "holder="
+StartedNames = tuple[frozenset[str], tuple[str, ...], frozenset[str]]
+_STARTED: StartedNames | None = None
 
 
 def _src_root() -> Path:
@@ -276,10 +300,116 @@ def vocabulary() -> frozenset[str]:
         return _VOCAB
 
 
-def build_thread_names(root: Path | None = None) -> tuple[frozenset[str], tuple[str, ...]]:
-    """The app's thread names, from the WHOLE source tree: every fixed ``"oo-..."`` literal, and the fixed prefix of every
-    f-string ``f"oo-...-{"`` (``oo-dump-{entry.key}``: its suffix comes from a request, so only ``oo-dump-`` is the app's)."""
+def _started_literals(tree: ast.AST) -> list[tuple[str, str]]:
+    """Row 835: ``(kind, text)`` for every name the module gives a thread it starts. ``whole``: a string literal handed as
+    ``name=`` to :data:`_THREAD_STARTERS`, directly or through a module-level constant, or assigned to the ``.name`` of a
+    variable called like a thread or a timer; ``prefix``: the fixed head of an f-string in that place (its tail comes from a
+    request); ``pool``: a literal ``thread_name_prefix=`` (the executor appends ``_N``)."""
+    consts: dict[str, str] = {}
+    for node in getattr(tree, "body", ()):
+        if isinstance(node, ast.Assign) and isinstance(node.value, ast.Constant) and isinstance(node.value.value, str):
+            for t in node.targets:
+                if isinstance(t, ast.Name):
+                    consts[t.id] = node.value.value
+    out: list[tuple[str, str]] = []
+
+    def take(kind: str, v: ast.AST) -> None:
+        if isinstance(v, ast.Name) and v.id in consts:
+            out.append((kind, consts[v.id]))
+        elif isinstance(v, ast.Constant) and isinstance(v.value, str):
+            out.append((kind, v.value))
+        elif isinstance(v, ast.JoinedStr) and kind == "whole" and v.values:
+            head = v.values[0]
+            if isinstance(head, ast.Constant) and isinstance(head.value, str):
+                out.append(("prefix", head.value))
+
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call):
+            name, _owner = _callee(node)
+            for kw in node.keywords:
+                if kw.arg == "thread_name_prefix":
+                    take("pool", kw.value)
+                elif kw.arg == "name" and name in _THREAD_STARTERS:
+                    take("whole", kw.value)
+        elif isinstance(node, ast.Assign) and len(node.targets) == 1:
+            t = node.targets[0]
+            if (
+                isinstance(t, ast.Attribute)
+                and t.attr == "name"
+                and isinstance(t.value, ast.Name)
+                and _NAMED_AFTER.search(t.value.id)
+            ):
+                take("whole", node.value)
+    return out
+
+
+def build_started_names(root: Path | None = None) -> StartedNames:
+    """Row 835: ``(whole, prefixes, pools)``, the names the WHOLE source tree gives the threads it starts
+    (:func:`_started_literals`), whatever they begin with. ``prefixes`` longest first. A file that does not parse names none."""
     base = root or _src_root()
+    found: dict[str, set[str]] = {"whole": set(), "prefix": set(), "pool": set()}
+    for f in sorted(base.rglob("*.py")):
+        try:
+            text = f.read_text(encoding="utf-8")
+            if not any(h in text for h in _STARTED_HINTS):
+                continue
+            tree = ast.parse(text)
+        except Exception:  # noqa: BLE001, S112 - an unreadable or unparsable file names no thread
+            continue
+        for kind, name in _started_literals(tree):
+            if _STARTED_SHAPE.fullmatch(name):
+                found[kind].add(name)
+    return (
+        frozenset(found["whole"]),
+        tuple(sorted((p for p in found["prefix"] if len(p) > 3), key=len, reverse=True)),
+        frozenset(found["pool"]),
+    )
+
+
+def started_names() -> StartedNames:
+    global _STARTED
+    with _LOCK:
+        if _STARTED is None:
+            _STARTED = build_started_names()
+        return _STARTED
+
+
+def _all_words_denied(name: str, deny: frozenset[str]) -> bool:
+    """Row 835: whether every word of a thread name (its fixed part) is a word of the user's own texts: the name, or its
+    words in that order or another, is in a label, a folder or a file name, so it is not kept as the app's."""
+    if not deny:
+        return False
+    parts = [p for p in re.split(r"[-._:]", name.casefold()) if p and not p.isdigit()]
+    return all(p in deny for p in parts)
+
+
+def _holder_name(inner: str, started: StartedNames, deny: frozenset[str] = frozenset()) -> str | None:
+    """Row 835: ``inner`` (what the quotes after ``holder=`` hold) as it may leave: a fixed name of a started thread whole,
+    a pool's member whole (``oo-collect_0``), a built one as its fixed prefix and ``<x>``; ``None`` when it is none of them, or
+    when every word of the fixed part is a deny word."""
+    whole, prefixes, pools = started
+    kept = fixed = None
+    pool = _POOL_MEMBER.fullmatch(inner)
+    if inner in whole:
+        kept = fixed = inner
+    elif pool and pool.group(1) in pools:
+        kept, fixed = inner, pool.group(1)
+    else:
+        for p in prefixes:
+            if inner.startswith(p) and len(inner) > len(p):
+                kept, fixed = p + MASK, p
+                break
+    if kept is None or fixed is None or _all_words_denied(fixed, deny):
+        return None
+    return kept
+
+
+def build_thread_names(root: Path | None = None, started: StartedNames | None = None) -> tuple[frozenset[str], tuple[str, ...]]:
+    """The app's thread names, from the WHOLE source tree: every fixed ``"oo-..."`` literal, and the fixed prefix of every
+    f-string ``f"oo-...-{"`` (``oo-dump-{entry.key}``: its suffix comes from a request, so only ``oo-dump-`` is the app's),
+    plus the ``oo-`` names and prefixes of the started threads (``started``, row 835: ``oo-llmbatch_{n}``)."""
+    base = root or _src_root()
+    st = started if started is not None else build_started_names(base)
     whole: set[str] = set()
     prefixes: set[str] = set()
     for f in sorted(base.rglob("*.py")):
@@ -291,26 +421,32 @@ def build_thread_names(root: Path | None = None) -> tuple[frozenset[str], tuple[
             continue
         whole.update(_THREAD_WHOLE.findall(text))
         prefixes.update(_THREAD_PREFIX.findall(text))
+    whole.update(n for n in st[0] if n.startswith("oo-"))
+    prefixes.update(p for p in st[1] if p.startswith("oo-"))
     return frozenset(whole), tuple(sorted((p for p in prefixes if len(p) > 3), key=len, reverse=True))
 
 
 def thread_names() -> tuple[frozenset[str], tuple[str, ...]]:
     global _THREADS
+    started = started_names()
     with _LOCK:
         if _THREADS is None:
-            _THREADS = build_thread_names()
+            _THREADS = build_thread_names(started=started)
         return _THREADS
 
 
-def _thread_name(tok: str, threads: tuple[frozenset[str], tuple[str, ...]]) -> str | None:
+def _thread_name(
+    tok: str, threads: tuple[frozenset[str], tuple[str, ...]], deny: frozenset[str] = frozenset()
+) -> str | None:
     """``tok`` as it may leave when it is an app thread name: whole when it is a fixed name, its fixed prefix and ``<x>`` when
-    it was built from one; ``None`` when it is not a thread name."""
+    it was built from one; ``None`` when it is not a thread name, or (row 835) when every word of its fixed part is a deny
+    word."""
     whole, prefixes = threads
     if tok in whole:
-        return tok
+        return None if _all_words_denied(tok, deny) else tok
     for p in prefixes:
         if tok.startswith(p) and len(tok) > len(p):
-            return p + MASK
+            return None if _all_words_denied(p, deny) else p + MASK
     return None
 
 
@@ -329,10 +465,13 @@ def _token(
     deny: frozenset[str] = frozenset(),
 ) -> str:
     """One token as it may leave (the module docstring's WHAT SURVIVES), and never when it is, or holds, a word of ``deny``
-    (an app thread name excepted: its fixed part is the app's, and a suffix built from a request is masked anyway)."""
+    (an app thread name excepted: its fixed part is the app's, and a suffix built from a request is masked anyway; row 835:
+    unless EVERY word of the ``oo-`` token is a deny word, which is a label that is the name)."""
     if _number_kept(tok):
         return tok
     low = tok.lower()
+    if deny and low.startswith("oo-") and _all_words_denied(low, deny):
+        return MASK
     if deny and not low.startswith("oo-") and (
         low.casefold() in deny or any(p in deny for p in re.split(r"[-._]", low.casefold()) if p)
     ):
@@ -340,7 +479,7 @@ def _token(
     if low in vocab:
         return tok
     if low.startswith("oo-"):
-        named = _thread_name(low, threads)
+        named = _thread_name(low, threads, deny)
         if named is not None:
             return named
     if "." in tok and "-" not in tok:
@@ -406,12 +545,15 @@ def _quote_spans(s: str) -> list[tuple[int, int]]:
     return spans
 
 
-def _phrase_spans(s: str) -> list[tuple[int, int]]:
-    """Where the fixed phrases are, at word boundaries, case-insensitive; the longest first wins an overlap."""
+def _phrase_spans(s: str, deny: frozenset[str] = frozenset()) -> list[tuple[int, int]]:
+    """Where the fixed phrases are, at word boundaries, case-insensitive; the longest first wins an overlap. Row 835: a phrase
+    one of whose words is a deny word is not looked for (its words are then judged one by one, the deny-list included)."""
     low = s.lower()
     taken: list[tuple[int, int]] = []
     for phrase in sorted(FIXED_PHRASES, key=len, reverse=True):
         p = phrase.lower()
+        if deny and any(w in deny for w in re.findall(r"\w+", p.casefold())):
+            continue
         start = low.find(p)
         while start != -1:
             end = start + len(p)
@@ -423,12 +565,12 @@ def _phrase_spans(s: str) -> list[tuple[int, int]]:
     return sorted(taken)
 
 
-def _secret_start(s: str, sql: bool) -> int | None:
+def _secret_start(s: str, sql: bool, deny: frozenset[str] = frozenset()) -> int | None:
     """Where a secret-ish word ENDS (everything after it is masked), or None. Off in SQL, in a dotted name, before ``?`` and
     inside a fixed phrase (``FOREIGN KEY constraint failed``)."""
     if sql:
         return None
-    phrases = _phrase_spans(s)
+    phrases = _phrase_spans(s, deny)
     for m in _WORD_CHARS.finditer(s):
         if any(a <= m.start() < b for a, b in phrases):
             continue
@@ -461,6 +603,7 @@ def masked(
     threads: tuple[frozenset[str], tuple[str, ...]] | None = None,
     deny: frozenset[str] = frozenset(),
     limit: int = 2000,
+    started: StartedNames | None = None,
 ) -> str:
     """``text`` reduced to the app's own words (the module docstring's rules), the passphrases the process holds checked by the
     shared scrubber on top, cut to ``limit``. ``sql``: a statement the program wrote, where the secret rule is off and ``deny``
@@ -472,33 +615,41 @@ def masked(
 
     v = vocab if vocab is not None else vocabulary()
     th = threads if threads is not None else thread_names()
+    st = started if started is not None else started_names()
     s = _clean(text, limit)
 
-    cut = _secret_start(s, sql)
+    cut = _secret_start(s, sql, deny)
     tail = ""
     if cut is not None:
         s, tail = s[:cut], (f" {MASK}" if s[cut:].strip() else "")
 
     # Mark each character: kept phrase, quoted span, or ordinary text. Spans are disjoint by construction (quotes first).
-    pieces: list[tuple[str, str]] = []  # (kind, text): "q" quoted, "p" phrase, "t" text
+    # "h" (row 835): a quoted span right after ``holder=``, the one place the app writes a thread name in quotes.
+    pieces: list[tuple[str, str]] = []  # (kind, text): "q" quoted, "h" quoted in the holder slot, "t" text
     pos = 0
+    n_slot = len(_HOLDER_SLOT)
     for a, b in _quote_spans(s):
         if a > pos:
             pieces.append(("t", s[pos:a]))
-        pieces.append(("q", s[a:b]))
+        before = s[max(0, a - n_slot - 1):a]
+        in_slot = before.endswith(_HOLDER_SLOT) and not (len(before) > n_slot and (before[0].isalnum() or before[0] == "_"))
+        pieces.append(("h" if in_slot else "q", s[a:b]))
         pos = b
     if pos < len(s):
         pieces.append(("t", s[pos:]))
 
     out: list[str] = []
     for kind, piece in pieces:
-        if kind == "q":
-            inner = piece[1:-1] if len(piece) >= 2 and piece[-1] == piece[0] else piece[1:]
-            named = _thread_name(inner, th) if inner.startswith("oo-") and _WORD_CHARS.fullmatch(inner) else None
+        if kind in ("q", "h"):
+            closed = len(piece) >= 2 and piece[-1] == piece[0]
+            inner = piece[1:-1] if closed else piece[1:]
+            named = _thread_name(inner, th, deny) if inner.startswith("oo-") and _WORD_CHARS.fullmatch(inner) else None
+            if named is None and kind == "h" and closed and not sql:
+                named = _holder_name(inner, st, deny)
             out.append(f"{piece[0]}{named}{piece[0]}" if named is not None else MASK)
             continue
         at = 0
-        for a, b in _phrase_spans(piece):
+        for a, b in _phrase_spans(piece, deny):
             out.append(_masked_text(piece[at:a], v, th, deny))
             out.append(piece[a:b])
             at = b
