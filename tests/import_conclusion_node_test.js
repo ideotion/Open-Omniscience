@@ -56,8 +56,14 @@ function extract(head) {
 // stand-in here would let them drift apart unnoticed.
 const outcomeTable = APP.slice(APP.indexOf("const _UX_OUTCOME = {"), APP.indexOf("function _uxOutcome"));
 
+// Row 844: the item-state words, the real table (a row that says its state reads it; the checkpoint rows always did).
+const stateLabelAt = APP.indexOf("const _UX_IM_STATE_LABEL = {");
+assert(stateLabelAt !== -1, "could not find the state label table");
+const stateLabelTable = APP.slice(stateLabelAt, APP.indexOf("};", stateLabelAt) + 2);
+
 const src = [
   outcomeTable,
+  stateLabelTable,
   extract("function _uxOutcome("),
   extract("function _uxFmtDur("),
   // B18: a duration is ONE keyed frame, isolated (R9); an already-merged backup states
@@ -480,6 +486,35 @@ test("row 832: the helper answers for that one state and cause only", () => {
                     { state: "interrupted", discarded_cause: "group-discarded" }, { state: "done" }, null]) {
     assert(mod._uxImLandingUnknownLine(it, t) === "", "no sentence for " + JSON.stringify(it));
   }
+});
+
+// --------------------------------------------------------------------------- //
+// Row 844: a large-data copy (kind "blobs") and a newsletters import write AS THEY GO (each file is placed, each chunk of
+// newsletters committed, before the next), so one killed mid-run usually left something behind. After the restart its
+// item is a plain "interrupted" with no cause, no error and no summary (import_queue._load_persisted), and its row read
+// "nothing imported", which the app does not know. It says its state instead, in the word already shipped.
+const killed844 = (title, kind) => ({ title, state: "interrupted", elapsed_s: 30, kind, tally: {} });
+
+for (const kind of ["newsletters", "blobs"]) {
+  test(`row 844: a ${kind} item killed mid-run never reads 'nothing imported'`, () => {
+    const html = render([killed844("killed-part-way", kind), ok("other", 10, 0)], run832);
+    assert(!html.includes("nothing imported"), "it wrote as it went, so 'nothing imported' is not known: " + html);
+    assert(html.includes(">Interrupted<"), "its row says its state: " + html);
+    assert(!html.includes(UNKNOWN_832), "no claim about a save that may have landed: that is the swap's sentence");
+  });
+
+  test(`row 844: a ${kind} item that ended any other way keeps its words`, () => {
+    for (const state of ["cancelled", "error", "done"]) {
+      const html = render([{ ...killed844("ended", kind), state }, ok("other", 10, 0)],
+                          { state: "error", elapsed_s: 90, items_done: 1, items_total: 2 });
+      assert(html.includes("nothing imported"), state + " is unchanged: " + html);
+    }
+  });
+}
+
+test("row 844: a held corpus backup killed mid-merge keeps 'nothing imported' (it never swaps)", () => {
+  const html = render([{ ...interruptedRow("held"), kind: "corpus" }, ok("other", 10, 0)], run832);
+  assert(html.includes("nothing imported"), "a merge that cannot have reached the corpus is unchanged: " + html);
 });
 
 console.log(`\n${passed} passed`);

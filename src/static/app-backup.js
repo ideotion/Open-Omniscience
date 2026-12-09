@@ -4105,6 +4105,10 @@
         const _lostIts = (r.state === "staged" || r.state === "discarded");
         // Row 832: and an item a restart left undecided says that, never "nothing imported" (its save may have landed).
         const _unknownIts = (typeof _uxImLandingUnknownLine === "function") ? _uxImLandingUnknownLine(r, t) : "";
+        // Row 844: a large-data copy and a newsletters import write as they go (a file placed, a chunk of newsletters
+        // committed, before the next), so one the app stopped under usually left part of itself behind, and the queue
+        // holds no count for it. "nothing imported" is not known then: the row says its state, as the two above do.
+        const _partIts = r.state === "interrupted" && (r.kind === "blobs" || r.kind === "newsletters");
         const bar = r.total > 0
           ? `<div style="width:${pct.toFixed(1)}%;min-width:2px;display:flex;height:10px;border-radius:5px;overflow:hidden">`
             + seg(r.new, "var(--accent, #4a90d9)") + seg(r.dup, "var(--muted-bg, #888)")
@@ -4113,7 +4117,7 @@
               (r.error && r.state !== "stopped") ? ooServerText(r.error).slice(0, 120)
                       : _unknownIts ? _unknownIts
                       : (!_lostIts && r.merged) ? _uxMergedLine(r.merged, t, tf)
-                      : t(_lostIts ? _UX_IM_STATE_LABEL[r.state] : "nothing imported")
+                      : t((_lostIts || _partIts) ? _UX_IM_STATE_LABEL[r.state] : "nothing imported")
             )}</div>`;
         // Each count is ONE keyed frame chosen by number (R9): "1 200 imported" welded a
         // count to an English-ordered adjective, which read as "1 200 مستورد" -- a
