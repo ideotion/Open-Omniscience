@@ -46,6 +46,9 @@ const src = [
   // Row 837: an item whose outcome is unknown is counted apart from the failed ones.
   constLine("const _UX_IM_UNKNOWN_CAUSES"),
   extract("function _uxImOutcomeUnknown("),
+  // ...and its hover is the approved row-832 sentence, from the function that owns it.
+  extract("function _uxImLandingUnknownLine("),
+  extract("function _uxImUnknownHover("),
   extract("function _uxImRunModel("),
   extract("function _uxImRunTitle("),
   extract("function _uxImPctHover("),
@@ -131,6 +134,7 @@ test("the current phase's bar is drawn only over a counter", () => {
 });
 
 // Row 837: the two states rows 832 and 836 call undecided (the app stopped before the result was recorded).
+const SENTENCE_832 = "Interrupted by a restart before the result was recorded: this import may or may not have been saved. Importing it again is safe; anything already in your corpus is skipped.";
 const UNKNOWN_837 = [
   { id: "u1", state: "interrupted", discarded_cause: "commit-not-recorded" },
   { id: "u2", state: "interrupted", discarded_cause: "app-stopped-before-commit-recorded" },
@@ -146,7 +150,9 @@ test("row 837: an unknown-outcome item is counted under Unknown, never under Fai
   const sum = Object.keys(m.tally).reduce((n, k) => n + m.tally[k], 0);
   assert(sum === m.total && m.total === items.length, "every item is counted once: " + sum + " of " + m.total);
   const html = M._uxImHeroHtml(m, t, tf);
-  assert(html.indexOf('<span class="imp-chip imp-chip-warn">Unknown: 2</span>') !== -1, "the hero has its own Unknown chip: " + html);
+  assert(html.indexOf('<span class="imp-chip imp-chip-warn" title="' + esc(SENTENCE_832) + '">Unknown: 2</span>') !== -1,
+    "the hero has its own Unknown chip, with the row-832 sentence as its hover: " + html);
+  assert(html.split(esc(SENTENCE_832)).length === 2, "and no other chip carries that hover");
   assert(html.indexOf("Failed: 4") !== -1 && html.indexOf("Failed: 6") === -1, "and Failed no longer includes them");
   DOM = pillDom();
   M._ooImportPillPaint(run({ items: [{ id: "x", state: "running" }], cursor: 0 }), false);   // the pill is in sight
@@ -171,6 +177,13 @@ test("row 837: only unknown items: no Failed count at all, and a zero Unknown is
   assert(failedOnly.tally.unknown === 0 && failedOnly.tally.failed === 2, "tally " + JSON.stringify(failedOnly.tally));
   assert(M._uxImHeroHtml(failedOnly, t, tf).indexOf("Unknown") === -1, "no Unknown chip at zero");
   assert(M._uxImHeroHtml(M._uxImRunModel(run()), t, tf).indexOf("Unknown") === -1, "nor on a clean run");
+});
+
+test("row 837: a damaged cause (not a string) is no known cause: the item stays failed", () => {
+  for (const cause of [["commit-not-recorded"], { "commit-not-recorded": 1 }, 1, null, "toString", "constructor"]) {
+    const m = M._uxImRunModel(run({ state: "interrupted", items: [{ id: "a", state: "interrupted", discarded_cause: cause }], cursor: -1 }));
+    assert(m.tally.unknown === 0 && m.tally.failed === 1, JSON.stringify(cause) + " -> " + JSON.stringify(m.tally));
+  }
 });
 
 test("row 837: a finished run holding an unknown item is not a clean finish (as before the split)", () => {

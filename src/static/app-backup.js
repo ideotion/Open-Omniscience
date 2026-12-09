@@ -2709,10 +2709,15 @@
     // ("done", "complete") would claim otherwise beside two red "Failed" rows (2026-09-28
     // walk: a wrong passphrase read "Merge the search index -- done" and "Re-index the
     // imported articles -- complete").
+    // Row 837: a restore whose outcome is unknown may have been saved (its swap may have landed before the app stopped),
+    // so "nothing was imported" is not known: such a run is not "nothing merged", and stage 4 says what its own job and
+    // the measured backlog say, as it does after a run that imported something.
     function _uxImNothingMerged(st) {
       if (!st || !_UX_IM_RUN_ENDED[st.state]) return false;
       const restores = (st.items || []).filter((i) => i.kind === "corpus" || i.kind === "legacy");
-      return restores.length > 0 && !restores.some((i) => i.state === "done" || i.state === "skipped");
+      const mayHaveMerged = (i) => i.state === "done" || i.state === "skipped"
+        || (i.state === "interrupted" && (i.discarded_cause === "commit-not-recorded" || i.discarded_cause === "app-stopped-before-commit-recorded"));
+      return restores.length > 0 && !restores.some(mayHaveMerged);
     }
 
     function _uxImRenderStages(st, rx, t, tf, only) {
@@ -2752,7 +2757,10 @@
           bits.push(esc(tf("{done} of {total} backups", { done: sRow.done || 0, total: sRow.total })));
           if (sRow.failed) bits.push(`<span style="color:var(--err)">${esc(tf("{n} failed", { n: sRow.failed }))}</span>`);
           // Row 837: the backups whose outcome is unknown, counted apart by the server (never under "failed").
-          if (sRow.unknown) bits.push(`<span style="color:var(--warn)">${esc(ooLabelText(t("Unknown"), fmtNum(sRow.unknown, 0)))}</span>`);
+          if (sRow.unknown) {
+            const why = (typeof _uxImUnknownHover === "function") ? _uxImUnknownHover(t) : "";
+            bits.push(`<span style="color:var(--warn)"${why ? ` title="${esc(why)}"` : ""}>${esc(ooLabelText(t("Unknown"), fmtNum(sRow.unknown, 0)))}</span>`);
+          }
         } else if (sRow.state === "done") {
           bits.push(esc(t("done")));
         } else if (sRow.state === "running") {
@@ -3064,7 +3072,14 @@
     // The server's stage rows count the same items the same way (import_queue.outcome_unknown).
     const _UX_IM_UNKNOWN_CAUSES = { "commit-not-recorded": 1, "app-stopped-before-commit-recorded": 1 };
     function _uxImOutcomeUnknown(it) {
-      return !!(it && it.state === "interrupted" && _UX_IM_UNKNOWN_CAUSES[it.discarded_cause] === 1);
+      return !!(it && it.state === "interrupted" && typeof it.discarded_cause === "string"
+        && Object.prototype.hasOwnProperty.call(_UX_IM_UNKNOWN_CAUSES, it.discarded_cause));
+    }
+    // The hover of an Unknown count: the approved row-832 sentence, unchanged, from its one place (it holds for both
+    // causes, which is why they are counted together). "" for a harness that does not load that helper.
+    function _uxImUnknownHover(t) {
+      return (typeof _uxImLandingUnknownLine === "function")
+        ? _uxImLandingUnknownLine({ state: "interrupted", discarded_cause: "commit-not-recorded" }, t) : "";
     }
 
     // Pure: the run's measured facts, in the shape the hero and the top-bar pill draw.
@@ -3160,7 +3175,7 @@
         phase = `<div class="imp-hero-phase">${bits}</div>${bar}`
           + (m.phaseFrac == null ? `<div class="imp-hero-why">${esc(t("This step publishes no counter, so no percentage is shown for it."))}</div>` : "");
       }
-      const chip = (cls, label, n) => `<span class="imp-chip imp-chip-${cls}">${ooLabelHtml(esc(label), esc(fmtNum(n, 0)))}</span>`;
+      const chip = (cls, label, n, hover) => `<span class="imp-chip imp-chip-${cls}"${hover ? ` title="${esc(hover)}"` : ""}>${ooLabelHtml(esc(label), esc(fmtNum(n, 0)))}</span>`;
       const chips = [chip("ok", t("Done"), m.tally.done)];
       if (m.tally.skipped) chips.push(chip("wait", t("Skipped"), m.tally.skipped));
       if (m.tally.running) chips.push(chip("run", t("Running"), m.tally.running));
@@ -3168,7 +3183,7 @@
       if (m.tally.staged) chips.push(chip("warn", t("Merged — not yet saved"), m.tally.staged));
       if (m.tally.stopped) chips.push(chip("warn", t("Stopped"), m.tally.stopped));
       if (m.tally.failed) chips.push(chip("err", t("Failed"), m.tally.failed));
-      if (m.tally.unknown) chips.push(chip("warn", t("Unknown"), m.tally.unknown));
+      if (m.tally.unknown) chips.push(chip("warn", t("Unknown"), m.tally.unknown, _uxImUnknownHover(t)));
       // The elapsed time is filled in apart (_uxImRenderHero): it changes every tick, and
       // in this HTML it would rewrite the whole card once a second.
       const elapsed = `<span class="imp-hero-time"></span>`;

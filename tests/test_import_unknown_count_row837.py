@@ -71,6 +71,18 @@ def test_a_cause_only_makes_an_interrupted_item_unknown():
     assert not outcome_unknown(_item("interrupted", discarded_cause="group-discarded"))
 
 
+@pytest.mark.parametrize("cause", [["commit-not-recorded"], {"commit-not-recorded": 1}, 1, None])
+def test_a_damaged_cause_is_no_known_cause_and_never_raises(tmp_path, cause):
+    """A hand-edited or damaged queue file: a list or a dict is unhashable, and the status must still be read."""
+    rows = _rows([_item("interrupted", discarded_cause=cause)])
+    assert (rows["merge_swap"]["failed"], rows["merge_swap"]["unknown"]) == (1, 0)
+    item = {"id": "0-a", "path": "/b/1", "label": "one", "kind": "corpus", "state": "interrupted", "discarded_cause": cause,
+            "started_at": 1.0, "ended_at": 2.0, "error": None, "summary": None}
+    (tmp_path / "q.json").write_text(json.dumps({"state": "interrupted", "cursor": 0, "items": [item]}), encoding="utf-8")
+    row = {r["key"]: r for r in ImportQueueManager(state_path=tmp_path / "q.json").status()["stages"]}["merge_swap"]
+    assert (row["failed"], row["unknown"], row["total"]) == (1, 0, 1)
+
+
 def test_a_restart_read_back_through_the_real_status_counts_unknown(tmp_path):
     """The whole path: a queue file left by a killed run, loaded, and read as the status route returns it."""
     base = {"path": "/b/1", "started_at": 1.0, "ended_at": None, "error": None, "summary": None}

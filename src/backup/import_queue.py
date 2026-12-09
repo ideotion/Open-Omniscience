@@ -2630,7 +2630,9 @@ UNKNOWN_OUTCOME_CAUSES = frozenset({"commit-not-recorded", "app-stopped-before-c
 
 def outcome_unknown(item: dict) -> bool:
     """True for an item a restart left undecided: counted as "unknown", never as failed (row 837)."""
-    return item.get("state") == "interrupted" and item.get("discarded_cause") in UNKNOWN_OUTCOME_CAUSES
+    cause = item.get("discarded_cause")
+    # A damaged queue file can hold anything here: a list or a dict is not hashable, and is no known cause (counted as failed).
+    return item.get("state") == "interrupted" and isinstance(cause, str) and cause in UNKNOWN_OUTCOME_CAUSES
 
 
 def _live_corpus_identity() -> tuple[int, int] | None:

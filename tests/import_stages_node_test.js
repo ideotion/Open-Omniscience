@@ -93,6 +93,8 @@ const src = [
   extract("function _uxImFinishedReports("),
   // Row 837: the stage row's Unknown count is label: value, through the page's own frame.
   "function ooLabelText(label, value) { return String(label) + ': ' + String(value); }",
+  extract("function _uxImLandingUnknownLine("),
+  extract("function _uxImUnknownHover("),
   "let _uxImLastStatus = null; let _uxImView = null;",
   "let __api = null; function api(u, o) { return __api(u, o); }",
   "function __setApi(f) { __api = f; }",
@@ -331,6 +333,8 @@ test("row 837: an unknown count is shown apart from the failed one, and not at z
   mod._uxImRenderStages({ stages: [{ ...STAGES[0], done: 1, total: 4, failed: 1, unknown: 2 }] }, RX_CLEAN, t, tf);
   const out = text("ux-imp-stages");
   assert(out.indexOf("1 of 4 backups") !== -1 && out.indexOf("1 failed") !== -1 && out.indexOf("Unknown: 2") !== -1, out);
+  // Its hover is the approved row-832 sentence, unchanged.
+  assert(/title="Interrupted by a restart before the result was recorded: this import may or may not have been saved\. Importing it again is safe; anything already in your corpus is skipped\.">Unknown: 2</.test(html("ux-imp-stages")), html("ux-imp-stages"));
   resetDom();
   mod._uxImRenderStages({ stages: [{ ...STAGES[0], done: 1, total: 3, failed: 2, unknown: 0 }] }, RX_CLEAN, t, tf);
   assert(text("ux-imp-stages").indexOf("Unknown") === -1, "no Unknown at zero");
@@ -705,6 +709,33 @@ test("walk: stages 3 and 4 of that run have nothing to do, and do not say done",
   mod._uxImRenderStages({ ...FAILED_RUN, stages: ENDED_STAGES }, RX_PENDING, t, tf);
   const owed = text("ux-imp-stages");
   assert(owed.indexOf("900") !== -1, "a real backlog was hidden behind 'nothing to do': " + owed);
+});
+
+// Row 837: a backup killed during its own swap may be in the corpus, so "no backup was imported" is not known.
+const UNKNOWN_STAGES = [
+  { n: 1, key: "verify_stage", state: "interrupted", done: 0, total: 1, failed: 0, unknown: 1, measured: true },
+  { n: 2, key: "merge_swap", state: "interrupted", done: 0, total: 1, failed: 0, unknown: 1, measured: true },
+  { n: 3, key: "search_index", state: "interrupted", done: 0, total: 1, measured: false },
+  { n: 4, key: "reindex", state: "external", measured: false, reads: "/x" },
+];
+test("row 837: a run whose only backup has an unknown outcome never says 'no backup was imported'", () => {
+  for (const cause of ["commit-not-recorded", "app-stopped-before-commit-recorded"]) {
+    const st = { state: "interrupted", items: [{ kind: "corpus", state: "interrupted", discarded_cause: cause }], stages: UNKNOWN_STAGES };
+    resetDom();
+    mod._uxImRenderStages(st, RX_PENDING, t, tf);
+    let out = text("ux-imp-stages");
+    assert(out.indexOf("Unknown: 1") !== -1 && out.indexOf("nothing to do") === -1, cause + ": " + out);
+    assert(out.indexOf("900 articles left to re-index") !== -1, "stage 4 says what the backlog measures: " + out);
+    resetDom();
+    mod._uxImRenderStages(st, null, t, tf);
+    out = text("ux-imp-stages");
+    assert(out.indexOf("nothing to do") === -1 && out.indexOf("could not be read") !== -1, "an unread job says so: " + out);
+  }
+  // A plain interruption (a held backup killed mid-merge: no cause) cannot have changed the corpus, and keeps its words.
+  resetDom();
+  mod._uxImRenderStages({ state: "interrupted", items: [{ kind: "corpus", state: "interrupted" }],
+    stages: UNKNOWN_STAGES.map((r) => (r.unknown ? { ...r, unknown: 0, failed: 1 } : r)) }, RX_CLEAN, t, tf);
+  assert(text("ux-imp-stages").indexOf("nothing to do — no backup was imported") !== -1, text("ux-imp-stages"));
 });
 
 test("walk: a run that saved part of its backups names the ones to import again", () => {
