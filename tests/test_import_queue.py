@@ -52,7 +52,12 @@ class _FakeJob:
 
 @pytest.fixture()
 def queue(tmp_path, monkeypatch):
-    """A manager with an isolated state file and NO scheduler side effects."""
+    """A manager with an isolated state file and NO scheduler side effects.
+
+    Row 775 (c): and its own data folder. The run's status lists the safety copies in the data folder, and the folder's path
+    beside them when there are any; on the suite's shared folder that read whatever copies an earlier test's restore left there
+    (tests/test_backup_v2_api.py), and the random folder name once spelled "eta" into the no-ETA test."""
+    monkeypatch.setenv("OO_DATA_DIR", str(tmp_path / "data"))
     calls: dict[str, int] = {"pause": 0, "resume": 0}
     import src.scheduler.runner as R
 

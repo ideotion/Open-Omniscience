@@ -17,17 +17,6 @@ from src.safety import crypto_erase as ce
 from src.safety import panic
 
 
-@pytest.fixture(autouse=True)
-def _no_pins_left():
-    """R812: an erase run here that found its drive lost pins that drive for the rest of the process (src/database/drive_pin.py),
-    and every later test of the same process would be told the drive changed. Forgotten after each test, as in
-    tests/test_erase_drive_absent_r809.py."""
-    yield
-    from src.database import drive_pin
-
-    drive_pin._reset_for_tests()
-
-
 @pytest.fixture()
 def windows_rule(monkeypatch):
     monkeypatch.setattr(ce, "_open_names_stay", lambda: True)

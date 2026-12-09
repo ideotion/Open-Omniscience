@@ -386,6 +386,18 @@ def _erase_latch_reset():
 
 
 @pytest.fixture(autouse=True)
+def _drive_pins_forgotten():
+    """Row 775 (a), R812: an erase that finds its data drive absent, unidentified or changed pins that drive for the rest of the
+    PROCESS (``drive_pin._FROZEN``), and every later test of the same worker is then told the drive changed (the rollup builds
+    answered drive-changed: 24 failures on #2590). Any test file that makes an erase lose its drive can do it, so the pins are
+    forgotten after every test here, not file by file."""
+    yield
+    pin = sys.modules.get("src.database.drive_pin")
+    if pin is not None:
+        pin._reset_for_tests()
+
+
+@pytest.fixture(autouse=True)
 def _segment_registry_read_reset():
     """Row 409: what the last segment registry read found (``segment_open._LAST_HAD_SEGMENTS``, ``_REGISTRY_UNREAD``) is per
     process and ``close_all`` keeps it, so after a test that opened segments the next one on the same worker would read as "the
@@ -773,6 +785,100 @@ def _remembered_sweep_joined(request):
             t.join(timeout=max(0.0, end - _monotonic()))
     left = [f"{t.name} (ident {t.ident})" for t in live if t.is_alive()]
     assert not left, f"{request.node.nodeid} left the remembered-drive sweep running: {left}"
+
+
+#: Row 775: how long a registered background job a test started may take to end after the test (a fake worker ends in milliseconds; a
+#: real one on a test database in well under this), then how long a cancelled one gets to reach its next safe point.
+_JOB_JOIN_S = 10.0
+_JOB_CANCEL_JOIN_S = 5.0
+#: Job threads already reported, so one that outlives every wait fails the ONE test that started it, not every test after it.
+_JOB_THREADS_REPORTED: weakref.WeakSet[threading.Thread] = weakref.WeakSet()
+
+
+#: The real ``threading.Thread`` methods, taken at import: the guard joins and asks with these, never through anything a test patched.
+_Thread = threading.Thread
+_thread_join = threading.Thread.join
+_thread_is_alive = threading.Thread.is_alive
+
+
+def _job_threads() -> dict[threading.Thread, object]:
+    """``{thread: job}`` for every registered job whose worker is a REAL, live ``threading.Thread``. Read from the registry's own table
+    with ``getattr``, never through the jobs module's helpers (a test may have patched ``running_job_threads`` and its siblings), and
+    never raises: a fake a test put in the table (an object with only ``is_alive``, a job without a thread) is not a job here."""
+    bg = sys.modules.get("src.jobs.background")
+    if bg is None:
+        return {}
+    try:
+        jobs = list(getattr(bg, "_REGISTRY", {}).values())
+    except Exception:  # noqa: BLE001 - a table a test replaced with something else: nothing to judge
+        return {}
+    out: dict[threading.Thread, object] = {}
+    for job in jobs:
+        t = getattr(job, "_thread", None)
+        try:
+            if isinstance(t, _Thread) and _thread_is_alive(t):
+                out[t] = job
+        except Exception:  # noqa: BLE001 - not a thread we can read: not judged
+            continue
+    return out
+
+
+def _running_job_threads() -> dict[threading.Thread, str]:
+    """``{thread: kind}`` of :func:`_job_threads`."""
+    return {t: str(getattr(job, "kind", "?")) for t, job in _job_threads().items()}
+
+
+def _ask_to_stop(job: object) -> None:
+    """The job's own cooperative stop, read off the object (the Event its worker polls), only when it says it can be cancelled."""
+    stop = getattr(job, "_stop", None)
+    if getattr(job, "cancellable", False) is True and isinstance(stop, threading.Event):
+        stop.set()
+
+
+def _jobs_left_by(nodeid: str, before: set, join_s: float = _JOB_JOIN_S, cancel_join_s: float = _JOB_CANCEL_JOIN_S) -> None:
+    """Wait for the jobs whose REAL worker thread started since ``before`` (the threads alive then); ask the ones still running to
+    stop (when they can be), wait again, and raise naming them and the test. Only that failure is raised; a thread reported once is
+    not waited on or reported again."""
+    started = {t: job for t, job in _job_threads().items() if t not in before and t not in _JOB_THREADS_REPORTED}
+    if not started:
+        return
+    left: dict[threading.Thread, str] = {}
+    try:
+        end = _monotonic() + join_s
+        for t in started:
+            with contextlib.suppress(RuntimeError):  # listed but not yet started
+                _thread_join(t, max(0.0, end - _monotonic()))
+        waiting = {t: job for t, job in started.items() if _thread_is_alive(t)}
+        if not waiting:
+            return
+        for job in waiting.values():
+            with contextlib.suppress(Exception):
+                _ask_to_stop(job)
+        end = _monotonic() + cancel_join_s
+        for t in waiting:
+            with contextlib.suppress(RuntimeError):
+                _thread_join(t, max(0.0, end - _monotonic()))
+        left = {t: str(getattr(job, "kind", "?")) for t, job in waiting.items()}
+        _JOB_THREADS_REPORTED.update(t for t in left if _thread_is_alive(t))
+    except Exception:  # noqa: BLE001 - the guard judges; it never fails a test for its own trouble
+        return
+    raise AssertionError(
+        f"{nodeid} left background jobs running {join_s:g} s after it ended: {', '.join(sorted(left.values()))} "
+        "(asked to stop where it can be); a test that starts a job waits for it or stops it"
+    )
+
+
+@pytest.fixture(autouse=True)
+def _no_background_job_outlives_its_test(request):
+    """Row 775: no registered background job (``src.jobs.background``) a test started runs into the next test. Seen on main's run of
+    the #2586 merge: a first-run preflight job (``first-run-preflight``, a writer) started by an earlier test of the worker was still
+    running when tests/test_import_prestage.py ran, and its imports were refused with "a background job is writing to your corpus".
+    A job started during the test is waited for; one still running then is asked to stop (when it can be), waited for again, and the
+    test that left it fails, by job kind (``_jobs_left_by``). Jobs already running when the test began are not this test's. Looked
+    up in ``sys.modules`` so a test that never imported the registry pays nothing."""
+    before = set(_running_job_threads())
+    yield
+    _jobs_left_by(request.node.nodeid, before)
 
 
 @pytest.fixture(autouse=True)
