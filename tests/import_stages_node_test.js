@@ -70,6 +70,9 @@ const src = [
   extract("function _uxImAnalyticsStatement("),
   extract("function _uxImStageLines("),
   extract("function _uxImNothingMerged("),
+  // Row 837: what makes an item's outcome unknown (the statements and "nothing merged" read it).
+  APP.slice(APP.indexOf("const _UX_IM_UNKNOWN_CAUSES"), APP.indexOf(";", APP.indexOf("const _UX_IM_UNKNOWN_CAUSES")) + 1),
+  extract("function _uxImOutcomeUnknown("),
   // Row 553: the library-change lines go first in the rendered statements.
   extract("function _uxImLibraryLines("),
   extract("function ooLibraryChangeLibs("),
@@ -91,6 +94,10 @@ const src = [
   // writer (Y3), and the "Last import" line reads only FINISHED runs' reports (Y7).
   extract("function fmtNum("),
   extract("function _uxImFinishedReports("),
+  // Row 837: the stage row's Unknown count is label: value, through the page's own frame.
+  "function ooLabelText(label, value) { return String(label) + ': ' + String(value); }",
+  extract("function _uxImLandingUnknownLine("),
+  extract("function _uxImUnknownHover("),
   "let _uxImLastStatus = null; let _uxImView = null;",
   "let __api = null; function api(u, o) { return __api(u, o); }",
   "function __setApi(f) { __api = f; }",
@@ -99,7 +106,7 @@ const src = [
   "return { _uxImReindexBits, _uxImStatements, _uxImRenderStages, _uxImLastLineHtml,"
   + " _uxImCheckpointHtml, _uxImHistoryHtml, _uxPatchRow, _uxPruneRows,"
   + " _uxImStage4Owed, _uxImFreshView, _uxImRunSummary, _uxImRenderFresh,"
-  + " _uxImStartGuarded, _uxImFinishedReports, _uxImAnalyticsStatement, __setApi, view: () => _uxImView };",
+  + " _uxImStartGuarded, _uxImFinishedReports, _uxImAnalyticsStatement, _uxImRenderStatements, __setApi, view: () => _uxImView };",
 ].join("\n");
 
 function makeNode() {
@@ -324,6 +331,18 @@ test("a failed count is shown beside the fraction, never folded into it", () => 
 });
 
 // ── Q206: patched in place, and the no-write property ────────────────────────
+test("row 837: an unknown count is shown apart from the failed one, and not at zero", () => {
+  resetDom();
+  mod._uxImRenderStages({ stages: [{ ...STAGES[0], done: 1, total: 4, failed: 1, unknown: 2 }] }, RX_CLEAN, t, tf);
+  const out = text("ux-imp-stages");
+  assert(out.indexOf("1 of 4 backups") !== -1 && out.indexOf("1 failed") !== -1 && out.indexOf("Unknown: 2") !== -1, out);
+  // Its hover is the approved row-832 sentence, unchanged.
+  assert(/title="Interrupted by a restart before the result was recorded: this import may or may not have been saved\. Importing it again is safe; anything already in your corpus is skipped\.">Unknown: 2</.test(html("ux-imp-stages")), html("ux-imp-stages"));
+  resetDom();
+  mod._uxImRenderStages({ stages: [{ ...STAGES[0], done: 1, total: 3, failed: 2, unknown: 0 }] }, RX_CLEAN, t, tf);
+  assert(text("ux-imp-stages").indexOf("Unknown") === -1, "no Unknown at zero");
+});
+
 test("an unchanged row is not rewritten at all", () => {
   const host = makeNode();
   const el = mod._uxPatchRow(host, "k", "sig-1", "<b>one</b>");
@@ -693,6 +712,75 @@ test("walk: stages 3 and 4 of that run have nothing to do, and do not say done",
   mod._uxImRenderStages({ ...FAILED_RUN, stages: ENDED_STAGES }, RX_PENDING, t, tf);
   const owed = text("ux-imp-stages");
   assert(owed.indexOf("900") !== -1, "a real backlog was hidden behind 'nothing to do': " + owed);
+});
+
+// Row 837: a backup killed during its own swap may be in the corpus, so "no backup was imported" is not known.
+const UNKNOWN_STAGES = [
+  { n: 1, key: "verify_stage", state: "interrupted", done: 0, total: 1, failed: 0, unknown: 1, measured: true },
+  { n: 2, key: "merge_swap", state: "interrupted", done: 0, total: 1, failed: 0, unknown: 1, measured: true },
+  { n: 3, key: "search_index", state: "interrupted", done: 0, total: 1, measured: false },
+  { n: 4, key: "reindex", state: "external", measured: false, reads: "/x" },
+];
+test("row 837: a run whose only backup has an unknown outcome never says 'no backup was imported'", () => {
+  for (const cause of ["commit-not-recorded", "app-stopped-before-commit-recorded"]) {
+    const st = { state: "interrupted", items: [{ kind: "corpus", state: "interrupted", discarded_cause: cause }], stages: UNKNOWN_STAGES };
+    resetDom();
+    mod._uxImRenderStages(st, RX_PENDING, t, tf);
+    let out = text("ux-imp-stages");
+    assert(out.indexOf("Unknown: 1") !== -1 && out.indexOf("nothing to do") === -1, cause + ": " + out);
+    assert(out.indexOf("900 articles left to re-index") !== -1, "stage 4 says what the backlog measures: " + out);
+    resetDom();
+    mod._uxImRenderStages(st, null, t, tf);
+    out = text("ux-imp-stages");
+    assert(out.indexOf("nothing to do") === -1 && out.indexOf("could not be read") !== -1, "an unread job says so: " + out);
+  }
+  // A plain interruption (a held backup killed mid-merge: no cause) cannot have changed the corpus, and keeps its words.
+  resetDom();
+  mod._uxImRenderStages({ state: "interrupted", items: [{ kind: "corpus", state: "interrupted" }],
+    stages: UNKNOWN_STAGES.map((r) => (r.unknown ? { ...r, unknown: 0, failed: 1 } : r)) }, RX_CLEAN, t, tf);
+  assert(text("ux-imp-stages").indexOf("nothing to do — no backup was imported") !== -1, text("ux-imp-stages"));
+});
+
+test("row 837: a run holding an unknown-outcome item never says the corpus is unchanged or what must be imported again", () => {
+  const U = { kind: "corpus", state: "interrupted", discarded_cause: "app-stopped-before-commit-recorded" };
+  const U2 = { kind: "corpus", state: "interrupted", discarded_cause: "commit-not-recorded" };
+  const KEEP = "Keep the import files to import them again.";
+  const banned = /Nothing from this import reached your corpus|once the cause is fixed|have to be imported again|can be removed/;
+  const one = (got) => got.length === 1 && got[0] === KEEP;
+  const texts = (items, rx, state) => mod._uxImStatements({ state: state || "interrupted", items }, rx, t, tf).map((l) => l.text);
+  // Only unknown: the advice to keep the files, alone; the row-832 sentence is on the item's row and the run's line.
+  assert(one(texts([U], RX_CLEAN)) && one(texts([U2], RX_PENDING)) && one(texts([U, U2], RX_CLEAN)), JSON.stringify(texts([U], RX_CLEAN)));
+  assert(mod._uxImStatements({ state: "interrupted", items: [U] }, RX_CLEAN, t, tf)[0].ok === false, "advice, not a check mark");
+  // Unknown + failed: no backup is known saved, so the same one line (the failed item's row carries its error).
+  for (const bad of ["error", "cancelled", "discarded", "interrupted"]) {
+    assert(one(texts([U, { kind: "corpus", state: bad }], RX_CLEAN)), bad + ": " + JSON.stringify(texts([U, { kind: "corpus", state: bad }], RX_CLEAN)));
+  }
+  // Unknown + done: what holds whatever the unknown item did.
+  for (const items of [[{ kind: "corpus", state: "done" }, U], [{ kind: "legacy", state: "skipped" }, U2, { kind: "corpus", state: "error" }]]) {
+    const got = texts(items, RX_CLEAN);
+    assert(got.length === 3 && got[0] === KEEP
+      && got[1] === "Safe to close or update the app — the re-index picks up where it left off on the next start."
+      && got[2] === "Analytics are complete — every imported article is indexed.", JSON.stringify(got));
+    assert(!got.some((x) => banned.test(x)), JSON.stringify(got));
+    const owed = texts(items, RX_PENDING);
+    assert(owed[0] === KEEP && owed[1].indexOf("Safe to close") === 0 && owed[2].indexOf("Analytics are still catching up: 900") === 0 && !owed.some((x) => banned.test(x)), JSON.stringify(owed));
+  }
+  // A damaged cause is no known cause, and a plain interruption (no cause) keeps its two statements, word for word.
+  for (const it of [{ kind: "corpus", state: "interrupted" }, { kind: "corpus", state: "interrupted", discarded_cause: ["commit-not-recorded"] }]) {
+    const plain = texts([it], RX_CLEAN);
+    assert(plain.length === 2 && plain[0] === "Nothing from this import reached your corpus — it is exactly as it was before."
+      && plain[1] === "Keep the import files: once the cause is fixed, import them again.", JSON.stringify(plain));
+  }
+  // The fresh page draws the analytics lines alone ("reindex"): two lines stand before them, as in every other shape.
+  resetDom();
+  mod._uxImRenderStatements({ state: "interrupted", items: [{ kind: "corpus", state: "done" }, U] }, RX_PENDING, t, tf, "reindex");
+  const alone = dom["ux-imp-statements"].innerHTML;
+  assert(alone.indexOf("Analytics are still catching up: 900") !== -1 && alone.indexOf("Safe to close") === -1 && alone.indexOf("Keep the import") === -1, alone);
+  resetDom();
+  mod._uxImRenderStatements({ state: "interrupted", items: [U] }, RX_PENDING, t, tf, "reindex");
+  assert(dom["ux-imp-statements"].innerHTML === "", "and an only-unknown run has no analytics line to draw: " + dom["ux-imp-statements"].innerHTML);
+  const part = texts([{ kind: "corpus", state: "done" }, { kind: "corpus", state: "interrupted" }], RX_CLEAN);
+  assert(part[0].indexOf("Keep the import files of the backups that did not finish") === 0, "a run with no unknown item is unchanged: " + JSON.stringify(part));
 });
 
 test("walk: a run that saved part of its backups names the ones to import again", () => {
