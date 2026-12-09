@@ -2843,6 +2843,7 @@
   "Interleave languages": "言語を交互表示",
   "International": "国際",
   "Interrupted": "中断",
+  "Interrupted by a restart before the result was recorded: this import may or may not have been saved. Importing it again is safe; anything already in your corpus is skipped.": "結果が記録される前に再起動で中断されました。このインポートは保存されている場合も、されていない場合もあります。もう一度インポートしても安全です。コーパスにすでにあるものはスキップされます。",
   "Interrupted — the app restarted during phase": "中断 — アプリが再起動したフェーズ:",
   "Interval": "間隔",
   "Interval (minutes)": "間隔(分)",

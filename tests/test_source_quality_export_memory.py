@@ -171,12 +171,21 @@ def no_files(tmp_path, monkeypatch):
     monkeypatch.setattr(tempfile, "tempdir", str(temp))
     written: list[str] = []
     real_open = builtins.open
+    others = tmp_path.parent  # every test's own folder in this worker's run sits here, this one's among them
+
+    def _another_tests(file) -> bool:
+        # Row 838: the spy is process-wide, so it also sees a thread an earlier test left running write into THAT
+        # test's folder (seen on CI: a download retry timer's ``downloads.json.tmp``). The export cannot know those
+        # folders, so a write there is never its own; a write anywhere else, this test's folder included, still counts.
+        p = Path(str(file))
+        return p.is_relative_to(others) and not p.is_relative_to(tmp_path)
 
     def spy(file, mode="r", *a, **kw):
         # The app's own error journal is not a file of the export's making: a memory stop is logged there, as any
         # warning is, when an earlier test in the run installed the journal (CI). It carries the stop's figures,
         # never a row, and it is the one file allowed here.
-        if any(c in str(mode) for c in "wax+") and not Path(str(file)).name.startswith("app_errors.json"):
+        if (any(c in str(mode) for c in "wax+") and not Path(str(file)).name.startswith("app_errors.json")
+                and not _another_tests(file)):
             written.append(str(file))
         return real_open(file, mode, *a, **kw)
 
@@ -793,6 +802,6 @@ def test_the_button_reads_the_end_of_the_zip_before_saving_it(tmp_path):
         capture_output=True, text=True, timeout=120, check=False, env={**os.environ, "OO_ZIP_TAILS": json.dumps(tails)},
     )
     assert done.returncode == 0, done.stdout + done.stderr
-    assert "8 checks passed" in done.stdout
+    assert "10 checks passed" in done.stdout
     js = (root / "src" / "static" / "app-diagnostics.js").read_text(encoding="utf-8")
     assert '"oo-stopped"' in js  # the token the button looks for is the writer's

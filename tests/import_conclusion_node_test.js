@@ -67,6 +67,8 @@ const src = [
   extract("function _uxMergedLine("),
   extract("function fmtDateTime("),
   extract("function ooLabelText("),
+  // Row 832: the sentence an item a restart left undecided reads instead of "nothing imported".
+  extract("function _uxImLandingUnknownLine("),
   extract("function _uxPerItemView("),
   extract("function _uxCorpusDeltaView("),
   extract("function _uxStageLabel("),
@@ -93,7 +95,7 @@ const src = [
   // Collaborators the renderer calls that are not what is under test.
   "function esc(s){return String(s==null?'':s).replace(/[&<>\"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','\"':'&quot;',\"'\":'&#39;'}[c]));}",
   "function _v2PlanTable(p){return '<table data-plan></table>';}",
-  "return { _renderImportSummary, _uxPerItemView, _uxFmtDur, _uxOutcome, _uxPlanExtras, _uxCorpusDeltaView };",
+  "return { _renderImportSummary, _uxPerItemView, _uxFmtDur, _uxOutcome, _uxPlanExtras, _uxCorpusDeltaView, _uxImLandingUnknownLine };",
 ].join("\n");
 
 const mod = new Function("window", src)({});   // no OOI18N: t()/tf() take their fallbacks
@@ -424,6 +426,60 @@ test("_uxFmtDur refuses to invent a duration it does not have", () => {
   assert(mod._uxFmtDur(-1) === "—", "a negative is not a duration");
   assert(mod._uxFmtDur(0) === "\u20680.0\u00a0s\u2069", "a real zero IS reportable");
   assert(mod._uxFmtDur(61585).includes("17\u00a0h"), "hours are readable, not '61585.0 s'");
+});
+
+// --------------------------------------------------------------------------- //
+// Row 832 (DEC-2026-12-08-04): an item still STAGED when the app stopped reads back
+// "interrupted" with cause "commit-not-recorded" -- its save may have landed. It has no
+// error, so its row fell through to "nothing imported", which can be false.
+const UNKNOWN_832 = "Interrupted by a restart before the result was recorded: this import may or may not have been saved. Importing it again is safe; anything already in your corpus is skipped.";
+const interruptedRow = (title, cause) => ({
+  title, state: "interrupted", elapsed_s: 30, plan: {}, ...(cause ? { discarded_cause: cause } : {}),
+});
+const run832 = { state: "interrupted", elapsed_s: 90, items_done: 2, items_total: 3 };
+
+test("row 832: a restart-interrupted item says its save is unknown, never 'nothing imported'", () => {
+  const html = render([interruptedRow("held-1", "commit-not-recorded"), ok("other", 10, 0)], run832);
+  assert(html.includes(UNKNOWN_832), "the approved sentence is shown: " + html);
+  assert(!html.includes("nothing imported"), "no 'nothing imported' for an undecided item: " + html);
+});
+
+test("row 832: a genuine 'nothing imported' keeps its words, and gains no sentence", () => {
+  const html = render([ok("brought-something", 1000, 0), ok("brought-nothing", 0, 0)],
+                      { state: "done", elapsed_s: 60, items_done: 2, items_total: 2 });
+  assert(html.includes("nothing imported"), "an empty item still says so");
+  assert(!html.includes(UNKNOWN_832), "no restart sentence on a run with no restart");
+});
+
+test("row 832: an interrupted item with another cause (or none) keeps 'nothing imported'", () => {
+  const html = render([interruptedRow("killed-mid-run"), ok("other", 10, 0)], run832);
+  assert(html.includes("nothing imported"), "a plain interrupted item is unchanged: " + html);
+  assert(!html.includes(UNKNOWN_832), "only the commit-not-recorded cause reads the sentence");
+});
+
+test("row 832: an error outcome is unchanged", () => {
+  const html = render([
+    ok("backup-a", 1000, 10),
+    { title: "backup-b", state: "error", error: "volume 3 failed its checksum", elapsed_s: 12, plan: {} },
+  ], { state: "error", elapsed_s: 900, items_done: 1, items_total: 2 });
+  assert(html.includes("volume 3 failed its checksum"), "the error text still shows");
+  assert(!html.includes(UNKNOWN_832), "no restart sentence on an error");
+});
+
+test("row 836: an item killed in its own swap path reads the sentence, not 'nothing imported'", () => {
+  const html = render([interruptedRow("committing", "app-stopped-before-commit-recorded"), ok("other", 10, 0)], run832);
+  assert(html.includes(UNKNOWN_832), "the approved sentence is shown: " + html);
+  assert(!html.includes("nothing imported"), "no 'nothing imported': " + html);
+});
+
+test("row 832: the helper answers for that one state and cause only", () => {
+  const t = (s) => s;
+  assert(mod._uxImLandingUnknownLine({ state: "interrupted", discarded_cause: "commit-not-recorded" }, t).includes(UNKNOWN_832), "yes");
+  assert(mod._uxImLandingUnknownLine({ state: "interrupted", discarded_cause: "app-stopped-before-commit-recorded" }, t).includes(UNKNOWN_832), "yes (row 836)");
+  for (const it of [{ state: "interrupted" }, { state: "discarded", discarded_cause: "commit-not-recorded" },
+                    { state: "interrupted", discarded_cause: "group-discarded" }, { state: "done" }, null]) {
+    assert(mod._uxImLandingUnknownLine(it, t) === "", "no sentence for " + JSON.stringify(it));
+  }
 });
 
 console.log(`\n${passed} passed`);

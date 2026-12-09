@@ -2843,6 +2843,7 @@
   "Interleave languages": "Чередовать языки",
   "International": "Международный",
   "Interrupted": "Прервано",
+  "Interrupted by a restart before the result was recorded: this import may or may not have been saved. Importing it again is safe; anything already in your corpus is skipped.": "Прервано перезапуском до того, как результат был записан: этот импорт мог сохраниться, а мог и нет. Импортировать его снова безопасно: всё, что уже есть в вашем корпусе, пропускается.",
   "Interrupted — the app restarted during phase": "Прервано — приложение перезапустилось во время фазы",
   "Interval": "Интервал",
   "Interval (minutes)": "Интервал (минуты)",

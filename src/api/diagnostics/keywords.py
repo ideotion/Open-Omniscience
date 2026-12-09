@@ -70,6 +70,7 @@ from src.analytics.keyword_log_scan import (
 )
 from src.analytics.upload_parts import UPLOAD_PART_BYTES, sha256_file
 from src.api.country_wire import CountryWireResponse as JSONResponse
+from src.api.export_slots import KEYWORDS, ExportSlot, StallGuarded, export_slot, ran_to_end
 from src.database.maintenance import (
     StatementTimeout,
     raise_if_memory_short,
@@ -596,8 +597,10 @@ def _keyword_parts(
     return JSONResponse(listing)
 
 
-class _ScratchFileResponse(FileResponse):
+class _ScratchFileResponse(StallGuarded, FileResponse):
     """A file response that deletes its scratch file however the exchange ends.
+
+    Row 798: a reader that stops reading ends it too (:class:`~src.api.export_slots.StallGuarded`), and the file goes.
 
     Starlette runs a response's background task only on the paths that send the whole file:
     a malformed or unsatisfiable ``Range`` header is answered early (416) without it, which
@@ -634,8 +637,16 @@ def _export_deadline_seconds() -> float:
         return 0.0
 
 
+class _ExportStream(StallGuarded, StreamingResponse):
+    """The JSON form's stream, ended when the reader stops reading (row 798)."""
+
+
 @router.get("/keywords")
 def keyword_log(
+    # Row 798: one keyword export at a time in this process, claimed before the session (a refused request never opens
+    # one). The diagnostics bundle and the performance report call this function directly, pass no slot and are not
+    # counted against it.
+    slot: ExportSlot | None = Depends(export_slot(KEYWORDS)),
     # Field finding C: this heavy two-scan export contended with the live scrape. Run it
     # on a DEDICATED read-only (query_only) WAL-snapshot connection so it can never take
     # the write gate or stall a writer, never occupies a shared-pool slot for the whole
@@ -972,11 +983,13 @@ def keyword_log(
                     basis_per_language=basis_c, basis_budget_rows=plan["family_rows"],
                 )
                 keep_now = {lg: ranker.taken(lg) for lg in languages}
-                if fmt == "parts":
-                    return _keyword_parts(
-                        job=job, keep=keep_now, omitted=clamp_omitted, scratch_dir=scratch_dir,
-                    )
-                return _keyword_zip(job=job, keep=keep_now, omitted=clamp_omitted)
+                built = (
+                    _keyword_parts(job=job, keep=keep_now, omitted=clamp_omitted, scratch_dir=scratch_dir)
+                    if fmt == "parts"
+                    else _keyword_zip(job=job, keep=keep_now, omitted=clamp_omitted)
+                )
+                ran_to_end(slot)  # row 798: the archive is built whole (its sending is not the export's cost)
+                return built
 
             # ---- json / digest: the window is at most _MAX_KEYWORDS_PER_LANG per language,
             # so the survivors (and what is needed to describe them) are bounded by the
@@ -1294,10 +1307,11 @@ def keyword_log(
             separators=(",", ":"),
         )
         yield "}}"
+        ran_to_end(slot)  # row 798: reached only when the reader took the last piece (never on a stop, a stall or a disconnect)
 
     kind_tag = "digest" if digest else "log"
     fname = f"oo-keyword-{kind_tag}-{datetime.now().strftime('%Y%m%d')}.json"
-    return StreamingResponse(
+    return _ExportStream(
         _stream(),
         media_type="application/json",
         headers={"Content-Disposition": f'attachment; filename="{fname}"'},

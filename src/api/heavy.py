@@ -70,6 +70,10 @@ class HeavyBusy(RuntimeError):
     Routers map this to a fast, honest HTTP 429 "busy, retry" — NEVER an unbounded hang."""
 
 
+#: The words of a refusal at capacity. Defined once: the diagnostics exports' one-at-a-time refusal (row 798,
+#: ``src/api/export_slots.py``) says the same.
+BUSY_DETAIL = "server busy — too many heavy analytics requests in flight"
+
 PAUSED_DETAIL = "Paused while the write-ahead log is pinned; resumes by itself."
 
 #: The response header that tells a client this 503 is the named pause and not a failure, so that a client can keep its last answer and
@@ -273,7 +277,7 @@ def run_heavy(key: str, compute: Callable[[], Any]) -> Any:
         fl.busy = True
         _finish(key, fl)
         _bump("busy")
-        raise HeavyBusy("server busy — too many heavy analytics requests in flight")
+        raise HeavyBusy(BUSY_DETAIL)
     try:
         fl.result = compute()
         _bump("runs")

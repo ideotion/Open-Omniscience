@@ -2843,6 +2843,7 @@
   "Interleave languages": "Selang-selingkan bahasa",
   "International": "Internasional",
   "Interrupted": "Terputus",
+  "Interrupted by a restart before the result was recorded: this import may or may not have been saved. Importing it again is safe; anything already in your corpus is skipped.": "Terputus oleh mulai ulang sebelum hasilnya tercatat: impor ini mungkin sudah tersimpan, mungkin juga belum. Mengimpornya lagi aman; apa pun yang sudah ada di korpus Anda dilewati.",
   "Interrupted — the app restarted during phase": "Terputus — aplikasi dimulai ulang selama fase",
   "Interval": "Interval",
   "Interval (minutes)": "Interval (menit)",
