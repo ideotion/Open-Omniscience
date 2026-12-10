@@ -1135,6 +1135,9 @@ _LEFT_BEHIND: int | None = 0
 #: holds idle; a connection still checked out is never touched, and is closed by the first disposal after it is given back.
 _REPLACED_POOLS: weakref.WeakSet[Any] = weakref.WeakSet()
 _REPLACED_LOCK = threading.Lock()
+#: Held across reading the pool and replacing it, so a pool another disposal swaps in between is never missed. Re-entrant: a close
+#: inside the disposal can run a callback that disposes again (row 390's pins, the dispose hooks).
+_REPLACED_DISPOSE_LOCK = threading.RLock()
 
 
 def _close_idle_in_replaced_pools() -> None:
@@ -1202,10 +1205,11 @@ def dispose_engine() -> dict[str, Any]:
     _close_segments()  # R826 stage 2: a lock, an erase or a restore never leaves a segment open under the old key
     global _LEFT_BEHIND
     seen = pool_checkouts()
-    replaced = engine.pool
-    engine.dispose()
-    with _REPLACED_LOCK:
-        _REPLACED_POOLS.add(replaced)
+    with _REPLACED_DISPOSE_LOCK:  # two disposals at once must each record the pool THEY replaced (the security reads of row 1009)
+        replaced = engine.pool
+        engine.dispose()
+        with _REPLACED_LOCK:
+            _REPLACED_POOLS.add(replaced)
     _close_idle_in_replaced_pools()
     _forget_keyed_reads()  # R819 (1): after a disposal the store at the path may be another file (restore, repair, a swap)
     _forget_pmi_totals()  # row 543: a kept PMI denominator is never reused across a lock, an unlock, a restore or a repair

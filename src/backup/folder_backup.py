@@ -381,7 +381,7 @@ def _restore_copy(src: Path, dst: Path, *, name_root: Path, **kw: Any) -> bool:
     except (SourceChanged, SourceUnreadable):
         raise
     except OSError as exc:
-        if not _is_name_error(exc.errno, getattr(exc, "winerror", None), name_root):
+        if not _is_name_error(exc.errno, getattr(exc, "winerror", None), name_root, temp_create=isinstance(exc, _TempCreateRefused)):
             raise
         raise NameUnusable() from None
 
@@ -485,6 +485,11 @@ def _atomic_copy(
                     if attempt + 1 == _TEMP_TRIES:
                         raise TempNameTaken() from None
                     tmp = _temp_for(dst)
+                except OSError as exc:
+                    if getattr(exc, "winerror", None) is not None or exc.errno not in _NAME_CRT_ERRNOS_NT:
+                        raise
+                    # row 776: the create's own failure, marked so the restore alone may read it as a name (never a write's)
+                    raise _TempCreateRefused(exc.errno, exc.strerror, exc.filename) from exc
             made = True
             with os.fdopen(fd, "wb") as w:
                 while True:
@@ -929,13 +934,21 @@ _NAME_WINERRORS = frozenset({3, 123, 161, 206})
 #: Row 776: ``os.open`` on Windows goes through the C runtime, whose failure carries only an errno (no ``winerror``), mapped
 #: from those codes: 123 (and any code the runtime has no entry for) becomes EINVAL, 3, 161 and 206 become ENOENT; a full disk
 #: (112) becomes ENOSPC. So a temporary file whose name or path this system cannot hold failed the whole restore there instead
-#: of leaving that one member out. Read only where there is no Windows code (an ``os.open``): every other call says it exactly.
+#: of leaving that one member out. Read ONLY on the failure of the temp file's own CREATE (:class:`_TempCreateRefused`): a
+#: write, a flush or a source read reports through the same runtime, and its EINVAL is any unmapped code (a disk quota, a
+#: failing device), which must stop the restore as before (the two security reads of row 776).
 _NAME_CRT_ERRNOS_NT = frozenset({errno.EINVAL, errno.ENOENT})
 
 
 def _crt_errno_only() -> bool:
     """Whether this system's ``os.open`` reports a failure with only the C runtime's errno (Windows), for :func:`_is_name_error`."""
     return os.name == "nt"
+
+
+class _TempCreateRefused(OSError):
+    """The creation of a copy's temporary file failed (row 776). An ``OSError`` with the same errno, words and file name, so
+    every caller that is not :func:`_restore_copy` sees what it saw before; only that one reads the C runtime's errno as a name
+    error, and only here."""
 
 
 def _drive_present(root: Path) -> bool:
@@ -946,15 +959,15 @@ def _drive_present(root: Path) -> bool:
         return False
 
 
-def _is_name_error(num: int | None, code: int | None, root: Path) -> bool:
+def _is_name_error(num: int | None, code: int | None, root: Path, *, temp_create: bool = False) -> bool:
     """Whether a failure's ``errno`` (``num``) and Windows code (``code``, ``winerror``) say a member's name cannot exist on
     this system (R787 reads; row 591 adds Windows' codes). Handed the two numbers only, never the failure itself. Windows' 3
     (path not found) is also what a destination whose drive is gone answers (pulled mid-restore), so it counts only while that
     drive is still there; a lost destination stops the restore, as a missing folder does on POSIX."""
     if code == 3:
         return _drive_present(root)
-    if code is None and _crt_errno_only() and num in _NAME_CRT_ERRNOS_NT:
-        # row 776: an ``os.open`` failure carries no Windows code; ENOENT is code 3's (or 161's, 206's), so as code 3 it counts
+    if temp_create and code is None and _crt_errno_only() and num in _NAME_CRT_ERRNOS_NT:
+        # row 776: the temp file's create carries no Windows code; ENOENT is code 3's (or 161's, 206's), so as code 3 it counts
         # only while the destination's drive is there
         return _drive_present(root)
     return num in _NAME_ERRNOS or code in _NAME_WINERRORS

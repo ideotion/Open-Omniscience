@@ -790,20 +790,55 @@ def test_a_folder_that_holds_something_is_never_removed_after_a_name_error(tmp_p
 
 
 @pytest.mark.parametrize("num", [errno.EINVAL, errno.ENOENT])
-def test_a_runtime_errno_with_no_windows_code_is_a_name_error_on_windows(tmp_path, monkeypatch, num):
+def test_a_runtime_errno_from_the_temp_create_is_a_name_error_on_windows(tmp_path, monkeypatch, num):
     monkeypatch.setattr(fb, "_crt_errno_only", lambda: True)
-    assert fb._is_name_error(num, None, tmp_path) is True
+    assert fb._is_name_error(num, None, tmp_path, temp_create=True) is True
+    assert fb._is_name_error(num, None, tmp_path) is False  # any other call's (a write, a flush, a read): not a name
     monkeypatch.setattr(fb, "_drive_present", lambda root: False)
-    assert fb._is_name_error(num, None, tmp_path) is False  # a destination whose drive is gone stops the restore, as code 3 does
+    assert fb._is_name_error(num, None, tmp_path, temp_create=True) is False  # a drive that is gone stops it, as code 3
 
 
 @pytest.mark.parametrize("num", [errno.EINVAL, errno.ENOENT])
 def test_the_same_errno_is_no_name_error_where_calls_carry_their_own_code(tmp_path, monkeypatch, num):
     monkeypatch.setattr(fb, "_crt_errno_only", lambda: False)
-    assert fb._is_name_error(num, None, tmp_path) is False
+    assert fb._is_name_error(num, None, tmp_path, temp_create=True) is False
     monkeypatch.setattr(fb, "_crt_errno_only", lambda: True)
-    assert fb._is_name_error(num, 5, tmp_path) is False  # a Windows code was given (access denied): it alone decides
-    assert fb._is_name_error(errno.ENOSPC, None, tmp_path) is False  # a full disk is never a name
+    assert fb._is_name_error(num, 5, tmp_path, temp_create=True) is False  # a Windows code was given: it alone decides
+    assert fb._is_name_error(errno.ENOSPC, None, tmp_path, temp_create=True) is False  # a full disk is never a name
+
+
+def test_a_write_failing_with_a_runtime_einval_still_stops_the_restore(tmp_path, monkeypatch):
+    """The security reads of row 776: on Windows a failed write reports any code the runtime has no entry for (a disk quota,
+    a failing device) as EINVAL with no Windows code. That must stop the restore, never pass as one member's bad name."""
+    backup = _backup_with_one_dump(tmp_path, b"d" * 100)
+    monkeypatch.setattr(fb, "_crt_errno_only", lambda: True)
+    real_fdopen = os.fdopen
+
+    class _QuotaFull:
+        def __init__(self, f):
+            self._f = f
+
+        def write(self, b):
+            raise OSError(errno.EINVAL, "Invalid argument")
+
+        def __getattr__(self, name):
+            return getattr(self._f, name)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            self._f.close()
+
+    def fdopen(fd, mode="r", *a, **k):
+        f = real_fdopen(fd, mode, *a, **k)
+        return _QuotaFull(f) if "w" in mode else f
+
+    scope_os(monkeypatch, fb, fdopen=fdopen)
+    live = tmp_path / "live" / "wiki_dumps"
+    with pytest.raises(OSError):
+        restore_folder_backup(backup, targets={"wiki_dumps": live})
+    assert not list(live.glob("*.oopart")) if live.exists() else True  # its temp file is removed
 
 
 def test_a_temp_open_refused_with_a_runtime_einval_leaves_that_member_out(tmp_path, monkeypatch):
