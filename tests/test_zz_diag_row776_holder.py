@@ -1,68 +1,36 @@
-"""TEMPORARY diagnostic for row 776 (removed before the PR is ready): who holds the library's -wal on Windows when a committed
-restore runs under the app's TestClient."""
+"""TEMPORARY diagnostic for row 776 (removed before the PR is ready): what still holds the shared data folder's library files
+when the restore-timing tests start, after the earlier files of the same Windows leg."""
 from __future__ import annotations
 
+import gc
 import os
-
-import pytest
-
-from tests.test_restore_timing_instrumentation import _build_backup, client  # noqa: F401
+import sqlite3
 
 
-def _holders(path: str) -> list[str]:
-    import psutil
+def test_diag_what_holds_the_library():
+    from src.database import session
+    from src.paths import data_dir
 
-    want = os.path.normcase(os.path.abspath(path))
-    out = []
-    for proc in psutil.process_iter(["pid", "name", "cmdline"]):
-        try:
-            files = proc.open_files()
-        except Exception as exc:  # noqa: BLE001
-            files = []
-            if proc.pid == os.getpid():
-                out.append(f"self open_files failed: {exc!r}")
-        for f in files:
-            if os.path.normcase(os.path.abspath(f.path)).startswith(want[:-4]):
-                out.append(f"pid={proc.pid} self={proc.pid == os.getpid()} name={proc.info['name']} file={f.path}")
-    return out
-
-
-@pytest.mark.skipif(os.name != "nt", reason="diagnostic for Windows")
-def test_diag_who_holds_the_wal(client, monkeypatch):  # noqa: F811
-    import threading
-    import traceback
-
-    import src.backup.merge as merge_mod
-    from src.backup.artifact import cleanup_staging, read_artifact
-
-    monkeypatch.setattr(merge_mod, "_SWAP_HANDLE_WAIT_S", 8.0)
-    seen: list[str] = []
-    real = merge_mod._refuse_if_this_process_holds
-
-    def spy(exc):
-        name = getattr(exc, "filename2", None) or getattr(exc, "filename", None)
-        seen.append(f"refused: {name}")
-        seen.extend(_holders(str(name)))
-        for t in threading.enumerate():
-            seen.append(f"thread {t.name} daemon={t.daemon}")
-        import sys
-        for tid, frame in sys._current_frames().items():
-            stack = "".join(traceback.format_stack(frame)[-6:])
-            if "sqlite" in stack or "database" in stack or "session" in stack:
-                seen.append(f"--- thread {tid}\n{stack}")
-        from src.database import session
-        seen.append(f"dispose: {session.dispose_engine()}")
-        return real(exc)
-
-    monkeypatch.setattr(merge_mod, "_refuse_if_this_process_holds", spy)
-    blob = _build_backup()
-    staged = read_artifact(blob, None, None)
+    base = os.path.normcase(os.path.abspath(str(data_dir())))
+    lines = [f"data dir {base}; session.DB_FILE={getattr(session, 'DB_FILE', None)}"]
     try:
+        import psutil
+
+        for f in psutil.Process().open_files():
+            if os.path.normcase(os.path.abspath(f.path)).startswith(base):
+                lines.append(f"open: {f.path} fd={getattr(f, 'fd', '?')}")
+    except Exception as exc:  # noqa: BLE001
+        lines.append(f"psutil: {exc!r}")
+    for obj in gc.get_objects():
         try:
-            merge_mod.run_restore(staged, commit=True)
-        except Exception as exc:  # noqa: BLE001
-            seen.append(f"raised {exc!r}")
-    finally:
-        cleanup_staging(staged)
-    print("\n".join(seen))
-    assert not seen, "\n".join(seen)
+            if isinstance(obj, sqlite3.Connection):
+                try:
+                    dbs = obj.execute("PRAGMA database_list").fetchall()
+                except Exception as exc:  # noqa: BLE001
+                    dbs = f"(closed or unusable: {type(exc).__name__})"
+                lines.append(f"sqlite3.Connection {id(obj):x}: {dbs}")
+            elif type(obj).__name__ == "Engine" and type(obj).__module__.startswith("sqlalchemy"):
+                lines.append(f"Engine {id(obj):x}: {obj.url} pool={obj.pool.status()}")
+        except Exception:  # noqa: BLE001
+            continue
+    print("\n".join(lines))
