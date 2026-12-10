@@ -128,7 +128,10 @@ def test_a_keyed_read_is_evidence_and_a_plaintext_open_forgets_it(tmp_path):
     assert not connect_module.opened_with_key(ident), "creating a store is not a keyed read of it"
     # Held open while asked, as the app's own pool holds the library: on Windows the evidence is a handle still open on the file
     # (row 594), and once the last one closes the answer is False there (tests/test_opened_with_key_windows_row594.py).
+    # POSIX keeps the original proof: the evidence survives the connection's close (R789's parked descriptor).
     con = connect(db, key=_PW)
+    if os.name != "nt":
+        con.close()
     try:
         assert connect_module.opened_with_key(ident)
         connect_module._note_open(db, keyed=False)  # what a plaintext open of the same identity does

@@ -486,7 +486,11 @@ def _atomic_copy(
                         raise TempNameTaken() from None
                     tmp = _temp_for(dst)
                 except OSError as exc:
-                    if getattr(exc, "winerror", None) is not None or exc.errno not in _NAME_CRT_ERRNOS_NT:
+                    if (
+                        not _crt_errno_only()
+                        or getattr(exc, "winerror", None) is not None
+                        or exc.errno not in _NAME_CRT_ERRNOS_NT
+                    ):
                         raise
                     # row 776: the create's own failure, marked so the restore alone may read it as a name (never a write's)
                     raise _TempCreateRefused(exc.errno, exc.strerror, exc.filename) from exc
