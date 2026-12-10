@@ -171,17 +171,39 @@ def _has_other_kw_record(conn, accepted: tuple[str, ...]) -> bool:
     return row is not None
 
 
+def _earlier_articles(conn, accepted: tuple[str, ...]) -> int:
+    """Row 1003 (R1006): how many articles carry a keyword stamp from an engine this machine does not accept as current, whatever
+    the cause and whether or not a record says what that engine was. An install updated from 0.5.0 is the case: 0.5.0 stamped every
+    article it analysed but wrote no ``index_engines`` record, so :func:`classify` can name no library and says nothing, while those
+    articles keep 0.5.0's analysis (nothing re-analyses them by itself: ``store._unindexed_query`` drains only articles with NO
+    mentions). Exact: one count over the stamps table, read in the same pass the cache already pays for. A stamp with no engine
+    counts as not current."""
+    from sqlalchemy import bindparam, text
+
+    row = conn.execute(
+        text("SELECT COUNT(*) FROM article_index_stamps WHERE engine IS NULL OR engine NOT IN :ids").bindparams(
+            bindparam("ids", expanding=True)
+        ),
+        {"ids": list(accepted)},
+    ).fetchone()
+    return int(row[0]) if row is not None and row[0] is not None else 0
+
+
 def read_live_library_change(conn) -> dict:
-    """The live store's mix (ruling point 2). The cheap question first: no recorded keyword engine other than the current one means
-    no library change can be shown, and the stamps table is not read at all."""
+    """The live store's mix (ruling point 2), and (row 1003) how many articles carry a keyword analysis by an engine that is not the
+    current one (``earlier_articles``). The library question stays cheap: no recorded keyword engine other than the current one
+    means no library change can be shown, and only the one count is read."""
     from sqlalchemy import text
 
     _current_components, accepted = _current()
     if not _has_other_kw_record(conn, accepted):
-        return {"available": True, "changed": False, "articles": 0, "libraries": [], "feeds": []}
+        earlier = _earlier_articles(conn, accepted)
+        return {"available": True, "changed": False, "articles": 0, "libraries": [], "feeds": [], "earlier_articles": earlier}
     rows = conn.execute(text("SELECT engine, COUNT(*) FROM article_index_stamps GROUP BY engine")).fetchall()
-    out = library_change_for(conn, [(r[0] if isinstance(r[0], str) else None, int(r[1])) for r in rows])
-    return {"available": True, **out}
+    counts = [(r[0] if isinstance(r[0], str) else None, int(r[1])) for r in rows]
+    out = library_change_for(conn, counts)
+    mine = set(accepted)
+    return {"available": True, **out, "earlier_articles": sum(n for e, n in counts if e not in mine)}
 
 
 #: One read per this many seconds at most: the stamps table is read whole (narrow rows, no article page), and the figure only moves

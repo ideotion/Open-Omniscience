@@ -130,4 +130,21 @@ test("the import run: a library change beside an unreadable engine is not given 
   assert(out[0].text.indexOf("500") === -1, "the partial sum is not shown");
 });
 
+test("row 1003: no library named but articles from an earlier analysis: the exact count, a full pass offered", () => {
+  const n = mod.ooLibraryChangeNotice({ available: true, changed: false, articles: 0, libraries: [], feeds: [], earlier_articles: 4321 }, t, tf);
+  assert(n && n.lines.length === 2, "two lines");
+  assert(n.lines[0].indexOf("4321 articles were analysed by an earlier version") === 0, "the exact count leads: " + n.lines[0]);
+  assert(n.lines[1].indexOf("not in this count") !== -1, "the uncounted articles are named");
+  assert(n.scope === "full" && n.sig === "earlier-analysis", "full pass; a fixed signature");
+  for (const v of [0, null, undefined, -1, "x"]) {
+    assert(mod.ooLibraryChangeNotice({ available: true, changed: false, articles: 0, earlier_articles: v }, t, tf) === null, "nothing for " + v);
+  }
+  assert(mod.ooLibraryChangeNotice({ available: false, earlier_articles: 9 }, t, tf) === null, "an unread payload says nothing");
+});
+
+test("row 1003: a known library change keeps its own notice", () => {
+  const n = mod.ooLibraryChangeNotice({ available: true, changed: true, articles: 5, libraries: LIBS, feeds: ["keywords"], earlier_articles: 9 }, t, tf);
+  assert(n.lines[0].indexOf("libraries on this computer changed") !== -1, n.lines[0]);
+});
+
 console.log(`${passed} passed`);

@@ -320,7 +320,22 @@
     // Pure: the notice's lines and the button's scope, from the endpoint's payload. Null when
     // there is nothing to say (unread, unchanged, or a count of 0 -- the mix is gone).
     function ooLibraryChangeNotice(lc, t, tf) {
-      if (!lc || lc.available === false || !lc.changed) return null;
+      if (!lc || lc.available === false) return null;
+      // Row 1003 (R1006): no library change can be named (an install updated from 0.5.0 kept no record of its engine), yet some
+      // articles carry a keyword analysis by an engine that is not the current one. Said with the exact count; the button runs a
+      // FULL pass, because what differs in that engine is not known. Starts nothing by itself.
+      if (!lc.changed) {
+        const n = Number(lc.earlier_articles);
+        if (!(n > 0)) return null;
+        return {
+          lines: [
+            tf("{n} articles were analysed by an earlier version of this app's text analysis and newer ones by the current version, so keyword and sentiment counts may mix both.", { n: fmtNum(n, 0) }),
+            t("Articles analysed before the app recorded which version analysed them are not in this count."),
+          ],
+          scope: "full",
+          sig: "earlier-analysis",
+        };
+      }
       if (lc.articles != null && Number(lc.articles) <= 0) return null;
       const libs = ooLibraryChangeLibs(lc.libraries, t);
       const feeds = (lc.feeds || []).filter((f) => _libFeedWord(f, t) != null);

@@ -139,8 +139,10 @@ def test_no_other_engine_record_means_the_stamps_are_not_read(tmp_path, monkeypa
     finally:
         s.close()
         eng.dispose()
-    assert out["changed"] is False
-    assert not any("article_index_stamps" in q for q in seen), seen
+    assert out["changed"] is False and out["earlier_articles"] == 0
+    # row 1003: the stamps table is read once, as one count; the per-engine read is still skipped
+    stamp_reads = [q for q in seen if "article_index_stamps" in q]
+    assert len(stamp_reads) == 1 and "COUNT(*)" in stamp_reads[0] and "GROUP BY" not in stamp_reads[0], seen
 
 
 def test_spacy_under_baseline_feeds_nothing_and_each_library_names_what_it_feeds():
@@ -290,3 +292,64 @@ def test_library_change_node_suite() -> None:
     )
     assert proc.returncode == 0, proc.stdout + proc.stderr
     assert "passed" in proc.stdout
+
+
+# --- row 1003 (R1006): a store updated from 0.5.0 -----------------------------------------------------------------------------------
+# 0.5.0 stamped every article it analysed (article_index_stamps exists since 0.4.0) but wrote NO index_engines record, so the library
+# question above can name nothing. The stamps are the 0.5.0 engine's, an id this build does not accept.
+V050_ENGINE = STAMP_PREFIX + "5" * 32
+
+
+def test_a_store_shaped_like_0_5_0s_reports_its_earlier_analysis_with_the_exact_count(tmp_path):
+    current = baseline_engine_ids()[0]
+    eng, s = _store(tmp_path, [(i, V050_ENGINE) for i in range(1, 12)] + [(i, current) for i in range(12, 15)], [])
+    try:
+        out = ec.read_live_library_change(s)
+    finally:
+        s.close()
+        eng.dispose()
+    assert out["available"] is True and out["changed"] is False and out["libraries"] == []
+    assert out["earlier_articles"] == 11, "the eleven articles 0.5.0 analysed, counted, not estimated"
+
+
+def test_a_0_5_0_store_that_was_analysed_again_reports_nothing(tmp_path):
+    current = baseline_engine_ids()[0]
+    eng, s = _store(tmp_path, [(i, current) for i in range(1, 6)], [])
+    try:
+        out = ec.read_live_library_change(s)
+    finally:
+        s.close()
+        eng.dispose()
+    assert out["earlier_articles"] == 0
+
+
+def test_with_a_known_library_change_the_earlier_count_also_holds_engines_with_no_record(tmp_path, lib):
+    name, old = lib
+    current = baseline_engine_ids()[0]
+    engine, blob = _record(**{name: old})
+    eng, s = _store(tmp_path, [(1, engine), (2, engine), (3, V050_ENGINE), (4, current)], [(engine, blob)])
+    try:
+        out = ec.read_live_library_change(s)
+    finally:
+        s.close()
+        eng.dispose()
+    assert out["changed"] is True and out["articles"] is None and out["earlier_articles"] == 3
+
+
+def test_the_earlier_count_starts_nothing_and_writes_nothing(tmp_path):
+    current = baseline_engine_ids()[0]
+    eng, s = _store(tmp_path, [(1, V050_ENGINE), (2, current)], [])
+    seen: list[str] = []
+    real = s.execute
+
+    def _execute(stmt, *a, **k):
+        seen.append(str(stmt).lstrip().upper())
+        return real(stmt, *a, **k)
+
+    s.execute = _execute  # type: ignore[method-assign]
+    try:
+        ec.read_live_library_change(s)
+    finally:
+        s.close()
+        eng.dispose()
+    assert seen and all(q.startswith("SELECT") for q in seen), seen
