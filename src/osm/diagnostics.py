@@ -13,6 +13,11 @@ A figure this build did not measure is ``null`` with its reason, never ``0``: a 
 different fact from a free one. Counts, times, sizes, labels and the fixed words of the code only: no object, no tag, no path, no URL, no
 text of an exception.
 
+``cuts`` (S07-02 S1/S3) carries what each country's CUT measured: the extract's size, the reader, the seconds, the objects kept per
+class and when it finished; a cut that did not finish reads ``not measured`` with its reason. One record is 281 bytes on the fixture
+(measured 2026-12-10) and about 330 with a country-sized extract and 7-digit counts, so six countries cost about 2 KB of the 20,000:
+the sixth fully-populated country gives up a few more of its oldest runs, which are cut first.
+
 Beside the countries, ``street_view`` carries the street view's frame budget on this machine (``src/osm/frame_budget.py``, row 187): the
 milliseconds per frame at the published caps from the last recorded run of ``scripts/osm_street_frame_budget.py``, or ``not measured``
 with its reason. It is never cut: under 0.5 KB measured, about 0.2 KB not.
@@ -239,6 +244,47 @@ def _country(s: Any, c: Any, have: set[str]) -> dict[str, Any]:
     return out
 
 
+#: S07-02 S3: the per-class counts a cut records (``src/osm/tags.py`` KINDS); nothing else from ``counts_json`` is carried.
+_CUT_REASONS = {
+    "ingesting": "not measured: the cut has not finished",
+    "failed": "not measured: the cut did not finish",
+}
+
+
+def _cut(c: Any) -> dict[str, Any]:
+    """What one country's cut MEASURED (S07-02 S1/S3): the extract's size, the reader, the seconds, the objects kept per class, when it
+    finished. Only a finished cut has figures; any other state reads ``not measured`` with its reason, never a 0. The per-class
+    counts are the cut's own (``osm_countries.counts_json``), read for the classes the lane keeps and nothing else."""
+    from src.osm import tags as T
+
+    out: dict[str, Any] = {"alpha3": c.alpha3, "status": c.status}
+    if c.status != "complete":
+        out["measured"] = None
+        out["reason"] = _CUT_REASONS.get(c.status or "", "not measured: the cut's state is not one this build knows")
+        return out
+    try:
+        counts = json.loads(c.counts_json) if c.counts_json else None
+    except (TypeError, ValueError):
+        counts = None
+    by_class = None
+    if isinstance(counts, dict):
+        by_class = {k: counts[k] for k in T.KINDS if isinstance(counts.get(k), int) and not isinstance(counts.get(k), bool)}
+        if len(by_class) != len(T.KINDS):
+            by_class = None
+    out["measured"] = {
+        "extract_bytes": c.extract_bytes if isinstance(c.extract_bytes, int) else None,
+        "reader": c.reader if c.reader in ("pyosmium", "python") else None,
+        "ingest_seconds": c.ingest_seconds if isinstance(c.ingest_seconds, (int, float)) else None,
+        "finished_at": _iso(c.finished_at),
+        "objects_by_class": by_class,
+        "objects_kept": sum(by_class.values()) if by_class is not None else None,
+    }
+    unmeasured = sorted(k for k, v in out["measured"].items() if v is None)
+    if unmeasured:
+        out["unmeasured"] = dict.fromkeys(unmeasured, "this cut did not record it (cut by an older build, or the record is unreadable)")
+    return out
+
+
 def _cut_to_fit(out: dict[str, Any], budget: int) -> bool:
     """Cut ``out`` in place until it fits ``budget``; False when nothing left to cut still does not fit.
 
@@ -268,6 +314,10 @@ def _cut_to_fit(out: dict[str, Any], budget: int) -> bool:
             # Every row is down to its position and cost: the country longest without a change file goes, and the member says so.
             lost = _size(countries.pop()) + 1
             out["countries_not_shown"] += 1
+        elif out.get("cuts"):
+            # S07-02 S3: the cut of the country longest since cut goes next, counted (its daily record, if any, is already gone).
+            lost = _size(out["cuts"].pop()) + 1
+            out["cuts_not_shown"] += 1
         elif out["countries_without_updates"]:
             lost = _size(out["countries_without_updates"].pop()) + 1
             out["countries_without_updates_not_shown"] += 1
@@ -316,6 +366,10 @@ def _build() -> dict[str, Any]:
         "countries_without_updates": [],
         "countries_without_updates_not_shown": 0,
         "countries_not_shown": 0,
+        # S07-02 S3: what each country's cut measured (size, reader, seconds, objects per class), newest cut first; "not measured"
+        # with its reason for a cut that did not finish.
+        "cuts": [],
+        "cuts_not_shown": 0,
         "dropped_to_fit": {"runs": 0, "gaps": 0},
         # The street view's frame budget at the caps, on this machine (S07-02 S3, row 187): "not measured" until a run is recorded.
         "street_view": _street_view(),
@@ -327,8 +381,12 @@ def _build() -> dict[str, Any]:
         return out
     with store.lane_session("osm") as s:
         have = _tables(s)
-        rows = [_country(s, c, have) for c in s.query(OsmCountry).order_by(OsmCountry.alpha3)]
+        countries = list(s.query(OsmCountry).order_by(OsmCountry.alpha3))
+        rows = [_country(s, c, have) for c in countries]
+        cuts = [_cut(c) for c in countries]
     _record_k13(rows)
+    cuts.sort(key=lambda r: (r.get("measured") or {}).get("finished_at") or "", reverse=True)
+    out["cuts"] = cuts
     # A country no change file or gap has touched has nothing to report beyond its position, so it is listed by code and the rows are
     # the countries the daily files have actually done something to, newest first (a gap's time counts as much as a file's).
     # A table the lane lacks (``None``) leaves the question unanswered, so that country stays listed with its position rather than being
@@ -346,7 +404,7 @@ def diagnostics_member(max_bytes: int = DEFAULT_MAX_BYTES) -> dict[str, Any]:
     """Every cut country's change-file record, the newest runs and gaps first, cut to fit ``max_bytes`` with each cut named.
 
     Over the budget the OLDEST shown run of the country holding the most goes first, then its oldest gap, then (rows down to their
-    position and cost) the country longest without a file, then the list of codes; ``dropped_to_fit``, ``countries_not_shown`` and
+    position and cost) the country longest without a file, then the cut records (oldest cut first, ``cuts_not_shown``), then the list of codes; ``dropped_to_fit``, ``countries_not_shown`` and
     ``countries_without_updates_not_shown`` count what went. ``cost`` is computed over ALL recorded runs before any cut, so it never
     changes by one. A budget below the fixed part gets ``{"omitted", "over_budget": true, ...}`` (a few dozen bytes, which may itself
     exceed a budget that small: ``over_budget`` says so rather than leaving a reader to measure).
