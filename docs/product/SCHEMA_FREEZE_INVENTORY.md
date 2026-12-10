@@ -1100,7 +1100,7 @@ Head: `c3f7a1e9d5b2` (93 migrations, base first).
 | `lastrevid` | INTEGER | yes |  |
 | `fetched_at` | DATETIME | yes |  |
 
-## 3. Lane stores: tables (46, each under the module that declares it)
+## 3. Lane stores: tables (47, each under the module that declares it)
 
 One file per lane kind; each lane file holds the shared versioned tables and its own.
 
@@ -1237,6 +1237,18 @@ One file per lane kind; each lane file holds the shared versioned tables and its
 | `last_seen_at` | DATETIME | no |  |
 | `withdrawn_at` | DATETIME | yes |  |
 | `withdrawn_in_file` | VARCHAR(128) | yes |  |
+
+### `medical_retraction_checks` (`src.medical.lane_models`)
+
+| column | type | null | key |
+|---|---|---|---|
+| `id` | INTEGER | no | primary |
+| `doi` | VARCHAR(300) | no |  |
+| `outcome` | VARCHAR(16) | no |  |
+| `checked_at` | DATETIME | yes |  |
+| `notices_json` | TEXT | no |  |
+| `last_failed_at` | DATETIME | yes |  |
+| `error` | VARCHAR(64) | yes |  |
 
 ### `medical_wanted` (`src.medical.lane_models`)
 

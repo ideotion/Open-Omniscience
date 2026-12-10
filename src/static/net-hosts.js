@@ -221,6 +221,14 @@
       "fetcher": true
     },
     {
+      "id": "medical-crossref",
+      "label": "Medical papers: retraction check (Crossref)",
+      "hosts": ["api.crossref.org"],
+      "trigger": "click",
+      "setting": null,
+      "fetcher": true
+    },
+    {
       "id": "weather",
       "label": "Weather",
       "hosts": ["archive-api.open-meteo.com"],

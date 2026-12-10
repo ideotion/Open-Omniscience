@@ -3241,6 +3241,19 @@
         <button type="button" id="medical-fetch-btn" title="Sends requests to ftp.ncbi.nlm.nih.gov. Refused while airplane mode is on.">Fetch from PubMed</button>
       </div>
       <div id="medical-status" class="hint" role="status" aria-live="polite" style="margin-top:8px"></div>
+      <!-- Row 1002 (R1004): the retraction check egresses to api.crossref.org, behind the ONE consent (invariant #14) and the
+           endpoint's own consent:true refusal (#14f). That the DOIs leave the computer is said here, visibly, before any click;
+           "not checked" is never drawn as "not retracted". -->
+      <h3 style="margin:14px 0 4px;font-size:12px">Retraction check <span class="muted">&mdash; Crossref</span></h3>
+      <p class="hint" style="margin-top:0">Asks api.crossref.org whether the papers kept here were retracted or corrected (Crossref's notices, Retraction Watch's included). The DOIs of those papers leave your computer, one request each: they show which papers your articles cite. Crossref also sees this computer's internet address and the time of each request. No key, no name and no contact detail is sent.</p>
+      <p class="card-caveat" style="margin-top:6px">Crossref lists the retractions and notices publishers and Retraction Watch report to it. A paper with none listed may still be retracted; a paper never checked is not checked, not cleared.</p>
+      <div id="medical-crossref-counts" class="hint" style="margin-top:8px"></div>
+      <div class="row" style="align-items:center;gap:8px;margin-top:8px">
+        <label for="medical-dois">DOIs per run</label>
+        <input id="medical-dois" type="number" min="1" max="1000" value="200" style="width:6em">
+        <button type="button" id="medical-crossref-btn" title="Sends the DOIs of the papers kept here to api.crossref.org. Refused while airplane mode is on.">Check retractions with Crossref</button>
+      </div>
+      <div id="medical-crossref-status" class="hint" role="status" aria-live="polite" style="margin-top:8px"></div>
     </section>
     </details>
 

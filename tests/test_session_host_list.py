@@ -1200,6 +1200,7 @@ POPUP_LANE_LISTS = [
     ("src.entities.items", "API_HOSTS", ("entity-items",)),
     ("src.ingest.ipcc_spm", "API_HOSTS", ("ipcc",)),
     ("src.medical.fetch", "PUBMED_HOSTS", ("medical",)),
+    ("src.medical.crossref", "CROSSREF_HOSTS", ("medical-crossref",)),
     ("src.entities.gazetteer_build", "API_HOSTS", ("entity-items",)),
     ("src.monitoring.release_run", "HF_API_HOSTS", ("ai",)),
     ("src.services.duckduckgo", "DuckDuckGoSearch.ALLOWED_HOSTS", ("topic-discovery",)),

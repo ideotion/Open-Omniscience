@@ -43,6 +43,7 @@ from src.medical.lane_models import (
     MedicalClassChange,
     MedicalFile,
     MedicalPaper,
+    MedicalRetractionCheck,
     MedicalWanted,
 )
 from src.medical.pubmed_xml import ParseTally, PubmedDeletion, PubmedRecord
@@ -459,6 +460,7 @@ def papers_cited_by(session: Session, cited: dict[int, Wanted]) -> dict:
         ).all():
             if pmid not in retracted_at or at < retracted_at[pmid]:
                 retracted_at[pmid] = at
+    checks = retraction_checks(session, sorted({r.doi for r in newest.values() if r.doi}))
     papers: list[dict[str, Any]] = []
     for pmid, r in newest.items():
         citing = sorted(
@@ -486,7 +488,121 @@ def papers_cited_by(session: Session, cited: dict[int, Wanted]) -> dict:
             "source_file": r.source_file,
             "cited_by": len(citing),
             "article_ids": citing,  # every citing article (row 523): the button opens what "Cited by {n}" counts
+            # Row 1002: Crossref's word beside PubMed's, never over it. None = never asked: "not checked", not "not retracted".
+            "crossref": checks.get(r.doi) if r.doi else None,
         })
     papers.sort(key=lambda p: (-p["cited_by"], p["pmid"]))
     found = sum(len(union._set(k) & found_ids[k]) for k in WANTED_KINDS)
     return {"papers": papers, "cited": len(union), "found": found, "not_found": len(union) - found}
+
+
+# --- Row 1002 (R1004): the Crossref retraction join ---------------------------------------------------------
+
+
+def retraction_todo(session: Session, sendable: Any) -> tuple[list[str], int]:
+    """The kept papers' DOIs in the order a check asks them, and how many cannot be sent as a plain path.
+
+    Never asked first, then the ones whose only attempts failed, then the oldest answer first: a click always reaches the
+    papers least known. ``sendable`` is ``src.medical.crossref.sendable`` (passed in, so this module stays network-free).
+    """
+    dois = sorted({d for (d,) in session.execute(select(MedicalPaper.doi).where(MedicalPaper.doi.is_not(None))).all() if d})
+    known = {
+        d: (at, failed)
+        for d, at, failed in session.execute(
+            select(MedicalRetractionCheck.doi, MedicalRetractionCheck.checked_at, MedicalRetractionCheck.last_failed_at)
+        ).all()
+    }
+    ok = [d for d in dois if sendable(d)]
+    floor = datetime.min.replace(tzinfo=UTC)
+
+    def key(d: str) -> tuple[int, datetime, str]:
+        if d not in known:
+            return (0, floor, d)
+        at, failed = known[d]
+        if at is None:
+            return (1, failed or floor, d)
+        return (2, at, d)
+
+    return sorted(ok, key=key), len(dois) - len(ok)
+
+
+def record_retraction_check(
+    session: Session, doi: str, outcome: str, notices: list[dict], *, error_class: str | None, checked_at: datetime
+) -> bool:
+    """Store one answer for a DOI. A failure never overwrites an earlier answer: it stamps the attempt and its class.
+
+    Returns True when an earlier answer was KEPT in place of this one (a failure or a "not found" after an answer)."""
+    row = session.execute(select(MedicalRetractionCheck).where(MedicalRetractionCheck.doi == doi)).scalar_one_or_none()
+    if outcome == "failed":
+        if row is None:
+            session.add(MedicalRetractionCheck(doi=doi, outcome="failed", checked_at=None, notices_json="[]",
+                                               last_failed_at=checked_at, error=(error_class or "")[:64] or None))
+        else:
+            row.last_failed_at = checked_at
+            row.error = (error_class or "")[:64] or None
+        session.flush()
+        return row is not None and row.outcome != "failed"
+    if outcome == "not_in_crossref" and row is not None and row.outcome in ("retracted", "notice", "none_listed"):
+        # Crossref knew this DOI before: a later "not found" is more likely a fault than a withdrawn record, and must not
+        # wipe a dated answer (a known retraction least of all). Stamped as an attempt that did not answer.
+        row.last_failed_at = checked_at
+        row.error = "not found after an earlier answer"
+        session.flush()
+        return True
+    payload = json.dumps(notices, ensure_ascii=False, sort_keys=True)
+    if row is None:
+        session.add(MedicalRetractionCheck(doi=doi, outcome=outcome, checked_at=checked_at, notices_json=payload))
+    else:
+        row.outcome, row.checked_at, row.notices_json = outcome, checked_at, payload
+        row.last_failed_at, row.error = None, None
+    session.flush()
+    return False
+
+
+def retraction_checks(session: Session, dois: list[str]) -> dict[str, dict]:
+    """Each DOI's stored Crossref answer, for display: outcome, the date it was read, the notices. Absent = never asked."""
+    out: dict[str, dict] = {}
+    for i in range(0, len(dois), _IN_CHUNK):
+        for row in session.execute(
+            select(MedicalRetractionCheck).where(MedicalRetractionCheck.doi.in_(dois[i:i + _IN_CHUNK]))
+        ).scalars():
+            out[row.doi] = {
+                "outcome": row.outcome,
+                "checked_at": row.checked_at.isoformat() if row.checked_at else None,
+                "notices": json.loads(row.notices_json or "[]"),
+                "last_failed_at": row.last_failed_at.isoformat() if row.last_failed_at else None,
+            }
+    return out
+
+
+def retraction_summary(session: Session) -> dict:
+    """How many kept papers have a DOI, how many were asked and with what answer, how many never: counts only. Local."""
+    from sqlalchemy import func
+
+    with_doi = {d for (d,) in session.execute(select(MedicalPaper.doi).where(MedicalPaper.doi.is_not(None))).all() if d}
+    by_outcome: dict[str, int] = {}
+    newest: datetime | None = None
+    asked = 0
+    for doi, outcome, at in session.execute(
+        select(MedicalRetractionCheck.doi, MedicalRetractionCheck.outcome, MedicalRetractionCheck.checked_at)
+    ).all():
+        if doi not in with_doi:
+            continue  # a check whose paper is no longer kept counts for nothing
+        asked += 1
+        by_outcome[outcome] = by_outcome.get(outcome, 0) + 1
+        if at is not None and (newest is None or at > newest):
+            newest = at
+    no_doi = int(
+        session.execute(select(func.count()).select_from(MedicalPaper).where(MedicalPaper.doi.is_(None))).scalar() or 0
+    )
+    # "Checked" is an answer that could list a retraction: a DOI Crossref does not know was not checked THERE (the paper row
+    # says so), so it counts with the not checked, and the panel names how many of those it is.
+    checked = sum(by_outcome.get(k, 0) for k in ("retracted", "notice", "none_listed"))
+    return {
+        "with_doi": len(with_doi),
+        "no_doi_records": no_doi,
+        "checked": checked,
+        "not_checked": len(with_doi) - checked,
+        "by_outcome": by_outcome,
+        "newest_check": newest.isoformat() if newest else None,
+    }
