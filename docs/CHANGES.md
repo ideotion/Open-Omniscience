@@ -1,6 +1,160 @@
 # Changelog
 
-> The repository’s **default branch is `main`** (permanently, since 2026-07-15 — the branch name and the version number are independent). Historically each cycle branch `0.0N` produced release `0.0.N`, the consolidated `0.09` cycle produced **`0.1.0`, the first alpha**, and since then each `0.N` cycle has closed with **`v0.N.0`** — the `0.2` cycle produced **`0.2.0`, data safety at scale** (tagged `v0.2.0` after the live-corpus P0 validation), the `0.3` cycle produced **`0.3.0`, measured & verified** (tagged `v0.3.0`), the `0.4` cycle produced **`0.4.0`, living sources** (tagged `v0.4.0`), and the `0.5` cycle produced **`0.5.0`, the investigator's desk** (tagged `v0.5.0`; see the README’s version note and CONTRIBUTING’s cycle↔version table).
+> The repository’s **default branch is `main`** (permanently, since 2026-07-15 — the branch name and the version number are independent). Historically each cycle branch `0.0N` produced release `0.0.N`, the consolidated `0.09` cycle produced **`0.1.0`, the first alpha**, and since then each `0.N` cycle has closed with **`v0.N.0`** — the `0.2` cycle produced **`0.2.0`, data safety at scale** (tagged `v0.2.0` after the live-corpus P0 validation), the `0.3` cycle produced **`0.3.0`, measured & verified** (tagged `v0.3.0`), the `0.4` cycle produced **`0.4.0`, living sources** (tagged `v0.4.0`), the `0.5` cycle produced **`0.5.0`, the investigator's desk** (tagged `v0.5.0`), and the `0.6` cycle produces **`0.6.0`, elections and climate, plus breadth** (see the README’s version note and CONTRIBUTING’s cycle↔version table).
+
+## 0.6.0 — elections and climate, plus breadth (the `0.6` cycle, version set 2026-12-10)
+
+The `0.6` cycle adds the published records a reader checks a story against, fetched without any key and only
+when you ask: six climate datasets and an elections calendar. It widens three living sources: OpenStreetMap
+maps that follow the daily change files, law coverage stated country by country, and Wikipedia coverage per
+edition with located data on the map. Its second half, again, followed field reports from large instances:
+importing many backups into a library past a million articles, and the restore, erase and uninstall paths, many
+of them on Windows. No `0.5.1` was tagged, so every fix merged after `v0.5.0` ships in this release.
+
+**What this release does not claim.** Rows A to D of the gate,
+[`docs/product/RELEASE_0.6_GATE.md`](product/RELEASE_0.6_GATE.md), are built and tested on fixtures, and row E is
+closed (`R721`); nothing in rows A to D has been run against the real hosts. What only a real install or a networked
+run can supply is listed as named `0.6.1` open items in the gate's §1c (`R952`): the six climate fetches from the real
+hosts, the elections snapshot, the statistics directory's news pages confirmed by a person, a real day-over-day
+OpenStreetMap change and its cost, a real treaty in six languages, the EuroVoc topic measurement, the law seed list
+checked live, the twelve-edition Wikipedia report, and a person's click-through of each surface. The elections
+coverage report counts 122 of the 140 floor countries with no entry on the curated list. The OpenStreetMap
+replication layout was written from the mirror's documentation and tested on a fixture mirror. The translated Help
+and interface text is written by AI and says so. The release notes generated from `docs/ledger/shipped.csv` carry
+the per-item PR numbers; the per-item lines this section is drawn from are in
+`docs/process/release-notes-0.6.0-lines.md`.
+
+### Updating from 0.5.0
+
+- After updating from 0.5.0, the articles you already have keep the analysis 0.5.0 gave them (keywords, dates,
+  places and sentiment), and new articles get 0.6.0's, which differs; the app does not re-analyse older articles by
+  itself and does not yet say how many there are. Diagnostics → "Clean up keywords (re-index, then prune)"
+  re-analyses the keywords of every article and removes keywords left with no mentions (on a large library this
+  takes a long time; while a backup import runs, it waits and then continues); their dates, places and sentiment
+  keep 0.5.0's analysis. A backup made by 0.5.0 that you restore into 0.6.0 has its articles analysed again rather
+  than carried over. Changes that need another full re-analysis are held for one later update after 0.6.0.
+- Installing the release wheel with a plain pip install picks up the newest text-analysis libraries, which are not
+  the versions we test, so keyword extraction can differ. A backup moved between two installs whose libraries
+  differ has its articles analysed again rather than carried over. A later release will line the installs up.
+
+### Security
+
+- **Restoring a backup someone else made, or one that was altered** (#2541): in 0.3.0, 0.4.0 and 0.5.0 such a backup
+  could place a file that runs code the next time the optional vLLM server starts or is installed, and more broadly
+  could write files into your data folder under names the app did not expect and add lines to existing files
+  (shown end to end with a self-signed backup on a development build). Affects 0.2.0 to 0.5.0; backups you made
+  yourself are not affected. 0.6 restores only the files it expects and lists anything else as not restored, and
+  Settings → Data & backup can look for signs that an earlier restore wrote such files (a clean result does not
+  prove the folder clean) (#2547).
+- **Model files in a backup** (#2543): a restore now puts back only Hugging Face model files in formats that do not
+  carry code (safetensors, GGUF, JSON and text); in 0.3.0 to 0.5.0 it put back any format, including formats that can
+  carry code. A model left incomplete reads as such and can be downloaded again.
+- **What erasing did in 0.5.0** (#2358): erasing a library that was not encrypted overwrote only the first page of
+  its main database on every system, while the result said the store was crypto-erased; the rest was deleted but not
+  overwritten and may remain recoverable from the drive. Copies of an encrypted library's key salt could remain in
+  its write-ahead log, readable only by someone who also knows the passphrase. 0.6 overwrites an unencrypted main
+  file in full on Linux and macOS, says on Windows that only the first page is overwritten (#2546), and overwrites the
+  whole write-ahead log and rollback journal. On an SSD or flash drive only the drive's own secure erase, or
+  full-disk encryption whose key you destroy, makes sure old blocks are gone.
+- **Libraries with published advisories updated**: Pillow 13.0.0 (#2332); pypdf, soupsieve, anyio, urllib3 and
+  certifi (#2336); lxml-html-clean 0.4.7 (#2582); the optional vLLM install requires Jinja2 3.1.6 or later (#2563).
+- **The fetch guard** refuses the shared address range 100.64.0.0/10, checks single-packet sends and works on
+  IPv6-only networks through NAT64 (#2463, #2472, #2465); airplane mode also blocks plain-http requests to a local
+  proxy, name lookups and datagrams, including from the app's own event loop on Windows; the local AI is always
+  reached directly, never through a system proxy, and an Ollama the app starts listens only on this computer
+  (#2209).
+- **Less to leak**: the interactive API pages are off by default (#1709); the evidence signing key is encrypted at
+  rest (#1749, #1786); another website can no longer start the app's benchmarks and self-tests (#2000), and every
+  button runs only when you press it (#1746);
+  addresses in reports, field data and logs hide query values and path tokens (#2067, #2082); passphrases stay out
+  of every log line, the libraries' included (#2079); an imported backup can no longer run SQL of its own (#2396).
+
+### Elections and climate (row A)
+
+- **A Climate tab** (#1935): six published records (GISTEMP, NSIDC sea ice, the Oceanic Niño Index, USGS monthly
+  earthquake counts, Our World in Data CO2 and energy, one GHCN-Daily station at a time), each fetched by one button
+  behind the network consent; each names its source, licence and last fetch, a re-fetch stores only new or revised
+  values, and a failed fetch is shown with its date and reason. A Your place subtab gives weather anomalies against
+  the 1991–2020 baseline (#1947, #1760). Fire detections and air quality are not included, and the tab says so.
+- **IPCC AR6**: the four Summaries for Policymakers can be fetched into the corpus on a click, after the site's
+  robots.txt (#1759, #1804).
+- **Elections**: the calendar states, for each country at the coverage floor, where its next national election
+  stands; the Agenda has an Elections coverage view, projected dates from a sourced recurrence rule, and the
+  snapshot's date (#1773, #1828, #1829, #1848, #2177, #2221).
+- **Statistics**: the directory says how many agencies have a hand-verified news page, and a script proposes each
+  agency's page for a person to confirm (#1969, #2084).
+
+### OpenStreetMap change tracking (row B)
+
+- **Daily change files**: the Places page brings a cut country up to date from the mirror's daily files, behind
+  the network consent, with the run in the task manager (#1712, #1720); each applied file records which tag changed on
+  which day (#1728). When the mirror no longer reaches back, the next update cuts the country again from the extract
+  you downloaded and says so (#2668).
+- **The World map's OpenStreetMap panels**: how the map is changing per country; brands, contact channels and data
+  freshness; places by country and by region; the full ranked table beside every map, areas not downloaded hatched as
+  no data, OpenStreetMap credited (#1730, #1735, #1736, #1946). Stored summaries make them fast (#1738, #1741,
+  #1743). Close in, the app draws streets itself from the roads already on this computer (#2134).
+- **Dates stated**: Living sources shows the daily files and each re-baseline as a dated event, and every map states
+  the date of the OpenStreetMap data it draws (#1725, #2222, #2272).
+
+### Laws (row C)
+
+- **Coverage per country**: every country of the world in one of four states (tracked, verified but not yet tracked,
+  unverified, no eligible source), never blank and never scored (#1710, #2153), ordered by population reached once
+  a population table is placed (#1945).
+- **One treaty, one law**: the language versions of a treaty become one law when its catalogue row declares an
+  identity; shown on a synthetic treaty only (#1717).
+- **Topics**: thesauri such as EuroVoc are built on your computer from a file you downloaded (#1809, #2083), and
+  topic tagging reaches Chinese, Japanese, Khmer, Lao and Burmese (#1945, #1976). German federal law is read from the
+  portal's XML (#2156), and a law's reader page shows which provisions changed in each stored version (#1959).
+
+### Wikipedia (row D)
+
+- **Coverage per edition** in Living sources and in Field data: pages seen over the edition's total, the full-text
+  share, the last event and the gaps, with the reason a total is missing (#1706, #1727, #2218, #2223).
+- **Located data on the map**: addresses from infoboxes of organisations and public places (#1948), and the
+  coordinates of followed pages on the Living sources map layer (#1980).
+
+### Help, the interface and new tools
+
+- **Help in 12 languages** (row E): the manual, the quick start, ETHICS, ARCHITECTURE, DESIGN, GOVERNANCE and
+  CONTRIBUTING, each with a visible note that the text was written by AI (#2018, `R721`).
+- **A Simple view**: a top-bar switch to task views (Today, Read, Search, World, Numbers, More tools), details one
+  click away; the full interface is unchanged when it is off (#1953, #1998).
+- **Medical papers** (Advanced): PubMed update files fetched behind the consent, a Medical papers tab in Explore,
+  and backups that carry them (#2148, #2169).
+- **Dossiers** show their rails as tabs and can be exported as a signed file anyone can check offline.
+- **The app can run with the browser closed**, with a terminal panel and an activity log (#1817, #1852, #1928), and
+  Settings → Advanced → Updates offers only published releases (#1810, #2200).
+
+### Imports, speed and storage
+
+- **Imports**: many backups with different passphrases in one run (#2022); the queue prepares the next backup while
+  the current one merges (#2405); the run at a glance, and safety copies listed one by one (#2408, #2410); the last
+  step waits for a job that is writing instead of discarding the merged work (#2621, #2642); a backup that can never
+  be imported is caught before the import starts (#2061).
+- **Faster**: the re-index after an import, the junk-page check, keyword import on small machines, text search on
+  large corpora and Explore's keyword views (#2023, #2024, #2034, #2384, #2481, #2497); each figure is stated with
+  its store in the per-item lines.
+- **Storage**: backups carry Living sources, laws, maps and medical papers (#2036, #2169); each separate store can
+  be rebuilt from Settings → Maintenance (#2220); an older library can be rebuilt at the current storage settings
+  (#2044).
+
+### Restore, erase and uninstall
+
+- **Restore**: only one restore into a data folder runs at a time (#2562); each file is checked against the
+  backup's checksum, never overwrites what it finds and is called verified only after it is read back (#2568);
+  links, pipes and devices in a backup are refused (#2274, #2277); only the app's own signing keys are put back
+  (#2340).
+- **Windows**: a file whose name Windows cannot hold is left out and counted instead of stopping the restore (#2544,
+  #2671); an erase removes the database names the app had open (#2590); the uninstall helper starts on its own and
+  receives its plan privately (#2592, #2529); repairs, volume backups and the safety-copy list work as on other
+  systems.
+
+### Open at this release
+
+The named `0.6.1` items are in `docs/product/RELEASE_0.6_GATE.md` §1c and §1d; none blocks the tag (`R952`).
+Changes that force a full re-analysis (the first-bump list) are held for one update after `0.6.0` (`R953`).
 
 ## 0.5.0 — the investigator's desk (the `0.5` cycle, version set 2026-10-26)
 

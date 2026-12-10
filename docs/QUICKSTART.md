@@ -1,8 +1,8 @@
 # Quickstart — running the app
 
-This is the **trustworthy core** (the app is an honest **alpha** — `v0.5.0`, the
-`0.5` investigator's-desk cycle, version set 2026-10-26, tagged 2026-11-02; the running app reports its exact
-version): add a source → ethically scrape it → store with provenance →
+This is the **trustworthy core** (the app is an honest **alpha** — `0.6.0`, the
+`0.6` elections-and-climate cycle, version set 2026-12-10; the latest tag is `v0.5.0`, 2026-11-02, until the
+maintainer tags `v0.6.0`; the running app reports its exact version): add a source → ethically scrape it → store with provenance →
 Boolean full-text search → export. Local-first, loopback only, no accounts.
 
 ---

@@ -4,7 +4,7 @@
 > 2026-09-07 (V1-1..V1-9): every row of this gate that cites a V1 ruling is provisional until the detailed V1 round
 > is written and answered. V1-4 is already answered: PubMed BULK over the API («pubmed bulk prefered over API»).
 
-**Status: OPEN — written 2026-09-15 from the answered roadmap sheet. Since 2026-12-03 (R952) the operator steps of rows A to D are 0.6.1 open items: see 1c and 1d.** The checkable inventory for closing the
+**Status: CLOSED for the `v0.6.0` tag, with named 0.6.1 open items (§1c, §1d; R952). The version was set to `0.6.0` on 2026-12-10; the tag is the maintainer's to push.** Written 2026-09-15 from the answered roadmap sheet. Since 2026-12-03 (R952) the operator steps of rows A to D are 0.6.1 open items: see 1c and 1d. The checkable inventory for closing the
 `0.6` cycle, written now because the maintainer ruled the gate files for 0.4–0.9 are written together from the
 answered sheet ([`docs/design/ROADMAP_ANSWER_SHEET_2026-09-12_BETA_PATHWAY.md`](../design/ROADMAP_ANSWER_SHEET_2026-09-12_BETA_PATHWAY.md),
 indexed in [`docs/ledger/RULINGS_INDEX.md`](../ledger/RULINGS_INDEX.md); Q112 = a, Q1204 = a).
@@ -29,10 +29,10 @@ tree.
 
 | # | Row | Owner | Origin | Status |
 |---|---|---|---|---|
-| A | Elections + climate, keyless — the approved verticals, plus the four docket rulings that feed them | session + operator (a networked directory build) | V1 §3/§4.3/§4.5 (ruled 2026-09-07) · Q1133, Q1134, Q1147, Q1153 · brief `S06-04` | **OPEN** |
-| B | OSM change tracking: daily diffs applied, tag-level change rows, the trend surfaces 2–6, the geography axis | session + operator (daily diffs) | ruled (R16; Q106, Q812 🔒, Q813, Q815 · 2–6, Q816, Q824) · `S06-01` | **OPEN** |
-| C | Laws: breadth to the language coverage floor — the seed list verified live, treaties as `INT`, EuroVoc topics, the SKOS thesauri | session + operator (live verification per source) | ruled (R15; Q107, Q911, Q912, Q913, Q930, Q1146, Q902 · d) · `S06-02` | **OPEN** |
-| D | Wikipedia: the coverage report per edition; every located datum in any indexed content onto the map | session | ruled (R12, R17; Q108, Q723, Q819 · 4) · `S06-03` | **OPEN** |
+| A | Elections + climate, keyless — the approved verticals, plus the four docket rulings that feed them | session + operator (a networked directory build) | V1 §3/§4.3/§4.5 (ruled 2026-09-07) · Q1133, Q1134, Q1147, Q1153 · brief `S06-04` | **CLOSED at the tag** as built and fixture-tested; its operator steps are 0.6.1 open items (§1d) |
+| B | OSM change tracking: daily diffs applied, tag-level change rows, the trend surfaces 2–6, the geography axis | session + operator (daily diffs) | ruled (R16; Q106, Q812 🔒, Q813, Q815 · 2–6, Q816, Q824) · `S06-01` | **CLOSED at the tag** as built and fixture-tested; its operator steps are 0.6.1 open items (§1d) |
+| C | Laws: breadth to the language coverage floor — the seed list verified live, treaties as `INT`, EuroVoc topics, the SKOS thesauri | session + operator (live verification per source) | ruled (R15; Q107, Q911, Q912, Q913, Q930, Q1146, Q902 · d) · `S06-02` | **CLOSED at the tag** as built and fixture-tested; its operator steps are 0.6.1 open items (§1d) |
+| D | Wikipedia: the coverage report per edition; every located datum in any indexed content onto the map | session | ruled (R12, R17; Q108, Q723, Q819 · 4) · `S06-03` | **CLOSED at the tag** as built and fixture-tested; its operator steps are 0.6.1 open items (§1d) |
 | E | Help's body translated ×12 — the first tranche | session | ruled (Q1122 = b); *proposed staging* 0.6 → 0.8 · `S06-05`; native review dropped (R721) | **CLOSED** (R721, 2026-11-14) |
 
 **The exit.** `v0.6.0` is tagged when rows A–E are CLOSED on named artifacts (row E at its stated tranche),
@@ -346,6 +346,7 @@ the row; tranches 2 and 3 stay *proposed* for 0.7 and 0.8.
 | 2026-11-21 | **Row D: the hover screenshot is no longer owed (row 282); no row changed status.** The operator's part is one Field data press after a real lane run. The hover half of the closing condition now rests on (a) the real-run located-address counts per edition read back by `scripts/wiki_coverage_readback.py` (`located_lines`), and (b) row 268's fixture Chromium walk (`docs/audit/map-marker-titles-r268-2026-11-21/`) and `tests/map_marker_titles_r268_node_test.js`. A located count of 0 keeps the row open with that reason; nothing says the hover was verified on the operator's real run. | coordinator ruling on the row 281 checklist · Lane F (row 282) |
 | 2026-11-21 | **Row B: the Field data file counts each applied file's tag changes, and the picker shows the measured daily cost; no row changed status.** Rows 276 (PR #2238) and 278 (PR #2239): counts only, never a key, value or object id; the picker's measured figure leads once files are applied, the estimate stays in the hover. | session (Lane O) |
 | 2026-12-03 | **R952:** the steps only the maintainer can run become 0.6.1 open items and do not block the tag (R187 applied to 0.6). Sections 1c and 1d added: ten open items; rows A to D each read clause by clause as built and fixture-verified. **R953:** the first-bump list lands after `v0.6.0`. | maintainer (2026-12-03) · written by the session |
+| 2026-12-10 | **The version flip (docket row 779 (d)).** `pyproject.toml` reads `0.6.0`; rows A to D read CLOSED at the tag in the board, in R186's sense as amended for 0.6 by R952: built and tested on fixtures, with each real-install or networked step a named 0.6.1 open item (§1c), and the row headings keep the wording of the day each row was built. R418 is met: the `article_www_stamps` registry line and WAL's carry are both on main (`src/backup/merge.py`, the carried list), so no tag can fall between them. The no-telemetry re-check and the encrypted click-through are re-run on the flip head and stated in the PR. Tagging is the maintainer's. | lane R (docs only) |
 
 ---
 

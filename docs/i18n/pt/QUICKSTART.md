@@ -2,8 +2,8 @@
 
 # Início rápido — como executar o aplicativo
 
-Este é o **núcleo confiável** (o aplicativo é um **alfa** honesto — `v0.5.0`, o
-ciclo `0.5` da "mesa do investigador", marcado em 2026-11-02; o aplicativo em execução informa sua
+Este é o **núcleo confiável** (o aplicativo é um **alfa** honesto — `0.6.0`, o
+ciclo `0.6` de "eleições e clima", versão definida em 2026-12-10; a última marcação é `v0.5.0` (2026-11-02) até o mantenedor marcar `v0.6.0`; o aplicativo em execução informa sua
 versão exata): adicionar uma fonte → coletá-la de forma ética → armazenar com a procedência →
 pesquisa booleana no texto completo → exportar. Local em primeiro lugar, somente loopback, sem contas.
 

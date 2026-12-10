@@ -2,8 +2,8 @@
 
 # Diretrizes éticas do Open Omniscience
 
-> **Situação (verificada novamente em 2026-10-26):** o software é um **alfa** funcional e testado
-> (`v0.5.0` — consulte o README do repositório para saber o que funciona hoje; a redação da época 0.0.9 abaixo é
+> **Situação (verificada novamente em 2026-12-10):** o software é um **alfa** funcional e testado
+> (`0.6.0` — consulte o README do repositório para saber o que funciona hoje; a redação da época 0.0.9 abaixo é
 > mantida como registro histórico de quando estas diretrizes entraram em vigor). As primeiras versões traziam aqui um
 > aviso de "não funcional"; isso deixou de ser verdade e foi removido —
 > estas diretrizes **estão em vigor agora**, e não são uma referência para o futuro.

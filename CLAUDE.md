@@ -169,11 +169,11 @@ finding things, or it finds so much that every answer is the same answer).
   present. Every consent/caveat string ships ×12 locales. Applies to every
   surface built or reworked from now on (T9+); the network consent popup
   (invariant #14) and the restore preview (T6) are the reference patterns.
-- **The current cycle branch is `main` (version `0.5.0`), the investigator's-desk cycle.**
+- **The current cycle branch is `main` (version `0.6.0`), the elections-and-climate cycle.**
   The maintainer renamed the default branch `0.2 → main` PERMANENTLY on 2026-07-15 —
   the branch name and the version number are independent, and version flips no longer
   rename the branch. Cut/rebase branches from `origin/main` and open PRs onto `main`;
-  `git fetch` the tip first. Version single-sourced from pyproject (`0.5.0`).
+  `git fetch` the tip first. Version single-sourced from pyproject (`0.6.0`).
   Historical `0.0.8`/`0.08`/`0.09`/`0.1`/`0.2` tags + "draft PR onto 0.09"/"onto
   0.1"/"onto 0.2" shipped-log entries are RECORDS of when those were the branch, not
   the current one. **TAGGED by the maintainer, each a GitHub pre-release: `v0.2.0`
@@ -181,7 +181,7 @@ finding things, or it finds so much that every answer is the same answer).
   `v0.3.0` (2026-08-23, the 0.3 close per `RC01`), `v0.4.0` (2026-09-28) and `v0.5.0` (on `8cbb54ef4`, R408).** `v0.4.0` was
   first cut where pyproject still read `0.3.0`, and `release.yml` refuses a tag ≠ the version:
   the fix is the `0.4.0` flip + the tag moved onto it (`RELEASE_0.4_GATE.md` row G); `v0.5.0` sits on
-  `8cbb54ef4` (the 2026-11-02 merge of #1701, R408), 227 merges after the flip PR's `eea913e7a`. The 0.5.1 open items are `RELEASE_0.5_GATE.md` §1d.
+  `8cbb54ef4` (the 2026-11-02 merge of #1701, R408), 227 merges after the flip PR's `eea913e7a`; `0.6.0` set 2026-12-10, its tag the maintainer's. 0.6.1 open items: `RELEASE_0.6_GATE.md` §1c.
 - No bundling of Ollama/models in the repo (GitHub 100 MB limit). Model catalog
   stays date-stamped (`CATALOG_AS_OF` + freshness test); clearnet is a stated
   install prerequisite for model downloads.
