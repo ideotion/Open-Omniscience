@@ -741,3 +741,8 @@ Drafted from each PR's own body and its ledger fragment; figures are the PR's ow
 ## Added 2026-12-10 by lane M (docket row 783, 0.6 gate row B; ruled to block v0.6.0, R1001)
 
 - Row 783 (lane M, #2668): When the OpenStreetMap mirror no longer holds the daily change files a cut country needs, and you have downloaded that country's extract again, the next update now cuts the country again from that file on your computer and the map says it was cut again because the files no longer reached back. Before, the update only asked you to download the extract, and after that the map said the country had been cut again by hand. If the downloaded file cannot be used, or the new cut does not finish, the update says so and says whether anything changed. Nothing is fetched for this beyond the extract you downloaded yourself.
+
+## Added 12-10 by lane W (row 776, PR #2671)
+
+- Row 1009 (#2671, 0.5.0 on Windows affected): On Windows, restoring a backup could wait five minutes and then fail with an error when another part of the app had been using the database at the moment the restore closed its connections: that connection, given back afterwards, stayed open and Windows refused to replace the file it held. Each closing of the app's connections now also closes the ones given back after an earlier closing. A connection still in use at the final step is unchanged (row 847).
+- Row 776 (#2671, main builds only; 0.5.0 stopped the whole restore on any such name): On Windows, a restored file whose name or path that system cannot hold stopped the whole folder restore; it is now left out and counted as not restored, and the rest of the restore goes on, as on Linux and macOS.

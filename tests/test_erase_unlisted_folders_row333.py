@@ -25,6 +25,10 @@ from tests._watcher_script import watcher_file
 from tests.js_source_helper import python_function_source
 from tests.os_scope import scope_os
 
+#: The watcher's sentence where it cannot look for another program holding the database (src/safety/uninstall.py, row 589).
+_WINDOWS_HOLDER_LIMIT = ("The erase could not check whether another program had the database open (it never can on Windows). If one "
+                         "did, the erase may be incomplete: close such a program or restart the computer.")
+
 
 def _refusing_scandir(refused: set[Path]):
     real = os.scandir
@@ -210,7 +214,13 @@ def test_the_watcher_gives_the_clean_line_when_it_reached_everything(tmp_path):
     (data / "open_omniscience.db").write_bytes(b"S" * 8192)
     text = _watch(tmp_path, {"wipe_data_dir": str(data), "audit_log": str(tmp_path / "audit.log")})
     # row 515: a clean line, which without the record's evidence never says "destroyed"
-    assert "wiped data <data> (" in text and "INCOMPLETE" not in text and "could not check" not in text, text
+    assert "wiped data <data> (" in text and "INCOMPLETE" not in text, text
+    if os.name == "nt":
+        # row 589: Windows never lets the erase check for another program holding the database; that limit is always said there
+        rest = text.replace(_WINDOWS_HOLDER_LIMIT, "")
+        assert _WINDOWS_HOLDER_LIMIT in text and "could not check" not in rest, text
+    else:
+        assert "could not check" not in text, text
     assert "salt pages destroyed" not in text, text
 
 

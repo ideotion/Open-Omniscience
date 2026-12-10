@@ -134,7 +134,7 @@ def test_portability_is_not_part_of_a_pull_request_and_fits_its_cap():
     assert job["timeout-minutes"] == 60 and job["continue-on-error"] is True
 
 
-def test_windows_runs_nightly_on_main_and_on_request_in_six_non_required_shards():
+def test_windows_runs_nightly_on_main_and_on_request_in_six_shards_whose_failure_fails_the_run():
     """R743: on every PR dispatch the three Windows legs hit their cap and proved nothing; they run once a night, and when a dispatch asks."""
     workflow = yaml.safe_load(_CI.read_text(encoding="utf-8"))
     job = workflow["jobs"]["portability-windows"]
@@ -144,7 +144,9 @@ def test_windows_runs_nightly_on_main_and_on_request_in_six_non_required_shards(
     windows = workflow[True]["workflow_dispatch"]["inputs"]["windows"]
     assert windows["type"] == "boolean" and windows["default"] is False, "a plain dispatch (every PR line) must not start the Windows legs"
     assert job["runs-on"] == "windows-latest" and job["strategy"]["matrix"]["shard"] == [1, 2, 3, 4, 5, 6]
-    assert job["timeout-minutes"] == 120 and job["continue-on-error"] is True  # row 238: 90 until shard 1 measured 70.6 to over 90 minutes
+    assert job["timeout-minutes"] == 120  # row 238: 90 until shard 1 measured 70.6 to over 90 minutes
+    # row 776: a failed Windows test fails the run; with continue-on-error the 2 December nightly read "success" over 20 failures
+    assert "continue-on-error" not in job, "a red Windows leg must turn the run red"
     plan = [s["run"] for s in job["steps"] if "plan --shard" in str(s.get("run") or "")]
     assert plan == ["python scripts/ci_shard.py --table configs/ci_shard_costs_windows.json plan --shard ${{ matrix.shard }}/6 --out shard.args"], plan
     assert "macos-latest" not in str(job) and "windows-latest" not in str(workflow["jobs"]["portability"]["strategy"])
