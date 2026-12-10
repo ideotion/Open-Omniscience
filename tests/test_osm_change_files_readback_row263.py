@@ -194,7 +194,8 @@ def test_an_absent_lane_and_an_omitted_member_say_so_and_print_no_figure(osm_lan
 def test_a_member_cut_to_its_budget_counts_what_it_dropped_never_calls_it_none(applied):
     from src.osm import diagnostics as D
 
-    small = D.diagnostics_member(900)
+    # 1,300: the member's fixed part measured 1,215 bytes once its method also described the cut records (S07-02, #2675).
+    small = D.diagnostics_member(1300)
     assert small["countries_not_shown"] == 1 and small["countries"] == [], "the fixture must make the member drop its country"
     text = "\n".join(R.report(small))
     assert text.startswith("1 countries with change files or gaps (1 not shown: cut to fit the member's budget)")
