@@ -28,11 +28,15 @@ the per-item PR numbers; the per-item lines this section is drawn from are in
 
 - After updating from 0.5.0, the articles you already have keep the analysis 0.5.0 gave them (keywords, dates,
   places and sentiment), and new articles get 0.6.0's, which differs; the app does not re-analyse older articles by
-  itself and does not yet say how many there are. Diagnostics → "Clean up keywords (re-index, then prune)"
-  re-analyses the keywords of every article and removes keywords left with no mentions (on a large library this
-  takes a long time; while a backup import runs, it waits and then continues); their dates, places and sentiment
-  keep 0.5.0's analysis. A backup made by 0.5.0 that you restore into 0.6.0 has its articles analysed again rather
-  than carried over. Changes that need another full re-analysis are held for one later update after 0.6.0.
+  itself. Home and Diagnostics say so, with the number of articles still on the earlier analysis, so that keyword
+  and sentiment counts may mix both (#2672). Articles analysed before 0.4.0, which kept no record of their analysis,
+  and articles only partly analysed again since are not in that number, and the notice says so. In Diagnostics,
+  "Analyse every article again" re-analyses every article (keywords, dates, places and sentiment) in the background,
+  only when you press it; on Home the notice can be dismissed. Diagnostics → "Clean up keywords (re-index, then
+  prune)" re-analyses only the keywords and removes keywords left with no mentions (on a large library this takes a
+  long time; while a backup import runs, it waits and then continues). A backup made by 0.5.0 that you restore into
+  0.6.0 has its articles analysed again rather than carried over. Changes that need another full re-analysis are
+  held for one later update after 0.6.0.
 - Installing the release wheel with a plain pip install picks up the newest text-analysis libraries, which are not
   the versions we test, so keyword extraction can differ. A backup moved between two installs whose libraries
   differ has its articles analysed again rather than carried over. A later release will line the installs up.
