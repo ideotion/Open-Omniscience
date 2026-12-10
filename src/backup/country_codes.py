@@ -45,6 +45,7 @@ from collections.abc import Callable
 from typing import Literal
 
 from src.catalog.countries import to_iso2, to_iso3
+from src.monitoring import sentence
 from src.monitoring.secret_scrub import record_text
 
 #: The form a store is MIGRATED to and a NEW store is created in (Q301 = c, brief ``S05-02``): alpha-3, flipped
@@ -639,8 +640,11 @@ def _refuse_temp_on_disk_for_encrypted(con: sqlite3.Connection) -> None:
     mode = con.execute("PRAGMA temp_store").fetchone()
     if mode is None or int(mode[0]) != 2:
         raise RuntimeError(
-            "the country-code plan would put the corpus's codes and urls in a temp file outside the encryption "
-            f"(temp_store={mode[0] if mode else 'unknown'}, MEMORY required on an encrypted connection)"
+            sentence.said(
+                "the country-code plan would put the corpus's codes and urls in a temp file outside the encryption "
+                "(temp_store={value}, MEMORY required on an encrypted connection)",
+                value=sentence.judged(mode[0] if mode else "unknown"),
+            )
         )
 
 
@@ -759,7 +763,7 @@ def staged_country_sql(con: sqlite3.Connection, table: str, column: str, alias: 
     ``alias`` must name the staged table itself (the copy is matched on its row id). Without a plan on this connection (a step run on its
     own), or for a column with nothing to convert, it is the column as stored."""
     if column not in COUNTRY_COLUMNS.get(table, ()) or not _SQL_ALIAS.fullmatch(alias):
-        raise ValueError(f"not a registered country column: {table}.{column}")
+        raise ValueError(sentence.said("not a registered country column: {table}.{column}", table=sentence.judged(table), column=sentence.judged(column)))
     raw = f'{alias}."{column}"'
     key = f"{table}.{column}"
     if not _table_exists(con, "temp", _PLAN):

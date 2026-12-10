@@ -393,4 +393,16 @@ def test_the_opener_module_stays_import_light():
     src = Path(regular_file.__file__).read_text(encoding="utf-8")
     imports = [ln for ln in src.splitlines() if ln.startswith(("import ", "from "))]
     # ``io`` (row 344, ``adopt_fd``): standard library, loaded at interpreter start, and what ``os.fdopen`` itself calls.
-    assert all(ln.split()[1].split(".")[0] in {"__future__", "io", "os", "stat", "typing"} for ln in imports), imports
+    # Row 850: one line more, the sentence module (a message and its values kept apart). It is held to the same rule just below:
+    # standard library only, so the opener stays crypto-free through it.
+    own = "from src.monitoring import sentence"
+    assert all(ln == own or ln.split()[1].split(".")[0] in {"__future__", "io", "os", "stat", "typing"} for ln in imports), imports
+    import ast
+
+    from src.monitoring import sentence
+
+    tree = ast.parse(Path(sentence.__file__).read_text(encoding="utf-8"))
+    theirs = {(n.module or "").split(".")[0] for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)}
+    theirs |= {a.name.split(".")[0] for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names}
+    assert theirs <= {"__future__", "re", "collections", "typing"}, theirs
+    assert Path(sentence.__file__).with_name("__init__.py").read_text(encoding="utf-8").strip().count("\n") == 0  # the package imports nothing

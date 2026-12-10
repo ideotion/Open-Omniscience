@@ -41,6 +41,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from src.monitoring import sentence
 from src.monitoring.secret_scrub import exception_text, log_failure
 
 _LOG = logging.getLogger(__name__)
@@ -136,9 +137,13 @@ def allocate_export_folder(
     try:
         base.mkdir(parents=True, exist_ok=True)
     except OSError as exc:
-        raise ExportFolderError(f"Cannot use destination {base}: {exception_text(exc, typed=False)}") from None
+        raise ExportFolderError(sentence.said(
+            "Cannot use destination {base}: {failure}",
+            base=base,
+            failure=sentence.judged(exception_text(exc, typed=False)),
+        )) from None
     if not base.is_dir():
-        raise ExportFolderError(f"{base} is not a folder.")
+        raise ExportFolderError(sentence.said("{base} is not a folder.", base=base))
     when = now or datetime.now()
     first: str | None = None
     for ordinal in range(1, _MAX_ORDINAL + 1):
@@ -155,10 +160,14 @@ def allocate_export_folder(
             break
         return candidate
     if first is not None:
-        raise ExportFolderError(f"Cannot create an export folder in {base}: {first}")
+        raise ExportFolderError(sentence.said("Cannot create an export folder in {base}: {first}", base=base, first=sentence.judged(first)))
     raise ExportFolderError(
-        f"Cannot create an export folder in {base}: "
-        f"{folder_name(when)} and {_MAX_ORDINAL - 1} numbered siblings already exist."
+        sentence.said(
+            "Cannot create an export folder in {base}: {when} and {value} numbered siblings already exist.",
+            base=base,
+            when=sentence.judged(folder_name(when)),
+            value=_MAX_ORDINAL - 1,
+        )
     )
 
 

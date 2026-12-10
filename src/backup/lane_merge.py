@@ -72,6 +72,8 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+from src.monitoring import sentence
+
 _LOG = logging.getLogger("backup.lane_merge")
 
 #: The lanes this build both exports and merges.
@@ -171,14 +173,17 @@ def snapshot_lane_for_backup(kind: str, dest: Path) -> dict[str, Any]:
             # The snapshot is staged inside the destination folder (a USB stick, say):
             # a plaintext lane beside an encrypted corpus is never copied there in the clear.
             raise PlaintextLaneRefused(
-                f"the {kind} lane is stored unencrypted beside an encrypted corpus; it is not "
-                "copied into the backup folder in the clear"
+                sentence.said(
+                    "the {kind} lane is stored unencrypted beside an encrypted corpus; it is not copied into the backup "
+                    "folder in the clear",
+                    kind=kind,
+                )
             )
         snapshot_to_plaintext(src, dest)
         return {"name": member_name(kind), "kind": kind, "sqlcipher": False}
     key = get_passphrase()
     if not key:
-        raise DatabaseLockedError(f"{src.name} is encrypted: cannot snapshot while locked")
+        raise DatabaseLockedError(sentence.said("{src_name} is encrypted: cannot snapshot while locked", src_name=src.name))
     page_size = attach_page_size()
     conn = connect(src, check_same_thread=False)
     try:
@@ -1909,7 +1914,7 @@ def merge_lane_file(kind: str, path: Path, keys: Iterable[str | None]) -> dict[s
     from src.versioned.store import create_lane, dispose_lane
 
     if kind not in _STEPS:
-        raise LaneMergeError(f"this build cannot merge the {kind} lane yet")
+        raise LaneMergeError(sentence.said("this build cannot merge the {kind} lane yet", kind=kind))
     t0 = time.monotonic()
     create_lane(kind)  # idempotent; refuses by name while locked or beside an encrypted corpus in the clear
     out: dict[str, Any] = {"kind": kind, "tables": {}, "newly_followed": 0, "warm_texts_dropped": 0}
@@ -1946,7 +1951,10 @@ def _merge_into(kind: str, path: Path, keys: Iterable[str | None], out: dict[str
             # Every lane file stamps lane_meta when it is created, so a member without the
             # stamp, or with another kind's, is not this lane. The stamp is never echoed.
             if meta is None or meta[0] != kind:
-                raise LaneMergeError(f"the member named {kind} is not a {kind} lane; refusing to merge it")
+                raise LaneMergeError(sentence.said(
+                    "the member named {kind} is not a {kind} lane; refusing to merge it",
+                    kind=kind,
+                ))
             if kind == "law":
                 # Read before the lane's write lock is taken, so a law poller is not held
                 # behind a corpus read; a link added meanwhile only waits for a re-import.

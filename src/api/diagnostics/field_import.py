@@ -268,7 +268,9 @@ def build_run_journal() -> dict[str, Any]:
             entries.append({"unreadable": "no run id"})
             continue
         try:
-            entry: dict[str, Any] = {"summary": summarise(rid)}
+            # Row 850: where a message's values are (``msg_values``) is for the mask of the Diagnostics zip; this file keeps no
+            # message, so it keeps no position of one either.
+            entry: dict[str, Any] = {"summary": rj_values_dropped(summarise(rid))}
             kept: dict[str, list] = {}
             for rec in _iter_jsonl(run_logs_dir() / f"{rid}.jsonl", raw=True):
                 ev = rec.get("ev")
@@ -424,13 +426,59 @@ _RJ_RAW_NOTES = ("milestones_not_read_note", "beats_note")
 _RJ_FRAME = re.compile(r'^\s*File "(?P<file>[^"]*)", line (?P<line>\d+), in (?P<fn>\S+)')
 
 
-def run_journal_text_scrubbed(text: str, *, sql: bool = False, limit: int = 2000, deny: frozenset[str] = frozenset()) -> str:
+def run_journal_text_scrubbed(
+    text: str, *, sql: bool = False, limit: int = 2000, deny: frozenset[str] = frozenset(), values: Any = ()
+) -> str:
     """Row 831: a journal's free text reduced to the app's own words (``src.monitoring.vocab_mask.masked``, an ALLOW-list):
     a token survives only as a number or a word of the app's vocabulary, anything quoted, any path, address or host and the
-    rest of a clause after a secret-ish word become ``<x>``, the fixed OS, SQLite and Python error phrases keep their words."""
+    rest of a clause after a secret-ish word become ``<x>``, the fixed OS, SQLite and Python error phrases keep their words.
+    Row 850: ``values`` are the positions the journal wrote beside the text (where its writer put a value); what stands
+    there is ``<x>`` without being read. A list that is not one is not used, and the text is then read as before."""
     from src.monitoring.vocab_mask import masked
 
-    return masked(str(text), sql=sql, limit=limit, deny=deny)
+    return masked(str(text), sql=sql, limit=limit, deny=deny, values=values)
+
+
+#: Row 850: ``runlog.VALUES_SUFFIX``, read here from a journal line (``msg_values`` beside ``msg``).
+RJ_VALUES_SUFFIX = "_values"
+
+
+def rj_values_keys(v: dict) -> frozenset[str]:
+    """Row 850: the keys of ``v`` named for the positions of a free-text key's values (``msg_values``), whether or not that
+    text is there beside them. They are used for the mask and never leave, whatever they hold."""
+    return frozenset(k + RJ_VALUES_SUFFIX for k in _RJ_FREE_KEYS if k + RJ_VALUES_SUFFIX in v)
+
+
+def rj_values_dropped(v: Any, depth: int = 0) -> Any:
+    """Row 850: ``v`` without the positions of its messages' values (:func:`rj_values_keys`), for a file that keeps no
+    message."""
+    if depth > 24:
+        return v
+    if isinstance(v, dict):
+        gone = rj_values_keys(v)
+        return {k: rj_values_dropped(x, depth + 1) for k, x in v.items() if k not in gone}
+    if isinstance(v, list | tuple):
+        return [rj_values_dropped(x, depth + 1) for x in v]
+    return v
+
+
+def rj_last_line_values(msg: Any, values: Any, last: str) -> list[list[int]]:
+    """Row 850: where the values of an error line's message are in its traceback's last line (``Class: the message``), when
+    that line holds the message whole, once; otherwise none (the line is then read as before)."""
+    from src.monitoring.sentence import checked_spans
+
+    if not isinstance(msg, str) or not msg:
+        return []
+    try:
+        # The positions are read from a journal line: checked like the mask checks them (whole numbers in pairs, inside the
+        # message), so no value JSON can hold (Infinity, NaN, a number of any size, a nested list, a dict) gets further.
+        spans = checked_spans(values, len(msg))
+        at = last.find(msg)
+        if not spans or at < 0 or last.find(msg, at + 1) >= 0:
+            return []
+        return [[at + a, at + b] for a, b in spans]
+    except Exception:  # noqa: BLE001 - positions that cannot be read are not used; the line is then read as before
+        return []
 
 
 def _rj_module_of(path: str) -> str:
@@ -451,7 +499,7 @@ def _rj_module_of(path: str) -> str:
     return "<file>"
 
 
-def run_journal_traceback_reduced(text: str, deny: frozenset[str] = frozenset()) -> str:
+def run_journal_traceback_reduced(text: str, deny: frozenset[str] = frozenset(), *, msg: Any = None, values: Any = ()) -> str:
     """Row 831: a traceback as the Diagnostics zip carries it: one ``module:function:lineno`` line a frame, in order, then its
     last line (the exception's class and words) through :func:`run_journal_text_scrubbed`. The source lines and the files'
     paths do not leave; a frame of a file outside the app and the installed packages is ``<file>:<function>``."""
@@ -464,7 +512,9 @@ def run_journal_traceback_reduced(text: str, deny: frozenset[str] = frozenset())
             # A function in a file that is not the app's or a package's is named by whoever wrote that file.
             ok = module != "<file>" and re.fullmatch(r"[<>\w.]{1,80}", m.group("fn"))
             frames.append(f"{module}:{m.group('fn') if ok else '<function>'}:{m.group('line')}")
-    last = run_journal_text_scrubbed(lines[-1], limit=1000, deny=deny) if lines else ""
+    # Row 850: the last line repeats the error's message; the values the journal marked in the message are values there too.
+    last_values = rj_last_line_values(msg, values, lines[-1]) if lines and values else []
+    last = run_journal_text_scrubbed(lines[-1], limit=1000, deny=deny, values=last_values) if lines else ""
     return "\n".join([*frames[-60:], last])[:8000]
 
 
@@ -482,12 +532,16 @@ def _rj_prepared(v: Any, depth: int = 0, deny: frozenset[str] = frozenset()) -> 
         return None
     if isinstance(v, dict):
         out: dict[Any, Any] = {}
+        # Row 850: the positions of a text's values (``msg_values`` beside ``msg``) go to the mask and are not written.
+        positions = rj_values_keys(v)
         for k, x in v.items():
+            if k in positions:
+                continue
             if k in _RJ_FREE_KEYS and isinstance(x, str):
                 out[k] = (
-                    run_journal_traceback_reduced(x, deny=deny)
+                    run_journal_traceback_reduced(x, deny=deny, msg=v.get("msg"), values=v.get("msg" + RJ_VALUES_SUFFIX))
                     if k == "traceback"
-                    else run_journal_text_scrubbed(x, sql=k == "sql", deny=deny)
+                    else run_journal_text_scrubbed(x, sql=k == "sql", deny=deny, values=v.get(k + RJ_VALUES_SUFFIX))
                 )
             elif k == "unmeasured" and isinstance(x, list):
                 # "kids: backoff", "psutil: ImportError": what the beat could not measure, in the app's words.

@@ -60,9 +60,24 @@ WHY THE DENY-LIST STILL MASKS THE APP'S OWN SENTENCES (row 835 b, not done). "th
 "write" loses an app word, and it cannot be given back here: the mask reads the finished text, where a word the app wrote and
 the same word from a label are the same characters, so any rule that keeps "the app's sentence" keeps a label that is, or
 completes, that sentence (the two holes above were exactly that rule, for phrases and thread names). Telling them apart needs
-the writer to hand over the sentence and its values separately, which is a change to the writers, not to this mask.
+the writer to hand over the sentence and its values separately, which is a change to the writers, not to this mask. Row 850
+made that change for the writers of the import and export path (VALUES below) and uses it to mask MORE; the app's word is
+still not given back here.
 
-STATED LIMIT. A private word that is also an app word, and that no label, folder or file name holds, survives as that word.
+VALUES (row 850). A writer that builds its sentence with ``sentence.said`` hands over where each value stands
+(``masked(values=...)``, read by the run journal's projection from ``msg_values`` beside ``msg``). What stands there is ``<x>``
+without being read: the marks follow the characters through the cleaning, and every unit that holds a marked character (a
+quoted span, a fixed phrase, a chunk with a path character, a token, a run of punctuation) is ``<x>`` whole; a unit that
+holds none is written exactly as the rules above write it. So marking values only ever takes words away (the vocabulary
+itself still grows with the source's identifiers, as it always has: a new one that starts with an underscore is a word
+the mask did not show before), and a text with
+no marks is read exactly as before. When the text and its values do not clean to the same characters apart and together
+(a combining mark at the head of a value), the whole text is ``<x>``. The deny-list is still applied to the sentence's own
+words: giving those back is a separate decision, because it shows words that are masked today.
+
+STATED LIMIT. A private word that is also an app word, and that no label, folder or file name holds, survives as that word
+in a text whose writer did not hand its values over apart (an operating system's or a library's error text, and the raise
+sites ``tests/test_row850_journal_values_apart.py`` lists as left).
 """
 
 from __future__ import annotations
@@ -626,19 +641,31 @@ def masked(
     deny: frozenset[str] = frozenset(),
     limit: int = 2000,
     started: StartedNames | None = None,
+    values: object = (),
 ) -> str:
     """``text`` reduced to the app's own words (the module docstring's rules), the passphrases the process holds checked by the
     shared scrubber on top, cut to ``limit``. ``sql``: a statement the program wrote, where the secret rule is off and ``deny``
     is not applied. ``deny``: case-folded words of the user's own labels, folders and file names (:func:`private_words`),
-    masked even when they are app words; never applied to SQL (a backup labelled "articles" must not mask the table)."""
+    masked even when they are app words; never applied to SQL (a backup labelled "articles" must not mask the table).
+    ``values`` (row 850): the ``(start, end)`` positions in ``text`` of the values its writer put there
+    (``sentence.Sentence.values``); what stands there is ``<x>`` whatever it is. With none, the text is read as before."""
     if sql:
         deny = frozenset()
     from src.monitoring.secret_scrub import scrubbed_value
+    from src.monitoring.sentence import checked_spans
 
     v = vocab if vocab is not None else vocabulary()
     th = threads if threads is not None else thread_names()
     st = started if started is not None else started_names()
-    s = _clean(text, limit)
+    marks: bytearray | None = None
+    spans = checked_spans(values, min(len(str(text)), max(1, limit) * 4)) if values else ()
+    if spans:
+        cleaned = clean_marked(str(text), limit, spans)
+        if cleaned is None:  # the text and its values do not clean to the same characters apart and together: none is kept
+            return MASK[:limit]
+        s, marks = cleaned
+    else:
+        s = _clean(text, limit)
 
     cut = _secret_start(s, sql, deny)
     tail = ""
@@ -647,22 +674,31 @@ def masked(
 
     # Mark each character: kept phrase, quoted span, or ordinary text. Spans are disjoint by construction (quotes first).
     # "h" (row 835): a quoted span right after ``holder=``, the one place the app writes a thread name in quotes.
-    pieces: list[tuple[str, str]] = []  # (kind, text): "q" quoted, "h" quoted in the holder slot, "t" text
+    pieces: list[tuple[str, str, int]] = []  # (kind, text, where it starts): "q" quoted, "h" quoted in the holder slot, "t" text
     pos = 0
     n_slot = len(_HOLDER_SLOT)
     for a, b in _quote_spans(s):
         if a > pos:
-            pieces.append(("t", s[pos:a]))
+            pieces.append(("t", s[pos:a], pos))
         before = s[max(0, a - n_slot - 1):a]
         in_slot = before.endswith(_HOLDER_SLOT) and not (len(before) > n_slot and (before[0].isalnum() or before[0] == "_"))
-        pieces.append(("h" if in_slot else "q", s[a:b]))
+        pieces.append(("h" if in_slot else "q", s[a:b], a))
         pos = b
     if pos < len(s):
-        pieces.append(("t", s[pos:]))
+        pieces.append(("t", s[pos:], pos))
 
+    # Row 850. ``marks`` says which characters of ``s`` are a value. Every unit below (a quoted span, a fixed phrase, a
+    # chunk, a token) that holds one is ``<x>``; a unit that holds none is written exactly as it was before the row, so a
+    # text with values never shows more than the same text without them.
     out: list[str] = []
-    for kind, piece in pieces:
+    for kind, piece, start in pieces:
+        mine = marks[start:start + len(piece)] if marks is not None else None
+        if mine is not None and 1 not in mine:
+            mine = None
         if kind in ("q", "h"):
+            if mine is not None:
+                out.append(MASK)
+                continue
             closed = len(piece) >= 2 and piece[-1] == piece[0]
             inner = piece[1:-1] if closed else piece[1:]
             named = _thread_name(inner, th, deny) if inner.startswith("oo-") and _WORD_CHARS.fullmatch(inner) else None
@@ -672,10 +708,10 @@ def masked(
             continue
         at = 0
         for a, b in _phrase_spans(piece, deny):
-            out.append(_masked_text(piece[at:a], v, th, deny))
-            out.append(piece[a:b])
+            out.append(_masked_text(piece[at:a], v, th, deny, mine[at:a] if mine is not None else None))
+            out.append(MASK if mine is not None and mine.find(1, a, b) != -1 else piece[a:b])
             at = b
-        out.append(_masked_text(piece[at:], v, th, deny))
+        out.append(_masked_text(piece[at:], v, th, deny, mine[at:] if mine is not None else None))
     result = "".join(out) + tail
     result = re.sub(r"<x>(?:\s*<x>)+", MASK, result)
     checked = scrubbed_value(result)
@@ -687,8 +723,12 @@ def _masked_text(
     vocab: frozenset[str],
     threads: tuple[frozenset[str], tuple[str, ...]],
     deny: frozenset[str] = frozenset(),
+    marks: bytearray | None = None,
 ) -> str:
-    """Unquoted text with no fixed phrase in it, chunk by chunk (whitespace kept as it was)."""
+    """Unquoted text with no fixed phrase in it, chunk by chunk (whitespace kept as it was). ``marks`` (row 850): which of
+    its characters are a value; with one marked, :func:`masked_text_marked` writes it."""
+    if marks is not None and 1 in marks:
+        return masked_text_marked(text, marks, vocab, threads, deny)
     out: list[str] = []
     text = _split_numbers_masked(text)
     for chunk in re.split(r"(\s+)", text):
@@ -707,6 +747,101 @@ def _masked_text(
             _WORD_CHARS.sub(lambda m: _token(m.group(0), vocab, threads, deny), seg) for seg in chunk.split(MASK)
         ))
     return "".join(out)
+
+
+def masked_text_marked(
+    text: str,
+    marks: bytearray,
+    vocab: frozenset[str],
+    threads: tuple[frozenset[str], tuple[str, ...]],
+    deny: frozenset[str],
+) -> str:
+    """Row 850: :func:`_masked_text` for a text some of whose characters are a value (``marks``, one byte a character). The
+    same steps in the same order, each on the same characters: the number runs, the chunks, a chunk with a path character,
+    the tokens. A unit that holds a marked character is ``<x>``, a marked character outside every token too; a unit that
+    holds none is what :func:`_masked_text` writes for it."""
+    # The number runs first, as _split_numbers_masked does, with the marks moved along (a run masked for its digits is no
+    # longer a value to mask: it is already "<x>").
+    parts: list[str] = []
+    moved = bytearray()
+    pos = 0
+    for m in _NUMBER_RUN.finditer(text):
+        run = m.group(0)
+        if sum(c.isdigit() for c in run) <= _MAX_DIGITS:
+            continue
+        trail = run[len(run.rstrip()):]
+        parts += [text[pos:m.start()], MASK + trail]
+        moved += marks[pos:m.start()] + bytes(len(MASK) + len(trail))
+        pos = m.end()
+    parts.append(text[pos:])
+    moved += marks[pos:]
+    text, marks = "".join(parts), moved
+
+    out: list[str] = []
+    pos = 0
+    for found in _CHUNK.finditer(text):
+        a, b = found.span()
+        out.append(text[pos:a])  # the whitespace between two chunks, as it was
+        pos = b
+        chunk = found.group(0)
+        if marks.find(1, a, b) == -1:
+            out.append(_masked_text(chunk, vocab, threads, deny))
+            continue
+        if "/" in chunk or "\\" in chunk or "@" in chunk:
+            out.append(MASK)
+            continue
+        at = a
+        for n, seg in enumerate(chunk.split(MASK)):
+            if n:
+                out.append(MASK)
+                at += len(MASK)
+            inside = 0
+            for tok in _WORD_CHARS.finditer(seg):
+                out.append(marked_gap(seg[inside:tok.start()], marks, at + inside))
+                marked = marks.find(1, at + tok.start(), at + tok.end()) != -1
+                out.append(MASK if marked else _token(tok.group(0), vocab, threads, deny))
+                inside = tok.end()
+            out.append(marked_gap(seg[inside:], marks, at + inside))
+            at += len(seg)
+    out.append(text[pos:])
+    return "".join(out)
+
+
+_CHUNK = re.compile(r"\S+")
+
+
+def marked_gap(gap: str, marks: bytearray, at: int) -> str:
+    """Row 850: the characters between two tokens (punctuation): each run of marked ones is ``<x>``, the others stay."""
+    if marks.find(1, at, at + len(gap)) == -1:
+        return gap
+    out: list[str] = []
+    for i, c in enumerate(gap):
+        if not marks[at + i]:
+            out.append(c)
+        elif not out or out[-1] != MASK:
+            out.append(MASK)
+    return "".join(out)
+
+
+def clean_marked(text: str, limit: int, spans: tuple[tuple[int, int], ...]) -> tuple[str, bytearray] | None:
+    """Row 850: :func:`_clean` of ``text`` and, beside it, which of the cleaned characters come from a value (``spans``:
+    positions in ``text``). Each stretch (a value, the words between two values) is cleaned on its own, so the marks follow
+    the characters through the cut, the dropped characters and the normalisation; ``None`` when the stretches cleaned apart
+    are not the text cleaned whole (a combining mark at the head of a value joins the letter before it), because the marks
+    would then sit on other characters than the ones they were given for."""
+    raw = text[: max(1, limit) * 4]
+    whole = _clean(raw, limit)
+    parts: list[str] = []
+    marks = bytearray()
+    pos = 0
+    for a, b in (*spans, (len(raw), len(raw))):
+        for stretch, mark in ((raw[pos:a], 0), (raw[a:b], 1)):
+            if stretch:
+                cleaned = _clean(stretch, len(stretch))
+                parts.append(cleaned)
+                marks += bytes([mark]) * len(cleaned)
+        pos = b
+    return (whole, marks) if "".join(parts) == whole else None
 
 
 #: A run of numbers joined by spaces, ``+``, ``,``, ``-`` or ``.``: a phone (``+33 6 12 34 56 78``), a card (``4111 1111 1111

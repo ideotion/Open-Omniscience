@@ -117,6 +117,7 @@ from src.monitoring.secret_scrub import (
     record_traceback,
     scrubbed_value,
 )
+from src.monitoring.sentence import spans_of, within
 
 _LOG = logging.getLogger(__name__)
 
@@ -498,6 +499,7 @@ class RunLog:
 
         rec = {"ev": ev, "t": _utc_iso(), "el_s": round(time.monotonic() - self._t0, 1)}
         rec.update(scrub(fields))
+        values_beside(rec)
         self._write(rec, beat=False, durable=durable)
 
     # -- hot path ---------------------------------------------------------- #
@@ -762,6 +764,25 @@ class RunLog:
             "beats": self._beats_written,
             "journal_truncated": bool(self._disabled_reasons) or None,
         }
+
+
+#: Row 850: what follows a text's key to name the key its values' positions are written under (``msg`` and ``msg_values``).
+VALUES_SUFFIX = "_values"
+#: Row 850: the texts a journal line may carry positions for: an error's message and a discard's reason, the two free texts a
+#: writer hands over (the projection of the Diagnostics zip reads exactly these, ``field_import._rj_values_keys``).
+KEYS_WITH_VALUES = ("msg", "reason")
+
+
+def values_beside(rec: dict) -> None:
+    """Row 850: for every text of ``rec`` that knows where its values are (``sentence.Sentence``: a text written with
+    ``said(...)``, or an exception's words when it was raised with one), write those positions beside it, under the text's
+    key and :data:`VALUES_SUFFIX`. The text itself is written as it was, so the journal on disk reads as before; the
+    Diagnostics zip's projection masks what stands at those positions without reading it. A text with no positions adds
+    nothing."""
+    for k in KEYS_WITH_VALUES:
+        spans = spans_of(rec.get(k))
+        if spans is not None:
+            rec[k + VALUES_SUFFIX] = spans
 
 
 # --------------------------------------------------------------------------- #
@@ -1300,7 +1321,12 @@ def summarise(run_id: str) -> dict:
         # The REAL total, not the size of the retained window -- reporting the
         # window would silently cap every long run at ten beats.
         "beats": beats_total,
-        "errors": [{"t": e.get("t"), "cls": e.get("cls"), "msg": e.get("msg")} for e in errors],
+        # Row 850: ``msg_values`` (where the message's values are) rides with the message, when the line has it.
+        "errors": [
+            {"t": e.get("t"), "cls": e.get("cls"), "msg": e.get("msg")}
+            | ({"msg" + VALUES_SUFFIX: e["msg" + VALUES_SUFFIX]} if e.get("msg" + VALUES_SUFFIX) else {})
+            for e in errors
+        ],
     }
     if read_stats:
         out["milestones_not_read"] = dict(read_stats)  # lines that did not parse, or the rest of a file that is not UTF-8
@@ -1538,7 +1564,8 @@ def mark_discarded(run_id: str | None, *, why: str, reason: str, outcome: str = 
     Appends only to a journal that EXISTS (no create: a missing journal is pruned or was never written, and a new file
     would be a run with no begin), opened by a well-formed run id only (no path from a record is ever followed). Once per
     run: a journal that already carries that event is left as it is. ``reason`` is scrubbed and cut to
-    :data:`FAILURE_MSG_KEEP`. Never raises; returns whether the line was written."""
+    :data:`FAILURE_MSG_KEEP` (row 850: a ``sentence.Sentence`` is taken as it is, never through ``str()``, which would
+    lose where its values are). Never raises; returns whether the line was written."""
     try:
         if not isinstance(run_id, str) or not _RUN_ID_SHAPE.match(run_id):
             return False
@@ -1547,13 +1574,16 @@ def mark_discarded(run_id: str | None, *, why: str, reason: str, outcome: str = 
             return False
         if outcome not in _AFTER_END_OUTCOMES or _tail_has_event(p, _AFTER_END_EV):
             return False
-        line = {
+        said = str(scrubbed_value(str(reason)))[:FAILURE_MSG_KEEP]  # scrubbed, THEN cut
+        line: dict[str, Any] = {
             "ev": _AFTER_END_EV,
             "outcome": outcome,
             "t": _utc_iso(),
             "cause": str(why)[:64],
-            "reason": str(scrubbed_value(str(reason)))[:FAILURE_MSG_KEEP],  # scrubbed, THEN cut
+            # Row 850: a reason written with ``said(...)`` keeps its values' positions when the scrub and the cut left it whole.
+            "reason": within(said, reason),
         }
+        values_beside(line)
         fd = os.open(p, os.O_WRONLY | os.O_APPEND | getattr(os, "O_BINARY", 0))  # no O_CREAT: an existing journal only
         with os.fdopen(fd, "ab") as fh:
             fh.write((json.dumps(line, separators=(",", ":")) + "\n").encode("utf-8"))

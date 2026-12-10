@@ -43,6 +43,7 @@ from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath, PureWindowsPath
 
 from src.backup.regular_file import create_new
+from src.monitoring import sentence
 from src.paths import data_dir
 
 _LOG = logging.getLogger("backup.artifact")
@@ -143,9 +144,14 @@ def preflight_free_space(target: Path, needed: int, *, what: str) -> None:
     free = free_bytes(target)
     if needed > free:
         raise BackupSpaceError(
-            f"Not enough free space for the {what}: needs about {human_bytes(needed)}, "
-            f"only {human_bytes(free)} free at {target}. Free up space or choose another "
-            "location, or use the large-data/volume backup for a big corpus."
+            sentence.said(
+                "Not enough free space for the {what}: needs about {needed}, only {free} free at {target}. Free up "
+                "space or choose another location, or use the large-data/volume backup for a big corpus.",
+                what=sentence.judged(what),
+                needed=sentence.judged(human_bytes(needed)),
+                free=sentence.judged(human_bytes(free)),
+                target=target,
+            )
         )
 
 
@@ -1087,26 +1093,33 @@ def _safe_extract(zf: zipfile.ZipFile, staging: Path) -> None:
     root = staging.resolve()
     infos = zf.infolist()
     if len(infos) > _MAX_MEMBERS:
-        raise ArtifactError(f"artifact has {len(infos)} members, more than any backup carries ({_MAX_MEMBERS})")
+        raise ArtifactError(sentence.said(
+            "artifact has {infos} members, more than any backup carries ({MAX_MEMBERS})",
+            infos=sentence.judged(len(infos)),
+            MAX_MEMBERS=sentence.judged(_MAX_MEMBERS),
+        ))
     targets: list[tuple[zipfile.ZipInfo, Path]] = []
     needed = 0
     for info in infos:
         name = info.filename
         parts = Path(name).parts
         if len(parts) > _MAX_DEPTH:
-            raise ArtifactError(f"member path in artifact is {len(parts)} levels deep, more than any backup carries")
+            raise ArtifactError(sentence.said(
+                "member path in artifact is {parts} levels deep, more than any backup carries",
+                parts=sentence.judged(len(parts)),
+            ))
         needed += max(0, info.file_size) + _ENTRY_OVERHEAD * len(parts)
         if Path(name).is_absolute() or ".." in parts or name_unsafe_here(name):
             # row 601: on Windows a ":" in ANY segment ("a/b:stream") writes an alternate data stream, a device name opens the
             # device, a trailing dot or space lands on another name; resolve() and the containment check below see none of it
-            raise ArtifactError(f"unsafe member path in artifact: {name!r}")
+            raise ArtifactError(sentence.said("unsafe member path in artifact: {name!r}", name=name))
         target = (staging / name).resolve()
         # Containment must be checked with ``is_relative_to``, never a string prefix
         # (see folder_backup.py's place_artifact_file_members docstring for the same
         # rule) -- a sibling directory (e.g. ``staging-12`` vs ``staging-1``) shares a
         # string prefix without being contained.
         if not target.is_relative_to(root):
-            raise ArtifactError(f"unsafe member path in artifact: {name!r}")
+            raise ArtifactError(sentence.said("unsafe member path in artifact: {name!r}", name=name))
         targets.append((info, target))
     preflight_free_space(staging, needed, what="restore")
     from src.backup.stream_backup import STAGING_FILE_MODE, private_mkdirs
@@ -1124,7 +1137,10 @@ def _safe_extract(zf: zipfile.ZipFile, staging: Path) -> None:
                 if not chunk:
                     break
                 if len(chunk) > left:
-                    raise ArtifactError(f"member {info.filename!r} is larger than the size it declares")
+                    raise ArtifactError(sentence.said(
+                        "member {info_filename!r} is larger than the size it declares",
+                        info_filename=info.filename,
+                    ))
                 left -= len(chunk)
                 dst.write(chunk)
 
@@ -1237,8 +1253,11 @@ def _read_staged_manifest(staging: Path) -> dict:
     envelope = read_manifest_json(staging / "manifest.json", max_bytes=STAGED_MANIFEST_MAX_BYTES)
     if not isinstance(envelope, dict):
         raise ArtifactError(
-            "the backup's manifest could not be read (missing, not a regular file, larger than "
-            f"{STAGED_MANIFEST_MAX_BYTES} bytes, or not a JSON object)"
+            sentence.said(
+                "the backup's manifest could not be read (missing, not a regular file, larger than "
+                "{STAGED_MANIFEST_MAX_BYTES} bytes, or not a JSON object)",
+                STAGED_MANIFEST_MAX_BYTES=sentence.judged(STAGED_MANIFEST_MAX_BYTES),
+            )
         )
     return envelope
 
@@ -1298,8 +1317,11 @@ def _finalize_staged(
     schema = manifest.get("backup_schema")
     if schema not in ACCEPTED_BACKUP_SCHEMAS:
         raise ArtifactError(
-            f"unsupported backup schema {schema!r} "
-            f"(this build reads {', '.join(ACCEPTED_BACKUP_SCHEMAS)})"
+            sentence.said(
+                "unsupported backup schema {schema!r} (this build reads {ACCEPTED_BACKUP_SCHEMAS})",
+                schema=schema,
+                ACCEPTED_BACKUP_SCHEMAS=sentence.judged(", ".join(ACCEPTED_BACKUP_SCHEMAS)),
+            )
         )
 
     # Verify the manifest signature with the EMBEDDED key: this proves the manifest is
@@ -1337,13 +1359,15 @@ def _finalize_staged(
         if m["name"] in verified_absent:
             if reassembled is None or agrees:
                 continue  # checksum-verified during streamed reassembly, then converted
-            hash_failures.append(f"{m['name']}: not reassembled as the signed manifest lists it")
+            hash_failures.append(
+                sentence.said("{name}: not reassembled as the signed manifest lists it", name=m["name"])
+            )
             continue
         if agrees and is_segment_member(m):
             continue  # R873: hashed during the streamed reassembly, and the signed entry agrees
         p = member_path(staging, m["name"])
         if p is None:
-            hash_failures.append(f"{m['name']}: unsafe member name")
+            hash_failures.append(sentence.said("{name}: unsafe member name", name=m["name"]))
             continue
         missing = not os.path.lexists(p)  # a link is never followed to decide this: a dangling one is "not a regular file"
         problem = "missing from archive" if missing else _staged_member_problem(p, m)
@@ -1357,7 +1381,7 @@ def _finalize_staged(
                 with contextlib.suppress(OSError):
                     p.unlink()
             continue
-        hash_failures.append(f"{m['name']}: {problem}")
+        hash_failures.append(sentence.said("{name}: {problem}", name=m["name"], problem=sentence.judged(problem)))
 
     custody = staging / _CUSTODY_DB
     return StagedArtifact(

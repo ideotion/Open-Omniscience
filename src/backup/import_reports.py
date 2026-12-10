@@ -27,6 +27,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from src.monitoring import sentence
 from src.monitoring.secret_scrub import scrubbed_value
 
 _DIR_NAME = "import_reports"
@@ -806,7 +807,7 @@ def read_import_report(filename: str) -> dict[str, Any]:
     file's contents)."""
     p = _safe_report_path(filename)
     if p is None or not p.is_file():
-        raise FileNotFoundError(filename)
+        raise FileNotFoundError(sentence.said("{filename}", filename=filename))
     data = json.loads(p.read_text(encoding="utf-8"))
     if isinstance(data, dict):
         data.pop(_WRITTEN_AT_NS, None)  # row 137: an ordering stamp, never part of the report shown or downloaded

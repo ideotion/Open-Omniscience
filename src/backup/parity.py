@@ -48,6 +48,7 @@ from src.backup.volumes import (
     listed_bytes,
     load_manifest,
 )
+from src.monitoring import sentence
 
 PARITY_KIND = "oo-parity-1"
 _GF_LIMIT = 256  # GF(2^8): at most 255 data+parity volumes (128 GiB at 512 MiB volumes)
@@ -253,8 +254,11 @@ def write_parity(
     m = parity_count if parity_count is not None else max(1, math.ceil(parity_fraction * n))
     if n + m >= _GF_LIMIT:
         raise VolumeError(
-            f"too many volumes for GF(2^8) parity (N+M={n + m} >= {_GF_LIMIT}); "
-            "use larger volumes"
+            sentence.said(
+                "too many volumes for GF(2^8) parity (N+M={value} >= {GF_LIMIT}); use larger volumes",
+                value=n + m,
+                GF_LIMIT=sentence.judged(_GF_LIMIT),
+            )
         )
     stripe = max(f.stat().st_size for f in data_files)
     g = _cauchy(m, n)

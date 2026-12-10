@@ -12,6 +12,8 @@ import hashlib
 import os
 from typing import BinaryIO
 
+from src.monitoring import sentence
+
 
 class LongerThanListed(Exception):  # noqa: N818 - says what was found, as NotARegularFile does
     """A file read past the size a manifest lists for it (rows 336, 342): it is not the file listed, whatever its
@@ -27,7 +29,7 @@ def sha256_read(f: BinaryIO, max_bytes: int | None = None, *, chunk: int = 1 << 
     volume-set, parity and folder-backup checks."""
     h = hashlib.sha256()
     if max_bytes is not None and os.fstat(f.fileno()).st_size > max_bytes:
-        raise LongerThanListed(getattr(f, "name", ""))
+        raise LongerThanListed(sentence.said("{name}", name=getattr(f, "name", "")))
     read = 0
     while True:
         blk = f.read(chunk if max_bytes is None else min(chunk, max_bytes - read + 1))
@@ -35,6 +37,6 @@ def sha256_read(f: BinaryIO, max_bytes: int | None = None, *, chunk: int = 1 << 
             break
         read += len(blk)
         if max_bytes is not None and read > max_bytes:
-            raise LongerThanListed(getattr(f, "name", ""))
+            raise LongerThanListed(sentence.said("{name}", name=getattr(f, "name", "")))
         h.update(blk)
     return h.hexdigest()

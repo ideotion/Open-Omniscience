@@ -63,6 +63,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from src.monitoring import sentence
 from src.paths import data_dir
 
 #: The durable record of each safety copy's state: ``{"<file name>": {"state": "made" | "activated", "at": iso}}``. Names and
@@ -479,7 +480,7 @@ class _Folder:
         if os.open in os.supports_dir_fd and os.stat in os.supports_dir_fd and os.unlink in os.supports_dir_fd:
             self.dfd = os.open(self.path, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0))
         elif not os.path.isdir(self.path) or os.path.islink(self.path) or os.path.isjunction(self.path):
-            raise NotADirectoryError(f"{self.path.name} is not a folder")
+            raise NotADirectoryError(sentence.said("{self_path_name} is not a folder", self_path_name=self.path.name))
 
     def close(self) -> None:
         if self.dfd is not None:

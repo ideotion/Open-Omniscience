@@ -42,6 +42,8 @@ from typing import Literal
 
 from sqlalchemy.types import String, TypeDecorator
 
+from src.monitoring import sentence
+
 _LOG = logging.getLogger(__name__)
 
 Form = Literal["alpha2", "alpha3"]
@@ -74,14 +76,18 @@ class MigrationUnfinished(StoreFormUnreadable):
 
 
 def unfinished_message(state: object, backup: object = None) -> str:
-    where = f" at {backup}" if isinstance(backup, str) and backup else ""
-    return (
-        f"a country-form migration of this store started and did not finish (state: {state}). Some rows may already hold "
+    # Row 850: the safety copy's path is a value, said as one (a folder name with a space in it was read as words); the
+    # state is the journal's own word, judged by the mask as before.
+    where = sentence.said(" at {backup}", backup=backup) if isinstance(backup, str) and backup else sentence.said("")
+    return sentence.said(
+        "a country-form migration of this store started and did not finish (state: {state}). Some rows may already hold "
         "alpha-3 while the store still says alpha-2, so the app will not open or write it until the run is finished. Close "
         "everything that has the store open and run `open-omniscience migrate-countries`: it resumes where it stopped. If it "
-        f"reports that it cannot finish, the verified safety copy taken before the run began{where} can be put back, which "
+        "reports that it cannot finish, the verified safety copy taken before the run began{where} can be put back, which "
         "returns the store to how it was before the run: with the app closed, copy that file over the store file, delete "
-        "the -wal and -shm files that sit beside the store file, and start again."
+        "the -wal and -shm files that sit beside the store file, and start again.",
+        state=sentence.judged(state),
+        where=where,
     )
 
 

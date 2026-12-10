@@ -46,6 +46,7 @@ from pathlib import Path
 from typing import Any
 
 from src.backup import collector_exit, restore_marker, swap_wait
+from src.monitoring import sentence
 from src.monitoring.secret_scrub import holding, log_failure, record_text, scrubbed, scrubbed_value
 from src.paths import data_dir
 
@@ -369,7 +370,8 @@ def _mark_journals_discarded(items: list[dict]) -> None:
             mark_discarded(
                 _journal_run_id(it),
                 why=str(it.get("discarded_cause") or "group-discarded"),
-                reason=str(it.get("interrupted_reason" if interrupted else "discarded_reason") or ""),
+                # Row 850: handed over as it is; ``str()`` would lose where a reason written with ``said`` holds its values.
+                reason=it.get("interrupted_reason" if interrupted else "discarded_reason") or "",
                 outcome="interrupted" if interrupted else "discarded",
             )
     except Exception as exc:  # noqa: BLE001 - a record must never cost the run it records
@@ -746,10 +748,10 @@ class ImportQueueManager:
             for i, raw in enumerate(items or []):
                 kind = str(raw.get("kind") or "")
                 if kind not in KINDS:
-                    raise ValueError(f"unknown import kind {kind!r}")
+                    raise ValueError(sentence.said("unknown import kind {kind!r}", kind=kind))
                 path = str(raw.get("path") or "")
                 if not path:
-                    raise ValueError(f"item {i} has no path")
+                    raise ValueError(sentence.said("item {i} has no path", i=i))
                 own = (str(raw.get("passphrase") or ""), str(raw.get("corpus_passphrase") or ""))
                 if any(own):
                     item_keys[f"{i}-{kind}"] = own
@@ -901,11 +903,21 @@ class ImportQueueManager:
                 continue  # the run skips it without reading it (volume_job's already-merged answer), so it cannot stop the start
             reason = backup_manifest_refusal(str(raw["path"]))
             if reason:
-                refused.append(f"{raw.get('label') or Path(str(raw.get('path'))).name} ({reason})")
+                # Row 850: the backup's name is a value; the refusal's words are judged by the mask, with their own values.
+                refused.append(
+                    sentence.said(
+                        "{named} ({reason})",
+                        named=raw.get("label") or Path(str(raw.get("path"))).name,
+                        reason=sentence.judged(reason),
+                    )
+                )
         if refused:
             raise ValueError(
-                "These backups cannot be imported: " + "; ".join(refused) + ". Nothing was started; remove them from "
-                "the list and import again."
+                sentence.said(
+                    "These backups cannot be imported: {refused}. Nothing was started; remove them from "
+                    "the list and import again.",
+                    refused=sentence.joined("; ", refused),
+                )
             )
 
     @staticmethod
@@ -1199,12 +1211,24 @@ class ImportQueueManager:
                     # would say it was), and that the group's earlier backups were not
                     # written to the corpus and merge again next time. Every discarded item
                     # of the group carries it.
+                    # Row 850: the backup's name is a value, said as one; the failure's words are judged by the mask as
+                    # before, and keep their own values when the failure was raised with them.
+                    named = item.get("label") or item.get("id")
                     self._discard_group(
-                        f"the import of {item.get('label') or item.get('id')} "
-                        + ("was stopped" if stopped_here else f"failed ({said})")
-                        + ", so the shared working copy was thrown away and the backups merged "
-                        "into it before this one were NOT written to your corpus; "
-                        "importing them again is safe",
+                        sentence.said(
+                            "the import of {named} was stopped, so the shared working copy was thrown away and the "
+                            "backups merged into it before this one were NOT written to your corpus; "
+                            "importing them again is safe",
+                            named=named,
+                        )
+                        if stopped_here
+                        else sentence.said(
+                            "the import of {named} failed ({failure}), so the shared working copy was thrown away and "
+                            "the backups merged into it before this one were NOT written to your corpus; "
+                            "importing them again is safe",
+                            named=named,
+                            failure=sentence.judged(said),
+                        ),
                         why="group-item-stopped" if stopped_here else "group-item-failed",
                     )
                 finally:
@@ -1799,9 +1823,10 @@ class ImportQueueManager:
             # The merge landed and the verification refused it, so the copy carries
             # rows nothing has vouched for. Same answer as a raised failure.
             self._discard_group(
-                "post-merge verification refused "
-                f"{item.get('label') or item.get('id')}, so the shared working copy "
-                "could not be trusted",
+                sentence.said(
+                    "post-merge verification refused {named}, so the shared working copy could not be trusted",
+                    named=item.get("label") or item.get("id"),
+                ),
                 why="verification-refused",
             )
 
@@ -1815,7 +1840,7 @@ class ImportQueueManager:
             return self._run_blobs(item)
         if kind == "newsletters":
             return self._run_newsletters(item)
-        raise ValueError(f"unknown import kind {kind!r}")
+        raise ValueError(sentence.said("unknown import kind {kind!r}", kind=kind))
 
     def _note_stage(self, live: dict) -> None:
         """Record how far the RUNNING item has got through the four stages.

@@ -50,6 +50,7 @@ if os.name != "nt":
     import fcntl
 
 from src.database import open_stats, store_pins
+from src.monitoring import sentence
 
 _LOG = logging.getLogger("database.connect")
 
@@ -838,7 +839,7 @@ class _HeldFile:
         elif whence == os.SEEK_END:
             self._pos = os.fstat(self._fd).st_size + offset
         else:
-            raise ValueError(f"whence {whence!r}")
+            raise ValueError(sentence.said("whence {whence!r}", whence=whence))
         return self._pos
 
     def tell(self) -> int:
@@ -971,11 +972,11 @@ def _refuse_unless_regular(p: Path) -> None:
     try:
         st = os.lstat(p)
     except FileNotFoundError:
-        raise FileNotFoundError(f"{p.name} does not exist: this open never creates a file") from None
+        raise FileNotFoundError(sentence.said("{p_name} does not exist: this open never creates a file", p_name=p.name)) from None
     if not stat.S_ISREG(st.st_mode):
-        raise FileNotFoundError(f"{p.name} is not a regular file: this open never follows a link")
+        raise FileNotFoundError(sentence.said("{p_name} is not a regular file: this open never follows a link", p_name=p.name))
     if st.st_nlink != 1:
-        raise FileNotFoundError(f"{p.name} has another name: this open never follows a link")
+        raise FileNotFoundError(sentence.said("{p_name} has another name: this open never follows a link", p_name=p.name))
 
 
 #: SQLite's primary "busy" and "locked" result codes (an extended code, such as SQLITE_BUSY_SNAPSHOT, is masked to its primary).
@@ -1119,17 +1120,23 @@ def _connect(
     state = is_encrypted_file(p)
     use_key = key if key is not None else get_passphrase()
     if existing_no_follow and state is None:
-        raise FileNotFoundError(f"{p.name} is empty: this open never makes a fresh file")
+        raise FileNotFoundError(sentence.said("{p_name} is empty: this open never makes a fresh file", p_name=p.name))
     if read_only and state is None:
-        raise FileNotFoundError(f"{p.name} does not exist or is empty: a read-only open never creates a file")
+        raise FileNotFoundError(sentence.said(
+            "{p_name} does not exist or is empty: a read-only open never creates a file",
+            p_name=p.name,
+        ))
 
     if state is True:
         if not have_driver():  # pragma: no cover - core dependency
             raise DatabaseLockedError(
-                f"{p.name} is encrypted but the sqlcipher3 driver is unavailable"
+                sentence.said(
+                    "{p_name} is encrypted but the sqlcipher3 driver is unavailable",
+                    p_name=p.name,
+                )
             )
         if not use_key:
-            raise DatabaseLockedError(f"{p.name} is encrypted: a passphrase is required")
+            raise DatabaseLockedError(sentence.said("{p_name} is encrypted: a passphrase is required", p_name=p.name))
         if cipher_page_size is not None:
             candidates: list[int | None] = [cipher_page_size]
         else:
@@ -1194,7 +1201,10 @@ def _connect(
                     break
         if conn is None and held is not None:
             raise StoreHeldError(
-                f"another program is using {p.name} right now, so the passphrase could not be checked"
+                sentence.said(
+                    "another program is using {p_name} right now, so the passphrase could not be checked",
+                    p_name=p.name,
+                )
             ) from held
         if conn is None:
             # Chained from the error of the candidate that got PAST page 1 (any code but 26, the HMAC check every wrong
@@ -1204,7 +1214,10 @@ def _connect(
             # a file nothing opened yet in this process reaches its size later in the list.
             cause = (past_page_one or first_error or [None])[0]
             raise WrongPassphraseError(
-                f"the passphrase does not open {p.name} (or the file is damaged)"
+                sentence.said(
+                    "the passphrase does not open {p_name} (or the file is damaged)",
+                    p_name=p.name,
+                )
             ) from cause
         if cipher_page_size is None:
             with _lock:
@@ -1290,8 +1303,11 @@ def _connect(
             raise
         return conn
     raise DatabaseLockedError(
-        f"{p.name} does not exist yet: choose a passphrase (encrypted by default) "
-        "or set OO_DB_PLAINTEXT=1 explicitly"
+        sentence.said(
+            "{p_name} does not exist yet: choose a passphrase (encrypted by default) or set OO_DB_PLAINTEXT=1 "
+            "explicitly",
+            p_name=p.name,
+        )
     )
 
 
@@ -2252,12 +2268,15 @@ def copy_at_current_settings(src: Path | str, dest: Path | str, *, should_stop=N
     dest_p.unlink(missing_ok=True)
     encrypted = is_encrypted_file(src_p)
     if encrypted is None:
-        raise FileNotFoundError(f"{src_p.name} is missing or empty")
+        raise FileNotFoundError(sentence.said("{src_p_name} is missing or empty", src_p_name=src_p.name))
     attach_args: tuple[str, ...]
     if encrypted:
         key = get_passphrase()
         if not key:
-            raise DatabaseLockedError(f"{src_p.name} is encrypted: cannot copy it while locked")
+            raise DatabaseLockedError(sentence.said(
+                "{src_p_name} is encrypted: cannot copy it while locked",
+                src_p_name=src_p.name,
+            ))
         conn = connect(src_p, check_same_thread=False)
         # the key is BOUND, never in the statement's text (ATTACH takes an expression for KEY)
         attach, attach_args, size_pragma = "ATTACH DATABASE ? AS rebuilt KEY ?", (str(dest_p), key), "cipher_page_size"
@@ -2391,7 +2410,10 @@ def _copy_from_held(
     try:
         os.stat(src_p, follow_symlinks=False)
     except OSError as exc:
-        raise StoreCopyRefused(f"the store could not be found at its path ({type(exc).__name__})") from None
+        raise StoreCopyRefused(sentence.said(
+            "the store could not be found at its path ({cls})",
+            cls=sentence.judged(type(exc).__name__),
+        )) from None
     with store_reader(src_p) as fd:  # in use for the whole copy: no other read of ours closes it meanwhile
         _copy_fd(src_p, fd, dest_p, chunk=chunk, use_sendfile=use_sendfile, digest=digest)
 
@@ -2407,11 +2429,19 @@ def _copy_chunk(fd: int, out: int, done: int, want: int, size: int, state: dict)
             state["sendfile"] = None  # not supported for this pair of files here: the pread loop does it
             return 0
         if n == 0:
-            raise StoreCopyRefused(f"the store ended after {done} of {size} bytes during the copy")
+            raise StoreCopyRefused(sentence.said(
+                "the store ended after {done} of {size} bytes during the copy",
+                done=done,
+                size=size,
+            ))
         return n
     data = read_at(fd, want, done)
     if not data:
-        raise StoreCopyRefused(f"the store ended after {done} of {size} bytes during the copy")
+        raise StoreCopyRefused(sentence.said(
+            "the store ended after {done} of {size} bytes during the copy",
+            done=done,
+            size=size,
+        ))
     digest = state.get("digest")
     if digest is not None:
         digest.update(data)  # the source's bytes as read, in order: the pread loop only (sendfile never surfaces them)
@@ -2555,7 +2585,7 @@ def verified_store_copy(src_p: Path, dest_p: Path, *, read_back: bool = True) ->
     if not is_encrypted_file(src_p) or not gate_enabled():
         return None
     if not get_passphrase():
-        raise DatabaseLockedError(f"{src_p.name} is encrypted: cannot snapshot while locked")
+        raise DatabaseLockedError(sentence.said("{src_p_name} is encrypted: cannot snapshot while locked", src_p_name=src_p.name))
     dest_p.parent.mkdir(parents=True, exist_ok=True)
     dest_p.unlink(missing_ok=True)
     with write_lock():
@@ -2658,7 +2688,11 @@ def clone_file(src_p: Path, dest_p: Path, *, chunk: int = 64 * 1024 * 1024) -> N
                         data = read_at(fd, want, done)
                         n = _write_all(out, data)
                     if n == 0:
-                        raise StoreCopyRefused(f"the copy ended after {done} of {size} bytes")
+                        raise StoreCopyRefused(sentence.said(
+                            "the copy ended after {done} of {size} bytes",
+                            done=done,
+                            size=size,
+                        ))
                     done += n
             finally:
                 os.close(out)
@@ -2772,7 +2806,7 @@ def snapshot_preserving(
         return snapshot_to_plaintext(src_p, dest_p)
     key = get_passphrase()
     if not key:
-        raise DatabaseLockedError(f"{src_p.name} is encrypted: cannot snapshot while locked")
+        raise DatabaseLockedError(sentence.said("{src_p_name} is encrypted: cannot snapshot while locked", src_p_name=src_p.name))
     if allow_file_copy:
         try:
             if _quiesced_file_copy(src_p, dest_p):

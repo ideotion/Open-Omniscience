@@ -87,7 +87,7 @@ from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any
 
-from src.monitoring import storage_events
+from src.monitoring import sentence, storage_events
 from src.monitoring.secret_scrub import log_failure
 from src.shared_text import said
 
@@ -513,7 +513,7 @@ def _require_safe_member_name(name: str) -> None:
         or name.startswith("/")
         or not all(member_segment_is_safe(seg) for seg in name.split("/"))  # a drive in ANY segment, not only the first
     ):
-        raise VolumeError(f"unsafe member path in the volume manifest: {name!r}")
+        raise VolumeError(sentence.said("unsafe member path in the volume manifest: {name!r}", name=name))
 
 
 def _require_distinct_member_names(m: dict[str, Any]) -> None:
@@ -525,7 +525,10 @@ def _require_distinct_member_names(m: dict[str, Any]) -> None:
     for mm in m.get("members") or []:
         spelled = str(PurePosixPath(member_name(str(mm.get("name") or ""))))
         if spelled in seen:
-            raise VolumeError(f"two members of the volume manifest name the same file: {spelled!r}")
+            raise VolumeError(sentence.said(
+                "two members of the volume manifest name the same file: {spelled!r}",
+                spelled=spelled,
+            ))
         seen.add(spelled)
 
 
@@ -537,7 +540,7 @@ def _require_safe_volume_name(name: str) -> None:
     # row 601: on Windows "report.pdf." or "NUL" passes the character class and names ANOTHER file (or a device): a parity
     # recovery's replace would land on a file of the folder that is not in the set
     if not name or name in {".", ".."} or not _SAFE_VOL_NAME.fullmatch(name) or segment_unsafe_here(name):
-        raise VolumeError(f"unsafe volume file name in the volume manifest: {name!r}")
+        raise VolumeError(sentence.said("unsafe volume file name in the volume manifest: {name!r}", name=name))
 
 
 def _require_safe_file_category(category: str) -> None:
@@ -548,7 +551,10 @@ def _require_safe_file_category(category: str) -> None:
     from src.backup.folder_backup import _CATEGORIES
 
     if category not in _CATEGORIES:
-        raise VolumeError(f"unknown file-member category in the volume manifest: {category!r}")
+        raise VolumeError(sentence.said(
+            "unknown file-member category in the volume manifest: {category!r}",
+            category=category,
+        ))
 
 
 def _require_safe_manifest_names(m: dict[str, Any]) -> None:
@@ -1585,7 +1591,7 @@ def _emit_member(st: _EmitState, mf: MemberFile) -> dict[str, Any]:
             while remaining:
                 b = fh.read(min(st.chunk_size, remaining))
                 if not b:
-                    raise VolumeError(f"{mf.path} shrank while being backed up")
+                    raise VolumeError(sentence.said("{mf_path} shrank while being backed up", mf_path=mf.path))
                 sh.update(b)
                 whole.update(b)
                 remaining -= len(b)
@@ -1623,7 +1629,7 @@ def _emit_member(st: _EmitState, mf: MemberFile) -> dict[str, Any]:
                 )
                 if consumed != slice_len:
                     tmp.unlink(missing_ok=True)
-                    raise VolumeError(f"{mf.path} changed size while being backed up")
+                    raise VolumeError(sentence.said("{mf_path} changed size while being backed up", mf_path=mf.path))
                 os.replace(tmp, vpath)
                 entry = {
                     "name": vname,
@@ -2839,7 +2845,11 @@ def read_stream_backup(
     src = Path(src_dir)
     m = load_manifest(src)
     if m.get("kind") != STREAM_KIND:
-        raise VolumeError(f"not an {STREAM_KIND} set (kind={m.get('kind')!r})")
+        raise VolumeError(sentence.said(
+            "not an {STREAM_KIND} set (kind={kind!r})",
+            STREAM_KIND=sentence.judged(STREAM_KIND),
+            kind=m.get('kind'),
+        ))
     _require_safe_manifest_names(m)
     _require_each_volume_read_once(m, src)
     _require_distinct_member_names(m)
@@ -2874,8 +2884,10 @@ def read_stream_backup(
         segment_lost = _segment_members_only(m, unrepaired) if unrepaired else frozenset()
         if unrepaired and segment_lost is None:
             raise VolumeError(
-                "corrupt or missing volumes that could not be recovered: "
-                + ", ".join(sorted(unrepaired))
+                sentence.said(
+                    "corrupt or missing volumes that could not be recovered: {unrepaired}",
+                    unrepaired=sentence.joined(", ", sorted(unrepaired)),
+                )
             )
     else:
         segment_lost = frozenset()
@@ -2905,7 +2917,10 @@ def read_stream_backup(
                     continue
                 out_path = member_path(staging, mm["name"])
                 if out_path is None:  # verify refused it already; never joined
-                    raise VolumeError(f"unsafe member path in the volume manifest: {mm['name']!r}")
+                    raise VolumeError(sentence.said(
+                        "unsafe member path in the volume manifest: {mm_name!r}",
+                        mm_name=mm['name'],
+                    ))
                 private_mkdirs(out_path.parent)
                 h = hashlib.sha256()
                 # What a member may write is the plaintext size its manifest declares, the size the staging preflight
@@ -2922,7 +2937,11 @@ def read_stream_backup(
                             preflight_free_space(root, left_to_write[0] + int(reserve_bytes), what=reserve_what or "restore staging")
                         if vname not in vol_by_name:
                             raise VolumeError(
-                                f"member {mm['name']} references an unknown volume {vname}"
+                                sentence.said(
+                                    "member {mm_name} references an unknown volume {vname}",
+                                    mm_name=mm['name'],
+                                    vname=vname,
+                                )
                             )
 
                         def _sink(
@@ -2932,7 +2951,10 @@ def read_stream_backup(
                             left_to_write[0] -= len(b)
                             if _left[0] < 0:
                                 raise VolumeError(
-                                    f"member {_n} holds more data than the backup's manifest declares; refusing to go on"
+                                    sentence.said(
+                                        "member {n} holds more data than the backup's manifest declares; refusing to go on",
+                                        n=_n,
+                                    )
                                 )
                             _f.write(b)
                             _h.update(b)
@@ -2949,7 +2971,10 @@ def read_stream_backup(
                     out_path.unlink(missing_ok=True)  # R873: named as damaged when the staged artifact is checked
                     continue
                 raise VolumeError(
-                    f"member {mm['name']} failed its plaintext checksum after reassembly"
+                    sentence.said(
+                        "member {mm_name} failed its plaintext checksum after reassembly",
+                        mm_name=mm['name'],
+                    )
                 )
             stage_a_timings["reassemble"] = round(time.monotonic() - t1, 3)
 
@@ -3063,7 +3088,7 @@ def _require_each_volume_read_once(m: dict[str, Any], src: Path | None = None) -
     for name in names:
         p = Path(src) / name
         if p.is_symlink():
-            raise VolumeError(f"the volume {name} is a link to another file; refusing to read it")
+            raise VolumeError(sentence.said("the volume {name} is a link to another file; refusing to read it", name=name))
         try:
             st = p.lstat()  # never through a link swapped in since the look above (row 329)
         except OSError:
@@ -3072,7 +3097,11 @@ def _require_each_volume_read_once(m: dict[str, Any], src: Path | None = None) -
             continue  # a filesystem that reports no file identity (some FAT drives on Windows): the name checks above still hold
         key = (st.st_dev, st.st_ino)
         if key in seen:
-            raise VolumeError(f"the volumes {seen[key]} and {name} are the same file; refusing to read it twice")
+            raise VolumeError(sentence.said(
+                "the volumes {value} and {name} are the same file; refusing to read it twice",
+                value=seen[key],
+                name=name,
+            ))
         seen[key] = name
 
 

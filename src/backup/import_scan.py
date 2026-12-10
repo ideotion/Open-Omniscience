@@ -32,6 +32,7 @@ from src.backup.links import is_link, is_link_stat
 from src.backup.manifest_file import read_manifest_json
 from src.backup.member_shapes import member_shape_ok
 from src.backup.regular_file import open_regular
+from src.monitoring import sentence
 
 # Volume-set manifest filename mirrored from src.backup.volumes.MANIFEST_NAME --
 # hardcoded so this discovery module stays crypto-free (importing that module pulls in
@@ -213,9 +214,9 @@ def scan_import_folder(
         is_folder = root.is_dir()
     except OSError:
         # A folder above it refused the look (row 293): the operator's 400, never a 500.
-        raise ValueError(f"{path} could not be read, so it cannot be scanned.") from None
+        raise ValueError(sentence.said("{path} could not be read, so it cannot be scanned.", path=path)) from None
     if not is_folder:
-        raise ValueError(f"{path} is not a folder to import from.")
+        raise ValueError(sentence.said("{path} is not a folder to import from.", path=path))
 
     corpus_dirs: list[Path] = []
     blob_roots: dict[str, dict] = {}  # parent-dir-str -> {catkey: totals}

@@ -60,6 +60,7 @@ from src.backup.fetch_history import resolve_trust_fetch_history
 from src.database import stmt_phases as _stmt_phases
 from src.database.fts import index_articles, rebuild_index
 from src.database.stand_in import ARTICLE_HASH_END, ARTICLE_HASH_PREFIX
+from src.monitoring import sentence
 from src.monitoring.secret_scrub import (
     UNENCODABLE_PASSPHRASE,
     exception_text,
@@ -1688,8 +1689,10 @@ def prepare_staged_corpus(
 
     if staged.hash_failures:
         raise MergeError(
-            "artifact failed its own manifest hashes -- refusing to merge: "
-            + "; ".join(staged.hash_failures)
+            sentence.said(
+                "artifact failed its own manifest hashes -- refusing to merge: {hash_failures}",
+                hash_failures=sentence.joined("; ", staged.hash_failures),
+            )
         )
     # Every SIGNED artifact format, not one literal. A bump that left this reading
     # `== "oo-backup-2"` would silently stop demanding a verified signature on the
@@ -1711,7 +1714,10 @@ def prepare_staged_corpus(
             "bad-signature": "signature does not match its content",
         }.get(staged.signature_state, f"signature state is {staged.signature_state}")
         raise MergeError(
-            f"artifact manifest {what}; pass allow_unverified to merge it anyway"
+            sentence.said(
+                "artifact manifest {what}; pass allow_unverified to merge it anyway",
+                what=sentence.judged(what),
+            )
         )
 
     # RECORD, never STAGE. timings.stage() also fires stage_progress_cb, which
@@ -1746,13 +1752,19 @@ def prepare_staged_corpus(
     original_rev = file_revision(staged.corpus_path)
     if original_rev is None:
         raise MergeError(
-            f"artifact carries no schema revision (pre-{FLOOR_NOTE}); "
-            "the supported restore floor is the 0.0.8 baseline"
+            sentence.said(
+                "artifact carries no schema revision (pre-{FLOOR_NOTE}); the supported restore floor is the 0.0.8 "
+                "baseline",
+                FLOOR_NOTE=sentence.judged(FLOOR_NOTE),
+            )
         )
     if original_rev not in known_revisions():
         raise MergeError(
-            f"artifact schema revision {original_rev!r} is unknown to this build "
-            "(made by a NEWER app or a foreign fork) -- upgrade the app, then restore"
+            sentence.said(
+                "artifact schema revision {original_rev!r} is unknown to this build (made by a NEWER app or a "
+                "foreign fork) -- upgrade the app, then restore",
+                original_rev=original_rev,
+            )
         )
     # Row 822: the upgrade's own memory, before it runs (refused only when it cannot fit even with swap).
     check_memory_for_staged_upgrade(staged.corpus_path, original_rev, merge_rows)
@@ -2006,8 +2018,11 @@ def _incoming_group_rows(con: sqlite3.Connection, staged_corpus: Path | str) -> 
         # and, on a damaged encrypted page, more than that, so neither the message, the cause nor
         # the context may carry it. Only the exception class is named.
         raise MergeError(
-            "Could not read the incoming file's row counts to size the memory this merge needs "
-            f"({failure}). Nothing was written to your corpus."
+            sentence.said(
+                "Could not read the incoming file's row counts to size the memory this merge needs ({failure}). "
+                "Nothing was written to your corpus.",
+                failure=sentence.judged(failure),
+            )
         )
     return out
 
@@ -2095,15 +2110,22 @@ def _refuse_for_memory(need: float, have: float, app_rss_mb: float | None = None
     held = int(app_rss_mb * 1024 * 1024) if app_rss_mb is not None and app_rss_mb > 0 else 0
     if held and held >= need - have:
         raise MergeError(
-            "Not enough free memory to merge into an encrypted corpus: needs about "
-            f"{human_bytes(int(need))}, only {human_bytes(int(have))} available, and Open Omniscience itself "
-            f"holds {human_bytes(held)} of this computer's memory. Restart the app and import again. "
-            "Nothing was written to your corpus."
+            sentence.said(
+                "Not enough free memory to merge into an encrypted corpus: needs about {need}, only {have} "
+                "available, and Open Omniscience itself holds {held} of this computer's memory. Restart the app and "
+                "import again. Nothing was written to your corpus.",
+                need=sentence.judged(human_bytes(int(need))),
+                have=sentence.judged(human_bytes(int(have))),
+                held=sentence.judged(human_bytes(held)),
+            )
         )
     raise MergeError(
-        "Not enough free memory to merge into an encrypted corpus: needs about "
-        f"{human_bytes(int(need))}, only {human_bytes(int(have))} available. "
-        "Close other programs and import again. Nothing was written to your corpus."
+        sentence.said(
+            "Not enough free memory to merge into an encrypted corpus: needs about {need}, only {have} "
+            "available. Close other programs and import again. Nothing was written to your corpus.",
+            need=sentence.judged(human_bytes(int(need))),
+            have=sentence.judged(human_bytes(int(have))),
+        )
     )
 
 
@@ -2660,7 +2682,7 @@ def _materialise_rep(con: sqlite3.Connection, name: str, group_sql: str) -> int:
     already-windowed articles step.
     """
     if not _SAFE_KEY_NAME.fullmatch(name):
-        raise ValueError(f"unsafe temp table name {name!r}")
+        raise ValueError(sentence.said("unsafe temp table name {name!r}", name=sentence.judged(name)))
     con.execute(f"DROP TABLE IF EXISTS temp.{name}")  # noqa: S608  name is regex-validated above and comes from a module literal
     if _scratch_attached(con):
         return _materialise_rep_in_scratch(con, name, group_sql)
@@ -2750,7 +2772,7 @@ def _materialise_rep_in_scratch(con: sqlite3.Connection, name: str, group_sql: s
     app's own schema declares none on these columns."""
     m = _REP_GROUP_SQL.fullmatch(group_sql.strip())
     if m is None:
-        raise ValueError(f"{name}: not the lowest-id-per-group shape this path can rebuild")
+        raise ValueError(sentence.said("{name}: not the lowest-id-per-group shape this path can rebuild", name=sentence.judged(name)))
     src, keys = m.group(1), _split_group_keys(m.group(2))
     cols = ", ".join(f"n{j}, v{j}" for j in range(len(keys)))
     sel = ", ".join(f"({k}) IS NULL, ifnull(({k}), 0)" for k in keys)
@@ -2802,9 +2824,13 @@ def _preflight_scratch_space(working_copy: Path | str, incoming_rows: dict[str, 
         # artifact.preflight_free_space's sentence for "restore" (a keyed frame, _OO_SPACE_WHAT), in
         # the merge's own refusal class so callers report it beside the memory refusal
         raise MergeError(
-            f"Not enough free space for the restore: needs about {human_bytes(needed)}, "
-            f"only {human_bytes(free)} free at {target}. Free up space or choose another "
-            "location, or use the large-data/volume backup for a big corpus."
+            sentence.said(
+                "Not enough free space for the restore: needs about {needed}, only {free} free at {target}. Free up "
+                "space or choose another location, or use the large-data/volume backup for a big corpus.",
+                needed=sentence.judged(human_bytes(needed)),
+                free=sentence.judged(human_bytes(free)),
+                target=target,
+            )
         )
 
 
@@ -2924,7 +2950,7 @@ def _new_row_samples(
     module-local literals from the callers below, never input.
     """
     if not _SAFE_KEY_NAME.fullmatch(table):
-        raise ValueError(f"unsafe sample table {table!r}")
+        raise ValueError(sentence.said("unsafe sample table {table!r}", table=sentence.judged(table)))
     return [
         row[0]
         for row in _q(
@@ -2972,7 +2998,7 @@ def _insert_window(
     )
     if keyed:
         if not _SAFE_KEY_NAME.fullmatch(key_column or ""):
-            raise ValueError(f"unsafe key column {key_column!r}")
+            raise ValueError(sentence.said("unsafe key column {key_column!r}", key_column=sentence.judged(key_column)))
         cur = con.execute(
             'INSERT INTO main.merged_rows (batch_id, table_name, row_id, row_key) '  # noqa: S608  # nosec B608 # table/column names come from the app's OWN fixed schema maps (design doc D3), never input
             f'SELECT ?, ?, rowid, "{key_column}" FROM main."{table}" WHERE rowid > ?',
@@ -3063,13 +3089,17 @@ def _insert_tracked(
 
     if _WINDOW_MARK not in insert_sql:
         raise ValueError(
-            f"windowed insert into {table!r} is missing {_WINDOW_MARK} -- without it "
-            "the whole-corpus statement would run once per window"
+            sentence.said(
+                "windowed insert into {table!r} is missing {WINDOW_MARK} -- without it the whole-corpus statement "
+                "would run once per window",
+                table=sentence.judged(table),
+                WINDOW_MARK=sentence.judged(_WINDOW_MARK),
+            )
         )
     if params:
         raise ValueError("a windowed insert binds its own parameters; pass none")
     if not _SAFE_KEY_NAME.fullmatch(src_key):
-        raise ValueError(f"unsafe window key {src_key!r}")
+        raise ValueError(sentence.said("unsafe window key {src_key!r}", src_key=sentence.judged(src_key)))
     # Windowing is only behaviour-preserving where a second candidate for one
     # identity cannot survive; see _WINDOWED_STEPS for what establishes that and
     # for the measurement behind it. Refusing here rather than in a test alone
@@ -3077,11 +3107,13 @@ def _insert_tracked(
     # test happens to drive.
     if _WINDOWED_STEPS.get(src) not in _WINDOW_JUSTIFICATIONS:
         raise ValueError(
-            f"{src!r} is not a registered windowed step. Windowing changes what lands "
-            "when the incoming corpus holds two rows sharing the dedup key: the "
-            "whole-corpus statement keeps both, a windowed one keeps the first. Add it "
-            "to _WINDOWED_STEPS with its justification (unique/rep/constraint), or to "
-            "_NOT_WINDOWED with the reason."
+            sentence.said(
+                "{src!r} is not a registered windowed step. Windowing changes what lands when the incoming corpus "
+                "holds two rows sharing the dedup key: the whole-corpus statement keeps both, a windowed one keeps "
+                "the first. Add it to _WINDOWED_STEPS with its justification (unique/rep/constraint), or to "
+                "_NOT_WINDOWED with the reason.",
+                src=sentence.judged(src),
+            )
         )
 
     sql = insert_sql.replace(_WINDOW_MARK, f' AND i."{src_key}" > ? AND i."{src_key}" <= ?')
@@ -3313,8 +3345,10 @@ def _step_watch(con, index: int, total: int, name: str, should_stop, step_cb, st
             # The transaction rolls back in merge_corpus's except, leaving the
             # working copy disposable and the live corpus untouched.
             raise MergeStepStopped(
-                f"stopped during the merge (inside the '{name}' step) — "
-                "nothing was written to your corpus"
+                sentence.said(
+                    "stopped during the merge (inside the '{name}' step) — nothing was written to your corpus",
+                    name=sentence.judged(name),
+                )
             ) from None  # the cause is a driver interrupt: its words are not carried
         raise
     finally:
@@ -4525,9 +4559,12 @@ def _refuse_feeds_a_legacy_store_cannot_hold(con) -> None:
     )
     if several:
         raise MergeError(
-            f"this backup holds {several} site(s) with several feeds, and this store still keys a source on its"
-            " domain alone (the boot step that moves it to (domain, feed) did not complete: see the log); nothing was"
-            " merged. Restart the app so the step can run, or contact the maintainers if it keeps refusing."
+            sentence.said(
+                "this backup holds {several} site(s) with several feeds, and this store still keys a source on its "
+                "domain alone (the boot step that moves it to (domain, feed) did not complete: see the log); nothing "
+                "was merged. Restart the app so the step can run, or contact the maintainers if it keeps refusing.",
+                several=several,
+            )
         )
 
 
@@ -9159,8 +9196,11 @@ def _carry_and_swap(
                         hold_ends = _swap_clock() + _SWAP_SETTINGS_HOLD_S
         except KvWriteBusy:
             raise RestoreRefused(
-                f"a setting was still being saved after {_SWAP_SETTINGS_HOLD_S:.0f}s (your corpus is being written to) — nothing was "
-                "written to your corpus. Let the running job finish, and import again."
+                sentence.said(
+                    "a setting was still being saved after {SWAP_SETTINGS_HOLD_S:.0f}s (your corpus is being written to) "
+                    "— nothing was written to your corpus. Let the running job finish, and import again.",
+                    SWAP_SETTINGS_HOLD_S=sentence.judged(_SWAP_SETTINGS_HOLD_S),
+                )
             ) from None
         except KvHoldTaken:
             # A second restore reached the switch while the first was holding settings writes (audit 0.5.0, item 13): the same refusal as its
@@ -11973,7 +12013,7 @@ def refuse_while_writer_jobs_run() -> None:
     running = running_writer_jobs()
     if running:
         start_jobs_stopped_for_restore()  # nothing is imported, so nothing else would start them again
-        raise WriterJobsRefused(_WRITER_JOBS_REFUSAL.format(jobs="; ".join(label for _kind, label in running)))
+        raise WriterJobsRefused(sentence.said(_WRITER_JOBS_REFUSAL, jobs=sentence.judged("; ".join(label for _kind, label in running))))
 
 
 def writer_jobs_refusal() -> str | None:
@@ -12072,7 +12112,10 @@ def refuse_half_migrated_store() -> None:
         journal = kv_get_json_checked(JOURNAL_KEY)
     except KvReadError as exc:
         if exc.held:
-            raise HalfMigratedStoreRefused(f"nothing was restored: {held_message()}") from None
+            raise HalfMigratedStoreRefused(sentence.said(
+                "nothing was restored: {held_message}",
+                held_message=sentence.judged(held_message()),
+            )) from None
         raise HalfMigratedStoreRefused(
             "nothing was restored: the country migration journal of your corpus could not be read, so whether a migration "
             "was cut half way is not known. Your corpus is exactly as it was."
@@ -12080,7 +12123,10 @@ def refuse_half_migrated_store() -> None:
     if isinstance(journal, dict) and journal.get("state") in UNFINISHED_STATES:
         backup = journal.get("backup")
         path = backup.get("path") if isinstance(backup, dict) else None
-        raise HalfMigratedStoreRefused(f"nothing was restored: {unfinished_message(journal.get('state'), path)}")
+        raise HalfMigratedStoreRefused(sentence.said(
+            "nothing was restored: {unfinished_message}",
+            unfinished_message=sentence.judged(unfinished_message(journal.get('state'), path)),
+        ))
 
 
 def _leave_counters_to_drain() -> str | None:
@@ -12300,7 +12346,10 @@ def run_restore(
         decision rather than an omission."""
         if should_stop is not None and should_stop():
             raise RestoreAborted(
-                f"stopped before '{before}' — nothing was written to your corpus"
+                sentence.said(
+                    "stopped before '{before}' — nothing was written to your corpus",
+                    before=before,
+                )
             )
 
     # Fold in stage-A (decrypt/reassemble) timing, already measured by whichever

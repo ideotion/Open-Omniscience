@@ -197,8 +197,9 @@ def test_the_page_reads_the_servers_real_free_space_sentences(tmp_path):
     # The folder backup's check is inline; its sentence is rebuilt from the SAME template,
     # and the template is pinned in its source so the two cannot drift apart unseen.
     fb = (_ROOT / "src" / "backup" / "folder_backup.py").read_text(encoding="utf-8")
-    assert 'f"Not enough free space at {destp}: needs {human_bytes(need)}, "' in fb
-    assert 'f"only {human_bytes(free)} free."' in fb
+    # Row 850: the sentence is said with ``sentence.said`` (the values apart); the template is the same words.
+    assert '"Not enough free space at {destp}: needs {need}, only {free} free.",' in fb
+    assert "need=sentence.judged(human_bytes(need))," in fb and "free=sentence.judged(human_bytes(free))," in fb
     folder_msg = f"Not enough free space at {tmp_path}: needs {human_bytes(13 * 1024**3)}, only {human_bytes(4 * 1024**3)} free."
 
     a, f, other = _run_server_text([artifact_msg, folder_msg, "volume 3 failed its checksum"])

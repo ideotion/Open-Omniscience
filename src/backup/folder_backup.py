@@ -79,6 +79,7 @@ from src.backup.regular_file import (
     open_regular_fd,
 )
 from src.backup.windows_names import name_unsafe_here
+from src.monitoring import sentence
 from src.monitoring.secret_scrub import log_failure, record_text
 from src.shared_text import said
 
@@ -147,13 +148,13 @@ def validate_dest(dest: str | os.PathLike) -> Path:
         pass
     if p.exists():
         if not p.is_dir():
-            raise ValueError(f"{p} exists but is not a folder.")
+            raise ValueError(sentence.said("{p} exists but is not a folder.", p=p))
         if not os.access(p, os.W_OK):
-            raise ValueError(f"{p} is not writable. Pick a folder you can write to.")
+            raise ValueError(sentence.said("{p} is not writable. Pick a folder you can write to.", p=p))
         return p
     parent = p.parent
     if not parent.exists() or not os.access(parent, os.W_OK):
-        raise ValueError(f"Cannot create {p} — its parent folder is missing or not writable.")
+        raise ValueError(sentence.said("Cannot create {p} — its parent folder is missing or not writable.", p=p))
     return p
 
 
@@ -713,17 +714,25 @@ def write_folder_backup(
     for it in items:
         if (found := _linked_way(root, root_real, it)) is not None:
             raise LinkedBackupFolder(
-                f"The large-data backup stopped before copying anything: the folder {found[0]} inside the "
-                f"backup folder is a link to {found[1]}, and a backup never writes through a link. Replace the "
-                f"link with a real folder, or choose a backup folder on that other drive."
+                sentence.said(
+                    "The large-data backup stopped before copying anything: the folder {value} inside the backup folder "
+                    "is a link to {value_b}, and a backup never writes through a link. Replace the link with a real "
+                    "folder, or choose a backup folder on that other drive.",
+                    value=found[0],
+                    value_b=found[1],
+                )
             )
     for it in items:
         dst = root / it.category / it.rel
         if (found := _linked_way(root, root_real, it)) is not None:
             raise LinkedBackupFolder(
-                f"The large-data backup stopped: the folder {found[0]} inside the backup folder became a link "
-                f"to {found[1]} while it ran, and nothing was written through it. Replace the link with a real "
-                f"folder, or choose a backup folder on that other drive."
+                sentence.said(
+                    "The large-data backup stopped: the folder {value} inside the backup folder became a link to "
+                    "{value_b} while it ran, and nothing was written through it. Replace the link with a real folder, or "
+                    "choose a backup folder on that other drive.",
+                    value=found[0],
+                    value_b=found[1],
+                )
             )
         if not is_link(dst) and dst.exists() and dst.stat().st_size == it.size:
             skipped += 1
@@ -3287,16 +3296,20 @@ class FolderBackupManager:
                         what, "no-space" if _free_readable(destp) else "free-space-unreadable", via="folder"
                     )
                     raise ValueError(
-                        f"Not enough free space at {destp}: needs {human_bytes(need)}, "
-                        f"only {human_bytes(free)} free."
+                        sentence.said(
+                            "Not enough free space at {destp}: needs {need}, only {free} free.",
+                            destp=destp,
+                            need=sentence.judged(human_bytes(need)),
+                            free=sentence.judged(human_bytes(free)),
+                        )
                     )
             elif mode in ("restore", "verify"):
                 destp = Path(dest)
                 if not destp.is_dir():
                     verb = "verify" if mode == "verify" else "restore from"
-                    raise ValueError(f"{destp} is not a folder to {verb}.")
+                    raise ValueError(sentence.said("{destp} is not a folder to {verb}.", destp=destp, verb=sentence.judged(verb)))
             else:
-                raise ValueError(f"unknown folder-backup mode {mode!r}")
+                raise ValueError(sentence.said("unknown folder-backup mode {mode!r}", mode=mode))
             claimed = None
             if mode == "restore":
                 # Row 619 (R907): one restore at a time per data folder, across processes. Taken after every check that can
