@@ -327,13 +327,16 @@
       if (!lc.changed) {
         const n = Number(lc.earlier_articles);
         if (!(n > 0)) return null;
+        const mixed = Number(lc.current_articles) > 0;  // the mix is said only when both analyses are counted
         return {
           lines: [
-            tf("{n} articles were analysed by an earlier version of this app's text analysis and newer ones by the current version, so keyword and sentiment counts may mix both.", { n: fmtNum(n, 0) }),
-            t("Articles analysed before the app recorded which version analysed them are not in this count."),
+            mixed
+              ? tf("Some articles carry the keyword analysis of an earlier version of this app, which did not record how it analysed them, and newer ones carry the current analysis, so keyword and sentiment counts may mix both. Articles with the earlier analysis: {n}.", { n: fmtNum(n, 0) })
+              : tf("The articles analysed so far carry the keyword analysis of an earlier version of this app, which did not record how it analysed them; articles analysed from now on get the current analysis, so counts will mix both. Articles with the earlier analysis: {n}.", { n: fmtNum(n, 0) }),
+            t("Articles with no record of which analysis they carry (analysed before version 0.4.0, or partly analysed again since) are not in this count."),
           ],
           scope: "full",
-          sig: "earlier-analysis",
+          sig: "earlier:" + String(lc.current_engine || ""),
         };
       }
       if (lc.articles != null && Number(lc.articles) <= 0) return null;
@@ -355,8 +358,10 @@
       return { lines, scope, sig };
     }
     const _LIB_CHANGE_DISMISSED = "oo.libchange.dismissed";
+    // Row 1003: the earlier-analysis notice keeps its own key, so dismissing one never brings the other back.
+    function _libChangeKey(sig) { return String(sig || "").indexOf("earlier:") === 0 ? _LIB_CHANGE_DISMISSED + ".earlier" : _LIB_CHANGE_DISMISSED; }
     function _libChangeDismissed(sig) {
-      try { return localStorage.getItem(_LIB_CHANGE_DISMISSED) === sig; } catch (_e) { return false; }
+      try { return localStorage.getItem(_libChangeKey(sig)) === sig; } catch (_e) { return false; }
     }
     let _libChangeScope = "keywords";
     const _libChangeLast = {};   // where -> the payload last painted, so a language switch repaints without a fetch
@@ -402,7 +407,7 @@
     }
     function dismissLibraryChange(btn) {
       const host = $("home-lib-change");
-      try { if (host && host.dataset.sig) localStorage.setItem(_LIB_CHANGE_DISMISSED, host.dataset.sig); } catch (_e) { /* per device, best effort */ }
+      try { if (host && host.dataset.sig) localStorage.setItem(_libChangeKey(host.dataset.sig), host.dataset.sig); } catch (_e) { /* per device, best effort */ }
       if (host) { host.hidden = true; host.textContent = ""; }
     }
     async function reanalyseForLibraryChange(btn) {

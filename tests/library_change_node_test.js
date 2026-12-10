@@ -130,14 +130,17 @@ test("the import run: a library change beside an unreadable engine is not given 
   assert(out[0].text.indexOf("500") === -1, "the partial sum is not shown");
 });
 
-test("row 1003: no library named but articles from an earlier analysis: the exact count, a full pass offered", () => {
-  const n = mod.ooLibraryChangeNotice({ available: true, changed: false, articles: 0, libraries: [], feeds: [], earlier_articles: 4321 }, t, tf);
+test("row 1003: no library named but articles from an unrecorded earlier analysis: the exact count, a full pass offered", () => {
+  const p = { available: true, changed: false, articles: 0, libraries: [], feeds: [], earlier_articles: 4321, current_articles: 7, current_engine: "k1-abc" };
+  const n = mod.ooLibraryChangeNotice(p, t, tf);
   assert(n && n.lines.length === 2, "two lines");
-  assert(n.lines[0].indexOf("4321 articles were analysed by an earlier version") === 0, "the exact count leads: " + n.lines[0]);
+  assert(n.lines[0].indexOf("may mix both") !== -1 && /Articles with the earlier analysis: 4321\.$/.test(n.lines[0]), n.lines[0]);
   assert(n.lines[1].indexOf("not in this count") !== -1, "the uncounted articles are named");
-  assert(n.scope === "full" && n.sig === "earlier-analysis", "full pass; a fixed signature");
+  assert(n.scope === "full" && n.sig === "earlier:k1-abc", "full pass; the dismissal is for this engine only");
+  const none = mod.ooLibraryChangeNotice({ ...p, current_articles: 0 }, t, tf);
+  assert(none.lines[0].indexOf("The articles analysed so far") === 0 && none.lines[0].indexOf("may mix both") === -1, "no mix is claimed before one exists: " + none.lines[0]);
   for (const v of [0, null, undefined, -1, "x"]) {
-    assert(mod.ooLibraryChangeNotice({ available: true, changed: false, articles: 0, earlier_articles: v }, t, tf) === null, "nothing for " + v);
+    assert(mod.ooLibraryChangeNotice({ ...p, earlier_articles: v }, t, tf) === null, "nothing for " + v);
   }
   assert(mod.ooLibraryChangeNotice({ available: false, earlier_articles: 9 }, t, tf) === null, "an unread payload says nothing");
 });
