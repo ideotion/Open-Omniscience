@@ -289,8 +289,17 @@
        data says), and click-through so the shape beneath still takes the next click. */
     #oo-choro .oomap-sel { fill:none; stroke:var(--accent); stroke-width:2px; stroke-opacity:1;
       stroke-linejoin:round; vector-effect:non-scaling-stroke; pointer-events:none; }
+    /* Row 1006: in a table cell, pinned to the top-left of its containing block. Without insets an absolute box sits at its STATIC position, and an
+       .sr-only label in the last header cell of a wide table inside an overflow:auto box (that box is not positioned, so it is not the
+       containing block) escaped the box and widened the whole page: Settings -> Sources measured 750 px wide at 375 px in Chromium. */
+    /* Row 1008: the manual update steps are commands, kept on one line each; the box scrolls them instead of widening the page
+       (Settings -> Advanced -> Update measured 866 px wide at 375 px in Chromium). */
+    #upd-manual pre { overflow-x:auto; max-width:100%; }
     .sr-only { position:absolute; width:1px; height:1px; padding:0; margin:-1px; overflow:hidden;
       clip:rect(0,0,0,0); white-space:nowrap; border:0; }
+    /* Only inside table cells (row 1006): the header labels are what escaped; elsewhere the box keeps its static position, so a
+       screen reader that scrolls to the element it reads is not sent to the top of the page. */
+    th .sr-only, td .sr-only { top:0; left:0; }
     ::-webkit-scrollbar { width:11px; height:11px; }
     ::-webkit-scrollbar-thumb { background:var(--panel3); border-radius:99px; border:3px solid transparent; background-clip:content-box; }
     ::-webkit-scrollbar-thumb:hover { background:var(--muted); background-clip:content-box; }
