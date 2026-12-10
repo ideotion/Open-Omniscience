@@ -8819,6 +8819,7 @@
   "{missing} of {members} members did not report this indicator for this period ({who}). A figure over the members that happen to have reported is not the group's figure, and nothing downstream could tell the difference. Choose “{action}” to compute it anyway — the missing members travel with the result.": "এই সময়কালের জন্য এই সূচক প্রতিবেদন না করা সদস্য: {members}-এর মধ্যে {missing} ({who})। ঘটনাক্রমে প্রতিবেদন করা সদস্যদের উপর গণনা করা সংখ্যা গোষ্ঠীর সংখ্যা নয়, এবং পরবর্তী কোনো ধাপ পার্থক্যটি ধরতে পারত না। তবুও গণনা করতে “{action}” বেছে নিন — অনুপস্থিত সদস্যরা ফলাফলের সঙ্গে থাকে।",
   "{m} min {s} s": "{m} মিনিট {s} সেকেন্ড",
   "{m}m {s}s": "{m} মি {s} সে",
+  "{name} and the ones after it": "{name} এবং তার পরেরগুলো",
   "{name}: {k} of {n} articles read": "{name}: {n}টির মধ্যে {k}টি নিবন্ধ পড়া হয়েছে",
   "{n} Articles": "{n}টি নিবন্ধ",
   "{n} B": "{n} B",

@@ -8819,6 +8819,7 @@
   "{missing} of {members} members did not report this indicator for this period ({who}). A figure over the members that happen to have reported is not the group's figure, and nothing downstream could tell the difference. Choose “{action}” to compute it anyway — the missing members travel with the result.": "本期未上报该指标的成员：{members} 个中的 {missing} 个（{who}）。仅按碰巧已上报的成员得出的数字并不是该组的数字，下游也无从分辨其中的差别。如仍要计算，请选择“{action}”——缺失的成员会随结果一并给出。",
   "{m} min {s} s": "{m} 分 {s} 秒",
   "{m}m {s}s": "{m}分{s}秒",
+  "{name} and the ones after it": "{name} 及其之后的文件",
   "{name}: {k} of {n} articles read": "{name}：已读取 {n} 篇中的 {k} 篇",
   "{n} Articles": "{n} 篇文章",
   "{n} B": "{n} B",

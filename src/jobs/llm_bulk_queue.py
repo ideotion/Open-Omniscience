@@ -399,7 +399,12 @@ class LlmBulkQueue:
             pass
         # The previous drain found the queue empty and is returning. Wait for its thread OFF the request (Lane F row 13: three
         # joins of 5 s held an add or a Resume for up to 15 s), then start again.
-        threading.Thread(target=self._start_after_previous, args=(stop_all_count(),), name="oo-llmbulk-kick", daemon=True).start()
+        try:
+            threading.Thread(target=self._start_after_previous, args=(stop_all_count(),), name="oo-llmbulk-kick", daemon=True).start()
+        except Exception:
+            with self._lock:
+                self._draining = False  # row 868: no thread will start the drain; marked draining, no later kick would either
+            raise
 
     def release_pending(self) -> bool:
         """True while a model release or stop waits for the queue's pause (see ``_backend_pauses``)."""

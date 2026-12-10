@@ -482,7 +482,17 @@ def start_wiki_lane(*, _approved: str | None = None) -> bool:
             _DRAIN_THREAD = threading.Thread(
                 target=_RUNNER.run_until_stopped, name="oo-wiki-drain", daemon=True
             )
-            _DRAIN_THREAD.start()
+            try:
+                _DRAIN_THREAD.start()
+            except Exception:
+                # Row 869: ``Thread.start()`` raises RuntimeError ("can't start new thread") when the process or the machine
+                # is out of threads. The stream thread is already reading by then, and with no drain loop nothing stores what
+                # it reads: it would keep its connection open and fill its bounded buffer until the next start. The runner is
+                # stopped and forgotten here, as ``stop_wiki_lane`` does, so the lane is not started and the next start builds
+                # a new one; the error goes on to the handler below, which logs it and answers False. Only an ``Exception``
+                # is taken: an interrupt that lands while ``start()`` waits for the new thread leaves that thread running.
+                _finish(*_detach_locked(), 5.0)
+                raise
             _LOG.info("the Wikipedia lane is streaming %d editions", len(_editions()))
             return True
         except Exception as exc:  # noqa: BLE001 - a lane that cannot start must not fail the toggle

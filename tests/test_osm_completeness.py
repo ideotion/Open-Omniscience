@@ -202,3 +202,45 @@ def test_the_count_route_refuses_by_name_and_counts_on_a_thread(osm_lane_dir, tm
             break
         time.sleep(0.05)
     assert got["status"] == "complete" and _regions(got)["ZZ-W"]["n"] == 1
+
+
+class _ThreadingStandIn:
+    """The ``threading`` module as the module under test sees it, with a ``Thread`` whose start is recorded or refused."""
+
+    def __init__(self, *, refuse: bool):
+        self.refuse, self.started = refuse, 0
+
+    def __getattr__(self, name):
+        import threading
+
+        return getattr(threading, name)
+
+    def Thread(self, *args, **kwargs):  # noqa: N802 - stands for threading.Thread
+        outer = self
+
+        class _T:
+            def start(self):
+                if outer.refuse:
+                    raise RuntimeError("can't start new thread")
+                outer.started += 1
+
+        return _T()
+
+
+def test_a_count_thread_that_cannot_start_does_not_leave_the_country_counting_row867(monkeypatch, tmp_path):
+    from src.osm import completeness as C
+
+    path = _outlines(tmp_path)
+    monkeypatch.setattr(C, "threading", _ThreadingStandIn(refuse=True))
+    with pytest.raises(RuntimeError, match="can't start new thread"):
+        C.start_count("ZZZ", path=path)
+    assert "ZZZ" not in C._RUNNING, "the country stayed counting with no thread to end it"
+
+    recorded = _ThreadingStandIn(refuse=False)
+    monkeypatch.setattr(C, "threading", recorded)
+    try:
+        assert C.start_count("ZZZ", path=path) == {"started": True, "status": "counting"}
+        assert recorded.started == 1
+    finally:
+        with C._RUN_LOCK:
+            C._RUNNING.discard("ZZZ")  # the stand-in ran no thread to do it

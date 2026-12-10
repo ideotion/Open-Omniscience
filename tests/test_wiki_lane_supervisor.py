@@ -496,6 +496,34 @@ def test_start_rebuilds_a_lane_whose_stream_is_alive_but_whose_drain_loop_died(s
     assert len(built) == 2 and first.stopped is True, "torn down and rebuilt, not reported healthy"
 
 
+def test_a_drain_thread_that_cannot_start_leaves_no_stream_reading_for_nothing(service, monkeypatch):
+    """Row 869: the stream is started first; when the drain thread cannot start, the stream is stopped, not left to fill
+    its bounded buffer with nothing storing it, and the lane is as it was before the call."""
+    svc, built = service
+    refused: list[str] = []
+
+    class _NoThread(threading.Thread):
+        def start(self):
+            refused.append(self.name)
+            raise RuntimeError("can't start new thread")
+
+    # Only the service's own name for the module is replaced: every other thread in the process starts as usual.
+    monkeypatch.setattr(svc, "threading", SimpleNamespace(Thread=_NoThread))
+    assert svc.start_wiki_lane() is False, "logged and answered, never raised: every caller is a toggle"
+    assert refused == ["oo-wiki-drain"]
+    first = built[0]
+    assert first.started == 1 and first.stopped is True and first.streaming is False
+    assert svc.lane_runner() is None and svc._DRAIN_THREAD is None
+    status = svc.lane_service_status()
+    assert status["streaming"] is False and status["draining"] is False
+
+    monkeypatch.setattr(svc, "threading", threading)
+    assert svc.start_wiki_lane() is True
+    assert len(built) == 2 and built[1].started == 1 and built[1].streaming is True
+    assert svc.lane_runner() is built[1] and svc._DRAIN_THREAD.is_alive()
+    assert first.started == 1 and first.revives == 0, "the stopped runner is not used again"
+
+
 def test_the_service_state_names_the_setting_and_the_kill_switch_and_never_raises(service, monkeypatch):
     from src.monitoring import soak_window as sw
 

@@ -8819,6 +8819,7 @@
   "{missing} of {members} members did not report this indicator for this period ({who}). A figure over the members that happen to have reported is not the group's figure, and nothing downstream could tell the difference. Choose “{action}” to compute it anyway — the missing members travel with the result.": "Membros que não reportaram este indicador para este período: {missing} de {members} ({who}). Um valor sobre os membros que por acaso reportaram não é o valor do grupo, e nada a jusante poderia notar a diferença. Escolha «{action}» para o calcular mesmo assim — os membros em falta acompanham o resultado.",
   "{m} min {s} s": "{m} min {s} s",
   "{m}m {s}s": "{m} min {s} s",
+  "{name} and the ones after it": "{name} e os seguintes",
   "{name}: {k} of {n} articles read": "{name}: {k} de {n} artigos lidos",
   "{n} Articles": "{n} artigos",
   "{n} B": "{n} B",

@@ -8819,6 +8819,7 @@
   "{missing} of {members} members did not report this indicator for this period ({who}). A figure over the members that happen to have reported is not the group's figure, and nothing downstream could tell the difference. Choose “{action}” to compute it anyway — the missing members travel with the result.": "Anggota yang tidak melaporkan indikator ini untuk periode ini: {missing} dari {members} ({who}). Angka atas anggota yang kebetulan melapor bukanlah angka kelompok, dan tidak ada tahap berikutnya yang bisa membedakannya. Pilih “{action}” untuk tetap menghitungnya — anggota yang tidak melapor ikut menyertai hasilnya.",
   "{m} min {s} s": "{m} menit {s} detik",
   "{m}m {s}s": "{m} mnt {s} dtk",
+  "{name} and the ones after it": "{name} dan yang sesudahnya",
   "{name}: {k} of {n} articles read": "{name}: {k} dari {n} artikel dibaca",
   "{n} Articles": "{n} artikel",
   "{n} B": "{n} B",

@@ -351,3 +351,44 @@ def test_a_country_the_catalogue_cannot_name_is_called_a_country_never_by_its_co
     U._JOBS["ZZZ"] = _record("ZZZ", "ZZ", state="queued")
     (row,) = J._osm_update_jobs()
     assert row["label"] == "Updating a country with the daily map files" and "ZZ" not in row["label"]
+
+
+def test_a_worker_that_could_not_start_is_started_by_the_repeat_request_row867(cut, monkeypatch):
+    class _Refusing:
+        """The ``threading`` module as the job module sees it, with a ``Thread`` that cannot start."""
+
+        def __getattr__(self, name):
+            return getattr(threading, name)
+
+        def Thread(self, *args, **kwargs):  # noqa: N802 - stands for threading.Thread
+            class _T:
+                def start(self):
+                    raise RuntimeError("can't start new thread")
+
+            return _T()
+
+    gate = threading.Event()
+
+    def held(alpha3, **kw):
+        gate.wait(3 * HANG_GUARD_S)
+        return SimpleNamespace(outcome="current", from_sequence=1, to_sequence=1, owed_remaining=None)
+
+    with monkeypatch.context() as m:
+        m.setattr(U, "threading", _Refusing())
+        with pytest.raises(RuntimeError, match="can't start new thread"):
+            U.request_update("ZZ", consent=True, kill_switch=_off, run=held)
+        assert U._WORKER is None, "a thread that never started was left registered"
+        assert U.wait_idle(HANG_GUARD_S)
+        assert [(j["alpha3"], j["state"]) for j in U.jobs()] == [("ZZZ", "queued")]
+    try:
+        again = U.request_update("ZZ", consent=True, kill_switch=_off, run=held)
+        assert again["started"] is False, "the job was already queued: the repeat request queues nothing new"
+        assert wait_until(lambda: U.jobs()[0]["state"] == "running"), "the repeat request did not start a worker"
+        worker = U._WORKER
+        U.request_update("FR", consent=True, kill_switch=_off, run=held)
+        U.request_update("FR", consent=True, kill_switch=_off, run=held)  # queued behind a live worker: nothing new starts
+        assert U._WORKER is worker and len(U.jobs()) == 2
+    finally:
+        gate.set()
+    assert U.wait_idle(HANG_GUARD_S)
+    assert {j["alpha3"]: j["state"] for j in U.jobs()} == {"ZZZ": "done", "FRA": "done"}
