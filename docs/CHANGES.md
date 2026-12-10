@@ -19,8 +19,14 @@ hosts, the elections snapshot, the statistics directory's news pages confirmed b
 OpenStreetMap change and its cost, a real treaty in six languages, the EuroVoc topic measurement, the law seed list
 checked live, the twelve-edition Wikipedia report, and a person's click-through of each surface. The elections
 coverage report counts 122 of the 140 floor countries with no entry on the curated list. The OpenStreetMap
-replication layout was written from the mirror's documentation and tested on a fixture mirror. The translated Help
-and interface text is written by AI and says so. The release notes generated from `docs/ledger/shipped.csv` carry
+replication layout was written from memory, not from the mirror's documentation, and tested only on a fixture mirror. The translated Help
+and interface text is written by AI and says so. **The two per-release checks ran on the flip's code (`10d76dbe5`,
+2026-12-10), in a sandbox:** the no-telemetry claim was re-checked (the socket-importer ratchet and the airplane
+socket guard pass, 84 tests; since 0.5.0 the only modules added to its allowlist, `src/llm/loopback.py` and
+`src/tui/panel.py`, reach this computer only), and the encrypted
+click-through walked two seeded encrypted states in through the real unlock screen, each measured encrypted at rest
+before and after; 173 of 176 coverage rows verified, the other 3 blocked for want of a local AI backend or an import
+fixture, as at 0.5.0, and nothing it found was caused by encryption. The release notes generated from `docs/ledger/shipped.csv` carry
 the per-item PR numbers; the per-item lines this section is drawn from are in
 `docs/process/release-notes-0.6.0-lines.md`.
 
@@ -64,9 +70,9 @@ the per-item PR numbers; the per-item lines this section is drawn from are in
   certifi (#2336); lxml-html-clean 0.4.7 (#2582); the optional vLLM install requires Jinja2 3.1.6 or later (#2563).
 - **The fetch guard** refuses the shared address range 100.64.0.0/10, checks single-packet sends and works on
   IPv6-only networks through NAT64 (#2463, #2472, #2465); airplane mode also blocks plain-http requests to a local
-  proxy, name lookups and datagrams, including from the app's own event loop on Windows; the local AI is always
-  reached directly, never through a system proxy, and an Ollama the app starts listens only on this computer
-  (#2209).
+  proxy, name lookups and datagrams, including from the app's own event loop on Windows (#1855, #1883, #1886); the
+  local AI is always reached directly, never through a system proxy, and an Ollama the app starts listens only on
+  this computer (#2209).
 - **Less to leak**: the interactive API pages are off by default (#1709); the evidence signing key is encrypted at
   rest (#1749, #1786); another website can no longer start the app's benchmarks and self-tests (#2000), and every
   button runs only when you press it (#1746);
@@ -79,7 +85,8 @@ the per-item PR numbers; the per-item lines this section is drawn from are in
   earthquake counts, Our World in Data CO2 and energy, one GHCN-Daily station at a time), each fetched by one button
   behind the network consent; each names its source, licence and last fetch, a re-fetch stores only new or revised
   values, and a failed fetch is shown with its date and reason. A Your place subtab gives weather anomalies against
-  the 1991–2020 baseline (#1947, #1760). Fire detections and air quality are not included, and the tab says so.
+  the 1991–2020 baseline (#1947, #1760). Fire detections and air quality are not included, and the tab says so
+  (#2173).
 - **IPCC AR6**: the four Summaries for Policymakers can be fetched into the corpus on a click, after the site's
   robots.txt (#1759, #1804).
 - **Elections**: the calendar states, for each country at the coverage floor, where its next national election
@@ -122,12 +129,13 @@ the per-item PR numbers; the per-item lines this section is drawn from are in
 ### Help, the interface and new tools
 
 - **Help in 12 languages** (row E): the manual, the quick start, ETHICS, ARCHITECTURE, DESIGN, GOVERNANCE and
-  CONTRIBUTING, each with a visible note that the text was written by AI (#2018, `R721`).
+  CONTRIBUTING, each with a visible note that the text was written by AI (#1944, #2157, #2164, #2018, `R721`).
 - **A Simple view**: a top-bar switch to task views (Today, Read, Search, World, Numbers, More tools), details one
   click away; the full interface is unchanged when it is off (#1953, #1998).
 - **Medical papers** (Advanced): PubMed update files fetched behind the consent, a Medical papers tab in Explore,
   and backups that carry them (#2148, #2169).
-- **Dossiers** show their rails as tabs and can be exported as a signed file anyone can check offline.
+- **Dossiers** show their rails as tabs and can be exported as a signed file anyone can check offline (#2161,
+  #2139).
 - **The app can run with the browser closed**, with a terminal panel and an activity log (#1817, #1852, #1928), and
   Settings → Advanced → Updates offers only published releases (#1810, #2200).
 
