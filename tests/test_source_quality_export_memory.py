@@ -802,6 +802,6 @@ def test_the_button_reads_the_end_of_the_zip_before_saving_it(tmp_path):
         capture_output=True, text=True, timeout=120, check=False, env={**os.environ, "OO_ZIP_TAILS": json.dumps(tails)},
     )
     assert done.returncode == 0, done.stdout + done.stderr
-    assert "10 checks passed" in done.stdout
+    assert "11 checks passed" in done.stdout
     js = (root / "src" / "static" / "app-diagnostics.js").read_text(encoding="utf-8")
     assert '"oo-stopped"' in js  # the token the button looks for is the writer's

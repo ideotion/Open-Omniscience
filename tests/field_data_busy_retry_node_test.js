@@ -72,6 +72,7 @@ const api = new Function("OUT", "SAVED", "fetch", "setTimeout", "Date", "let FIE
     fn(); return 0;
   }, FakeDate);
 let FETCH = null;
+let FETCH_THROWS = {};   // url -> a function that throws: the request itself fails (a network error)
 
 const BUSY = "server busy — too many heavy analytics requests in flight";
 // The sentence the maintainer approved (2026-12-09): the Done line names what is still refused after the retries, by
@@ -94,6 +95,7 @@ async function press(exports, answers) {
   FETCH = async (url, init) => {
     const seen = calls.filter((c) => c.url === url).length;
     calls.push({url, method: init && init.method});
+    if (FETCH_THROWS[url]) FETCH_THROWS[url]();
     const list = answers[url];
     return list[Math.min(seen, list.length - 1)];
   };
@@ -228,6 +230,37 @@ async function main() {
   // any other failure is not retried
   calls = await press([A, B], {"/a": [{ok: false, status: 503, headers: {get: () => "1"}}], "/b": [ok()]});
   assert(count(calls, "/a") === 1 && waits.length === 0 && out.text === "Stopped after 0 files: HTTP 503", "503: " + out.text);
+  passed += 1;
+
+  // Row 860. A press that stops part way (an HTTP 500, a network error) still names what was refused as busy before
+  // the stop, in the same sentence as the Done line, ahead of the reason (which is data and stays last).
+  calls = await press([A, B, A], {"/a": [busy(null)], "/b": [{ok: false, status: 500, headers: {get: () => null}}]});
+  assert(count(calls, "/a") === 1, "stopped: nothing is asked after the stop: " + JSON.stringify(calls));
+  assert(saved.length === 0 && out.text === NOT_SAVED(I("a.zip")) + " Stopped after 0 files: HTTP 500", "stopped: " + out.text);
+  passed += 1;
+
+  // a refused page of the paged export, then a network error on a later export: the page keeps its "and the ones
+  // after it" words, what was saved is counted, and the exports never asked are not called busy
+  const down = () => { throw new TypeError("Failed to fetch"); };
+  FETCH_THROWS = {"/b": down};
+  calls = await press([C, A, B, A], {"/c?after=0": [page("5")], "/c?after=5": [busy(null)], "/a": [ok()], "/b": [ok()]});
+  FETCH_THROWS = {};
+  assert(saved.length === 2 && count(calls, "/a") === 1, "stopped, paged: " + JSON.stringify(saved));
+  assert(out.text === NOT_SAVED(AFTER("c-002.zip")) + " Stopped after 2 files: Failed to fetch", "stopped, paged: " + out.text);
+  assert(out.text.indexOf("b.json") === -1, "stopped, paged: only refused exports are called busy: " + out.text);
+  passed += 1;
+
+  // nothing was refused before the stop: the line is the plain one (the 503 case above), with no empty sentence
+  calls = await press([B, A], {"/b": [ok()], "/a": [{ok: false, status: 500, headers: {get: () => null}}]});
+  assert(saved.length === 1 && out.text === "Stopped after 1 files: HTTP 500", "stopped, none refused: " + out.text);
+  passed += 1;
+
+  // in Arabic the two sentences are the locale's own, in that order, and the name is still isolated
+  api.setI18n({t: (k) => AR[k], tf: arTf});
+  calls = await press([A, B], {"/a": [busy(null)], "/b": [{ok: false, status: 500, headers: {get: () => null}}]});
+  api.setI18n(undefined);
+  assert(out.text === arTf("Not saved, the app was busy: {names}.", {names: I("a.zip")}) + " "
+    + arTf("Stopped after {files} files: {why}", {files: 0, why: "HTTP 500"}), "stopped, arabic: " + JSON.stringify(out.text));
   passed += 1;
 
   console.log(`${passed} checks passed`);

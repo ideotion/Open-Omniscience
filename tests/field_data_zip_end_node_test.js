@@ -147,6 +147,14 @@ async function main() {
   assert(saved.length === 1 && out.text === "Done: 1 files. Not saved, the app was busy: \u2068source-quality.zip\u2069.", "busy, no body: " + out.text);
   passed += 1;
 
+  // Row 860: an export refused as busy, then a zip with no end record: the press stops, and the stopped line still
+  // names the refused export (it used to drop it); the broken zip is not called busy
+  const OTHER = {kind: "file", url: "/other", name: "oo-field-{press}-other.json"};
+  calls = await press([OTHER, NEXT, ZIP, NEXT], {"/other": refused, [ZIP.url]: answer(TAILS.broken), "/next": answer(Buffer.from("{}"))});
+  assert(saved.length === 1 && calls.length === 3, "busy then broken: " + JSON.stringify(calls));
+  assert(out.text === "Not saved, the app was busy: \u2068other.json\u2069. Stopped after 1 files: Incomplete", "busy then broken: " + out.text);
+  passed += 1;
+
   console.log(`${passed} checks passed`);
 }
 main().catch((e) => { console.error("FAIL: " + (e && e.stack || e)); process.exit(1); });
