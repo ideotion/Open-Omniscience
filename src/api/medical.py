@@ -3,7 +3,9 @@
 Open Omniscience - Global Intelligence Platform for Investigative Journalism
 Copyright (C) 2026 Ideotion. GPL-3.0-or-later.
 
-ONE route egresses, and it is the only one gated: ``POST /api/medical/fetch`` reads NLM's update
+TWO routes egress, and they are the only ones gated. Row 1002 (R1004) adds ``POST /api/medical/crossref``, which asks
+api.crossref.org about the DOIs of the papers medical.db keeps (``src/medical/crossref.py``), gated exactly as the fetch below.
+The first: ``POST /api/medical/fetch`` reads NLM's update
 directory and the files it names (``src/medical/fetch.py``). It refuses with a 409 that NAMES
 airplane mode (invariant #14e's corollary) and with a 400 unless the caller says ``consent: true``:
 the UI passes the ONE network consent first, and a caller that never opened the UI meets the same
@@ -94,6 +96,32 @@ _FETCH_JOB = register_job(
 )
 
 
+def _crossref_worker(ctx, *, dois: int, mode: str | None = None) -> dict:
+    from src.medical.crossref import run_check
+    from src.safety import transport_watch as tw
+
+    def _progress(done: int, total: int, detail: str) -> None:
+        ctx.set_progress(done=done, total=total, detail=detail)
+
+    # R772: bound to the transport of the consented click, as the PubMed fetch is.
+    with tw.run(tw.for_launch(mode if mode is not None else tw.mode_now())):
+        return run_check(dois, progress=_progress, stopping=lambda: ctx.stopping)
+
+
+#: A WRITER (it commits answers to ``medical.db``) and CANCELLABLE: the worker reads ``ctx.stopping`` before each request, and
+#: every answer already read is kept.
+_CROSSREF_JOB = register_job(
+    BackgroundJob(
+        "medical-crossref", "Asking Crossref about retractions", _crossref_worker, is_writer=True, cancellable=True
+    )
+)
+
+
+class _CrossrefBody(BaseModel):
+    consent: bool = False
+    dois: int | None = None
+
+
 class _FetchBody(BaseModel):
     consent: bool = False
     files: int | None = None
@@ -102,15 +130,18 @@ class _FetchBody(BaseModel):
 @router.get("/status")
 def medical_status() -> dict:
     """What the lane holds and how many cited papers it found. Local only: no request leaves the machine."""
+    from src.medical import crossref as C
     from src.medical import store as M
     from src.medical.fetch import DEFAULT_FILES, DISCLOSURE, GAP, MAX_FILES, PUBMED_HOST
     from src.versioned import store
 
+    retraction: dict = {"with_doi": 0, "no_doi_records": 0, "checked": 0, "not_checked": 0, "by_outcome": {}, "newest_check": None}
     if store.lane_path(M.LANE).exists():
         store.create_lane(M.LANE)  # idempotent: a table a newer version added exists before it is read
         with store.lane_session(M.LANE) as s:
             out = M.summary(s)
             cov = M.coverage(s)
+            retraction = M.retraction_summary(s)
     else:
         # Nothing fetched yet: say so with zeros rather than create a file on a read.
         out = {"papers": 0, "by_class": {"journal": 0, "preprint": 0, "retracted": 0}, "withdrawn": 0,
@@ -125,6 +156,10 @@ def medical_status() -> dict:
         "default_files": DEFAULT_FILES,
         "max_files": MAX_FILES,
         "method": "Read from this install's medical.db; nothing is requested from the network.",
+        # Row 1002 (R1004): what Crossref was asked and said, counts only; the consent words travel with the status so the panel
+        # shows them before any click, and the host is named for the hover.
+        "crossref": {**retraction, "host": C.CROSSREF_HOST, "consent": C.CONSENT, "caveat": C.CAVEAT,
+                     "default_dois": C.DEFAULT_DOIS, "max_dois": C.MAX_DOIS},
     }
 
 
@@ -149,6 +184,35 @@ def medical_fetch(body: _FetchBody | None = None) -> dict:
     except RuntimeError:
         # Already running: the live status, not an error, so a double click is harmless.
         return {"started": False, "job": _FETCH_JOB.status()}
+
+
+@router.post("/crossref")
+def medical_crossref(body: _CrossrefBody | None = None) -> dict:
+    """Ask api.crossref.org about the kept papers' DOIs (EGRESSES; row 1002, R1004)."""
+    from src.ingest import kill_switch_active
+    from src.ingest.fetch_verdict import NETWORK_REFUSED
+    from src.medical.crossref import CROSSREF_HOST, DEFAULT_DOIS, MAX_DOIS
+
+    if kill_switch_active():
+        raise HTTPException(status_code=409, detail=NETWORK_REFUSED)
+    if body is None or not body.consent:
+        raise HTTPException(
+            status_code=400,
+            detail=f"consent required: this sends the DOIs of the papers kept here to {CROSSREF_HOST}",
+        )
+    dois = DEFAULT_DOIS if body.dois is None else max(1, min(int(body.dois), MAX_DOIS))
+    try:
+        from src.safety.transport_watch import mode_now
+
+        return {"started": True, "job": _CROSSREF_JOB.start(dois=dois, mode=mode_now())}
+    except RuntimeError:
+        return {"started": False, "job": _CROSSREF_JOB.status()}
+
+
+@router.get("/crossref/status")
+def medical_crossref_status() -> dict:
+    """Live status of the Crossref retraction check (state, progress, result, error)."""
+    return _CROSSREF_JOB.status()
 
 
 @router.get("/fetch/status")
@@ -249,6 +313,7 @@ def medical_corpus_papers(
         "method": (
             "The outbound links of the analysed articles are read for PubMed, PMC and DOI addresses, and each id "
             "is looked up in this install's medical.db. Nothing is requested from the network. A paper is shown "
-            "with the provenance class its PubMed record states; peer review is the journal's claim, not checked here."
+            "with the provenance class its PubMed record states; peer review is the journal's claim, not checked here. "
+            "Beside it, what Crossref listed for its DOI and when, if it was ever asked; a paper never asked is not checked."
         ),
     }

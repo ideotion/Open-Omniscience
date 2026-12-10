@@ -1,0 +1,7 @@
+{"status": "ok", "message-type": "work", "message-version": "1.0.0", "message": {
+  "DOI": "10.9999/jir.2024.001", "type": "journal-article", "title": ["An invented paper"],
+  "updated-by": [
+    {"updated": {"date-parts": [[2025, 3, 5]], "date-time": "2025-03-05T00:00:00Z", "timestamp": 1741132800000},
+     "DOI": "10.9999/jir.notice.7", "type": "retraction", "source": "retraction-watch", "record-id": "55501", "label": "Retraction"},
+    {"updated": {"date-parts": [[2024, 11]]}, "DOI": "10.9999/JIR.Corr.2", "type": "correction", "source": "publisher", "label": "Correction"}
+  ]}}

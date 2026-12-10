@@ -183,11 +183,11 @@ def test_with_online_the_artifact_and_the_gate_row_are_written(monkeypatch, tmp_
     monkeypatch.setattr(U, "_transport", lambda: "direct")
     monkeypatch.setattr(U, "_session", lambda: _site())
     assert U.main(["--online", "--out", str(tmp_path / "r.json"), "--out-md", str(tmp_path / "r.md")]) == 0
-    assert json.loads((tmp_path / "r.json").read_text())["verdicts"]["padx"] == "keyless"
-    assert "row 1001" in (tmp_path / "r.md").read_text()
+    assert json.loads((tmp_path / "r.json").read_text(encoding="utf-8"))["verdicts"]["padx"] == "keyless"
+    assert "row 1001" in (tmp_path / "r.md").read_text(encoding="utf-8")
 
 
 def test_the_script_imports_no_socket_library_of_its_own():
-    text = (ROOT / "scripts" / "uspto_precondition_check.py").read_text()
+    text = (ROOT / "scripts" / "uspto_precondition_check.py").read_text(encoding="utf-8")
     for mod in ("import requests", "import httpx", "import urllib.request", "import socket", "from requests"):
         assert mod not in text
