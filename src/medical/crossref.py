@@ -73,6 +73,7 @@ _DATE_PARTS_OK = re.compile(r"[0-9]{4}(-[0-9]{2}(-[0-9]{2})?)?")
 CONSENT = (
     "Asks api.crossref.org whether the papers kept here were retracted or corrected (Crossref's notices, Retraction Watch's "
     "included). The DOIs of those papers leave your computer, one request each: they show which papers your articles cite. "
+    "Crossref also sees this computer's internet address and the time of each request. "
     "No key, no name and no contact detail is sent."
 )
 CAVEAT = (

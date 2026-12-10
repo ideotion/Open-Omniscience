@@ -81,7 +81,7 @@
     const dois = Math.max(1, Math.min(1000, parseInt(doisInp && doisInp.value, 10) || 200));
     // The ONE consent (invariant #14), naming what leaves: the DOIs (R1004).
     if (typeof ensureOnline !== "function"
-        || !await ensureOnline(_t("Send the DOIs of the papers kept here to api.crossref.org, to ask whether they were retracted (the DOIs show which papers your articles cite)"))) return;
+        || !await ensureOnline(_t("Send the DOIs of the papers kept here to api.crossref.org, to ask whether they were retracted (the DOIs show which papers your articles cite; Crossref also sees this computer's internet address and the time of each request)"))) return;
     if (statusEl) ooLive(statusEl, () => _t("Asking Crossref in the background…"));
     try {
       const started = await api("/api/medical/crossref",
