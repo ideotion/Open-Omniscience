@@ -126,10 +126,15 @@ def test_a_keyed_read_is_evidence_and_a_plaintext_open_forgets_it(tmp_path):
     _encrypted_db(db)
     ident = _ident(db)
     assert not connect_module.opened_with_key(ident), "creating a store is not a keyed read of it"
-    connect(db, key=_PW).close()
-    assert connect_module.opened_with_key(ident)
-    connect_module._note_open(db, keyed=False)  # what a plaintext open of the same identity does
-    assert not connect_module.opened_with_key(ident)
+    # Held open while asked, as the app's own pool holds the library: on Windows the evidence is a handle still open on the file
+    # (row 594), and once the last one closes the answer is False there (tests/test_opened_with_key_windows_row594.py).
+    con = connect(db, key=_PW)
+    try:
+        assert connect_module.opened_with_key(ident)
+        connect_module._note_open(db, keyed=False)  # what a plaintext open of the same identity does
+        assert not connect_module.opened_with_key(ident)
+    finally:
+        con.close()
 
 
 def test_a_plaintext_open_never_records_evidence(tmp_path):
@@ -352,11 +357,18 @@ def test_in_process_evidence_keeps_the_encrypted_path_and_destroys_the_record(tm
     data = _data(tmp_path)
     main = tmp_path / "internal" / crypto_erase._MAIN_DB  # outside the data folder: the erase removes the record itself
     _encrypted_db(main)
-    connect(main, key=_PW).close()
+    held = connect(main, key=_PW)
+    if os.name != "nt":
+        held.close()  # POSIX: the header read's own descriptor stays parked on the file (R789), which is the evidence
+    # Windows (row 594): the evidence is a handle still open on the file when the erase asks, as the app's pool holds the library
+    # until the erase closes it; with every handle closed the answer there is "could not be determined"
     _record(main.parent, _ident(main))
     real_resolve = crypto_erase._resolve
     monkeypatch.setattr(crypto_erase, "_resolve", lambda d: {**real_resolve(d), "main_db": main})
-    report = crypto_erase.quick_crypto_erase(confirm=True, data_dir=data)
+    try:
+        report = crypto_erase.quick_crypto_erase(confirm=True, data_dir=data)
+    finally:
+        held.close()
     assert report["corpus_encryption"] == "encrypted" and report["encrypted_corpus"] is True
     assert not (main.parent / at_rest_state.RECORD_NAME).exists()
 

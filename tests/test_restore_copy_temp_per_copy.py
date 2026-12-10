@@ -523,6 +523,7 @@ def test_leftover_temporary_files_beside_the_copies_are_counted_and_kept(tmp_pat
     assert old.exists() and fixed.exists() and (live / "link.oopart").is_symlink()
 
 
+@pytest.mark.skipif(os.name == "nt", reason="the hard-link placement is the POSIX path: Windows renames, leaving no temp name")
 def test_a_temporary_name_that_cannot_be_removed_after_placing_is_counted(tmp_path, monkeypatch):
     backup = _backup_with_one_dump(tmp_path, b"d" * 100)
     live = tmp_path / "live" / "wiki_dumps"
@@ -780,3 +781,48 @@ def test_a_folder_that_holds_something_is_never_removed_after_a_name_error(tmp_p
     monkeypatch.setattr(fb, "_temp_for", too_long)
     restore_folder_backup(backup, targets={"wiki_dumps": live})
     assert (live / "someone-else.txt").is_file()
+
+
+# --------------------------------------------------------------------------- #
+# Row 776: on Windows ``os.open`` reports only the C runtime's errno, so a temp name or path that system cannot hold was a
+# failure of the whole restore (the nightly Windows run: [Errno 22] on a 300-character temp name)
+# --------------------------------------------------------------------------- #
+
+
+@pytest.mark.parametrize("num", [errno.EINVAL, errno.ENOENT])
+def test_a_runtime_errno_with_no_windows_code_is_a_name_error_on_windows(tmp_path, monkeypatch, num):
+    monkeypatch.setattr(fb, "_crt_errno_only", lambda: True)
+    assert fb._is_name_error(num, None, tmp_path) is True
+    monkeypatch.setattr(fb, "_drive_present", lambda root: False)
+    assert fb._is_name_error(num, None, tmp_path) is False  # a destination whose drive is gone stops the restore, as code 3 does
+
+
+@pytest.mark.parametrize("num", [errno.EINVAL, errno.ENOENT])
+def test_the_same_errno_is_no_name_error_where_calls_carry_their_own_code(tmp_path, monkeypatch, num):
+    monkeypatch.setattr(fb, "_crt_errno_only", lambda: False)
+    assert fb._is_name_error(num, None, tmp_path) is False
+    monkeypatch.setattr(fb, "_crt_errno_only", lambda: True)
+    assert fb._is_name_error(num, 5, tmp_path) is False  # a Windows code was given (access denied): it alone decides
+    assert fb._is_name_error(errno.ENOSPC, None, tmp_path) is False  # a full disk is never a name
+
+
+def test_a_temp_open_refused_with_a_runtime_einval_leaves_that_member_out(tmp_path, monkeypatch):
+    """The nightly's shape on any system: the temp file's open fails as Windows' C runtime reports a name it cannot hold."""
+    backup = tmp_path / "drive"
+    src = tmp_path / "src"
+    other = "aawiki-latest-pages-articles.xml.bz2"
+    write_folder_backup(backup, [BackupItem("wiki_dumps", EN, _touch(src / "a", b"a" * 10), 10),
+                                 BackupItem("wiki_dumps", other, _touch(src / "b", b"b" * 10), 10)])
+    real_open = os.open
+
+    def crt_open(path, flags, *a, **k):
+        if os.fspath(path).endswith(".oopart") and EN in os.fspath(path):
+            raise OSError(errno.EINVAL, "Invalid argument", os.fspath(path))
+        return real_open(path, flags, *a, **k)
+
+    scope_os(monkeypatch, fb, open=crt_open)
+    monkeypatch.setattr(fb, "_crt_errno_only", lambda: True)
+    live = tmp_path / "live" / "wiki_dumps"
+    res = restore_folder_backup(backup, targets={"wiki_dumps": live})
+    assert res["restored"] == 1 and res["unread"] == [{"category": "wiki_dumps", "rel": EN, "why": fb.UNREAD_NAME}]
+    assert (live / other).is_file() and not (live / EN).exists()

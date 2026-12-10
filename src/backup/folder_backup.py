@@ -926,6 +926,17 @@ _NAME_ERRNOS = frozenset({errno.ENAMETOOLONG, errno.ENOTDIR, errno.EEXIST, errno
 #: name such as CON), ERROR_BAD_PATHNAME (161) and ERROR_FILENAME_EXCED_RANGE (206). A full disk (112) is none of them.
 _NAME_WINERRORS = frozenset({3, 123, 161, 206})
 
+#: Row 776: ``os.open`` on Windows goes through the C runtime, whose failure carries only an errno (no ``winerror``), mapped
+#: from those codes: 123 (and any code the runtime has no entry for) becomes EINVAL, 3, 161 and 206 become ENOENT; a full disk
+#: (112) becomes ENOSPC. So a temporary file whose name or path this system cannot hold failed the whole restore there instead
+#: of leaving that one member out. Read only where there is no Windows code (an ``os.open``): every other call says it exactly.
+_NAME_CRT_ERRNOS_NT = frozenset({errno.EINVAL, errno.ENOENT})
+
+
+def _crt_errno_only() -> bool:
+    """Whether this system's ``os.open`` reports a failure with only the C runtime's errno (Windows), for :func:`_is_name_error`."""
+    return os.name == "nt"
+
 
 def _drive_present(root: Path) -> bool:
     """Whether the drive (the anchor) the destination ``root`` is on is still there. Never raises."""
@@ -941,6 +952,10 @@ def _is_name_error(num: int | None, code: int | None, root: Path) -> bool:
     (path not found) is also what a destination whose drive is gone answers (pulled mid-restore), so it counts only while that
     drive is still there; a lost destination stops the restore, as a missing folder does on POSIX."""
     if code == 3:
+        return _drive_present(root)
+    if code is None and _crt_errno_only() and num in _NAME_CRT_ERRNOS_NT:
+        # row 776: an ``os.open`` failure carries no Windows code; ENOENT is code 3's (or 161's, 206's), so as code 3 it counts
+        # only while the destination's drive is there
         return _drive_present(root)
     return num in _NAME_ERRNOS or code in _NAME_WINERRORS
 
