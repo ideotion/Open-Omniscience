@@ -87,10 +87,18 @@ MAX_EXCERPT_CHARS = 400
 MAX_REPORT_BYTES = 200_000
 
 _TERMS_WORDS = ("terms", "licen", "copyright", "legal", "disclaimer", "conditions of use", "reuse", "open data", "cc0", "public domain")
+#: Words LISTED for the person reading the report (``key_words_seen``); never a verdict on their own.
 _KEY_WORDS = ("api key", "api_key", "apikey", "x-api-key", "id.me", "sign in", "sign-in", "log in", "login", "register", "unauthorized")
+#: Words that make an API's ERROR answer a gate: only the key and sign-up words, never "register" or "login", which a product
+#: description may well hold (a false "gated" declines the patents half, the costliest wrong verdict here).
+_GATE_WORDS = ("api key", "api_key", "apikey", "x-api-key", "id.me", "unauthorized")
+#: What of a page the link scan reads: a page past this is cut, so a pathological one cannot stall the run.
+MAX_SCAN_BYTES = 300_000
+MAX_URL_CHARS = 300
 _HOST = re.compile(r"[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?")
+_DAILY_NAME = re.compile(r"/ad[0-9]{8}\.(?:zip|xml)$", re.I)
 _DAILY_ZIP = re.compile(r'href="([^"]*?\bad[0-9]{8}\.zip)"', re.I)
-_HREF = re.compile(r'<a\b[^>]*\bhref="([^"]+)"[^>]*>(.*?)</a>', re.I | re.S)
+_HREF = re.compile(r'<a\b[^>]{0,2000}?\bhref="([^"]{1,2000})"[^>]{0,2000}>([^<]{0,500})', re.I)
 _TAG = re.compile(r"<[^>]+>")
 _SPACE = re.compile(r"\s+")
 
@@ -107,9 +115,44 @@ def _host_of(url: str) -> str | None:
 def _allowed(url: str) -> bool:
     try:
         parsed = urlparse(url)
+        port = parsed.port
     except ValueError:
         return False
-    return parsed.scheme == "https" and _host_of(url) in ALLOWED_HOSTS and parsed.port in (None, 443)
+    return parsed.scheme == "https" and _host_of(url) in ALLOWED_HOSTS and port in (None, 443)
+
+
+def _join(base: str, href: str) -> str | None:
+    """``urljoin`` that answers None for an address it cannot read (a malformed one costs that link, never the run)."""
+    try:
+        return urljoin(base, href)
+    except ValueError:
+        return None
+
+
+def _printable(text: str, limit: int) -> str:
+    """Printable characters only (no control or bidi character reaches the report a person reads), cut to ``limit``."""
+    return "".join(ch for ch in text if ch.isprintable())[:limit]
+
+
+def _shown(url: str) -> str:
+    """An address as the report keeps it: scheme, host and path, no query or fragment (a signed token stays out), printable, cut."""
+    try:
+        p = urlparse(url)
+        return _printable(f"{p.scheme}://{p.hostname or ''}{p.path}", MAX_URL_CHARS)
+    except ValueError:
+        return "(an address that could not be read)"
+
+
+def _gate_in_json(text: str) -> bool:
+    """Whether a JSON answer is an ERROR that names a key or a sign-up: an object with an error or message field holding a gate word."""
+    try:
+        data = json.loads(text)
+    except ValueError:
+        return False
+    if not isinstance(data, dict):
+        return False
+    said = " ".join(str(data.get(k, "")) for k in ("error", "message", "fault", "errorDetails", "detail")).lower()
+    return any(w in said for w in _GATE_WORDS)
 
 
 def first_bytes_kind(head: bytes) -> str:
@@ -131,14 +174,9 @@ def first_bytes_kind(head: bytes) -> str:
     return "other"
 
 
-def asks_for_key(text: str) -> bool:
-    low = text.lower()
-    return any(w in low for w in _KEY_WORDS)
-
-
 def _get(session: Any, url: str, *, head_only: bool = False) -> tuple[dict, bytes]:
     """One request, redirects followed by hand between ``ALLOWED_HOSTS`` only. Returns its record and the bytes read."""
-    rec: dict[str, Any] = {"url": url, "hops": [], "status": None, "content_type": None, "declared_length": None,
+    rec: dict[str, Any] = {"url": _shown(url), "hops": [], "status": None, "content_type": None, "declared_length": None,
                            "bytes_read": 0, "first_bytes": None, "asks_for_key": False, "left_for_host": None, "error": None}
     headers = {"Range": f"bytes=0-{FILE_HEAD_BYTES - 1}"} if head_only else {}
     cap = FILE_HEAD_BYTES if head_only else MAX_BODY_BYTES
@@ -150,17 +188,17 @@ def _get(session: Any, url: str, *, head_only: bool = False) -> tuple[dict, byte
             resp = session.get(target, headers=headers, timeout=30, stream=True, allow_redirects=False)
             status = int(resp.status_code)
             if 300 <= status < 400 and resp.headers.get("Location"):
-                nxt = urljoin(target, str(resp.headers.get("Location")))
+                nxt = _join(target, str(resp.headers.get("Location")))
                 resp.close()
-                rec["hops"].append({"status": status, "to_host": _host_of(nxt)})
-                if not _allowed(nxt):
+                rec["hops"].append({"status": status, "to_host": _host_of(nxt) if nxt else None})
+                if nxt is None or not _allowed(nxt):
                     rec["status"] = status
-                    rec["left_for_host"] = _host_of(nxt) or "(not a plain host name)"
+                    rec["left_for_host"] = (_host_of(nxt) if nxt else None) or "(not a plain host name)"
                     return rec, b""
                 target = nxt
                 continue
             rec["status"] = status
-            rec["content_type"] = (str(resp.headers.get("Content-Type") or "")[:100]) or None
+            rec["content_type"] = _printable(str(resp.headers.get("Content-Type") or ""), 100) or None
             declared = str(resp.headers.get("Content-Length") or "").strip()
             rec["declared_length"] = int(declared) if declared.isascii() and declared.isdigit() else None
             chunks: list[bytes] = []
@@ -173,11 +211,13 @@ def _get(session: Any, url: str, *, head_only: bool = False) -> tuple[dict, byte
             resp.close()
             body = b"".join(chunks)[:cap]
             rec["bytes_read"] = len(body)
+            # The body was cut at the cap: any hash of it is of the part read, and the report says so beside it.
+            rec["truncated"] = n >= cap
             rec["first_bytes"] = first_bytes_kind(body)
             text = body[:200_000].decode("utf-8", "replace") if rec["first_bytes"] in ("html", "json", "other", "empty") else ""
             # A 401/403, or an API answer that names a key, is the gate. A web page's "Sign in" link is a word on a page: it is
             # listed for the person reading the report, never counted as a gate.
-            rec["asks_for_key"] = status in (401, 403) or (rec["first_bytes"] == "json" and asks_for_key(text))
+            rec["asks_for_key"] = status in (401, 403) or (rec["first_bytes"] == "json" and status >= 400 and _gate_in_json(text))
             rec["key_words_seen"] = sorted({w for w in _KEY_WORDS if w in text.lower()})
             return rec, body
         rec["error"] = "too many redirects"
@@ -206,13 +246,14 @@ def _file_from_api(body: bytes) -> str | None:
                 walk(v)
 
     walk(data)
-    ok = [u for u in found if _allowed(u)]
+    # A DAILY file only (``ad`` + a date), as the listing's pattern: an annual backfile must not be called a daily file.
+    ok = [u for u in found if _allowed(u) and _DAILY_NAME.search(u.split("?", 1)[0])]
     return sorted(ok)[-1] if ok else None
 
 
 def _file_from_listing(base: str, body: bytes) -> str | None:
-    names = [urljoin(base, n) for n in _DAILY_ZIP.findall(body.decode("utf-8", "replace"))]
-    ok = sorted(u for u in names if _allowed(u))
+    names = [_join(base, n) for n in _DAILY_ZIP.findall(body[:MAX_SCAN_BYTES * 10].decode("utf-8", "replace"))]
+    ok = sorted(u for u in names if u is not None and _allowed(u))
     return ok[-1] if ok else None
 
 
@@ -223,9 +264,12 @@ def _text(html: bytes) -> str:
 def terms_links(base: str, html: bytes) -> list[str]:
     """Same-site links whose address or text names terms, licence, copyright, legal or disclaimer, in page order."""
     out: list[str] = []
-    for href, label in _HREF.findall(html.decode("utf-8", "replace")):
-        url = urljoin(base, href.strip()).split("#", 1)[0]
-        hay = (href + " " + _TAG.sub(" ", label)).lower()
+    for href, label in _HREF.findall(html[:MAX_SCAN_BYTES].decode("utf-8", "replace")):
+        joined = _join(base, href.strip())
+        if joined is None:
+            continue
+        url = joined.split("#", 1)[0]
+        hay = (href + " " + label).lower()
         if _allowed(url) and _host_of(url) == _host_of(base) and any(w in hay for w in _TERMS_WORDS) and url not in out:
             out.append(url)
     return out[:MAX_TERMS_PAGES]
@@ -234,9 +278,9 @@ def terms_links(base: str, html: bytes) -> list[str]:
 def excerpts(html: bytes) -> list[str]:
     """The sentences of a page that name a terms word, each cut short: for a person to read, never judged here."""
     out: list[str] = []
-    for sentence in re.split(r"(?<=[.!?])\s+", _text(html)):
+    for sentence in re.split(r"(?<=[.!?])\s+", _text(html[:MAX_SCAN_BYTES])):
         if any(w in sentence.lower() for w in _TERMS_WORDS):
-            out.append(sentence[:MAX_EXCERPT_CHARS])
+            out.append(_printable(sentence, MAX_EXCERPT_CHARS))
             if len(out) >= MAX_EXCERPTS:
                 break
     return out
@@ -293,6 +337,7 @@ def run(session: Any, now: Callable[[], datetime] = lambda: datetime.now(UTC)) -
             "cpc_terms": "fetched, a person reads it" if fetched else "not fetched",
         },
         "rule": "V1-2: a key-gated source is out, at all; a 'gated' verdict is recorded as the patents half DECLINED, never worked around.",
+        "excerpts_are": "untrusted page text, cut and filtered to printable characters; a hash of a page marked truncated is of the part read",
     }
 
 

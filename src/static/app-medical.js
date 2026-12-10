@@ -64,7 +64,7 @@
     if (!c.with_doi) {
       crLines.push(_t("No kept paper has a DOI to ask Crossref about."));
     } else {
-      crLines.push(_tf("Crossref: {checked} of {with_doi} kept papers with a DOI checked ({retracted} with a retraction listed, {notice} with another notice, {none} with none listed, {missing} not in Crossref); {unchecked} not checked yet.",
+      crLines.push(_tf("Crossref: {checked} of {with_doi} kept papers with a DOI checked ({retracted} with a retraction listed, {notice} with another notice, {none} with none listed); {unchecked} not checked yet, {missing} of them because Crossref does not know the DOI.",
         {checked: c.checked || 0, with_doi: c.with_doi, retracted: oc.retracted || 0, notice: oc.notice || 0,
          none: oc.none_listed || 0, missing: oc.not_in_crossref || 0, unchecked: c.not_checked || 0}));
     }
@@ -80,8 +80,9 @@
         const doisInp = document.getElementById("medical-dois");
     const dois = Math.max(1, Math.min(1000, parseInt(doisInp && doisInp.value, 10) || 200));
     // The ONE consent (invariant #14), naming what leaves: the DOIs (R1004).
-    if (typeof ensureOnline !== "function"
-        || !await ensureOnline(_t("Send the DOIs of the papers kept here to api.crossref.org, to ask whether they were retracted (the DOIs show which papers your articles cite; Crossref also sees this computer's internet address and the time of each request)"))) return;
+    // Already online, the same words are asked as a plain confirmation (R683's pattern): the DOIs say what the corpus cites.
+    const crAsk = _t("Send the DOIs of the papers kept here to api.crossref.org, to ask whether they were retracted (the DOIs show which papers your articles cite; Crossref also sees this computer's internet address and the time of each request)");
+    if (typeof ensureOnline !== "function" || !await ensureOnline(crAsk, {confirmIfOnline: crAsk})) return;
     if (statusEl) ooLive(statusEl, () => _t("Asking Crossref in the background…"));
     try {
       const started = await api("/api/medical/crossref",
@@ -116,7 +117,14 @@
        missing: ro.not_in_crossref || 0, failed: ro.failed || 0});
     if (r.unsendable) msg += " " + _tf("{n} DOIs cannot be sent as a plain address and were not asked.", {n: r.unsendable});
     if (r.failed) {
-      msg += " " + (r.failed.error === "airplane_mode" ? _t("Stopped: airplane mode is on.") : _t(r.failed.reason || ""));
+      const why = {
+        airplane_mode: _t("Stopped: airplane mode is on."),
+        rate_limited: _t("Stopped: Crossref asked to slow down. The papers not asked yet stay not checked; try again later."),
+        unreachable: _t("Stopped: Crossref did not answer several requests in a row. The papers not asked yet stay not checked."),
+        protected_mode_no_proxy: _t("Stopped: protected mode is on and no proxy is usable, so nothing was sent."),
+      }[r.failed.error];
+      // R768/R772's transport stops carry the server's fixed, keyed sentence.
+      msg += " " + (why || _t(r.failed.reason || ""));
     }
     if (r.stopped) msg += " " + _t("Stopped before the end, as asked.");
     return msg;

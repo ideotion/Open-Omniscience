@@ -540,6 +540,13 @@ def record_retraction_check(
             row.error = (error_class or "")[:64] or None
         session.flush()
         return
+    if outcome == "not_in_crossref" and row is not None and row.outcome in ("retracted", "notice", "none_listed"):
+        # Crossref knew this DOI before: a later "not found" is more likely a fault than a withdrawn record, and must not
+        # wipe a dated answer (a known retraction least of all). Stamped as an attempt that did not answer.
+        row.last_failed_at = checked_at
+        row.error = "not found after an earlier answer"
+        session.flush()
+        return
     payload = json.dumps(notices, ensure_ascii=False, sort_keys=True)
     if row is None:
         session.add(MedicalRetractionCheck(doi=doi, outcome=outcome, checked_at=checked_at, notices_json=payload))
@@ -585,11 +592,14 @@ def retraction_summary(session: Session) -> dict:
     no_doi = int(
         session.execute(select(func.count()).select_from(MedicalPaper).where(MedicalPaper.doi.is_(None))).scalar() or 0
     )
+    # "Checked" is an answer that could list a retraction: a DOI Crossref does not know was not checked THERE (the paper row
+    # says so), so it counts with the not checked, and the panel names how many of those it is.
+    checked = sum(by_outcome.get(k, 0) for k in ("retracted", "notice", "none_listed"))
     return {
         "with_doi": len(with_doi),
         "no_doi_records": no_doi,
-        "checked": asked - by_outcome.get("failed", 0),
-        "not_checked": len(with_doi) - asked + by_outcome.get("failed", 0),
+        "checked": checked,
+        "not_checked": len(with_doi) - checked,
         "by_outcome": by_outcome,
         "newest_check": newest.isoformat() if newest else None,
     }

@@ -36,6 +36,14 @@ PUBMED = FIX / "pubmed_update_sample.xml"
 RETRACTED = (FIX / "crossref_work_retracted.json").read_bytes()
 NOTICE = (FIX / "crossref_work_correction.json").read_bytes()
 NONE = (FIX / "crossref_work_none.json").read_bytes()
+NOT_FOUND = b"Resource not found."
+
+
+def _none_for(doi: str) -> bytes:
+    """The no-notice fixture, about ``doi``: an answer only counts for the DOI it names."""
+    data = json.loads(NONE)
+    data["message"]["DOI"] = doi
+    return json.dumps(data).encode()
 DOI_A = "10.9999/jir.2024.001"  # PMID 90000001 in the PubMed fixture
 DOI_B = "10.9999/preprint.3"  # PMID 90000003
 
@@ -102,7 +110,7 @@ class _Session:
 
     def get(self, url: str, **kw):
         self.asked.append((url, kw))
-        a = self.answers.get(url, (404, b""))
+        a = self.answers.get(url, (404, NOT_FOUND))
         if isinstance(a, Exception):
             raise a
         return _Resp(url, a[1], a[0])
@@ -120,7 +128,7 @@ def _checks() -> dict[str, MedicalRetractionCheck]:
 
 
 def test_a_retraction_watch_entry_reads_retracted_with_its_source_date_and_record():
-    outcome, notices = C.read_answer(200, RETRACTED)
+    outcome, notices = C.read_answer(200, RETRACTED, DOI_A)
     assert outcome == "retracted"
     first = notices[0]
     assert first == {"type": "retraction", "source": "retraction-watch", "date": "2025-03-05", "record_id": "55501",
@@ -129,32 +137,58 @@ def test_a_retraction_watch_entry_reads_retracted_with_its_source_date_and_recor
 
 
 def test_a_notice_that_is_not_a_retraction_reads_notice_never_retracted():
-    outcome, notices = C.read_answer(200, NOTICE)
+    outcome, notices = C.read_answer(200, NOTICE, DOI_B)
     assert outcome == "notice" and notices[0]["type"] == "expression_of_concern"
 
 
 def test_an_answer_with_no_notice_is_none_listed_and_only_from_a_real_answer():
-    assert C.read_answer(200, NONE) == ("none_listed", [])
-    # Nothing that is not a readable answer may become "none listed": that would read as cleared.
-    for status, body in ((500, NONE), (429, b""), (200, b"not json"), (200, b'{"message": []}'), (200, b"\xff\xfe")):
-        assert C.read_answer(status, body)[0] == "failed", (status, body)
+    assert C.read_answer(200, NONE, "10.9999/clean.1") == ("none_listed", [])
+    # Nothing that is not a readable answer ABOUT THIS DOI may become "none listed": that would read as cleared.
+    bad = [
+        (500, NONE), (429, b""), (200, b"not json"), (200, b'{"message": []}'), (200, b"\xff\xfe"),
+        (200, b'{"message": {}}'),
+        (200, b'{"status": "failed", "message": {"error": "x"}}'),
+        (200, b'{"status": "ok", "message-type": "work", "message": {"DOI": "10.9999/clean.1", "updated-by": "retraction"}}'),
+        (200, b'{"status": "ok", "message-type": "work", "message": {"DOI": "10.9999/clean.1", "updated-by": {"type": "retraction"}}}'),
+        (200, b'{"status": "ok", "message-type": "work", "message": {"DOI": "10.9999/clean.1", "updated-by": ["retraction", {"type": null}]}}'),
+        (200, b'{"status": "ok", "message-type": "work-list", "message": {"DOI": "10.9999/clean.1"}}'),
+        (200, NONE.replace(b"10.9999/clean.1", b"10.9999/another.work")),  # an answer about another DOI
+    ]
+    for status, body in bad:
+        assert C.read_answer(status, body, "10.9999/clean.1")[0] == "failed", (status, body)
 
 
 def test_a_doi_crossref_does_not_know_is_its_own_outcome():
-    assert C.read_answer(404, b"Resource not found.") == ("not_in_crossref", [])
+    assert C.read_answer(404, b"", DOI_A) == ("not_in_crossref", [])
 
 
-def test_entries_of_the_wrong_shape_are_dropped_not_guessed():
-    body = json.dumps({"message": {"updated-by": [
-        "retraction", {"type": ""}, {"type": True}, {"type": "Retraction", "updated": {"date-parts": [["x"]]}, "DOI": "nope"},
-    ]}}).encode()
-    outcome, notices = C.read_answer(200, body)
-    assert outcome == "retracted" and notices == [
-        {"type": "retraction", "source": None, "date": None, "record_id": None, "notice_doi": None}]
+def _work(entries) -> bytes:
+    return json.dumps({"status": "ok", "message-type": "work", "message": {"DOI": DOI_A, "updated-by": entries}}).encode()
+
+
+def test_an_entry_that_cannot_be_read_fails_the_answer_rather_than_vanish():
+    # An unreadable entry may BE the retraction: the answer is "not checked", never a list with it quietly left out.
+    for entry in ("retraction", {"type": ""}, {"type": True}, {"source": "publisher"}):
+        assert C.read_answer(200, _work([{"type": "correction"}, entry]), DOI_A)[0] == "failed", entry
+
+
+def test_odd_fields_inside_a_readable_entry_are_dropped_not_guessed():
+    for updated in ({"date-parts": [["x"]]}, {"date-parts": {"a": 1}}, "2024", None, {"date-parts": []}):
+        outcome, notices = C.read_answer(200, _work([{"type": "Retraction", "updated": updated, "DOI": "nope"}]), DOI_A)
+        assert outcome == "retracted" and notices == [
+            {"type": "retraction", "source": None, "date": None, "record_id": None, "notice_doi": None}], updated
+
+
+def test_the_notices_kept_are_capped_with_retractions_first():
+    entries = [{"type": "correction"}] * (C.MAX_NOTICES + 10) + [{"type": "retraction"}]
+    outcome, notices = C.read_answer(200, _work(entries), DOI_A)
+    assert outcome == "retracted" and len(notices) == C.MAX_NOTICES and notices[0]["type"] == "retraction"
 
 
 @pytest.mark.parametrize("doi", ["10.9999/a%2Fb", "10.9999/a?x=1", "10.9999/a#b", "10.9999/a b", "10.9999/a\\b",
-                                 "10.9999//double", "10.9999/../up", "11.9999/x", "10.99/short", ""])
+                                 "10.9999//double", "10.9999/../up", "11.9999/x", "10.99/short", "",
+                                 "10.1234/./x", "10.1234/a/.", "10.1234/.", "10.1234/..;/x", "10.1234/..;/..;/members",
+                                 "10.1234/a/", "10.1234/.;x/y"])
 def test_a_doi_that_is_not_a_plain_path_is_never_sent(doi):
     assert not C.sendable(doi)
 
@@ -205,7 +239,7 @@ def test_airplane_mode_coming_on_ends_the_run_named_and_charges_no_doi(medical, 
         return calls["n"] > 2  # the run's pre-check and the first request pass; then the switch is on
 
     monkeypatch.setattr(C, "kill_switch_active", _switch)
-    s = _Session({C.WORKS_BASE + DOI_A: (200, NONE), C.WORKS_BASE + DOI_B: (200, NONE)})
+    s = _Session({C.WORKS_BASE + DOI_A: (200, _none_for(DOI_A)), C.WORKS_BASE + DOI_B: (200, _none_for(DOI_B))})
     out = C.run_check(session=s, sleep=lambda _s: None)
     assert out["failed"] == {"error": "airplane_mode", "reason": NETWORK_REFUSED}
     assert len(s.asked) == 1 and set(_checks()) == {s.asked[0][0].removeprefix(C.WORKS_BASE)}
@@ -239,7 +273,7 @@ def test_a_failed_request_never_erases_an_earlier_answer(medical):
 
 def test_a_doi_whose_only_attempts_failed_stays_not_checked(medical):
     _keep("90000001")
-    out = C.run_check(session=_Session({C.WORKS_BASE + DOI_A: (503, b"")}), sleep=lambda _s: None)
+    out = C.run_check(session=_Session({C.WORKS_BASE + DOI_A: (500, b"")}), sleep=lambda _s: None)
     assert out["by_outcome"] == {"failed": 1}
     with store.lane_session(M.LANE) as s:
         summ = M.retraction_summary(s)
@@ -356,3 +390,52 @@ def test_the_new_strings_ship_in_all_twelve_locales():
             assert loc.get(k), (lang, k)
             for ph in ("{date}", "{checked}", "{asked}", "{kind}", "{source}", "{n}"):
                 assert (ph in k) == (ph in loc[k]), (lang, k, ph)
+
+
+def test_a_later_not_found_never_wipes_an_earlier_answer(medical):
+    _keep("90000001")
+    C.run_check(session=_Session({C.WORKS_BASE + DOI_A: (200, RETRACTED)}), sleep=lambda _s: None)
+    C.run_check(session=_Session({}), sleep=lambda _s: None)  # Crossref now says 404 "Resource not found."
+    row = _checks()[DOI_A]
+    assert row.outcome == "retracted" and row.error == "not found after an earlier answer"
+
+
+@pytest.mark.parametrize("status", [429, 503])
+def test_a_throttle_ends_the_run_named_and_charges_nobody(medical, status):
+    _keep("90000001", "90000003")
+    s = _Session({C.WORKS_BASE + DOI_A: (status, b""), C.WORKS_BASE + DOI_B: (status, b"")})
+    out = C.run_check(session=s, sleep=lambda _s: None)
+    assert out["failed"]["error"] == "rate_limited" and len(s.asked) == 1 and _checks() == {}
+
+
+def test_requests_that_get_no_answer_in_a_row_end_the_run(medical):
+    _keep("90000001", "90000003")
+    with store.lane_session(M.LANE) as sess:
+        for i in range(5):
+            sess.add(MedicalPaper(pmid=95 + i, version=1, doi=f"10.9999/more.{i}", provenance_class="journal", source_file="x"))
+        sess.commit()
+    s = _Session({C.WORKS_BASE + d: ConnectionError("down") for d in [DOI_A, DOI_B] + [f"10.9999/more.{i}" for i in range(5)]})
+    out = C.run_check(session=s, sleep=lambda _s: None)
+    assert out["failed"]["error"] == "unreachable" and len(s.asked) == C.MAX_FAILURES_IN_A_ROW
+
+
+def test_protected_mode_with_no_proxy_ends_the_run_named_and_charges_nobody(medical):
+    from src.safety.fetcher import TransportUnavailable
+
+    _keep("90000001", "90000003")
+    s = _Session({C.WORKS_BASE + DOI_A: TransportUnavailable("no proxy"), C.WORKS_BASE + DOI_B: TransportUnavailable("no proxy")})
+    out = C.run_check(session=s, sleep=lambda _s: None)
+    assert out["failed"]["error"] == "protected_mode_no_proxy" and len(s.asked) == 1 and _checks() == {}
+
+
+def test_a_doi_crossref_does_not_know_counts_with_the_not_checked(medical):
+    _keep("90000001", "90000003")
+    C.run_check(session=_Session({C.WORKS_BASE + DOI_A: (200, RETRACTED)}), sleep=lambda _s: None)  # DOI_B: 404
+    with store.lane_session(M.LANE) as sess:
+        summ = M.retraction_summary(sess)
+    assert summ["checked"] == 1 and summ["not_checked"] == 1 and summ["by_outcome"]["not_in_crossref"] == 1
+
+
+def test_an_online_click_still_asks_with_the_same_words():
+    js = (ROOT / "src" / "static" / "app-medical.js").read_text(encoding="utf-8")
+    assert "ensureOnline(crAsk, {confirmIfOnline: crAsk})" in js

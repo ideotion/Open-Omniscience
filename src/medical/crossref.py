@@ -86,16 +86,24 @@ class AnswerRefused(ValueError):
     """An answer this check will not read: past its byte cap. Names a size, never a URL."""
 
 
+#: A path segment made of dots (``.``, ``..``, ``..;x``): a client or a server may resolve it, so the path asked would not be
+#: this DOI's and Crossref's answer about ANOTHER work would be filed under it (review of #2670).
+_DOT_SEGMENT = re.compile(r"\.+(;.*)?")
+
+
 def sendable(doi: str) -> bool:
-    """Whether a normalised DOI can be asked for as a plain path. One that cannot is skipped and counted."""
-    return bool(_SENDABLE.fullmatch(doi or "")) and "//" not in doi and "/../" not in doi and not doi.endswith("/..")
+    """Whether a normalised DOI can be asked for as a plain path, exactly as written. One that cannot is skipped and counted."""
+    if not _SENDABLE.fullmatch(doi or "") or doi.endswith("/") or "//" in doi:
+        return False
+    return not any(_DOT_SEGMENT.fullmatch(seg) for seg in doi.split("/"))
 
 
 def _date(entry: dict) -> str | None:
-    parts = ((entry.get("updated") or {}).get("date-parts") or [[None]])[0]
+    """The notice's date, or None for any shape this does not expect: a date it cannot read never costs the answer."""
     try:
+        parts = entry["updated"]["date-parts"][0]
         nums = [int(p) for p in parts if p is not None][:3]
-    except (TypeError, ValueError):
+    except (KeyError, IndexError, TypeError, ValueError, AttributeError):
         return None
     if not nums:
         return None
@@ -110,38 +118,53 @@ def _clean(value: Any, limit: int) -> str | None:
     return text[:limit] if text and all(c.isprintable() for c in text) else None
 
 
-def read_answer(status: int, body: bytes) -> tuple[str, list[dict]]:
-    """The outcome and the notices of one answer. Pure: the whole rule of what counts as retracted is here, fixture-tested."""
+#: Notices kept per answer. Every entry decides the outcome; only this many are stored (retractions first).
+MAX_NOTICES = 50
+
+
+def read_answer(status: int, body: bytes, doi: str) -> tuple[str, list[dict]]:
+    """The outcome and the notices of one answer about ``doi``. Pure: the whole rule of what counts as retracted is here.
+
+    Only a well-formed answer ABOUT THIS DOI can say ``none_listed``: a body that is not Crossref's work record, names another
+    DOI, carries ``updated-by`` in a shape not expected, or holds an entry that cannot be read, is ``failed`` -- "not
+    checked" -- never "none listed", which would read as cleared (review of #2670). A 404 is ``not_in_crossref``, which also
+    reads "not checked there" on every surface; its body is not read (the bounded read leaves an error body unread), so a
+    404 from something else in the path cannot be told apart, and the store never lets a 404 replace an earlier answer.
+    """
     if status == 404:
         return "not_in_crossref", []
     if status != 200:
         return "failed", []
     try:
-        message = json.loads(body.decode("utf-8")).get("message")
-    except (ValueError, AttributeError, UnicodeDecodeError):
+        data = json.loads(body.decode("utf-8"))
+    except (ValueError, UnicodeDecodeError):
         return "failed", []
-    if not isinstance(message, dict):
+    if not isinstance(data, dict) or data.get("status") != "ok" or data.get("message-type") != "work":
         return "failed", []
-    entries = message.get("updated-by")
+    message = data.get("message")
+    if not isinstance(message, dict) or not isinstance(message.get("DOI"), str) or message["DOI"].strip().lower() != doi:
+        return "failed", []
+    entries = message.get("updated-by", [])
+    if not isinstance(entries, list):
+        return "failed", []
     notices: list[dict] = []
-    for e in entries if isinstance(entries, list) else []:
-        if not isinstance(e, dict):
-            continue
-        kind = (_clean(e.get("type"), 40) or "").lower().replace("-", "_").replace(" ", "_")
+    for e in entries:
+        kind = (_clean(e.get("type"), 40) or "").lower().replace("-", "_").replace(" ", "_") if isinstance(e, dict) else ""
         if not kind:
-            continue
-        doi = (_clean(e.get("DOI"), 300) or "").lower() or None
+            return "failed", []  # an entry that cannot be read may be the retraction: never let it vanish into "none listed"
+        notice_doi = (_clean(e.get("DOI"), 300) or "").lower() or None
         notices.append({
             "type": kind,
             "source": (_clean(e.get("source"), 40) or "").lower() or None,
             "date": _date(e),
             "record_id": _clean(e.get("record-id"), 40),
-            "notice_doi": doi if doi and doi.startswith("10.") else None,
+            "notice_doi": notice_doi if notice_doi and notice_doi.startswith("10.") else None,
         })
+    notices.sort(key=lambda n: n["type"] not in RETRACTION_TYPES)  # stable: retractions first, else Crossref's order
     if any(n["type"] in RETRACTION_TYPES for n in notices):
-        return "retracted", notices
+        return "retracted", notices[:MAX_NOTICES]
     if notices:
-        return "notice", notices
+        return "notice", notices[:MAX_NOTICES]
     return "none_listed", []
 
 
@@ -163,6 +186,11 @@ def _ask(session: Any, doi: str) -> tuple[int, bytes]:
     status = int(resp.status_code)
     return status, (bytes(resp.content) if status == 200 else b"")
 
+
+#: Statuses that mean "slow down": the run ends, named, and the DOIs not yet asked are not charged.
+_THROTTLED = (429, 503)
+#: Failed requests in a row (no answer at all) that end the run: Crossref or the network is down, and each would wait a timeout.
+MAX_FAILURES_IN_A_ROW = 3
 
 #: R768/R772: a run stopped by a transport change, by its reason (anything else is the settings that could not be read).
 _TRANSPORT_ERRORS = {"protected": "protected_mode", "unprotected": "protected_mode_off", "proxy": "proxy_changed"}
@@ -195,11 +223,13 @@ def run_check(
         todo, unsendable = M.retraction_todo(s, sendable)
     todo = todo[:dois]
     http = session if session is not None else _session()
+    from src.safety.fetcher import TransportUnavailable
     from src.safety.transport_watch import TransportStopped, stop_reason_of, stop_text_of
 
     by_outcome: dict[str, int] = {}
     asked = 0
     failed: dict | None = None
+    in_a_row = 0
     for i, doi in enumerate(todo, start=1):
         if stopping():
             break
@@ -209,22 +239,35 @@ def run_check(
         error_class = None
         try:
             status, body = _ask(http, doi)
-            outcome, notices = read_answer(status, body)
+            if status in _THROTTLED:
+                # Crossref asked us to slow down (or is overloaded): stop, named; this DOI and the rest are not charged.
+                failed = {"error": "rate_limited", "reason": f"Crossref answered HTTP {status}; the run stopped and the rest were not asked"}
+                break
+            outcome, notices = read_answer(status, body, doi)
             if outcome == "failed":
                 error_class = f"HTTP {status}" if status != 200 else "unreadable answer"
+            in_a_row = 0
         except TransportStopped as exc:
             failed = {"error": _TRANSPORT_ERRORS.get(stop_reason_of(exc), "settings_unreadable"), "reason": stop_text_of(exc)}
+            break
+        except TransportUnavailable:
+            # Protected mode with no usable proxy: nothing was sent, and nothing would be for the next DOI either.
+            failed = {"error": "protected_mode_no_proxy", "reason": "protected mode is on and no proxy is usable; nothing was sent"}
             break
         except Exception as exc:  # noqa: BLE001 - recorded on the DOI's row by class, and the run goes on
             if kill_switch_active():
                 failed = {"error": "airplane_mode", "reason": NETWORK_REFUSED}
                 break
             outcome, notices, error_class = "failed", [], type(exc).__name__
+            in_a_row += 1
         asked += 1
         by_outcome[outcome] = by_outcome.get(outcome, 0) + 1
         with store.lane_session(M.LANE) as s:
             M.record_retraction_check(s, doi, outcome, notices, error_class=error_class, checked_at=datetime.now(UTC))
             s.commit()
+        if in_a_row >= MAX_FAILURES_IN_A_ROW:
+            failed = {"error": "unreachable", "reason": f"{in_a_row} requests in a row got no answer; the run stopped and the rest were not asked"}
+            break
     return {
         "asked": asked,
         "todo": len(todo),

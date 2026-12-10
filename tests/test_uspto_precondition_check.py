@@ -191,3 +191,39 @@ def test_the_script_imports_no_socket_library_of_its_own():
     text = (ROOT / "scripts" / "uspto_precondition_check.py").read_text(encoding="utf-8")
     for mod in ("import requests", "import httpx", "import urllib.request", "import socket", "from requests"):
         assert mod not in text
+
+
+def test_a_product_description_that_says_registered_is_not_a_gate():
+    desc = json.dumps({"productIdentifier": "PASDL", "productDescription": "Assignments recorded and registered; log in not needed"})
+    s = _site(**{U.PROBES["odp_product_api"]: _Resp(200, desc.encode()), U.PROBES["legacy_directory"]: _Resp(404)})
+    report = U.run(s, now=_now)
+    assert report["records"]["odp_product_api"]["asks_for_key"] is False
+    assert report["verdicts"]["padx"] == "inconclusive"
+
+
+def test_an_api_naming_a_daily_file_is_followed_and_a_backfile_is_not():
+    api = {"productFiles": [{"fileDownloadURI": "https://data.uspto.gov/files/pasyr/asb19800101-20241231-01.zip"},
+                            {"fileDownloadURI": "https://data.uspto.gov/files/pasdl/ad20261209.zip?sig=SECRET"}]}
+    s = _site(**{U.PROBES["odp_product_api"]: _Resp(200, json.dumps(api).encode()),
+                 "https://data.uspto.gov/files/pasdl/ad20261209.zip?sig=SECRET": _Resp(206, ZIP_HEAD)})
+    report = U.run(s, now=_now)
+    assert report["verdicts"]["padx"] == "keyless"
+    assert report["records"]["daily_file"]["url"] == "https://data.uspto.gov/files/pasdl/ad20261209.zip"
+    assert "SECRET" not in U.fit(report) and not any("asb1980" in u for u, _h in s.asked)
+
+
+def test_a_malformed_link_or_address_costs_that_link_never_the_run():
+    home = _html('<a href="https://[abc/terms">Terms</a> <a href="https://www.cooperativepatentclassification.org:abc/legal">Legal</a>'
+                 ' <a href="/legal/terms-of-use">Terms of use</a>')
+    s = _site(**{U.PROBES["cpc_home"]: _Resp(200, home)})
+    report = U.run(s, now=_now)
+    assert report["verdicts"]["cpc_terms"] == "fetched, a person reads it"
+
+
+def test_page_text_reaches_the_report_printable_only_and_a_cut_page_says_so():
+    nasty = _html("<p>Terms of use \u202e reversed \u009b text. Licence " + "x" * 50 + ".</p>")
+    s = _site(**{"https://www.cooperativepatentclassification.org/legal/terms-of-use": _Resp(200, nasty + b" " * U.MAX_BODY_BYTES)})
+    report = U.run(s, now=_now)
+    (page,) = report["cpc_terms_pages"]
+    assert page["truncated"] is True
+    assert all(ch.isprintable() for e in page["excerpts"] for ch in e)
