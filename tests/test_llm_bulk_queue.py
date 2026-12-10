@@ -727,3 +727,40 @@ def test_a_cancel_restored_at_load_is_written_back(store):
     ]}
     _restart(store).snapshot()
     assert "restored inquiry" not in str(rows) and "Klingon" not in str(rows), rows
+
+
+def test_a_kick_whose_fallback_thread_cannot_start_does_not_leave_the_queue_draining_row868(queue, monkeypatch):
+    class _Refusing:
+        """The ``threading`` module as the queue module sees it, with a ``Thread`` that cannot start."""
+
+        def __getattr__(self, name):
+            return getattr(threading, name)
+
+        def Thread(self, *args, **kwargs):  # noqa: N802 - stands for threading.Thread
+            class _T:
+                def start(self):
+                    raise RuntimeError("can't start new thread")
+
+            return _T()
+
+    starts = []
+
+    def _previous_drain_still_ending():
+        starts.append("refused")
+        raise RuntimeError("already running")
+
+    assert queue._load()
+    queue._paused = True  # hold the drain while the run is added
+    queue.enqueue({"op": "summarize", "query": "q"})
+    queue._paused = False
+    monkeypatch.setattr(lbq._JOB, "start", _previous_drain_still_ending)
+    with monkeypatch.context() as m:
+        m.setattr(lbq, "threading", _Refusing())
+        with pytest.raises(RuntimeError, match="can't start new thread"):
+            queue.kick()
+    assert starts == ["refused"] and queue._draining is False, "the queue stayed marked as draining with nothing to drain it"
+
+    monkeypatch.setattr(lbq._JOB, "start", lambda: starts.append("started"))
+    queue.kick()
+    assert starts == ["refused", "started"], "the next kick did not start the drain"
+    queue._draining = False  # the stand-in started no drain to clear it

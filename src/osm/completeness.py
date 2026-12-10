@@ -324,7 +324,12 @@ def start_count(alpha3: str, *, path: Path | None = None) -> dict:
             with _RUN_LOCK:
                 _RUNNING.discard(alpha3)
 
-    threading.Thread(target=run, name=f"osm-admin1-{alpha3}", daemon=True).start()
+    try:
+        threading.Thread(target=run, name=f"osm-admin1-{alpha3}", daemon=True).start()
+    except Exception:
+        with _RUN_LOCK:
+            _RUNNING.discard(alpha3)  # row 867: a thread that never started would leave the country "counting" for good
+        raise
     return {"started": True, "status": "counting"}
 
 

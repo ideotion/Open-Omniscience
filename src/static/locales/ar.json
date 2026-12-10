@@ -8818,6 +8818,7 @@
   "{missing} of {members} members did not report this indicator for this period ({who}). A figure over the members that happen to have reported is not the group's figure, and nothing downstream could tell the difference. Choose “{action}” to compute it anyway — the missing members travel with the result.": "الأعضاء الذين لم يبلغوا عن هذا المؤشر لهذه الفترة: {missing} من {members} ({who}). الرقم المحسوب على الأعضاء الذين صادف أنهم أبلغوا ليس رقم المجموعة، ولا شيء لاحقًا يمكنه تمييز الفرق. اختر «{action}» لحسابه على أي حال — يرافق الأعضاء الناقصون النتيجة.",
   "{m} min {s} s": "[zero]{m} دقيقة {s} ثانية[one]{m} دقيقة {s} ثانية[two]{m} دقيقتان {s} ثانية[few]{m} دقائق {s} ثانية[many]{m} دقيقة {s} ثانية[other]{m} دقيقة {s} ثانية",
   "{m}m {s}s": "{m} د {s} ث",
+  "{name} and the ones after it": "{name} وما بعده",
   "{name}: {k} of {n} articles read": "[zero]{name}: قُرئ {k} من {n} مقال[one]{name}: قُرئ {k} من {n} مقال[two]{name}: قُرئ {k} من {n} مقالين[few]{name}: قُرئ {k} من {n} مقالات[many]{name}: قُرئ {k} من {n} مقالًا[other]{name}: قُرئ {k} من {n} مقال",
   "{n} Articles": "[zero]{n} مقال[one]{n} مقال[two]{n} مقالان[few]{n} مقالات[many]{n} مقالاً[other]{n} مقال",
   "{n} B": "{n} بايت",

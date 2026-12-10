@@ -8818,6 +8818,7 @@
   "{missing} of {members} members did not report this indicator for this period ({who}). A figure over the members that happen to have reported is not the group's figure, and nothing downstream could tell the difference. Choose “{action}” to compute it anyway — the missing members travel with the result.": "Участники, не сообщившие этот показатель за этот период: {missing} из {members} ({who}). Значение по участникам, которые случайно отчитались, — не значение группы, и ничто дальше по цепочке не смогло бы заметить разницу. Выберите «{action}», чтобы всё же рассчитать его — отсутствующие участники передаются вместе с результатом.",
   "{m} min {s} s": "{m} мин {s} с",
   "{m}m {s}s": "{m} мин {s} с",
+  "{name} and the ones after it": "{name} и последующие",
   "{name}: {k} of {n} articles read": "[one]{name}: прочитано {k} из {n} статьи[few]{name}: прочитано {k} из {n} статей[many]{name}: прочитано {k} из {n} статей[other]{name}: прочитано {k} из {n} статьи",
   "{n} Articles": "[one]{n} статья[few]{n} статьи[many]{n} статей[other]{n} статьи",
   "{n} B": "{n} Б",
