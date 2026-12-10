@@ -2758,6 +2758,7 @@
   "Importing": "جارٍ الاستيراد",
   "Importing feed… (downloads a CSV, may take a moment)": "جارٍ استيراد الخلاصة… (يُنزِّل ملف CSV، قد يستغرق لحظة)",
   "Importing index feeds (official end-of-day CSVs; may take a moment)…": "جارٍ استيراد موجزات المؤشرات (ملفات CSV رسمية لنهاية اليوم؛ قد يستغرق لحظة)…",
+  "Importing it again is safe: what is already here is skipped, and nothing is overwritten.": "استيراده مرة أخرى آمن: ما هو موجود هنا بالفعل يُتخطّى، ولا يُستبدل أي شيء.",
   "Importing market data (official price feeds)…": "جارٍ استيراد بيانات السوق (مصادر الأسعار الرسمية)…",
   "Importing newsletters from {folder}": "جارٍ استيراد النشرات البريدية من {folder}",
   "Importing newsletters…": "جارٍ استيراد النشرات الإخبارية…",

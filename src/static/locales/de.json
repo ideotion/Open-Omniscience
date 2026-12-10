@@ -2758,6 +2758,7 @@
   "Importing": "Importieren",
   "Importing feed… (downloads a CSV, may take a moment)": "Feed wird importiert… (lädt eine CSV herunter, kann einen Moment dauern)",
   "Importing index feeds (official end-of-day CSVs; may take a moment)…": "Index-Feeds werden importiert (offizielle Tagesschluss-CSVs; kann einen Moment dauern)…",
+  "Importing it again is safe: what is already here is skipped, and nothing is overwritten.": "Ein erneuter Import ist sicher: Was bereits hier ist, wird übersprungen, und nichts wird überschrieben.",
   "Importing market data (official price feeds)…": "Marktdaten werden importiert (offizielle Preis-Feeds)…",
   "Importing newsletters from {folder}": "Newsletter werden aus {folder} importiert",
   "Importing newsletters…": "Newsletter werden importiert…",

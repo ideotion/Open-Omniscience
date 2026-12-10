@@ -75,6 +75,8 @@ const src = [
   extract("function ooLabelText("),
   // Row 832: the sentence an item a restart left undecided reads instead of "nothing imported".
   extract("function _uxImLandingUnknownLine("),
+  // Row 859: the advice an interrupted newsletters or large-data item reads under its state.
+  extract("function _uxImAgainSafeLine("),
   extract("function _uxPerItemView("),
   extract("function _uxCorpusDeltaView("),
   extract("function _uxStageLabel("),
@@ -101,7 +103,7 @@ const src = [
   // Collaborators the renderer calls that are not what is under test.
   "function esc(s){return String(s==null?'':s).replace(/[&<>\"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','\"':'&quot;',\"'\":'&#39;'}[c]));}",
   "function _v2PlanTable(p){return '<table data-plan></table>';}",
-  "return { _renderImportSummary, _uxPerItemView, _uxFmtDur, _uxOutcome, _uxPlanExtras, _uxCorpusDeltaView, _uxImLandingUnknownLine };",
+  "return { _renderImportSummary, _uxPerItemView, _uxFmtDur, _uxOutcome, _uxPlanExtras, _uxCorpusDeltaView, _uxImLandingUnknownLine, _uxImAgainSafeLine };",
 ].join("\n");
 
 const mod = new Function("window", src)({});   // no OOI18N: t()/tf() take their fallbacks
@@ -515,6 +517,44 @@ for (const kind of ["newsletters", "blobs"]) {
 test("row 844: a held corpus backup killed mid-merge keeps 'nothing imported' (it never swaps)", () => {
   const html = render([{ ...interruptedRow("held"), kind: "corpus" }, ok("other", 10, 0)], run832);
   assert(html.includes("nothing imported"), "a merge that cannot have reached the corpus is unchanged: " + html);
+});
+
+// --------------------------------------------------------------------------- //
+// Row 859: "Interrupted" alone gave no advice. A newsletters import or a large-data copy can be imported again: what is
+// already stored is skipped and nothing is replaced, and its row says so, under the state. Not the row-832 sentence
+// (an unknown save, "in your corpus"); no other state or kind reads it.
+const AGAIN_859 = "Importing it again is safe: what is already here is skipped, and nothing is overwritten.";
+
+for (const kind of ["newsletters", "blobs"]) {
+  test(`row 859: an interrupted ${kind} item says importing it again is safe`, () => {
+    for (const html of [render([killed844("killed-part-way", kind), ok("other", 10, 0)], run832),
+                        render([killed844("only-one", kind)], { state: "interrupted", elapsed_s: 9, items_done: 0, items_total: 1 })]) {
+      assert(html.includes(">Interrupted<"), "its row still says its state: " + html);
+      assert(html.split(AGAIN_859).length === 2, "and the advice, once: " + html);
+      assert(!html.includes(UNKNOWN_832), "not the unknown-save sentence: " + html);
+    }
+  });
+
+  test(`row 859: a ${kind} item that ended any other way gains no advice`, () => {
+    for (const state of ["cancelled", "error", "done", "stopped", "skipped", "queued"]) {
+      const html = render([{ ...killed844("ended", kind), state }, ok("other", 10, 0)],
+                          { state: "error", elapsed_s: 90, items_done: 1, items_total: 2 });
+      assert(!html.includes(AGAIN_859), state + ": " + html);
+    }
+  });
+}
+
+test("row 859: an interrupted backup keeps its own words, and the helper answers for the two kinds only", () => {
+  const html = render([{ ...interruptedRow("held"), kind: "corpus" },
+                       { ...interruptedRow("undecided", "commit-not-recorded"), kind: "corpus" }, ok("other", 10, 0)], run832);
+  assert(!html.includes(AGAIN_859), "a backup is not a copy that wrote as it went: " + html);
+  const t = (s) => s;
+  assert(mod._uxImAgainSafeLine({ state: "interrupted", kind: "newsletters" }, t) === AGAIN_859, "newsletters");
+  assert(mod._uxImAgainSafeLine({ state: "interrupted", kind: "blobs" }, t) === AGAIN_859, "large data");
+  for (const it of [null, {}, { state: "interrupted" }, { state: "interrupted", kind: "corpus" }, { state: "interrupted", kind: "legacy" },
+                    { state: "stopped", kind: "newsletters" }, { state: "error", kind: "blobs" }]) {
+    assert(mod._uxImAgainSafeLine(it, t) === "", "no advice for " + JSON.stringify(it));
+  }
 });
 
 // --------------------------------------------------------------------------- //

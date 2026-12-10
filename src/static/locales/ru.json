@@ -2758,6 +2758,7 @@
   "Importing": "Импорт",
   "Importing feed… (downloads a CSV, may take a moment)": "Импорт ленты… (загружается CSV, может занять некоторое время)",
   "Importing index feeds (official end-of-day CSVs; may take a moment)…": "Импорт лент индексов (официальные CSV на конец дня; может занять некоторое время)…",
+  "Importing it again is safe: what is already here is skipped, and nothing is overwritten.": "Импортировать его снова безопасно: то, что уже есть здесь, пропускается, и ничего не перезаписывается.",
   "Importing market data (official price feeds)…": "Импорт рыночных данных (официальные ценовые потоки)…",
   "Importing newsletters from {folder}": "Импорт рассылок из {folder}",
   "Importing newsletters…": "Импорт рассылок…",

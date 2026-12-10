@@ -2758,6 +2758,7 @@
   "Importing": "Importation",
   "Importing feed… (downloads a CSV, may take a moment)": "Importation du flux… (télécharge un CSV, peut prendre un moment)",
   "Importing index feeds (official end-of-day CSVs; may take a moment)…": "Importation des flux d'indices (CSV officiels de fin de journée ; peut prendre un moment)…",
+  "Importing it again is safe: what is already here is skipped, and nothing is overwritten.": "L'importer de nouveau est sans risque : ce qui est déjà là est ignoré, et rien n'est écrasé.",
   "Importing market data (official price feeds)…": "Importation des données de marché (flux de prix officiels)…",
   "Importing newsletters from {folder}": "Importation des infolettres depuis {folder}",
   "Importing newsletters…": "Importation des infolettres…",

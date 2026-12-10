@@ -2758,6 +2758,7 @@
   "Importing": "आयात हो रहा है",
   "Importing feed… (downloads a CSV, may take a moment)": "फ़ीड आयात किया जा रहा है… (एक CSV डाउनलोड होती है, कुछ क्षण लग सकते हैं)",
   "Importing index feeds (official end-of-day CSVs; may take a moment)…": "सूचकांक फ़ीड आयात की जा रही हैं (आधिकारिक दिन-समाप्ति CSV; कुछ क्षण लग सकते हैं)…",
+  "Importing it again is safe: what is already here is skipped, and nothing is overwritten.": "इसे दोबारा आयात करना सुरक्षित है: जो यहाँ पहले से है, वह छोड़ दिया जाता है, और पहले से मौजूद किसी चीज़ को बदला नहीं जाता।",
   "Importing market data (official price feeds)…": "बाज़ार डेटा आयात किया जा रहा है (आधिकारिक मूल्य फ़ीड)…",
   "Importing newsletters from {folder}": "{folder} से न्यूज़लेटर आयात हो रहे हैं",
   "Importing newsletters…": "न्यूज़लेटर आयात हो रहे हैं…",
