@@ -695,7 +695,7 @@ def test_the_dialog_says_what_it_waits_for_with_the_mapped_label_and_nothing_for
     (tmp_path / "map.json").write_text(json.dumps(locale), encoding="utf-8")
     out = subprocess.run(
         ["node", str(script), str(_REPO / "src" / "static" / "app-backup.js"), str(tmp_path / "map.json"), json.dumps(waits)],
-        capture_output=True, text=True, timeout=60,
+        capture_output=True, text=True, encoding="utf-8", timeout=60,  # node writes UTF-8; Windows would decode with its code page
     )
     assert out.returncode == 0, out.stderr
     wiki, reindex, alone = out.stdout.strip().splitlines()

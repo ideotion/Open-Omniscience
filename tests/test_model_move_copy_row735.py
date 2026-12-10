@@ -669,7 +669,14 @@ def test_an_original_blob_rewritten_after_it_was_read_is_not_removed(app_dir, mo
     assert (src / "blobs" / B).read_bytes() == b"weights-Z" and _all_there(src)
 
 
-@pytest.mark.parametrize("swap", ["the-original-under-a-second-name", "another-file-dated-back", "rewritten-and-dated-back"])
+@pytest.mark.parametrize("swap", [
+    "the-original-under-a-second-name",
+    "another-file-dated-back",
+    pytest.param("rewritten-and-dated-back", marks=pytest.mark.xfail(
+        os.name == "nt", strict=True,
+        reason="row 1004 (cites row 770): on Windows st_ctime is the creation time, so a placed copy rewritten in place and dated "
+               "back is not seen before the source is removed; a stated product limit there")),
+])
 def test_a_copy_swapped_and_dated_back_after_it_was_read_stops_the_removal(app_dir, monkeypatch, swap):
     src = _seed(app_dir / "old")
     dst = app_dir / "new"
