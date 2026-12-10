@@ -6485,6 +6485,8 @@
   "This copy is not encrypted: its data may remain recoverable on the disk after it is deleted.": "Эта копия не зашифрована: после удаления её данные могут оставаться восстановимыми на диске.",
   "This count could not be read.": "Это число не удалось прочитать.",
   "This country cannot be updated as it is: it needs a finished cut with a recorded position.": "Эту страну нельзя обновить в таком виде: нужна завершённая вырезка с записанной позицией.",
+  "This country could not be cut again from the downloaded extract. Nothing was changed.": "Не удалось заново вырезать эту страну из скачанной выборки. Ничего не изменено.",
+  "This country was cut again from the downloaded extract, but the days between could not be recorded as not observed; the map may call that stretch a re-cut by hand.": "Эта страна была вырезана заново из скачанной выборки, но дни между ними не удалось записать как ненаблюдавшиеся; карта может назвать этот промежуток повторным вырезанием вручную.",
   "This country's figures could not be read.": "Не удалось прочитать цифры этой страны.",
   "This country's trends could not be read.": "Тенденции этой страны не удалось прочитать.",
   "This counts the versions this machine captured, not the amendments the legislature made: two amendments between one check and the next arrive as one change. Provision names follow each language, so a translation's do not line up with the original's.": "Здесь считаются версии, сохранённые этим компьютером, а не поправки законодателя: две поправки между двумя проверками приходят как одно изменение. Названия положений следуют каждому языку, поэтому у перевода они не совпадают с оригиналом.",

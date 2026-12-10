@@ -6485,6 +6485,8 @@
   "This copy is not encrypted: its data may remain recoverable on the disk after it is deleted.": "此副本未加密：删除后其数据可能仍可从磁盘恢复。",
   "This count could not be read.": "无法读取此计数。",
   "This country cannot be updated as it is: it needs a finished cut with a recorded position.": "该国按现状无法更新：需要一份已完成、并记录了位置的切分。",
+  "This country could not be cut again from the downloaded extract. Nothing was changed.": "无法从已下载的提取数据重新切出该国。未作任何更改。",
+  "This country was cut again from the downloaded extract, but the days between could not be recorded as not observed; the map may call that stretch a re-cut by hand.": "已从已下载的提取数据重新切出该国，但其间的日子未能记录为未观测；地图可能会把这段时间称为手动重新切出。",
   "This country's figures could not be read.": "无法读取该国的数字。",
   "This country's trends could not be read.": "无法读取该国家的趋势。",
   "This counts the versions this machine captured, not the amendments the legislature made: two amendments between one check and the next arrive as one change. Provision names follow each language, so a translation's do not line up with the original's.": "这里统计的是本机抓取的版本,而非立法机关作出的修订:两次检查之间的两次修订会作为一次变化出现。条款名称随语言而定,因此译本的条款与原文无法对应。",

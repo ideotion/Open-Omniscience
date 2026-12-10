@@ -246,7 +246,7 @@ def test_the_route_queues_the_job_and_the_task_manager_lists_it_with_how_it_ende
 @pytest.mark.parametrize(
     ("outcome", "state"),
     [("applied", "done"), ("current", "done"), ("rebaselined", "done"), ("rebaseline_needed", "failed"), ("rebaseline_extract_unusable", "failed"),
-     ("rebaseline_failed", "failed"), ("refused", "failed"), ("unavailable", "failed"), ("failed", "failed"),
+     ("rebaseline_failed", "failed"), ("rebaseline_not_started", "failed"), ("rebaseline_unrecorded", "failed"), ("refused", "failed"), ("unavailable", "failed"), ("failed", "failed"),
      ("not-ready", "failed"), ("stopped", "done"), ("superseded", "failed"), ("mirror-unreadable", "failed")],
 )
 def test_every_outcome_has_a_state_and_a_fixed_sentence(client, outcome, state):
@@ -512,20 +512,67 @@ def test_a_downloaded_extract_that_cannot_be_a_baseline_cuts_nothing_and_says_so
     assert _snapshot() == snap and _country().status == "complete" and _gaps() == []
 
 
-def test_a_re_cut_that_does_not_finish_ends_named_with_the_class_only(cut, osm_lane_dir, monkeypatch):
+def _fail_rebaseline(osm_lane_dir):
+    fresh = _fresh(osm_lane_dir)
+    U.request_update("ZZ", consent=True, source_for=_mirror_for(_past_retention()), kill_switch=_off, extract_for=_extract_for(fresh), reader="python")
+    assert U.wait_idle(HANG_GUARD_S)
+    (job,) = U.jobs()
+    assert job["phase"] is None and "/secret/path" not in repr(job)
+    return job
+
+
+def test_a_re_cut_that_cannot_start_changes_nothing_and_says_so(cut, osm_lane_dir, monkeypatch):
+    from src.osm import ingest as ingest_mod
+
+    def refuses(*a, **kw):  # as a locked store or an unreadable file would, before the cut touches the row
+        raise OSError("cannot open /secret/path")
+
+    snap = _snapshot()
+    monkeypatch.setattr(ingest_mod, "ingest_country", refuses)
+    job = _fail_rebaseline(osm_lane_dir)
+    assert (job["outcome"], job["error_class"]) == ("rebaseline_not_started", "OSError")
+    assert job["sentence"] == U.OUTCOME_SENTENCES["rebaseline_not_started"] and "Nothing was changed" in job["sentence"]
+    assert _snapshot() == snap and _country().status == "complete" and _gaps() == []
+
+
+def test_a_re_cut_that_breaks_inside_the_cut_says_the_map_data_cannot_be_used(cut, osm_lane_dir, monkeypatch):
     from src.osm import ingest as ingest_mod
 
     def breaks(*a, **kw):
         raise OSError("disk full at /secret/path")
 
-    fresh = _fresh(osm_lane_dir)
-    monkeypatch.setattr(ingest_mod, "ingest_country", breaks)
-    U.request_update("ZZ", consent=True, source_for=_mirror_for(_past_retention()), kill_switch=_off, extract_for=_extract_for(fresh), reader="python")
+    monkeypatch.setattr(ingest_mod, "build_border", breaks)
+    job = _fail_rebaseline(osm_lane_dir)
+    assert (job["outcome"], job["error_class"]) == ("rebaseline_failed", "OSError")
+    assert _country().status == "failed", "the sentence is true: every reader refuses a failed cut"
+    assert _gaps() == [], "a cut that did not finish publishes no gap"
+
+
+def test_a_finished_re_cut_whose_gap_could_not_be_written_says_so(cut, osm_lane_dir, monkeypatch):
+    from src.versioned import feed as feedmod
+
+    def unwritable(*a, **kw):
+        raise OSError("disk full at /secret/path")
+
+    real = feedmod.record_batch
+    monkeypatch.setattr(feedmod, "record_batch", unwritable)
+    job = _fail_rebaseline(osm_lane_dir)
+    monkeypatch.setattr(feedmod, "record_batch", real)
+    assert (job["outcome"], job["error_class"]) == ("rebaseline_unrecorded", "OSError")
+    row = _country()
+    assert (row.status, row.extract_sequence) == ("complete", FAR)
+    assert _gaps() == [], "nothing was published: the sentence says the stretch could not be recorded"
+
+
+def test_a_lookup_that_fails_keeps_the_runs_own_ending(cut, osm_lane_dir):
+    def broken(region):
+        raise OSError("downloads.json unreadable at /secret/path")
+
+    snap = _snapshot()
+    U.request_update("ZZ", consent=True, source_for=_mirror_for(_past_retention()), kill_switch=_off, extract_for=broken, reader="python")
     assert U.wait_idle(HANG_GUARD_S)
     (job,) = U.jobs()
-    assert (job["outcome"], job["error_class"], job["phase"]) == ("rebaseline_failed", "OSError", None)
-    assert "/secret/path" not in repr(job)
-    assert _gaps() == [], "a cut that did not finish publishes no gap and leaves the cursor where it was"
+    assert job["outcome"] == "rebaseline_needed" and job["error_class"] is None and _snapshot() == snap
 
 
 def test_the_page_shows_the_re_cut_while_it_runs(cut, osm_lane_dir, monkeypatch):
@@ -546,6 +593,10 @@ def test_the_page_shows_the_re_cut_while_it_runs(cut, osm_lane_dir, monkeypatch)
         assert seen.wait(HANG_GUARD_S)
         (job,) = U.jobs()
         assert (job["state"], job["phase"]) == ("running", "rebaselining")
+        from src.api import jobs as J
+
+        (tm,) = J._osm_update_jobs()
+        assert tm["state"] == "running" and tm["progress"] is None and tm["detail"] == U.REBASELINING_SENTENCE
     finally:
         gate.set()
     assert U.wait_idle(HANG_GUARD_S)

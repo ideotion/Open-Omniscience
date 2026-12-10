@@ -6485,6 +6485,8 @@
   "This copy is not encrypted: its data may remain recoverable on the disk after it is deleted.": "यह प्रति एन्क्रिप्ट नहीं है: हटाने के बाद भी इसका डेटा डिस्क पर पुनर्प्राप्त किया जा सकता है।",
   "This count could not be read.": "यह गिनती पढ़ी नहीं जा सकी।",
   "This country cannot be updated as it is: it needs a finished cut with a recorded position.": "इस देश को जैसा है वैसा अद्यतन नहीं किया जा सकता: इसके लिए पूरी कटाई और दर्ज स्थिति चाहिए।",
+  "This country could not be cut again from the downloaded extract. Nothing was changed.": "डाउनलोड किए गए एक्सट्रैक्ट से इस देश को दोबारा नहीं काटा जा सका। कुछ भी नहीं बदला गया।",
+  "This country was cut again from the downloaded extract, but the days between could not be recorded as not observed; the map may call that stretch a re-cut by hand.": "डाउनलोड किए गए एक्सट्रैक्ट से इस देश को दोबारा काटा गया, लेकिन बीच के दिनों को 'नहीं देखा गया' के रूप में दर्ज नहीं किया जा सका; नक्शा उस अवधि को हाथ से दोबारा काटना बता सकता है।",
   "This country's figures could not be read.": "इस देश के आँकड़े पढ़े नहीं जा सके।",
   "This country's trends could not be read.": "इस देश के रुझान पढ़े नहीं जा सके।",
   "This counts the versions this machine captured, not the amendments the legislature made: two amendments between one check and the next arrive as one change. Provision names follow each language, so a translation's do not line up with the original's.": "यह इस मशीन द्वारा दर्ज संस्करण गिनता है, विधायिका के किए संशोधन नहीं: दो जाँचों के बीच के दो संशोधन एक बदलाव के रूप में आते हैं। प्रावधानों के नाम हर भाषा के अनुसार होते हैं, इसलिए अनुवाद के प्रावधान मूल से मेल नहीं खाते।",

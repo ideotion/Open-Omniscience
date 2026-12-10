@@ -60,10 +60,16 @@ OUTCOME_SENTENCES = {
     "rebaselined": "The mirror no longer held the files this country needed, so it was cut again from the extract downloaded since. The days between were not observed as changes.",
     "rebaseline_extract_unusable": "The mirror no longer holds the files this country needs, and the extract on this computer cannot start it again: it is not newer than the map data, or it carries no update position. Download its extract again, then update.",
     "rebaseline_failed": "Cutting this country again from the downloaded extract did not finish, so its map data cannot be used until it is cut again.",
+    "rebaseline_not_started": "This country could not be cut again from the downloaded extract. Nothing was changed.",
+    "rebaseline_unrecorded": "This country was cut again from the downloaded extract, but the days between could not be recorded as not observed; the map may call that stretch a re-cut by hand.",
     "superseded": "Something else cut or updated this country meanwhile, so the file was not applied.",
     "failed": "A change file did not apply and was rolled back. The country stands at the last good file.",
     "not-ready": "This country cannot be updated as it is: it needs a finished cut with a recorded position.",
 }
+
+
+#: Row 783: the line shown while the country is cut again from its downloaded extract (the Places page and the task manager), a locale key.
+REBASELINING_SENTENCE = "Cutting the country again from the downloaded extract…"
 
 
 class UpdateRefused(Exception):  # noqa: N818 - a refusal, named by what refused it, like ``RebaselineRefused``
@@ -289,11 +295,18 @@ def _rebaseline_from_download(alpha3: str, reason: str, args: dict[str, Any], jo
     from src.osm.replication import region_of
     from src.versioned import store
 
-    with store.lane_session("osm") as s:
-        row = s.query(OsmCountry).filter_by(alpha3=alpha3).one_or_none()
-        name = row.extract_name if row is not None else None
-    region = region_of(name)
-    path = args["extract_for"](region) if region is not None else None
+    def standing() -> tuple[str | None, int | None, str | None]:
+        with store.lane_session("osm") as s:
+            row = s.query(OsmCountry).filter_by(alpha3=alpha3).one_or_none()
+            return (None, None, None) if row is None else (row.status, row.extract_sequence, row.extract_name)
+
+    try:
+        _status, before_seq, name = standing()
+        region = region_of(name)
+        path = args["extract_for"](region) if region is not None else None
+    except Exception as exc:  # noqa: BLE001 - the lookup failed: nothing was cut, and the run's own ending (download again) stays true
+        log_failure(_LOG, f"osm: the {alpha3} downloaded extract could not be looked up", exc, level=logging.WARNING)
+        return {}
     if path is None:
         return {}
     with _LOCK:
@@ -305,7 +318,20 @@ def _rebaseline_from_download(alpha3: str, reason: str, args: dict[str, Any], jo
         return {"outcome": "rebaseline_extract_unusable"}
     except Exception as exc:  # noqa: BLE001 - the cut's own report is on the country row; the job keeps the class only
         log_failure(_LOG, f"osm: the {alpha3} re-baseline did not finish", exc, level=logging.WARNING)
-        return {"outcome": "rebaseline_failed", "error_class": type(exc).__name__, "owed_remaining": None}
+        # The sentence follows what the row says now, never the exception: a failure before the cut touched the row (an unreadable
+        # file, a locked store) changed nothing; one inside the cut leaves the row failed, which every reader refuses; one after a
+        # finished cut (the gap and cursor not written) leaves the new cut in place with the stretch unrecorded.
+        try:
+            status, after_seq, _name = standing()
+        except Exception:  # noqa: BLE001 - the row cannot be read either: the cut's state is unknown, said as not finished
+            status, after_seq = None, None
+        if status == "complete" and after_seq == before_seq:
+            outcome = "rebaseline_not_started"
+        elif status == "complete":
+            outcome = "rebaseline_unrecorded"
+        else:
+            outcome = "rebaseline_failed"
+        return {"outcome": outcome, "error_class": type(exc).__name__, "owed_remaining": None}
     finally:
         with _LOCK:
             job["phase"] = None

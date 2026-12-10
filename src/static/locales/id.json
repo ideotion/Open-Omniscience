@@ -6485,6 +6485,8 @@
   "This copy is not encrypted: its data may remain recoverable on the disk after it is deleted.": "Salinan ini tidak dienkripsi: datanya mungkin masih dapat dipulihkan dari disk setelah dihapus.",
   "This count could not be read.": "Hitungan ini tidak dapat dibaca.",
   "This country cannot be updated as it is: it needs a finished cut with a recorded position.": "Negara ini tidak dapat diperbarui apa adanya: ia memerlukan potongan yang selesai dengan posisi tercatat.",
+  "This country could not be cut again from the downloaded extract. Nothing was changed.": "Negara ini tidak dapat dipotong ulang dari ekstrak yang diunduh. Tidak ada yang diubah.",
+  "This country was cut again from the downloaded extract, but the days between could not be recorded as not observed; the map may call that stretch a re-cut by hand.": "Negara ini dipotong ulang dari ekstrak yang diunduh, tetapi hari-hari di antaranya tidak dapat dicatat sebagai tidak diamati; peta mungkin menyebut rentang itu sebagai pemotongan ulang secara manual.",
   "This country's figures could not be read.": "Angka negara ini tidak dapat dibaca.",
   "This country's trends could not be read.": "Tren negara ini tidak dapat dibaca.",
   "This counts the versions this machine captured, not the amendments the legislature made: two amendments between one check and the next arrive as one change. Provision names follow each language, so a translation's do not line up with the original's.": "Ini menghitung versi yang ditangkap mesin ini, bukan amandemen yang dibuat pembuat undang-undang: dua amandemen di antara dua pemeriksaan tiba sebagai satu perubahan. Nama ketentuan mengikuti setiap bahasa, jadi milik terjemahan tidak sejajar dengan milik naskah asli.",

@@ -6485,6 +6485,8 @@
   "This copy is not encrypted: its data may remain recoverable on the disk after it is deleted.": "هذه النسخة غير مشفّرة: قد تبقى بياناتها قابلة للاسترجاع على القرص بعد حذفها.",
   "This count could not be read.": "تعذّرت قراءة هذا العدد.",
   "This country cannot be updated as it is: it needs a finished cut with a recorded position.": "لا يمكن تحديث هذا البلد كما هو: يحتاج إلى قصّ مكتمل وموضع مسجَّل.",
+  "This country could not be cut again from the downloaded extract. Nothing was changed.": "تعذّر اقتطاع هذا البلد من جديد من المقتطف المنزَّل. لم يتغيّر شيء.",
+  "This country was cut again from the downloaded extract, but the days between could not be recorded as not observed; the map may call that stretch a re-cut by hand.": "اقتُطع هذا البلد من جديد من المقتطف المنزَّل، لكن تعذّر تسجيل الأيام الفاصلة بوصفها غير مرصودة؛ وقد تصف الخريطة تلك المدة بأنها اقتطاع يدوي من جديد.",
   "This country's figures could not be read.": "تعذّرت قراءة أرقام هذا البلد.",
   "This country's trends could not be read.": "تعذّرت قراءة اتجاهات هذا البلد.",
   "This counts the versions this machine captured, not the amendments the legislature made: two amendments between one check and the next arrive as one change. Provision names follow each language, so a translation's do not line up with the original's.": "هذا يعدّ النسخ التي التقطها هذا الجهاز، لا التعديلات التي أجرتها الهيئة التشريعية: تعديلان بين فحص وآخر يصلان كتغيير واحد. أسماء الأحكام تتبع كل لغة، فلا تتطابق أحكام الترجمة مع أحكام الأصل.",

@@ -6485,6 +6485,8 @@
   "This copy is not encrypted: its data may remain recoverable on the disk after it is deleted.": "Esta cópia não está criptografada: seus dados podem continuar recuperáveis no disco depois que ela for excluída.",
   "This count could not be read.": "Esta contagem não pôde ser lida.",
   "This country cannot be updated as it is: it needs a finished cut with a recorded position.": "Este país não pode ser atualizado como está: precisa de um recorte concluído com uma posição registrada.",
+  "This country could not be cut again from the downloaded extract. Nothing was changed.": "Não foi possível recortar de novo este país a partir do extrato baixado. Nada foi alterado.",
+  "This country was cut again from the downloaded extract, but the days between could not be recorded as not observed; the map may call that stretch a re-cut by hand.": "Este país foi recortado de novo a partir do extrato baixado, mas os dias intermediários não puderam ser registrados como não observados; o mapa pode apresentar esse trecho como um novo recorte manual.",
   "This country's figures could not be read.": "Não foi possível ler os números deste país.",
   "This country's trends could not be read.": "As tendências deste país não puderam ser lidas.",
   "This counts the versions this machine captured, not the amendments the legislature made: two amendments between one check and the next arrive as one change. Provision names follow each language, so a translation's do not line up with the original's.": "Isto conta as versões que esta máquina captou, não as emendas que o legislador fez: duas emendas entre uma verificação e a seguinte chegam como uma só mudança. Os nomes das disposições seguem cada idioma, por isso os de uma tradução não coincidem com os do original.",

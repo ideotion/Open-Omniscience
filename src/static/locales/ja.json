@@ -6485,6 +6485,8 @@
   "This copy is not encrypted: its data may remain recoverable on the disk after it is deleted.": "このコピーは暗号化されていません。削除後もそのデータがディスクから復元できる可能性があります。",
   "This count could not be read.": "この数を読み取れませんでした。",
   "This country cannot be updated as it is: it needs a finished cut with a recorded position.": "この国は現状のままでは更新できません。位置が記録された、完了済みの切り出しが必要です。",
+  "This country could not be cut again from the downloaded extract. Nothing was changed.": "ダウンロードした抽出データからこの国を切り出し直せませんでした。何も変更されていません。",
+  "This country was cut again from the downloaded extract, but the days between could not be recorded as not observed; the map may call that stretch a re-cut by hand.": "ダウンロードした抽出データからこの国を切り出し直しましたが、その間の日々を未観測として記録できませんでした。地図はこの期間を手動での切り出し直しと表示することがあります。",
   "This country's figures could not be read.": "この国の数値を読み込めませんでした。",
   "This country's trends could not be read.": "この国の傾向を読み取れませんでした。",
   "This counts the versions this machine captured, not the amendments the legislature made: two amendments between one check and the next arrive as one change. Provision names follow each language, so a translation's do not line up with the original's.": "これはこの端末が取得した版を数えたもので、立法機関が行った改正ではありません。2回の確認の間の2つの改正は1つの変更として届きます。条項名は言語ごとなので、翻訳の条項は原文と対応しません。",

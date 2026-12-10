@@ -6485,6 +6485,8 @@
   "This copy is not encrypted: its data may remain recoverable on the disk after it is deleted.": "এই কপিটি এনক্রিপ্ট করা নয়: মোছার পরেও এর ডেটা ডিস্ক থেকে পুনরুদ্ধারযোগ্য থাকতে পারে।",
   "This count could not be read.": "এই গণনাটি পড়া যায়নি।",
   "This country cannot be updated as it is: it needs a finished cut with a recorded position.": "এই দেশ যেমন আছে তেমন হালনাগাদ করা যাবে না: একটি সম্পূর্ণ কাট ও নথিভুক্ত অবস্থান দরকার।",
+  "This country could not be cut again from the downloaded extract. Nothing was changed.": "ডাউনলোড করা এক্সট্র্যাক্ট থেকে এই দেশটি আবার কাটা যায়নি। কিছুই বদলানো হয়নি।",
+  "This country was cut again from the downloaded extract, but the days between could not be recorded as not observed; the map may call that stretch a re-cut by hand.": "ডাউনলোড করা এক্সট্র্যাক্ট থেকে এই দেশটি আবার কাটা হয়েছে, কিন্তু মাঝের দিনগুলি পর্যবেক্ষণ না করা হিসেবে নথিভুক্ত করা যায়নি; মানচিত্র সেই সময়টিকে হাতে আবার কাটা বলে দেখাতে পারে।",
   "This country's figures could not be read.": "এই দেশের সংখ্যাগুলো পড়া যায়নি।",
   "This country's trends could not be read.": "এই দেশের প্রবণতা পড়া যায়নি।",
   "This counts the versions this machine captured, not the amendments the legislature made: two amendments between one check and the next arrive as one change. Provision names follow each language, so a translation's do not line up with the original's.": "এটি এই যন্ত্রে ধরা সংস্করণ গোনে, আইনসভার করা সংশোধন নয়: দুই যাচাইয়ের মাঝে দুটি সংশোধন একটি পরিবর্তন হিসেবে আসে। বিধানের নাম প্রতিটি ভাষা অনুযায়ী, তাই অনুবাদের বিধান মূলের সঙ্গে মেলে না।",

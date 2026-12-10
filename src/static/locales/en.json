@@ -6485,6 +6485,8 @@
   "This copy is not encrypted: its data may remain recoverable on the disk after it is deleted.": "This copy is not encrypted: its data may remain recoverable on the disk after it is deleted.",
   "This count could not be read.": "This count could not be read.",
   "This country cannot be updated as it is: it needs a finished cut with a recorded position.": "This country cannot be updated as it is: it needs a finished cut with a recorded position.",
+  "This country could not be cut again from the downloaded extract. Nothing was changed.": "This country could not be cut again from the downloaded extract. Nothing was changed.",
+  "This country was cut again from the downloaded extract, but the days between could not be recorded as not observed; the map may call that stretch a re-cut by hand.": "This country was cut again from the downloaded extract, but the days between could not be recorded as not observed; the map may call that stretch a re-cut by hand.",
   "This country's figures could not be read.": "This country's figures could not be read.",
   "This country's trends could not be read.": "This country's trends could not be read.",
   "This counts the versions this machine captured, not the amendments the legislature made: two amendments between one check and the next arrive as one change. Provision names follow each language, so a translation's do not line up with the original's.": "This counts the versions this machine captured, not the amendments the legislature made: two amendments between one check and the next arrive as one change. Provision names follow each language, so a translation's do not line up with the original's.",
