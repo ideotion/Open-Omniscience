@@ -245,7 +245,8 @@ def test_the_route_queues_the_job_and_the_task_manager_lists_it_with_how_it_ende
 
 @pytest.mark.parametrize(
     ("outcome", "state"),
-    [("applied", "done"), ("current", "done"), ("rebaseline_needed", "failed"), ("refused", "failed"), ("unavailable", "failed"), ("failed", "failed"),
+    [("applied", "done"), ("current", "done"), ("rebaselined", "done"), ("rebaseline_needed", "failed"), ("rebaseline_extract_unusable", "failed"),
+     ("rebaseline_failed", "failed"), ("refused", "failed"), ("unavailable", "failed"), ("failed", "failed"),
      ("not-ready", "failed"), ("stopped", "done"), ("superseded", "failed"), ("mirror-unreadable", "failed")],
 )
 def test_every_outcome_has_a_state_and_a_fixed_sentence(client, outcome, state):
@@ -392,3 +393,176 @@ def test_a_worker_that_could_not_start_is_started_by_the_repeat_request_row867(c
         gate.set()
     assert U.wait_idle(HANG_GUARD_S)
     assert {j["alpha3"]: j["state"] for j in U.jobs()} == {"ZZZ": "done", "FRA": "done"}
+
+
+# --- row 783: the job re-baselines when the daily files no longer reach back -----------------------------------------------------------
+# Every test below goes through ``request_update`` and the worker, never ``rebaseline()`` alone: the gate clause is that the APP re-baselines.
+from datetime import timedelta  # noqa: E402 - kept with the tests that use it
+
+from src.versioned import store  # noqa: E402
+from src.versioned.feed import cursor_row, open_gaps  # noqa: E402
+from tests.test_osm_apply import SEQ0, T0, _country, _snapshot, _stamp  # noqa: E402
+
+LATER = T0 + timedelta(days=200)  # the fresh extract: far past the ~90 days the mirror keeps
+FAR = SEQ0 + 200
+
+
+def _past_retention():
+    """A mirror whose newest file is 100 days past the cut: the plan asks for a re-baseline before a single file is requested."""
+    return Mirror(FAR, {}, state_time=lambda s: T0 + timedelta(days=100))
+
+
+def _fresh(osm_lane_dir, *, seq=FAR, when=LATER, sub="downloads"):
+    """The region's extract as the person downloaded it again: the same file name as the cut's, under another folder."""
+    (osm_lane_dir / sub).mkdir(exist_ok=True)
+    return _extract(osm_lane_dir / sub, seq=seq, when=when)
+
+
+def _extract_for(path):
+    asked = []
+
+    def extract_for(region):
+        asked.append(region)
+        return path
+
+    extract_for.asked = asked
+    return extract_for
+
+
+def _gaps():
+    with store.lane_session("osm") as s:
+        return [(g.reason, g.from_token, g.to_token) for g in open_gaps(s, A.feed_name("ZZZ"))]
+
+
+def test_past_the_retention_the_job_re_baselines_from_the_finished_download_and_says_so(cut, osm_lane_dir, client):
+    from src.api import jobs as J
+
+    fresh = _fresh(osm_lane_dir)
+    mirror = _past_retention()
+    extract_for = _extract_for(fresh)
+    U.request_update("ZZ", consent=True, source_for=_mirror_for(mirror), kill_switch=_off, extract_for=extract_for, reader="python")
+    assert U.wait_idle(HANG_GUARD_S)
+    (job,) = U.jobs()
+    assert (job["state"], job["outcome"], job["from_sequence"], job["to_sequence"]) == ("done", "rebaselined", SEQ0, FAR)
+    assert job["owed_remaining"] is None and job["phase"] is None and job["error_class"] is None
+    assert job["sentence"] == U.OUTCOME_SENTENCES["rebaselined"] and "cut again from the extract downloaded since" in job["sentence"]
+    assert extract_for.asked == ["europe"], "the extract is looked up under the cut's own region"
+    assert [c for c in mirror.calls if c[0] == "diff"] == [], "no change file was requested"
+    # the country stands on the fresh cut, and the stretch between is a RETENTION gap (a re-baseline), never a hand re-cut
+    row = _country()
+    assert (row.status, row.extract_sequence, row.diff_sequence, row.extract_vintage) == ("complete", FAR, None, LATER)
+    assert _gaps() == [("retention", str(SEQ0), str(FAR))]
+    with store.lane_session("osm") as s:
+        assert cursor_row(s, A.feed_name("ZZZ")).token == str(FAR)
+    # the task manager reads it as a run that ended well, with the same sentence
+    (tm,) = J._osm_update_jobs()
+    assert tm["state"] == "done" and tm["detail"] == U.OUTCOME_SENTENCES["rebaselined"]
+    assert client.get("/api/osm/updates").json()["jobs"][0]["outcome"] == "rebaselined"
+
+
+def test_a_file_the_mirror_no_longer_holds_mid_run_re_baselines_after_the_files_before_it(cut, osm_lane_dir):
+    from src.osm.trends import trends
+
+    fresh = _fresh(osm_lane_dir)
+    mirror = Mirror(103, {101: DAY1, 102: DAY2})  # 103 is gone from the mirror
+    U.request_update("ZZ", consent=True, source_for=_mirror_for(mirror), kill_switch=_off, extract_for=_extract_for(fresh), reader="python")
+    assert U.wait_idle(HANG_GUARD_S)
+    (job,) = U.jobs()
+    assert (job["outcome"], job["from_sequence"], job["to_sequence"]) == ("rebaselined", 102, FAR), "the gap starts at the last file applied"
+    assert _gaps() == [("retention", "102", str(FAR))]
+    # what the map's trends lead reads: the stretch is a re-baseline («the mirror no longer held the change files, so the country was cut
+    # again»), not «cut again by hand»
+    tracked = trends("ZZZ")["tracked"]
+    assert [g["kind"] for g in tracked["unobserved"]] == ["rebaseline"]
+    assert tracked["unobserved"][0]["from_time"] == _stamp(102).isoformat() and tracked["unobserved"][0]["to_time"] == LATER.isoformat()
+
+
+def test_the_next_update_after_the_re_baseline_continues_from_it_and_publishes_no_second_gap(cut, osm_lane_dir):
+    fresh = _fresh(osm_lane_dir)
+    U.request_update("ZZ", consent=True, source_for=_mirror_for(_past_retention()), kill_switch=_off, extract_for=_extract_for(fresh), reader="python")
+    assert U.wait_idle(HANG_GUARD_S)
+    nxt = Mirror(FAR + 1, {FAR + 1: _osc("")}, state_time=lambda s: LATER + timedelta(days=s - FAR))
+    U.request_update("ZZ", consent=True, source_for=_mirror_for(nxt), kill_switch=_off, extract_for=_extract_for(None))
+    assert U.wait_idle(HANG_GUARD_S)
+    (job,) = U.jobs()
+    assert (job["outcome"], job["from_sequence"], job["to_sequence"]) == ("applied", FAR, FAR + 1)
+    assert _gaps() == [("retention", str(SEQ0), str(FAR))], "no budget gap: the cursor already stood at the new baseline"
+
+
+def test_with_no_finished_download_the_job_cuts_nothing_and_asks_for_the_extract(cut, osm_lane_dir):
+    snap = _snapshot()
+    extract_for = _extract_for(None)
+    U.request_update("ZZ", consent=True, source_for=_mirror_for(_past_retention()), kill_switch=_off, extract_for=extract_for, reader="python")
+    assert U.wait_idle(HANG_GUARD_S)
+    (job,) = U.jobs()
+    assert job["outcome"] == "rebaseline_needed" and job["sentence"] == U.OUTCOME_SENTENCES["rebaseline_needed"]
+    assert "Download its extract again, then update" in job["sentence"]
+    assert extract_for.asked == ["europe"]
+    assert _snapshot() == snap and _country().extract_sequence == SEQ0 and _gaps() == []
+
+
+@pytest.mark.parametrize("seq", [SEQ0, None], ids=["not-newer", "no-position"])
+def test_a_downloaded_extract_that_cannot_be_a_baseline_cuts_nothing_and_says_so(cut, osm_lane_dir, seq):
+    snap = _snapshot()
+    old = _fresh(osm_lane_dir, seq=seq, when=T0)
+    U.request_update("ZZ", consent=True, source_for=_mirror_for(_past_retention()), kill_switch=_off, extract_for=_extract_for(old), reader="python")
+    assert U.wait_idle(HANG_GUARD_S)
+    (job,) = U.jobs()
+    assert job["outcome"] == "rebaseline_extract_unusable" and job["sentence"] == U.OUTCOME_SENTENCES["rebaseline_extract_unusable"]
+    assert _snapshot() == snap and _country().status == "complete" and _gaps() == []
+
+
+def test_a_re_cut_that_does_not_finish_ends_named_with_the_class_only(cut, osm_lane_dir, monkeypatch):
+    from src.osm import ingest as ingest_mod
+
+    def breaks(*a, **kw):
+        raise OSError("disk full at /secret/path")
+
+    fresh = _fresh(osm_lane_dir)
+    monkeypatch.setattr(ingest_mod, "ingest_country", breaks)
+    U.request_update("ZZ", consent=True, source_for=_mirror_for(_past_retention()), kill_switch=_off, extract_for=_extract_for(fresh), reader="python")
+    assert U.wait_idle(HANG_GUARD_S)
+    (job,) = U.jobs()
+    assert (job["outcome"], job["error_class"], job["phase"]) == ("rebaseline_failed", "OSError", None)
+    assert "/secret/path" not in repr(job)
+    assert _gaps() == [], "a cut that did not finish publishes no gap and leaves the cursor where it was"
+
+
+def test_the_page_shows_the_re_cut_while_it_runs(cut, osm_lane_dir, monkeypatch):
+    from src.osm import apply as apply_mod
+
+    gate, seen = threading.Event(), threading.Event()
+    real = apply_mod.rebaseline
+
+    def slow(*a, **kw):
+        seen.set()
+        gate.wait(3 * HANG_GUARD_S)
+        return real(*a, **kw)
+
+    monkeypatch.setattr(apply_mod, "rebaseline", slow)
+    fresh = _fresh(osm_lane_dir)
+    try:
+        U.request_update("ZZ", consent=True, source_for=_mirror_for(_past_retention()), kill_switch=_off, extract_for=_extract_for(fresh), reader="python")
+        assert seen.wait(HANG_GUARD_S)
+        (job,) = U.jobs()
+        assert (job["state"], job["phase"]) == ("running", "rebaselining")
+    finally:
+        gate.set()
+    assert U.wait_idle(HANG_GUARD_S)
+    assert U.jobs()[0]["outcome"] == "rebaselined"
+
+
+def test_the_default_lookup_reads_only_a_finished_download_whose_file_is_there(osm_lane_dir, monkeypatch):
+    import src.geo.osm_downloads as D
+
+    f = osm_lane_dir / "europe-latest.osm.pbf"
+    entries = []
+    monkeypatch.setattr(D, "get_manager", lambda: SimpleNamespace(list=lambda: list(entries)))
+    assert U._downloaded_extract("europe") is None
+    entries[:] = [{"key": "europe", "status": "downloading", "dest": str(f)}, {"key": "asia", "status": "done", "dest": str(f)}]
+    f.write_bytes(b"x")
+    assert U._downloaded_extract("europe") is None, "a download still running writes into the same file"
+    entries[:] = [{"key": "europe", "status": "done", "dest": str(f)}]
+    assert U._downloaded_extract("europe") == f
+    f.unlink()
+    assert U._downloaded_extract("europe") is None, "a finished download whose file was removed is not a file"

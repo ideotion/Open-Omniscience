@@ -234,7 +234,7 @@ def _osm_jobs() -> list[dict]:
 
 
 #: "stopped" is an incomplete run that is not a failure: the next update continues from where it stopped.
-_OSM_UPDATE_OK = ("applied", "current", "stopped")
+_OSM_UPDATE_OK = ("applied", "current", "stopped", "rebaselined")
 
 
 def _osm_update_jobs() -> list[dict]:
