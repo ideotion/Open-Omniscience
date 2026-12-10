@@ -355,7 +355,8 @@ def test_the_route_refuses_without_consent_and_says_the_dois_leave(client, monke
     for body in (None, {}, {"consent": False}):
         r = client.post("/api/medical/crossref", json=body)
         assert r.status_code == 400
-        assert "DOIs" in r.json()["detail"] and "api.crossref.org" in r.json()["detail"]
+        words = r.json()["detail"].split()
+        assert "DOIs" in words and words[-1] == "api.crossref.org"  # word checks, not a substring (CodeQL alert 448)
 
 
 def test_the_status_carries_the_consent_words_and_counts_never_a_verdict(client):
