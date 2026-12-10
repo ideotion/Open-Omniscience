@@ -830,7 +830,7 @@ _HANDED_ON_RAISES = {
     "src/backup/country_codes.py": 4,
     "src/backup/country_migration.py": 1,
     "src/backup/export_job.py": 12,
-    "src/backup/folder_backup.py": 6,
+    "src/backup/folder_backup.py": 7,  # row 776: _TempCreateRefused(num) is handed the errno only; its sentence is fixed
     "src/backup/import_queue.py": 4,
     "src/backup/lane_merge.py": 1,
     "src/backup/merge.py": 13,

@@ -276,6 +276,10 @@ def test_the_finish_at_unlock_leaves_the_store_pending_through_the_same_check(st
         assert out == {"finished": [], "still_pending": ["custody"]}
         assert called == [], "the store was not started: the check came first"
         _free(monkeypatch, 10**15)
+        # The held connection only made the log large for the room check above. Closed now: on Windows the swap cannot remove a
+        # -wal another connection holds, and this test's own connection is not the holder the finish is about.
+        if os.name == "nt":
+            conn.close()
         assert at_rest_state.finish_pending(_KEY, stores) == {
             "finished": ["custody"],
             "still_pending": [],

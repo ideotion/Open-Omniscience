@@ -997,7 +997,9 @@ jobs:
   # (runs 44334404721 and #2124's), shard 1 reached 93% at the cap. The cost is the disk, not Defender (real-time protection is already off on these
   # runners, and excluding the test folders changed 5,137 s to 5,012 s) and not CPU (`-n 4` made each test 4-6 times slower and the leg no faster,
   # row 163). Six shards of the same cost table give about 45 minutes a leg, which is affordable once a day. A branch that needs Windows proof runs
-  # the workflow by hand with `windows: true`. Non-required (continue-on-error), with the same hang, slow and failure reports as macOS.
+  # the workflow by hand with `windows: true`. Not a required check, with the same hang, slow and failure reports as macOS. Row 776 (2026-12-10): no
+  # continue-on-error. With it, a red leg left the run green: the 2 December nightly had 20 failed tests in 4 of 6 legs and read "success", and so did
+  # every nightly after it. A failed test now fails the leg and the run, so a nightly on main reads what it found.
   # ----------------------------------------------------------------------- #
   portability-windows:
     if: github.event.schedule == '0 2 * * *' || (github.event_name == 'workflow_dispatch' && inputs.windows)
@@ -1007,7 +1009,6 @@ jobs:
         shard: [1, 2, 3, 4, 5, 6]
     runs-on: windows-latest
     name: Portability observation (windows-latest, shard ${{ matrix.shard }} of 6)
-    continue-on-error: true  # observation lane: never required
     # 120 min per leg (row 238; 90 since row 93): the table predicts about 45 minutes a leg, but it is the Linux table, and shard 1 measured 70.6 to over 90
     # minutes here (run 44734791675 stopped it at 98%, run 44849278064 passed it in 77). The cap only bounds slowness; a hang ends a leg in 10 minutes on
     # its own (OO_TEST_HANG_LIMIT_S below). The junit report each leg now keeps is the source of a Windows cost table, after which the cap can come down.
