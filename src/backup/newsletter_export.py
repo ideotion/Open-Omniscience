@@ -188,11 +188,15 @@ def _read_back(out: Path, key: str, settings: dict[str, Any], shape: dict[str, A
         got = _read_settings(check)
         differ = _settings_equal(settings, got)
         if differ:
-            raise _ExportRefused("the new file's cipher settings differ: " + ", ".join(differ))
+            raise _ExportRefused(
+                sentence.said("the new file's cipher settings differ: {differ}", differ=sentence.judged(", ".join(differ)))
+            )
         got_shape = _shape(check)
         if got_shape != shape:
             wrong = [k for k in shape if shape[k] != got_shape.get(k)]
-            raise _ExportRefused("the new file differs from the filtered copy in: " + ", ".join(wrong))
+            raise _ExportRefused(
+                sentence.said("the new file differs from the filtered copy in: {wrong}", wrong=sentence.judged(", ".join(wrong)))
+            )
     finally:
         check.close()
 

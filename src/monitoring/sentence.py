@@ -31,33 +31,37 @@ It never raises: a template and values that do not fit give the text ``str.forma
 from __future__ import annotations
 
 import re
-from typing import Any
+from collections.abc import Iterable
 
 Spans = tuple[tuple[int, int], ...]
 
 #: A template's pieces: ``{{``, ``}}``, or one field ``{name}``, ``{name!r}``, ``{name:spec}`` (a plain name, no attribute, no
 #: index, no field inside a spec: a writer names every value it hands over).
-_FIELD = re.compile(r"\{\{|\}\}|\{([A-Za-z_][A-Za-z0-9_]*)(?:!([rsa]))?(?::([^{}]*))?\}")
+FIELD = re.compile(r"\{\{|\}\}|\{([A-Za-z_][A-Za-z0-9_]*)(?:!([rsa]))?(?::([^{}]*))?\}")
 
 #: What a text may carry at most; a list past it is not read (the mask then reads the text as it always did).
 MAX_VALUES = 256
 
 
 class Sentence(str):
-    """A finished text that knows where its values are (``values``: sorted ``(start, end)`` pairs, never overlapping)."""
+    """A finished text that knows where its values are (``values``: sorted ``(start, end)`` pairs, never overlapping).
+    Made by :func:`sentence_with`; a bare ``Sentence(text)`` has none."""
 
-    values: Spans
-
-    def __new__(cls, text: str = "", values: Spans = ()) -> Sentence:
-        made = super().__new__(cls, text)
-        made.values = checked_spans(values, len(text))
-        return made
-
-    def __reduce__(self) -> tuple[Any, ...]:
-        return (Sentence, (str.__str__(self), self.values))
+    values: Spans = ()
 
 
-class _Judged:
+def sentence_with(text: str, values: object = ()) -> Sentence:
+    """``text`` as a :class:`Sentence` whose values stand at ``values`` (checked: :func:`checked_spans`)."""
+    made = Sentence(text)
+    if isinstance(values, list | tuple) and len(values) > MAX_VALUES:
+        # More values than a text may carry (a list of hundreds of names): one value from the first to the last, so
+        # none is lost and what stands between them goes with them.
+        values = ((min(a for a, _b in values), max(b for _a, b in values)),)
+    made.values = checked_spans(values, len(made))
+    return made
+
+
+class Judged:
     """A value the mask reads by its own rules (:func:`judged`)."""
 
     __slots__ = ("value",)
@@ -66,11 +70,11 @@ class _Judged:
         self.value = value
 
 
-def judged(value: object) -> _Judged:
+def judged(value: object) -> Judged:
     """Mark ``value`` as a text the mask judges word by word, as it judged the whole sentence before row 850: an operating
     system's error, a thread's name (kept only when the source gives a thread that name), a size with its unit, a constant
     of the source. Never for a label, a folder, a file, a host or anything a user or a source named."""
-    return _Judged(value)
+    return Judged(value)
 
 
 def checked_spans(values: object, length: int) -> Spans:
@@ -117,7 +121,7 @@ def said(template: str, /, **values: object) -> Sentence:
         spans: list[tuple[int, int]] = []
         at = 0
         read = 0
-        for field in (*_FIELD.finditer(template), None):
+        for field in (*FIELD.finditer(template), None):
             literal = template[read:field.start()] if field is not None else template[read:]
             if "{" in literal or "}" in literal:
                 raise ValueError("a brace that is not a field")
@@ -132,8 +136,8 @@ def said(template: str, /, **values: object) -> Sentence:
                 at += 1
                 continue
             value = values[name]
-            own = isinstance(value, _Judged) or value is None or isinstance(value, bool | int | float)
-            if isinstance(value, _Judged):
+            own = isinstance(value, Judged) or value is None or isinstance(value, bool | int | float)
+            if isinstance(value, Judged):
                 value = value.value
             if isinstance(value, Sentence) and not conversion and not spec:
                 spans.extend((at + a, at + b) for a, b in value.values)
@@ -144,13 +148,38 @@ def said(template: str, /, **values: object) -> Sentence:
                     spans.append((at, at + len(text)))
             parts.append(text)
             at += len(text)
-        return Sentence("".join(parts), tuple(spans))
+        return sentence_with("".join(parts), tuple(spans))
     except Exception:  # noqa: BLE001 - a sentence is written while something else is being reported: it never raises
         try:
             text = f"{template} {sorted(values)}"
         except Exception:  # noqa: BLE001
             text = "a sentence that could not be written"
-        return Sentence(text, ((0, len(text)),))
+        return sentence_with(text, ((0, len(text)),))
+
+
+def joined(separator: str, items: Iterable[object]) -> Sentence:
+    """``separator.join(items)`` for a list a sentence names (``{refused}``): an item that is a :class:`Sentence` keeps its
+    own values at their new place, any other item is a value whole, and the separator is the app's. Never raises."""
+    try:
+        parts: list[str] = []
+        spans: list[tuple[int, int]] = []
+        at = 0
+        for n, item in enumerate(items):
+            if n:
+                parts.append(separator)
+                at += len(separator)
+            if isinstance(item, Sentence):
+                text = str.__str__(item)
+                spans.extend((at + a, at + b) for a, b in item.values)
+            else:
+                text = str(item)
+                spans.append((at, at + len(text)))
+            parts.append(text)
+            at += len(text)
+        return sentence_with("".join(parts), tuple(spans))
+    except Exception:  # noqa: BLE001 - see said()
+        text = "a list that could not be written"
+        return sentence_with(text, ((0, len(text)),))
 
 
 def within(text: str, sentence: object) -> str:
@@ -163,7 +192,7 @@ def within(text: str, sentence: object) -> str:
     at = text.find(inner)
     if at < 0 or text.find(inner, at + 1) >= 0:
         return text
-    return Sentence(text, tuple((at + a, at + b) for a, b in sentence.values))
+    return sentence_with(text, tuple((at + a, at + b) for a, b in sentence.values))
 
 
 def spans_of(text: object) -> list[list[int]] | None:

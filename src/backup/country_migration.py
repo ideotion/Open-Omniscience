@@ -442,7 +442,10 @@ def take_verified_backup(con, db_path: Path, dest: Path) -> BackupInfo:
         diff = sorted(t for t in set(live) | set(got) if live.get(t) != got.get(t))
         partial.unlink(missing_ok=True)
         raise MigrationRefused(
-            "the safety copy does not hold the same rows as the store (" + ", ".join(diff[:8]) + "), so it was removed and nothing was changed"
+            sentence.said(
+                "the safety copy does not hold the same rows as the store ({diff}), so it was removed and nothing was changed",
+                diff=sentence.judged(", ".join(diff[:8])),  # the app's own table names
+            )
         )
     # Publish under the final name without ever replacing a file that is there: a hard link fails if the name exists, which
     # closes the gap between the check above and this line. A file system with no hard links falls back to the check.

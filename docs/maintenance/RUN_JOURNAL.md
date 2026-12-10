@@ -114,12 +114,24 @@ the source) are not marked: the mask reads them by the rules above, as it read t
 text before. The positions never leave the machine: the zip's projection uses them and
 drops them, and the Field data file drops them. A text with no positions, or with
 positions that do not fit it, is read as before, so a value is never kept for a missing
-position. Converted: the write gate's refusal, the import queue's discard reasons, and
-every raise site of `src/backup`, `database/connect.py` and `database/writer.py`; an
-exception's values travel through `secret_scrub.record_text`. Not converted, and still
-read as one text: the raise sites listed with their counts in
-`tests/test_row850_journal_values_apart.py` (`_INTERPOLATED_RAISES_LEFT`), and every text
-the app does not write (an operating system's or a library's error). Not changed: the
+position. Converted (150 `said` calls, 139 of them in a raise): the write gate's refusal,
+the import queue's discard and refusal reasons, the 129 raise sites of `src/backup`,
+`database/connect.py` and `database/writer.py` that were written as an f-string inside
+the raise, ten more there that joined a list with `+` or handed on a bare name, and the
+helpers `volumes.member_in_use` and `country_form.unfinished_message` (the safety copy's
+path); an exception's values travel through `secret_scrub.record_text`. Not converted,
+and still read as one text: (1) 146 raise sites in 38 files of database, ingest,
+monitoring, safety and scheduler, listed with their counts in
+`tests/test_row850_journal_values_apart.py` (`_INTERPOLATED_RAISES_LEFT`); that list is
+what a reading of the source sees: an f-string, `%`, `.format` or `+` in the raise, or in
+a variable of the same scope; (2) what that reading does not see: a message built by a
+helper function or handed on from elsewhere; the 62 such raise sites of the converted
+files are counted in `_HANDED_ON_RAISES` (constants, `record_text(exc)`, and helpers such
+as `_barrier_refusal`, `_swap_refusal`, `_stopped_before_step`), and the other packages
+are not counted; (3) every text the app does not write (an operating system's or a
+library's error). The vocabulary gains this change's 28 identifiers; each is a snake_case
+name made of words it already held, which the mask already wrote as itself, and none
+starts with an underscore (such a name was masked before and would be shown). Not changed: the
 deny-list still masks a label's words inside the app's own sentences.
 
 ## What a heartbeat carries

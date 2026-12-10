@@ -68,7 +68,9 @@ VALUES (row 850). A writer that builds its sentence with ``sentence.said`` hands
 (``masked(values=...)``, read by the run journal's projection from ``msg_values`` beside ``msg``). What stands there is ``<x>``
 without being read: the marks follow the characters through the cleaning, and every unit that holds a marked character (a
 quoted span, a fixed phrase, a chunk with a path character, a token, a run of punctuation) is ``<x>`` whole; a unit that
-holds none is written exactly as the rules above write it. So marking values only ever takes words away, and a text with
+holds none is written exactly as the rules above write it. So marking values only ever takes words away (the vocabulary
+itself still grows with the source's identifiers, as it always has: a new one that starts with an underscore is a word
+the mask did not show before), and a text with
 no marks is read exactly as before. When the text and its values do not clean to the same characters apart and together
 (a combining mark at the head of a value), the whole text is ``<x>``. The deny-list is still applied to the sentence's own
 words: giving those back is a separate decision, because it shows words that are masked today.
@@ -658,7 +660,7 @@ def masked(
     marks: bytearray | None = None
     spans = checked_spans(values, min(len(str(text)), max(1, limit) * 4)) if values else ()
     if spans:
-        cleaned = _clean_marked(str(text), limit, spans)
+        cleaned = clean_marked(str(text), limit, spans)
         if cleaned is None:  # the text and its values do not clean to the same characters apart and together: none is kept
             return MASK[:limit]
         s, marks = cleaned
@@ -724,9 +726,9 @@ def _masked_text(
     marks: bytearray | None = None,
 ) -> str:
     """Unquoted text with no fixed phrase in it, chunk by chunk (whitespace kept as it was). ``marks`` (row 850): which of
-    its characters are a value; with one marked, :func:`_masked_text_marked` writes it."""
+    its characters are a value; with one marked, :func:`masked_text_marked` writes it."""
     if marks is not None and 1 in marks:
-        return _masked_text_marked(text, marks, vocab, threads, deny)
+        return masked_text_marked(text, marks, vocab, threads, deny)
     out: list[str] = []
     text = _split_numbers_masked(text)
     for chunk in re.split(r"(\s+)", text):
@@ -747,7 +749,7 @@ def _masked_text(
     return "".join(out)
 
 
-def _masked_text_marked(
+def masked_text_marked(
     text: str,
     marks: bytearray,
     vocab: frozenset[str],
@@ -795,11 +797,11 @@ def _masked_text_marked(
                 at += len(MASK)
             inside = 0
             for tok in _WORD_CHARS.finditer(seg):
-                out.append(_marked_gap(seg[inside:tok.start()], marks, at + inside))
+                out.append(marked_gap(seg[inside:tok.start()], marks, at + inside))
                 marked = marks.find(1, at + tok.start(), at + tok.end()) != -1
                 out.append(MASK if marked else _token(tok.group(0), vocab, threads, deny))
                 inside = tok.end()
-            out.append(_marked_gap(seg[inside:], marks, at + inside))
+            out.append(marked_gap(seg[inside:], marks, at + inside))
             at += len(seg)
     out.append(text[pos:])
     return "".join(out)
@@ -808,7 +810,7 @@ def _masked_text_marked(
 _CHUNK = re.compile(r"\S+")
 
 
-def _marked_gap(gap: str, marks: bytearray, at: int) -> str:
+def marked_gap(gap: str, marks: bytearray, at: int) -> str:
     """Row 850: the characters between two tokens (punctuation): each run of marked ones is ``<x>``, the others stay."""
     if marks.find(1, at, at + len(gap)) == -1:
         return gap
@@ -821,7 +823,7 @@ def _marked_gap(gap: str, marks: bytearray, at: int) -> str:
     return "".join(out)
 
 
-def _clean_marked(text: str, limit: int, spans: tuple[tuple[int, int], ...]) -> tuple[str, bytearray] | None:
+def clean_marked(text: str, limit: int, spans: tuple[tuple[int, int], ...]) -> tuple[str, bytearray] | None:
     """Row 850: :func:`_clean` of ``text`` and, beside it, which of the cleaned characters come from a value (``spans``:
     positions in ``text``). Each stretch (a value, the words between two values) is cleaned on its own, so the marks follow
     the characters through the cut, the dropped characters and the normalisation; ``None`` when the stretches cleaned apart

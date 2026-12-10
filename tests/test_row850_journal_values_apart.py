@@ -16,8 +16,9 @@ What these tests hold:
   the strings of the row 831 and row 835 tests, seeded value placements included; and a text with no values is written
   exactly as before;
 * the positions never leave the machine, in the Diagnostics zip or in the Field data file;
-* the writers stay converted: no interpolated text is handed to the journal directly, the raise sites of the import and
-  export path say their sentences with ``said``, and what is left elsewhere is the table at the end, to the count.
+* the writers stay converted: no interpolated text is handed to the journal directly; 139 raise sites of the import and
+  export path say their sentences with ``said``; what a reading of the source can see as left is a table at the end, to
+  the count, and what that reading cannot see (a message built by a helper or handed on in a variable) is a second table.
 """
 
 from __future__ import annotations
@@ -36,11 +37,15 @@ import pytest
 import tests.test_row831_bundle_run_journal_projected as row831
 import tests.test_row835_journal_mask_followups as row835
 from src.api.diagnostics import bundle
-from src.api.diagnostics.field_import import build_run_journal, run_journal_record_projected
+from src.api.diagnostics.field_import import (
+    build_run_journal,
+    run_journal_lines_projected,
+    run_journal_record_projected,
+)
 from src.backup import runlog
 from src.monitoring import sentence, vocab_mask
 from src.monitoring.secret_scrub import record_text
-from src.monitoring.sentence import Sentence, judged, said
+from src.monitoring.sentence import Sentence, joined, judged, said
 from src.monitoring.vocab_mask import masked, private_words
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -104,6 +109,73 @@ def test_a_sentence_inside_a_sentence_keeps_its_values_at_their_new_place():
     # asked for in another shape (repr, a width), the inner text is one value whole
     shaped = said("{why!r}", why=inner)
     assert [shaped[a:b] for a, b in shaped.values] == [repr(str(inner))]
+
+
+def test_a_joined_list_keeps_each_items_values_and_a_plain_item_is_a_value_whole():
+    items = [said("{name}: unsafe member name", name="write"), "articles (not a backup)", 7]
+    got = joined("; ", items)
+    assert got == "write: unsafe member name; articles (not a backup); 7"
+    assert [got[a:b] for a, b in got.values] == ["write", "articles (not a backup)", "7"]
+    assert masked(got, values=got.values) == "<x>: unsafe member name; <x>; <x>"
+    # more items than a text may carry positions for: one value from the first to the last, never none
+    many = joined(", ", ["write"] * 600)
+    assert many.values == ((0, len(many)),) and masked(many, values=many.values) == "<x>"
+    assert joined(", ", []) == "" and joined(", ", []).values == ()
+    assert joined(", ", None).values == ((0, len(joined(", ", None))),)  # type: ignore[arg-type]  # not a list: never raises, all a value
+    inside = said("These backups cannot be imported: {refused}. Nothing was started", refused=joined("; ", items[:1]))
+    assert masked(inside, values=inside.values) == "These backups cannot be imported: <x>: unsafe member name. Nothing was started"
+
+
+def test_the_unfinished_migrations_sentence_masks_the_safety_copys_path_whole():
+    """The path stood unquoted in the sentence: with a space in a folder's name, what followed the space was read as words,
+    and a folder named with app words was shown."""
+    from src.database.country_form import unfinished_message
+
+    path = "/srv/my backup write gate/articles copy.db"
+    got = unfinished_message("running", path)
+    assert got == unfinished_message("running", path) and path in got and "(state: running)" in got
+    assert [got[a:b] for a, b in got.values] == [path]
+    read_as_one_text = masked(str(got))
+    assert {"backup", "write", "gate", "articles"} & set(_words(read_as_one_text.split("began at ")[1].split(" can be put back")[0]))
+    shown = masked(got, values=got.values)
+    assert "the run began at <x> can be put back" in shown and "(state: running)" in shown
+    # handed on by the restore's refusal, which says the helper's sentence inside its own
+    refusal = said("nothing was restored: {unfinished_message}", unfinished_message=judged(got))
+    assert "the run began at <x> can be put back" in masked(refusal, values=refusal.values)
+    assert unfinished_message("running").values == () and " at " not in unfinished_message("running").split("began")[1][:4]
+
+
+def test_the_helpers_that_say_a_member_or_a_file_hand_it_over_as_a_value():
+    from src.backup import bounded_hash
+    from src.backup.volumes import member_in_use
+
+    got = member_in_use("write articles.db")
+    assert [got[a:b] for a, b in got.values] == ["write articles.db"]
+    assert masked(got, values=got.values).startswith("another program is using the staged backup member <x> right now")
+
+    with pytest.raises(bounded_hash.LongerThanListed) as caught:
+        bounded_hash.sha256_read(_Sized(), max_bytes=3)
+    recorded = record_text(caught.value, typed=False)
+    assert recorded == _Sized.name and masked(recorded, values=sentence.spans_of(recorded) or ()) == "<x>"
+
+
+class _Sized:
+    """An open file larger than the size listed for it, as ``sha256_read`` sees one."""
+
+    name = "/media/someone/write gate.vol"
+
+    def __init__(self):
+        import tempfile
+
+        self._f = tempfile.TemporaryFile()  # noqa: SIM115 - closed with the object
+        self._f.write(b"x" * 16)
+        self._f.seek(0)
+
+    def fileno(self):
+        return self._f.fileno()
+
+    def read(self, n):
+        return self._f.read(n)
 
 
 @pytest.mark.parametrize(
@@ -208,7 +280,7 @@ def test_a_value_that_does_not_clean_apart_as_it_does_together_masks_the_whole_t
     """A combining mark at the head of a value joins the letter before it when the text is normalised: the positions would
     then sit on other characters than the ones they were given for, so nothing is kept."""
     s = said("gate{v} busy", v="́x")
-    assert vocab_mask._clean_marked(str(s), 2000, s.values) is None
+    assert vocab_mask.clean_marked(str(s), 2000, s.values) is None
     assert masked(s, values=s.values) == vocab_mask.MASK
 
 
@@ -305,6 +377,34 @@ def test_the_work_with_values_is_bounded_by_the_length_read(text, spans):
     assert large <= 6 * max(small, 1000), f"{small} calls at limit 2000, {large} at limit 8000"
 
 
+#: The identifiers this row adds to the packages the vocabulary is read from. Each is a snake_case name made of words the
+#: vocabulary already held, which the mask already wrote as itself (its rule for such names), and none starts with an
+#: underscore: a name that does has an empty first part, was masked before, and would be shown once it is an identifier.
+_IDENTIFIERS_OF_THIS_ROW = (
+    "checked_spans", "clean_marked", "keys_with_values", "last_values", "marked_gap", "masked_text_marked", "max_values",
+    "rj_last_line_values", "rj_values_dropped", "rj_values_keys", "rj_values_suffix", "sentence_with", "spans_of",
+    "values_beside", "values_suffix", "dest_parent", "engine_url_get_backend_name", "gf_limit", "info_filename",
+    "max_members", "mf_path", "mm_name", "p_name", "self_path_name", "src_p_name", "swap_settings_hold_s", "value_b",
+    "window_mark",
+)
+
+
+def test_the_identifiers_this_row_adds_show_no_word_that_was_masked_before():
+    vocab = vocab_mask.vocabulary()
+    for word in _IDENTIFIERS_OF_THIS_ROW:
+        assert word in vocab and not word.startswith("_")
+        without = vocab - {word}
+        for shape in ("{}", "backup {} failed", "x.{}", "{}-x", "'{}'", "{}/x"):
+            text = shape.format(word)
+            assert masked(text, vocab=vocab) == masked(text, vocab=without), text
+    # and the new module defines no name of its own that starts with an underscore (its words would be new to the mask);
+    # the three it has were identifiers of other modules before this row (read on the commit before: in its vocabulary)
+    tree = ast.parse(Path(sentence.__file__).read_text(encoding="utf-8"))
+    named = {n.name for n in ast.walk(tree) if isinstance(n, ast.FunctionDef | ast.ClassDef)}
+    named |= {t.id for n in ast.walk(tree) if isinstance(n, ast.Assign) for t in n.targets if isinstance(t, ast.Name)}
+    assert {n for n in named if n.startswith("_")} == {"__init__", "__slots__", "_converted"}, named
+
+
 # ------------------------------------------------------------------------------------------- the journal and what leaves
 
 
@@ -391,9 +491,44 @@ def test_positions_forged_in_a_journal_line_only_mask_more():
         assert "msg_values" not in got
         assert _shows_no_more(got["msg"], plain["msg"])
     assert run_journal_record_projected({**line, "msg_values": [[0, 5]]}, {})["msg"] == "<x> gate busy after 30.0s"
-    # positions with no text beside them are not the mask's: they go through the allow-list like any other key
-    counts: dict[str, int] = {}
-    assert "msg" not in run_journal_record_projected({"ev": "error", "msg_values": [[0, 5]]}, counts)
+
+
+_GARBAGE_POSITIONS = (
+    "[[Infinity, 3]]", "[[0, Infinity]]", "[[-Infinity, NaN]]", "[[NaN, NaN]]", "[[1e400, 2]]", "[[0, 1e400]]",
+    "[[" + "9" * 400 + ", " + "9" * 401 + "]]", "[[-" + "9" * 400 + ", 5]]", "[[[0, 5]]]", "[[[[]]]]", '{"a": [0, 5]}',
+    '[{"0": 5}]', "[[0, 5, 9]]", "[0, 5]", "Infinity", "NaN", "1e400", '"0,5"', "true", "null", "[[true, 5]]", "[[0.0, 5.0]]",
+    "[[null, null]]", '[["0", "5"]]', "[]", "[[]]", "[[5, 0]]", "[" + "[0, 1]," * 5000 + "[0, 1]]",
+)
+
+
+@pytest.mark.parametrize("garbage", _GARBAGE_POSITIONS)
+@pytest.mark.parametrize("key", ["msg", "reason"])
+def test_no_positions_json_can_hold_make_the_projection_raise_or_show_more(garbage, key):
+    """A journal line is read from disk: ``json.loads`` accepts Infinity, NaN and a number of any size. The reader that
+    carried a message's positions into its traceback's last line caught two classes and not ``OverflowError``, so one such
+    line replaced the whole run-journal member by a failure note."""
+    text = "write gate busy after 30.0s"
+    traceback = json.dumps("Traceback (most recent call last):\nMergeError: " + text)
+    line = json.loads(
+        f'{{"ev": "error", "t": "2026-12-10T10:00:00Z", "cls": "MergeError", "{key}": {json.dumps(text)}, '
+        f'"{key}_values": {garbage}, "traceback": {traceback}}}'
+    )
+    plain = run_journal_record_projected({k: v for k, v in line.items() if not k.endswith("_values")}, {})
+    got = run_journal_record_projected(line, {})
+    assert key + "_values" not in got
+    assert _shows_no_more(got[key], plain[key]) and _shows_no_more(got["traceback"], plain["traceback"])
+    raw = {"import-20261210T100000Z-abcd": {"milestones": [line], "beats": []}}
+    assert "_values" not in json.dumps(run_journal_lines_projected(raw, {}))
+
+
+@pytest.mark.parametrize("key", ["msg_values", "reason_values", "traceback_values", "sql_values", "unmeasured_values"])
+@pytest.mark.parametrize("forged", [[[0, 5]], [[11, 4107]], 12345, "x", {"a": 1}, None])
+def test_positions_with_no_text_beside_them_never_leave(key, forged):
+    """Numbers pass the allow-list, so a forged ``msg_values`` on a line with no ``msg`` rode into the zip as numbers."""
+    for line in ({"ev": "error", key: forged}, {"ev": "knobs", "workers": 4, key: forged}, {"nested": {"deeper": [{key: forged}]}}):
+        counts: dict[str, int] = {}
+        assert key not in json.dumps(run_journal_record_projected(line, counts))
+        assert counts.get("keys", 0) == 0  # dropped, not counted as a withheld key: the file says what it said before
 
 
 def test_the_write_gates_refusal_reads_as_before_and_still_names_its_holder():
@@ -427,16 +562,28 @@ def test_the_write_gates_refusal_reads_as_before_and_still_names_its_holder():
 _JOURNAL_TEXTS = {"milestone": ("msg", "reason"), "mark_discarded": ("reason",), "_discard_group": (0,)}
 
 
+def _is_text(n: ast.AST) -> bool:
+    return isinstance(n, ast.JoinedStr) or (isinstance(n, ast.Constant) and isinstance(n.value, str))
+
+
 def _is_interpolated(node: ast.AST, skip: frozenset[int] = frozenset()) -> bool:
-    """Whether ``node`` builds a text by putting values into it: an f-string with a field, ``"..." % x``, ``.format(...)``."""
+    """Whether ``node`` builds a text by putting values into it: an f-string with a field, ``"..." % x``, ``.format(...)``,
+    or a text joined with ``+`` to something that is not a literal (``"..." + ", ".join(names)``)."""
     for n in ast.walk(node):
         if id(n) in skip:
             continue
         if isinstance(n, ast.JoinedStr) and any(isinstance(v, ast.FormattedValue) for v in n.values):
             return True
-        if isinstance(n, ast.BinOp) and isinstance(n.op, ast.Mod) and isinstance(n.left, ast.Constant | ast.JoinedStr):
+        if isinstance(n, ast.BinOp) and isinstance(n.op, ast.Mod) and _is_text(n.left):
             return True
         if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr == "format":
+            return True
+        if (
+            isinstance(n, ast.BinOp)
+            and isinstance(n.op, ast.Add)
+            and any(_is_text(x) for x in ast.walk(n))
+            and not all(isinstance(x, ast.Constant | ast.BinOp | ast.Add) for x in ast.walk(n))
+        ):
             return True
     return False
 
@@ -452,7 +599,13 @@ def _said_calls(tree: ast.AST) -> list[ast.Call]:
 
 
 def _inside_said(tree: ast.AST) -> frozenset[int]:
-    return frozenset(id(x) for call in _said_calls(tree) for x in ast.walk(call))
+    """The nodes inside a ``sentence.said(...)`` or ``sentence.joined(...)`` call: what is built there is handed over as a value."""
+    calls = [
+        n for n in ast.walk(tree)
+        if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr in ("said", "joined")
+        and isinstance(n.func.value, ast.Name) and n.func.value.id == "sentence"
+    ]
+    return frozenset(id(x) for call in calls for x in ast.walk(call))
 
 
 def _journal_text_findings(src: str, rel: str) -> list[str]:
@@ -541,7 +694,7 @@ def test_every_said_call_names_exactly_the_fields_of_a_fixed_template():
             total += n
             found += bad
     assert found == []
-    assert total >= 125  # the writers of the import and export path are converted
+    assert total == 150  # 139 of them inside a raise; the rest build a reason, a list's item or a helper's sentence
 
 
 @pytest.mark.parametrize(
@@ -563,10 +716,12 @@ def test_the_reading_of_said_calls_finds_each_misuse(call):
 
 #: The packages whose exceptions can end a journalled run, and so reach ``msg``.
 _RAISING_PACKAGES = ("backup", "database", "ingest", "monitoring", "safety", "scheduler")
-#: WHAT IS LEFT. The raise sites of those packages that still build their message by interpolation, a file and its count.
-#: Zero slack both ways: a new one fails here (say it with ``sentence.said``), and so does converting one without lowering
-#: its count. ``src/backup`` and the two store modules an import raises from (``database/connect.py``,
-#: ``database/writer.py``) hold none. The message of each of these is still read by the mask as one text, as before row 850.
+#: WHAT IS LEFT. The raise sites of those packages that still build their message by interpolation where this reading can
+#: see it (``_interpolated_raises``: in the raise, or in a variable of the same scope), a file and its count. Zero slack
+#: both ways FOR THAT READING: a new one fails here (say it with ``sentence.said``), and so does converting one without
+#: lowering its count. ``src/backup`` and the two store modules an import raises from (``database/connect.py``,
+#: ``database/writer.py``) hold none it can see; what it cannot see there is ``_HANDED_ON_RAISES`` below. The message of
+#: each of these is still read by the mask as one text, as before row 850.
 _INTERPOLATED_RAISES_LEFT = {
     "src/database/after_shutdown.py": 1,
     "src/database/country_form.py": 3,
@@ -576,10 +731,10 @@ _INTERPOLATED_RAISES_LEFT = {
     "src/database/library_generation.py": 1,
     "src/database/maintenance.py": 1,
     "src/database/pool_reserve.py": 1,
-    "src/database/rebuild.py": 7,
-    "src/database/repair.py": 8,
+    "src/database/rebuild.py": 10,
+    "src/database/repair.py": 9,
     "src/database/salvage.py": 9,
-    "src/database/segment_open.py": 2,
+    "src/database/segment_open.py": 3,
     "src/database/source_identity.py": 3,
     "src/database/verify.py": 1,
     "src/ingest/__init__.py": 20,
@@ -597,7 +752,7 @@ _INTERPOLATED_RAISES_LEFT = {
     "src/monitoring/keyword_write_cost.py": 1,
     "src/monitoring/p0_validation.py": 3,
     "src/monitoring/pinned_chromium.py": 2,
-    "src/monitoring/release_run.py": 8,
+    "src/monitoring/release_run.py": 9,
     "src/monitoring/secret_scrub.py": 1,
     "src/monitoring/ui_walk_playwright.py": 2,
     "src/safety/crypto.py": 2,
@@ -610,12 +765,46 @@ _INTERPOLATED_RAISES_LEFT = {
 
 
 def _interpolated_raises(src: str) -> int:
+    """How many raise sites build their message by interpolation, in the raise itself or in a variable of the same scope
+    handed to it (``m = f"..."; raise X(m)``; read loosely: any assignment to that name in the scope counts)."""
     tree = ast.parse(src)
     skip = _inside_said(tree)
-    return sum(
-        1 for n in ast.walk(tree)
-        if isinstance(n, ast.Raise) and isinstance(n.exc, ast.Call) and _is_interpolated(n.exc, skip)
-    )
+    lines: set[int] = set()
+    scopes = [n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef | ast.AsyncFunctionDef)]
+    for scope in (*scopes, tree):
+        assigned: dict[str, list[ast.AST]] = {}
+        for n in ast.walk(scope):
+            if isinstance(n, ast.Assign) and len(n.targets) == 1 and isinstance(n.targets[0], ast.Name):
+                assigned.setdefault(n.targets[0].id, []).append(n.value)
+        for n in ast.walk(scope):
+            if isinstance(n, ast.Raise) and isinstance(n.exc, ast.Call) and (
+                _is_interpolated(n.exc, skip)
+                or any(
+                    isinstance(a, ast.Name) and any(_is_interpolated(v, skip) for v in assigned.get(a.id, ()))
+                    for a in n.exc.args
+                )
+            ):
+                lines.add(n.lineno)
+    return len(lines)
+
+
+def _handed_on_raises(src: str) -> int:
+    """How many raise sites are handed a message that is neither a literal nor a ``sentence.said(...)``: a helper's return,
+    a constant's name, a variable, another exception's recorded words. The reading above cannot say what such a message
+    holds."""
+    tree = ast.parse(src)
+    n_sites = 0
+    for n in ast.walk(tree):
+        if not (isinstance(n, ast.Raise) and isinstance(n.exc, ast.Call) and n.exc.args):
+            continue
+        first = n.exc.args[0]
+        said_call = (
+            isinstance(first, ast.Call) and isinstance(first.func, ast.Attribute) and first.func.attr == "said"
+            and isinstance(first.func.value, ast.Name) and first.func.value.id == "sentence"
+        )
+        if not said_call and not _is_text(first) and not _is_interpolated(n.exc):
+            n_sites += 1
+    return n_sites
 
 
 def test_the_raise_sites_left_unconverted_are_the_recorded_ones_to_the_count():
@@ -626,10 +815,50 @@ def test_the_raise_sites_left_unconverted_are_the_recorded_ones_to_the_count():
             if n:
                 now[path.relative_to(ROOT).as_posix()] = n
     assert now == _INTERPOLATED_RAISES_LEFT
-    assert sum(now.values()) == 140
+    assert sum(now.values()) == 146
+
+
+#: WHAT THE READING ABOVE CANNOT SEE, in the converted files (``src/backup``, ``database/connect.py``,
+#: ``database/writer.py``): the raise sites handed a message that is neither a literal nor ``sentence.said(...)``. A
+#: constant's name, another exception's recorded words (``record_text(exc)``, which carries that exception's values), a
+#: variable, or a helper's return. Two helpers say their sentence with ``said`` (``volumes.member_in_use``,
+#: ``country_form.unfinished_message``); the others (``_barrier_refusal``, ``_swap_refusal``, ``_stopped_before_step``,
+#: ``_no_key_opens``, ``_unread_of``, ``_not_regular``, the queue's refusal lines) are read by the mask as one text, as
+#: before row 850. Pinned to the count so a new one is looked at.
+_HANDED_ON_RAISES = {
+    "src/backup/artifact.py": 2,
+    "src/backup/country_codes.py": 4,
+    "src/backup/country_migration.py": 1,
+    "src/backup/export_job.py": 12,
+    "src/backup/folder_backup.py": 6,
+    "src/backup/import_queue.py": 4,
+    "src/backup/lane_merge.py": 1,
+    "src/backup/merge.py": 13,
+    "src/backup/newsletter_export.py": 2,
+    "src/backup/own_net.py": 1,
+    "src/backup/runlog.py": 1,
+    "src/backup/staged_key.py": 6,
+    "src/backup/stream_backup.py": 5,
+    "src/database/connect.py": 4,
+}
+
+
+def test_the_raise_sites_handed_a_message_built_elsewhere_are_the_recorded_ones():
+    files = [*sorted((ROOT / "src" / "backup").glob("*.py")), ROOT / "src/database/connect.py", ROOT / "src/database/writer.py"]
+    now = {p.relative_to(ROOT).as_posix(): _handed_on_raises(p.read_text(encoding="utf-8")) for p in files}
+    assert {k: v for k, v in now.items() if v} == _HANDED_ON_RAISES
 
 
 def test_the_reading_of_raise_sites_counts_each_way_and_not_a_said_one():
+    assert _interpolated_raises('raise ValueError("no room for: " + ", ".join(names))') == 1
+    assert _interpolated_raises('raise ValueError("no room" + " at all")') == 0
+    assert _interpolated_raises('def f(p):\n    m = f"{p} is not a folder"\n    raise ValueError(m)') == 1
+    assert _interpolated_raises('def f(p):\n    m = "is not a folder"\n    raise ValueError(m)') == 0
+    assert _interpolated_raises('raise ValueError(sentence.said("{n}", n=sentence.joined("; ", [f"{x}" for x in xs])))') == 0
+    # what it does not see, counted apart (_handed_on_raises): a helper's return and a bare variable
+    assert _interpolated_raises('raise ValueError(member_in_use(name))') == 0 and _handed_on_raises('raise ValueError(member_in_use(name))') == 1
+    assert _interpolated_raises('raise FileNotFoundError(filename)') == 0 and _handed_on_raises('raise FileNotFoundError(filename)') == 1
+    assert _handed_on_raises('raise ValueError(sentence.said("{p}", p=p))') == 0 and _handed_on_raises('raise ValueError("x")') == 0
     assert _interpolated_raises('raise ValueError(f"{p} is not a folder")') == 1
     assert _interpolated_raises('raise ValueError("%s is not a folder" % p)') == 1
     assert _interpolated_raises('raise ValueError(T.format(p=p))') == 1

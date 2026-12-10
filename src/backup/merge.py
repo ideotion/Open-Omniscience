@@ -1689,8 +1689,10 @@ def prepare_staged_corpus(
 
     if staged.hash_failures:
         raise MergeError(
-            "artifact failed its own manifest hashes -- refusing to merge: "
-            + "; ".join(staged.hash_failures)
+            sentence.said(
+                "artifact failed its own manifest hashes -- refusing to merge: {hash_failures}",
+                hash_failures=sentence.joined("; ", staged.hash_failures),
+            )
         )
     # Every SIGNED artifact format, not one literal. A bump that left this reading
     # `== "oo-backup-2"` would silently stop demanding a verified signature on the

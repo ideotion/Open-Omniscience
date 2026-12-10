@@ -270,7 +270,7 @@ def build_run_journal() -> dict[str, Any]:
         try:
             # Row 850: where a message's values are (``msg_values``) is for the mask of the Diagnostics zip; this file keeps no
             # message, so it keeps no position of one either.
-            entry: dict[str, Any] = {"summary": _rj_values_dropped(summarise(rid))}
+            entry: dict[str, Any] = {"summary": rj_values_dropped(summarise(rid))}
             kept: dict[str, list] = {}
             for rec in _iter_jsonl(run_logs_dir() / f"{rid}.jsonl", raw=True):
                 ev = rec.get("ev")
@@ -440,39 +440,44 @@ def run_journal_text_scrubbed(
 
 
 #: Row 850: ``runlog.VALUES_SUFFIX``, read here from a journal line (``msg_values`` beside ``msg``).
-_RJ_VALUES_SUFFIX = "_values"
+RJ_VALUES_SUFFIX = "_values"
 
 
-def _rj_values_keys(v: dict) -> frozenset[str]:
-    """Row 850: the keys of ``v`` that hold the positions of another key's values: named after a free-text key that is
-    there too. They are used for the mask and never leave, whatever they hold."""
-    return frozenset(k + _RJ_VALUES_SUFFIX for k in _RJ_FREE_KEYS if k in v and k + _RJ_VALUES_SUFFIX in v)
+def rj_values_keys(v: dict) -> frozenset[str]:
+    """Row 850: the keys of ``v`` named for the positions of a free-text key's values (``msg_values``), whether or not that
+    text is there beside them. They are used for the mask and never leave, whatever they hold."""
+    return frozenset(k + RJ_VALUES_SUFFIX for k in _RJ_FREE_KEYS if k + RJ_VALUES_SUFFIX in v)
 
 
-def _rj_values_dropped(v: Any, depth: int = 0) -> Any:
-    """Row 850: ``v`` without the positions of its messages' values (:func:`_rj_values_keys`), for a file that keeps no
+def rj_values_dropped(v: Any, depth: int = 0) -> Any:
+    """Row 850: ``v`` without the positions of its messages' values (:func:`rj_values_keys`), for a file that keeps no
     message."""
     if depth > 24:
         return v
     if isinstance(v, dict):
-        gone = _rj_values_keys(v)
-        return {k: _rj_values_dropped(x, depth + 1) for k, x in v.items() if k not in gone}
+        gone = rj_values_keys(v)
+        return {k: rj_values_dropped(x, depth + 1) for k, x in v.items() if k not in gone}
     if isinstance(v, list | tuple):
-        return [_rj_values_dropped(x, depth + 1) for x in v]
+        return [rj_values_dropped(x, depth + 1) for x in v]
     return v
 
 
-def _rj_last_line_values(msg: Any, values: Any, last: str) -> list[list[int]]:
+def rj_last_line_values(msg: Any, values: Any, last: str) -> list[list[int]]:
     """Row 850: where the values of an error line's message are in its traceback's last line (``Class: the message``), when
     that line holds the message whole, once; otherwise none (the line is then read as before)."""
-    if not isinstance(msg, str) or not msg or not isinstance(values, list):
-        return []
-    at = last.find(msg)
-    if at < 0 or last.find(msg, at + 1) >= 0:
+    from src.monitoring.sentence import checked_spans
+
+    if not isinstance(msg, str) or not msg:
         return []
     try:
-        return [[at + int(a), at + int(b)] for a, b in values]
-    except (TypeError, ValueError):
+        # The positions are read from a journal line: checked like the mask checks them (whole numbers in pairs, inside the
+        # message), so no value JSON can hold (Infinity, NaN, a number of any size, a nested list, a dict) gets further.
+        spans = checked_spans(values, len(msg))
+        at = last.find(msg)
+        if not spans or at < 0 or last.find(msg, at + 1) >= 0:
+            return []
+        return [[at + a, at + b] for a, b in spans]
+    except Exception:  # noqa: BLE001 - positions that cannot be read are not used; the line is then read as before
         return []
 
 
@@ -508,7 +513,7 @@ def run_journal_traceback_reduced(text: str, deny: frozenset[str] = frozenset(),
             ok = module != "<file>" and re.fullmatch(r"[<>\w.]{1,80}", m.group("fn"))
             frames.append(f"{module}:{m.group('fn') if ok else '<function>'}:{m.group('line')}")
     # Row 850: the last line repeats the error's message; the values the journal marked in the message are values there too.
-    last_values = _rj_last_line_values(msg, values, lines[-1]) if lines and values else []
+    last_values = rj_last_line_values(msg, values, lines[-1]) if lines and values else []
     last = run_journal_text_scrubbed(lines[-1], limit=1000, deny=deny, values=last_values) if lines else ""
     return "\n".join([*frames[-60:], last])[:8000]
 
@@ -528,15 +533,15 @@ def _rj_prepared(v: Any, depth: int = 0, deny: frozenset[str] = frozenset()) -> 
     if isinstance(v, dict):
         out: dict[Any, Any] = {}
         # Row 850: the positions of a text's values (``msg_values`` beside ``msg``) go to the mask and are not written.
-        positions = _rj_values_keys(v)
+        positions = rj_values_keys(v)
         for k, x in v.items():
             if k in positions:
                 continue
             if k in _RJ_FREE_KEYS and isinstance(x, str):
                 out[k] = (
-                    run_journal_traceback_reduced(x, deny=deny, msg=v.get("msg"), values=v.get("msg" + _RJ_VALUES_SUFFIX))
+                    run_journal_traceback_reduced(x, deny=deny, msg=v.get("msg"), values=v.get("msg" + RJ_VALUES_SUFFIX))
                     if k == "traceback"
-                    else run_journal_text_scrubbed(x, sql=k == "sql", deny=deny, values=v.get(k + _RJ_VALUES_SUFFIX) or ())
+                    else run_journal_text_scrubbed(x, sql=k == "sql", deny=deny, values=v.get(k + RJ_VALUES_SUFFIX))
                 )
             elif k == "unmeasured" and isinstance(x, list):
                 # "kids: backoff", "psutil: ImportError": what the beat could not measure, in the app's words.

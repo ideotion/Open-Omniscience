@@ -903,11 +903,21 @@ class ImportQueueManager:
                 continue  # the run skips it without reading it (volume_job's already-merged answer), so it cannot stop the start
             reason = backup_manifest_refusal(str(raw["path"]))
             if reason:
-                refused.append(f"{raw.get('label') or Path(str(raw.get('path'))).name} ({reason})")
+                # Row 850: the backup's name is a value; the refusal's words are judged by the mask, with their own values.
+                refused.append(
+                    sentence.said(
+                        "{named} ({reason})",
+                        named=raw.get("label") or Path(str(raw.get("path"))).name,
+                        reason=sentence.judged(reason),
+                    )
+                )
         if refused:
             raise ValueError(
-                "These backups cannot be imported: " + "; ".join(refused) + ". Nothing was started; remove them from "
-                "the list and import again."
+                sentence.said(
+                    "These backups cannot be imported: {refused}. Nothing was started; remove them from "
+                    "the list and import again.",
+                    refused=sentence.joined("; ", refused),
+                )
             )
 
     @staticmethod

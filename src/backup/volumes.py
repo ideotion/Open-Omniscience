@@ -58,9 +58,10 @@ _LongerThanListed = LongerThanListed  # row 336; shared with the folder-backup c
 
 def member_in_use(name: str) -> str:
     """Row 156: the refusal for a staged member another program holds right now: in use, try again; never "no key opens it"."""
-    return (
-        f"another program is using the staged backup member {name} right now, so it could not be opened; "
-        "try again in a moment"
+    return sentence.said(
+        "another program is using the staged backup member {name} right now, so it could not be opened; "
+        "try again in a moment",
+        name=name,
     )
 
 
@@ -505,8 +506,10 @@ def read_volume_set(
             unrepaired = status["bad"]
         if unrepaired:
             raise VolumeError(
-                "corrupt or missing volumes that could not be recovered: "
-                + ", ".join(sorted(unrepaired))
+                sentence.said(
+                    "corrupt or missing volumes that could not be recovered: {unrepaired}",
+                    unrepaired=sentence.joined(", ", sorted(unrepaired)),
+                )
             )
 
     # Free space for what is really written: the archive itself plus ONE decrypted volume at a time,

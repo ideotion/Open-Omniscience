@@ -1359,13 +1359,15 @@ def _finalize_staged(
         if m["name"] in verified_absent:
             if reassembled is None or agrees:
                 continue  # checksum-verified during streamed reassembly, then converted
-            hash_failures.append(f"{m['name']}: not reassembled as the signed manifest lists it")
+            hash_failures.append(
+                sentence.said("{name}: not reassembled as the signed manifest lists it", name=m["name"])
+            )
             continue
         if agrees and is_segment_member(m):
             continue  # R873: hashed during the streamed reassembly, and the signed entry agrees
         p = member_path(staging, m["name"])
         if p is None:
-            hash_failures.append(f"{m['name']}: unsafe member name")
+            hash_failures.append(sentence.said("{name}: unsafe member name", name=m["name"]))
             continue
         missing = not os.path.lexists(p)  # a link is never followed to decide this: a dangling one is "not a regular file"
         problem = "missing from archive" if missing else _staged_member_problem(p, m)
@@ -1379,7 +1381,7 @@ def _finalize_staged(
                 with contextlib.suppress(OSError):
                     p.unlink()
             continue
-        hash_failures.append(f"{m['name']}: {problem}")
+        hash_failures.append(sentence.said("{name}: {problem}", name=m["name"], problem=sentence.judged(problem)))
 
     custody = staging / _CUSTODY_DB
     return StagedArtifact(

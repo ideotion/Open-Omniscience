@@ -2884,8 +2884,10 @@ def read_stream_backup(
         segment_lost = _segment_members_only(m, unrepaired) if unrepaired else frozenset()
         if unrepaired and segment_lost is None:
             raise VolumeError(
-                "corrupt or missing volumes that could not be recovered: "
-                + ", ".join(sorted(unrepaired))
+                sentence.said(
+                    "corrupt or missing volumes that could not be recovered: {unrepaired}",
+                    unrepaired=sentence.joined(", ", sorted(unrepaired)),
+                )
             )
     else:
         segment_lost = frozenset()
