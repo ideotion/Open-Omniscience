@@ -362,6 +362,27 @@ def test_a_cut_that_did_not_finish_reads_not_measured_never_zero(cut):
     assert row["measured"] is None and row["reason"] == "not measured: the cut did not finish"
 
 
+@pytest.mark.parametrize(
+    ("state", "published", "reason"),
+    [
+        ("ingesting", "ingesting", "not measured: the cut has not finished (still running, or interrupted)"),
+        ("/home/x", "unknown", "not measured: the cut's state is not one this build knows"),
+    ],
+)
+def test_a_cut_state_is_published_only_from_the_known_states(cut, state, published, reason):
+    """A killed cut stays ``ingesting``, so that reason says both; a state this build does not know is never echoed (Opus read)."""
+    with store.lane_session("osm") as s:
+        s.query(OsmCountry).filter_by(alpha3="ZZZ").one().status = state
+    (row,) = D.diagnostics_member(20_000)["cuts"]
+    assert row["status"] == published and row["measured"] is None and row["reason"] == reason
+    assert "/home/x" not in json.dumps(D.diagnostics_member(20_000))
+
+
+def test_the_method_says_what_the_cut_figures_are_and_which_machine_they_are_not_tied_to(cut):
+    method = D.diagnostics_member(20_000)["method"]
+    assert "objects kept per class at the cut" in method and "not marked as such" in method
+
+
 def test_a_cut_by_an_older_build_names_each_figure_it_did_not_record(cut):
     with store.lane_session("osm") as s:
         c = s.query(OsmCountry).filter_by(alpha3="ZZZ").one()

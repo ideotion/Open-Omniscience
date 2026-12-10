@@ -15,8 +15,10 @@ text of an exception.
 
 ``cuts`` (S07-02 S1/S3) carries what each country's CUT measured: the extract's size, the reader, the seconds, the objects kept per
 class and when it finished; a cut that did not finish reads ``not measured`` with its reason. One record is 281 bytes on the fixture
-(measured 2026-12-10) and about 330 with a country-sized extract and 7-digit counts, so six countries cost about 2 KB of the 20,000:
-the sixth fully-populated country gives up a few more of its oldest runs, which are cut first.
+(measured 2026-12-10) and about 330 with a country-sized extract and 7-digit counts, so six countries cost about 2 KB of the 20,000
+(the 330 is arithmetic on the measured fixture record, not a measurement): the sixth fully-populated country gives up a few more of its
+oldest runs, which are cut first. Cut records go after every country's own row when cutting to fit, so with dozens of cut countries the
+cut records keep their place and the countries' daily-cost rows go first; ``cuts_not_shown`` counts any cut record dropped.
 
 Beside the countries, ``street_view`` carries the street view's frame budget on this machine (``src/osm/frame_budget.py``, row 187): the
 milliseconds per frame at the published caps from the last recorded run of ``scripts/osm_street_frame_budget.py``, or ``not measured``
@@ -244,20 +246,24 @@ def _country(s: Any, c: Any, have: set[str]) -> dict[str, Any]:
     return out
 
 
-#: S07-02 S3: the per-class counts a cut records (``src/osm/tags.py`` KINDS); nothing else from ``counts_json`` is carried.
+#: S07-02 S3: why a cut has no figures, by its state. A cut the process lost (killed, out of memory, a crash) stays ``ingesting``, so
+#: that state cannot tell a running cut from an interrupted one, and says both.
 _CUT_REASONS = {
-    "ingesting": "not measured: the cut has not finished",
+    "ingesting": "not measured: the cut has not finished (still running, or interrupted)",
     "failed": "not measured: the cut did not finish",
 }
+#: The states a cut row can hold (src/osm/ingest.py); any other value is published as ``unknown``, never echoed.
+_CUT_STATES = ("ingesting", "complete", "failed")
 
 
 def _cut(c: Any) -> dict[str, Any]:
     """What one country's cut MEASURED (S07-02 S1/S3): the extract's size, the reader, the seconds, the objects kept per class, when it
     finished. Only a finished cut has figures; any other state reads ``not measured`` with its reason, never a 0. The per-class
-    counts are the cut's own (``osm_countries.counts_json``), read for the classes the lane keeps and nothing else."""
+    counts are the cut's own (``osm_countries.counts_json``), read for the classes the lane keeps (``src/osm/tags.py`` KINDS) and
+    nothing else; they are the counts AT THE CUT, which later daily files do not change."""
     from src.osm import tags as T
 
-    out: dict[str, Any] = {"alpha3": c.alpha3, "status": c.status}
+    out: dict[str, Any] = {"alpha3": c.alpha3, "status": c.status if c.status in _CUT_STATES else "unknown"}
     if c.status != "complete":
         out["measured"] = None
         out["reason"] = _CUT_REASONS.get(c.status or "", "not measured: the cut's state is not one this build knows")
@@ -359,7 +365,9 @@ def _build() -> dict[str, Any]:
             "the lane's osm_countries rows, its osm_diff_runs (one per change file applied, measured where the work ran) and the "
             "substrate feed's cursor and gaps; a retention gap is a re-baseline, a budget gap a hand re-cut. Per file, the tag rows it wrote "
             "(osm_tag_changes, joined on the file's own time and the country): counts by change and by how each object took part, never a "
-            "key, a value or an id"
+            "key, a value or an id. cuts: each country's last cut as its osm_countries row recorded it (extract size, reader, wall-clock "
+            "seconds of the whole cut, objects kept per class at the cut, not changed by later daily files); measured_on is the machine "
+            "that builds this report, and a cut made on another machine (a restored backup, changed hardware) is not marked as such"
         ),
         "measured_on": _machine(),
         "countries": [],
@@ -385,6 +393,7 @@ def _build() -> dict[str, Any]:
         rows = [_country(s, c, have) for c in countries]
         cuts = [_cut(c) for c in countries]
     _record_k13(rows)
+    # Newest finished cut first; a cut with no figures (not finished, failed) sorts last, so it is the first to go when cutting to fit.
     cuts.sort(key=lambda r: (r.get("measured") or {}).get("finished_at") or "", reverse=True)
     out["cuts"] = cuts
     # A country no change file or gap has touched has nothing to report beyond its position, so it is listed by code and the rows are
@@ -404,7 +413,7 @@ def diagnostics_member(max_bytes: int = DEFAULT_MAX_BYTES) -> dict[str, Any]:
     """Every cut country's change-file record, the newest runs and gaps first, cut to fit ``max_bytes`` with each cut named.
 
     Over the budget the OLDEST shown run of the country holding the most goes first, then its oldest gap, then (rows down to their
-    position and cost) the country longest without a file, then the cut records (oldest cut first, ``cuts_not_shown``), then the list of codes; ``dropped_to_fit``, ``countries_not_shown`` and
+    position and cost) the country longest without a file, then the cut records (cuts with no figures, then the oldest cut, ``cuts_not_shown``), then the list of codes; ``dropped_to_fit``, ``countries_not_shown`` and
     ``countries_without_updates_not_shown`` count what went. ``cost`` is computed over ALL recorded runs before any cut, so it never
     changes by one. A budget below the fixed part gets ``{"omitted", "over_budget": true, ...}`` (a few dozen bytes, which may itself
     exceed a budget that small: ``over_budget`` says so rather than leaving a reader to measure).
@@ -441,6 +450,7 @@ def diagnostics_member(max_bytes: int = DEFAULT_MAX_BYTES) -> dict[str, Any]:
             "dropped_to_fit": out["dropped_to_fit"],
             "countries_not_shown": out["countries_not_shown"],
             "countries_without_updates_not_shown": out["countries_without_updates_not_shown"],
+            "cuts_not_shown": out.get("cuts_not_shown"),
         }
     except Exception as exc:  # noqa: BLE001 - a bundle member must never raise
         # The class and fixed words only: an engine's or a column type's own words can quote a stored value, and none is worth that.
