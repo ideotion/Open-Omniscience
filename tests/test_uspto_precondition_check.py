@@ -227,3 +227,50 @@ def test_page_text_reaches_the_report_printable_only_and_a_cut_page_says_so():
     (page,) = report["cpc_terms_pages"]
     assert page["truncated"] is True
     assert all(ch.isprintable() for e in page["excerpts"] for ch in e)
+
+
+def test_a_terms_link_whose_text_is_wrapped_in_a_tag_is_still_found():
+    home = _html('<a href="/p1"><span>Terms of use</span></a> <a href="/p2"><i></i>Copyright</a>')
+    links = U.terms_links(U.PROBES["cpc_home"], home)
+    assert [u.rsplit("/", 1)[1] for u in links] == ["p1", "p2"]
+
+
+def test_pathological_pages_are_scanned_in_linear_time():
+    import time
+
+    for page in (b"<" * U.MAX_SCAN_BYTES, b'<a href="x" ' * (U.MAX_SCAN_BYTES // 12), b"<a href=\"/t\">" * (U.MAX_SCAN_BYTES // 13)):
+        t0 = time.monotonic()
+        U.excerpts(page)
+        U.terms_links(U.PROBES["cpc_home"], page)
+        assert time.monotonic() - t0 < 3.0
+
+
+def test_deeply_nested_json_is_unreadable_never_a_crash():
+    deep = b"[" * 100_000
+    assert U._gate_in_json(deep.decode()) is False
+    assert U._file_from_api(deep) is None
+
+
+@pytest.mark.parametrize("url", [
+    "https://api.uspto.gov/other/path#/ad20250101.zip",
+    "https://data.uspto.gov/files/pasyr.zip;/ad20250101.zip",
+])
+def test_a_daily_name_outside_the_requested_path_is_not_taken(url):
+    assert U._file_from_api(json.dumps({"fileDownloadURI": url}).encode()) is None
+
+
+@pytest.mark.parametrize("location", ["http://bulkdata.uspto.gov/data/x.zip", "https://bulkdata.uspto.gov:8443/x.zip", "https://[::1"])
+def test_a_refused_redirect_that_is_not_another_host_reads_inconclusive_not_gated(location):
+    s = _site(**{FILE: _Resp(302, headers={"Location": location})})
+    report = U.run(s, now=_now)
+    rec = report["records"]["daily_file"]
+    assert rec["left_for_host"] is None and rec["error"].startswith("redirect refused")
+    assert report["verdicts"]["padx"] != "gated"
+
+
+def test_a_body_exactly_at_the_cap_that_ended_is_not_marked_cut():
+    exact = _html("Terms of use.")
+    exact = exact + b" " * (U.MAX_BODY_BYTES - len(exact))
+    s = _site(**{"https://www.cooperativepatentclassification.org/legal/terms-of-use": _Resp(200, exact)})
+    (page,) = U.run(s, now=_now)["cpc_terms_pages"]
+    assert page["truncated"] is False

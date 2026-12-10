@@ -16,8 +16,9 @@ papers this install's corpus cites, and the consent text says so before the clic
 and ``/v1/works/`` (a redirect anywhere else is refused before it is sent), protected mode's proxy is honoured, and airplane mode
 refuses before the first request with the kill switch named, and ends a run under way between two requests, named.
 
-WHAT IS STORED (``medical_retraction_checks``, one row per DOI, replaced by each newer check): when it was asked, the outcome,
-and the notices Crossref listed (type, source, date, Retraction Watch record id, the notice's DOI). Outcomes:
+WHAT IS STORED (``medical_retraction_checks``, one row per DOI, replaced by each newer ANSWER -- a failure, or a "not found"
+after an earlier answer, only stamps the attempt and keeps that answer): when it was asked, the outcome, and the notices
+Crossref listed (type, source, date, Retraction Watch record id, the notice's DOI). Outcomes:
 
 * ``retracted`` -- Crossref lists a retraction, withdrawal or removal for this DOI;
 * ``notice`` -- Crossref lists a notice that is not one of those (a correction, an expression of concern, ...);
@@ -137,7 +138,7 @@ def read_answer(status: int, body: bytes, doi: str) -> tuple[str, list[dict]]:
         return "failed", []
     try:
         data = json.loads(body.decode("utf-8"))
-    except (ValueError, UnicodeDecodeError):
+    except (ValueError, UnicodeDecodeError, RecursionError):  # a deeply nested body raises RecursionError
         return "failed", []
     if not isinstance(data, dict) or data.get("status") != "ok" or data.get("message-type") != "work":
         return "failed", []
@@ -168,6 +169,18 @@ def read_answer(status: int, body: bytes, doi: str) -> tuple[str, list[dict]]:
     return "none_listed", []
 
 
+def _unreadable_why(body: bytes, doi: str) -> str:
+    """The class stored for a 200 that ``read_answer`` refused: an alias DOI's answer (it names the prime DOI) is said as such."""
+    try:
+        message = json.loads(body.decode("utf-8")).get("message")
+        other = message.get("DOI") if isinstance(message, dict) else None
+    except (ValueError, UnicodeDecodeError, RecursionError, AttributeError):
+        return "unreadable answer"
+    if isinstance(other, str) and other.strip().lower() != doi:
+        return "answer names another DOI"
+    return "unreadable answer"
+
+
 def _session() -> Any:
     from src.safety.fetcher import guarded_session
 
@@ -189,7 +202,8 @@ def _ask(session: Any, doi: str) -> tuple[int, bytes]:
 
 #: Statuses that mean "slow down": the run ends, named, and the DOIs not yet asked are not charged.
 _THROTTLED = (429, 503)
-#: Failed requests in a row (no answer at all) that end the run: Crossref or the network is down, and each would wait a timeout.
+#: Failed requests in a row that end the run: no answer, or an answer that is not a readable record (a 5xx, a 403 from a
+#: firewall, a maintenance page). Crossref or the path to it is down; the rest would only be stamped "failed".
 MAX_FAILURES_IN_A_ROW = 3
 
 #: R768/R772: a run stopped by a transport change, by its reason (anything else is the settings that could not be read).
@@ -207,8 +221,9 @@ def run_check(
     """One consented click: ask Crossref about the next ``dois`` DOIs of kept papers, never-checked first, then oldest-checked.
 
     Each answer is stored as soon as it is read, so a run that stops keeps what it learned. A failed request is stored as
-    ``failed`` (its class named, never a URL), which reads "not checked"; it does not end the run, because no order between
-    DOIs matters. Airplane mode or a transport change ends the run, named, and is charged to no DOI.
+    ``failed`` (its class named, never a URL), which reads "not checked"; ``MAX_FAILURES_IN_A_ROW`` of them in a row end the
+    run, named. A throttle (429/503), airplane mode or a transport change ends the run at once, named, and is charged to no
+    DOI. A "not found" for a DOI Crossref answered before keeps that answer and is counted as ``not_found_kept``.
     """
     from src.medical import store as M
     from src.versioned import store
@@ -245,8 +260,10 @@ def run_check(
                 break
             outcome, notices = read_answer(status, body, doi)
             if outcome == "failed":
-                error_class = f"HTTP {status}" if status != 200 else "unreadable answer"
-            in_a_row = 0
+                error_class = f"HTTP {status}" if status != 200 else _unreadable_why(body, doi)
+                in_a_row += 1  # an answer that is not a record is a failure too: a run of them ends the run
+            else:
+                in_a_row = 0
         except TransportStopped as exc:
             failed = {"error": _TRANSPORT_ERRORS.get(stop_reason_of(exc), "settings_unreadable"), "reason": stop_text_of(exc)}
             break
@@ -261,12 +278,13 @@ def run_check(
             outcome, notices, error_class = "failed", [], type(exc).__name__
             in_a_row += 1
         asked += 1
-        by_outcome[outcome] = by_outcome.get(outcome, 0) + 1
         with store.lane_session(M.LANE) as s:
-            M.record_retraction_check(s, doi, outcome, notices, error_class=error_class, checked_at=datetime.now(UTC))
+            kept = M.record_retraction_check(s, doi, outcome, notices, error_class=error_class, checked_at=datetime.now(UTC))
             s.commit()
+        counted = "not_found_kept" if kept and outcome == "not_in_crossref" else outcome
+        by_outcome[counted] = by_outcome.get(counted, 0) + 1
         if in_a_row >= MAX_FAILURES_IN_A_ROW:
-            failed = {"error": "unreachable", "reason": f"{in_a_row} requests in a row got no answer; the run stopped and the rest were not asked"}
+            failed = {"error": "unreachable", "reason": f"{in_a_row} requests in a row failed; the run stopped and the rest were not asked"}
             break
     return {
         "asked": asked,

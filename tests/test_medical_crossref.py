@@ -16,6 +16,7 @@ from __future__ import annotations
 import gzip
 import hashlib
 import json
+import re
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -388,8 +389,7 @@ def test_the_new_strings_ship_in_all_twelve_locales():
         loc = json.loads((ROOT / "src" / "static" / "locales" / f"{lang}.json").read_text(encoding="utf-8"))
         for k in keys:
             assert loc.get(k), (lang, k)
-            for ph in ("{date}", "{checked}", "{asked}", "{kind}", "{source}", "{n}"):
-                assert (ph in k) == (ph in loc[k]), (lang, k, ph)
+            assert set(re.findall(r"\{[a-z_]+\}", k)) == set(re.findall(r"\{[a-z_]+\}", loc[k])), (lang, k)
 
 
 def test_a_later_not_found_never_wipes_an_earlier_answer(medical):
@@ -439,3 +439,38 @@ def test_a_doi_crossref_does_not_know_counts_with_the_not_checked(medical):
 def test_an_online_click_still_asks_with_the_same_words():
     js = (ROOT / "src" / "static" / "app-medical.js").read_text(encoding="utf-8")
     assert "ensureOnline(crAsk, {confirmIfOnline: crAsk})" in js
+
+
+def test_answers_that_are_not_records_in_a_row_end_the_run_too(medical):
+    _keep("90000001", "90000003")
+    with store.lane_session(M.LANE) as sess:
+        for i in range(5):
+            sess.add(MedicalPaper(pmid=95 + i, version=1, doi=f"10.9999/more.{i}", provenance_class="journal", source_file="x"))
+        sess.commit()
+    s = _Session({C.WORKS_BASE + d: (502, b"") for d in [DOI_A, DOI_B] + [f"10.9999/more.{i}" for i in range(5)]})
+    out = C.run_check(session=s, sleep=lambda _s: None)
+    assert out["failed"]["error"] == "unreachable" and len(s.asked) == C.MAX_FAILURES_IN_A_ROW
+    assert all(r.outcome == "failed" and r.error == "HTTP 502" for r in _checks().values())
+
+
+def test_deeply_nested_json_is_failed_never_a_crash():
+    assert C.read_answer(200, b"[" * 100_000, DOI_A) == ("failed", [])
+
+
+def test_an_answer_about_another_doi_is_named_as_such():
+    other = json.dumps({"status": "ok", "message-type": "work", "message": {"DOI": "10.9999/prime.1"}}).encode()
+    assert C.read_answer(200, other, DOI_A) == ("failed", [])
+    assert C._unreadable_why(other, DOI_A) == "answer names another DOI"
+    assert C._unreadable_why(b"<html>maintenance</html>", DOI_A) == "unreadable answer"
+
+
+def test_a_not_found_that_keeps_an_earlier_answer_is_counted_apart(medical):
+    _keep("90000001")
+    C.run_check(session=_Session({C.WORKS_BASE + DOI_A: (200, RETRACTED)}), sleep=lambda _s: None)
+    out = C.run_check(session=_Session({}), sleep=lambda _s: None)
+    assert out["by_outcome"] == {"not_found_kept": 1}
+
+
+def test_a_prototype_key_never_names_a_notice_kind():
+    js = (ROOT / "src" / "static" / "app-medical.js").read_text(encoding="utf-8")
+    assert "Object.hasOwn(_CR_KIND, n.type)" in js and "Object.hasOwn(_CR_SOURCE, n.source)" in js

@@ -528,8 +528,10 @@ def retraction_todo(session: Session, sendable: Any) -> tuple[list[str], int]:
 
 def record_retraction_check(
     session: Session, doi: str, outcome: str, notices: list[dict], *, error_class: str | None, checked_at: datetime
-) -> None:
-    """Store one answer for a DOI. A failure never overwrites an earlier answer: it stamps the attempt and its class."""
+) -> bool:
+    """Store one answer for a DOI. A failure never overwrites an earlier answer: it stamps the attempt and its class.
+
+    Returns True when an earlier answer was KEPT in place of this one (a failure or a "not found" after an answer)."""
     row = session.execute(select(MedicalRetractionCheck).where(MedicalRetractionCheck.doi == doi)).scalar_one_or_none()
     if outcome == "failed":
         if row is None:
@@ -539,14 +541,14 @@ def record_retraction_check(
             row.last_failed_at = checked_at
             row.error = (error_class or "")[:64] or None
         session.flush()
-        return
+        return row is not None and row.outcome != "failed"
     if outcome == "not_in_crossref" and row is not None and row.outcome in ("retracted", "notice", "none_listed"):
         # Crossref knew this DOI before: a later "not found" is more likely a fault than a withdrawn record, and must not
         # wipe a dated answer (a known retraction least of all). Stamped as an attempt that did not answer.
         row.last_failed_at = checked_at
         row.error = "not found after an earlier answer"
         session.flush()
-        return
+        return True
     payload = json.dumps(notices, ensure_ascii=False, sort_keys=True)
     if row is None:
         session.add(MedicalRetractionCheck(doi=doi, outcome=outcome, checked_at=checked_at, notices_json=payload))
@@ -554,6 +556,7 @@ def record_retraction_check(
         row.outcome, row.checked_at, row.notices_json = outcome, checked_at, payload
         row.last_failed_at, row.error = None, None
     session.flush()
+    return False
 
 
 def retraction_checks(session: Session, dois: list[str]) -> dict[str, dict]:

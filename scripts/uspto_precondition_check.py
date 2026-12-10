@@ -98,8 +98,10 @@ MAX_URL_CHARS = 300
 _HOST = re.compile(r"[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?")
 _DAILY_NAME = re.compile(r"/ad[0-9]{8}\.(?:zip|xml)$", re.I)
 _DAILY_ZIP = re.compile(r'href="([^"]*?\bad[0-9]{8}\.zip)"', re.I)
-_HREF = re.compile(r'<a\b[^>]{0,2000}?\bhref="([^"]{1,2000})"[^>]{0,2000}>([^<]{0,500})', re.I)
-_TAG = re.compile(r"<[^>]+>")
+# Every repeat is bounded and no attribute run crosses a "<", so a scan stays linear on any page (delta security reads of
+# #2670 measured 14-35 s per page on the unbounded forms). The link text may hold inner tags (<span>Terms</span>).
+_HREF = re.compile(r'<a\b[^<>]{0,2000}?\bhref="([^"<>]{1,2000})"[^<>]{0,2000}>((?:[^<]|<(?!/a\s*>)){0,500})', re.I)
+_TAG = re.compile(r"<[^<>]{0,2000}>")
 _SPACE = re.compile(r"\s+")
 
 
@@ -147,7 +149,7 @@ def _gate_in_json(text: str) -> bool:
     """Whether a JSON answer is an ERROR that names a key or a sign-up: an object with an error or message field holding a gate word."""
     try:
         data = json.loads(text)
-    except ValueError:
+    except (ValueError, RecursionError):  # a deeply nested body raises RecursionError, not ValueError
         return False
     if not isinstance(data, dict):
         return False
@@ -193,7 +195,12 @@ def _get(session: Any, url: str, *, head_only: bool = False) -> tuple[dict, byte
                 rec["hops"].append({"status": status, "to_host": _host_of(nxt) if nxt else None})
                 if nxt is None or not _allowed(nxt):
                     rec["status"] = status
-                    rec["left_for_host"] = (_host_of(nxt) if nxt else None) or "(not a plain host name)"
+                    other = _host_of(nxt) if nxt else None
+                    if other is not None and other not in ALLOWED_HOSTS:
+                        rec["left_for_host"] = other  # a real move to another host: the fact a "gated" verdict may rest on
+                    else:
+                        # An http downgrade, another port or an unreadable address is not a gate: it reads inconclusive.
+                        rec["error"] = "redirect refused (scheme, port or unreadable address)"
                     return rec, b""
                 target = nxt
                 continue
@@ -203,16 +210,19 @@ def _get(session: Any, url: str, *, head_only: bool = False) -> tuple[dict, byte
             rec["declared_length"] = int(declared) if declared.isascii() and declared.isdigit() else None
             chunks: list[bytes] = []
             n = 0
-            for chunk in resp.iter_content(16_384):
+            cut = False
+            stream = iter(resp.iter_content(16_384))
+            for chunk in stream:
                 chunks.append(chunk)
                 n += len(chunk)
                 if n >= cap:
+                    cut = n > cap or next(stream, b"") != b""  # a body exactly at the cap that ended is not cut
                     break
             resp.close()
             body = b"".join(chunks)[:cap]
             rec["bytes_read"] = len(body)
             # The body was cut at the cap: any hash of it is of the part read, and the report says so beside it.
-            rec["truncated"] = n >= cap
+            rec["truncated"] = cut
             rec["first_bytes"] = first_bytes_kind(body)
             text = body[:200_000].decode("utf-8", "replace") if rec["first_bytes"] in ("html", "json", "other", "empty") else ""
             # A 401/403, or an API answer that names a key, is the gate. A web page's "Sign in" link is a word on a page: it is
@@ -230,7 +240,7 @@ def _file_from_api(body: bytes) -> str | None:
     """The first daily-file address an API answer names, on an allowed host. The answer's shape is not known before it is read."""
     try:
         data = json.loads(body.decode("utf-8", "replace"))
-    except ValueError:
+    except (ValueError, RecursionError):  # a deeply nested body raises RecursionError, not ValueError
         return None
     found: list[str] = []
 
@@ -247,8 +257,20 @@ def _file_from_api(body: bytes) -> str | None:
 
     walk(data)
     # A DAILY file only (``ad`` + a date), as the listing's pattern: an annual backfile must not be called a daily file.
-    ok = [u for u in found if _allowed(u) and _DAILY_NAME.search(u.split("?", 1)[0])]
+    ok = [u for u in found if _allowed(u) and _daily_path(u)]
     return sorted(ok)[-1] if ok else None
+
+
+def _daily_path(url: str) -> bool:
+    """Whether the PATH that would be requested names a daily file. A ";" or a fragment is refused: either can make a name
+    look daily while another path is what gets fetched (delta security read of #2670)."""
+    try:
+        parsed = urlparse(url)
+    except ValueError:
+        return False
+    if ";" in url or "#" in url:
+        return False
+    return bool(_DAILY_NAME.search(parsed.path))
 
 
 def _file_from_listing(base: str, body: bytes) -> str | None:
@@ -269,7 +291,7 @@ def terms_links(base: str, html: bytes) -> list[str]:
         if joined is None:
             continue
         url = joined.split("#", 1)[0]
-        hay = (href + " " + label).lower()
+        hay = (href + " " + _TAG.sub(" ", label)).lower()
         if _allowed(url) and _host_of(url) == _host_of(base) and any(w in hay for w in _TERMS_WORDS) and url not in out:
             out.append(url)
     return out[:MAX_TERMS_PAGES]

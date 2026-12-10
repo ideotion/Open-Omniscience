@@ -115,12 +115,13 @@
     let msg = _tf("Asked Crossref about {asked} DOIs: {retracted} with a retraction listed, {notice} with another notice, {none} with none listed, {missing} not in Crossref, {failed} failed (not checked).",
       {asked: r.asked || 0, retracted: ro.retracted || 0, notice: ro.notice || 0, none: ro.none_listed || 0,
        missing: ro.not_in_crossref || 0, failed: ro.failed || 0});
+    if (ro.not_found_kept) msg += " " + _tf("{n} were not found this time; their earlier Crossref answer is kept.", {n: ro.not_found_kept});
     if (r.unsendable) msg += " " + _tf("{n} DOIs cannot be sent as a plain address and were not asked.", {n: r.unsendable});
     if (r.failed) {
       const why = {
         airplane_mode: _t("Stopped: airplane mode is on."),
         rate_limited: _t("Stopped: Crossref asked to slow down. The papers not asked yet stay not checked; try again later."),
-        unreachable: _t("Stopped: Crossref did not answer several requests in a row. The papers not asked yet stay not checked."),
+        unreachable: _t("Stopped: several requests in a row to Crossref failed. The papers not asked yet stay not checked."),
         protected_mode_no_proxy: _t("Stopped: protected mode is on and no proxy is usable, so nothing was sent."),
       }[r.failed.error];
       // R768/R772's transport stops carry the server's fixed, keyed sentence.
@@ -218,8 +219,8 @@
       return `<div class="hint">${esc(_tf("Crossref, asked {date}: this DOI is not in Crossref, so retraction was not checked there.", {date: asked}))}</div>`;
     }
     const items = (cr.notices || []).map((n) => _tf("{kind}, reported by {source} ({date})", {
-      kind: _CR_KIND[n.type] ? _t(_CR_KIND[n.type]) : n.type,
-      source: _CR_SOURCE[n.source] ? _t(_CR_SOURCE[n.source]) : (n.source || _t("an unnamed source")),
+      kind: Object.hasOwn(_CR_KIND, n.type) ? _t(_CR_KIND[n.type]) : n.type,  // own keys only: "constructor" is a type name here
+      source: Object.hasOwn(_CR_SOURCE, n.source) ? _t(_CR_SOURCE[n.source]) : (n.source || _t("an unnamed source")),
       date: n.date || _t("undated")}));
     return `<div class="card-caveat">${esc(_tf("Crossref, asked {date}:", {date: asked}) + " " + items.join("; ") + ".")}</div>`;
   }
