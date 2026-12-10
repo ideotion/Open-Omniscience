@@ -2,8 +2,8 @@
 
 # Schnellstart — die App ausführen
 
-Dies ist der **vertrauenswürdige Kern** (die App ist ein ehrliches **Alpha** — `v0.5.0`, der
-`0.5`-Zyklus „Schreibtisch des Ermittlers“, getaggt am 2026-11-02; die laufende App meldet ihre genaue
+Dies ist der **vertrauenswürdige Kern** (die App ist ein ehrliches **Alpha** — `0.6.0`, der
+`0.6`-Zyklus „Wahlen und Klima“, Version gesetzt am 2026-12-10; das letzte Tag ist `v0.5.0` (2026-11-02), bis der Maintainer `v0.6.0` taggt; die laufende App meldet ihre genaue
 Version): eine Quelle hinzufügen → sie ethisch abrufen → mit Herkunftsnachweis speichern →
 boolesche Volltextsuche → exportieren. Lokal zuerst, nur Loopback, keine Konten.
 

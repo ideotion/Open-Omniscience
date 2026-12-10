@@ -2,8 +2,8 @@
 
 # Lignes directrices éthiques d'Open Omniscience
 
-> **État (revérifié le 2026-10-26) :** le logiciel est une **alpha** fonctionnelle et testée
-> (`v0.5.0` — voir le README du dépôt pour ce qui fonctionne aujourd'hui ; la formulation de l'époque 0.0.9 ci-dessous est
+> **État (revérifié le 2026-12-10) :** le logiciel est une **alpha** fonctionnelle et testée
+> (`0.6.0` — voir le README du dépôt pour ce qui fonctionne aujourd'hui ; la formulation de l'époque 0.0.9 ci-dessous est
 > conservée comme trace historique du moment où ces lignes directrices sont entrées en vigueur). Les premières versions portaient ici un
 > bandeau « non fonctionnel » ; cela a cessé d'être vrai et le bandeau a été retiré —
 > ces lignes directrices sont **en vigueur dès maintenant**, et non une référence pour l'avenir.
