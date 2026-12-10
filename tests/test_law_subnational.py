@@ -467,9 +467,10 @@ def test_the_readback_prints_the_subnational_section(tmp_path):
 
 
 def test_the_vetting_board_is_regenerated():
-    out = subprocess.run([sys.executable, str(_ROOT / "scripts" / "law_vetting_board.py")], capture_output=True, text=True,
+    # bytes, not text: the script writes UTF-8 whatever the console's code page (it failed on Windows' cp1252)
+    out = subprocess.run([sys.executable, str(_ROOT / "scripts" / "law_vetting_board.py")], capture_output=True,
                          check=True, cwd=_ROOT)
-    assert out.stdout == (_ROOT / "docs" / "product" / "LAW_VETTING_BOARD.md").read_text(encoding="utf-8")
+    assert out.stdout == (_ROOT / "docs" / "product" / "LAW_VETTING_BOARD.md").read_bytes()
 
 
 # ---------------------------------------------------------------------------

@@ -267,7 +267,10 @@ def main(argv: list[str] | None = None) -> int:
         for key, rows in classify(sources).items():
             print(f"{key}: {len(rows)}")
         return 0
-    sys.stdout.write(render(sources, as_of=str(data.get("as_of", "unknown"))))
+    # UTF-8 bytes, never the console's code page, and no newline translation: on Windows text-mode stdout would
+    # write cp1252 (refusing any character outside it) and CRLF, so a redirected board would differ from the file.
+    sys.stdout.flush()
+    sys.stdout.buffer.write(render(sources, as_of=str(data.get("as_of", "unknown"))).encode("utf-8"))
     return 0
 
 
