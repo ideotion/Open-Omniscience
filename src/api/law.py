@@ -593,6 +593,8 @@ class _LaneMeta:
     identity: str
     #: ``(language, title, url)`` per OTHER tracked language version of the same law.
     siblings: tuple[tuple[str, str, str], ...]
+    #: R1000: the subnational jurisdiction (``model.Subdivision``) for a subnational law, else ``None``.
+    subdivision: object | None = None
 
 
 def _lane_meta(doc) -> _LaneMeta | None:
@@ -609,7 +611,13 @@ def _lane_meta(doc) -> _LaneMeta | None:
         return None
     try:
         from src.law.lane_models import LawDocumentMeta
-        from src.law.model import identity_group, licence_of, provenance_of, redistribution_state
+        from src.law.model import (
+            identity_group,
+            licence_of,
+            provenance_of,
+            redistribution_state,
+            subdivision_of,
+        )
         from src.versioned.store import lane_session
 
         with lane_session("law") as session:
@@ -621,7 +629,9 @@ def _lane_meta(doc) -> _LaneMeta | None:
             group = identity_group(session, meta.identity_id)
             siblings: list[tuple[str, str, str]] = []
             identity = ""
+            subdivision = None
             if group is not None:
+                subdivision = subdivision_of(group.identity)
                 identity = (
                     f"{group.identity.identity_scheme}:{group.identity.jurisdiction_alpha3}:"
                     f"{group.identity.document_identity}"
@@ -639,10 +649,26 @@ def _lane_meta(doc) -> _LaneMeta | None:
                 provenance_body=body,
                 identity=identity,
                 siblings=tuple(siblings),
+                subdivision=subdivision,
             )
     except Exception as exc:  # noqa: BLE001 - the lane is an addition; the text is the document
         log_failure(_LOG, f"law reader: lane metadata unavailable for document {doc.id}", exc, level=logging.DEBUG)
         return None
+
+
+def _subdivision_cell(sub) -> str | None:
+    """The reader's Subdivision cell: ``DE-BY · DEU``, or the OSM fallback named as such. ``None`` off subnational."""
+    import html as _html
+
+    if sub is None:
+        return None
+    parent = f" · <span>{_html.escape(sub.parent_alpha3)}</span>"
+    if sub.is_fallback:
+        return (
+            f"<span>OSM relation</span> <code>{_html.escape(sub.key)}</code> · "
+            f"<span>no ISO 3166-2 code in OpenStreetMap</span>{parent}"
+        )
+    return f"<code>{_html.escape(sub.key)}</code>{parent}"
 
 
 def _valid_on(shown, revs) -> str | None:
@@ -1292,6 +1318,9 @@ def view_law_document(
                 else None,
             ),
             _row("Identity", _html.escape(lane.identity) if (lane and lane.identity) else None),
+            # R1000 (Q314 = a, R6): the subnational jurisdiction with its parent country's alpha-3. An OSM relation key
+            # says so beside it, in the map's own words, so a fallback identity is never read as an ISO code.
+            _row("Subdivision", _subdivision_cell(lane.subdivision if lane is not None else None)),
             # Q918: the ELI / CELEX permalink, built from the identifier by rule (never
             # looked up, never a model's), and this instance's own permalink for the
             # version on screen.

@@ -1,0 +1,317 @@
+# Subnational law: the five families of Q903 (b), and the candidate sources for them (R1000; S07-03 S2).
+#
+# Open Omniscience - Global Intelligence Platform for Investigative Journalism
+# Copyright (C) 2026 Ideotion. GPL-3.0-or-later.
+#
+# WHAT THIS FILE IS. The denominator of the coverage report's subnational section (src/law/subnational.py) and the
+# vetting board's subnational candidates (scripts/law_vetting_board.py). R1000 (2026-12-10) confirmed Q903 at 0.7:
+# US states, German Länder, Canadian provinces, Swiss cantons and Indian states, in option (b)'s own words. The order
+# of the families below is the option's, NOT an order of work (the brief may not decide which family goes first).
+#
+# WHAT IT IS NOT. Nothing here is fetched. src/law/catalog.py never reads this file, so no host below is registered,
+# seeded, preflighted or polled; a candidate enters configs/legal_sources.yml only after the operator's live check
+# (reachability, robots.txt, licence, format), and a host that is new to the app needs a ruling first. A robots
+# refusal is the host's choice: it is recorded, never worked around.
+#
+# IDENTITY (Q314 = a). Each member is keyed by its ISO 3166-2 code, which OpenStreetMap carries as the ISO3166-2
+# tag on these regions; the OSM relation id is the fallback (src/law/model.py subdivision_for) for a region OSM
+# keys by relation only, and none of the 130 members below needs it. `former_codes` are codes ISO withdrew (India's
+# four changes of 2023-11-23), kept so a document or an OSM tag that still carries one is placed, never dropped.
+# `beyond_family` lists the same country's other first-level units (a federal district, territories, union
+# territories): they are not in option (b)'s list, so they are reported apart and handed to the backlog (S3).
+#
+# R1007 (2026-12-10). A source with no explicit licence enters the catalogue only when (a) it is the jurisdiction's own
+# official publisher, (b) robots and its terms do not forbid automated retrieval, (c) a statutory or settled basis
+# places the enacted text outside copyright or permits reproducing it, recorded with its citation (an AI reading, not
+# legal advice), and (d) only the enacted text is taken (enacted_text_only). A candidate failing (a) or with a basis
+# absent or doubtful is `off-catalogue` with its reason; its jurisdictions are reported unreached, link and metadata
+# only. Terms that forbid bulk retrieval win over (c). Every candidate stays unchecked until read against this.
+#
+# as_of: the date this roster was checked against ISO 3166-2 (codes) by the session that wrote it.
+schema: oo-legal-subnational/1
+as_of: "2026-12-10"
+families:
+- id: us-states
+  country: USA
+  label: "States of the United States"
+  members:
+  - {code: US-AL, name: "Alabama"}
+  - {code: US-AK, name: "Alaska"}
+  - {code: US-AZ, name: "Arizona"}
+  - {code: US-AR, name: "Arkansas"}
+  - {code: US-CA, name: "California"}
+  - {code: US-CO, name: "Colorado"}
+  - {code: US-CT, name: "Connecticut"}
+  - {code: US-DE, name: "Delaware"}
+  - {code: US-FL, name: "Florida"}
+  - {code: US-GA, name: "Georgia"}
+  - {code: US-HI, name: "Hawaii"}
+  - {code: US-ID, name: "Idaho"}
+  - {code: US-IL, name: "Illinois"}
+  - {code: US-IN, name: "Indiana"}
+  - {code: US-IA, name: "Iowa"}
+  - {code: US-KS, name: "Kansas"}
+  - {code: US-KY, name: "Kentucky"}
+  - {code: US-LA, name: "Louisiana"}
+  - {code: US-ME, name: "Maine"}
+  - {code: US-MD, name: "Maryland"}
+  - {code: US-MA, name: "Massachusetts"}
+  - {code: US-MI, name: "Michigan"}
+  - {code: US-MN, name: "Minnesota"}
+  - {code: US-MS, name: "Mississippi"}
+  - {code: US-MO, name: "Missouri"}
+  - {code: US-MT, name: "Montana"}
+  - {code: US-NE, name: "Nebraska"}
+  - {code: US-NV, name: "Nevada"}
+  - {code: US-NH, name: "New Hampshire"}
+  - {code: US-NJ, name: "New Jersey"}
+  - {code: US-NM, name: "New Mexico"}
+  - {code: US-NY, name: "New York"}
+  - {code: US-NC, name: "North Carolina"}
+  - {code: US-ND, name: "North Dakota"}
+  - {code: US-OH, name: "Ohio"}
+  - {code: US-OK, name: "Oklahoma"}
+  - {code: US-OR, name: "Oregon"}
+  - {code: US-PA, name: "Pennsylvania"}
+  - {code: US-RI, name: "Rhode Island"}
+  - {code: US-SC, name: "South Carolina"}
+  - {code: US-SD, name: "South Dakota"}
+  - {code: US-TN, name: "Tennessee"}
+  - {code: US-TX, name: "Texas"}
+  - {code: US-UT, name: "Utah"}
+  - {code: US-VT, name: "Vermont"}
+  - {code: US-VA, name: "Virginia"}
+  - {code: US-WA, name: "Washington"}
+  - {code: US-WV, name: "West Virginia"}
+  - {code: US-WI, name: "Wisconsin"}
+  - {code: US-WY, name: "Wyoming"}
+  beyond_family:
+  - {code: US-DC, name: "District of Columbia (federal district)"}
+  - {code: US-AS, name: "American Samoa (outlying area)"}
+  - {code: US-GU, name: "Guam (outlying area)"}
+  - {code: US-MP, name: "Northern Mariana Islands (outlying area)"}
+  - {code: US-PR, name: "Puerto Rico (outlying area)"}
+  - {code: US-UM, name: "United States Minor Outlying Islands (outlying area)"}
+  - {code: US-VI, name: "U.S. Virgin Islands (outlying area)"}
+- id: de-laender
+  country: DEU
+  label: "Länder of Germany"
+  members:
+  - {code: DE-BW, name: "Baden-Württemberg"}
+  - {code: DE-BY, name: "Bayern"}
+  - {code: DE-BE, name: "Berlin"}
+  - {code: DE-BB, name: "Brandenburg"}
+  - {code: DE-HB, name: "Bremen"}
+  - {code: DE-HH, name: "Hamburg"}
+  - {code: DE-HE, name: "Hessen"}
+  - {code: DE-MV, name: "Mecklenburg-Vorpommern"}
+  - {code: DE-NI, name: "Niedersachsen"}
+  - {code: DE-NW, name: "Nordrhein-Westfalen"}
+  - {code: DE-RP, name: "Rheinland-Pfalz"}
+  - {code: DE-SL, name: "Saarland"}
+  - {code: DE-SN, name: "Sachsen"}
+  - {code: DE-ST, name: "Sachsen-Anhalt"}
+  - {code: DE-SH, name: "Schleswig-Holstein"}
+  - {code: DE-TH, name: "Thüringen"}
+- id: ca-provinces
+  country: CAN
+  label: "Provinces of Canada"
+  members:
+  - {code: CA-AB, name: "Alberta"}
+  - {code: CA-BC, name: "British Columbia"}
+  - {code: CA-MB, name: "Manitoba"}
+  - {code: CA-NB, name: "New Brunswick"}
+  - {code: CA-NL, name: "Newfoundland and Labrador"}
+  - {code: CA-NS, name: "Nova Scotia"}
+  - {code: CA-ON, name: "Ontario"}
+  - {code: CA-PE, name: "Prince Edward Island"}
+  - {code: CA-QC, name: "Quebec"}
+  - {code: CA-SK, name: "Saskatchewan"}
+  beyond_family:
+  - {code: CA-NT, name: "Northwest Territories (territory)"}
+  - {code: CA-NU, name: "Nunavut (territory)"}
+  - {code: CA-YT, name: "Yukon (territory)"}
+- id: ch-cantons
+  country: CHE
+  label: "Cantons of Switzerland"
+  members:
+  - {code: CH-AG, name: "Aargau"}
+  - {code: CH-AI, name: "Appenzell Innerrhoden"}
+  - {code: CH-AR, name: "Appenzell Ausserrhoden"}
+  - {code: CH-BE, name: "Bern"}
+  - {code: CH-BL, name: "Basel-Landschaft"}
+  - {code: CH-BS, name: "Basel-Stadt"}
+  - {code: CH-FR, name: "Fribourg"}
+  - {code: CH-GE, name: "Genève"}
+  - {code: CH-GL, name: "Glarus"}
+  - {code: CH-GR, name: "Graubünden"}
+  - {code: CH-JU, name: "Jura"}
+  - {code: CH-LU, name: "Luzern"}
+  - {code: CH-NE, name: "Neuchâtel"}
+  - {code: CH-NW, name: "Nidwalden"}
+  - {code: CH-OW, name: "Obwalden"}
+  - {code: CH-SG, name: "St. Gallen"}
+  - {code: CH-SH, name: "Schaffhausen"}
+  - {code: CH-SO, name: "Solothurn"}
+  - {code: CH-SZ, name: "Schwyz"}
+  - {code: CH-TG, name: "Thurgau"}
+  - {code: CH-TI, name: "Ticino"}
+  - {code: CH-UR, name: "Uri"}
+  - {code: CH-VD, name: "Vaud"}
+  - {code: CH-VS, name: "Valais"}
+  - {code: CH-ZG, name: "Zug"}
+  - {code: CH-ZH, name: "Zürich"}
+- id: in-states
+  country: IND
+  label: "States of India"
+  members:
+  - {code: IN-AP, name: "Andhra Pradesh"}
+  - {code: IN-AR, name: "Arunachal Pradesh"}
+  - {code: IN-AS, name: "Assam"}
+  - {code: IN-BR, name: "Bihar"}
+  - {code: IN-CG, name: "Chhattisgarh", former_codes: [IN-CT]}
+  - {code: IN-GA, name: "Goa"}
+  - {code: IN-GJ, name: "Gujarat"}
+  - {code: IN-HR, name: "Haryana"}
+  - {code: IN-HP, name: "Himachal Pradesh"}
+  - {code: IN-JH, name: "Jharkhand"}
+  - {code: IN-KA, name: "Karnataka"}
+  - {code: IN-KL, name: "Kerala"}
+  - {code: IN-MP, name: "Madhya Pradesh"}
+  - {code: IN-MH, name: "Maharashtra"}
+  - {code: IN-MN, name: "Manipur"}
+  - {code: IN-ML, name: "Meghalaya"}
+  - {code: IN-MZ, name: "Mizoram"}
+  - {code: IN-NL, name: "Nagaland"}
+  - {code: IN-OD, name: "Odisha", former_codes: [IN-OR]}
+  - {code: IN-PB, name: "Punjab"}
+  - {code: IN-RJ, name: "Rajasthan"}
+  - {code: IN-SK, name: "Sikkim"}
+  - {code: IN-TN, name: "Tamil Nadu"}
+  - {code: IN-TS, name: "Telangana", former_codes: [IN-TG]}
+  - {code: IN-TR, name: "Tripura"}
+  - {code: IN-UP, name: "Uttar Pradesh"}
+  - {code: IN-UK, name: "Uttarakhand", former_codes: [IN-UT]}
+  - {code: IN-WB, name: "West Bengal"}
+  beyond_family:
+  - {code: IN-AN, name: "Andaman and Nicobar Islands (union territory)"}
+  - {code: IN-CH, name: "Chandigarh (union territory)"}
+  - {code: IN-DH, name: "Dadra and Nagar Haveli and Daman and Diu (union territory)"}
+  - {code: IN-DL, name: "Delhi (union territory)"}
+  - {code: IN-JK, name: "Jammu and Kashmir (union territory)"}
+  - {code: IN-LA, name: "Ladakh (union territory)"}
+  - {code: IN-LD, name: "Lakshadweep (union territory)"}
+  - {code: IN-PY, name: "Puducherry (union territory)"}
+
+# Candidate sources: leads, never loaded from here. `robots` and `licence` are what was RECORDED, with who recorded it;
+# "not read" is a state, and the board shows it. Q912 = a: a source serving many jurisdictions is listed first in its
+# family. `licence: unknown` is the app's own token (src/law/model.py LICENCES) for "nobody has read this source's
+# terms"; `licence_basis` is the general legal position, quoted so the operator can check it, never a finding about
+# this portal.
+candidates:
+- domain: indiacode.nic.in
+  name: "India Code — State Acts"
+  family: in-states
+  serves: [all]
+  catalogued_host: true
+  publisher: {official: "yes", note: "Run by the Legislative Department, Government of India"}
+  copyright_basis: {kind: reproduction-permitted, citation: "Indian Copyright Act 1957, s. 52(1)(q): reproducing an Act of a legislature is not infringement, with conditions"}
+  enacted_text_only: true
+  status: lead
+  robots: {state: not-read, note: "the build sandbox's egress refuses this host (Q114); the operator's live check records it"}
+  licence: unknown
+  licence_basis: "Terms of India Code not read. The Indian Copyright Act 1957, s. 52(1)(q), sets conditions on reproducing an Act of a legislature; to be read, not assumed."
+  note: "The host is already in the catalogue as India's national source (configs/legal_sources.yml); its State Acts section serves every state, so a state act needs no new host, only a catalogue row that declares its subdivision."
+- domain: lexfind.ch
+  name: "LexFind — cantonal law of all 26 cantons"
+  family: ch-cantons
+  serves: [all]
+  catalogued_host: false
+  publisher: {official: "no", note: "An index run by the Institute of Federalism, University of Fribourg; each canton publishes its own law"}
+  copyright_basis: {kind: outside-copyright, citation: "Swiss Federal Act on Copyright (URG), Art. 5 para. 1 let. a: enactments are not protected"}
+  enacted_text_only: true
+  status: off-catalogue
+  off_catalogue_reason: "Not the cantons' own publisher (R1007 (a)). Link and metadata only; each canton's own portal is the lead to read next."
+  robots: {state: not-read, note: "the build sandbox's egress refuses this host (Q114); the operator's live check records it"}
+  licence: unknown
+  licence_basis: "Terms of LexFind not read. Swiss official enactments are not protected by copyright (Federal Act on Copyright, Art. 5 para. 1 let. a); a portal's own database terms may still apply."
+  note: "Run by the Institute of Federalism (University of Fribourg) as the index of cantonal law. A new host: needs a ruling before it enters the catalogue."
+- domain: leginfo.legislature.ca.gov
+  name: "California Legislative Information"
+  family: us-states
+  serves: [US-CA]
+  catalogued_host: false
+  publisher: {official: "yes", note: "Published by the California Legislative Counsel"}
+  copyright_basis: {kind: outside-copyright, citation: "Georgia v. Public.Resource.Org, Inc., 590 U.S. 255 (2020): state statutes are government edicts, not copyrightable"}
+  enacted_text_only: true
+  status: lead
+  robots: {state: not-read, note: "the build sandbox's egress refuses this host (Q114); the operator's live check records it"}
+  licence: unknown
+  licence_basis: "Site terms not read. State statutes are government edicts and not copyrightable (Georgia v. Public.Resource.Org, Inc., 590 U.S. 255 (2020)); the app's us-public-domain token names federal edicts only, so it is not applied here."
+  note: "No official source serves all fifty states; each legislature publishes its own code. A new host: needs a ruling."
+- domain: legislation.nysenate.gov
+  name: "New York State Senate — Open Legislation"
+  family: us-states
+  serves: [US-NY]
+  catalogued_host: false
+  publisher: {official: not-read, note: "The New York State Senate's service; whether it is the official compilation is not read"}
+  copyright_basis: {kind: outside-copyright, citation: "Georgia v. Public.Resource.Org, Inc., 590 U.S. 255 (2020): state statutes are government edicts, not copyrightable"}
+  enacted_text_only: true
+  status: lead
+  api_key_required: true
+  robots: {state: not-read, note: "the build sandbox's egress refuses this host (Q114); the operator's live check records it"}
+  licence: unknown
+  licence_basis: "Site terms not read. State statutes are government edicts and not copyrightable (Georgia v. Public.Resource.Org, Inc., 590 U.S. 255 (2020))."
+  note: "Its API asks for a key; a keyed source needs the keys ruling before any adapter. A new host: needs a ruling."
+- domain: gesetze-bayern.de
+  name: "BAYERN.RECHT"
+  family: de-laender
+  serves: [DE-BY]
+  catalogued_host: false
+  publisher: {official: "yes", note: "Published for the Bavarian State Chancellery"}
+  copyright_basis: {kind: outside-copyright, citation: "German Copyright Act (UrhG), § 5 para. 1: statutes are official works without copyright; the portal's database right (§ 87a ff.) still to be read"}
+  enacted_text_only: true
+  status: lead
+  robots: {state: not-read, note: "the build sandbox's egress refuses this host (Q114); the operator's live check records it"}
+  licence: unknown
+  licence_basis: "Portal terms not read. Statutes are official works without copyright (German Copyright Act, § 5 para. 1); a database right (§ 87a ff.) may still cover the portal."
+  note: "Each Land publishes its own law; there is no federal portal for Land law. A new host: needs a ruling."
+- domain: recht.nrw.de
+  name: "Recht.NRW.de"
+  family: de-laender
+  serves: [DE-NW]
+  catalogued_host: false
+  publisher: {official: "yes", note: "Published by the North Rhine-Westphalia state government"}
+  copyright_basis: {kind: outside-copyright, citation: "German Copyright Act (UrhG), § 5 para. 1: statutes are official works without copyright; the portal's database right (§ 87a ff.) still to be read"}
+  enacted_text_only: true
+  status: lead
+  robots: {state: not-read, note: "the build sandbox's egress refuses this host (Q114); the operator's live check records it"}
+  licence: unknown
+  licence_basis: "Portal terms not read. Statutes are official works without copyright (German Copyright Act, § 5 para. 1); a database right (§ 87a ff.) may still cover the portal."
+  note: "A new host: needs a ruling."
+- domain: bclaws.gov.bc.ca
+  name: "BC Laws"
+  family: ca-provinces
+  serves: [CA-BC]
+  catalogued_host: false
+  publisher: {official: "yes", note: "The King's Printer for British Columbia"}
+  copyright_basis: {kind: not-read}
+  enacted_text_only: true
+  status: lead
+  robots: {state: not-read, note: "the build sandbox's egress refuses this host (Q114); the operator's live check records it"}
+  licence: unknown
+  licence_basis: "The King's Printer for British Columbia publishes its own reuse terms; not read here."
+  note: "Publishes its statutes as XML; a new format is an adapter, and adapters follow Q925 = a's order (e-Gov is next), so this one is not built at 0.7. A new host: needs a ruling."
+- domain: legisquebec.gouv.qc.ca
+  name: "LégisQuébec"
+  family: ca-provinces
+  serves: [CA-QC]
+  catalogued_host: false
+  publisher: {official: "yes", note: "Québec's official publisher"}
+  copyright_basis: {kind: not-read}
+  enacted_text_only: true
+  status: lead
+  robots: {state: not-read, note: "the build sandbox's egress refuses this host (Q114); the operator's live check records it"}
+  licence: unknown
+  licence_basis: "Québec's official publisher states its own reuse terms; not read here."
+  note: "A new host: needs a ruling."

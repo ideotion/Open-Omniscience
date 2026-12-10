@@ -42,6 +42,19 @@ except ImportError:  # pragma: no cover - environment guidance, not logic
 _ROOT = Path(__file__).resolve().parents[1]
 GENERATED = _ROOT / "configs" / "legal_sources_generated.yml"
 CURATED = _ROOT / "configs" / "legal_sources.yml"
+#: R1000 (S07-03 S2): the subnational candidates live in their own file, which the catalogue loader never reads, so
+#: they join the board without becoming catalogue rows (nothing in it is registered or fetched).
+SUBNATIONAL = _ROOT / "configs" / "legal_subnational.yml"
+SUBNATIONAL_HEADING = "## 5. Subnational candidates (R1000) — leads outside the catalogue"
+_READ_FILE = object()
+
+
+def subnational_candidates(path: Path = SUBNATIONAL) -> list[dict]:
+    """The candidate rows of the subnational file, in file order (Q912: many-jurisdiction sources first)."""
+    if not path.exists():
+        return []
+    data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    return [c for c in data.get("candidates") or [] if isinstance(c, dict)]
 
 #: Triage keywords, applied to a row's OWN evidence/notes/license_note. Deliberately
 #: broad: a false positive costs the maintainer one glance at a verbatim sentence, a
@@ -143,7 +156,50 @@ _SECTIONS = [
 ]
 
 
-def render(sources: list[dict], *, as_of: str) -> str:
+def _render_subnational(cands: list[dict]) -> list[str]:
+    out = [f"{SUBNATIONAL_HEADING} — {len(cands)}", ""]
+    out.append(
+        "Candidate sources for the five subnational families of Q903 (b), confirmed at 0.7 by R1000, from "
+        "`configs/legal_subnational.yml`. They are NOT catalogue rows: nothing below is registered, seeded or "
+        "fetched. Robots and licence are recorded as read, and `not-read` is a state (the build sandbox cannot "
+        "reach these hosts); a candidate enters the catalogue only after the operator's live check, and a host new "
+        "to the app needs a ruling first. Listed in the file's order: a source serving many jurisdictions first "
+        "(Q912). Not an order of work between the families."
+    )
+    out.append("")
+    if not cands:
+        out.append("_None in the file at this revision._")
+        out.append("")
+        return out
+    out.append(
+        "R1007: a source with no explicit licence enters the catalogue only if it is the official publisher, robots "
+        "and its terms allow automated retrieval, a basis placing the enacted text outside copyright (or permitting "
+        "its reproduction) is recorded with its citation, and only the enacted text is taken. **The basis column is "
+        "an AI reading, not legal advice.** A candidate failing these is `off-catalogue`: link and metadata only."
+    )
+    out.append("")
+    out.append("| Family | Domain | Serves | Status | Official publisher | Robots | Licence | "
+               "Basis (AI reading, not legal advice) | What the file records | Decision (Live check / ruling / drop) |")
+    out.append("| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |")
+    for c in cands:
+        robots = c.get("robots") if isinstance(c.get("robots"), dict) else {}
+        serves = ", ".join(str(x) for x in c.get("serves") or []) or "—"
+        pub = c.get("publisher") if isinstance(c.get("publisher"), dict) else {}
+        basis = c.get("copyright_basis") if isinstance(c.get("copyright_basis"), dict) else {}
+        basis_txt = " ".join(str(x) for x in (basis.get("kind"), basis.get("citation")) if x) or "—"
+        recorded = " ".join(
+            str(c.get(k) or "") for k in ("off_catalogue_reason", "note", "licence_basis")
+        ).strip()
+        out.append(
+            f"| {c.get('family') or '—'} | {c.get('domain') or '—'} | {serves} | {c.get('status') or '—'} | "
+            f"{pub.get('official') or '—'} | {robots.get('state') or '—'} | {c.get('licence') or '—'} | "
+            f"{_cell(basis_txt, 300)} | {_cell(recorded, 700)} |  |"
+        )
+    out.append("")
+    return out
+
+
+def render(sources: list[dict], *, as_of: str, subnational: object = _READ_FILE) -> str:
     buckets = classify(sources)
     total = sum(len(v) for v in buckets.values())
     out: list[str] = []
@@ -192,6 +248,11 @@ def render(sources: list[dict], *, as_of: str) -> str:
                 f"| {country} | {domain} | {kind} | {_cell(_evidence(s))} |  |"
             )
         out.append("")
+    if subnational is _READ_FILE:
+        cands = subnational_candidates()
+    else:
+        cands = [c for c in (subnational if isinstance(subnational, list) else []) if isinstance(c, dict)]
+    out.extend(_render_subnational(cands))
     return "\n".join(out) + "\n"
 
 
@@ -206,7 +267,10 @@ def main(argv: list[str] | None = None) -> int:
         for key, rows in classify(sources).items():
             print(f"{key}: {len(rows)}")
         return 0
-    sys.stdout.write(render(sources, as_of=str(data.get("as_of", "unknown"))))
+    # UTF-8 bytes, never the console's code page, and no newline translation: on Windows text-mode stdout would
+    # write cp1252 (refusing any character outside it) and CRLF, so a redirected board would differ from the file.
+    sys.stdout.flush()
+    sys.stdout.buffer.write(render(sources, as_of=str(data.get("as_of", "unknown"))).encode("utf-8"))
     return 0
 
 

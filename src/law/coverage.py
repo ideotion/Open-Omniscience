@@ -585,6 +585,23 @@ def world_report(
     return out
 
 
+def _subnational(docs: list, catalog: dict | None, reason: str | None) -> dict:
+    """The subnational section (R1000). An unreadable roster ends THIS section as unchecked with its reason, never the
+    report: the floor and the world blocks do not depend on it."""
+    from src.law.subnational import SubnationalRosterUnreadable, load_roster, subnational_report
+
+    try:
+        roster = load_roster()
+    except SubnationalRosterUnreadable as exc:
+        from src.monitoring.secret_scrub import http_detail
+
+        return subnational_report(docs, catalog, None, reason=reason, roster_error=http_detail(exc))
+    return subnational_report(
+        docs, catalog, roster, reason=reason,
+        roster_error=None if roster is not None else "the subnational roster (configs/legal_subnational.yml) is absent",
+    )
+
+
 def law_coverage_report(
     session: Session, *, enumerations: dict[str, list[dict]] | None = None
 ) -> dict:
@@ -731,6 +748,8 @@ def law_coverage_report(
         "floor": _floor_unchecked(catalog_error, docs, population) if catalog_error else floor_report(docs, catalog, population=population),
         # S07-03 S1 (row 185): every country off the floor, with the floor's four states. The floor's own numbers are unchanged.
         "world": world_report(docs, None if catalog_error else catalog, reason=catalog_error, population=population),
+        # S07-03 S2 (row 1000, R1000): the five subnational families, one state per jurisdiction, the same four states.
+        "subnational": _subnational(docs, None if catalog_error else catalog, catalog_error),
         "extraction": unchecked_extraction if catalog_error else _pdf_reach(session, catalog),
         "enumeration": unchecked_enumeration if catalog_error else {
             "countries_with_an_official_count": len(enum_by_country),

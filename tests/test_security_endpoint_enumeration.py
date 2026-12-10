@@ -246,6 +246,11 @@ _DISPLAY_ONLY_FILES: dict[str, str] = {
     "configs/catalog_query.yml":
         "a comment pointing a maintainer at wikidata.org while editing the QIDs. "
         "src/catalog/build.py reads the file and performs no fetch",
+    "configs/legal_subnational.yml":
+        "candidate LEADS for subnational law (R1000, R1007): `domain` values on the vetting board only. "
+        "src/law/catalog.py never reads this file; src/law/subnational.py reads it for the coverage report's "
+        "denominator and imports no socket library. A lead enters configs/legal_sources.yml, and so this "
+        "enumeration, only after the operator's live check and a ruling for a new host",
     "configs/legal.yml":
         "a user_agent contact URL and the GPL header. Nothing in src/ loads this "
         "file at all -- grep finds one comment reference and no read call",

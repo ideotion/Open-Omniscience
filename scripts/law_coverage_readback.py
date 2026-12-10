@@ -323,6 +323,29 @@ def world_lines(world: Any) -> list[str]:
     return lines
 
 
+def subnational_lines(sub: Any) -> list[str]:
+    """R1000 (row 1000): the five subnational families, each with its jurisdictions by state; units beyond a family apart."""
+    s = _dict(sub)
+    if not s:
+        return ["subnational: absent from this file (a build before the subnational section)"]
+    if not isinstance(s.get("families"), list):
+        return [f"subnational: not checked: {_words(s.get('reason'), 'no reason given')}"]
+    lines = [f"subnational (R1000): {_n(s.get('jurisdictions'))} jurisdictions in {len(s['families'])} families"
+             + ("" if s.get("state") == "checked" else f"; not checked: {_words(s.get('reason'), 'no reason given')}")]
+    reason = _words(s.get("reason"), "the catalogue could not be read")
+    for fam in _list(s.get("families")):
+        f = _dict(fam)
+        lines.append(f"  {_code(f.get('country'))}, {_n(f.get('members'))} members: " + _counts(f.get("states"), reason))
+        lines += _state_lines(f.get("by_state"), indent="    ", reason=reason)
+        beyond = {st: v for st, v in _dict(f.get("beyond_family")).items() if st in STATES}
+        if beyond:
+            lines.append("    beyond the family: " + "; ".join(f"{_STATE_WORDS[st]} {_codes(v)}" for st, v in beyond.items()))
+    odd = _list(s.get("tracked_subdivisions_not_listed"))
+    if odd:
+        lines.append(f"  subdivisions a tracked document declares that the roster does not list: {_codes(odd)}")
+    return lines
+
+
 def json_floor(doc: dict[str, Any]) -> dict[str, Any]:
     """The floor block for ``--json``: its codes, states, counts and dates, through the same filters as the text. The method and
     caveat sentences, the many-country sources' hosts and the floor file's invalid-row texts are left out."""
@@ -362,6 +385,7 @@ def report(doc: dict[str, Any]) -> list[str]:
         lines.append("catalogue: its state is not recorded in this file")
     lines += floor_lines(doc.get("floor"))
     lines += world_lines(doc.get("world"))
+    lines += subnational_lines(doc.get("subnational"))
     en = _dict(doc.get("enumeration"))
     if not en:
         lines.append("official counts in the catalogue: absent from this file")

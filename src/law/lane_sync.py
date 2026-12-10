@@ -70,6 +70,9 @@ def _identity_inputs(
 ) -> tuple[str, str, str, str]:
     """``(scheme, value, jurisdiction_alpha3, jurisdiction_level)`` for one document.
 
+    A row that declares a ``subdivision`` (R1000) is ``subnational``: the level follows the
+    catalogue's statement, never the host or the URL.
+
     A DECLARED identity wins: the catalogue row states which law this document is a version
     of, and that statement is the only thing that can align versions whose bodies carry no
     number (it also wins over a number the adapter read, so one document cannot change
@@ -89,6 +92,8 @@ def _identity_inputs(
         # The World Bank code this app already uses for the EU (`SPECIAL_ALPHA3`), so
         # the law model does not invent a second convention for the same body.
         level = "supranational"
+    if declared is not None and declared.subdivision is not None:
+        level = "subnational"
 
     if declared is not None and declared.has_identity:
         return str(declared.scheme), str(declared.value), alpha3, level
@@ -170,6 +175,9 @@ def record_document(
                 doc_type=(declared.doc_type if declared is not None else None),
                 jurisdiction_level=level,
                 enacted_on=getattr(doc, "enacted_on", None),
+                subdivision=(
+                    declared.subdivision.key if declared is not None and declared.subdivision is not None else None
+                ),
             )
             # Q927: the licence is INHERITED from the catalogue row that serves this
             # URL, as a default. A document may later carry its own and override it; what
