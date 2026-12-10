@@ -301,8 +301,9 @@ def test_one_law_declared_with_and_without_a_subdivision_is_named_not_split():
 
 
 def test_a_value_spelled_like_the_fold_is_refused_and_a_misfiled_row_shows_no_subdivision():
-    with pytest.raises(LawModelError, match="starts with a subdivision key"):
-        document_identity_for("act-number", jurisdiction_alpha3="USA", value="us-ca/2020/5")
+    for folded in ("us-ca/2020/5", "R123/2020", "r123/2020"):
+        with pytest.raises(LawModelError, match="starts with a subdivision key"):
+            document_identity_for("act-number", jurisdiction_alpha3="USA", value=folded)
     with pytest.raises(LawModelError):
         document_identity_for("act-number", jurisdiction_alpha3="USA", value="5", subdivision="foo")
     # a row the model could not have written (as a crafted backup could carry): another country's code under DEU
@@ -314,7 +315,7 @@ def test_a_value_spelled_like_the_fold_is_refused_and_a_misfiled_row_shows_no_su
 
 def test_the_backup_merge_inserts_a_subnational_identity_only_in_the_folded_shape():
     src = (_ROOT / "src" / "backup" / "lane_merge.py").read_text(encoding="utf-8")
-    assert "i.jurisdiction_level != 'subnational' OR i.document_identity GLOB" in src
+    assert "((i.jurisdiction_level = 'subnational') = ({_LAW_FOLD_SHAPE}))" in src
 
 
 def test_a_subnational_identity_is_not_reminted_unfolded(lane):

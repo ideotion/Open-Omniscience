@@ -493,17 +493,25 @@ def test_a_version_under_a_document_key_the_corpus_holds_twice_links_no_provisio
 
 
 @pytest.mark.parametrize(
-    "ident, inserted",
-    [("de-by/2020/5", 1), ("r62428/2020/5", 1), ("2020/5", 0), ("bavaria/2020/5", 0)],
+    "ident, level, inserted",
+    [
+        ("de-by/2020/5", "subnational", 1), ("r62428/2020/5", "subnational", 1),
+        ("2020/5", "subnational", 0), ("bavaria/2020/5", "subnational", 0),
+        ("r1abc/2020/5", "subnational", 0), ("r062428/2020/5", "subnational", 0),
+        ("de-by/2020/5", "national", 0), ("r62428/2020/5", "national", 0),
+        ("r1abc/2020/5", "national", 1), ("2020/5", "national", 1),
+    ],
 )
-def test_a_subnational_identity_is_inserted_only_with_its_subdivision_folded_in(machines, tmp_path, corpus, ident, inserted):
-    """R1000 (row 1000): a backup's subnational identity names its jurisdiction in the shape the model writes, or it is
-    not inserted (security read on PR #2669)."""
+def test_the_fold_shape_and_the_subnational_level_come_together_in_a_merge(
+    machines, tmp_path, corpus, ident, level, inserted
+):
+    """R1000 (row 1000): a backup's subnational identity names its jurisdiction in the shape the model writes, and no
+    other level may carry that shape, or it is not inserted (security reads on PR #2669)."""
     a, b, use = machines
 
     def seed_b(s):
         row = LawIdentity(identity_scheme="act-number", jurisdiction_alpha3="DEU", document_identity=ident,
-                          jurisdiction_level="subnational", doc_type="statute")
+                          jurisdiction_level=level, doc_type="statute")
         s.add(row)
         s.flush()
         _meta(s, "k-new", row)

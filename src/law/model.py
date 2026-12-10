@@ -110,7 +110,7 @@ _REFUSED_LEVELS: dict[str, str] = {
 #: way, as ``src/timemap/admin_geo.py``'s admin-1 artifact, so a law and a map region agree.
 SUBDIVISION_SCHEMES: tuple[str, ...] = ("iso3166-2", "osm-relation")
 #: A subdivision key as the identity folds it: ``admin_geo``'s ISO 3166-2 shape (either case) or ``r<relation id>``.
-_SUBDIVISION_KEY = re.compile(r"(?i:[a-z]{2}-[a-z0-9]{1,3})|r[0-9]+")
+_SUBDIVISION_KEY = re.compile(r"(?i:[a-z]{2}-[a-z0-9]{1,3}|r[1-9][0-9]*)")
 
 
 @dataclass(frozen=True, slots=True)

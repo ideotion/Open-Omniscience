@@ -821,6 +821,17 @@ def _corpus_law_links(conn: Any, *, own_transaction: bool = True) -> None:
         raise
 
 
+#: R1000: the folded subdivision prefix of a law identity (``model._SUBDIVISION_KEY`` then "/"), in SQL: an ISO 3166-2
+#: key of one to three letters or digits, or "r" and a relation id of digits only with no leading zero.
+_LAW_FOLD_SHAPE = (
+    "i.document_identity GLOB '[a-z][a-z]-[a-z0-9]/?*' "
+    "OR i.document_identity GLOB '[a-z][a-z]-[a-z0-9][a-z0-9]/?*' "
+    "OR i.document_identity GLOB '[a-z][a-z]-[a-z0-9][a-z0-9][a-z0-9]/?*' "
+    "OR (i.document_identity GLOB 'r[1-9]*/?*' "
+    "AND substr(i.document_identity, 2, instr(i.document_identity, '/') - 2) NOT GLOB '*[^0-9]*')"
+)
+
+
 def _merge_law(conn: Any, out: dict[str, Any]) -> None:
     from src.law.model import (
         DOC_TYPES,
@@ -883,12 +894,10 @@ def _merge_law(conn: Any, out: dict[str, Any]) -> None:
             "AND instr(i.document_identity, char(12)) = 0 AND instr(i.document_identity, char(13)) = 0",
             _law_in("i.jurisdiction_level", "v", JURISDICTION_LEVELS, params),
             # R1000: a subnational identity carries its subdivision folded in front ("in-ka/2020/5", "r62428/x"), the
-            # shape model.document_identity_for writes; one without it names no jurisdiction and is not inserted. The
-            # key's country is re-checked against jurisdiction_alpha3 where it is shown (model.subdivision_of).
-            "(i.jurisdiction_level != 'subnational' OR i.document_identity GLOB '[a-z][a-z]-[a-z0-9]/?*' "
-            "OR i.document_identity GLOB '[a-z][a-z]-[a-z0-9][a-z0-9]/?*' "
-            "OR i.document_identity GLOB '[a-z][a-z]-[a-z0-9][a-z0-9][a-z0-9]/?*' "
-            "OR i.document_identity GLOB 'r[0-9]*/?*')",
+            # shape model.document_identity_for writes, and no other level may carry that shape (the model refuses it:
+            # one key would belong to two laws). Either mismatch is not inserted. The key's country is re-checked
+            # against jurisdiction_alpha3 where it is shown (model.subdivision_of).
+            f"((i.jurisdiction_level = 'subnational') = ({_LAW_FOLD_SHAPE}))",
             _law_in("i.doc_type", "d", DOC_TYPES, params),
         )
     )
