@@ -139,8 +139,10 @@ def test_no_other_engine_record_means_the_stamps_are_not_read(tmp_path, monkeypa
     finally:
         s.close()
         eng.dispose()
-    assert out["changed"] is False
-    assert not any("article_index_stamps" in q for q in seen), seen
+    assert out["changed"] is False and out["earlier_articles"] == 0 and out["current_articles"] == 1
+    # row 1003: the stamps table is read once, as one pass of sums; the per-engine read is still skipped
+    stamp_reads = [q for q in seen if "article_index_stamps" in q]
+    assert len(stamp_reads) == 1 and "SUM(" in stamp_reads[0] and "GROUP BY" not in stamp_reads[0], seen
 
 
 def test_spacy_under_baseline_feeds_nothing_and_each_library_names_what_it_feeds():
@@ -290,3 +292,80 @@ def test_library_change_node_suite() -> None:
     )
     assert proc.returncode == 0, proc.stdout + proc.stderr
     assert "passed" in proc.stdout
+
+
+# --- row 1003 (R1006): a store updated from 0.5.0 -----------------------------------------------------------------------------------
+# 0.5.0 stamped every article it analysed (article_index_stamps exists since 0.4.0) but wrote NO index_engines record, so the library
+# question above can name nothing. The stamps are the 0.5.0 engine's, an id this build does not accept.
+V050_ENGINE = STAMP_PREFIX + "5" * 32
+
+
+def _read(tmp_path, stamps, records=(), batches=None):
+    eng, s = _store(tmp_path, list(stamps), list(records), batches)
+    try:
+        return ec.read_live_library_change(s)
+    finally:
+        s.close()
+        eng.dispose()
+
+
+def test_a_store_shaped_like_0_5_0s_reports_its_earlier_analysis_with_the_exact_count(tmp_path):
+    current = baseline_engine_ids()[0]
+    out = _read(tmp_path, [(i, V050_ENGINE) for i in range(1, 12)] + [(i, current) for i in range(12, 15)])
+    assert out["available"] is True and out["changed"] is False and out["libraries"] == []
+    assert (out["earlier_articles"], out["current_articles"]) == (11, 3), "counted, not estimated"
+    assert out["current_engine"] == current
+
+
+def test_right_after_the_update_no_article_carries_the_current_analysis_yet(tmp_path):
+    out = _read(tmp_path, [(i, V050_ENGINE) for i in range(1, 6)])
+    assert (out["earlier_articles"], out["current_articles"]) == (5, 0), "the page then says no mix yet"
+
+
+def test_a_0_5_0_store_that_was_analysed_again_reports_nothing(tmp_path):
+    current = baseline_engine_ids()[0]
+    assert _read(tmp_path, [(i, current) for i in range(1, 6)])["earlier_articles"] == 0
+
+
+def test_an_engine_with_a_record_is_left_to_the_library_question(tmp_path):
+    """A recorded engine that differs in nothing that feeds a count (here: the indexer only) is never called an earlier analysis."""
+    current = baseline_engine_ids()[0]
+    comps = json.loads(_record()[1])
+    comps["indexer"] = -1
+    blob = json.dumps(comps, sort_keys=True, separators=(",", ":"))
+    other = STAMP_PREFIX + hashlib.sha256(blob.encode()).hexdigest()[:32]
+    out = _read(tmp_path, [(1, other), (2, other), (3, current)], [(other, blob)])
+    assert out["changed"] is False and out["earlier_articles"] == 0
+
+
+def test_with_a_known_library_change_only_the_unrecorded_engine_is_counted_as_earlier(tmp_path, lib):
+    name, old = lib
+    current = baseline_engine_ids()[0]
+    engine, blob = _record(**{name: old})
+    out = _read(tmp_path, [(1, engine), (2, engine), (3, V050_ENGINE), (4, current)], [(engine, blob)])
+    assert out["changed"] is True and out["articles"] is None and out["earlier_articles"] == 1
+
+
+def test_articles_of_a_pending_import_are_left_to_the_drain(tmp_path):
+    current = baseline_engine_ids()[0]
+    out = _read(tmp_path, [(i, V050_ENGINE) for i in range(1, 8)] + [(8, current)], batches={1: [5, 6, 7]})
+    assert (out["earlier_articles"], out["current_articles"]) == (4, 1), "the three carried articles wait for the drain"
+
+
+def test_the_earlier_count_starts_nothing_and_writes_nothing(tmp_path):
+    current = baseline_engine_ids()[0]
+    eng, s = _store(tmp_path, [(1, V050_ENGINE), (2, current)], [], {1: [1]})
+    seen: list[str] = []
+    real = s.execute
+
+    def _execute(stmt, *a, **k):
+        seen.append(str(stmt).lstrip().upper())
+        return real(stmt, *a, **k)
+
+    s.execute = _execute  # type: ignore[method-assign]
+    try:
+        ec.read_live_library_change(s)
+    finally:
+        s.close()
+        eng.dispose()
+    assert seen and all(q.startswith("SELECT") for q in seen), seen
