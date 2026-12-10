@@ -38,6 +38,8 @@ from typing import Any
 
 import yaml
 
+from src.shared_text import said
+
 _LOG = logging.getLogger(__name__)
 
 SUBNATIONAL_PATH = Path(__file__).resolve().parents[2] / "configs" / "legal_subnational.yml"
@@ -65,27 +67,21 @@ SERVES_ALL = "all"
 
 _NON_LAW_CATEGORIES = frozenset({"ip", "case-law", "case_law"})
 
+# Both sentences are locale keys in all twelve languages (row 206: a server caveat or method is never bare English).
 _METHOD = (
-    "The five families of configs/legal_subnational.yml (Q903 (b), R1000), each member keyed by its ISO 3166-2 code "
-    "(Q314 = a; an OSM relation id is the fallback where OpenStreetMap carries no code). One state per jurisdiction: "
-    "tracked (this install holds the text of a law document whose catalogue row declares the subdivision; nothing is "
-    "inferred from a host or a URL), verified-not-yet-tracked (a law-authority catalogue source declares it serves the "
-    "subdivision and a verification of it is recorded), unverified (only unverified sources name it: a catalogue row "
-    "nobody verified, or a candidate lead in the subnational file, which is never verified, fetched or registered), "
-    "no-eligible-source (nothing eligible names it; a candidate kept off the catalogue by R1007, not the official "
-    "publisher or without a sound copyright basis, does not count). A code a withdrawn ISO code still names is placed on its current code. "
-    "beyond_family holds the same countries' other first-level units, which option (b)'s list does not name: they "
-    "are reported with their state and kept out of the family counts. A tracked document whose subdivision is not on "
-    "the roster (an OSM relation key, or another country's subdivision) is named in tracked_subdivisions_not_listed."
+    "The five families of the subnational roster (Q903 (b), R1000), each member keyed by its ISO 3166-2 code, with "
+    "an OpenStreetMap relation id as the fallback. One state per jurisdiction: tracked (this install holds the text"
+    " of a law whose catalogue row declares the subdivision), verified-not-yet-tracked (a verified law-authority "
+    "catalogue source names the subdivision), unverified (only an unverified catalogue row or a candidate lead "
+    "names it), no-eligible-source (nothing eligible names it; a candidate kept off the catalogue by R1007 does not"
+    " count). Other first-level units of the same countries are reported apart, outside the family counts."
 )
 _CAVEAT = (
-    "A state is where the catalogue and this install stand, not a statement about a legal system: no-eligible-source "
-    "means no source on the catalogue or the candidate list names the jurisdiction, not that none exists. A tracked "
-    "document is an entry point, never a coverage claim. A candidate source becomes a catalogue source only after the "
-    "operator's live check (reachability, robots.txt, licence, format); its robots and licence are recorded as read, "
-    "and 'not read' is a state. No fraction or score is computed."
+    "A state is where the catalogue and this install stand, not a statement about a legal system: no-eligible-"
+    "source does not mean that no source exists. A tracked document is an entry point, never a coverage claim. A "
+    "candidate becomes a catalogue source only after the operator's live check of reachability, robots.txt, licence"
+    " and format; 'not read' is a state. No fraction or score is computed."
 )
-
 
 class SubnationalRosterUnreadable(RuntimeError):
     """The roster file is there and cannot be used. Named by the error's class only, never a path or the file's text."""
@@ -324,7 +320,7 @@ def subnational_report(
     be read, ``reason`` says why), ``roster`` the parsed subnational file (default: :func:`load_roster`;
     ``roster_error`` when the caller found it unreadable). Counts and lists only.
     """
-    out: dict[str, Any] = {"ruling": RULING, "method": _METHOD, "caveat": _CAVEAT}
+    out: dict[str, Any] = {"ruling": RULING, **said("method", _METHOD), **said("caveat", _CAVEAT)}
     if roster is None and roster_error is None:
         try:
             roster = load_roster()
