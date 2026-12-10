@@ -486,14 +486,12 @@ def _atomic_copy(
                         raise TempNameTaken() from None
                     tmp = _temp_for(dst)
                 except OSError as exc:
-                    if (
-                        not _crt_errno_only()
-                        or getattr(exc, "winerror", None) is not None
-                        or exc.errno not in _NAME_CRT_ERRNOS_NT
-                    ):
+                    num, code = exc.errno, getattr(exc, "winerror", None)
+                    if not _crt_errno_only() or code is not None or num not in _NAME_CRT_ERRNOS_NT:
                         raise
-                    # row 776: the create's own failure, marked so the restore alone may read it as a name (never a write's)
-                    raise _TempCreateRefused(exc.errno, exc.strerror, exc.filename) from exc
+                    # row 776: the create's own failure, marked so the restore alone may read it as a name (never a write's);
+                    # it keeps the errno only, never the system's words or the file name
+                    raise _TempCreateRefused(num) from None
             made = True
             with os.fdopen(fd, "wb") as w:
                 while True:
@@ -950,9 +948,12 @@ def _crt_errno_only() -> bool:
 
 
 class _TempCreateRefused(OSError):
-    """The creation of a copy's temporary file failed (row 776). An ``OSError`` with the same errno, words and file name, so
-    every caller that is not :func:`_restore_copy` sees what it saw before; only that one reads the C runtime's errno as a name
-    error, and only here."""
+    """The creation of a copy's temporary file failed with a C runtime errno only (row 776, Windows). An ``OSError`` with the
+    same errno and a fixed sentence, never the system's words or the file name, so every other caller still stops on it as
+    before; only :func:`_restore_copy` reads that errno as a name error, and only here."""
+
+    def __init__(self, num: int) -> None:
+        super().__init__(num, "the temporary file of this copy could not be created")
 
 
 def _drive_present(root: Path) -> bool:
