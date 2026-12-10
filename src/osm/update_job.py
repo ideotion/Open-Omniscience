@@ -38,7 +38,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from src.monitoring.secret_scrub import log_failure, record_text
+from src.monitoring.secret_scrub import log_failure
 
 _LOG = logging.getLogger(__name__)
 
@@ -314,7 +314,7 @@ def _rebaseline_from_download(alpha3: str, reason: str, args: dict[str, Any], jo
     try:
         out = rebaseline(alpha3, path, reason=reason, reader=args.get("reader"))
     except RebaselineRefused as exc:  # nothing was cut: the extract on disk cannot be a new baseline, and the job says so
-        _LOG.info("osm: the %s re-baseline was refused: %s", alpha3, record_text(exc))
+        log_failure(_LOG, f"osm: the {alpha3} re-baseline was refused", exc, level=logging.INFO)
         return {"outcome": "rebaseline_extract_unusable"}
     except Exception as exc:  # noqa: BLE001 - the cut's own report is on the country row; the job keeps the class only
         log_failure(_LOG, f"osm: the {alpha3} re-baseline did not finish", exc, level=logging.WARNING)
