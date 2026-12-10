@@ -89,16 +89,82 @@ _REFUSED_DOC_TYPES: dict[str, str] = {
 
 #: ``INT`` in ``jurisdiction_alpha3`` carries Q902's (d) — treaties and international
 #: instruments belong to no one state.
-JURISDICTION_LEVELS: tuple[str, ...] = ("national", "supranational", "international")
+#:
+#: ``subnational`` entered with R1000 (2026-12-10): Q903's recorded CONFLICT ("(a) subnational
+#: post-beta" beside "(b) subnational from 0.7") was confirmed at 0.7 as the 0.7 gate placed it.
+#: A subnational identity always names its SUBDIVISION (:func:`subdivision_for`), so the
+#: level never stands alone: "a state's law" with no state is not a jurisdiction.
+JURISDICTION_LEVELS: tuple[str, ...] = ("national", "supranational", "international", "subnational")
 _REFUSED_LEVELS: dict[str, str] = {
-    "subnational": (
-        "Q903 is a RECORDED CONFLICT on subnational timing, never resolved; nothing "
-        "subnational is built in 0.4 and storing one would pick a side"
+    "state": "write 'subnational' and declare the subdivision (ISO 3166-2 or the OSM relation id, R1000)",
+    "provincial": "write 'subnational' and declare the subdivision (ISO 3166-2 or the OSM relation id, R1000)",
+    "municipal": (
+        "R1000 places the five subnational families of Q903 (b) at 0.7 (states, Länder, provinces, "
+        "cantons); municipal law has no ruling"
     ),
-    "state": "see 'subnational': Q903 is an unresolved conflict",
-    "provincial": "see 'subnational': Q903 is an unresolved conflict",
-    "municipal": "see 'subnational': Q903 is an unresolved conflict",
 }
+
+#: How a subdivision is identified (Q314 = a): its ISO 3166-2 code where OpenStreetMap carries the
+#: ``ISO3166-2`` tag, the OSM relation id (``r<id>``) otherwise. The same two keys, spelled the same
+#: way, as ``src/timemap/admin_geo.py``'s admin-1 artifact, so a law and a map region agree.
+SUBDIVISION_SCHEMES: tuple[str, ...] = ("iso3166-2", "osm-relation")
+
+
+@dataclass(frozen=True, slots=True)
+class Subdivision:
+    """One subnational jurisdiction: its key, how it is keyed, and its parent country (R6, Q314)."""
+
+    key: str
+    scheme: str
+    parent_alpha3: str
+
+    @property
+    def is_fallback(self) -> bool:
+        """True when OpenStreetMap carries no ISO 3166-2 code and the relation id stands in."""
+        return self.scheme == "osm-relation"
+
+
+def subdivision_for(value: object, *, jurisdiction_alpha3: str) -> Subdivision:
+    """The ONE place a subdivision identity is formed (Q314 = a, R6), or refuse by name.
+
+    ``value`` is what a catalogue row declares: an ISO 3166-2 code as a string (``"DE-BY"``),
+    or a mapping ``{osm_relation: <id>}`` for a region OpenStreetMap keys by relation only.
+    The parent is the document's own jurisdiction, and an ISO code must AGREE with it: a code
+    whose country prefix names another country is refused, never re-parented, because filing a
+    Bavarian statute under Austria is the failure this check exists for.
+    """
+    from src.catalog.countries import to_iso3
+    from src.timemap.admin_geo import admin1_key
+
+    parent = (jurisdiction_alpha3 or "").strip().upper()
+    if len(parent) != 3 or not parent.isalpha() or parent in ("INT", "EUU"):
+        raise LawModelError(
+            f"jurisdiction_alpha3={jurisdiction_alpha3!r} cannot hold a subdivision: a subdivision's parent "
+            "is one country's ISO 3166-1 alpha-3"
+        )
+    if isinstance(value, str):
+        key, how = admin1_key({"ISO3166-2": value}, 0)
+        if how != "iso3166-2":
+            raise LawModelError(
+                f"subdivision={value!r} is not an ISO 3166-2 code (two letters, a hyphen, one to three "
+                "letters or digits); declare {osm_relation: <id>} where OpenStreetMap carries no code"
+            )
+        if to_iso3(key[:2]) != parent:
+            raise LawModelError(
+                f"subdivision={key!r} names country {key[:2]!r}, not the document's jurisdiction {parent!r}"
+            )
+        return Subdivision(key=key, scheme="iso3166-2", parent_alpha3=parent)
+    if isinstance(value, dict):
+        unknown = sorted(map(str, set(value) - {"osm_relation"}))
+        rel = value.get("osm_relation")
+        if unknown or isinstance(rel, bool) or not isinstance(rel, int) or rel <= 0:
+            raise LawModelError(
+                "subdivision must be an ISO 3166-2 code or {osm_relation: <positive integer>}, "
+                f"got keys {sorted(map(str, value))}"
+            )
+        key, how = admin1_key({}, rel)
+        return Subdivision(key=key, scheme=how, parent_alpha3=parent)
+    raise LawModelError(f"subdivision must be a string or a mapping, got {type(value).__name__}")
 
 LEGAL_SYSTEMS: tuple[str, ...] = ("civil", "common", "mixed", "religious", "customary", "unknown")
 
@@ -198,7 +264,9 @@ def _one_of(value: str | None, allowed: tuple[str, ...], field: str, *, refused:
     )
 
 
-def document_identity_for(scheme: str, *, jurisdiction_alpha3: str, value: str) -> tuple[str, str, str]:
+def document_identity_for(
+    scheme: str, *, jurisdiction_alpha3: str, value: str, subdivision: str | None = None
+) -> tuple[str, str, str]:
     """The ONE place a law's identity triple is formed (Q908).
 
     Modelled on ``src/wiki/identity.py``'s ``external_id_for`` — "the ONE place the
@@ -210,6 +278,12 @@ def document_identity_for(scheme: str, *, jurisdiction_alpha3: str, value: str) 
       ``32019L0790`` and another ``32019l0790 ``.
 
     Returns ``(scheme, jurisdiction_alpha3, document_identity)``.
+
+    ``subdivision`` (a :class:`Subdivision` key, R1000) SCOPES the identifier: Bavaria's and
+    Berlin's "Act 5 of 2020" are two laws of one country, so the key is folded into the
+    identity (``de-by/2020/5``) rather than kept beside it. Folding, not a fourth key column,
+    because the triple is the table's unique constraint and every existing reader, backup merge
+    and remint keys on it: a national identity is byte-identical to what it was.
     """
     token = _one_of(scheme, IDENTITY_SCHEMES, "identity_scheme")
     juris = (jurisdiction_alpha3 or "").strip().upper()
@@ -221,10 +295,31 @@ def document_identity_for(scheme: str, *, jurisdiction_alpha3: str, value: str) 
     ident = " ".join((value or "").split()).strip()
     if not ident:
         raise LawModelError("document_identity is empty; an identity nobody stated is not one")
+    if subdivision is not None:
+        sub = (subdivision or "").strip()
+        if not sub or "/" in sub or " " in sub:
+            raise LawModelError(f"subdivision={subdivision!r} is not a subdivision key")
+        ident = f"{sub}/{ident}"
     # Case folding is safe for every scheme here: ELI and CELEX are defined
     # case-insensitively, and an act number that distinguishes `5a` from `5A` has not
     # been seen. Recorded as an assumption rather than left implicit.
     return token, juris, ident.lower()
+
+
+def subdivision_of(identity: LawIdentity) -> Subdivision | None:
+    """The subdivision a SUBNATIONAL identity was folded with (the inverse of :func:`document_identity_for`'s fold).
+
+    ``None`` for any other level. Read back from the identity rather than stored a second time, so the reader and the
+    key cannot disagree about which state a law belongs to.
+    """
+    if (identity.jurisdiction_level or "") != "subnational":
+        return None
+    key, sep, _rest = (identity.document_identity or "").partition("/")
+    if not sep or not key:
+        return None
+    if key.startswith("r") and key[1:].isdigit():
+        return Subdivision(key=key, scheme="osm-relation", parent_alpha3=identity.jurisdiction_alpha3)
+    return Subdivision(key=key.upper(), scheme="iso3166-2", parent_alpha3=identity.jurisdiction_alpha3)
 
 
 def mint_lane_key() -> str:
@@ -251,8 +346,13 @@ def ensure_identity(
     published_on: str | None = None,
     commenced_on: str | None = None,
     repealed_on: str | None = None,
+    subdivision: str | None = None,
 ) -> LawIdentity:
     """Find or create the identity row. Every vocabulary is checked BEFORE any write.
+
+    ``subdivision`` and ``jurisdiction_level="subnational"`` come together or not at all
+    (R1000): a subnational level with no subdivision names no jurisdiction, and a subdivision
+    under a national level would file a state's law as the country's.
 
     Checking first is the difference between a refusal and a half-written group: an
     adapter that hands in ``doc_type="bill"`` gets one exception and leaves the database
@@ -266,9 +366,16 @@ def ensure_identity(
     therefore leaves a recorded category alone (a new row reads ``unspecified``), and an
     explicit ``"unspecified"`` is a statement like any other and does overwrite.
     """
-    s, j, ident = document_identity_for(scheme, jurisdiction_alpha3=jurisdiction_alpha3, value=value)
-    kind = None if doc_type is None else _one_of(doc_type, DOC_TYPES, "doc_type", refused=_REFUSED_DOC_TYPES)
     level = _one_of(jurisdiction_level, JURISDICTION_LEVELS, "jurisdiction_level", refused=_REFUSED_LEVELS)
+    if (level == "subnational") != (subdivision is not None):
+        raise LawModelError(
+            "jurisdiction_level='subnational' needs a subdivision and a subdivision needs "
+            f"jurisdiction_level='subnational' (got {level!r} with subdivision={subdivision!r})"
+        )
+    s, j, ident = document_identity_for(
+        scheme, jurisdiction_alpha3=jurisdiction_alpha3, value=value, subdivision=subdivision
+    )
+    kind = None if doc_type is None else _one_of(doc_type, DOC_TYPES, "doc_type", refused=_REFUSED_DOC_TYPES)
     system = _one_of(legal_system, LEGAL_SYSTEMS, "legal_system")
     state = _one_of(status, STATUSES, "status")
 

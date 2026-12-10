@@ -198,6 +198,39 @@ def _check_feed_verification(errors: list[str], where: str, s: dict) -> None:
         _err(errors, where, "gazette_feed_verification.evidence is required — what was observed")
 
 
+def _subdivisions_errors(errors: list[str], where: str, s: dict) -> None:
+    """A source row's optional ``subdivisions`` (R1000): ``[all]`` or ISO 3166-2 codes of the row's own country.
+
+    It is what puts a subnational jurisdiction on the coverage report's reachable side, so a code of another country or
+    a non-code would put a jurisdiction there on the strength of a typo. The code check is the law model's own
+    (``subdivision_for``), imported rather than restated."""
+    if "subdivisions" not in s:
+        return
+    if str(_ROOT) not in sys.path:
+        sys.path.insert(0, str(_ROOT))
+    from src.catalog.countries import to_iso3
+    from src.law.model import LawModelError, subdivision_for
+    from src.law.subnational import withdrawn_codes
+
+    items = s.get("subdivisions")
+    if not isinstance(items, list) or not items:
+        _err(errors, where, "subdivisions must be a non-empty list of ISO 3166-2 codes, or [all]")
+        return
+    country = str(s.get("country") or "")
+    alpha3 = to_iso3(country) or country.upper()
+    for item in items:
+        if isinstance(item, str) and item.strip().lower() == "all":
+            continue
+        try:
+            sub = subdivision_for(item, jurisdiction_alpha3=alpha3)
+        except LawModelError:
+            _err(errors, where, f"subdivisions: {item!r} is not an ISO 3166-2 code of the row's country {country!r}")
+            continue
+        current = withdrawn_codes().get(sub.key)
+        if current:
+            _err(errors, where, f"subdivisions: {sub.key} is a withdrawn ISO 3166-2 code; list {current}")
+
+
 def validate(generated: dict, curated: dict) -> dict:
     """Pure validation. Returns {errors, warnings, leads, tally, sources, documents}."""
     errors: list[str] = []
@@ -241,6 +274,7 @@ def validate(generated: dict, curated: dict) -> dict:
         for field in ("enumeration_url", "gazette_feed"):
             _check_url(errors, warnings, where, field, s.get(field))
         _check_feed_verification(errors, where, s)
+        _subdivisions_errors(errors, where, s)
         st = s.get("structured") or {}
         for field in ("api", "bulk"):
             _check_url(errors, warnings, where, f"structured.{field}", st.get(field),
@@ -345,6 +379,8 @@ def validate(generated: dict, curated: dict) -> dict:
     # reads them: the per-row check above covers only the generated file.
     for i, d in enumerate(curated.get("documents", []) or []):
         _declaration_errors(errors, f"curated documents[{i}] ({d.get('url', '?')})", d)
+    for i, s in enumerate(curated.get("sources", []) or []):
+        _subdivisions_errors(errors, f"curated sources[{i}] ({s.get('domain') or s.get('name', '?')})", s)
 
     # Rows that declare the SAME law must agree about it (one doc_type, at most one original), across both files.
     if str(_ROOT) not in sys.path:

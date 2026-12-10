@@ -71,8 +71,10 @@ from src.law.model import (
     IDENTITY_SCHEMES,
     TRANSLATION_KINDS,
     LawModelError,
+    Subdivision,
     _one_of,
     document_identity_for,
+    subdivision_for,
 )
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
@@ -80,9 +82,15 @@ if TYPE_CHECKING:  # pragma: no cover - typing only
 
 _LOG = logging.getLogger(__name__)
 
-#: The three keys a document row may use to declare. Anything else is the catalogue's own
+#: The keys a document row may use to declare. Anything else is the catalogue's own
 #: (``title``, ``language``...) and none of this module's business.
-DECLARATION_KEYS: tuple[str, ...] = ("identity", "doc_type", "translation_kind")
+#:
+#: ``subdivision`` (R1000, Q314 = a) names the subnational jurisdiction a document belongs to:
+#: an ISO 3166-2 code of the row's own country (``DE-BY``), or ``{osm_relation: <id>}`` where
+#: OpenStreetMap carries no code. It is a statement, never derived from the URL or the host: a
+#: national portal that also serves state acts (India Code) would otherwise file every one of
+#: them under whichever state its first page named.
+DECLARATION_KEYS: tuple[str, ...] = ("identity", "doc_type", "translation_kind", "subdivision")
 _IDENTITY_KEYS = frozenset({"scheme", "value"})
 
 
@@ -94,6 +102,7 @@ class Declared:
     value: str | None = None
     doc_type: str | None = None
     translation_kind: str | None = None
+    subdivision: Subdivision | None = None
 
     @property
     def has_identity(self) -> bool:
@@ -135,6 +144,8 @@ def declaration_problems(row: Mapping) -> list[str]:
                     problems.append(f"identity.{field} must be a string (quote it in the YAML), got {block.get(field)!r}")
             if all(isinstance(block.get(field), str) for field in ("scheme", "value")):
                 problems.extend(_identity_vocabulary_problems(row, block["scheme"], block["value"]))
+    if "subdivision" in row:
+        problems.extend(_subdivision_problems(row))
     for field, allowed, refused in (
         ("doc_type", DOC_TYPES, _REFUSED_DOC_TYPES),
         ("translation_kind", TRANSLATION_KINDS, {}),
@@ -153,6 +164,32 @@ def declaration_problems(row: Mapping) -> list[str]:
         else:
             problems.append(f"{field}={offered!r} is not one of {', '.join(allowed)}; the vocabulary is closed")
     return problems
+
+
+def _subdivision_problems(row: Mapping) -> list[str]:
+    """Why this row's ``subdivision`` is unusable, worded from the offered value (never the exception's text)."""
+    from src.law.subnational import withdrawn_codes
+
+    offered = row.get("subdivision")
+    try:
+        sub = subdivision_for(offered, jurisdiction_alpha3=_alpha3(row))
+    except LawModelError:
+        return [
+            f"subdivision {offered!r} is refused by the law model (subdivision_for): declare an ISO 3166-2 code "
+            f"of the row's own country (jurisdiction {row.get('jurisdiction')!r}) or {{osm_relation: <id>}}"
+        ]
+    current = withdrawn_codes().get(sub.key)
+    if current:
+        # One act, one key: a withdrawn code would file it apart from the same act declared under the current code.
+        return [f"subdivision {sub.key} is a withdrawn ISO 3166-2 code; declare {current}"]
+    return []
+
+
+def _subdivision_of(row: Mapping) -> Subdivision | None:
+    """The row's declared subdivision, or ``None``; only called on a row with no problems."""
+    if "subdivision" not in row:
+        return None
+    return subdivision_for(row["subdivision"], jurisdiction_alpha3=_alpha3(row))
 
 
 def _identity_vocabulary_problems(row: Mapping, scheme: str, value: str) -> list[str]:
@@ -206,7 +243,9 @@ def declared_of(row: Mapping) -> Declared | None:
     translation = None
     if "translation_kind" in row:
         translation = _one_of(row["translation_kind"], TRANSLATION_KINDS, "translation_kind")
-    return Declared(scheme=scheme, value=value, doc_type=kind, translation_kind=translation)
+    return Declared(
+        scheme=scheme, value=value, doc_type=kind, translation_kind=translation, subdivision=_subdivision_of(row)
+    )
 
 
 def declared_for(catalog: Mapping | None, *, jurisdiction: str | None, url: str | None) -> Declared | None:
@@ -259,7 +298,11 @@ def consistency_problems(documents: Iterable[Mapping]) -> list[str]:
         if "identity" not in row or declaration_problems(row):
             continue  # per-row problems are reported by declaration_problems itself
         block = row["identity"]
-        key = document_identity_for(block["scheme"], jurisdiction_alpha3=_alpha3(row), value=block["value"])
+        sub = _subdivision_of(row)
+        key = document_identity_for(
+            block["scheme"], jurisdiction_alpha3=_alpha3(row), value=block["value"],
+            subdivision=sub.key if sub is not None else None,
+        )
         by_identity.setdefault(key, []).append(row)
 
     problems: list[str] = []

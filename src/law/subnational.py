@@ -1,0 +1,363 @@
+"""Subnational law: the five families of Q903 (b), and where each jurisdiction stands (R1000; S07-03 S2, S3).
+
+Open Omniscience - Global Intelligence Platform for Investigative Journalism
+Copyright (C) 2026 Ideotion. GPL-3.0-or-later.
+
+R1000 (2026-12-10) confirmed Q903's recorded CONFLICT at 0.7, where the 0.7 gate placed it: US states, German
+Länder, Canadian provinces, Swiss cantons and Indian states. This module is the coverage report's subnational
+section, read by :func:`src.law.coverage.law_coverage_report` beside the floor and the world blocks (one report,
+never a second one).
+
+THE DENOMINATOR is ``configs/legal_subnational.yml``: 130 members in five families, each keyed by its ISO 3166-2
+code (Q314 = a), plus each country's other first-level units under ``beyond_family`` (a federal district,
+territories, union territories), which option (b)'s list does not name and which are therefore reported apart.
+
+ONE STATE PER JURISDICTION, the floor's four, read the floor's way:
+
+* ``tracked`` — this install HOLDS the text of a law document whose catalogue row declares this subdivision
+  (``subdivision:``, :mod:`src.law.declared`). Nothing is inferred from a host, a URL or a title.
+* ``verified-not-yet-tracked`` — a law-authority source in the CATALOGUE says it serves this subdivision
+  (``subdivisions:``) and something recorded a verification of it (:func:`src.law.catalog.source_is_verified`).
+* ``unverified`` — the only sources that name it are unverified: a catalogue row nobody verified, or a candidate
+  lead in the subnational file. A candidate there is a lead by construction: nothing in that file is ever
+  verified, fetched or registered, so it can never put a jurisdiction on the "verified" side.
+* ``no-eligible-source`` — nothing names it. Research to do, not a verdict on the jurisdiction.
+
+It counts and lists and never divides: no share, no score.
+"""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Mapping
+from functools import lru_cache
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+_LOG = logging.getLogger(__name__)
+
+SUBNATIONAL_PATH = Path(__file__).resolve().parents[2] / "configs" / "legal_subnational.yml"
+SCHEMA = "oo-legal-subnational/1"
+
+#: The roster's as-of date, mirrored as a source constant because the external-artifact registry pins
+#: ``{file, const}``. A test asserts it equals the YAML's ``as_of`` (the coverage-floor precedent).
+LEGAL_SUBNATIONAL_AS_OF = "2026-12-10"
+
+#: The ruling this section implements, named in the payload so a reader can find it.
+RULING = "R1000: Q903 (b) confirmed at 0.7, as the 0.7 gate placed it"
+
+STATE_TRACKED = "tracked"
+STATE_VERIFIED_UNTRACKED = "verified-not-yet-tracked"
+STATE_UNVERIFIED = "unverified"
+STATE_NO_SOURCE = "no-eligible-source"
+STATES: tuple[str, ...] = (STATE_TRACKED, STATE_VERIFIED_UNTRACKED, STATE_UNVERIFIED, STATE_NO_SOURCE)
+#: Only when the catalogue could not be read: tracked is still known (the database and the
+#: declarations agree, or nothing is tracked), whether anything else is reachable is not.
+STATE_UNCHECKED = "unchecked"
+
+#: ``serves: [all]`` on a candidate, or ``subdivisions: [all]`` on a catalogue source: every MEMBER of the
+#: family (never its ``beyond_family`` units, which a source must name one by one).
+SERVES_ALL = "all"
+
+_NON_LAW_CATEGORIES = frozenset({"ip", "case-law", "case_law"})
+
+_METHOD = (
+    "The five families of configs/legal_subnational.yml (Q903 (b), R1000), each member keyed by its ISO 3166-2 code "
+    "(Q314 = a; an OSM relation id is the fallback where OpenStreetMap carries no code). One state per jurisdiction: "
+    "tracked (this install holds the text of a law document whose catalogue row declares the subdivision; nothing is "
+    "inferred from a host or a URL), verified-not-yet-tracked (a law-authority catalogue source declares it serves the "
+    "subdivision and a verification of it is recorded), unverified (only unverified sources name it: a catalogue row "
+    "nobody verified, or a candidate lead in the subnational file, which is never verified, fetched or registered), "
+    "no-eligible-source (nothing names it). A code a withdrawn ISO code still names is placed on its current code. "
+    "beyond_family holds the same countries' other first-level units, which option (b)'s list does not name: they "
+    "are reported with their state and kept out of the family counts. A tracked document whose subdivision is not on "
+    "the roster (an OSM relation key, or another country's subdivision) is named in tracked_subdivisions_not_listed."
+)
+_CAVEAT = (
+    "A state is where the catalogue and this install stand, not a statement about a legal system: no-eligible-source "
+    "means no source on the catalogue or the candidate list names the jurisdiction, not that none exists. A tracked "
+    "document is an entry point, never a coverage claim. A candidate source becomes a catalogue source only after the "
+    "operator's live check (reachability, robots.txt, licence, format); its robots and licence are recorded as read, "
+    "and 'not read' is a state. No fraction or score is computed."
+)
+
+
+class SubnationalRosterUnreadable(RuntimeError):
+    """The roster file is there and cannot be used. Named by the error's class only, never a path or the file's text."""
+
+
+def _codes(items: Any) -> list[dict]:
+    return [m for m in (items or []) if isinstance(m, dict) and isinstance(m.get("code"), str)]
+
+
+def roster_problems(data: Any) -> list[str]:
+    """Every reason the parsed roster is unusable. ``[]`` when it is fine. Shared by the loader and the tests."""
+    from src.law.model import LawModelError, subdivision_for
+
+    if not isinstance(data, dict):
+        return ["the roster is not a mapping"]
+    problems: list[str] = []
+    if data.get("schema") != SCHEMA:
+        problems.append(f"schema must be {SCHEMA!r}")
+    families = data.get("families")
+    if not isinstance(families, list) or not families:
+        return [*problems, "families must be a non-empty list"]
+    seen: set[str] = set()
+    ids: set[str] = set()
+    for fam in families:
+        if not isinstance(fam, dict) or not isinstance(fam.get("id"), str):
+            problems.append("a family has no id")
+            continue
+        fid, country = fam["id"], fam.get("country")
+        if fid in ids:
+            problems.append(f"family {fid!r} is listed twice")
+        ids.add(fid)
+        for where in ("members", "beyond_family"):
+            raw = fam.get(where) or []
+            if len(_codes(raw)) != len(raw):
+                problems.append(f"{fid}.{where}: every entry needs a code")
+            for m in _codes(raw):
+                for code in (m["code"], *(m.get("former_codes") or [])):
+                    try:
+                        sub = subdivision_for(code, jurisdiction_alpha3=str(country or ""))
+                    except LawModelError:
+                        problems.append(f"{fid}.{where}: {code!r} is not an ISO 3166-2 code of {country!r}")
+                        continue
+                    if sub.key in seen:
+                        problems.append(f"{fid}.{where}: {sub.key} is listed twice")
+                    seen.add(sub.key)
+        if not _codes(fam.get("members")):
+            problems.append(f"family {fid!r} lists no member")
+    for cand in data.get("candidates") or []:
+        if not isinstance(cand, dict):
+            problems.append("a candidate is not a mapping")
+            continue
+        dom = cand.get("domain")
+        if cand.get("family") not in ids:
+            problems.append(f"candidate {dom!r} names no listed family")
+        if cand.get("status") != "lead":
+            # The file's promise: nothing here is verified. A verified source belongs in the catalogue.
+            problems.append(f"candidate {dom!r}: status must be 'lead' (a verified source goes in the catalogue)")
+        robots = cand.get("robots")
+        if not isinstance(robots, dict) or not robots.get("state"):
+            problems.append(f"candidate {dom!r}: robots must be recorded (state, note), 'not-read' included")
+        if not cand.get("licence") or not cand.get("licence_basis"):
+            problems.append(f"candidate {dom!r}: licence and licence_basis must be recorded")
+        if not isinstance(cand.get("serves"), list) or not cand["serves"]:
+            problems.append(f"candidate {dom!r}: serves must list subdivisions or [all]")
+    return problems
+
+
+@lru_cache(maxsize=4)
+def _load_cached(path_str: str, mtime_ns: int) -> dict:
+    del mtime_ns  # the cache key only: a changed file is read again
+    try:
+        data = yaml.safe_load(Path(path_str).read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
+        raise SubnationalRosterUnreadable(f"the subnational roster could not be read ({type(exc).__name__})") from None
+    problems = roster_problems(data)
+    if problems:
+        raise SubnationalRosterUnreadable(f"the subnational roster is malformed ({len(problems)} problem(s))")
+    return data
+
+
+def load_roster(path: Path | None = None) -> dict | None:
+    """The parsed roster, ``None`` when the file is absent; :class:`SubnationalRosterUnreadable` when it is unusable."""
+    p = path or SUBNATIONAL_PATH
+    try:
+        mtime = p.stat().st_mtime_ns
+    except FileNotFoundError:
+        return None
+    except OSError as exc:
+        raise SubnationalRosterUnreadable(f"the subnational roster could not be read ({type(exc).__name__})") from None
+    return _load_cached(str(p), mtime)
+
+
+def withdrawn_codes() -> dict[str, str]:
+    """``{withdrawn ISO 3166-2 code: its current code}`` from the roster, ``{}`` when the roster cannot be read.
+
+    A catalogue row declaring a withdrawn code is refused (:mod:`src.law.declared`, the catalogue validator) with the
+    current code named, so one act can never be keyed under two codes of the same state."""
+    try:
+        roster = load_roster()
+    except SubnationalRosterUnreadable:
+        return {}
+    return {} if roster is None else _code_index(roster)[1]
+
+
+def _code_index(roster: Mapping) -> tuple[dict[str, tuple[str, bool]], dict[str, str]]:
+    """``(current code -> (family id, is a member), former code -> current code)``."""
+    where: dict[str, tuple[str, bool]] = {}
+    former: dict[str, str] = {}
+    for fam in roster["families"]:
+        for group, is_member in (("members", True), ("beyond_family", False)):
+            for m in _codes(fam.get(group)):
+                where[m["code"].upper()] = (fam["id"], is_member)
+                for old in m.get("former_codes") or []:
+                    former[str(old).upper()] = m["code"].upper()
+    return where, former
+
+
+def _family_members(roster: Mapping, fid: str) -> list[str]:
+    for fam in roster["families"]:
+        if fam["id"] == fid:
+            return [m["code"].upper() for m in _codes(fam.get("members"))]
+    return []
+
+
+def _named(serves: Any, fid: str | None, roster: Mapping, index: Mapping[str, tuple[str, bool]],
+           former: Mapping[str, str]) -> set[str]:
+    """The roster codes a source names. ``all`` needs the family; a code off the roster names nothing here."""
+    out: set[str] = set()
+    for item in serves or []:
+        token = str(item).strip()
+        if token.lower() == SERVES_ALL:
+            if fid:
+                out.update(_family_members(roster, fid))
+            continue
+        code = former.get(token.upper(), token.upper())
+        if code in index:
+            out.add(code)
+    return out
+
+
+def _source_family(source: Mapping, roster: Mapping) -> str | None:
+    """A catalogue source's family, through its country (``subdivisions: [all]`` means that country's family)."""
+    from src.catalog.countries import to_iso3
+
+    a3 = to_iso3(str(source.get("country") or "")) or str(source.get("country") or "").upper()
+    for fam in roster["families"]:
+        if str(fam.get("country") or "").upper() == a3:
+            return str(fam["id"])
+    return None
+
+
+def _tracked(docs: list, catalog: Mapping | None, index: Mapping, former: Mapping) -> tuple[set[str], list[str]]:
+    """(roster codes a held document declares, declared keys not on the roster). Read through the ONE declaration path."""
+    from src.law.declared import declared_for
+
+    tracked: set[str] = set()
+    off_roster: set[str] = set()
+    if not catalog:
+        return tracked, []
+    declaring = {"documents": [d for d in (catalog.get("documents") or []) if "subdivision" in d]}
+    if not declaring["documents"]:
+        return tracked, []
+    for d in docs:
+        if (getattr(d, "category", None) or "").strip().lower() in _NON_LAW_CATEGORIES:
+            continue
+        if getattr(d, "baseline_text", None) is None:
+            continue  # row 814's rule: a document none of whose text is held states nothing
+        declared = declared_for(declaring, jurisdiction=d.jurisdiction, url=d.url)
+        sub = declared.subdivision if declared is not None else None
+        if sub is None:
+            continue
+        code = former.get(sub.key, sub.key)
+        (tracked if code in index else off_roster).add(code)
+    return tracked, sorted(off_roster)
+
+
+def subnational_report(
+    docs: list, catalog: Mapping | None, roster: Mapping | None = None, *, reason: str | None = None,
+    roster_error: str | None = None,
+) -> dict:
+    """Pure: where each subnational jurisdiction of the five families stands.
+
+    ``docs`` are the tracked :class:`LawDocument` rows, ``catalog`` the parsed law catalogue (``None`` = it could not
+    be read, ``reason`` says why), ``roster`` the parsed subnational file (default: :func:`load_roster`;
+    ``roster_error`` when the caller found it unreadable). Counts and lists only.
+    """
+    out: dict[str, Any] = {"ruling": RULING, "method": _METHOD, "caveat": _CAVEAT}
+    if roster is None and roster_error is None:
+        try:
+            roster = load_roster()
+        except SubnationalRosterUnreadable as exc:
+            from src.monitoring.secret_scrub import http_detail
+
+            roster_error = http_detail(exc)
+    if roster is None:
+        why = roster_error or "the subnational roster (configs/legal_subnational.yml) is absent"
+        return {**out, "state": "unchecked", "reason": why, "as_of": None, "jurisdictions": None,
+                **dict.fromkeys(("families", "by_state", "candidates", "tracked_subdivisions_not_listed"))}
+
+    index, former = _code_index(roster)
+    tracked, off_roster = _tracked(docs, catalog, index, former)
+    verified: set[str] = set()
+    unverified: set[str] = set()
+    if catalog is not None:
+        from src.law.catalog import source_is_law_authority, source_is_verified
+
+        for s in catalog.get("sources") or []:
+            if "subdivisions" not in s or not source_is_law_authority(s):
+                continue
+            named = _named(s.get("subdivisions"), _source_family(s, roster), roster, index, former)
+            (verified if source_is_verified(s) else unverified).update(named)
+    for cand in roster.get("candidates") or []:
+        unverified.update(_named(cand.get("serves"), cand.get("family"), roster, index, former))
+
+    def state_of(code: str) -> str:
+        if code in tracked:
+            return STATE_TRACKED
+        if catalog is None:
+            return STATE_UNCHECKED
+        if code in verified:
+            return STATE_VERIFIED_UNTRACKED
+        if code in unverified:
+            return STATE_UNVERIFIED
+        return STATE_NO_SOURCE
+
+    states = [*STATES, *([STATE_UNCHECKED] if catalog is None else [])]
+    totals: dict[str, list[str]] = {st: [] for st in states}
+    families = []
+    for fam in roster["families"]:
+        members = [m["code"].upper() for m in _codes(fam.get("members"))]
+        beyond = [m["code"].upper() for m in _codes(fam.get("beyond_family"))]
+        by_state: dict[str, list[str]] = {st: [] for st in states}
+        for code in members:
+            by_state[state_of(code)].append(code)
+            totals[state_of(code)].append(code)
+        beyond_state: dict[str, list[str]] = {st: [] for st in states}
+        for code in beyond:
+            beyond_state[state_of(code)].append(code)
+        families.append({
+            "id": fam["id"],
+            "country": fam.get("country"),
+            "label": fam.get("label"),
+            "members": len(members),
+            "states": {st: len(v) for st, v in by_state.items()},
+            "by_state": by_state,
+            "beyond_family": {st: v for st, v in beyond_state.items() if v},
+        })
+    return {
+        **out,
+        "state": "checked" if catalog is not None else "unchecked",
+        "reason": None if catalog is not None else (reason or "the law catalogue could not be read"),
+        "as_of": roster.get("as_of"),
+        "jurisdictions": sum(f["members"] for f in families),
+        "families": families,
+        "by_state": {st: len(v) for st, v in totals.items()},
+        "candidates": [
+            {k: cand.get(k) for k in ("domain", "family", "serves", "status", "catalogued_host", "robots", "licence")}
+            for cand in roster.get("candidates") or []
+        ],
+        "tracked_subdivisions_not_listed": off_roster,
+    }
+
+
+def unreached_markdown(report: Mapping) -> str:
+    """S3: the jurisdictions the report does not show as tracked, as the gate's section 3 table (one line per state).
+
+    Built from the report itself, so the gate's list and the report cannot disagree. ``beyond_family`` units are
+    listed too: they are beyond 0.7's reach by ruling and are the backlog's (0.9 row H, Q118).
+    """
+    lines = ["| Family | State | Jurisdictions |", "|---|---|---|"]
+    for fam in report.get("families") or []:
+        for st, codes in fam["by_state"].items():
+            if st == STATE_TRACKED or not codes:
+                continue
+            lines.append(f"| {fam['id']} ({fam['country']}) | {st} | {', '.join(codes)} |")
+        for st, codes in (fam.get("beyond_family") or {}).items():
+            lines.append(f"| {fam['id']} ({fam['country']}), beyond the family | {st} | {', '.join(codes)} |")
+    return "\n".join(lines)

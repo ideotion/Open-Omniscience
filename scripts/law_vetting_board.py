@@ -42,6 +42,19 @@ except ImportError:  # pragma: no cover - environment guidance, not logic
 _ROOT = Path(__file__).resolve().parents[1]
 GENERATED = _ROOT / "configs" / "legal_sources_generated.yml"
 CURATED = _ROOT / "configs" / "legal_sources.yml"
+#: R1000 (S07-03 S2): the subnational candidates live in their own file, which the catalogue loader never reads, so
+#: they join the board without becoming catalogue rows (nothing in it is registered or fetched).
+SUBNATIONAL = _ROOT / "configs" / "legal_subnational.yml"
+SUBNATIONAL_HEADING = "## 5. Subnational candidates (R1000) — leads outside the catalogue"
+_READ_FILE = object()
+
+
+def subnational_candidates(path: Path = SUBNATIONAL) -> list[dict]:
+    """The candidate rows of the subnational file, in file order (Q912: many-jurisdiction sources first)."""
+    if not path.exists():
+        return []
+    data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    return [c for c in data.get("candidates") or [] if isinstance(c, dict)]
 
 #: Triage keywords, applied to a row's OWN evidence/notes/license_note. Deliberately
 #: broad: a false positive costs the maintainer one glance at a verbatim sentence, a
@@ -143,7 +156,36 @@ _SECTIONS = [
 ]
 
 
-def render(sources: list[dict], *, as_of: str) -> str:
+def _render_subnational(cands: list[dict]) -> list[str]:
+    out = [f"{SUBNATIONAL_HEADING} — {len(cands)}", ""]
+    out.append(
+        "Candidate sources for the five subnational families of Q903 (b), confirmed at 0.7 by R1000, from "
+        "`configs/legal_subnational.yml`. They are NOT catalogue rows: nothing below is registered, seeded or "
+        "fetched. Robots and licence are recorded as read, and `not-read` is a state (the build sandbox cannot "
+        "reach these hosts); a candidate enters the catalogue only after the operator's live check, and a host new "
+        "to the app needs a ruling first. Listed in the file's order: a source serving many jurisdictions first "
+        "(Q912). Not an order of work between the families."
+    )
+    out.append("")
+    if not cands:
+        out.append("_None in the file at this revision._")
+        out.append("")
+        return out
+    out.append("| Family | Domain | Serves | Robots | Licence | What the file records | Decision (Live check / ruling / drop) |")
+    out.append("| --- | --- | --- | --- | --- | --- | --- |")
+    for c in cands:
+        robots = c.get("robots") if isinstance(c.get("robots"), dict) else {}
+        serves = ", ".join(str(x) for x in c.get("serves") or []) or "—"
+        recorded = " ".join(str(c.get(k) or "") for k in ("note", "licence_basis")).strip()
+        out.append(
+            f"| {c.get('family') or '—'} | {c.get('domain') or '—'} | {serves} | {robots.get('state') or '—'} | "
+            f"{c.get('licence') or '—'} | {_cell(recorded, 700)} |  |"
+        )
+    out.append("")
+    return out
+
+
+def render(sources: list[dict], *, as_of: str, subnational: object = _READ_FILE) -> str:
     buckets = classify(sources)
     total = sum(len(v) for v in buckets.values())
     out: list[str] = []
@@ -192,6 +234,11 @@ def render(sources: list[dict], *, as_of: str) -> str:
                 f"| {country} | {domain} | {kind} | {_cell(_evidence(s))} |  |"
             )
         out.append("")
+    if subnational is _READ_FILE:
+        cands = subnational_candidates()
+    else:
+        cands = [c for c in (subnational if isinstance(subnational, list) else []) if isinstance(c, dict)]
+    out.extend(_render_subnational(cands))
     return "\n".join(out) + "\n"
 
 

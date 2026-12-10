@@ -353,13 +353,13 @@ def test_the_doc_types_this_slice_may_not_record_are_refused_BY_NAME(refused, be
         assert because in str(excinfo.value)
 
 
-def test_subnational_is_refused_naming_the_CONFLICT(lane):
-    """Q903 is a recorded CONFLICT, never resolved. Storing one would pick a side."""
+def test_subnational_without_its_subdivision_is_refused(lane):
+    """R1000 (2026-12-10) confirmed Q903 at 0.7, so ``subnational`` is a level now -- but never on its own: a state's
+    law with no state names no jurisdiction (the full matrix is in tests/test_law_subnational.py)."""
     with store.lane_session("law") as ls:
         with pytest.raises(LawModelError) as excinfo:
             _identity(ls, jurisdiction_level="subnational")
-        assert "Q903" in str(excinfo.value)
-        assert "CONFLICT" in str(excinfo.value)
+        assert "needs a subdivision" in str(excinfo.value)
 
 
 def test_the_vocabularies_hold_the_states_that_mean_NOBODY_SAID():
