@@ -109,7 +109,9 @@ licence line. **Operator:** live verification per source. Brief `S07-03`.
 Generated from the coverage report's subnational section on a fresh install with the shipped catalogue
 (`src.law.subnational.unreached_markdown`; `tests/test_law_subnational.py` fails when this list and the report
 disagree). No jurisdiction is tracked or verified yet: every candidate source is a lead whose robots and licence are
-recorded as not read (the build sandbox cannot reach the hosts), and a lead never counts as verified. «Beyond the family»
+recorded as not read (the build sandbox cannot reach the hosts), and a lead never counts as verified. A candidate that
+fails R1007 (not the official publisher, or no sound copyright basis) is kept off the catalogue and listed after the
+table with its reason; its jurisdictions read «no-eligible-source». «Beyond the family»
 rows are the same countries' other first-level units, which option (b)'s list does not name: beyond 0.7's reach by
 ruling. Members of a family still unverified or without a source at the 0.7 exit go to the backlog with this state.
 
@@ -123,9 +125,15 @@ ruling. Members of a family still unverified or without a source at the 0.7 exit
 | ca-provinces (CAN) | unverified | CA-BC, CA-QC |
 | ca-provinces (CAN) | no-eligible-source | CA-AB, CA-MB, CA-NB, CA-NL, CA-NS, CA-ON, CA-PE, CA-SK |
 | ca-provinces (CAN), beyond the family | no-eligible-source | CA-NT, CA-NU, CA-YT |
-| ch-cantons (CHE) | unverified | CH-AG, CH-AI, CH-AR, CH-BE, CH-BL, CH-BS, CH-FR, CH-GE, CH-GL, CH-GR, CH-JU, CH-LU, CH-NE, CH-NW, CH-OW, CH-SG, CH-SH, CH-SO, CH-SZ, CH-TG, CH-TI, CH-UR, CH-VD, CH-VS, CH-ZG, CH-ZH |
+| ch-cantons (CHE) | no-eligible-source | CH-AG, CH-AI, CH-AR, CH-BE, CH-BL, CH-BS, CH-FR, CH-GE, CH-GL, CH-GR, CH-JU, CH-LU, CH-NE, CH-NW, CH-OW, CH-SG, CH-SH, CH-SO, CH-SZ, CH-TG, CH-TI, CH-UR, CH-VD, CH-VS, CH-ZG, CH-ZH |
 | in-states (IND) | unverified | IN-AP, IN-AR, IN-AS, IN-BR, IN-CG, IN-GA, IN-GJ, IN-HR, IN-HP, IN-JH, IN-KA, IN-KL, IN-MP, IN-MH, IN-MN, IN-ML, IN-MZ, IN-NL, IN-OD, IN-PB, IN-RJ, IN-SK, IN-TN, IN-TS, IN-TR, IN-UP, IN-UK, IN-WB |
 | in-states (IND), beyond the family | no-eligible-source | IN-AN, IN-CH, IN-DH, IN-DL, IN-JK, IN-LA, IN-LD, IN-PY |
+
+Candidates kept off the catalogue by R1007 (link and metadata only):
+
+| Family | Domain | Serves | Reason |
+|---|---|---|---|
+| ch-cantons | lexfind.ch | all | Not the cantons' own publisher (R1007 (a)). Link and metadata only; each canton's own portal is the lead to read next. |
 
 ---
 

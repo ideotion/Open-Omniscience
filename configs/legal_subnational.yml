@@ -20,6 +20,13 @@
 # `beyond_family` lists the same country's other first-level units (a federal district, territories, union
 # territories): they are not in option (b)'s list, so they are reported apart and handed to the backlog (S3).
 #
+# R1007 (2026-12-10). A source with no explicit licence enters the catalogue only when (a) it is the jurisdiction's own
+# official publisher, (b) robots and its terms do not forbid automated retrieval, (c) a statutory or settled basis
+# places the enacted text outside copyright or permits reproducing it, recorded with its citation (an AI reading, not
+# legal advice), and (d) only the enacted text is taken (enacted_text_only). A candidate failing (a) or with a basis
+# absent or doubtful is `off-catalogue` with its reason; its jurisdictions are reported unreached, link and metadata
+# only. Terms that forbid bulk retrieval win over (c). Every candidate stays unchecked until read against this.
+#
 # as_of: the date this roster was checked against ISO 3166-2 (codes) by the session that wrote it.
 schema: oo-legal-subnational/1
 as_of: "2026-12-10"
@@ -207,6 +214,9 @@ candidates:
   family: in-states
   serves: [all]
   catalogued_host: true
+  publisher: {official: "yes", note: "Run by the Legislative Department, Government of India"}
+  copyright_basis: {kind: reproduction-permitted, citation: "Indian Copyright Act 1957, s. 52(1)(q): reproducing an Act of a legislature is not infringement, with conditions"}
+  enacted_text_only: true
   status: lead
   robots: {state: not-read, note: "the build sandbox's egress refuses this host (Q114); the operator's live check records it"}
   licence: unknown
@@ -217,7 +227,11 @@ candidates:
   family: ch-cantons
   serves: [all]
   catalogued_host: false
-  status: lead
+  publisher: {official: "no", note: "An index run by the Institute of Federalism, University of Fribourg; each canton publishes its own law"}
+  copyright_basis: {kind: outside-copyright, citation: "Swiss Federal Act on Copyright (URG), Art. 5 para. 1 let. a: enactments are not protected"}
+  enacted_text_only: true
+  status: off-catalogue
+  off_catalogue_reason: "Not the cantons' own publisher (R1007 (a)). Link and metadata only; each canton's own portal is the lead to read next."
   robots: {state: not-read, note: "the build sandbox's egress refuses this host (Q114); the operator's live check records it"}
   licence: unknown
   licence_basis: "Terms of LexFind not read. Swiss official enactments are not protected by copyright (Federal Act on Copyright, Art. 5 para. 1 let. a); a portal's own database terms may still apply."
@@ -227,6 +241,9 @@ candidates:
   family: us-states
   serves: [US-CA]
   catalogued_host: false
+  publisher: {official: "yes", note: "Published by the California Legislative Counsel"}
+  copyright_basis: {kind: outside-copyright, citation: "Georgia v. Public.Resource.Org, Inc., 590 U.S. 255 (2020): state statutes are government edicts, not copyrightable"}
+  enacted_text_only: true
   status: lead
   robots: {state: not-read, note: "the build sandbox's egress refuses this host (Q114); the operator's live check records it"}
   licence: unknown
@@ -237,6 +254,9 @@ candidates:
   family: us-states
   serves: [US-NY]
   catalogued_host: false
+  publisher: {official: not-read, note: "The New York State Senate's service; whether it is the official compilation is not read"}
+  copyright_basis: {kind: outside-copyright, citation: "Georgia v. Public.Resource.Org, Inc., 590 U.S. 255 (2020): state statutes are government edicts, not copyrightable"}
+  enacted_text_only: true
   status: lead
   api_key_required: true
   robots: {state: not-read, note: "the build sandbox's egress refuses this host (Q114); the operator's live check records it"}
@@ -248,6 +268,9 @@ candidates:
   family: de-laender
   serves: [DE-BY]
   catalogued_host: false
+  publisher: {official: "yes", note: "Published for the Bavarian State Chancellery"}
+  copyright_basis: {kind: outside-copyright, citation: "German Copyright Act (UrhG), § 5 para. 1: statutes are official works without copyright; the portal's database right (§ 87a ff.) still to be read"}
+  enacted_text_only: true
   status: lead
   robots: {state: not-read, note: "the build sandbox's egress refuses this host (Q114); the operator's live check records it"}
   licence: unknown
@@ -258,6 +281,9 @@ candidates:
   family: de-laender
   serves: [DE-NW]
   catalogued_host: false
+  publisher: {official: "yes", note: "Published by the North Rhine-Westphalia state government"}
+  copyright_basis: {kind: outside-copyright, citation: "German Copyright Act (UrhG), § 5 para. 1: statutes are official works without copyright; the portal's database right (§ 87a ff.) still to be read"}
+  enacted_text_only: true
   status: lead
   robots: {state: not-read, note: "the build sandbox's egress refuses this host (Q114); the operator's live check records it"}
   licence: unknown
@@ -268,6 +294,9 @@ candidates:
   family: ca-provinces
   serves: [CA-BC]
   catalogued_host: false
+  publisher: {official: "yes", note: "The King's Printer for British Columbia"}
+  copyright_basis: {kind: not-read}
+  enacted_text_only: true
   status: lead
   robots: {state: not-read, note: "the build sandbox's egress refuses this host (Q114); the operator's live check records it"}
   licence: unknown
@@ -278,6 +307,9 @@ candidates:
   family: ca-provinces
   serves: [CA-QC]
   catalogued_host: false
+  publisher: {official: "yes", note: "Québec's official publisher"}
+  copyright_basis: {kind: not-read}
+  enacted_text_only: true
   status: lead
   robots: {state: not-read, note: "the build sandbox's egress refuses this host (Q114); the operator's live check records it"}
   licence: unknown

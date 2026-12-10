@@ -216,7 +216,8 @@ def test_on_a_fresh_install_nothing_is_tracked_and_nothing_is_verified():
     assert report["by_state"]["tracked"] == 0
     assert report["by_state"]["verified-not-yet-tracked"] == 0, "only leads name a subdivision today"
     assert _fam(report, "in-states")["states"]["unverified"] == 28  # India Code's State Acts, a lead
-    assert _fam(report, "ch-cantons")["states"]["unverified"] == 26  # LexFind, a lead
+    # LexFind is an index, not the cantons' publisher: R1007 keeps it off, so the cantons have no eligible source
+    assert _fam(report, "ch-cantons")["states"]["no-eligible-source"] == 26
     us = _fam(report, "us-states")["by_state"]
     assert us["unverified"] == ["US-CA", "US-NY"] and len(us["no-eligible-source"]) == 48
     # the units option (b) does not name are reported, apart, never in the family counts
@@ -469,3 +470,67 @@ def test_the_vetting_board_is_regenerated():
     out = subprocess.run([sys.executable, str(_ROOT / "scripts" / "law_vetting_board.py")], capture_output=True, text=True,
                          check=True, cwd=_ROOT)
     assert out.stdout == (_ROOT / "docs" / "product" / "LAW_VETTING_BOARD.md").read_text(encoding="utf-8")
+
+
+# ---------------------------------------------------------------------------
+# R1007: a source with no explicit licence enters only as the official publisher, with a cited basis, enacted text only
+# ---------------------------------------------------------------------------
+
+
+def _cand(**over) -> dict:
+    base = {
+        "domain": "statutes.zzz.test", "family": "in-states", "serves": ["IN-KA"], "status": "lead",
+        "robots": {"state": "not-read", "note": "fixture"}, "licence": "unknown", "licence_basis": "fixture",
+        "publisher": {"official": "yes", "note": "fixture"},
+        "copyright_basis": {"kind": "reproduction-permitted", "citation": "fixture Act s. 1"},
+        "enacted_text_only": True,
+    }
+    base.update(over)
+    return base
+
+
+def _roster_with(cand: dict) -> dict:
+    data = dict(yaml.safe_load(subnational.SUBNATIONAL_PATH.read_text(encoding="utf-8")))
+    data["candidates"] = [cand]
+    return data
+
+
+@pytest.mark.parametrize(
+    ("over", "needle"),
+    [
+        ({"publisher": {"official": True}}, "publisher.official"),  # an unquoted YAML yes is a bool, never a state
+        ({"copyright_basis": {"kind": "outside-copyright"}}, "needs its citation"),
+        ({"copyright_basis": {"kind": "public-domain-ish", "citation": "x"}}, "copyright_basis.kind"),
+        ({"enacted_text_only": False}, "enacted_text_only"),
+        ({"enacted_text_only": "yes"}, "enacted_text_only"),
+        ({"publisher": {"official": "no"}}, "status must be 'off-catalogue'"),
+        ({"copyright_basis": {"kind": "doubtful"}}, "status must be 'off-catalogue'"),
+        ({"status": "off-catalogue", "off_catalogue_reason": "x"}, "needs publisher 'no'"),
+        ({"status": "off-catalogue", "publisher": {"official": "no"}}, "needs off_catalogue_reason"),
+        ({"status": "verified"}, "status must be 'lead' or 'off-catalogue'"),
+    ],
+)
+def test_r1007_refuses_a_candidate_that_does_not_record_its_four_conditions(over, needle):
+    problems = subnational.roster_problems(_roster_with(_cand(**over)))
+    assert any(needle in p for p in problems), problems
+
+
+def test_r1007_a_clean_candidate_and_a_clean_off_catalogue_one_pass():
+    assert subnational.roster_problems(_roster_with(_cand())) == []
+    off = _cand(status="off-catalogue", publisher={"official": "no"}, off_catalogue_reason="an index, not the publisher")
+    assert subnational.roster_problems(_roster_with(off)) == []
+
+
+def test_r1007_an_off_catalogue_candidate_leaves_its_regions_without_an_eligible_source():
+    off = _cand(status="off-catalogue", publisher={"official": "no"}, off_catalogue_reason="an index, not the publisher")
+    report = subnational.subnational_report([], {"sources": []}, _roster_with(off))
+    ind = next(f for f in report["families"] if f["id"] == "in-states")
+    assert "IN-KA" in ind["by_state"]["no-eligible-source"]
+    assert "IN-KA" not in ind["by_state"]["unverified"]
+    assert "an index, not the publisher" in subnational.unreached_markdown(report)
+
+
+def test_r1007_the_board_labels_the_basis_as_an_ai_reading():
+    board = Path(__file__).resolve().parents[1].joinpath("docs/product/LAW_VETTING_BOARD.md").read_text(encoding="utf-8")
+    assert "Basis (AI reading, not legal advice)" in board
+    assert "off-catalogue" in board  # lexfind.ch: an index, not the cantons' publisher

@@ -21,7 +21,9 @@ ONE STATE PER JURISDICTION, the floor's four, read the floor's way:
 * ``unverified`` — the only sources that name it are unverified: a catalogue row nobody verified, or a candidate
   lead in the subnational file. A candidate there is a lead by construction: nothing in that file is ever
   verified, fetched or registered, so it can never put a jurisdiction on the "verified" side.
-* ``no-eligible-source`` — nothing names it. Research to do, not a verdict on the jurisdiction.
+* ``no-eligible-source`` — nothing eligible names it: no source at all, or only a candidate R1007 keeps off the
+  catalogue (not the jurisdiction's own publisher, or no sound copyright basis), which the gate lists with its reason.
+  Research to do, not a verdict on the jurisdiction.
 
 It counts and lists and never divides: no share, no score.
 """
@@ -70,7 +72,8 @@ _METHOD = (
     "inferred from a host or a URL), verified-not-yet-tracked (a law-authority catalogue source declares it serves the "
     "subdivision and a verification of it is recorded), unverified (only unverified sources name it: a catalogue row "
     "nobody verified, or a candidate lead in the subnational file, which is never verified, fetched or registered), "
-    "no-eligible-source (nothing names it). A code a withdrawn ISO code still names is placed on its current code. "
+    "no-eligible-source (nothing eligible names it; a candidate kept off the catalogue by R1007, not the official "
+    "publisher or without a sound copyright basis, does not count). A code a withdrawn ISO code still names is placed on its current code. "
     "beyond_family holds the same countries' other first-level units, which option (b)'s list does not name: they "
     "are reported with their state and kept out of the family counts. A tracked document whose subdivision is not on "
     "the roster (an OSM relation key, or another country's subdivision) is named in tracked_subdivisions_not_listed."
@@ -137,9 +140,7 @@ def roster_problems(data: Any) -> list[str]:
         dom = cand.get("domain")
         if cand.get("family") not in ids:
             problems.append(f"candidate {dom!r} names no listed family")
-        if cand.get("status") != "lead":
-            # The file's promise: nothing here is verified. A verified source belongs in the catalogue.
-            problems.append(f"candidate {dom!r}: status must be 'lead' (a verified source goes in the catalogue)")
+        problems.extend(_r1007_problems(cand, dom))
         robots = cand.get("robots")
         if not isinstance(robots, dict) or not robots.get("state"):
             problems.append(f"candidate {dom!r}: robots must be recorded (state, note), 'not-read' included")
@@ -155,6 +156,53 @@ def roster_problems(data: Any) -> list[str]:
                 if not (isinstance(item, str) and (item.strip().lower() == SERVES_ALL or item.strip().upper() in own)):
                     # a typo would otherwise be dropped and its jurisdiction read "no-eligible-source" with no warning
                     problems.append(f"candidate {dom!r}: serves {item!r}, which is not [all] or a code of its family")
+    return problems
+
+
+#: R1007's four conditions for a source with no explicit licence, recorded per candidate. A candidate whose publisher
+#: is not the jurisdiction's own, or whose copyright basis is absent or doubtful, stays off the catalogue: its
+#: jurisdictions are reported unreached with the reason, and only a link and metadata are allowed there.
+PUBLISHER_STATES = ("yes", "no", "not-read")
+BASIS_KINDS = ("outside-copyright", "reproduction-permitted", "absent", "doubtful", "not-read")
+_BASIS_NEEDS_CITATION = ("outside-copyright", "reproduction-permitted")
+STATUS_LEAD = "lead"
+STATUS_OFF = "off-catalogue"
+
+
+def off_catalogue(cand: Mapping) -> bool:
+    """True when R1007 keeps the candidate off the catalogue (its own status says so)."""
+    return cand.get("status") == STATUS_OFF
+
+
+def _r1007_problems(cand: Mapping, dom: object) -> list[str]:
+    problems: list[str] = []
+    pub = cand.get("publisher")
+    official = pub.get("official") if isinstance(pub, dict) else None
+    if official not in PUBLISHER_STATES:
+        problems.append(f"candidate {dom!r}: publisher.official must be one of {', '.join(PUBLISHER_STATES)} (R1007 (a))")
+    basis = cand.get("copyright_basis")
+    kind = basis.get("kind") if isinstance(basis, dict) else None
+    if kind not in BASIS_KINDS:
+        problems.append(f"candidate {dom!r}: copyright_basis.kind must be one of {', '.join(BASIS_KINDS)} (R1007 (c))")
+    elif kind in _BASIS_NEEDS_CITATION and not (isinstance(basis, dict) and str(basis.get("citation") or "").strip()):
+        problems.append(f"candidate {dom!r}: a {kind} basis needs its citation (R1007 (c))")
+    if cand.get("enacted_text_only") is not True:
+        # (d): annotations, headnotes, consolidation notes and translations can carry their own rights
+        problems.append(f"candidate {dom!r}: enacted_text_only must be true (R1007 (d))")
+    status = cand.get("status")
+    refused = official == "no" or kind in ("absent", "doubtful")
+    if status == STATUS_LEAD and refused:
+        problems.append(f"candidate {dom!r}: not the official publisher or no sound basis, so status must be "
+                        f"{STATUS_OFF!r} with a reason (R1007)")
+    elif status == STATUS_OFF:
+        if not refused:
+            problems.append(f"candidate {dom!r}: {STATUS_OFF!r} needs publisher 'no' or a basis absent or doubtful")
+        if not str(cand.get("off_catalogue_reason") or "").strip():
+            problems.append(f"candidate {dom!r}: {STATUS_OFF!r} needs off_catalogue_reason (R1007)")
+    elif status != STATUS_LEAD:
+        # The file's promise: nothing here is verified. A verified source belongs in the catalogue.
+        problems.append(f"candidate {dom!r}: status must be {STATUS_LEAD!r} or {STATUS_OFF!r} "
+                        "(a verified source goes in the catalogue)")
     return problems
 
 
@@ -309,6 +357,8 @@ def subnational_report(
             (verified if source_is_verified(s) else unverified).update(named)
             unverified.update(whole - named)
     for cand in roster.get("candidates") or []:
+        if off_catalogue(cand):
+            continue  # R1007: no eligible source; the gate lists it with its reason
         unverified.update(_named(cand.get("serves"), cand.get("family"), roster, index, former))
 
     def state_of(code: str) -> str:
@@ -358,7 +408,8 @@ def subnational_report(
         "families": families,
         "by_state": {st: (None if catalog is None and st != STATE_UNCHECKED else len(v)) for st, v in totals.items()},
         "candidates": [
-            {k: cand.get(k) for k in ("domain", "family", "serves", "status", "catalogued_host", "robots", "licence")}
+            {k: cand.get(k) for k in ("domain", "family", "serves", "status", "catalogued_host", "robots", "licence",
+                                      "publisher", "copyright_basis", "off_catalogue_reason")}
             for cand in roster.get("candidates") or []
         ],
         "tracked_subdivisions_not_listed": off_roster,
@@ -381,4 +432,11 @@ def unreached_markdown(report: Mapping) -> str:
             lines.append(f"| {fam['id']} ({fam['country']}) | {st} | {', '.join(codes)} |")
         for st, codes in (fam.get("beyond_family") or {}).items():
             lines.append(f"| {fam['id']} ({fam['country']}), beyond the family | {st} | {', '.join(codes)} |")
+    off = [c for c in report.get("candidates") or [] if off_catalogue(c)]
+    if off:
+        lines += ["", "Candidates kept off the catalogue by R1007 (link and metadata only):", "",
+                  "| Family | Domain | Serves | Reason |", "|---|---|---|---|"]
+        for c in off:
+            serves = ", ".join(str(x) for x in c.get("serves") or [])
+            lines.append(f"| {c.get('family')} | {c.get('domain')} | {serves} | {c.get('off_catalogue_reason')} |")
     return "\n".join(lines)

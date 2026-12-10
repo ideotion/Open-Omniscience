@@ -171,15 +171,29 @@ def _render_subnational(cands: list[dict]) -> list[str]:
         out.append("_None in the file at this revision._")
         out.append("")
         return out
-    out.append("| Family | Domain | Serves | Robots | Licence | What the file records | Decision (Live check / ruling / drop) |")
-    out.append("| --- | --- | --- | --- | --- | --- | --- |")
+    out.append(
+        "R1007: a source with no explicit licence enters the catalogue only if it is the official publisher, robots "
+        "and its terms allow automated retrieval, a basis placing the enacted text outside copyright (or permitting "
+        "its reproduction) is recorded with its citation, and only the enacted text is taken. **The basis column is "
+        "an AI reading, not legal advice.** A candidate failing these is `off-catalogue`: link and metadata only."
+    )
+    out.append("")
+    out.append("| Family | Domain | Serves | Status | Official publisher | Robots | Licence | "
+               "Basis (AI reading, not legal advice) | What the file records | Decision (Live check / ruling / drop) |")
+    out.append("| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |")
     for c in cands:
         robots = c.get("robots") if isinstance(c.get("robots"), dict) else {}
         serves = ", ".join(str(x) for x in c.get("serves") or []) or "—"
-        recorded = " ".join(str(c.get(k) or "") for k in ("note", "licence_basis")).strip()
+        pub = c.get("publisher") if isinstance(c.get("publisher"), dict) else {}
+        basis = c.get("copyright_basis") if isinstance(c.get("copyright_basis"), dict) else {}
+        basis_txt = " ".join(str(x) for x in (basis.get("kind"), basis.get("citation")) if x) or "—"
+        recorded = " ".join(
+            str(c.get(k) or "") for k in ("off_catalogue_reason", "note", "licence_basis")
+        ).strip()
         out.append(
-            f"| {c.get('family') or '—'} | {c.get('domain') or '—'} | {serves} | {robots.get('state') or '—'} | "
-            f"{c.get('licence') or '—'} | {_cell(recorded, 700)} |  |"
+            f"| {c.get('family') or '—'} | {c.get('domain') or '—'} | {serves} | {c.get('status') or '—'} | "
+            f"{pub.get('official') or '—'} | {robots.get('state') or '—'} | {c.get('licence') or '—'} | "
+            f"{_cell(basis_txt, 300)} | {_cell(recorded, 700)} |  |"
         )
     out.append("")
     return out
