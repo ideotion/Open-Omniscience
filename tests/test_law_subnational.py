@@ -150,7 +150,9 @@ def test_the_validator_refuses_a_source_naming_another_countrys_subdivision():
     assert errors == []
     mod._subdivisions_errors(errors, "s", {"country": "DEU", "subdivisions": ["AT-9"]})
     mod._subdivisions_errors(errors, "s", {"country": "DEU", "subdivisions": []})
-    assert len(errors) == 2
+    mod._subdivisions_errors(errors, "s", {"country": "DEU", "subdivisions": [{"osm_relation": 1}]})
+    mod._subdivisions_errors(errors, "s", {"country": "IND", "subdivisions": ["IN-OR"]})
+    assert len(errors) == 4 and "list IN-OD" in errors[-1]
 
 
 # ---------------------------------------------------------------------------
@@ -222,10 +224,15 @@ def test_on_a_fresh_install_nothing_is_tracked_and_nothing_is_verified():
     assert sum(_fam(report, "us-states")["states"].values()) == 50
 
 
-def test_an_unread_catalogue_leaves_tracked_and_says_nothing_else_was_looked_up():
+def test_an_unread_catalogue_looks_nothing_up_and_writes_null_never_zero():
+    """Row 272's rule: a state nothing looked up is null. Tracked too: it reads the catalogue's declarations."""
     report = subnational.subnational_report([], None, _roster(), reason="unreadable")
     assert report["state"] == "unchecked" and report["reason"] == "unreadable"
-    assert report["by_state"]["unchecked"] == 130 and report["by_state"]["unverified"] == 0
+    assert report["by_state"]["unchecked"] == 130
+    assert all(report["by_state"][st] is None for st in subnational.STATES)
+    india = _fam(report, "in-states")
+    assert india["states"]["tracked"] is None and india["by_state"]["unverified"] is None
+    assert len(india["by_state"]["unchecked"]) == 28
 
 
 def test_an_absent_or_broken_roster_ends_the_section_unchecked_with_its_reason(tmp_path):
@@ -257,12 +264,68 @@ def test_verified_needs_a_verified_catalogue_source_and_tracked_needs_held_text(
     # the synthetic cantonal source says [all] but nobody verified it: every canton is unverified, none verified
     ch = _fam(report, "ch-cantons")["states"]
     assert ch["unverified"] == 26 and ch["verified-not-yet-tracked"] == 0
-    # a verification recorded on the cantonal source moves the cantons to verified, and nothing else
+    # a verification recorded on the cantonal source reaches only the cantons it NAMES; "[all]" stays unverified
     for s in cat["sources"]:
         if s["domain"] == "cantons.zzz.test":
             s["verification"] = {"status": "fetched"}
-    ch = _fam(subnational.subnational_report(docs, cat, _roster()), "ch-cantons")["states"]
-    assert ch["verified-not-yet-tracked"] == 26
+            s["subdivisions"] = ["all", "CH-ZH"]
+    ch = _fam(subnational.subnational_report(docs, cat, _roster()), "ch-cantons")["by_state"]
+    assert ch["verified-not-yet-tracked"] == ["CH-ZH"] and len(ch["unverified"]) == 25
+
+
+def test_a_national_verification_never_reaches_every_state_through_all():
+    """[all] on a source verified as a NATIONAL portal would mark 28 states verified with no state section read."""
+    cat = {"sources": [{"domain": "x.zzz.test", "country": "in", "source_type": "legal", "subdivisions": ["all", "IN-KA"],
+                        "verification": {"status": "fetched"}}], "documents": []}
+    india = _fam(subnational.subnational_report([], cat, _roster()), "in-states")["by_state"]
+    assert india["verified-not-yet-tracked"] == ["IN-KA"]
+    assert len(india["unverified"]) == 27
+
+
+def test_a_candidate_serving_a_typo_or_a_foreign_code_is_a_roster_problem():
+    roster = copy.deepcopy(_roster())
+    roster["candidates"][2]["serves"] = ["US-CAL", "DE-BY"]
+    problems = subnational.roster_problems(roster)
+    assert any("'US-CAL'" in p for p in problems) and any("'DE-BY'" in p for p in problems)
+
+
+def test_one_law_declared_with_and_without_a_subdivision_is_named_not_split():
+    from src.law.declared import consistency_problems
+
+    rows = [
+        {"jurisdiction": "de", "url": "https://x.zzz.test/de", "identity": {"scheme": "act-number", "value": "2020/5"},
+         "subdivision": "DE-BY"},
+        {"jurisdiction": "de", "url": "https://x.zzz.test/en", "identity": {"scheme": "act-number", "value": "2020/5"}},
+    ]
+    assert any("different subdivisions" in p for p in consistency_problems(rows))
+
+
+def test_a_value_spelled_like_the_fold_is_refused_and_a_misfiled_row_shows_no_subdivision():
+    with pytest.raises(LawModelError, match="starts with a subdivision key"):
+        document_identity_for("act-number", jurisdiction_alpha3="USA", value="us-ca/2020/5")
+    with pytest.raises(LawModelError):
+        document_identity_for("act-number", jurisdiction_alpha3="USA", value="5", subdivision="foo")
+    # a row the model could not have written (as a crafted backup could carry): another country's code under DEU
+    forged = SimpleNamespace(jurisdiction_level="subnational", jurisdiction_alpha3="DEU", document_identity="us-ca/x")
+    assert subdivision_of(forged) is None
+    eli = SimpleNamespace(jurisdiction_level="subnational", jurisdiction_alpha3="DEU", document_identity="eli/bund/x")
+    assert subdivision_of(eli) is None
+
+
+def test_the_backup_merge_inserts_a_subnational_identity_only_in_the_folded_shape():
+    src = (_ROOT / "src" / "backup" / "lane_merge.py").read_text(encoding="utf-8")
+    assert "i.jurisdiction_level != 'subnational' OR i.document_identity GLOB" in src
+
+
+def test_a_subnational_identity_is_not_reminted_unfolded(lane):
+    from src.law.model import register_document, remint_identity
+
+    with store.lane_session("law") as ls:
+        ident = ensure_identity(ls, scheme="local", jurisdiction_alpha3="IND", value="u", doc_type=None,
+                                jurisdiction_level="subnational", subdivision="IN-KA")
+        meta = register_document(ls, lane_key="k1", identity=ident, language="en", translation_kind="unrecorded")
+        with pytest.raises(LawModelError, match="re-filed from its declaration"):
+            remint_identity(ls, meta, scheme="act-number", jurisdiction_alpha3="IND", value="2020/5")
 
 
 def test_a_withdrawn_code_is_refused_with_the_current_one_named():

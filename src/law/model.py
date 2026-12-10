@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import re
 import uuid
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
@@ -108,6 +109,8 @@ _REFUSED_LEVELS: dict[str, str] = {
 #: ``ISO3166-2`` tag, the OSM relation id (``r<id>``) otherwise. The same two keys, spelled the same
 #: way, as ``src/timemap/admin_geo.py``'s admin-1 artifact, so a law and a map region agree.
 SUBDIVISION_SCHEMES: tuple[str, ...] = ("iso3166-2", "osm-relation")
+#: A subdivision key as the identity folds it: ``admin_geo``'s ISO 3166-2 shape (either case) or ``r<relation id>``.
+_SUBDIVISION_KEY = re.compile(r"(?i:[a-z]{2}-[a-z0-9]{1,3})|r[0-9]+")
 
 
 @dataclass(frozen=True, slots=True)
@@ -297,9 +300,16 @@ def document_identity_for(
         raise LawModelError("document_identity is empty; an identity nobody stated is not one")
     if subdivision is not None:
         sub = (subdivision or "").strip()
-        if not sub or "/" in sub or " " in sub:
-            raise LawModelError(f"subdivision={subdivision!r} is not a subdivision key")
+        if not _SUBDIVISION_KEY.fullmatch(sub):
+            raise LawModelError(f"subdivision={subdivision!r} is not a subdivision key (ISO 3166-2 or r<relation id>)")
         ident = f"{sub}/{ident}"
+    elif _SUBDIVISION_KEY.fullmatch(ident.partition("/")[0]) and "/" in ident:
+        # The fold's own shape: a national value spelled "us-ca/2020/5" would be the same key as California's
+        # "2020/5", so two laws would share one identity and trade its level back and forth. Refused by name.
+        raise LawModelError(
+            f"identity value {value!r} starts with a subdivision key; declare the subdivision instead of writing it "
+            "into the value"
+        )
     # Case folding is safe for every scheme here: ELI and CELEX are defined
     # case-insensitively, and an act number that distinguishes `5a` from `5A` has not
     # been seen. Recorded as an assumption rather than left implicit.
@@ -317,9 +327,14 @@ def subdivision_of(identity: LawIdentity) -> Subdivision | None:
     key, sep, _rest = (identity.document_identity or "").partition("/")
     if not sep or not key:
         return None
-    if key.startswith("r") and key[1:].isdigit():
-        return Subdivision(key=key, scheme="osm-relation", parent_alpha3=identity.jurisdiction_alpha3)
-    return Subdivision(key=key.upper(), scheme="iso3166-2", parent_alpha3=identity.jurisdiction_alpha3)
+    # Re-checked through the ONE former, so a row the model could not have written (a restored backup's
+    # "us-ca/..." under DEU, say) shows no subdivision rather than another country's under this one.
+    try:
+        if key.startswith("r") and key[1:].isdigit():
+            return subdivision_for({"osm_relation": int(key[1:])}, jurisdiction_alpha3=identity.jurisdiction_alpha3)
+        return subdivision_for(key, jurisdiction_alpha3=identity.jurisdiction_alpha3)
+    except LawModelError:
+        return None
 
 
 def mint_lane_key() -> str:
@@ -451,6 +466,10 @@ def remint_identity(
     """
     target_key = document_identity_for(scheme, jurisdiction_alpha3=jurisdiction_alpha3, value=value)
     current = session.get(LawIdentity, meta.identity_id)
+    if current is not None and current.jurisdiction_level == "subnational":
+        # The target key above is unfolded: reminting here would drop the subdivision while the level stayed
+        # subnational. A subnational identity is re-filed by its next pass from the catalogue's declaration instead.
+        raise LawModelError(f"refusing to remint {meta.lane_key}: a subnational identity is re-filed from its declaration")
     if current is not None and (
         current.identity_scheme,
         current.jurisdiction_alpha3,

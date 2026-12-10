@@ -882,6 +882,13 @@ def _merge_law(conn: Any, out: dict[str, Any]) -> None:
             "AND instr(i.document_identity, char(10)) = 0 AND instr(i.document_identity, char(11)) = 0 "
             "AND instr(i.document_identity, char(12)) = 0 AND instr(i.document_identity, char(13)) = 0",
             _law_in("i.jurisdiction_level", "v", JURISDICTION_LEVELS, params),
+            # R1000: a subnational identity carries its subdivision folded in front ("in-ka/2020/5", "r62428/x"), the
+            # shape model.document_identity_for writes; one without it names no jurisdiction and is not inserted. The
+            # key's country is re-checked against jurisdiction_alpha3 where it is shown (model.subdivision_of).
+            "(i.jurisdiction_level != 'subnational' OR i.document_identity GLOB '[a-z][a-z]-[a-z0-9]/?*' "
+            "OR i.document_identity GLOB '[a-z][a-z]-[a-z0-9][a-z0-9]/?*' "
+            "OR i.document_identity GLOB '[a-z][a-z]-[a-z0-9][a-z0-9][a-z0-9]/?*' "
+            "OR i.document_identity GLOB 'r[0-9]*/?*')",
             _law_in("i.doc_type", "d", DOC_TYPES, params),
         )
     )

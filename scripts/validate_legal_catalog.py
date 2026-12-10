@@ -210,8 +210,16 @@ def _subdivisions_errors(errors: list[str], where: str, s: dict) -> None:
         sys.path.insert(0, str(_ROOT))
     from src.catalog.countries import to_iso3
     from src.law.model import LawModelError, subdivision_for
-    from src.law.subnational import withdrawn_codes
+    from src.law.subnational import SubnationalRosterUnreadable, load_roster, withdrawn_codes
 
+    try:
+        roster_read = load_roster() is not None
+    except SubnationalRosterUnreadable:
+        roster_read = False
+    if not roster_read:
+        # Without the roster a withdrawn code cannot be told from a current one, so nothing here is accepted unchecked.
+        _err(errors, where, "subdivisions cannot be checked: configs/legal_subnational.yml is absent or unreadable")
+        return
     items = s.get("subdivisions")
     if not isinstance(items, list) or not items:
         _err(errors, where, "subdivisions must be a non-empty list of ISO 3166-2 codes, or [all]")
@@ -220,6 +228,10 @@ def _subdivisions_errors(errors: list[str], where: str, s: dict) -> None:
     alpha3 = to_iso3(country) or country.upper()
     for item in items:
         if isinstance(item, str) and item.strip().lower() == "all":
+            continue
+        if not isinstance(item, str):
+            # The report reads a source's list as codes; a relation mapping there would be dropped without a word.
+            _err(errors, where, f"subdivisions: {item!r} must be an ISO 3166-2 code (a relation id belongs on a document row)")
             continue
         try:
             sub = subdivision_for(item, jurisdiction_alpha3=alpha3)

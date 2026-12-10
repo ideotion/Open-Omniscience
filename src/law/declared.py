@@ -306,6 +306,19 @@ def consistency_problems(documents: Iterable[Mapping]) -> list[str]:
         by_identity.setdefault(key, []).append(row)
 
     problems: list[str] = []
+    # R1000: the subdivision is part of the key, so two language versions of ONE law where only one row declares it
+    # would form two groups and split the law with nothing said. Grouped again without it, and named.
+    unscoped: dict[tuple[str, str, str], set[str | None]] = {}
+    for rows in by_identity.values():
+        for row in rows:
+            block = row["identity"]
+            bare = document_identity_for(block["scheme"], jurisdiction_alpha3=_alpha3(row), value=block["value"])
+            sub = _subdivision_of(row)
+            unscoped.setdefault(bare, set()).add(sub.key if sub is not None else None)
+    for bare, subs in sorted(unscoped.items()):
+        if len(subs) > 1:
+            shown = sorted("(none)" if x is None else x for x in subs)
+            problems.append(f"identity {bare} is declared under different subdivisions {shown}; one law has one jurisdiction")
     for key, rows in sorted(by_identity.items()):
         declared = [declared_of(r) or Declared() for r in rows]
         types = {d.doc_type for d in declared if d.doc_type}

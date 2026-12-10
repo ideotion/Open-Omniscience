@@ -53,8 +53,8 @@ STATE_VERIFIED_UNTRACKED = "verified-not-yet-tracked"
 STATE_UNVERIFIED = "unverified"
 STATE_NO_SOURCE = "no-eligible-source"
 STATES: tuple[str, ...] = (STATE_TRACKED, STATE_VERIFIED_UNTRACKED, STATE_UNVERIFIED, STATE_NO_SOURCE)
-#: Only when the catalogue could not be read: tracked is still known (the database and the
-#: declarations agree, or nothing is tracked), whether anything else is reachable is not.
+#: Only when the catalogue could not be read. Every jurisdiction is in this state then, and every other state is
+#: null (never 0): "tracked" reads the catalogue's declarations too, so it is no more known than the rest (row 272).
 STATE_UNCHECKED = "unchecked"
 
 #: ``serves: [all]`` on a candidate, or ``subdivisions: [all]`` on a catalogue source: every MEMBER of the
@@ -147,6 +147,14 @@ def roster_problems(data: Any) -> list[str]:
             problems.append(f"candidate {dom!r}: licence and licence_basis must be recorded")
         if not isinstance(cand.get("serves"), list) or not cand["serves"]:
             problems.append(f"candidate {dom!r}: serves must list subdivisions or [all]")
+        else:
+            fam = next((f for f in families if isinstance(f, dict) and f.get("id") == cand.get("family")), None)
+            own = {str(code).upper() for f in ([fam] if fam else []) for where in ("members", "beyond_family")
+                   for m in _codes(f.get(where)) for code in (m["code"], *(m.get("former_codes") or []))}
+            for item in cand["serves"]:
+                if not (isinstance(item, str) and (item.strip().lower() == SERVES_ALL or item.strip().upper() in own)):
+                    # a typo would otherwise be dropped and its jurisdiction read "no-eligible-source" with no warning
+                    problems.append(f"candidate {dom!r}: serves {item!r}, which is not [all] or a code of its family")
     return problems
 
 
@@ -240,17 +248,16 @@ def _tracked(docs: list, catalog: Mapping | None, index: Mapping, former: Mappin
 
     tracked: set[str] = set()
     off_roster: set[str] = set()
-    if not catalog:
+    if not catalog or not any("subdivision" in d for d in catalog.get("documents") or []):
         return tracked, []
-    declaring = {"documents": [d for d in (catalog.get("documents") or []) if "subdivision" in d]}
-    if not declaring["documents"]:
-        return tracked, []
+    # The FULL catalogue, never the rows that declare: lane_sync reads the whole of it, and an old address two rows
+    # claim declares nothing there, so it must declare nothing here either (the report and law.db agree).
     for d in docs:
         if (getattr(d, "category", None) or "").strip().lower() in _NON_LAW_CATEGORIES:
             continue
         if getattr(d, "baseline_text", None) is None:
             continue  # row 814's rule: a document none of whose text is held states nothing
-        declared = declared_for(declaring, jurisdiction=d.jurisdiction, url=d.url)
+        declared = declared_for(catalog, jurisdiction=d.jurisdiction, url=d.url)
         sub = declared.subdivision if declared is not None else None
         if sub is None:
             continue
@@ -292,8 +299,15 @@ def subnational_report(
         for s in catalog.get("sources") or []:
             if "subdivisions" not in s or not source_is_law_authority(s):
                 continue
-            named = _named(s.get("subdivisions"), _source_family(s, roster), roster, index, former)
+            listed = s.get("subdivisions") or []
+            named = _named([x for x in listed if str(x).strip().lower() != SERVES_ALL], None, roster, index, former)
+            whole = _named([x for x in listed if str(x).strip().lower() == SERVES_ALL], _source_family(s, roster),
+                           roster, index, former)
+            # A source's verification is of the source. It reaches a subdivision only when the source NAMES it: "[all]"
+            # on a portal verified as a national source would put every state on the verified side with no state
+            # section ever read, so "[all]" alone stays unverified.
             (verified if source_is_verified(s) else unverified).update(named)
+            unverified.update(whole - named)
     for cand in roster.get("candidates") or []:
         unverified.update(_named(cand.get("serves"), cand.get("family"), roster, index, former))
 
@@ -330,6 +344,11 @@ def subnational_report(
             "by_state": by_state,
             "beyond_family": {st: v for st, v in beyond_state.items() if v},
         })
+    if catalog is None:
+        # Nothing was looked up: each family's states and lists are null except unchecked (row 272's rule).
+        for fam in families:
+            fam["states"] = {st: (v if st == STATE_UNCHECKED else None) for st, v in fam["states"].items()}
+            fam["by_state"] = {st: (v if st == STATE_UNCHECKED else None) for st, v in fam["by_state"].items()}
     return {
         **out,
         "state": "checked" if catalog is not None else "unchecked",
@@ -337,7 +356,7 @@ def subnational_report(
         "as_of": roster.get("as_of"),
         "jurisdictions": sum(f["members"] for f in families),
         "families": families,
-        "by_state": {st: len(v) for st, v in totals.items()},
+        "by_state": {st: (None if catalog is None and st != STATE_UNCHECKED else len(v)) for st, v in totals.items()},
         "candidates": [
             {k: cand.get(k) for k in ("domain", "family", "serves", "status", "catalogued_host", "robots", "licence")}
             for cand in roster.get("candidates") or []
@@ -355,6 +374,8 @@ def unreached_markdown(report: Mapping) -> str:
     lines = ["| Family | State | Jurisdictions |", "|---|---|---|"]
     for fam in report.get("families") or []:
         for st, codes in fam["by_state"].items():
+            if codes is None:
+                continue
             if st == STATE_TRACKED or not codes:
                 continue
             lines.append(f"| {fam['id']} ({fam['country']}) | {st} | {', '.join(codes)} |")
