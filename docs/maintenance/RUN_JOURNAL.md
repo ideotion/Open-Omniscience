@@ -98,8 +98,29 @@ text does not say which words the app wrote. A traceback is reduced to
 `module:function:line` frames and its masked last line. Other strings (a backup's
 label, its folder, file names, titles, CPU model, host and kernel) are withheld (null)
 and counted in the member's `withheld`. A private word that is also an app word (a label
-made of ordinary words) survives as that word. The archive is a file the user may share;
+made of ordinary words) survives as that word, unless its writer said it is a value
+(next paragraph). The archive is a file the user may share;
 the journals themselves stay whole in the data folder's `run_logs/` for a local read.
+
+Row 850, a sentence and its values apart. A writer builds a message with
+`sentence.said("... {target} ...", target=folder)` (`src/monitoring/sentence.py`) instead
+of an f-string. The text is the same and is written to the journal as before; beside it
+the journal writes where each value stands (`msg_values` beside `msg`, `reason_values`
+beside `reason`, pairs of positions). The mask writes `<x>` for whatever stands at a
+value, without reading it, and for any unit that holds part of one (a quoted span, a
+fixed phrase, a token). A number, `None`, and a value the writer marks `judged(...)`
+(an operating system's error text, a thread's name, a size with its unit, a constant of
+the source) are not marked: the mask reads them by the rules above, as it read the whole
+text before. The positions never leave the machine: the zip's projection uses them and
+drops them, and the Field data file drops them. A text with no positions, or with
+positions that do not fit it, is read as before, so a value is never kept for a missing
+position. Converted: the write gate's refusal, the import queue's discard reasons, and
+every raise site of `src/backup`, `database/connect.py` and `database/writer.py`; an
+exception's values travel through `secret_scrub.record_text`. Not converted, and still
+read as one text: the raise sites listed with their counts in
+`tests/test_row850_journal_values_apart.py` (`_INTERPOLATED_RAISES_LEFT`), and every text
+the app does not write (an operating system's or a library's error). Not changed: the
+deny-list still masks a label's words inside the app's own sentences.
 
 ## What a heartbeat carries
 

@@ -809,7 +809,10 @@ def record_text(
 
     A database driver's exception is its class name only (:func:`is_driver_error`: scrubbing with the held passphrase removes only
     the whole string, and engine text can quote fragments of a statement); any other exception keeps its words, scrubbed with
-    every secret handed in and every passphrase the process holds (:func:`exception_text`), then cut. Never raises."""
+    every secret handed in and every passphrase the process holds (:func:`exception_text`), then cut. Never raises.
+
+    Row 850: the result is a ``str`` as before; for an exception raised with ``sentence.said(...)`` it also carries where the
+    sentence's values are (``sentence.Sentence``), which the run journal writes beside the text."""
     try:
         if not is_driver_error(exc):
             try:
@@ -821,7 +824,15 @@ def record_text(
             return out if limit is None else out[:limit]
     except Exception:  # noqa: BLE001
         return _class_only(exc)
-    return exception_text(exc, *secrets, limit=limit, typed=typed, withheld=withheld)
+    out = exception_text(exc, *secrets, limit=limit, typed=typed, withheld=withheld)
+    try:
+        # Row 850: an exception raised with a sentence that knows its values (``raise MergeError(said(...))``) hands them
+        # on, when the scrubbed and cut text still holds that sentence unchanged; otherwise the text is a plain one.
+        from src.monitoring.sentence import within
+
+        return within(out, exc.args[0]) if exc.args else out
+    except Exception:  # noqa: BLE001
+        return out
 
 
 def is_driver_text(exc: BaseException) -> bool:

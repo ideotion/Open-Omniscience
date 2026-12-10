@@ -35,6 +35,8 @@ import re
 from pathlib import Path
 from typing import Any
 
+from src.monitoring import sentence
+
 __all__ = ["drop_newsletters_encrypted"]
 
 log = logging.getLogger(__name__)
@@ -110,7 +112,7 @@ def _read_settings(con) -> dict[str, Any]:
         if name in ("cipher_hmac_algorithm", "cipher_kdf_algorithm"):
             value = str(value)
             if not _ALGORITHM.fullmatch(value):
-                raise _ExportRefused(f"{name} is not a name this can carry over")
+                raise _ExportRefused(sentence.said("{name} is not a name this can carry over", name=name))
         else:
             value = int(value)
         out[name] = value

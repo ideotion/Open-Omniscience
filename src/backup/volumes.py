@@ -35,6 +35,7 @@ from typing import Any
 
 from src.backup.bounded_hash import LongerThanListed, sha256_read
 from src.backup.regular_file import NotARegularFile, create_new, open_regular, replace_with
+from src.monitoring import sentence
 from src.safety.crypto import decrypt_file, encrypt_stream_to
 
 MANIFEST_NAME = "volumes.json"
@@ -213,26 +214,54 @@ def load_manifest(out_dir: str | os.PathLike[str]) -> dict[str, Any]:
     try:
         st = p.lstat()
     except FileNotFoundError:
-        raise VolumeError(f"no volume manifest ({MANIFEST_NAME}) in {out_dir}") from None
+        raise VolumeError(sentence.said(
+            "no volume manifest ({MANIFEST_NAME}) in {out_dir}",
+            MANIFEST_NAME=sentence.judged(MANIFEST_NAME),
+            out_dir=out_dir,
+        )) from None
     except OSError as exc:  # the folder is a file, a link loop, unreadable: a refusal, never a bare OSError
-        raise VolumeError(f"the volume manifest ({MANIFEST_NAME}) in {out_dir} cannot be examined ({type(exc).__name__})") from None
+        raise VolumeError(sentence.said(
+            "the volume manifest ({MANIFEST_NAME}) in {out_dir} cannot be examined ({cls})",
+            MANIFEST_NAME=sentence.judged(MANIFEST_NAME),
+            out_dir=out_dir,
+            cls=sentence.judged(type(exc).__name__),
+        )) from None
     if not _stat.S_ISREG(st.st_mode):
-        raise VolumeError(f"the volume manifest ({MANIFEST_NAME}) in {out_dir} is not a regular file (a link or a device is never read)")
+        raise VolumeError(sentence.said(
+            "the volume manifest ({MANIFEST_NAME}) in {out_dir} is not a regular file (a link or a device is "
+            "never read)",
+            MANIFEST_NAME=sentence.judged(MANIFEST_NAME),
+            out_dir=out_dir,
+        ))
     if st.st_size > MANIFEST_MAX_BYTES:
-        raise VolumeError(f"the volume manifest ({MANIFEST_NAME}) in {out_dir} is larger than {MANIFEST_MAX_BYTES} bytes")
+        raise VolumeError(sentence.said(
+            "the volume manifest ({MANIFEST_NAME}) in {out_dir} is larger than {MANIFEST_MAX_BYTES} bytes",
+            MANIFEST_NAME=sentence.judged(MANIFEST_NAME),
+            out_dir=out_dir,
+            MANIFEST_MAX_BYTES=sentence.judged(MANIFEST_MAX_BYTES),
+        ))
     # O_NOFOLLOW and O_NONBLOCK exist on POSIX only; O_BINARY on Windows only (without it a Windows descriptor opens in
     # TEXT mode, which turns CRLF into LF and stops at a Ctrl-Z byte).
     flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
     try:
         fd = os.open(p, flags)
     except OSError as exc:  # swapped for a link after the lstat (ELOOP), or gone: refused
-        raise VolumeError(f"the volume manifest ({MANIFEST_NAME}) in {out_dir} cannot be opened ({type(exc).__name__})") from None
+        raise VolumeError(sentence.said(
+            "the volume manifest ({MANIFEST_NAME}) in {out_dir} cannot be opened ({cls})",
+            MANIFEST_NAME=sentence.judged(MANIFEST_NAME),
+            out_dir=out_dir,
+            cls=sentence.judged(type(exc).__name__),
+        )) from None
     try:
         # Checked on the raw descriptor, before any file object exists, so a refusal still closes it (a directory swapped in
         # after the lstat opens on Linux and would make fdopen raise with the descriptor left open).
         fst = os.fstat(fd)
         if not _stat.S_ISREG(fst.st_mode):
-            raise VolumeError(f"the volume manifest ({MANIFEST_NAME}) in {out_dir} is not a regular file")
+            raise VolumeError(sentence.said(
+                "the volume manifest ({MANIFEST_NAME}) in {out_dir} is not a regular file",
+                MANIFEST_NAME=sentence.judged(MANIFEST_NAME),
+                out_dir=out_dir,
+            ))
         # The file OPENED is the file EXAMINED. Where there is no O_NOFOLLOW (Windows), this is what refuses a name swapped for
         # a link between the lstat and the open: the link's target is another file. A filesystem that reports no inode (0)
         # cannot be compared and is read as before. lstat and fstat come from different Windows calls, which on FAT/exFAT or
@@ -244,23 +273,42 @@ def load_manifest(out_dir: str | os.PathLike[str]) -> dict[str, Any]:
             except OSError:
                 again = None
             if again is None or not _stat.S_ISREG(again.st_mode) or (again.st_dev, again.st_ino) != (st.st_dev, st.st_ino):
-                raise VolumeError(f"the volume manifest ({MANIFEST_NAME}) in {out_dir} changed while it was being opened")
+                raise VolumeError(sentence.said(
+                    "the volume manifest ({MANIFEST_NAME}) in {out_dir} changed while it was being opened",
+                    MANIFEST_NAME=sentence.judged(MANIFEST_NAME),
+                    out_dir=out_dir,
+                ))
         if fst.st_size > MANIFEST_MAX_BYTES:
-            raise VolumeError(f"the volume manifest ({MANIFEST_NAME}) in {out_dir} is larger than {MANIFEST_MAX_BYTES} bytes")
+            raise VolumeError(sentence.said(
+                "the volume manifest ({MANIFEST_NAME}) in {out_dir} is larger than {MANIFEST_MAX_BYTES} bytes",
+                MANIFEST_NAME=sentence.judged(MANIFEST_NAME),
+                out_dir=out_dir,
+                MANIFEST_MAX_BYTES=sentence.judged(MANIFEST_MAX_BYTES),
+            ))
         # Read as it is: O_NONBLOCK changes nothing for a regular file, so the descriptor is never switched back to blocking.
         # ``os.set_blocking`` was called here, and on Windows it works on pipes only: every manifest read there failed
         # (row 124, the Windows observation leg).
         with os.fdopen(fd, "rb", closefd=False) as fh:
             raw = fh.read(MANIFEST_MAX_BYTES + 1)
     except OSError as exc:
-        raise VolumeError(f"the volume manifest ({MANIFEST_NAME}) in {out_dir} cannot be read ({type(exc).__name__})") from None
+        raise VolumeError(sentence.said(
+            "the volume manifest ({MANIFEST_NAME}) in {out_dir} cannot be read ({cls})",
+            MANIFEST_NAME=sentence.judged(MANIFEST_NAME),
+            out_dir=out_dir,
+            cls=sentence.judged(type(exc).__name__),
+        )) from None
     finally:
         os.close(fd)
     if len(raw) > MANIFEST_MAX_BYTES:
-        raise VolumeError(f"the volume manifest ({MANIFEST_NAME}) in {out_dir} is larger than {MANIFEST_MAX_BYTES} bytes")
+        raise VolumeError(sentence.said(
+            "the volume manifest ({MANIFEST_NAME}) in {out_dir} is larger than {MANIFEST_MAX_BYTES} bytes",
+            MANIFEST_NAME=sentence.judged(MANIFEST_NAME),
+            out_dir=out_dir,
+            MANIFEST_MAX_BYTES=sentence.judged(MANIFEST_MAX_BYTES),
+        ))
     m = json.loads(raw.decode("utf-8"))
     if m.get("kind") not in _KNOWN_KINDS:
-        raise VolumeError(f"not an Open Omniscience volume set (kind={m.get('kind')!r})")
+        raise VolumeError(sentence.said("not an Open Omniscience volume set (kind={kind!r})", kind=m.get('kind')))
     return m
 
 
@@ -336,7 +384,10 @@ def require_unique_volumes(names: Any) -> None:
         # FAT, exFAT, NTFS and APFS treat names that differ only by case or by a trailing dot or space as one file.
         key = n.casefold().rstrip(". ")
         if key in seen:
-            raise VolumeError(f"the volume manifest lists the volume {n} more than once; refusing to restore from it")
+            raise VolumeError(sentence.said(
+                "the volume manifest lists the volume {n} more than once; refusing to restore from it",
+                n=n,
+            ))
         seen.add(key)
 
 
@@ -423,9 +474,11 @@ def read_volume_set(
     m = load_manifest(out_dir)
     if m.get("kind") != VOLUME_KIND:
         raise VolumeError(
-            f"this is an {m.get('kind')!r} member-streamed set — read it with "
-            "src.backup.stream_backup.read_stream_backup (the volume restore "
-            "dispatches automatically)"
+            sentence.said(
+                "this is an {kind!r} member-streamed set — read it with src.backup.stream_backup.read_stream_backup "
+                "(the volume restore dispatches automatically)",
+                kind=m.get('kind'),
+            )
         )
     out = Path(out_dir)
     # Before anything is read or repaired (R686): plain volume names, each volume once (by name the way the disk

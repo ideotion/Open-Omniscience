@@ -65,6 +65,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from src.database import country_form as cf
+from src.monitoring import sentence
 
 _LOG = logging.getLogger(__name__)
 
@@ -342,7 +343,12 @@ def _path_exists(path: Path, *, follow: bool = False, hint: str = _BACKUP_DIR_HI
         return False
     except OSError as exc:
         raise MigrationRefused(
-            f"the place for the safety copy could not be examined ({type(exc).__name__}): {path}. Nothing was changed. {hint}"
+            sentence.said(
+                "the place for the safety copy could not be examined ({cls}): {path}. Nothing was changed. {hint}",
+                cls=sentence.judged(type(exc).__name__),
+                path=path,
+                hint=sentence.judged(hint),
+            )
         ) from None
     return True
 
@@ -364,11 +370,21 @@ def _refuse_a_file_in_the_way(dest: Path, *, hint: str = _BACKUP_DIR_HINT) -> No
             continue
         except OSError as exc:
             raise MigrationRefused(
-                f"the place for the safety copy could not be examined ({type(exc).__name__}): {dest}. Nothing was changed. {hint}"
+                sentence.said(
+                    "the place for the safety copy could not be examined ({cls}): {dest}. Nothing was changed. {hint}",
+                    cls=sentence.judged(type(exc).__name__),
+                    dest=dest,
+                    hint=sentence.judged(hint),
+                )
             ) from None
         if not stat.S_ISDIR(st.st_mode) and not (stat.S_ISLNK(st.st_mode) and os.path.isdir(probe)):
             raise MigrationRefused(
-                f"the place for the safety copy could not be examined (NotADirectoryError): {dest}. Nothing was changed. {hint}"
+                sentence.said(
+                    "the place for the safety copy could not be examined (NotADirectoryError): {dest}. Nothing was "
+                    "changed. {hint}",
+                    dest=dest,
+                    hint=sentence.judged(hint),
+                )
             ) from None  # the same shape as the lstat refusal: no OS error chained behind it
         return
 
@@ -391,14 +407,19 @@ def take_verified_backup(con, db_path: Path, dest: Path) -> BackupInfo:
 
     dest = Path(dest).resolve()  # the journal keeps this path: a relative one would not be found from another folder
     if _path_exists(dest):
-        raise MigrationRefused(_ALREADY_THERE.format(dest=dest))
+        raise MigrationRefused(sentence.said(_ALREADY_THERE, dest=dest))
     _refuse_a_file_in_the_way(dest)
     need = int(store_bytes(db_path) * 1.1) + (1 << 20)
     free = _free_bytes(dest.parent)
     if free < need:
         raise MigrationRefused(
-            f"not enough free space for the safety copy in {dest.parent}: needs about {need} bytes, {free} free. "
-            "Free some space, or pass --backup-dir with a folder on a bigger drive."
+            sentence.said(
+                "not enough free space for the safety copy in {dest_parent}: needs about {need} bytes, {free} free. "
+                "Free some space, or pass --backup-dir with a folder on a bigger drive.",
+                dest_parent=dest.parent,
+                need=need,
+                free=free,
+            )
         )
     live = _tables_with_rows(con)
     # Written under a name that is not the safety copy's, and renamed once it has been checked: a kill during the copy
@@ -429,7 +450,7 @@ def take_verified_backup(con, db_path: Path, dest: Path) -> BackupInfo:
         os.link(partial, dest)
     except FileExistsError:
         partial.unlink(missing_ok=True)
-        raise MigrationRefused(_ALREADY_THERE.format(dest=dest)) from None
+        raise MigrationRefused(sentence.said(_ALREADY_THERE, dest=dest)) from None
     except OSError:
         try:
             there = _path_exists(dest)
@@ -439,7 +460,7 @@ def take_verified_backup(con, db_path: Path, dest: Path) -> BackupInfo:
             raise
         if there:
             partial.unlink(missing_ok=True)
-            raise MigrationRefused(_ALREADY_THERE.format(dest=dest)) from None
+            raise MigrationRefused(sentence.said(_ALREADY_THERE, dest=dest)) from None
         try:
             os.replace(partial, dest)
         except OSError as exc:
@@ -447,8 +468,12 @@ def take_verified_backup(con, db_path: Path, dest: Path) -> BackupInfo:
             # ``.partial`` is left to be mistaken for a copy.
             partial.unlink(missing_ok=True)
             raise MigrationRefused(
-                f"the safety copy was written and checked but could not be put under its final name "
-                f"({type(exc).__name__}): {dest}. It was removed and nothing was changed."
+                sentence.said(
+                    "the safety copy was written and checked but could not be put under its final name ({cls}): {dest}. "
+                    "It was removed and nothing was changed.",
+                    cls=sentence.judged(type(exc).__name__),
+                    dest=dest,
+                )
             ) from None
     else:
         partial.unlink(missing_ok=True)
@@ -699,7 +724,7 @@ def migrate(
     say: Progress = progress or (lambda _e: None)
 
     if is_encrypted_file(db_path) is None:
-        raise MigrationRefused(f"there is no database at {db_path}")
+        raise MigrationRefused(sentence.said("there is no database at {db_path}", db_path=db_path))
 
     if estimate_only:
         con = connect(db_path, check_same_thread=False, timeout=5, read_only=True)
@@ -898,7 +923,10 @@ def migrate(
                 # around it on CPython 3.13, so an interrupt delivered there would skip the ``except`` that rolls the transaction back (R163)
                 if bal["balanced"]:
                     continue
-                raise MigrationRefused(f"{key} does not balance after the run. The marker was NOT flipped; the safety copy is intact.")
+                raise MigrationRefused(sentence.said(
+                    "{key} does not balance after the run. The marker was NOT flipped; the safety copy is intact.",
+                    key=sentence.judged(key),
+                ))
             if after.to_rewrite:
                 raise MigrationRefused("values that should have converted are still there. The marker was NOT flipped; run it again.")
             # The codes inside an alternate's identity and field JSON are not columns, so the sweep never touched them;

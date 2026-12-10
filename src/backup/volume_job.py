@@ -19,12 +19,13 @@ from collections.abc import Callable, Collection
 from pathlib import Path
 from typing import Any, NamedTuple
 
+from src.backup import restore_marker, runlog
+from src.backup.newsletter_export import NewsletterFilterRefused
+
 # Module-level, not lazy: _on_prog fires once per merged article (~700k times on
 # a large import), and even a sys.modules lookup does not belong on that path.
 # runlog imports nothing but stdlib at module scope, so this cannot cycle.
-from src.backup import restore_marker, runlog
-from src.backup.newsletter_export import NewsletterFilterRefused
-from src.monitoring import storage_events
+from src.monitoring import sentence, storage_events
 
 # The passphrase never reaches a status, a log record or the run journal through a caught exception: every
 # handler below writes its text through these (stdlib only, so this cannot cycle either).
@@ -379,9 +380,9 @@ class VolumeBackupManager:
                 storage_events.run_refused("export", "destination-unusable", failure=type(exc).__name__, via="volume-set")
                 # the passphrase is in scope: scrubbed where the text is made, and the cause is not carried on
                 reason = exception_text(exc, passphrase, typed=False)
-                raise ValueError(f"Cannot use destination {destp}: {reason}") from None
+                raise ValueError(sentence.said("Cannot use destination {destp}: {reason}", destp=destp, reason=sentence.judged(reason))) from None
             if not destp.is_dir():
-                raise ValueError(f"{destp} is not a folder.")
+                raise ValueError(sentence.said("{destp} is not a folder.", destp=destp))
             self._stop.clear()
             self._pause_requested = False
             self._state, self._mode, self._dest = "running", "backup", str(destp)
@@ -669,7 +670,7 @@ class VolumeBackupManager:
             self._reap_or_reject("import")
             srcp = Path(src)
             if not srcp.is_dir():
-                raise ValueError(f"{srcp} is not a folder to restore from.")
+                raise ValueError(sentence.said("{srcp} is not a folder to restore from.", srcp=srcp))
             # Row 619: the worker's arguments that can raise are built BEFORE the claim, so nothing between it and
             # ``_start_worker`` can leave it held.
             working = Path(working_copy) if working_copy is not None else None
@@ -1362,7 +1363,7 @@ class VolumeBackupManager:
             self._reap_or_reject("verify")
             srcp = Path(src)
             if not srcp.is_dir():
-                raise ValueError(f"{srcp} is not a folder to verify.")
+                raise ValueError(sentence.said("{srcp} is not a folder to verify.", srcp=srcp))
             self._stop.clear()
             self._pause_requested = False
             self._state, self._mode, self._dest = "running", "verify", str(srcp)

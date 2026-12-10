@@ -27,6 +27,8 @@ import os
 import stat
 from typing import BinaryIO
 
+from src.monitoring import sentence
+
 #: The bit Windows sets in every reparse tag that stands for ANOTHER NAME (IsReparseTagNameSurrogate): symbolic links,
 #: junctions and mount points. Cloud placeholders and deduplicated files carry tags without it.
 _NAME_SURROGATE = 0x20000000
@@ -51,12 +53,12 @@ def open_regular_fd(path: str | os.PathLike[str], *, follow_links: bool = False,
     kw = {} if dir_fd is None else {"dir_fd": dir_fd}
     st = os.stat(path, follow_symlinks=follow_links, **kw)
     if not stat.S_ISREG(st.st_mode):
-        raise NotARegularFile(f"not a regular file: {os.fspath(path)!s}")
+        raise NotARegularFile(sentence.said("not a regular file: {path!s}", path=os.fspath(path)))
     fd = os.open(path, _flags(follow_links), **kw)  # a link swapped in after the look fails here (ELOOP)
     try:
         fst = os.fstat(fd)
         if not stat.S_ISREG(fst.st_mode):  # the file OPENED, not the name looked at
-            raise NotARegularFile(f"not a regular file: {os.fspath(path)!s}")
+            raise NotARegularFile(sentence.said("not a regular file: {path!s}", path=os.fspath(path)))
         # The file OPENED is the file EXAMINED. Where there is no O_NOFOLLOW (Windows), this is what refuses a name
         # swapped for a link to a regular file between the look and the open. A file system that reports no inode (0)
         # cannot be compared; a mismatch is confirmed by a second look at the NAME, because lstat and fstat come from
@@ -67,7 +69,7 @@ def open_regular_fd(path: str | os.PathLike[str], *, follow_links: bool = False,
             except OSError:
                 again = None
             if again is None or not stat.S_ISREG(again.st_mode) or (again.st_dev, again.st_ino) != (st.st_dev, st.st_ino):
-                raise NotARegularFile(f"changed while it was being opened: {os.fspath(path)!s}")
+                raise NotARegularFile(sentence.said("changed while it was being opened: {path!s}", path=os.fspath(path)))
     except BaseException:
         os.close(fd)
         raise
@@ -139,7 +141,10 @@ def create_new(path: str | os.PathLike[str], *, mode: int = 0o666) -> BinaryIO:
         st = None
     if st is not None:
         if stat.S_ISDIR(st.st_mode) or int(getattr(st, "st_reparse_tag", 0) or 0) & _NAME_SURROGATE:
-            raise NotARegularFile(f"refusing to write over a folder or a reparse point: {os.fspath(path)!s}")
+            raise NotARegularFile(sentence.said(
+                "refusing to write over a folder or a reparse point: {path!s}",
+                path=os.fspath(path),
+            ))
         os.unlink(path)
     flags = (
         os.O_WRONLY | os.O_CREAT | os.O_EXCL

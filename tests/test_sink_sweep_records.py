@@ -299,7 +299,7 @@ KEPT: dict[str, dict[tuple[str, str], int]] = {
         ("main", 'print(f"Stopped: {exception_text(exc, typed=False)}", file=sys.stderr)'): 1,
     },
     "src/backup/export_folder.py": {
-        ("allocate_export_folder", 'raise ExportFolderError(f"Cannot use destination {base}: {exception_text(exc, typed=False)}") from None'): 1,
+        ("allocate_export_folder", 'failure=sentence.judged(exception_text(exc, typed=False)),'): 1,  # row 850: the same words, said with sentence.said
         ("allocate_export_folder", "first = exception_text(exc, typed=False)"): 1,
     },
     "src/backup/merge.py": {

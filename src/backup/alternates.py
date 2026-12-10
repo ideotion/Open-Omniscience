@@ -37,6 +37,7 @@ from src.backup.provenance import (
     producer_extra_columns,
     provenance_tag,
 )
+from src.monitoring import sentence
 from src.monitoring.secret_scrub import record_text
 
 
@@ -50,7 +51,7 @@ class AlternateError(Exception):
 
 def _columns(session: Any, table: str) -> set[str]:
     if table not in PRODUCER_COLUMNS:
-        raise AlternateError(f"unknown table {table!r}", 400)
+        raise AlternateError(sentence.said("unknown table {table!r}", table=table), 400)
     return {r[1] for r in session.execute(text(f"PRAGMA table_info({table})"))}  # noqa: S608  table is a key of PRODUCER_COLUMNS, checked above
 
 
@@ -282,7 +283,7 @@ def discard_batch(session: Any, batch_id: int) -> dict:
 
 def _notnull(session: Any, table: str) -> set[str]:
     if table not in PRODUCER_COLUMNS:
-        raise AlternateError(f"unknown table {table!r}", 400)
+        raise AlternateError(sentence.said("unknown table {table!r}", table=table), 400)
     return {r[1] for r in session.execute(text(f"PRAGMA table_info({table})")) if r[3]}  # noqa: S608  table is a key of PRODUCER_COLUMNS, checked above
 
 
@@ -356,7 +357,7 @@ def swap(session: Any, alt_id: int) -> dict:
     table = alt.table_name
     spec = ALTERNATE_SPECS.get(table)
     if spec is None or table not in PRODUCER_COLUMNS:
-        raise AlternateError(f"unknown table {table!r}", 400)
+        raise AlternateError(sentence.said("unknown table {table!r}", table=table), 400)
     identity, imported, prov = json.loads(alt.identity), json.loads(alt.fields), json.loads(alt.provenance)
     if not (isinstance(identity, dict) and isinstance(imported, dict) and isinstance(prov, dict)
             and _scalars(imported)):
@@ -463,5 +464,7 @@ def swap(session: Any, alt_id: int) -> dict:
         raise
     except Exception as exc:  # driver-agnostic: sqlite3 and sqlcipher3 raise different classes
         session.rollback()
-        raise AlternateError(f"could not apply that swap: {record_text(exc)}", 409) from None
+        raise AlternateError(
+            sentence.said("could not apply that swap: {failure}", failure=sentence.judged(record_text(exc))), 409
+        ) from None
     return {"id": alt_id, "status": alt.status, "shown": "restore" if alt.status == "swapped" else "machine"}

@@ -33,6 +33,7 @@ from collections.abc import Callable
 from contextlib import suppress
 from pathlib import Path
 
+from src.monitoring import sentence
 from src.monitoring.secret_scrub import record_text
 
 # Tables that any genuine Open Omniscience database must contain. Used to reject
@@ -62,9 +63,11 @@ def live_db_path() -> Path:
 
     if not is_sqlite():
         raise BackupError(
-            "Backup/restore is only supported for the SQLite backend; this "
-            f"deployment uses {engine.url.get_backend_name()!r}. Use the backend's "
-            "native dump tool (e.g. pg_dump) instead."
+            sentence.said(
+                "Backup/restore is only supported for the SQLite backend; this deployment uses "
+                "{engine_url_get_backend_name!r}. Use the backend's native dump tool (e.g. pg_dump) instead.",
+                engine_url_get_backend_name=sentence.judged(engine.url.get_backend_name()),
+            )
         )
     # `url.database` is None for a pure in-memory SQLite URL ("sqlite://"), which has
     # no file to snapshot. Named here rather than left to fail as `Path(None)` deep in
@@ -186,7 +189,10 @@ def validate_sqlite_file(
         # ``alongside``: the walk beside the merge takes no file lock (see ``open_staged``; R834).
         conn = open_staged(path, unlocked=alongside)
     except errors as exc:  # pragma: no cover - defensive
-        raise BackupError(f"cannot open uploaded file as SQLite: {record_text(exc)}") from None
+        raise BackupError(sentence.said(
+            "cannot open uploaded file as SQLite: {exc}",
+            exc=sentence.judged(record_text(exc)),
+        )) from None
     except Exception:  # noqa: BLE001 - StagedKeyError: fixed words of its own, never a key
         raise BackupError("the staged copy of the backup could not be opened with its key") from None
     try:
@@ -207,7 +213,7 @@ def validate_sqlite_file(
                 raise BackupError("integrity check stopped before it finished")
             check = conn.execute("PRAGMA quick_check").fetchone()
             if not check or check[0] != "ok":
-                raise BackupError(f"integrity check failed: {check[0] if check else 'unknown'}")
+                raise BackupError(sentence.said("integrity check failed: {value}", value=sentence.judged(check[0] if check else "unknown")))
         names = {
             r[0]
             for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
@@ -215,15 +221,17 @@ def validate_sqlite_file(
     except errors as exc:
         if isinstance(exc, sqlite3.Error) and not isinstance(exc, sqlite3.DatabaseError):
             raise
-        raise BackupError(f"not a valid SQLite database: {record_text(exc)}") from None
+        raise BackupError(sentence.said("not a valid SQLite database: {exc}", exc=sentence.judged(record_text(exc)))) from None
     finally:
         conn.close()
 
     missing = [t for t in _REQUIRED_TABLES if t not in names]
     if missing:
         raise BackupError(
-            "this does not look like an Open Omniscience backup "
-            f"(missing tables: {', '.join(missing)})"
+            sentence.said(
+                "this does not look like an Open Omniscience backup (missing tables: {missing})",
+                missing=sentence.judged(", ".join(missing)),
+            )
         )
     return len(names)
 

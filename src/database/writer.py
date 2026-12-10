@@ -92,7 +92,7 @@ from collections.abc import Iterable, Iterator
 from contextlib import contextmanager, suppress
 from typing import Any
 
-from src.monitoring import holder_state, thread_usage
+from src.monitoring import holder_state, sentence, thread_usage
 from src.monitoring.secret_scrub import log_failure, scrubbed_name
 from src.utils.interrupts import wait as _wait
 
@@ -652,10 +652,16 @@ def write_lock(timeout: float | None = None) -> Iterator[None]:
             raise
         if not got:
             s = write_gate.stats()
+            # Row 850: said with its values apart. The figures are the gate's own; the holder is a thread's name, which the
+            # Diagnostics zip's mask judges against the names the source gives its threads, as before.
             raise WriteGateBusy(
-                f"write gate busy after {timeout}s "
-                f"(holder={s.get('holder')!r}, held_for_s={s.get('held_for_s')}, "
-                f"queued={s.get('queued')})"
+                sentence.said(
+                    "write gate busy after {timeout}s (holder={holder!r}, held_for_s={held_for_s}, queued={queued})",
+                    timeout=timeout,
+                    holder=sentence.judged(s.get("holder")),
+                    held_for_s=s.get("held_for_s"),
+                    queued=s.get("queued"),
+                )
             )
         took = True
         yield

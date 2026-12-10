@@ -44,6 +44,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from src.monitoring import sentence
+
 #: How a staged copy came to be keyed: ``member`` = the backup's own encrypted member, opened with the passphrase that
 #: opens it (A1); ``ephemeral`` = a plaintext member re-keyed under a random key held only in this process (A2).
 ORIGINS = ("member", "ephemeral")
@@ -656,7 +658,10 @@ def check_staged_schema(conn: Any, schema: str = "main") -> None:
             # ``article_fts_au`` holding ``CREATE TRIGGER "ARTICLE_FTS_AU"`` would survive a DROP (security read, row 432).
             if (not _OBJ_NAME.match(lname) or known.get(lname) != typ or name != lname
                     or _declared_name(str(sql or "")) != lname):
-                raise StagedSchemaRefused(f"the backup's corpus holds a {typ} this app does not make; it was not read")
+                raise StagedSchemaRefused(sentence.said(
+                    "the backup's corpus holds a {typ} this app does not make; it was not read",
+                    typ=typ,
+                ))
             continue
         if typ == "table" and rootpage:
             # A generated column runs its expression on every write and read of its row, on the merge's connection too
