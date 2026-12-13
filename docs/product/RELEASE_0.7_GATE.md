@@ -108,9 +108,10 @@ licence line. **Operator:** live verification per source. Brief `S07-03`.
 
 Generated from the coverage report's subnational section on a fresh install with the shipped catalogue
 (`src.law.subnational.unreached_markdown`; `tests/test_law_subnational.py` fails when this list and the report
-disagree). No jurisdiction is tracked or verified yet: every candidate source is a lead whose robots and licence are
+disagree). No jurisdiction is tracked or verified yet: every candidate source still in play is a lead whose robots and licence are
 recorded as not read (the build sandbox cannot reach the hosts), and a lead never counts as verified. A candidate that
-fails R1007 (not the official publisher, or no sound copyright basis) is kept off the catalogue and listed after the
+fails R1007 (not the official publisher, robots or terms forbid automated retrieval, no sound copyright basis, or
+no enacted text alone) is kept off the catalogue and listed after the
 table with its reason; its jurisdictions read «no-eligible-source». «Beyond the family»
 rows are the same countries' other first-level units, which option (b)'s list does not name: beyond 0.7's reach by
 ruling. Members of a family still unverified or without a source at the 0.7 exit go to the backlog with this state.

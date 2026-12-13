@@ -481,7 +481,8 @@ def test_the_vetting_board_is_regenerated():
 def _cand(**over) -> dict:
     base = {
         "domain": "statutes.zzz.test", "family": "in-states", "serves": ["IN-KA"], "status": "lead",
-        "robots": {"state": "not-read", "note": "fixture"}, "licence": "unknown", "licence_basis": "fixture",
+        "robots": {"state": "not-read", "note": "fixture"}, "terms": {"automated": "not-read"},
+        "licence": "unknown", "licence_basis": "fixture",
         "publisher": {"official": "yes", "note": "fixture"},
         "copyright_basis": {"kind": "reproduction-permitted", "citation": "fixture Act s. 1"},
         "enacted_text_only": True,
@@ -502,11 +503,16 @@ def _roster_with(cand: dict) -> dict:
         ({"publisher": {"official": True}}, "publisher.official"),  # an unquoted YAML yes is a bool, never a state
         ({"copyright_basis": {"kind": "outside-copyright"}}, "needs its citation"),
         ({"copyright_basis": {"kind": "public-domain-ish", "citation": "x"}}, "copyright_basis.kind"),
-        ({"enacted_text_only": False}, "enacted_text_only"),
-        ({"enacted_text_only": "yes"}, "enacted_text_only"),
+        ({"enacted_text_only": "yes"}, "enacted_text_only must be true or false"),
+        ({"terms": {"automated": "ok"}}, "terms.automated"),
+        ({"terms": None}, "terms.automated"),
+        # each of R1007's four conditions, failed, keeps the source off the catalogue
         ({"publisher": {"official": "no"}}, "status must be 'off-catalogue'"),
+        ({"robots": {"state": "disallowed", "note": "x"}}, "status must be 'off-catalogue'"),
+        ({"terms": {"automated": "forbidden"}}, "status must be 'off-catalogue'"),
         ({"copyright_basis": {"kind": "doubtful"}}, "status must be 'off-catalogue'"),
-        ({"status": "off-catalogue", "off_catalogue_reason": "x"}, "needs publisher 'no'"),
+        ({"enacted_text_only": False}, "status must be 'off-catalogue'"),
+        ({"status": "off-catalogue", "off_catalogue_reason": "x"}, "needs a failed R1007 condition"),
         ({"status": "off-catalogue", "publisher": {"official": "no"}}, "needs off_catalogue_reason"),
         ({"status": "verified"}, "status must be 'lead' or 'off-catalogue'"),
     ],
@@ -520,6 +526,9 @@ def test_r1007_a_clean_candidate_and_a_clean_off_catalogue_one_pass():
     assert subnational.roster_problems(_roster_with(_cand())) == []
     off = _cand(status="off-catalogue", publisher={"official": "no"}, off_catalogue_reason="an index, not the publisher")
     assert subnational.roster_problems(_roster_with(off)) == []
+    # terms that forbid bulk retrieval win over a sound basis (R1007)
+    barred = _cand(status="off-catalogue", terms={"automated": "forbidden"}, off_catalogue_reason="terms forbid it")
+    assert subnational.roster_problems(_roster_with(barred)) == []
 
 
 def test_r1007_an_off_catalogue_candidate_leaves_its_regions_without_an_eligible_source():

@@ -307,8 +307,9 @@ def document_identity_for(
         # The fold's own shape: a national value spelled "us-ca/2020/5" would be the same key as California's
         # "2020/5", so two laws would share one identity and trade its level back and forth. Refused by name.
         raise LawModelError(
-            f"identity value {value!r} starts with a subdivision key; declare the subdivision instead of writing it "
-            "into the value"
+            f"identity value {value!r} starts with a subdivision key's shape: for a subnational law declare the "
+            "subdivision instead of writing it into the value; for a national one, declare an identity in the catalogue "
+            "row whose value does not start that way"
         )
     # Case folding is safe for every scheme here: ELI and CELEX are defined
     # case-insensitively, and an act number that distinguishes `5a` from `5A` has not

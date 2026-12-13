@@ -23,8 +23,9 @@
 # R1007 (2026-12-10). A source with no explicit licence enters the catalogue only when (a) it is the jurisdiction's own
 # official publisher, (b) robots and its terms do not forbid automated retrieval, (c) a statutory or settled basis
 # places the enacted text outside copyright or permits reproducing it, recorded with its citation (an AI reading, not
-# legal advice), and (d) only the enacted text is taken (enacted_text_only). A candidate failing (a) or with a basis
-# absent or doubtful is `off-catalogue` with its reason; its jurisdictions are reported unreached, link and metadata
+# legal advice), and (d) only the enacted text is taken (enacted_text_only). A candidate failing any of them (publisher
+# "no", robots `disallowed` or terms.automated `forbidden`, a basis absent or doubtful, enacted_text_only false) is
+# `off-catalogue` with its reason; its jurisdictions are reported unreached, link and metadata
 # only. Terms that forbid bulk retrieval win over (c). Every candidate stays unchecked until read against this.
 #
 # as_of: the date this roster was checked against ISO 3166-2 (codes) by the session that wrote it.
@@ -219,6 +220,7 @@ candidates:
   enacted_text_only: true
   status: lead
   robots: {state: not-read, note: "the build sandbox's egress refuses this host (Q114); the operator's live check records it"}
+  terms: {automated: not-read, note: "the site's terms of use, read at the operator's live check"}
   licence: unknown
   licence_basis: "Terms of India Code not read. The Indian Copyright Act 1957, s. 52(1)(q), sets conditions on reproducing an Act of a legislature; to be read, not assumed."
   note: "The host is already in the catalogue as India's national source (configs/legal_sources.yml); its State Acts section serves every state, so a state act needs no new host, only a catalogue row that declares its subdivision."
@@ -233,6 +235,7 @@ candidates:
   status: off-catalogue
   off_catalogue_reason: "Not the cantons' own publisher (R1007 (a)). Link and metadata only; each canton's own portal is the lead to read next."
   robots: {state: not-read, note: "the build sandbox's egress refuses this host (Q114); the operator's live check records it"}
+  terms: {automated: not-read, note: "the site's terms of use, read at the operator's live check"}
   licence: unknown
   licence_basis: "Terms of LexFind not read. Swiss official enactments are not protected by copyright (Federal Act on Copyright, Art. 5 para. 1 let. a); a portal's own database terms may still apply."
   note: "Run by the Institute of Federalism (University of Fribourg) as the index of cantonal law. A new host: needs a ruling before it enters the catalogue."
@@ -246,6 +249,7 @@ candidates:
   enacted_text_only: true
   status: lead
   robots: {state: not-read, note: "the build sandbox's egress refuses this host (Q114); the operator's live check records it"}
+  terms: {automated: not-read, note: "the site's terms of use, read at the operator's live check"}
   licence: unknown
   licence_basis: "Site terms not read. State statutes are government edicts and not copyrightable (Georgia v. Public.Resource.Org, Inc., 590 U.S. 255 (2020)); the app's us-public-domain token names federal edicts only, so it is not applied here."
   note: "No official source serves all fifty states; each legislature publishes its own code. A new host: needs a ruling."
@@ -260,6 +264,7 @@ candidates:
   status: lead
   api_key_required: true
   robots: {state: not-read, note: "the build sandbox's egress refuses this host (Q114); the operator's live check records it"}
+  terms: {automated: not-read, note: "the site's terms of use, read at the operator's live check"}
   licence: unknown
   licence_basis: "Site terms not read. State statutes are government edicts and not copyrightable (Georgia v. Public.Resource.Org, Inc., 590 U.S. 255 (2020))."
   note: "Its API asks for a key; a keyed source needs the keys ruling before any adapter. A new host: needs a ruling."
@@ -273,6 +278,7 @@ candidates:
   enacted_text_only: true
   status: lead
   robots: {state: not-read, note: "the build sandbox's egress refuses this host (Q114); the operator's live check records it"}
+  terms: {automated: not-read, note: "the site's terms of use, read at the operator's live check"}
   licence: unknown
   licence_basis: "Portal terms not read. Statutes are official works without copyright (German Copyright Act, § 5 para. 1); a database right (§ 87a ff.) may still cover the portal."
   note: "Each Land publishes its own law; there is no federal portal for Land law. A new host: needs a ruling."
@@ -286,6 +292,7 @@ candidates:
   enacted_text_only: true
   status: lead
   robots: {state: not-read, note: "the build sandbox's egress refuses this host (Q114); the operator's live check records it"}
+  terms: {automated: not-read, note: "the site's terms of use, read at the operator's live check"}
   licence: unknown
   licence_basis: "Portal terms not read. Statutes are official works without copyright (German Copyright Act, § 5 para. 1); a database right (§ 87a ff.) may still cover the portal."
   note: "A new host: needs a ruling."
@@ -299,6 +306,7 @@ candidates:
   enacted_text_only: true
   status: lead
   robots: {state: not-read, note: "the build sandbox's egress refuses this host (Q114); the operator's live check records it"}
+  terms: {automated: not-read, note: "the site's terms of use, read at the operator's live check"}
   licence: unknown
   licence_basis: "The King's Printer for British Columbia publishes its own reuse terms; not read here."
   note: "Publishes its statutes as XML; a new format is an adapter, and adapters follow Q925 = a's order (e-Gov is next), so this one is not built at 0.7. A new host: needs a ruling."
@@ -312,6 +320,7 @@ candidates:
   enacted_text_only: true
   status: lead
   robots: {state: not-read, note: "the build sandbox's egress refuses this host (Q114); the operator's live check records it"}
+  terms: {automated: not-read, note: "the site's terms of use, read at the operator's live check"}
   licence: unknown
   licence_basis: "Québec's official publisher states its own reuse terms; not read here."
   note: "A new host: needs a ruling."

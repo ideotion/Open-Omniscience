@@ -38,7 +38,7 @@ from typing import Any
 
 import yaml
 
-from src.shared_text import said
+from src.shared_text import frame, said, said_frames
 
 _LOG = logging.getLogger(__name__)
 
@@ -75,6 +75,10 @@ _METHOD = (
     "catalogue source names the subdivision), unverified (only an unverified catalogue row or a candidate lead "
     "names it), no-eligible-source (nothing eligible names it; a candidate kept off the catalogue by R1007 does not"
     " count). Other first-level units of the same countries are reported apart, outside the family counts."
+)
+_METHOD_PLACING = (
+    "A withdrawn ISO code is counted on its current code, and a tracked document whose subdivision is not on the "
+    "roster is listed in tracked_subdivisions_not_listed."
 )
 _CAVEAT = (
     "A state is where the catalogue and this install stand, not a statement about a legal system: no-eligible-"
@@ -161,6 +165,10 @@ def roster_problems(data: Any) -> list[str]:
 PUBLISHER_STATES = ("yes", "no", "not-read")
 BASIS_KINDS = ("outside-copyright", "reproduction-permitted", "absent", "doubtful", "not-read")
 _BASIS_NEEDS_CITATION = ("outside-copyright", "reproduction-permitted")
+TERMS_STATES = ("allowed", "forbidden", "not-read")
+TERMS_FORBIDDEN = "forbidden"
+#: The robots state an operator records when robots.txt disallows the paths a source needs (never worked around).
+ROBOTS_FORBIDDEN = "disallowed"
 STATUS_LEAD = "lead"
 STATUS_OFF = "off-catalogue"
 
@@ -176,23 +184,39 @@ def _r1007_problems(cand: Mapping, dom: object) -> list[str]:
     official = pub.get("official") if isinstance(pub, dict) else None
     if official not in PUBLISHER_STATES:
         problems.append(f"candidate {dom!r}: publisher.official must be one of {', '.join(PUBLISHER_STATES)} (R1007 (a))")
+    robots = cand.get("robots")
+    robots_state = robots.get("state") if isinstance(robots, dict) else None
+    terms = cand.get("terms")
+    automated = terms.get("automated") if isinstance(terms, dict) else None
+    if automated not in TERMS_STATES:
+        problems.append(f"candidate {dom!r}: terms.automated must be one of {', '.join(TERMS_STATES)} (R1007 (b))")
     basis = cand.get("copyright_basis")
     kind = basis.get("kind") if isinstance(basis, dict) else None
     if kind not in BASIS_KINDS:
         problems.append(f"candidate {dom!r}: copyright_basis.kind must be one of {', '.join(BASIS_KINDS)} (R1007 (c))")
     elif kind in _BASIS_NEEDS_CITATION and not (isinstance(basis, dict) and str(basis.get("citation") or "").strip()):
         problems.append(f"candidate {dom!r}: a {kind} basis needs its citation (R1007 (c))")
-    if cand.get("enacted_text_only") is not True:
+    enacted = cand.get("enacted_text_only")
+    if not isinstance(enacted, bool):
         # (d): annotations, headnotes, consolidation notes and translations can carry their own rights
-        problems.append(f"candidate {dom!r}: enacted_text_only must be true (R1007 (d))")
+        problems.append(f"candidate {dom!r}: enacted_text_only must be true or false (R1007 (d))")
+    # Any one condition failing keeps the source off: (a) not the publisher, (b) robots or terms forbid automated
+    # retrieval (terms that forbid bulk retrieval win over (c)), (c) no sound basis, (d) no enacted text alone.
+    refused = (
+        official == "no"
+        or robots_state == ROBOTS_FORBIDDEN
+        or automated == TERMS_FORBIDDEN
+        or kind in ("absent", "doubtful")
+        or enacted is False
+    )
     status = cand.get("status")
-    refused = official == "no" or kind in ("absent", "doubtful")
     if status == STATUS_LEAD and refused:
-        problems.append(f"candidate {dom!r}: not the official publisher or no sound basis, so status must be "
-                        f"{STATUS_OFF!r} with a reason (R1007)")
+        problems.append(f"candidate {dom!r}: it fails one of R1007's conditions, so status must be {STATUS_OFF!r} "
+                        "with a reason")
     elif status == STATUS_OFF:
         if not refused:
-            problems.append(f"candidate {dom!r}: {STATUS_OFF!r} needs publisher 'no' or a basis absent or doubtful")
+            problems.append(f"candidate {dom!r}: {STATUS_OFF!r} needs a failed R1007 condition (publisher 'no', robots "
+                            "or terms forbidden, a basis absent or doubtful, or enacted_text_only false)")
         if not str(cand.get("off_catalogue_reason") or "").strip():
             problems.append(f"candidate {dom!r}: {STATUS_OFF!r} needs off_catalogue_reason (R1007)")
     elif status != STATUS_LEAD:
@@ -320,7 +344,7 @@ def subnational_report(
     be read, ``reason`` says why), ``roster`` the parsed subnational file (default: :func:`load_roster`;
     ``roster_error`` when the caller found it unreadable). Counts and lists only.
     """
-    out: dict[str, Any] = {"ruling": RULING, **said("method", _METHOD), **said("caveat", _CAVEAT)}
+    out: dict[str, Any] = {"ruling": RULING, **said_frames("method", frame(_METHOD), frame(_METHOD_PLACING)), **said("caveat", _CAVEAT)}
     if roster is None and roster_error is None:
         try:
             roster = load_roster()
@@ -404,8 +428,9 @@ def subnational_report(
         "families": families,
         "by_state": {st: (None if catalog is None and st != STATE_UNCHECKED else len(v)) for st, v in totals.items()},
         "candidates": [
-            {k: cand.get(k) for k in ("domain", "family", "serves", "status", "catalogued_host", "robots", "licence",
-                                      "publisher", "copyright_basis", "off_catalogue_reason")}
+            {k: cand.get(k) for k in ("domain", "family", "serves", "status", "catalogued_host", "robots", "terms",
+                                      "licence", "publisher", "copyright_basis", "enacted_text_only",
+                                      "off_catalogue_reason")}
             for cand in roster.get("candidates") or []
         ],
         "tracked_subdivisions_not_listed": off_roster,

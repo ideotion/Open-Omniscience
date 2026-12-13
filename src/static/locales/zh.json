@@ -339,6 +339,7 @@
   "A watch is a saved search the app keeps an eye on. When your corpus gains enough new articles matching it (your own threshold, within a recent window), it fires a watch Lead card on Home — local-only, no notifications, no network. A watch is a prompt to read, never a verdict or a score.": "监视是应用持续留意的已保存搜索。当你的语料库获得足够多的新匹配文章时(按你自己设定的阈值，在最近的时间窗口内)，它会在首页弹出一张「watch」线索卡片 — 仅限本地、无通知、无网络。监视是阅读的提示，绝非定论或评分。",
   "A weather signal is deduced from several articles that name a climate event, a place and a time window. It is not a confirmed event, and no anomaly has been checked against a baseline.": "天气信号是从多篇提到同一气候事件、地点和时间段的文章中推断出来的。它不是已确认的事件，也没有对照基准检验过任何异常。",
   "A window is at most 366 days.": "一个时间窗最多 366 天。",
+  "A withdrawn ISO code is counted on its current code, and a tracked document whose subdivision is not on the roster is listed in tracked_subdivisions_not_listed.": "已撤销的 ISO 代码按其现行代码计数；行政区不在名册中的已跟踪文档列于 tracked_subdivisions_not_listed。",
   "A word followed by * finds every word starting with it: climat* finds climate and climatic. At least two letters before the *.": "在词后加 * 可找到以该词开头的所有词：climat* 可找到 climate 和 climatic。* 前至少需要两个字母。",
   "A word that rises in one outlet is usually that outlet's own wording; it becomes a rising lead once it spreads.": "只在一家媒体上升的词通常是该媒体自己的措辞;它扩散开来后才成为上升线索。",
   "A world map of how many ARTICLES you have collected per country (by each source's catalogued country). Measured from the data; refreshes live.": "一张世界地图，显示你在每个国家收集了多少篇文章（按每个来源在目录中的国家）。根据数据测量；实时刷新。",
