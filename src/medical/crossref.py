@@ -256,7 +256,7 @@ def run_check(
             status, body = _ask(http, doi)
             if status in _THROTTLED:
                 # Crossref asked us to slow down (or is overloaded): stop, named; this DOI and the rest are not charged.
-                failed = {"error": "rate_limited", "reason": f"Crossref answered HTTP {status}; the run stopped and the rest were not asked"}
+                failed = {"error": "rate_limited", "status": status}  # the page says it in a keyed sentence per error (row 206)
                 break
             outcome, notices = read_answer(status, body, doi)
             if outcome == "failed":
@@ -269,7 +269,7 @@ def run_check(
             break
         except TransportUnavailable:
             # Protected mode with no usable proxy: nothing was sent, and nothing would be for the next DOI either.
-            failed = {"error": "protected_mode_no_proxy", "reason": "protected mode is on and no proxy is usable; nothing was sent"}
+            failed = {"error": "protected_mode_no_proxy"}
             break
         except Exception as exc:  # noqa: BLE001 - recorded on the DOI's row by class, and the run goes on
             if kill_switch_active():
@@ -284,7 +284,7 @@ def run_check(
         counted = "not_found_kept" if kept and outcome == "not_in_crossref" else outcome
         by_outcome[counted] = by_outcome.get(counted, 0) + 1
         if in_a_row >= MAX_FAILURES_IN_A_ROW:
-            failed = {"error": "unreachable", "reason": f"{in_a_row} requests in a row failed; the run stopped and the rest were not asked"}
+            failed = {"error": "unreachable", "in_a_row": in_a_row}
             break
     return {
         "asked": asked,
