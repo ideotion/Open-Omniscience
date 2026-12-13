@@ -153,6 +153,10 @@ _TARGET_WRITES = 12  # the reader's window closes once the writer has committed
 # failure message names raising _TARGET_WRITES as the remedy for a window too
 # short to observe a checkpoint attempt in. Cost is under a second either way,
 # nowhere near _WINDOW_CAP_S.
+_HANDSHAKE_CAP_S = 2.0  # the longest one release waits for a checkpoint
+# attempt to start and finish after it (see the release handshake in the test).
+# Far above an attempt's 50 ms busy timeout; reaching it means the checkpointer
+# thread is starved, which the sample-floor assertion below then reports.
 _WINDOW_CAP_S = 30.0  # safety cap so a hung/failing writer can never hang the
 # suite. Exceeding it fails LOUDLY below rather than silently measuring less.
 _SEED_ROWS = 200  # empirically: enough that the fetchmany() scan below never
@@ -228,9 +232,36 @@ def test_run_all_starves_every_checkpoint_for_its_whole_duration(tmp_path, monke
     releases: list[float] = []
     _real_release = registry._release_transaction
 
+    # THE RELEASE HANDSHAKE (docket row 1011, 2026-12-10). A release opens a
+    # window that lasts only until the producer's next fetchmany() re-opens the
+    # cursor -- a few milliseconds. Whether a checkpoint attempt happened to
+    # land inside one was left to thread scheduling: on a loaded Windows shard
+    # (timer granularity ~15.6 ms against this file's 0.02 s sleeps) every
+    # attempt missed every window twice running -- 6/6 and then 16/16 busy on
+    # FIXED code (run 48552274082) -- while the same file passed alone and in
+    # main's own full shard. So each release now waits, bounded by
+    # _HANDSHAKE_CAP_S, until a checkpoint attempt that STARTED after it has
+    # finished, with the writer paused meanwhile so the attempt meets neither
+    # a reader nor a writer. This cannot make unpatched code pass: with the
+    # in-scan release gone there is no release inside the producer's window to
+    # wait on (the between-producer one comes after window_close_mono), so
+    # every in-window attempt still meets the pinned snapshot.
+    handshake = threading.Event()
+
     def _counting_release(session):
-        releases.append(time.monotonic())
-        return _real_release(session)
+        out = _real_release(session)
+        released_at = time.monotonic()
+        releases.append(released_at)
+        handshake.set()
+        try:
+            deadline = released_at + _HANDSHAKE_CAP_S
+            while time.monotonic() < deadline:
+                if any(rec["_start"] >= released_at for rec in list(ckpt_results)):
+                    break
+                time.sleep(0.002)
+        finally:
+            handshake.clear()
+        return out
 
     monkeypatch.setattr(registry, "_release_transaction", _counting_release)
 
@@ -323,6 +354,12 @@ def test_run_all_starves_every_checkpoint_for_its_whole_duration(tmp_path, monke
     def _writer():
         nonlocal writes_committed
         while not stop_writer.is_set():
+            if handshake.is_set():
+                # A release is waiting for a checkpoint attempt: stay out of
+                # its way (see the release handshake above). WAL volume is
+                # unchanged -- the producer's window is gated on writes.
+                time.sleep(0.002)
+                continue
             try:
                 with eng.connect() as c:
                     c.exec_driver_sql(f"INSERT INTO t VALUES (randomblob({_WRITER_BLOB_BYTES}))")
@@ -344,9 +381,10 @@ def test_run_all_starves_every_checkpoint_for_its_whole_duration(tmp_path, monke
 
     def _checkpointer():
         while not stop_checkpointer.is_set():
+            started = time.monotonic()
             rec = checkpoint_wal(engine=eng, force=True, busy_timeout_ms=50)
             if rec is not None:
-                ckpt_results.append({**rec, "_mono": time.monotonic()})
+                ckpt_results.append({**rec, "_start": started, "_mono": time.monotonic()})
             # 0.02s, not 0.05s: on a FAST runner the write-gated window can be
             # ~0.1s, which at 0.05s left only 2 attempts. This raises the
             # sample count without coupling WAL VOLUME to wall clock (that
