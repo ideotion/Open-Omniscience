@@ -153,6 +153,9 @@ class OsmCountry(LaneBase):
     finished_at: Mapped[datetime | None] = mapped_column(LaneUTCDateTime(), nullable=True)
     #: Wall-clock seconds of the whole cut, the row's measurement (S05-04 S4).
     ingest_seconds: Mapped[float | None] = mapped_column(Float, nullable=True)
+    #: The kind of machine the cut ran on (S07-02 S1), ``{"os", "arch", "cpus"}`` as JSON, so a cut's seconds stay tied to the machine
+    #: that measured them after a backup moves the lane elsewhere. Kinds only, never a host or user name. NULL = cut by an older build.
+    machine_json: Mapped[str | None] = mapped_column(Text, nullable=True)
     #: ``{"poi": n, "road": n, ...}`` plus the passes' own counts. JSON.
     counts_json: Mapped[str | None] = mapped_column(Text, nullable=True)
     #: The blob measured both ways (Q810's note): ``{"q810": bytes, "extended": bytes, "objects": n}``.
