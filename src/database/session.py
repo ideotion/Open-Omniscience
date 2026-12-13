@@ -33,6 +33,7 @@ import logging
 import math
 import os
 import threading
+import weakref
 from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import Any
@@ -1127,6 +1128,28 @@ _LEFT_BEHIND_LOCK = threading.Lock()
 #: ``Engine.dispose()`` swaps in a new pool, so a connection checked out at that moment belongs to the old one: it stays open when it is
 #: given back (it lands idle in a pool nothing disposes) and no later count sees it.
 _LEFT_BEHIND: int | None = 0
+#: Row 1009 (found by row 776): the pools earlier :func:`dispose_engine` calls replaced, held weakly (a pool nothing else holds is freed as before). A
+#: connection checked out at a disposal is given back to the pool it came from, where it stays idle and OPEN: no later disposal
+#: reached it, so on Windows its handle on the library's ``-wal`` refused the next restore's swap until the 300 s wait ran out (the
+#: nightly of 2026-12-09: six restore tests after a test that had left one there). Each disposal now also closes what such a pool
+#: holds idle; a connection still checked out is never touched, and is closed by the first disposal after it is given back.
+_REPLACED_POOLS: weakref.WeakSet[Any] = weakref.WeakSet()
+_REPLACED_LOCK = threading.Lock()
+#: Held across reading the pool and replacing it, so a pool another disposal swaps in between is never missed. Re-entrant: a close
+#: inside the disposal can run a callback that disposes again (row 390's pins, the dispose hooks).
+_REPLACED_DISPOSE_LOCK = threading.RLock()
+
+
+def _close_idle_in_replaced_pools() -> None:
+    """Close the idle connections of every pool an earlier disposal replaced (row 1009). Through the pool's own ``dispose``, so every
+    close goes where an ordinary disposal's goes (``drive_pin``'s patched close included, R812). Never raises."""
+    with _REPLACED_LOCK:
+        pools = list(_REPLACED_POOLS)
+    for pool in pools:
+        try:
+            pool.dispose()
+        except Exception as exc:  # noqa: BLE001 - a courtesy to the next file step, never a reason for a disposal to fail
+            log_failure(_LOG, "closing the idle connections of a replaced pool failed", exc, level=logging.DEBUG)
 
 
 def _forget_keyed_reads() -> None:
@@ -1182,7 +1205,12 @@ def dispose_engine() -> dict[str, Any]:
     _close_segments()  # R826 stage 2: a lock, an erase or a restore never leaves a segment open under the old key
     global _LEFT_BEHIND
     seen = pool_checkouts()
-    engine.dispose()
+    with _REPLACED_DISPOSE_LOCK:  # two disposals at once must each record the pool THEY replaced (the security reads of row 1009)
+        replaced = engine.pool
+        engine.dispose()
+        with _REPLACED_LOCK:
+            _REPLACED_POOLS.add(replaced)
+    _close_idle_in_replaced_pools()
     _forget_keyed_reads()  # R819 (1): after a disposal the store at the path may be another file (restore, repair, a swap)
     _forget_pmi_totals()  # row 543: a kept PMI denominator is never reused across a lock, an unlock, a restore or a repair
     n = seen.get("checked_out")

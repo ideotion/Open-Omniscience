@@ -41,16 +41,18 @@ maintainer ruling · 🛠 operational (maintainer runs it — networked machine 
 
 ---
 
-## 0. Where we are — the 0.5 “investigator’s desk” cycle
+## 0. Where we are — the 0.6 “elections and climate” cycle
 
 The `0.4` cycle closed with **`v0.4.0`, living sources** (tagged `v0.4.0`, 2026-09-28):
 versioned sources — Wikipedia, law, maps — became first-class Articles, collection lanes
 replaced the single scheduler mode, the import and export were rebuilt for a large
 multilingual corpus, and keyword search now works across languages. The **`0.5` cycle closed with
-`v0.5.0`, the investigator's desk** — its board is [`docs/product/RELEASE_0.5_GATE.md`](product/RELEASE_0.5_GATE.md),
-its open items are the named `0.5.1` list there; the scale work below (§1–§5) remains the standing backlog.
+`v0.5.0`, the investigator's desk** (tagged 2026-11-02) — its board is [`docs/product/RELEASE_0.5_GATE.md`](product/RELEASE_0.5_GATE.md).
+The **`0.6` cycle, elections and climate plus breadth, set the version to `0.6.0` on 2026-12-10** — its board is
+[`docs/product/RELEASE_0.6_GATE.md`](product/RELEASE_0.6_GATE.md), its open items are the named `0.6.1` list there (§1c),
+and the `0.7` gate is [`docs/product/RELEASE_0.7_GATE.md`](product/RELEASE_0.7_GATE.md); the scale work below (§1–§5) remains the standing backlog.
 
-- `pyproject` version is **`0.5.0`** (tagged `v0.5.0`; `v0.4.0` was tagged 2026-09-28); the default branch is **`main`** (permanent since
+- `pyproject` version is **`0.6.0`** (the `v0.6.0` tag is the maintainer's; `v0.5.0` was tagged 2026-11-02, `v0.4.0` 2026-09-28); the default branch is **`main`** (permanent since
   2026-07-15 — branch name and version are independent).
 - The **`v0.4.0` tag is DONE** (2026-09-28 — see `docs/CHANGES.md` 0.4.0 and the gate
   [`docs/product/RELEASE_0.4_GATE.md`](product/RELEASE_0.4_GATE.md)). The `v0.3.0` tag

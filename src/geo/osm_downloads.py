@@ -1081,10 +1081,13 @@ def _default_head(url: str):
 
 
 _manager: OsmDownloadManager | None = None
+_MANAGER_LOCK = threading.Lock()
 
 
 def get_manager() -> OsmDownloadManager:
     global _manager
-    if _manager is None:
-        _manager = OsmDownloadManager()
-    return _manager
+    # Row 783: the OSM update worker reads the downloads too, so two first callers can meet; one manager, never an orphaned second.
+    with _MANAGER_LOCK:
+        if _manager is None:
+            _manager = OsmDownloadManager()
+        return _manager

@@ -234,16 +234,16 @@ def _osm_jobs() -> list[dict]:
 
 
 #: "stopped" is an incomplete run that is not a failure: the next update continues from where it stopped.
-_OSM_UPDATE_OK = ("applied", "current", "stopped")
+_OSM_UPDATE_OK = ("applied", "current", "stopped", "rebaselined")
 
 
 def _osm_update_jobs() -> list[dict]:
     """The OSM daily-change-file updates (``src/osm/update_job.py``) as visible jobs, kind "osm-update". Aggregated live from the job
-    module, no shadow state. NO control row: one run is short and local to the lane's single writer, and "Stop" is the network kill switch
+    module, no shadow state. NO control row: one run is local to the lane's single writer (a re-baseline, row 783, is a whole cut and is long), and "Stop" is the network kill switch
     as for every fetch. Progress is files applied of files owed, nothing else (no rate, no ETA, no byte total: a change file's size is read
     when it is fetched)."""
     from src.catalog.countries import country_display_name
-    from src.osm.update_job import OUTCOME_SENTENCES
+    from src.osm.update_job import OUTCOME_SENTENCES, REBASELINING_SENTENCE
     from src.osm.update_job import jobs as update_jobs
 
     rows = []
@@ -263,8 +263,9 @@ def _osm_update_jobs() -> list[dict]:
                 else {"label": "Updating a country with the daily map files", "label_i18n": "Updating a country with the daily map files"}
             ),
             "state": state,
+            # Row 783: while the country is cut again from its downloaded extract, the files count no longer moves; the row says what runs.
             "progress": (
-                {"done": j["applied"], "total": j["owed"], "unit": "files"} if j.get("owed") else None
+                {"done": j["applied"], "total": j["owed"], "unit": "files"} if j.get("owed") and j.get("phase") != "rebaselining" else None
             ),
             "actions": [],
         }
@@ -275,6 +276,8 @@ def _osm_update_jobs() -> list[dict]:
             row.update(held_by=j["held_by"], resume_transport=resume_transport(), resume_token=display_token())
         if j["state"] == "done" and j.get("outcome") in OUTCOME_SENTENCES:
             row["detail"] = OUTCOME_SENTENCES[j["outcome"]]
+        elif j["state"] == "running" and j.get("phase") == "rebaselining":
+            row["detail"] = REBASELINING_SENTENCE
         rows.append(row)
     return rows
 

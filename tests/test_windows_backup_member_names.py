@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import sqlite3
 import zipfile
 from pathlib import Path
@@ -189,4 +190,6 @@ def test_a_log_member_named_like_a_drive_is_refused_not_appended():
     from src.backup.artifact import member_segment_is_safe
 
     assert not member_segment_is_safe("C:x")
-    assert member_segment_is_safe("app.log") and member_segment_is_safe("ab:c")
+    assert member_segment_is_safe("app.log")
+    # "ab:c" is a plain name elsewhere; on Windows it writes the stream "c" of file "ab" and is refused too (row 601)
+    assert member_segment_is_safe("ab:c") is (os.name != "nt")

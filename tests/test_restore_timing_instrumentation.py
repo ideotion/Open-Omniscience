@@ -536,7 +536,7 @@ def test_the_snapshot_is_registered_active_before_the_write_starts_not_after(cli
         if "pre-restore-" in str(dst):
             seen_paths.append(Path(dst))
             started.set()
-            release.wait(timeout=5)
+            release.wait(timeout=120)
         return real_snapshot_preserving(src, dst, *a, **kw)
 
     monkeypatch.setattr(connect_mod, "snapshot_preserving", _paused_snapshot_preserving)
@@ -549,7 +549,8 @@ def test_the_snapshot_is_registered_active_before_the_write_starts_not_after(cli
     t = threading.Thread(target=_run_commit)
     t.start()
     try:
-        assert started.wait(timeout=5), "the pre_restore_snapshot stage never started"
+        # The wait bounds a failure only: on a Windows runner staging, merging and verifying the backup took over 5 s (row 776)
+        assert started.wait(timeout=120), "the pre_restore_snapshot stage never started"
         assert seen_paths, "the patched snapshot_preserving was never reached"
 
         # THE property under test: registered as active BEFORE the real
@@ -568,7 +569,7 @@ def test_the_snapshot_is_registered_active_before_the_write_starts_not_after(cli
             assert seen_paths[0].name not in removed
     finally:
         release.set()
-        t.join(timeout=10)
+        t.join(timeout=120)  # the rest of the commit, which on a Windows runner can take longer than the 10 s this used to allow
     assert not t.is_alive()
     resp = result["resp"]
     assert resp.status_code == 200

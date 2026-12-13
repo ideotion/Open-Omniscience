@@ -159,6 +159,28 @@ def test_an_import_report_never_marks_a_key(tmp_path):
 def test_another_spelling_of_a_key_or_the_marker_is_never_placed(tmp_path, spelling):
     """Security reads of R801: on a filesystem that ignores case (macOS, Windows) or trailing dots (Windows), these
     ARE the evidence key or its marker; placed by name they skipped the marker."""
+    from src.backup.windows_names import name_unsafe_here
+
+    if name_unsafe_here(spelling):
+        # Windows (row 601): a trailing dot or space is not a name this system holds, so the extraction refuses the whole backup
+        # before any member is staged (artifact.py, "unsafe member path"); nothing reaches the key placement to be listed there.
+        # (This test's own staging file was written under the trimmed name: Windows drops the dot or space.)
+        import io
+        import zipfile
+
+        from src.backup.artifact import ArtifactError, _safe_extract
+
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as zf:
+            zf.writestr(spelling, _pem(Ed25519PrivateKey.generate()))
+        (tmp_path / "extract").mkdir()
+        with pytest.raises(ArtifactError, match="unsafe member path"):
+            _safe_extract(zipfile.ZipFile(io.BytesIO(buf.getvalue())), tmp_path / "extract")
+        out = _restore(tmp_path, {spelling: _pem(Ed25519PrivateKey.generate())})
+        assert out["restored"] == [] and out["kept_local"] == []
+        keys = tmp_path / "live" / "keys"
+        assert not keys.exists() or list(keys.iterdir()) == []
+        return
     out = _restore(tmp_path, {spelling: _pem(Ed25519PrivateKey.generate())})
     assert out["restored"] == [] and out["not_placed"][0]["name"] == spelling
     assert list((tmp_path / "live" / "keys").iterdir()) == []  # no key, and the up-front marker taken back

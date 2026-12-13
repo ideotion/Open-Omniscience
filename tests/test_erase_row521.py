@@ -333,6 +333,14 @@ def test_a_data_folder_left_inside_the_app_folder_keeps_the_app_folder(tmp_path)
     text = _watch(tmp_path, {"wipe_data_dir": str(data), "app_folder": str(app), "base_idents": {str(data): _other_ident(data)},
                              "keep_dirs": [["data", str(data), *_ident(data)]]})
     assert (data / "a.bin").read_bytes() == b"A" * 100, text
+    from src.safety.uninstall import _folder_handles
+
+    if not _folder_handles():
+        # no folder handles (Windows): the rest of the app folder cannot be removed around the data folder, so the whole app
+        # folder is kept (row 524, R867 (c)) and the log says so
+        assert (app / "README.md").exists(), text
+        assert "app folder KEPT" in text, text
+        return
     assert not (app / "README.md").exists(), text
     assert "kept the data folder" in text, text
 
@@ -449,7 +457,14 @@ def test_a_tree_too_deep_to_walk_is_left_counted_and_the_log_still_written(tmp_p
     code, text = _watch_any(tmp_path, {"wipe_data_dir": str(data), "base_idents": {str(data): _ident(data)}}, _LOW_LIMIT)
     assert "uninstall watcher done" in text or "stopped on an error" in text, (code, text)
     assert "uninstall watcher done" in text, text   # the walk's own depth stop is caught: the steps after it still run
-    assert "could not be removed" in text and "MAY BE INCOMPLETE" in text, text
+    from src.safety.uninstall import _folder_handles
+
+    if _folder_handles():
+        # the walk by folder handle recurses, so the low limit stops it; the wipe by path (Windows) walks without recursing and
+        # reaches the deep file, which the check below then finds overwritten or gone
+        assert "could not be removed" in text and "MAY BE INCOMPLETE" in text, text
+    else:
+        assert "went by path" in text and "wiped data <data> (2/2 files" in text, text
     deep = data.joinpath(*(["d"] * 260), "deep.bin")
     assert not deep.exists() or deep.read_bytes() != b"D" * 100, text   # reached and overwritten, or gone: never left as it was
 

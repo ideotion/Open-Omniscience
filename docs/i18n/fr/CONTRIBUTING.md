@@ -182,7 +182,7 @@ Le logiciel est jeune et encore en cours de validation, il reste donc **sous `1.
 
 ```
 0.0.x  pre-alpha    the first, un-public pre-alpha iterations (0.0.4 .. 0.0.9).
-0.x    alpha        ← we are here (0.5.0). Public, working, honestly-labelled — open
+0.x    alpha        ← we are here (0.6.0). Public, working, honestly-labelled — open
                      to feedback, but not yet consolidated (each cycle is still an
                      "honest about every limit, not finished" release, per the README
                      header — see it for the current cycle's exact status).
@@ -211,7 +211,7 @@ zéros de tête étant omis par souci de brièveté :
 | `0.09` | `0.0.9` |
 | `0.1`  | `0.1.0` |  (la branche du cycle `0.09` a été renommée `0.09 → 0.1` au passage en alpha)
 | `0.2`  | `0.2.0` |  (la branche du cycle `0.1` a été renommée `0.1 → 0.2` au passage en 0.2)
-| `main` | `0.2.0` → `0.3.0` → `0.4.0` → `0.5.0` |  (la branche du cycle `0.2` a été renommée `0.2 → main` le 2026-07-15 — la branche par défaut est désormais définitivement `main`, et le nom de branche et la version sont indépendants ; `v0.2.0` a été étiquetée après la validation à l'échelle sur un corpus réel, `v0.3.0` a clos le cycle mesuré-et-vérifié, `v0.4.0` a clos le cycle des sources vivantes, et `main` indique désormais `0.5.0`, la version du bureau de l'enquêteur, étiquetée `v0.5.0`)
+| `main` | `0.2.0` → `0.3.0` → `0.4.0` → `0.5.0` → `0.6.0` |  (la branche du cycle `0.2` a été renommée `0.2 → main` le 2026-07-15 — la branche par défaut est désormais définitivement `main`, et le nom de branche et la version sont indépendants ; `v0.2.0` a été étiquetée après la validation à l'échelle sur un corpus réel, `v0.3.0` a clos le cycle mesuré-et-vérifié, `v0.4.0` a clos le cycle des sources vivantes, `v0.5.0` a clos le cycle du bureau de l'enquêteur, et `main` indique désormais `0.6.0`, la version « élections et climat », dont le mainteneur pose l'étiquette `v0.6.0`)
 
 Ainsi, « la couche d'intelligence `0.06` » signifie « le travail livré dans `0.0.6` ». Quand vous
 lisez un raccourci de cycle comme `0.05` dans la documentation, lisez-le comme `0.0.5`. Les PR
@@ -220,12 +220,12 @@ numérotés ci-dessus.
 
 **Depuis la première alpha (`0.1.0`), la correspondance est cycle `0.N` ⇒ `v0.N.0`** — le cycle
 `0.2` s'est clos avec `v0.2.0`, le cycle `0.3` avec `v0.3.0`, le cycle `0.4` avec `v0.4.0`, le
-cycle `0.5` avec `v0.5.0` (la seule exception est le cycle consolidé `0.09`, qui a produit
+cycle `0.5` avec `v0.5.0`, et le cycle `0.6` se clôt avec `v0.6.0` (la seule exception est le cycle consolidé `0.09`, qui a produit
 `0.1.0`). Un cycle porte le nom de la version qui le clôt — les fichiers de jalon de publication le
 disent dans leurs propres termes (`RELEASE_0.4_GATE.md` est « l'inventaire vérifiable pour clore le
 cycle `0.4` ») — et un numéro de version peut être *fixé* en cours de cycle avant l'étiquette (par
 exemple, `0.4.0` a été fixé le 2026-09-28, pour que l'étiquette y soit déplacée ; `0.5.0` a été fixé
-dans la PR de bascule, et l'étiquette désigne son commit de fusion), ce qui explique que la date
+dans sa PR de bascule le 2026-10-26 et étiqueté sur un commit ultérieur le 2026-11-02, et `0.6.0` dans sa PR de bascule le 2026-12-10), ce qui explique que la date
 d'un titre du journal des modifications et la date de son étiquette puissent différer.
 
 ### Pourquoi c'est important (le lien avec les valeurs)
