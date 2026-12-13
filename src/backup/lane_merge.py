@@ -1847,7 +1847,9 @@ def _merge_medical(conn: Any, out: dict[str, Any]) -> None:
     * ``medical_wanted``: an id the user named on the other machine joins this one's list.
     * STAYS BEHIND (this machine's own): ``medical_files`` (which NLM files THIS machine read,
       so its fetch still reads every file against its own corpus) and ``medical_cited`` (a
-      snapshot of THIS corpus's citations, rebuilt by each fetch).
+      snapshot of THIS corpus's citations, rebuilt by each fetch), and ``medical_retraction_checks``
+      (what Crossref told THIS machine and when, row 1002: an answer is dated by the asking, and a
+      paper this machine never asked reads "not checked" here until it asks).
     """
     tables: dict[str, dict[str, int]] = out["tables"]
     if not _has(conn, "temp", "lm_med_papers"):
