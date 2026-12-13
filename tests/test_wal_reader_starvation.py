@@ -153,10 +153,12 @@ _TARGET_WRITES = 12  # the reader's window closes once the writer has committed
 # failure message names raising _TARGET_WRITES as the remedy for a window too
 # short to observe a checkpoint attempt in. Cost is under a second either way,
 # nowhere near _WINDOW_CAP_S.
-_HANDSHAKE_CAP_S = 2.0  # the longest one release waits for a checkpoint
-# attempt to start and finish after it (see the release handshake in the test).
-# Far above an attempt's 50 ms busy timeout; reaching it means the checkpointer
-# thread is starved, which the sample-floor assertion below then reports.
+_HANDSHAKE_CAP_S = 1.0  # the longest one release waits for a successful
+# checkpoint attempt started after it (see the release handshake in the test).
+# Far above an attempt's 50 ms busy timeout. Each in-scan release can spend up to
+# this long inside the producer's window, so a starved checkpointer (or a release
+# that no longer frees the read-mark) shows up as the window-cap assertion or as
+# assertion (b), never as a silent pass.
 _WINDOW_CAP_S = 30.0  # safety cap so a hung/failing writer can never hang the
 # suite. Exceeding it fails LOUDLY below rather than silently measuring less.
 _SEED_ROWS = 200  # empirically: enough that the fetchmany() scan below never
@@ -256,7 +258,13 @@ def test_run_all_starves_every_checkpoint_for_its_whole_duration(tmp_path, monke
         try:
             deadline = released_at + _HANDSHAKE_CAP_S
             while time.monotonic() < deadline:
-                if any(rec["_start"] >= released_at for rec in list(ckpt_results)):
+                # Wait for a SUCCESSFUL one: a writer that checked the event
+                # just before it was set can still commit during the first
+                # attempt. Unpatched code never gets one and runs to the cap.
+                if any(
+                    rec["_start"] >= released_at and rec["busy"] == 0
+                    for rec in list(ckpt_results)
+                ):
                     break
                 time.sleep(0.002)
         finally:
@@ -524,7 +532,10 @@ def test_run_all_starves_every_checkpoint_for_its_whole_duration(tmp_path, monke
     # that fails somewhere else one run in three.
     #
     # MEASURED on this box, 3 runs per condition, deterministic every time --
-    # in-scan releases (total releases in brackets):
+    # in-scan releases (total releases in brackets). These figures PREDATE the
+    # release handshake (row 1011): each handshake now outlasts the 0.05 s
+    # interval, so nearly every fetchmany() releases on fixed code and the
+    # passing count is higher; the two failing rows are unchanged:
     #
     #     compressed, as shipped:                6  (8)   -> passes
     #     compression dropped (monkeypatch gone): 1  (3)   -> fires
