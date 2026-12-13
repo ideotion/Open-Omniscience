@@ -203,6 +203,7 @@ lane law_provisions: id, revision_lane_key, document_lane_key, address, ordinal,
 lane medical_cited: id, id_kind, value, seen_at
 lane medical_class_changes: id, pmid, version, from_class, to_class, source_file, recorded_at
 lane medical_files: id, name, size_bytes, sha256, started_at, finished_at, status, error, articles_read, deletions_read, books_skipped, skipped_json, kept, updated, withdrawn, older_skipped
+lane medical_retraction_checks: id, doi, outcome, checked_at, notices_json, last_failed_at, error
 lane medical_papers: id, pmid, version, citation_status, title, vernacular_title, abstract_json, abstract_copyright, journal, pub_date, pub_date_text, languages_json, publication_types_json, mesh_json, keywords_json, doi, pmcid, provenance_class, notice_kind, status_links_json, text_truncated, source_file, first_seen_at, last_seen_at, withdrawn_at, withdrawn_in_file
 lane medical_wanted: id, id_kind, value, added_at
 lane osm_admin1_splits: id, alpha3, status, basis_ingest, outline_vintage, outline_source, started_at, finished_at, seconds, regions_json, outside, no_point, error

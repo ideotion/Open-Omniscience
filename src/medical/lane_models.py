@@ -20,7 +20,7 @@ BACKUPS (R746): a backup carries ``medical.db`` and the import merges it additiv
 hold keeps this machine's row, the ids the user named join this list, and ``medical_files`` and
 ``medical_cited`` (this machine's own reads) stay behind.
 
-FOUR TABLES.
+FIVE TABLES.
 
 * ``medical_papers`` -- one row per (PMID, version) kept: the parser's fields, the provenance
   class read from the record, the status links, and which file last stated it. A withdrawal
@@ -33,6 +33,8 @@ FOUR TABLES.
 * ``medical_files`` -- one row per update or baseline file processed: its name, size, hash, the
   parser's tally, what was kept, and whether the pass finished. A file whose pass did not finish
   says so, and nothing reads it as complete.
+* ``medical_retraction_checks`` -- what Crossref listed for a kept paper's DOI, and when (row 1002,
+  R1004). A paper with no row was never checked, which is never read as "not retracted".
 
 NO SCORES, NO ADVICE. No column holds a quality, trust or relevance number, and nothing here
 interprets a paper. ``journal`` is "a record PubMed indexes as a journal publication": peer review
@@ -185,6 +187,33 @@ class MedicalFile(LaneBase):
     __table_args__ = (Index("ix_medical_file_name", "name"),)
 
 
+class MedicalRetractionCheck(LaneBase):
+    """What Crossref listed for one kept paper's DOI, the last time this install asked (row 1002, R1004; ``src/medical/crossref.py``).
+
+    One row per DOI, replaced by each newer ANSWER; a request that failed only stamps ``last_failed_at`` and ``error``, so it never
+    erases what an earlier answer said. A DOI with no row was never asked, and reads "not checked" -- never "not retracted".
+    Crossref's word never overwrites the PubMed class on ``medical_papers``: the two are shown side by side.
+    """
+
+    __tablename__ = "medical_retraction_checks"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    #: Normalised by ``src.medical.store.normalise_id``.
+    doi: Mapped[str] = mapped_column(String(300), nullable=False)
+    #: ``retracted`` | ``notice`` | ``none_listed`` | ``not_in_crossref`` | ``failed`` (``src.medical.crossref.OUTCOMES``);
+    #: ``failed`` only while no answer was ever read for this DOI.
+    outcome: Mapped[str] = mapped_column(String(16), nullable=False)
+    #: When the answer behind ``outcome`` was read. NULL while the only attempts failed.
+    checked_at: Mapped[datetime | None] = mapped_column(LaneUTCDateTime)
+    #: JSON list of ``{type, source, date, record_id, notice_doi}`` as Crossref listed them.
+    notices_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]")
+    last_failed_at: Mapped[datetime | None] = mapped_column(LaneUTCDateTime)
+    #: The failure's class or HTTP status, never a URL or a server's words.
+    error: Mapped[str | None] = mapped_column(String(64))
+
+    __table_args__ = (UniqueConstraint("doi", name="uq_medical_retraction_check_doi"),)
+
+
 #: ``medical.db`` ONLY, exactly as ``LAW_LANE_MODELS`` go to ``law.db`` only.
 MEDICAL_LANE_MODELS: tuple[type[LaneBase], ...] = (
     MedicalPaper,
@@ -192,4 +221,5 @@ MEDICAL_LANE_MODELS: tuple[type[LaneBase], ...] = (
     MedicalWanted,
     MedicalCited,
     MedicalFile,
+    MedicalRetractionCheck,
 )
