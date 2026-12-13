@@ -25,7 +25,9 @@ PAGE_STRINGS = [
     "Applying change file {done} of {n}…",
     "Reading what the mirror holds…",
     "Fetches this country's daily change files from download.geofabrik.de, one at a time, and applies each to this country's places only. "
-    "Asks to go online first. The task manager shows the run.",
+    "Asks to go online first. The task manager shows the run."
+    " When the mirror no longer holds the files and the region's extract has been downloaded again, the country is cut again from that file, on this computer.",
+    "Cutting the country again from the downloaded extract…",
     "Update with the daily files",
     "Update an OpenStreetMap country with the daily change files",
     "The update could not start.",

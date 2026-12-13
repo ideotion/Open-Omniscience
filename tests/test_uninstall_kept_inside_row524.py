@@ -142,7 +142,12 @@ def test_the_plan_names_what_is_kept_inside_and_the_note_says_it(tmp_path, monke
     seen = {}
     r = u.request_uninstall(src_dir=app, confirm=True, remove_folder=True, _spawn=lambda p, pid: seen.update(p),
                             _arm_shutdown=lambda: None)
-    assert any(x.get("i18n") == KEY_DATA and x["vars"]["path"] == str(data) for x in r["note_parts"]), r["note_parts"]
+    if plan["app_folder_kept"]:
+        # no folder handles (Windows): the app folder is kept whole, and the note says that instead of "deleted around it"
+        assert any(x.get("i18n") == u.NOTE_APP_FOLDER_KEPT and x["vars"]["path"] == str(plan["app_folder"]) for x in r["note_parts"]), r["note_parts"]
+        assert not any(x.get("i18n") == KEY_DATA for x in r["note_parts"]), r["note_parts"]
+    else:
+        assert any(x.get("i18n") == KEY_DATA and x["vars"]["path"] == str(data) for x in r["note_parts"]), r["note_parts"]
 
 
 def test_the_spawned_watcher_is_handed_the_folders_to_keep(tmp_path, monkeypatch, fake_watcher_spawn, watcher_popen):

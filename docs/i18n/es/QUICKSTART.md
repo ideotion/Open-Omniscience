@@ -2,8 +2,8 @@
 
 # Inicio rápido — ejecutar la aplicación
 
-Este es el **núcleo fiable** (la aplicación es una **alfa** honesta — `v0.5.0`, el
-ciclo `0.5` «mesa del investigador», etiquetado el 2026-11-02; la aplicación en ejecución indica su
+Este es el **núcleo fiable** (la aplicación es una **alfa** honesta — `0.6.0`, el
+ciclo `0.6` «elecciones y clima», versión fijada el 2026-12-10; la última etiqueta es `v0.5.0` (2026-11-02) hasta que el responsable etiquete `v0.6.0`; la aplicación en ejecución indica su
 versión exacta): añadir una fuente → recopilarla de forma ética → almacenarla con su procedencia →
 búsqueda booleana de texto completo → exportar. Local primero, solo en la interfaz de bucle local (loopback), sin cuentas.
 

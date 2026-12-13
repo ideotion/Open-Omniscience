@@ -171,7 +171,7 @@ Perangkat lunak ini masih muda dan masih dalam pembuktian, sehingga tetap berada
 
 ```
 0.0.x  pre-alpha    the first, un-public pre-alpha iterations (0.0.4 .. 0.0.9).
-0.x    alpha        ← we are here (0.5.0). Public, working, honestly-labelled — open
+0.x    alpha        ← we are here (0.6.0). Public, working, honestly-labelled — open
                      to feedback, but not yet consolidated (each cycle is still an
                      "honest about every limit, not finished" release, per the README
                      header — see it for the current cycle's exact status).
@@ -200,7 +200,7 @@ di depan dihilangkan agar ringkas:
 | `0.09` | `0.0.9` |
 | `0.1`  | `0.1.0` |  (branch siklus `0.09` diganti namanya `0.09 → 0.1` saat peralihan ke alfa)
 | `0.2`  | `0.2.0` |  (branch siklus `0.1` diganti namanya `0.1 → 0.2` saat peralihan ke 0.2)
-| `main` | `0.2.0` → `0.3.0` → `0.4.0` → `0.5.0` |  (branch siklus `0.2` diganti namanya `0.2 → main` pada 2026-07-15 — branch bawaan kini secara permanen adalah `main`, dan nama branch serta versi tidak saling bergantung; `v0.2.0` diberi tag setelah validasi skala dengan korpus nyata, `v0.3.0` menutup siklus terukur-dan-terverifikasi, `v0.4.0` menutup siklus sumber hidup, dan `main` kini berisi `0.5.0`, rilis meja penyelidik, dengan tag `v0.5.0`)
+| `main` | `0.2.0` → `0.3.0` → `0.4.0` → `0.5.0` → `0.6.0` |  (branch siklus `0.2` diganti namanya `0.2 → main` pada 2026-07-15 — branch bawaan kini secara permanen adalah `main`, dan nama branch serta versi tidak saling bergantung; `v0.2.0` diberi tag setelah validasi skala dengan korpus nyata, `v0.3.0` menutup siklus terukur-dan-terverifikasi, `v0.4.0` menutup siklus sumber hidup, `v0.5.0` menutup siklus meja penyelidik, dan `main` kini berisi `0.6.0`, rilis pemilu dan iklim, yang tag `v0.6.0`-nya dipasang oleh pengelola)
 
 Jadi "lapisan intelijen `0.06`" berarti "pekerjaan yang dirilis di `0.0.6`". Ketika Anda membaca
 singkatan siklus seperti `0.05` di dokumentasi, bacalah sebagai `0.0.5`. PR masuk ke `main`,
@@ -209,12 +209,12 @@ atas.
 
 **Sejak alfa pertama (`0.1.0`), pemetaannya adalah siklus `0.N` ⇒ `v0.N.0`** — siklus `0.2`
 ditutup dengan `v0.2.0`, siklus `0.3` dengan `v0.3.0`, siklus `0.4` dengan `v0.4.0`, siklus `0.5`
-dengan `v0.5.0` (satu-satunya pengecualian adalah siklus gabungan `0.09`, yang menghasilkan
+dengan `v0.5.0`, dan siklus `0.6` ditutup dengan `v0.6.0` (satu-satunya pengecualian adalah siklus gabungan `0.09`, yang menghasilkan
 `0.1.0`). Sebuah siklus dinamai menurut rilis yang menutupnya — file gerbang rilis
 menyatakannya dengan kata-kata mereka sendiri (`RELEASE_0.4_GATE.md` adalah "inventaris yang
 dapat diperiksa untuk menutup siklus `0.4`") — dan sebuah nomor versi dapat *ditetapkan* di
 tengah siklus sebelum tag (misalnya, `0.4.0` ditetapkan pada 2026-09-28 agar tag dapat dipindahkan
-ke sana; `0.5.0` ditetapkan pada PR peralihan versi, dan tag menunjuk commit merge-nya), itulah
+ke sana; `0.5.0` ditetapkan pada PR peralihan versinya pada 2026-10-26 dan diberi tag pada commit yang lebih baru pada 2026-11-02, dan `0.6.0` ditetapkan pada PR peralihan versinya pada 2026-12-10), itulah
 sebabnya tanggal pada judul changelog dan tanggal tag-nya dapat berbeda.
 
 ### Mengapa ini penting (kaitannya dengan nilai-nilai)

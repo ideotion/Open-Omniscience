@@ -3781,12 +3781,13 @@
       let status = "";
       if (j && j.state === "queued" && j.held_by) status = t("Held: the transport changed. Resume the queue in the task manager.");
       else if (j && j.state === "queued") status = t("Waiting for its turn.");
+      else if (j && j.state === "running" && j.phase === "rebaselining") status = t("Cutting the country again from the downloaded extract…");
       else if (j && j.state === "running") {
         status = j.owed
           ? osmCompTf("Applying change file {done} of {n}…", { done: fmtNum(Math.min((j.applied || 0) + 1, j.owed), 0), n: fmtNum(j.owed, 0) })
           : t("Reading what the mirror holds…");
       } else if (j && j.sentence) status = t(j.sentence);
-      const tip = t("Fetches this country's daily change files from download.geofabrik.de, one at a time, and applies each to this country's places only. Asks to go online first. The task manager shows the run.");
+      const tip = t("Fetches this country's daily change files from download.geofabrik.de, one at a time, and applies each to this country's places only. Asks to go online first. The task manager shows the run. When the mirror no longer holds the files and the region's extract has been downloaded again, the country is cut again from that file, on this computer.");
       const btn = `<button type="button" class="tiny secondary"${live ? " disabled" : ""} title="${esc(tip)}" data-on-click="osmUpdateCountry(${esc(JSON.stringify(c.country))})">${esc(t("Update with the daily files"))}</button>`;
       return `${esc(through)} ${esc(status)} ${btn}`;
     }

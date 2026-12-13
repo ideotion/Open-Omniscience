@@ -171,17 +171,62 @@ def _has_other_kw_record(conn, accepted: tuple[str, ...]) -> bool:
     return row is not None
 
 
+def _has_pending_import(conn) -> bool:
+    from sqlalchemy import text
+
+    try:
+        return conn.execute(text("SELECT 1 FROM merge_batches WHERE status = 'merged' LIMIT 1")).fetchone() is not None
+    except Exception:  # noqa: BLE001 - a store without the merge tables has no pending import
+        return False
+
+
+_EARLIER_SQL = (
+    "SELECT COALESCE(SUM(CASE WHEN st.engine IN :ids THEN 1 ELSE 0 END), 0),"
+    " COALESCE(SUM(CASE WHEN st.engine NOT IN :ids"
+    " AND st.engine NOT IN (SELECT engine FROM index_engines WHERE stage = 'kw') THEN 1 ELSE 0 END), 0)"
+    " FROM article_index_stamps st"
+)
+#: The same, leaving out the articles a pending import carried (the drain extracts them again by itself).
+_EARLIER_SQL_PENDING = (
+    "SELECT COALESCE(SUM(CASE WHEN st.engine IN :ids THEN 1 ELSE 0 END), 0),"
+    " COALESCE(SUM(CASE WHEN st.engine NOT IN :ids"
+    " AND st.engine NOT IN (SELECT engine FROM index_engines WHERE stage = 'kw') THEN 1 ELSE 0 END), 0)"
+    " FROM article_index_stamps st WHERE NOT EXISTS (SELECT 1 FROM merged_rows m JOIN merge_batches b ON b.id = m.batch_id"
+    " WHERE m.table_name = 'articles' AND m.row_id = st.article_id AND b.status = 'merged')"
+)
+
+
+def _earlier_analysis(conn, accepted: tuple[str, ...]) -> dict:
+    """Row 1003 (R1006): ``{"earlier_articles", "current_articles"}``. ``earlier_articles`` counts the articles whose keyword stamp names
+    an engine that is not current AND has no ``index_engines`` record: a build that kept no record of how it analysed. An install updated
+    from 0.5.0 is that case (0.5.0 stamped every article it analysed but wrote no record), so :func:`classify` can name no library while
+    those articles keep 0.5.0's analysis; nothing re-analyses them by itself (``store._unindexed_query`` drains only articles with NO
+    mentions). An engine WITH a record is :func:`classify`'s question and is left to it, so a difference that feeds nothing (spacy under
+    baseline, an interpreter change) is never called a mix here. Articles of a pending import are left out: the drain extracts them again
+    by itself. ``current_articles`` counts the current engine's stamps, so the mix is stated only when both exist. Exact: one pass over the
+    stamps table, inside the read's ten-minute cache."""
+    from sqlalchemy import bindparam, text
+
+    sql = _EARLIER_SQL_PENDING if _has_pending_import(conn) else _EARLIER_SQL
+    row = conn.execute(text(sql).bindparams(bindparam("ids", expanding=True)), {"ids": list(accepted)}).fetchone()
+    current, earlier = (int(row[0]), int(row[1])) if row is not None else (0, 0)
+    # ``current_engine`` (a hash, no path or text) lets the page remember a dismissal for THIS engine only: the next one shows again.
+    return {"earlier_articles": earlier, "current_articles": current, "current_engine": accepted[0] if accepted else None}
+
+
 def read_live_library_change(conn) -> dict:
-    """The live store's mix (ruling point 2). The cheap question first: no recorded keyword engine other than the current one means
-    no library change can be shown, and the stamps table is not read at all."""
+    """The live store's mix (ruling point 2), and (row 1003) the articles whose analysis came from a build that kept no record of it
+    (:func:`_earlier_analysis`). The library question stays cheap: no recorded keyword engine other than the current one means no
+    library change can be shown, and the stamps are not read per engine."""
     from sqlalchemy import text
 
     _current_components, accepted = _current()
+    earlier = _earlier_analysis(conn, accepted)
     if not _has_other_kw_record(conn, accepted):
-        return {"available": True, "changed": False, "articles": 0, "libraries": [], "feeds": []}
+        return {"available": True, "changed": False, "articles": 0, "libraries": [], "feeds": [], **earlier}
     rows = conn.execute(text("SELECT engine, COUNT(*) FROM article_index_stamps GROUP BY engine")).fetchall()
     out = library_change_for(conn, [(r[0] if isinstance(r[0], str) else None, int(r[1])) for r in rows])
-    return {"available": True, **out}
+    return {"available": True, **out, **earlier}
 
 
 #: One read per this many seconds at most: the stamps table is read whole (narrow rows, no article page), and the figure only moves
