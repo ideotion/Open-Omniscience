@@ -1976,7 +1976,10 @@
                         : tf("Copied: {copied} · already there: {skipped}.", {copied: n(r.copied), skipped: n(r.skipped)}))
                    // Row 1004 (R1009): the content check before removal keeps every original, said in plain words.
                    : (r.why === "content-differs-before-removal"
-                        ? t("Nothing was deleted: a copied model file no longer matched its original when both were read again just before deletion, so every original was kept. Copy the models again, then delete the originals.")
+                        ? (r.removed
+                           // more than one source folder: another folder's originals may already be gone (said, never hidden)
+                           ? tf("Originals deleted: {removed}. In one model folder, a copied file and its original no longer read as the same bytes just before deletion, or one could not be read, so every original in that folder was kept.", {removed: n(r.removed)})
+                           : t("Nothing was deleted: just before deletion, a copied model file and its original no longer read as the same bytes, or one could not be read, so every original was kept. The copy in the app folder may be damaged: remove that model from the app folder before copying it again."))
                         : (r.reason || t("Could not copy the models."))), r.ok ? "" : "err");
       } catch (e) {
         toast(_apiErrorMessage ? _apiErrorMessage(e) : String(e), "err");

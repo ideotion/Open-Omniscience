@@ -1216,17 +1216,17 @@ def test_a_rewrite_the_look_cannot_see_keeps_every_original(app_dir, monkeypatch
 
 def test_a_comparison_that_fails_keeps_every_original(app_dir, monkeypatch, content_check):
     src = _seed(app_dir / "old")
-    real = model_store._original_digest
+    real = model_store._digest_of_the_seen_file
     state = {"armed": False, "n": 0}
 
-    def _fails_on_the_third_read_of_the_check(path):
+    def _fails_on_the_third_read_of_the_check(path, seen):
         if state["armed"]:
             state["n"] += 1
             if state["n"] == 3:
                 raise PermissionError(13, "denied")
-        return real(path)
+        return real(path, seen)
 
-    monkeypatch.setattr(model_store, "_original_digest", _fails_on_the_third_read_of_the_check)
+    monkeypatch.setattr(model_store, "_digest_of_the_seen_file", _fails_on_the_third_read_of_the_check)
     _blind_look_then(monkeypatch, lambda: state.update(armed=True))
     out = model_store.migrate_ollama_store(src, app_dir / "new", delete_source=True)
     assert out["ok"] is False and out["removed"] == 0 and out["why"] == "content-differs-before-removal"
@@ -1243,14 +1243,45 @@ def test_with_the_content_check_a_true_copy_still_removes_every_original(app_dir
 def test_the_content_check_reads_the_bytes_now_and_logs_nothing(app_dir, monkeypatch, content_check, caplog):
     src = _seed(app_dir / "old")
     dst = app_dir / "new"
-    assert model_store.migrate_ollama_store(src, dst)["ok"] is True
     read: list[str] = []
-    real = model_store._original_digest
-    monkeypatch.setattr(model_store, "_original_digest", lambda p: (read.append(Path(p).name), real(p))[1])
+    real = model_store._digest_of_the_seen_file
+    monkeypatch.setattr(model_store, "_digest_of_the_seen_file", lambda p, seen: (read.append(str(p)), real(p, seen))[1])
     caplog.set_level("DEBUG")
     assert model_store.migrate_ollama_store(src, dst, delete_source=True)["removed"] == 3
-    assert sorted(set(read)) == sorted([A, B, MF])  # each original and its copy, read from their names
+    # each original and its copy, read from their own names, once each, in the reverse of the removal order
+    mf = _originals(src)[2]
+    want = [mf, dst / mf.relative_to(src), src / "blobs" / B, dst / "blobs" / B, src / "blobs" / A, dst / "blobs" / A]
+    assert sorted(read) == sorted(str(p) for p in want)
+    assert read[-2:] == [str(dst / "blobs" / A), str(src / "blobs" / A)]
     assert not any("sha256" in r.getMessage() or str(src) in r.getMessage() for r in caplog.records)
+
+
+@pytest.mark.parametrize("swap", ["copy", "original"])
+def test_a_name_swapped_for_another_file_during_the_check_is_not_read_as_the_confirmed_one(app_dir, monkeypatch, content_check,
+                                                                                            swap):
+    """A good file put at the name for the check, the confirmed one set aside: the handle is not the file that was matched."""
+    src = _seed(app_dir / "old")
+    dst = app_dir / "new"
+    target = (dst if swap == "copy" else src) / "blobs" / A
+
+    def _swap_in_a_twin() -> None:
+        twin = target.with_name("twin")
+        twin.write_bytes(target.read_bytes())
+        os.replace(twin, target)  # same bytes, another file
+
+    _blind_look_then(monkeypatch, _swap_in_a_twin)
+    out = model_store.migrate_ollama_store(src, dst, delete_source=True)
+    assert out["ok"] is False and out["removed"] == 0 and out["why"] == "content-differs-before-removal"
+    assert _all_there(src)
+
+
+def test_a_confirmed_original_gone_at_the_check_keeps_every_original(app_dir, monkeypatch, content_check):
+    src = _seed(app_dir / "old")
+    aside = app_dir / "aside"
+    _blind_look_then(monkeypatch, lambda: os.replace(src / "blobs" / B, aside))
+    out = model_store.migrate_ollama_store(src, app_dir / "new", delete_source=True)
+    assert out["ok"] is False and out["removed"] == 0 and out["why"] == "content-differs-before-removal"
+    assert (src / "blobs" / A).is_file() and _originals(src)[2].is_file() and aside.is_file()
 
 
 def test_the_check_is_on_where_the_change_time_is_the_creation_time():
@@ -1262,8 +1293,11 @@ def test_the_page_says_why_in_plain_words_in_every_language():
     root = Path(__file__).resolve().parent.parent
     js = (root / "src" / "static" / "app-ai-tools.js").read_text(encoding="utf-8")
     assert 'r.why === "content-differs-before-removal"' in js
-    words = re.search(r'r\.why === "content-differs-before-removal"\s*\?\s*t\("([^"]+)"\)', js).group(1)
-    assert "every original was kept" in words
+    words = re.search(r'r\.why === "content-differs-before-removal".*?:\s*t\("([^"]+)"\)\)', js, re.S).group(1)
+    many = re.search(r'tf\("(Originals deleted: \{removed\}[^"]+)"', js).group(1)
+    assert "every original was kept" in words and "Copy the models again" not in words
+    assert 'tf("Originals deleted: {removed}.' in js  # more than one folder: some originals may already be gone, said
     for lang in ("ar", "bn", "de", "en", "es", "fr", "hi", "id", "ja", "pt", "ru", "zh"):
         loc = json.loads((root / "src" / "static" / "locales" / f"{lang}.json").read_text(encoding="utf-8"))
         assert loc.get(words), lang
+        assert loc.get(many) and "{removed}" in loc[many], lang

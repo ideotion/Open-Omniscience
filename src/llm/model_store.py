@@ -574,16 +574,33 @@ MOVE_REFUSED_WHY: tuple[str, ...] = (
 #: Row 1004 (R1009). On Windows ``st_ctime`` is the creation time, so a placed copy rewritten in place and dated back keeps every
 #: value :func:`_still_the_copy` compares. There, immediately before the first removal, every copy and its original are read again
 #: in full and their bytes compared; any difference, unreadable file or error keeps ALL originals. On POSIX the change time
-#: already catches that rewrite, and the extra full read of a store of several GB is not paid.
+#: already catches that rewrite, and the extra full read of a store of several GB is not paid. (Python 3.12 deprecated
+#: st_ctime as the creation time on Windows; when it becomes the change time there, this gate can be revisited.)
 _CONTENT_CHECK_BEFORE_REMOVAL = os.name == "nt"
 
 
-def _contents_match(original: Path, placed: Path) -> bool:
-    """Whether ``placed`` holds exactly ``original``'s bytes, both read now from the names the removal uses (never from a
-    stored digest). A read that fails, for any reason, is a mismatch. Says nothing to the log: no digest, no path."""
+def _digest_of_the_seen_file(path: Path, seen: _Seen) -> _Tally | None:
+    """The bytes of ``path`` read now through one handle, and only when that handle is the file that was read and matched
+    (device, inode, size and modification time of the open file): a name swapped for another file during the check is not
+    read as if it were the one the removal will trust. None when it is not."""
+    tally = _Tally()
+    with open(path, "rb") as f:
+        st = os.fstat(f.fileno())
+        if (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns) != seen[:4]:
+            return None
+        while chunk := f.read(1 << 20):
+            tally.update(chunk)
+    return tally
+
+
+def _contents_match(original: Path, placed: Path, seen: _Seen, was: _Seen) -> bool:
+    """Whether ``placed`` holds exactly ``original``'s bytes, both read now from the names the removal uses, each through
+    a handle that is the file confirmed earlier (never from a stored digest). A read that fails, for any reason, is a
+    mismatch. Says nothing to the log: no digest, no path."""
     try:
-        copy, orig = _original_digest(placed), _original_digest(original)
-        return copy.size == orig.size and copy.hexdigest() == orig.hexdigest()
+        copy = _digest_of_the_seen_file(placed, seen)
+        orig = _digest_of_the_seen_file(original, was)
+        return copy is not None and orig is not None and copy.size == orig.size and copy.hexdigest() == orig.hexdigest()
     except Exception:  # noqa: BLE001 - R1009: a failed comparison counts as a mismatch
         return False
 
@@ -1172,14 +1189,16 @@ def migrate_ollama_store(
         if _CONTENT_CHECK_BEFORE_REMOVAL:
             # Row 1004 (R1009): the last step before the first removal, so that a difference keeps EVERY original. Each file the
             # removal will take is compared, by its bytes, with the copy it relies on; each is then looked at again (above, by
-            # device, inode, size and times) just before its own removal.
+            # device, inode, size and times) just before its own removal. Read in the reverse of the removal order, so the
+            # file removed first is the one compared last (the shortest gap a full pass allows). A confirmed original that is
+            # gone at this point was moved by something else (this run has removed nothing yet): refused, not skipped.
             compared: set[Path] = set()
-            for mf_src, blobs in plan:
-                for f in (*blobs, mf_src):
-                    if f in compared or f not in confirmed or not os.path.lexists(f):
+            for mf_src, blobs in reversed(plan):
+                for f in (mf_src, *reversed(blobs)):
+                    if f in compared or f not in confirmed:
                         continue
                     compared.add(f)
-                    if not _contents_match(f, confirmed[f][0]):
+                    if not os.path.lexists(f) or not _contents_match(f, *confirmed[f]):
                         out["not_verified"] += 1
                         out["why"] = "content-differs-before-removal"
                         out["ok"] = False
