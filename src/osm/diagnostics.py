@@ -437,6 +437,8 @@ def diagnostics_member(max_bytes: int = DEFAULT_MAX_BYTES) -> dict[str, Any]:
     0.2 KB unmeasured and 0.5 KB measured to the fixed part, 2026-11-19, which costs the sixth country a few more of its oldest runs.)
     Row 276's tag counts add about 170 bytes to each shown run and 223 to each country (measured 2026-11-21 with 4- to 7-digit counts):
     a run carries its counts, so the cut that drops the oldest run drops its counts with it, and the country's total stays.
+    S07-02 (#2675, row 1013): the cut records and the longer method bring the fixed part to 1,215 bytes on the fixture (measured
+    2026-12-13, street view not measured), and each cut record adds about 0.3 KB, about 0.35 KB with its machine.
     """
     try:
         budget = int(max_bytes)

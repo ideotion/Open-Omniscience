@@ -260,7 +260,38 @@ def report(doc: dict[str, Any]) -> list[str]:
         )))
     else:
         lines.append("measured on: absent from this file")
-    return lines + _street_view_lines(doc)
+    return lines + _cut_lines(doc) + _street_view_lines(doc)
+
+
+def _machine_text(m: Any) -> str:
+    m = _dict(m)
+    os_, arch, cpus = m.get("os"), m.get("arch"), _int(m.get("cpus"))
+    parts = [str(os_) if isinstance(os_, str) and os_.isalnum() else "os not recorded",
+             str(arch) if isinstance(arch, str) and arch.replace("_", "").isalnum() else "arch not recorded",
+             f"{cpus} CPUs" if cpus is not None else "cpus not recorded"]
+    return ", ".join(parts)
+
+
+def _cut_lines(doc: dict[str, Any]) -> list[str]:
+    """S07-02 S1/S3: each country's cut as the member recorded it, or why it has no figures. Absent from an older file: said."""
+    if "cuts" not in doc:
+        return ["cuts: absent from this file (written before cut records were kept)"]
+    cuts = [c for c in _list(doc.get("cuts")) if isinstance(c, dict)]
+    hidden = _int(doc.get("cuts_not_shown")) or 0
+    lines = [f"cuts: {len(cuts) + hidden}" + (f" ({hidden} not shown: cut to fit the member's budget)" if hidden else "")]
+    for c in cuts:
+        m = c.get("measured")
+        if not isinstance(m, dict):
+            lines.append(f"  {_code(c.get('alpha3'))}: {_reason(c.get('reason'), 'not measured, no reason given')}")
+            continue
+        reader = m.get("reader") if m.get("reader") in ("pyosmium", "python") else "not recorded"
+        by_class = _dict(m.get("objects_by_class"))
+        classes = ", ".join(f"{k} {_n(v)}" for k, v in sorted(by_class.items()) if _int(v) is not None) or "not recorded"
+        when = _when(m.get("finished_at")) or "time not recorded"
+        machine = _machine_text(m["machine"]) if isinstance(m.get("machine"), dict) else "machine not recorded"
+        lines.append(f"  {_code(c.get('alpha3'))}: finished {when}; extract {_n(m.get('extract_bytes'), ' bytes')}; reader {reader}; "
+                     f"{_n(m.get('ingest_seconds'), ' s')}; objects kept {_n(m.get('objects_kept'))} ({classes}); on {machine}")
+    return lines
 
 
 def _street_view_lines(doc: dict[str, Any]) -> list[str]:
