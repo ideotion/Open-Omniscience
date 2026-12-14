@@ -1,11 +1,11 @@
 """Row 323 / R793: the room check before a store is encrypted counts its write-ahead log, and the operator's encrypt has it too.
 
-A store is encrypted by copying it twice beside itself (the plaintext snapshot, then the encrypted copy), and both copies are made
-through SQLite, so both carry what ``<store>-wal`` still holds. The check before the automatic finish measured the main file alone,
+A store is encrypted by copying it three times beside itself (the plaintext snapshot, the private copy the export reads since row
+1020, then the encrypted copy), and every copy is made through SQLite, so each carries what ``<store>-wal`` still holds. The check before the automatic finish measured the main file alone,
 and the operator's own encrypt had no check at all: a store with a large log passed (or was never asked), and the copies then ran
 the drive full under the write gate. What is pinned here, on REAL stores with a log held open by a live connection:
 
-* the ONE check (``encrypt_tool.room_refusal``) needs twice the file AND its log, read by stat only (R789: an audit hook records any
+* the ONE check (``encrypt_tool.room_refusal``) needs three times the file AND its log, read by stat only (R789: an audit hook records any
   Python open of the store's files while it runs);
 * a size or the free space that cannot be read refuses (fail closed) and says which, never a guess;
 * the operator's encrypt refuses the library before ANY file is made (507, fixed words naming the needed and the free space), and a
@@ -111,7 +111,7 @@ def _made_beside(folder: Path, name: str) -> list[str]:
 # --- the one check -----------------------------------------------------------------------------------------------------------
 
 
-def test_the_check_needs_twice_the_file_and_its_log_and_reads_them_by_stat_only(
+def test_the_check_needs_three_times_the_file_and_its_log_and_reads_them_by_stat_only(
     tmp_path, monkeypatch
 ):
     store = tmp_path / "corpus.db"
@@ -119,9 +119,9 @@ def test_the_check_needs_twice_the_file_and_its_log_and_reads_them_by_stat_only(
     try:
         main, wal = _sizes(store)
         assert wal > 10 * main, (main, wal)
-        # Room for two copies of the file alone (the old measure), not of the file and its log: refused, in words.
-        _free(monkeypatch, 2 * (main + wal) - 1)
-        assert 2 * (main + wal) - 1 > 2 * main
+        # Room for three copies of the file alone, not of the file and its log: refused, in words.
+        _free(monkeypatch, 3 * (main + wal) - 1)
+        assert 3 * (main + wal) - 1 > 3 * main
         _OPENED.clear()
         _WATCH.append(str(store))
         try:
@@ -134,21 +134,21 @@ def test_the_check_needs_twice_the_file_and_its_log_and_reads_them_by_stat_only(
         )
         assert "Nothing was changed for this store." in said
         assert str(tmp_path) not in said and _KEY not in said
-        # Exactly the room for both copies is enough.
-        _free(monkeypatch, 2 * (main + wal))
+        # Exactly the room for the three copies is enough.
+        _free(monkeypatch, 3 * (main + wal))
         assert encrypt_tool.room_refusal("corpus", store) is None
     finally:
         conn.close()
 
 
-def test_a_store_without_a_log_needs_twice_the_file(tmp_path, monkeypatch):
+def test_a_store_without_a_log_needs_three_times_the_file(tmp_path, monkeypatch):
     store = tmp_path / "custody_log.db"
     _sqlite(store)
     assert not Path(str(store) + "-wal").exists()
     size = store.stat().st_size
-    _free(monkeypatch, 2 * size)
+    _free(monkeypatch, 3 * size)
     assert encrypt_tool.room_refusal("custody", store) is None
-    _free(monkeypatch, 2 * size - 1)
+    _free(monkeypatch, 3 * size - 1)
     assert encrypt_tool.room_refusal("custody", store).startswith(
         'Not enough free space to encrypt the store "Custody log"'
     )
@@ -213,7 +213,7 @@ def test_the_library_without_room_is_refused_before_any_file_is_made(stores, mon
     conn = _held_log(stores)
     try:
         main, wal = _sizes(stores)
-        _free(monkeypatch, 2 * (main + wal) - 1)
+        _free(monkeypatch, 3 * (main + wal) - 1)
         handed: list[int] = []
         with pytest.raises(encrypt_tool.EncryptNoRoom) as refused:
             encrypt_tool.encrypt_all(_KEY, on_library_encrypted=lambda: handed.append(1))
@@ -238,8 +238,8 @@ def test_a_later_store_without_room_stays_plaintext_is_named_and_the_library_sta
         main_c, wal_c = _sizes(custody)
         library = stores.stat().st_size
         # Room for the library's copies and for every small store, not for the custody log's file and its log.
-        need = 2 * (main_c + wal_c)
-        assert need > 4 * library
+        need = 3 * (main_c + wal_c)
+        assert need > 6 * library
         _free(monkeypatch, need - 1)
         with pytest.raises(encrypt_tool.EncryptPartial) as partial:
             encrypt_tool.encrypt_all(_KEY)
@@ -266,7 +266,7 @@ def test_the_finish_at_unlock_leaves_the_store_pending_through_the_same_check(st
     conn = _held_log(custody)
     try:
         main_c, wal_c = _sizes(custody)
-        _free(monkeypatch, 2 * (main_c + wal_c) - 1)
+        _free(monkeypatch, 3 * (main_c + wal_c) - 1)
         with pytest.raises(encrypt_tool.EncryptPartial):
             encrypt_tool.encrypt_all(_KEY)
         called: list[str] = []
@@ -347,7 +347,7 @@ def _locale(lang: str) -> dict:
 
 def test_every_fixed_reason_and_frame_is_keyed_in_every_locale():
     keys = [
-        "Not enough free space to encrypt the store “{store}”: it needs about {needed} (two copies of the store and its "
+        "Not enough free space to encrypt the store “{store}”: it needs about {needed} (three copies of the store and its "
         "write-ahead log), only {free} free on its drive. Nothing was changed for this store. Free up space and press “{button}” again.",
         "The store “{store}” was not encrypted: whether its drive has the free space it needs could not be checked ({reason}). "
         "Nothing was changed for this store. Press “{button}” again once this is fixed.",

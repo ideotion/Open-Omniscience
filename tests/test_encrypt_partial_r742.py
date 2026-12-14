@@ -388,7 +388,8 @@ def _shred_spy(monkeypatch) -> list[tuple[Path, bool]]:
     real = crypto_erase._shred
 
     def spy(path, **kw):
-        seen.append((Path(path), is_encrypted_file(path) is False))
+        if not Path(path).parent.name.startswith(".oo-snapshot-"):  # row 1020: the export's private copy is overwritten too
+            seen.append((Path(path), is_encrypted_file(path) is False))
         return real(path, **kw)
 
     monkeypatch.setattr(crypto_erase, "_shred", spy)

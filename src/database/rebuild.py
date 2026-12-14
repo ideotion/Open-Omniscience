@@ -296,12 +296,19 @@ def target_settings() -> dict[str, int]:
 
 def preflight(target: Path, bytes_in_use: int, what: str = "library") -> dict[str, Any]:
     """Room on the library's drive for the new file: the pages in use times :data:`SIZE_FACTOR`, plus the log and
-    :data:`MARGIN_BYTES`. The old file stays (as the kept copy), so nothing it holds is freed by the rebuild. The files earlier
+    :data:`MARGIN_BYTES`, plus, for an unencrypted store, the private copy it is read through (row 1020). The old file stays (as the kept copy), so nothing it holds is freed by the rebuild. The files earlier
     rebuilds kept are named with their size, since removing them is how room is made."""
+    from src.database.connect import is_encrypted_file
+
     wal = 0
     with contextlib.suppress(OSError):
         wal = int(Path(str(target) + "-wal").stat().st_size)
     needed = int(bytes_in_use * SIZE_FACTOR) + wal + MARGIN_BYTES
+    if is_encrypted_file(target) is False:
+        # Row 1020 (R1015): an unencrypted store is first copied whole into a private file beside it (the copy the new file is
+        # made from), removed when the copy ends: its room is the whole file (free pages included) and its log.
+        with contextlib.suppress(OSError):
+            needed += int(target.stat().st_size) + wal
     kept = kept_copies(target)
     report: dict[str, Any] = {"needed_bytes": needed, "kept_copies_bytes": sum(k["bytes"] for k in kept)}
     try:
@@ -894,12 +901,12 @@ _REPLACED_LANE_WORDS = (
 )
 
 _SOURCE_UNREADABLE_LANE_WORDS = (
-    "this store could not be read without writing to it (a read-only open was refused), so nothing was copied or switched; "
+    "this store could not be read into the private copy the rebuild reads, so nothing was copied or switched; "
     "the store is as it was"
 )
 
 _SOURCE_UNREADABLE_WORDS = (
-    "the library could not be read without writing to it (a read-only open was refused), so nothing was copied or switched; "
+    "the library could not be read into the private copy the rebuild reads, so nothing was copied or switched; "
     "the library is as it was"
 )
 

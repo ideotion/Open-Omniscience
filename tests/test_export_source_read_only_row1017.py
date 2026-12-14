@@ -83,25 +83,31 @@ def test_the_app_connections_later_writes_survive_the_exports_close(tmp_path):
     assert _plain_rows(src) == ["in the log only", "written after the export"]  # and the app's close kept it
 
 
-def test_a_source_a_read_only_open_cannot_read_is_refused_and_never_opened_read_write(tmp_path, monkeypatch):
+def test_a_source_that_cannot_be_copied_is_refused_and_never_opened_by_sqlcipher3(tmp_path, monkeypatch):
+    """Row 1020 (R1015) supersedes the read-only open: the source is read by the standard library's backup only."""
     from sqlcipher3 import dbapi2 as sqc
 
     src = tmp_path / "custody_log.db"
     sqlite3.connect(str(src)).execute("CREATE TABLE notes(x TEXT)").connection.commit()
-    opened: list[tuple[str, dict]] = []
+    opened: list[str] = []
+    real = sqc.connect
 
-    def _refuse(target, *a, **k):
-        opened.append((str(target), k))
-        raise sqc.OperationalError("unable to open database file")
+    def _spy(target, *a, **k):
+        opened.append(str(target))
+        return real(target, *a, **k)
 
-    monkeypatch.setattr(sqc, "connect", _refuse)
+    def _refuse(*_a, **_k):
+        raise sqlite3.OperationalError("unable to open database file")
+
+    monkeypatch.setattr(sqc, "connect", _spy)
+    monkeypatch.setattr(connect_mod, "_backup_plain", _refuse)
     with pytest.raises(ExportSourceUnreadable) as refused:
         reencrypt_plain_to(src, tmp_path / "enc.db", _KEY)
-    assert len(opened) == 1 and "mode=ro" in opened[0][0] and opened[0][1].get("uri") is True
-    assert "immutable" not in opened[0][0] and "nolock" not in opened[0][0]  # every committed page is read, locks included
+    assert opened == []
     said = str(refused.value)
-    assert said.startswith("custody_log.db could not be read without writing to it") and str(tmp_path) not in said
+    assert said == "custody_log.db could not be copied for encryption, so it was not encrypted and stays as it is"
     assert refused.value.__cause__ is None and refused.value.__suppress_context__  # no driver text carried along
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["custody_log.db"]  # no copy, no private folder
 
 
 def test_a_refused_source_is_never_removed_or_replaced(tmp_path, monkeypatch):
@@ -114,12 +120,12 @@ def test_a_refused_source_is_never_removed_or_replaced(tmp_path, monkeypatch):
     before = src.read_bytes()
 
     def _refused(*_a, **_k):
-        raise ExportSourceUnreadable("custody_log.db could not be read without writing to it, so it was not encrypted and stays as it is")
+        raise ExportSourceUnreadable("custody_log.db could not be copied for encryption, so it was not encrypted and stays as it is")
 
     monkeypatch.setattr(encrypt_tool, "reencrypt_plain_to", _refused)
     for library in (False, True):
         # said as the tool's own refusal (the unlock and the encrypt button answer it with its fixed words), chain cut
-        with pytest.raises(encrypt_tool.EncryptToolError, match="could not be read without writing to it") as said:
+        with pytest.raises(encrypt_tool.EncryptToolError, match="could not be copied for encryption") as said:
             encrypt_tool._export_and_swap(src, _KEY, "t1017", library, [])
         assert said.value.__cause__ is None and said.value.__suppress_context__
         assert src.read_bytes() == before and not is_encrypted_file(src)
@@ -161,14 +167,14 @@ def test_the_refusal_is_keyed_in_every_locale_and_read_back_by_the_page():
     assert json.loads(run.stdout) == fr[frame].replace("{name}", "\u2068open_omniscience.db\u2069")
 
 
-def test_the_export_opens_its_source_read_only_only():
+def test_the_export_reads_its_source_through_a_private_copy_only():
     body = inspect.getsource(connect_mod.reencrypt_plain_to)
-    assert "sqc.connect(_read_only_target(src_p, immutable=immutable), uri=True)" in body
-    assert "immutable: bool = False" in body  # read-only with locks unless a drained store's caller asks (R1013)
-    assert "sqc.connect(str(src_p))" not in body
+    assert "with private_plain_copy(src_p) as copy:" in body
+    assert "sqc.connect(str(copy))" in body
+    assert "sqc.connect(str(src_p))" not in body and "_read_only_target(src_p" not in body
 
 
-# --- R1013 (amends R1012 (1)): a store other than the library is read immutable, after the drain --------------------------------
+# --- R1013 (amends R1012 (1)), then R1015 (row 1020): a drained store, read through a private copy ---------------------------
 
 
 def _wal_store(path: Path) -> None:
@@ -180,15 +186,18 @@ def _wal_store(path: Path) -> None:
     conn.close()
 
 
-def test_only_a_store_other_than_the_library_is_read_immutable(tmp_path, monkeypatch):
-    calls: list[dict] = []
-    real = encrypt_tool.reencrypt_plain_to
+def test_neither_the_library_nor_another_store_is_ever_opened_by_sqlcipher3(tmp_path, monkeypatch):
+    """Row 1020 (R1015): sqlcipher3 opens only the private copy and the encrypted copy, never the live plaintext file."""
+    from sqlcipher3 import dbapi2 as sqc
 
-    def _spy(src, dest, key, **kw):
-        calls.append(kw)
-        return real(src, dest, key, **kw)
+    opened: list[str] = []
+    real = sqc.connect
 
-    monkeypatch.setattr(encrypt_tool, "reencrypt_plain_to", _spy)
+    def _spy(target, *a, **k):
+        opened.append(str(target))
+        return real(target, *a, **k)
+
+    monkeypatch.setattr(sqc, "connect", _spy)
 
     class _Stop(Exception):
         pass
@@ -196,13 +205,14 @@ def test_only_a_store_other_than_the_library_is_read_immutable(tmp_path, monkeyp
     def _stop(*_a, **_k):
         raise _Stop
 
-    monkeypatch.setattr(encrypt_tool, "_link_retired", _stop)  # stop at the swap: only the read is looked at
+    monkeypatch.setattr(encrypt_tool, "_link_retired", _stop)  # stop at the swap: only the reads are looked at
     for name, library in (("custody_log.db", False), ("corpus.db", True)):
         src = tmp_path / name
         _wal_store(src)
         with pytest.raises(_Stop):
             encrypt_tool._export_and_swap(src, _KEY, "t1017", library, [])
-    assert calls == [{"immutable": True}, {}]
+        assert opened and not any(Path(t.split("?")[0].removeprefix("file:")).name == name for t in opened), opened
+        opened.clear()
 
 
 def test_a_wal_that_is_not_empty_just_before_the_read_refuses(tmp_path):
@@ -344,11 +354,11 @@ def test_exports_beside_a_busy_standard_library_writer_lose_nothing_and_break_no
 
 
 @pytest.mark.parametrize("rounds", [30])
-def test_the_immutable_read_never_disturbs_a_busy_writer_of_the_other_library(tmp_path, rounds):
+def test_the_private_copy_never_disturbs_a_busy_writer_of_the_other_library(tmp_path, rounds):
     """R1013 (iv), the read itself: a standard-library writer commits with no pause and checkpoints every few pages while the
-    export reads the same file again and again. The read opens no -shm and takes no lock, so the writer never fails (with a
-    read-only open that still rebuilt the -shm, it got SQLITE_PROTOCOL), and the store stays whole with every committed row. A
-    read that sees a torn page may fail; encrypt_tool turns that into a refusal (tested above), never a copy."""
+    export reads the same file again and again. Since row 1020 the read is the standard library's own backup (it shares the
+    writer's locks), so the writer never fails (with a sqlcipher3 read-only open that still rebuilt the -shm, it got
+    SQLITE_PROTOCOL), and the store stays whole with every committed row."""
     import threading
 
     from sqlcipher3 import dbapi2 as sqc
@@ -380,7 +390,7 @@ def test_the_immutable_read_never_disturbs_a_busy_writer_of_the_other_library(tm
     try:
         for k in range(rounds):
             with contextlib.suppress(sqc.DatabaseError, ExportSourceUnreadable):  # a torn read: refused by encrypt_tool, never kept
-                reencrypt_plain_to(src, tmp_path / f"e{k}.db", _KEY, immutable=True)
+                reencrypt_plain_to(src, tmp_path / f"e{k}.db", _KEY)
             (tmp_path / f"e{k}.db").unlink(missing_ok=True)
     finally:
         done.set()

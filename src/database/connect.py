@@ -2058,19 +2058,72 @@ def _masked_place(name: str, *, in_data: bool = True) -> str:
     return ("<data>/" if in_data else ".../") + masked_path(name)
 
 
+def _lock_folder(held: int | None) -> None:
+    """Row 1020: an exclusive ``flock`` on a private folder for as long as its copy is read (POSIX). The start-up sweep of
+    another process tries the same lock without waiting and leaves the folder when it cannot take it. Never raises."""
+    if held is None or os.name == "nt":
+        return
+    with contextlib.suppress(OSError):
+        fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+
+def _folder_in_use(held: int | None) -> bool:
+    """Whether another process holds :func:`_lock_folder`'s lock on the folder ``held`` names (POSIX; never on Windows)."""
+    if held is None or os.name == "nt":
+        return False
+    try:
+        fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return True
+    except OSError:
+        return False
+    return False
+
+
+def _overwrite_and_remove(work: Path, ident: tuple[int, int]) -> bool:
+    """A leftover private folder's plaintext files are overwritten before they are removed (row 1020, R1015: the plaintext-removal
+    rule), through a descriptor of the folder held for both steps. Returns whether no file of it is left. Never raises."""
+    held = _open_dir(work, ident)
+    try:
+        if _folder_in_use(held):  # a copy another process is still reading (row 1020)
+            return False
+        try:
+            _overwrite_private(work, ident, held)
+        finally:
+            removed = _empty_and_remove(work, ident, held)
+        return removed
+    finally:
+        if held is not None:
+            with contextlib.suppress(OSError):
+                os.close(held)
+
+
+def _live_library_folder() -> Path | None:
+    """The real folder of the library the app is configured with, or ``None``. Never raises."""
+    try:
+        from src.api.unlock import main_db_path
+
+        live = main_db_path()
+        return Path(os.path.realpath(live.parent)) if live is not None else None
+    except Exception:  # noqa: BLE001 - no live library: only the data folder is swept
+        return None
+
+
 def sweep_snapshot_leftovers(folder: Path | str) -> int:
     """Remove the private folders a crashed snapshot left in ``folder`` (R799). A folder is removed ONLY when it is a real folder
     (not a link), owned by the user running the app, carries :data:`SNAPSHOT_WORK_PREFIX`, sits directly inside the data folder (or
-    a folder inside it), is not this process's running copy, and nothing in it changed for :data:`_LEFTOVER_QUIET_S`. Anything else
-    with the prefix is left as it is and named in the log, masked. Where the owner cannot be read (Windows), nothing is removed.
-    Returns how many were removed. Never raises."""
+    a folder inside it, or the live library's own folder where that is elsewhere: row 1020 copies beside it), is not this
+    process's running copy, is not locked by another process's copy (row 1020), and nothing in it changed for
+    :data:`_LEFTOVER_QUIET_S`. Anything else with the prefix is left as it is and named in the log, masked. Where the owner cannot
+    be read (Windows), nothing is removed. Each file of a folder removed is overwritten first (row 1020). Returns how many were
+    removed. Never raises."""
     removed = 0
     try:
         from src.paths import data_dir
 
         root = Path(os.path.realpath(data_dir()))
         here = Path(os.path.realpath(folder))
-        if here != root and root not in here.parents:
+        if here != root and root not in here.parents and here != _live_library_folder():
             return 0
         entries = [e.name for e in os.scandir(here) if e.name.startswith(SNAPSHOT_WORK_PREFIX)]
     except Exception:  # noqa: BLE001 - a sweep never stops a snapshot or the start
@@ -2093,7 +2146,7 @@ def sweep_snapshot_leftovers(folder: Path | str) -> int:
                 newest = max([st.st_mtime] + [os.lstat(path / n).st_mtime for n in os.listdir(path)])
                 if time.time() - newest < _LEFTOVER_QUIET_S:
                     why = "changed recently (a copy may still be running)"
-            if why is None and _empty_and_remove(path, (st.st_dev, st.st_ino)):
+            if why is None and _overwrite_and_remove(path, (st.st_dev, st.st_ino)):
                 removed += 1
                 _LOG.info("removed a snapshot folder a stopped copy left: %s", _masked_place(name))
                 continue
@@ -2221,7 +2274,7 @@ def _snapshot_into(src_p: Path, dest_p: Path) -> None:
         src_conn.close()
 
 
-def reencrypt_plain_to(src_plain: Path | str, dest: Path | str, key: str, *, immutable: bool = False) -> Path:
+def reencrypt_plain_to(src_plain: Path | str, dest: Path | str, key: str) -> Path:
     """Copy a PLAINTEXT database into a new ENCRYPTED file under ``key``
     (sqlcipher_export; the encrypt tool -- the replace-restore path that once shared it was
     removed 2026-06-13)."""
@@ -2239,48 +2292,183 @@ def reencrypt_plain_to(src_plain: Path | str, dest: Path | str, key: str, *, imm
     src_p, dest_p = Path(src_plain), Path(dest)
     dest_p.parent.mkdir(parents=True, exist_ok=True)
     dest_p.unlink(missing_ok=True)
-    # Row 1017 (R1012): the source is opened READ-ONLY. It still reads every committed page, the ones only in the -wal included
-    # (``mode=ro``, never ``immutable``/``nolock``), and its close can never checkpoint, truncate or remove a -wal or -shm it does
-    # not own: the app's own connections on a plaintext store use the standard library's SQLite, which does not see this
-    # library's POSIX locks, so a read-write close here could remove a -wal under them and lose what they write next. A source
-    # a read-only open cannot read (a hot journal to roll back, no room for the -shm) is refused with fixed words, never
-    # opened read-write instead.
-    try:
+    # Row 1020 (R1015; rows 1017/1018 before it): sqlcipher3 never opens the live plaintext file. The app's own connections on
+    # it use the standard library's SQLite, which does not see this library's POSIX locks: a read-write close here could remove
+    # a -wal under them (lost saves), and even a read-only open truncates and rebuilds the -shm they have mapped (SIGBUS). The
+    # standard library copies the store into a private file first (:func:`private_plain_copy`), and sqlcipher3 reads that.
+    with private_plain_copy(src_p) as copy:
         with sqlite_opening():  # R789: sqlcipher3 opens are not audited
-            # R1013: ``immutable`` only for a store other than the library, and only after encrypt_tool drained its -wal and
-            # checked it empty: no lock, no -shm, nothing under the app's own connections (the caller proves no write came since)
-            conn = sqc.connect(_read_only_target(src_p, immutable=immutable), uri=True)  # a plaintext file opens with no key
+            conn = sqc.connect(str(copy))  # a plaintext file opens with no key; this file is the private copy's alone
         try:
-            conn.execute("SELECT count(*) FROM sqlite_master").fetchone()  # the first read: a refused open fails here
-        except BaseException:
+            conn.execute("PRAGMA temp_store = MEMORY")  # a sorter or temp table spilled to disk would be plaintext
+            conn.execute(f"ATTACH DATABASE ? AS enc KEY '{_sql_literal_escape(key)}'", (str(dest_p),))
+            _match_source_pragmas(conn, "enc")
+            _export(conn, "enc")
+            conn.execute("DETACH DATABASE enc")
+        finally:
             conn.close()
-            raise
-    except sqc.Error:
-        raise ExportSourceUnreadable(sentence.said(EXPORT_SOURCE_UNREADABLE, name=src_p.name)) from None
-    try:
-        conn.execute(f"ATTACH DATABASE ? AS enc KEY '{_sql_literal_escape(key)}'", (str(dest_p),))
-        _match_source_pragmas(conn, "enc")
-        _export(conn, "enc")
-        conn.execute("DETACH DATABASE enc")
-    finally:
-        conn.close()
     return dest_p
+def _overwrite_private(work: Path, ident: tuple[int, int] | None, held: int | None) -> None:
+    """Row 1020 (R1015): overwrite every regular file in a private plaintext folder before it is removed (the plaintext-removal
+    rule: defence in depth only, as for the replaced store; SSDs and copy-on-write file systems may keep old blocks). Through the
+    folder's held descriptor where there is one, so a folder moved or swapped for a link is never written through; on Windows by
+    name, the folder's identity checked first. A link, or any entry that is not a regular file, is never written. Never raises."""
+    if ident is None:
+        return
+    try:
+        from src.safety.crypto_erase import _At, _shred
+    except Exception:  # noqa: BLE001 - the removal below still runs
+        return
+    try:
+        names = os.listdir(held) if held is not None else os.listdir(work)
+    except OSError:
+        return
+    for name in names:
+        try:
+            if held is not None:
+                st = os.stat(name, dir_fd=held, follow_symlinks=False)
+                if not stat.S_ISREG(st.st_mode):
+                    continue
+                _shred(work / name, keyed=False, at=_At(held, name), pin=(st.st_dev, st.st_ino))
+            else:
+                if _dir_identity(work) != ident:
+                    return
+                st = os.lstat(work / name)
+                if not stat.S_ISREG(st.st_mode):
+                    continue
+                _shred(work / name, keyed=False, pin=(st.st_dev, st.st_ino))
+        except Exception:  # noqa: BLE001 - one entry never stops the others; the removal below says what stays
+            _LOG.warning("a private plaintext copy could not be overwritten before its removal: %s", _masked_place(work.name, in_data=False))
 
 
-#: Row 1017 (R1012): said when the plaintext source of an encryption cannot be read through a read-only open. No path, no driver
-#: text: the name only.
-EXPORT_SOURCE_UNREADABLE = (
-    "{name} could not be read without writing to it, so it was not encrypted and stays as it is"
-)
+#: Row 1020 (R1015): said when the private copy a plaintext store is read through could not be made from it (an unreadable
+#: store, a full drive). No path, no driver text: the name only.
+EXPORT_SOURCE_UNREADABLE = "{name} could not be copied for encryption, so it was not encrypted and stays as it is"
 
-
-#: Row 1018 (R1014): said when the plaintext store a rebuild copies cannot be read through a read-only open.
-COPY_SOURCE_UNREADABLE = "{name} could not be read without writing to it, so it was not copied and stays as it is"
+#: Row 1020: the same for the copy a rebuild reads.
+COPY_SOURCE_UNREADABLE = "{name} could not be read for the copy, so it was not copied and stays as it is"
 
 
 class ExportSourceUnreadable(RuntimeError):
-    """Row 1017: the plaintext source of :func:`reencrypt_plain_to` could not be read through a read-only open (never retried
-    read-write)."""
+    """Rows 1017/1020: the private copy :func:`reencrypt_plain_to` or :func:`copy_at_current_settings` reads a plaintext store
+    through could not be made. The store itself was only read, by the app's own (standard library) SQLite."""
+
+
+#: Pages copied per backup step when the copy can be stopped: a stop is seen between two steps.
+_PRIVATE_COPY_STEP_PAGES = 4096
+
+
+class _CopyStopped(Exception):
+    pass
+
+
+@contextlib.contextmanager
+def private_plain_copy(src: Path | str, *, for_rebuild: bool = False, should_stop=None) -> Iterator[Path]:
+    """Row 1020 (R1015): a private, whole copy of the PLAINTEXT store ``src``, made by the standard library's online backup (the
+    same SQLite the app's own connections on that store use, so its locks are seen and its ``-wal`` and ``-shm`` are never
+    touched by anything they do not see), for the encrypting library (sqlcipher3) to read instead of the live file. sqlcipher3
+    then never opens a file the app's own connections have open: two SQLite libraries in one process do not see each other's
+    POSIX locks, and a sqlcipher3 open of the live file could truncate its ``-shm`` under them (row 1020: SIGBUS) or remove its
+    ``-wal`` (rows 1017/1018: lost saves).
+
+    The copy is plaintext and is treated as such: it is written in a fresh private folder beside the store (same drive; made by
+    ``mkdtemp``: a new, unpredictable name, owner-only; the prefix :data:`SNAPSHOT_WORK_PREFIX`, so a crash leftover is found by
+    :func:`sweep_snapshot_leftovers` at the next start), set to the rollback journal so no ``-wal`` or ``-shm`` sits beside it,
+    and on EVERY exit (success, refusal, error, interrupt) each of its files is overwritten and the folder removed. A folder that
+    could not be removed is raised as :class:`SnapshotLeftOnDisk` naming its path, unless another error is already on its way.
+    A backup the source refuses (unreadable, the drive full) is :class:`ExportSourceUnreadable` with fixed words
+    (:data:`EXPORT_SOURCE_UNREADABLE`, or :data:`COPY_SOURCE_UNREADABLE` ``for_rebuild``). ``should_stop`` stops the copy between two backup steps (:class:`SnapshotStopped`)."""
+    import tempfile
+
+    src_p = Path(src)
+    work = Path(tempfile.mkdtemp(prefix=SNAPSHOT_WORK_PREFIX, dir=src_p.parent))
+    with _active_lock:
+        _active_work.add(os.path.realpath(work))
+    ident = _dir_identity(work)
+    held = _open_dir(work, ident)
+    _lock_folder(held)  # another process's sweep leaves a folder whose lock it cannot take
+    inner = work / "copy.db"
+    pending: BaseException | None = None
+    try:
+        if ident is None:
+            raise OSError("the private copy's folder is not a folder")
+        made = _make_new(inner)
+        try:
+            _backup_plain(src_p, inner, should_stop)
+        except _CopyStopped:
+            raise SnapshotStopped("the copy was stopped") from None
+        except sqlite3.Error:
+            if for_rebuild:
+                raise ExportSourceUnreadable(sentence.said(COPY_SOURCE_UNREADABLE, name=src_p.name)) from None
+            raise ExportSourceUnreadable(sentence.said(EXPORT_SOURCE_UNREADABLE, name=src_p.name)) from None
+        if _dir_identity(work) != ident or not _still_made(inner, made):
+            raise OSError("the private copy's folder or file was replaced during the copy")
+        yield inner
+    except BaseException as failed:
+        pending = failed
+        raise
+    finally:
+        gone = False
+        try:
+            try:
+                _overwrite_private(work, ident, held)
+            finally:  # an interrupt during the overwrite still removes the copy
+                gone = _empty_and_remove(work, ident, held) if ident is not None else not os.path.lexists(work)
+        finally:
+            with _active_lock:
+                _active_work.discard(os.path.realpath(work))
+            if held is not None:
+                with contextlib.suppress(OSError):
+                    os.close(held)
+        if not gone:
+            _LOG.error("a private plaintext copy could not be removed: %s", _masked_place(work.name, in_data=False))
+            if pending is not None and not isinstance(pending, Exception):
+                # an interrupt, an exit: passed on as it is, carrying the path (as snapshot_to_plaintext does)
+                with contextlib.suppress(Exception):
+                    pending.oo_snapshot_left = work  # type: ignore[attr-defined]
+            else:
+                # the copy left on disk is said in place of any other error: "stays as it is" would hide a plaintext copy
+                left = SnapshotFolderMoved(work) if ident is not None and _dir_identity(work) != ident else SnapshotLeftOnDisk(work)
+                raise left from None
+
+
+def _backup_plain(src_p: Path, dest_p: Path, should_stop) -> None:
+    """The standard library's online backup of ``src_p`` into the new empty file ``dest_p``: one read transaction for the whole
+    copy (one step, or steps under a transaction held across them, so it is one instant and never restarts), then the copy is
+    set to the rollback journal. The source is opened with the app's own plaintext library and closed the way the app's own
+    connections close it."""
+    from src.paths import refuse_if_erased
+
+    refuse_if_erased(src_p)  # R802: never opened in a folder an erase has started on
+    with sqlite_opening():  # R789: the live store, opened outside connect()
+        # ``mode=rw``: a store that vanished meanwhile is an error, never a new empty file
+        src_conn = sqlite3.connect(src_p.resolve().as_uri() + "?mode=rw", uri=True)
+    try:
+        dst_conn = sqlite3.connect(str(dest_p))
+        try:
+            if should_stop is None:
+                src_conn.backup(dst_conn)
+            else:
+                if should_stop():
+                    raise _CopyStopped
+
+                def _step(_status, _remaining, _total) -> None:
+                    if should_stop():
+                        raise _CopyStopped
+
+                # one read transaction held across the steps: the copy is one instant, and another connection's commit
+                # between two steps no longer sends the backup back to its first page
+                src_conn.execute("BEGIN")
+                src_conn.execute("SELECT count(*) FROM sqlite_master").fetchone()
+                try:
+                    src_conn.backup(dst_conn, pages=_PRIVATE_COPY_STEP_PAGES, progress=_step)
+                finally:
+                    src_conn.rollback()
+            dst_conn.execute("PRAGMA journal_mode = DELETE")  # the copy alone: no -wal or -shm beside it
+        finally:
+            dst_conn.close()
+    finally:
+        src_conn.close()
 
 
 def copy_at_current_settings(src: Path | str, dest: Path | str, *, should_stop=None) -> Path:
@@ -2301,6 +2489,19 @@ def copy_at_current_settings(src: Path | str, dest: Path | str, *, should_stop=N
     encrypted = is_encrypted_file(src_p)
     if encrypted is None:
         raise FileNotFoundError(sentence.said("{src_p_name} is missing or empty", src_p_name=src_p.name))
+    try:
+        with contextlib.ExitStack() as private:  # row 1020: the private copy of a plaintext store, removed on every exit
+            _copy_into(src_p, dest_p, encrypted, private, should_stop)
+    except BaseException:
+        for side in ("", "-journal", "-wal", "-shm"):
+            with contextlib.suppress(OSError):
+                Path(str(dest_p) + side).unlink()  # never leave a partial copy to be mistaken for one
+        raise
+    return dest_p
+
+
+def _copy_into(src_p: Path, dest_p: Path, encrypted: bool, private: contextlib.ExitStack, should_stop) -> None:
+    """:func:`copy_at_current_settings`' copy itself; a plaintext source's private copy is entered on ``private``."""
     attach_args: tuple[str, ...]
     if encrypted:
         key = get_passphrase()
@@ -2315,21 +2516,12 @@ def copy_at_current_settings(src: Path | str, dest: Path | str, *, should_stop=N
     else:
         from sqlcipher3 import dbapi2 as sqc
 
-        # Row 1018 (R1014): READ-ONLY, as reencrypt_plain_to's source (row 1017): the app's own connections on a plaintext store
-        # use the standard library's SQLite, which does not see this library's POSIX locks, so a read-write close here could
-        # checkpoint and remove a -wal a live library or lane connection still has open, and lose what it saves next. The read
-        # still sees every committed page (``mode=ro``, never ``immutable``: a lane save may land during the copy, which the
-        # rebuild's probe then refuses). A source a read-only open cannot read is refused with fixed words, never reopened.
-        try:
-            with sqlite_opening():  # R789: sqlcipher3 opens are not audited
-                conn = sqc.connect(_read_only_target(src_p), uri=True, check_same_thread=False)  # a plaintext file opens with no key
-            try:
-                conn.execute("SELECT count(*) FROM sqlite_master").fetchone()  # the first read: a refused open fails here
-            except BaseException:
-                conn.close()
-                raise
-        except sqc.Error:
-            raise ExportSourceUnreadable(sentence.said(COPY_SOURCE_UNREADABLE, name=src_p.name)) from None
+        # Row 1020 (R1015; row 1018 before it): sqlcipher3 never opens the live plaintext store (see reencrypt_plain_to): the
+        # standard library copies it into a private file first, removed (overwritten) when this copy ends, whatever the end.
+        # The copy is consistent at one instant; a lane save after it is caught by the rebuild's probe, which refuses the switch.
+        copy = private.enter_context(private_plain_copy(src_p, for_rebuild=True, should_stop=should_stop))
+        with sqlite_opening():  # R789: sqlcipher3 opens are not audited
+            conn = sqc.connect(str(copy), check_same_thread=False)  # this file is the private copy's alone
         attach, attach_args, size_pragma = "ATTACH DATABASE ? AS rebuilt KEY ''", (str(dest_p),), "page_size"
     try:
         conn.execute("PRAGMA temp_store = MEMORY")  # a sorter or temp table spilled to disk would be plaintext, whatever the build
@@ -2349,15 +2541,8 @@ def copy_at_current_settings(src: Path | str, dest: Path | str, *, should_stop=N
                         raise SnapshotStopped("the copy was stopped") from None
                     raise
         conn.execute("DETACH DATABASE rebuilt")
-    except BaseException:
-        with contextlib.suppress(Exception):
-            conn.close()
-        for side in ("", "-journal", "-wal", "-shm"):
-            with contextlib.suppress(OSError):
-                Path(str(dest_p) + side).unlink()  # never leave a partial copy to be mistaken for one
-        raise
-    conn.close()
-    return dest_p
+    finally:
+        conn.close()
 
 
 def _note_snapshot_checkpoint(row, seconds: float) -> None:

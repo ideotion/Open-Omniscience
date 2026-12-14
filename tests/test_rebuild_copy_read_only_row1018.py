@@ -67,27 +67,34 @@ def test_the_app_connections_later_saves_survive_the_copys_close(tmp_path):
     assert _rows(src) == ["in the log only", "saved after the copy"]
 
 
-def test_a_source_a_read_only_open_cannot_read_is_refused_and_never_opened_read_write(tmp_path, monkeypatch):
+def test_a_source_that_cannot_be_copied_is_refused_and_never_opened_by_sqlcipher3(tmp_path, monkeypatch):
+    """Row 1020 (R1015) supersedes the read-only open: the source is read by the standard library's backup only."""
     from sqlcipher3 import dbapi2 as sqc
 
     src = tmp_path / "wiki.db"
     sqlite3.connect(str(src)).execute("CREATE TABLE notes(x TEXT)").connection.commit()
     opened: list[str] = []
+    real = sqc.connect
 
-    def _refuse(target, *a, **k):
+    def _spy(target, *a, **k):
         opened.append(str(target))
-        raise sqc.OperationalError("unable to open database file")
+        return real(target, *a, **k)
 
-    monkeypatch.setattr(sqc, "connect", _refuse)
+    def _refuse(*_a, **_k):
+        raise sqlite3.OperationalError("unable to open database file")
+
+    monkeypatch.setattr(sqc, "connect", _spy)
+    monkeypatch.setattr(connect_mod, "_backup_plain", _refuse)
     with pytest.raises(ExportSourceUnreadable) as refused:
         copy_at_current_settings(src, tmp_path / "copy.db")
-    assert len(opened) == 1 and "mode=ro" in opened[0] and "immutable" not in opened[0]
-    assert str(refused.value) == "wiki.db could not be read without writing to it, so it was not copied and stays as it is"
+    assert opened == []
+    assert str(refused.value) == "wiki.db could not be read for the copy, so it was not copied and stays as it is"
     assert refused.value.__cause__ is None and refused.value.__suppress_context__
-    assert not (tmp_path / "copy.db").exists()
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["wiki.db"]  # no copy, no private folder
 
 
-def test_the_copy_opens_a_plaintext_source_read_only_only():
-    body = inspect.getsource(connect_mod.copy_at_current_settings)
-    assert "sqc.connect(_read_only_target(src_p), uri=True, check_same_thread=False)" in body
-    assert "sqc.connect(str(src_p)" not in body
+def test_the_copy_reads_a_plaintext_source_through_a_private_copy_only():
+    body = inspect.getsource(connect_mod._copy_into)
+    assert "private_plain_copy(src_p, for_rebuild=True, should_stop=should_stop)" in body
+    assert "sqc.connect(str(copy), check_same_thread=False)" in body
+    assert "sqc.connect(str(src_p)" not in body and "_read_only_target(src_p)" not in body
