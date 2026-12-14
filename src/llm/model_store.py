@@ -581,10 +581,10 @@ _CONTENT_CHECK_BEFORE_REMOVAL = os.name == "nt"
 #: R1011 (b). On Linux the check runs too unless EVERY file the removal relies on sits on a filesystem known to keep a real change
 #: time that a program cannot set back. A FAT or exFAT drive has none; an NTFS drive used through ntfs-3g or ntfs3, a network share
 #: (SMB, NFS: the change time is the server's, through the client's cache) or a FUSE mount reports what its driver makes of it:
-#: there the extra full read is paid. Overlay takes the change time of its upper layer, which a write always copies up to. A
+#: there the extra full read is paid. Overlay is not trusted: its change time is its upper layer's, which may be any of these. A
 #: filesystem this list does not name, or whose type cannot be read, runs the check (fail safe). On macOS it always runs:
 #: setattrlist(2) lists the change time among the settable attributes, and whether APFS and HFS+ honour that is not known here.
-_KEEPS_CHANGE_TIME_LINUX = frozenset({"ext2", "ext3", "ext4", "xfs", "btrfs", "zfs", "tmpfs", "f2fs", "bcachefs", "overlay"})
+_KEEPS_CHANGE_TIME_LINUX = frozenset({"ext2", "ext3", "ext4", "xfs", "btrfs", "zfs", "tmpfs", "f2fs", "bcachefs"})
 #: Filesystems whose files report a device number of their own per subvolume, one that no mountinfo line carries: only there is
 #: the mount the path lies under trusted when no line has the file's device (anywhere else that miss means the path leads into
 #: another mount namespace, or into an overlay's lower layer, and the answer would be another filesystem's).
@@ -629,7 +629,7 @@ def _keeps_change_time(path: Path, known: dict[int, bool]) -> bool:
         real = os.path.realpath(path)
         dev = os.stat(real).st_dev
         if dev not in known:
-            with open("/proc/self/mountinfo", encoding="utf-8", errors="replace") as f:
+            with open("/proc/self/mountinfo", encoding="utf-8", errors="surrogateescape") as f:  # as realpath decodes
                 kind = _mount_type(f.read().splitlines(), f"{os.major(dev)}:{os.minor(dev)}", real)
             known[dev] = kind is not None and kind in _KEEPS_CHANGE_TIME_LINUX
         return known[dev] and os.stat(path).st_dev == dev

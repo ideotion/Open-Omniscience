@@ -1333,7 +1333,7 @@ def test_off_windows_a_filesystem_without_a_real_change_time_runs_the_check(app_
     assert _all_there(src)
 
 
-@pytest.mark.parametrize("kind", ["vfat", "exfat", "msdos", "ntfs3", "fuseblk", "cifs", "smb3", "nfs", "nfs4", "9p", "fuse.sshfs", None])
+@pytest.mark.parametrize("kind", ["vfat", "exfat", "msdos", "ntfs3", "fuseblk", "cifs", "smb3", "nfs", "nfs4", "9p", "fuse.sshfs", "overlay", None])
 def test_a_filesystem_not_known_to_keep_a_change_time_needs_the_check(tmp_path, monkeypatch, kind):
     f = tmp_path / "f"
     f.write_bytes(b"x")
@@ -1418,3 +1418,13 @@ def test_a_device_no_line_carries_is_trusted_only_under_a_filesystem_with_a_devi
     assert model_store._mount_type(_MOUNTS, "0:99", "/media/usb stick/models") is None
     assert model_store._mount_type(_MOUNTS, "0:99", "/var/lib/docker/merged/models") is None  # an overlay's lower layer
     assert model_store._mount_type(_MOUNTS, "0:99", "/var/x") is None  # another mount namespace, read as this one's /
+
+
+@_LINUX
+def test_a_mount_point_that_is_not_utf8_is_matched_as_realpath_spells_it(tmp_path, monkeypatch):
+    # the security read on R1011 (b): mountinfo read with "replace" lost such a line, and the fallback answered the parent btrfs
+    weird = os.fsdecode(b"/m\xff")
+    lines = ["22 1 0:30 / / rw - btrfs /dev/sda1 rw", "40 22 0:51 / " + os.fsencode(weird).decode("utf-8", "surrogateescape") + " rw - overlay o rw"]
+    assert model_store._mount_type(lines, "0:99", weird + "/blob") is None
+    src = (model_store.Path(model_store.__file__)).read_text(encoding="utf-8")
+    assert 'errors="surrogateescape"' in src
