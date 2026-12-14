@@ -1219,12 +1219,12 @@ def test_a_comparison_that_fails_keeps_every_original(app_dir, monkeypatch, cont
     real = model_store._digest_of_the_seen_file
     state = {"armed": False, "n": 0}
 
-    def _fails_on_the_third_read_of_the_check(path, seen):
+    def _fails_on_the_third_read_of_the_check(path, seen, **kw):
         if state["armed"]:
             state["n"] += 1
             if state["n"] == 3:
                 raise PermissionError(13, "denied")
-        return real(path, seen)
+        return real(path, seen, **kw)
 
     monkeypatch.setattr(model_store, "_digest_of_the_seen_file", _fails_on_the_third_read_of_the_check)
     _blind_look_then(monkeypatch, lambda: state.update(armed=True))
@@ -1245,7 +1245,7 @@ def test_the_content_check_reads_the_bytes_now_and_logs_nothing(app_dir, monkeyp
     dst = app_dir / "new"
     read: list[str] = []
     real = model_store._digest_of_the_seen_file
-    monkeypatch.setattr(model_store, "_digest_of_the_seen_file", lambda p, seen: (read.append(str(p)), real(p, seen))[1])
+    monkeypatch.setattr(model_store, "_digest_of_the_seen_file", lambda p, seen, **kw: (read.append(str(p)), real(p, seen, **kw))[1])
     caplog.set_level("DEBUG")
     assert model_store.migrate_ollama_store(src, dst, delete_source=True)["removed"] == 3
     # each original and its copy, read from their own names, once each, in the reverse of the removal order

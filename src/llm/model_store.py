@@ -579,14 +579,17 @@ MOVE_REFUSED_WHY: tuple[str, ...] = (
 _CONTENT_CHECK_BEFORE_REMOVAL = os.name == "nt"
 
 
-def _digest_of_the_seen_file(path: Path, seen: _Seen) -> _Tally | None:
-    """The bytes of ``path`` read now through one handle, and only when that handle is the file that was read and matched
-    (device, inode, size and modification time of the open file): a name swapped for another file during the check is not
-    read as if it were the one the removal will trust. None when it is not."""
+def _digest_of_the_seen_file(path: Path, seen: _Seen, *, through_links: bool) -> _Tally | None:
+    """The bytes of ``path`` read now through one handle, and only when it is the file that was read and matched: the name,
+    looked at once the handle is open and with the same call that made ``seen`` (device, inode, size, modification time),
+    and the open file's own size and modification time. A name swapped for another file is not read as the one the removal
+    will trust. Each value is compared with one taken the same way (on Windows the name and handle calls can fill the file
+    id differently). None when it is not."""
     tally = _Tally()
     with open(path, "rb") as f:
         st = os.fstat(f.fileno())
-        if (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns) != seen[:4]:
+        named = os.stat(path) if through_links else os.lstat(path)
+        if (named.st_dev, named.st_ino, named.st_size, named.st_mtime_ns) != seen[:4] or (st.st_size, st.st_mtime_ns) != seen[2:4]:
             return None
         while chunk := f.read(1 << 20):
             tally.update(chunk)
@@ -598,8 +601,8 @@ def _contents_match(original: Path, placed: Path, seen: _Seen, was: _Seen) -> bo
     a handle that is the file confirmed earlier (never from a stored digest). A read that fails, for any reason, is a
     mismatch. Says nothing to the log: no digest, no path."""
     try:
-        copy = _digest_of_the_seen_file(placed, seen)
-        orig = _digest_of_the_seen_file(original, was)
+        copy = _digest_of_the_seen_file(placed, seen, through_links=False)
+        orig = _digest_of_the_seen_file(original, was, through_links=True)
         return copy is not None and orig is not None and copy.size == orig.size and copy.hexdigest() == orig.hexdigest()
     except Exception:  # noqa: BLE001 - R1009: a failed comparison counts as a mismatch
         return False
@@ -1190,7 +1193,7 @@ def migrate_ollama_store(
             # Row 1004 (R1009): the last step before the first removal, so that a difference keeps EVERY original. Each file the
             # removal will take is compared, by its bytes, with the copy it relies on; each is then looked at again (above, by
             # device, inode, size and times) just before its own removal. Read in the reverse of the removal order, so the
-            # file removed first is the one compared last (the shortest gap a full pass allows). A confirmed original that is
+            # file removed first is the one compared last (a blob two models share is compared where the later one lists it). A confirmed original that is
             # gone at this point was moved by something else (this run has removed nothing yet): refused, not skipped.
             compared: set[Path] = set()
             for mf_src, blobs in reversed(plan):
