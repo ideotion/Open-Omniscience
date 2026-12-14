@@ -464,6 +464,9 @@ _DATABASE_CLASSIFIED: dict[str, dict[tuple[str, str], int]] = {
     # R741 (row 145): a held library file is recognised by its winerror only; the refusal is fixed words with the chain cut.
     'src/database/encrypt_tool.py': {
         ('_export_and_swap', 'if not library or not _file_is_locked(refused):'): 1,
+        # Row 1005 (R1010): a held side file of a store other than the library is recognised by its winerror only, to try it again;
+        # the refusal is raised as it came, nothing of it is kept, said or logged here.
+        ('_unlink_side_file', 'if not retry or not _file_is_locked(refused) or attempt == SIDE_FILE_TRIES - 1:'): 1,
         # Row 323 / R793: a store refused for room is said after the partial words; ``EncryptNoRoom`` holds only room_refusal's fixed
         # sentence (a store label, two human_bytes sizes or a fixed reason; never a path, a key or the OS's text).
         ('_encrypt_the_rest', 'reasons.append(str(refused))'): 1,

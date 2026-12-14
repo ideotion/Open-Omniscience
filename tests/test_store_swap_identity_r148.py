@@ -161,7 +161,10 @@ def _lane_ids() -> list[str]:
 
 
 @_POSIX_SWAP
-def test_a_lane_save_that_began_before_the_swap_is_refused_at_commit_and_lands_nowhere(data):
+def test_a_lane_save_that_began_before_the_encryption_keeps_the_lane_pending_and_lands_in_it(data):
+    """Row 1005 (R1010, amends this row's first shape): a save still open when the lane is encrypted keeps its -wal from being
+    drained, so the lane is not swapped: it stays unencrypted for the next unlock, and the save commits into it (before, the
+    swap went ahead and the save was refused at commit, landing nowhere)."""
     path = store.create_lane("wiki")
     with store.lane_session("wiki") as s:
         s.add(VersionedEntity(external_id="oo:Before"))
@@ -170,13 +173,13 @@ def test_a_lane_save_that_began_before_the_swap_is_refused_at_commit_and_lands_n
 
     session = Session(s)
     session.add(VersionedEntity(external_id="oo:Straddling"))
-    session.flush()  # written into the old file's log, not committed
-    encrypt_tool.encrypt_store("lane:wiki", path, _KEY, main=data / "open_omniscience.db")
-    with pytest.raises(file_identity.StoreReplacedError):
-        session.commit()
+    session.flush()  # written into the file's log, not committed
+    with pytest.raises(encrypt_tool.EncryptToolError, match="tried again at the next unlock"):
+        encrypt_tool.encrypt_store("lane:wiki", path, _KEY, main=data / "open_omniscience.db")
+    session.commit()
     session.close()
-    set_passphrase(_KEY)
-    assert _lane_ids() == ["oo:Before"], "the straddling save reached the encrypted lane, or the earlier one was lost"
+    assert not is_encrypted_file(path)
+    assert _lane_ids() == ["oo:Before", "oo:Straddling"], "a save was lost while the lane stayed unencrypted"
 
 
 @_POSIX_SWAP

@@ -31,6 +31,7 @@ from src.database.connect import (
     snapshot_to_plaintext,
 )
 from src.database.file_identity import note_replaced
+from src.monitoring import sentence
 from src.monitoring.secret_scrub import log_failure, passphrase_bytes
 
 _LOG = logging.getLogger("database.encrypt_tool")
@@ -206,11 +207,156 @@ def encrypt_database(
     }
 
 
+#: R1010 (row 1005): how often, and how long apart, a side file another handle holds is tried again before the store is left
+#: pending. Bounded (about 3 s in all): the gates and the store's own lock are held meanwhile.
+SIDE_FILE_TRIES = 12
+SIDE_FILE_PAUSE_S = 0.25
+
+
+def _unlink_side_file(path: Path, *, retry: bool, sleep: Callable[[float], None] | None = None) -> bool:
+    """Remove a store's ``-wal`` or ``-shm``; return True when the file VANISHED by itself instead (see below).
+
+    For a store other than the library (R1010, row 1005: on Windows a connection that still holds the custody log's
+    write-ahead file refuses the removal), a refusal because another handle has the file open is tried again
+    ``SIDE_FILE_TRIES`` times, ``SIDE_FILE_PAUSE_S`` apart, then raised as it came: the store stays pending, its plaintext
+    file untouched, and the next unlock tries again. A side file that is gone when tried again (the holder closed, and
+    SQLite checkpointed and removed it itself) counts as gone, and the caller must re-read the plaintext store before the
+    swap: that checkpoint may have written rows the export never saw. Any other refusal is raised at once. The library is
+    never retried here (the gate it holds may be what the holder waits on, R741). Nothing is logged."""
+    import time
+
+    pause = sleep or time.sleep
+    for attempt in range(SIDE_FILE_TRIES if retry else 1):
+        try:
+            os.unlink(path)
+            return False
+        except FileNotFoundError:
+            if not retry:
+                raise
+            return True
+        except OSError as refused:
+            # imported only on a refusal, as the swap's own handler does: importing src.backup on every swap would load its
+            # modules at a moment a caller may have redirected the data folder (they bind ``data_dir`` once, at import)
+            from src.backup.merge import _file_is_locked
+
+            if not retry or not _file_is_locked(refused) or attempt == SIDE_FILE_TRIES - 1:
+                raise
+        pause(SIDE_FILE_PAUSE_S)
+    return False  # unreachable: the last attempt returns or raises
+
+
+def _table_digests(conn) -> dict[str, str]:
+    """One SHA-256 per table over its rows (row 1005): an UPDATE, or a DELETE beside an INSERT, changes it where a count would
+    not. Rows are read in rowid order; a table without a rowid in the order of all its columns."""
+    import hashlib
+
+    names = [
+        r[0]
+        for r in conn.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' "
+            "AND name NOT LIKE 'sqlite_%' AND name NOT LIKE 'article_fts%'"
+        )
+    ]
+    out: dict[str, str] = {}
+    for n in names:
+        h = hashlib.sha256()
+        try:
+            rows = conn.execute(f'SELECT * FROM "{n}" ORDER BY rowid')  # noqa: S608  # nosec B608 # identifier from sqlite_master, never input
+            for row in rows:
+                h.update(repr(row).encode())
+        except Exception:  # noqa: BLE001  # a table WITHOUT ROWID: streamed, ordered by every column (the same order in both reads)
+            h = hashlib.sha256()
+            width = len(conn.execute(f'PRAGMA table_info("{n}")').fetchall())
+            order = ", ".join(str(i) for i in range(1, width + 1))
+            for row in conn.execute(f'SELECT * FROM "{n}" ORDER BY {order}'):  # noqa: S608  # nosec B608 # identifier from sqlite_master, column numbers
+                h.update(repr(row).encode())
+        out[n] = h.hexdigest()
+    return out
+
+
+def _plaintext_matches_export(p: Path, exported: Path, key: str) -> bool:
+    """Row 1005 (R1010): after a side file vanished by itself (its holder closed, and SQLite checkpointed into the plaintext
+    file), read the plaintext store again, read-only and immutable (so the read creates no ``-wal`` or ``-shm``), and
+    compare every table's rows with the verified encrypted copy. False on any difference or any failure to read: the store
+    then stays pending. Nothing of either read is logged."""
+    from sqlcipher3 import dbapi2 as sqc
+
+    from src.database.connect import sqlite_opening
+
+    try:
+        # The app's own SQLite (sqlcipher3), never the standard library's: two SQLite libraries in one process do not see each
+        # other's POSIX locks, and closing a file one of them opened drops the locks the other holds on it.
+        with sqlite_opening():  # R789: sqlcipher3 opens are not audited
+            plain = sqc.connect(p.resolve().as_uri() + "?mode=ro&immutable=1", uri=True)
+        try:
+            now = _table_digests(plain)
+        finally:
+            plain.close()
+        enc = connect(exported, key=key, check_same_thread=False)
+        try:
+            return _table_digests(enc) == now
+        finally:
+            enc.close()
+    except Exception:  # noqa: BLE001  # a failed read counts as a difference
+        return False
+
+
+def _store_seen(p: Path) -> tuple:
+    """What a store looks like from outside (row 1005): the main file's size, modification time and header change counter
+    (bytes 24-27, which a rollback-journal commit moves), and the ``-wal``'s size, an absent one counted as empty. Taken
+    once the ``-wal`` was drained into the main file before the export, and again inside the window: any write by another
+    connection in between changes one of them (a WAL commit grows the drained ``-wal``; a checkpoint writes the main file)."""
+    st = os.stat(p)
+    with open(p, "rb") as f:
+        f.seek(24)
+        counter = f.read(4)
+    try:
+        wal = os.stat(str(p) + "-wal").st_size
+    except FileNotFoundError:
+        wal = 0
+    return (st.st_size, st.st_mtime_ns, counter, wal)
+
+
+def _drain_wal(p: Path) -> None:
+    """Row 1005 (R1010): before the export of a store other than the library, move every committed ``-wal`` frame into the
+    main file (SQLite's own TRUNCATE checkpoint, which keeps every row), so a ``-wal`` removed later holds nothing the export
+    lacks. Refused, the store left pending, when another connection keeps the checkpoint from finishing."""
+    # waits no longer than the side-file retries do (connect's default would wait 30 s, the custody append lock held meanwhile)
+    conn = connect(p, check_same_thread=False, timeout=SIDE_FILE_TRIES * SIDE_FILE_PAUSE_S)
+    try:
+        row = conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
+    finally:
+        conn.close()
+    # busy == 1 with every frame copied (log == checkpointed) is a reader that kept the -wal from being TRUNCATED, not from being
+    # copied: the main file then holds every committed row, and the fingerprint below sees any later write. Frames left uncopied
+    # (or an answer that cannot be read) leave the store pending.
+    if row is not None and row[0] != 0 and not (row[1] >= 0 and row[1] == row[2]):
+        raise EncryptToolError(sentence.said(_IN_USE_BEFORE_ENCRYPTING, name=p.name))
+
+
+_IN_USE_BEFORE_ENCRYPTING = (
+    "{name} is in use by another connection; it stays unencrypted and is tried again at the next unlock"
+)
+_CHANGED_WHILE_ENCRYPTING = (
+    "{name} changed while it was being encrypted (another connection wrote to it); it stays unencrypted and is "
+    "tried again at the next unlock"
+)
+
+
 def _export_and_swap(p: Path, key: str, ts: str, library: bool, removed: list[str]) -> tuple[bool, Path | None]:
     """Export, verify and swap (the body of :func:`encrypt_database`). ``removed`` collects the side files removed inside the window.
     Returns ``(True, the replaced file's second name or None)`` once the swap is made; raises otherwise."""
     enc_tmp = p.with_name(p.name + f".enc-{ts}")
     try:
+        seen = None
+        if not library:  # the library keeps its gates (R741); another store has none that holds an outside connection
+            _drain_wal(p)
+            seen = _store_seen(p)
+            # a commit between that drain and that look would be inside ``seen``: a second drain moves it into the main file,
+            # which the look below then sees (an empty -wal drains without writing anything)
+            _drain_wal(p)
+            if _store_seen(p) != seen:
+                raise EncryptToolError(sentence.said(_CHANGED_WHILE_ENCRYPTING, name=p.name))
         reencrypt_plain_to(p, enc_tmp, key)
 
         src = connect(p, check_same_thread=False)
@@ -229,6 +375,7 @@ def _export_and_swap(p: Path, key: str, ts: str, library: bool, removed: list[st
                 f"verification failed on {p.name} (quick_check={ok}, counts match="
                 f"{got == want}); the original file is untouched"
             )
+        wal = p.with_name(p.name + "-wal")
 
         retired = _retired_name(p, ts)
         from src.database.at_rest_state import probes_held
@@ -237,14 +384,23 @@ def _export_and_swap(p: Path, key: str, ts: str, library: bool, removed: list[st
             # Row 149: no status probe holds a connection on the store while it is swapped (on Windows it would refuse the replace);
             # held around the swap only, never the export, so a status read waits a moment at most.
             with probes_held(), _library_window(enc_tmp) if library else nullcontext():
+                if seen is not None and _store_seen(p) != seen:  # row 1005: another connection wrote since the drain
+                    raise EncryptToolError(sentence.said(_CHANGED_WHILE_ENCRYPTING, name=p.name))
+                vanished = False
                 for suffix in ("-wal", "-shm"):
                     stale = p.with_name(p.name + suffix)
                     # the guard-clause form, not ``if stale.exists(): stale.unlink()``: a loop whose body ends in a bare ``if`` has its back-edge
                     # outside the exception table of the ``try`` around it on CPython 3.13 (R163; tests/test_gates_survive_an_interrupt.py)
                     if not stale.exists():
                         continue
-                    os.unlink(stale)
+                    if _unlink_side_file(stale, retry=not library):
+                        vanished = True
+                        continue
                     removed.append(suffix)
+                if vanished and not _plaintext_matches_export(p, enc_tmp, key):
+                    raise EncryptToolError(sentence.said(_CHANGED_WHILE_ENCRYPTING, name=p.name))
+                if not library and wal.exists():  # a connection opened and wrote after the side files went
+                    raise EncryptToolError(sentence.said(_CHANGED_WHILE_ENCRYPTING, name=p.name))
                 retired = _link_retired(p, retired)
                 try:
                     os.replace(enc_tmp, p)  # atomic on the same filesystem
