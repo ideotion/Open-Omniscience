@@ -672,10 +672,7 @@ def test_an_original_blob_rewritten_after_it_was_read_is_not_removed(app_dir, mo
 @pytest.mark.parametrize("swap", [
     "the-original-under-a-second-name",
     "another-file-dated-back",
-    pytest.param("rewritten-and-dated-back", marks=pytest.mark.xfail(
-        os.name == "nt", strict=True,
-        reason="row 1004 (cites row 770): on Windows st_ctime is the creation time, so a placed copy rewritten in place and dated "
-               "back is not seen before the source is removed; a stated product limit there")),
+    "rewritten-and-dated-back",  # row 1004 (R1009): on Windows the content check before removal is what sees it
 ])
 def test_a_copy_swapped_and_dated_back_after_it_was_read_stops_the_removal(app_dir, monkeypatch, swap):
     src = _seed(app_dir / "old")
@@ -700,7 +697,11 @@ def test_a_copy_swapped_and_dated_back_after_it_was_read_stops_the_removal(app_d
 
     _before_the_first_last_look(monkeypatch, _swap)
     out = model_store.migrate_ollama_store(src, dst, delete_source=True)
-    assert out["ok"] is False and out["removed"] == 0 and out["why"] == "changed-before-removal"
+    # POSIX: the change time differs at the look. Windows (row 1004): the change time is the creation time, and the bytes,
+    # read again just before the first removal, differ.
+    nt_rewrite = os.name == "nt" and swap == "rewritten-and-dated-back"
+    want = "content-differs-before-removal" if nt_rewrite else "changed-before-removal"
+    assert out["ok"] is False and out["removed"] == 0 and out["why"] == want
     assert _all_there(src)
 
 
@@ -1169,3 +1170,100 @@ def test_only_a_plain_file_with_the_exact_test_file_name_is_passed_over(app_dir,
         left.write_bytes(b"")
     out = model_store.migrate_ollama_store(src, app_dir / "new", delete_source=True)
     assert out["ok"] is False and out["removed"] == 0 and out["why"] == "manifest-unread"
+
+
+# --- row 1004 (R1009): the content check before removal, run on every OS here --------------------------------------------
+
+
+@pytest.fixture()
+def content_check(monkeypatch):
+    """The Windows check, switched on wherever the test runs; the look by times is made blind, as Windows' is to a rewrite
+    dated back, so only the content check can stop the removal."""
+    monkeypatch.setattr(model_store, "_CONTENT_CHECK_BEFORE_REMOVAL", True)
+
+
+def _blind_look_then(monkeypatch, act) -> None:
+    """``_still_the_copy`` as Windows sees a rewrite dated back (it always says the file is what was read), with ``act()``
+    run once at its first call: after every copy was read and matched, before the content check and the removal."""
+    fired = {"n": 0}
+
+    def _blind(*_a):
+        if not fired["n"]:
+            fired["n"] = 1
+            act()
+        return True
+
+    monkeypatch.setattr(model_store, "_still_the_copy", _blind)
+
+
+@pytest.mark.parametrize("which", ["copy", "original"])
+def test_a_rewrite_the_look_cannot_see_keeps_every_original(app_dir, monkeypatch, content_check, which):
+    src = _seed(app_dir / "old")
+    dst = app_dir / "new"
+    target = (dst if which == "copy" else src) / "blobs" / B  # B is the LAST blob removed: A must stay too
+
+    def _rewrite() -> None:
+        st = os.stat(target)
+        with open(target, "r+b") as f:
+            f.write(b"weights-X")  # same size
+        os.utime(target, ns=(st.st_atime_ns, st.st_mtime_ns))
+
+    _blind_look_then(monkeypatch, _rewrite)
+    out = model_store.migrate_ollama_store(src, dst, delete_source=True)
+    assert out["ok"] is False and out["removed"] == 0 and out["why"] == "content-differs-before-removal"
+    assert _all_there(src)
+
+
+def test_a_comparison_that_fails_keeps_every_original(app_dir, monkeypatch, content_check):
+    src = _seed(app_dir / "old")
+    real = model_store._original_digest
+    state = {"armed": False, "n": 0}
+
+    def _fails_on_the_third_read_of_the_check(path):
+        if state["armed"]:
+            state["n"] += 1
+            if state["n"] == 3:
+                raise PermissionError(13, "denied")
+        return real(path)
+
+    monkeypatch.setattr(model_store, "_original_digest", _fails_on_the_third_read_of_the_check)
+    _blind_look_then(monkeypatch, lambda: state.update(armed=True))
+    out = model_store.migrate_ollama_store(src, app_dir / "new", delete_source=True)
+    assert out["ok"] is False and out["removed"] == 0 and out["why"] == "content-differs-before-removal"
+    assert _all_there(src)
+
+
+def test_with_the_content_check_a_true_copy_still_removes_every_original(app_dir, monkeypatch, content_check):
+    src = _seed(app_dir / "old")
+    out = model_store.migrate_ollama_store(src, app_dir / "new", delete_source=True)
+    assert out["ok"] is True and out["removed"] == 3 and "why" not in out
+    assert not any(p.exists() for p in _originals(src))
+
+
+def test_the_content_check_reads_the_bytes_now_and_logs_nothing(app_dir, monkeypatch, content_check, caplog):
+    src = _seed(app_dir / "old")
+    dst = app_dir / "new"
+    assert model_store.migrate_ollama_store(src, dst)["ok"] is True
+    read: list[str] = []
+    real = model_store._original_digest
+    monkeypatch.setattr(model_store, "_original_digest", lambda p: (read.append(Path(p).name), real(p))[1])
+    caplog.set_level("DEBUG")
+    assert model_store.migrate_ollama_store(src, dst, delete_source=True)["removed"] == 3
+    assert sorted(set(read)) == sorted([A, B, MF])  # each original and its copy, read from their names
+    assert not any("sha256" in r.getMessage() or str(src) in r.getMessage() for r in caplog.records)
+
+
+def test_the_check_is_on_where_the_change_time_is_the_creation_time():
+    assert model_store._CONTENT_CHECK_BEFORE_REMOVAL is (os.name == "nt")
+    assert "content-differs-before-removal" in model_store.MOVE_REFUSED_WHY
+
+
+def test_the_page_says_why_in_plain_words_in_every_language():
+    root = Path(__file__).resolve().parent.parent
+    js = (root / "src" / "static" / "app-ai-tools.js").read_text(encoding="utf-8")
+    assert 'r.why === "content-differs-before-removal"' in js
+    words = re.search(r'r\.why === "content-differs-before-removal"\s*\?\s*t\("([^"]+)"\)', js).group(1)
+    assert "every original was kept" in words
+    for lang in ("ar", "bn", "de", "en", "es", "fr", "hi", "id", "ja", "pt", "ru", "zh"):
+        loc = json.loads((root / "src" / "static" / "locales" / f"{lang}.json").read_text(encoding="utf-8"))
+        assert loc.get(words), lang

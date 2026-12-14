@@ -1974,7 +1974,10 @@
         toast(r.ok ? (reclaim
                         ? tf("Done. Copied: {copied} · originals removed: {removed}.", {copied: n(r.copied), removed: n(r.removed)})
                         : tf("Copied: {copied} · already there: {skipped}.", {copied: n(r.copied), skipped: n(r.skipped)}))
-                   : (r.reason || t("Could not copy the models.")), r.ok ? "" : "err");
+                   // Row 1004 (R1009): the content check before removal keeps every original, said in plain words.
+                   : (r.why === "content-differs-before-removal"
+                        ? t("Nothing was deleted: a copied model file no longer matched its original when both were read again just before deletion, so every original was kept. Copy the models again, then delete the originals.")
+                        : (r.reason || t("Could not copy the models."))), r.ok ? "" : "err");
       } catch (e) {
         toast(_apiErrorMessage ? _apiErrorMessage(e) : String(e), "err");
       } finally {

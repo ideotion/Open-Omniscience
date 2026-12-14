@@ -568,7 +568,24 @@ MOVE_REFUSED_WHY: tuple[str, ...] = (
     "blob-not-copied",  # a file a manifest lists is not a plain file at the source, or has no blob name: no removal
     "same-file-unknown",  # whether the two stores are one place could not be tested (no file can be made in the source)
     "not-removed",  # the system refused to remove an original that was to be removed
+    "content-differs-before-removal",  # row 1004 (R1009): a copy's bytes no longer match its original's, read again just before removal
 )
+
+#: Row 1004 (R1009). On Windows ``st_ctime`` is the creation time, so a placed copy rewritten in place and dated back keeps every
+#: value :func:`_still_the_copy` compares. There, immediately before the first removal, every copy and its original are read again
+#: in full and their bytes compared; any difference, unreadable file or error keeps ALL originals. On POSIX the change time
+#: already catches that rewrite, and the extra full read of a store of several GB is not paid.
+_CONTENT_CHECK_BEFORE_REMOVAL = os.name == "nt"
+
+
+def _contents_match(original: Path, placed: Path) -> bool:
+    """Whether ``placed`` holds exactly ``original``'s bytes, both read now from the names the removal uses (never from a
+    stored digest). A read that fails, for any reason, is a mismatch. Says nothing to the log: no digest, no path."""
+    try:
+        copy, orig = _original_digest(placed), _original_digest(original)
+        return copy.size == orig.size and copy.hexdigest() == orig.hexdigest()
+    except Exception:  # noqa: BLE001 - R1009: a failed comparison counts as a mismatch
+        return False
 
 #: What identifies the file that was read and matched: device, inode, size, modification time and change time (ns).
 #: The change time cannot be set back by a program, so a file rewritten or swapped and then dated back still differs
@@ -1151,6 +1168,22 @@ def migrate_ollama_store(
             out["why"] = "changed-before-removal"
             out["ok"] = False
             return out
+
+        if _CONTENT_CHECK_BEFORE_REMOVAL:
+            # Row 1004 (R1009): the last step before the first removal, so that a difference keeps EVERY original. Each file the
+            # removal will take is compared, by its bytes, with the copy it relies on; each is then looked at again (above, by
+            # device, inode, size and times) just before its own removal.
+            compared: set[Path] = set()
+            for mf_src, blobs in plan:
+                for f in (*blobs, mf_src):
+                    if f in compared or f not in confirmed or not os.path.lexists(f):
+                        continue
+                    compared.add(f)
+                    if not _contents_match(f, confirmed[f][0]):
+                        out["not_verified"] += 1
+                        out["why"] = "content-differs-before-removal"
+                        out["ok"] = False
+                        return out
 
         refused = 0  # originals the system would not remove
 

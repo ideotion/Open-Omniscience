@@ -4017,6 +4017,7 @@
   "Nothing to split — this family has only one member.": "分割するものがありません — この系統にはメンバーが1つしかありません。",
   "Nothing to uninstall — no AI backend is installed on this machine.": "アンインストールするものはありません — このマシンに AI バックエンドはインストールされていません。",
   "Nothing tracked yet — fetch a figure above to start tracking it.": "何も追跡されていません — 上で数値を取得すると追跡を開始します。",
+  "Nothing was deleted: a copied model file no longer matched its original when both were read again just before deletion, so every original was kept. Copy the models again, then delete the originals.": "何も削除されていません: 削除の直前に両方を読み直したところ、コピーしたモデルファイルが元のファイルと一致しなかったため、元のファイルはすべて残しました。モデルをもう一度コピーしてから、元のファイルを削除してください。",
   "Nothing was recorded: the custody settings could not be read, so no entry is signed under guessed preferences. The entries stay queued; try again once the settings can be read.": "何も記録されませんでした。保管の連鎖の設定を読み取れなかったため、推測した設定でエントリに署名することはしません。エントリはキューに残ります。設定を読み取れるようになったら再試行してください。",
   "Nothing was written. Review this file and commit it as configs/source_qualification.yml — it ships to every fresh install, so the app does not edit it for you.": "何も書き込まれていません。このファイルを確認し、configs/source_qualification.yml としてコミットしてください。すべての新規インストールに同梱されるため、アプリが代わりに編集することはありません。",
   "Nothing yet. Articles are indexed on their own as they arrive.": "まだ何もありません。記事は届くたびに自動でインデックスされます。",
