@@ -1294,6 +1294,7 @@ One file per lane kind; each lane file holds the shared versioned tables and its
 | `started_at` | DATETIME | no |  |
 | `finished_at` | DATETIME | yes |  |
 | `ingest_seconds` | FLOAT | yes |  |
+| `machine_json` | TEXT | yes |  |
 | `counts_json` | TEXT | yes |  |
 | `blob_json` | TEXT | yes |  |
 | `border_json` | TEXT | yes |  |
