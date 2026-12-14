@@ -699,6 +699,9 @@ _UNAUDITED_OPENERS = {
     ("sqlcipher-connect", "src/backup/staged_key.py"): (3, "_open_with's two and seal_plaintext's, each inside "
         "sqlite_opening; they open an import's staged copy, never a live store"),
     ("sqlcipher-connect", "src/database/verify.py"): (1, ":memory: probe, no file"),
+    ("sqlcipher-connect", "src/database/encrypt_tool.py"): (1, "row 1005 (R1010): _plaintext_matches_export reads a pending "
+        "store mode=ro&immutable=1 (no lock, no file made beside it) through the app's own library, inside sqlite_opening"),
+    ("wrapped", "src/database/encrypt_tool.py"): (1, "row 1005: _plaintext_matches_export's immutable read-only open"),
     ("sqlcipher-connect", "src/monitoring/machine_record.py"): (2, ":memory: probes, no file"),
     ("sqlcipher-connect", "src/backup/lane_merge.py"): (1, ":memory: host for the ATTACHed staged lanes"),
     ("sqlcipher-connect", "src/monitoring/merge_diag.py"): (3, "the diagnostic's :memory: probe and its own scratch "
