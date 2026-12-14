@@ -8870,6 +8870,7 @@
   "{m} min {s} s": "{m} মিনিট {s} সেকেন্ড",
   "{m}m {s}s": "{m} মি {s} সে",
   "{name} and the ones after it": "{name} এবং তার পরেরগুলো",
+  "{name} could not be read without writing to it, so it was not encrypted and stays as it is": "{name} এতে না লিখে পড়া যায়নি, তাই এটি এনক্রিপ্ট করা হয়নি এবং যেমন আছে তেমনই থাকে",
   "{name}: {k} of {n} articles read": "{name}: {n}টির মধ্যে {k}টি নিবন্ধ পড়া হয়েছে",
   "{n} Articles": "{n}টি নিবন্ধ",
   "{n} B": "{n} B",

@@ -24,6 +24,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from src.database.connect import (
+    ExportSourceUnreadable,
     SnapshotLeftOnDisk,
     connect,
     is_encrypted_file,
@@ -334,6 +335,50 @@ def _drain_wal(p: Path) -> None:
         raise EncryptToolError(sentence.said(_IN_USE_BEFORE_ENCRYPTING, name=p.name))
 
 
+def _main_file_digest(p: Path) -> str:
+    """SHA-256 of the main file's bytes (R1013 (ii)): unlike a size or a time, it cannot miss a page changed in place."""
+    import hashlib
+
+    h = hashlib.sha256()
+    with open(p, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _export_drained(p: Path, enc_tmp: Path, key: str, seen: tuple) -> None:
+    """R1013 (amends R1012 (1)): the export of a store other than the library, after the drain. The -wal must be absent or empty
+    just before the read; the source is then read ``immutable`` (no lock, no -shm: nothing under the app's own connections);
+    the main file's bytes are hashed before and after, and any difference, a -wal that is no longer empty, or a read that fails
+    refuses: the store stays pending, the partial copy is removed by the caller, the plaintext is never written."""
+    from sqlcipher3 import dbapi2 as sqc
+
+    changed = EncryptToolError(sentence.said(_CHANGED_WHILE_ENCRYPTING, name=p.name))
+    try:
+        wal = os.stat(str(p) + "-wal").st_size
+    except FileNotFoundError:
+        wal = 0
+    if wal != 0:  # a reader kept the drained -wal from being emptied, or a frame came since: not read without a lock
+        raise EncryptToolError(sentence.said(_IN_USE_BEFORE_ENCRYPTING, name=p.name))
+    before = _main_file_digest(p)
+    try:
+        reencrypt_plain_to(p, enc_tmp, key, immutable=True)
+    except ExportSourceUnreadable:  # row 1017: its fixed words, said as this tool's own refusal
+        raise EncryptToolError(sentence.said(_SOURCE_UNREADABLE, name=p.name)) from None
+    except sqc.DatabaseError:  # never said in the driver's words; the cause is told by whether the store changed
+        if _main_file_digest(p) != before or _store_seen(p) != seen:
+            raise changed from None  # a page read while another program wrote
+        raise EncryptToolError(sentence.said(_COPY_NOT_WRITTEN, name=p.name)) from None  # e.g. the drive is full
+    if _main_file_digest(p) != before or _store_seen(p) != seen:
+        raise changed
+
+
+#: Row 1017: the encrypted copy failed while the store stayed as it was (a full drive, a write error): not called a change.
+_COPY_NOT_WRITTEN = "{name} could not be encrypted: its encrypted copy could not be made; it stays unencrypted and is tried again at the next unlock"
+
+#: Row 1017: connect.EXPORT_SOURCE_UNREADABLE, word for word (said here as this tool's own refusal; a test keeps them equal).
+_SOURCE_UNREADABLE = "{name} could not be read without writing to it, so it was not encrypted and stays as it is"
+
 _IN_USE_BEFORE_ENCRYPTING = (
     "{name} is in use by another connection; it stays unencrypted and is tried again at the next unlock"
 )
@@ -357,7 +402,13 @@ def _export_and_swap(p: Path, key: str, ts: str, library: bool, removed: list[st
             _drain_wal(p)
             if _store_seen(p) != seen:
                 raise EncryptToolError(sentence.said(_CHANGED_WHILE_ENCRYPTING, name=p.name))
-        reencrypt_plain_to(p, enc_tmp, key)
+        if seen is None:
+            try:
+                reencrypt_plain_to(p, enc_tmp, key)
+            except ExportSourceUnreadable:  # row 1017: its fixed words, said as this tool's own refusal
+                raise EncryptToolError(sentence.said(_SOURCE_UNREADABLE, name=p.name)) from None
+        else:
+            _export_drained(p, enc_tmp, key, seen)
 
         src = connect(p, check_same_thread=False)
         try:

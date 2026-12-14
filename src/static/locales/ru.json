@@ -8870,6 +8870,7 @@
   "{m} min {s} s": "{m} мин {s} с",
   "{m}m {s}s": "{m} мин {s} с",
   "{name} and the ones after it": "{name} и последующие",
+  "{name} could not be read without writing to it, so it was not encrypted and stays as it is": "{name} не удалось прочитать, не записывая в него, поэтому он не зашифрован и остаётся без изменений",
   "{name}: {k} of {n} articles read": "[one]{name}: прочитано {k} из {n} статьи[few]{name}: прочитано {k} из {n} статей[many]{name}: прочитано {k} из {n} статей[other]{name}: прочитано {k} из {n} статьи",
   "{n} Articles": "[one]{n} статья[few]{n} статьи[many]{n} статей[other]{n} статьи",
   "{n} B": "{n} Б",

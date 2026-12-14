@@ -524,7 +524,12 @@ def run(backup_answer: str, ctx: JobContext | None = None, store: str = LIBRARY)
 
 def _run(backup_answer: str, ctx: JobContext | None, store: str = LIBRARY) -> dict[str, Any]:
     from src.database import after_shutdown, repair
-    from src.database.connect import SnapshotStopped, copy_at_current_settings, is_encrypted_file
+    from src.database.connect import (
+        ExportSourceUnreadable,
+        SnapshotStopped,
+        copy_at_current_settings,
+        is_encrypted_file,
+    )
     from src.database.writer import gate_enabled, write_lock
 
     started = time.monotonic()
@@ -599,6 +604,8 @@ def _run(backup_answer: str, ctx: JobContext | None, store: str = LIBRARY) -> di
                         copy_at_current_settings(target, partial, should_stop=stopping)
                     except SnapshotStopped:
                         raise Stopped("the rebuild was stopped while copying") from None
+                    except ExportSourceUnreadable:  # row 1018 (R1014): never reopened read-write; the store stays as it was
+                        raise Declined("source-unreadable", _SOURCE_UNREADABLE_LANE_WORDS if lane else _SOURCE_UNREADABLE_WORDS) from None
                     report["copy_seconds"] = round(time.monotonic() - t0, 1)
                     if stopping():
                         raise Stopped("the rebuild was stopped")
@@ -884,6 +891,16 @@ _DAMAGED_WORDS = "this store is marked as damaged; a copy of it would read as he
 _REPLACED_LANE_WORDS = (
     "another step (encrypting the stores, or a restore) put a different file under this store's name while it was copied, "
     "so nothing was switched; start the rebuild again"
+)
+
+_SOURCE_UNREADABLE_LANE_WORDS = (
+    "this store could not be read without writing to it (a read-only open was refused), so nothing was copied or switched; "
+    "the store is as it was"
+)
+
+_SOURCE_UNREADABLE_WORDS = (
+    "the library could not be read without writing to it (a read-only open was refused), so nothing was copied or switched; "
+    "the library is as it was"
 )
 
 _REPLACED_WORDS = (

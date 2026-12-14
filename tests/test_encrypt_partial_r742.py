@@ -509,7 +509,7 @@ def test_an_automatic_retry_that_fails_before_touching_a_store_leaves_no_new_pla
     assert kept == [], "the injected failure came before any snapshot of the custody log"
     monkeypatch.setattr(encrypt_tool, "encrypt_database", _REAL_ENCRYPT)
 
-    def full(_p, _enc, _key):
+    def full(_p, _enc, _key, **_kw):
         raise OSError(28, "No space left on device")
 
     monkeypatch.setattr(encrypt_tool, "reencrypt_plain_to", full)
@@ -519,7 +519,7 @@ def test_an_automatic_retry_that_fails_before_touching_a_store_leaves_no_new_pla
 
 
 def test_the_operators_own_run_keeps_its_snapshot_when_a_store_fails(stores, monkeypatch):
-    def full(_p, _enc, _key):
+    def full(_p, _enc, _key, **_kw):
         raise OSError(28, "No space left on device")
 
     monkeypatch.setattr(encrypt_tool, "reencrypt_plain_to", full)

@@ -8870,6 +8870,7 @@
   "{m} min {s} s": "{m} 分 {s} 秒",
   "{m}m {s}s": "{m}分{s}秒",
   "{name} and the ones after it": "{name} 及其之后的文件",
+  "{name} could not be read without writing to it, so it was not encrypted and stays as it is": "{name} 无法在不写入的情况下读取，因此未加密，保持原样",
   "{name}: {k} of {n} articles read": "{name}：已读取 {n} 篇中的 {k} 篇",
   "{n} Articles": "{n} 篇文章",
   "{n} B": "{n} B",

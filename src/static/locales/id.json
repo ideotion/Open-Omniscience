@@ -8870,6 +8870,7 @@
   "{m} min {s} s": "{m} menit {s} detik",
   "{m}m {s}s": "{m} mnt {s} dtk",
   "{name} and the ones after it": "{name} dan yang sesudahnya",
+  "{name} could not be read without writing to it, so it was not encrypted and stays as it is": "{name} tidak dapat dibaca tanpa menulis ke dalamnya, jadi tidak dienkripsi dan tetap seperti semula",
   "{name}: {k} of {n} articles read": "{name}: {k} dari {n} artikel dibaca",
   "{n} Articles": "{n} artikel",
   "{n} B": "{n} B",

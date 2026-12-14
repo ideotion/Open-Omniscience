@@ -8870,6 +8870,7 @@
   "{m} min {s} s": "{m} 分 {s} 秒",
   "{m}m {s}s": "{m}分{s}秒",
   "{name} and the ones after it": "{name} とそれ以降のファイル",
+  "{name} could not be read without writing to it, so it was not encrypted and stays as it is": "{name} は書き込まずに読み取ることができなかったため、暗号化されず、そのまま残っています",
   "{name}: {k} of {n} articles read": "{name}：{n} 件中 {k} 件の記事を読み込み",
   "{n} Articles": "{n} 件の記事",
   "{n} B": "{n} B",

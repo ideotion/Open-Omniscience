@@ -2221,7 +2221,7 @@ def _snapshot_into(src_p: Path, dest_p: Path) -> None:
         src_conn.close()
 
 
-def reencrypt_plain_to(src_plain: Path | str, dest: Path | str, key: str) -> Path:
+def reencrypt_plain_to(src_plain: Path | str, dest: Path | str, key: str, *, immutable: bool = False) -> Path:
     """Copy a PLAINTEXT database into a new ENCRYPTED file under ``key``
     (sqlcipher_export; the encrypt tool -- the replace-restore path that once shared it was
     removed 2026-06-13)."""
@@ -2239,8 +2239,24 @@ def reencrypt_plain_to(src_plain: Path | str, dest: Path | str, key: str) -> Pat
     src_p, dest_p = Path(src_plain), Path(dest)
     dest_p.parent.mkdir(parents=True, exist_ok=True)
     dest_p.unlink(missing_ok=True)
-    with sqlite_opening():  # R789: sqlcipher3 opens are not audited
-        conn = sqc.connect(str(src_p))  # a plaintext file opens with no key
+    # Row 1017 (R1012): the source is opened READ-ONLY. It still reads every committed page, the ones only in the -wal included
+    # (``mode=ro``, never ``immutable``/``nolock``), and its close can never checkpoint, truncate or remove a -wal or -shm it does
+    # not own: the app's own connections on a plaintext store use the standard library's SQLite, which does not see this
+    # library's POSIX locks, so a read-write close here could remove a -wal under them and lose what they write next. A source
+    # a read-only open cannot read (a hot journal to roll back, no room for the -shm) is refused with fixed words, never
+    # opened read-write instead.
+    try:
+        with sqlite_opening():  # R789: sqlcipher3 opens are not audited
+            # R1013: ``immutable`` only for a store other than the library, and only after encrypt_tool drained its -wal and
+            # checked it empty: no lock, no -shm, nothing under the app's own connections (the caller proves no write came since)
+            conn = sqc.connect(_read_only_target(src_p, immutable=immutable), uri=True)  # a plaintext file opens with no key
+        try:
+            conn.execute("SELECT count(*) FROM sqlite_master").fetchone()  # the first read: a refused open fails here
+        except BaseException:
+            conn.close()
+            raise
+    except sqc.Error:
+        raise ExportSourceUnreadable(sentence.said(EXPORT_SOURCE_UNREADABLE, name=src_p.name)) from None
     try:
         conn.execute(f"ATTACH DATABASE ? AS enc KEY '{_sql_literal_escape(key)}'", (str(dest_p),))
         _match_source_pragmas(conn, "enc")
@@ -2249,6 +2265,22 @@ def reencrypt_plain_to(src_plain: Path | str, dest: Path | str, key: str) -> Pat
     finally:
         conn.close()
     return dest_p
+
+
+#: Row 1017 (R1012): said when the plaintext source of an encryption cannot be read through a read-only open. No path, no driver
+#: text: the name only.
+EXPORT_SOURCE_UNREADABLE = (
+    "{name} could not be read without writing to it, so it was not encrypted and stays as it is"
+)
+
+
+#: Row 1018 (R1014): said when the plaintext store a rebuild copies cannot be read through a read-only open.
+COPY_SOURCE_UNREADABLE = "{name} could not be read without writing to it, so it was not copied and stays as it is"
+
+
+class ExportSourceUnreadable(RuntimeError):
+    """Row 1017: the plaintext source of :func:`reencrypt_plain_to` could not be read through a read-only open (never retried
+    read-write)."""
 
 
 def copy_at_current_settings(src: Path | str, dest: Path | str, *, should_stop=None) -> Path:
@@ -2283,8 +2315,21 @@ def copy_at_current_settings(src: Path | str, dest: Path | str, *, should_stop=N
     else:
         from sqlcipher3 import dbapi2 as sqc
 
-        with sqlite_opening():  # R789: sqlcipher3 opens are not audited
-            conn = sqc.connect(str(src_p), check_same_thread=False)  # a plaintext file opens with no key
+        # Row 1018 (R1014): READ-ONLY, as reencrypt_plain_to's source (row 1017): the app's own connections on a plaintext store
+        # use the standard library's SQLite, which does not see this library's POSIX locks, so a read-write close here could
+        # checkpoint and remove a -wal a live library or lane connection still has open, and lose what it saves next. The read
+        # still sees every committed page (``mode=ro``, never ``immutable``: a lane save may land during the copy, which the
+        # rebuild's probe then refuses). A source a read-only open cannot read is refused with fixed words, never reopened.
+        try:
+            with sqlite_opening():  # R789: sqlcipher3 opens are not audited
+                conn = sqc.connect(_read_only_target(src_p), uri=True, check_same_thread=False)  # a plaintext file opens with no key
+            try:
+                conn.execute("SELECT count(*) FROM sqlite_master").fetchone()  # the first read: a refused open fails here
+            except BaseException:
+                conn.close()
+                raise
+        except sqc.Error:
+            raise ExportSourceUnreadable(sentence.said(COPY_SOURCE_UNREADABLE, name=src_p.name)) from None
         attach, attach_args, size_pragma = "ATTACH DATABASE ? AS rebuilt KEY ''", (str(dest_p),), "page_size"
     try:
         conn.execute("PRAGMA temp_store = MEMORY")  # a sorter or temp table spilled to disk would be plaintext, whatever the build

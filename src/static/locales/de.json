@@ -8870,6 +8870,7 @@
   "{m} min {s} s": "{m} Min. {s} s",
   "{m}m {s}s": "{m} min {s} s",
   "{name} and the ones after it": "{name} und die folgenden",
+  "{name} could not be read without writing to it, so it was not encrypted and stays as it is": "{name} konnte nicht gelesen werden, ohne hineinzuschreiben, und wurde daher nicht verschlüsselt; die Datei bleibt unverändert",
   "{name}: {k} of {n} articles read": "{name}: {k} von {n} Artikeln gelesen",
   "{n} Articles": "{n} Artikel",
   "{n} B": "{n} B",

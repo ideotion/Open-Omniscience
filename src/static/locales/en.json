@@ -8870,6 +8870,7 @@
   "{m} min {s} s": "{m} min {s} s",
   "{m}m {s}s": "{m}m {s}s",
   "{name} and the ones after it": "{name} and the ones after it",
+  "{name} could not be read without writing to it, so it was not encrypted and stays as it is": "{name} could not be read without writing to it, so it was not encrypted and stays as it is",
   "{name}: {k} of {n} articles read": "{name}: {k} of {n} articles read",
   "{n} Articles": "{n} Articles",
   "{n} B": "{n} B",
