@@ -490,3 +490,33 @@ def test_a_version_under_a_document_key_the_corpus_holds_twice_links_no_provisio
     _seed_a(a, use)
     rep = lane_merge.merge_lane_file("law", snap, [None])
     assert rep["tables"]["law_provisions"] == {"inserted": 0, "not_linked": 2}
+
+
+@pytest.mark.parametrize(
+    "ident, level, inserted",
+    [
+        ("de-by/2020/5", "subnational", 1), ("r62428/2020/5", "subnational", 1),
+        ("2020/5", "subnational", 0), ("bavaria/2020/5", "subnational", 0),
+        ("r1abc/2020/5", "subnational", 0), ("r062428/2020/5", "subnational", 0),
+        ("de-by/2020/5", "national", 0), ("r62428/2020/5", "national", 0),
+        ("r1abc/2020/5", "national", 1), ("2020/5", "national", 1),
+    ],
+)
+def test_the_fold_shape_and_the_subnational_level_come_together_in_a_merge(
+    machines, tmp_path, corpus, ident, level, inserted
+):
+    """R1000 (row 1000): a backup's subnational identity names its jurisdiction in the shape the model writes, and no
+    other level may carry that shape, or it is not inserted (security reads on PR #2669)."""
+    a, b, use = machines
+
+    def seed_b(s):
+        row = LawIdentity(identity_scheme="act-number", jurisdiction_alpha3="DEU", document_identity=ident,
+                          jurisdiction_level=level, doc_type="statute")
+        s.add(row)
+        s.flush()
+        _meta(s, "k-new", row)
+
+    snap = _snap_of(b, use, tmp_path, seed_b)
+    _seed_a(a, use)
+    rep = lane_merge.merge_lane_file("law", snap, [None])
+    assert rep["tables"]["law_identities"]["inserted"] == inserted

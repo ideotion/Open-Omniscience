@@ -170,7 +170,7 @@ O software é jovem e ainda está sendo posto à prova, por isso permanece **aba
 
 ```
 0.0.x  pre-alpha    the first, un-public pre-alpha iterations (0.0.4 .. 0.0.9).
-0.x    alpha        ← we are here (0.5.0). Public, working, honestly-labelled — open
+0.x    alpha        ← we are here (0.6.0). Public, working, honestly-labelled — open
                      to feedback, but not yet consolidated (each cycle is still an
                      "honest about every limit, not finished" release, per the README
                      header — see it for the current cycle's exact status).
@@ -198,7 +198,7 @@ zeros à esquerda omitidos por brevidade:
 | `0.09` | `0.0.9` |
 | `0.1`  | `0.1.0` |  (o branch do ciclo `0.09` foi renomeado `0.09 → 0.1` na passagem para alfa)
 | `0.2`  | `0.2.0` |  (o branch do ciclo `0.1` foi renomeado `0.1 → 0.2` na passagem para 0.2)
-| `main` | `0.2.0` → `0.3.0` → `0.4.0` → `0.5.0` |  (o branch do ciclo `0.2` foi renomeado `0.2 → main` em 2026-07-15 — o branch padrão agora é permanentemente `main`, e o nome do branch e a versão são independentes; `v0.2.0` recebeu a tag após a validação em escala com corpus real, `v0.3.0` encerrou o ciclo medido e verificado, `v0.4.0` encerrou o ciclo das fontes vivas, e `main` agora indica `0.5.0`, a release da mesa do investigador, com a tag `v0.5.0`)
+| `main` | `0.2.0` → `0.3.0` → `0.4.0` → `0.5.0` → `0.6.0` |  (o branch do ciclo `0.2` foi renomeado `0.2 → main` em 2026-07-15 — o branch padrão agora é permanentemente `main`, e o nome do branch e a versão são independentes; `v0.2.0` recebeu a tag após a validação em escala com corpus real, `v0.3.0` encerrou o ciclo medido e verificado, `v0.4.0` encerrou o ciclo das fontes vivas, `v0.5.0` encerrou o ciclo da mesa do investigador, e `main` agora indica `0.6.0`, a release de eleições e clima, cuja tag `v0.6.0` o mantenedor coloca)
 
 Assim, "a camada de inteligência `0.06`" significa "o trabalho que é entregue em `0.0.6`". Quando
 ler uma abreviação de ciclo como `0.05` na documentação, leia-a como `0.0.5`. Os PRs vão para
@@ -206,12 +206,12 @@ ler uma abreviação de ciclo como `0.05` na documentação, leia-a como `0.0.5`
 
 **Desde a primeira alfa (`0.1.0`), a correspondência é ciclo `0.N` ⇒ `v0.N.0`** — o ciclo `0.2`
 foi encerrado com `v0.2.0`, o ciclo `0.3` com `v0.3.0`, o ciclo `0.4` com `v0.4.0`, o ciclo `0.5`
-com `v0.5.0` (a única exceção é o ciclo consolidado `0.09`, que produziu `0.1.0`). Um ciclo recebe
+com `v0.5.0`, e o ciclo `0.6` se encerra com `v0.6.0` (a única exceção é o ciclo consolidado `0.09`, que produziu `0.1.0`). Um ciclo recebe
 o nome da release que o encerra — os arquivos de critérios de release dizem isso com as suas
 próprias palavras (`RELEASE_0.4_GATE.md` é "o inventário verificável para encerrar o ciclo
 `0.4`") — e um número de versão pode ser *definido* a meio do ciclo, antes da tag (por exemplo,
 `0.4.0` foi definido em 2026-09-28, para que a tag fosse movida para ele; `0.5.0` foi definido no
-PR de mudança de versão, e a tag aponta para o seu commit de merge), e é por isso que a data de um
+seu PR de mudança de versão em 2026-10-26 e marcado num commit posterior em 2026-11-02, e `0.6.0` no seu PR de mudança de versão em 2026-12-10), e é por isso que a data de um
 título do changelog e a data da sua tag podem diferir.
 
 ### Por que isto importa (a ligação com os valores)

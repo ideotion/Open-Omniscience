@@ -183,7 +183,7 @@ Die Software ist jung und muss sich noch bewähren, daher bleibt sie **unter `1.
 
 ```
 0.0.x  pre-alpha    the first, un-public pre-alpha iterations (0.0.4 .. 0.0.9).
-0.x    alpha        ← we are here (0.5.0). Public, working, honestly-labelled — open
+0.x    alpha        ← we are here (0.6.0). Public, working, honestly-labelled — open
                      to feedback, but not yet consolidated (each cycle is still an
                      "honest about every limit, not finished" release, per the README
                      header — see it for the current cycle's exact status).
@@ -212,7 +212,7 @@ führende Nullen der Kürze halber weggelassen werden:
 | `0.09` | `0.0.9` |
 | `0.1`  | `0.1.0` |  (der Zyklus-Branch `0.09` wurde beim Wechsel zur Alpha in `0.09 → 0.1` umbenannt)
 | `0.2`  | `0.2.0` |  (der Zyklus-Branch `0.1` wurde beim Wechsel zu 0.2 in `0.1 → 0.2` umbenannt)
-| `main` | `0.2.0` → `0.3.0` → `0.4.0` → `0.5.0` |  (der Zyklus-Branch `0.2` wurde am 2026-07-15 in `0.2 → main` umbenannt — der Standard-Branch ist nun dauerhaft `main`, und Branch-Name und Version sind unabhängig; `v0.2.0` wurde nach der Skalierungsvalidierung mit einem echten Korpus getaggt, `v0.3.0` schloss den Zyklus „gemessen und verifiziert“ ab, `v0.4.0` schloss den Zyklus der lebenden Quellen ab, und `main` lautet nun `0.5.0`, das Release des Ermittlerschreibtischs, getaggt als `v0.5.0`)
+| `main` | `0.2.0` → `0.3.0` → `0.4.0` → `0.5.0` → `0.6.0` |  (der Zyklus-Branch `0.2` wurde am 2026-07-15 in `0.2 → main` umbenannt — der Standard-Branch ist nun dauerhaft `main`, und Branch-Name und Version sind unabhängig; `v0.2.0` wurde nach der Skalierungsvalidierung mit einem echten Korpus getaggt, `v0.3.0` schloss den Zyklus „gemessen und verifiziert“ ab, `v0.4.0` schloss den Zyklus der lebenden Quellen ab, `v0.5.0` den Zyklus des Ermittlerschreibtischs, und `main` lautet nun `0.6.0`, das Release „Wahlen und Klima“, dessen Tag `v0.6.0` der Maintainer setzt)
 
 „Die Intelligenzschicht `0.06`“ bedeutet also „die Arbeit, die in `0.0.6` ausgeliefert wird“. Wenn
 Sie in der Dokumentation eine Zykluskurzform wie `0.05` lesen, lesen Sie sie als `0.0.5`. PRs
@@ -221,12 +221,12 @@ verwendeten nummerierten Branch-Namen.
 
 **Seit der ersten Alpha (`0.1.0`) lautet die Zuordnung Zyklus `0.N` ⇒ `v0.N.0`** — der Zyklus
 `0.2` endete mit `v0.2.0`, der Zyklus `0.3` mit `v0.3.0`, der Zyklus `0.4` mit `v0.4.0`, der
-Zyklus `0.5` mit `v0.5.0` (die einzige Ausnahme ist der konsolidierte Zyklus `0.09`, der `0.1.0`
+Zyklus `0.5` mit `v0.5.0`, und der Zyklus `0.6` schließt mit `v0.6.0` (die einzige Ausnahme ist der konsolidierte Zyklus `0.09`, der `0.1.0`
 hervorbrachte). Ein Zyklus ist nach dem Release benannt, das ihn abschließt — die
 Release-Gate-Dateien sagen das mit eigenen Worten (`RELEASE_0.4_GATE.md` ist „das prüfbare
 Inventar zum Abschluss des Zyklus `0.4`“) —, und eine Versionsnummer kann mitten im Zyklus vor dem
 Tag *gesetzt* werden (z. B. wurde `0.4.0` am 2026-09-28 gesetzt, damit das Tag darauf verschoben
-werden konnte; `0.5.0` wurde im Umstellungs-PR gesetzt, und das Tag benennt dessen Merge-Commit),
+werden konnte; `0.5.0` wurde am 2026-10-26 im Umstellungs-PR gesetzt und am 2026-11-02 auf einem späteren Commit getaggt, `0.6.0` am 2026-12-10 im eigenen Umstellungs-PR),
 weshalb das Datum einer Changelog-Überschrift und das Datum ihres Tags voneinander abweichen
 können.
 

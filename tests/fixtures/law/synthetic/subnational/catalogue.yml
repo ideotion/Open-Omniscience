@@ -1,0 +1,12 @@
+# SYNTHETIC catalogue (row 1000, R1000). Every host is on the reserved .test TLD and nothing here is a real URL, a real
+# statute or an operator-verified source: it exists so the subnational path (a declared subdivision -> registration ->
+# tracking -> law.db -> the reader -> the coverage report) runs end to end without a socket. A guard in
+# tests/test_law_subnational.py fails if a real host ever appears here.
+sources:
+- {name: "Synthetic State Statutes Portal", domain: statutes.zzz.test, country: IND, language: en, source_type: legal, licence: cc0-1.0, subdivisions: [IN-KA], verified: {tier: fixture, as_of: "2026-12-10", method: "tests/fixtures/law/synthetic/subnational read by the HTML path"}, tags: [law, legislation]}
+- {name: "Synthetic Cantonal Index", domain: cantons.zzz.test, country: CHE, language: de, source_type: legal, subdivisions: [all]}
+documents:
+- {jurisdiction: IND, title: "Synthetic Karnataka Water Act, 2020", category: legislation, consolidated: false, country: IND, language: en, url: "https://statutes.zzz.test/ka/2020/5", subdivision: IN-KA, identity: {scheme: act-number, value: "2020/5"}, doc_type: statute}
+- {jurisdiction: IND, title: "Synthetic Telangana Water Act, 2020", category: legislation, consolidated: false, country: IND, language: en, url: "https://statutes.zzz.test/tg/2020/5", subdivision: IN-TS, identity: {scheme: act-number, value: "2020/5"}, doc_type: statute}
+- {jurisdiction: IND, title: "Synthetic Union Water Act, 2020", category: legislation, consolidated: false, country: IND, language: en, url: "https://statutes.zzz.test/union/2020/5", identity: {scheme: act-number, value: "2020/5"}, doc_type: statute}
+- {jurisdiction: IND, title: "Synthetic Region Keyed By Relation", category: legislation, consolidated: false, country: IND, language: en, url: "https://statutes.zzz.test/rel/1", subdivision: {osm_relation: 9999001}}

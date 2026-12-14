@@ -5,7 +5,7 @@
 ---
 
 **Author:** [Ideotion](https://github.com/ideotion)
-**Version:** 0.5.0 (alpha — the investigator's-desk cycle; latest tagged release: `v0.5.0`, a pre-release)
+**Version:** 0.6.0 (alpha — the elections-and-climate cycle; latest tagged release: `v0.5.0`, a pre-release, until `v0.6.0` is tagged)
 **License:** [GNU GPLv3](LICENSE)
 
 ---
@@ -19,17 +19,29 @@
 > unlock-at-scale) — validated on the maintainer's live corpus and **tagged `v0.2.0`**.
 > The `0.3` cycle, **measured & verified** — the recursive improvement loop,
 > scale-recalibrated analytics, and the browser-verification burn-down — was **tagged
-> `v0.3.0`**, the `0.4` cycle, **living sources**, was **tagged `v0.4.0`**, and the `0.5`
-> cycle, **the investigator's desk**, was **tagged `v0.5.0`**.
-> `0.5.0` is honest about every limit, not finished; beta and `1.0` still have to be
+> `v0.3.0`**, the `0.4` cycle, **living sources**, was **tagged `v0.4.0`**, the `0.5`
+> cycle, **the investigator's desk**, was **tagged `v0.5.0`**, and the `0.6` cycle,
+> **elections and climate, plus breadth**, sets the version to `0.6.0`.
+> `0.6.0` is honest about every limit, not finished; beta and `1.0` still have to be
 > earned. Development cycles were historically named after the version they produce
 > (branch `0.06 → … → 0.09 → 0.1 → 0.2` ⇒ `0.0.6 → … → 0.0.9 → 0.1.0 → 0.2.0`); since
 > 2026-07-15 the default branch is permanently **`main`** and the branch name and version
 > are independent. See [docs/CONTRIBUTING.md](docs/CONTRIBUTING.md).
 
-## Status — v0.5.0: the investigator's desk
+## Status — v0.6.0: elections and climate, plus breadth
 
-> **`0.5.0` is the current version** (tagged `v0.5.0`, a pre-release, 2026-10-26). The `0.5`
+> **`0.6.0` is the current version** (set 2026-12-10; the `v0.6.0` tag is the maintainer's to push). The `0.6`
+> cycle added the published records a reader checks a story against: a **Climate** tab of six keyless datasets
+> and an **elections calendar** that states, for each of the 140 countries where one of the twelve interface
+> languages is spoken, where its next national election stands (122 still with no entry on the curated list); maps
+> that follow OpenStreetMap's **daily change files** and show how places change; **law coverage** stated per
+> country, with treaties as one law in several languages; and a per-edition **Wikipedia coverage** report with
+> located data on the map. Around it: a Simple view, faster imports and re-indexing, and hardening of restore,
+> erase and uninstall, much of it on Windows. Rows A to D of the release gate,
+> [`docs/product/RELEASE_0.6_GATE.md`](docs/product/RELEASE_0.6_GATE.md), are built and tested on fixtures and row E is closed;
+> what only a real install or a networked run can supply is listed there as named open items for `0.6.1`.
+
+> **`v0.5.0` — the investigator's desk, tagged 2026-11-02.** The `0.5`
 > cycle is about **working a story**: one advanced search for every search need, a claim followed from
 > a headline to its sources, a place from a news article to its map, and a law or a Wikipedia page
 > through its revisions. Its long second half answered field reports from instances past a million
