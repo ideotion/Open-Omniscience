@@ -694,7 +694,7 @@ def test_every_said_call_names_exactly_the_fields_of_a_fixed_template():
             total += n
             found += bad
     assert found == []
-    assert total == 155  # 144 of them inside a raise (row 1005 added five); the rest build a reason, a list's item or a helper's sentence
+    assert total == 162  # 151 of them inside a raise (rows 1005, 1017 and 1018 added twelve); the rest build a reason, a list's item or a helper's sentence
 
 
 @pytest.mark.parametrize(

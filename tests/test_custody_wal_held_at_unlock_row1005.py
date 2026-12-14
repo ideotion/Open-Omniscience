@@ -477,8 +477,8 @@ def test_an_update_made_during_the_export_leaves_the_store_pending_with_it(tmp_p
     real_export = encrypt_tool.reencrypt_plain_to
     with _holder_process(p) as send:
 
-        def _export_then_update(src, dest, key):
-            out = real_export(src, dest, key)
+        def _export_then_update(src, dest, key, **kw):
+            out = real_export(src, dest, key, **kw)
             send("update")
             return out
 
@@ -515,16 +515,17 @@ def test_a_reader_that_keeps_frames_from_being_copied_leaves_the_store_pending(t
     assert _rows(p) == ["held", "after the reader"]
 
 
-def test_a_reader_that_only_keeps_the_wal_from_being_truncated_does_not_stop_the_swap(tmp_path):
-    """Every frame copied, only the TRUNCATE refused by a reader: nothing is in the -wal that the main file lacks."""
-    if os.name == "nt":
-        pytest.skip("Windows refuses the removal of a -wal another process holds")
+def test_a_reader_that_keeps_the_wal_from_being_truncated_leaves_the_store_pending(tmp_path):
+    """Every frame copied, only the TRUNCATE refused by a reader: R1013 (i) still refuses a -wal that is not empty just before
+    the immutable read, so the store stays pending with every row."""
     p = tmp_path / "custody_log.db"
     with _holder_process(p) as send:
         send("write")
         send("read")  # its snapshot includes every commit
-        swapped, _retired = encrypt_tool._export_and_swap(p, _KEY, "t1005", False, [])
-    assert swapped and is_encrypted_file(p)
+        with pytest.raises(encrypt_tool.EncryptToolError, match="tried again at the next unlock"):
+            encrypt_tool._export_and_swap(p, _KEY, "t1005", False, [])
+        assert not is_encrypted_file(p)
+    assert _rows(p) == ["held", "late"]
 
 
 def test_a_rollback_journal_store_written_after_the_export_is_left_pending(tmp_path, monkeypatch):
@@ -537,8 +538,8 @@ def test_a_rollback_journal_store_written_after_the_export_is_left_pending(tmp_p
     conn.close()
     real_export = encrypt_tool.reencrypt_plain_to
 
-    def _export_then_update(src, dest, key):
-        out = real_export(src, dest, key)
+    def _export_then_update(src, dest, key, **kw):
+        out = real_export(src, dest, key, **kw)
         c = sqlite3.connect(p)
         c.execute("UPDATE entries SET text = 'edited'")
         c.commit()
