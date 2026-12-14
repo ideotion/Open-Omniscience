@@ -2383,15 +2383,19 @@ def private_plain_copy(src: Path | str, *, for_rebuild: bool = False, should_sto
     import tempfile
 
     src_p = Path(src)
-    work = Path(tempfile.mkdtemp(prefix=SNAPSHOT_WORK_PREFIX, dir=src_p.parent))
-    with _active_lock:
-        _active_work.add(os.path.realpath(work))
-    ident = _dir_identity(work)
-    held = _open_dir(work, ident)
-    _lock_folder(held)  # another process's sweep leaves a folder whose lock it cannot take
-    inner = work / "copy.db"
+    work: Path | None = None
+    ident: tuple[int, int] | None = None
+    held: int | None = None
     pending: BaseException | None = None
     try:
+        # every step that makes or takes something is inside the try: an interrupt anywhere still reaches the give-back below
+        work = Path(tempfile.mkdtemp(prefix=SNAPSHOT_WORK_PREFIX, dir=src_p.parent))
+        with _active_lock:
+            _active_work.add(os.path.realpath(work))
+        ident = _dir_identity(work)
+        held = _open_dir(work, ident)
+        _lock_folder(held)  # another process's sweep leaves a folder whose lock it cannot take
+        inner = work / "copy.db"
         if ident is None:
             raise OSError("the private copy's folder is not a folder")
         made = _make_new(inner)
@@ -2410,19 +2414,21 @@ def private_plain_copy(src: Path | str, *, for_rebuild: bool = False, should_sto
         pending = failed
         raise
     finally:
-        gone = False
+        gone = work is None  # mkdtemp itself failed: nothing was made
         try:
-            try:
-                _overwrite_private(work, ident, held)
-            finally:  # an interrupt during the overwrite still removes the copy
-                gone = _empty_and_remove(work, ident, held) if ident is not None else not os.path.lexists(work)
+            if work is not None:
+                try:
+                    _overwrite_private(work, ident, held)
+                finally:  # an interrupt during the overwrite still removes the copy
+                    gone = _empty_and_remove(work, ident, held) if ident is not None else not os.path.lexists(work)
         finally:
-            with _active_lock:
-                _active_work.discard(os.path.realpath(work))
+            if work is not None:
+                with _active_lock:
+                    _active_work.discard(os.path.realpath(work))
             if held is not None:
                 with contextlib.suppress(OSError):
                     os.close(held)
-        if not gone:
+        if not gone and work is not None:
             _LOG.error("a private plaintext copy could not be removed: %s", _masked_place(work.name, in_data=False))
             if pending is not None and not isinstance(pending, Exception):
                 # an interrupt, an exit: passed on as it is, carrying the path (as snapshot_to_plaintext does)
