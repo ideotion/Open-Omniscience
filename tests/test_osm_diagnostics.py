@@ -239,10 +239,13 @@ def test_the_list_of_untouched_codes_is_cut_last_and_counted(cut):
     full = D.diagnostics_member(1_000_000)
     assert len(full["countries_without_updates"]) == 41
     size = len(json.dumps(full, separators=(",", ":")))
-    got = D.diagnostics_member(size - 100)
+    # S07-02 S3: the cut records go before the codes, so the budget is below the member with every cut record gone
+    budget = size - len(json.dumps(full["cuts"], separators=(",", ":"))) - 100
+    got = D.diagnostics_member(budget)
     assert "omitted" not in got and got["countries_without_updates_not_shown"] > 0
+    assert got["cuts"] == [] and got["cuts_not_shown"] == 41
     assert len(got["countries_without_updates"]) + got["countries_without_updates_not_shown"] == 41
-    assert len(json.dumps(got, separators=(",", ":"))) <= size - 100
+    assert len(json.dumps(got, separators=(",", ":"))) <= budget
 
 
 def _tree(sizes):
@@ -337,3 +340,67 @@ def test_the_field_data_route_answers_the_zips_own_member_with_the_measured_cost
     assert c["cost"]["bytes_fetched"]["total"] == len(DAY1) + len(DAY2) and c["cost"]["fetch_seconds"]["n"] == 2
     assert body == json.loads(json.dumps(D.diagnostics_member(budget_of("osm-change-files.json")))), "the zip's own member"
     assert len(got.content) <= 200_000, "inside the Field data size every returned file keeps"
+
+
+# --- S07-02 S1/S3: what each country's cut measured, in the member -------------------------------------------------------------------
+FIXTURE_CLASSES = {"admin": 3, "place": 1, "poi": 4, "building": 1, "road": 1, "power": 0, "water": 0, "landuse": 0}  # the fixture's own
+
+
+def test_a_finished_cut_reads_back_its_measured_size_reader_seconds_and_objects_per_class(cut):
+    (row,) = D.diagnostics_member(20_000)["cuts"]
+    m = row["measured"]
+    assert row["alpha3"] == "ZZZ" and row["status"] == "complete" and "reason" not in row and "unmeasured" not in row
+    assert m["extract_bytes"] == cut.stat().st_size and m["reader"] == "python"
+    assert isinstance(m["ingest_seconds"], float) and m["ingest_seconds"] >= 0 and m["finished_at"]
+    assert m["objects_by_class"] == FIXTURE_CLASSES and m["objects_kept"] == 10
+
+
+def test_a_cut_that_did_not_finish_reads_not_measured_never_zero(cut):
+    with store.lane_session("osm") as s:
+        s.query(OsmCountry).filter_by(alpha3="ZZZ").one().status = "failed"
+    (row,) = D.diagnostics_member(20_000)["cuts"]
+    assert row["measured"] is None and row["reason"] == "not measured: the cut did not finish"
+
+
+@pytest.mark.parametrize(
+    ("state", "published", "reason"),
+    [
+        ("ingesting", "ingesting", "not measured: the cut has not finished (still running, or interrupted)"),
+        ("/home/x", "unknown", "not measured: the cut's state is not one this build knows"),
+    ],
+)
+def test_a_cut_state_is_published_only_from_the_known_states(cut, state, published, reason):
+    """A killed cut stays ``ingesting``, so that reason says both; a state this build does not know is never echoed (Opus read)."""
+    with store.lane_session("osm") as s:
+        s.query(OsmCountry).filter_by(alpha3="ZZZ").one().status = state
+    (row,) = D.diagnostics_member(20_000)["cuts"]
+    assert row["status"] == published and row["measured"] is None and row["reason"] == reason
+    assert "/home/x" not in json.dumps(D.diagnostics_member(20_000))
+
+
+def test_the_method_says_what_the_cut_figures_are_and_which_machine_they_are_not_tied_to(cut):
+    method = D.diagnostics_member(20_000)["method"]
+    assert "objects kept per class at the cut" in method and "not marked as such" in method
+
+
+def test_a_cut_by_an_older_build_names_each_figure_it_did_not_record(cut):
+    with store.lane_session("osm") as s:
+        c = s.query(OsmCountry).filter_by(alpha3="ZZZ").one()
+        c.counts_json, c.ingest_seconds, c.reader = "not json", None, "/some/path"
+    (row,) = D.diagnostics_member(20_000)["cuts"]
+    m = row["measured"]
+    assert m["objects_by_class"] is None and m["objects_kept"] is None and m["ingest_seconds"] is None and m["reader"] is None
+    assert set(row["unmeasured"]) == {"ingest_seconds", "objects_by_class", "objects_kept", "reader"}
+    assert "/some/path" not in json.dumps(row), "a stored text that is not a known reader name never reaches the member"
+
+
+def test_the_cut_records_go_after_the_countries_rows_and_before_the_codes_and_are_counted():
+    out = {
+        "countries": [], "countries_not_shown": 0, "countries_without_updates": ["AAA"], "countries_without_updates_not_shown": 0,
+        "cuts": [{"alpha3": f"C{i:02d}", "status": "complete", "measured": {"extract_bytes": 10**9}} for i in range(5)],
+        "cuts_not_shown": 0, "dropped_to_fit": {"runs": 0, "gaps": 0},
+    }
+    whole = D._size(out)
+    assert D._cut_to_fit(out, whole - 1)
+    assert out["cuts_not_shown"] == 1 and len(out["cuts"]) == 4 and out["countries_without_updates"] == ["AAA"]
+    assert out["cuts"][-1]["alpha3"] == "C03", "the last (oldest) cut went first"
