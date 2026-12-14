@@ -383,6 +383,18 @@ def test_the_method_says_what_the_cut_figures_are_and_on_which_machine(cut):
     assert "objects kept per class at the cut" in method and "the kind of machine the cut ran on" in method
 
 
+@pytest.mark.parametrize("raw", ["[" * 200_000, '{"os": "Linux", "pad": "' + "x" * 300 + '"}', "not json", "[1]", '{"cpus": true}'])
+def test_a_hostile_machine_record_reads_as_not_recorded_and_the_member_still_builds(cut, raw):
+    """Row 1013, second security read: a foreign backup's ``machine_json`` is copied unchecked, so deep nesting or a long value must
+    cost nothing and abort nothing: that cut's machine reads not recorded, and the rest of the member is built."""
+    with store.lane_session("osm") as s:
+        s.query(OsmCountry).filter_by(alpha3="ZZZ").one().machine_json = raw
+    member = D.diagnostics_member(20_000)
+    assert "error" not in member
+    (row,) = member["cuts"]
+    assert row["measured"]["machine"] is None and "machine" in row["unmeasured"]
+
+
 def test_each_cut_carries_the_kind_of_machine_it_ran_on_and_nothing_else(cut):
     """S07-02 S1: which machine, per cut, recorded at the cut, so a lane restored on other hardware keeps its seconds' machine."""
     from src.osm.machine import machine_kind

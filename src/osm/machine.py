@@ -16,6 +16,8 @@ from typing import Any
 
 #: The keys a machine record may carry, and nothing else is read back from a stored one.
 MACHINE_KEYS = ("os", "arch", "cpus")
+#: The longest stored record that is read back (the module's own are under 80 characters).
+MAX_RECORD_CHARS = 256
 #: What ``platform.system()`` and ``platform.machine()`` answer on the platforms Python supports. A stored value outside these (a hand
 #: edit, a foreign backup) is read back as ``"other"``: the kind is still said to have been recorded, and no free text travels.
 KNOWN_OS = ("Windows", "Darwin", "Linux", "FreeBSD", "OpenBSD", "NetBSD", "SunOS", "AIX", "Emscripten", "WASI")
@@ -34,11 +36,13 @@ def read_machine(raw: Any) -> dict[str, Any] | None:
     """A stored machine record, keeping only the known keys with values of the expected type; None when there is no usable record."""
     import json
 
-    if not isinstance(raw, str) or not raw:
+    # A record this module writes is under 80 bytes; anything longer came from elsewhere (a hand edit, a foreign backup, which the lane
+    # merge copies unchecked) and is not parsed at all, so its size and nesting can cost nothing when the member is built.
+    if not isinstance(raw, str) or not raw or len(raw) > MAX_RECORD_CHARS:
         return None
     try:
         got = json.loads(raw)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, RecursionError):
         return None
     if not isinstance(got, dict):
         return None
