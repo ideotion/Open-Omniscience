@@ -245,11 +245,15 @@ def run_idle_maintenance(*, should_stop: Callable[[], bool] | None = None) -> di
         out["pre_restore_snapshot_sweep"] = {"skipped": "error"}
     # R799 (row 338): a plaintext snapshot's private folder a crash left in the data folder. The boot sweep leaves one changed in
     # the last minutes (a copy may still be running in another process), so a restart soon after the crash is caught here.
+    # Row 1020: and beside the live library when it sits outside the data folder (the export's private copy is made there).
     try:
-        from src.database.connect import sweep_snapshot_leftovers
+        from pathlib import Path
+
+        from src.database.connect import _live_library_folder, sweep_snapshot_leftovers
         from src.paths import data_dir
 
-        out["snapshot_leftover_sweep"] = {"removed": sweep_snapshot_leftovers(data_dir())}
+        folders = {Path(data_dir()), *([lib] if (lib := _live_library_folder()) is not None else [])}
+        out["snapshot_leftover_sweep"] = {"removed": sum(sweep_snapshot_leftovers(f) for f in folders)}
     except Exception as exc:  # noqa: BLE001 - a background safety net must never break
         log_failure(_LOG, "off-peak snapshot leftover sweep failed", exc, level=logging.WARNING)
         out["snapshot_leftover_sweep"] = {"skipped": "error"}

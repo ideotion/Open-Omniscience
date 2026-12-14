@@ -389,3 +389,25 @@ def test_the_stepped_copy_finishes_under_a_busy_writer_and_is_one_instant(tmp_pa
         thread.join(timeout=60)
         app.close()
     assert count == top + 1  # every row up to one instant, none after it
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the sweep removes nothing where the owner cannot be read")
+def test_a_leftover_beside_a_library_outside_the_data_folder_is_swept(tmp_path, monkeypatch):
+    """R1015: a crash leftover is removed at the next start, also where the library is kept outside the data folder (the start
+    sweep and the off-peak sweep both pass the live library's folder)."""
+    data, elsewhere = tmp_path / "data", tmp_path / "elsewhere"
+    data.mkdir()
+    elsewhere.mkdir()
+    monkeypatch.setattr("src.paths.data_dir", lambda: data)
+    monkeypatch.setattr(connect_mod, "_live_library_folder", lambda: Path(os.path.realpath(elsewhere)))
+    left = elsewhere / (SNAPSHOT_WORK_PREFIX + "crashed2")
+    left.mkdir(mode=0o700)
+    (left / "copy.db").write_bytes(b"plaintext" * 10)
+    old = 1_000_000_000
+    os.utime(left / "copy.db", (old, old))
+    os.utime(left, (old, old))
+    assert connect_mod.sweep_snapshot_leftovers(elsewhere) == 1 and not left.exists()
+    other = tmp_path / "not-the-library"
+    other.mkdir()
+    (other / (SNAPSHOT_WORK_PREFIX + "x")).mkdir(mode=0o700)
+    assert connect_mod.sweep_snapshot_leftovers(other) == 0  # any other folder outside the data folder is left alone
