@@ -231,10 +231,16 @@ def test_the_catalogue_carries_it_and_the_model_is_not_installed(cache, monkeypa
 
 def test_the_page_says_the_existing_line_whatever_the_reason_code():
     """No sentence was added for this row: the page picks its line from the pin field alone, never from ``why``."""
-    from tests.js_source_helper import read_static
+    import re
+
+    from tests.js_source_helper import function_source, read_static
 
     js = read_static("app-ai-tools.js")
-    # The line is chosen by the pin field; the file reads no reason code of an entry anywhere.
-    assert ".why" not in js and "const gapText = m.pin_blocks_completion\n" in js
+    # The line is chosen by the pin field; the file reads no reason code of an entry anywhere. The one ``.why`` the file
+    # reads is the model MOVE's result (row 1004, R1009: its content check before removal), never a model entry's.
+    assert ".why" not in function_source(js, "_modelCatalogRowsHtml")
+    assert re.findall(r"\w+\.why\b[^\n]*", js) == ['r.why === "content-differs-before-removal"']
+    assert ".why" in function_source(js, "migrateOllamaStore")
+    assert "const gapText = m.pin_blocks_completion\n" in js
     assert ('_tf("{n} of its files are not on this computer ({files}): a restore left them out or they are missing. '
             'Download it again to complete it.", gapArgs)') in js

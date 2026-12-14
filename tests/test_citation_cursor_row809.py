@@ -104,10 +104,22 @@ def _seed(s, n: int) -> list[str]:
 
 def _clock(monkeypatch, rows_within_budget: int):
     """Call 1 sets the deadline; the next ``rows_within_budget`` row checks are within it; the one after is past it,
-    so a pass reads ``rows_within_budget + 1`` rows."""
+    so a pass reads ``rows_within_budget + 1`` rows.
+
+    Row 1012 (the R351 shape): ``citation_candidates`` imports ``time`` inside the function, so the patch is on the
+    process-wide ``time.monotonic``. Only calls from THIS test's thread are counted and faked; any other thread in the
+    worker (a job, a pool, a timer) gets the real clock, so it can neither use up the counted calls nor read a fake time.
+    """
+    import threading
+    import time
+
+    real = time.monotonic
+    mine = threading.get_ident()
     calls = {"n": 0}
 
     def fake():
+        if threading.get_ident() != mine:
+            return real()
         calls["n"] += 1
         return 0.0 if calls["n"] <= rows_within_budget + 1 else 1_000_000.0
 
@@ -268,3 +280,17 @@ def test_an_article_cut_short_is_read_again_once_then_stepped_past(db, monkeypat
     two = _pass(db, monkeypatch, 1)  # cut short on the same article a second time
     assert two["cut_short"] is None
     assert citation_scan_cursor(db) == first  # stepped past it: the scan cannot stall on it for ever
+
+
+def test_another_thread_neither_uses_up_the_fake_clock_nor_reads_it(monkeypatch):
+    """Row 1012: run 48611321287 failed `assert 1 == 3` when another thread in the worker used up the counted calls."""
+    import threading
+    import time
+
+    calls = _clock(monkeypatch, rows_within_budget=2)
+    seen: list[float] = []
+    t = threading.Thread(target=lambda: seen.extend(time.monotonic() for _ in range(50)))
+    t.start()
+    t.join()
+    assert calls["n"] == 0 and all(0.0 < v < 1_000_000.0 for v in seen)
+    assert [time.monotonic() for _ in range(4)] == [0.0, 0.0, 0.0, 1_000_000.0]
