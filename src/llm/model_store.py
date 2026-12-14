@@ -578,12 +578,17 @@ MOVE_REFUSED_WHY: tuple[str, ...] = (
 #: st_ctime as the creation time on Windows; when it becomes the change time there, this gate can be revisited.)
 _CONTENT_CHECK_BEFORE_REMOVAL = os.name == "nt"
 
-#: R1011 (b). Elsewhere the check runs too unless EVERY file the removal relies on sits on a filesystem known to keep a real change
-#: time that a program cannot set back. A FAT or exFAT drive has none, an NTFS drive used through ntfs-3g or ntfs3, a network
-#: share (SMB, NFS, a FUSE mount) reports what its driver or server makes of it: there the extra full read is paid. A filesystem
-#: this list does not name, or one whose type cannot be read, runs the check (fail safe).
+#: R1011 (b). On Linux the check runs too unless EVERY file the removal relies on sits on a filesystem known to keep a real change
+#: time that a program cannot set back. A FAT or exFAT drive has none; an NTFS drive used through ntfs-3g or ntfs3, a network share
+#: (SMB, NFS: the change time is the server's, through the client's cache) or a FUSE mount reports what its driver makes of it:
+#: there the extra full read is paid. Overlay takes the change time of its upper layer, which a write always copies up to. A
+#: filesystem this list does not name, or whose type cannot be read, runs the check (fail safe). On macOS it always runs:
+#: setattrlist(2) lists the change time among the settable attributes, and whether APFS and HFS+ honour that is not known here.
 _KEEPS_CHANGE_TIME_LINUX = frozenset({"ext2", "ext3", "ext4", "xfs", "btrfs", "zfs", "tmpfs", "f2fs", "bcachefs", "overlay"})
-_KEEPS_CHANGE_TIME_MACOS = frozenset({"apfs", "hfs"})
+#: Filesystems whose files report a device number of their own per subvolume, one that no mountinfo line carries: only there is
+#: the mount the path lies under trusted when no line has the file's device (anywhere else that miss means the path leads into
+#: another mount namespace, or into an overlay's lower layer, and the answer would be another filesystem's).
+_PER_SUBVOLUME_DEVICE = frozenset({"btrfs", "bcachefs"})
 
 
 def _unescape_mount_field(field: str) -> str:
@@ -591,23 +596,10 @@ def _unescape_mount_field(field: str) -> str:
     return re.sub(r"\\([0-7]{3})", lambda m: chr(int(m.group(1), 8)), field)
 
 
-def _filesystem_type_linux(path: Path) -> str | None:
-    """The filesystem type of the mount holding ``path``, from /proc/self/mountinfo: the mount whose device numbers are the
-    file's, else (a btrfs subvolume reports a device of its own) the longest mount point the real path lies under. None when
-    it cannot be told."""
-    try:
-        st = os.stat(path)
-        real = os.path.realpath(path)
-        with open("/proc/self/mountinfo", encoding="utf-8", errors="replace") as f:
-            lines = f.read().splitlines()
-    except OSError:
-        return None
-    return _mount_type(lines, f"{os.major(st.st_dev)}:{os.minor(st.st_dev)}", real)
-
-
 def _mount_type(lines: list[str], want: str, real: str) -> str | None:
-    """From mountinfo ``lines``: the type of the last mount with device numbers ``want``, else of the longest mount point
-    ``real`` lies under (the last one mounted over that point). None when no line fits."""
+    """From mountinfo ``lines``: the type of the last mount with device numbers ``want``; else, only when it is a filesystem with
+    a device per subvolume, the type of the longest mount point ``real`` lies under (the last one mounted over that point).
+    None otherwise."""
     by_dev: list[str] = []
     best: tuple[int, str] | None = None
     for line in lines:
@@ -623,53 +615,31 @@ def _mount_type(lines: list[str], want: str, real: str) -> str | None:
             best = (len(mount), kind)
     if by_dev:
         return by_dev[-1]
-    return best[1] if best else None
-
-
-def _filesystem_type_macos(path: Path) -> str | None:
-    """The filesystem type name statfs(2) gives for ``path`` (``f_fstypename``, at byte 72 of the 64-bit-inode struct statfs).
-    None when it cannot be read."""
-    try:
-        import ctypes
-        import platform
-
-        libc = ctypes.CDLL(None, use_errno=True)
-        fn = getattr(libc, "statfs$INODE64", None) if platform.machine() == "x86_64" else None
-        fn = fn or libc.statfs
-        buf = ctypes.create_string_buffer(4096)  # the struct is 2168 bytes
-        if fn(os.fsencode(str(path)), buf) != 0:
-            return None
-        name = buf.raw[72:88].split(b"\0", 1)[0].decode("ascii")
-        return name or None
-    except Exception:  # noqa: BLE001 - R1011 (b): a type that cannot be read is unknown, and unknown runs the check
-        return None
-
-
-def _filesystem_type(path: Path) -> str | None:
-    if sys.platform.startswith("linux"):
-        return _filesystem_type_linux(path)
-    if sys.platform == "darwin":
-        return _filesystem_type_macos(path)
-    return None
+    return best[1] if best and best[1] in _PER_SUBVOLUME_DEVICE else None
 
 
 def _keeps_change_time(path: Path, known: dict[int, bool]) -> bool:
-    """Whether ``path`` (followed through links) is on a filesystem known to keep a real change time. Remembered per device in
-    ``known``. False for anything not known, and for a file that cannot be looked at."""
+    """Whether ``path`` (followed through links) is, on Linux, on a filesystem known to keep a real change time. The device and
+    the path the type is looked up by come from one resolution, and the device is looked at again after the lookup: a link
+    changed in between is not trusted. Remembered per device in ``known``. False for anything not known, for a file that cannot
+    be looked at, and on every other system."""
+    if not sys.platform.startswith("linux"):
+        return False
     try:
-        dev = os.stat(path).st_dev
+        real = os.path.realpath(path)
+        dev = os.stat(real).st_dev
+        if dev not in known:
+            with open("/proc/self/mountinfo", encoding="utf-8", errors="replace") as f:
+                kind = _mount_type(f.read().splitlines(), f"{os.major(dev)}:{os.minor(dev)}", real)
+            known[dev] = kind is not None and kind in _KEEPS_CHANGE_TIME_LINUX
+        return known[dev] and os.stat(path).st_dev == dev
     except OSError:
         return False
-    if dev not in known:
-        kind = _filesystem_type(path)
-        keeps = _KEEPS_CHANGE_TIME_LINUX if sys.platform.startswith("linux") else _KEEPS_CHANGE_TIME_MACOS
-        known[dev] = kind is not None and kind in keeps
-    return known[dev]
 
 
 def _content_check_needed(files: list[Path]) -> bool:
-    """R1009 + R1011 (b): run the content check before removal on Windows, and elsewhere unless every file it would compare
-    (each original, followed through links, and each copy) is on a filesystem known to keep a real change time."""
+    """R1009 + R1011 (b): run the content check before removal on Windows and macOS, and on Linux unless every file it would
+    compare (each original, followed through links, and each copy) is on a filesystem known to keep a real change time."""
     if _CONTENT_CHECK_BEFORE_REMOVAL:
         return True
     known: dict[int, bool] = {}

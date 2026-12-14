@@ -1306,12 +1306,19 @@ def test_the_page_says_why_in_plain_words_in_every_language():
 
 # --- R1011 (b): the content check also runs off Windows unless every file is on a filesystem known to keep a change time -----
 
+_LINUX = pytest.mark.skipif(not sys.platform.startswith("linux"), reason="the type is read from Linux's mount list")
 
+
+def _types(monkeypatch, kind) -> None:
+    monkeypatch.setattr(model_store, "_CONTENT_CHECK_BEFORE_REMOVAL", False)
+    monkeypatch.setattr(model_store, "_mount_type", lambda lines, want, real: kind)
+
+
+@_LINUX
 def test_off_windows_a_filesystem_without_a_real_change_time_runs_the_check(app_dir, monkeypatch):
     src = _seed(app_dir / "old")
     dst = app_dir / "new"
-    monkeypatch.setattr(model_store, "_CONTENT_CHECK_BEFORE_REMOVAL", False)
-    monkeypatch.setattr(model_store, "_filesystem_type", lambda p: "exfat")  # the type is looked up once per device
+    _types(monkeypatch, "exfat")
     target = dst / "blobs" / B
 
     def _rewrite() -> None:
@@ -1326,19 +1333,18 @@ def test_off_windows_a_filesystem_without_a_real_change_time_runs_the_check(app_
     assert _all_there(src)
 
 
-@pytest.mark.parametrize("kind", ["vfat", "exfat", "msdos", "ntfs3", "fuseblk", "cifs", "smb3", "nfs", "fuse.sshfs", None])
+@pytest.mark.parametrize("kind", ["vfat", "exfat", "msdos", "ntfs3", "fuseblk", "cifs", "smb3", "nfs", "nfs4", "9p", "fuse.sshfs", None])
 def test_a_filesystem_not_known_to_keep_a_change_time_needs_the_check(tmp_path, monkeypatch, kind):
     f = tmp_path / "f"
     f.write_bytes(b"x")
-    monkeypatch.setattr(model_store, "_CONTENT_CHECK_BEFORE_REMOVAL", False)
-    monkeypatch.setattr(model_store, "_filesystem_type", lambda p: kind)
+    _types(monkeypatch, kind)
     assert model_store._content_check_needed([f]) is True
 
 
+@_LINUX
 def test_on_known_filesystems_the_full_read_is_not_paid(app_dir, monkeypatch):
     src = _seed(app_dir / "old")
-    monkeypatch.setattr(model_store, "_CONTENT_CHECK_BEFORE_REMOVAL", False)
-    monkeypatch.setattr(model_store, "_filesystem_type", lambda p: "ext4" if sys.platform.startswith("linux") else "apfs")
+    _types(monkeypatch, "ext4")
     read: list[str] = []
     real = model_store._digest_of_the_seen_file
     monkeypatch.setattr(model_store, "_digest_of_the_seen_file", lambda p, seen, **kw: (read.append(str(p)), real(p, seen, **kw))[1])
@@ -1346,34 +1352,69 @@ def test_on_known_filesystems_the_full_read_is_not_paid(app_dir, monkeypatch):
     assert out["ok"] is True and out["removed"] == 3 and read == []
 
 
+@pytest.mark.skipif(sys.platform.startswith("linux"), reason="off Linux the type is not read")
+def test_off_linux_the_check_always_runs(tmp_path, monkeypatch):
+    _types(monkeypatch, "ext4")
+    assert model_store._content_check_needed([tmp_path]) is True
+
+
 def test_a_file_that_cannot_be_looked_at_needs_the_check(tmp_path, monkeypatch):
-    monkeypatch.setattr(model_store, "_CONTENT_CHECK_BEFORE_REMOVAL", False)
+    _types(monkeypatch, "ext4")
     assert model_store._content_check_needed([tmp_path / "gone"]) is True
 
 
 def test_windows_always_runs_the_check(tmp_path, monkeypatch):
     monkeypatch.setattr(model_store, "_CONTENT_CHECK_BEFORE_REMOVAL", True)
-    monkeypatch.setattr(model_store, "_filesystem_type", lambda p: "ext4")
+    monkeypatch.setattr(model_store, "_mount_type", lambda lines, want, real: "ext4")
     assert model_store._content_check_needed([tmp_path]) is True
 
 
-@pytest.mark.skipif(not (sys.platform.startswith("linux") or sys.platform == "darwin"), reason="Linux and macOS read the type")
+@_LINUX
+def test_a_link_changed_after_the_type_was_read_is_not_trusted(tmp_path, monkeypatch):
+    f = tmp_path / "f"
+    f.write_bytes(b"x")
+    _types(monkeypatch, "ext4")
+    real_stat = os.stat
+    calls = {"n": 0}
+
+    class _Other:
+        st_dev = -1
+
+    def _moved(path, *a, **kw):
+        calls["n"] += 1
+        return _Other() if calls["n"] == 2 else real_stat(path, *a, **kw)  # the look again, after the type was read
+
+    monkeypatch.setattr(model_store.os, "stat", _moved)
+    assert model_store._keeps_change_time(f, {}) is False
+
+
+@_LINUX
 def test_the_type_of_a_real_folder_is_read(tmp_path):
-    kind = model_store._filesystem_type(tmp_path)
-    assert kind  # read, whatever it is
-    if sys.platform == "darwin":
-        assert kind in {"apfs", "hfs"}, kind  # the runner's disk: proves the statfs offset
+    st = os.stat(tmp_path)
+    with open("/proc/self/mountinfo", encoding="utf-8") as f:
+        kind = model_store._mount_type(f.read().splitlines(), f"{os.major(st.st_dev)}:{os.minor(st.st_dev)}", os.path.realpath(tmp_path))
+    assert kind, "the mount holding the test folder was not found in /proc/self/mountinfo"
+    assert model_store._keeps_change_time(tmp_path, {}) is (kind in model_store._KEEPS_CHANGE_TIME_LINUX)
 
 
-def test_the_mount_list_is_read_by_device_then_by_longest_mount_point():
-    lines = [
-        "22 1 8:1 / / rw,relatime shared:1 - ext4 /dev/sda1 rw",
-        "40 22 8:17 / /media/usb\\040stick rw,relatime shared:2 - exfat /dev/sdb1 rw",
-        "41 22 0:45 / /home rw - btrfs /dev/sdc1 rw,subvol=/home",
-        "bad line",
-    ]
-    assert model_store._mount_type(lines, "8:17", "/elsewhere") == "exfat"
-    assert model_store._mount_type(lines, "0:99", "/media/usb stick/models/blobs") == "exfat"
-    assert model_store._mount_type(lines, "0:99", "/home/me/.ollama") == "btrfs"
-    assert model_store._mount_type(lines, "0:99", "/var/x") == "ext4"
+_MOUNTS = [
+    "22 1 8:1 / / rw,relatime shared:1 - ext4 /dev/sda1 rw",
+    "40 22 8:17 / /media/usb\\040stick rw,relatime shared:2 - exfat /dev/sdb1 rw",
+    "41 22 0:45 / /home rw - btrfs /dev/sdc1 rw,subvol=/home",
+    "42 22 0:50 / /var/lib/docker/merged rw - overlay overlay rw,lowerdir=/x",
+    "bad line",
+]
+
+
+def test_the_mount_list_is_read_by_device_first():
+    assert model_store._mount_type(_MOUNTS, "8:17", "/elsewhere") == "exfat"
+    assert model_store._mount_type(_MOUNTS, "8:17", "/var/x") == "exfat"  # the device wins over the path's ext4
+    assert model_store._mount_type(_MOUNTS, "0:45", "/home/me") == "btrfs"
     assert model_store._mount_type(["bad"], "0:1", "/x") is None
+
+
+def test_a_device_no_line_carries_is_trusted_only_under_a_filesystem_with_a_device_per_subvolume():
+    assert model_store._mount_type(_MOUNTS, "0:99", "/home/me/.ollama") == "btrfs"  # a subvolume's own device
+    assert model_store._mount_type(_MOUNTS, "0:99", "/media/usb stick/models") is None
+    assert model_store._mount_type(_MOUNTS, "0:99", "/var/lib/docker/merged/models") is None  # an overlay's lower layer
+    assert model_store._mount_type(_MOUNTS, "0:99", "/var/x") is None  # another mount namespace, read as this one's /
