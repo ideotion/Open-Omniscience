@@ -695,7 +695,7 @@ _UNAUDITED_OPENERS = {
     ("sqlcipher-connect", "src/database/connect.py"): (9, "seven inside _connect/_try_open_encrypted, under connect()'s "
         "sqlite_opening (two are the keyless sqlcipher_host open of a plaintext store, R829 A2; one is the existing-only "
         "segment open, R826 stage 3b, which opens a corpus segment, never the live main store); reencrypt_plain_to and "
-        "copy_at_current_settings wrap theirs"),
+        "copy_at_current_settings wrap theirs, which open only the private copy row 1020 makes, never the live store"),
     ("sqlcipher-connect", "src/backup/staged_key.py"): (3, "_open_with's two and seal_plaintext's, each inside "
         "sqlite_opening; they open an import's staged copy, never a live store"),
     ("sqlcipher-connect", "src/database/verify.py"): (1, ":memory: probe, no file"),
@@ -713,8 +713,8 @@ _UNAUDITED_OPENERS = {
     ("attach", "src/monitoring/merge_diag.py"): (1, "the diagnostic's own scratch database"),
     ("attach", "src/monitoring/diagnostics_runs.py"): (1, "a comment about scrubbing keys"),
     ("attach", "src/monitoring/secret_scrub.py"): (1, "a docstring about scrubbing keys"),
-    ("wrapped", "src/database/connect.py"): (5, "connect(), attach(), snapshot_to_plaintext, reencrypt_plain_to, "
-        "copy_at_current_settings"),
+    ("wrapped", "src/database/connect.py"): (6, "connect(), attach(), snapshot_to_plaintext, reencrypt_plain_to, "
+        "copy_at_current_settings, _backup_plain (row 1020: the standard library's backup of the live plaintext store)"),
     ("wrapped", "src/database/read_only_uri.py"): (1, "open_plain_read_only"),
     ("attach", "src/database/segment_open.py"): (1, "rewrite_segment's ATTACH of its own new .rw- file (R871/R872), wrapped in "
         "sqlite_opening; the key is a bound parameter"),

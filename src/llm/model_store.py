@@ -568,7 +568,44 @@ MOVE_REFUSED_WHY: tuple[str, ...] = (
     "blob-not-copied",  # a file a manifest lists is not a plain file at the source, or has no blob name: no removal
     "same-file-unknown",  # whether the two stores are one place could not be tested (no file can be made in the source)
     "not-removed",  # the system refused to remove an original that was to be removed
+    "content-differs-before-removal",  # row 1004 (R1009): a copy's bytes no longer match its original's, read again just before removal
 )
+
+#: Row 1004 (R1009). On Windows ``st_ctime`` is the creation time, so a placed copy rewritten in place and dated back keeps every
+#: value :func:`_still_the_copy` compares. There, immediately before the first removal, every copy and its original are read again
+#: in full and their bytes compared; any difference, unreadable file or error keeps ALL originals. On POSIX the change time
+#: already catches that rewrite, and the extra full read of a store of several GB is not paid. (Python 3.12 deprecated
+#: st_ctime as the creation time on Windows; when it becomes the change time there, this gate can be revisited.)
+_CONTENT_CHECK_BEFORE_REMOVAL = os.name == "nt"
+
+
+def _digest_of_the_seen_file(path: Path, seen: _Seen, *, through_links: bool) -> _Tally | None:
+    """The bytes of ``path`` read now through one handle, and only when it is the file that was read and matched: the name,
+    looked at once the handle is open and with the same call that made ``seen`` (device, inode, size, modification time),
+    and the open file's own size and modification time. A name swapped for another file is not read as the one the removal
+    will trust. Each value is compared with one taken the same way (on Windows the name and handle calls can fill the file
+    id differently). None when it is not."""
+    tally = _Tally()
+    with open(path, "rb") as f:
+        st = os.fstat(f.fileno())
+        named = os.stat(path) if through_links else os.lstat(path)
+        if (named.st_dev, named.st_ino, named.st_size, named.st_mtime_ns) != seen[:4] or (st.st_size, st.st_mtime_ns) != seen[2:4]:
+            return None
+        while chunk := f.read(1 << 20):
+            tally.update(chunk)
+    return tally
+
+
+def _contents_match(original: Path, placed: Path, seen: _Seen, was: _Seen) -> bool:
+    """Whether ``placed`` holds exactly ``original``'s bytes, both read now from the names the removal uses, each through
+    a handle that is the file confirmed earlier (never from a stored digest). A read that fails, for any reason, is a
+    mismatch. Says nothing to the log: no digest, no path."""
+    try:
+        copy = _digest_of_the_seen_file(placed, seen, through_links=False)
+        orig = _digest_of_the_seen_file(original, was, through_links=True)
+        return copy is not None and orig is not None and copy.size == orig.size and copy.hexdigest() == orig.hexdigest()
+    except Exception:  # noqa: BLE001 - R1009: a failed comparison counts as a mismatch
+        return False
 
 #: What identifies the file that was read and matched: device, inode, size, modification time and change time (ns).
 #: The change time cannot be set back by a program, so a file rewritten or swapped and then dated back still differs
@@ -1151,6 +1188,24 @@ def migrate_ollama_store(
             out["why"] = "changed-before-removal"
             out["ok"] = False
             return out
+
+        if _CONTENT_CHECK_BEFORE_REMOVAL:
+            # Row 1004 (R1009): the last step before the first removal, so that a difference keeps EVERY original. Each file the
+            # removal will take is compared, by its bytes, with the copy it relies on; each is then looked at again (above, by
+            # device, inode, size and times) just before its own removal. Read in the reverse of the removal order, so the
+            # file removed first is the one compared last (a blob two models share is compared where the later one lists it). A confirmed original that is
+            # gone at this point was moved by something else (this run has removed nothing yet): refused, not skipped.
+            compared: set[Path] = set()
+            for mf_src, blobs in reversed(plan):
+                for f in (mf_src, *reversed(blobs)):
+                    if f in compared or f not in confirmed:
+                        continue
+                    compared.add(f)
+                    if not os.path.lexists(f) or not _contents_match(f, *confirmed[f]):
+                        out["not_verified"] += 1
+                        out["why"] = "content-differs-before-removal"
+                        out["ok"] = False
+                        return out
 
         refused = 0  # originals the system would not remove
 

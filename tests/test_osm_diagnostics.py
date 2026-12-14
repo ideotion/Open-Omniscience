@@ -378,9 +378,42 @@ def test_a_cut_state_is_published_only_from_the_known_states(cut, state, publish
     assert "/home/x" not in json.dumps(D.diagnostics_member(20_000))
 
 
-def test_the_method_says_what_the_cut_figures_are_and_which_machine_they_are_not_tied_to(cut):
+def test_the_method_says_what_the_cut_figures_are_and_on_which_machine(cut):
     method = D.diagnostics_member(20_000)["method"]
-    assert "objects kept per class at the cut" in method and "not marked as such" in method
+    assert "objects kept per class at the cut" in method and "the kind of machine the cut ran on" in method
+
+
+@pytest.mark.parametrize("raw", ["[" * 200_000, '{"os": "Linux", "pad": "' + "x" * 300 + '"}', "not json", "[1]", '{"cpus": true}'])
+def test_a_hostile_machine_record_reads_as_not_recorded_and_the_member_still_builds(cut, raw):
+    """Row 1013, second security read: a foreign backup's ``machine_json`` is copied unchecked, so deep nesting or a long value must
+    cost nothing and abort nothing: that cut's machine reads not recorded, and the rest of the member is built."""
+    with store.lane_session("osm") as s:
+        s.query(OsmCountry).filter_by(alpha3="ZZZ").one().machine_json = raw
+    member = D.diagnostics_member(20_000)
+    assert "error" not in member
+    (row,) = member["cuts"]
+    assert row["measured"]["machine"] is None and "machine" in row["unmeasured"]
+
+
+def test_each_cut_carries_the_kind_of_machine_it_ran_on_and_nothing_else(cut):
+    """S07-02 S1: which machine, per cut, recorded at the cut, so a lane restored on other hardware keeps its seconds' machine."""
+    from src.osm.machine import machine_kind
+
+    (row,) = D.diagnostics_member(20_000)["cuts"]
+    assert row["measured"]["machine"] == machine_kind() and "machine" not in row.get("unmeasured", {})
+    with store.lane_session("osm") as s:
+        s.query(OsmCountry).filter_by(alpha3="ZZZ").one().machine_json = json.dumps(
+            {"os": "Linux", "arch": "alice@box-7", "cpus": 4, "host": "box-7"}
+        )
+    (row,) = D.diagnostics_member(20_000)["cuts"]
+    assert row["measured"]["machine"] == {"os": "Linux", "arch": "other", "cpus": 4}, (
+        "a key the record should not hold is never read back, and a value outside the known kinds reads as other"
+    )
+    assert "box-7" not in json.dumps(D.diagnostics_member(20_000))
+    with store.lane_session("osm") as s:
+        s.query(OsmCountry).filter_by(alpha3="ZZZ").one().machine_json = None
+    (row,) = D.diagnostics_member(20_000)["cuts"]
+    assert row["measured"]["machine"] is None and "machine" in row["unmeasured"], "a cut by an older build says it did not record it"
 
 
 def test_a_cut_by_an_older_build_names_each_figure_it_did_not_record(cut):

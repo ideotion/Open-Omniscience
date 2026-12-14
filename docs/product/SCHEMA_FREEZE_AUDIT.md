@@ -207,7 +207,7 @@ lane medical_retraction_checks: id, doi, outcome, checked_at, notices_json, last
 lane medical_papers: id, pmid, version, citation_status, title, vernacular_title, abstract_json, abstract_copyright, journal, pub_date, pub_date_text, languages_json, publication_types_json, mesh_json, keywords_json, doi, pmcid, provenance_class, notice_kind, status_links_json, text_truncated, source_file, first_seen_at, last_seen_at, withdrawn_at, withdrawn_in_file
 lane medical_wanted: id, id_kind, value, added_at
 lane osm_admin1_splits: id, alpha3, status, basis_ingest, outline_vintage, outline_source, started_at, finished_at, seconds, regions_json, outside, no_point, error
-lane osm_countries: id, alpha2, alpha3, name, relation_id, status, extract_name, extract_bytes, extract_vintage, reader, started_at, finished_at, ingest_seconds, counts_json, blob_json, border_json, error, extract_sequence, border_rings, diff_sequence, diff_timestamp
+lane osm_countries: id, alpha2, alpha3, name, relation_id, status, extract_name, extract_bytes, extract_vintage, reader, started_at, finished_at, ingest_seconds, machine_json, counts_json, blob_json, border_json, error, extract_sequence, border_rings, diff_sequence, diff_timestamp
 lane osm_diff_runs: id, alpha3, sequence, diff_timestamp, applied_at, bytes_fetched, fetch_seconds, apply_seconds, counts_json
 lane osm_history_changes: id, country_alpha3, osm_type, osm_id, object_version, version_timestamp, change, key, old_value, new_value
 lane osm_history_cuts: id, alpha3, status, history_name, history_bytes, history_vintage, reader, started_at, finished_at, ingest_seconds, counts_json, span_json, error

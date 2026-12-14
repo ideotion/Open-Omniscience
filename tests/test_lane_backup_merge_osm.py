@@ -135,6 +135,7 @@ def test_a_finished_country_this_machine_lacks_is_copied_whole_and_its_indexes_r
     assert rep["osm_copied"] == ["ZZZ"] and rep["osm_newer_in_backup"] == []
     assert _objects() == want_objects
     assert _country_row() == want_country, "the row comes with its diff cursor, border and counts"
+    assert want_country["machine_json"], "row 1013: the kind of machine the cut ran on travels with the row"
     assert _records() == want_records
     assert rep["tables"]["osm_objects"]["inserted"] == len(want_objects)
     # The indexes a local cut builds at its end were built here, from the copied rows.
@@ -612,3 +613,24 @@ def test_a_cut_started_here_while_the_copy_was_checked_keeps_the_country(machine
     counts = rep["tables"]["osm_countries"]
     assert counts["kept_here"] == 1 and counts["copied"] == 0 and "refused_unreadable" not in counts
     assert rep["osm_unfinished_here"] == ["ZZZ"] and _objects() == {}
+
+
+def test_row_1013_a_backup_from_a_build_before_the_machine_column_is_copied_with_no_machine(machines, tmp_path):
+    """A lane file written before ``machine_json`` existed merges as before; its cut reads as not having recorded the machine."""
+    a, b, use = machines
+    use(b)
+    _cut_here(b)
+    snap = _snap(b, use, tmp_path)
+    con = sqlite3.connect(snap)  # the backup's own file, after the snapshot: the build that wrote it had no such column
+    try:
+        con.execute("ALTER TABLE osm_countries DROP COLUMN machine_json")
+        con.commit()
+        assert "machine_json" not in {r[1] for r in con.execute("PRAGMA table_info(osm_countries)")}
+    finally:
+        con.close()
+
+    use(a)
+    rep = lane_merge.merge_lane_file("osm", snap, [None])
+    assert rep["osm_copied"] == ["ZZZ"]
+    row = _country_row()
+    assert row is not None and row["machine_json"] is None and row["status"] == "complete"

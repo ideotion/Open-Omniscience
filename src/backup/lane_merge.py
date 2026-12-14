@@ -1108,6 +1108,9 @@ def _merge_law(conn: Any, out: dict[str, Any]) -> None:
 _OSM_COUNTRY_INTS = ("relation_id", "extract_bytes", "extract_sequence", "diff_sequence")
 _OSM_COUNTRY_TEXTS = ("name", "extract_name", "reader", "error")
 _OSM_COUNTRY_JSON = ("counts_json", "blob_json", "border_json")
+# ``machine_json`` (row 1013) is deliberately not checked here: no reader acts on it, ``src/osm/machine.py::read_machine`` turns any
+# malformed, deeply nested or over-long value into "not recorded" (it parses at most 256 characters), and refusing a whole
+# country for a bad note about the machine that cut it would cost the data.
 
 
 class _OsmRefused(Exception):

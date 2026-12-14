@@ -296,12 +296,19 @@ def target_settings() -> dict[str, int]:
 
 def preflight(target: Path, bytes_in_use: int, what: str = "library") -> dict[str, Any]:
     """Room on the library's drive for the new file: the pages in use times :data:`SIZE_FACTOR`, plus the log and
-    :data:`MARGIN_BYTES`. The old file stays (as the kept copy), so nothing it holds is freed by the rebuild. The files earlier
+    :data:`MARGIN_BYTES`, plus, for an unencrypted store, the private copy it is read through (row 1020). The old file stays (as the kept copy), so nothing it holds is freed by the rebuild. The files earlier
     rebuilds kept are named with their size, since removing them is how room is made."""
+    from src.database.connect import is_encrypted_file
+
     wal = 0
     with contextlib.suppress(OSError):
         wal = int(Path(str(target) + "-wal").stat().st_size)
     needed = int(bytes_in_use * SIZE_FACTOR) + wal + MARGIN_BYTES
+    if is_encrypted_file(target) is False:
+        # Row 1020 (R1015): an unencrypted store is first copied whole into a private file beside it (the copy the new file is
+        # made from), removed when the copy ends: its room is the whole file (free pages included) and its log.
+        with contextlib.suppress(OSError):
+            needed += int(target.stat().st_size) + wal
     kept = kept_copies(target)
     report: dict[str, Any] = {"needed_bytes": needed, "kept_copies_bytes": sum(k["bytes"] for k in kept)}
     try:
@@ -524,7 +531,12 @@ def run(backup_answer: str, ctx: JobContext | None = None, store: str = LIBRARY)
 
 def _run(backup_answer: str, ctx: JobContext | None, store: str = LIBRARY) -> dict[str, Any]:
     from src.database import after_shutdown, repair
-    from src.database.connect import SnapshotStopped, copy_at_current_settings, is_encrypted_file
+    from src.database.connect import (
+        ExportSourceUnreadable,
+        SnapshotStopped,
+        copy_at_current_settings,
+        is_encrypted_file,
+    )
     from src.database.writer import gate_enabled, write_lock
 
     started = time.monotonic()
@@ -599,6 +611,8 @@ def _run(backup_answer: str, ctx: JobContext | None, store: str = LIBRARY) -> di
                         copy_at_current_settings(target, partial, should_stop=stopping)
                     except SnapshotStopped:
                         raise Stopped("the rebuild was stopped while copying") from None
+                    except ExportSourceUnreadable:  # row 1018 (R1014): never reopened read-write; the store stays as it was
+                        raise Declined("source-unreadable", _SOURCE_UNREADABLE_LANE_WORDS if lane else _SOURCE_UNREADABLE_WORDS) from None
                     report["copy_seconds"] = round(time.monotonic() - t0, 1)
                     if stopping():
                         raise Stopped("the rebuild was stopped")
@@ -884,6 +898,16 @@ _DAMAGED_WORDS = "this store is marked as damaged; a copy of it would read as he
 _REPLACED_LANE_WORDS = (
     "another step (encrypting the stores, or a restore) put a different file under this store's name while it was copied, "
     "so nothing was switched; start the rebuild again"
+)
+
+_SOURCE_UNREADABLE_LANE_WORDS = (
+    "this store could not be read into the private copy the rebuild reads, so nothing was copied or switched; "
+    "the store is as it was"
+)
+
+_SOURCE_UNREADABLE_WORDS = (
+    "the library could not be read into the private copy the rebuild reads, so nothing was copied or switched; "
+    "the library is as it was"
 )
 
 _REPLACED_WORDS = (

@@ -363,6 +363,9 @@ _DATABASE_CLASSIFIED: dict[str, dict[tuple[str, str], int]] = {
         # R794: an interrupt whose unfinished copy could not be removed carries that PATH on itself (a Path, never words), so no
         # caller removes the name again
         ('snapshot_to_plaintext', 'failed.oo_snapshot_left = left  # type: ignore[attr-defined]'): 1,
+        # Row 1020: the private copy's exit keeps the pending error only to tell an interrupt (which carries the copy's PATH on itself,
+        # as above) from an error (replaced by the fixed SnapshotLeftOnDisk words); nothing of it is kept, served or logged
+        ('private_plain_copy', 'pending = failed'): 1,
         # Row 335: a recorded number no longer ours is placed by its errno alone (EBADF: nothing there now); no text is read.
         ('_validate_ours_locked', 'if exc.errno != errno.EBADF:'): 1,
         # R799: only the errno is read, to tell a file system without hard links (the copy is then renamed) from any other refusal
@@ -464,6 +467,9 @@ _DATABASE_CLASSIFIED: dict[str, dict[tuple[str, str], int]] = {
     # R741 (row 145): a held library file is recognised by its winerror only; the refusal is fixed words with the chain cut.
     'src/database/encrypt_tool.py': {
         ('_export_and_swap', 'if not library or not _file_is_locked(refused):'): 1,
+        # Row 1005 (R1010): a held side file of a store other than the library is recognised by its winerror only, to try it again;
+        # the refusal is raised as it came, nothing of it is kept, said or logged here.
+        ('_unlink_side_file', 'if not retry or not _file_is_locked(refused) or attempt == SIDE_FILE_TRIES - 1:'): 1,
         # Row 323 / R793: a store refused for room is said after the partial words; ``EncryptNoRoom`` holds only room_refusal's fixed
         # sentence (a store label, two human_bytes sizes or a fixed reason; never a path, a key or the OS's text).
         ('_encrypt_the_rest', 'reasons.append(str(refused))'): 1,
