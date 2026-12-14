@@ -13,6 +13,7 @@ import json
 import os
 import re
 import stat
+import sys
 import time
 from pathlib import Path
 
@@ -1301,3 +1302,78 @@ def test_the_page_says_why_in_plain_words_in_every_language():
         loc = json.loads((root / "src" / "static" / "locales" / f"{lang}.json").read_text(encoding="utf-8"))
         assert loc.get(words), lang
         assert loc.get(many) and "{removed}" in loc[many], lang
+
+
+# --- R1011 (b): the content check also runs off Windows unless every file is on a filesystem known to keep a change time -----
+
+
+def test_off_windows_a_filesystem_without_a_real_change_time_runs_the_check(app_dir, monkeypatch):
+    src = _seed(app_dir / "old")
+    dst = app_dir / "new"
+    monkeypatch.setattr(model_store, "_CONTENT_CHECK_BEFORE_REMOVAL", False)
+    monkeypatch.setattr(model_store, "_filesystem_type", lambda p: "exfat")  # the type is looked up once per device
+    target = dst / "blobs" / B
+
+    def _rewrite() -> None:
+        st = os.stat(target)
+        with open(target, "r+b") as f:
+            f.write(b"weights-X")
+        os.utime(target, ns=(st.st_atime_ns, st.st_mtime_ns))
+
+    _blind_look_then(monkeypatch, _rewrite)
+    out = model_store.migrate_ollama_store(src, dst, delete_source=True)
+    assert out["ok"] is False and out["removed"] == 0 and out["why"] == "content-differs-before-removal"
+    assert _all_there(src)
+
+
+@pytest.mark.parametrize("kind", ["vfat", "exfat", "msdos", "ntfs3", "fuseblk", "cifs", "smb3", "nfs", "fuse.sshfs", None])
+def test_a_filesystem_not_known_to_keep_a_change_time_needs_the_check(tmp_path, monkeypatch, kind):
+    f = tmp_path / "f"
+    f.write_bytes(b"x")
+    monkeypatch.setattr(model_store, "_CONTENT_CHECK_BEFORE_REMOVAL", False)
+    monkeypatch.setattr(model_store, "_filesystem_type", lambda p: kind)
+    assert model_store._content_check_needed([f]) is True
+
+
+def test_on_known_filesystems_the_full_read_is_not_paid(app_dir, monkeypatch):
+    src = _seed(app_dir / "old")
+    monkeypatch.setattr(model_store, "_CONTENT_CHECK_BEFORE_REMOVAL", False)
+    monkeypatch.setattr(model_store, "_filesystem_type", lambda p: "ext4" if sys.platform.startswith("linux") else "apfs")
+    read: list[str] = []
+    real = model_store._digest_of_the_seen_file
+    monkeypatch.setattr(model_store, "_digest_of_the_seen_file", lambda p, seen, **kw: (read.append(str(p)), real(p, seen, **kw))[1])
+    out = model_store.migrate_ollama_store(src, app_dir / "new", delete_source=True)
+    assert out["ok"] is True and out["removed"] == 3 and read == []
+
+
+def test_a_file_that_cannot_be_looked_at_needs_the_check(tmp_path, monkeypatch):
+    monkeypatch.setattr(model_store, "_CONTENT_CHECK_BEFORE_REMOVAL", False)
+    assert model_store._content_check_needed([tmp_path / "gone"]) is True
+
+
+def test_windows_always_runs_the_check(tmp_path, monkeypatch):
+    monkeypatch.setattr(model_store, "_CONTENT_CHECK_BEFORE_REMOVAL", True)
+    monkeypatch.setattr(model_store, "_filesystem_type", lambda p: "ext4")
+    assert model_store._content_check_needed([tmp_path]) is True
+
+
+@pytest.mark.skipif(not (sys.platform.startswith("linux") or sys.platform == "darwin"), reason="Linux and macOS read the type")
+def test_the_type_of_a_real_folder_is_read(tmp_path):
+    kind = model_store._filesystem_type(tmp_path)
+    assert kind  # read, whatever it is
+    if sys.platform == "darwin":
+        assert kind in {"apfs", "hfs"}, kind  # the runner's disk: proves the statfs offset
+
+
+def test_the_mount_list_is_read_by_device_then_by_longest_mount_point():
+    lines = [
+        "22 1 8:1 / / rw,relatime shared:1 - ext4 /dev/sda1 rw",
+        "40 22 8:17 / /media/usb\\040stick rw,relatime shared:2 - exfat /dev/sdb1 rw",
+        "41 22 0:45 / /home rw - btrfs /dev/sdc1 rw,subvol=/home",
+        "bad line",
+    ]
+    assert model_store._mount_type(lines, "8:17", "/elsewhere") == "exfat"
+    assert model_store._mount_type(lines, "0:99", "/media/usb stick/models/blobs") == "exfat"
+    assert model_store._mount_type(lines, "0:99", "/home/me/.ollama") == "btrfs"
+    assert model_store._mount_type(lines, "0:99", "/var/x") == "ext4"
+    assert model_store._mount_type(["bad"], "0:1", "/x") is None

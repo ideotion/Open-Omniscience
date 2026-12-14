@@ -46,6 +46,7 @@ import logging
 import os
 import re
 import stat
+import sys
 from pathlib import Path
 from typing import Any, cast
 
@@ -573,10 +574,106 @@ MOVE_REFUSED_WHY: tuple[str, ...] = (
 
 #: Row 1004 (R1009). On Windows ``st_ctime`` is the creation time, so a placed copy rewritten in place and dated back keeps every
 #: value :func:`_still_the_copy` compares. There, immediately before the first removal, every copy and its original are read again
-#: in full and their bytes compared; any difference, unreadable file or error keeps ALL originals. On POSIX the change time
-#: already catches that rewrite, and the extra full read of a store of several GB is not paid. (Python 3.12 deprecated
+#: in full and their bytes compared; any difference, unreadable file or error keeps ALL originals. (Python 3.12 deprecated
 #: st_ctime as the creation time on Windows; when it becomes the change time there, this gate can be revisited.)
 _CONTENT_CHECK_BEFORE_REMOVAL = os.name == "nt"
+
+#: R1011 (b). Elsewhere the check runs too unless EVERY file the removal relies on sits on a filesystem known to keep a real change
+#: time that a program cannot set back. A FAT or exFAT drive has none, an NTFS drive used through ntfs-3g or ntfs3, a network
+#: share (SMB, NFS, a FUSE mount) reports what its driver or server makes of it: there the extra full read is paid. A filesystem
+#: this list does not name, or one whose type cannot be read, runs the check (fail safe).
+_KEEPS_CHANGE_TIME_LINUX = frozenset({"ext2", "ext3", "ext4", "xfs", "btrfs", "zfs", "tmpfs", "f2fs", "bcachefs", "overlay"})
+_KEEPS_CHANGE_TIME_MACOS = frozenset({"apfs", "hfs"})
+
+
+def _unescape_mount_field(field: str) -> str:
+    """A path field of /proc/self/mountinfo, its octal escapes (``\\040`` for a space) turned back into characters."""
+    return re.sub(r"\\([0-7]{3})", lambda m: chr(int(m.group(1), 8)), field)
+
+
+def _filesystem_type_linux(path: Path) -> str | None:
+    """The filesystem type of the mount holding ``path``, from /proc/self/mountinfo: the mount whose device numbers are the
+    file's, else (a btrfs subvolume reports a device of its own) the longest mount point the real path lies under. None when
+    it cannot be told."""
+    try:
+        st = os.stat(path)
+        real = os.path.realpath(path)
+        with open("/proc/self/mountinfo", encoding="utf-8", errors="replace") as f:
+            lines = f.read().splitlines()
+    except OSError:
+        return None
+    return _mount_type(lines, f"{os.major(st.st_dev)}:{os.minor(st.st_dev)}", real)
+
+
+def _mount_type(lines: list[str], want: str, real: str) -> str | None:
+    """From mountinfo ``lines``: the type of the last mount with device numbers ``want``, else of the longest mount point
+    ``real`` lies under (the last one mounted over that point). None when no line fits."""
+    by_dev: list[str] = []
+    best: tuple[int, str] | None = None
+    for line in lines:
+        head, sep, tail = line.partition(" - ")
+        fields, after = head.split(), tail.split()
+        if not sep or len(fields) < 5 or not after:
+            continue
+        kind, mount = after[0], _unescape_mount_field(fields[4])
+        if fields[2] == want:
+            by_dev.append(kind)
+        under = real == mount or real.startswith(mount.rstrip("/") + "/")
+        if under and (best is None or len(mount) >= best[0]):
+            best = (len(mount), kind)
+    if by_dev:
+        return by_dev[-1]
+    return best[1] if best else None
+
+
+def _filesystem_type_macos(path: Path) -> str | None:
+    """The filesystem type name statfs(2) gives for ``path`` (``f_fstypename``, at byte 72 of the 64-bit-inode struct statfs).
+    None when it cannot be read."""
+    try:
+        import ctypes
+        import platform
+
+        libc = ctypes.CDLL(None, use_errno=True)
+        fn = getattr(libc, "statfs$INODE64", None) if platform.machine() == "x86_64" else None
+        fn = fn or libc.statfs
+        buf = ctypes.create_string_buffer(4096)  # the struct is 2168 bytes
+        if fn(os.fsencode(str(path)), buf) != 0:
+            return None
+        name = buf.raw[72:88].split(b"\0", 1)[0].decode("ascii")
+        return name or None
+    except Exception:  # noqa: BLE001 - R1011 (b): a type that cannot be read is unknown, and unknown runs the check
+        return None
+
+
+def _filesystem_type(path: Path) -> str | None:
+    if sys.platform.startswith("linux"):
+        return _filesystem_type_linux(path)
+    if sys.platform == "darwin":
+        return _filesystem_type_macos(path)
+    return None
+
+
+def _keeps_change_time(path: Path, known: dict[int, bool]) -> bool:
+    """Whether ``path`` (followed through links) is on a filesystem known to keep a real change time. Remembered per device in
+    ``known``. False for anything not known, and for a file that cannot be looked at."""
+    try:
+        dev = os.stat(path).st_dev
+    except OSError:
+        return False
+    if dev not in known:
+        kind = _filesystem_type(path)
+        keeps = _KEEPS_CHANGE_TIME_LINUX if sys.platform.startswith("linux") else _KEEPS_CHANGE_TIME_MACOS
+        known[dev] = kind is not None and kind in keeps
+    return known[dev]
+
+
+def _content_check_needed(files: list[Path]) -> bool:
+    """R1009 + R1011 (b): run the content check before removal on Windows, and elsewhere unless every file it would compare
+    (each original, followed through links, and each copy) is on a filesystem known to keep a real change time."""
+    if _CONTENT_CHECK_BEFORE_REMOVAL:
+        return True
+    known: dict[int, bool] = {}
+    return not all(_keeps_change_time(f, known) for f in files)
 
 
 def _digest_of_the_seen_file(path: Path, seen: _Seen, *, through_links: bool) -> _Tally | None:
@@ -1189,8 +1286,8 @@ def migrate_ollama_store(
             out["ok"] = False
             return out
 
-        if _CONTENT_CHECK_BEFORE_REMOVAL:
-            # Row 1004 (R1009): the last step before the first removal, so that a difference keeps EVERY original. Each file the
+        if _content_check_needed([p for f in confirmed for p in (f, confirmed[f][0])]):
+            # Row 1004 (R1009, R1011 (b)): the last step before the first removal, so that a difference keeps EVERY original. Each file the
             # removal will take is compared, by its bytes, with the copy it relies on; each is then looked at again (above, by
             # device, inode, size and times) just before its own removal. Read in the reverse of the removal order, so the
             # file removed first is the one compared last (a blob two models share is compared where the later one lists it). A confirmed original that is
