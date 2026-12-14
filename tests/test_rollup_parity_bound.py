@@ -30,7 +30,12 @@ pytestmark = pytest.mark.skipif(
     not columnar.duckdb_available(), reason="duckdb not installed (optional [columnar] extra)"
 )
 
-TODAY = datetime.date.today().isoformat()
+# Row 1014: the day is read ONCE, here, and every mention and every query below uses it. A test that stamped its corpus
+# with one reading of the clock and queried with another failed when the run crossed midnight UTC (Columnar job,
+# 2026-12-13 23:56Z to 00:01Z: the query asked from the new day and read nothing). The benchmark's own windows count back
+# whole days from its own reading, so a crossing there still covers this day.
+DAY = datetime.date.today()
+TODAY = DAY.isoformat()
 _LATER = "2099-01-01 00:00:00"  # after any scan bound the tests produce
 
 
@@ -208,7 +213,7 @@ def test_run_rollup_benchmark_reports_the_bound_and_compares_bounded(monkeypatch
                 s.add(kwd)
                 s.flush()
                 s.add(KeywordMention(
-                    keyword_id=kwd.id, article_id=1, count=3, observed_on=datetime.date.today(),
+                    keyword_id=kwd.id, article_id=1, count=3, observed_on=DAY,
                     created_at=datetime.datetime(2099, 1, 1),
                 ))
                 s.commit()
@@ -255,7 +260,7 @@ def test_a_quarantined_article_is_out_of_the_build_the_tail_and_both_live_sides(
     s.commit()
     con, build = _build(s)
     assert build["keyword_daily_rows"] > 0
-    rolled = columnar.windowed_term_counts(con, start_day=datetime.date.today()) or {}
+    rolled = columnar.windowed_term_counts(con, start_day=DAY) or {}
     live = {
         int(k): int(m)
         for k, m in s.execute(text(
@@ -274,4 +279,4 @@ def test_a_quarantined_article_is_out_of_the_build_the_tail_and_both_live_sides(
     s.commit()
     res = columnar.refresh_keyword_daily(con, s, corpus_epoch=7)
     assert res["mode"] == "incremental", res
-    assert (columnar.windowed_term_counts(con, start_day=datetime.date.today()) or {}).get(1, (0, 0))[0] == live.get(1, 0)
+    assert (columnar.windowed_term_counts(con, start_day=DAY) or {}).get(1, (0, 0))[0] == live.get(1, 0)
