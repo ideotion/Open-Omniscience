@@ -59,7 +59,7 @@ def test_every_row_on_the_board_resolves_to_a_real_catalog_entry():
     known_domains = {str(s.get("domain")) for s in sources if s.get("domain")}
     known_countries = {str(s.get("country")) for s in sources if s.get("country")}
     rows = 0
-    for line in _rendered().splitlines():
+    for line in _rendered().split(board.SUBNATIONAL_HEADING)[0].splitlines():
         if not line.startswith("| ") or line.startswith("| ---") or line.startswith("| Country"):
             continue
         cells = [c.strip() for c in line.split("|")[1:-1]]
@@ -133,3 +133,18 @@ def test_the_page_states_that_its_triage_is_not_exhaustive():
     assert re.search(r"never evades|scraped around", text), (
         "the page must say the block is respected, not worked around"
     )
+
+
+def test_every_subnational_row_resolves_to_the_subnational_file_and_none_is_a_catalogue_row():
+    """R1000's section: each row names a candidate the file lists, and no candidate is a lead the catalogue would
+    seed. Its domains are checked against the file, the way the catalogue rows are checked against the catalogue."""
+    cands = board.subnational_candidates()
+    assert cands, "anti-vacuity: the subnational file lists no candidate"
+    by_domain = {str(c["domain"]) for c in cands}
+    section = _rendered().split(board.SUBNATIONAL_HEADING)[1]
+    rows = [line for line in section.splitlines() if line.startswith("| ") and not line.startswith(("| ---", "| Family"))]
+    assert len(rows) == len(cands)
+    for line in rows:
+        cells = [c.strip() for c in line.split("|")[1:-1]]
+        assert cells[1] in by_domain, cells[1]
+        assert cells[3], "robots must be recorded, 'not-read' included"

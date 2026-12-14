@@ -434,6 +434,27 @@ artifacts:
       - "src/catalog/countries.py -- every cc is validated against ISO_3166_1_ALPHA2 at load"
     last_verified: "2026-09-07 (drafted, NOT verified -- see verification_status)"
 
+  - id: legal-subnational-roster
+    title: Subnational law roster (ISO 3166-2 codes of the five Q903 (b) families) and candidate sources
+    kind: dated-data
+    description: >-
+      The denominator of the law coverage report's subnational section (R1000, S07-03 S2): the US states, German
+      Länder, Canadian provinces, Swiss cantons and Indian states keyed by ISO 3166-2, each country's other first-level
+      units apart, and the candidate law sources for them (leads only: never registered or fetched). The codes were
+      written from ISO 3166-2 as published, including India's 2023-11-23 changes (former codes kept); the candidates'
+      robots and licence are recorded as not read where the sandbox could not reach the host.
+    upstream: ISO 3166-2 (ISO Online Browsing Platform); OpenStreetMap carries the same codes as the ISO3166-2 tag
+    check_upstream: "no feed; re-read the ISO 3166-2 newsletters for the five countries (a code change renames a key)"
+    license: project (GPL-3.0-or-later); ISO 3166-2 codes are facts, the names are the regions' own
+    pin: {file: src/law/subnational.py, const: LEGAL_SUBNATIONAL_AS_OF}
+    refresh: >-
+      Re-check the codes against ISO 3166-2 for USA, DEU, CAN, CHE and IND; move a withdrawn code into former_codes;
+      bump BOTH the YAML as_of and LEGAL_SUBNATIONAL_AS_OF (a test asserts they agree).
+    freshness: {max_age_months: 12}
+    couplings:
+      - "src/timemap/admin_geo.py -- admin1_key spells the same ISO 3166-2 key the law model uses (subdivision_for)"
+    last_verified: "2026-12-10 (codes from ISO 3166-2 as published; India's 2023 changes checked against the ISO newsletter as reported)"
+
   - id: stopwords-iso
     title: Multilingual stopword lists (stopwords-iso subset)
     kind: dated-data

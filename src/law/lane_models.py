@@ -85,9 +85,10 @@ class LawIdentity(LaneBase):
     #: ISO 3166-1 alpha-3 (Q312 = a), or ``INT`` for a treaty or other international
     #: instrument (Q902 = d). Never alpha-2.
     jurisdiction_alpha3: Mapped[str] = mapped_column(String(3), nullable=False)
-    #: ``national`` · ``supranational`` · ``international``. Subnational is ABSENT on
-    #: purpose: Q903 is a recorded CONFLICT, so nothing subnational is built and the
-    #: setter refuses the value by name rather than letting one through unruled.
+    #: ``national`` · ``supranational`` · ``international`` · ``subnational``. Subnational
+    #: entered with R1000 (Q903 confirmed at 0.7); a subnational identity's subdivision is
+    #: folded into ``document_identity`` (``model.document_identity_for``), so two states'
+    #: "Act 5" stay two laws without a fourth key column.
     jurisdiction_level: Mapped[str] = mapped_column(String(16), nullable=False)
     #: Q902's (a), (b) and (d). ``bill``/``draft`` (Q902's (c), post-beta) and case law
     #: (Q902's (e), not chosen) are refused by name, not merely absent.
