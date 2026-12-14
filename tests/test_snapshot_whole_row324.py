@@ -640,7 +640,10 @@ def test_the_off_peak_maintenance_sweeps_snapshot_leftovers_again():
     from tests.js_source_helper import python_function_source
 
     body = python_function_source((ROOT / "src" / "scheduler" / "maintenance.py").read_text(encoding="utf-8"), "run_idle_maintenance")
-    assert "sweep_snapshot_leftovers(data_dir())" in body
+    # row 1022(a): the sweep covers the data folder and the live library's own folder when it lives elsewhere
+    assert "Path(data_dir())" in body
+    assert "_live_library_folder()" in body
+    assert "sweep_snapshot_leftovers(f) for f in folders" in body
 
 
 def test_a_name_that_vanished_mid_cleanup_without_a_handle_is_never_said_removed(tmp_path, monkeypatch):

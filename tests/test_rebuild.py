@@ -335,6 +335,25 @@ def test_a_failure_is_reported_by_its_class_only(tmp_path, monkeypatch, key_held
     assert H.KEY not in repr(rebuild.last_report()) and H.sha(live) == old
 
 
+def test_a_source_a_read_only_open_cannot_read_declines_with_the_library_as_it_was(tmp_path, monkeypatch, no_key, engine):
+    """Row 1018 (R1014): the copy never reopens a plaintext library read-write; its refusal is a stated decline."""
+    from src.database import connect as connect_mod
+
+    live = _live(tmp_path, monkeypatch, encrypted=False)
+    old = H.sha(live)
+
+    def refused(src, dest, **kw):
+        raise connect_mod.ExportSourceUnreadable(connect_mod.COPY_SOURCE_UNREADABLE.format(name=Path(src).name))
+
+    monkeypatch.setattr(connect_mod, "copy_at_current_settings", refused)
+    with pytest.raises(rebuild.Declined) as caught:
+        rebuild.run("have_backup")
+    assert caught.value.code == "source-unreadable" and "the library is as it was" in caught.value.detail
+    assert caught.value.__cause__ is None
+    assert rebuild.last_report()["outcome"] == "declined" and H.sha(live) == old
+    assert not [p.name for p in live.parent.iterdir() if ".rebuild-" in p.name or ".partial" in p.name]
+
+
 # --------------------------------------------------------------------------- #
 #  the copy primitive
 # --------------------------------------------------------------------------- #

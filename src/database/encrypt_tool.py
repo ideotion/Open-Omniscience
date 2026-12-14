@@ -24,6 +24,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from src.database.connect import (
+    ExportSourceUnreadable,
     SnapshotLeftOnDisk,
     connect,
     is_encrypted_file,
@@ -42,7 +43,7 @@ class EncryptToolError(RuntimeError):
 
 
 class EncryptNoRoom(EncryptToolError):
-    """A store was not encrypted because the room its two copies need is not there, or was not read (row 323, R793). Raised
+    """A store was not encrypted because the room its three copies need is not there, or was not read (row 323, R793). Raised
     before any file is made for that store, so the store is exactly as it was."""
 
 
@@ -50,7 +51,7 @@ class EncryptNoRoom(EncryptToolError):
 #: answer); the page reads them back into their parts and writes them from keyed frames (``ooServerText`` in app-core.js), in the
 #: same way as the backup's free-space refusal. ``{store}`` is the store's own label as the Settings panel shows it.
 NO_ROOM = (
-    'Not enough free space to encrypt the store "{store}": it needs about {needed} (two copies of the store and its '
+    'Not enough free space to encrypt the store "{store}": it needs about {needed} (three copies of the store and its '
     "write-ahead log), only {free} free on its drive. Nothing was changed for this store. Free up space and press "
     '"Encrypt corpus & custody log" again.'
 )
@@ -85,9 +86,9 @@ def _disk_free(where: Path) -> int:
 def room_refusal(name: str, path: Path | str) -> str | None:
     """The ONE room check before a store is encrypted (row 323, R793), shared by the operator's encrypt and the finish at unlock.
 
-    ``None`` when there is room; otherwise the sentence that says why the store is not encrypted. The snapshot and the encrypted
-    copy are both written beside the store and both carry what its write-ahead log still holds, so the room needed is twice the file
-    plus its ``-wal``. Sizes are read by stat only, never by opening a file (R789). No log file is a log of nothing; any size, or the
+    ``None`` when there is room; otherwise the sentence that says why the store is not encrypted. The snapshot, the private copy
+    the export reads (row 1020, R1015: removed once the export ends) and the encrypted copy are all written beside the store and
+    all carry what its write-ahead log still holds, so the room needed is three times the file plus its ``-wal``. Sizes are read by stat only, never by opening a file (R789). No log file is a log of nothing; any size, or the
     free space, that cannot be read refuses (fail closed) and says which was not read, never a guess. Names no path and no key."""
     from src.backup.folder_backup import human_bytes
 
@@ -107,7 +108,7 @@ def room_refusal(name: str, path: Path | str) -> str | None:
         free = _disk_free(p.parent)
     except OSError:
         return ROOM_NOT_READ.format(store=label, reason=ROOM_REASONS["free"])
-    needed = 2 * size
+    needed = 3 * size  # row 1020 (R1015): the snapshot, the private copy the export reads, the encrypted copy
     if free >= needed:
         return None
     return NO_ROOM.format(store=label, needed=human_bytes(needed), free=human_bytes(free))
@@ -279,15 +280,10 @@ def _plaintext_matches_export(p: Path, exported: Path, key: str) -> bool:
     file), read the plaintext store again, read-only and immutable (so the read creates no ``-wal`` or ``-shm``), and
     compare every table's rows with the verified encrypted copy. False on any difference or any failure to read: the store
     then stays pending. Nothing of either read is logged."""
-    from sqlcipher3 import dbapi2 as sqc
-
-    from src.database.connect import sqlite_opening
-
     try:
-        # The app's own SQLite (sqlcipher3), never the standard library's: two SQLite libraries in one process do not see each
-        # other's POSIX locks, and closing a file one of them opened drops the locks the other holds on it.
-        with sqlite_opening():  # R789: sqlcipher3 opens are not audited
-            plain = sqc.connect(p.resolve().as_uri() + "?mode=ro&immutable=1", uri=True)
+        # Row 1020 (R1015): through :func:`connect`, so with the standard library's SQLite, the one the app's own connections on
+        # this plaintext store use; sqlcipher3 opens only the encrypted copy, which no other connection has open.
+        plain = connect(p, read_only=True, immutable=True, check_same_thread=False)
         try:
             now = _table_digests(plain)
         finally:
@@ -334,6 +330,53 @@ def _drain_wal(p: Path) -> None:
         raise EncryptToolError(sentence.said(_IN_USE_BEFORE_ENCRYPTING, name=p.name))
 
 
+def _main_file_digest(p: Path) -> str:
+    """SHA-256 of the main file's bytes (R1013 (ii)): unlike a size or a time, it cannot miss a page changed in place."""
+    import hashlib
+
+    h = hashlib.sha256()
+    with open(p, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _export_drained(p: Path, enc_tmp: Path, key: str, seen: tuple) -> None:
+    """R1013 (amends R1012 (1)) and R1015 (row 1020): the export of a store other than the library, after the drain. The -wal must
+    be absent or empty just before the copy; the export then reads a private copy the standard library made of the store
+    (:func:`~src.database.connect.private_plain_copy`), never the store itself; the main file's bytes are hashed before and after,
+    and any difference, a -wal that is no longer empty, or a copy that fails refuses: the store stays pending, the partial copy is
+    removed by the caller, the plaintext is never written."""
+    from sqlcipher3.dbapi2 import (
+        DatabaseError as CipherDatabaseError,  # the class only: this module opens nothing through it
+    )
+
+    changed = EncryptToolError(sentence.said(_CHANGED_WHILE_ENCRYPTING, name=p.name))
+    try:
+        wal = os.stat(str(p) + "-wal").st_size
+    except FileNotFoundError:
+        wal = 0
+    if wal != 0:  # a reader kept the drained -wal from being emptied, or a frame came since
+        raise EncryptToolError(sentence.said(_IN_USE_BEFORE_ENCRYPTING, name=p.name))
+    before = _main_file_digest(p)
+    try:
+        reencrypt_plain_to(p, enc_tmp, key)
+    except (ExportSourceUnreadable, CipherDatabaseError) as failed:  # never said in the driver's words
+        if _main_file_digest(p) != before or _store_seen(p) != seen:
+            raise changed from None  # the store was written meanwhile
+        if isinstance(failed, ExportSourceUnreadable):  # its fixed words, said as this tool's own refusal
+            raise EncryptToolError(sentence.said(_SOURCE_UNREADABLE, name=p.name)) from None
+        raise EncryptToolError(sentence.said(_COPY_NOT_WRITTEN, name=p.name)) from None  # e.g. the drive is full
+    if _main_file_digest(p) != before or _store_seen(p) != seen:
+        raise changed
+
+
+#: Row 1017: the encrypted copy failed while the store stayed as it was (a full drive, a write error): not called a change.
+_COPY_NOT_WRITTEN = "{name} could not be encrypted: its encrypted copy could not be made; it stays unencrypted and is tried again at the next unlock"
+
+#: Row 1017: connect.EXPORT_SOURCE_UNREADABLE, word for word (said here as this tool's own refusal; a test keeps them equal).
+_SOURCE_UNREADABLE = "{name} could not be copied for encryption, so it was not encrypted and stays as it is"
+
 _IN_USE_BEFORE_ENCRYPTING = (
     "{name} is in use by another connection; it stays unencrypted and is tried again at the next unlock"
 )
@@ -357,7 +400,13 @@ def _export_and_swap(p: Path, key: str, ts: str, library: bool, removed: list[st
             _drain_wal(p)
             if _store_seen(p) != seen:
                 raise EncryptToolError(sentence.said(_CHANGED_WHILE_ENCRYPTING, name=p.name))
-        reencrypt_plain_to(p, enc_tmp, key)
+        if seen is None:
+            try:
+                reencrypt_plain_to(p, enc_tmp, key)
+            except ExportSourceUnreadable:  # row 1017: its fixed words, said as this tool's own refusal
+                raise EncryptToolError(sentence.said(_SOURCE_UNREADABLE, name=p.name)) from None
+        else:
+            _export_drained(p, enc_tmp, key, seen)
 
         src = connect(p, check_same_thread=False)
         try:
@@ -554,7 +603,7 @@ def encrypt_store(
     connection unlikely in the first place."""
     from src.database import at_rest_state
 
-    # Row 323 / R793: room for this store's two copies, checked before ANY file is made for it. An absent or empty store, or one whose
+    # Row 323 / R793: room for this store's three copies (row 1020), checked before ANY file is made for it. An absent or empty store, or one whose
     # header reads as encrypted, is skipped below and needs no room; a header that could NOT be read is checked too (fail closed:
     # ``encrypt_database`` reads it again, and a second read that says plaintext would otherwise copy it with no check at all).
     p = Path(path)
