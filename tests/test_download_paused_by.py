@@ -203,9 +203,10 @@ def test_a_state_file_WITHOUT_the_field_still_loads(tmp_path):
         assert _wait_until(lambda: _entry(mgr, "en")["status"] == "paused")
     finally:
         gate.set()
-    # Row 1015: the first manager's worker can still save its state after "paused" shows (it ends the body, then frees
-    # the slot), and a save that lands after the field is stripped below puts the old state back (seen on Windows as
-    # ``paused_by == 'restart'``). Its threads end here, before the file is read, and one still alive fails here.
+    # Row 1015: the worker turns the status "paused" in memory and only then saves it, and ``list()`` reads memory, so
+    # the file read below could still say "downloading", which a reload reads as a restart (seen on Windows as
+    # ``paused_by == 'restart'``). The worker's last save has returned once its thread has ended, so the threads end
+    # here, before the file is read; one still alive fails here.
     for t in list(mgr._threads.values()):
         t.join(timeout=60)
         assert not t.is_alive(), "the first manager's download thread outlived the test"
