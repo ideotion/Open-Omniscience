@@ -2637,7 +2637,7 @@
           jobs: _wj[1].split("; ").map((x) => t(x)).join("; "),
         });
       }
-      // Row 323 / R793: database/encrypt_tool.py room_refusal, a store not encrypted because its two copies (and its write-ahead
+      // Row 323 / R793: database/encrypt_tool.py room_refusal, a store not encrypted because its three copies (and its write-ahead
       // log) have no room, or because the room was not read. One or more such sentences, alone or after the partial words (the
       // caller translates those). The store is its English panel label, written back through the panel's own keys.
       const _encStore = (lab) => {

@@ -2308,6 +2308,8 @@ def reencrypt_plain_to(src_plain: Path | str, dest: Path | str, key: str) -> Pat
         finally:
             conn.close()
     return dest_p
+
+
 def _overwrite_private(work: Path, ident: tuple[int, int] | None, held: int | None) -> None:
     """Row 1020 (R1015): overwrite every regular file in a private plaintext folder before it is removed (the plaintext-removal
     rule: defence in depth only, as for the replaced store; SSDs and copy-on-write file systems may keep old blocks). Through the
