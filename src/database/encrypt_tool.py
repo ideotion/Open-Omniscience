@@ -31,6 +31,7 @@ from src.database.connect import (
     snapshot_to_plaintext,
 )
 from src.database.file_identity import note_replaced
+from src.monitoring import sentence
 from src.monitoring.secret_scrub import log_failure, passphrase_bytes
 
 _LOG = logging.getLogger("database.encrypt_tool")
@@ -330,7 +331,7 @@ def _drain_wal(p: Path) -> None:
     # copied: the main file then holds every committed row, and the fingerprint below sees any later write. Frames left uncopied
     # (or an answer that cannot be read) leave the store pending.
     if row is not None and row[0] != 0 and not (row[1] >= 0 and row[1] == row[2]):
-        raise EncryptToolError(_IN_USE_BEFORE_ENCRYPTING.format(name=p.name))
+        raise EncryptToolError(sentence.said(_IN_USE_BEFORE_ENCRYPTING, name=p.name))
 
 
 _IN_USE_BEFORE_ENCRYPTING = (
@@ -355,7 +356,7 @@ def _export_and_swap(p: Path, key: str, ts: str, library: bool, removed: list[st
             # which the look below then sees (an empty -wal drains without writing anything)
             _drain_wal(p)
             if _store_seen(p) != seen:
-                raise EncryptToolError(_CHANGED_WHILE_ENCRYPTING.format(name=p.name))
+                raise EncryptToolError(sentence.said(_CHANGED_WHILE_ENCRYPTING, name=p.name))
         reencrypt_plain_to(p, enc_tmp, key)
 
         src = connect(p, check_same_thread=False)
@@ -384,7 +385,7 @@ def _export_and_swap(p: Path, key: str, ts: str, library: bool, removed: list[st
             # held around the swap only, never the export, so a status read waits a moment at most.
             with probes_held(), _library_window(enc_tmp) if library else nullcontext():
                 if seen is not None and _store_seen(p) != seen:  # row 1005: another connection wrote since the drain
-                    raise EncryptToolError(_CHANGED_WHILE_ENCRYPTING.format(name=p.name))
+                    raise EncryptToolError(sentence.said(_CHANGED_WHILE_ENCRYPTING, name=p.name))
                 vanished = False
                 for suffix in ("-wal", "-shm"):
                     stale = p.with_name(p.name + suffix)
@@ -397,9 +398,9 @@ def _export_and_swap(p: Path, key: str, ts: str, library: bool, removed: list[st
                         continue
                     removed.append(suffix)
                 if vanished and not _plaintext_matches_export(p, enc_tmp, key):
-                    raise EncryptToolError(_CHANGED_WHILE_ENCRYPTING.format(name=p.name))
+                    raise EncryptToolError(sentence.said(_CHANGED_WHILE_ENCRYPTING, name=p.name))
                 if not library and wal.exists():  # a connection opened and wrote after the side files went
-                    raise EncryptToolError(_CHANGED_WHILE_ENCRYPTING.format(name=p.name))
+                    raise EncryptToolError(sentence.said(_CHANGED_WHILE_ENCRYPTING, name=p.name))
                 retired = _link_retired(p, retired)
                 try:
                     os.replace(enc_tmp, p)  # atomic on the same filesystem
