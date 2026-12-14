@@ -261,7 +261,7 @@ def test_s07_02_each_cut_is_read_back_with_its_measured_figures_and_machine(appl
     text = "\n".join(R.report(R.load(_route_file(applied))))
     assert "cuts: 1" in text
     (line,) = [ln for ln in text.splitlines() if ln.startswith("  ZZZ: finished ")]
-    assert "reader python" in line and " bytes" in line and "objects kept " in line and " s;" in line
+    assert "reader python" in line and " bytes" in line and "objects kept " in line and "; took " in line
     m = machine_kind()
     assert f"on {m['os']}, {m['arch']}, {m['cpus']} CPUs" in line
     _assert_no_change_file_content(text)
@@ -269,11 +269,14 @@ def test_s07_02_each_cut_is_read_back_with_its_measured_figures_and_machine(appl
 
 def test_s07_02_a_cut_without_figures_says_why_and_an_older_file_says_it_has_no_cuts():
     doc = {"countries": [], "cuts": [{"alpha3": "ZZZ", "status": "failed", "measured": None, "reason": "not measured: the cut did not finish"},
-                                     {"alpha3": "../x", "measured": {"reader": "/home/me", "machine": {"os": "a/b", "cpus": True}}}],
+                                     {"alpha3": "../x", "measured": {"reader": "/home/me", "machine": {"os": "a/b", "arch": "alicelaptop", "cpus": True},
+                                                                     "objects_by_class": {"/home/alice\nFAKE LINE": 3, "poi": 2}}}],
            "cuts_not_shown": 2}
     text = "\n".join(R.report(doc))
     assert "cuts: 4 (2 not shown: cut to fit the member's budget)" in text
     assert "  ZZZ: not measured: the cut did not finish" in text
     assert "/home/me" not in text and "a/b" not in text and "../x" not in text
-    assert "reader not recorded" in text and "os not recorded" in text and "cpus not recorded" in text
+    assert "reader not recorded" in text and "os not printed" in text and "arch not printed" in text and "cpus not printed" in text
+    assert "alicelaptop" not in text and "alice" not in text and "FAKE LINE" not in text and "(poi 2)" in text
+    assert "seconds not recorded" in text and "size not recorded" in text, "a figure the file lacks is said, never a bare dash or a 0"
     assert "cuts: absent from this file (written before cut records were kept)" in "\n".join(R.report({"countries": []}))

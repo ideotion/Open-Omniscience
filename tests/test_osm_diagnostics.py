@@ -390,9 +390,13 @@ def test_each_cut_carries_the_kind_of_machine_it_ran_on_and_nothing_else(cut):
     (row,) = D.diagnostics_member(20_000)["cuts"]
     assert row["measured"]["machine"] == machine_kind() and "machine" not in row.get("unmeasured", {})
     with store.lane_session("osm") as s:
-        s.query(OsmCountry).filter_by(alpha3="ZZZ").one().machine_json = json.dumps({"os": "Linux", "arch": "x", "cpus": 4, "host": "box-7"})
+        s.query(OsmCountry).filter_by(alpha3="ZZZ").one().machine_json = json.dumps(
+            {"os": "Linux", "arch": "alice@box-7", "cpus": 4, "host": "box-7"}
+        )
     (row,) = D.diagnostics_member(20_000)["cuts"]
-    assert row["measured"]["machine"] == {"os": "Linux", "arch": "x", "cpus": 4}, "a key the record should not hold is never read back"
+    assert row["measured"]["machine"] == {"os": "Linux", "arch": "other", "cpus": 4}, (
+        "a key the record should not hold is never read back, and a value outside the known kinds reads as other"
+    )
     assert "box-7" not in json.dumps(D.diagnostics_member(20_000))
     with store.lane_session("osm") as s:
         s.query(OsmCountry).filter_by(alpha3="ZZZ").one().machine_json = None
