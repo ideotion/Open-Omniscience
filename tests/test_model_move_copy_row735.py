@@ -1384,7 +1384,7 @@ def test_a_link_changed_after_the_type_was_read_is_not_trusted(tmp_path, monkeyp
         calls["n"] += 1
         return _Other() if calls["n"] == 2 else real_stat(path, *a, **kw)  # the look again, after the type was read
 
-    monkeypatch.setattr(model_store.os, "stat", _moved)
+    scope_os(monkeypatch, model_store, stat=_moved)
     assert model_store._keeps_change_time(f, {}) is False
 
 
