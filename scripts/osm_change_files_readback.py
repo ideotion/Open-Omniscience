@@ -260,7 +260,56 @@ def report(doc: dict[str, Any]) -> list[str]:
         )))
     else:
         lines.append("measured on: absent from this file")
-    return lines + _street_view_lines(doc)
+    return lines + _cut_lines(doc) + _street_view_lines(doc)
+
+
+#: The member's machine kinds (``src/osm/machine.py`` KNOWN_OS / KNOWN_ARCH, copied: this script is stdlib-only), plus ``other``.
+_KINDS_OS = frozenset(("Windows", "Darwin", "Linux", "FreeBSD", "OpenBSD", "NetBSD", "SunOS", "AIX", "Emscripten", "WASI", "other"))
+_KINDS_ARCH = frozenset((
+    "AMD64", "ARM64", "x86", "x86_64", "arm64", "aarch64", "armv6l", "armv7l", "i386", "i686", "ppc64", "ppc64le", "riscv64", "s390x",
+    "loongarch64", "mips64", "other",
+))
+#: The classes a cut counts (``src/osm/tags.py`` KINDS are lower-case words); any other key is not printed.
+_CLASS_KEY = re.compile(r"[a-z_]{1,24}")
+
+
+def _machine_text(m: Any) -> str:
+    m = _dict(m)
+
+    def kind(key: str, allowed: frozenset[str]) -> str:
+        v = m.get(key)
+        if v is None:
+            return f"{key} not recorded"
+        return v if isinstance(v, str) and v in allowed else f"{key} not printed (not a kind this script knows)"
+
+    cpus = _int(m.get("cpus"))
+    cpus_text = f"{cpus} CPUs" if cpus is not None else ("cpus not recorded" if m.get("cpus") is None else "cpus not printed (not a count)")
+    return ", ".join((kind("os", _KINDS_OS), kind("arch", _KINDS_ARCH), cpus_text))
+
+
+def _cut_lines(doc: dict[str, Any]) -> list[str]:
+    """S07-02 S1/S3: each country's cut as the member recorded it, or why it has no figures. Absent from an older file: said."""
+    if "cuts" not in doc:
+        return ["cuts: absent from this file (written before cut records were kept)"]
+    cuts = [c for c in _list(doc.get("cuts")) if isinstance(c, dict)]
+    hidden = _int(doc.get("cuts_not_shown")) or 0
+    lines = [f"cuts: {len(cuts) + hidden}" + (f" ({hidden} not shown: cut to fit the member's budget)" if hidden else "")]
+    for c in cuts:
+        m = c.get("measured")
+        if not isinstance(m, dict):
+            lines.append(f"  {_code(c.get('alpha3'))}: {_reason(c.get('reason'), 'not measured, no reason given')}")
+            continue
+        reader = m.get("reader") if m.get("reader") in ("pyosmium", "python") else "not recorded"
+        by_class = _dict(m.get("objects_by_class"))
+        classes = ", ".join(f"{k} {_n(v)}" for k, v in sorted(by_class.items())
+                            if isinstance(k, str) and _CLASS_KEY.fullmatch(k) and _int(v) is not None) or "not recorded"
+        secs = _num(m.get("ingest_seconds"))
+        when = _when(m.get("finished_at")) or "time not recorded"
+        machine = _machine_text(m["machine"]) if isinstance(m.get("machine"), dict) else "machine not recorded"
+        lines.append(f"  {_code(c.get('alpha3'))}: finished {when}; extract "
+                     f"{_n(m.get('extract_bytes'), ' bytes') if _int(m.get('extract_bytes')) is not None else 'size not recorded'}; reader {reader}; "
+                     f"{'took ' + _n(secs, ' s') if secs is not None else 'seconds not recorded'}; objects kept {_n(m.get('objects_kept'))} ({classes}); on {machine}")
+    return lines
 
 
 def _street_view_lines(doc: dict[str, Any]) -> list[str]:

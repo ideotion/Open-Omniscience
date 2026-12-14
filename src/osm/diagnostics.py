@@ -34,6 +34,8 @@ import os
 import platform
 from typing import Any
 
+from src.osm.machine import read_machine
+
 #: Runs shown per country, newest first. WHAT IT PROTECTS: the member's size and a reader's patience: a week of daily files shows the shape
 #: of a cost (a steady day against a spike); the older ones are in the aggregate (``cost``) and counted in ``runs_not_shown``.
 RUNS_KEPT = 7
@@ -284,6 +286,7 @@ def _cut(c: Any) -> dict[str, Any]:
         "finished_at": _iso(c.finished_at),
         "objects_by_class": by_class,
         "objects_kept": sum(by_class.values()) if by_class is not None else None,
+        "machine": read_machine(getattr(c, "machine_json", None)),
     }
     unmeasured = sorted(k for k, v in out["measured"].items() if v is None)
     if unmeasured:
@@ -366,8 +369,9 @@ def _build() -> dict[str, Any]:
             "substrate feed's cursor and gaps; a retention gap is a re-baseline, a budget gap a hand re-cut. Per file, the tag rows it wrote "
             "(osm_tag_changes, joined on the file's own time and the country): counts by change and by how each object took part, never a "
             "key, a value or an id. cuts: each country's last cut as its osm_countries row recorded it (extract size, reader, wall-clock "
-            "seconds of the whole cut, objects kept per class at the cut, not changed by later daily files); measured_on is the machine "
-            "that builds this report, and a cut made on another machine (a restored backup, changed hardware) is not marked as such"
+            "seconds of the whole cut, objects kept per class at the cut, not changed by later daily files); and the kind of "
+            "machine the cut ran on (operating system, architecture, processor count), recorded at the cut; measured_on is the machine "
+            "that builds this report"
         ),
         "measured_on": _machine(),
         "countries": [],
@@ -433,6 +437,8 @@ def diagnostics_member(max_bytes: int = DEFAULT_MAX_BYTES) -> dict[str, Any]:
     0.2 KB unmeasured and 0.5 KB measured to the fixed part, 2026-11-19, which costs the sixth country a few more of its oldest runs.)
     Row 276's tag counts add about 170 bytes to each shown run and 223 to each country (measured 2026-11-21 with 4- to 7-digit counts):
     a run carries its counts, so the cut that drops the oldest run drops its counts with it, and the country's total stays.
+    S07-02 (#2675, row 1013): the cut records and the longer method bring the fixed part to 1,215 bytes on the fixture (measured
+    2026-12-13, street view not measured), and each cut record adds about 0.3 KB, about 0.35 KB with its machine.
     """
     try:
         budget = int(max_bytes)
