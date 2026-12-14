@@ -84,7 +84,7 @@ the per-item PR numbers; the per-item lines this section is drawn from are in
   If it was collecting, importing or otherwise saving then, look at what it saved around that time: anything missing
   can be collected or imported again. Windows was not affected. Encryption now reads a private copy of the store,
   made by the app's own database engine, and never opens the store itself; the copy is overwritten and removed when
-  the step ends, and one left by a crash is removed at a later start. A store that cannot be copied stays
+  the step ends, and one left by a crash is removed later (within limits stated in the per-item lines). A store that cannot be copied stays
   unencrypted, with a plain message. **This needs more free space:** turning on encryption now needs about three
   times the store's size free (the file and its write-ahead file), up from two, so a 130 GB library needs about
   390 GB free; the message says how much is needed and how much is free. It also takes longer on a large store.
