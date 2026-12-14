@@ -53,6 +53,7 @@ from src.osm.geometry import (
     representative_point,
     stitch,
 )
+from src.osm.machine import machine_kind
 from src.osm.pbf import Node, Relation, Way
 from src.osm.reader import Extract, open_extract
 
@@ -269,6 +270,7 @@ def ingest_country(
         row.started_at = started
         row.finished_at = None
         row.ingest_seconds = None
+        row.machine_json = json.dumps(machine_kind(), sort_keys=True)
         row.error = None
         s.add(row)
 
