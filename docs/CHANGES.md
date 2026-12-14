@@ -78,6 +78,26 @@ the per-item PR numbers; the per-item lines this section is drawn from are in
   button runs only when you press it (#1746);
   addresses in reports, field data and logs hide query values and path tokens (#2067, #2082); passphrases stay out
   of every log line, the libraries' included (#2079); an imported backup can no longer run SQL of its own (#2396).
+- **Turning on encryption while the app was saving** (#2682): in 0.2.0 to 0.5.0 on Linux and macOS, turning on
+  encryption while the app had a store open could lose what the app saved to that store in the moments right after,
+  and could stop the app at that moment. If you turned encryption on while the app was idle, there is nothing to do.
+  If it was collecting, importing or otherwise saving then, look at what it saved around that time: anything missing
+  can be collected or imported again. Windows was not affected. Encryption now reads a private copy of the store,
+  made by the app's own database engine, and never opens the store itself; the copy is overwritten and removed when
+  the step ends, and one left by a crash is removed at a later start. A store that cannot be copied stays
+  unencrypted, with a plain message. **This needs more free space:** turning on encryption now needs about three
+  times the store's size free (the file and its write-ahead file), up from two, so a 130 GB library needs about
+  390 GB free; the message says how much is needed and how much is free. It also takes longer on a large store.
+  The overwrite is a precaution only: SSDs and copy-on-write file systems can keep old blocks.
+- **Finishing encryption at unlock on Windows** (#2681): at unlock, the app finishes encrypting any store an earlier
+  encryption left unencrypted. If another connection is still holding the custody log's write-ahead file at that
+  moment, the app tries again for about three seconds; if it is still held, the log stays unencrypted with every
+  entry kept, its status says "Not finished", and the next unlock tries again. A source store that is saving at that
+  moment likewise waits for the next unlock, and its save is kept. On every system, a store other than the library
+  that another program writes to while it is being encrypted is left unencrypted for the next unlock, never swapped.
+  Stated limits: such a write is seen by the store's size, modification time and write-ahead file, so on a disk with
+  coarse times (FAT, exFAT, HFS+) one that changes none of them can go unseen, and on Linux and macOS a write in the
+  instant before the swap is not seen.
 
 ### Elections and climate (row A)
 
@@ -150,7 +170,9 @@ the per-item PR numbers; the per-item lines this section is drawn from are in
   its store in the per-item lines.
 - **Storage**: backups carry Living sources, laws, maps and medical papers (#2036, #2169); each separate store can
   be rebuilt from Settings → Maintenance (#2220); an older library can be rebuilt at the current storage settings
-  (#2044).
+  (#2044). On an install that keeps its data unencrypted, that rebuild reads a private copy of the store, as
+  encryption does, so on Linux and macOS it can no longer stop the app or lose what the app saves to that store
+  meanwhile (#2682); it needs free room for one more copy of the store.
 
 ### Restore, erase and uninstall
 
