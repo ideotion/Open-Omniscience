@@ -80,7 +80,7 @@ def test_the_answers_made_outside_the_middleware_say_no_store_themselves():
     # the security reads of row 1025: the catch-all 500 is made by Starlette's outermost layer, and its text can quote the
     # request; the lock gate and the serving gate answer before the headers middleware runs
     mini = FastAPI()
-    mini.add_exception_handler(Exception, main.unhandled_exception_handler)
+    mini.add_exception_handler(Exception, main._unhandled_exception_no_store)
 
     @mini.get("/api/boom")
     def boom():
@@ -94,3 +94,4 @@ def test_the_answers_made_outside_the_middleware_say_no_store_themselves():
     gate = python_function_source(src, "_lock_gate")
     assert gate.count("headers=_NO_STORE") == 2
     assert 'SERVING_GATE_REFUSAL}, headers=_NO_STORE)' in src
+    assert main.app.exception_handlers.get(Exception) is main._unhandled_exception_no_store

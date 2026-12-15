@@ -843,8 +843,10 @@ _API_NOT_RECORDS: dict[str, dict[str, int]] = {
     'src/api/main.py': {
         'getattr reaches name, a way round the scan of the log calls': 1,  # a signal's name
         # row 509: ``_is_interrupt(exc)`` walks the exception's ``orig``/``__cause__``/``__context__`` chain for SQLite's interrupt
-        # CODE (9) to tell a superseded count from a real failure, which is raised again; it reads no text, stores and logs nothing
-        "the caught exception 'exc' is used outside a scrubbing call": 2,
+        # CODE (9) to tell a superseded count from a real failure, which is raised again; it reads no text, stores and logs nothing.
+        # Row 1025 (R1020): ``_unhandled_exception_no_store`` hands the exception unchanged to ``unhandled_exception_handler``
+        # (which scrubs it) and only adds the no-store header to the answer that handler made
+        "the caught exception 'exc' is used outside a scrubbing call": 3,
     },
     'src/api/search_filters.py': {'getattr reaches name, a way round the scan of the log calls': 1},  # a model field name
     'src/api/source_io.py': {'getattr reaches sort_key, a way round the scan of the log calls': 1},  # a model column name

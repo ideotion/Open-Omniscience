@@ -1721,7 +1721,6 @@ async def settings_write_refused_handler(request: Request, refused: KvWriteRefus
 UNHANDLED_DETAIL_LIMIT = 300
 
 
-@app.exception_handler(Exception)
 async def unhandled_exception_handler(request: Request, exc: Exception):
     """Never return a bare plain-text 500. The SPA calls res.json() on EVERY
     response (errors included), so Starlette's default plain-text 500 makes the UI
@@ -1771,9 +1770,16 @@ async def unhandled_exception_handler(request: Request, exc: Exception):
         ).inc()
     except Exception:  # noqa: BLE001 - metrics must never mask the original error
         pass
-    # row 1025 (R1020): this answer is made outside every middleware (Starlette's ServerErrorMiddleware), and its text can quote
-    # what the request carried, so it says no-store itself
-    return JSONResponse(status_code=500, content={"detail": detail}, headers=_NO_STORE)
+    return JSONResponse(status_code=500, content={"detail": detail})
+
+
+@app.exception_handler(Exception)
+async def _unhandled_exception_no_store(request: Request, exc: Exception):
+    """Row 1025 (R1020): the catch-all 500 is made outside every middleware (Starlette's ServerErrorMiddleware), and its
+    text can quote what the request carried, so it is sent no-store here, on the answer unhandled_exception_handler made."""
+    response = await unhandled_exception_handler(request, exc)
+    response.headers["Cache-Control"] = "no-store"
+    return response
 
 
 def _validate_date(value: str | None, field_name: str) -> None:
