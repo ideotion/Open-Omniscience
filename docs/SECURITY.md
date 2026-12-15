@@ -384,8 +384,9 @@ Open Omniscience targets a **single local user** on a **Qubes OS Debian AppVM**:
   open search). **Limits:** the browser's own history keeps the address of every page opened, and those addresses can carry
   a search (`?analyze=`, `?corpus=`) or an article id; anything cached before 0.7 stays where it is: **versions up to 0.6.0
   let the browser keep read articles and search results in its cache**, and the search tabs in its storage whatever the
-  history setting. Another open window of the app that last read history as on may store its own tabs once more after the
-  history is cleared elsewhere (it re-reads the setting when the stored copy is removed). The simple view keeps its open
+  history setting. When another open window of the app removes the stored tabs (a history clear, a wipe), every other window re-reads
+  the setting and does not store its own tabs again until its reader changes one; the panic wipe also clears the page's
+  storage a second time once the server has answered. The simple view keeps its open
   search in the browser's session storage, which a browser may write to disk for session restore; the wipe removes it. The wipe and uninstall texts say this and how to clear them (the browser's own *Clear
   browsing data*: cached files and history).
 - **No recovery.** There is no recovery and no decryption alternative for the passphrase.

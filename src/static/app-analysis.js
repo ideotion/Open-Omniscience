@@ -130,22 +130,28 @@
     }
     function _anTabsFollowHistory() {
       if (!_advHist) return;                       // not known: leave the browser's storage as it is
-      if (_advHist.enabled) _anSaveTabs(); else _anForgetStoredTabs();
+      if (_advHist.enabled) _anSaveTabs(false); else _anForgetStoredTabs();
     }
     // Another window of the app removed the stored tabs (history turned off there, or a panic wipe): this window's idea of
     // the setting may be stale, so it stops writing and asks the server again before it stores anything.
     try {
       window.addEventListener("storage", (e) => {
         if (e.key !== null && (e.key !== _AN_TABS_KEY || e.newValue !== null)) return;
+        // forget only: this window does not store its tabs again until its reader changes one (a history clear or a panic
+        // wipe made elsewhere is not undone by this window's copy)
+        _anStoreSuppressed = true;
         _advHist = null;
         _advHistLoad();
       });
     } catch (_e) { /* no window: nothing to follow */ }
-    function _anSaveTabs() {
+    let _anStoreSuppressed = false;
+    function _anSaveTabs(byReader) {
+      if (byReader !== false) _anStoreSuppressed = false;   // a tab the reader opened, closed or changed
       if (!_advHist || !_advHist.enabled) {        // off, or not known yet: memory only
         if (_advHist) _anForgetStoredTabs();
         return;
       }
+      if (_anStoreSuppressed) return;              // another window removed the stored copy: not written back on its own
       try {
         // Persist only the lightweight SEEDS (never the rendered data).
         const slim = _anTabs.map(tb => ({

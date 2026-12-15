@@ -5303,7 +5303,8 @@
     // every entry this page keeps that names the reader's own content (a place, searches and their tabs, a Lead's
     // provenance, a folder path, the simple view's open search). Preferences (theme, language) stay.
     function _wipePageStorage() {
-      const keys = ["oo.climate.place", "oo.an.tabs.v1", "oo.search.history.firstrun", "oo.export.lastDir"];
+      const keys = ["oo.climate.place", "oo.an.tabs.v1", "oo.search.history.firstrun", "oo.export.lastDir",
+        "oo.feed.mark.shuffled", "oo.feed.mark.recent"];
       try {
         for (let i = localStorage.length - 1; i >= 0; i--) {
           const k = localStorage.key(i);
@@ -5357,6 +5358,7 @@
         _wipePageStorage();
         // Phase 1 — instant crypto-erase (destroys the SQLCipher salt; fast at any size).
         const r = await api("/api/safety/panic", {method: "POST", body: JSON.stringify({confirm: true})});
+        _wipePageStorage();   // once more: another open window of the app may have written in between
         // R815 (3): the crypto-erase guarantee only for a main database KNOWN to be encrypted; plaintext or unknown fails closed.
         const plaintext = r.encrypted_corpus !== true;
         // R792, read here before the offer below: it may never call the corpus unrecoverable unless the erase result is clean.

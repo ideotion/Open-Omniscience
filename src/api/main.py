@@ -1325,6 +1325,7 @@ async def csrf_and_security_headers(request: Request, call_next):
             return JSONResponse(
                 status_code=403,
                 content={"detail": "Cross-origin state-changing request refused (loopback only)."},
+                headers=_NO_STORE,  # returned before the header below is set (row 1025)
             )
     response = await call_next(request)
     response.headers.setdefault("X-Content-Type-Options", "nosniff")

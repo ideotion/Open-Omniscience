@@ -30,6 +30,7 @@ def _run(hist: object, start: dict, then: str) -> dict:
         "  removeItem: (k) => { delete store[k]; }};",
         f'const _AN_TABS_KEY = "{_KEY}";',
         "let _advHist = " + json.dumps(hist) + ";",
+        "let _anStoreSuppressed = false;",
         'let _anTabs = [{id: "t1", key: "q:x", label: "x", kind: "query", query: "secret words"}];',
         'let _anActiveId = "t1";',
         function_source(_ANALYSIS, "_anForgetStoredTabs"),
@@ -91,3 +92,17 @@ def test_the_panic_wipe_removes_the_tabs_and_says_what_it_cannot_reach():
     html = read_static("index.html")
     assert "keys and caches on this machine" not in html
     assert "Your browser's own history and cache are outside the app's reach" in html
+
+
+def test_after_another_window_removed_the_tabs_this_window_does_not_write_them_back_until_its_reader_acts():
+    # the second security read: a removal elsewhere (history clear, panic wipe) re-reads the setting, forget-only
+    assert _KEY not in _run({"enabled": True}, {}, "_anStoreSuppressed = true; _anTabsFollowHistory();")
+    assert _KEY in _run({"enabled": True}, {}, "_anStoreSuppressed = true; _anTabsFollowHistory(); _anSaveTabs();")
+    listener = _ANALYSIS.split('window.addEventListener("storage"', 1)[1].split("});", 1)[0]
+    assert listener.index("_anStoreSuppressed = true") < listener.index("_advHistLoad()")
+
+
+def test_the_panic_wipe_clears_the_page_storage_again_after_the_server_answers():
+    wipe = function_body(read_static("app-backup.js"), "panicWipe")
+    after = wipe.split('api("/api/safety/panic"', 1)[1]
+    assert after.index("_wipePageStorage()") < after.index("encrypted_corpus")
