@@ -265,9 +265,10 @@ WHOLE_DIRS: tuple[str, ...] = tuple(sorted(APP_DIRS - set(SHAPED_DIRS) - {"keys"
 
 
 #: Endings the app adds to one of its names: an atomic write's temp (``<name>.tmp`` and ``file_lock.temp_name``'s
-#: ``<name>.tmp.<pid>.<thread>``), a lock sidecar (``file_lock._SIDECAR``), a damaged or partial copy. Stripped before the
+#: ``<name>.tmp.<pid>.<thread>``), a lock sidecar (``file_lock._SIDECAR``), a damaged or partial copy, a state file kept aside as
+#: ``<name>.unreadable-<UTC time>[-n]`` (``src/safety/state_file.py``, row 1028). Stripped before the
 #: name is looked up, so ``app_settings.json.tmp`` is the app's because ``app_settings.json`` is.
-STRIP_RE = r"(?:\.tmp(?:\.\d+\.\d+)?|\.lock|\.damaged|\.part|\.partial|\.unreadable)+$"
+STRIP_RE = r"(?:\.tmp(?:\.\d+\.\d+)?|\.lock|\.damaged|\.part|\.partial|\.unreadable(?:-[0-9]{8}T[0-9]{6}Z(?:-[0-9]+)?)?)+$"
 
 #: Databases whose ``-wal``, ``-shm`` and ``-journal`` are the app's too (the lane files are added at run time).
 _DB_NAMES = ("open_omniscience.db", "custody_log.db", "anchors.db")

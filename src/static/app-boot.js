@@ -54,6 +54,8 @@
       // frozen-locale class -- nothing in the walker can repaint a sentence it never
       // saw in English. Registered in THIS listener for the reason stated above.
       try { if (typeof _wizShare === "function") _wizShare(); } catch (_e) {}
+      // Row 1028: Home's kept-aside line, t()/tf() frames welded to file names. Redraws from the payload it holds; never fetches.
+      try { if (typeof setAsideRepaint === "function") setAsideRepaint(); } catch (_e) {}
       // The Agenda's Elections coverage view: t()/tf() frames welded to the report's
       // counts inside a data-i18n-dyn host. Redraws from the payload it holds; never fetches.
       try { if (typeof _agCovRepaint === "function") _agCovRepaint(); } catch (_e) {}
@@ -761,7 +763,10 @@
       kwPickSense(b);
     }, true);
 
-    document.addEventListener("click", function _externalLinkGuard(e) {
+    // Row 1037 (invariant #7): the same confirm for a middle-click, which opens a link through "auxclick" and never fires
+    // "click"; a confirmed one goes on as the browser's own middle-click. Other buttons (the right one opens a menu) are left.
+    function _externalLinkGuard(e) {
+      if (e.type === "auxclick" && e.button !== 1) return;
       const a = e.target && e.target.closest ? e.target.closest("a[href]") : null;
       if (!a || !/^https?:/i.test(a.href)) return;
       let host = "";
@@ -771,7 +776,9 @@
       if (!confirm(t("Open this external link in your browser?") + "\n\n" + a.href + "\n\n" +
                    t("This leaves the app and contacts an outside server.")))
         { e.preventDefault(); e.stopImmediatePropagation(); }
-    }, true);
+    }
+    document.addEventListener("click", _externalLinkGuard, true);
+    document.addEventListener("auxclick", _externalLinkGuard, true);
     // Honour a deep-link like /#sources on first load; otherwise land on Home.
     // showTab itself maps legacy aliases (#database -> #library) and falls back.
     showTab((location.hash || "#home").slice(1), false);  // initial render: replace, don't push

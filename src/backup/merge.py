@@ -9341,6 +9341,22 @@ def merge_side_files(staged: StagedArtifact) -> dict:
             ann["errors"].append(f"{raw_name!r}: refused, not an annotations file (nothing was written)")
             continue
         local = base / name
+        if not is_record:
+            # Row 1052 (R1024): your own annotations MERGE with the backup's, by annotation (when made, about what, which kind, which value):
+            # yours win on a conflict, nothing of yours is removed, and the counts are reported. Before, a local file of any size (even one
+            # a damaged read had just emptied, row 1028) was kept whole and every annotation in the backup was dropped without a word.
+            try:
+                from src.annotations.store import merge_mine
+
+                counts = merge_mine(json.loads(path.read_text("utf-8")))
+            except (OSError, ValueError, UnicodeDecodeError, RecursionError) as exc:
+                # StateFileUnavailable is an OSError: the local file could not be read just now, so nothing was merged into it.
+                ann["errors"].append(f"{name}: not merged ({record_text(exc)})")
+                continue
+            ann["mine"] = counts
+            if counts["added"]:
+                ann["restored_mine"] = True
+            continue
         if local.exists():
             ann["kept_local"] += 1
             continue
@@ -9376,10 +9392,6 @@ def merge_side_files(staged: StagedArtifact) -> dict:
                     ann["kept_local"] += 1
             except Exception as exc:  # noqa: BLE001 - each author independent, reported
                 ann["errors"].append(f"{name}: {record_text(exc)}")
-        else:
-            local.parent.mkdir(parents=True, exist_ok=True)
-            _replace_file_bytes(local, path.read_bytes())
-            ann["restored_mine"] = True
     if withheld_authors:
         offered = staged.signature_state == "verified"
         ann["trust_withheld"] = {

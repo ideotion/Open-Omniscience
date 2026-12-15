@@ -246,7 +246,7 @@ _O5_FRAMES = (
     "Last run: {stored} labelled · {none} unclear · {total} scanned",
     "Compacted. Space returned to the disk: {freed} · {secs} s",
     "{n} imported newsletters removed. Re-import the cleaned files to replace them.",
-    "Anonymisation: {redacted} recipient echoes redacted, {stripped} tracker tokens stripped, "
+    "Anonymisation: {redacted} recipient echoes redacted, {stripped} known tracker parameters stripped, "
     "{flagged} tracker wrappers flagged.",
     "AI check: {checked} checked — {articles} read as articles, {junk} as navigation soup, "
     "{unreadable} unreadable — a proposal only; nothing about this source was changed.",

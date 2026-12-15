@@ -1690,7 +1690,7 @@ Os **números** oficiais não ficam aqui de jeito nenhum — eles são dados, po
 - **OpenStreetMap:** escolha uma região do mapa (com uma estimativa datada em `~GB`) e baixe-a
   como uma tarefa retomável e pausável do gerenciador de tarefas (sujeita ao único popup de consentimento de rede).
 - **Boletins:** importe boletins como artigos — **anonimizados na ingestão** (o
-  destinatário nunca é armazenado, ecos do destinatário são ocultados, tokens de rastreamento são removidos
+  destinatário nunca é armazenado, ecos do destinatário são ocultados, parâmetros de rastreamento conhecidos são removidos (tokens próprios de cada destinatário podem permanecer num link)
   e invólucros de rastreamento do lado do servidor são sinalizados; **nada é baixado nunca**, então importar
   jamais pode revelar que você abriu ou clicou). Três caminhos:
   - **Escolher arquivos .eml [Choose .eml files]** — um pequeno envio de vários arquivos.
@@ -2116,7 +2116,7 @@ quais são e diz para onde movê-los, e nada é movido nem apagado por você.
 | Variável | Finalidade |
 |---|---|
 | `OO_DATA_DIR` | Substitui o diretório de dados (veja acima). |
-| `OO_HOST` / `OO_PORT` | Endereço/porta de escuta (padrão `127.0.0.1:8000`). |
+| `OO_HOST` / `OO_PORT` | Endereço/porta de escuta (padrão `127.0.0.1:8000`). **Aviso: qualquer endereço diferente de `127.0.0.1`, `localhost` ou `::1` dá a todo dispositivo que o alcance controle total do aplicativo, sem login** (ler o corpus, alterar configurações, restaurar um backup, apagar os dados): o aplicativo nunca verifica quem está pedindo. Use apenas numa rede em que todo dispositivo seja seu; o log de inicialização repete este aviso. |
 | `OO_AUTOSEED` | Preenche o catálogo mundial na primeira execução (ativado por padrão; `0` para desativar). |
 | `OO_NO_SCHEDULER` | Defina `1` para nunca iniciar automaticamente o agendador em segundo plano; o aplicativo então inicia online em vez de em modo avião. A proteção de sockets do modo avião é instalada de qualquer forma (só `OO_AIRPLANE_SOCKET_GUARD=0` a deixa de fora), então ativar o modo avião mais tarde ainda bloqueia as conexões externas no nível do socket (as poucas exceções restantes estão listadas em SECURITY.md). |
 | `OO_NO_INDEX` | Defina `1` para pular a indexação automática de Análises. |

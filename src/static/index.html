@@ -335,6 +335,9 @@
       <!-- Row 553: the text-analysis libraries on this computer changed and the corpus mixes two analyses.
            Painted by loadLibraryChangeNotice("home") (app-diagnostics.js); dismissible, once per change. -->
       <div id="home-lib-change" class="hint card-caveat" role="status" data-i18n-dyn hidden></div>
+      <!-- Row 1028 (R1024): a state file of the user's own (annotations, collapses, dismissed cards) that could not be read was kept
+           aside under a dated name, never read as empty. Painted by loadSetAsideNotice() (app-home.js) until the copy is moved or deleted. -->
+      <div id="home-set-aside" class="hint card-caveat" role="status" data-i18n-dyn hidden></div>
 
       <!-- Severity alert layer (info / watch / urgent) — GET /api/signals/alerts, LOCAL,
            no network. 'Urgent' is ONLY ever a provider-declared RED hazard alert (never a
@@ -2469,7 +2472,7 @@
     <section class="panel">
       <h2>Import newsletters (.eml)</h2>
       <p class="hint">Import local .eml newsletter files into your corpus — searched, analysed and correlated like any article, and kept as a separate, filterable source so email and web never blur.</p>
-      <p class="hint" style="margin-top:5px">Anonymised at import, zero network: the recipient is never stored, recipient echoes are redacted, tracker tokens are stripped and server-side tracker wrappers are flagged. Nothing is ever fetched — a tracking pixel or link is never followed, so importing can never reveal that you opened or clicked.</p>
+      <p class="hint" style="margin-top:5px">Anonymised at import, zero network: the recipient is never stored, recipient echoes are redacted, known tracker parameters are stripped (per-recipient tokens can remain in a link) and server-side tracker wrappers are flagged. Nothing is ever fetched — a tracking pixel or link is never followed, so importing can never reveal that you opened or clicked.</p>
       <p class="hint" style="margin-top:5px">These articles join your no-recovery encrypted corpus. Keep your original .eml files as the re-import path.</p>
       <div style="display:flex;align-items:center;gap:8px;margin-top:10px;flex-wrap:wrap">
         <input type="file" id="nl-files" accept=".eml" multiple aria-label="Choose .eml files to import">

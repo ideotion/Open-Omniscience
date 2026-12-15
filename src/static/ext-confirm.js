@@ -10,7 +10,9 @@
  */
 (function () {
   "use strict";
-  document.addEventListener("click", function (e) {
+  // Row 1037: a middle-click opens a link through "auxclick", never "click": it gets the same question (other buttons are left).
+  function guard(e) {
+    if (e.type === "auxclick" && e.button !== 1) return;
     var a = e.target.closest && e.target.closest("a.ext");
     if (!a) return;
     e.preventDefault();
@@ -21,5 +23,7 @@
       "\n\n" + a.href + "\n\n" +
       t("This leaves your local copy and makes a live request from your machine — the site may see your visit. Continue?"));
     if (ok) window.open(a.href, "_blank", "noopener");
-  });
+  }
+  document.addEventListener("click", guard);
+  document.addEventListener("auxclick", guard);
 })();

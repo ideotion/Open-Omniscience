@@ -213,7 +213,22 @@
   // ---------------------------------------------------------------- state
   var store = { view: "today", query: "", ids: null, countries: null, langs: null, label: "", order: "recent" };
   var subs = [];
-  function saveState() { ssSet(K_STATE, JSON.stringify(store)); }
+  // Row 1077 (R1030, the rule of R1021): with search history off, this tab's storage keeps nothing about a query -- not its
+  // words, not the articles a card opened, not the card's title. The view and the country and language scopes are kept, so a
+  // reload still lands where the reader was. Until the server has said history is on, it counts as off (the default).
+  var _historyOn = false;
+  function _storable() {
+    if (_historyOn) return store;
+    var kept = Object.assign({}, store);
+    kept.query = ""; kept.ids = null; kept.label = "";
+    return kept;
+  }
+  function saveState() { ssSet(K_STATE, JSON.stringify(_storable())); }
+  function learnHistorySetting() {
+    return apiCall("/api/search/history").then(function (h) { _historyOn = !!(h && h.enabled === true); })
+      .catch(function () { _historyOn = false; })
+      .then(saveState);   // off: what an earlier page stored about a query goes now
+  }
   function loadState() {
     try {
       var s = JSON.parse(ssGet(K_STATE) || "null");
@@ -1105,6 +1120,7 @@
   function mount() {
     if (!html) { renderFallback(); return; }
     loadState();
+    learnHistorySetting();
     var hs = hosts();
     if (!hs.root || !hs.nav) return;
     loadStrings().then(function () {

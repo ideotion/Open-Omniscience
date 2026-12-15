@@ -18,6 +18,7 @@ from pydantic import BaseModel
 
 from src.annotations import store
 from src.monitoring.secret_scrub import http_detail
+from src.safety.state_file import BUSY_DETAIL, StateFileUnavailable, set_aside_copies
 
 router = APIRouter(prefix="/api/annotations", tags=["annotations"])
 
@@ -45,8 +46,15 @@ class ImportBody(BaseModel):
 
 @router.get("/mine")
 def get_mine() -> dict:
-    """Your authored annotations."""
-    return store.load_mine()
+    """Your authored annotations, and any copy of an earlier annotations file that could not be read and was kept aside (row 1028): the panel
+    names each one until you move or delete it. When the file cannot be read just now, it reads as empty for this request with ``unavailable``
+    set, and is left as it is."""
+    try:
+        out = dict(store.load_mine())
+    except StateFileUnavailable:
+        out = {"author_name": "me", "annotations": [], "unavailable": True}
+    out["set_aside"] = set_aside_copies("annotations")
+    return out
 
 
 @router.post("/mine")
@@ -54,6 +62,8 @@ def add_mine(body: NewAnnotation) -> dict:
     """Add one annotation to your authored set."""
     try:
         return store.add_annotation(body.target, body.kind, body.value, body.note)
+    except StateFileUnavailable as exc:
+        raise HTTPException(status_code=503, detail=BUSY_DETAIL) from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=http_detail(exc)) from exc
 
@@ -61,13 +71,19 @@ def add_mine(body: NewAnnotation) -> dict:
 @router.delete("/mine/{index}")
 def remove_mine(index: int) -> dict:
     """Remove one of your annotations by index."""
-    return store.remove_annotation(index)
+    try:
+        return store.remove_annotation(index)
+    except StateFileUnavailable as exc:
+        raise HTTPException(status_code=503, detail=BUSY_DETAIL) from exc
 
 
 @router.put("/mine/author")
 def set_author(body: AuthorName) -> dict:
     """Set the author name that ships in your exported bundles."""
-    return store.set_author_name(body.name)
+    try:
+        return store.set_author_name(body.name)
+    except StateFileUnavailable as exc:
+        raise HTTPException(status_code=503, detail=BUSY_DETAIL) from exc
 
 
 @router.post("/export")
@@ -76,7 +92,10 @@ def export() -> dict:
 
     A POST (R278 P4, R694): signing the bundle creates the annotation signing key the first time, so the key is made by
     the person's own export, never by a GET another page could fire."""
-    return store.export_bundle()
+    try:
+        return store.export_bundle()
+    except StateFileUnavailable as exc:
+        raise HTTPException(status_code=503, detail=BUSY_DETAIL) from exc
 
 
 @router.post("/import")
