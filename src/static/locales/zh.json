@@ -7297,7 +7297,7 @@
   "Your briefing, typeset like a publication.": "你的简报，像出版物一样排版。",
   "Your briefing: cards that each say why you are seeing them, how they were computed and what they cannot show. Counts and methods, never a verdict.": "您的简报：每张卡片都会说明您为何看到它、它如何计算以及它无法显示什么。只有计数和方法，绝不下结论。",
   "Your browser may ask once to allow several downloads: allow them.": "浏览器可能会询问一次是否允许多个下载：请允许。",
-  "Your browser's own cache and history are outside the app's reach: versions up to 0.6.0 let it keep the articles you read and your searches there. Clear them in your browser (Clear browsing data: cached files and history).": "浏览器自身的缓存和历史记录不在本应用的控制范围内：0.6.0 及之前的版本会让浏览器在其中保留你读过的文章和你的搜索。请在浏览器中清除它们（清除浏览数据：缓存的文件和历史记录）。",
+  "Your browser's own history and cache are outside the app's reach: its history keeps the addresses of the pages you opened here, searches included, and versions up to 0.6.0 also let its cache keep the articles you read. Clear them in your browser (Clear browsing data: browsing history and cached files).": "浏览器自身的历史记录和缓存不在本应用的控制范围内：历史记录会保留你在此打开的页面地址（包括搜索），0.6.0 及之前的版本还会让缓存保留你读过的文章。请在浏览器中清除它们（清除浏览数据：浏览历史记录和缓存的文件）。",
   "Your budgets can still take {room}; the drive has {free} free.": "你的预算还可以再占用 {room}；该驱动器有 {free} 可用。",
   "Your budgets can still take {room}; the drive has {free} free. That is more than the drive has free.": "你的预算还可以再占用 {room}；该驱动器有 {free} 可用。这超过了该驱动器的可用空间。",
   "Your calendars": "您的日历",

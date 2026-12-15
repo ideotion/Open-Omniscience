@@ -1299,6 +1299,9 @@ def _foreign_origin(request: Request, sent: str) -> bool:
 _BROWSER_CACHE_ALLOWED_PATHS: dict[str, str] = {
     "/favicon.ico": "the app's icon, the same bytes for every install",
 }
+#: The header for the answers made OUTSIDE csrf_and_security_headers (the catch-all error handler, the lock gate, the serving
+#: gate): they set it themselves. Row 1025 (R1020).
+_NO_STORE: dict[str, str] = {"Cache-Control": "no-store"}
 
 
 @app.middleware("http")
@@ -1444,11 +1447,12 @@ async def _lock_gate(request: Request, call_next):
     if state in LOCKED_STATES:
         path = request.url.path
         if path == "/" or path == "/index.html":
-            return RedirectResponse(url="/unlock", status_code=307)
+            return RedirectResponse(url="/unlock", status_code=307, headers=_NO_STORE)  # outside the headers middleware (row 1025)
         if not allowed_while_locked(path, state):
             return JSONResponse(
                 status_code=503,
                 content={"detail": "the database is locked: unlock it first", "locked": True},
+                headers=_NO_STORE,  # outside the headers middleware (row 1025)
             )
     return await call_next(request)
 
@@ -1586,7 +1590,7 @@ class _ServingGate:
                 _serving_gate_logged = True
                 logger.error(SERVING_GATE_REFUSAL)
             if kind == "http":
-                await JSONResponse(status_code=503, content={"detail": SERVING_GATE_REFUSAL})(scope, receive, send)
+                await JSONResponse(status_code=503, content={"detail": SERVING_GATE_REFUSAL}, headers=_NO_STORE)(scope, receive, send)
             elif kind == "websocket":
                 # Closed before it is accepted: the server answers the handshake with a refusal (403), and no frame is exchanged.
                 await receive()  # the websocket.connect event, which the protocol hands the app first
@@ -1766,7 +1770,9 @@ async def unhandled_exception_handler(request: Request, exc: Exception):
         ).inc()
     except Exception:  # noqa: BLE001 - metrics must never mask the original error
         pass
-    return JSONResponse(status_code=500, content={"detail": detail})
+    # row 1025 (R1020): this answer is made outside every middleware (Starlette's ServerErrorMiddleware), and its text can quote
+    # what the request carried, so it says no-store itself
+    return JSONResponse(status_code=500, content={"detail": detail}, headers=_NO_STORE)
 
 
 def _validate_date(value: str | None, field_name: str) -> None:

@@ -375,13 +375,18 @@ Open Omniscience targets a **single local user** on a **Qubes OS Debian AppVM**:
   browser, and a browser keeps what it caches on disk, in plaintext, beyond this app's reach and beyond the panic wipe.
   From 0.7 every response outside `/static/` (every `/api/*` answer, the reader and article pages, the app's own pages) is
   sent `Cache-Control: no-store`, set by one middleware over whatever a route sets, with the few exceptions listed and
-  pinned (`src/api/main.py:_BROWSER_CACHE_ALLOWED_PATHS`, `tests/test_no_store_row1025.py`); static assets carry no user
-  content and stay cacheable. With search history off, the open search tabs (queries, filters, article ids) live in the
+  pinned (`src/api/main.py:_BROWSER_CACHE_ALLOWED_PATHS`, `tests/test_no_store_row1025.py`); the answers made outside that
+  middleware (the catch-all error, the lock gate, the serving gate) set it themselves. Static assets carry no user content
+  and stay cacheable. With search history off, the open search tabs (queries, filters, article ids) live in the
   page's memory only; with it on they are kept in the browser's storage, and clearing the history clears them too. The
-  panic wipe removes the entries this page stored (`_WIPE_LOCAL_KEYS` in `panicWipe`, `src/static/app-backup.js`). **Limit:** the
-  browser's own history (the addresses visited, which can carry a query) and anything it cached before 0.7 stay where they
-  are: **versions up to 0.6.0 let the browser keep read articles and search results in its cache**, and the search tabs in
-  its storage with history off. The wipe and uninstall texts say this and how to clear them (the browser's own *Clear
+  panic wipe (first, before the server's wipe) and an uninstall that wipes the data remove the entries this page stored
+  (`_wipePageStorage` in `src/static/app-backup.js`: the search tabs, Lead provenance, the Climate place, the simple view's
+  open search). **Limits:** the browser's own history keeps the address of every page opened, and those addresses can carry
+  a search (`?analyze=`, `?corpus=`) or an article id; anything cached before 0.7 stays where it is: **versions up to 0.6.0
+  let the browser keep read articles and search results in its cache**, and the search tabs in its storage whatever the
+  history setting. Another open window of the app that last read history as on may store its own tabs once more after the
+  history is cleared elsewhere (it re-reads the setting when the stored copy is removed). The simple view keeps its open
+  search in the browser's session storage, which a browser may write to disk for session restore; the wipe removes it. The wipe and uninstall texts say this and how to clear them (the browser's own *Clear
   browsing data*: cached files and history).
 - **No recovery.** There is no recovery and no decryption alternative for the passphrase.
   A lost passphrase costs re-collection time — the corpus is rebuilt from the web, not

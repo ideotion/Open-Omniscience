@@ -72,17 +72,22 @@ def test_history_load_and_clear_and_boot_are_wired():
     assert clear.index("_anForgetStoredTabs()") < clear.index("await _advHistLoad()")
     assert "_anTabs = []" in clear
     boot = read_static("app-boot.js")
-    assert "_advApplyFirstRunHistoryChoice()).catch(() => {}).finally(() => { try { _advHistLoad(); }" in boot
+    assert "_advApplyFirstRunHistoryChoice()).catch(() => {}).finally(() => {" in boot
+    assert "setTimeout(() => { try { _advHistLoad(); }" in boot  # one more try when the first is not answered
+    assert 'window.addEventListener("storage"' in _ANALYSIS
 
 
 def test_the_panic_wipe_removes_the_tabs_and_says_what_it_cannot_reach():
     backup = read_static("app-backup.js")
     wipe = function_body(backup, "panicWipe")
-    assert '"oo.an.tabs.v1"' in wipe.split("const _WIPE_LOCAL_KEYS", 1)[1].split("\n", 1)[0]
-    assert "for (const k of _WIPE_LOCAL_KEYS)" in wipe
+    store = function_body(backup, "_wipePageStorage")
+    for k in ('"oo.an.tabs.v1"', '"oo.an.prov."', '"oo.ui.simple.state"'):
+        assert k in store, k
+    assert wipe.index("_wipePageStorage()") < wipe.index('"/api/safety/panic"')  # removed even if the server wipe fails
+    assert "_wipePageStorage()" in function_body(backup, "uninstallApp")
     assert "keys and caches" not in wipe
-    assert "Your browser's own cache and history are outside the app's reach" in wipe
-    assert "Your browser's own cache and history are outside the app's reach" in function_body(backup, "uninstallApp")
+    assert "Your browser's own history and cache are outside the app's reach" in wipe
+    assert "Your browser's own history and cache are outside the app's reach" in function_body(backup, "uninstallApp")
     html = read_static("index.html")
     assert "keys and caches on this machine" not in html
-    assert "Your browser's own cache and history are outside the app's reach" in html
+    assert "Your browser's own history and cache are outside the app's reach" in html

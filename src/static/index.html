@@ -3831,7 +3831,7 @@
       <p class="muted" style="margin-top:0">Both actions below are irreversible. Read each note before pressing.</p>
       <h3 style="margin-bottom:6px; color:var(--err)">Panic wipe</h3>
       <p class="muted" style="margin-top:0">Irreversibly destroys the corpus's encryption key (crypto-erase) and removes the app's data and keys on this machine — the encrypted store becomes permanently unrecoverable at any size, then the app must be restarted. This cannot be undone. You'll be offered an optional full free-space overwrite afterward as defence-in-depth (that pass alone does not guarantee erasure on SSD/flash/copy-on-write disks — the real guarantee is the destroyed key).</p>
-      <p class="muted" style="margin-top:0">Your browser's own cache and history are outside the app's reach: versions up to 0.6.0 let it keep the articles you read and your searches there. Clear them in your browser (Clear browsing data: cached files and history).</p>
+      <p class="muted" style="margin-top:0">Your browser's own history and cache are outside the app's reach: its history keeps the addresses of the pages you opened here, searches included, and versions up to 0.6.0 also let its cache keep the articles you read. Clear them in your browser (Clear browsing data: browsing history and cached files).</p>
       <button class="danger" data-on-click="panicWipe()">Wipe everything now</button>
       <div id="panic-result" class="hint"></div>
 

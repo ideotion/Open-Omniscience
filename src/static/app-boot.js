@@ -794,7 +794,11 @@
     // Row 1027 (R1021): then ask whether history is on, once, at load: off removes the search tabs a browser kept
     // from before (they stay open in this page's memory only); on keeps them stored.
     try {
-      Promise.resolve(_advApplyFirstRunHistoryChoice()).catch(() => {}).finally(() => { try { _advHistLoad(); } catch (_e) { /* next load */ } });
+      Promise.resolve(_advApplyFirstRunHistoryChoice()).catch(() => {}).finally(() => {
+        // not answered (a busy store): asked once more a little later, so stored tabs do not wait for the next load
+        try { _advHistLoad().then((h) => { if (!h) setTimeout(() => { try { _advHistLoad(); } catch (_e) { /* next load */ } }, 15000); }); }
+        catch (_e) { /* next load */ }
+      });
     } catch (_e) { /* retried on the next load */ }
 
     // Deep-link a Lead's corpus opened "in a new window" (maintainer 2026-06-23): a

@@ -74,3 +74,23 @@ def test_the_real_app_sends_no_store_on_its_pages_and_api():
     with TestClient(main.app) as c:
         assert c.get("/api/health").headers.get("cache-control") == "no-store"
         assert c.get("/static/app-map.js").headers.get("cache-control") == "no-cache"
+
+
+def test_the_answers_made_outside_the_middleware_say_no_store_themselves():
+    # the security reads of row 1025: the catch-all 500 is made by Starlette's outermost layer, and its text can quote the
+    # request; the lock gate and the serving gate answer before the headers middleware runs
+    mini = FastAPI()
+    mini.add_exception_handler(Exception, main.unhandled_exception_handler)
+
+    @mini.get("/api/boom")
+    def boom():
+        raise RuntimeError("secret query words")
+
+    r = TestClient(mini, raise_server_exceptions=False).get("/api/boom")
+    assert r.status_code == 500 and r.headers.get("cache-control") == "no-store"
+    src = (main.__file__ and open(main.__file__, encoding="utf-8").read()) or ""
+    from tests.js_source_helper import python_function_source
+
+    gate = python_function_source(src, "_lock_gate")
+    assert gate.count("headers=_NO_STORE") == 2
+    assert 'SERVING_GATE_REFUSAL}, headers=_NO_STORE)' in src

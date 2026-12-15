@@ -7297,7 +7297,7 @@
   "Your briefing, typeset like a publication.": "ブリーフィングを、刊行物のように組版。",
   "Your briefing: cards that each say why you are seeing them, how they were computed and what they cannot show. Counts and methods, never a verdict.": "あなたのブリーフィング：各カードが、なぜ表示されているか、どう計算されたか、何を示せないかを説明します。示すのは件数と手法であり、判定ではありません。",
   "Your browser may ask once to allow several downloads: allow them.": "ブラウザーが複数のダウンロードの許可を一度尋ねることがあります。許可してください。",
-  "Your browser's own cache and history are outside the app's reach: versions up to 0.6.0 let it keep the articles you read and your searches there. Clear them in your browser (Clear browsing data: cached files and history).": "ブラウザ自身のキャッシュと履歴はアプリの手の届かない場所にあります。0.6.0 までのバージョンでは、読んだ記事や検索がそこに残ることがありました。ブラウザで消去してください（閲覧履歴データの削除：キャッシュされたファイルと履歴）。",
+  "Your browser's own history and cache are outside the app's reach: its history keeps the addresses of the pages you opened here, searches included, and versions up to 0.6.0 also let its cache keep the articles you read. Clear them in your browser (Clear browsing data: browsing history and cached files).": "ブラウザ自身の履歴とキャッシュはアプリの手の届かない場所にあります。履歴には、ここで開いたページのアドレス（検索を含む）が残り、0.6.0 までのバージョンでは読んだ記事もキャッシュに残ることがありました。ブラウザで消去してください（閲覧履歴データの削除：閲覧履歴とキャッシュされたファイル）。",
   "Your budgets can still take {room}; the drive has {free} free.": "予算にはまだ {room} の余地があります。ドライブの空きは {free} です。",
   "Your budgets can still take {room}; the drive has {free} free. That is more than the drive has free.": "予算にはまだ {room} の余地があります。ドライブの空きは {free} です。これはドライブの空き容量を超えています。",
   "Your calendars": "あなたのカレンダー",

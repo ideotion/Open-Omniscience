@@ -132,6 +132,15 @@
       if (!_advHist) return;                       // not known: leave the browser's storage as it is
       if (_advHist.enabled) _anSaveTabs(); else _anForgetStoredTabs();
     }
+    // Another window of the app removed the stored tabs (history turned off there, or a panic wipe): this window's idea of
+    // the setting may be stale, so it stops writing and asks the server again before it stores anything.
+    try {
+      window.addEventListener("storage", (e) => {
+        if (e.key !== null && (e.key !== _AN_TABS_KEY || e.newValue !== null)) return;
+        _advHist = null;
+        _advHistLoad();
+      });
+    } catch (_e) { /* no window: nothing to follow */ }
     function _anSaveTabs() {
       if (!_advHist || !_advHist.enabled) {        // off, or not known yet: memory only
         if (_advHist) _anForgetStoredTabs();

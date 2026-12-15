@@ -5299,10 +5299,23 @@
 
     // encryptedRestore() (destructive replace-restore) was REMOVED 2026-06-13:
     // restore is additive-only via the merge restore (the signed backup artifact).
+    // Row 1027 (R1021): what the panic wipe (and an uninstall that wipes the data) removes from this browser's storage:
+    // every entry this page keeps that names the reader's own content (a place, searches and their tabs, a Lead's
+    // provenance, a folder path, the simple view's open search). Preferences (theme, language) stay.
+    function _wipePageStorage() {
+      const keys = ["oo.climate.place", "oo.an.tabs.v1", "oo.search.history.firstrun", "oo.export.lastDir"];
+      try {
+        for (let i = localStorage.length - 1; i >= 0; i--) {
+          const k = localStorage.key(i);
+          if (k && k.startsWith("oo.an.prov.")) keys.push(k);
+        }
+      } catch (_e) { /* storage may be unavailable */ }
+      for (const k of keys) {
+        try { localStorage.removeItem(k); } catch (_e) { /* storage may be unavailable */ }
+      }
+      try { if (typeof sessionStorage !== "undefined") sessionStorage.removeItem("oo.ui.simple.state"); } catch (_e) { /* idem */ }
+    }
     async function panicWipe() {
-      // What the wipe removes from this browser's storage: every entry this page keeps that names the reader's own content
-      // (a place, searches, a folder path). Preferences (theme, language) stay. Row 1027 (R1021).
-      const _WIPE_LOCAL_KEYS = ["oo.climate.place", "oo.an.tabs.v1", "oo.search.history.firstrun", "oo.export.lastDir"];
       const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
       // Security dialog must be readable in the operator's language (field test
       // 2026-06-19 #64). The typed keyword stays the literal ASCII "WIPE" so the
@@ -5327,7 +5340,7 @@
       // Row 1025 (R1020) + row 1027 (R1021): the wipe reaches what this page stored in the browser, never the browser's own
       // cache and history, and says so in the same breath.
       if (!confirm(t("PANIC WIPE: irreversibly delete the corpus and keys on this machine, and the searches this page kept in the browser?") + "\n\n" +
-                   t("Your browser's own cache and history are outside the app's reach: versions up to 0.6.0 let it keep the articles you read and your searches there. Clear them in your browser (Clear browsing data: cached files and history).") + "\n\n" +
+                   t("Your browser's own history and cache are outside the app's reach: its history keeps the addresses of the pages you opened here, searches included, and versions up to 0.6.0 also let its cache keep the articles you read. Clear them in your browser (Clear browsing data: browsing history and cached files).") + "\n\n" +
                    (firstPageOnly ? t("On this system, the erase overwrites only the first page of an unencrypted main database; the rest of that file is deleted but not overwritten, so it may be recoverable from the disk.") + "\n\n" : "") +
                    t("This cannot be undone. Type-confirm follows."))) return;
       if (prompt(t("To confirm, type WIPE in capitals:")) !== "WIPE") {
@@ -5339,14 +5352,11 @@
         if (atRest && atRest.erase_rewrites_plaintext_body === true && atRest.corpus && atRest.corpus.state === "plaintext") {
           toast(t("Overwriting the unencrypted main database may take several minutes. Closing this page does not stop it; quitting the app does, and by then the file is already deleted."), "ok");
         }
+        // Row 1027 (R1021): what this page kept in the browser goes first (the Climate place, R683, the search tabs and the
+        // rest of _wipePageStorage's list), so a failed or refused server wipe still removes it.
+        _wipePageStorage();
         // Phase 1 — instant crypto-erase (destroys the SQLCipher salt; fast at any size).
         const r = await api("/api/safety/panic", {method: "POST", body: JSON.stringify({confirm: true})});
-        // The browser's own copy of a personal place goes too (Climate "Your place", R683): the wipe
-        // reaches what this page stored, not only the server's files.
-        // Row 1027 (R1021): the search tabs (queries, filters, article ids) and the other personal entries go with it.
-        for (const k of _WIPE_LOCAL_KEYS) {
-          try { localStorage.removeItem(k); } catch (_e) { /* storage may be unavailable */ }
-        }
         // R815 (3): the crypto-erase guarantee only for a main database KNOWN to be encrypted; plaintext or unknown fails closed.
         const plaintext = r.encrypted_corpus !== true;
         // R792, read here before the offer below: it may never call the corpus unrecoverable unless the erase result is clean.
@@ -5697,7 +5707,7 @@
       }
       let msg = t("UNINSTALL: remove the virtualenv and desktop launchers, then stop the server.");
       if (sel.remove_folder) msg += "\n" + t("Also delete the app folder.");
-      if (sel.wipe_data) msg += "\n" + t("Also WIPE your data and keys — IRREVERSIBLE.") + "\n\n" + t("Your browser's own cache and history are outside the app's reach: versions up to 0.6.0 let it keep the articles you read and your searches there. Clear them in your browser (Clear browsing data: cached files and history).");
+      if (sel.wipe_data) msg += "\n" + t("Also WIPE your data and keys — IRREVERSIBLE.") + "\n\n" + t("Your browser's own history and cache are outside the app's reach: its history keeps the addresses of the pages you opened here, searches included, and versions up to 0.6.0 also let its cache keep the articles you read. Clear them in your browser (Clear browsing data: browsing history and cached files).");
       else msg += "\n" + t("Your data is KEPT.");
       if (!confirm(msg + "\n\n" + t("Continue?"))) return;
       const want = sel.wipe_data ? "WIPE" : "UNINSTALL";
@@ -5713,6 +5723,7 @@
         const noteText = () => (Array.isArray(r.note_parts) && r.note_parts.length)
           ? r.note_parts.map((p) => tfu(p.i18n, p.vars || {})).join(" ") : (r.note || "");
         if (!r.scheduled) { ooLive($("uninstall-result"), () => noteText() || t("Nothing to remove.")); return; }
+        if (sel.wipe_data) _wipePageStorage();   // row 1027: the data is going, and what this page kept in the browser with it
         ooLiveHtml($("uninstall-result"), () =>
           `<span class="pill warn">${esc(t("uninstalling"))}</span> ${esc(noteText())}`);
         toast(t("Uninstalling — the app is stopping."), "warn");
