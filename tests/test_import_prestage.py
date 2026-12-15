@@ -93,6 +93,12 @@ def env(tmp_path, monkeypatch):
     _end_the_queue_thread(mgr)
 
 
+#: Row 1010: the bound for a hang, never the expected duration. Three tests here take 7.2 to 9.7 s on an idle Linux
+#: machine and the old 10 s clock failed them on a loaded macOS runner ("queue never finished"). The wait below ends on
+#: the run's own completion, so a healthy run costs nothing extra; this only decides how long a genuine hang is given.
+_DRAIN_BOUND_S = 120.0
+
+
 def _end_the_queue_thread(mgr) -> None:
     """Row 838: the run's ``import-queue`` thread is this test's, and it ends here, under the test's patches. ``_drain`` returns
     when the state leaves "running", which the run reaches before its thread has finished (the window closes, the drain
@@ -101,20 +107,33 @@ def _end_the_queue_thread(mgr) -> None:
     t = mgr._thread
     if t is None:
         return
-    t.join(timeout=10)
+    t.join(timeout=_DRAIN_BOUND_S)  # row 1010: the bound for a hang, not the run's expected length
     if t.is_alive():
         mgr.stop()
-        t.join(timeout=10)
+        t.join(timeout=_DRAIN_BOUND_S)
     assert not t.is_alive(), "the import-queue thread outlived its test"
 
 
-def _drain(mgr, timeout=10.0):
-    end = time.time() + timeout
-    while time.time() < end:
-        if mgr.status()["state"] != "running":
-            return mgr.status()
-        time.sleep(0.02)
-    raise AssertionError("queue never finished")
+
+
+def _drain(mgr, timeout=_DRAIN_BOUND_S):
+    """Wait for the run to leave "running", on the run itself rather than on a clock.
+
+    The manager exposes no state-change event, so the run's ``import-queue`` thread is the completion signal: each
+    turn joins it briefly, and the state is read again. A thread that ended while the state still says "running" is
+    a run that will never finish, and fails at once instead of waiting out the bound."""
+    end = time.monotonic() + timeout
+    while (status := mgr.status())["state"] == "running":
+        t = mgr._thread
+        if t is not None and not t.is_alive() and mgr.status()["state"] == "running":
+            raise AssertionError("the import-queue thread ended while the queue still reads running")
+        if time.monotonic() >= end:
+            raise AssertionError(f"queue never finished within {timeout:.0f} s (the bound for a hang, row 1010)")
+        if t is not None:
+            t.join(0.05)
+        else:
+            time.sleep(0.02)
+    return status
 
 
 def _items(*names: str) -> list[dict]:
@@ -303,13 +322,12 @@ def test_the_restore_job_removes_a_staging_it_was_handed_and_did_not_use(tmp_pat
     src.mkdir()
     mgr = VolumeBackupManager()
     mgr.start_restore(str(src), "pw", prestaged=staged, _restore_fn=lambda p, pw: {"ok": True})
-    end = time.time() + 5
-    while mgr.status().get("state") == "running" and time.time() < end:
-        time.sleep(0.02)
     # The handed-in staging goes in the run's ``finally``, AFTER the state left "running": wait for the thread itself,
-    # or the read below can land between the two (seen on CI as ``[] == [staged]``).
+    # or the read below can land between the two (seen on CI as ``[] == [staged]``). Row 1010: the join is the
+    # completion signal, bounded only for a hang, and a thread still alive at the bound fails here, never later.
     assert mgr._thread is not None
-    mgr._thread.join(timeout=5)
+    mgr._thread.join(timeout=_DRAIN_BOUND_S)
+    assert not mgr._thread.is_alive(), "the restore thread outlived the hang bound"
     assert removed == [staged]
 
 
