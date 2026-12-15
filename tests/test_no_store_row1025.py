@@ -8,6 +8,8 @@ app's own files, no user content) keep ``no-cache`` (revalidate, may be stored).
 
 from __future__ import annotations
 
+from pathlib import Path
+
 from fastapi import FastAPI, Response
 from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.testclient import TestClient
@@ -88,7 +90,7 @@ def test_the_answers_made_outside_the_middleware_say_no_store_themselves():
 
     r = TestClient(mini, raise_server_exceptions=False).get("/api/boom")
     assert r.status_code == 500 and r.headers.get("cache-control") == "no-store"
-    src = (main.__file__ and open(main.__file__, encoding="utf-8").read()) or ""
+    src = Path(main.__file__).read_text(encoding="utf-8")
     from tests.js_source_helper import python_function_source
 
     gate = python_function_source(src, "_lock_gate")
