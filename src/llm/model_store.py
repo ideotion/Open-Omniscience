@@ -46,6 +46,7 @@ import logging
 import os
 import re
 import stat
+import sys
 from pathlib import Path
 from typing import Any, cast
 
@@ -573,10 +574,76 @@ MOVE_REFUSED_WHY: tuple[str, ...] = (
 
 #: Row 1004 (R1009). On Windows ``st_ctime`` is the creation time, so a placed copy rewritten in place and dated back keeps every
 #: value :func:`_still_the_copy` compares. There, immediately before the first removal, every copy and its original are read again
-#: in full and their bytes compared; any difference, unreadable file or error keeps ALL originals. On POSIX the change time
-#: already catches that rewrite, and the extra full read of a store of several GB is not paid. (Python 3.12 deprecated
+#: in full and their bytes compared; any difference, unreadable file or error keeps ALL originals. (Python 3.12 deprecated
 #: st_ctime as the creation time on Windows; when it becomes the change time there, this gate can be revisited.)
 _CONTENT_CHECK_BEFORE_REMOVAL = os.name == "nt"
+
+#: R1011 (b). On Linux the check runs too unless EVERY file the removal relies on sits on a filesystem known to keep a real change
+#: time that a program cannot set back. A FAT or exFAT drive has none; an NTFS drive used through ntfs-3g or ntfs3, a network share
+#: (SMB, NFS: the change time is the server's, through the client's cache) or a FUSE mount reports what its driver makes of it:
+#: there the extra full read is paid. Overlay is not trusted: its change time is its upper layer's, which may be any of these. A
+#: filesystem this list does not name, or whose type cannot be read, runs the check (fail safe). On macOS it always runs:
+#: setattrlist(2) lists the change time among the settable attributes, and whether APFS and HFS+ honour that is not known here.
+_KEEPS_CHANGE_TIME_LINUX = frozenset({"ext2", "ext3", "ext4", "xfs", "btrfs", "zfs", "tmpfs", "f2fs", "bcachefs"})
+#: Filesystems whose files report a device number of their own per subvolume, one that no mountinfo line carries: only there is
+#: the mount the path lies under trusted when no line has the file's device (anywhere else that miss means the path leads into
+#: another mount namespace, or into an overlay's lower layer, and the answer would be another filesystem's).
+_PER_SUBVOLUME_DEVICE = frozenset({"btrfs", "bcachefs"})
+
+
+def _unescape_mount_field(field: str) -> str:
+    """A path field of /proc/self/mountinfo, its octal escapes (``\\040`` for a space) turned back into characters."""
+    return re.sub(r"\\([0-7]{3})", lambda m: chr(int(m.group(1), 8)), field)
+
+
+def _mount_type(lines: list[str], want: str, real: str) -> str | None:
+    """From mountinfo ``lines``: the type of the last mount with device numbers ``want``; else, only when it is a filesystem with
+    a device per subvolume, the type of the longest mount point ``real`` lies under (the last one mounted over that point).
+    None otherwise."""
+    by_dev: list[str] = []
+    best: tuple[int, str] | None = None
+    for line in lines:
+        head, sep, tail = line.partition(" - ")
+        fields, after = head.split(), tail.split()
+        if not sep or len(fields) < 5 or not after:
+            continue
+        kind, mount = after[0], _unescape_mount_field(fields[4])
+        if fields[2] == want:
+            by_dev.append(kind)
+        under = real == mount or real.startswith(mount.rstrip("/") + "/")
+        if under and (best is None or len(mount) >= best[0]):
+            best = (len(mount), kind)
+    if by_dev:
+        return by_dev[-1]
+    return best[1] if best and best[1] in _PER_SUBVOLUME_DEVICE else None
+
+
+def _keeps_change_time(path: Path, known: dict[int, bool]) -> bool:
+    """Whether ``path`` (followed through links) is, on Linux, on a filesystem known to keep a real change time. The device and
+    the path the type is looked up by come from one resolution, and the device is looked at again after the lookup: a link
+    changed in between is not trusted. Remembered per device in ``known``. False for anything not known, for a file that cannot
+    be looked at, and on every other system."""
+    if not sys.platform.startswith("linux"):
+        return False
+    try:
+        real = os.path.realpath(path)
+        dev = os.stat(real).st_dev
+        if dev not in known:
+            with open("/proc/self/mountinfo", encoding="utf-8", errors="surrogateescape") as f:  # as realpath decodes
+                kind = _mount_type(f.read().splitlines(), f"{os.major(dev)}:{os.minor(dev)}", real)
+            known[dev] = kind is not None and kind in _KEEPS_CHANGE_TIME_LINUX
+        return known[dev] and os.stat(path).st_dev == dev
+    except OSError:
+        return False
+
+
+def _content_check_needed(files: list[Path]) -> bool:
+    """R1009 + R1011 (b): run the content check before removal on Windows and macOS, and on Linux unless every file it would
+    compare (each original, followed through links, and each copy) is on a filesystem known to keep a real change time."""
+    if _CONTENT_CHECK_BEFORE_REMOVAL:
+        return True
+    known: dict[int, bool] = {}
+    return not all(_keeps_change_time(f, known) for f in files)
 
 
 def _digest_of_the_seen_file(path: Path, seen: _Seen, *, through_links: bool) -> _Tally | None:
@@ -1189,8 +1256,8 @@ def migrate_ollama_store(
             out["ok"] = False
             return out
 
-        if _CONTENT_CHECK_BEFORE_REMOVAL:
-            # Row 1004 (R1009): the last step before the first removal, so that a difference keeps EVERY original. Each file the
+        if _content_check_needed([p for f in confirmed for p in (f, confirmed[f][0])]):
+            # Row 1004 (R1009, R1011 (b)): the last step before the first removal, so that a difference keeps EVERY original. Each file the
             # removal will take is compared, by its bytes, with the copy it relies on; each is then looked at again (above, by
             # device, inode, size and times) just before its own removal. Read in the reverse of the removal order, so the
             # file removed first is the one compared last (a blob two models share is compared where the later one lists it). A confirmed original that is

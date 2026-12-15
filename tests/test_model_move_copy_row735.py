@@ -13,6 +13,7 @@ import json
 import os
 import re
 import stat
+import sys
 import time
 from pathlib import Path
 
@@ -1301,3 +1302,129 @@ def test_the_page_says_why_in_plain_words_in_every_language():
         loc = json.loads((root / "src" / "static" / "locales" / f"{lang}.json").read_text(encoding="utf-8"))
         assert loc.get(words), lang
         assert loc.get(many) and "{removed}" in loc[many], lang
+
+
+# --- R1011 (b): the content check also runs off Windows unless every file is on a filesystem known to keep a change time -----
+
+_LINUX = pytest.mark.skipif(not sys.platform.startswith("linux"), reason="the type is read from Linux's mount list")
+
+
+def _types(monkeypatch, kind) -> None:
+    monkeypatch.setattr(model_store, "_CONTENT_CHECK_BEFORE_REMOVAL", False)
+    monkeypatch.setattr(model_store, "_mount_type", lambda lines, want, real: kind)
+
+
+@_LINUX
+def test_off_windows_a_filesystem_without_a_real_change_time_runs_the_check(app_dir, monkeypatch):
+    src = _seed(app_dir / "old")
+    dst = app_dir / "new"
+    _types(monkeypatch, "exfat")
+    target = dst / "blobs" / B
+
+    def _rewrite() -> None:
+        st = os.stat(target)
+        with open(target, "r+b") as f:
+            f.write(b"weights-X")
+        os.utime(target, ns=(st.st_atime_ns, st.st_mtime_ns))
+
+    _blind_look_then(monkeypatch, _rewrite)
+    out = model_store.migrate_ollama_store(src, dst, delete_source=True)
+    assert out["ok"] is False and out["removed"] == 0 and out["why"] == "content-differs-before-removal"
+    assert _all_there(src)
+
+
+@pytest.mark.parametrize("kind", ["vfat", "exfat", "msdos", "ntfs3", "fuseblk", "cifs", "smb3", "nfs", "nfs4", "9p", "fuse.sshfs", "overlay", None])
+def test_a_filesystem_not_known_to_keep_a_change_time_needs_the_check(tmp_path, monkeypatch, kind):
+    f = tmp_path / "f"
+    f.write_bytes(b"x")
+    _types(monkeypatch, kind)
+    assert model_store._content_check_needed([f]) is True
+
+
+@_LINUX
+def test_on_known_filesystems_the_full_read_is_not_paid(app_dir, monkeypatch):
+    src = _seed(app_dir / "old")
+    _types(monkeypatch, "ext4")
+    read: list[str] = []
+    real = model_store._digest_of_the_seen_file
+    monkeypatch.setattr(model_store, "_digest_of_the_seen_file", lambda p, seen, **kw: (read.append(str(p)), real(p, seen, **kw))[1])
+    out = model_store.migrate_ollama_store(src, app_dir / "new", delete_source=True)
+    assert out["ok"] is True and out["removed"] == 3 and read == []
+
+
+@pytest.mark.skipif(sys.platform.startswith("linux"), reason="off Linux the type is not read")
+def test_off_linux_the_check_always_runs(tmp_path, monkeypatch):
+    _types(monkeypatch, "ext4")
+    assert model_store._content_check_needed([tmp_path]) is True
+
+
+def test_a_file_that_cannot_be_looked_at_needs_the_check(tmp_path, monkeypatch):
+    _types(monkeypatch, "ext4")
+    assert model_store._content_check_needed([tmp_path / "gone"]) is True
+
+
+def test_windows_always_runs_the_check(tmp_path, monkeypatch):
+    monkeypatch.setattr(model_store, "_CONTENT_CHECK_BEFORE_REMOVAL", True)
+    monkeypatch.setattr(model_store, "_mount_type", lambda lines, want, real: "ext4")
+    assert model_store._content_check_needed([tmp_path]) is True
+
+
+@_LINUX
+def test_a_link_changed_after_the_type_was_read_is_not_trusted(tmp_path, monkeypatch):
+    f = tmp_path / "f"
+    f.write_bytes(b"x")
+    _types(monkeypatch, "ext4")
+    real_stat = os.stat
+    calls = {"n": 0}
+
+    class _Other:
+        st_dev = -1
+
+    def _moved(path, *a, **kw):
+        calls["n"] += 1
+        return _Other() if calls["n"] == 2 else real_stat(path, *a, **kw)  # the look again, after the type was read
+
+    scope_os(monkeypatch, model_store, stat=_moved)
+    assert model_store._keeps_change_time(f, {}) is False
+
+
+@_LINUX
+def test_the_type_of_a_real_folder_is_read(tmp_path):
+    st = os.stat(tmp_path)
+    with open("/proc/self/mountinfo", encoding="utf-8") as f:
+        kind = model_store._mount_type(f.read().splitlines(), f"{os.major(st.st_dev)}:{os.minor(st.st_dev)}", os.path.realpath(tmp_path))
+    assert kind, "the mount holding the test folder was not found in /proc/self/mountinfo"
+    assert model_store._keeps_change_time(tmp_path, {}) is (kind in model_store._KEEPS_CHANGE_TIME_LINUX)
+
+
+_MOUNTS = [
+    "22 1 8:1 / / rw,relatime shared:1 - ext4 /dev/sda1 rw",
+    "40 22 8:17 / /media/usb\\040stick rw,relatime shared:2 - exfat /dev/sdb1 rw",
+    "41 22 0:45 / /home rw - btrfs /dev/sdc1 rw,subvol=/home",
+    "42 22 0:50 / /var/lib/docker/merged rw - overlay overlay rw,lowerdir=/x",
+    "bad line",
+]
+
+
+def test_the_mount_list_is_read_by_device_first():
+    assert model_store._mount_type(_MOUNTS, "8:17", "/elsewhere") == "exfat"
+    assert model_store._mount_type(_MOUNTS, "8:17", "/var/x") == "exfat"  # the device wins over the path's ext4
+    assert model_store._mount_type(_MOUNTS, "0:45", "/home/me") == "btrfs"
+    assert model_store._mount_type(["bad"], "0:1", "/x") is None
+
+
+def test_a_device_no_line_carries_is_trusted_only_under_a_filesystem_with_a_device_per_subvolume():
+    assert model_store._mount_type(_MOUNTS, "0:99", "/home/me/.ollama") == "btrfs"  # a subvolume's own device
+    assert model_store._mount_type(_MOUNTS, "0:99", "/media/usb stick/models") is None
+    assert model_store._mount_type(_MOUNTS, "0:99", "/var/lib/docker/merged/models") is None  # an overlay's lower layer
+    assert model_store._mount_type(_MOUNTS, "0:99", "/var/x") is None  # another mount namespace, read as this one's /
+
+
+@_LINUX
+def test_a_mount_point_that_is_not_utf8_is_matched_as_realpath_spells_it(tmp_path, monkeypatch):
+    # the security read on R1011 (b): mountinfo read with "replace" lost such a line, and the fallback answered the parent btrfs
+    weird = os.fsdecode(b"/m\xff")
+    lines = ["22 1 0:30 / / rw - btrfs /dev/sda1 rw", "40 22 0:51 / " + os.fsencode(weird).decode("utf-8", "surrogateescape") + " rw - overlay o rw"]
+    assert model_store._mount_type(lines, "0:99", weird + "/blob") is None
+    src = (model_store.Path(model_store.__file__)).read_text(encoding="utf-8")
+    assert 'errors="surrogateescape"' in src
