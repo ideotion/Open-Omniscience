@@ -1293,6 +1293,14 @@ def _foreign_origin(request: Request, sent: str) -> bool:
     return origin != here or not listed
 
 
+#: Row 1025 (R1020): the paths outside /static/ a browser may keep in its cache, each with the reason it holds no user
+#: content. Every other response is sent ``Cache-Control: no-store`` by csrf_and_security_headers. A path is added here
+#: only with tests/test_no_store_row1025.py changed in the same commit.
+_BROWSER_CACHE_ALLOWED_PATHS: dict[str, str] = {
+    "/favicon.ico": "the app's icon, the same bytes for every install",
+}
+
+
 @app.middleware("http")
 async def csrf_and_security_headers(request: Request, call_next):
     # CSRF: a cross-origin browser request to a state-changing endpoint carries an
@@ -1335,6 +1343,13 @@ async def csrf_and_security_headers(request: Request, call_next):
         # full download when nothing changed — so it is added app-wide for /static/
         # rather than left to browser heuristics.
         response.headers.setdefault("Cache-Control", "no-cache")
+    elif request.url.path not in _BROWSER_CACHE_ALLOWED_PATHS:
+        # Row 1025 (R1020): everything else (every /api/* answer, the reader and article pages, the app's own pages) may
+        # carry article text, search results or queries, and a browser keeps what it caches on disk in plaintext, outside
+        # the encrypted corpus and beyond the panic wipe. So no response outside /static/ is kept: set here for all of
+        # them, OVER whatever a route set, so a new route cannot opt out by setting its own header. The only exceptions
+        # are listed in _BROWSER_CACHE_ALLOWED_PATHS, each with its reason (tests/test_no_store_row1025.py pins the list).
+        response.headers["Cache-Control"] = "no-store"
     return response
 
 

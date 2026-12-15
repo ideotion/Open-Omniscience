@@ -5300,6 +5300,9 @@
     // encryptedRestore() (destructive replace-restore) was REMOVED 2026-06-13:
     // restore is additive-only via the merge restore (the signed backup artifact).
     async function panicWipe() {
+      // What the wipe removes from this browser's storage: every entry this page keeps that names the reader's own content
+      // (a place, searches, a folder path). Preferences (theme, language) stay. Row 1027 (R1021).
+      const _WIPE_LOCAL_KEYS = ["oo.climate.place", "oo.an.tabs.v1", "oo.search.history.firstrun", "oo.export.lastDir"];
       const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
       // Security dialog must be readable in the operator's language (field test
       // 2026-06-19 #64). The typed keyword stays the literal ASCII "WIPE" so the
@@ -5321,7 +5324,10 @@
       const corpusState = atRest && atRest.corpus ? atRest.corpus.state : null;
       const firstPageOnly = !atRest || (atRest.erase_rewrites_plaintext_body !== true
         && !["encrypted", "n/a"].includes(corpusState));
-      if (!confirm(t("PANIC WIPE: irreversibly delete the corpus, keys and caches on this machine?") + "\n\n" +
+      // Row 1025 (R1020) + row 1027 (R1021): the wipe reaches what this page stored in the browser, never the browser's own
+      // cache and history, and says so in the same breath.
+      if (!confirm(t("PANIC WIPE: irreversibly delete the corpus and keys on this machine, and the searches this page kept in the browser?") + "\n\n" +
+                   t("Your browser's own cache and history are outside the app's reach: versions up to 0.6.0 let it keep the articles you read and your searches there. Clear them in your browser (Clear browsing data: cached files and history).") + "\n\n" +
                    (firstPageOnly ? t("On this system, the erase overwrites only the first page of an unencrypted main database; the rest of that file is deleted but not overwritten, so it may be recoverable from the disk.") + "\n\n" : "") +
                    t("This cannot be undone. Type-confirm follows."))) return;
       if (prompt(t("To confirm, type WIPE in capitals:")) !== "WIPE") {
@@ -5337,7 +5343,10 @@
         const r = await api("/api/safety/panic", {method: "POST", body: JSON.stringify({confirm: true})});
         // The browser's own copy of a personal place goes too (Climate "Your place", R683): the wipe
         // reaches what this page stored, not only the server's files.
-        try { localStorage.removeItem("oo.climate.place"); } catch (_e) { /* storage may be unavailable */ }
+        // Row 1027 (R1021): the search tabs (queries, filters, article ids) and the other personal entries go with it.
+        for (const k of _WIPE_LOCAL_KEYS) {
+          try { localStorage.removeItem(k); } catch (_e) { /* storage may be unavailable */ }
+        }
         // R815 (3): the crypto-erase guarantee only for a main database KNOWN to be encrypted; plaintext or unknown fails closed.
         const plaintext = r.encrypted_corpus !== true;
         // R792, read here before the offer below: it may never call the corpus unrecoverable unless the erase result is clean.
@@ -5688,7 +5697,7 @@
       }
       let msg = t("UNINSTALL: remove the virtualenv and desktop launchers, then stop the server.");
       if (sel.remove_folder) msg += "\n" + t("Also delete the app folder.");
-      if (sel.wipe_data) msg += "\n" + t("Also WIPE your data and keys — IRREVERSIBLE.");
+      if (sel.wipe_data) msg += "\n" + t("Also WIPE your data and keys — IRREVERSIBLE.") + "\n\n" + t("Your browser's own cache and history are outside the app's reach: versions up to 0.6.0 let it keep the articles you read and your searches there. Clear them in your browser (Clear browsing data: cached files and history).");
       else msg += "\n" + t("Your data is KEPT.");
       if (!confirm(msg + "\n\n" + t("Continue?"))) return;
       const want = sel.wipe_data ? "WIPE" : "UNINSTALL";
