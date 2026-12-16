@@ -780,13 +780,20 @@ def _this_exports_own_folder(p: Path) -> bool:
 def _volumes_all_logged(p: Path, log: dict) -> bool:
     """R1043 (final-delta read B): the volumes in ``p`` are this build's own only when its log names them. A finished set's
     volumes beside a stale log that names fewer (its ``volumes.json`` lost) would be collected as orphans once a resumed run
-    finishes, so the folder is resumed only when every ``.ooenc`` there is named in the log, save at most one (a build
-    stopped between placing a volume and writing its log), and no parity file is there (parity is written only when a set
-    is finished). Temporary ``.oopart`` files are a build's own."""
-    entries = log.get("volumes", [])
-    if not isinstance(entries, list):
-        return False
-    logged = {e.get("name") for e in entries if isinstance(e, dict)}
+    finishes, so the folder is resumed only when the log is not one written as its set was being finished (a stop between
+    the manifest and the log's removal), every ``.ooenc`` there is named in the log, save at most one volume-named file (a
+    build stopped between placing a volume and writing its log), and no parity file is there. Temporary ``.oopart`` files
+    are a build's own."""
+    import re
+
+    entries = log.get("volumes")
+    if log.get("finalizing") or not isinstance(entries, list):
+        return False  # a log written as its set was being finished, or one no build of this app writes
+    logged = set()
+    for e in entries:
+        if not (isinstance(e, dict) and isinstance(e.get("name"), str)):
+            return False
+        logged.add(e["name"])
     unlogged = 0
     for entry in p.iterdir():
         name = entry.name
@@ -794,7 +801,7 @@ def _volumes_all_logged(p: Path, log: dict) -> bool:
             return False
         if name.endswith(".ooenc") and name not in logged:
             unlogged += 1
-            if unlogged > 1:
+            if unlogged > 1 or not re.fullmatch(r"vol-[0-9a-f]{12}-[0-9]{5}-[0-9A-Za-z_-]+\.ooenc", name):
                 return False
     return True
 

@@ -50,8 +50,8 @@ def test_a_new_or_empty_folder_or_our_unfinished_build_is_written_in_place(tmp_p
     if state != "missing":
         dest.mkdir()
     if state == "unfinished":
-        (dest / BUILDING_NAME).write_text(json.dumps({"kind": _BUILDING_KIND}), encoding="utf-8")
-        (dest / "vol-00001.ooenc").write_bytes(b"partial")
+        (dest / BUILDING_NAME).write_text(json.dumps({"kind": _BUILDING_KIND, "volumes": []}), encoding="utf-8")
+        (dest / _vol(1)).write_bytes(b"partial")
         (dest / "vol-00002.ooenc.oopart").write_bytes(b"part")
     assert backup_v2._volume_backup_target(str(dest))[0] == str(dest)
     assert dest.is_dir()
@@ -228,14 +228,46 @@ def test_a_parity_file_means_a_finished_set_and_is_never_resumed(tmp_path):
     assert Path(backup_v2._volume_backup_target(str(dest))[0]).parent == dest
 
 
+def _vol(i: int) -> str:
+    return f"vol-0123456789ab-{i:05d}-a1b2c3.ooenc"
+
+
 def test_our_build_stopped_between_placing_a_volume_and_logging_it_is_resumed(tmp_path):
     dest = tmp_path / "dest"
     dest.mkdir()
-    for n in ("vol-00001.ooenc", "vol-00002.ooenc", "vol-00003.ooenc"):
-        (dest / n).write_bytes(n.encode())
-    (dest / "vol-00004.ooenc.oopart").write_bytes(b"part")
-    _stale_log(dest, ["vol-00001.ooenc", "vol-00002.ooenc"])
+    for i in (1, 2, 3):
+        (dest / _vol(i)).write_bytes(b"v")
+    (dest / (_vol(4) + ".oopart")).write_bytes(b"part")
+    _stale_log(dest, [_vol(1), _vol(2)])
     assert backup_v2._volume_backup_target(str(dest))[0] == str(dest)
+
+
+@pytest.mark.parametrize(
+    "log",
+    [
+        {"kind": _BUILDING_KIND, "volumes": [{"name": _vol(1)}], "finalizing": True},  # left as its set was finished
+        {"kind": _BUILDING_KIND},  # names no volumes at all: no build of this app writes that
+        {"kind": _BUILDING_KIND, "volumes": [{"name": [1]}]},  # a malformed name: a fresh folder, never a 500
+    ],
+)
+def test_a_log_no_unfinished_build_leaves_is_never_resumed(tmp_path, log):
+    """R1043 (security read on ccd433ea9): a set built without parity has no .oopar to give it away, so a log written as the
+    set was being finished, or one no build writes, sends the backup to a fresh subfolder and the volumes stay."""
+    dest = tmp_path / "dest"
+    dest.mkdir()
+    (dest / _vol(1)).write_bytes(b"finished")
+    (dest / BUILDING_NAME).write_text(json.dumps(log), encoding="utf-8")
+    target = Path(backup_v2._volume_backup_target(str(dest))[0])
+    assert target.parent == dest and (dest / _vol(1)).read_bytes() == b"finished"
+
+
+def test_an_unlogged_file_not_named_as_our_volume_is_never_taken(tmp_path):
+    dest = tmp_path / "dest"
+    dest.mkdir()
+    (dest / _vol(1)).write_bytes(b"v")
+    (dest / "foreign.ooenc").write_bytes(b"theirs")
+    _stale_log(dest, [_vol(1)])
+    assert Path(backup_v2._volume_backup_target(str(dest))[0]).parent == dest
 
 
 @pytest.mark.parametrize("left", ["BACKUP_SUMMARY.md", "copied-data.bin"])
@@ -257,6 +289,40 @@ def test_a_dated_export_folder_with_its_own_unfinished_build_is_resumed(tmp_path
 
     d = allocate_export_folder(tmp_path)
     (d / REQUEST_NAME).write_text("{}", encoding="utf-8")
-    (d / "vol-00001.ooenc").write_bytes(b"v")
-    _stale_log(d, ["vol-00001.ooenc"])
+    (d / _vol(1)).write_bytes(b"v")
+    _stale_log(d, [_vol(1)])
     assert backup_v2._volume_backup_target(str(d))[0] == str(d)
+
+
+def test_a_finished_build_marks_its_log_before_writing_the_manifest(tmp_path, monkeypatch):
+    """The marker that keeps a log left by a stop between the manifest and the log's removal from reading as unfinished."""
+    import sqlite3
+
+    from src.backup import stream_backup as sb
+
+    db = tmp_path / "c.db"
+    con = sqlite3.connect(db)
+    con.execute("CREATE TABLE a(x TEXT)")
+    con.executemany("INSERT INTO a VALUES(?)", [("y" * 3000,)] * 50)
+    con.commit()
+    con.close()
+    seen: list[tuple[str, object]] = []
+    real = sb._write_json_atomic
+
+    def spy(path, payload):
+        seen.append((Path(path).name, payload.get("finalizing") if isinstance(payload, dict) else None))
+        return real(path, payload)
+
+    monkeypatch.setattr(sb, "_write_json_atomic", spy)
+    out = tmp_path / "out"
+    sb.write_stream_backup(
+        out,
+        "pw",
+        corpus_source=sb.CorpusSource(path=db, member_name="corpus.db", encrypted=False, freeze=sb._no_freeze),
+        side_members=[],
+        volume_size=64 * 1024,
+    )
+    names = [n for n, _ in seen]
+    m = names.index(MANIFEST_NAME)
+    assert seen[m - 1] == (BUILDING_NAME, True)
+    assert not (out / BUILDING_NAME).exists()
