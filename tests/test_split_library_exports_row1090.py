@@ -61,7 +61,7 @@ def test_the_plain_snapshot_download_is_refused_with_the_backup_reason(client, m
     assert r.json()["detail"]["error"] == split_gate.REFUSAL_BACKUP
 
 
-def test_an_error_while_looking_counts_as_split(monkeypatch):
+def test_an_error_while_looking_counts_as_split(monkeypatch, caplog):
     """Fails closed: any error inside the check refuses with the reason (never a 500, never a file with a gap)."""
     from fastapi import HTTPException
 
@@ -71,7 +71,9 @@ def test_an_error_while_looking_counts_as_split(monkeypatch):
         raise RuntimeError("registry unreadable")
 
     monkeypatch.setattr(segment_search, "active", boom)
-    assert split_gate.library_is_split() is True
+    with caplog.at_level("WARNING", logger="src.analytics.split_gate"):
+        assert split_gate.library_is_split() is True
+    assert "RuntimeError" in caplog.text and "registry unreadable" not in caplog.text, "class name only, never the text"
     with pytest.raises(HTTPException) as e:
         split_gate.refuse_when_split()
     assert e.value.status_code == 409 and e.value.detail["reason"] == "library_split"
@@ -86,7 +88,8 @@ def test_the_bundle_member_and_the_timing_probe_say_not_made_instead_of_an_error
 
     monkeypatch.setattr(split_gate, "library_is_split", lambda: True)
     m = b._split_member()
-    assert m == {"not_made": "library_split", "reason": split_gate.REFUSAL, "covers": "nothing (refused, see reason)"}
+    assert m == {"not_made": "library_split", "reason": split_gate.REFUSAL, "covers": "nothing (refused, see reason)",
+                 "bundle_note": "not made: " + split_gate.REFUSAL}
     monkeypatch.setattr(split_gate, "library_is_split", lambda: False)
     assert b._split_member() is None
     assert "_split_member() or keyword_log(" in inspect.getsource(b)

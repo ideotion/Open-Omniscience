@@ -16,7 +16,11 @@ so every gated surface behaves exactly as before.
 
 from __future__ import annotations
 
+import logging
+
 from fastapi import HTTPException
+
+_LOG = logging.getLogger(__name__)
 
 #: The refusal texts, translation keys (the page translates them through the ``i18n`` flag; an API client reads the
 #: English). Plain words, never "segment" (invariant #8).
@@ -44,7 +48,9 @@ def library_is_split() -> bool:
             or segments_closed_with_files()
             or segment_open.segment_files_present()
         )
-    except Exception:  # noqa: BLE001 - fail closed, whatever the reason
+    except Exception as exc:  # noqa: BLE001 - fail closed, whatever the reason
+        # The class name only: an error's text can carry a path.
+        _LOG.warning("split check failed (%s): treated as split, so exports refuse", type(exc).__name__)
         return True
 
 

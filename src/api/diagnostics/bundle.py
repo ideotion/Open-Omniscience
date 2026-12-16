@@ -139,7 +139,9 @@ def _split_member() -> dict | None:
         return None
     from src.analytics.split_gate import REFUSAL
 
-    return {"not_made": "library_split", "reason": REFUSAL, "covers": "nothing (refused, see reason)"}
+    # bundle_note: the manifest entry repeats it, so a reader of the manifest alone sees the member was not made.
+    return {"not_made": "library_split", "reason": REFUSAL, "covers": "nothing (refused, see reason)",
+            "bundle_note": "not made: " + REFUSAL}
 
 
 def _debug_bundle_member_budget_s() -> float:

@@ -3607,19 +3607,19 @@
       // R1046 (row 1090): an export the server refuses while the library is stored in several parts is skipped, the others
       // are still saved, and the line names it with the server's reason (in the reader's language).
       const splitSkipped = [];
-      let splitWhy = "";
+      let splitWhy = null;   // the refusal body: translated at each paint, so a language switch repaints it too
       const splitRefusal = async (r, name) => {
         if (r.status !== 409) return false;
         const data = await r.json().catch(() => null);
         const d = data && data.detail;
         if (!d || typeof d !== "object" || d.reason !== "library_split") return false;
-        splitWhy = _apiErrorMessage(data, r);
+        splitWhy = data;
         const tail = name.replace("oo-field-{press}-", "");
         if (!splitSkipped.includes(tail)) splitSkipped.push(tail);
         return true;
       };
       const notSplit = () => splitSkipped.length
-        ? tf("Not saved: {names}.", {names: ooListJoin(splitSkipped.map((m) => _ltrIsolate(m)))}) + " " + splitWhy : "";
+        ? tf("Not saved: {names}.", {names: ooListJoin(splitSkipped.map((m) => _ltrIsolate(m)))}) + " " + _apiErrorMessage(splitWhy) : "";
       const refused = (name, after) => {
         const tail = name.replace("oo-field-{press}-", "");
         if (!skipped.some((m) => m.name === tail)) skipped.push({name: tail, after: !!after});
@@ -3705,8 +3705,9 @@
         // stop. That sentence comes first: it ends with its own full stop, and the reason, which is data, stays last.
         const n = files, msg = e && e.message, gone = skipped.slice();   // the server's words are data
         say(() => {
-          const miss = notSaved(gone);
-          return (miss ? miss + " " : "") + tf("Stopped after {files} files: {why}", {files: n, why: msg || t("unknown error")}); });
+          const miss = notSaved(gone), split = notSplit();   // R1046: the parts skipped as split are named here too
+          return (miss ? miss + " " : "") + (split ? split + " " : "")
+            + tf("Stopped after {files} files: {why}", {files: n, why: msg || t("unknown error")}); });
       } finally {
         if (btn) btn.disabled = false;
       }
