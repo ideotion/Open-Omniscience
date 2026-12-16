@@ -45,8 +45,9 @@ class Annotation:
     def __post_init__(self) -> None:
         # Every field is text (row 1052's Opus read): a backup or a bundle is untrusted input, and a list or an object in one of
         # these fields was stored and later broke every read that treats it as text.
-        for name in ("target", "kind", "value", "note", "created_at"):
-            if not isinstance(getattr(self, name), str):
+        fields = (("target", self.target), ("kind", self.kind), ("value", self.value), ("note", self.note), ("created_at", self.created_at))
+        for name, text in fields:
+            if not isinstance(text, str):
                 raise ValueError(f"annotation field {name!r} must be text")
         if self.kind not in VALID_KINDS:
             raise ValueError(f"unknown annotation kind {self.kind!r}; use one of {VALID_KINDS}")

@@ -96,12 +96,12 @@ def _move_aside(path: Path, ident: tuple[int, int, int] | None) -> Path | None:
             return None  # gone since the check: the caller reads again
         except FileExistsError:
             continue  # Windows: the name was taken in between
-        except OSError as fault:
-            raise StateFileUnavailable(errno.EIO, f"{path.name} is damaged and could not be moved aside ({type(fault).__name__})") from fault
+        except OSError:
+            raise StateFileUnavailable(errno.EIO, "A damaged state file could not be moved aside") from None
         with suppress(OSError):
             flush_folder(path.parent)
         return dest
-    raise StateFileUnavailable(errno.EEXIST, f"{path.name} is damaged and no free name was found to keep it under")
+    raise StateFileUnavailable(errno.EEXIST, "A damaged state file found no free name to be kept under")
 
 
 def read_json_state(path: Path, *, shape: Callable[[Any], bool] | None = None, locked: bool = False, label: str = "") -> Any | None:
@@ -118,11 +118,12 @@ def read_json_state(path: Path, *, shape: Callable[[Any], bool] | None = None, l
             raw = path.read_bytes()
         except FileNotFoundError:
             return None
-        except IsADirectoryError as fault:
-            raise StateFileUnavailable(errno.EISDIR, f"{name} is a folder, not a file") from fault
+        except IsADirectoryError:
+            raise StateFileUnavailable(errno.EISDIR, "A state file is a folder, not a file") from None
         except OSError as fault:
-            if fault.errno != errno.EIO:
-                raise StateFileUnavailable(fault.errno or errno.EIO, f"{name} could not be read just now ({type(fault).__name__})") from fault
+            code = fault.errno  # the errno only, to tell unreadable bytes (EIO) from a busy or refused file; the words are not used
+            if code != errno.EIO:
+                raise StateFileUnavailable(code or errno.EIO, "A state file could not be read just now") from None
             raw = None  # EIO: the bytes themselves cannot be read back
         if raw is not None:
             try:
@@ -140,7 +141,7 @@ def read_json_state(path: Path, *, shape: Callable[[Any], bool] | None = None, l
             # The class only: the file holds the user's own notes and choices, never written into a log.
             _LOG.warning("%s could not be read; it was kept as %s and a fresh file is started beside it", name, kept.name)
             return None
-    raise StateFileUnavailable(errno.EAGAIN, f"{name} kept changing while it was read")
+    raise StateFileUnavailable(errno.EAGAIN, "A state file kept changing while it was read")
 
 
 def _watched() -> list[tuple[str, Path]]:

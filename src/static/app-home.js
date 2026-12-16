@@ -2687,13 +2687,14 @@
         const d = await api("/api/annotations/mine");
         // Row 1028 (R1024): an annotations file that could not be read was kept aside under a dated name, never emptied; say so, by name,
         // until the user moves or deletes the copy. And a file that cannot be read just now is not "No annotations yet".
-        const note = _annoSetAsideHtml(d);
-        if (d.unavailable) { box.innerHTML = note + '<div class="muted">' + esc(_annoT("Your annotations could not be read just now. Nothing was changed; open this panel again in a moment.")) + '</div>'; return; }
-        if (!d.annotations || !d.annotations.length) { box.innerHTML = note + '<div class="muted">' + esc(_annoT("No annotations yet.")) + '</div>'; return; }
-        box.innerHTML = note + d.annotations.map((a, i) =>
+        const note = _annoSetAsideNode(d);
+        if (d.unavailable) { box.innerHTML = '<div class="muted">' + esc(_annoT("Your annotations could not be read just now. Nothing was changed; open this panel again in a moment.")) + '</div>'; if (note) box.prepend(note); return; }
+        if (!d.annotations || !d.annotations.length) { box.innerHTML = '<div class="muted">' + esc(_annoT("No annotations yet.")) + '</div>'; if (note) box.prepend(note); return; }
+        box.innerHTML = d.annotations.map((a, i) =>
           `<div class="draft-item"><div class="di-body"><b>${esc(a.target)}</b> · <span class="chip">${esc(a.kind)}</span> ${esc(a.value)}
             ${a.note ? '<div class="hint">'+esc(a.note)+'</div>' : ''}</div>
             <button class="ghost tiny" data-on-click="removeAnnotation(${i})">Remove</button></div>`).join("");
+        if (note) box.prepend(note);
       } catch (e) { box.innerHTML = '<div class="muted">Could not load.</div>'; }
     }
     function _annoT(x) { return (window.OOI18N && OOI18N.t) ? OOI18N.t(x) : x; }
@@ -2701,11 +2702,16 @@
       return (window.OOI18N && OOI18N.tf) ? OOI18N.tf(x, v) : String(x).replace(/\{(\w+)\}/g, (m, k) => (v && k in v ? String(v[k]) : m));
     }
     // Row 1028: the kept copies of an annotations file that could not be read, each by its name in the data folder.
-    function _annoSetAsideHtml(d) {
+    // Built as a node with textContent, so nothing in a file name is ever read as HTML.
+    function _annoSetAsideNode(d) {
       const copies = (d && Array.isArray(d.set_aside)) ? d.set_aside : [];
-      if (!copies.length) return "";
-      return '<div class="hint card-caveat" role="status">' + esc(_annoTf("An earlier annotations file could not be read, so it was kept as {names} in your data folder. Nothing in it was deleted; your new annotations go in a fresh file. Move or delete the copy once you have looked at it.",
-        {names: copies.map((c) => String(c.kept_as)).join(", ")})) + '</div>';
+      if (!copies.length) return null;
+      const el = document.createElement("div");
+      el.className = "hint card-caveat";
+      el.setAttribute("role", "status");
+      el.textContent = _annoTf("An earlier annotations file could not be read, so it was kept as {names} in your data folder. Nothing in it was deleted; your new annotations go in a fresh file. Move or delete the copy once you have looked at it.",
+        {names: copies.map((c) => String(c.kept_as)).join(", ")});
+      return el;
     }
     async function removeAnnotation(i) {
       const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
