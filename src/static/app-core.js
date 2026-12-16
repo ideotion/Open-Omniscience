@@ -2225,6 +2225,8 @@
       if (offlineOnly) offlineOnly.hidden = !needsWindow;
       for (const el of dlg.querySelectorAll(".ai-eg-off")) el.hidden = !needsWindow;
       for (const el of dlg.querySelectorAll(".ai-eg-on")) el.hidden = needsWindow;
+      // Row 1042: the dialog is named by the heading it shows (a hidden heading named by aria-labelledby is still read).
+      dlg.setAttribute("aria-labelledby", needsWindow ? "ai-eg-h-off" : "ai-eg-h-on");
       return new Promise((resolve) => {
         const ok = document.getElementById("ai-egress-ok");
         const cancel = document.getElementById("ai-egress-cancel");

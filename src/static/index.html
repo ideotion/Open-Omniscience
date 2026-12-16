@@ -975,7 +975,7 @@
              tracker is buried two clicks deep with no hint it exists from the
              default Countries view -- a small clickable pointer chip fixes that
              without changing which subtab opens by default (fork-3 conservative). -->
-        <div id="gov-law-pointer" class="hint" style="cursor:pointer" data-on-click="govShowLaw()"></div>
+        <div id="gov-law-pointer" class="hint" style="cursor:pointer" tabindex="0" role="button" data-on-click="govShowLaw()" data-on-key="Enter Space" data-on-keydown="ooPrevent(event);govShowLaw()"></div>
         <section class="panel">
           <div class="phead"><h2>Country data</h2><span class="sp"></span>
             <button class="secondary" id="gov-load-btn" data-on-click="govLoadStandard(this)"
@@ -1382,7 +1382,7 @@
     </section>
 
     <section class="panel">
-      <h2 style="cursor:pointer;user-select:none" data-on-click="toggleMktConfig()">
+      <h2 style="cursor:pointer;user-select:none" tabindex="0" data-on-click="toggleMktConfig()" data-on-key="Enter Space" data-on-keydown="ooPrevent(event);toggleMktConfig()">
         <span id="mkt-config-caret">▸</span> Configure data sources (feeds &amp; extraction rules)</h2>
       <div id="mkt-config" style="display:none">
       <div class="hint" style="margin-bottom:8px">Most users won't need this. Curated feeds give trends out of
@@ -3994,8 +3994,8 @@
        dialog element inside a display:none ancestor does not render even via
        showModal(). Keeping them here is what lets Safety open the backup flow
        without navigating away (2026-07-31 Settings review). -->
-    <dialog id="ux-import" class="imp-dialog" style="max-width:640px;width:92%;padding:18px">
-      <h3 style="margin:0 0 4px">Import</h3>
+    <dialog id="ux-import" aria-labelledby="ux-import-h" class="imp-dialog" style="max-width:640px;width:92%;padding:18px">
+      <h3 id="ux-import-h" style="margin:0 0 4px">Import</h3>
       <p class="muted imp-intro" style="margin-top:0">Point at a folder and we'll find what's importable inside it — a backup to restore, large data (models&nbsp;/&nbsp;maps&nbsp;/&nbsp;dumps), or newsletters. Restore is always additive: nothing you already have is overwritten.</p>
       <div class="imp-src"><label for="ux-imp-src">Folder to import from</label>
         <div class="row" style="gap:6px"><input id="ux-imp-src" type="text" dir="ltr" placeholder="/mnt/backup  or  D:\oo-backup" style="flex:2 1 12em;min-width:12em">
@@ -4082,8 +4082,8 @@
         <button id="ux-imp-run" data-on-click="_uxImRun(this)" disabled>Import selected</button>
       </div>
     </dialog>
-    <dialog id="ux-export" style="max-width:560px;width:92%;padding:18px">
-      <h3 style="margin:0 0 4px">Export / Backup</h3>
+    <dialog id="ux-export" aria-labelledby="ux-export-h" style="max-width:560px;width:92%;padding:18px">
+      <h3 id="ux-export-h" style="margin:0 0 4px">Export / Backup</h3>
       <p class="muted" id="ux-inv-status" style="margin-top:0">Loading what's available…</p>
       <div id="ux-checklist" style="display:flex;flex-direction:column;gap:6px"></div>
       <div style="margin-top:10px"><label for="ux-dest">Destination folder (on this machine / a mounted drive)</label>
@@ -4122,7 +4122,7 @@
        hover-readout / legend; Item-Y bars when n<10) for a Trends sparkline or
        any small chart. The caveat shows VISIBLE by default (informed consent).
        Native showModal() traps focus implicitly (OO-D13-001). -->
-  <dialog id="chart-enlarge" style="width:min(940px,96vw);padding:0">
+  <dialog id="chart-enlarge" aria-labelledby="chart-enlarge-title" style="width:min(940px,96vw);padding:0">
     <div style="display:flex;align-items:center;gap:10px;padding:12px 16px;border-bottom:1px solid var(--line)">
       <b id="chart-enlarge-title" style="font-size:15px"></b>
       <span style="margin-inline-start:auto"></span>
@@ -4139,7 +4139,7 @@
        picks the members. Step 2 shows the synthesis + caveat + provenance + the full
        corpus of synthesized articles WITH their metadata; export (Markdown / standalone
        page) + copy. Native showModal() traps focus (OO-D13-001). -->
-  <dialog id="synth-window" style="width:min(900px,96vw);max-height:92vh;padding:0">
+  <dialog id="synth-window" aria-labelledby="synth-win-title" style="width:min(900px,96vw);max-height:92vh;padding:0">
     <div style="display:flex;align-items:center;gap:10px;padding:12px 16px;border-bottom:1px solid var(--line)">
       <b id="synth-win-title" style="font-size:15px">Synthesis</b>
       <span style="margin-inline-start:auto"></span>
@@ -4163,8 +4163,8 @@
     </div>
   </dialog>
 
-  <dialog id="link-preview" style="max-width:520px;padding:18px">
-    <h3 style="margin:0 0 8px">Before you leave — what this app knows</h3>
+  <dialog id="link-preview" aria-labelledby="lp-h" style="max-width:520px;padding:18px">
+    <h3 id="lp-h" style="margin:0 0 8px">Before you leave — what this app knows</h3>
     <div id="lp-body" style="display:flex;flex-direction:column;gap:5px"></div>
     <div id="lp-out" style="margin-top:10px"></div>
     <div style="margin-top:12px;display:flex;justify-content:flex-end">
@@ -4177,7 +4177,7 @@
        at render time (data-i18n-dyn), and a language switch redraws them from the payload
        it holds (repaintLaneVersionFromCache); the title and the text are data. No inline
        handlers: _laneVersionWire binds the two buttons once. -->
-  <dialog id="lane-version" style="width:min(760px,94vw);padding:18px">
+  <dialog id="lane-version" aria-labelledby="lv-title" style="width:min(760px,94vw);padding:18px">
     <h3 id="lv-title" dir="auto" data-i18n-dyn style="margin:0 0 4px"></h3>
     <div id="lv-meta" class="muted small" data-i18n-dyn></div>
     <div id="lv-notes" data-i18n-dyn style="margin-top:6px;display:flex;flex-direction:column;gap:4px"></div>
@@ -4205,7 +4205,7 @@
     </div>
   </dialog>
 
-  <dialog id="place-card" style="width:min(620px,94vw);max-height:90vh;padding:18px">
+  <dialog id="place-card" aria-labelledby="pc-title" style="width:min(620px,94vw);max-height:90vh;padding:18px">
     <h3 id="pc-title" dir="auto" data-i18n-dyn style="margin:0 0 8px"></h3>
     <div id="pc-body" data-i18n-dyn style="max-height:70vh;overflow:auto"></div>
     <div style="margin-top:12px;display:flex;justify-content:flex-end">
@@ -4217,7 +4217,7 @@
        with the corpus passport (A-1) under the title and the rails it does NOT join named.
        Opened from the place card and from a Who chip on the spine. Composed by app-dossier.js
        with t()/tf() at render time and re-read on a language switch. No inline handlers. -->
-  <dialog id="dossier" style="width:min(720px,94vw);max-height:90vh;padding:18px">
+  <dialog id="dossier" aria-labelledby="dossier-title" style="width:min(720px,94vw);max-height:90vh;padding:18px">
     <h3 style="margin:0 0 4px"><span id="dossier-title" dir="auto" data-i18n-dyn></span>
       <span id="dossier-qid" class="pill" dir="ltr" data-i18n-dyn></span></h3>
     <div id="dossier-body" data-i18n-dyn style="max-height:72vh;overflow:auto"></div>
@@ -4259,17 +4259,17 @@
   <!-- S05-11 S3: the Conjunction Lens opened from a vertical's own page (Living sources'
        Wikipedia and Law panels, the place card). The same component the analysis window's
        Keywords subtab hosts, scoped to that vertical; every count is within the scope. -->
-  <dialog id="conj-dialog" style="width:min(720px,94vw);max-height:90vh;padding:18px">
-    <h3 style="margin:0 0 8px">Combine keywords</h3>
+  <dialog id="conj-dialog" aria-labelledby="conj-dialog-h" style="width:min(720px,94vw);max-height:90vh;padding:18px">
+    <h3 id="conj-dialog-h" style="margin:0 0 8px">Combine keywords</h3>
     <div id="conj-dialog-body" data-i18n-dyn style="max-height:72vh;overflow:auto"></div>
     <div style="margin-top:12px;display:flex;justify-content:flex-end">
       <button class="secondary" type="button" data-on-click="ooCloseDialog('conj-dialog')">Close</button>
     </div>
   </dialog>
 
-  <dialog id="folder-picker" style="width:min(560px,94vw);padding:0">
+  <dialog id="folder-picker" aria-labelledby="folder-picker-h" style="width:min(560px,94vw);padding:0">
     <div style="padding:12px 16px;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:8px">
-      <strong>Pick a folder</strong>
+      <strong id="folder-picker-h">Pick a folder</strong>
       <span class="muted" style="margin-left:auto;font-size:12px">on this machine</span>
     </div>
     <div style="padding:10px 16px">
@@ -4294,8 +4294,8 @@
        popup's job (invariant #14), and the lane starts there. What this screen owes
        the operator is the three DISCLOSURES (Q726) before they choose, which is why
        they are above the controls and visible rather than in a hover. -->
-  <dialog id="wiki-wizard" style="width:min(680px,96vw);max-height:92vh;padding:0">
-    <h3 style="margin:0;padding:18px 18px 8px">Following Wikipedia as it changes</h3>
+  <dialog id="wiki-wizard" aria-labelledby="wiki-wizard-h" style="width:min(680px,96vw);max-height:92vh;padding:0">
+    <h3 id="wiki-wizard-h" style="margin:0;padding:18px 18px 8px">Following Wikipedia as it changes</h3>
     <div id="wiki-wizard-body" style="padding:0 18px;max-height:64vh;overflow:auto">
       <p class="muted" style="margin-top:0">This app can follow the edit stream of the twelve
         Wikipedia editions it speaks, and keep the full text of the pages your work already
@@ -4347,8 +4347,8 @@
     </div>
   </dialog>
 
-  <dialog id="net-consent" style="max-width:440px;padding:0">
-    <h3 style="margin:0;padding:18px 18px 8px">Go online?</h3>
+  <dialog id="net-consent" aria-labelledby="net-consent-h" style="max-width:440px;padding:0">
+    <h3 id="net-consent-h" style="margin:0;padding:18px 18px 8px">Go online?</h3>
     <!-- The BODY scrolls and the buttons do not. The dialog grew by fourteen lanes
          (Q1002), and at 375x667 that pushed "Stay offline" / "Go online" and both
          caveats below the fold -- measured in Chromium, 851px of content in a 667px
@@ -4386,9 +4386,9 @@
        the collector stays stopped, and only the local-AI install is exempted.
        Every claim below is one the code actually enforces; the last paragraph is
        the limit, stated in the same breath rather than left to be inferred. -->
-  <dialog id="ai-egress-consent" style="max-width:460px;padding:18px">
-    <h3 class="ai-eg-off" style="margin:0 0 8px">Let the AI install go online, without collecting?</h3>
-    <h3 class="ai-eg-on" style="margin:0 0 8px" hidden>Start the AI install?</h3>
+  <dialog id="ai-egress-consent" aria-labelledby="ai-eg-h-off" style="max-width:460px;padding:18px">
+    <h3 id="ai-eg-h-off" class="ai-eg-off" style="margin:0 0 8px">Let the AI install go online, without collecting?</h3>
+    <h3 id="ai-eg-h-on" class="ai-eg-on" style="margin:0 0 8px" hidden>Start the AI install?</h3>
     <div style="margin-bottom:8px"><span class="muted">This action needs the network:</span>
       <div id="ai-egress-reason" style="margin-top:4px"><b></b></div></div>
     <div id="ai-egress-offline">
@@ -4422,7 +4422,7 @@
        feedback 2026-07-17: two consecutive screens for the same decision).
        Zero-network on load by construction (only localStorage + the existing
        language list are read before the user acts). -->
-  <dialog id="guide-wizard" style="width:min(560px,94vw);padding:0">
+  <dialog id="guide-wizard" aria-labelledby="gw-title" style="width:min(560px,94vw);padding:0">
     <div style="display:flex;align-items:center;gap:10px;padding:14px 18px;border-bottom:1px solid var(--line)">
       <svg class="mark" viewBox="0 0 32 32" width="22" height="22" fill="none" aria-hidden="true">
         <path d="M2 16 C8 6.5, 24 6.5, 30 16 C24 25.5, 8 25.5, 2 16 Z" style="stroke:currentColor" stroke-width="2" stroke-linejoin="round"/>

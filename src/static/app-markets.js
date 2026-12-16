@@ -1642,7 +1642,7 @@
           // window's Price subtab OVERLAYS the price curve with the term's corpus
           // coverage timeline (the commodity identity rides along in cOpts, below).
           return `<div class="stat" style="cursor:pointer" title="open detail + correlation"
-              data-on-click="chartSymbol(${esc(JSON.stringify(s.symbol))}, ${esc(JSON.stringify(last?last.unit:''))})">
+              data-on-click="chartSymbol(${esc(JSON.stringify(s.symbol))}, ${esc(JSON.stringify(last?last.unit:''))})" tabindex="0" role="button" data-on-key="Enter Space" data-on-keydown="ooPrevent(event);chartSymbol(${esc(JSON.stringify(s.symbol))}, ${esc(JSON.stringify(last?last.unit:''))})">
             <div style="display:flex;justify-content:space-between;align-items:baseline">
               <button type="button" title="${esc(s.name || s.symbol)}"
                 style="background:none;border:none;padding:0;margin:0;font:inherit;font-weight:700;color:var(--accent);cursor:pointer;text-decoration:none"

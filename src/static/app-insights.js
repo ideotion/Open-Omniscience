@@ -584,7 +584,7 @@
           ? `<button class="secondary" style="display:block;width:100%;text-align:left;margin-top:6px" data-on-click="_conceptDrillCountry(${esc(JSON.stringify(ringId))}, null)">`
             + ooLabelHtml(esc(t("Not mapped (source country unknown)")), `${unloc.articles} ${esc(t("articles"))} · ${unloc.mentions} ${esc(t("mentions"))}`) + `</button>` : "";
         const rows = (d.countries || []).filter(c => c.country)
-          .map(c => `<tr style="cursor:pointer" data-on-click="_conceptDrillCountry(${esc(JSON.stringify(ringId))},${esc(JSON.stringify(c.country))})">`
+          .map(c => `<tr style="cursor:pointer" tabindex="0" data-on-click="_conceptDrillCountry(${esc(JSON.stringify(ringId))},${esc(JSON.stringify(c.country))})" data-on-key="Enter Space" data-on-keydown="ooPrevent(event);_conceptDrillCountry(${esc(JSON.stringify(ringId))},${esc(JSON.stringify(c.country))})">`
             + `<td>${ooCountryCell(c.country)}</td><td style="text-align:right">${c.articles}</td><td style="text-align:right">${c.mentions}</td></tr>`).join("");
         const tbl = rows
           ? `<table style="margin-top:8px"><thead><tr><th>${esc(t("Country"))}</th><th style="text-align:right">${esc(t("Articles"))}</th><th style="text-align:right">${esc(t("Mentions"))}</th></tr></thead><tbody>${rows}</tbody></table>` : "";
@@ -1313,7 +1313,7 @@
           const label = by === "domain" ? it.domain : (it.link_text || it.domain || it.sample_url || it.normalized_url);
           const key = by === "domain" ? `domain=${encodeURIComponent(it.domain)}` : `url=${encodeURIComponent(it.normalized_url)}`;
           const sub = by === "domain" ? "" : `<div class="cs-url muted">${esc(it.sample_url || it.normalized_url)}</div>`;
-          return `<div class="cs-row"><div class="cs-head" data-key="${esc(key)}" data-on-click="expandCitedSource(this)">
+          return `<div class="cs-row"><div class="cs-head" data-key="${esc(key)}" data-on-click="expandCitedSource(this)" tabindex="0" role="button" data-on-key="Enter Space" data-on-keydown="ooPrevent(event);expandCitedSource(this)">
             <div class="cs-bar" style="width:${(it.citations/max*100).toFixed(1)}%"></div>
             <div class="cs-main"><span class="cs-label">${esc(label || "—")}</span>${sub}</div>
             <span class="cs-count">${it.citations}</span></div>
@@ -1399,7 +1399,9 @@
           const srcShown = srcNames.length > 160 ? srcNames.slice(0, 160) + "…" : srcNames;
           // Title is clickable -> the exact converging article set (function exists).
           const head = `<div class="cs-main"><span class="cs-label" style="cursor:pointer;text-decoration:underline"
-              data-on-click="openAnalysisForIds(${esc(JSON.stringify(c.article_ids || []))}, ${esc(JSON.stringify(c.place || ""))})">${place}</span>
+              data-on-click="openAnalysisForIds(${esc(JSON.stringify(c.article_ids || []))}, ${esc(JSON.stringify(c.place || ""))})"
+              tabindex="0" role="button" data-on-key="Enter Space"
+              data-on-keydown="ooPrevent(event);openAnalysisForIds(${esc(JSON.stringify(c.article_ids || []))}, ${esc(JSON.stringify(c.place || ""))})">${place}</span>
             <div class="cs-url muted">${win}</div></div>`;
           const counts = `<span class="muted">${c.n_articles} ${esc(t("articles"))} · ${c.distinct_sources} ${esc(t("sources"))}</span>`;
           const srcLine = srcShown ? `<div class="muted" style="font-size:11px;margin-top:2px">${srcShown}</div>` : "";
