@@ -133,14 +133,33 @@ def note_for(reason: str | None, *, installer: bool = False) -> str:
     return AI_INSTALLER_STOPPED_NOTE if installer else AI_INSTALL_STOPPED_NOTE
 
 
-def _offline_for_installs() -> bool:
-    """True when an AI install may not send anything now: airplane mode is on and no AI-install window covers it."""
-    try:
-        from src.ingest.egress_window import PURPOSE_AI_INSTALL, egress_permitted
+def _offline_for_installs(since: tuple[bool, int] | None = None) -> bool:
+    """True when an AI install may not send anything now: airplane mode is on and no AI-install window covers it.
 
-        return not egress_permitted(PURPOSE_AI_INSTALL)
+    ``since`` (:func:`_window_mark`, taken when the install's watch was made): an install a window covered when it started is
+    stopped when the window is CLOSED (going offline, the Stop button, "close now"), never because the window reached its
+    deadline mid-download (final Opus read: that would look like a random failure, and the operator changed nothing)."""
+    try:
+        from src.ingest.egress_window import PURPOSE_AI_INSTALL, close_count, egress_permitted
+
+        if egress_permitted(PURPOSE_AI_INSTALL):
+            return False
+        # covered at its start and the window only timed out: let it finish
+        return not (since is not None and since[0] and close_count() == since[1])
     except Exception:  # noqa: BLE001 - an unreadable state stops the install rather than letting it run on
         return True
+
+
+def _window_mark() -> tuple[bool, int] | None:
+    """Whether an AI-install window covers an install starting now (airplane mode on, window open), with the close count."""
+    try:
+        from src.ingest import kill_switch_active
+        from src.ingest.egress_window import PURPOSE_AI_INSTALL, close_count, window_open
+
+        gen = close_count()
+        return (kill_switch_active() and window_open(PURPOSE_AI_INSTALL), gen)
+    except Exception:  # noqa: BLE001 - unknown: no mark, so the plain rule applies
+        return None
 
 
 def install_watch():
@@ -150,9 +169,11 @@ def install_watch():
     reach, so without this it went on downloading after the app said it was offline."""
     from src.safety.transport_watch import TransportWatch
 
+    mark = _window_mark()
+
     class _InstallWatch(TransportWatch):
         def stop_reason(self) -> str | None:
-            if _offline_for_installs():
+            if _offline_for_installs(mark):
                 with self._lock:
                     if self._reason is None:
                         self._reason = "offline"
@@ -183,9 +204,31 @@ def register_child(proc, *, group: bool = False, kind: str = "ollama-installer")
     """A spawned install child the switch must be able to stop (the Ollama script runs outside any job). ``group``: the child leads
     its own process group, and the stop signals the whole group. ``kind`` (row 1026): the step it belongs to, so a stop records
     the right one (a vLLM step's child is stopped through its job, which records its own)."""
+    global _AT_EXIT
     with _STOP_LOCK:
         _PROCS[proc] = (group, kind)
         _REAP_LOCKS.setdefault(proc, _threading.Lock())
+        if not _AT_EXIT:
+            import atexit
+
+            atexit.register(_stop_children_at_exit)
+            _AT_EXIT = True
+
+
+_AT_EXIT = False
+
+
+def _stop_children_at_exit() -> None:
+    """Row 1026 (final Opus read): a child that leads its own process group no longer gets the terminal's Ctrl-C or hang-up, so
+    the app ends every install child it still holds when it exits, rather than leaving a download running with no switch over
+    it. Never raises."""
+    with _STOP_LOCK:
+        procs = [(p, g) for p, (g, _k) in _PROCS.items()]
+    import contextlib
+
+    for proc, group in procs:
+        with contextlib.suppress(Exception):  # exiting: end what can be ended
+            _terminate(proc, group=group)
 
 
 def pulls_streaming() -> bool:

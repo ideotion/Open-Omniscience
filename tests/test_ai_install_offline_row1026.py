@@ -429,3 +429,40 @@ def test_closing_the_install_window_says_what_happened_to_running_steps():
     js = (Path(__file__).resolve().parents[1] / "src/static/app-core.js").read_text(encoding="utf-8")
     body = function_source(js, "closeEgressWindow")
     assert "st.ai_install_still_running" in body and "st.ai_installs_stopped" in body
+
+
+def test_a_covered_install_is_not_stopped_by_the_window_reaching_its_deadline(monkeypatch):
+    """Final Opus read: a window that only times out mid-download changed nothing the operator did, so the install it covered
+    when it started goes on; a window closed on purpose still stops it."""
+    from src.ingest import activate_kill_switch, egress_window
+
+    activate_kill_switch()
+    egress_window.open_window(egress_window.PURPOSE_AI_INSTALL, ttl_s=60)
+    w = it.install_watch()
+    assert w.stop_reason() is None
+    clock = [egress_window._now()]
+    monkeypatch.setattr(egress_window, "_now", lambda: clock[0])
+    clock[0] += 120  # past the deadline: the window is gone
+    assert not egress_window.window_open(egress_window.PURPOSE_AI_INSTALL)
+    assert w.stop_reason() is None
+    assert it.install_watch().stop_reason() == "offline"  # a NEW install is refused as before
+    egress_window.close_window()  # the operator's close
+    assert w.stop_reason() == "offline"
+
+
+def test_the_app_ends_the_install_children_it_still_holds_when_it_exits():
+    """A child leading its own group no longer gets the terminal's Ctrl-C: the exit handler ends it and what it started."""
+    import subprocess
+
+    kw = {"creationflags": getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)} if os.name == "nt" else {"start_new_session": True}
+    proc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], **kw)
+    try:
+        it.register_child(proc, group=True, kind="vllm-install")
+        assert it._AT_EXIT
+        it._stop_children_at_exit()
+        assert _wait(lambda: proc.poll() is not None)
+    finally:
+        it.unregister_child(proc)
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()

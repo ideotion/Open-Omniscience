@@ -172,6 +172,9 @@ class EgressWindowError(ValueError):
     """An unknown purpose, or a ttl that is not a number."""
 
 
+_CLOSES = 0  # row 1026: explicit closes so far (close_count)
+
+
 def _now() -> float:
     # Monotonic: a wall-clock jump (NTP, suspend/resume) must never extend a
     # window past its deadline.
@@ -300,15 +303,25 @@ def close_window(*, purpose: str | None = None) -> bool:
     ``purpose=None`` closes whatever is open (the operator's "close now", going
     offline, shutdown). Naming a purpose closes only that one.
     """
-    global _WINDOW
+    global _WINDOW, _CLOSES
     with _LOCK:
         win = _WINDOW
+        if purpose is None:
+            _CLOSES += 1  # row 1026: an explicit close (going offline, "close now", shutdown), never a deadline running out
         if win is None:
             return False
         if purpose is not None and win.purpose != purpose:
             return False
+        _CLOSES += purpose is not None
         _WINDOW = None
         return True
+
+
+def close_count() -> int:
+    """Row 1026: how many times the window was closed on purpose (:func:`close_window`). A window that only reached its deadline
+    does not count, so an install the window covered when it started is stopped by an operator's close, never by the clock."""
+    with _LOCK:
+        return _CLOSES
 
 
 def collector_running() -> bool | None:
