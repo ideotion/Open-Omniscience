@@ -15,6 +15,7 @@ from src.database import at_rest_state, segment_open, segment_write
 from src.database import segments as sg
 from src.database.connect import have_driver
 from tests._app_engine import app_sqlite_engine
+from tests.os_scope import scope_os
 
 _PW = "row-1087-abandoned-sweep-test-passphrase"
 sqlcipher_only = pytest.mark.skipif(not have_driver(), reason="sqlcipher3 not installed")
@@ -241,7 +242,7 @@ def test_a_refused_unlink_keeps_the_record_and_logs(data, shared, monkeypatch, c
             raise PermissionError(13, "held by another program")
         return real_unlink(p, *a, **k)
 
-    monkeypatch.setattr(segment_open.os, "unlink", refuse)
+    scope_os(monkeypatch, segment_open, unlink=refuse)
     with caplog.at_level("WARNING"):
         assert segment_open.sweep_abandoned_loads(_factory(data)) == 0
     assert path.exists() and not forgotten
@@ -285,8 +286,8 @@ def test_side_files_are_overwritten_before_the_file_goes(data, shared, monkeypat
     real_ow, real_unlink = segment_open._overwrite_whole, os.unlink
     monkeypatch.setattr(segment_open, "_overwrite_whole",
                         lambda n, d, f, i: order.append("ow " + n) or real_ow(n, d, f, i))
-    monkeypatch.setattr(segment_open.os, "unlink", lambda p, *a, **k: order.append("rm " + Path(str(p)).name)
-                        or real_unlink(p, *a, **k))
+    scope_os(monkeypatch, segment_open,
+             unlink=lambda p, *a, **k: order.append("rm " + Path(str(p)).name) or real_unlink(p, *a, **k))
     assert segment_open.sweep_abandoned_loads(_factory(data)) == 1
     assert order.index("ow " + journal.name) < order.index("rm " + path.name)
 
