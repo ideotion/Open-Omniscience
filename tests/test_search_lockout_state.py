@@ -140,6 +140,8 @@ def _harness() -> str:
         function_source(src, name)
         for name in ("_searchRetryAfterSeconds", "_isRateLimited", "_articleFailureMessage")
     )
+    # Row 1045: the clock time is written by the shell's fmtClock (app-shell.js, the app language).
+    fns += "\n" + function_source((_ROOT / "src" / "static" / "app-shell.js").read_text(encoding="utf-8"), "fmtClock")
     # The real code reads `window.OOI18N` (true in a browser, where `window` always
     # exists) -- plain node has no such global, so stub it exactly as absent: falls
     # through to the identity translator, same as a page where i18n hasn't loaded.

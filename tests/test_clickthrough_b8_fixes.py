@@ -69,7 +69,7 @@ def test_every_count_label_and_split_hover_is_keyed_in_all_twelve_locales():
     wanted = _string_values(object_literal(home, "HOME_STAT_LABELS")) + _string_values(
         object_literal(home, "HOME_SOURCE_SPLIT_HOVER")
     )
-    assert len(wanted) == 12, f"expected 9 labels + 3 hovers, parsed {len(wanted)}"
+    assert len(wanted) == 14, f"expected 11 labels + 3 hovers, parsed {len(wanted)}"
     for loc, data in _locales().items():
         for key in wanted:
             assert data.get(key), f"{loc}.json has no value for {key[:60]!r}"
