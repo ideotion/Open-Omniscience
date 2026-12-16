@@ -97,7 +97,7 @@ pytest -q                            # full suite should be green
 open-omniscience                     # serves http://127.0.0.1:8000
 ```
 
-En el primer inicio la aplicación **carga automáticamente un catálogo mundial (~3400 dominios
+En el primer inicio la aplicación **carga automáticamente un catálogo mundial (unas 6600 fuentes en unos 6400 dominios
 únicos de noticias, mercados, el conjunto del espectro político y portales oficiales de derecho
 y propiedad intelectual)** para que tenga algo que ingerir de inmediato, inicializa la base de
 datos SQLite y el índice FTS y (si está activado) pone en marcha el planificador en segundo plano.
@@ -2184,9 +2184,7 @@ La aplicación es un servidor FastAPI en `127.0.0.1:8000`; la interfaz web es un
 `index.html` sin dependencias servido en `/`. El esquema legible por máquina está en **`/openapi.json`**. Las páginas interactivas de Swagger (`/docs`) y ReDoc
 (`/redoc`) están **desactivadas de forma predeterminada**: hacen que el navegador descargue scripts, estilos y una fuente de hosts
 de terceros, así que un desarrollador que las quiera inicia la aplicación con `OO_API_DOCS=1`. Métricas de Prometheus en `/metrics`. **No hay autenticación**, por diseño
-(solo bucle local, un único usuario). Todos los puntos de acceso tienen **límite de solicitudes** (aproximadamente: lecturas
-100/h, escrituras/exportaciones 50/h, borrados 20/h, importaciones masivas 10/h; `429` con
-`Retry-After` cuando se supera).
+(solo bucle local, un único usuario). Unas setenta de las rutas tienen **límite de solicitudes**, elegido según lo costosa que sea cada una (por ejemplo 100/h para una lectura pesada, 50/h para una escritura o una exportación, 20/h para un borrado, 10/h para una importación masiva); las demás no tienen ninguno. Una llamada desde la propia interfaz de este equipo (bucle local) recibe diez veces cada límite. Pasado un límite, la respuesta es `429` con `Retry-After`.
 
 Un inventario resumido (consulte `/openapi.json`, o `/docs` con `OO_API_DOCS=1`, para el esquema autorizado y siempre actualizado, y
 `docs/ARCHITECTURE.md` para la descripción en prosa):
@@ -2207,13 +2205,7 @@ CSV en `/api/catalog/sources`, `/export.csv`, `/template.csv`, `POST /import`.
 `PUT /api/scheduler/config`; `POST /api/scheduler/start|stop|run-now`.
 
 **Base de datos y copia de seguridad** — `GET /api/database/stats|coverage|countries`;
-`GET /api/database/backup` (instantánea `.db` en bruto; con un nombre que usted haya incluido en `OO_ALLOWED_HOSTS`, una solicitud que no indique de qué página procede debe añadir la cabecera `X-OO-Download: 1`, como hace `curl -H "X-OO-Download: 1" …`; escribir la dirección en un navegador, o abrir un marcador, con un nombre de ese tipo en HTTP simple no envía nada de lo que un navegador añadiría en bucle local o HTTPS, así que ahí se rechaza). Las copias de seguridad las **crean** los motores
-de transmisión: volúmenes cifrados + paridad en `POST /api/backup/v2/volumes/start` (+ `/restore`,
-`/cancel`, `GET /volumes/status`) y la copia de carpeta para grandes volúmenes de datos en
-`POST /api/backup/folder/start` (+ `/plan`, `/restore`, `/{action}`, `GET /folder/status`).
-La restauración de un archivo antiguo de un solo fichero es la **fusión aditiva**:
-`POST /api/backup/v2/restore/preview`, `POST /api/backup/v2/restore/commit`,
-`GET /api/backup/v2/batches`. *(Se eliminaron los destructivos `POST /api/database/restore` y
+`GET /api/database/backup` (instantánea `.db` en bruto; con un nombre que usted haya incluido en `OO_ALLOWED_HOSTS`, una solicitud que no indique de qué página procede debe añadir la cabecera `X-OO-Download: 1`, como hace `curl -H "X-OO-Download: 1" …`; escribir la dirección en un navegador, o abrir un marcador, con un nombre de ese tipo en HTTP simple no envía nada de lo que un navegador añadiría en bucle local o HTTPS, así que ahí se rechaza). Las copias de seguridad las **crea** la tarea única del diálogo Exportar, en `POST /api/backup/export/start` (+ `/pause`, `/resume`, `/cancel`, `GET /export/status`), que escribe los volúmenes cifrados + paridad y la copia de carpeta para grandes volúmenes de datos. Toda restauración, de un conjunto de volúmenes o de un archivo antiguo de un solo fichero, pasa por la **cola de importación** y es la **fusión aditiva**: `POST /api/backup/import-queue/start` (+ `/stop`, `/clear`, `GET /import-queue/status`); `GET /api/backup/v2/batches` enumera lo que añadieron las importaciones anteriores. (`POST /api/backup/v2/volumes/start` y `/folder/start` siguen respondiendo a un script que las llame; `/restore` y `/cancel` de los volúmenes no tienen botón.) *(Se eliminaron los destructivos `POST /api/database/restore` y
 `/api/safety/restore/encrypted`.)*
 
 **Sistema y red** — `GET /api/system/vitals|network|interfaces`;

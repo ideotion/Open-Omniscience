@@ -159,14 +159,14 @@ alembic upgrade head
 
 ## C. On Windows 11 (PowerShell)
 
-**Honest support status — read this first.** Every CI run proves three things on
-`windows-latest`: the dependency install, the **boot check** (the whole app imports),
-and **SQLCipher at-rest encryption** — that last one on a *blocking* lane, so the
-encryption is not a guess. Nothing beyond that is proven. The Windows **pytest lane
-hangs** (recent completed runs sat in `pytest` for 3h21m and ~6h, against 18 minutes
-on macOS), and **nobody has clicked through the UI on Windows**. So: expect install
-and launch to work, treat everything past boot as unverified, and please report what
-breaks. Linux remains the release gate.
+**Honest support status — read this first.** On a pull request, the only Windows job is a
+**driver check**: it installs the SQLCipher driver (`sqlcipher3`) on `windows-latest` and opens an
+encrypted database with it, with no app install and no boot. The app install, the boot check and
+the test suite run on Windows only in the **nightly** Windows lane (six shards of roughly 45
+minutes) and when a maintainer dispatches CI with Windows switched on; since docket row 776 a
+failing test there fails the run instead of reading green. **Nobody has clicked through the UI on
+Windows.** So: expect install and launch to work, treat everything past boot as less tested than
+Linux, and please report what breaks. Linux remains the release gate.
 
 ### 1. Install
 
