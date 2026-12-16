@@ -122,7 +122,36 @@
     const _AN_TABS_KEY = "oo.an.tabs.v1";
     const _AN_TAB_CAP = 10;    // soft cap (a multi-document workspace, not unbounded)
 
-    function _anSaveTabs() {
+    // Row 1027 (R1021): the tabs hold the reader's queries, filters and article ids, so they are kept in this browser's
+    // storage only while search history is on. Off, they live in this page's memory and the stored copy is removed; not
+    // known yet (the server not asked), nothing is written and nothing removed, until _advHistLoad says which.
+    function _anForgetStoredTabs() {
+      try { localStorage.removeItem(_AN_TABS_KEY); } catch (_e) { /* storage may be unavailable */ }
+    }
+    function _anTabsFollowHistory() {
+      if (!_advHist) return;                       // not known: leave the browser's storage as it is
+      if (_advHist.enabled) _anSaveTabs(false); else _anForgetStoredTabs();
+    }
+    // Another window of the app removed the stored tabs (history turned off there, or a panic wipe): this window's idea of
+    // the setting may be stale, so it stops writing and asks the server again before it stores anything.
+    try {
+      window.addEventListener("storage", (e) => {
+        if (e.key !== null && (e.key !== _AN_TABS_KEY || e.newValue !== null)) return;
+        // forget only: this window does not store its tabs again until its reader changes one (a history clear or a panic
+        // wipe made elsewhere is not undone by this window's copy)
+        _anStoreSuppressed = true;
+        _advHist = null;
+        _advHistLoad();
+      });
+    } catch (_e) { /* no window: nothing to follow */ }
+    let _anStoreSuppressed = false;
+    function _anSaveTabs(byReader) {
+      if (byReader !== false) _anStoreSuppressed = false;   // a tab the reader opened, closed or changed
+      if (!_advHist || !_advHist.enabled) {        // off, or not known yet: memory only
+        if (_advHist) _anForgetStoredTabs();
+        return;
+      }
+      if (_anStoreSuppressed) return;              // another window removed the stored copy: not written back on its own
       try {
         // Persist only the lightweight SEEDS (never the rendered data).
         const slim = _anTabs.map(tb => ({
@@ -4569,6 +4598,7 @@
       try { _advHist = await api("/api/search/history"); }
       catch (_e) { _advHist = null; }
       _advHistRender();
+      _anTabsFollowHistory();   // row 1027: on keeps the open tabs stored, off removes the stored copy
       return _advHist;
     }
     function _advHistRender() {
@@ -4611,8 +4641,11 @@
     }
     async function _advHistClear() {
       const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
-      if (!confirm(t("Delete every entry of your search history?"))) return;
+      if (!confirm(t("Delete every entry of your search history, and close the open search tabs?"))) return;
       try { await api("/api/search/history", {method: "DELETE"}); } catch (_e) { /* reported by the reload */ }
+      // Row 1027 (R1021): the stored tabs are search history too. They go with it: closed here and removed from this
+      // browser's storage, so the next save cannot write them back.
+      _anTabs = []; _anActiveId = null; _anRenderStrip(); _anShowEmpty(); _anForgetStoredTabs();
       await _advHistLoad();
     }
     // Q614's note: the choice offered at first launch (unlock.html, after the legal

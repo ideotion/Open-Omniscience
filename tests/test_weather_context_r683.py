@@ -269,7 +269,10 @@ def test_a_panic_wipe_clears_the_place_this_browser_kept():
     from tests.js_source_helper import function_body
 
     body = function_body((_ROOT / "src" / "static" / "app-backup.js").read_text(encoding="utf-8"), "panicWipe")
-    assert body.index('"/api/safety/panic"') < body.index('localStorage.removeItem("oo.climate.place")')
+    # row 1027 (R1021): the place is one of the entries the wipe removes, before the server's wipe so a failure still removes it
+    backup = (_ROOT / "src" / "static" / "app-backup.js").read_text(encoding="utf-8")
+    assert '"oo.climate.place"' in function_body(backup, "_wipePageStorage")
+    assert body.index("_wipePageStorage()") < body.index('"/api/safety/panic"')
     climate = (_ROOT / "src" / "static" / "app-climate.js").read_text(encoding="utf-8")
     assert 'const _PLACE_KEY = "oo.climate.place";' in climate
 

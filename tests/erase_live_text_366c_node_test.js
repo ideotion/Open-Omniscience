@@ -79,7 +79,7 @@ function harness(byId) {
   const window = { OOI18N, console: { warn() {} } };
   const document = { createElement: (tag) => new El(tag.toUpperCase()), getElementById: (id) => byId[id] || null };
   const names = ["_ooLiveWatch", "_ooLiveMark", "_ooLiveForeign", "_ooLiveDrop", "_ooLiveDraw", "_ooLiveTake", "ooLive", "ooLiveHtml",
-    "ooLiveRepaint", "_uninstallSel", "_panicScrubHtml", "panicWipe", "secureErase", "uninstallApp", "encryptCorpus"];
+    "ooLiveRepaint", "_uninstallSel", "_panicScrubHtml", "_wipePageStorage", "panicWipe", "secureErase", "uninstallApp", "encryptCorpus"];
   const src = ["const _ooLiveNodes = new Set();", "let _ooLiveObs = null;", "let _panicPaint = null;", "let _panicScrubs = [];",
     "const _atRestDoc = {};", ...names.map((n) => extractFrom(APP, n)),
     "return { ooLiveRepaint, panicWipe, secureErase, uninstallApp, encryptCorpus };"].join("\n");
