@@ -2194,8 +2194,14 @@
         toast("Scheduler started."); } catch (e) { toast(_startRefusalMsg("Start failed: {error}", e, t9), "err"); }
     }
     async function schedulerStop() {
-      try { renderSchedStatus(await api("/api/scheduler/stop", {method: "POST"}));
-        toast("Scheduler stopped."); } catch (e) { toast(_failMsg("Stop failed: {error}", e), "err"); }
+      const t9 = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
+      try {
+        const st = await api("/api/scheduler/stop", {method: "POST"});
+        renderSchedStatus(st);
+        // Row 1026: the Stop goes offline; an AI install it asked to stop that is still going is said, never hidden
+        if (st && st.ai_install_still_running) toast(t9("Offline for this app, but the AI install it started has not stopped yet: it may still be downloading. Check the task manager."), "err");
+        else toast("Scheduler stopped.");
+      } catch (e) { toast(_failMsg("Stop failed: {error}", e), "err"); }
     }
     async function schedulerRunNow() {
       const t9 = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);

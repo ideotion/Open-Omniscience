@@ -3055,10 +3055,11 @@ def _stop_probe(ctx) -> Callable[[], bool]:
 
     R765/R769: it also stops when the transport changes under the install (protected mode switched on, or the settings no longer
     readable), through the one shared watch: the job is cancelled, so its worker returns at its next check, and the reason is
-    recorded for its status."""
-    from src.safety.transport_watch import TransportWatch
+    recorded for its status. Row 1026 (R1023): and when the app goes offline (airplane mode or the Stop button with no AI-install
+    window open, or that window closed): the same stop, recorded as ``"offline"``."""
+    from src.llm.install_transport import install_watch
 
-    watch = TransportWatch()
+    watch = install_watch()
 
     def probe() -> bool:
         if getattr(ctx, "stopping", False):
@@ -4422,10 +4423,16 @@ def run_install_job(
         shutil.rmtree(tmp, ignore_errors=True)
 
 
-def _terminate_child(proc: subprocess.Popen, *, timeout: float = 10.0) -> None:
+def _terminate_child(proc: subprocess.Popen, *, timeout: float = 10.0, group: bool = False) -> None:
     """SIGTERM, then SIGKILL after ``timeout`` -- the same shape ``stop()`` already
     uses for the served process. Never raises: a child that died on its own between
-    the poll and the signal is a success, not an error."""
+    the poll and the signal is a success, not an error. ``group`` (row 1026): the
+    child leads its own group or tree, and the whole of it is ended."""
+    if group:
+        from src.llm.install_transport import _terminate
+
+        _terminate(proc, group=True)
+        return
     try:
         if proc.poll() is not None:
             return
@@ -4477,6 +4484,11 @@ def _default_runner(
         # (the uv step falls back to pip on a stop, and pip must not then be started over a connection the operator turned away from).
         yield _HEARTBEAT
         return
+    # Row 1026 (R1023): the child leads its own process group (POSIX) or process tree (Windows), so a stop ends what it started
+    # as well (uv and pip can run helpers that download), and it is registered so going offline reaches it directly.
+    group_kw: dict = (
+        {"creationflags": getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)} if os.name == "nt" else {"start_new_session": True}
+    )
     proc = subprocess.Popen(  # noqa: S603 - fixed argv, no shell
         argv,
         stdout=subprocess.PIPE,
@@ -4484,8 +4496,12 @@ def _default_runner(
         text=True,
         bufsize=1,
         env=env,
+        **group_kw,
     )
     assert proc.stdout is not None
+    from src.llm.install_transport import register_child, unregister_child
+
+    register_child(proc, group=True, kind="vllm-child")
     q: _queue.Queue = _queue.Queue()
     eof = object()
 
@@ -4523,11 +4539,14 @@ def _default_runner(
         raise
     finally:
         if cancelled:
-            _terminate_child(proc)
+            _terminate_child(proc, group=True)
         try:
             proc.stdout.close()
         except Exception:  # noqa: BLE001, S110 - teardown only
             pass
-        code = proc.wait()
+        from src.llm.install_transport import wait_child
+
+        code = wait_child(proc)  # reaped under its lock: a stop signalling its group finishes first
+        unregister_child(proc)
     if not cancelled:
         yield f"__exit__ {code}"

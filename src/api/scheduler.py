@@ -547,7 +547,13 @@ def scheduler_stop() -> dict:
     activate_kill_switch()
     """Stop the background ingestion loop."""
     stopped = get_scheduler().stop()
-    return {"stopped": stopped, **_status_payload()}
+    out = {"stopped": stopped, **_status_payload()}
+    # Row 1026 (R1023): the Stop button goes offline, so its answer waits for the AI install it stopped, as the airplane toggle does
+    from src.llm.install_transport import offline_answer_wait
+
+    if offline_answer_wait():
+        out["ai_install_still_running"] = True
+    return out
 
 
 @router.post("/run-now")

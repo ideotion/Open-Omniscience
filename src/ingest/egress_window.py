@@ -431,6 +431,15 @@ def _default_is_busy() -> bool:
             return True
     except Exception:  # noqa: BLE001 - same: unknown -> not busy -> the window closes sooner
         pass
+    try:
+        # Row 1026: a pull through the direct route (not the queue) is install work too; closing the window under it now
+        # stops it, so it must keep the window open.
+        from src.llm.install_transport import pulls_streaming
+
+        if pulls_streaming():
+            return True
+    except Exception:  # noqa: BLE001 - same as above
+        pass
     return False
 
 

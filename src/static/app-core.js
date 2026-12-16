@@ -1569,7 +1569,8 @@
           // The instant paint above already read the Wikipedia toggle, before this POST
           // stopped the stream; read it again now that the server says it did.
           if (typeof _wikiLaneRefreshSoon === "function") _wikiLaneRefreshSoon();
-          if (!r.online) toast(t("Offline — every new network request is refused. One in-flight request may finish."), "err");
+          if (!r.online && r.ai_install_still_running) toast(t("Offline for this app, but the AI install it started has not stopped yet: it may still be downloading. Check the task manager."), "err");
+          else if (!r.online) toast(t("Offline — every new network request is refused. One in-flight request may finish."), "err");
         } catch (e) {
           _paintNetwork(true);      // the backend refused -> we are NOT offline; revert honestly
           toast(e.message, "err");
@@ -2274,13 +2275,16 @@
         const st = await api("/api/system/egress-window",
           {method: "POST", body: JSON.stringify({open: false})});
         _paintEgressWindow(st);
-        // NOT "the install can no longer reach the network": a download already
-        // in flight runs in a child process (pip / Hugging Face / Ollama's
-        // daemon) that this app cannot stop, exactly as the consent dialog said
-        // when it was opened. Closing revokes the GATES -- the next step is
-        // refused -- and claiming more than that here would contradict the
-        // dialog three clicks earlier.
-        toast(t("Closed. New install steps are refused again; a download already running finishes on its own."), "ok");
+        // Row 1026: closing while airplane mode is on stops the install steps that were running (the server ends their
+        // child processes and waits for them); one still going after that wait is said plainly. Online, a running
+        // download goes on, as the app itself is online.
+        if (st && st.ai_install_still_running) {
+          toast(t("Offline for this app, but the AI install it started has not stopped yet: it may still be downloading. Check the task manager."), "err");
+        } else if (st && st.ai_installs_stopped) {
+          toast(t("Closed. New install steps are refused again, and the install steps that were running were stopped."), "ok");
+        } else {
+          toast(t("Closed. New install steps are refused again; a download already running finishes on its own."), "ok");
+        }
       } catch (e) { toast(e.message, "err"); }
     }
 

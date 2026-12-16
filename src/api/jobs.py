@@ -1510,12 +1510,19 @@ def cancel_job(job_id: str) -> dict:
         # collection takes the app offline; the airplane toggle will show it).
         activate_kill_switch()
         stopped = get_scheduler().stop()
-        return {
+        # Row 1026 (R1023): the answer that says offline waits for the AI install it stopped, and says so when one is still going
+        from src.llm.install_transport import AI_INSTALL_STILL_RUNNING, offline_answer_wait
+
+        still = offline_answer_wait()
+        out = {
             "cancelled": job_id,
             "stopped": stopped,
             "online": not kill_switch_active(),
-            "detail": "collection stopped; the network kill switch is now engaged",
+            "detail": AI_INSTALL_STILL_RUNNING if still else "collection stopped; the network kill switch is now engaged",
         }
+        if still:
+            out["ai_install_still_running"] = True
+        return out
     # Generic background jobs (governments / enrich-source-types / keyword-tags-backfill).
     # The id IS the kind. Only a cooperatively-cancellable worker actually stops early; the
     # opaque ones report honestly that they will finish the current bounded pass first.

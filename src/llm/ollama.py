@@ -890,16 +890,17 @@ class OllamaClient:
         self._check_kill_switch(clearnet=True)
         # R763: the Ollama daemon downloads the weights itself, outside the proxy protected mode routes this app through
         from src.llm.install_transport import (
+            install_watch,
             note_for,
             pull_ended,
             pull_started,
             refuse_if_protected,
         )
-        from src.safety.transport_watch import TransportWatch
 
         pull_started()  # R765: counted before anything else, so a stop from here on names this pull
         try:
-            watch = TransportWatch()  # taken BEFORE the check, so a switch between the two still stops the pull (R765, R769)
+            # taken BEFORE the check, so a switch between the two still stops the pull (R765, R769); going offline too (row 1026)
+            watch = install_watch()
             refuse_if_protected(LLMUnavailable)
             yield from self._pull_stream(model, watch, note_for)
         finally:

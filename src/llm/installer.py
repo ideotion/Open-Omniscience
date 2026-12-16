@@ -417,14 +417,15 @@ def run_installer(path: str) -> Iterator[str]:
     _check_online()
     # R763: the script downloads the binary itself, outside the proxy protected mode routes this app through
     from src.llm.install_transport import (
+        install_watch,
         note_for,
         refuse_if_protected,
         register_child,
         unregister_child,
     )
-    from src.safety.transport_watch import TransportWatch
 
-    watch = TransportWatch()  # R765/R769: taken before the check, so a switch between the two still stops the script
+    # R765/R769: taken before the check, so a switch between the two still stops the script; row 1026: going offline stops it too
+    watch = install_watch()
     refuse_if_protected(InstallerUnavailable)
     if _is_root():
         cmd = ["sh", str(p)]
@@ -469,24 +470,37 @@ def run_installer(path: str) -> Iterator[str]:
         # wait, SIGKILL). Under sudo the signal may not reach the root-owned curl at all, so this loop also watches for the stop
         # between reads (at most _READ_POLL_S apart, whatever the script prints) and then closes the pipe: curl writes its
         # progress meter into that pipe, and its next write fails and ends it.
-        register_child(proc, group=root)
+        register_child(proc, group=root, kind="ollama-installer")
         stopped = False
+        if watch.stop_reason() is not None:
+            # Row 1026: the switch landed between the check above and the spawn, before this child was registered for the
+            # stop to find; it is ended now rather than at the first read.
+            from src.llm.install_transport import _terminate
+
+            _terminate(proc, group=root)
         ended_first: int | None = None  # the script's exit code when it had already exited as the stop was seen
         try:
             for line in _lines(proc.stdout.fileno(), lambda: watch.stop_reason() is not None):
                 if line is None:
                     stopped = True
-                    ended_first = proc.poll()
+                    from src.llm.install_transport import peek_exit
+
+                    ended_first = peek_exit(proc)  # never reaps: a stop signalling the group keeps its group id
                     break
                 yield line
         finally:
-            unregister_child(proc)
             proc.stdout.close()
-            if stopped and ended_first is None:
+            if stopped and (ended_first is None or (root and ended_first < 0)):
+                # Row 1026 (Opus read): a script killed by a signal may leave its group running (curl under it): the group
+                # is ended too. One that exited on its own keeps what it started (the Ollama server it may have launched).
                 from src.llm.install_transport import _terminate
 
                 _terminate(proc, group=root)
-            code = proc.wait()
+            from src.llm.install_transport import wait_child
+
+            code = wait_child(proc)
+            # Row 1026: unregistered only once it has ended, so the offline answer that waits for it cannot come first.
+            unregister_child(proc)
         # A script that exited 0 finished before the switch reached it, and is reported as the finished install it is; one that
         # had already failed on its own (an exit code, not a signal) reports its own failure.
         own_end = ended_first is not None and ended_first >= 0
@@ -495,7 +509,7 @@ def run_installer(path: str) -> Iterator[str]:
             # What it unpacked may be cut short, so the binary is not reported as installed until a run finishes (R765).
             from src.llm.install_transport import mark_ollama_install_interrupted
 
-            mark_ollama_install_interrupted()
+            mark_ollama_install_interrupted(reason)
             raise InstallerUnavailable(note_for(reason, installer=True))
         if code == 0:
             from src.llm.install_transport import clear_ollama_install_interrupted
