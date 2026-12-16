@@ -2362,8 +2362,17 @@ def sweep_abandoned_loads(shared_con_factory: Any = None, *, key: str | None = N
     are overwritten with zeros and synced before they are unlinked; the at-rest record's entry for the name is dropped.
     ``rows`` is a registry already read (the unlock passes the one it just read). Makes nothing; returns how many files were
     removed."""
-    if _FILES_LOCK.locked():
+    if _FILES_LOCK.locked() or not _REWRITE_SWEEP_LOCK.acquire(blocking=False):
         return 0
+    try:
+        if _FILES_LOCK.locked():  # an exclusive_files that won the race between the two checks
+            return 0
+        return _sweep_abandoned_locked(shared_con_factory, key, rows)
+    finally:
+        _REWRITE_SWEEP_LOCK.release()
+
+
+def _sweep_abandoned_locked(shared_con_factory: Any, key: str | None, rows: Any) -> int:
     segs = rows
     if segs is None:
         try:
@@ -2387,6 +2396,8 @@ def sweep_abandoned_loads(shared_con_factory: Any = None, *, key: str | None = N
         return 0
     if not stat.S_ISDIR(fst.st_mode):
         return 0
+    from src.database.at_rest_state import forget_segment
+
     removed = 0
     for name in names:
         if not SEGMENT_NAME_RE.match(name):
@@ -2398,23 +2409,32 @@ def sweep_abandoned_loads(shared_con_factory: Any = None, *, key: str | None = N
         try:
             ident = _plain_at(name, dfd, folder)
             if ident is None:
-                continue  # nothing there, or not a regular single-named file: never touched
-            if not _half_built(folder / name, key):
+                if not os.path.lexists(folder / name):
+                    forget_segment(folder / name)  # already gone: its at-rest entry goes too
+                continue  # otherwise not a regular single-named file: never touched
+            if not _half_built(name, dfd, folder, key):
                 _LOG.warning("an abandoned segment file records an identity or cannot be read; it is left in place")
                 continue
+            if _plain_at(name, dfd, folder) != ident:
+                continue  # the name changed files while it was read: judged again at the next start
             if not _overwrite_whole(name, dfd, folder, ident):
+                _LOG.warning("an abandoned segment file could not be overwritten; it is left in place")
                 continue
-            with contextlib.suppress(OSError):
+            try:
                 os.unlink(name, dir_fd=dfd) if dfd is not None else os.unlink(folder / name)
+            except OSError as exc:
+                log_failure(_LOG, "an abandoned segment file was overwritten but could not be removed; the next start "
+                            "tries again", exc)
+                continue  # its sidecars stay with it until the file itself goes
             for suffix in _SIDECARS:
                 side = name + suffix
                 if _plain_at(side, dfd, folder) is not None and _overwrite_whole(side, dfd, folder, None):
-                    with contextlib.suppress(OSError):
+                    try:
                         os.unlink(side, dir_fd=dfd) if dfd is not None else os.unlink(folder / side)
+                    except OSError as exc:
+                        log_failure(_LOG, "a side file of an abandoned segment could not be removed", exc)
             if not os.path.lexists(folder / name):
                 removed += 1
-                from src.database.at_rest_state import forget_segment
-
                 forget_segment(folder / name)
         finally:
             if dfd is not None:
@@ -2422,25 +2442,56 @@ def sweep_abandoned_loads(shared_con_factory: Any = None, *, key: str | None = N
     return removed
 
 
-def _half_built(path: Path, key: str | None) -> bool:
-    """True only when the file at ``path`` is positively a load that never finished: a journal beside it, or a keyed
-    read-only open that reads no identity from it. False when the file cannot be opened or read (never a guess)."""
-    if os.path.lexists(str(path) + "-journal"):
+_HEADER_BYTES = 100
+
+
+def _read_head(name: str, dfd: int | None, folder: Path) -> bytes | None:
+    """The first bytes of the regular file at ``name`` (opened without following a link), or None when it cannot be read."""
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
+    try:
+        fd = os.open(name, flags, dir_fd=dfd) if dfd is not None else os.open(folder / name, flags)
+    except OSError:
+        return None
+    try:
+        return os.read(fd, _HEADER_BYTES)
+    except OSError:
+        return None
+    finally:
+        os.close(fd)
+
+
+def _half_built(name: str, dfd: int | None, folder: Path, key: str | None) -> bool:
+    """True only when the file is positively a load that never finished: a non-empty journal beside it; a header of zeros
+    only (an earlier sweep overwrote it and could not remove it); or a keyed read-only open that reads its schema and finds
+    no ``segment_meta`` table, or one that holds no row. False on any failure to open or read, and on any other row count
+    (a damaged complete segment is kept, never removed on a guess)."""
+    if _plain_at(name + "-journal", dfd, folder) is not None:
+        jhead = _read_head(name + "-journal", dfd, folder)
+        if jhead is None:
+            return False  # a journal the app cannot read: kept
+        if jhead.strip(b"\x00"):
+            return True  # a hot journal: the load's transaction never committed
+    head = _read_head(name, dfd, folder)
+    if head is None:
+        return False
+    if len(head) == _HEADER_BYTES and not head.strip(b"\x00"):
         return True
     from src.database.connect import connect
 
     try:
-        con = connect(path, key=key, read_only=True, check_same_thread=False, cipher_page_size=SEGMENT_PAGE_SIZE)
+        con = connect(folder / name, key=key, read_only=True, check_same_thread=False,
+                      cipher_page_size=SEGMENT_PAGE_SIZE)
     except Exception:  # noqa: BLE001 - a file the key does not open, damaged or held: kept, never removed on a guess
         return False
     try:
         try:
-            con.execute("SELECT count(*) FROM sqlite_master").fetchone()
+            has = con.execute("SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'segment_meta'"
+                              ).fetchone()[0]
+            if not has:
+                return True
+            return int(con.execute("SELECT count(*) FROM segment_meta").fetchone()[0]) == 0
         except Exception:  # noqa: BLE001 - unreadable: kept
             return False
-        from src.database.segments import segment_identity
-
-        return segment_identity(con) is None
     finally:
         con.close()
 

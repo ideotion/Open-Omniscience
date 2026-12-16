@@ -100,7 +100,8 @@ def test_a_half_built_file_under_an_abandoned_row_is_overwritten_and_removed(dat
 @posix_only
 def test_a_journal_beside_the_file_marks_it_half_built(data, shared):
     _load, path = _crashed_load(shared, None)
-    Path(str(path) + "-journal").write_bytes(b"\0" * 512)
+    Path(str(path) + "-journal").write_bytes(b"\xd9\xd5\x05\xf9\x20\xa1\x63\xd7" + b"\0" * 504)  # a hot journal's magic
+    path.write_bytes(os.urandom(8192))  # the journal alone decides: the file itself is not read
     assert segment_open.sweep_abandoned_loads(_factory(data)) == 1
     assert not path.exists() and not Path(str(path) + "-journal").exists()
 
@@ -148,3 +149,121 @@ def test_the_unlock_path_runs_the_sweep():
 
     src = inspect.getsource(segment_open.start_background_open)
     assert "sweep_abandoned_loads(" in src
+
+
+@posix_only
+def test_an_empty_journal_proves_nothing(data, shared):
+    _load, path = _crashed_load(shared, None)
+    path.write_bytes(os.urandom(8192))
+    Path(str(path) + "-journal").write_bytes(b"\0" * 512)
+    assert segment_open.sweep_abandoned_loads(_factory(data)) == 0
+    assert path.exists()
+
+
+@posix_only
+def test_a_link_at_the_journal_name_proves_nothing(data, shared, tmp_path):
+    _load, path = _crashed_load(shared, None)
+    path.write_bytes(os.urandom(8192))
+    hot = tmp_path / "hot"
+    hot.write_bytes(b"\xd9\xd5\x05\xf9" + b"\1" * 508)
+    Path(str(path) + "-journal").symlink_to(hot)
+    assert segment_open.sweep_abandoned_loads(_factory(data)) == 0
+    assert path.exists() and hot.exists()
+
+
+@posix_only
+@pytest.mark.parametrize("rows", [0, 2])
+def test_a_meta_table_with_other_than_one_row(data, shared, rows):
+    """No row: a load that never sealed, removed. Two rows: a damaged complete segment, kept (never removed on a guess)."""
+    _load, path = _crashed_load(shared, None)
+    con = sqlite3.connect(path)
+    con.execute("CREATE TABLE IF NOT EXISTS segment_meta (seg_no INTEGER, id_lo INTEGER, id_hi INTEGER)")
+    con.execute("DELETE FROM segment_meta")
+    for i in range(rows):
+        con.execute("INSERT INTO segment_meta (seg_no, id_lo, id_hi) VALUES (?, 1, 2)", (i,))
+    con.commit()
+    con.close()
+    assert segment_open.sweep_abandoned_loads(_factory(data)) == (1 if rows == 0 else 0)
+    assert path.exists() is (rows != 0)
+
+
+@posix_only
+def test_an_unreadable_meta_table_keeps_the_file(data, shared):
+    _load, path = _crashed_load(shared, None)
+    con = sqlite3.connect(path)
+    con.execute("CREATE TABLE IF NOT EXISTS segment_meta (seg_no INTEGER, id_lo INTEGER, id_hi INTEGER)")
+    con.commit()
+    con.close()
+    real = segment_open._half_built
+
+    import src.database.connect as connect_mod
+    real_connect = connect_mod.connect
+
+    class _Broken:
+        def __init__(self, con):
+            self._con = con
+
+        def execute(self, sql, *a):
+            if "FROM segment_meta" in sql:
+                raise sqlite3.DatabaseError("database disk image is malformed")
+            return self._con.execute(sql, *a)
+
+        def close(self):
+            self._con.close()
+
+    connect_mod.connect = lambda *a, **k: _Broken(real_connect(*a, **k))
+    try:
+        assert real(path.name, None, path.parent, None) is False
+        assert segment_open.sweep_abandoned_loads(_factory(data)) == 0
+    finally:
+        connect_mod.connect = real_connect
+    assert path.exists()
+
+
+@posix_only
+def test_a_file_overwritten_but_not_removed_is_removed_next_time(data, shared, monkeypatch):
+    _load, path = _crashed_load(shared, None)
+    size = path.stat().st_size
+    path.write_bytes(b"\0" * size)  # what an earlier sweep leaves when the unlink was refused
+    assert segment_open.sweep_abandoned_loads(_factory(data)) == 1
+    assert not path.exists()
+
+
+@posix_only
+def test_a_refused_unlink_keeps_the_record_and_logs(data, shared, monkeypatch, caplog):
+    _load, path = _crashed_load(shared, None)
+    forgotten: list[Path] = []
+    monkeypatch.setattr(at_rest_state, "forget_segment", lambda p: forgotten.append(p))
+    real_unlink = os.unlink
+
+    def refuse(p, *a, **k):
+        if str(p).endswith(path.name):
+            raise PermissionError(13, "held by another program")
+        return real_unlink(p, *a, **k)
+
+    monkeypatch.setattr(segment_open.os, "unlink", refuse)
+    with caplog.at_level("WARNING"):
+        assert segment_open.sweep_abandoned_loads(_factory(data)) == 0
+    assert path.exists() and not forgotten
+    assert any("could not be removed" in r.getMessage() for r in caplog.records)
+
+
+@posix_only
+def test_a_name_already_gone_drops_its_record(data, shared, monkeypatch):
+    _load, path = _crashed_load(shared, None)
+    path.unlink()
+    forgotten: list[Path] = []
+    monkeypatch.setattr(at_rest_state, "forget_segment", lambda p: forgotten.append(p))
+    assert segment_open.sweep_abandoned_loads(_factory(data)) == 0
+    assert forgotten == [path]
+
+
+@posix_only
+def test_a_walk_in_progress_holds_off_the_sweep(data, shared):
+    _load, path = _crashed_load(shared, None)
+    assert segment_open._REWRITE_SWEEP_LOCK.acquire(blocking=False)
+    try:
+        assert segment_open.sweep_abandoned_loads(_factory(data)) == 0
+    finally:
+        segment_open._REWRITE_SWEEP_LOCK.release()
+    assert path.exists()
