@@ -388,7 +388,12 @@ def _write_floor_record(conn, items: list[dict], from_stamp: str | None) -> None
     prior = conn.execute(text("SELECT value FROM app_state WHERE key = :k"), {"k": FLOOR_CLEARED_KEY}).first()
     try:
         kept = list(json.loads(prior[0]).get("items") or []) if prior is not None else []
-    except (ValueError, TypeError, AttributeError):
+    except (ValueError, TypeError, AttributeError) as exc:
+        import logging
+
+        logging.getLogger(__name__).warning(
+            "the kept record of cleared values could not be read (%s); it is replaced by this run's lines", type(exc).__name__
+        )
         kept = []
     value = json.dumps(
         {"at": now, "from_stamp": from_stamp, "items": kept + items, "dismissed": False}, ensure_ascii=False, sort_keys=True

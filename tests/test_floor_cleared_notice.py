@@ -124,6 +124,16 @@ def test_a_restored_old_backup_carries_its_cleared_values_for_the_sources_it_add
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         assert _align(inc)["action"] == "advanced"
+    with inc.begin() as c:  # a crafted backup: a planted domain, an unknown field, a duplicate, a foreign key
+        rec = json.loads(c.execute(text("SELECT value FROM app_state WHERE key = :k"), {"k": FLOOR_CLEARED_KEY}).scalar())
+        nid = next(i["source_id"] for i in rec["items"] if i["domain"] == "new.example.com")
+        rec["items"] += [
+            {"source_id": nid, "domain": "victim.com", "field": "reliability_score", "old": 1, "extra": "x"},
+            {"source_id": nid, "domain": "victim.com", "field": "enabled", "old": 0},
+            {"source_id": True, "field": "country", "old": "us"},
+        ]
+        rec["dismissed"] = True
+        c.execute(text("UPDATE app_state SET value = :v WHERE key = :k"), {"v": json.dumps(rec), "k": FLOOR_CLEARED_KEY})
     inc.dispose()
     live = _healed_engine(live_dir, stamp=None)
     with live.begin() as c:
@@ -146,3 +156,5 @@ def test_a_restored_old_backup_carries_its_cleared_values_for_the_sources_it_add
         ("new.example.com", "country", new_id, True),
         ("new.example.com", "reliability_score", new_id, True),
     ]
+    assert all(set(i) == {"source_id", "domain", "name", "rss_url", "field", "old", "new", "step", "from_backup"} for i in rec["items"])
+    assert [i["old"] for i in rec["items"] if i["field"] == "reliability_score"] == [5]  # the first line per (source, field)

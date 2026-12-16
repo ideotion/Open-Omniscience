@@ -618,7 +618,7 @@ def floor_cleared_csv():
     rec = _floor_record()
     if rec is None:
         raise HTTPException(status_code=404, detail="no values were cleared on this store")
-    # The source's name and feed as they are NOW (a re-import sets every non-empty column, so the ones recorded at the clear
+    # The source's domain, name and feed as they are NOW (a re-import sets every non-empty column, so the ones recorded at the clear
     # would undo a rename made since); the recorded ones only for a source no longer here.
     now_of: dict[int, tuple] = {}
     ids = sorted({int(i["source_id"]) for i in rec["items"] if isinstance(i, dict) and isinstance(i.get("source_id"), int)})
@@ -629,9 +629,9 @@ def floor_cleared_csv():
         try:
             with SessionLocal() as db:
                 for chunk in range(0, len(ids), 500):
-                    q = db.query(Source.id, Source.name, Source.rss_url).filter(Source.id.in_(ids[chunk:chunk + 500]))
-                    for sid, name, rss_url in q:
-                        now_of[int(sid)] = (name, rss_url)
+                    q = db.query(Source.id, Source.domain, Source.name, Source.rss_url).filter(Source.id.in_(ids[chunk:chunk + 500]))
+                    for sid, domain, name, rss_url in q:
+                        now_of[int(sid)] = (domain, name, rss_url)
         except Exception as exc:  # noqa: BLE001 - the recorded names still make a usable list
             log_failure(_LOG, "reading the current source names for the cleared-values list failed", exc, level=logging.WARNING)
     buf = io.StringIO()
@@ -640,10 +640,10 @@ def floor_cleared_csv():
     for i in rec["items"]:
         if not isinstance(i, dict) or i.get("field") not in ("country", "reliability_score"):
             continue
-        name, rss_url = now_of.get(i.get("source_id"), (i.get("name"), i.get("rss_url")))  # type: ignore[arg-type]
+        domain, name, rss_url = now_of.get(i.get("source_id"), (i.get("domain"), i.get("name"), i.get("rss_url")))  # type: ignore[arg-type]
         row = {
             "name": name,
-            "domain": i.get("domain"),
+            "domain": domain,
             "rss_url": rss_url,
             "country": i.get("old") if i["field"] == "country" else None,
             "reliability_score": i.get("old") if i["field"] == "reliability_score" else None,
