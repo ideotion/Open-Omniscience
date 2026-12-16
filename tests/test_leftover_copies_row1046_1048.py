@@ -192,6 +192,8 @@ def _leftover(data: Path, store: str, head: bytes | None) -> Path:
         shutil.copyfile(data / store, p)
     else:
         p.write_bytes(head if len(head) < 16 else head + b"\0" * 4096)  # under 16 bytes: its first bytes cannot be read whole
+    old = p.stat().st_mtime - 3600  # an hour old: no encryption in another process is still writing it
+    os.utime(p, (old, old))
     return p
 
 
@@ -298,3 +300,94 @@ def test_the_list_route_carries_the_leftovers(folder, monkeypatch):
     monkeypatch.setattr(bv, "_safety_copy_busy", lambda: [])
     out = bv.safety_copies_list()
     assert [c["name"] for c in out["leftovers"]] == [p.name]
+
+
+# ------------------------------------------------------------------------------------------ security reads A and B (follow-ups) ---
+
+
+def _unlink_fails_once(monkeypatch):
+    from src.backup import own_net as own
+
+    real = own.Folder.unlink
+    calls = {"n": 0}
+
+    def unlink(self, name):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise PermissionError(13, "Permission denied")
+        return real(self, name)
+
+    monkeypatch.setattr(own.Folder, "unlink", unlink)
+
+
+@pytest.mark.parametrize("partial", [False, True])
+def test_a_retry_after_a_failed_unlink_rewrites_again_and_never_says_encrypted(folder, monkeypatch, partial):
+    import src.safety.crypto_erase as ce
+    from src.database import enc_leftover as el
+
+    data, _live = folder
+    p = _leftover(data, "corpus.db", None)  # plaintext
+    orig = ce.rewrite_one_file
+    if partial:
+        real = ce.rewrite_one_file
+        monkeypatch.setattr(ce, "rewrite_one_file", lambda fd, where: (real(fd, where)[0], 10**12, "reserve"))
+    _unlink_fails_once(monkeypatch)
+    first = el.remove_leftover(p.name)
+    assert not first["removed"] and p.exists()
+    assert first["message"] == (el.PARTIAL_NOT_DELETED if partial else el.OVERWRITTEN_NOT_DELETED)
+    assert {c["name"]: c for c in el.list_leftovers()}[p.name]["kind"] == el.PLAINTEXT, "what it was first said to be"
+    rewrites = []
+    monkeypatch.setattr(ce, "rewrite_one_file", lambda fd, where: rewrites.append(1) or orig(fd, where))
+    second = el.remove_leftover(p.name)
+    assert second["removed"] and rewrites == [1] and second["message"] == el.OVERWRITTEN and not p.exists()
+    assert second["message"] != el.REMOVED_ENCRYPTED
+
+
+def test_a_safety_copy_retry_keeps_its_plaintext_word(folder, monkeypatch):
+    import src.safety.crypto_erase as ce
+    from src.backup import own_net as own
+
+    data, live = folder
+    net = _copy(data, live)
+    _unlink_fails_once(monkeypatch)
+    first = own.remove_copy(net.name)
+    assert not first["removed"] and first["message"] == own.OVERWRITTEN_NOT_DELETED and net.exists()
+    assert {c["name"]: c for c in own.list_copies()["copies"]}[net.name]["plaintext"] is True
+    rewrites = []
+    real = ce.rewrite_one_file
+    monkeypatch.setattr(ce, "rewrite_one_file", lambda fd, where: rewrites.append(1) or real(fd, where))
+    second = own.remove_copy(net.name)
+    assert second["removed"] and rewrites == [1] and second["note"] == own.LIMIT_PLAIN
+    assert own.OVERWRITTEN_KEY not in own.read_record() or net.name not in own.read_record()[own.OVERWRITTEN_KEY]
+
+
+def test_a_leftover_written_to_minutes_ago_is_left_alone(folder):
+    from src.database import enc_leftover as el
+
+    data, _live = folder
+    p = _leftover(data, "corpus.db", _CIPHER_HEAD)
+    os.utime(p, None)  # just written: an encryption in another process may still be making it
+    out = el.remove_leftover(p.name)
+    assert not out["removed"] and out["message"] == el.RECENT and p.exists()
+
+
+def test_the_swap_waits_for_activated_on_the_disk(folder, monkeypatch):
+    import inspect
+
+    import src.backup.merge as merge
+    from src.backup import own_net as own
+
+    data, live = folder
+    net = _copy(data, live)
+
+    def no_write(*a, **k):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(own, "_set_state", no_write)
+    assert own.note_activation(net) is False
+    monkeypatch.undo()
+    assert own.note_activation(None) is True
+    src = inspect.getsource(merge)
+    at = src.index("_own_net().note_activation(")
+    assert "is False" in src[at: at + 120] and "raise RestoreRefused(_ACTIVATION_UNRECORDED)" in src[at: at + 600]
+    assert src.index("raise RestoreRefused(_ACTIVATION_UNRECORDED)") < src.index("_carry_and_swap(working, target, report")

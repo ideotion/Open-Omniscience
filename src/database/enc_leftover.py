@@ -24,6 +24,7 @@ import os
 import re
 import stat
 import threading
+import time
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
@@ -46,6 +47,17 @@ PARTIAL = (
     "or a write failed), so parts of it may remain recoverable on the disk."
 )
 OVERWRITTEN_NOT_DELETED = "The leftover copy was overwritten, but the file could not be deleted afterwards."
+PARTIAL_NOT_DELETED = (
+    "The leftover copy was partially overwritten, so parts of it may remain recoverable, and the file could not be deleted "
+    "afterwards. Deleting it again overwrites it again."
+)
+KEPT_AFTER_OVERWRITE = {"whole": OVERWRITTEN_NOT_DELETED, "partial": PARTIAL_NOT_DELETED}
+#: A leftover written to more recently than this may still be the output of an encryption running in another process.
+RECENT_S = 600.0
+RECENT = (
+    "This leftover copy was written to in the last few minutes, so an encryption may still be making it. Nothing was deleted; "
+    "try again later."
+)
 NOT_OVERWRITTEN = (
     "The leftover copy was not deleted: it may not be encrypted, and it could not be overwritten first. Nothing was changed."
 )
@@ -123,6 +135,17 @@ def _kind(folder: Folder, name: str, ident: tuple[int, int]) -> str | None:
     return None if got is None else (PLAINTEXT if got else ENCRYPTED)
 
 
+def _listed_kind(folder: Folder, name: str, st: os.stat_result) -> str | None:
+    """What the list says the file is: for one this app already rewrote, what it was first said to be (never "encrypted": its
+    first bytes are random now); else its own first bytes."""
+    from src.backup.own_net import overwritten_before
+
+    mark = overwritten_before(name, st)
+    if mark is not None:
+        return PLAINTEXT if mark.get("plain") else None
+    return _kind(folder, name, (st.st_dev, st.st_ino))
+
+
 def names() -> list[str]:
     """The leftover file names only (the at-rest status). Never raises."""
     try:
@@ -153,7 +176,7 @@ def list_leftovers() -> list[dict]:
                     "store": sid,
                     "bytes": st.st_size,
                     "modified_at": datetime.fromtimestamp(st.st_mtime, UTC).isoformat(timespec="seconds"),
-                    "kind": _kind(folder, name, (st.st_dev, st.st_ino)),
+                    "kind": _listed_kind(folder, name, st),
                 })
             except OSError:
                 continue
@@ -221,21 +244,35 @@ def remove_leftover(name: str, busy: list[str] | Callable[[], list[str]] | None 
                     return {**out, "message": NOT_IDENTIFIED}
                 if (held.st_dev, held.st_ino) in idents:
                     return {**out, "message": IS_A_STORE}
-                kind = own_net.header_kind(fd)
-                if kind is not False:
+                # R1039 (2), across processes too: the command-line encryption runs in a process of its own, whose export this
+                # process cannot count; a leftover written to within the last minutes may still be its live output
+                prior = own_net.overwritten_before(name, held)  # this app's own rewrite moved its time: never "recent" for that
+                if not prior and time.time() - held.st_mtime < RECENT_S:
+                    return {**out, "message": RECENT}
+                kind = prior.get("plain") if prior else own_net.header_kind(fd)
+                if prior or kind is not False:
                     overwrite = own_net.overwrite_before_delete(folder, name, held)
                     if overwrite not in ("whole", "partial"):
                         msg = NOT_OVERWRITTEN if overwrite == own_net.NOT_OVERWRITTEN else NOT_IDENTIFIED
                         return {**out, "message": msg}
+                failed = KEPT_AFTER_OVERWRITE[overwrite] if overwrite else NOT_DELETED
                 before = folder.free_bytes()
+                try:
+                    last = folder.lstat(name)
+                except OSError as exc:
+                    return {**out, "message": failed, "reason": exc.strerror or type(exc).__name__}
+                if (last.st_dev, last.st_ino) != (held.st_dev, held.st_ino):
+                    return {**out, "message": NOT_IDENTIFIED if overwrite is None else failed}
                 if os.name != "posix":
                     os.close(fd)  # Windows refuses to delete a file this process holds open
                     fd_open = False
                 try:
                     folder.unlink(name)
                 except OSError as exc:
-                    return {**out, "message": NOT_DELETED if overwrite is None else OVERWRITTEN_NOT_DELETED,
-                            "reason": exc.strerror or type(exc).__name__}
+                    if overwrite:
+                        own_net.note_overwritten(name, last, overwrite, kind)
+                    return {**out, "message": failed, "reason": exc.strerror or type(exc).__name__}
+                own_net.drop_overwritten(name)
             finally:
                 if fd_open:
                     os.close(fd)
