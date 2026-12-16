@@ -7,9 +7,9 @@ runs through the endpoint's own query function on both, and the two must agree o
 - the total, the exact count and the set of matches, for every query, filter and page;
 - the order, for every sort other than relevance, in both directions, on every page;
 - for relevance: the order whenever every match lies in one file (bm25 then reads one file's statistics on both paths).
-  Across files bm25 is computed inside each file (its own document count and average length), so the split order is close
-  to the one-file order, never claimed exact (``segment_search``'s module text, and the page's method text, say so): the
-  test measures that gap and keeps it inside a stated bound, so a change that makes it worse is seen.
+  Across files bm25 is computed inside each file (its own document count and average length), so the split order can
+  differ from the one-file order while the set is the same (the R1045 sentence the list then carries says so): the test
+  measures that gap and keeps it inside a stated bound, so a change that makes it worse is seen.
 """
 
 from __future__ import annotations
@@ -307,7 +307,7 @@ _TWO_FILES = {"searched": 2, "total": 2, "capped": False, "cap": 20000, "not_cov
     ({}, {"query": "harbour"}, False),  # one file: bm25 reads one file's counts
     ({"searched": 0, "total": 2, "capped": False, "cap": 20000, "not_covered": 2}, {"query": "harbour"}, False),
 ])
-def test_the_list_says_the_order_is_close_only_when_relevance_spans_files(client, monkeypatch, coverage, params, said):
+def test_the_list_says_the_order_can_differ_only_when_relevance_spans_files(client, monkeypatch, coverage, params, said):
     _fake_search(monkeypatch, coverage)
     d = client.get("/api/articles", params=params).json()
     assert (d["ordering"].get("parts_statement") == _PARTS) is said, d["ordering"]
