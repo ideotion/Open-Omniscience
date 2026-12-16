@@ -22,6 +22,7 @@ import pytest
 from src.api import action_token
 from src.api.unlock import allowed_while_locked
 from src.database.connect import have_driver
+from tests.js_source_helper import function_body, function_source
 
 _ROOT = Path(__file__).resolve().parents[1]
 _HERE = "http://127.0.0.1:8000"
@@ -195,11 +196,11 @@ def test_the_lock_screen_offers_both_wipes_with_the_apps_own_confirmations():
         assert sentence in js and sentence in backup, sentence
     assert '!== "WIPE"' in js and "!== want" in js
     # the "crypto-erased" pill and the "unrecoverable" sentence come only from the app's own clean verdict (_eraseClean)
-    lines_fn = js[js.index("function _lockPanicLines"):js.index("async function lockPanic")]
+    lines_fn = function_source(js, "_lockPanicLines")
     assert 'clean ? "crypto-erased"' in lines_fn and 'if (clean) lines.push(t("The corpus key is destroyed' in lines_fn
-    lock_part = js[js.index("async function lockPanic"):js.index("async function lockUninstall")]
+    lock_part = function_source(js, "lockPanic")
     assert "crypto-erased" not in lock_part and "unrecoverable" not in lock_part
-    unin = js[js.index("async function lockUninstall"):]
+    unin = function_source(js, "lockUninstall")
     assert "The exact folders cannot be listed while the app is locked." in unin
 
 
@@ -212,16 +213,11 @@ _CLEAN_FIELDS = (
 )
 
 
-def _js_slice(js: str, start: str, end: str) -> str:
-    return js[js.index(start):js.index(end)]
-
-
 def test_the_lock_screen_reads_every_field_the_app_reads_to_call_an_erase_clean():
     js = (_ROOT / "src/static/unlock.js").read_text(encoding="utf-8")
     backup = (_ROOT / "src/static/app-backup.js").read_text(encoding="utf-8")
-    mine = _js_slice(js, "function _eraseClean", "function _lockPanicLines")
-    theirs = backup[backup.index("const plaintext = r.encrypted_corpus !== true;"):]
-    theirs = theirs[:theirs.index("const clean = ")]
+    mine = function_source(js, "_eraseClean")
+    theirs = function_body(backup, "panicWipe")  # the app's own panel: its `clean` verdict is built from these fields
     for field in _CLEAN_FIELDS:
         assert f"r.{field}" in theirs, ("the app no longer reads", field)
         assert f"r.{field}" in mine, ("the lock screen does not read", field)
@@ -236,7 +232,7 @@ _CLEAN = {
 
 def _lines_for(report: dict) -> list:
     js = (_ROOT / "src/static/unlock.js").read_text(encoding="utf-8")
-    body = _js_slice(js, "function _eraseClean", "async function lockPanic")
+    body = function_source(js, "_eraseClean") + "\n" + function_source(js, "_lockPanicLines")
     prog = (
         "const t = (s) => s;\n"
         "const tfl = (s, v) => s.replace(/\\{(\\w+)\\}/g, (m, k) => (v && v[k] != null) ? String(v[k]) : m);\n"

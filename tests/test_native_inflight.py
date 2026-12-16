@@ -229,6 +229,7 @@ def test_stop_closes_the_map_and_no_later_call_makes_the_file_again(tmp_path):
 
 
 def test_the_panic_wipe_stops_the_black_box_before_it_erases():
-    src = (_ROOT / "src/safety/panic.py").read_text(encoding="utf-8")
-    body = src[src.index("def _close_database_now"):]
+    from tests.js_source_helper import python_function_source
+
+    body = python_function_source((_ROOT / "src/safety/panic.py").read_text(encoding="utf-8"), "_close_database_now")
     assert body.index("_native_stop()") < body.index("stop_jobs_and_close(0.0)")
