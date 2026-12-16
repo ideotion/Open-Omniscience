@@ -181,6 +181,7 @@
   "These figures were not read yet.": "لم تُقرأ هذه الأرقام بعد.",
   "Read them now (this slows the import's analysis while it runs)": "اقرأها الآن (يُبطئ هذا تحليل الاستيراد أثناء القراءة)",
   "{n} of {m} corpus files could not be searched.": "تعذّر البحث في {n} من {m} من ملفات مجموعتك.",
-  "This kind of search does not cover the other parts of your corpus yet.": "هذا النوع من البحث لا يشمل الأجزاء الأخرى من مجموعتك بعد."
+  "This kind of search does not cover the other parts of your corpus yet.": "هذا النوع من البحث لا يشمل الأجزاء الأخرى من مجموعتك بعد.",
+  "Ranked separately in each part of your library, so the order can differ from a single-file search; the set of results is the same.": "يُرتَّب كل جزء من مكتبتك على حدة، لذا قد يختلف الترتيب عن البحث في ملف واحد؛ أما مجموعة النتائج فهي نفسها."
  }
 }

@@ -181,6 +181,7 @@
   "These figures were not read yet.": "Estes números ainda não foram lidos.",
   "Read them now (this slows the import's analysis while it runs)": "Ler agora (isto torna a análise da importação mais lenta enquanto decorre)",
   "{n} of {m} corpus files could not be searched.": "Não foi possível pesquisar {n} de {m} arquivos do corpus.",
-  "This kind of search does not cover the other parts of your corpus yet.": "Este tipo de pesquisa ainda não abrange as outras partes do seu corpus."
+  "This kind of search does not cover the other parts of your corpus yet.": "Este tipo de pesquisa ainda não abrange as outras partes do seu corpus.",
+  "Ranked separately in each part of your library, so the order can differ from a single-file search; the set of results is the same.": "Classificado separadamente em cada parte da sua biblioteca, por isso a ordem pode diferir da de uma pesquisa num único ficheiro; o conjunto de resultados é o mesmo."
  }
 }
