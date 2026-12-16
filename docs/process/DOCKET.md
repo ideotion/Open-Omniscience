@@ -1248,3 +1248,9 @@ Found while building and reading draft PRs #2564 (row 409 claims), #2565 (row 40
 |---|---|---|---|
 | 1001 | PATENTS PRECONDITION, as one operator command: `scripts/uspto_precondition_check.py` asks a fixed list of USPTO (PADX daily files: the Open Data Portal page and product API with no key, the legacy bulk directory) and CPC addresses through the guarded session, only with `--online`, and writes the gate artifact (PADX keyless / gated / inconclusive from the run's facts; the CPC terms pages for a person to read). Nothing patents-shaped is built. Closes when the maintainer's networked run is recorded in RELEASE_0.7_GATE.md §3. | lane P (built); the run is the operator's | small |
 | 1002 | MEDICAL RETRACTION JOIN (R1004): one consented click asks api.crossref.org about the DOIs of the papers medical.db keeps (`src/medical/crossref.py`), stored in `medical_retraction_checks` and shown beside the PubMed class with source and date; never checked reads "not checked". Built on fixtures; the live read and the Retraction Watch terms are the operator's networked check. | lane P (built); the live read is the operator's | medium |
+
+## 2026-12-16 (web lane L): row 1079, follow-up of R1033 (filed with #2685)
+
+| # | Item | Owner | Size |
+|---|---|---|---|
+| 1079 | ANNOTATIONS, coordinator-class, next round (R1033, amends R1024): annotations adopted or merged from a backup this installation did not sign carry an "imported" mark, and an export never signs them as the user's own. Once the mark exists, the user gets an explicit choice to add the annotations #2685 counts as withheld, as imported. Today (#2685): such a backup adds nothing to an existing annotations file (counted as withheld, named in the import report); where no file exists it is adopted as on main, and the report says it was not signed here. | unassigned | medium |
