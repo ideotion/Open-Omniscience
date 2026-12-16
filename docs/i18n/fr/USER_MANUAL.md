@@ -1793,7 +1793,7 @@ Les **chiffres** officiels ne sont pas du tout ici — ce sont des données, ils
 - **OpenStreetMap :** choisissez une région de carte (avec une estimation datée en `~GB`) et téléchargez-la
   sous forme de tâche du gestionnaire de tâches, pouvant être reprise et mise en pause (soumise à l'unique fenêtre de consentement réseau).
 - **Infolettres :** importez des infolettres comme articles — **anonymisées à l'ingestion** (le
-  destinataire n'est jamais stocké, les échos du destinataire sont masqués, les jetons de pistage sont supprimés
+  destinataire n'est jamais stocké, les échos du destinataire sont masqués, les paramètres de pistage connus sont supprimés (des jetons propres à chaque destinataire peuvent rester dans un lien)
   et les enveloppes de pistage côté serveur sont signalées ; **rien n'est jamais récupéré**, donc l'import
   ne peut jamais révéler que vous avez ouvert ou cliqué). Trois chemins :
   - **Choisir des fichiers .eml (Choose .eml files)** — un petit envoi de plusieurs fichiers.
@@ -2219,7 +2219,7 @@ et indique où les déplacer, et rien n'est déplacé ni supprimé à votre plac
 | Variable | Rôle |
 |---|---|
 | `OO_DATA_DIR` | Remplace le répertoire de données (voir plus haut). |
-| `OO_HOST` / `OO_PORT` | Adresse/port d'écoute (par défaut `127.0.0.1:8000`). |
+| `OO_HOST` / `OO_PORT` | Adresse/port d'écoute (par défaut `127.0.0.1:8000`). **Attention : toute adresse autre que `127.0.0.1`, `localhost` ou `::1` donne à chaque appareil qui peut l'atteindre le contrôle total de l'application, sans connexion** (lire le corpus, modifier les réglages, restaurer une sauvegarde, effacer les données) : l'application ne vérifie jamais qui demande. À n'utiliser que sur un réseau dont chaque appareil est à vous ; le journal de démarrage répète cet avertissement. |
 | `OO_AUTOSEED` | Amorce le catalogue mondial au premier lancement (activé par défaut ; `0` pour désactiver). |
 | `OO_NO_SCHEDULER` | Mettez `1` pour ne jamais lancer automatiquement le planificateur en arrière-plan ; l'application démarre alors en ligne au lieu du mode avion. La protection au niveau des sockets du mode avion est installée dans les deux cas (seul `OO_AIRPLANE_SOCKET_GUARD=0` l'omet), si bien qu'activer le mode avion plus tard bloque toujours les connexions extérieures au niveau des sockets (les quelques exceptions résiduelles sont listées dans SECURITY.md). |
 | `OO_NO_INDEX` | Mettez `1` pour ignorer l'indexation automatique des Analyses. |

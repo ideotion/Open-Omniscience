@@ -2385,6 +2385,17 @@ def test_ui_invariants():
     assert "_externalLinkGuard" in html, (
         "index.html: the external-link confirmation guard must exist (CLAUDE.md)"
     )
+    # Row 1037: a middle-click opens a link through "auxclick" and never fires "click"; the same guard answers both, in the app and
+    # in the server-rendered readers (ext-confirm.js).
+    for _ev in ("click", "auxclick"):
+        assert f'addEventListener("{_ev}", _externalLinkGuard, true)' in html, f"the external-link guard listens for {_ev} (#7, row 1037)"
+    _ext = (_SRC / "static" / "ext-confirm.js").read_text(encoding="utf-8")
+    assert 'addEventListener("click", guard)' in _ext and 'addEventListener("auxclick", guard)' in _ext, (
+        "the readers' external-link confirm answers a middle-click too (#7, row 1037)"
+    )
+    assert 'e.type === "auxclick" && e.button !== 1' in html and 'e.type === "auxclick" && e.button !== 1' in _ext, (
+        "only the middle button's auxclick is asked about (#7, row 1037)"
+    )
     # 9. evidence-tiered cards (ruled 2026-06-10): the trigger audit trail —
     #    plain words FIRST, the exact math beneath, both translatable.
     assert "Why am I seeing this?" in html, "cards must explain themselves (CLAUDE.md)"

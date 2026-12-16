@@ -96,6 +96,8 @@ from src.monitoring.secret_scrub import (
     unicode_note,
 )
 from src.paths import ERASED_WORDS, DataFolderErased
+from src.safety.state_file import BUSY_DETAIL as STATE_BUSY_WORDS
+from src.safety.state_file import StateFileUnavailable
 
 # Configure logging using shared config
 from src.utils.access_log import install_access_line_filter
@@ -1701,6 +1703,15 @@ async def data_folder_erased_handler(request: Request, refused: DataFolderErased
     """R802: a request that met the erase's latch (the data folder was erased in this process; nothing reads it as a store or writes
     into it again until a restart). A 503 with the fixed words (keyed in every locale) and no traceback, never the catch-all's 500."""
     return JSONResponse(status_code=503, content={"detail": ERASED_WORDS})
+
+
+@app.exception_handler(StateFileUnavailable)
+async def state_file_unavailable_handler(request: Request, refused: StateFileUnavailable):
+    """Row 1028 (R1024): a change to one of the user's small state files (annotations, collapses, dismissed cards, dismissal reasons) refused
+    with nothing written, because the file could not be read just now or was damaged and could not be moved aside. A 503 with the fixed words
+    (keyed in every locale), never the catch-all's 500: the user does it again."""
+    logger.info("a state file change was refused: the file could not be read (%s)", type(refused).__name__)
+    return JSONResponse(status_code=503, content={"detail": STATE_BUSY_WORDS})
 
 
 @app.exception_handler(KvWriteRefused)
@@ -5240,10 +5251,12 @@ def _serve() -> None:
     host = os.getenv("OO_HOST", "127.0.0.1")
     port = int(os.getenv("OO_PORT", "8000"))
     if host not in ("127.0.0.1", "localhost", "::1"):
+        # Row 1068 (R1029): said plainly. The API never checks who is asking, so a bind beyond loopback hands the whole app to the network.
         logger.warning(
-            "Binding to %s exposes the app beyond loopback; this app has no auth "
-            "and is intended for single-user local use only.",
-            host,
+            "OO_HOST=%s binds the app beyond this computer. The app has no login and never checks who is asking: every device "
+            "that can reach %s:%d gets full control of it, including reading the corpus, changing settings, restoring a backup "
+            "and erasing the data. Use 127.0.0.1 unless every device on that network is yours.",
+            host, host, port,
         )
     install_signal_handlers()
     from src.monitoring.win_power import install as _install_win_power

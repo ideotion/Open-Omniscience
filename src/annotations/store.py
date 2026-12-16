@@ -53,18 +53,96 @@ def _imported_dir():
 # --------------------------------------------------------------------------- #
 #  Your authored annotations
 # --------------------------------------------------------------------------- #
-def load_mine() -> dict:
-    path = _mine_path()
-    if not path.exists():
+def _mine_shape(d) -> bool:
+    """The file's own shape: an object whose ``annotations`` (when present) is a list of objects."""
+    if not isinstance(d, dict):
+        return False
+    anns = d.get("annotations", [])
+    return isinstance(anns, list) and all(isinstance(a, dict) for a in anns)
+
+
+def load_mine(*, locked: bool = False) -> dict:
+    """Your authored set. A file that cannot be read is never read as empty (row 1028, R1024): a damaged one is moved aside to a dated copy
+    (``src/safety/state_file.py``) and a fresh set starts beside it; one that cannot be read just now raises ``StateFileUnavailable``, so an
+    edit is refused rather than written over it. ``locked``: the caller holds the file's lock."""
+    from src.safety.state_file import read_json_state
+
+    d = read_json_state(_mine_path(), shape=_mine_shape, locked=locked, label="annotations/mine.json")
+    if d is None:
         return {"author_name": _MINE_AUTHOR, "annotations": []}
-    try:
-        d = json.loads(path.read_text("utf-8"))
-        d.setdefault("author_name", _MINE_AUTHOR)
-        d.setdefault("annotations", [])
-        return d
-    except Exception as exc:  # noqa: BLE001 - a bad file must not break the surface
-        log_failure(_LOG, "annotations/mine.json unreadable; starting fresh", exc, level=logging.WARNING)
-        return {"author_name": _MINE_AUTHOR, "annotations": []}
+    d.setdefault("author_name", _MINE_AUTHOR)
+    d.setdefault("annotations", [])
+    return d
+
+
+def annotation_key(a: dict) -> tuple[str, str, str, str]:
+    """An annotation's identity for a merge (row 1052): when it was made, what about, what kind, what value. Annotations carry no id of their
+    own, so two with the same four are the same annotation; a differing note is a conflict, and yours is kept."""
+    return (str(a.get("created_at", "")), str(a.get("target", "")), str(a.get("kind", "")), str(a.get("value", "")))
+
+
+#: Bounds on what a restore adds to your set (row 1052): a backup is untrusted input. Your own edits are not bounded here.
+MERGE_MAX_ANNOTATIONS = 100_000
+_MERGE_MAX_CHARS = {"target": 4096, "kind": 64, "value": 4096, "note": 65536, "created_at": 64}
+
+
+def merge_mine(incoming: dict, *, signed_here: bool = True) -> dict:
+    """Restore (row 1052, R1024): the union of your authored set and a backup's, by :func:`annotation_key`. Yours wins on a conflict and keeps
+    your author name; nothing of yours is removed. Your set is what your exports sign as your own claims, so a backup this installation did
+    not sign (``signed_here=False``) adds nothing to an existing file of yours, even one with no annotations left: what it would have added is
+    counted as ``withheld`` (R800's rule, applied to authored assertions). Where you have no file (or a damaged one was just moved aside) it is
+    adopted, as a restore onto a new installation always did; ``unsigned`` in the counts then says so.
+    Returns the counts: ``kept`` (yours), ``added`` (from the backup), ``withheld``, ``same`` (in both), ``conflicts`` (in both with another
+    note: yours kept), ``refused`` (entries that are not annotations, or past the bounds)."""
+    if not _mine_shape(incoming):
+        raise ValueError("the backup's annotations file is not an annotations file")
+    counts = {"kept": 0, "added": 0, "withheld": 0, "same": 0, "conflicts": 0, "refused": 0, "unsigned": not signed_here}
+    with file_lock(_mine_path()):
+        existed = _mine_path().exists()
+        d = load_mine(locked=True)
+        # A backup not signed here is adopted only where no file of yours is there now (none existed, or a damaged one was just moved
+        # aside), as a restore onto a new installation always did; never into an existing file, even one whose list is empty.
+        add = signed_here or not _mine_path().exists()
+        name_before = d.get("author_name")
+        if add and (not existed or not d["annotations"] and d.get("author_name") == _MINE_AUTHOR):
+            # No set of yours to keep the name of (none, or a damaged one just moved aside): the backup's name comes with it.
+            name = incoming.get("author_name")
+            if isinstance(name, str) and name.strip():
+                d["author_name"] = name.strip()[:200]
+        seen = {annotation_key(a): a for a in d["annotations"]}
+        counts["kept"] = len(d["annotations"])
+        entries = incoming.get("annotations", [])
+        if len(entries) > MERGE_MAX_ANNOTATIONS:
+            counts["refused"] += len(entries) - MERGE_MAX_ANNOTATIONS
+            entries = entries[:MERGE_MAX_ANNOTATIONS]
+        for raw in entries:
+            if "created_at" not in raw:  # from_dict would stamp "now": that is not the backup's annotation, refused
+                counts["refused"] += 1
+                continue
+            try:
+                a = Annotation.from_dict(raw).to_dict()  # every field text, a known kind, a target and a value
+            except (KeyError, TypeError, ValueError):
+                counts["refused"] += 1
+                continue
+            if any(len(a[k]) > cap for k, cap in _MERGE_MAX_CHARS.items()):
+                counts["refused"] += 1
+                continue
+            key = annotation_key(a)
+            mine = seen.get(key)
+            if mine is None:
+                seen[key] = a
+                if add:
+                    d["annotations"].append(a)
+                    counts["added"] += 1
+                else:
+                    counts["withheld"] += 1
+            elif (mine.get("note") or "") == (a.get("note") or ""):
+                counts["same"] += 1
+            else:
+                counts["conflicts"] += 1
+        if add and (counts["added"] or d.get("author_name") != name_before):
+            _save_mine(d)
+    return counts
 
 
 def _save_mine(d: dict) -> dict:
@@ -74,7 +152,7 @@ def _save_mine(d: dict) -> dict:
 
 def set_author_name(name: str) -> dict:
     with file_lock(_mine_path()):  # read, change, write is one section: a second server's edit cannot fall between (R176)
-        d = load_mine()
+        d = load_mine(locked=True)
         d["author_name"] = name.strip() or _MINE_AUTHOR
         return _save_mine(d)
 
@@ -83,14 +161,14 @@ def add_annotation(target: str, kind: str, value: str, note: str = "") -> dict:
     """Add an annotation to your authored set (validated)."""
     ann = Annotation(target=target, kind=kind, value=value, note=note)
     with file_lock(_mine_path()):
-        d = load_mine()
+        d = load_mine(locked=True)
         d["annotations"].append(ann.to_dict())
         return _save_mine(d)
 
 
 def remove_annotation(index: int) -> dict:
     with file_lock(_mine_path()):
-        d = load_mine()
+        d = load_mine(locked=True)
         if 0 <= index < len(d["annotations"]):
             d["annotations"].pop(index)
         return _save_mine(d)
@@ -369,7 +447,13 @@ def aggregate_for_target(target: str) -> dict:
     norm = (target or "").strip().lower()
     contributions: list[dict] = []
 
-    mine = load_mine()
+    from src.safety.state_file import StateFileUnavailable
+
+    try:
+        mine = load_mine()
+    except StateFileUnavailable as exc:  # a page that only shows: your set reads as empty for this one request, and is left as it is
+        log_failure(_LOG, "annotations/mine.json could not be read just now; left as it is", exc, level=logging.WARNING)
+        mine = {"author_name": _MINE_AUTHOR, "annotations": []}
     for a in mine.get("annotations", []):
         if a.get("target", "").strip().lower() == norm:
             contributions.append(

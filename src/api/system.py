@@ -674,3 +674,13 @@ def floor_cleared_dismiss() -> dict:
     rec["dismissed"] = True
     kv_set_json(FLOOR_CLEARED_KEY, rec)  # a refused write is the app's KvWriteRefused 503 (src/api/main.py), shown by the UI
     return {"present": True, "dismissed": True}
+
+
+@router.get("/set-aside-files")
+def set_aside_files() -> dict:
+    """Row 1028 (R1024): every copy of one of the user's small state files (annotations, collapses, dismissed cards, dismissal reasons) that
+    could not be read and was kept aside under a dated name, so Home can say so plainly until the user moves or deletes it. Read by name only;
+    no file is opened, and nothing leaves this computer."""
+    from src.safety.state_file import set_aside_copies
+
+    return {"copies": set_aside_copies()}

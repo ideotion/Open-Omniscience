@@ -1688,7 +1688,7 @@ dijelaskan di atas ([3.2](#32-kumpulkan-di-pengaturan--lanjutan--pengumpulan),
 - **OpenStreetMap:** pilih wilayah peta (dengan perkiraan `~GB` bertanggal) dan unduh
   sebagai tugas pengelola tugas yang dapat dilanjutkan dan dijeda (dijaga oleh satu-satunya dialog persetujuan jaringan).
 - **Buletin:** impor buletin sebagai artikel — **dianonimkan saat penyerapan** (penerima
-  tidak pernah disimpan, gema penerima disamarkan, token pelacak dibuang,
+  tidak pernah disimpan, gema penerima disamarkan, parameter pelacak yang dikenal dibuang (token khusus tiap penerima bisa tersisa di tautan),
   dan pembungkus pelacak sisi server ditandai; **tidak ada yang pernah diambil dari jaringan**, sehingga mengimpor
   tidak pernah dapat mengungkapkan bahwa Anda membuka atau mengklik). Tiga jalur:
   - **Pilih berkas .eml (Choose .eml files)** — unggahan multi-berkas yang kecil.
@@ -2114,7 +2114,7 @@ dan menyebutkan ke mana harus memindahkannya, dan tidak ada yang dipindahkan ata
 | Variabel | Kegunaan |
 |---|---|
 | `OO_DATA_DIR` | Mengganti direktori data (lihat di atas). |
-| `OO_HOST` / `OO_PORT` | Alamat/port pengikatan (bawaan `127.0.0.1:8000`). |
+| `OO_HOST` / `OO_PORT` | Alamat/port pengikatan (bawaan `127.0.0.1:8000`). **Peringatan: alamat selain `127.0.0.1`, `localhost` atau `::1` memberi setiap perangkat yang dapat menjangkaunya kendali penuh atas aplikasi, tanpa login** (membaca korpus, mengubah pengaturan, memulihkan cadangan, menghapus data): aplikasi tidak pernah memeriksa siapa yang meminta. Gunakan hanya di jaringan yang setiap perangkatnya milik Anda; log awal mengulang peringatan ini. |
 | `OO_AUTOSEED` | Mengisi katalog seluruh dunia pada saat pertama dijalankan (bawaan aktif; `0` untuk menonaktifkan). |
 | `OO_NO_SCHEDULER` | Atur `1` agar penjadwal latar belakang tidak pernah dimulai otomatis; aplikasi lalu dijalankan dalam keadaan daring, bukan dalam mode pesawat. Pelindung soket mode pesawat tetap dipasang dalam kedua kasus (hanya `OO_AIRPLANE_SOCKET_GUARD=0` yang meniadakannya), sehingga menyalakan mode pesawat belakangan tetap memblokir koneksi keluar di tingkat soket (beberapa sisa pengecualian tercantum di SECURITY.md). |
 | `OO_NO_INDEX` | Atur `1` untuk melewati pengindeksan Wawasan otomatis. |

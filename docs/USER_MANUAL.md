@@ -1746,8 +1746,8 @@ Official **figures** are not here at all — they are data, so they live under
 - **OpenStreetMap:** pick a map region (with a dated `~GB` estimate) and download
   it as a resumable, pausable task-manager job (gated by the one network-consent popup).
 - **Newsletters:** import newsletters as articles — **anonymised at ingest** (the
-  recipient is never stored, recipient echoes are redacted, tracker tokens are stripped
-  and server-side tracker wrappers are flagged; **nothing is ever fetched**, so importing
+  recipient is never stored, recipient echoes are redacted, known tracker parameters are
+  stripped (per-recipient tokens can remain in a link) and server-side tracker wrappers are flagged; **nothing is ever fetched**, so importing
   can never reveal that you opened or clicked). Three paths:
   - **Choose .eml files** — a small multi-file upload.
   - **Import a whole folder** — point at a folder on this machine; every `.eml` under it
@@ -2208,7 +2208,7 @@ them and names where to move them, and nothing is moved or deleted for you.
 | Variable | Purpose |
 |---|---|
 | `OO_DATA_DIR` | Override the data directory (see above). |
-| `OO_HOST` / `OO_PORT` | Bind address/port (default `127.0.0.1:8000`). |
+| `OO_HOST` / `OO_PORT` | Bind address/port (default `127.0.0.1:8000`). **Warning: an address other than `127.0.0.1`, `localhost` or `::1` gives every device that can reach it full control of the app, with no login** (read the corpus, change settings, restore a backup, erase the data): the app never checks who is asking. Use it only on a network where every device is yours; the startup log repeats this warning. |
 | `OO_AUTOSEED` | Seed the worldwide catalog on first run (default on; `0` to disable). |
 | `OO_NO_SCHEDULER` | Set `1` to never autostart the background scheduler; the app then boots online instead of in airplane mode. Airplane mode's socket guard is installed either way (only `OO_AIRPLANE_SOCKET_GUARD=0` leaves it out), so turning airplane mode on later still blocks outside connections at the socket (the few residuals are listed in SECURITY.md). |
 | `OO_NO_INDEX` | Set `1` to skip automatic Insights indexing. |
