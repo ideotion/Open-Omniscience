@@ -224,3 +224,25 @@ def test_the_phrases_are_numbered_as_fts5_numbers_them():
     tree, ph = gr.phrases_of('(title : ("a" OR "b c") AND "d"*) NOT ((title : ^ "e"*))')
     assert [p.match for p in ph] == ['title : "a"', 'title : "b c"', '"d"*', 'title : ^ "e"*']
     assert gr._negated(tree) == {3}
+
+
+def test_a_capped_list_is_exact_on_the_page_only_when_the_rows_past_the_cap_cannot_reach_it(tmp_path, monkeypatch):
+    """R864's cap leaves rows out in every file; they are bounded by the cap's last score, and the order is called exact
+    only when none of them could reach the page. When it is called exact, it is the one-file page."""
+    import src.api.main as main_mod
+    from src.database import fts
+
+    split, whole = _build(tmp_path, monkeypatch, 409, key=None)
+    monkeypatch.setattr(fts, "_MAX_CANDIDATES", 120)
+    monkeypatch.setattr(main_mod, "_MAX_FTS_CANDIDATES", 120)
+    cases = [{"query": q, "offset": 0, "limit": 10} for q in ("harbour", "rail", "harbour OR rail", "har*", "w3 OR crane")]
+    want = _run(whole, monkeypatch, cases, with_segments=False)
+    got = _run(split, monkeypatch, cases, with_segments=True)
+    exact_seen = 0
+    for c, (w_ids, _wt, _we, _wa), (s_ids, _st, exact, across) in zip(cases, want, got, strict=True):
+        if exact:
+            exact_seen += 1
+            assert s_ids == w_ids and not across, c
+        else:
+            assert across, c  # not exact: the sentence stays
+    assert exact_seen, "the bound holds for some capped list"

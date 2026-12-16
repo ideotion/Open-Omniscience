@@ -503,14 +503,15 @@ def reorder(
 ) -> tuple[list[int], bool]:
     """``ordered`` (the relevance list after the filters, each file's rows in its own score order) in the order one file
     holding the whole library would give, exact for the first ``page_end`` rows; ``(ordered, False)`` unchanged when that
-    cannot be made (a NEAR query, a file not read, a capped list), and True with the new order when it is exact.
+    cannot be made (a NEAR query, a file not read, a capped list whose rows past the cap could still reach the page), and
+    True with the new order when it is exact.
 
     The rows past ``page_end`` follow, in their merged order: a later page asks again with its own ``page_end``."""
     from src.database import fts
     from src.database import segment_search as ss
 
     match = getattr(hits, "match", None)
-    if not match or not ordered or hits.coverage.not_searched or hits.coverage.capped:
+    if not match or not ordered or hits.coverage.not_searched:
         return ordered, False
     try:
         tree, phrases = phrases_of(match)
@@ -556,12 +557,17 @@ def reorder(
             scored.update(score_rows(tree, phrases, fc, shared, weights, by_file.get(f, [])[:depth]))
         page = sorted(scored, key=lambda i: (scored[i], i))
         last = -scored[page[min(len(page), int(page_end)) - 1]] if page else 0.0
+        # A capped list (R864) left out every row whose own score is past the cap's last one, in any file: such a row is no
+        # better than that score, so it is bounded the same way (and a file that could still reach the page through it
+        # makes the order not exact: the rows past the cap are not read).
+        cut = -hits.scores[hits.ids[-1]] if hits.coverage.capped and hits.ids else None
         again: dict[int, list[int]] = {}
-        for f, ids in by_file.items():
-            if len(ids) <= depth or f not in counts:
-                continue
-            nxt = -hits.scores[ids[depth]]  # the best row of this file not scored again
-            if nxt * bound_factor(positive, counts[f], shared) * (1.0 + 1e-9) >= last:
+        for f in counts:
+            ids = by_file.get(f, [])
+            factor = bound_factor(positive, counts[f], shared) * (1.0 + 1e-9)
+            if cut is not None and cut * factor >= last:
+                return ordered, False
+            if len(ids) > depth and -hits.scores[ids[depth]] * factor >= last:  # the best row of this file not scored again
                 again[f] = ids[depth:]
         if again:
             more = read(again)
