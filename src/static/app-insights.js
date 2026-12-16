@@ -1845,7 +1845,7 @@
     }
     function _insCountsNote(s) {
       const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : (x => x);
-      const clock = iso => { if (!iso) return "—"; try { return new Date(iso).toLocaleTimeString(); } catch (e) { return iso; } };
+      const clock = iso => { if (!iso) return "—"; try { return fmtClock(iso) || iso; } catch (e) { return iso; } };
       if (s.index_counts_state === "computing") {
         return t("Counting every keyword mention in the background since {t}; the other figures are exact now.")
           .replace("{t}", () => clock(s.pending_since));

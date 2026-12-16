@@ -3223,7 +3223,7 @@
         const secs = _searchRetryAfterSeconds(e);
         if (secs != null && secs > 0) {
           const when = new Date(Date.now() + secs * 1000);
-          return tf(t("Search has hit its rate limit — try again after {time}."), { time: when.toLocaleTimeString() });
+          return tf(t("Search has hit its rate limit — try again after {time}."), { time: fmtClock(when) });
         }
         return t("Search has hit its rate limit. Try again later.");
       }
