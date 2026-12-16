@@ -1588,6 +1588,7 @@ def _reindex_articles_impl(
     bump_epoch: bool = True,
     defer_counters: bool = False,
     should_flush: Callable[[int, float], bool] | None = None,
+    drain_pool: Any = None,
 ) -> dict:
     """Recompute CORE-ENGINE derived metadata for an EXPLICIT set of articles.
 
@@ -1653,6 +1654,12 @@ def _reindex_articles_impl(
     can only make a commit earlier, never later. A callable that raises is dropped for the rest of the
     call (a policy bug must not abort a re-index, and must not be asked again on every article) and the
     batch width alone then decides. ``None`` (the default) is the count rule byte-for-byte.
+
+    ``drain_pool`` (row 1032): a :class:`~src.analytics.reindex_parallel.DrainPool` the CALLER keeps across calls, so a caller
+    that pages through the corpus (the Settings re-index job) starts its worker processes once per run rather than once per
+    page (row 416's reason: a fresh worker reloads every dictionary it meets). The caller closes it; this call closes it only
+    to kill a window still computing ahead when it ends early (an exception), exactly as it does its own. ``None`` (the
+    default) is one pool for this call, closed when it returns, as before.
 
     ``bump_epoch`` (default True = the original behaviour, byte-identical) lets a
     caller that LOOPS over this function take the corpus-epoch bump itself, ONCE per
@@ -2152,7 +2159,10 @@ def _reindex_articles_impl(
     # ROW 416: ONE worker pool for the whole drain rather than one per window -- a fresh worker reloads every dictionary
     # it meets (about 4.4 s of CPU per worker on a mixed-language window), and a long drain paid that once per window.
     # Recycled after a measured number of articles to bound worker memory; see DrainPool. Closed in the finally below.
-    _drain_pool = DrainPool()
+    _own_pool = drain_pool is None
+    _drain_pool = DrainPool() if _own_pool else drain_pool
+    # A kept pool's counters run across calls: this call reports its own share of them.
+    _pool_base = {k: int(getattr(_drain_pool, k, 0) or 0) for k in ("started", "recycled", "broken", "shrunk")}
     try:
         for _wi, window_ids in enumerate(_windows):
             # Cooperative stop (field ruling 2026-07-29 item 15): a POST-SWAP import
@@ -2241,11 +2251,13 @@ def _reindex_articles_impl(
             _ahead_pool.shutdown(wait=_pending_fut is None, cancel_futures=True)
         # A window still ahead (a stop, or an exception in the apply) is running in the kept pool: its workers are killed
         # rather than waited for, which also ends that window's helper thread at once instead of at the pool timeout.
-        _drain_pool.close(abandon=_pending_fut is not None)
-        _pre_stats["pools_started"] = _drain_pool.started
-        _pre_stats["pools_recycled"] = _drain_pool.recycled
-        _pre_stats["pools_broken"] = _drain_pool.broken
-        _pre_stats["pools_shrunk"] = _drain_pool.shrunk
+        # A caller's pool stays open for its next call unless a window is still computing ahead in it.
+        if _own_pool or _pending_fut is not None:
+            _drain_pool.close(abandon=_pending_fut is not None)
+        _pre_stats["pools_started"] = _drain_pool.started - _pool_base["started"]
+        _pre_stats["pools_recycled"] = _drain_pool.recycled - _pool_base["recycled"]
+        _pre_stats["pools_broken"] = _drain_pool.broken - _pool_base["broken"]
+        _pre_stats["pools_shrunk"] = _drain_pool.shrunk - _pool_base["shrunk"]
 
     # The END of the exclusive drain, which is where R22 says the reconcile belongs. The
     # marker closes ONLY on a sweep that reports `complete` -- a budgeted pass that
@@ -2373,6 +2385,7 @@ def reindex_all_batch(
     stats: dict | None = None,
     bump_epoch: bool = True,
     should_flush: Callable[[int, float], bool] | None = None,
+    drain_pool: Any = None,
 ) -> dict:
     """FORCE-re-index a batch of ALL articles (id > ``after_id``), oldest first.
 
@@ -2403,7 +2416,9 @@ def reindex_all_batch(
     there: whether a writer may be waiting is the caller's fact. Without it the width above is the only thing that ends a batch, so
     an operator who sets ``OO_REINDEX_COMMIT_BATCH=200`` holds the single-writer gate for 200 articles (36 s at the field's 333 a
     minute, 60 to 175 s on the machine that crashed) while a save from the UI waits. ``None`` (the default) is the count rule
-    byte-for-byte."""
+    byte-for-byte.
+
+    ``drain_pool`` is passed straight through too (row 1032): the paging caller keeps one worker pool for its whole run."""
     rows = (
         session.query(Article.id)
         .filter(Article.id > after_id)
@@ -2442,6 +2457,7 @@ def reindex_all_batch(
             stats=stats,
             bump_epoch=bump_epoch,
             should_flush=should_flush,
+            drain_pool=drain_pool,
         )
         reindexed = int(res.get("reindexed", 0))
         failed = int(res.get("failed", 0))

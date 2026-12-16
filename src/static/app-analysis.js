@@ -3179,10 +3179,16 @@
     // EXACT known wait (a real server Retry-After) is stated as a clock time, computed
     // once at render time -- never a live-ticking countdown, and never a guess when no
     // Retry-After is present (then the message says only "later").
+    function _isExclusionsOnly(e) {
+      return !!(e && e.status === 400 && e.detail && typeof e.detail === "object" && e.detail.code === "exclusions_only");
+    }
     function _articleFailureMessage(e) {
       const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
       const tf = (window.OOI18N && OOI18N.tf) ? OOI18N.tf
         : ((s, v) => s.replace(/\{(\w+)\}/g, (m, k) => (v && v[k] != null ? String(v[k]) : m)));
+      // Row 1030: a query of exclusions alone is refused by the server (it names nothing to look for); said in the
+      // reader's language, as a refusal of the query rather than a failure of the search.
+      if (_isExclusionsOnly(e)) return t("Query not searchable as typed: it is made only of exclusions (NOT …), so it names nothing to look for. Add a word to find, or a filter such as source:.");
       if (_isRateLimited(e)) {
         const secs = _searchRetryAfterSeconds(e);
         if (secs != null && secs > 0) {
@@ -3368,7 +3374,7 @@
         const t = $("results");
         if (t) t.innerHTML = "<tr><th>Title</th><th>Source</th><th>Published</th><th>Lang</th><th><span class='sr-only'>Actions</span></th></tr>"
           + `<tr><td colspan="5" class="note err">${esc(msg)}</td></tr>`;
-        toast(_failMsg("Search failed: {error}", e), "err");
+        if (!_isExclusionsOnly(e)) toast(_failMsg("Search failed: {error}", e), "err");
       }
     }
 

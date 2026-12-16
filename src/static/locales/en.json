@@ -4692,6 +4692,7 @@
   "Quarantined articles by the reason recorded": "Quarantined articles by the reason recorded",
   "Quarantined items are pages the app judged not to be articles (navigation, cookie walls). They are hidden unless you include them; each shows its reason.": "Quarantined items are pages the app judged not to be articles (navigation, cookie walls). They are hidden unless you include them; each shows its reason.",
   "Quarantining flagged non-article junk": "Quarantining flagged non-article junk",
+  "Query not searchable as typed: it is made only of exclusions (NOT …), so it names nothing to look for. Add a word to find, or a filter such as source:.": "Query not searchable as typed: it is made only of exclusions (NOT …), so it names nothing to look for. Add a word to find, or a filter such as source:.",
   "Queue": "Queue",
   "Queued": "Queued",
   "Queued — it becomes the active model once downloaded.": "Queued — it becomes the active model once downloaded.",

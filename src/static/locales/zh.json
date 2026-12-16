@@ -4692,6 +4692,7 @@
   "Quarantined articles by the reason recorded": "按记录原因的被隔离文章",
   "Quarantined items are pages the app judged not to be articles (navigation, cookie walls). They are hidden unless you include them; each shows its reason.": "被隔离的项目是应用判定不是文章的页面（导航、Cookie 墙）。除非您将其包含，否则会被隐藏；每一项都会显示其原因。",
   "Quarantining flagged non-article junk": "正在隔离已标记的非文章垃圾内容",
+  "Query not searchable as typed: it is made only of exclusions (NOT …), so it names nothing to look for. Add a word to find, or a filter such as source:.": "此查询无法按原样搜索：它只包含排除项（NOT …），没有指明要查找的内容。请添加一个要查找的词，或一个筛选条件，例如 source:。",
   "Queue": "队列",
   "Queued": "排队中",
   "Queued — it becomes the active model once downloaded.": "已排队——下载完成后将成为当前使用的模型。",

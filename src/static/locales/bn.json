@@ -4692,6 +4692,7 @@
   "Quarantined articles by the reason recorded": "নথিভুক্ত কারণ অনুসারে কোয়ারেন্টিন করা নিবন্ধ",
   "Quarantined items are pages the app judged not to be articles (navigation, cookie walls). They are hidden unless you include them; each shows its reason.": "কোয়ারেন্টিনে থাকা আইটেম হলো সেসব পাতা যেগুলোকে অ্যাপ নিবন্ধ নয় বলে বিচার করেছে (নেভিগেশন, কুকি দেয়াল)। আপনি অন্তর্ভুক্ত না করলে এগুলো লুকানো থাকে; প্রতিটি তার কারণ দেখায়।",
   "Quarantining flagged non-article junk": "চিহ্নিত নিবন্ধ-নয় এমন আবর্জনা কোয়ারেন্টাইন করা হচ্ছে",
+  "Query not searchable as typed: it is made only of exclusions (NOT …), so it names nothing to look for. Add a word to find, or a filter such as source:.": "এই কোয়েরিটি যেভাবে লেখা হয়েছে সেভাবে খোঁজা যায় না: এটি কেবল বর্জন (NOT …) দিয়ে তৈরি, তাই খোঁজার মতো কিছুই বলে না। খোঁজার জন্য একটি শব্দ যোগ করুন, অথবা source: এর মতো একটি ফিল্টার।",
   "Queue": "সারি",
   "Queued": "সারিবদ্ধ",
   "Queued — it becomes the active model once downloaded.": "সারিতে আছে — ডাউনলোড শেষ হলেই এটি সক্রিয় মডেল হবে।",

@@ -4692,6 +4692,7 @@
   "Quarantined articles by the reason recorded": "المقالات المحجوزة حسب السبب المسجَّل",
   "Quarantined items are pages the app judged not to be articles (navigation, cookie walls). They are hidden unless you include them; each shows its reason.": "العناصر المحجورة صفحات حكم التطبيق بأنها ليست مقالات (تنقّل، جدران ملفات تعريف الارتباط). تبقى مخفية ما لم تُضمّنها؛ ويُظهر كل منها سببه.",
   "Quarantining flagged non-article junk": "عزل المحتوى غير المقالي المُعلَّم",
+  "Query not searchable as typed: it is made only of exclusions (NOT …), so it names nothing to look for. Add a word to find, or a filter such as source:.": "لا يمكن البحث عن الاستعلام كما كُتب: فهو مكوّن من استثناءات فقط (NOT …)، فلا يذكر شيئًا يُبحث عنه. أضف كلمة للبحث عنها، أو مرشّحًا مثل source:.",
   "Queue": "قائمة الانتظار",
   "Queued": "في الطابور",
   "Queued — it becomes the active model once downloaded.": "في قائمة الانتظار — سيصبح النموذج النشط بعد اكتمال التنزيل.",

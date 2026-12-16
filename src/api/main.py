@@ -2574,7 +2574,12 @@ def _query_articles(
         source_type=source_type,
     )
     from src.api.search_filters import AdvancedSearch
-    from src.database.fts import field_only_where
+    from src.database.fts import (
+        EXCLUSIONS_ONLY_CODE,
+        EXCLUSIONS_ONLY_NOTICE,
+        field_only_where,
+        is_exclusions_only,
+    )
 
     adv = adv if isinstance(adv, AdvancedSearch) else AdvancedSearch()
     filters.extend(adv.conditions(session))
@@ -2602,6 +2607,12 @@ def _query_articles(
             # sources table reads it through each segment's mirror.
             _fo_names_sources = "sources" in _fo[0]
             query = None
+        elif is_exclusions_only(query):
+            # Row 1030 (audit D4-1): exclusions alone name nothing to look for. Refused, in the list and the export
+            # alike, with the omnibar's own words -- never answered with every article, the excluded ones included.
+            raise HTTPException(
+                status_code=400, detail={"error": EXCLUSIONS_ONLY_NOTICE, "code": EXCLUSIONS_ONLY_CODE}
+            )
 
     fts_ids: list | None = None
     # S5: per-phase search timing (best-effort, near-zero); a browse only when asked for

@@ -4692,6 +4692,7 @@
   "Quarantined articles by the reason recorded": "दर्ज कारण के अनुसार क्वारंटीन किए गए लेख",
   "Quarantined items are pages the app judged not to be articles (navigation, cookie walls). They are hidden unless you include them; each shows its reason.": "क्वारंटीन की गई वस्तुएँ वे पेज हैं जिन्हें ऐप ने लेख नहीं माना (नेविगेशन, कुकी दीवारें)। जब तक आप उन्हें शामिल न करें, वे छिपी रहती हैं; हर एक अपना कारण दिखाती है।",
   "Quarantining flagged non-article junk": "चिह्नित गैर-लेख कचरे को क्वारंटीन किया जा रहा है",
+  "Query not searchable as typed: it is made only of exclusions (NOT …), so it names nothing to look for. Add a word to find, or a filter such as source:.": "यह क्वेरी जैसी लिखी है वैसी खोजी नहीं जा सकती: इसमें केवल बहिष्करण (NOT …) हैं, इसलिए यह खोजने के लिए कुछ नहीं बताती। खोजने के लिए कोई शब्द जोड़ें, या source: जैसा कोई फ़िल्टर।",
   "Queue": "कतार",
   "Queued": "क़तार में",
   "Queued — it becomes the active model once downloaded.": "कतार में — डाउनलोड होते ही यह सक्रिय मॉडल बन जाएगा।",

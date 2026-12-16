@@ -4692,6 +4692,7 @@
   "Quarantined articles by the reason recorded": "Статьи в карантине по записанной причине",
   "Quarantined items are pages the app judged not to be articles (navigation, cookie walls). They are hidden unless you include them; each shows its reason.": "Элементы на карантине — это страницы, которые приложение сочло не статьями (навигация, стены cookie). Они скрыты, пока вы их не включите; у каждого указана причина.",
   "Quarantining flagged non-article junk": "Карантин помеченного мусора, не являющегося статьями",
+  "Query not searchable as typed: it is made only of exclusions (NOT …), so it names nothing to look for. Add a word to find, or a filter such as source:.": "Запрос нельзя выполнить в таком виде: он состоит только из исключений (NOT …) и не называет ничего, что нужно найти. Добавьте слово для поиска или фильтр, например source:.",
   "Queue": "Очередь",
   "Queued": "В очереди",
   "Queued — it becomes the active model once downloaded.": "В очереди — станет активной моделью после загрузки.",

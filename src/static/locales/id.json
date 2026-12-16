@@ -4692,6 +4692,7 @@
   "Quarantined articles by the reason recorded": "Artikel yang dikarantina menurut alasan yang dicatat",
   "Quarantined items are pages the app judged not to be articles (navigation, cookie walls). They are hidden unless you include them; each shows its reason.": "Item yang dikarantina adalah halaman yang dinilai aplikasi bukan artikel (navigasi, dinding cookie). Item ini disembunyikan kecuali Anda menyertakannya; masing-masing menunjukkan alasannya.",
   "Quarantining flagged non-article junk": "Mengarantina sampah non-artikel yang ditandai",
+  "Query not searchable as typed: it is made only of exclusions (NOT …), so it names nothing to look for. Add a word to find, or a filter such as source:.": "Kueri tidak dapat dicari seperti yang diketik: kueri hanya berisi pengecualian (NOT …), sehingga tidak menyebut apa pun untuk dicari. Tambahkan kata yang ingin dicari, atau filter seperti source:.",
   "Queue": "Antrean",
   "Queued": "Dalam antrean",
   "Queued — it becomes the active model once downloaded.": "Dalam antrean — akan menjadi model aktif setelah diunduh.",

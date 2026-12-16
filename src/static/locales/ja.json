@@ -4692,6 +4692,7 @@
   "Quarantined articles by the reason recorded": "記録された理由別の隔離記事",
   "Quarantined items are pages the app judged not to be articles (navigation, cookie walls). They are hidden unless you include them; each shows its reason.": "隔離された項目とは、アプリが記事ではないと判断したページ（ナビゲーション、Cookie の壁）です。含めない限り非表示で、それぞれに理由が表示されます。",
   "Quarantining flagged non-article junk": "フラグ付きの記事以外のゴミを隔離中",
+  "Query not searchable as typed: it is made only of exclusions (NOT …), so it names nothing to look for. Add a word to find, or a filter such as source:.": "このクエリは入力どおりには検索できません：除外（NOT …）だけでできていて、探すものを何も指定していません。探す語を加えるか、source: のようなフィルターを加えてください。",
   "Queue": "待機列",
   "Queued": "待機中",
   "Queued — it becomes the active model once downloaded.": "待機中です — ダウンロードが終わると有効なモデルになります。",

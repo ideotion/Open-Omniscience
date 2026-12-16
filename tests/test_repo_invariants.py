@@ -383,7 +383,7 @@ def test_reindex_background_job_is_wired():
     assert "if commit:" in store  # the conditional final commit
     assert "commit_batch: int = 1" in store  # reindex_all_batch batches (default 1 = byte-identical)
     assert "_redo_committed" in store  # the no-loss fallback (mirror ingest_emails)
-    assert "OO_REINDEX_COMMIT_BATCH" in job  # the job reads the batch-size knob (default 1)
+    assert "def job_batch_settings(" in job  # the job's width: the drain's rules since row 1032 (OO_REINDEX_COMMIT_BATCH still honoured)
     # Phase 1.4: a tuning pass (FTS5 segment-merge + PRAGMA optimize planner stats) wired after the bulk
     # re-index AND the bulk newsletter import. Since 2026-11-15 the merge is bounded steps of a negative-count
     # 'merge' (the same single segment as 'optimize', without holding the writer gate for half an hour).

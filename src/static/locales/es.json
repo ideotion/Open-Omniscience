@@ -4692,6 +4692,7 @@
   "Quarantined articles by the reason recorded": "Artículos en cuarentena según el motivo registrado",
   "Quarantined items are pages the app judged not to be articles (navigation, cookie walls). They are hidden unless you include them; each shows its reason.": "Los elementos en cuarentena son páginas que la aplicación juzgó que no son artículos (navegación, avisos de cookies). Están ocultos salvo que los incluya; cada uno muestra su motivo.",
   "Quarantining flagged non-article junk": "Poniendo en cuarentena el contenido basura no artículo señalado",
+  "Query not searchable as typed: it is made only of exclusions (NOT …), so it names nothing to look for. Add a word to find, or a filter such as source:.": "La consulta no se puede buscar tal como está escrita: solo contiene exclusiones (NOT …), así que no indica nada que buscar. Añada una palabra que buscar o un filtro como source:.",
   "Queue": "Cola",
   "Queued": "En cola",
   "Queued — it becomes the active model once downloaded.": "En cola — pasará a ser el modelo activo una vez descargado.",
