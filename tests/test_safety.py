@@ -173,4 +173,11 @@ def test_api_encrypted_backup_create_works_and_replace_restore_is_gone(client):
 
 
 def test_api_panic_requires_confirm(client):
-    assert client.post("/api/safety/panic", json={"confirm": False}).status_code == 400
+    # Row 1034 (R1032): from the app's own page (its Origin and the per-start token), the confirmation is still required
+    from fastapi.testclient import TestClient
+
+    page = TestClient(client.app, base_url="http://127.0.0.1:8000")
+    tok = page.get("/api/legal/action-token").json()["token"]
+    here = {"Origin": "http://127.0.0.1:8000", "X-OO-Action-Token": tok}
+    assert page.post("/api/safety/panic", json={"confirm": False}, headers=here).status_code == 400
+    assert page.post("/api/safety/panic", json={"confirm": False}).status_code == 403

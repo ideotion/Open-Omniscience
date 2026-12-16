@@ -42,6 +42,7 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+import threading
 import tracemalloc
 import zipfile
 from datetime import datetime
@@ -410,18 +411,27 @@ def _route_peak(s: Session) -> tuple[int, dict]:
         resp = route.source_quality(download=True, seed=7, db=s)
         total = _pieces(resp, keep)
         peak = tracemalloc.get_traced_memory()[1] - before
+        if peak > _PEAK_BOUND_MB * 1e6:  # say where it went, for a failure seen on one runner only
+            _LAST_SEEN[:] = [f"{st.traceback[0].filename.rsplit('/', 2)[-1]} {st.size / 1e6:.1f} MB"
+                             for st in tracemalloc.take_snapshot().statistics("filename")[:5]]
+            _LAST_SEEN.append("threads: " + ", ".join(sorted(t.name for t in threading.enumerate())))
     finally:
         tracemalloc.stop()
     assert total > 0
     return peak, tail
 
 
+#: Filled by :func:`_route_peak` when a peak is over the bound: the largest live allocations by file at the end of
+#: the measurement and the threads alive then (tracemalloc counts every thread's allocations, not only the route's).
+_LAST_SEEN: list[str] = []
+
+
 def _peaks_in_a_fresh_process(folder: str, paths: list[str]) -> None:
     """Row 1080: the child side of the peak test. tracemalloc counts the allocations of EVERY thread of the process,
     so in a pytest worker a thread an earlier test left running (a retry timer, a queue thread) is counted inside
     this route's peak; on macOS CI that put 20.4 MB on the 9,000-article store when the test files around this one
-    changed, with no change to the export. A process of its own holds only this test's threads. Prints the peaks
-    as JSON on its last line; the stores are the parent's files, opened read as the route reads them."""
+    changed, with no change to the export. A process of its own holds only this test's threads. Prints the peaks,
+    and what :func:`_route_peak` saw over the bound, as JSON on its last line; the stores are the parent's files."""
     maintenance._available_mb = lambda: 4096.0  # the ``plenty`` fixture's two settings: this process has no fixtures
     maintenance._read_memory_floor_mb = lambda: 256.0
     diag = Path(folder) / "child-diagnostics"
@@ -431,7 +441,7 @@ def _peaks_in_a_fresh_process(folder: str, paths: list[str]) -> None:
     stores = [Session(app_sqlite_engine(p)) for p in paths]
     _pieces(route.source_quality(download=True, seed=7, db=stores[0]))  # stoplists and caches load once
     peaks = [_route_peak(s)[0] for s in stores[1:]]
-    print(json.dumps(peaks))
+    print(json.dumps({"peaks": peaks, "seen": _LAST_SEEN}))
 
 
 def test_peak_memory_is_bounded_and_does_not_follow_the_article_count(tmp_path, no_files, plenty):
@@ -448,12 +458,13 @@ def test_peak_memory_is_bounded_and_does_not_follow_the_article_count(tmp_path, 
         timeout=600, check=False, env={**os.environ, "PYTHONPATH": str(root), "OO_DATA_DIR": str(tmp_path / "child-data")},
     )
     assert done.returncode == 0, done.stdout[-2000:] + done.stderr[-4000:]
-    peak_small, peak_large = json.loads(done.stdout.strip().splitlines()[-1])
+    child = json.loads(done.stdout.strip().splitlines()[-1])
+    (peak_small, peak_large), _LAST_SEEN[:] = child["peaks"], child["seen"]
     no_files()
     for store, n in ((small, small_n), (large, large_n)):  # the whole work was done: the same route, kept this time
         totals = json.loads(_members(_body(route.source_quality(download=True, seed=7, db=store)))["manifest.json"])["corpus_totals"]
         assert totals["articles"] > 0.95 * n and totals["outlier_sampling_frame"] > 0.2 * n
-    said = f"peak {peak_small / 1e6:.1f} MB at {small_n} articles, {peak_large / 1e6:.1f} MB at {large_n}"
+    said = f"peak {peak_small / 1e6:.1f} MB at {small_n} articles, {peak_large / 1e6:.1f} MB at {large_n}; {_LAST_SEEN}"
     assert peak_large < _PEAK_BOUND_MB * 1e6, said
     per_added = (peak_large - peak_small) / (large_n - small_n)
     assert per_added < _BYTES_PER_ADDED_ARTICLE, f"{said}: {per_added:.0f} bytes per added article"
