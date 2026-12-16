@@ -43,8 +43,6 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from src.monitoring.secret_scrub import log_failure
-
 _LOG = logging.getLogger(__name__)
 
 #: The ending a set-aside copy carries: ``<name>.unreadable-<YYYYMMDDTHHMMSSZ>`` with ``-<n>`` when that name is taken.
@@ -87,12 +85,18 @@ def _move_aside(path: Path, ident: tuple[int, int, int] | None) -> Path | None:
             os.link(path, dest)
         except FileExistsError:
             continue
+        except FileNotFoundError:
+            return None  # gone since the check (another writer moved or replaced it): the caller reads again
         except OSError:
             # A drive that cannot give a file a second name (FAT, exFAT, some network shares): a rename to a name checked free under the lock.
             if os.path.lexists(dest):
                 continue
+            if _identity(path) != ident:
+                return None
             try:
                 os.rename(path, dest)
+            except FileNotFoundError:
+                return None
             except OSError as fault:
                 raise StateFileUnavailable(errno.EIO, f"{path.name} is damaged and could not be moved aside ({type(fault).__name__})") from fault
         else:
@@ -100,8 +104,14 @@ def _move_aside(path: Path, ident: tuple[int, int, int] | None) -> Path | None:
                 with suppress(OSError):
                     os.unlink(dest)
                 return None
+            if _identity(path) != ident:  # replaced in between by a writer outside the lock: its new file keeps its name
+                with suppress(OSError):
+                    os.unlink(dest)
+                return None
             try:
                 os.unlink(path)
+            except FileNotFoundError:
+                pass  # gone already: the copy holds the damaged bytes
             except OSError as fault:
                 with suppress(OSError):
                     os.unlink(dest)
@@ -146,16 +156,6 @@ def read_json_state(path: Path, *, shape: Callable[[Any], bool] | None = None, l
             _LOG.warning("%s could not be read; it was kept as %s and a fresh file is started beside it", name, kept.name)
             return None
     raise StateFileUnavailable(errno.EAGAIN, f"{name} kept changing while it was read")
-
-
-def readers_view(path: Path, *, shape: Callable[[Any], bool] | None = None, label: str = "") -> Any | None:
-    """:func:`read_json_state` for a page that only SHOWS the state: a file that cannot be read just now shows as empty for this one request (logged),
-    and is left as it is."""
-    try:
-        return read_json_state(path, shape=shape, label=label)
-    except StateFileUnavailable as exc:
-        log_failure(_LOG, f"{label or Path(path).name} could not be read; shown as empty and left as it is", exc, level=logging.WARNING)
-        return None
 
 
 def _watched() -> list[tuple[str, Path]]:

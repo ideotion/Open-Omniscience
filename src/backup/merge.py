@@ -9348,7 +9348,9 @@ def merge_side_files(staged: StagedArtifact) -> dict:
             try:
                 from src.annotations.store import merge_mine
 
-                counts = merge_mine(json.loads(path.read_text("utf-8")))
+                # R800's rule for authored assertions: only a backup this installation signed adds to a set that already holds annotations
+                # (they would go out signed as yours); from any other, what it would add is counted as withheld and named in the report.
+                counts = merge_mine(json.loads(path.read_text("utf-8")), signed_here=signed_here)
             except (OSError, ValueError, UnicodeDecodeError, RecursionError) as exc:
                 # StateFileUnavailable is an OSError: the local file could not be read just now, so nothing was merged into it.
                 ann["errors"].append(f"{name}: not merged ({record_text(exc)})")

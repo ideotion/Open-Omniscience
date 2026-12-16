@@ -832,6 +832,11 @@ def _annotations_markdown(lines: list[str], mine: dict[str, Any]) -> None:
         lines.append(f"- {_fmt_count(mine['same'])} were already here.")
     if mine.get("conflicts"):
         lines.append(f"- {_fmt_count(mine['conflicts'])} were here with another note: your note was kept.")
+    if mine.get("withheld"):
+        lines.append(
+            f"- {_fmt_count(mine['withheld'])} were not added: this backup was not signed by this installation, and your annotations "
+            "go out signed as your own. Import them as a bundle from their author if you want them."
+        )
     if mine.get("refused"):
         lines.append(f"- {_fmt_count(mine['refused'])} in the backup were not annotations and were left out.")
     lines.append("")

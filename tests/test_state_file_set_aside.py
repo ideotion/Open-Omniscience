@@ -139,7 +139,7 @@ def test_restore_merges_annotations_by_identity_and_local_wins(tmp_path):
         ],
     }
     counts = store.merge_mine(incoming)
-    assert counts == {"kept": 1, "added": 1, "same": 1, "conflicts": 1, "refused": 2}
+    assert counts == {"kept": 1, "added": 1, "withheld": 0, "same": 1, "conflicts": 1, "refused": 2}
     d = store.load_mine()
     assert [x["target"] for x in d["annotations"]] == ["a.example", "c.example"]
     assert d["annotations"][0]["note"] == "mine"
@@ -180,16 +180,27 @@ def test_collapse_and_dismissed_files_follow_the_rule(tmp_path):
     assert {c["kind"] for c in set_aside_copies()} == {"collapse", "dismissed", "dismiss_reasons"}
 
 
-def test_collapse_saves_through_a_unique_flushed_temp(tmp_path, monkeypatch):
-    """Row 1053: no fixed ``.json.tmp`` (two saves at once shared it) and the file is flushed before the move."""
+def test_collapse_saves_through_atomic_replace_under_its_lock(tmp_path, monkeypatch):
+    """Row 1053: no fixed ``.json.tmp`` (two saves at once shared it): ``atomic_replace`` (a unique temp, flushed with its default ``fsync``),
+    called while the file's lock is held."""
     from src.integrity import collapse
     from src.safety import file_lock
 
     seen: list = []
     real = file_lock.atomic_replace
-    monkeypatch.setattr(file_lock, "atomic_replace", lambda p, data, **k: (seen.append((Path(p).name, k.get("fsync", True))), real(p, data, **k))[1])
+
+    def spy(p, data, **k):
+        try:  # the lock is not re-entrant: taking it again in this thread raises while the save holds it
+            with file_lock.file_lock(Path(p)):
+                held = False
+        except RuntimeError:
+            held = True
+        seen.append((Path(p).name, "fsync" not in k, held))
+        return real(p, data, **k)
+
+    monkeypatch.setattr(file_lock, "atomic_replace", spy)
     collapse.apply_collapse("sig-a")
-    assert seen == [("integrity_collapse.json", True)]
+    assert seen == [("integrity_collapse.json", True, True)]
     assert not (tmp_path / "integrity_collapse.json.tmp").exists()
     assert json.loads((tmp_path / "integrity_collapse.json").read_text("utf-8"))["applied"] == ["sig-a"]
 
@@ -203,7 +214,7 @@ def test_erase_counts_the_kept_copies_as_the_apps():
     assert not is_app_owned("notes.txt.unreadable-20261215T230000Z")
 
 
-def test_the_endpoint_and_the_refusal(tmp_path):
+def test_the_listing_endpoints_name_the_copy(tmp_path):
     from fastapi.testclient import TestClient
 
     from src.api.main import app
@@ -229,3 +240,109 @@ def test_the_refusal_is_a_503_with_the_keyed_words(tmp_path, monkeypatch):
     monkeypatch.setattr(collapse, "_read", busy)
     r = TestClient(app).post("/api/integrity/collapse/apply", json={"signature": "x"})
     assert r.status_code == 503 and r.json()["detail"] == state_file.BUSY_DETAIL
+
+
+def test_a_file_replaced_after_the_read_is_not_moved_aside(tmp_path):
+    from src.safety.file_lock import atomic_replace
+
+    mine = _mine(tmp_path)
+    mine.parent.mkdir(parents=True, exist_ok=True)
+    mine.write_bytes(b"{bad")
+    read_ident = state_file._identity(mine)
+    atomic_replace(mine, '{"annotations": []}')  # another writer's healthy file, a new inode, lands between the read and the move
+    assert state_file._move_aside(mine, read_ident) is None
+    assert _copies(mine) == [] and mine.read_bytes() == b'{"annotations": []}'
+
+
+def test_restore_refuses_annotations_whose_fields_are_not_text(tmp_path):
+    t = "2026-01-01T00:00:00+00:00"
+    counts = store.merge_mine({"annotations": [
+        {"target": ["x"], "kind": "ownership", "value": {"a": 1}, "created_at": t},
+        {"target": "x", "kind": "ownership", "value": "v", "note": 7, "created_at": t},
+        {"target": "x", "kind": "ownership", "value": "v", "created_at": 5},
+        {"target": "x" * 5000, "kind": "ownership", "value": "v", "created_at": t},
+        {"target": "ok.example", "kind": "ownership", "value": "v", "created_at": t},
+    ]})
+    assert counts["refused"] == 4 and counts["added"] == 1
+    assert store.aggregate_for_target("ok.example")["total_assertions"] == 1
+
+
+def test_a_backup_not_signed_here_adds_nothing_to_a_set_you_have(tmp_path):
+    store.add_annotation("a.example", "ownership", "owned by A")
+    incoming = {"author_name": "x", "annotations": [
+        {"target": "c.example", "kind": "ownership", "value": "owned by C", "created_at": "2026-01-01T00:00:00+00:00"}]}
+    counts = store.merge_mine(incoming, signed_here=False)
+    assert counts["withheld"] == 1 and counts["added"] == 0
+    assert [a["target"] for a in store.load_mine()["annotations"]] == ["a.example"]
+    assert store.load_mine()["author_name"] == "me"
+
+
+def test_a_backup_not_signed_here_is_adopted_into_an_empty_set(tmp_path):
+    counts = store.merge_mine({"author_name": "x", "annotations": [
+        {"target": "c.example", "kind": "ownership", "value": "owned by C", "created_at": "2026-01-01T00:00:00+00:00"}]}, signed_here=False)
+    assert counts["added"] == 1 and store.load_mine()["author_name"] == "x"
+
+
+def _staged(staging: Path):
+    from src.backup.artifact import StagedArtifact
+
+    return StagedArtifact(
+        kind="oo-backup-2", staging_dir=staging, corpus_path=staging / "corpus.db", custody_path=None,
+        manifest={"app_version": "0.6.0"}, signature_state="verified", origin_fingerprint="deadbeef" * 8,
+        members=[{"name": "annotations/mine.json", "role": "annotations"}],
+    )
+
+
+def test_merge_side_files_merges_and_reports(tmp_path, monkeypatch):
+    from src.backup import merge as merge_mod
+    from src.backup.import_reports import render_import_report_markdown
+    from src.reporting import evidence
+
+    staging = tmp_path / "staging"
+    (staging / "annotations").mkdir(parents=True)
+    (staging / "annotations" / "mine.json").write_text(json.dumps({"author_name": "me", "annotations": [
+        {"target": "c.example", "kind": "ownership", "value": "owned by C", "note": "", "created_at": "2026-01-01T00:00:00+00:00"}]}), "utf-8")
+    store.add_annotation("a.example", "ownership", "owned by A")
+
+    monkeypatch.setattr(evidence, "is_this_installations_key", lambda _fp: True)
+    ann = merge_mod.merge_side_files(_staged(staging))["annotations"]
+    assert ann["mine"]["added"] == 1 and ann["mine"]["kept"] == 1 and ann.get("restored_mine") is True and not ann["errors"]
+    assert sorted(a["target"] for a in store.load_mine()["annotations"]) == ["a.example", "c.example"]
+    md = render_import_report_markdown({"kind": "restore", "annotations": ann})
+    assert "## Your annotations" in md and "1 added from the backup" in md
+
+    store.remove_annotation(1)
+    monkeypatch.setattr(evidence, "is_this_installations_key", lambda _fp: False)
+    ann = merge_mod.merge_side_files(_staged(staging))["annotations"]
+    assert ann["mine"]["withheld"] == 1 and ann["mine"]["added"] == 0
+    assert "were not added: this backup was not signed by this installation" in render_import_report_markdown({"kind": "restore", "annotations": ann})
+
+    _mine(tmp_path).write_bytes(b"x")  # passing read error on the local file: reported, nothing merged
+    real = Path.read_bytes
+    monkeypatch.setattr(Path, "read_bytes", lambda self: (_ for _ in ()).throw(OSError(errno.EMFILE, "busy")) if self == _mine(tmp_path) else real(self))
+    ann = merge_mod.merge_side_files(_staged(staging))["annotations"]
+    assert "mine" not in ann and any("not merged" in e for e in ann["errors"])
+
+
+def test_an_annotation_edit_is_refused_with_the_keyed_words(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from src.api.main import app
+
+    store.add_annotation("a.example", "ownership", "owned by A")
+    before = _mine(tmp_path).read_bytes()
+    real = Path.read_bytes
+    monkeypatch.setattr(Path, "read_bytes", lambda self: (_ for _ in ()).throw(OSError(errno.EMFILE, "busy")) if self == _mine(tmp_path) else real(self))
+    r = TestClient(app).post("/api/annotations/mine", json={"target": "b.example", "kind": "ownership", "value": "owned by B"})
+    monkeypatch.setattr(Path, "read_bytes", real)
+    assert r.status_code == 503 and r.json()["detail"] == state_file.BUSY_DETAIL
+    assert _mine(tmp_path).read_bytes() == before
+
+
+def test_simple_mode_keeps_no_query_in_session_storage_with_history_off():
+    """Row 1077 (R1030): the stored copy drops the query, the opened ids and the card title unless the server said history is on."""
+    src = (Path(__file__).resolve().parents[1] / "src" / "static" / "simple" / "simple.js").read_text("utf-8")
+    assert "var _historyOn = false;" in src
+    assert 'kept.query = ""; kept.ids = null; kept.label = "";' in src
+    assert "function saveState() { ssSet(K_STATE, JSON.stringify(_storable())); }" in src
+    assert 'if (view === "search") learnHistorySetting();' in src

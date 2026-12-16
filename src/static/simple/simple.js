@@ -253,6 +253,8 @@
     if (extra) Object.assign(store, extra);
     document.body.classList.remove("nav-open");
     emit();
+    // Row 1077: the setting can change in the full view during this page's life; asked again on every search, never assumed.
+    if (view === "search") learnHistorySetting();
     if (moved) focusMain();   // a new view takes focus; a change inside a view leaves it where it is
   }
 
