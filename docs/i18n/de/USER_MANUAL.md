@@ -1698,7 +1698,7 @@ Amtliche **Zahlen** stehen hier überhaupt nicht — sie sind Daten und liegen d
 - **OpenStreetMap:** Wählen Sie eine Kartenregion (mit einer datierten Schätzung in `~GB`) und laden Sie sie
   als fortsetzbaren, pausierbaren Auftrag im Task-Manager herunter (abgesichert durch das eine Netzwerk-Zustimmungsfenster).
 - **Newsletter:** Importieren Sie Newsletter als Artikel — **beim Einlesen anonymisiert** (der
-  Empfänger wird nie gespeichert, Wiederholungen der Empfängerangaben werden geschwärzt, Tracker-Token werden entfernt
+  Empfänger wird nie gespeichert, Wiederholungen der Empfängerangaben werden geschwärzt, bekannte Tracker-Parameter werden entfernt (empfängerbezogene Token können in einem Link bleiben)
   und serverseitige Tracker-Umleitungen werden markiert; **es wird nie etwas abgerufen**, daher kann ein Import
   nie verraten, dass Sie etwas geöffnet oder angeklickt haben). Drei Wege:
   - **.eml-Dateien auswählen** (Choose .eml files) — ein kleiner Upload mehrerer Dateien.
@@ -2124,7 +2124,7 @@ sie und nennt, wohin sie verschoben werden sollten, und nichts wird für Sie ver
 | Variable | Zweck |
 |---|---|
 | `OO_DATA_DIR` | Überschreibt das Datenverzeichnis (siehe oben). |
-| `OO_HOST` / `OO_PORT` | Bindungsadresse/-port (Standard `127.0.0.1:8000`). |
+| `OO_HOST` / `OO_PORT` | Bindungsadresse/-port (Standard `127.0.0.1:8000`). **Warnung: Jede andere Adresse als `127.0.0.1`, `localhost` oder `::1` gibt jedem Gerät, das sie erreicht, die volle Kontrolle über die App, ohne Anmeldung** (den Korpus lesen, Einstellungen ändern, eine Sicherung wiederherstellen, die Daten löschen): Die App prüft nie, wer fragt. Nur in einem Netz verwenden, in dem jedes Gerät Ihnen gehört; das Startprotokoll wiederholt diese Warnung. |
 | `OO_AUTOSEED` | Befüllt beim ersten Lauf den weltweiten Katalog (standardmäßig an; `0` zum Deaktivieren). |
 | `OO_NO_SCHEDULER` | Auf `1` setzen, um den Hintergrund-Planer nie automatisch zu starten; die App startet dann online statt im Flugmodus. Der Socket-Schutz des Flugmodus wird in jedem Fall installiert (nur `OO_AIRPLANE_SOCKET_GUARD=0` lässt ihn weg), sodass ein späteres Einschalten des Flugmodus ausgehende Verbindungen weiterhin auf Socket-Ebene blockiert (die wenigen verbleibenden Ausnahmen sind in SECURITY.md aufgeführt). |
 | `OO_NO_INDEX` | Auf `1` setzen, um die automatische Indizierung für Einblicke zu überspringen. |

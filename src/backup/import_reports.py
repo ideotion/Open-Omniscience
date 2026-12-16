@@ -369,6 +369,10 @@ def render_import_report_markdown(report: dict[str, Any]) -> str:
     if isinstance(living, dict) and living.get("lanes"):
         _living_sources_markdown(lines, living)
 
+    ann = report.get("annotations")
+    if isinstance(ann, dict) and isinstance(ann.get("mine"), dict):
+        _annotations_markdown(lines, ann["mine"])
+
     work = report.get("work_induced")
     if work:
         lines.append("## Work induced")
@@ -815,6 +819,32 @@ def read_import_report(filename: str) -> dict[str, Any]:
 
 
 _LANE_TITLES = {"wiki": "Wikipedia", "law": "Law", "osm": "Maps (OpenStreetMap)", "medical": "Medical papers (PubMed)"}
+
+
+def _annotations_markdown(lines: list[str], mine: dict[str, Any]) -> None:
+    """Row 1052 (R1024): your annotations and the backup's, merged by annotation; yours win on a conflict."""
+    lines.append("## Your annotations")
+    lines.append("")
+    lines.append(
+        f"- {_fmt_count(mine.get('added', 0))} added from the backup; {_fmt_count(mine.get('kept', 0))} of yours kept, none removed."
+    )
+    if mine.get("added") and mine.get("unsigned"):
+        lines.append(
+            "- This backup was not signed by this installation; its annotations were added because you had no annotations file here. "
+            "Your exports sign them as your own: check them before you export."
+        )
+    if mine.get("same"):
+        lines.append(f"- {_fmt_count(mine['same'])} were already here.")
+    if mine.get("conflicts"):
+        lines.append(f"- {_fmt_count(mine['conflicts'])} were here with another note: your note was kept.")
+    if mine.get("withheld"):
+        lines.append(
+            f"- {_fmt_count(mine['withheld'])} were not added: this backup was not signed by this installation, and your annotations "
+            "go out signed as your own. Import them as a bundle from their author if you want them."
+        )
+    if mine.get("refused"):
+        lines.append(f"- {_fmt_count(mine['refused'])} in the backup were left out: not annotations, no date, or too large.")
+    lines.append("")
 
 
 def _living_sources_markdown(lines: list[str], living: dict[str, Any]) -> None:

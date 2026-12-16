@@ -42,59 +42,72 @@ def _path():
     return data_dir() / "integrity_collapse.json"
 
 
+def _shape(d) -> bool:
+    return isinstance(d, dict) and isinstance(d.get("applied", []), list) and all(isinstance(x, str) for x in d.get("applied", []))
+
+
+def _read(*, locked: bool) -> set[str]:
+    from src.safety.state_file import read_json_state
+
+    d = read_json_state(_path(), shape=_shape, locked=locked, label="integrity_collapse.json")
+    return set(d.get("applied", [])) if d else set()
+
+
 def applied_signatures() -> set[str]:
-    path = _path()
-    if not path.exists():
-        return set()
+    """The applied collapses, for a page that shows them. A damaged file is moved aside to a dated copy and a fresh one starts (row 1053, R1024);
+    one that cannot be read just now reads as empty for this request and is left as it is."""
+    from src.safety.state_file import StateFileUnavailable
+
     try:
-        return set(json.loads(path.read_text("utf-8")).get("applied", []))
-    except Exception as exc:  # noqa: BLE001 - a bad file must not break the feed
-        log_failure(_LOG, "integrity_collapse.json unreadable; treating as empty", exc, level=logging.WARNING)
+        return _read(locked=False)
+    except StateFileUnavailable as exc:
+        log_failure(_LOG, "integrity_collapse.json could not be read just now; shown as empty and left as it is", exc, level=logging.WARNING)
         return set()
 
 
 def _save(sigs: set[str]) -> None:
-    path = _path()
-    tmp = path.with_suffix(".json.tmp")
-    tmp.write_text(
-        json.dumps({"version": COLLAPSE_VERSION, "applied": sorted(sigs)}, indent=2), "utf-8"
-    )
-    tmp.replace(path)
+    """A unique temp, flushed, then moved over the file and the folder flushed (``atomic_replace``), under the file's lock (the callers):
+    the fixed ``.json.tmp`` with no flush and no lock could leave a torn file after a crash or two saves at once (row 1053)."""
+    from src.safety.file_lock import atomic_replace
+
+    atomic_replace(_path(), json.dumps({"version": COLLAPSE_VERSION, "applied": sorted(sigs)}, indent=2), encoding="utf-8")
 
 
 def is_applied(signature: str) -> bool:
     return signature in applied_signatures()
 
 
+def _change(fn) -> set[str]:
+    """Read, change and write as one section under the file's lock. A file that cannot be read just now raises ``StateFileUnavailable``:
+    the change is refused rather than written over it."""
+    from src.safety.file_lock import file_lock
+
+    with file_lock(_path()):
+        sigs = _read(locked=True)
+        fn(sigs)
+        _save(sigs)
+    return sigs
+
+
 def apply_collapse(signature: str) -> set[str]:
     """Apply a proposed collapse (the user's explicit action)."""
-    sigs = applied_signatures()
-    sigs.add(signature)
-    _save(sigs)
-    return sigs
+    return _change(lambda sigs: sigs.add(signature))
 
 
 def revert_collapse(signature: str) -> set[str]:
     """Undo an applied collapse — the raw equal view returns for that cluster."""
-    sigs = applied_signatures()
-    sigs.discard(signature)
-    _save(sigs)
-    return sigs
+    return _change(lambda sigs: sigs.discard(signature))
 
 
 def apply_all(session, **kwargs) -> set[str]:
     """Apply every currently-proposed actor (the 'collapse globally' action)."""
     result = corpus_actors(session, **kwargs)
-    sigs = applied_signatures()
-    for actor in result.actors:
-        sigs.add(actor.signature)
-    _save(sigs)
-    return sigs
+    return _change(lambda sigs: sigs.update(actor.signature for actor in result.actors))
 
 
 def revert_all() -> set[str]:
-    _save(set())
-    return set()
+    """Undo every applied collapse. Read first all the same: a damaged file is moved aside before the empty set is written, never written over."""
+    return _change(lambda sigs: sigs.clear())
 
 
 def collapse_status(session, **kwargs) -> dict:

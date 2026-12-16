@@ -43,6 +43,12 @@ class Annotation:
     created_at: str = field(default_factory=lambda: datetime.now(UTC).isoformat())
 
     def __post_init__(self) -> None:
+        # Every field is text (row 1052's Opus read): a backup or a bundle is untrusted input, and a list or an object in one of
+        # these fields was stored and later broke every read that treats it as text.
+        fields = (("target", self.target), ("kind", self.kind), ("value", self.value), ("note", self.note), ("created_at", self.created_at))
+        for name, text in fields:
+            if not isinstance(text, str):
+                raise ValueError(f"annotation field {name!r} must be text")
         if self.kind not in VALID_KINDS:
             raise ValueError(f"unknown annotation kind {self.kind!r}; use one of {VALID_KINDS}")
         if not self.target or not self.value:
@@ -63,7 +69,7 @@ class Annotation:
             target=d["target"],
             kind=d["kind"],
             value=d["value"],
-            note=d.get("note", ""),
+            note=d.get("note") or "",  # a stored null (an older restore adopted a backup's file whole) reads as no note
             created_at=d.get("created_at", datetime.now(UTC).isoformat()),
         )
 

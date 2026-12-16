@@ -1717,7 +1717,7 @@ Las **cifras** oficiales no están aquí en absoluto: son datos, así que viven 
 - **OpenStreetMap:** elija una región del mapa (con una estimación fechada en `~GB`) y descárguela
   como una tarea del administrador de tareas reanudable y que se puede pausar (sujeta a la única ventana de consentimiento de red).
 - **Boletines:** importe boletines como artículos, **anonimizados en la ingesta** (el
-  destinatario nunca se guarda, las repeticiones del destinatario se ocultan, los tokens de rastreo se eliminan
+  destinatario nunca se guarda, las repeticiones del destinatario se ocultan, los parámetros de rastreo conocidos se eliminan (los tokens propios de cada destinatario pueden quedar en un enlace)
   y los envoltorios de rastreo del lado del servidor se señalan; **nunca se descarga nada**, así que importar
   nunca puede revelar que usted abrió un mensaje o hizo clic). Tres vías:
   - **Elegir archivos .eml** (Choose .eml files): una pequeña carga de varios archivos.
@@ -2143,7 +2143,7 @@ e indica adónde moverlos, y no se mueve ni se borra nada por usted.
 | Variable | Finalidad |
 |---|---|
 | `OO_DATA_DIR` | Sustituye el directorio de datos (véase más arriba). |
-| `OO_HOST` / `OO_PORT` | Dirección/puerto de escucha (predeterminado `127.0.0.1:8000`). |
+| `OO_HOST` / `OO_PORT` | Dirección/puerto de escucha (predeterminado `127.0.0.1:8000`). **Advertencia: cualquier dirección distinta de `127.0.0.1`, `localhost` o `::1` da a todo dispositivo que pueda alcanzarla el control total de la aplicación, sin inicio de sesión** (leer el corpus, cambiar ajustes, restaurar una copia de seguridad, borrar los datos): la aplicación nunca comprueba quién lo pide. Úsela solo en una red donde todos los dispositivos sean suyos; el registro de arranque repite esta advertencia. |
 | `OO_AUTOSEED` | Carga el catálogo mundial en el primer arranque (activado de forma predeterminada; `0` para desactivarlo). |
 | `OO_NO_SCHEDULER` | Defina `1` para que el programador en segundo plano no se inicie nunca automáticamente; la aplicación arranca entonces conectada en lugar de en modo avión. La protección de sockets del modo avión se instala de todos modos (solo `OO_AIRPLANE_SOCKET_GUARD=0` la omite), así que activar el modo avión más tarde sigue bloqueando las conexiones externas a nivel de socket (las pocas excepciones residuales se enumeran en SECURITY.md). |
 | `OO_NO_INDEX` | Defina `1` para omitir la indexación automática de Perspectivas. |

@@ -568,3 +568,13 @@ def unattended_log(fmt: str = "text") -> dict:
     if fmt == "json":
         return d
     return {"text": expedition.render_text(d)}
+
+
+@router.get("/set-aside-files")
+def set_aside_files() -> dict:
+    """Row 1028 (R1024): every copy of one of the user's small state files (annotations, collapses, dismissed cards, dismissal reasons) that
+    could not be read and was kept aside under a dated name, so Home can say so plainly until the user moves or deletes it. Read by name only;
+    no file is opened, and nothing leaves this computer."""
+    from src.safety.state_file import set_aside_copies
+
+    return {"copies": set_aside_copies()}

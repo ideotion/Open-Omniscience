@@ -1924,7 +1924,7 @@
     function _nlAnonLine(tl) {
       const tf = (window.OOI18N && OOI18N.tf) ? OOI18N.tf : ((s, v) => s.replace(/\{(\w+)\}/g, (_, k) => v[k]));
       const n = (x) => fmtNum(x || 0, 0);
-      return tf("Anonymisation: {redacted} recipient echoes redacted, {stripped} tracker tokens stripped, {flagged} tracker wrappers flagged.",
+      return tf("Anonymisation: {redacted} recipient echoes redacted, {stripped} known tracker parameters stripped, {flagged} tracker wrappers flagged.",
         { redacted: n(tl.recipient_redactions), stripped: n(tl.tracker_params_stripped), flagged: n(tl.trackers_flagged) });
     }
     async function importNewsletters(btn) {
