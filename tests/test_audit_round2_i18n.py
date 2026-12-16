@@ -132,7 +132,7 @@ def test_simple_t_chooses_the_plural_form_by_the_count(tmp_path):
     script = tmp_path / "plural.js"
     script.write_text(_NODE, encoding="utf-8")
     simple = _ROOT / "src" / "static" / "simple" / "simple.js"
-    proc = subprocess.run(["node", str(script), str(simple)], capture_output=True, text=True, timeout=60, check=False)
+    proc = subprocess.run(["node", str(script), str(simple)], capture_output=True, text=True, encoding="utf-8", timeout=60, check=False)
     assert proc.returncode == 0, proc.stderr
     got = json.loads(proc.stdout)
     assert got == [
