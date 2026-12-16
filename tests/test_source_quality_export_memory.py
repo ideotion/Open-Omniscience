@@ -40,6 +40,7 @@ import random
 import shutil
 import sqlite3
 import subprocess
+import sys
 import tempfile
 import tracemalloc
 import zipfile
@@ -415,13 +416,39 @@ def _route_peak(s: Session) -> tuple[int, dict]:
     return peak, tail
 
 
+def _peaks_in_a_fresh_process(folder: str, paths: list[str]) -> None:
+    """Row 1080: the child side of the peak test. tracemalloc counts the allocations of EVERY thread of the process,
+    so in a pytest worker a thread an earlier test left running (a retry timer, a queue thread) is counted inside
+    this route's peak; on macOS CI that put 20.4 MB on the 9,000-article store when the test files around this one
+    changed, with no change to the export. A process of its own holds only this test's threads. Prints the peaks
+    as JSON on its last line; the stores are the parent's files, opened read as the route reads them."""
+    maintenance._available_mb = lambda: 4096.0  # the ``plenty`` fixture's two settings: this process has no fixtures
+    maintenance._read_memory_floor_mb = lambda: 256.0
+    diag = Path(folder) / "child-diagnostics"
+    diag.mkdir()
+    kle.export_dir = lambda: diag
+    tempfile.tempdir = str(Path(folder))
+    stores = [Session(app_sqlite_engine(p)) for p in paths]
+    _pieces(route.source_quality(download=True, seed=7, db=stores[0]))  # stoplists and caches load once
+    peaks = [_route_peak(s)[0] for s in stores[1:]]
+    print(json.dumps(peaks))
+
+
 def test_peak_memory_is_bounded_and_does_not_follow_the_article_count(tmp_path, no_files, plenty):
     small_n, large_n = 3000, 9000
     small = _store(tmp_path / "n.db", small_n)
     large = _store(tmp_path / "3n.db", large_n)
-    _pieces(route.source_quality(download=True, seed=7, db=_store(tmp_path / "warm.db", 200)))  # stoplists and caches load once
-    peak_small, _tail = _route_peak(small)
-    peak_large, _tail = _route_peak(large)
+    _store(tmp_path / "warm.db", 200).close()
+    root = Path(__file__).resolve().parents[1]
+    paths = [str(tmp_path / n) for n in ("warm.db", "n.db", "3n.db")]
+    code = ("import sys; from tests.test_source_quality_export_memory import _peaks_in_a_fresh_process as f; "
+            "f(sys.argv[1], sys.argv[2:])")
+    done = subprocess.run(
+        [sys.executable, "-c", code, str(tmp_path), *paths], cwd=str(root), capture_output=True, text=True,
+        timeout=600, check=False, env={**os.environ, "PYTHONPATH": str(root), "OO_DATA_DIR": str(tmp_path / "child-data")},
+    )
+    assert done.returncode == 0, done.stdout[-2000:] + done.stderr[-4000:]
+    peak_small, peak_large = json.loads(done.stdout.strip().splitlines()[-1])
     no_files()
     for store, n in ((small, small_n), (large, large_n)):  # the whole work was done: the same route, kept this time
         totals = json.loads(_members(_body(route.source_quality(download=True, seed=7, db=store)))["manifest.json"])["corpus_totals"]
