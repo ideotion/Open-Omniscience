@@ -81,7 +81,7 @@ def test_no_top_bar_control_moves_when_the_chip_or_the_pill_appears(tmp_path):
         script = tmp_path / "topbar.js"
         script.write_text(_NODE, encoding="utf-8")
         base = f"http://127.0.0.1:{server.server_address[1]}"
-        proc = subprocess.run(["node", str(script), base], capture_output=True, text=True, timeout=300, check=False)
+        proc = subprocess.run(["node", str(script), base], capture_output=True, text=True, encoding="utf-8", timeout=300, check=False)
     finally:
         server.shutdown()
         server.server_close()
