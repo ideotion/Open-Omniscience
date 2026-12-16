@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import errno
 import json
-import os
 import re
 from pathlib import Path
 
@@ -25,6 +24,7 @@ from src.safety.state_file import (
     read_json_state,
     set_aside_copies,
 )
+from tests.os_scope import scope_os
 
 
 @pytest.fixture(autouse=True)
@@ -119,7 +119,7 @@ def test_a_damaged_file_that_cannot_be_moved_refuses_the_edit(tmp_path, monkeypa
     def no(*_a, **_k):
         raise PermissionError(errno.EACCES, "read-only")
 
-    monkeypatch.setattr(os, "rename", no)
+    scope_os(monkeypatch, state_file, rename=no)
     with pytest.raises(StateFileUnavailable):
         store.add_annotation("b.example", "ownership", "owned by B")
     assert mine.read_bytes() == b"{bad"
@@ -292,12 +292,12 @@ def test_a_move_aside_never_leaves_a_second_name(tmp_path, monkeypatch):
     leaves a file with more than one name unwritten. A rename only: refused when it fails, never a growing set of names."""
     p = tmp_path / "briefing_dismiss_reasons.json"
     p.write_bytes(b"{bad")
-    monkeypatch.setattr(os, "link", lambda *_a, **_k: pytest.fail("no second name is ever made"))
+    scope_os(monkeypatch, state_file, link=lambda *_a, **_k: pytest.fail("no second name is ever made"))
     assert read_json_state(p) is None
     kept = _copies(p)
     assert len(kept) == 1 and kept[0].stat().st_nlink == 1 and not p.exists()
     p.write_bytes(b"{bad again")
-    monkeypatch.setattr(os, "rename", lambda *_a, **_k: (_ for _ in ()).throw(PermissionError(errno.EACCES, "held")))
+    scope_os(monkeypatch, state_file, rename=lambda *_a, **_k: (_ for _ in ()).throw(PermissionError(errno.EACCES, "held")))
     for _ in range(3):
         with pytest.raises(StateFileUnavailable):
             read_json_state(p)
