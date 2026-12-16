@@ -9393,5 +9393,7 @@
   "📍 places": "📍 tempat",
   "🛒 Draft (": "🛒 Draf (",
   "Your library is now stored in several parts, and this export can read only the main part so far. It is not made, so that it never leaves articles out without saying so.": "Pustaka Anda kini disimpan dalam beberapa bagian, dan ekspor ini untuk saat ini hanya bisa membaca bagian utama. Ekspor tidak dibuat, agar tidak pernah melewatkan artikel tanpa memberi tahu.",
-  "Your library is now stored in several parts, and this backup can copy only the main part. It is not made: use the backup to a folder, which carries every part.": "Pustaka Anda kini disimpan dalam beberapa bagian, dan cadangan ini hanya bisa menyalin bagian utama. Cadangan tidak dibuat: gunakan pencadangan ke folder, yang membawa setiap bagian."
+  "Your library is now stored in several parts, and this backup can copy only the main part. It is not made: use Export / Backup, which copies every part it can read and lists in its summary any part it could not.": "Pustaka Anda kini disimpan dalam beberapa bagian, dan cadangan ini hanya bisa menyalin bagian utama. Cadangan tidak dibuat: gunakan Ekspor / Cadangan, yang menyalin setiap bagian yang bisa dibacanya dan mencantumkan dalam ringkasannya bagian yang tidak bisa disalin.",
+  "GraphML": "GraphML",
+  "JSON": "JSON"
 }

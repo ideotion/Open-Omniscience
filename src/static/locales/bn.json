@@ -9393,5 +9393,7 @@
   "📍 places": "📍 স্থান",
   "🛒 Draft (": "🛒 খসড়া (",
   "Your library is now stored in several parts, and this export can read only the main part so far. It is not made, so that it never leaves articles out without saying so.": "আপনার লাইব্রেরি এখন কয়েকটি অংশে রাখা আছে, আর এই রপ্তানি আপাতত কেবল মূল অংশটি পড়তে পারে। তাই এটি তৈরি করা হয় না, যাতে না জানিয়ে কোনো নিবন্ধ কখনো বাদ না পড়ে।",
-  "Your library is now stored in several parts, and this backup can copy only the main part. It is not made: use the backup to a folder, which carries every part.": "আপনার লাইব্রেরি এখন কয়েকটি অংশে রাখা আছে, আর এই ব্যাকআপ কেবল মূল অংশটি অনুলিপি করতে পারে। তাই এটি তৈরি করা হয় না: ফোল্ডারে ব্যাকআপ ব্যবহার করুন, যা প্রতিটি অংশ বহন করে।"
+  "Your library is now stored in several parts, and this backup can copy only the main part. It is not made: use Export / Backup, which copies every part it can read and lists in its summary any part it could not.": "আপনার লাইব্রেরি এখন কয়েকটি অংশে রাখা আছে, আর এই ব্যাকআপ কেবল মূল অংশটি অনুলিপি করতে পারে। তাই এটি তৈরি করা হয় না: \"রপ্তানি / ব্যাকআপ\" ব্যবহার করুন, যা পড়তে পারা প্রতিটি অংশ অনুলিপি করে এবং যে অংশ অনুলিপি করতে পারেনি তা সারাংশে জানায়।",
+  "GraphML": "GraphML",
+  "JSON": "JSON"
 }

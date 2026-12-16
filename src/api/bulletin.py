@@ -395,6 +395,9 @@ def export_privacy_route(
     that no filter over field names could tell from ordinary data — which is
     precisely why the mechanism is disclosure and not a scrubber.
     """
+    from src.analytics.split_gate import refuse_when_split
+
+    refuse_when_split()  # R1046 (row 1090): covers every part of the library or is not made
     from src.bulletin.annexes import assign_refs
     from src.bulletin.privacy import export_privacy
     from src.bulletin.review import apply_selection

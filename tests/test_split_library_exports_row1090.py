@@ -29,6 +29,9 @@ GATED = [
     ("post", "/api/bulletin/evidence/plan", {}),
     ("post", "/api/bulletin/evidence/build", {"params": {"dest": "/nonexistent"}}),
     ("get", "/api/links/export.graphml", {}),
+    ("get", "/api/links/export.json", {}),
+    ("get", "/api/bulletin/editions/x.json/export-privacy", {}),
+    ("get", "/api/diagnostics/source-samples", {}),
     ("get", "/api/diagnostics/keywords", {}),
 ]
 
@@ -80,15 +83,25 @@ def test_each_gated_route_calls_the_gate_before_reading():
     import src.api.bulletin as bulletin
     import src.api.claims as claims
     import src.api.diagnostics.keywords as dkw
+    import sys
+
+    import src.api.diagnostics.source_samples  # noqa: F401  (the package re-exports a function of the same name)
     import src.api.link_analysis as links
     import src.api.reporting as reporting
     import src.api.safety as safety
 
+    samples = sys.modules["src.api.diagnostics.source_samples"]
     for fn in (reporting.export_evidence, reporting.plan_evidence, reporting.export_methods, claims.claim_trail_bundle,
                bulletin.generate, bulletin.annexes, bulletin.evidence_plan_route, bulletin.evidence_build_route,
-               links.export_graph_graphml, dkw.keyword_log, safety.encrypted_backup):
+               links.export_graph_graphml, links.export_graph_json, bulletin.export_privacy_route,
+               samples.source_samples, dkw.keyword_log, safety.encrypted_backup):
         body = inspect.getsource(fn)
         assert "refuse_when_split(" in body, fn.__name__
+        # first: before any read of the library, any key, any file written
+        gate = body.index("refuse_when_split(")
+        for reader in ("db.", "search_ids(", "_citation_graph", "load_or_create_signing_key", "build_", "persist_", "open("):
+            at = body.find(reader, body.index('"""', body.index('"""') + 3) + 3 if '"""' in body else 0)
+            assert at == -1 or at > gate, (fn.__name__, reader)
 
 
 def test_the_refusals_are_translated_in_every_language_and_the_page_shows_them_translated():
@@ -107,3 +120,18 @@ def test_the_diagnostics_count_says_which_parts_it_read(monkeypatch):
     assert b._library_split() is True
     monkeypatch.setattr(split_gate, "library_is_split", lambda: (_ for _ in ()).throw(RuntimeError("x")))
     assert b._library_split() is True, "unknown is said as split, never as whole"
+
+
+def test_a_segment_file_in_the_folder_counts_as_split_whatever_the_last_registry_read_said(tmp_path, monkeypatch):
+    """Security read 1: a process that read the registry once (no segment) and then saw an import seal one, with no reopen
+    since, must still refuse. The folder decides when nothing else says split."""
+    from src.database import segment_open
+
+    folder = tmp_path / "corpus"
+    folder.mkdir()
+    monkeypatch.setattr(segment_open, "corpus_folder", lambda: folder)
+    monkeypatch.setattr(segment_open, "_REGISTRY_EVER_READ", True)
+    monkeypatch.setattr(segment_open, "_LAST_HAD_SEGMENTS", False)
+    assert split_gate.library_is_split() is False
+    (folder / "seg-1.db").write_bytes(b"")
+    assert split_gate.library_is_split() is True

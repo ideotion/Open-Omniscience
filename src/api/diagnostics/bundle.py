@@ -2969,6 +2969,12 @@ def _all_diagnostics_manifest(
         # file, and the manifest says so by name, so a reader of this archive is told the member did
         # not exist yet rather than that it came back empty.
         "slots": {"not_in_build": _slots.not_in_build()},
+        # R1046 (row 1090): the article figures in this archive read the main part of the library; with several parts that
+        # is said here, once, at the head of the file, so no figure below is taken for the whole library.
+        "library_covers": (
+            "main part only: the library is stored in several parts and these figures do not count the others"
+            if _library_split() else "whole library"
+        ),
         # RUN HEADER (DIAGNOSE-THE-DIAGNOSTICS, 2026-07-20): the 0.3 gate row-3 tie-in --
         # a failed hour-long 5M-scale run must be diagnosable FROM THE ARCHIVE ITSELF, not
         # just from having watched it live. Corpus size + app/schema version + the hardware

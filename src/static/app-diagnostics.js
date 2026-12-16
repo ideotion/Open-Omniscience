@@ -1295,7 +1295,8 @@
           listing = await api(urls[mode]);
         } catch (e) {
           if (gen !== _partsGen) return;
-          const why = (e && (e.detail || e.message)) || t("unknown error");
+          // R1046 (row 1090): a refusal's detail is an object; its message is already the translated reason.
+          const why = (e && ((typeof e.detail === "string" && e.detail) || e.message)) || t("unknown error");
           _partsStatus(() => e && e.status === 404 && mode === "again"
             ? t("No keyword files are kept on this machine yet — build them with the All keywords link.")
             : tf("Could not build the keyword files: {why}", {why}));
@@ -1345,7 +1346,8 @@
           // `e.status` that api() attaches, never by pattern-matching the message --
           // a message is prose and will be reworded.
           const status = e && e.status;
-          const why = (e && (e.detail || e.message)) || t("unknown error");
+          // R1046 (row 1090): a refusal's detail is an object; its message is already the translated reason.
+          const why = (e && ((typeof e.detail === "string" && e.detail) || e.message)) || t("unknown error");
           if (status === 404) {
             _partsStatus(() => t("Nothing is built yet — press the Diagnostics button first."));
           } else if (status === 409) {

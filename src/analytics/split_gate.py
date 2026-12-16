@@ -26,16 +26,22 @@ REFUSAL = (
 )
 REFUSAL_BACKUP = (
     "Your library is now stored in several parts, and this backup can copy only the main part. "
-    "It is not made: use the backup to a folder, which carries every part."
+    "It is not made: use Export / Backup, which copies every part it can read and lists in its summary any part it could not."
 )
 
 
 def library_is_split() -> bool:
     """True when segment files exist (open, or known to exist while closed). False for every library with one file."""
     from src.analytics.corpus_files import segments_closed_with_files
-    from src.database import segment_search
+    from src.database import segment_open, segment_search
 
-    return segment_search.active() is not None or segments_closed_with_files()
+    # Fails closed: what this process last read of the registry can be older than the files (a segment sealed by an import
+    # that has not reopened the set yet), so a segment file in the corpus folder decides alone. One directory listing.
+    return (
+        segment_search.active() is not None
+        or segments_closed_with_files()
+        or segment_open.segment_files_present()
+    )
 
 
 def refuse_when_split(*, backup: bool = False) -> None:

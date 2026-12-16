@@ -2952,11 +2952,43 @@
         // Same-origin downloads: no network call, nothing leaves the machine.
         + `<div class="an-graph-export" style="margin-top:12px">`
         + `<b>${esc(t("Download the citation graph of your whole corpus"))}</b> `
-        + `<a class="btnlike tiny" href="/api/links/export.graphml" download="citation-graph.graphml" `
-        + `title="${esc(t("GraphML opens in Gephi, yEd or NetworkX."))}">GraphML</a> `
-        + `<a class="btnlike tiny" href="/api/links/export.json" download="citation-graph.json">JSON</a>`
+        // R1046 (row 1090): fetched, not plain links, so a refusal (a library stored in several parts) shows its reason
+        // in the reader's language instead of saving the error as the file.
+        + `<button type="button" class="btnlike tiny" data-graph-url="/api/links/export.graphml" data-graph-name="citation-graph.graphml" `
+        + `title="${esc(t("GraphML opens in Gephi, yEd or NetworkX."))}">GraphML</button> `
+        + `<button type="button" class="btnlike tiny" data-graph-url="/api/links/export.json" data-graph-name="citation-graph.json">JSON</button>`
+        + `<p class="hint" data-graph-why hidden></p>`
         + `<p class="card-caveat" style="margin:4px 0 0">${esc(t("This file covers your whole corpus, not only this analysis: each stored article and the sites it links to. It keeps the 2,000 most-cited sites and at most 2,000 of their articles. Links counted, never a credibility score."))}</p>`
         + `</div>`;
+    }
+    // R1046 (row 1090): the citation-graph downloads (buttons above), one delegated listener for every render.
+    if (!window._anGraphExportWired) {
+      window._anGraphExportWired = true;
+      document.addEventListener("click", async (ev) => {
+        const btn = ev.target && ev.target.closest ? ev.target.closest("[data-graph-url]") : null;
+        if (!btn) return;
+        ev.preventDefault();
+        const box = btn.closest(".an-graph-export");
+        const why = box ? box.querySelector("[data-graph-why]") : null;
+        if (why) { why.hidden = true; why.textContent = ""; }
+        btn.disabled = true;
+        try {
+          const res = await fetch(btn.getAttribute("data-graph-url"), {credentials: "same-origin"});
+          if (!res.ok) {
+            let data = null;
+            try { data = await res.json(); } catch (_) { /* a non-JSON error body */ }
+            throw new Error(_apiErrorMessage(data, res));
+          }
+          const blob = await res.blob();
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement("a");
+          a.href = url; a.download = btn.getAttribute("data-graph-name") || "citation-graph";
+          document.body.appendChild(a); a.click(); a.remove();
+          setTimeout(() => URL.revokeObjectURL(url), 30000);
+        } catch (e) {
+          if (why) { why.textContent = (e && e.message) || String(e); why.hidden = false; }
+        } finally { btn.disabled = false; }
+      });
     }
     // Row 404 (anti-capping): a Links list cut at its limit says how many there are in all.
     // An older payload without the total says nothing.

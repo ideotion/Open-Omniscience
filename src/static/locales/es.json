@@ -9393,5 +9393,7 @@
   "📍 places": "📍 lugares",
   "🛒 Draft (": "🛒 Borrador (",
   "Your library is now stored in several parts, and this export can read only the main part so far. It is not made, so that it never leaves articles out without saying so.": "Su biblioteca ahora se guarda en varias partes y esta exportación solo puede leer, por ahora, la parte principal. No se crea, para que nunca omita artículos sin decirlo.",
-  "Your library is now stored in several parts, and this backup can copy only the main part. It is not made: use the backup to a folder, which carries every part.": "Su biblioteca ahora se guarda en varias partes y esta copia de seguridad solo puede copiar la parte principal. No se crea: use la copia de seguridad a una carpeta, que incluye todas las partes."
+  "Your library is now stored in several parts, and this backup can copy only the main part. It is not made: use Export / Backup, which copies every part it can read and lists in its summary any part it could not.": "Su biblioteca ahora se guarda en varias partes y esta copia de seguridad solo puede copiar la parte principal. No se crea: use Exportar / Copia de seguridad, que copia cada parte que puede leer e indica en su resumen las partes que no pudo copiar.",
+  "GraphML": "GraphML",
+  "JSON": "JSON"
 }
