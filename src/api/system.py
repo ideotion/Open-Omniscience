@@ -568,3 +568,91 @@ def unattended_log(fmt: str = "text") -> dict:
     if fmt == "json":
         return d
     return {"text": expedition.render_text(d)}
+
+
+# ROW 1029 (coordinator ruling 2026-12-16): the values the old-store repair cleared. A store stamped below the data floor gets
+# the data steps it skipped at its next boot (src.database.migrate._floor_data_steps), and a rating of 5 or a country "us"
+# it clears may have been the operator's own: the store cannot tell it from the default it once invented. Each cleared value
+# was first written to the kept record; these three routes let the one-time notice show the counts, let the operator
+# download the list (a sources CSV the catalog import reads back), and dismiss the notice. Dismissing keeps the record.
+_FLOOR_CSV_COLUMNS = ("name", "domain", "rss_url", "country", "reliability_score", "cleared_field", "cleared_by", "cleared_at", "value_now")
+
+
+def _floor_record() -> dict | None:
+    from src.config.kv_store import kv_get_json
+    from src.database.migrate import FLOOR_CLEARED_KEY
+
+    rec = kv_get_json(FLOOR_CLEARED_KEY)
+    return rec if isinstance(rec, dict) and isinstance(rec.get("items"), list) else None
+
+
+@router.get("/floor-cleared")
+def floor_cleared() -> dict:
+    """Counts only: how many ratings of 5 and how many countries the repair cleared, when, and whether the notice was
+    dismissed. ``{"present": false}`` on a store that never needed it."""
+    rec = _floor_record()
+    if rec is None:
+        return {"present": False}
+    items = [i for i in rec["items"] if isinstance(i, dict)]
+    return {
+        "present": True,
+        "at": rec.get("at"),
+        "dismissed": bool(rec.get("dismissed")),
+        "reliability": sum(1 for i in items if i.get("field") == "reliability_score"),
+        "country": sum(1 for i in items if i.get("field") == "country"),
+    }
+
+
+@router.get("/floor-cleared.csv")
+def floor_cleared_csv():
+    """The list, one row per cleared value, in the sources CSV's own columns: the cleared value sits in its column
+    (``country`` or ``reliability_score``), so re-importing the rows the operator keeps sets those values again."""
+    import csv
+    import io
+
+    from fastapi.responses import StreamingResponse
+
+    from src.utils.security import csv_safe_cell
+
+    rec = _floor_record()
+    if rec is None:
+        raise HTTPException(status_code=404, detail="no values were cleared on this store")
+    buf = io.StringIO()
+    writer = csv.DictWriter(buf, fieldnames=list(_FLOOR_CSV_COLUMNS))
+    writer.writeheader()
+    for i in rec["items"]:
+        if not isinstance(i, dict) or i.get("field") not in ("country", "reliability_score"):
+            continue
+        row = {
+            "name": i.get("name"),
+            "domain": i.get("domain"),
+            "rss_url": i.get("rss_url"),
+            "country": i.get("old") if i["field"] == "country" else None,
+            "reliability_score": i.get("old") if i["field"] == "reliability_score" else None,
+            "cleared_field": i["field"],
+            "cleared_by": i.get("step"),
+            "cleared_at": rec.get("at"),
+            "value_now": i.get("new"),
+        }
+        writer.writerow({c: csv_safe_cell(row.get(c)) for c in _FLOOR_CSV_COLUMNS})
+    return StreamingResponse(
+        iter([buf.getvalue()]),
+        media_type="text/csv",
+        headers={"Content-Disposition": "attachment; filename=open-omniscience-cleared-values.csv"},
+    )
+
+
+@router.post("/floor-cleared/dismiss")
+def floor_cleared_dismiss() -> dict:
+    """Mark the one-time notice read. The record itself stays (the list can still be downloaded from Settings)."""
+    from src.config.kv_store import kv_set_json
+    from src.database.migrate import FLOOR_CLEARED_KEY
+
+    rec = _floor_record()
+    if rec is None:
+        return {"present": False}
+    if rec.get("dismissed"):
+        return {"present": True, "dismissed": True}
+    rec["dismissed"] = True
+    kv_set_json(FLOOR_CLEARED_KEY, rec)  # a refused write is the app's KvWriteRefused 503 (src/api/main.py), shown by the UI
+    return {"present": True, "dismissed": True}

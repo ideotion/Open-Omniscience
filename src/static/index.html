@@ -3069,6 +3069,9 @@
            default (informed consent), the long form in the hover bubble. -->
       <p class="card-caveat" id="src-export-logins" style="margin:6px 0 0" title="Everywhere the app shows a feed address, a user name and password written into it are shown as ***@. The CSV export and the backups keep the address as written, so a re-import or a restore can still fetch a feed that needs that login. The export, like a backup made without encryption, is a plain file, so keep it private.">The export keeps each feed address as you wrote it, a user name and password in it included, so the file imports back unchanged. Keep it private.</p>
       <hr>
+      <!-- Row 1029: shown only on a store whose early-version repair cleared source values (GET /api/system/floor-cleared);
+           the list stays downloadable here after the one-time notice is dismissed. -->
+      <p class="card-caveat" id="floor-cleared-line" hidden style="margin:0 0 8px">An early-version repair cleared some source ratings and countries on this store. <button class="secondary" data-on-click="ooOpenUrl('/api/system/floor-cleared.csv')">Download the list (CSV)</button></p>
       <label for="imp-file">Import sources from a CSV file</label>
       <input type="file" id="imp-file" accept=".csv,text/csv">
       <button data-on-click="importSources()">Import CSV</button>
@@ -4156,6 +4159,19 @@
     <div id="pl-body"></div>
     <div style="margin-top:12px;display:flex;justify-content:flex-end">
       <button class="secondary" data-on-click="ooCloseDialog('pattern-list')">Close</button>
+    </div>
+  </dialog>
+
+  <!-- Row 1029 (coordinator ruling 2026-12-16): the ONE-TIME notice of the values the old-store repair cleared. Counts come
+       from GET /api/system/floor-cleared; "Got it" records the dismissal (POST …/dismiss), Escape only closes it for now. -->
+  <dialog id="floor-cleared" aria-labelledby="floor-cleared-h" style="max-width:560px;padding:18px">
+    <h3 id="floor-cleared-h" style="margin:0 0 8px">Some old source values were cleared</h3>
+    <p>This store was made by an early version that gave every source a rating of 5 and the country “us” when none was set. Later versions remove those invented values, and this store has now had that repair. A rating or country you set yourself to the same value cannot be told apart from them, so it was cleared too.</p>
+    <p id="floor-cleared-counts" style="font-weight:600"></p>
+    <p>Every cleared value is kept in a list in this store. Download it to check it, then set a value again by hand, or keep only the rows you want and import the file under Import / export source list (CSV) in Settings.</p>
+    <div style="margin-top:12px;display:flex;gap:8px;justify-content:flex-end">
+      <button class="secondary" data-on-click="ooOpenUrl('/api/system/floor-cleared.csv')">Download the list (CSV)</button>
+      <button data-on-click="floorClearedDismiss()">Got it</button>
     </div>
   </dialog>
 

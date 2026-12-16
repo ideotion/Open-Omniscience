@@ -2163,8 +2163,12 @@ def _reindex_articles_impl(
     _drain_pool = DrainPool() if _own_pool else drain_pool
     # A kept pool's counters run across calls: this call reports its own share of them.
     _pool_base = {k: int(getattr(_drain_pool, k, 0) or 0) for k in ("started", "recycled", "broken", "shrunk")}
+    #: Windows this call walked to their end, in order (row 1032): a paging caller that stops it at a window boundary resumes
+    #: from the last id of the last walked window, which is an honest watermark because the windows are consecutive slices.
+    _walked = 0
     try:
         for _wi, window_ids in enumerate(_windows):
+            _walked = _wi
             # Cooperative stop (field ruling 2026-07-29 item 15): a POST-SWAP import
             # Stop must be able to reach the re-index, which is by far the longest
             # remaining phase -- a Stop that could not would be a button that does
@@ -2176,6 +2180,7 @@ def _reindex_articles_impl(
             # stamp the batch complete and its durable cursor resumes exactly here.
             if should_stop is not None and should_stop():
                 break
+            _walked = _wi + 1
             _t0 = time.monotonic()
             if _ahead is not None:
                 tasks, content_by_id, _fut, _fut_stats, _ahead_load_s = _ahead
@@ -2251,9 +2256,13 @@ def _reindex_articles_impl(
             _ahead_pool.shutdown(wait=_pending_fut is None, cancel_futures=True)
         # A window still ahead (a stop, or an exception in the apply) is running in the kept pool: its workers are killed
         # rather than waited for, which also ends that window's helper thread at once instead of at the pool timeout.
-        # A caller's pool stays open for its next call unless a window is still computing ahead in it.
-        if _own_pool or _pending_fut is not None:
+        # A caller's pool stays open for its next call; a window still computing ahead in it has its workers killed, and the
+        # next call starts a fresh pool in it (row 1032: closing it for good made every later page of the run serial). The
+        # caller closes it when its run ends.
+        if _own_pool:
             _drain_pool.close(abandon=_pending_fut is not None)
+        elif _pending_fut is not None:
+            _drain_pool.release(abandon=True)
         _pre_stats["pools_started"] = _drain_pool.started - _pool_base["started"]
         _pre_stats["pools_recycled"] = _drain_pool.recycled - _pool_base["recycled"]
         _pre_stats["pools_broken"] = _drain_pool.broken - _pool_base["broken"]
@@ -2275,6 +2284,7 @@ def _reindex_articles_impl(
             "articles": done,
             # Requested ids that named no article (deleted since, or a stand-in): not part of the return, which stays {"reindexed", "failed"}.
             "absent": absent,
+            "windows_walked": _walked,
             "wall_s": round(elapsed, 3),
             "load_s": round(_load_s, 3),
             "precompute_s": round(_pre_s, 3),
@@ -2386,6 +2396,7 @@ def reindex_all_batch(
     bump_epoch: bool = True,
     should_flush: Callable[[int, float], bool] | None = None,
     drain_pool: Any = None,
+    should_stop: Callable[[], bool] | None = None,
 ) -> dict:
     """FORCE-re-index a batch of ALL articles (id > ``after_id``), oldest first.
 
@@ -2418,7 +2429,12 @@ def reindex_all_batch(
     minute, 60 to 175 s on the machine that crashed) while a save from the UI waits. ``None`` (the default) is the count rule
     byte-for-byte.
 
-    ``drain_pool`` is passed straight through too (row 1032): the paging caller keeps one worker pool for its whole run."""
+    ``drain_pool`` is passed straight through too (row 1032): the paging caller keeps one worker pool for its whole run.
+
+    ``should_stop`` (row 1032) is polled at each precompute-window boundary. A page now spans several windows, so stopping
+    only between pages would make a pause, a cancel or an import that wants the machine wait out the whole page. A stopped
+    page returns ``last_id`` = the last id of the last window it walked (the windows are consecutive slices of the page, and
+    each is committed before the next begins), so the caller's watermark never skips an article; ``done`` is then False."""
     rows = (
         session.query(Article.id)
         .filter(Article.id > after_id)
@@ -2441,12 +2457,14 @@ def reindex_all_batch(
     # transient lock, the no-loss redo after a batch rollback, and the load/precompute/
     # apply split -- a second copy of that would drift, and the drift would be silent.
     #
-    # DELIBERATELY NO should_stop. reindex_articles can abandon a window part-way, but
-    # ``last_id`` here is a WATERMARK the caller resumes from: stamping ids[-1] for a
-    # window that stopped early would skip every article after the stop point,
-    # permanently. The job stops BETWEEN batches, where the watermark is honest.
+    # ``last_id`` here is a WATERMARK the caller resumes from: stamping ids[-1] for a page that stopped early would skip
+    # every article after the stop point, permanently. So a stop is honoured only at a WINDOW boundary (reindex_articles
+    # polls it there, and reports the windows it walked), and the watermark is moved back to the end of the last window
+    # walked (row 1032; before it, the job stopped only between pages, which were one window wide).
     reindexed = failed = 0
+    stopped = False
     if ids:
+        own_stats = stats if stats is not None else {}
         res = reindex_articles(
             session,
             extractor=extractor,
@@ -2454,13 +2472,18 @@ def reindex_all_batch(
             commit_batch=commit_batch,
             workers=workers,
             scope=scope,
-            stats=stats,
+            stats=own_stats,
             bump_epoch=bump_epoch,
             should_flush=should_flush,
             drain_pool=drain_pool,
+            should_stop=should_stop,
         )
         reindexed = int(res.get("reindexed", 0))
         failed = int(res.get("failed", 0))
+        walked_ids = int(own_stats.get("windows_walked", 0) or 0) * _PRECOMPUTE_WINDOW
+        if should_stop is not None and walked_ids < len(ids):
+            stopped = True
+            last_id = ids[walked_ids - 1] if walked_ids > 0 else after_id
 
     remaining = (
         session.query(Article.id).filter(Article.id > last_id).count() if ids else 0
@@ -2470,7 +2493,7 @@ def reindex_all_batch(
         "failed": failed,
         "last_id": last_id,
         "remaining": remaining,
-        "done": not ids or remaining == 0,
+        "done": not stopped and (not ids or remaining == 0),
     }
 
 

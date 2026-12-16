@@ -315,11 +315,16 @@ def _schema_diffs_vs_head(engine) -> list[str] | None:
 # three do something else, so a store stamped below the floor and healed by a boot (a store made in the 0.0.8 window,
 # about 2026-06-04 to 06-12, and never ``make migrate``d) never got them:
 #   * f1a2b3c4d5e6 -- drops ``idx_article_content``, an index over every article's whole text (``DROP INDEX IF EXISTS``);
-#   * a3b4c5d6e7f8 -- canonicalises country values and clears the fabricated default US (UPDATEs only);
+#   * a3b4c5d6e7f8 -- canonicalises country values, clears the fabricated default US and the fabricated credibility 50,
+#     and rebuilds the mention geography from the corrected sources;
 #   * f4b5c6d7e8a9 -- NULLs the fabricated ``reliability_score = 5`` (one UPDATE).
-# They are run as the migrations themselves (their own ``upgrade()``), in chain order, only those above the store's
-# stamp, and in ONE transaction with the stamp's move to the floor -- so they run once: a second boot finds the stamp at
-# the floor and runs nothing. Guarded by tests/test_alembic_stamp_align.py::test_the_skipped_steps_are_every_step_below_the_floor_no_heal_redoes.
+# They run MONTHS late, on a store the app has written to since, so they are run as :func:`_floor_data_steps` -- the
+# migrations' own rules, bounded to the rows they were written for -- not by replaying the scripts: the country steps
+# are skipped on a store that holds (or is moving to) alpha-3 codes, whose canonical form is not the scripts' alpha-2, and
+# the mention rebuild touches only the articles of the sources whose country this run changed, so a boot is never held
+# for a rewrite of every mention row. They run in ONE transaction with the stamp's move to the floor, so they run once:
+# a second boot finds the stamp at the floor and runs nothing. Guarded by
+# tests/test_alembic_stamp_align.py::test_the_skipped_steps_are_every_step_below_the_floor_no_heal_redoes.
 _FLOOR_SKIPPED_STEPS = ("f1a2b3c4d5e6", "a3b4c5d6e7f8", "f4b5c6d7e8a9")
 
 
@@ -335,16 +340,126 @@ def _steps_to_floor(current: str) -> list[str] | None:
     return [rev for rev in reversed(chain) if rev in _FLOOR_SKIPPED_STEPS and rev != current]
 
 
-def _run_revision_upgrade(conn, revision: str) -> None:
-    """Run one migration's own ``upgrade()`` on ``conn``, as alembic itself would (no stamp is written here)."""
-    from alembic.migration import MigrationContext
-    from alembic.operations import Operations
-    from alembic.script import ScriptDirectory
+def _country_form_is_alpha2(conn) -> bool:
+    """True only when the store holds alpha-2 codes and no alpha-3 move was ever started on it (no marker naming alpha-3,
+    no migration journal). The country steps canonicalise to alpha-2; on any other store they would undo that move."""
+    from sqlalchemy import text
 
-    module = ScriptDirectory.from_config(_alembic_config()).get_revision(revision).module
-    ctx = MigrationContext.configure(conn, opts={"render_as_batch": True})
-    with Operations.context(ctx):
-        module.upgrade()
+    from src.database.country_form import JOURNAL_KEY, KEY
+
+    names = {r[0] for r in conn.execute(text("SELECT name FROM sqlite_master WHERE type = 'table'"))}
+    if "app_state" not in names:
+        return True
+    rows = dict(conn.execute(text("SELECT key, value FROM app_state WHERE key IN (:k, :j)"), {"k": KEY, "j": JOURNAL_KEY}).all())
+    if JOURNAL_KEY in rows:
+        return False
+    return "alpha3" not in str(rows.get(KEY) or "")
+
+
+#: The app_state key of the kept record of the values the floor steps cleared (row 1029, coordinator ruling 2026-12-16): a
+#: rating of 5 or a country "us" may have been the operator's own, and a store this old cannot tell it from the default it
+#: invented, so each cleared value is written here, in the same transaction, before it is cleared. It is user data inside the
+#: store: a backup carries it, an erase or a panic wipe removes it with the store, a restore keeps the live one, and a
+#: diagnostics bundle never reads it. Served by /api/system/floor-cleared (counts, the CSV, the one-time notice's dismissal).
+FLOOR_CLEARED_KEY = "maintenance.floor_cleared"
+
+
+def _source_ids_where(conn, where: str, params: dict | None = None) -> list[tuple]:
+    from sqlalchemy import text
+
+    return [
+        tuple(r)
+        for r in conn.execute(text(f"SELECT id, domain, name, rss_url, country, reliability_score FROM sources WHERE {where}"), params or {})  # nosec B608 # fixed clauses of this file
+    ]
+
+
+def _write_floor_record(conn, items: list[dict], from_stamp: str | None) -> None:
+    """Write the kept record (:data:`FLOOR_CLEARED_KEY`) in ``conn``'s transaction. Nothing is written for no items."""
+    import json
+    from datetime import UTC, datetime
+
+    from sqlalchemy import text
+
+    if not items:
+        return
+    now = datetime.now(UTC).isoformat()
+    value = json.dumps(
+        {"at": now, "from_stamp": from_stamp, "items": items, "dismissed": False}, ensure_ascii=False, sort_keys=True
+    )
+    conn.execute(
+        text("INSERT OR REPLACE INTO app_state (key, value, updated_at) VALUES (:k, :v, :u)"),
+        {"k": FLOOR_CLEARED_KEY, "v": value, "u": now},
+    )
+
+
+def _floor_data_steps(conn, steps: list[str], from_stamp: str | None = None) -> dict:
+    """Run ``steps`` (a subset of :data:`_FLOOR_SKIPPED_STEPS`) on ``conn`` by the migrations' own rules, bounded (see the
+    block above). Every source value it clears (a country "us", a rating of 5) is first written to the kept record
+    (:data:`FLOOR_CLEARED_KEY`), in the same transaction. Returns what each did, counts only."""
+    from alembic.script import ScriptDirectory
+    from sqlalchemy import text
+
+    done: dict = {"ran": list(steps)}
+    items: list[dict] = []
+
+    def _item(row: tuple, field: str, old, new, step: str) -> dict:
+        sid, domain, name, rss_url = row[0], row[1], row[2], row[3]
+        return {"source_id": int(sid), "domain": domain, "name": name, "rss_url": rss_url, "field": field,
+                "old": old, "new": new, "step": step}
+    if "f1a2b3c4d5e6" in steps:
+        conn.execute(text("DROP INDEX IF EXISTS idx_article_content"))
+    if "a3b4c5d6e7f8" in steps:
+        if not _country_form_is_alpha2(conn):
+            done["country_steps"] = "skipped: the store holds alpha-3 country codes"
+        else:
+            mig = ScriptDirectory.from_config(_alembic_config()).get_revision("a3b4c5d6e7f8").module
+            changed_sources: set[int] = set()
+            # Each source's country as the operator last saw it, so the record names the value they had (``USA``), not the
+            # canonical form Phase A wrote a moment before Phase B cleared it.
+            as_found = {r[0]: r for r in _source_ids_where(conn, "country IS NOT NULL")}
+            # Phase A: canonicalise encodings (the migration's own plan: unrecognisable values stay as they are).
+            for table, col in mig._COUNTRY_COLUMNS:
+                plan = mig._plan_updates(
+                    [r[0] for r in conn.execute(text(f"SELECT DISTINCT {col} FROM {table} WHERE {col} IS NOT NULL"))]  # nosec B608 # module constants
+                )
+                for old, new in plan.items():
+                    if table == "sources":
+                        changed_sources.update(
+                            r[0] for r in conn.execute(text("SELECT id FROM sources WHERE country = :o"), {"o": old})
+                        )
+                    conn.execute(text(f"UPDATE {table} SET {col} = :new WHERE {col} = :old"), {"new": new, "old": old})  # nosec B608 # module constants
+            # Phase B: the fabricated default "us" re-derived from the shipped catalog, else the domain's ccTLD, else NULL.
+            from src.catalog.cctld import infer_country
+
+            catalog = mig._catalog_domain_countries()
+            for sid, domain in conn.execute(text("SELECT id, domain FROM sources WHERE country = 'us'")).all():
+                cc = catalog.get(domain or "") or infer_country(domain)
+                if cc != "us":
+                    found = as_found.get(sid)
+                    if found is not None:
+                        items.append(_item(found, "country", found[4], cc, "a3b4c5d6e7f8"))
+                    conn.execute(text("UPDATE sources SET country = :cc WHERE id = :sid"), {"cc": cc, "sid": sid})
+                    changed_sources.add(int(sid))
+            # Phase C: the mention geography is the source's country; rebuilt for the sources this run changed only (a
+            # mention of a source that was already canonical was written right).
+            for sid in sorted(changed_sources):
+                conn.execute(
+                    text(
+                        "UPDATE keyword_mentions SET country = (SELECT country FROM sources WHERE id = :sid)"
+                        " WHERE article_id IN (SELECT id FROM articles WHERE source_id = :sid)"
+                    ),
+                    {"sid": sid},
+                )
+            # Phase D: the fabricated neutral credibility of an external source (nothing ever computed it).
+            conn.execute(text("UPDATE external_sources SET credibility_score = NULL WHERE credibility_score = 50.0"))
+            done["sources_recountried"] = len(changed_sources)
+    if "f4b5c6d7e8a9" in steps:
+        items.extend(_item(r, "reliability_score", r[5], None, "f4b5c6d7e8a9") for r in _source_ids_where(conn, "reliability_score = 5"))
+        res = conn.execute(text("UPDATE sources SET reliability_score = NULL WHERE reliability_score = 5"))
+        done["reliability_cleared"] = int(res.rowcount or 0)
+    _write_floor_record(conn, items, from_stamp)
+    done["recorded"] = len(items)
+    return done
 
 
 def _bring_data_to_floor(engine, current: str) -> dict:
@@ -366,12 +481,11 @@ def _bring_data_to_floor(engine, current: str) -> dict:
     from alembic import command
 
     with engine.begin() as conn:
-        for rev in steps:
-            _run_revision_upgrade(conn, rev)
+        done = _floor_data_steps(conn, steps, current)
         cfg = _alembic_config()
         cfg.attributes["connection"] = conn
         command.stamp(cfg, _SAFE_ADVANCE_FLOOR)
-    return {"ran": steps, "to": _SAFE_ADVANCE_FLOOR}
+    return {**done, "to": _SAFE_ADVANCE_FLOOR}
 
 
 def align_stamp_to_head(engine) -> dict:

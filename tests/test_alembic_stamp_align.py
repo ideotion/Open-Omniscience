@@ -116,20 +116,111 @@ def test_the_steps_run_atomically_with_the_stamp(tmp_path, monkeypatch):
 
     eng = _healed_engine(tmp_path, stamp=_BELOW_FLOOR)
     _add_old_source(eng)
-    real = migrate._run_revision_upgrade
+    real = migrate._write_floor_record
 
-    def _fail_on_the_last(conn, rev):
-        real(conn, rev)
-        if rev == _FLOOR_SKIPPED_STEPS[-1]:
-            raise RuntimeError("disk full")
+    def _fail_after_the_record(conn, items, from_stamp):
+        real(conn, items, from_stamp)  # every UPDATE and the record are written by now
+        raise RuntimeError("disk full")
 
-    monkeypatch.setattr(migrate, "_run_revision_upgrade", _fail_on_the_last)
+    monkeypatch.setattr(migrate, "_write_floor_record", _fail_after_the_record)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         verdict = align_stamp_to_head(eng)
     assert verdict["action"] == "error"
     assert _current_stamp(eng) == _BELOW_FLOOR
     assert _old_source(eng) == (5, "USA")  # rolled back with the stamp
+    assert _floor_record(eng) is None  # and the record with them
+    eng.dispose()
+
+
+def _floor_record(eng):
+    import json
+
+    from src.database.migrate import FLOOR_CLEARED_KEY
+
+    with eng.connect() as c:
+        row = c.execute(text("SELECT value FROM app_state WHERE key = :k"), {"k": FLOOR_CLEARED_KEY}).first()
+    return None if row is None else json.loads(row[0])
+
+
+def _align(eng):
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        return align_stamp_to_head(eng)
+
+
+def test_every_cleared_value_is_recorded_first_and_once(tmp_path):
+    """Row 1029, coordinator ruling 2026-12-16: a rating of 5 or a country "us" may have been the operator's own, so each
+    value the steps clear is written to the kept record first, with what it was, in the same transaction; an untouched
+    source is not in it, and a second boot writes nothing more."""
+    eng = _healed_engine(tmp_path, stamp=_BELOW_FLOOR)
+    _add_old_source(eng)  # 5 and USA on a gTLD: both cleared
+    _add_old_source(eng, score=5, country="DE", domain="zeitung.de")  # the 5 cleared, the country only canonicalised
+    _add_old_source(eng, score=8, country="us", domain="nyt.example.org")  # an 8 stays; "us" on a gTLD cleared
+    _add_old_source(eng, score=3, country="fr", domain="lemonde.fr")  # untouched
+    verdict = _align(eng)
+    assert verdict["action"] == "advanced", verdict
+    rec = _floor_record(eng)
+    assert rec is not None and rec["dismissed"] is False and rec["from_stamp"] == _BELOW_FLOOR and rec["at"]
+    got = sorted((i["domain"], i["field"], i["old"], i["new"], i["step"]) for i in rec["items"])
+    assert got == [
+        ("nyt.example.org", "country", "us", None, "a3b4c5d6e7f8"),
+        ("old.example.com", "country", "USA", None, "a3b4c5d6e7f8"),  # the value the operator saw, not the canonical "us"
+        ("old.example.com", "reliability_score", 5, None, "f4b5c6d7e8a9"),
+        ("zeitung.de", "reliability_score", 5, None, "f4b5c6d7e8a9"),
+    ]
+    assert all(i["name"] == "Old S" and isinstance(i["source_id"], int) for i in rec["items"])
+    assert _align(eng)["action"] == "at-head"
+    assert _floor_record(eng) == rec  # nothing re-recorded, nothing re-cleared
+    eng.dispose()
+
+
+def test_no_record_when_nothing_was_cleared(tmp_path):
+    eng = _healed_engine(tmp_path, stamp=_BELOW_FLOOR)
+    _add_old_source(eng, score=7, country="de", domain="zeitung.de")
+    assert _align(eng)["action"] == "advanced"
+    assert _floor_record(eng) is None
+    eng.dispose()
+
+
+def test_an_alpha3_store_keeps_its_countries(tmp_path):
+    """The country steps canonicalise to alpha-2. A store that holds (or is moving to) alpha-3 codes must not be turned
+    back: the country steps are skipped there, the rating step still runs."""
+    from src.database.country_form import KEY
+
+    eng = _healed_engine(tmp_path, stamp=_BELOW_FLOOR)
+    _add_old_source(eng, score=5, country="usa")
+    with eng.begin() as c:
+        c.execute(text("INSERT INTO app_state (key, value) VALUES (:k, :v)"), {"k": KEY, "v": '{"form": "alpha3"}'})
+    verdict = _align(eng)
+    assert verdict["action"] == "advanced", verdict
+    assert _old_source(eng) == (None, "usa")
+    assert [i["field"] for i in _floor_record(eng)["items"]] == ["reliability_score"]
+    eng.dispose()
+
+
+def test_the_mention_geography_is_rebuilt_only_for_the_sources_that_changed(tmp_path):
+    """Phase C is bounded: a boot is never held for a rewrite of every mention row, and a mention of a source whose
+    country did not change is left as it is."""
+    eng = _healed_engine(tmp_path, stamp=_BELOW_FLOOR)
+    _add_old_source(eng, score=7, country="USA", domain="changed.example.com")
+    _add_old_source(eng, score=7, country="de", domain="kept.de")
+    with eng.begin() as c:
+        ids = dict(c.execute(text("SELECT domain, id FROM sources")).all())
+        c.execute(text("INSERT INTO keywords (term, normalized_term) VALUES ('w', 'w')"))
+        kid = c.execute(text("SELECT id FROM keywords WHERE term = 'w'")).scalar()
+        for dom, sentinel in (("changed.example.com", "zz"), ("kept.de", "yy")):
+            c.execute(text("INSERT INTO articles (source_id, url, canonical_url, title, content, hash)"
+                           " VALUES (:s, :u, :u, 't', 'body', :u)"), {"s": ids[dom], "u": f"https://{dom}/a"})
+            aid = c.execute(text("SELECT id FROM articles WHERE url = :u"), {"u": f"https://{dom}/a"}).scalar()
+            c.execute(text("INSERT INTO keyword_mentions (keyword_id, article_id, country, count) VALUES (:k, :a, :c, 1)"),
+                      {"k": kid, "a": aid, "c": sentinel})
+    assert _align(eng)["action"] == "advanced"
+    with eng.connect() as c:
+        rows = dict(c.execute(text(
+            "SELECT s.domain, m.country FROM keyword_mentions m JOIN articles a ON a.id = m.article_id"
+            " JOIN sources s ON s.id = a.source_id")).all())
+    assert rows == {"changed.example.com": None, "kept.de": "yy"}
     eng.dispose()
 
 

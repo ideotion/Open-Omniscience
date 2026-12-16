@@ -397,3 +397,58 @@ def test_a_callers_pool_survives_the_call_and_reports_only_its_own_share(world):
         assert stats["precompute"]["pools_started"] == 0, "workers=0 starts no pool; the earlier 4 are not this call's"
     finally:
         pool.close()
+
+
+def test_a_stop_ends_a_page_at_a_window_boundary_with_an_honest_watermark(world, monkeypatch):
+    """Row 1032 (Opus read, finding 4): a page is three windows wide now, so a pause, a cancel or an exclusive hold is
+    answered at the next WINDOW, not after the page; ``last_id`` is the end of the last window walked, so the resumed run
+    re-indexes every article after it and skips none."""
+    maker, _ = world
+    monkeypatch.setattr(store_mod, "_PRECOMPUTE_WINDOW", 2)
+    asked = {"n": 0}
+
+    def _stop_at_the_third_window() -> bool:
+        asked["n"] += 1
+        return asked["n"] >= 3
+
+    stats: dict = {}
+    with maker() as s:
+        ids = [a.id for a in s.query(Article.id).order_by(Article.id)]
+        r = reindex_all_batch(s, extractor=BaselineExtractor(), limit=100, after_id=0, commit_batch=100, workers=0,
+                              stats=stats, should_stop=_stop_at_the_third_window)
+    assert (r["reindexed"], r["last_id"], r["done"], stats["windows_walked"]) == (4, ids[3], False, 2)
+    with maker() as s:
+        rest = reindex_all_batch(s, extractor=BaselineExtractor(), limit=100, after_id=r["last_id"], commit_batch=100, workers=0)
+    assert (rest["reindexed"], rest["last_id"], rest["done"]) == (3, ids[-1], True)
+    with maker() as s:
+        first = reindex_all_batch(s, extractor=BaselineExtractor(), limit=100, after_id=0, commit_batch=100, workers=0,
+                                  should_stop=lambda: True)
+    assert (first["reindexed"], first["last_id"], first["done"]) == (0, 0, False), "stopped before any window: nothing moves"
+
+
+def test_the_job_hands_every_page_its_window_stop(world, monkeypatch):
+    maker, tmp = world
+    monkeypatch.setattr(job_mod, "_BATCH", 3)
+    handed: list = []
+    real = store_mod.reindex_all_batch
+
+    def _page(session, **kw):
+        handed.append(kw.get("should_stop"))
+        return real(session, **kw)
+
+    monkeypatch.setattr(store_mod, "reindex_all_batch", _page)
+    assert _run_job(maker, tmp)["state"] == "done"
+    assert handed and all(callable(f) and getattr(f, "__name__", "") == "_page_should_stop" for f in handed)
+
+
+def test_a_stopped_call_with_a_window_in_flight_leaves_the_callers_pool_usable():
+    """Row 1032 (Opus read, finding 5): a window still computing ahead when a call stops has its workers killed, but a
+    pool the caller keeps for its run is released, not closed for good, so the next page starts a fresh pool."""
+    from src.analytics import reindex_parallel
+
+    src = inspect.getsource(store_mod._reindex_articles_impl)
+    assert "_drain_pool.release(abandon=True)" in src and "if _own_pool:\n            _drain_pool.close(" in src
+    p2 = reindex_parallel.DrainPool()
+    p2.release(abandon=True)
+    assert not p2._closed  # release never makes acquire refuse
+    p2.close()

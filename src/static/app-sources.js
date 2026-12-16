@@ -855,6 +855,32 @@
       }
     }
 
+    // Row 1029: the one-time notice of the source values the old-store repair cleared, and the Settings line that keeps the
+    // list reachable after it. Counts only come from the server; the list itself is the CSV download.
+    async function floorClearedCheck() {
+      let d;
+      try { d = await api("/api/system/floor-cleared"); } catch (e) { return; }  // a locked or older server: nothing to say
+      if (!d || !d.present) return;
+      const line = $("floor-cleared-line");
+      if (line) line.hidden = false;
+      const dlg = $("floor-cleared");
+      if (d.dismissed || !dlg || typeof dlg.showModal !== "function") return;
+      const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
+      const tf = (window.OOI18N && OOI18N.tf) ? OOI18N.tf : ((s, v) =>
+        String(s).replace(/\{(\w+)\}/g, (m, k) => (v && v[k] != null) ? v[k] : m));
+      ooLive($("floor-cleared-counts"), () =>
+        tf(t("Cleared: {r} rating(s) of 5 and {c} country value(s) “us”."), {r: d.reliability || 0, c: d.country || 0}));
+      dlg.showModal();
+    }
+
+    async function floorClearedDismiss() {
+      try {
+        await api("/api/system/floor-cleared/dismiss", {method: "POST"});
+        const dlg = $("floor-cleared");
+        if (dlg && dlg.close) dlg.close();
+      } catch (e) { toast(_failMsg("Could not save: {error}", e), "err"); }
+    }
+
     async function importSources() {
       // Its own tf: there is no global one, and a bare call threw after the rows were stored, so a good import read as failed.
       const tf = (window.OOI18N && OOI18N.tf) ? OOI18N.tf : ((s, v) =>

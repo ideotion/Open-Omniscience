@@ -551,10 +551,12 @@ class DrainPool:
             self._closed = True
             self._close_locked(abandon=abandon)
 
-    def release(self) -> None:
-        """Close the kept pool for now (memory ran short); unlike :meth:`close`, a later window may start a new one."""
+    def release(self, *, abandon: bool = False) -> None:
+        """Close the kept pool for now (memory ran short, or a call of a run-long pool stopped with a window in flight:
+        ``abandon`` kills those workers); unlike :meth:`close`, a later window may start a new one. Only for a pool whose
+        owner closes it at the end of its run, so a pool a late window starts after this is still closed by someone."""
         with self._lock:
-            self._close_locked(abandon=False)
+            self._close_locked(abandon=abandon)
 
     def _close_locked(self, *, abandon: bool) -> None:
         pool = self._pool

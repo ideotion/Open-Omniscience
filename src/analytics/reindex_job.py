@@ -39,7 +39,8 @@ from pathlib import Path
 from src.monitoring.engine_text import engine_text, is_pool_timeout
 
 # Articles per reindex_all_batch page. The cursor is persisted after each page, so a crash loses at most this many articles
-# of *progress* (never data — the re-index is idempotent), and a pause or cancel takes effect when the page in progress ends.
+# of *progress* (never data — the re-index is idempotent). A pause, a cancel or an exclusive hold ends a page at its next
+# precompute-window boundary (``_page_should_stop``), so a wider page does not make them wait longer than one window.
 # Row 1032 (audit D5-1): three precompute windows (store._PRECOMPUTE_WINDOW = 500), never fewer than one. At 300 a page
 # was ONE window short of full, so the next window's extraction never overlapped this one's writing (R723's pipeline works
 # inside a call) -- measured 1.43x of the job's gap to the import drain, beside the per-article commit's 2.14x.
@@ -417,6 +418,7 @@ class ReindexJobManager:
                             bump_epoch=False,
                             should_flush=flush_policy,
                             drain_pool=drain_pool,
+                            should_stop=self._page_should_stop,
                         )
                     after = int(r["last_id"])
                     with self._lock:
@@ -541,6 +543,19 @@ class ReindexJobManager:
                 self._error = engine_text(exc)
                 self._pool_timeout = is_pool_timeout(exc)
                 self._save()
+
+    def _page_should_stop(self) -> bool:
+        """Asked at each precompute window of a page (row 1032): a pause, a cancel, or an operation that wants the machine
+        (a restore's ``hold_exclusive``, which the lease the swap waits on also follows) ends the page at the next window
+        boundary, at most one window (500 articles) away, instead of after the whole page."""
+        if self._stop.is_set():
+            return True
+        try:
+            from src.scheduler.runner import get_scheduler
+
+            return bool(get_scheduler().holds_exclusive())
+        except Exception:  # noqa: BLE001 - an unreadable hold never stops a page; the page-boundary yield still runs
+            return False
 
     def _yield_to_exclusive(self, drain_pool=None) -> None:
         """Block between batches while an exclusive operation owns the machine.

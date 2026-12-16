@@ -921,6 +921,12 @@
       } catch (e) { /* a malformed deep link must never break boot */ }
     })();
 
+    // Row 1029: the one-time notice of the source values an old-store repair cleared (app-sources.js), once the strings are in.
+    (function _hydrateFloorCleared() {
+      if (typeof floorClearedCheck !== "function") return;
+      Promise.resolve(window.OOI18N && OOI18N.ready).then(floorClearedCheck, floorClearedCheck);
+    })();
+
     // Q725's wizard, reached BOTH ways the ruling asks for. The Settings button is
     // the door an operator can go back through at any time; "/?wikiwizard=1" is the
     // hand-off unlock.html makes for a FRESH corpus only, so an operator who has
