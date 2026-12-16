@@ -1,0 +1,2 @@
+date,area,item,status,refs,key_paths,summary
+2026-12-16,database/segments,Row 1087: sweep half-built segment files at start (R1040),shipped,PR #2690,src/database/segment_open.py; tests/test_segment_abandoned_sweep_row1087.py,"An abandoned registry row's segment file with no identity (or a journal) is overwritten, unlinked with sidecars and forgotten at the next background open; sealed, unreadable, symlinked or shared-name files kept; skipped under exclusive_files; no .old- file touched (R1042)."
