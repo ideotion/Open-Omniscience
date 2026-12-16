@@ -182,6 +182,6 @@
   "Read them now (this slows the import's analysis while it runs)": "Leerlas ahora (esto ralentiza el análisis de la importación mientras se ejecuta)",
   "{n} of {m} corpus files could not be searched.": "No se pudieron buscar {n} de {m} archivos del corpus.",
   "This kind of search does not cover the other parts of your corpus yet.": "Este tipo de búsqueda todavía no abarca las otras partes de su corpus.",
-  "Relevance is scored within each part of the corpus; across parts the order is close, not exact.": "La relevancia se calcula dentro de cada parte del corpus; entre partes el orden es aproximado, no exacto."
+  "Ranked separately in each part of your library, so the order can differ from a single-file search; the set of results is the same.": "Ordenado por separado en cada parte de su biblioteca, por lo que el orden puede diferir del de una búsqueda en un solo archivo; el conjunto de resultados es el mismo."
  }
 }

@@ -182,6 +182,6 @@
   "Read them now (this slows the import's analysis while it runs)": "Baca sekarang (ini memperlambat analisis impor selama pembacaan berlangsung)",
   "{n} of {m} corpus files could not be searched.": "{n} dari {m} berkas korpus tidak dapat dicari.",
   "This kind of search does not cover the other parts of your corpus yet.": "Jenis pencarian ini belum mencakup bagian lain korpus Anda.",
-  "Relevance is scored within each part of the corpus; across parts the order is close, not exact.": "Relevansi dinilai di dalam setiap bagian korpus; antarbagian urutannya mendekati, tidak persis."
+  "Ranked separately in each part of your library, so the order can differ from a single-file search; the set of results is the same.": "Diurutkan secara terpisah di setiap bagian pustaka Anda, sehingga urutannya bisa berbeda dari pencarian dalam satu berkas; kumpulan hasilnya sama."
  }
 }

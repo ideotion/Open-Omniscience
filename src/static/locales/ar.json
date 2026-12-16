@@ -4881,7 +4881,7 @@
   "Related articles in your corpus": "مقالات ذات صلة في مجموعتك",
   "Related in your corpus": "ذات صلة في مجموعتك",
   "Relevance / recency": "الصلة / الحداثة",
-  "Relevance is scored within each part of the corpus; across parts the order is close, not exact.": "تُحسب الصلة داخل كل جزء من المجموعة؛ والترتيب بين الأجزاء تقريبي وليس دقيقًا.",
+  "Ranked separately in each part of your library, so the order can differ from a single-file search; the set of results is the same.": "يُرتَّب كل جزء من مكتبتك على حدة، لذا قد يختلف الترتيب عن البحث في ملف واحد؛ أما مجموعة النتائج فهي نفسها.",
   "Religion": "الدين",
   "Religious": "ديني",
   "Remaining steps:": "الخطوات المتبقية:",

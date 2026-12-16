@@ -4881,7 +4881,7 @@
   "Related articles in your corpus": "您语料库中的相关文章",
   "Related in your corpus": "你语料库中的相关内容",
   "Relevance / recency": "相关性 / 最新",
-  "Relevance is scored within each part of the corpus; across parts the order is close, not exact.": "相关度在语料库的每个部分内计算；跨部分的排序是近似的，并不精确。",
+  "Ranked separately in each part of your library, so the order can differ from a single-file search; the set of results is the same.": "在您资料库的每个部分中分别排序，因此顺序可能与单文件搜索不同；结果集合相同。",
   "Religion": "宗教",
   "Religious": "宗教类",
   "Remaining steps:": "剩余步骤：",

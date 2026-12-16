@@ -4881,7 +4881,7 @@
   "Related articles in your corpus": "コーパス内の関連記事",
   "Related in your corpus": "あなたのコーパスの関連記事",
   "Relevance / recency": "関連性 / 新しさ",
-  "Relevance is scored within each part of the corpus; across parts the order is close, not exact.": "関連度はコーパスの各部分の中で計算されます。部分をまたぐ順序は近似であり、厳密ではありません。",
+  "Ranked separately in each part of your library, so the order can differ from a single-file search; the set of results is the same.": "ライブラリの各部分で別々に順位付けされるため、順序は単一ファイルでの検索と異なることがあります。結果の集合は同じです。",
   "Religion": "宗教",
   "Religious": "宗教",
   "Remaining steps:": "残りの手順:",

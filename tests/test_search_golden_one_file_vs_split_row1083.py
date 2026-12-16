@@ -238,7 +238,7 @@ def test_the_split_search_answers_what_the_one_file_search_answers(tmp_path, mon
             overlaps.append(len(set(g_ids[:10]) & set(w_ids[:10])) / 10)
     assert matched >= len(cases) - 30, "the battery matches something in nearly every case"
     assert len(overlaps) >= 8, "most ranked queries span several files"
-    # R1044: the relevance order across files is close, not exact. Measured on this battery (2026-12-16, 40 articles a file,
+    # R1044/R1045: the relevance order across files can differ from the one-file order (same set). Measured on this battery (2026-12-16, 40 articles a file,
     # seeds 1083 and 409): the best ten across files hold 89 % of the one-file best ten on average, 40 % at worst (a rare
     # two-term query, whose two terms' weights each file computes from its own counts). The floors sit just below, so a
     # change that makes the order much worse fails here. Global statistics (row 1089) would make it exact.
@@ -246,9 +246,9 @@ def test_the_split_search_answers_what_the_one_file_search_answers(tmp_path, mon
     assert min(overlaps) >= 0.30, overlaps
 
 
-# --- R1044: the "close, not exact" statement travels with every relevance list merged across files -----------------------
+# --- R1044/R1045: the "ranked separately" statement travels with every relevance list merged across files -----------------------
 
-_PARTS = "Relevance is scored within each part of the corpus; across parts the order is close, not exact."
+_PARTS = "Ranked separately in each part of your library, so the order can differ from a single-file search; the set of results is the same."
 
 
 @pytest.fixture()

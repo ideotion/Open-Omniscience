@@ -182,6 +182,6 @@
   "Read them now (this slows the import's analysis while it runs)": "Прочитать сейчас (пока идёт чтение, анализ импорта замедляется)",
   "{n} of {m} corpus files could not be searched.": "Не удалось выполнить поиск в {n} из {m} файлов корпуса.",
   "This kind of search does not cover the other parts of your corpus yet.": "Этот вид поиска пока не охватывает другие части вашего корпуса.",
-  "Relevance is scored within each part of the corpus; across parts the order is close, not exact.": "Релевантность считается внутри каждой части корпуса; между частями порядок близкий, но не точный."
+  "Ranked separately in each part of your library, so the order can differ from a single-file search; the set of results is the same.": "Ранжируется отдельно в каждой части вашей библиотеки, поэтому порядок может отличаться от поиска в одном файле; набор результатов тот же."
  }
 }

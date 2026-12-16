@@ -354,10 +354,10 @@ _ORDER_STATEMENTS = {
 }
 
 
-# R1044 (row 1083): relevance is scored inside each corpus file (bm25 reads that file's own counts), so a list ranked
-# across the shared file and its segments is close to the one-file order, never exact. Said wherever such a list is shown or
+# R1044/R1045 (row 1083): relevance is scored inside each corpus file (bm25 reads that file's own counts), so a list ranked
+# across the shared file and its segments can differ in order from the one-file list (same set). The wording is R1045's. Said wherever such a list is shown or
 # exported; the text is the translation KEY (the page translates it, an export states it in English).
-PARTS_STATEMENT = "Relevance is scored within each part of the corpus; across parts the order is close, not exact."
+PARTS_STATEMENT = "Ranked separately in each part of your library, so the order can differ from a single-file search; the set of results is the same."
 
 
 # R864 (3), row 508: when a text query matched more articles than search ranks, a sort other than
@@ -399,7 +399,7 @@ def result_ordering(
     ranked part never reaches the cap: field filters alone are a browse, and a negative alone searches nothing.)
 
     ``across_parts`` (R1044, row 1083): the ranked matches were merged from more than one corpus file, so a relevance order
-    is close, not exact; ``parts_statement`` says so (only for relevance: every other order is exact across files)."""
+    can differ from the one-file order (R1045); ``parts_statement`` says so (only for relevance: every other order is exact across files)."""
     if ids:
         return {"by": "request", "direction": None, "statement": _ORDER_STATEMENTS["request"]}
     by = sort_by or ("relevance" if query else "date")

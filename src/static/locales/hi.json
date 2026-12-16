@@ -4881,7 +4881,7 @@
   "Related articles in your corpus": "आपके कॉर्पस में संबंधित लेख",
   "Related in your corpus": "आपके कॉर्पस में संबंधित",
   "Relevance / recency": "प्रासंगिकता / नवीनता",
-  "Relevance is scored within each part of the corpus; across parts the order is close, not exact.": "प्रासंगिकता संग्रह के हर भाग के भीतर आँकी जाती है; भागों के बीच क्रम लगभग सही है, सटीक नहीं।",
+  "Ranked separately in each part of your library, so the order can differ from a single-file search; the set of results is the same.": "आपकी लाइब्रेरी के हर भाग में अलग से क्रमबद्ध किया जाता है, इसलिए क्रम एक ही फ़ाइल वाली खोज से अलग हो सकता है; परिणामों का समूह वही है।",
   "Religion": "धर्म",
   "Religious": "धार्मिक",
   "Remaining steps:": "शेष चरण:",
