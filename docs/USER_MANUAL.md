@@ -2010,8 +2010,12 @@ Official **figures** are not here at all — they are data, so they live under
   The two **irreversible** actions live one section further down, under **Advanced →
   Uninstall & wipe**, deliberately away from everything above:
 
-  - **Panic wipe** — irreversibly deletes the corpus, keys and caches on this machine
-    (double-confirmed). **Limit:** overwrite-in-place does *not* guarantee
+  - **Panic wipe** — irreversibly deletes the corpus and keys on this machine, and what this
+    page kept in the browser's storage (your search tabs, among others) (double-confirmed).
+    **Your browser's own history and cache are outside the app's reach:** its history keeps
+    the addresses of the pages you opened, searches included, and versions up to 0.6.0 also
+    let its cache keep the articles you read. Clear them in the browser itself (*Clear
+    browsing data*: browsing history and cached files). **Limit:** overwrite-in-place does *not* guarantee
     unrecoverability on SSD/flash — for that, use full-disk encryption (LUKS/Qubes/Tails)
     and destroy the key. There is also a `panic` CLI and an `--ephemeral` run mode
     (RAM-only data, wiped on exit).
