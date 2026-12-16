@@ -87,7 +87,6 @@ _ALLOWED: dict[str, tuple[int, str]] = {
     "src/ingest/__init__.py": (3, "export"),  # the third: R621's load-time scrub of a credentialed key, the same two files and in-process locks as the two writers, so it converts with them
     "src/ingest/archive_backfill.py": (2, "export"),
     "src/ingest/import_job.py": (1, "export"),
-    "src/integrity/collapse.py": (1, "Plan J"),
     "src/jobs/progress_state.py": (2, "Q"),
     "src/legal/consent.py": (1, "Q"),
     "src/llm/installer.py": (1, "rc2"),
