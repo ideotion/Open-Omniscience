@@ -133,6 +133,15 @@ def _library_split() -> bool:
     except Exception:  # noqa: BLE001 - unknown: said as split, so a count is never claimed whole on a guess
         return True
 
+def _split_member() -> dict | None:
+    """The stand-in for a member whose export is refused while the library is split (R1046): ``None`` when it is not."""
+    if not _library_split():
+        return None
+    from src.analytics.split_gate import REFUSAL
+
+    return {"not_made": "library_split", "reason": REFUSAL, "covers": "nothing (refused, see reason)"}
+
+
 def _debug_bundle_member_budget_s() -> float:
     """Per-member wall-clock budget for the debug bundle (OO_DEBUG_BUNDLE_MEMBER_BUDGET_S,
     default 20s). A member exceeding it is recorded ``{skipped: budget}`` and abandoned, so
@@ -1281,7 +1290,8 @@ def _all_diagnostics_members(db: Session) -> list[tuple[str, object]]:
         ("keyword-log-digest.json",
          # per_lang/page are the route's OWN declared defaults, not numbers chosen
          # here: passing anything else would silently change what this member exports.
-         lambda: keyword_log(
+         # R1046 (row 1090): while the library is split the log is refused; the member says so instead of an error.
+         lambda: _split_member() or keyword_log(
              db=db, digest=True, fmt="json", per_lang=_MAX_KEYWORDS_PER_LANG, page=1,
              max_mb=None,
          )),

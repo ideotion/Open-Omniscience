@@ -37,11 +37,15 @@ def library_is_split() -> bool:
 
     # Fails closed: what this process last read of the registry can be older than the files (a segment sealed by an import
     # that has not reopened the set yet), so a segment file in the corpus folder decides alone. One directory listing.
-    return (
-        segment_search.active() is not None
-        or segments_closed_with_files()
-        or segment_open.segment_files_present()
-    )
+    # Any error while looking counts as split: the artefact is then refused with the reason, never made with a gap.
+    try:
+        return bool(
+            segment_search.active() is not None
+            or segments_closed_with_files()
+            or segment_open.segment_files_present()
+        )
+    except Exception:  # noqa: BLE001 - fail closed, whatever the reason
+        return True
 
 
 def refuse_when_split(*, backup: bool = False) -> None:

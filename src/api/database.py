@@ -984,7 +984,10 @@ def download_backup(request: Request) -> FileResponse:
     from src.backup.sqlite_backup import BackupError, backup_to, live_db_path
     from src.database.connect import is_encrypted_file
 
+    from src.analytics.split_gate import refuse_when_split
+
     _refuse_cross_site(request)
+    refuse_when_split(backup=True)  # R1046 (row 1090): this snapshot copies the main file only
     token = _claim_backup_slot()
     workdir: Path | None = None
     try:

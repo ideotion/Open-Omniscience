@@ -53,6 +53,53 @@ def test_a_split_library_refuses_each_main_file_only_artefact_with_the_reason(cl
     assert d == {"error": split_gate.REFUSAL, "i18n": True, "reason": "library_split"}, path
 
 
+def test_the_plain_snapshot_download_is_refused_with_the_backup_reason(client, monkeypatch):
+    """Review of #2694: GET /api/database/backup copies the main file only, like the encrypted backup."""
+    monkeypatch.setattr(split_gate, "library_is_split", lambda: True)
+    r = client.get("/api/database/backup", headers={"Origin": "http://testserver", "Sec-Fetch-Site": "same-origin"})
+    assert r.status_code == 409, r.text[:300]
+    assert r.json()["detail"]["error"] == split_gate.REFUSAL_BACKUP
+
+
+def test_an_error_while_looking_counts_as_split(monkeypatch):
+    """Fails closed: any error inside the check refuses with the reason (never a 500, never a file with a gap)."""
+    from fastapi import HTTPException
+
+    from src.database import segment_search
+
+    def boom():
+        raise RuntimeError("registry unreadable")
+
+    monkeypatch.setattr(segment_search, "active", boom)
+    assert split_gate.library_is_split() is True
+    with pytest.raises(HTTPException) as e:
+        split_gate.refuse_when_split()
+    assert e.value.status_code == 409 and e.value.detail["reason"] == "library_split"
+
+
+def test_the_bundle_member_and_the_timing_probe_say_not_made_instead_of_an_error(monkeypatch):
+    """Review of #2694: the all-diagnostics bundle and the performance report call the keyword log directly."""
+    import inspect
+
+    import src.api.diagnostics.bundle as b
+    import src.api.diagnostics.performance as perf
+
+    monkeypatch.setattr(split_gate, "library_is_split", lambda: True)
+    m = b._split_member()
+    assert m == {"not_made": "library_split", "reason": split_gate.REFUSAL, "covers": "nothing (refused, see reason)"}
+    monkeypatch.setattr(split_gate, "library_is_split", lambda: False)
+    assert b._split_member() is None
+    assert "_split_member() or keyword_log(" in inspect.getsource(b)
+    assert "kw_declined is None and library_is_split()" in inspect.getsource(perf)
+
+
+def test_the_field_data_press_skips_a_split_refusal_and_saves_the_rest():
+    """Review of #2694: a 409 library_split skips that export with the reason; the press goes on."""
+    js = (ROOT / "src" / "static" / "app-diagnostics.js").read_text(encoding="utf-8")
+    assert js.count("if (await splitRefusal(r, ") == 2
+    assert 'd.reason !== "library_split"' in js and 'tf("Not saved: {names}."' in js
+
+
 def test_the_encrypted_backup_names_the_backup_that_carries_every_part(client, monkeypatch):
     monkeypatch.setattr(split_gate, "library_is_split", lambda: True)
     r = client.post("/api/safety/backup/encrypted", json={"passphrase": "x" * 20},
@@ -82,9 +129,9 @@ def test_each_gated_route_calls_the_gate_before_reading():
 
     import src.api.bulletin as bulletin
     import src.api.claims as claims
-    import src.api.diagnostics.keywords as dkw
     import sys
 
+    import src.api.diagnostics.keywords as dkw
     import src.api.diagnostics.source_samples  # noqa: F401  (the package re-exports a function of the same name)
     import src.api.link_analysis as links
     import src.api.reporting as reporting
