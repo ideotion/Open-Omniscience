@@ -25,9 +25,10 @@ import logging
 import os
 import time
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
+from src.api.cross_site import refuse_cross_site_get
 from src.monitoring.activity import activity_monitor
 from src.monitoring.secret_scrub import http_detail, log_failure
 
@@ -603,7 +604,7 @@ def floor_cleared() -> dict:
     }
 
 
-@router.get("/floor-cleared.csv")
+@router.get("/floor-cleared.csv", dependencies=[Depends(refuse_cross_site_get)])
 def floor_cleared_csv():
     """The list, one row per cleared value, in the sources CSV's own columns: the cleared value sits in its column
     (``country`` or ``reliability_score``), so re-importing the rows the operator keeps sets those values again."""
@@ -617,16 +618,33 @@ def floor_cleared_csv():
     rec = _floor_record()
     if rec is None:
         raise HTTPException(status_code=404, detail="no values were cleared on this store")
+    # The source's name and feed as they are NOW (a re-import sets every non-empty column, so the ones recorded at the clear
+    # would undo a rename made since); the recorded ones only for a source no longer here.
+    now_of: dict[int, tuple] = {}
+    ids = sorted({int(i["source_id"]) for i in rec["items"] if isinstance(i, dict) and isinstance(i.get("source_id"), int)})
+    if ids:
+        from src.database.models import Source
+        from src.database.session import SessionLocal
+
+        try:
+            with SessionLocal() as db:
+                for chunk in range(0, len(ids), 500):
+                    q = db.query(Source.id, Source.name, Source.rss_url).filter(Source.id.in_(ids[chunk:chunk + 500]))
+                    for sid, name, rss_url in q:
+                        now_of[int(sid)] = (name, rss_url)
+        except Exception as exc:  # noqa: BLE001 - the recorded names still make a usable list
+            log_failure(_LOG, "reading the current source names for the cleared-values list failed", exc, level=logging.WARNING)
     buf = io.StringIO()
     writer = csv.DictWriter(buf, fieldnames=list(_FLOOR_CSV_COLUMNS))
     writer.writeheader()
     for i in rec["items"]:
         if not isinstance(i, dict) or i.get("field") not in ("country", "reliability_score"):
             continue
+        name, rss_url = now_of.get(i.get("source_id"), (i.get("name"), i.get("rss_url")))  # type: ignore[arg-type]
         row = {
-            "name": i.get("name"),
+            "name": name,
             "domain": i.get("domain"),
-            "rss_url": i.get("rss_url"),
+            "rss_url": rss_url,
             "country": i.get("old") if i["field"] == "country" else None,
             "reliability_score": i.get("old") if i["field"] == "reliability_score" else None,
             "cleared_field": i["field"],

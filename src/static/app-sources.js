@@ -869,7 +869,7 @@
       const tf = (window.OOI18N && OOI18N.tf) ? OOI18N.tf : ((s, v) =>
         String(s).replace(/\{(\w+)\}/g, (m, k) => (v && v[k] != null) ? v[k] : m));
       ooLive($("floor-cleared-counts"), () =>
-        tf(t("Cleared: {r} rating(s) of 5 and {c} country value(s) “us”."), {r: d.reliability || 0, c: d.country || 0}));
+        tf(t("{r} rating(s) of 5 cleared; {c} country value(s) “us” cleared or replaced."), {r: d.reliability || 0, c: d.country || 0}));
       dlg.showModal();
     }
 

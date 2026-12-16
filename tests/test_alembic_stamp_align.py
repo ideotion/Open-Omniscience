@@ -398,3 +398,19 @@ def test_the_skipped_steps_are_every_step_below_the_floor_no_heal_redoes():
         if re.search(r"\.execute\(", Path(r.path).read_text(encoding="utf-8").split("def downgrade", 1)[0])
     }
     assert own_sql == set(_FLOOR_SKIPPED_STEPS)
+
+
+def test_a_record_already_there_is_appended_to_never_written_over(tmp_path):
+    import json
+
+    from src.database.migrate import FLOOR_CLEARED_KEY
+
+    eng = _healed_engine(tmp_path, stamp=_BELOW_FLOOR)
+    _add_old_source(eng, score=5, country="de", domain="zeitung.de")
+    with eng.begin() as c:
+        c.execute(text("INSERT INTO app_state (key, value) VALUES (:k, :v)"),
+                  {"k": FLOOR_CLEARED_KEY, "v": json.dumps({"items": [{"source_id": 99, "field": "country", "from_backup": True}]})})
+    assert _align(eng)["action"] == "advanced"
+    items = _floor_record(eng)["items"]
+    assert [i.get("source_id") for i in items][0] == 99 and len(items) == 2
+    eng.dispose()

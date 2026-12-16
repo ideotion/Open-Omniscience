@@ -359,8 +359,9 @@ def _country_form_is_alpha2(conn) -> bool:
 #: The app_state key of the kept record of the values the floor steps cleared (row 1029, coordinator ruling 2026-12-16): a
 #: rating of 5 or a country "us" may have been the operator's own, and a store this old cannot tell it from the default it
 #: invented, so each cleared value is written here, in the same transaction, before it is cleared. It is user data inside the
-#: store: a backup carries it, an erase or a panic wipe removes it with the store, a restore keeps the live one, and a
-#: diagnostics bundle never reads it. Served by /api/system/floor-cleared (counts, the CSV, the one-time notice's dismissal).
+#: store: a backup carries it, an erase or a panic wipe removes it with the store, a restore keeps the live one and appends
+#: the lines of the sources it adds from an old backup (src.backup.merge._carry_floor_record), and a diagnostics bundle
+#: never reads it. Served by /api/system/floor-cleared (counts, the CSV, the one-time notice's dismissal).
 FLOOR_CLEARED_KEY = "maintenance.floor_cleared"
 
 
@@ -383,8 +384,14 @@ def _write_floor_record(conn, items: list[dict], from_stamp: str | None) -> None
     if not items:
         return
     now = datetime.now(UTC).isoformat()
+    # Appended to a record already there (one a restore carried in, say), never written over it.
+    prior = conn.execute(text("SELECT value FROM app_state WHERE key = :k"), {"k": FLOOR_CLEARED_KEY}).first()
+    try:
+        kept = list(json.loads(prior[0]).get("items") or []) if prior is not None else []
+    except (ValueError, TypeError, AttributeError):
+        kept = []
     value = json.dumps(
-        {"at": now, "from_stamp": from_stamp, "items": items, "dismissed": False}, ensure_ascii=False, sort_keys=True
+        {"at": now, "from_stamp": from_stamp, "items": kept + items, "dismissed": False}, ensure_ascii=False, sort_keys=True
     )
     conn.execute(
         text("INSERT OR REPLACE INTO app_state (key, value, updated_at) VALUES (:k, :v, :u)"),
@@ -435,9 +442,8 @@ def _floor_data_steps(conn, steps: list[str], from_stamp: str | None = None) -> 
             for sid, domain in conn.execute(text("SELECT id, domain FROM sources WHERE country = 'us'")).all():
                 cc = catalog.get(domain or "") or infer_country(domain)
                 if cc != "us":
-                    found = as_found.get(sid)
-                    if found is not None:
-                        items.append(_item(found, "country", found[4], cc, "a3b4c5d6e7f8"))
+                    found = as_found.get(sid) or (sid, domain, None, None, "us")  # never a clear without its line
+                    items.append(_item(found, "country", found[4], cc, "a3b4c5d6e7f8"))
                     conn.execute(text("UPDATE sources SET country = :cc WHERE id = :sid"), {"cc": cc, "sid": sid})
                     changed_sources.add(int(sid))
             # Phase C: the mention geography is the source's country; rebuilt for the sources this run changed only (a
@@ -450,9 +456,10 @@ def _floor_data_steps(conn, steps: list[str], from_stamp: str | None = None) -> 
                     ),
                     {"sid": sid},
                 )
-            # Phase D: the fabricated neutral credibility of an external source (nothing ever computed it).
-            conn.execute(text("UPDATE external_sources SET credibility_score = NULL WHERE credibility_score = 50.0"))
             done["sources_recountried"] = len(changed_sources)
+        # Phase D: the fabricated neutral credibility of an external source (nothing ever computed it, and no route or screen
+        # sets it, so nothing of the operator's is lost and nothing is recorded). Not a country step: it runs on any store.
+        conn.execute(text("UPDATE external_sources SET credibility_score = NULL WHERE credibility_score = 50.0"))
     if "f4b5c6d7e8a9" in steps:
         items.extend(_item(r, "reliability_score", r[5], None, "f4b5c6d7e8a9") for r in _source_ids_where(conn, "reliability_score = 5"))
         res = conn.execute(text("UPDATE sources SET reliability_score = NULL WHERE reliability_score = 5"))

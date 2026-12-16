@@ -452,3 +452,18 @@ def test_a_stopped_call_with_a_window_in_flight_leaves_the_callers_pool_usable()
     p2.release(abandon=True)
     assert not p2._closed  # release never makes acquire refuse
     p2.close()
+
+
+def test_an_abandoned_look_ahead_cannot_start_a_pool_until_the_next_call():
+    """Opus read 2 of #2686: after ``release(abandon=True)`` a look-ahead still on its way to ``acquire`` is refused (no pool
+    nobody waits for); the owner's next call reopens it."""
+    from src.analytics import reindex_parallel
+
+    pool = reindex_parallel.DrainPool()
+    pool.release(abandon=True)
+    with pytest.raises(reindex_parallel.PoolUnavailable):
+        pool.acquire(n_workers=1, extractor_name="baseline", gazetteer=None)
+    pool.reopen()
+    assert not pool._held and not pool._closed
+    pool.close()
+    assert "_drain_pool.reopen()" in inspect.getsource(store_mod._reindex_articles_impl)

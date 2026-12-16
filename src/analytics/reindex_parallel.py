@@ -469,6 +469,9 @@ class DrainPool:
         self._articles = 0
         self._n = 0
         self._closed = False
+        #: Set by ``release(abandon=True)`` (a call stopped with a window computing ahead) and cleared by :meth:`reopen` at the
+        #: start of the owner's next call: the stopped call's look-ahead must not start a pool on its way to ``acquire``.
+        self._held = False
         self._recycle_after = recycle_after if recycle_after is not None else _recycle_after_articles()
         #: Pools started, how many of those replaced a pool that had reached the recycle count, and how many broke.
         #: Measurements, not control: a run whose ``started`` is close to its window count did not keep its pool.
@@ -481,7 +484,7 @@ class DrainPool:
         """The pool to compute the next window in: the kept one when it fits and is not due for recycling, else a new one."""
         key = (extractor_name, repr(sorted(gazetteer.items())) if gazetteer else None)
         with self._lock:
-            if self._closed:
+            if self._closed or self._held:
                 # The drain ended (a stop, an exception in the apply) while a window computed ahead was still on its way
                 # here: starting a pool now would leave one nobody closes (security read of row 416, finding 1).
                 raise PoolUnavailable("the drain this pool belonged to has ended")
@@ -556,7 +559,14 @@ class DrainPool:
         ``abandon`` kills those workers); unlike :meth:`close`, a later window may start a new one. Only for a pool whose
         owner closes it at the end of its run, so a pool a late window starts after this is still closed by someone."""
         with self._lock:
+            if abandon:
+                self._held = True
             self._close_locked(abandon=abandon)
+
+    def reopen(self) -> None:
+        """Let windows start pools again after ``release(abandon=True)``: called by the owner's next call, never by a window."""
+        with self._lock:
+            self._held = False
 
     def _close_locked(self, *, abandon: bool) -> None:
         pool = self._pool

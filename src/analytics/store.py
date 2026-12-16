@@ -2161,6 +2161,8 @@ def _reindex_articles_impl(
     # Recycled after a measured number of articles to bound worker memory; see DrainPool. Closed in the finally below.
     _own_pool = drain_pool is None
     _drain_pool = DrainPool() if _own_pool else drain_pool
+    if not _own_pool:
+        _drain_pool.reopen()  # a previous call of the run that stopped mid-look-ahead held it (row 1032)
     # A kept pool's counters run across calls: this call reports its own share of them.
     _pool_base = {k: int(getattr(_drain_pool, k, 0) or 0) for k in ("started", "recycled", "broken", "shrunk")}
     #: Windows this call walked to their end, in order (row 1032): a paging caller that stops it at a window boundary resumes
