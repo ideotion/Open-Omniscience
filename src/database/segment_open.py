@@ -1649,9 +1649,14 @@ def start_background_open(shared_con_factory: Any = None) -> SegmentSet | None:
     try:
         con = shared_con_factory() if shared_con_factory is not None else _shared_read_only()
         try:
-            segs = SegmentSet.wanted(registry(con))
+            rows = registry(con)
+            segs = SegmentSet.wanted(rows)
         finally:
             con.close()
+        try:
+            sweep_abandoned_loads(rows=rows)  # R1040 (row 1087): a load that never finished leaves no file behind
+        except Exception as exc:  # noqa: BLE001 - tried again at the next unlock
+            log_failure(_LOG, "an abandoned segment load could not be removed", exc, level=logging.DEBUG)
     except Exception as exc:  # noqa: BLE001 - an unreadable registry opens nothing, and the status says it was not read
         log_failure(_LOG, "the corpus segment registry could not be read", exc, level=logging.DEBUG)
         with _CURRENT_LOCK:
@@ -2338,6 +2343,106 @@ def _sweep_rewrites_locked() -> int:
         if dfd is not None:
             os.close(dfd)
     return removed
+
+
+def sweep_abandoned_loads(shared_con_factory: Any = None, *, key: str | None = None, rows: Any = None) -> int:
+    """R1040 (row 1087): the file of a load that never finished, overwritten in full and removed at unlock through the erase
+    rules, so a failed import leaves no half-built segment behind and its name and space come back.
+
+    Only a file the registry names under an ``abandoned`` row (a terminal state: a reservation that failed or that a settle
+    found proving nothing; its number and id range are never given out again), only while that name leads to a regular
+    single-named file in the corpus folder, and only when the file is POSITIVELY half-built: it records no identity
+    (``segments.segment_identity``), or a crash's journal lies beside it, which can only be a load's unfinished transaction
+    (the identity is the file's last write, in a transaction of its own, so a file that records one and still has a journal
+    was never completed either). A file that records an identity, or that cannot be opened and read at all, is never removed:
+    it is left in place and logged, since the app cannot tell a damaged complete segment from a half-built one.
+
+    Never while :func:`exclusive_files` is held (a backup, a restore or an encrypt works on the files), never a name a
+    non-abandoned row also names, and never a ``.old-`` copy (R1042: those follow their own rule). The file and each sidecar
+    are overwritten with zeros and synced before they are unlinked; the at-rest record's entry for the name is dropped.
+    ``rows`` is a registry already read (the unlock passes the one it just read). Makes nothing; returns how many files were
+    removed."""
+    if _FILES_LOCK.locked():
+        return 0
+    segs = rows
+    if segs is None:
+        try:
+            con = shared_con_factory() if shared_con_factory is not None else _shared_read_only()
+            try:
+                segs = registry(con)
+            finally:
+                con.close()
+        except Exception as exc:  # noqa: BLE001 - an unreadable registry removes nothing; the next unlock tries again
+            log_failure(_LOG, "the corpus segment registry could not be read for the abandoned-load sweep", exc,
+                        level=logging.DEBUG)
+            return 0
+    live = {s.file_name for s in segs if s.file_name and s.state != "abandoned"}
+    names = sorted({s.file_name for s in segs if s.file_name and s.state == "abandoned"} - live)
+    if not names:
+        return 0
+    folder = corpus_folder()
+    try:
+        fst = os.lstat(folder)
+    except OSError:
+        return 0
+    if not stat.S_ISDIR(fst.st_mode):
+        return 0
+    removed = 0
+    for name in names:
+        if not SEGMENT_NAME_RE.match(name):
+            continue
+        try:
+            dfd = _folder_fd(folder)
+        except OSError:
+            return removed
+        try:
+            ident = _plain_at(name, dfd, folder)
+            if ident is None:
+                continue  # nothing there, or not a regular single-named file: never touched
+            if not _half_built(folder / name, key):
+                _LOG.warning("an abandoned segment file records an identity or cannot be read; it is left in place")
+                continue
+            if not _overwrite_whole(name, dfd, folder, ident):
+                continue
+            with contextlib.suppress(OSError):
+                os.unlink(name, dir_fd=dfd) if dfd is not None else os.unlink(folder / name)
+            for suffix in _SIDECARS:
+                side = name + suffix
+                if _plain_at(side, dfd, folder) is not None and _overwrite_whole(side, dfd, folder, None):
+                    with contextlib.suppress(OSError):
+                        os.unlink(side, dir_fd=dfd) if dfd is not None else os.unlink(folder / side)
+            if not os.path.lexists(folder / name):
+                removed += 1
+                from src.database.at_rest_state import forget_segment
+
+                forget_segment(folder / name)
+        finally:
+            if dfd is not None:
+                os.close(dfd)
+    return removed
+
+
+def _half_built(path: Path, key: str | None) -> bool:
+    """True only when the file at ``path`` is positively a load that never finished: a journal beside it, or a keyed
+    read-only open that reads no identity from it. False when the file cannot be opened or read (never a guess)."""
+    if os.path.lexists(str(path) + "-journal"):
+        return True
+    from src.database.connect import connect
+
+    try:
+        con = connect(path, key=key, read_only=True, check_same_thread=False, cipher_page_size=SEGMENT_PAGE_SIZE)
+    except Exception:  # noqa: BLE001 - a file the key does not open, damaged or held: kept, never removed on a guess
+        return False
+    try:
+        try:
+            con.execute("SELECT count(*) FROM sqlite_master").fetchone()
+        except Exception:  # noqa: BLE001 - unreadable: kept
+            return False
+        from src.database.segments import segment_identity
+
+        return segment_identity(con) is None
+    finally:
+        con.close()
 
 
 class _PooledShared:

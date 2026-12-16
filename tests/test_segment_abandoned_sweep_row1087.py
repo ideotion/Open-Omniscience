@@ -1,0 +1,150 @@
+"""R1040 (row 1087): a segment load that never finished leaves no file behind. At unlock, the file an ``abandoned`` registry
+row names is overwritten in full and removed when it is positively half-built (no identity recorded, or a crash's journal
+beside it). A file that records an identity, cannot be read, is not a regular single-named file, or is held for file work
+is never removed."""
+from __future__ import annotations
+
+import json
+import os
+import sqlite3
+from pathlib import Path
+
+import pytest
+
+from src.database import at_rest_state, segment_open, segment_write
+from src.database import segments as sg
+from src.database.connect import have_driver
+from tests._app_engine import app_sqlite_engine
+
+_PW = "row-1087-abandoned-sweep-test-passphrase"
+sqlcipher_only = pytest.mark.skipif(not have_driver(), reason="sqlcipher3 not installed")
+posix_only = pytest.mark.skipif(os.name != "posix", reason="links and inode checks (POSIX)")
+
+
+@pytest.fixture()
+def data(tmp_path, monkeypatch) -> Path:
+    d = tmp_path / "OOS data"
+    d.mkdir()
+    (d / at_rest_state.RECORD_NAME).write_text(json.dumps({"version": 1, "stores": {}}), encoding="utf-8")
+    monkeypatch.setenv("OO_DATA_DIR", str(d))
+    import src.api.unlock as unlock
+
+    monkeypatch.setattr(unlock, "main_db_path", lambda **_: d / "open_omniscience.db")
+    monkeypatch.setattr(segment_open, "SEGMENT_WRITES_ENABLED", True)
+    monkeypatch.setattr(segment_open, "_shared_is_encrypted", lambda: False)
+    return d
+
+
+@pytest.fixture()
+def shared(data):
+    from src.database.models import Base
+
+    path = data / "open_omniscience.db"
+    eng = app_sqlite_engine(path)
+    Base.metadata.create_all(eng)
+    eng.dispose()
+    con = sqlite3.connect(path, isolation_level=None, check_same_thread=False)
+    con.execute("INSERT INTO sources (id, name, domain) VALUES (7, 's', 's.test')")
+    con.execute("INSERT INTO keywords (id, term, normalized_term) VALUES (3, 'harbour', 'harbour')")
+    yield con
+    segment_write._BULK_LOADING.clear()
+    con.close()
+
+
+def _factory(data: Path):
+    return lambda: sqlite3.connect(data / "open_omniscience.db", isolation_level=None, check_same_thread=False)
+
+
+def _article(n: int) -> dict:
+    return {"url": f"https://s.test/{n}", "canonical_url": f"https://s.test/{n}", "source_id": 7,
+            "title": f"Harbour report {n}", "content": f"The harbour authority published figures {n}.", "hash": f"h{n}"}
+
+
+def _crashed_load(shared, key):
+    """A load that wrote rows and then 'crashed': its connection gone without the give-up, its row abandoned by a settle."""
+    load = segment_write.open_bulk_load(shared, key=key, size=50)
+    with load.transaction() as t:
+        ids = t.add_articles([_article(i) for i in range(5)])
+        t.add_rows("keyword_mentions", [{"keyword_id": 3, "article_id": i, "source_id": 7, "count": 1} for i in ids])
+    load._con.close()
+    load._done = True  # the process died: nothing of this load runs again
+    segment_write._BULK_LOADING.discard(load.seg.seg_no)
+    assert sg.mark_abandoned(shared, load.seg.seg_no)
+    path = segment_open.corpus_folder() / load.seg.file_name
+    assert path.exists()
+    return load, path
+
+
+@posix_only
+@pytest.mark.parametrize("encrypted", [False, pytest.param(True, marks=sqlcipher_only)])
+def test_a_half_built_file_under_an_abandoned_row_is_overwritten_and_removed(data, shared, monkeypatch, encrypted):
+    monkeypatch.setattr(segment_open, "_shared_is_encrypted", lambda: encrypted)
+    key = _PW if encrypted else None
+    _load, path = _crashed_load(shared, key)
+    overwritten: list[str] = []
+    real = segment_open._overwrite_whole
+
+    def spy(name, dfd, folder, ident):
+        ok = real(name, dfd, folder, ident)
+        if ok:
+            overwritten.append(name)
+        return ok
+
+    monkeypatch.setattr(segment_open, "_overwrite_whole", spy)
+    assert segment_open.sweep_abandoned_loads(_factory(data), key=key) == 1
+    assert not path.exists() and not any(Path(str(path) + s).exists() for s in segment_open._SIDECARS)
+    assert path.name in overwritten, "the file is overwritten in full before it is unlinked (the erase rules)"
+    assert segment_open.sweep_abandoned_loads(_factory(data), key=key) == 0, "nothing is left to remove"
+
+
+@posix_only
+def test_a_journal_beside_the_file_marks_it_half_built(data, shared):
+    _load, path = _crashed_load(shared, None)
+    Path(str(path) + "-journal").write_bytes(b"\0" * 512)
+    assert segment_open.sweep_abandoned_loads(_factory(data)) == 1
+    assert not path.exists() and not Path(str(path) + "-journal").exists()
+
+
+@posix_only
+def test_a_file_that_records_an_identity_is_kept_even_under_an_abandoned_row(data, shared):
+    load = segment_write.open_bulk_load(shared, size=50)
+    with load.transaction() as t:
+        t.add_articles([_article(1)])
+    sealed = load.seal()
+    shared.execute("UPDATE corpus_segments SET state = 'abandoned' WHERE seg_no = ?", (sealed.seg_no,))
+    path = segment_open.corpus_folder() / sealed.file_name
+    assert segment_open.sweep_abandoned_loads(_factory(data)) == 0
+    assert path.exists(), "a complete segment is never removed by this sweep, whatever its row says"
+
+
+@posix_only
+def test_an_unreadable_file_is_kept(data, shared):
+    _load, path = _crashed_load(shared, None)
+    path.write_bytes(os.urandom(8192))  # neither a database nor a journal: nothing proves it half-built
+    assert segment_open.sweep_abandoned_loads(_factory(data)) == 0
+    assert path.exists()
+
+
+@posix_only
+def test_a_link_at_the_name_is_never_followed(data, shared, tmp_path):
+    _load, path = _crashed_load(shared, None)
+    target = tmp_path / "elsewhere.db"
+    path.rename(target)
+    path.symlink_to(target)
+    assert segment_open.sweep_abandoned_loads(_factory(data)) == 0
+    assert path.is_symlink() and target.exists() and target.stat().st_size > 0
+
+
+@posix_only
+def test_nothing_is_removed_while_the_files_are_held(data, shared):
+    _load, path = _crashed_load(shared, None)
+    with segment_open.exclusive_files(reopen=False):
+        assert segment_open.sweep_abandoned_loads(_factory(data)) == 0
+    assert path.exists()
+
+
+def test_the_unlock_path_runs_the_sweep():
+    import inspect
+
+    src = inspect.getsource(segment_open.start_background_open)
+    assert "sweep_abandoned_loads(" in src
