@@ -108,9 +108,20 @@ async def verify_claim_trail_bundle(request: Request) -> dict:
             status_code=415,
             detail="send the bundle as application/zip or application/octet-stream",
         )
-    data = await request.body()
+    too_large = HTTPException(status_code=413, detail="the file is larger than any trail bundle")
+    # Row 1033: the cap holds while the body is read, not after it is all in memory. A
+    # declared length past it is refused before a byte is read; a body that grows past it
+    # (no length, or a length that lies) is refused at the chunk that crosses it.
+    declared = request.headers.get("content-length", "").strip()
+    if declared.isascii() and declared.isdigit() and (len(declared) > 12 or int(declared) > MAX_VERIFY_BYTES):
+        raise too_large
+    body = bytearray()
+    async for chunk in request.stream():
+        if len(body) + len(chunk) > MAX_VERIFY_BYTES:
+            raise too_large
+        body += chunk
+    data = bytes(body)
+    del body
     if not data:
         raise HTTPException(status_code=400, detail="no file was sent")
-    if len(data) > MAX_VERIFY_BYTES:
-        raise HTTPException(status_code=413, detail="the file is larger than any trail bundle")
     return await run_in_threadpool(verify_trail_bundle, data)
