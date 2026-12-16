@@ -348,6 +348,12 @@
       member_missing: (t, tf, p) => tf("Missing file: {member}", {member: p.member}),
       member_altered: (t, tf, p) => tf("Changed since it was signed: {member}", {member: p.member}),
       member_extra: (t, tf, p) => tf("A file the manifest does not list: {member}", {member: p.member}),
+      member_unreadable: (t, tf, p) => tf("A file that cannot be read: {member}", {member: p.member}),
+      duplicate_entry: (t, tf, p) => tf("The archive holds two files with the same name: {member}", {member: p.member}),
+      listed_twice: (t, tf, p) => tf("The manifest lists the same file twice: {member}", {member: p.member}),
+      too_large: (t, tf, p) => tf("A file is too large to be part of a trail bundle: {member}", {member: p.member}),
+      too_large_total: (t, tf, p) => t("The files together are too large to be a trail bundle."),
+      too_many_files: (t, tf, p) => t("The archive lists more files than any trail bundle holds."),
       merkle_mismatch: (t, tf, p) => t("The Merkle root does not match the files listed."),
       signature: (t, tf, p) => tf("The signature does not verify: {detail}", {detail: p.detail}),
     };

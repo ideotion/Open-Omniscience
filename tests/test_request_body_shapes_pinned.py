@@ -63,8 +63,8 @@ _NEEDS_ANALYSIS_EXTRA = {("POST", "/api/commodities/{symbol}/prices/import-csv")
 _RAW_BODY_READERS: dict[str, tuple[tuple[str, str], str]] = {
     "src/api/claims.py::verify_claim_trail_bundle": (
         ("POST", "/api/claims/trail-bundle/verify"),
-        "a trail bundle is posted as the raw ZIP body; a pure check (no database, no write); the ANSWER is bounded at MAX_VERIFY_BYTES (413) but the "
-        "whole body is read first and no middleware limits request size. Reads only application/zip or application/octet-stream: any other "
+        "a trail bundle is posted as the raw ZIP body; a pure check (no database, no write); the read itself is bounded at MAX_VERIFY_BYTES (413): "
+        "a larger Content-Length is refused before reading and the stream stops at the chunk that crosses it (row 1033). Reads only application/zip or application/octet-stream: any other "
         "Content-Type, or none, answers 415 before the body is read (R315 option 1, taken 2026-11-08; pinned by "
         "test_the_trail_bundle_verify_refuses_the_simple_request_types)",
     ),

@@ -47,14 +47,38 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import lzma
+import struct
 import zipfile
 from collections.abc import Iterable
 from datetime import UTC, datetime
 from typing import Any
+from zlib import error as ZlibError
 
 SCHEMA = "oo-claim-trail-1"
 MANIFEST = "manifest.json"
 SIGNATURE = "SIGNATURE.json"
+
+#: Row 1033: what the verifier inflates, bounded before and while it reads. A ZIP of a few
+#: hundred KiB can claim gigabytes once inflated, so the sizes the archive DECLARES are checked
+#: before any member is read, and each read stops at its bound whatever the archive declared.
+#: An honest bundle is far below all three: MAX_TRAIL (200) articles, each one JSON file.
+#: Each article (or other) file, inflated.
+MAX_MEMBER_INFLATED = 64 * 1024 * 1024
+#: manifest.json and SIGNATURE.json, which are parsed whole.
+MAX_JSON_INFLATED = 16 * 1024 * 1024
+#: Every file of the bundle together, inflated.
+MAX_TOTAL_INFLATED = 512 * 1024 * 1024
+_READ_CHUNK = 1024 * 1024
+#: Files in one bundle (an honest one holds at most MAX_TRAIL + a few), and the bytes of the archive's directory. Read
+#: from the archive's last record BEFORE the ZIP reader builds one entry per listed file: a file of a few MB can list
+#: millions of empty entries and fill memory before any size above is looked at.
+MAX_ENTRIES = 1000
+MAX_DIRECTORY_BYTES = MAX_ENTRIES * 512
+#: What a damaged or unusual member can raise while it is inflated: the ZIP reader's own errors, a bad CRC, a broken
+#: deflate or LZMA stream, an encrypted member, an unsupported method.
+_READ_ERRORS = (zipfile.BadZipFile, OSError, EOFError, NotImplementedError, RuntimeError, ValueError, ZlibError,
+                lzma.LZMAError)
 
 DISCLOSURE = (
     "PLAINTEXT. Your corpus is encrypted at rest; this bundle is not. It carries the claim "
@@ -437,6 +461,61 @@ def build_trail_bundle(session, ws: dict, *, full_text: bool = True, signer=None
     }
 
 
+def _directory_too_large(data: bytes) -> bool:
+    """Row 1033: does the archive's end record list more files, or a larger directory, than any trail bundle has?
+
+    Read before the ZIP reader builds one entry per listed file. Every end record the reader could take is looked at
+    (the one in the last 22 bytes, which it tries first, and the last signature before a comment), and an archive in
+    ZIP64 form is refused outright: no trail bundle needs it (it comes in past 65535 files or 4 GiB), and its records
+    can be placed so that the small counts above disagree with the ones the reader uses. An archive with no end record
+    is left to the ZIP reader, which refuses it."""
+    sig = b"PK\x05\x06"
+    found: set[int] = set()
+    if len(data) >= 22 and data[-22:-18] == sig:
+        found.add(len(data) - 22)
+    lo = max(0, len(data) - 22 - 65535)
+    at = data.rfind(sig, lo)
+    while at >= 0 and len(data) - at < 22:  # a signature inside the record's own fields: look before it
+        at = data.rfind(sig, lo, at)
+    if at >= 0:
+        found.add(at)
+    for pos in found:
+        if pos >= 20 and data[pos - 20:pos - 16] == b"PK\x06\x07":
+            return True
+        _sig, _disk, _cd_disk, _n_here, n_total, cd_size, _cd_off, _cl = struct.unpack("<IHHHHIIH", data[pos:pos + 22])
+        if n_total > MAX_ENTRIES or cd_size > MAX_DIRECTORY_BYTES:
+            return True
+    return False
+
+
+class _TooLarge(Exception):
+    """A member read past its bound, or past what is left of the bundle's total."""
+
+
+def _read_bounded(zf: zipfile.ZipFile, name: str, cap: int, budget: list[int], digest) -> bytes:
+    """Read one member, stopping at ``cap`` bytes or at what is left of the shared ``budget``,
+    whatever size the archive declared. With ``digest`` the bytes are hashed as they come and
+    not kept (an article file is never held whole); without it they are returned."""
+    kept: list[bytes] = []
+    got = 0
+    with zf.open(name) as fh:
+        while True:
+            chunk = fh.read(_READ_CHUNK)
+            if not chunk:
+                break
+            got += len(chunk)
+            budget[0] -= len(chunk)
+            if got > cap:
+                raise _TooLarge
+            if budget[0] < 0:
+                raise _TooLarge
+            if digest is None:
+                kept.append(chunk)
+            else:
+                digest.update(chunk)
+    return b"".join(kept)
+
+
 def verify_trail_bundle(data: bytes, *, pinned: dict | None = None) -> dict:
     """Check a trail bundle offline.
 
@@ -464,37 +543,90 @@ def verify_trail_bundle(data: bytes, *, pinned: dict | None = None) -> dict:
             "members": members,
         }
 
+    if _directory_too_large(data):
+        problems.append({"code": "too_many_files"})
+        return out()
     try:
         zf = zipfile.ZipFile(io.BytesIO(data))
-    except zipfile.BadZipFile:
+    except _READ_ERRORS:
         problems.append({"code": "not_zip"})
         return out()
     with zf:
-        names = set(zf.namelist())
+        # Row 1033: refuse before reading anything a member the archive holds twice (a
+        # reader would see only one of the two) and any size past the bounds above.
+        infos = zf.infolist()
+        if len(infos) > MAX_ENTRIES:  # the end record understated the directory: still refused
+            problems.append({"code": "too_many_files"})
+            return out()
+        seen: set[str] = set()
+        total = 0
+        for info in infos:
+            if info.filename in seen:
+                problems.append({"code": "duplicate_entry", "member": info.filename})
+                return out()
+            seen.add(info.filename)
+            cap = MAX_JSON_INFLATED if info.filename in (MANIFEST, SIGNATURE) else MAX_MEMBER_INFLATED
+            if info.file_size > cap:
+                problems.append({"code": "too_large", "member": info.filename})
+                return out()
+            total += info.file_size
+        if total > MAX_TOTAL_INFLATED:
+            problems.append({"code": "too_large_total"})
+            return out()
+        names = seen
         if MANIFEST not in names or SIGNATURE not in names:
             problems.append({"code": "no_manifest"})
             return out()
+        budget = [MAX_TOTAL_INFLATED]
+        reading = MANIFEST
         try:
-            manifest = json.loads(zf.read(MANIFEST))
-            sig_doc = json.loads(zf.read(SIGNATURE))
-        except ValueError:
+            manifest = json.loads(_read_bounded(zf, MANIFEST, MAX_JSON_INFLATED, budget, None))
+            reading = SIGNATURE
+            sig_doc = json.loads(_read_bounded(zf, SIGNATURE, MAX_JSON_INFLATED, budget, None))
+        except _TooLarge:
+            problems.append({"code": "too_large", "member": reading})
+            return out()
+        except _READ_ERRORS:
             problems.append({"code": "unreadable_manifest"})
             return out()
+        listed = manifest.get("members") if isinstance(manifest, dict) else None
+        if not isinstance(manifest, dict) or not isinstance(sig_doc, dict) or not isinstance(listed or [], list) or not all(
+                isinstance(m, dict) and isinstance(m.get("name"), str) for m in listed or []):
+            problems.append({"code": "unreadable_manifest"})
+            return out()
+        listed = listed or []
         if manifest.get("schema") != SCHEMA:
             problems.append({"code": "unknown_schema", "detail": str(manifest.get("schema"))})
-        listed = manifest.get("members") or []
-        listed_names = {m.get("name") for m in listed}
-        for m in sorted(listed, key=lambda m: str(m.get("name"))):
-            name = m.get("name")
+        listed_names: set[str] = set()
+        for m in listed:
+            if m["name"] in listed_names:
+                # Row 1033: a name listed twice is refused, never checked once and counted twice.
+                problems.append({"code": "listed_twice", "member": m["name"]})
+                return out()
+            listed_names.add(m["name"])
+        for m in sorted(listed, key=lambda m: m["name"]):
+            name = m["name"]
             if name not in names:
                 problems.append({"code": "member_missing", "member": name})
-            elif _sha(zf.read(name)) != m.get("sha256"):
+                continue
+            digest = hashlib.sha256()
+            try:
+                _read_bounded(zf, name, MAX_MEMBER_INFLATED, budget, digest)
+            except _TooLarge:
+                problems.append({"code": "too_large", "member": name})
+                return out()
+            except _READ_ERRORS:
+                problems.append({"code": "member_unreadable", "member": name})
+                continue
+            if digest.hexdigest() != m.get("sha256"):
                 problems.append({"code": "member_altered", "member": name})
         for extra in sorted(names - listed_names - {MANIFEST, SIGNATURE}):
             problems.append({"code": "member_extra", "member": extra})
         if _merkle([m.get("sha256") for m in listed]) != manifest.get("merkle_root"):
             problems.append({"code": "merkle_mismatch"})
         identity = sig_doc.get("identity") or {}
+        if not isinstance(identity, dict):
+            identity = {}
         key = dict(identity)
         if pinned:
             key["ed25519_pub"] = pinned.get("ed25519_pub", "")
@@ -503,14 +635,19 @@ def verify_trail_bundle(data: bytes, *, pinned: dict | None = None) -> dict:
             if pinned.get("ml_dsa_pub"):
                 key["ml_dsa_variant"] = pinned.get("ml_dsa_variant")
                 key["ml_dsa_pub"] = pinned["ml_dsa_pub"]
-        ok, reason = verify(
-            sig_doc.get("signature") or {}, _canonical(manifest),
-            pinned=PublicIdentity(
-                ed25519_pub=key.get("ed25519_pub", ""),
-                ml_dsa_variant=key.get("ml_dsa_variant"),
-                ml_dsa_pub=key.get("ml_dsa_pub"),
-            ),
-        )
+        try:
+            ok, reason = verify(
+                sig_doc.get("signature") or {}, _canonical(manifest),
+                pinned=PublicIdentity(
+                    ed25519_pub=key.get("ed25519_pub", ""),
+                    ml_dsa_variant=key.get("ml_dsa_variant"),
+                    ml_dsa_pub=key.get("ml_dsa_pub"),
+                ),
+            )
+        except (AttributeError, TypeError, ValueError, KeyError):
+            # Row 1033: a signature or manifest of the wrong shape (a list where an object belongs, text that cannot be
+            # written as UTF-8) is a refusal, never a crash.
+            ok, reason = False, "the signature file or the manifest is malformed"
         if not ok:
             problems.append({"code": "signature", "detail": reason})
     return out(identity, len(listed), reason)
@@ -524,6 +661,12 @@ _ISSUE_LINES = {
     "member_missing": "member missing: {member}",
     "member_altered": "member altered: {member}",
     "member_extra": "member not in the manifest: {member}",
+    "member_unreadable": "member cannot be read: {member}",
+    "duplicate_entry": "the archive holds two files named {member}",
+    "listed_twice": "the manifest lists {member} twice",
+    "too_large": "a file is too large to be part of a trail bundle: {member}",
+    "too_large_total": "the files together are too large to be a trail bundle",
+    "too_many_files": "the archive lists more files than any trail bundle holds",
     "merkle_mismatch": "the Merkle root does not match the members listed",
     "signature": "signature: {detail}",
 }
