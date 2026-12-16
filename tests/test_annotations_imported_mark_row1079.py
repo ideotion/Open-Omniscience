@@ -77,7 +77,7 @@ def test_withheld_annotations_are_held_until_the_person_chooses(tmp_path):
     assert store.withheld_mine()["count"] == 2
     assert [a["target"] for a in store.load_mine()["annotations"]] == ["a.example"]
     out = store.settle_withheld_mine(apply=True, expected_count=2)
-    assert out == {"added": 2, "same": 0}
+    assert out == {"added": 2, "same": 0, "conflicts": 0}
     got = {a["target"]: a.get("imported") is True for a in store.load_mine()["annotations"]}
     assert got == {"a.example": False, "c.example": True, "d.example": True}
     assert store.withheld_mine()["count"] == 0
@@ -87,7 +87,7 @@ def test_withheld_annotations_are_held_until_the_person_chooses(tmp_path):
 def test_letting_them_go_adds_nothing(tmp_path):
     store.add_annotation("a.example", "ownership", "owned by A")
     store.merge_mine(_incoming("c.example"), signed_here=False)
-    assert store.settle_withheld_mine(apply=False, expected_count=1) == {"added": 0, "same": 0}
+    assert store.settle_withheld_mine(apply=False, expected_count=1) == {"added": 0, "same": 0, "conflicts": 0}
     assert store.withheld_mine()["count"] == 0
     assert [a["target"] for a in store.load_mine()["annotations"]] == ["a.example"]
 
@@ -97,7 +97,7 @@ def test_one_you_already_have_is_not_added_twice(tmp_path):
     store.merge_mine(_incoming("c.example"), signed_here=False)
     store.merge_mine(_incoming("c.example"), signed_here=True)  # your own backup brings the same annotation, unmarked
     out = store.settle_withheld_mine(apply=True, expected_count=1)
-    assert out == {"added": 0, "same": 1}
+    assert out == {"added": 0, "same": 1, "conflicts": 0}
     c = [a for a in store.load_mine()["annotations"] if a["target"] == "c.example"]
     assert len(c) == 1 and c[0].get("imported") is not True, "yours wins"
 
@@ -116,6 +116,42 @@ def test_the_held_file_never_travels_in_a_backup(tmp_path, monkeypatch):
     out.mkdir()
     names = [m.name for m in artifact._collect_members(False, out) if m.role == "annotations"]
     assert names == ["annotations/mine.json"]
+    # the volume backup takes its list from the same helper (security read A of row 1079)
+    assert [p.name for p in artifact.annotation_files(tmp_path / "annotations")] == ["mine.json"]
+    src = (Path(__file__).resolve().parents[1] / "src" / "backup" / "stream_backup.py").read_text(encoding="utf-8")
+    assert "for p in annotation_files(ann):" in src and 'ann.rglob("*.json")' not in src
+
+
+def test_a_held_conflict_is_counted_as_one(tmp_path):
+    store.add_annotation("a.example", "ownership", "owned by A")
+    store.merge_mine(_incoming("c.example", note="theirs"), signed_here=False)
+    store.merge_mine({"annotations": [{"target": "c.example", "kind": "ownership", "value": "owned by c.example", "note": "mine",
+                                       "created_at": T0}]}, signed_here=True)
+    assert store.settle_withheld_mine(apply=True, expected_count=1) == {"added": 0, "same": 0, "conflicts": 1}
+    [c] = [a for a in store.load_mine()["annotations"] if a["target"] == "c.example"]
+    assert c["note"] == "mine" and c.get("imported") is not True
+
+
+def test_the_held_file_is_bounded_and_says_what_it_could_not_hold(tmp_path, monkeypatch):
+    from src.backup.import_reports import _annotations_markdown
+
+    monkeypatch.setattr(store, "HELD_MAX_ANNOTATIONS", 2)
+    store.add_annotation("a.example", "ownership", "owned by A")
+    counts = store.merge_mine(_incoming("c.example", "d.example", "e.example"), signed_here=False)
+    assert counts["withheld"] == 3 and counts["withheld_held"] == 2 and counts["withheld_not_held"] == 1
+    lines: list[str] = []
+    _annotations_markdown(lines, counts)
+    assert "1 of those could not be held" in "\n".join(lines)
+
+
+def test_remove_by_index_is_unaffected_by_the_mark(tmp_path):
+    store.add_annotation("a.example", "ownership", "owned by A")
+    store.merge_mine(_incoming("c.example"), signed_here=True)
+    store.add_annotation("b.example", "ownership", "owned by B")
+    store.merge_mine(_incoming("m.example", imported=True), signed_here=True)
+    store.remove_annotation(1)
+    assert [(a["target"], a.get("imported") is True) for a in store.load_mine()["annotations"]] == [
+        ("a.example", False), ("b.example", False), ("m.example", True)]
 
 
 def test_the_import_report_says_what_was_held_and_what_was_marked():

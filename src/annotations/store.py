@@ -172,7 +172,7 @@ def merge_mine(incoming: dict, *, signed_here: bool = True) -> dict:
             _save_mine(d)
         if held:
             # Inside your set's lock, as every change to the held file is (the same order everywhere: your set, then the held file).
-            counts["withheld_held"] = _hold_withheld(held)
+            counts["withheld_held"], counts["withheld_not_held"] = _hold_withheld(held)
     return counts
 
 
@@ -190,22 +190,37 @@ def _read_withheld(*, locked: bool) -> dict:
     return d
 
 
-def _hold_withheld(new: list[dict]) -> int:
-    """Add ``new`` to the held file, by :func:`annotation_key` (one already held is not held twice), bounded like a merge. The caller holds
-    your set's lock. Returns how many are held now."""
+#: Row 1079: bounds on the held file, which a backup not signed here fills (untrusted input): entries, and the bytes of their text.
+HELD_MAX_ANNOTATIONS = 10_000
+HELD_MAX_BYTES = 8 * 1024 * 1024
+
+
+def _held_bytes(a: dict) -> int:
+    return sum(len(str(a.get(k, "")).encode("utf-8")) for k in _MERGE_MAX_CHARS)
+
+
+def _hold_withheld(new: list[dict]) -> tuple[int, int]:
+    """Add ``new`` to the held file, by :func:`annotation_key` (one already held is not held twice), within :data:`HELD_MAX_ANNOTATIONS`
+    and :data:`HELD_MAX_BYTES`. The caller holds your set's lock. Returns how many are held now and how many of ``new`` were not held
+    because the file was full (the import report says so)."""
     with file_lock(_withheld_path()):
         d = _read_withheld(locked=True)
         have = {annotation_key(a) for a in d["annotations"]}
+        size = sum(_held_bytes(a) for a in d["annotations"])
+        dropped = 0
         for a in new:
-            if len(d["annotations"]) >= MERGE_MAX_ANNOTATIONS:
-                break
             k = annotation_key(a)
-            if k not in have:
-                have.add(k)
-                d["annotations"].append({**a, IMPORTED_MARK: True})
+            if k in have:
+                continue
+            if len(d["annotations"]) >= HELD_MAX_ANNOTATIONS or size + _held_bytes(a) > HELD_MAX_BYTES:
+                dropped += 1
+                continue
+            have.add(k)
+            size += _held_bytes(a)
+            d["annotations"].append({**a, IMPORTED_MARK: True})
         d["held_since"] = d.get("held_since") or datetime.now(UTC).isoformat()
         atomic_replace(_withheld_path(), json.dumps(d, ensure_ascii=False, indent=2), encoding="utf-8")
-        return len(d["annotations"])
+        return len(d["annotations"]), dropped
 
 
 def withheld_mine() -> dict:
@@ -218,8 +233,8 @@ def settle_withheld_mine(*, apply: bool, expected_count: int) -> dict:
     """Row 1079 (R1033): add the held annotations to your set, each marked imported (``apply``), or let them go; the held file is removed
     either way (the backup they came from still holds them). ``expected_count`` is the number the person was shown: when it no longer
     matches (another import held more since), nothing changes and ValueError says so, so a click never adds more than it named.
-    Returns ``added`` and ``same`` (already in your set: yours kept)."""
-    out = {"added": 0, "same": 0}
+    Returns ``added``, ``same`` (already in your set) and ``conflicts`` (in your set with another note: yours kept)."""
+    out = {"added": 0, "same": 0, "conflicts": 0}
     with file_lock(_mine_path()), file_lock(_withheld_path()):
         held = _read_withheld(locked=True)["annotations"]
         if len(held) != expected_count:
@@ -228,17 +243,18 @@ def settle_withheld_mine(*, apply: bool, expected_count: int) -> dict:
             )
         if apply and held:
             d = load_mine(locked=True)
-            seen = {annotation_key(a) for a in d["annotations"]}
+            seen = {annotation_key(a): a for a in d["annotations"]}
             for raw in held:
                 try:
                     a = Annotation.from_dict(raw).to_dict()
                 except (KeyError, TypeError, ValueError):
                     continue
                 a[IMPORTED_MARK] = True
-                if annotation_key(a) in seen:
-                    out["same"] += 1
+                mine = seen.get(annotation_key(a))
+                if mine is not None:
+                    out["same" if (mine.get("note") or "") == (a.get("note") or "") else "conflicts"] += 1
                     continue
-                seen.add(annotation_key(a))
+                seen[annotation_key(a)] = a
                 d["annotations"].append(a)
                 out["added"] += 1
             if out["added"]:

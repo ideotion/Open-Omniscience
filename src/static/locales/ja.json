@@ -7949,6 +7949,7 @@
   "manual keyword triage run": "キーワード選別の手動実行",
   "manual perception extract run": "知覚抽出の手動実行",
   "manual source tags run": "ソースタグの手動実行",
+  "marked imported": "インポート済みの印",
   "match all tags": "すべてのタグに一致",
   "matched:": "一致:",
   "matches in total": "件（合計）",

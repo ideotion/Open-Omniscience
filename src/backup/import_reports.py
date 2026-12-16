@@ -843,6 +843,11 @@ def _annotations_markdown(lines: list[str], mine: dict[str, Any]) -> None:
             "go out signed as your own. They are held until you choose: Source integrity, Shared annotations, asks whether to add them, "
             "marked imported (never signed as yours), or let them go."
         )
+    if mine.get("withheld_not_held"):
+        lines.append(
+            f"- {_fmt_count(mine['withheld_not_held'])} of those could not be held: the held annotations reached their limit. "
+            "The backup still holds them."
+        )
     if mine.get("refused"):
         lines.append(f"- {_fmt_count(mine['refused'])} in the backup were left out: not annotations, no date, or too large.")
     lines.append("")

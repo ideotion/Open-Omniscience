@@ -2692,7 +2692,7 @@
         if (!d.annotations || !d.annotations.length) { box.innerHTML = '<div class="muted">' + esc(_annoT("No annotations yet.")) + '</div>'; if (note) box.prepend(note); _annoHeldQuestion(box); return; }
         // Row 1079 (R1033): one that came from a backup this installation did not sign carries the imported mark, shown beside it.
         const mark = '<span class="chip" title="' + esc(_annoT("From a backup this installation did not sign. Your exports never sign it as yours.")) + '">'
-          + esc(_annoT("imported")) + '</span> ';
+          + esc(_annoT("marked imported")) + '</span> ';
         box.innerHTML = d.annotations.map((a, i) =>
           `<div class="draft-item"><div class="di-body">${a.imported === true ? mark : ""}<b>${esc(a.target)}</b> · <span class="chip">${esc(a.kind)}</span> ${esc(a.value)}
             ${a.note ? '<div class="hint">'+esc(a.note)+'</div>' : ''}</div>
@@ -2730,6 +2730,7 @@
       yes.addEventListener("click", () => answerHeldAnnotations(n, true));
       el.append(body, no, yes);
       box.prepend(el);
+      if (box.offsetParent) no.focus({preventScroll: true});  // the default answer is No (only on a panel that is showing)
     }
     async function answerHeldAnnotations(count, apply) {
       try {
@@ -2858,7 +2859,7 @@
         box.innerHTML = `<p class="hint">${ooSaidHtml(d, "caveat")}</p>` +
           (d.dissent_kinds.length ? `<p class="hint"><b>Dissent on:</b> ${d.dissent_kinds.map(esc).join(", ")}</p>` : "") +
           d.claims.map(c => `<div class="draft-item"><div class="di-body"><span class="chip">${esc(c.kind)}</span> <b>${esc(c.value)}</b>
-            <div class="hint">asserted by: ${c.asserted_by.map(a=>esc(a.author) + (a.imported === true ? " (" + esc(_annoT("imported")) + ")" : "")).join(", ")}</div></div></div>`).join("");
+            <div class="hint">asserted by: ${c.asserted_by.map(a=>esc(a.author) + (a.imported === true ? " (" + esc(_annoT("marked imported")) + ")" : "")).join(", ")}</div></div></div>`).join("");
       } catch (e) { box.innerHTML = '<div class="muted">' + esc(e.message) + '</div>'; }
     }
 
