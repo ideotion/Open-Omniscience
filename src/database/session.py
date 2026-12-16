@@ -745,8 +745,8 @@ def init_db() -> None:
     if _stamp.get("data_steps"):
         # Row 1029: a store stamped below the data floor got the migrations no self-heal redoes (revision ids only).
         _LOG.info(
-            "alembic: ran the data migrations this store had skipped (%s); stamp moved from %s to the data floor.",
-            ", ".join(_stamp["data_steps"]) or "none above its stamp",
+            "alembic: ran the data migrations this store had skipped %s; stamp moved from %s to the data floor.",
+            _stamp["data_steps"],
             _stamp.get("from"),
         )
     if _stamp.get("action") == "advanced":

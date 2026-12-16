@@ -1,6 +1,6 @@
 {
   "version": 3,
-  "digest": "68534f2a638aedb38a270f40feda8174dc0f9f1a6287bdbf8b43465237353215",
+  "digest": "094cb57c44dca060191f26a6c214935a299e7fdfa91ee13939c5f880a9f243a5",
   "log": [
     {
       "version": 1,
@@ -217,6 +217,12 @@
       "digest": "68534f2a638aedb38a270f40feda8174dc0f9f1a6287bdbf8b43465237353215",
       "kind": "same",
       "note": "Row 584: src/analytics/equivalence.py keeps each ring file's parsed rings keyed on its size and mtime_ns, so shipped_rings and load_rings share one parse; the rings returned are the same frozen Ring values a fresh parse gives (tests/test_ring_parse_once_row584.py compares them), so no row index_article writes can change"
+    },
+    {
+      "version": 3,
+      "digest": "094cb57c44dca060191f26a6c214935a299e7fdfa91ee13939c5f880a9f243a5",
+      "kind": "same",
+      "note": "Row 1032 (PR #2686): the full re-index's page driver (reindex_all_batch, _reindex_articles_impl) gains a caller-kept worker pool, a window-boundary stop with an honest watermark and per-call pool counters; scheduling and commit grouping only, every article's rows are what index_article wrote before (output digest unchanged)."
     }
   ]
 }

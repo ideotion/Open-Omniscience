@@ -36,7 +36,8 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
-from src.monitoring.engine_text import engine_text, is_pool_timeout
+from src.monitoring.engine_text import engine_text
+from src.monitoring.engine_text import is_pool_timeout
 
 # Articles per reindex_all_batch page. The cursor is persisted after each page, so a crash loses at most this many articles
 # of *progress* (never data — the re-index is idempotent). A pause, a cancel or an exclusive hold ends a page at its next
@@ -421,6 +422,10 @@ class ReindexJobManager:
                             should_stop=self._page_should_stop,
                         )
                     after = int(r["last_id"])
+                    if drain_pool._closed:
+                        # A page stopped with a window computing ahead closes the pool for good, so that window cannot start
+                        # another; the run's next page gets a fresh one rather than running serial (row 1032).
+                        drain_pool = DrainPool()
                     with self._lock:
                         self._tally["reindexed"] = self._tally.get("reindexed", 0) + int(r["reindexed"])
                         self._tally["failed"] = self._tally.get("failed", 0) + int(r["failed"])

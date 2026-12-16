@@ -2161,10 +2161,9 @@ def _reindex_articles_impl(
     # Recycled after a measured number of articles to bound worker memory; see DrainPool. Closed in the finally below.
     _own_pool = drain_pool is None
     _drain_pool = DrainPool() if _own_pool else drain_pool
-    if not _own_pool:
-        _drain_pool.reopen()  # a previous call of the run that stopped mid-look-ahead held it (row 1032)
     # A kept pool's counters run across calls: this call reports its own share of them.
-    _pool_base = {k: int(getattr(_drain_pool, k, 0) or 0) for k in ("started", "recycled", "broken", "shrunk")}
+    _pool_base = {"started": _drain_pool.started, "recycled": _drain_pool.recycled, "broken": _drain_pool.broken,
+                  "shrunk": _drain_pool.shrunk}
     #: Windows this call walked to their end, in order (row 1032): a paging caller that stops it at a window boundary resumes
     #: from the last id of the last walked window, which is an honest watermark because the windows are consecutive slices.
     _walked = 0
@@ -2258,13 +2257,10 @@ def _reindex_articles_impl(
             _ahead_pool.shutdown(wait=_pending_fut is None, cancel_futures=True)
         # A window still ahead (a stop, or an exception in the apply) is running in the kept pool: its workers are killed
         # rather than waited for, which also ends that window's helper thread at once instead of at the pool timeout.
-        # A caller's pool stays open for its next call; a window still computing ahead in it has its workers killed, and the
-        # next call starts a fresh pool in it (row 1032: closing it for good made every later page of the run serial). The
-        # caller closes it when its run ends.
-        if _own_pool:
+        # A caller's pool stays open for its next call unless a window is still computing ahead in it: then it is closed for
+        # good (a look-ahead on its way to ``acquire`` is refused), and the caller replaces it (row 1032, the re-index job).
+        if _own_pool or _pending_fut is not None:
             _drain_pool.close(abandon=_pending_fut is not None)
-        elif _pending_fut is not None:
-            _drain_pool.release(abandon=True)
         _pre_stats["pools_started"] = _drain_pool.started - _pool_base["started"]
         _pre_stats["pools_recycled"] = _drain_pool.recycled - _pool_base["recycled"]
         _pre_stats["pools_broken"] = _drain_pool.broken - _pool_base["broken"]

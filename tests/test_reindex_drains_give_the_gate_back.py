@@ -441,29 +441,25 @@ def test_the_job_hands_every_page_its_window_stop(world, monkeypatch):
     assert handed and all(callable(f) and getattr(f, "__name__", "") == "_page_should_stop" for f in handed)
 
 
-def test_a_stopped_call_with_a_window_in_flight_leaves_the_callers_pool_usable():
-    """Row 1032 (Opus read, finding 5): a window still computing ahead when a call stops has its workers killed, but a
-    pool the caller keeps for its run is released, not closed for good, so the next page starts a fresh pool."""
-    from src.analytics import reindex_parallel
+def test_a_page_that_closed_its_pool_gets_a_fresh_one_on_the_next_page(world, monkeypatch):
+    """Row 1032 (Opus read, findings 2 and 5): a page stopped with a window computing ahead closes the caller's pool for good,
+    so that window cannot start another; the job then hands the next page a FRESH pool rather than a closed one, which would
+    run every later page serial."""
+    maker, tmp = world
+    monkeypatch.setattr(job_mod, "_BATCH", 3)
+    handed: list = []
+    real = store_mod.reindex_all_batch
 
-    src = inspect.getsource(store_mod._reindex_articles_impl)
-    assert "_drain_pool.release(abandon=True)" in src and "if _own_pool:\n            _drain_pool.close(" in src
-    p2 = reindex_parallel.DrainPool()
-    p2.release(abandon=True)
-    assert not p2._closed  # release never makes acquire refuse
-    p2.close()
+    def _page(session, **kw):
+        pool = kw.get("drain_pool")
+        handed.append(pool)
+        out = real(session, **kw)
+        if len(handed) == 1:
+            pool.close(abandon=True)  # what a stop with a look-ahead in flight does
+        return out
 
-
-def test_an_abandoned_look_ahead_cannot_start_a_pool_until_the_next_call():
-    """Opus read 2 of #2686: after ``release(abandon=True)`` a look-ahead still on its way to ``acquire`` is refused (no pool
-    nobody waits for); the owner's next call reopens it."""
-    from src.analytics import reindex_parallel
-
-    pool = reindex_parallel.DrainPool()
-    pool.release(abandon=True)
-    with pytest.raises(reindex_parallel.PoolUnavailable):
-        pool.acquire(n_workers=1, extractor_name="baseline", gazetteer=None)
-    pool.reopen()
-    assert not pool._held and not pool._closed
-    pool.close()
-    assert "_drain_pool.reopen()" in inspect.getsource(store_mod._reindex_articles_impl)
+    monkeypatch.setattr(store_mod, "reindex_all_batch", _page)
+    assert _run_job(maker, tmp)["state"] == "done"
+    assert len(handed) == 3 and handed[1] is not handed[0] and handed[2] is handed[1]
+    assert all(p._closed for p in handed), "the replacement is closed when the run ends"
+    assert "if _own_pool or _pending_fut is not None:" in inspect.getsource(store_mod._reindex_articles_impl)

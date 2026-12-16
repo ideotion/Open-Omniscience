@@ -3217,7 +3217,8 @@
         : ((s, v) => s.replace(/\{(\w+)\}/g, (m, k) => (v && v[k] != null ? String(v[k]) : m)));
       // Row 1030: a query of exclusions alone is refused by the server (it names nothing to look for); said in the
       // reader's language, as a refusal of the query rather than a failure of the search.
-      if (_isExclusionsOnly(e)) return t("Query not searchable as typed: it is made only of exclusions (NOT …), so it names nothing to look for. Add a word to find, or a filter such as source:.");
+      // Inline, not _isExclusionsOnly(e): node harnesses lift this function alone (tests/test_search_lockout_state.py).
+      if (e && e.status === 400 && e.detail && typeof e.detail === "object" && e.detail.code === "exclusions_only") return t("Query not searchable as typed: it is made only of exclusions (NOT …), so it names nothing to look for. Add a word to find, or a filter such as source:.");
       if (_isRateLimited(e)) {
         const secs = _searchRetryAfterSeconds(e);
         if (secs != null && secs > 0) {

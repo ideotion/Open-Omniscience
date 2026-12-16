@@ -65,7 +65,39 @@ def test_counts_only_then_dismissed_once_and_the_record_kept():
     assert kv_store.kv_get_json(FLOOR_CLEARED_KEY)["items"] == _RECORD["items"]  # dismissing deletes nothing
 
 
-def test_the_list_reads_back_through_the_sources_import():
+class _FakeQuery:
+    def __init__(self, rows):
+        self._rows = rows
+
+    def filter(self, *_a):
+        return self
+
+    def __iter__(self):
+        return iter(self._rows)
+
+
+class _FakeSession:
+    def __init__(self, rows):
+        self._rows = rows
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_a):
+        return False
+
+    def query(self, *_a):
+        return _FakeQuery(self._rows)
+
+
+def _store_rows(monkeypatch, rows):
+    import src.database.session as session_mod
+
+    monkeypatch.setattr(session_mod, "SessionLocal", lambda: _FakeSession(rows))
+
+
+def test_the_list_reads_back_through_the_sources_import(monkeypatch):
+    _store_rows(monkeypatch, [])  # no source of the record is still here: the recorded names are used
     kv_store.kv_set_json(FLOOR_CLEARED_KEY, _RECORD)
     import asyncio
 
@@ -158,3 +190,23 @@ def test_a_restored_old_backup_carries_its_cleared_values_for_the_sources_it_add
     ]
     assert all(set(i) == {"source_id", "domain", "name", "rss_url", "field", "old", "new", "step", "from_backup"} for i in rec["items"])
     assert [i["old"] for i in rec["items"] if i["field"] == "reliability_score"] == [5]  # the first line per (source, field)
+
+
+def test_the_list_names_each_source_as_the_store_has_it_now(monkeypatch):
+    """A rename since the clear is not undone by a re-import, and a domain written in the record (a crafted backup's) never
+    reaches the CSV for a source still here (second security read of #2686)."""
+    import asyncio
+
+    _store_rows(monkeypatch, [(1, "old.example.com", "Renamed", "https://old.example.com/rss"), (2, "real.example", "Real", None)])
+    kv_store.kv_set_json(FLOOR_CLEARED_KEY, _RECORD)
+    resp = system.floor_cleared_csv()
+
+    async def _read():
+        return "".join([c if isinstance(c, str) else c.decode() async for c in resp.body_iterator])
+
+    rows = list(csv.DictReader(io.StringIO(asyncio.run(_read()))))
+    assert [(r["domain"], r["name"], r["rss_url"]) for r in rows] == [
+        ("old.example.com", "Renamed", "https://old.example.com/rss"),
+        ("old.example.com", "Renamed", "https://old.example.com/rss"),
+        ("real.example", "Real", ""),
+    ]

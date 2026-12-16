@@ -386,6 +386,7 @@ def test_old_rev_is_a_known_ancestor():
 def test_the_skipped_steps_are_every_step_below_the_floor_no_heal_redoes():
     """Row 1029: every migration below the floor that runs SQL of its own (an UPDATE, a DROP) rather than only creating
     tables, columns and indexes is in :data:`_FLOOR_SKIPPED_STEPS`; those are what no boot self-heal redoes."""
+    import ast
     import re
     from pathlib import Path
 
@@ -393,10 +394,12 @@ def test_the_skipped_steps_are_every_step_below_the_floor_no_heal_redoes():
 
     script = ScriptDirectory.from_config(_alembic_config())
     below = [r for r in script.iterate_revisions(_SAFE_ADVANCE_FLOOR, "base") if r.revision != _SAFE_ADVANCE_FLOOR]
-    own_sql = {
-        r.revision for r in below
-        if re.search(r"\.execute\(", Path(r.path).read_text(encoding="utf-8").split("def downgrade", 1)[0])
-    }
+    def _without_downgrade(path: str) -> str:
+        tree = ast.parse(Path(path).read_text(encoding="utf-8"))
+        tree.body = [n for n in tree.body if not (isinstance(n, ast.FunctionDef) and n.name == "downgrade")]
+        return ast.unparse(tree)
+
+    own_sql = {r.revision for r in below if re.search(r"\.execute\(", _without_downgrade(r.path))}
     assert own_sql == set(_FLOOR_SKIPPED_STEPS)
 
 
