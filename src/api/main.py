@@ -3001,6 +3001,11 @@ def _coverage_complete(coverage: dict) -> bool:
     return int(coverage.get("searched", 0)) >= int(coverage.get("total", 0))
 
 
+def _across_parts(coverage: dict | None) -> bool:
+    """R1044 (row 1083): the ranked matches were merged from the shared file and at least one segment file."""
+    return bool(coverage) and int((coverage or {}).get("searched") or 0) >= 1
+
+
 def _segments_unread(coverage: dict) -> int:
     """Row 557: the segment files a search could not read: not searched, less those this kind of search does not reach yet
     (``not_covered``, which the page names with its own reason). 0 when there are none."""
@@ -3231,7 +3236,7 @@ def search_articles(  # plain def -> Starlette threadpool (S2.5): the synchronou
         "keyword_for_count": kw_term,
         "ordering": result_ordering(
             query if has_ranked_part(query) else None, sort_by, sort_dir, keyword_resolved=kw_id is not None,
-            capped_at=capped.get("cap"),
+            capped_at=capped.get("cap"), across_parts=_across_parts(seg_coverage),
         ),
     }
     if capped:
@@ -3536,6 +3541,7 @@ def export_articles(  # plain def -> threadpool (S2.5): export uses limit=None, 
     }
     ordering_label = str(ordering["by"]) + (f" {ordering['direction']}" if ordering["direction"] else "")
     export_capped: dict = {}  # R864: filled when more articles match than the search ranks
+    export_cov: dict = {}  # R1044: filled when segment files were searched
 
     if ids:
         # An explicit id set bypasses the filter query entirely, exactly as
@@ -3579,13 +3585,20 @@ def export_articles(  # plain def -> threadpool (S2.5): export uses limit=None, 
             expand=expander,
             adv=adv,
             capped=export_capped,
+            coverage=export_cov,
         )
+        if _across_parts(export_cov):
+            ordering = result_ordering(
+                query if has_ranked_part(query) else None, sort_by, sort_dir,
+                keyword_resolved=kw_id is not None, across_parts=True,
+            )
         if export_capped:
             # R864 (3): the file says what the list says -- the rows are the most relevant matches only,
             # and a sort other than relevance ordered those only.
             ordering = result_ordering(
                 query if has_ranked_part(query) else None, sort_by, sort_dir,
                 keyword_resolved=kw_id is not None, capped_at=export_capped["cap"],
+                across_parts=_across_parts(export_cov),
             )
     cap_note = (
         f"More articles match than the {export_capped['cap']} most relevant listed here."
@@ -3649,6 +3662,8 @@ def export_articles(  # plain def -> threadpool (S2.5): export uses limit=None, 
                 "X-OO-Ordering": ordering_label,
                 # R864 (3): only when the matches passed the cap; absent otherwise, so the header set is as before.
                 **({"X-OO-Candidate-Cap": str(export_capped["cap"]), "X-OO-Ordering-Note": cap_note} if cap_note else {}),
+                # R1044 (row 1083): only when a relevance order was merged across corpus files; absent otherwise.
+                **({"X-OO-Ordering-Parts": str(ordering["parts_statement"])} if ordering.get("parts_statement") else {}),
             },
         )
 

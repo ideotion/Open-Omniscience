@@ -57,7 +57,7 @@
   "Newest": "Newest",
   "Mixed": "Mixed",
   "This list": "This list",
-  "{n} articles are held back until their source has been checked.": "{n} articles are held back until their source has been checked.",
+  "{n} articles are held back until their source has been checked.": "[one]{n} article is held back until its source has been checked.[other]{n} articles are held back until their source has been checked.",
   "No articles yet. Go online on Today to start collecting.": "No articles yet. Go online on Today to start collecting.",
   "Show more": "Show more",
   "Most coverage from": "Most coverage from",
@@ -69,8 +69,8 @@
   "Articles read": "Articles read",
   "Computed": "Computed",
   "No article matches. Try fewer or different words.": "No article matches. Try fewer or different words.",
-  "At least {n} articles": "At least {n} articles",
-  "{n} articles": "{n} articles",
+  "At least {n} articles": "[one]At least {n} article[other]At least {n} articles",
+  "{n} articles": "[one]{n} article[other]{n} articles",
   "showing the first {n}": "showing the first {n}",
   "Open the full analysis": "Open the full analysis",
   "Search your articles": "Search your articles",
@@ -134,9 +134,9 @@
   "Where your articles come from. Choose a country to read its articles.": "Where your articles come from. Choose a country to read its articles.",
   "World": "World",
   "and {n} more": "and {n} more",
-  "{n} more countries have sources but no articles yet.": "{n} more countries have sources but no articles yet.",
-  "{n} values": "{n} values",
-  "{n} values stored": "{n} values stored",
+  "{n} more countries have sources but no articles yet.": "[one]{n} more country has sources but no articles yet.[other]{n} more countries have sources but no articles yet.",
+  "{n} values": "[one]{n} value[other]{n} values",
+  "{n} values stored": "[one]{n} value stored[other]{n} values stored",
   "{name} is already in your sources.": "{name} is already in your sources.",
   "The latest stored price of each series.": "The latest stored price of each series.",
   "Prices are imported in the full view, with your consent; nothing is fetched here. Each card shows the newest stored value and its date.": "Prices are imported in the full view, with your consent; nothing is fetched here. Each card shows the newest stored value and its date.",
@@ -181,6 +181,7 @@
   "These figures were not read yet.": "These figures were not read yet.",
   "Read them now (this slows the import's analysis while it runs)": "Read them now (this slows the import's analysis while it runs)",
   "{n} of {m} corpus files could not be searched.": "{n} of {m} corpus files could not be searched.",
-  "This kind of search does not cover the other parts of your corpus yet.": "This kind of search does not cover the other parts of your corpus yet."
+  "This kind of search does not cover the other parts of your corpus yet.": "This kind of search does not cover the other parts of your corpus yet.",
+  "Ranked separately in each part of your library, so the order can differ from a single-file search; the set of results is the same.": "Ranked separately in each part of your library, so the order can differ from a single-file search; the set of results is the same."
  }
 }

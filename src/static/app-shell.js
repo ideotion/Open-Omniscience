@@ -1097,6 +1097,19 @@
     }
 
     // -- Home dashboard ----------------------------------------------------- //
+    // Row 1070: a time of day in the APP language. toLocaleTimeString with no locale reads the
+    // browser's locale, which the language switcher never changes.
+    function fmtClock(ts) {
+      const d = ts instanceof Date ? ts : new Date(ts);
+      if (isNaN(d)) return "";
+      const loc = (window.OOI18N && OOI18N.current && OOI18N.current()) || undefined;
+      try { return d.toLocaleTimeString(loc); }
+      catch (e) {
+        // A tag Intl refuses: the local time in digits, never the browser's own words (as fmtDateTime does).
+        const p = (x) => String(x).padStart(2, "0");
+        return p(d.getHours()) + ":" + p(d.getMinutes()) + ":" + p(d.getSeconds());
+      }
+    }
     // Locale-aware date/time in the APP language (not the browser locale), full
     // month name. Shared formatter (parallels the smart units formatter); the
     // i18n DOM walker cannot reach JS-built date strings, so format them here.

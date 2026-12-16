@@ -251,8 +251,9 @@ def test_world_and_numbers_read_local_aggregates_only():
     code = _strip_js_comments(_read(_SIMPLE / "simple.js"))
     world = function_body(code, "World")
     assert '"/api/insights/map-coverage"' in world and "countries: [c.country]" in world
-    # Q302: the code is what shows; the country's name rides in the hover and for screen readers.
-    assert "title=${c.name" in world and '<b class="s-code">${c.country}</b>' in world
+    # Q302: the code is what shows; the country's name, in the page language (row 1045), rides in the hover and for
+    # screen readers.
+    assert "title=${cname}" in world and "countryName(c.country, c.name)" in world and '<b class="s-code">${c.country}</b>' in world
     # A country scope reaches both the list and the summary.
     assert 'p.set("countries"' in code and 'g.set("countries"' in code
     nums = function_body(code, "Markets") + function_body(code, "Climate")
