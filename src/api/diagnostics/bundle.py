@@ -124,6 +124,15 @@ from .system import (
 )
 
 
+def _library_split() -> bool:
+    """R1046 (row 1090): is the library stored in several parts? Never raises (a diagnostics bundle reports, it never fails)."""
+    try:
+        from src.analytics.split_gate import library_is_split
+
+        return library_is_split()
+    except Exception:  # noqa: BLE001 - unknown: said as split, so a count is never claimed whole on a guess
+        return True
+
 def _debug_bundle_member_budget_s() -> float:
     """Per-member wall-clock budget for the debug bundle (OO_DEBUG_BUNDLE_MEMBER_BUDGET_S,
     default 20s). A member exceeding it is recorded ``{skipped: budget}`` and abandoned, so
@@ -490,6 +499,9 @@ def debug_bundle(
                 for r in rows
             ],
             "method": "sources with no stored article (quarantined ones count as stored), grouped; at most 200 groups",
+            # R1046 (row 1090): this count reads the main part of the library only; with several parts a source whose
+            # articles all sit in another part is counted here, so the section says which parts it read.
+            "covers": "main part only (the library is stored in several parts)" if _library_split() else "whole library",
         }
 
     def _standing() -> dict:

@@ -133,6 +133,9 @@ def update_settings(body: SettingsUpdate) -> dict:
 @router.post("/backup/encrypted")
 def encrypted_backup(body: PassphraseBody) -> StreamingResponse:
     """Download a passphrase-encrypted snapshot of the corpus (AES-256-GCM + scrypt)."""
+    from src.analytics.split_gate import refuse_when_split
+
+    refuse_when_split(backup=True)  # R1046 (row 1090): covers every part of the library or is not made
     from src.backup.sqlite_backup import BackupError
     from src.safety import make_encrypted_backup
     from src.safety.crypto import EncryptionError

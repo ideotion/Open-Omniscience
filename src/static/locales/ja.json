@@ -9391,5 +9391,7 @@
   "＋ zoom": "＋ 拡大",
   "－ zoom": "－ 縮小",
   "📍 places": "📍 場所",
-  "🛒 Draft (": "🛒 草稿 ("
+  "🛒 Draft (": "🛒 草稿 (",
+  "Your library is now stored in several parts, and this export can read only the main part so far. It is not made, so that it never leaves articles out without saying so.": "ライブラリは現在いくつかの部分に分けて保存されていますが、このエクスポートは今のところメイン部分しか読めません。記事を黙って抜かすことがないよう、作成されません。",
+  "Your library is now stored in several parts, and this backup can copy only the main part. It is not made: use the backup to a folder, which carries every part.": "ライブラリは現在いくつかの部分に分けて保存されていますが、このバックアップはメイン部分しかコピーできません。作成されません。すべての部分を含むフォルダーへのバックアップを使ってください。"
 }

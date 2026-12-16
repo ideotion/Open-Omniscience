@@ -108,6 +108,9 @@ def generate(
     which is what makes re-rendering or toggling a producer unable to change a
     number.
     """
+    from src.analytics.split_gate import refuse_when_split
+
+    refuse_when_split()  # R1046 (row 1090): covers every part of the library or is not made
     from src.bulletin.edition import build_edition
     from src.bulletin.period import resolve_period
     from src.bulletin.store import persist_edition
@@ -592,6 +595,9 @@ def annexes(
     a directory on this machine so the counts can be recomputed, and is measured in
     gigabytes. This is the citation set of one document, small enough to download.
     """
+    from src.analytics.split_gate import refuse_when_split
+
+    refuse_when_split()  # R1046 (row 1090): covers every part of the library or is not made
     from fastapi.responses import Response
 
     from src.bulletin.annexes import build_annexes
@@ -705,6 +711,9 @@ def evidence_plan_route(
     large, and because it is PLAINTEXT leaving an encrypted store — a decision the
     operator makes with the real numbers in front of them, not after the fact.
     """
+    from src.analytics.split_gate import refuse_when_split
+
+    refuse_when_split()  # R1046 (row 1090): covers every part of the library or is not made
     from src.bulletin.evidence import evidence_plan
     from src.bulletin.period import resolve_period
 
@@ -730,6 +739,9 @@ def evidence_build_route(
     of a period of the corpus, which is not something to push through a tab. Same
     shape as the large-data folder backup, for the same reason.
     """
+    from src.analytics.split_gate import refuse_when_split
+
+    refuse_when_split()  # R1046 (row 1090): covers every part of the library or is not made
     from src.bulletin.period import resolve_period
 
     _require_gate()

@@ -9391,5 +9391,7 @@
   "＋ zoom": "＋ zoom",
   "－ zoom": "－ zoom",
   "📍 places": "📍 locais",
-  "🛒 Draft (": "🛒 Rascunho ("
+  "🛒 Draft (": "🛒 Rascunho (",
+  "Your library is now stored in several parts, and this export can read only the main part so far. It is not made, so that it never leaves articles out without saying so.": "A sua biblioteca está agora guardada em várias partes, e esta exportação só consegue ler, por enquanto, a parte principal. Não é criada, para nunca deixar artigos de fora sem o dizer.",
+  "Your library is now stored in several parts, and this backup can copy only the main part. It is not made: use the backup to a folder, which carries every part.": "A sua biblioteca está agora guardada em várias partes, e esta cópia de segurança só consegue copiar a parte principal. Não é criada: use a cópia de segurança para uma pasta, que leva todas as partes."
 }

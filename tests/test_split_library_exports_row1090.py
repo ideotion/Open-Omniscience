@@ -1,0 +1,109 @@
+"""R1046 (docket row 1090): a signed or exported file built from the library covers every part of it or is refused.
+
+With the library split into the main file and segment files, each surface below still reads the main file only, so it is
+refused with the reason (409, ``reason: library_split``, a translated sentence) instead of leaving articles out in silence.
+With one file (every library today) nothing changes: the gate is not reached past ``library_is_split() is False``.
+The surfaces that DO cover every part (the article export, the volume backup) are not gated, and a test pins the first.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+from src.analytics import split_gate
+from src.api.main import app, limiter
+
+ROOT = Path(__file__).resolve().parents[1]
+
+GATED = [
+    ("post", "/api/reports/evidence", {"json": {"query": "harbour"}}),
+    ("post", "/api/reports/evidence/plan", {"json": {"query": "harbour"}}),
+    ("post", "/api/reports/methods", {"json": {"query": "harbour"}}),
+    ("post", "/api/claims/trail-bundle", {"json": {"claim": "the harbour closed"}}),
+    ("post", "/api/bulletin/generate", {}),
+    ("get", "/api/bulletin/editions/x.json/annexes", {}),
+    ("post", "/api/bulletin/evidence/plan", {}),
+    ("post", "/api/bulletin/evidence/build", {"params": {"dest": "/nonexistent"}}),
+    ("get", "/api/links/export.graphml", {}),
+    ("get", "/api/diagnostics/keywords", {}),
+]
+
+
+@pytest.fixture()
+def client():
+    limiter.reset()
+    with TestClient(app) as c:
+        yield c
+    limiter.reset()
+
+
+@pytest.mark.parametrize(("method", "path", "kw"), GATED)
+def test_a_split_library_refuses_each_main_file_only_artefact_with_the_reason(client, monkeypatch, method, path, kw):
+    monkeypatch.setattr(split_gate, "library_is_split", lambda: True)
+    r = getattr(client, method)(path, headers={"Origin": "http://testserver", "Sec-Fetch-Site": "same-origin"}, **kw)
+    assert r.status_code == 409, (path, r.status_code, r.text[:300])
+    d = r.json()["detail"]
+    assert d == {"error": split_gate.REFUSAL, "i18n": True, "reason": "library_split"}, path
+
+
+def test_the_encrypted_backup_names_the_backup_that_carries_every_part(client, monkeypatch):
+    monkeypatch.setattr(split_gate, "library_is_split", lambda: True)
+    r = client.post("/api/safety/backup/encrypted", json={"passphrase": "x" * 20},
+                    headers={"Origin": "http://testserver", "Sec-Fetch-Site": "same-origin"})
+    assert r.status_code == 409, r.text[:300]
+    assert r.json()["detail"]["error"] == split_gate.REFUSAL_BACKUP
+
+
+def test_a_one_file_library_is_never_refused_for_this_reason():
+    """The gate answers False for a library with no segment file, so nothing it guards is refused for that reason."""
+    assert split_gate.library_is_split() is False
+    split_gate.refuse_when_split()
+    split_gate.refuse_when_split(backup=True)
+
+
+def test_the_article_export_covers_every_part_and_is_not_gated():
+    import inspect
+
+    import src.api.main as main_mod
+
+    src = inspect.getsource(main_mod.export_articles)
+    assert "refuse_when_split" not in src and "coverage=export_cov" in src
+
+
+def test_each_gated_route_calls_the_gate_before_reading():
+    import inspect
+
+    import src.api.bulletin as bulletin
+    import src.api.claims as claims
+    import src.api.diagnostics.keywords as dkw
+    import src.api.link_analysis as links
+    import src.api.reporting as reporting
+    import src.api.safety as safety
+
+    for fn in (reporting.export_evidence, reporting.plan_evidence, reporting.export_methods, claims.claim_trail_bundle,
+               bulletin.generate, bulletin.annexes, bulletin.evidence_plan_route, bulletin.evidence_build_route,
+               links.export_graph_graphml, dkw.keyword_log, safety.encrypted_backup):
+        body = inspect.getsource(fn)
+        assert "refuse_when_split(" in body, fn.__name__
+
+
+def test_the_refusals_are_translated_in_every_language_and_the_page_shows_them_translated():
+    for f in sorted((ROOT / "src" / "static" / "locales").glob("*.json")):
+        d = json.loads(f.read_text(encoding="utf-8"))
+        for key in (split_gate.REFUSAL, split_gate.REFUSAL_BACKUP):
+            assert d.get(key), (f.name, key[:40])
+    core = (ROOT / "src" / "static" / "app-core.js").read_text(encoding="utf-8")
+    assert "if (d.i18n && typeof msg === \"string\" && window.OOI18N && OOI18N.t) msg = OOI18N.t(msg);" in core
+
+
+def test_the_diagnostics_count_says_which_parts_it_read(monkeypatch):
+    import src.api.diagnostics.bundle as b
+
+    monkeypatch.setattr(split_gate, "library_is_split", lambda: True)
+    assert b._library_split() is True
+    monkeypatch.setattr(split_gate, "library_is_split", lambda: (_ for _ in ()).throw(RuntimeError("x")))
+    assert b._library_split() is True, "unknown is said as split, never as whole"

@@ -9391,5 +9391,7 @@
   "＋ zoom": "＋ Zoom",
   "－ zoom": "－ Zoom",
   "📍 places": "📍 Orte",
-  "🛒 Draft (": "🛒 Entwurf ("
+  "🛒 Draft (": "🛒 Entwurf (",
+  "Your library is now stored in several parts, and this export can read only the main part so far. It is not made, so that it never leaves articles out without saying so.": "Ihre Bibliothek ist jetzt in mehreren Teilen gespeichert, und dieser Export kann bisher nur den Hauptteil lesen. Er wird nicht erstellt, damit er nie Artikel weglässt, ohne es zu sagen.",
+  "Your library is now stored in several parts, and this backup can copy only the main part. It is not made: use the backup to a folder, which carries every part.": "Ihre Bibliothek ist jetzt in mehreren Teilen gespeichert, und diese Sicherung kann nur den Hauptteil kopieren. Sie wird nicht erstellt: Verwenden Sie die Sicherung in einen Ordner, die alle Teile mitnimmt."
 }

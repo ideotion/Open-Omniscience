@@ -9391,5 +9391,7 @@
   "＋ zoom": "＋ увеличить",
   "－ zoom": "－ уменьшить",
   "📍 places": "📍 места",
-  "🛒 Draft (": "🛒 Черновик ("
+  "🛒 Draft (": "🛒 Черновик (",
+  "Your library is now stored in several parts, and this export can read only the main part so far. It is not made, so that it never leaves articles out without saying so.": "Ваша библиотека теперь хранится в нескольких частях, а этот экспорт пока умеет читать только основную часть. Он не создаётся, чтобы никогда не пропускать статьи молча.",
+  "Your library is now stored in several parts, and this backup can copy only the main part. It is not made: use the backup to a folder, which carries every part.": "Ваша библиотека теперь хранится в нескольких частях, а эта резервная копия может скопировать только основную часть. Она не создаётся: используйте резервное копирование в папку, которое переносит все части."
 }

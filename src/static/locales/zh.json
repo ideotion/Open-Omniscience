@@ -9391,5 +9391,7 @@
   "＋ zoom": "＋ 放大",
   "－ zoom": "－ 缩小",
   "📍 places": "📍 地点",
-  "🛒 Draft (": "🛒 草稿 ("
+  "🛒 Draft (": "🛒 草稿 (",
+  "Your library is now stored in several parts, and this export can read only the main part so far. It is not made, so that it never leaves articles out without saying so.": "您的资料库现在分成多个部分存储，而此导出目前只能读取主部分。因此不会生成，以免在未说明的情况下遗漏文章。",
+  "Your library is now stored in several parts, and this backup can copy only the main part. It is not made: use the backup to a folder, which carries every part.": "您的资料库现在分成多个部分存储，而此备份只能复制主部分。因此不会生成：请使用备份到文件夹，它会带上所有部分。"
 }

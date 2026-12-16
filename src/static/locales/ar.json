@@ -9391,5 +9391,7 @@
   "＋ zoom": "＋ تكبير",
   "－ zoom": "－ تصغير",
   "📍 places": "📍 أماكن",
-  "🛒 Draft (": "🛒 المسودة ("
+  "🛒 Draft (": "🛒 المسودة (",
+  "Your library is now stored in several parts, and this export can read only the main part so far. It is not made, so that it never leaves articles out without saying so.": "أصبحت مكتبتك مخزّنة الآن في عدة أجزاء، وهذا التصدير لا يستطيع حتى الآن قراءة إلا الجزء الرئيسي. لذلك لا يُنشأ، حتى لا يُسقط أي مقالات دون أن يقول ذلك.",
+  "Your library is now stored in several parts, and this backup can copy only the main part. It is not made: use the backup to a folder, which carries every part.": "أصبحت مكتبتك مخزّنة الآن في عدة أجزاء، وهذه النسخة الاحتياطية لا تستطيع نسخ إلا الجزء الرئيسي. لذلك لا تُنشأ: استخدم النسخ الاحتياطي إلى مجلد، فهو يحمل كل الأجزاء."
 }

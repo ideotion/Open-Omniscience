@@ -9391,5 +9391,7 @@
   "＋ zoom": "＋ zoom",
   "－ zoom": "－ zoom",
   "📍 places": "📍 lieux",
-  "🛒 Draft (": "🛒 Brouillon ("
+  "🛒 Draft (": "🛒 Brouillon (",
+  "Your library is now stored in several parts, and this export can read only the main part so far. It is not made, so that it never leaves articles out without saying so.": "Votre bibliothèque est désormais stockée en plusieurs parties, et cet export ne sait lire pour l'instant que la partie principale. Il n'est pas créé, afin de ne jamais omettre d'articles sans le dire.",
+  "Your library is now stored in several parts, and this backup can copy only the main part. It is not made: use the backup to a folder, which carries every part.": "Votre bibliothèque est désormais stockée en plusieurs parties, et cette sauvegarde ne sait copier que la partie principale. Elle n'est pas créée : utilisez la sauvegarde vers un dossier, qui emporte toutes les parties."
 }
