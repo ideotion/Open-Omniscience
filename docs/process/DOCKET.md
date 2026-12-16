@@ -1269,7 +1269,7 @@ Found while building and reading draft PRs #2564 (row 409 claims), #2565 (row 40
 | 1069 | I18N, info (audit 0.7 D2-12): "{d} disqualified (re-checks of qualified sources are switched off)" was English in 11 locales. Fix: translated. | lane L, #2689 | small |
 | 1070 | I18N, info (audit 0.7 D2-13): three clock times followed the browser's locale. Fix: one fmtClock in the app language. | lane L, #2689 | small |
 
-## 2026-12-16 (web lane S3): audit rows 1029, 1030, 1032 (#2686) and row 1080
+## 2026-12-16 (web lane S3): audit rows 1029, 1030, 1032 (#2686) and rows 1080, 1081
 
 | # | Item | Owner | Size |
 |---|---|---|---|
