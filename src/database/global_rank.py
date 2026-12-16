@@ -533,12 +533,13 @@ def reorder(
         out: dict[int, FileCounts | None] = {}
 
         def one(seg_no: int, con: Any) -> FileCounts | None:
-            with ss.bound(seg_set, con):
-                ss._go_on(seg_set, con)
-                return file_counts(con, (id(seg_set), seg_no), phrases, wanted.get(seg_no, []))
+            ss._go_on(seg_set, con)
+            return file_counts(con, (id(seg_set), seg_no), phrases, wanted.get(seg_no, []))
 
         segs = [f for f in wanted if f != SHARED]
-        got, missed = ss.fan_out(seg_set, one, segs=segs, watch=watch)
+        # One thread: the reads build a Python array per row, and two threads would take turns at the interpreter lock row
+        # by row (measured ten times slower at 100k articles). The shared file is read after, on this thread.
+        got, missed = ss.fan_out(seg_set, one, segs=segs, watch=watch, threads=1)
         if missed or (watch is not None and watch.stopped is not None):
             return None
         out.update(got)

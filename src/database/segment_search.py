@@ -194,14 +194,17 @@ def _stopped_by(watch: Any, exc: BaseException) -> bool:
 
 
 def fan_out(
-    seg_set, fn: Callable[[int, Any], Any], segs: list[int] | None = None, *, watch: Any = None
+    seg_set, fn: Callable[[int, Any], Any], segs: list[int] | None = None, *, watch: Any = None, threads: int | None = None,
 ) -> tuple[dict[int, Any], list[int]]:
     """``fn(seg_no, con)`` for each open segment (``segs``, default every one), newest first, on :data:`SEARCH_THREADS`
     threads. Returns ``({seg_no: result}, not_searched)``: a segment not open, or whose call raised, is not searched.
 
     ``watch`` (a :class:`~src.database.maintenance.OtherConnectionWatch`): the enclosing deadline and memory stop, armed as
     each borrowed connection's progress handler for the call and taken off after it, so a segment's statements stop when
-    the session's would. The caller asks ``watch.stopped`` afterwards: a segment it stopped is in ``not_searched`` too."""
+    the session's would. The caller asks ``watch.stopped`` afterwards: a segment it stopped is in ``not_searched`` too.
+
+    ``threads`` (default :data:`SEARCH_THREADS`): 1 for a ``fn`` that does Python work per row it reads, which two threads
+    would make take turns at the interpreter lock row by row (measured, row 1089: ten times slower than one thread)."""
     wanted = sorted(segs if segs is not None else [s.seg_no for s in seg_set.segments], reverse=True)
 
     def one(seg_no: int) -> tuple[int, bool, Any]:
@@ -241,7 +244,7 @@ def fan_out(
     missed: list[int] = []
     if not wanted:
         return out, missed
-    with ThreadPoolExecutor(max_workers=SEARCH_THREADS, thread_name_prefix="oo-segment-search") as pool:
+    with ThreadPoolExecutor(max_workers=threads or SEARCH_THREADS, thread_name_prefix="oo-segment-search") as pool:
         for seg_no, ok, res in pool.map(one, wanted):
             if ok:
                 out[seg_no] = res
