@@ -189,6 +189,7 @@ def test_a_restored_old_backup_carries_its_cleared_values_for_the_sources_it_add
         ("new.example.com", "reliability_score", new_id, True),
     ]
     assert all(set(i) == {"source_id", "domain", "name", "rss_url", "field", "old", "new", "step", "from_backup"} for i in rec["items"])
+    assert all(i["rss_url"] is None for i in rec["items"])  # R734: the carry writes no feed address
     assert [i["old"] for i in rec["items"] if i["field"] == "reliability_score"] == [5]  # the first line per (source, field)
 
 

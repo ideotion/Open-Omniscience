@@ -434,14 +434,21 @@ def _peaks_in_a_fresh_process(folder: str, paths: list[str]) -> None:
     and what :func:`_route_peak` saw over the bound, as JSON on its last line; the stores are the parent's files."""
     maintenance._available_mb = lambda: 4096.0  # the ``plenty`` fixture's two settings: this process has no fixtures
     maintenance._read_memory_floor_mb = lambda: 256.0
-    diag = Path(folder) / "child-diagnostics"
+    diag, temp = Path(folder) / "child-diagnostics", Path(folder) / "child-temp"
     diag.mkdir()
+    temp.mkdir()
     kle.export_dir = lambda: diag
-    tempfile.tempdir = str(Path(folder))
+    tempfile.tempdir = str(temp)
     stores = [Session(app_sqlite_engine(p)) for p in paths]
     _pieces(route.source_quality(download=True, seed=7, db=stores[0]))  # stoplists and caches load once
-    peaks = [_route_peak(s)[0] for s in stores[1:]]
-    print(json.dumps({"peaks": peaks, "seen": _LAST_SEEN}))
+    peaks, stopped = [], []
+    for s in stores[1:]:
+        peak, tail = _route_peak(s)
+        peaks.append(peak)
+        # a measured run that STOPPED (a memory stop, an error) would read small and prove nothing: the stop's
+        # archive comment is the last bytes of the zip, which the kept tail holds
+        stopped.append(b"oo-stopped" in b"".join(tail)[-64:])
+    print(json.dumps({"peaks": peaks, "seen": _LAST_SEEN, "stopped": stopped, "files": _tree(diag) + _tree(temp)}))
 
 
 def test_peak_memory_is_bounded_and_does_not_follow_the_article_count(tmp_path, no_files, plenty):
@@ -460,10 +467,12 @@ def test_peak_memory_is_bounded_and_does_not_follow_the_article_count(tmp_path, 
     assert done.returncode == 0, done.stdout[-2000:] + done.stderr[-4000:]
     child = json.loads(done.stdout.strip().splitlines()[-1])
     (peak_small, peak_large), _LAST_SEEN[:] = child["peaks"], child["seen"]
+    assert child["stopped"] == [False, False] and child["files"] == [], child  # whole runs, and no file of their making
     no_files()
     for store, n in ((small, small_n), (large, large_n)):  # the whole work was done: the same route, kept this time
         totals = json.loads(_members(_body(route.source_quality(download=True, seed=7, db=store)))["manifest.json"])["corpus_totals"]
         assert totals["articles"] > 0.95 * n and totals["outlier_sampling_frame"] > 0.2 * n
+    no_files()
     said = f"peak {peak_small / 1e6:.1f} MB at {small_n} articles, {peak_large / 1e6:.1f} MB at {large_n}; {_LAST_SEEN}"
     assert peak_large < _PEAK_BOUND_MB * 1e6, said
     per_added = (peak_large - peak_small) / (large_n - small_n)
