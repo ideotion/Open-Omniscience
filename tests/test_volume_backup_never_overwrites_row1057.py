@@ -1,0 +1,166 @@
+"""Row 1057 (R1027): a volume backup started from POST /api/backup/v2/volumes/start never removes or writes over a backup.
+
+The route wrote into the folder it was given, and the volume engine reuses and then garbage-collects what a finished set left
+there, so pointing it at a folder that held an earlier backup replaced that backup. The manual promises an existing folder is
+never written into. Now a folder that holds anything gets the new backup in a fresh dated subfolder (the export's own naming);
+a new or empty folder, or this app's own unfinished build, is written in place.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+from src.api import backup_v2
+from src.backup.export_folder import allocate_export_folder, is_export_folder_name
+from src.backup.stream_backup import _BUILDING_KIND, BUILDING_NAME
+from src.backup.volumes import MANIFEST_NAME
+
+
+def test_a_folder_holding_a_finished_backup_gets_a_fresh_subfolder_and_is_not_touched(tmp_path):
+    (tmp_path / MANIFEST_NAME).write_text('{"earlier": true}', encoding="utf-8")
+    (tmp_path / "vol-00001.oovol").write_bytes(b"earlier volume")
+    before = {p.name: p.read_bytes() for p in tmp_path.iterdir()}
+    target = Path(backup_v2._volume_backup_target(str(tmp_path))[0])
+    assert target.parent == tmp_path and is_export_folder_name(target.name)
+    assert target.is_dir() and not any(target.iterdir())
+    after = {p.name: p.read_bytes() for p in tmp_path.iterdir() if p != target}
+    assert after == before
+
+
+def test_a_folder_holding_anything_else_gets_a_fresh_subfolder(tmp_path):
+    (tmp_path / "notes.txt").write_text("mine", encoding="utf-8")
+    target = Path(backup_v2._volume_backup_target(str(tmp_path))[0])
+    assert target.parent == tmp_path and is_export_folder_name(target.name)
+    assert (tmp_path / "notes.txt").read_text(encoding="utf-8") == "mine"
+
+
+def test_two_starts_in_one_minute_never_share_a_folder(tmp_path):
+    (tmp_path / "x").write_text("x", encoding="utf-8")
+    a = backup_v2._volume_backup_target(str(tmp_path))[0]
+    b = backup_v2._volume_backup_target(str(tmp_path))[0]
+    assert a != b
+
+
+@pytest.mark.parametrize("state", ["missing", "empty", "unfinished"])
+def test_a_new_or_empty_folder_or_our_unfinished_build_is_written_in_place(tmp_path, state):
+    dest = tmp_path / "dest"
+    if state != "missing":
+        dest.mkdir()
+    if state == "unfinished":
+        (dest / BUILDING_NAME).write_text(json.dumps({"kind": _BUILDING_KIND}), encoding="utf-8")
+        (dest / "vol-00001.ooenc").write_bytes(b"partial")
+        (dest / "vol-00002.ooenc.oopart").write_bytes(b"part")
+    assert backup_v2._volume_backup_target(str(dest))[0] == str(dest)
+    assert dest.is_dir()
+
+
+@pytest.mark.parametrize(
+    "extra",
+    ["notes.txt", "vol-00001.oovol", None],
+)
+def test_a_stale_building_log_beside_anything_a_build_does_not_write_is_not_resumed(tmp_path, extra):
+    """A folder that lost its volumes.json but keeps other files, or a log that is not this app's building log: a resume there
+    would collect the old volumes as orphans, so the new backup goes in a fresh subfolder."""
+    dest = tmp_path / "dest"
+    dest.mkdir()
+    (dest / "vol-00001.ooenc").write_bytes(b"finished volume")
+    if extra is None:
+        (dest / BUILDING_NAME).write_text("{}", encoding="utf-8")  # not a building log
+    else:
+        (dest / BUILDING_NAME).write_text(json.dumps({"kind": _BUILDING_KIND}), encoding="utf-8")
+        (dest / extra).write_bytes(b"x")
+    target, made = backup_v2._volume_backup_target(str(dest))
+    assert Path(target).parent == dest and made == Path(target)
+
+
+def test_a_folder_another_program_makes_meanwhile_is_not_taken_as_new(monkeypatch, tmp_path):
+    dest = tmp_path / "dest"
+    real_mkdir = Path.mkdir
+
+    raced: list[int] = []
+
+    def racing_mkdir(self, *a, **k):
+        if self == dest and not raced:
+            raced.append(1)
+            real_mkdir(self)
+            (self / "theirs.txt").write_text("theirs", encoding="utf-8")
+            raise FileExistsError(str(self))
+        return real_mkdir(self, *a, **k)
+
+    monkeypatch.setattr(Path, "mkdir", racing_mkdir)
+    target, _ = backup_v2._volume_backup_target(str(dest))
+    assert Path(target).parent == dest
+    assert (dest / "theirs.txt").read_text(encoding="utf-8") == "theirs"
+
+
+def test_a_refused_start_removes_the_folder_it_made(monkeypatch, tmp_path):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    (tmp_path / "x").write_text("x", encoding="utf-8")
+
+    class _Busy:
+        def start_backup(self, dest, passphrase, **kw):
+            raise RuntimeError("a volume job is already running")
+
+    monkeypatch.setattr("src.backup.volume_job.get_volume_manager", lambda: _Busy())
+    app = FastAPI()
+    app.include_router(backup_v2.router)
+    r = TestClient(app).post("/api/backup/v2/volumes/start", json={"dest": str(tmp_path), "passphrase": "x" * 12})
+    assert r.status_code == 409
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["x"]
+
+
+def test_an_unfinished_build_beside_a_finished_backup_does_not_reach_it(tmp_path):
+    """An interrupted run over an earlier set: the earlier manifest is there, so the new backup goes elsewhere."""
+    (tmp_path / MANIFEST_NAME).write_text("{}", encoding="utf-8")
+    (tmp_path / BUILDING_NAME).write_text("{}", encoding="utf-8")
+    target = Path(backup_v2._volume_backup_target(str(tmp_path))[0])
+    assert target != tmp_path and target.parent == tmp_path
+
+
+def test_the_route_starts_the_backup_in_the_target(monkeypatch, tmp_path):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    (tmp_path / MANIFEST_NAME).write_text("{}", encoding="utf-8")
+    seen: list[str] = []
+
+    class _Mgr:
+        def start_backup(self, dest, passphrase, **kw):
+            seen.append(dest)
+            return {"state": "running", "dest": dest}
+
+    monkeypatch.setattr("src.backup.volume_job.get_volume_manager", lambda: _Mgr())
+    app = FastAPI()
+    app.include_router(backup_v2.router)
+    r = TestClient(app).post("/api/backup/v2/volumes/start", json={"dest": str(tmp_path), "passphrase": "x" * 12})
+    assert r.status_code == 200, r.text
+    assert Path(seen[0]).parent == tmp_path and is_export_folder_name(Path(seen[0]).name)
+
+
+def test_the_panel_names_the_folder_written():
+    js = (Path(__file__).resolve().parents[1] / "src/static/app-backup.js").read_text(encoding="utf-8")
+    assert 'tf("Written to {folder}.", { folder: sum.dest })' in js
+
+
+def test_a_dated_export_folder_from_the_export_folder_route_gets_its_volumes_in_place(tmp_path):
+    """POST /api/backup/export-folder makes ONE folder per export and may write its request record and the large-data copy
+    there first: the volumes belong beside them, not in a folder nested inside."""
+    from src.backup.export_folder import REQUEST_NAME
+
+    d = allocate_export_folder(tmp_path)
+    (d / REQUEST_NAME).write_text("{}", encoding="utf-8")
+    (d / "dumps").mkdir()
+    assert backup_v2._volume_backup_target(str(d)) == (str(d), None)
+
+
+def test_a_dated_export_folder_with_a_finished_set_still_gets_a_fresh_one(tmp_path):
+    d = allocate_export_folder(tmp_path)
+    (d / MANIFEST_NAME).write_text("{}", encoding="utf-8")
+    (d / "vol-00001.ooenc").write_bytes(b"finished")
+    target, made = backup_v2._volume_backup_target(str(d))
+    assert Path(target).parent == d and made == Path(target)

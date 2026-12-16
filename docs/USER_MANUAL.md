@@ -1793,11 +1793,20 @@ Official **figures** are not here at all — they are data, so they live under
   - **Verify after writing** (on by default). When the last volume lands, every volume is
     read back off the destination and its checksum compared with the one recorded when it
     was written. It reads every byte a second time, which roughly doubles how long an
-    export takes on a slow drive; it is the only thing that catches a drive that accepted
-    the write and stored something else. The completion panel then reads **"Verified"** —
-    and if it does not, it says which of the four reasons applies: verification was turned
-    off, it was cancelled, the set could not be re-read, or it **failed** and names the
-    volumes.
+    export takes on a slow drive. The re-read goes past this computer's own cache where that
+    can be done and checked (Linux and macOS flush each volume, drop its cached pages and
+    then check that none is left in memory; Windows reads with its file cache bypassed), so
+    it catches a drive that accepted the write and stored something else; the completion
+    panel then reads **"Verified"**. No re-read reaches past the drive's own internal cache.
+    Where it cannot be done or checked (a network share; a disk image or file container;
+    ZFS, btrfs, tmpfs, FUSE or another file system whose cache cannot be checked; on
+    Windows, a volume whose sector size is over 4 KiB, or a compressed, encrypted (EFS),
+    sparse or deduplicated file),
+    the re-read can only show the bytes this computer sent: the
+    panel then reads **"Written and re-read"**, never "Verified" (parity and the checksums a
+    restore reads still check the drive). If it reads neither, it says which of the four
+    reasons applies: verification was turned off, it was cancelled, the set could not be
+    re-read, or it **failed** and names the volumes.
   - **`BACKUP_SUMMARY.md`** is written beside `volumes.json` at the end of every export:
     the same facts the completion panel shows — volumes, bytes, rows per table with
     articles first, files copied per category, elapsed, destination, encryption state,
@@ -2286,7 +2295,9 @@ catalog at `/api/catalog/sources`, `/export.csv`, `/template.csv`, `POST /import
 
 **Database & backup** — `GET /api/database/stats|coverage|countries`;
 `GET /api/database/backup` (raw `.db` snapshot; under a name you listed in `OO_ALLOWED_HOSTS`, a request that names no page it comes from must add the header `X-OO-Download: 1`, as `curl -H "X-OO-Download: 1" …` does; typing the address in a browser, or opening a bookmark, on a plain-HTTP name of that kind sends nothing a browser would add on loopback or HTTPS, so it is refused there). Backups are **created** by the streaming
-engines: encrypted volumes+parity at `POST /api/backup/v2/volumes/start` (+ `/restore`,
+engines: encrypted volumes+parity at `POST /api/backup/v2/volumes/start` (a destination that already holds anything gets the
+backup in a fresh dated `YYYYMMDDHHMM_OpenOmniscience_Backup` subfolder, so an earlier backup there is never written over; the
+status names the folder written) (+ `/restore`,
 `/cancel`, `GET /volumes/status`) and the large-data folder copy at
 `POST /api/backup/folder/start` (+ `/plan`, `/restore`, `/{action}`, `GET /folder/status`).
 Restore of an older single-file archive is the **additive merge**:

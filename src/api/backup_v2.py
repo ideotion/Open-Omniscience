@@ -32,6 +32,7 @@ import json
 import logging
 import time
 from collections.abc import Callable
+from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import Response
@@ -732,28 +733,121 @@ def volume_backup_status() -> dict:
     return get_volume_manager().status()
 
 
+#: Row 1057 (security read A): the only names an unfinished build of this app leaves in its folder.
+_BUILD_OWN_SUFFIXES = (".ooenc", ".oopar", ".oopart")
+
+
+def _only_an_unfinished_build(p: Path) -> bool:
+    """Whether the folder ``p`` holds nothing but this app's own unfinished volume build: a building log that reads (never
+    through a link) as one, no finished manifest, and no name a build does not write. A folder that lost its ``volumes.json``
+    but keeps a finished set's volumes beside a stale log is NOT one: resuming there would collect those volumes as orphans."""
+    from src.backup.manifest_file import read_manifest_json
+    from src.backup.stream_backup import _BUILDING_KIND, BUILDING_NAME, VOLUMES_MANIFEST_MAX_BYTES
+
+    log = read_manifest_json(p / BUILDING_NAME, max_bytes=VOLUMES_MANIFEST_MAX_BYTES)
+    if not isinstance(log, dict) or log.get("kind") != _BUILDING_KIND:
+        return False
+    for entry in p.iterdir():
+        name = entry.name
+        if name == BUILDING_NAME:
+            continue
+        if name.startswith(".bak-build-"):
+            if entry.is_symlink() or getattr(entry, "is_junction", lambda: False)() or not entry.is_dir():
+                return False
+            continue
+        if not (name.endswith(_BUILD_OWN_SUFFIXES) and entry.is_file() and not entry.is_symlink()):
+            return False
+    return True
+
+
+def _this_exports_own_folder(p: Path) -> bool:
+    """Whether ``p`` is a dated export folder (``POST /api/backup/export-folder``, made by an exclusive mkdir for ONE export)
+    that holds no volume set yet: its request record and the large-data copy phase's files may be there, and the volumes
+    belong beside them. Volumes already there are taken only as this export's own unfinished build (a building log of the
+    right kind); a finished ``volumes.json`` never is."""
+    from src.backup.export_folder import is_export_folder_name
+    from src.backup.manifest_file import read_manifest_json
+    from src.backup.stream_backup import _BUILDING_KIND, BUILDING_NAME, VOLUMES_MANIFEST_MAX_BYTES
+    from src.backup.volumes import MANIFEST_NAME
+
+    if not is_export_folder_name(p.name) or (p / MANIFEST_NAME).exists() or (p / MANIFEST_NAME).is_symlink():
+        return False
+    if not any(e.name.endswith(_BUILD_OWN_SUFFIXES) for e in p.iterdir()):
+        return True
+    log = read_manifest_json(p / BUILDING_NAME, max_bytes=VOLUMES_MANIFEST_MAX_BYTES)
+    return isinstance(log, dict) and log.get("kind") == _BUILDING_KIND
+
+
+def _volume_backup_target(dest: str) -> tuple[str, Path | None]:
+    """Row 1057 (R1027): where a volume backup started from this route is written, and the folder this call made for it (to
+    remove again, while still empty, if the start is refused). An existing backup is never removed or written over: a folder
+    that already holds anything gets the new backup in a FRESH dated subfolder (``YYYYMMDDHHMM_OpenOmniscience_Backup``, the
+    export's own naming), so neither the set already there nor any other file is touched. Written in place only when the
+    folder is new (made here, so a folder another program made meanwhile is not taken as new) or empty, when it holds
+    nothing but this app's own unfinished build (:func:`_only_an_unfinished_build`), which the run resumes, or when it is
+    this export's own dated folder with no volume set yet (:func:`_this_exports_own_folder`)."""
+    from src.backup.export_folder import allocate_export_folder
+
+    p = Path(dest)
+    try:
+        if not p.exists() and not p.is_symlink():
+            try:
+                p.mkdir(parents=True)  # never exist_ok: a folder that appeared since the check is not "new"
+                return dest, p
+            except FileExistsError:
+                pass
+        if p.is_dir() and not p.is_symlink():
+            if not any(p.iterdir()):
+                return dest, None
+            if _only_an_unfinished_build(p) or _this_exports_own_folder(p):
+                return dest, None
+    except OSError:
+        pass  # unreadable: the new backup goes in a fresh subfolder, or the allocation below says why it cannot
+    made = allocate_export_folder(p)  # ExportFolderError: the route answers 400 with its words
+    return str(made), made
+
+
+def _remove_if_still_empty(made: Path | None) -> None:
+    """A folder this call made for a backup the start then refused: removed while still empty, so retries leave no litter."""
+    if made is None:
+        return
+    import contextlib
+
+    with contextlib.suppress(OSError):
+        made.rmdir()  # only ever removes an empty folder
+
+
 @router.post("/v2/volumes/start")
 def volume_backup_start(body: VolumeBackupBody) -> dict:
     """Start the LARGE encrypted backup (volumes + parity) into a server-side directory,
     as a cancellable background job. 400 on a bad destination / missing passphrase;
-    409 if a volume backup/restore is already running."""
+    409 if a volume backup/restore is already running. Row 1057 (R1027): a destination
+    that already holds anything gets the backup in a fresh dated subfolder
+    (:func:`_volume_backup_target`); the status names the folder written."""
+    from src.backup.export_folder import ExportFolderError
     from src.backup.volume_job import get_volume_manager
 
     # The passphrase typed into this request is not held by the process: what escapes the block is converted (and the two
     # answers below are written with it out of them).
     with scrub_and_reraise(_LOG, "volume backup start failed", body.passphrase):
+        made: Path | None = None
         try:
+            target, made = _volume_backup_target(body.dest)
             return get_volume_manager().start_backup(
-                body.dest,
+                target,
                 body.passphrase,
                 include_newsletters=body.include_newsletters,
                 parity_fraction=body.parity_fraction,
                 include_blobs=body.include_blobs,
                 verify_after_write=body.verify_after_write,
             )
-        except ValueError as exc:
+        except (ValueError, ExportFolderError) as exc:  # row 1057: no fresh folder could be made: a destination problem
+            _remove_if_still_empty(made)
             raise HTTPException(status_code=400, detail=http_detail(exc, "", body.passphrase)) from None
         except RuntimeError as exc:
+            # 409, another job runs: a folder named by the request itself may be the one that job just took as new, so
+            # only a fresh dated subfolder (unique to this call) is removed
+            _remove_if_still_empty(made if made is not None and made != Path(body.dest) else None)
             raise HTTPException(status_code=409, detail=http_detail(exc, "", body.passphrase)) from None
 
 

@@ -280,7 +280,7 @@
       // floating TOAST box -- its shadow and slide-in animation -- and a verdict inside a
       // dialog is not a toast.
       const verdictCls = verify.state === "verified" ? "" : (verify.state === "not_held" ? "muted" : "");
-      const verdictCol = (verify.state === "verified" || verify.state === "not_held") ? "" : "color:var(--err);";
+      const verdictCol = (verify.state === "verified" || verify.state === "reread" || verify.state === "not_held") ? "" : "color:var(--err);";
       // INCOMPLETE (J-1): what this export was asked for and the folder does not hold,
       // read by the server from the request recorded when the folder was made. It leads
       // the panel, above the verify verdict, because a clean "Verified" over a backup
@@ -352,6 +352,8 @@
         : ((str, vars) => str.replace(/\{(\w+)\}/g, (m, k) => (vars && vars[k] != null) ? String(vars[k]) : m));
       const bad = Array.isArray(verify.bad) ? verify.bad.map(String) : [];  // row 461: a non-array reads as empty
       if (verify.state === "verified") return tf("Verified — all {total} volumes were re-read and matched their checksums.", { total: verify.total });
+      // Row 1031 (R1025): a match read through the system's own cache is not a "Verified".
+      if (verify.state === "reread") return tf("Written and re-read — all {total} volumes matched their checksums, but this system could not read past its own cache, so a drive that stored different bytes may not show here. Parity and the checksums a restore reads still check it.", { total: verify.total });
       if (verify.state === "failed") return tf("NOT verified — {n} of {total} volumes no longer match their checksum: {names}. Treat this backup as unreliable until it is written again.", { n: bad.length, total: verify.total, names: bad.join(", ") });
       if (verify.state === "off") return t("Not verified — verify-after-write was turned off for this export.");
       if (verify.state === "stopped") return t("Not verified — the re-read was cancelled. The volumes were written, but they were not read back.");
@@ -4805,7 +4807,9 @@
                   wall: _uxFmtS(sum.wall_s), gate: _uxFmtS(sum.gate_held_s || 0),
                 }) + ")"
               : "");
-            ooLive(prog, () => t("Backup complete:") + " " + (sum.volumes || "?") + " " + t("volumes") + par() + timing());
+            // Row 1057: the folder written, which is a fresh dated subfolder when the one chosen already held something
+            const where = () => (sum.dest ? " " + tf("Written to {folder}.", { folder: sum.dest }) : "");
+            ooLive(prog, () => t("Backup complete:") + " " + (sum.volumes || "?") + " " + t("volumes") + par() + timing() + where());
           } else if (s.state === "cancelled") {
             ooLive(prog, () => t("Cancelled."));
           } else if (s.state === "error") {
