@@ -190,4 +190,18 @@ def test_the_panel_asks_and_marks(tmp_path):
     js = (Path(__file__).resolve().parents[1] / "src" / "static" / "app-home.js").read_text(encoding="utf-8")
     assert '"/api/annotations/withheld-mine"' in js
     assert "a.imported === true ? mark" in js, "the panel shows the mark beside a marked annotation"
-    assert 'no.textContent = _annoT("No")' in js and "answerHeldAnnotations(n, false)" in js
+    assert 'no.textContent = _annoT("No")' in js and "answerHeldAnnotations(n, false, digest)" in js
+
+
+def test_the_same_number_of_other_annotations_is_not_the_set_shown(tmp_path):
+    """Security read B: the count alone could match after another import replaced the held set; the digest of what was shown must too."""
+    store.add_annotation("a.example", "ownership", "owned by A")
+    store.merge_mine(_incoming("c.example"), signed_here=False)
+    shown = store.withheld_mine()["digest"]
+    store.settle_withheld_mine(apply=False, expected_count=1)
+    store.merge_mine(_incoming("z.example"), signed_here=False)
+    with pytest.raises(ValueError, match="no longer the ones shown"):
+        store.settle_withheld_mine(apply=True, expected_count=1, expected_digest=shown)
+    assert [a["target"] for a in store.load_mine()["annotations"]] == ["a.example"]
+    now = store.withheld_mine()["digest"]
+    assert store.settle_withheld_mine(apply=True, expected_count=1, expected_digest=now)["added"] == 1

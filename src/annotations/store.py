@@ -196,7 +196,8 @@ HELD_MAX_BYTES = 8 * 1024 * 1024
 
 
 def _held_bytes(a: dict) -> int:
-    return sum(len(str(a.get(k, "")).encode("utf-8")) for k in _MERGE_MAX_CHARS)
+    """The entry's size as the held file stores it (security read B: the raw text undercounts an escaped control character)."""
+    return len(json.dumps(a, ensure_ascii=False).encode("utf-8"))
 
 
 def _hold_withheld(new: list[dict]) -> tuple[int, int]:
@@ -223,16 +224,26 @@ def _hold_withheld(new: list[dict]) -> tuple[int, int]:
         return len(d["annotations"]), dropped
 
 
+def _held_digest(held: list[dict]) -> str:
+    """Which annotations are held, as one value the panel sends back with its answer (security read B): the same number held after another
+    import replaced the set is not the set the person was shown."""
+    import hashlib
+
+    keys = sorted(annotation_key(a) for a in held)
+    return hashlib.sha256(json.dumps(keys, ensure_ascii=False).encode("utf-8")).hexdigest()
+
+
 def withheld_mine() -> dict:
-    """Row 1079: how many annotations are held from backups this installation did not sign, and since when."""
+    """Row 1079: how many annotations are held from backups this installation did not sign, since when, and which (``digest``)."""
     d = _read_withheld(locked=False)
-    return {"count": len(d["annotations"]), "held_since": d.get("held_since")}
+    return {"count": len(d["annotations"]), "held_since": d.get("held_since"), "digest": _held_digest(d["annotations"])}
 
 
-def settle_withheld_mine(*, apply: bool, expected_count: int) -> dict:
+def settle_withheld_mine(*, apply: bool, expected_count: int, expected_digest: str | None = None) -> dict:
     """Row 1079 (R1033): add the held annotations to your set, each marked imported (``apply``), or let them go; the held file is removed
     either way (the backup they came from still holds them). ``expected_count`` is the number the person was shown: when it no longer
-    matches (another import held more since), nothing changes and ValueError says so, so a click never adds more than it named.
+    matches (another import held more since), nothing changes and ValueError says so, so a click never adds more than it named; with
+    ``expected_digest`` (from :func:`withheld_mine`) the set itself must still be the one shown.
     Returns ``added``, ``same`` (already in your set) and ``conflicts`` (in your set with another note: yours kept)."""
     out = {"added": 0, "same": 0, "conflicts": 0}
     with file_lock(_mine_path()), file_lock(_withheld_path()):
@@ -241,6 +252,8 @@ def settle_withheld_mine(*, apply: bool, expected_count: int) -> dict:
             raise ValueError(
                 f"the number of held annotations is now {len(held)}, not {expected_count}; nothing was changed, look again before deciding"
             )
+        if expected_digest is not None and expected_digest != _held_digest(held):
+            raise ValueError("the held annotations are no longer the ones shown; nothing was changed, look again before deciding")
         if apply and held:
             d = load_mine(locked=True)
             seen = {annotation_key(a): a for a in d["annotations"]}

@@ -150,6 +150,7 @@ def settle_withheld_trust(body: WithheldTrustDecision) -> dict:
 class WithheldMineDecision(BaseModel):
     apply: bool = False
     count: int
+    digest: str | None = None
 
 
 @router.get("/withheld-mine")
@@ -168,7 +169,7 @@ def settle_withheld_mine(body: WithheldMineDecision) -> dict:
     if body.count < 0:
         raise HTTPException(status_code=400, detail="not a count")
     try:
-        return store.settle_withheld_mine(apply=body.apply, expected_count=body.count)
+        return store.settle_withheld_mine(apply=body.apply, expected_count=body.count, expected_digest=body.digest)
     except StateFileUnavailable as exc:
         raise HTTPException(status_code=503, detail=BUSY_DETAIL) from exc
     except ValueError as exc:

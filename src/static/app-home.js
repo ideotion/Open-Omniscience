@@ -2704,8 +2704,12 @@
     // Row 1079 (R1033): annotations a backup this installation did not sign would have added to yours are held, never added on their own.
     // One question names how many and asks; "No" (focused first) lets them go, "Add as imported" adds them with the imported mark.
     async function _annoHeldQuestion(box) {
-      let n = 0;
-      try { n = Number((await api("/api/annotations/withheld-mine")).count) || 0; } catch (_e) { return; }
+      let n = 0, digest = null;
+      try {
+        const w = await api("/api/annotations/withheld-mine");
+        n = Number(w.count) || 0;
+        digest = typeof w.digest === "string" ? w.digest : null;
+      } catch (_e) { return; }
       if (!box) return;
       box.querySelectorAll(".withheld-mine").forEach((x) => x.remove());  // a second load in flight never shows the question twice
       if (!n) return;
@@ -2723,18 +2727,18 @@
       const no = document.createElement("button");
       no.className = "ghost tiny";
       no.textContent = _annoT("No");
-      no.addEventListener("click", () => answerHeldAnnotations(n, false));
+      no.addEventListener("click", () => answerHeldAnnotations(n, false, digest));
       const yes = document.createElement("button");
       yes.className = "tiny";
       yes.textContent = _annoT("Add as imported");
-      yes.addEventListener("click", () => answerHeldAnnotations(n, true));
+      yes.addEventListener("click", () => answerHeldAnnotations(n, true, digest));
       el.append(body, no, yes);
       box.prepend(el);
       if (box.offsetParent) no.focus({preventScroll: true});  // the default answer is No (only on a panel that is showing)
     }
-    async function answerHeldAnnotations(count, apply) {
+    async function answerHeldAnnotations(count, apply, digest) {
       try {
-        const r = await api("/api/annotations/withheld-mine", {method: "POST", body: JSON.stringify({count, apply: apply === true})});
+        const r = await api("/api/annotations/withheld-mine", {method: "POST", body: JSON.stringify({count, apply: apply === true, digest})});
         toast(apply === true ? _annoTf("Added as imported: {count}.", {count: r.added || 0})
           : _annoT("Not added. The backup they came from still holds them."));
       } catch (e) { toast(ooServerText(e.message), "err"); }
