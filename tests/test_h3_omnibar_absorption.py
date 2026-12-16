@@ -51,6 +51,8 @@ def _gaps() -> list[str]:
     for f in sorted(STATIC.glob("app-*.js")):
         text = _read(f.name)
         sites += len(re.findall(r"(?<![\w.])pickTerm\(", text)) - len(re.findall(r"function pickTerm\(", text))
+        # A keyboard twin (row 1041: Enter and Space on the same element run the same call) is the same call site.
+        sites -= len(re.findall(r"data-on-keydown='ooPrevent\(event\);pickTerm\(", text))
     if sites:
         gaps.append(f"{sites} call sites still send a clicked keyword to the Insights box through pickTerm")
     return gaps
