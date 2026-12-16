@@ -45,17 +45,24 @@
   // so the twelve shared locale files are untouched. A key missing there falls back to the
   // main engine (OOI18N.t), then to English.
   var STR = {};
-  var strLang = "en";
+  var strLang = null;
   function curLang() { try { return (window.OOI18N && OOI18N.current()) || "en"; } catch (e) { return "en"; } }
+  // English is its own key, so of the English file only the values with plural forms are kept (row 1045): "1 article",
+  // never "1 articles". Every other language keeps its whole file.
   function loadStrings() {
     var l = curLang();
-    if (l === strLang && (l === "en" || Object.keys(STR).length)) return Promise.resolve();
+    if (l === strLang) return Promise.resolve();
     strLang = l;
-    if (l === "en") { STR = {}; return Promise.resolve(); }
     return fetch("/static/simple/locales/" + encodeURIComponent(l) + ".json")
       .then(function (r) { return r.ok ? r.json() : {}; })
-      .then(function (d) { STR = (d && d.strings) || {}; })
-      .catch(function () { STR = {}; });
+      .then(function (d) {
+        var all = (d && d.strings) || {};
+        if (l !== "en") { STR = all; return; }
+        var plural = {};
+        Object.keys(all).forEach(function (k) { if (pluralForms(all[k])) plural[k] = all[k]; });
+        STR = plural;
+      })
+      .catch(function () { STR = {}; strLang = null; });  // a failed read is tried again on the next call
   }
   // Row 1045: simple mode's own strings may carry one form per CLDR plural category ("[one]...[few]...[other]..."),
   // the format the main engine reads (i18n.js). A string the simple files do not hold goes through the main engine's tf,

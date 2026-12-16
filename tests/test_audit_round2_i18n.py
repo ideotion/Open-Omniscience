@@ -121,6 +121,7 @@ const out = [
   run("ru", ru, "{n} values", {n: "12 345"}),
   run("ru", ru, "{n} values", null),
   run("en", {}, "{n} plain", {n: "3"}),
+  run("en", {"{n} articles": "[one]{n} article[other]{n} articles"}, "{n} articles", {n: "1"}),
 ];
 console.log(JSON.stringify(out));
 """
@@ -143,4 +144,14 @@ def test_simple_t_chooses_the_plural_form_by_the_count(tmp_path):
         "12 345 значений",  # 12345: many, the grouping mark is not part of the number
         "{n} значений",  # no number: the form for 5
         "3 plain",
+        "1 article",
     ], got
+
+
+def test_simple_english_keeps_its_plural_forms():
+    """English is its own key, so simple mode used no English file at all and wrote "1 articles"; it now keeps the
+    English file's plural values (the Opus read of #2689)."""
+    simple = (_ROOT / "src" / "static" / "simple" / "simple.js").read_text(encoding="utf-8")
+    body = function_body(simple, "loadStrings")
+    assert 'if (l === "en") { STR = {}' not in body
+    assert "pluralForms(all[k])" in body

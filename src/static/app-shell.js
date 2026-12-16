@@ -1103,7 +1103,12 @@
       const d = ts instanceof Date ? ts : new Date(ts);
       if (isNaN(d)) return "";
       const loc = (window.OOI18N && OOI18N.current && OOI18N.current()) || undefined;
-      try { return d.toLocaleTimeString(loc); } catch (e) { return d.toLocaleTimeString([]); }
+      try { return d.toLocaleTimeString(loc); }
+      catch (e) {
+        // A tag Intl refuses: the local time in digits, never the browser's own words (as fmtDateTime does).
+        const p = (x) => String(x).padStart(2, "0");
+        return p(d.getHours()) + ":" + p(d.getMinutes()) + ":" + p(d.getSeconds());
+      }
     }
     // Locale-aware date/time in the APP language (not the browser locale), full
     // month name. Shared formatter (parallels the smart units formatter); the
