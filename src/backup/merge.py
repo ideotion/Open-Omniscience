@@ -4906,7 +4906,7 @@ def _carry_floor_record(con, batch_id) -> None:
                 continue
             seen.add((item["source_id"], field))
             hit = con.execute(
-                "SELECT m.id, m.domain, m.name, m.rss_url FROM inc.sources i JOIN main.sources m ON " + _SAME +  # nosec B608 # {_SAME} is built by _same_source from this module's literal aliases
+                "SELECT m.id, m.domain, m.name FROM inc.sources i JOIN main.sources m ON " + _SAME +  # nosec B608 # {_SAME} is built by _same_source from this module's literal aliases
                 " JOIN main.merged_rows r ON r.batch_id = ? AND r.table_name = 'sources' AND r.row_id = m.id"
                 " WHERE i.id = ?",
                 (batch_id, item["source_id"]),
@@ -4914,7 +4914,8 @@ def _carry_floor_record(con, batch_id) -> None:
             if hit is None:
                 continue
             step = item.get("step") if item.get("step") in ("a3b4c5d6e7f8", "f4b5c6d7e8a9") else None
-            carried.append({"source_id": int(hit[0]), "domain": hit[1], "name": hit[2], "rss_url": hit[3], "field": field,
+            # No feed address here (R734): the list's CSV reads each source's feed from the store when it is asked for.
+            carried.append({"source_id": int(hit[0]), "domain": hit[1], "name": hit[2], "rss_url": None, "field": field,
                             "old": _plain(item.get("old")), "new": _plain(item.get("new")), "step": step, "from_backup": True})
         if carried:
             live = con.execute("SELECT value FROM main.app_state WHERE key = ?", (FLOOR_CLEARED_KEY,)).fetchone()
