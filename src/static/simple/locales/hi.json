@@ -181,6 +181,7 @@
   "These figures were not read yet.": "ये आँकड़े अभी पढ़े नहीं गए हैं।",
   "Read them now (this slows the import's analysis while it runs)": "अभी पढ़ें (पढ़ते समय यह आयात के विश्लेषण को धीमा करता है)",
   "{n} of {m} corpus files could not be searched.": "{m} में से {n} कॉर्पस फ़ाइलों में खोज नहीं हो सकी।",
-  "This kind of search does not cover the other parts of your corpus yet.": "इस तरह की खोज अभी आपके संग्रह के बाकी भागों तक नहीं पहुँचती।"
+  "This kind of search does not cover the other parts of your corpus yet.": "इस तरह की खोज अभी आपके संग्रह के बाकी भागों तक नहीं पहुँचती।",
+  "Relevance is scored within each part of the corpus; across parts the order is close, not exact.": "प्रासंगिकता संग्रह के हर भाग के भीतर आँकी जाती है; भागों के बीच क्रम लगभग सही है, सटीक नहीं।"
  }
 }

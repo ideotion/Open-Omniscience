@@ -181,6 +181,7 @@
   "These figures were not read yet.": "এই সংখ্যাগুলো এখনো পড়া হয়নি।",
   "Read them now (this slows the import's analysis while it runs)": "এখনই পড়ুন (পড়ার সময় এটি আমদানির বিশ্লেষণ ধীর করে)",
   "{n} of {m} corpus files could not be searched.": "{m}টি কর্পাস-ফাইলের মধ্যে {n}টিতে খোঁজা যায়নি।",
-  "This kind of search does not cover the other parts of your corpus yet.": "এই ধরনের খোঁজ এখনও আপনার সংগ্রহের অন্য অংশগুলোতে পৌঁছায় না।"
+  "This kind of search does not cover the other parts of your corpus yet.": "এই ধরনের খোঁজ এখনও আপনার সংগ্রহের অন্য অংশগুলোতে পৌঁছায় না।",
+  "Relevance is scored within each part of the corpus; across parts the order is close, not exact.": "প্রাসঙ্গিকতা সংগ্রহের প্রতিটি অংশের ভেতরে গণনা করা হয়; অংশগুলোর মধ্যে ক্রম কাছাকাছি, হুবহু নয়।"
  }
 }

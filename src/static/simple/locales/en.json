@@ -181,6 +181,7 @@
   "These figures were not read yet.": "These figures were not read yet.",
   "Read them now (this slows the import's analysis while it runs)": "Read them now (this slows the import's analysis while it runs)",
   "{n} of {m} corpus files could not be searched.": "{n} of {m} corpus files could not be searched.",
-  "This kind of search does not cover the other parts of your corpus yet.": "This kind of search does not cover the other parts of your corpus yet."
+  "This kind of search does not cover the other parts of your corpus yet.": "This kind of search does not cover the other parts of your corpus yet.",
+  "Relevance is scored within each part of the corpus; across parts the order is close, not exact.": "Relevance is scored within each part of the corpus; across parts the order is close, not exact."
  }
 }

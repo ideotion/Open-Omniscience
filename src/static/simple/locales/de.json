@@ -181,6 +181,7 @@
   "These figures were not read yet.": "Diese Zahlen wurden noch nicht gelesen.",
   "Read them now (this slows the import's analysis while it runs)": "Jetzt lesen (das verlangsamt die Analyse des Imports, solange es läuft)",
   "{n} of {m} corpus files could not be searched.": "{n} von {m} Korpusdateien konnten nicht durchsucht werden.",
-  "This kind of search does not cover the other parts of your corpus yet.": "Diese Art der Suche erfasst die anderen Teile Ihres Korpus noch nicht."
+  "This kind of search does not cover the other parts of your corpus yet.": "Diese Art der Suche erfasst die anderen Teile Ihres Korpus noch nicht.",
+  "Relevance is scored within each part of the corpus; across parts the order is close, not exact.": "Die Relevanz wird innerhalb jedes Teils des Korpus berechnet; über Teile hinweg ist die Reihenfolge annähernd, nicht exakt."
  }
 }

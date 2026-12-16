@@ -827,7 +827,9 @@
       <div class="s-count">${r.data.total_exact === false ? t("At least {n} articles", { n: fmtInt(total) }) : t("{n} articles", { n: fmtInt(total) })}
         ${total > rows.length ? html`<span class="s-muted"> · ${t("showing the first {n}", { n: fmtInt(rows.length) })}</span>` : null}
         ${r.data.total_exact === false && segReason(r.data) ? html`<${Mark} kind="partial"/><${Details} what=${t("At least {n} articles", { n: fmtInt(total) })}>
-          <p class="s-caveat" id="s-seg-reason">${segReason(r.data)}</p><//>` : null}</div>
+          <p class="s-caveat" id="s-seg-reason">${segReason(r.data)}</p><//>` : null}
+        ${r.data.ordering && r.data.ordering.parts_statement ? html`<${Mark} kind="approx"/><${Details} what=${t("Order")}>
+          <p class="s-caveat" id="s-parts-order">${t("Relevance is scored within each part of the corpus; across parts the order is close, not exact.")}</p><//>` : null}</div>
       <${Glance} s=${s}/>
       <div class="s-actions"><button type="button" class="s-btn" onClick=${function () { openFullAnalysis(s); }}>
         ${t("Open the full analysis")}</button></div>

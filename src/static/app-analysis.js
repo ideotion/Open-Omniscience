@@ -2497,7 +2497,9 @@
       if (!n || !seg || typeof seg.total !== "number") return "";
       return tf("{n} of {m} corpus files could not be searched.", {n: fmtNum(n, 0), m: fmtNum(seg.total + 1, 0)});
     }
-    function _anSegmentsNote(seg, t, TFW) {
+    // R1044 (row 1083): the "close, not exact" line is shown (not only on hover) whenever the payload says a relevance order
+    // was merged across files (`ordering.parts_statement`); every other order is exact across files and says nothing.
+    function _anSegmentsNote(seg, t, TFW, ordering) {
       if (!seg || typeof seg.total !== "number" || seg.total < 1) return "";
       const parts = [];
       const partial = seg.searched < seg.total;
@@ -2506,7 +2508,8 @@
         parts.push(TFW("Searched {n} of {m} parts of your corpus", {n: fmtNum(seg.searched + 1, 0), m: fmtNum(seg.total + 1, 0)}));
       }
       if (seg.capped && typeof seg.cap === "number") parts.push(TFW("Showing the first {n}.", {n: fmtNum(seg.cap, 0)}));
-      const method = t("Relevance is scored within each part of the corpus; across parts the order is close, not exact.");
+      const across = !!(ordering && ordering.parts_statement);
+      const method = across ? t("Relevance is scored within each part of the corpus; across parts the order is close, not exact.") : "";
       // Two reasons a part was not searched, each said only when it applies: this kind of search does not reach it yet
       // (`not_covered`), or it could not be read (the rest).
       const notCovered = Math.max(0, Number(seg.not_covered) || 0);
@@ -2514,8 +2517,9 @@
       const why = [];
       if (notCovered > 0) why.push(t("This kind of search does not cover the other parts of your corpus yet."));
       if (unread > 0) why.push(t("Your corpus is stored in several files; some could not be read for this search."));
-      const hover = partial ? why.concat([method]).join(" ") : method;
-      const text = parts.length ? parts.join(" · ") : method;
+      const hover = (partial ? why.concat(method ? [method] : []) : [method]).join(" ").trim();
+      const text = parts.length ? (across ? parts.concat([method]) : parts).join(" · ") : method;
+      if (!text) return "";
       return `<div class="hint muted" id="an-art-segments" title="${esc(hover)}">${esc(text)}</div>`;
     }
     function _anDrawArticles(arts, st) {
@@ -2589,7 +2593,7 @@
         + `<div class="hint" id="an-art-total">${d.total_exact === false
             ? `<b>${esc(TFW("At least {n} articles", {n: fmtNum(total, 0)}))}</b>`
             : `<b>${fmtNum(total, 0)}</b> ${esc(t("Articles"))}`}${_segUnreadText(d, TFW) ? ` <span class="card-caveat" id="an-art-unread">· ${esc(_segUnreadText(d, TFW))}</span>` : ""} <span class="muted">· ${esc(t("Open an article to read it, see its original source, and summarize or translate it."))}</span></div>`
-        + _anSegmentsNote(d.segments, t, TFW)
+        + _anSegmentsNote(d.segments, t, TFW, d.ordering)
         // Q618: the ORDER the list is in, stated on the list itself -- a ranked list is
         // not a sample of the corpus, and the reader should not have to infer which it is.
         + _anOrderingHtml(d.ordering)

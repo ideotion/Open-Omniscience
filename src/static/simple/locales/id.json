@@ -181,6 +181,7 @@
   "These figures were not read yet.": "Angka-angka ini belum dibaca.",
   "Read them now (this slows the import's analysis while it runs)": "Baca sekarang (ini memperlambat analisis impor selama pembacaan berlangsung)",
   "{n} of {m} corpus files could not be searched.": "{n} dari {m} berkas korpus tidak dapat dicari.",
-  "This kind of search does not cover the other parts of your corpus yet.": "Jenis pencarian ini belum mencakup bagian lain korpus Anda."
+  "This kind of search does not cover the other parts of your corpus yet.": "Jenis pencarian ini belum mencakup bagian lain korpus Anda.",
+  "Relevance is scored within each part of the corpus; across parts the order is close, not exact.": "Relevansi dinilai di dalam setiap bagian korpus; antarbagian urutannya mendekati, tidak persis."
  }
 }
