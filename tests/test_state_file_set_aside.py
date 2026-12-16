@@ -119,7 +119,6 @@ def test_a_damaged_file_that_cannot_be_moved_refuses_the_edit(tmp_path, monkeypa
     def no(*_a, **_k):
         raise PermissionError(errno.EACCES, "read-only")
 
-    monkeypatch.setattr(os, "link", no)
     monkeypatch.setattr(os, "rename", no)
     with pytest.raises(StateFileUnavailable):
         store.add_annotation("b.example", "ownership", "owned by B")
@@ -139,7 +138,7 @@ def test_restore_merges_annotations_by_identity_and_local_wins(tmp_path):
         ],
     }
     counts = store.merge_mine(incoming)
-    assert counts == {"kept": 1, "added": 1, "withheld": 0, "same": 1, "conflicts": 1, "refused": 2}
+    assert counts == {"kept": 1, "added": 1, "withheld": 0, "same": 1, "conflicts": 1, "refused": 2, "unsigned": False}
     d = store.load_mine()
     assert [x["target"] for x in d["annotations"]] == ["a.example", "c.example"]
     assert d["annotations"][0]["note"] == "mine"
@@ -277,10 +276,32 @@ def test_a_backup_not_signed_here_adds_nothing_to_a_set_you_have(tmp_path):
     assert store.load_mine()["author_name"] == "me"
 
 
-def test_a_backup_not_signed_here_is_adopted_into_an_empty_set(tmp_path):
-    counts = store.merge_mine({"author_name": "x", "annotations": [
-        {"target": "c.example", "kind": "ownership", "value": "owned by C", "created_at": "2026-01-01T00:00:00+00:00"}]}, signed_here=False)
-    assert counts["added"] == 1 and store.load_mine()["author_name"] == "x"
+def test_a_backup_not_signed_here_is_adopted_only_where_you_have_no_file(tmp_path):
+    incoming = {"author_name": "x", "annotations": [
+        {"target": "c.example", "kind": "ownership", "value": "owned by C", "created_at": "2026-01-01T00:00:00+00:00"}]}
+    store.set_author_name("Jane")  # a file of yours with no annotations in it: nothing is planted into it
+    assert store.merge_mine(incoming, signed_here=False)["withheld"] == 1
+    assert store.load_mine() == {"author_name": "Jane", "annotations": []}
+    _mine(tmp_path).unlink()  # no file here: adopted, as a restore onto a new installation always was, and said so
+    counts = store.merge_mine(incoming, signed_here=False)
+    assert counts["added"] == 1 and counts["unsigned"] is True and store.load_mine()["author_name"] == "x"
+
+
+def test_a_move_aside_never_leaves_a_second_name(tmp_path, monkeypatch):
+    """Security read B: link then unlink could leave the bytes under two names (a crash between, or a Windows file held open), and the erase
+    leaves a file with more than one name unwritten. A rename only: refused when it fails, never a growing set of names."""
+    p = tmp_path / "briefing_dismiss_reasons.json"
+    p.write_bytes(b"{bad")
+    monkeypatch.setattr(os, "link", lambda *_a, **_k: pytest.fail("no second name is ever made"))
+    assert read_json_state(p) is None
+    kept = _copies(p)
+    assert len(kept) == 1 and kept[0].stat().st_nlink == 1 and not p.exists()
+    p.write_bytes(b"{bad again")
+    monkeypatch.setattr(os, "rename", lambda *_a, **_k: (_ for _ in ()).throw(PermissionError(errno.EACCES, "held")))
+    for _ in range(3):
+        with pytest.raises(StateFileUnavailable):
+            read_json_state(p)
+    assert len(_copies(p)) == 1 and p.read_bytes() == b"{bad again"
 
 
 def _staged(staging: Path):

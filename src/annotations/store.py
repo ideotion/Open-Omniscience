@@ -89,17 +89,20 @@ _MERGE_MAX_CHARS = {"target": 4096, "kind": 64, "value": 4096, "note": 65536, "c
 def merge_mine(incoming: dict, *, signed_here: bool = True) -> dict:
     """Restore (row 1052, R1024): the union of your authored set and a backup's, by :func:`annotation_key`. Yours wins on a conflict and keeps
     your author name; nothing of yours is removed. Your set is what your exports sign as your own claims, so a backup this installation did
-    not sign (``signed_here=False``) adds nothing to a set that already holds annotations: what it would have added is counted as ``withheld``
-    (R800's rule, applied to authored assertions). Into an empty set it is adopted, as a restore onto a new installation always did.
+    not sign (``signed_here=False``) adds nothing to an existing file of yours, even one with no annotations left: what it would have added is
+    counted as ``withheld`` (R800's rule, applied to authored assertions). Where you have no file (or a damaged one was just moved aside) it is
+    adopted, as a restore onto a new installation always did; ``unsigned`` in the counts then says so.
     Returns the counts: ``kept`` (yours), ``added`` (from the backup), ``withheld``, ``same`` (in both), ``conflicts`` (in both with another
     note: yours kept), ``refused`` (entries that are not annotations, or past the bounds)."""
     if not _mine_shape(incoming):
         raise ValueError("the backup's annotations file is not an annotations file")
-    counts = {"kept": 0, "added": 0, "withheld": 0, "same": 0, "conflicts": 0, "refused": 0}
+    counts = {"kept": 0, "added": 0, "withheld": 0, "same": 0, "conflicts": 0, "refused": 0, "unsigned": not signed_here}
     with file_lock(_mine_path()):
         existed = _mine_path().exists()
         d = load_mine(locked=True)
-        add = signed_here or not d["annotations"]
+        # A backup not signed here is adopted only where no file of yours is there now (none existed, or a damaged one was just moved
+        # aside), as a restore onto a new installation always did; never into an existing file, even one whose list is empty.
+        add = signed_here or not _mine_path().exists()
         name_before = d.get("author_name")
         if add and (not existed or not d["annotations"] and d.get("author_name") == _MINE_AUTHOR):
             # No set of yours to keep the name of (none, or a damaged one just moved aside): the backup's name comes with it.

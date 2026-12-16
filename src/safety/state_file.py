@@ -13,8 +13,8 @@ with it.
 Now, :func:`read_json_state`:
 
 * a file that is absent reads as ``None`` (nothing kept yet);
-* a file whose bytes are damaged (not UTF-8, not JSON, nested too deeply, the wrong shape, or an ``EIO`` read) is MOVED
-  ASIDE, under the file's lock, to ``<name>.unreadable-<UTC time>`` (``-2``, ``-3`` ... when that name is taken: an earlier
+* a file whose bytes are damaged (not UTF-8, not JSON, nested too deeply, the wrong shape, or an ``EIO`` read) is RENAMED
+  (never copied or linked: the erase overwrites a file with one name), under the file's lock, to ``<name>.unreadable-<UTC time>`` (``-2``, ``-3`` ... when that name is taken: an earlier
   copy is never overwritten), the folder is flushed, and the read answers ``None`` so the next save starts a fresh file
   beside the kept copy. :func:`set_aside_copies` lists every such copy, and the page names them on Home and in the
   annotations panel until the user moves or deletes them;
@@ -38,7 +38,7 @@ import logging
 import os
 import stat
 from collections.abc import Callable
-from contextlib import nullcontext, suppress
+from contextlib import suppress
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -71,8 +71,14 @@ def _aside_name(path: Path, stamp: str, n: int) -> Path:
 
 
 def _move_aside(path: Path, ident: tuple[int, int, int] | None) -> Path | None:
-    """Move ``path`` to a new ``.unreadable-`` name, never over an existing one. ``None`` when the file read as damaged is no longer there (another writer
-    moved or replaced it in between: the caller reads again). Raises :class:`StateFileUnavailable` when it cannot be moved."""
+    """Rename ``path`` to a free ``.unreadable-`` name, checked free and the file's identity checked again just before, under the file's lock (the
+    caller holds it). ``None`` when the file read as damaged is no longer there (another writer moved or replaced it in between: the caller reads
+    again). Raises :class:`StateFileUnavailable` when it cannot be moved.
+
+    A rename, never a second name and an unlink: a crash between those two, or a Windows file another program holds open, left the bytes under two
+    names, and the erase leaves a file with more than one name unwritten (R839), so the user's own text could outlive an erase. Stated limit: where
+    the filesystem cannot lock (``file_lock`` runs unlocked and says so) two servers can still race between the free-name check and the rename on
+    Linux and macOS, where a rename replaces an existing name; Windows refuses it."""
     from src.safety.file_lock import flush_folder
 
     if ident is None or _identity(path) != ident:
@@ -80,42 +86,18 @@ def _move_aside(path: Path, ident: tuple[int, int, int] | None) -> Path | None:
     stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
     for n in range(1, 1000):
         dest = _aside_name(path, stamp, n)
-        try:
-            # A second name for the same file fails, never overwrites, when the name is taken, even by another process at the same moment.
-            os.link(path, dest)
-        except FileExistsError:
+        if os.path.lexists(dest):
             continue
+        if _identity(path) != ident:
+            return None
+        try:
+            os.rename(path, dest)
         except FileNotFoundError:
-            return None  # gone since the check (another writer moved or replaced it): the caller reads again
-        except OSError:
-            # A drive that cannot give a file a second name (FAT, exFAT, some network shares): a rename to a name checked free under the lock.
-            if os.path.lexists(dest):
-                continue
-            if _identity(path) != ident:
-                return None
-            try:
-                os.rename(path, dest)
-            except FileNotFoundError:
-                return None
-            except OSError as fault:
-                raise StateFileUnavailable(errno.EIO, f"{path.name} is damaged and could not be moved aside ({type(fault).__name__})") from fault
-        else:
-            if _identity(dest) != ident:  # the second name went to a file that replaced the damaged one between the check and the link
-                with suppress(OSError):
-                    os.unlink(dest)
-                return None
-            if _identity(path) != ident:  # replaced in between by a writer outside the lock: its new file keeps its name
-                with suppress(OSError):
-                    os.unlink(dest)
-                return None
-            try:
-                os.unlink(path)
-            except FileNotFoundError:
-                pass  # gone already: the copy holds the damaged bytes
-            except OSError as fault:
-                with suppress(OSError):
-                    os.unlink(dest)
-                raise StateFileUnavailable(errno.EIO, f"{path.name} is damaged and could not be moved aside ({type(fault).__name__})") from fault
+            return None  # gone since the check: the caller reads again
+        except FileExistsError:
+            continue  # Windows: the name was taken in between
+        except OSError as fault:
+            raise StateFileUnavailable(errno.EIO, f"{path.name} is damaged and could not be moved aside ({type(fault).__name__})") from fault
         with suppress(OSError):
             flush_folder(path.parent)
         return dest
@@ -149,8 +131,13 @@ def read_json_state(path: Path, *, shape: Callable[[Any], bool] | None = None, l
                     return data
             except (UnicodeDecodeError, json.JSONDecodeError, RecursionError, ValueError):
                 pass
-        with nullcontext() if locked else file_lock(path):
+        if locked:
             kept = _move_aside(path, ident)
+        else:
+            with file_lock(path) as held:
+                if not held.locked:  # no lock on this filesystem: a move could race another server's, so the file is left as it is
+                    raise StateFileUnavailable(errno.ENOLCK, f"{name} is damaged and could not be locked to move it aside")
+                kept = _move_aside(path, ident)
         if kept is not None:
             # The class only: the file holds the user's own notes and choices, never written into a log.
             _LOG.warning("%s could not be read; it was kept as %s and a fresh file is started beside it", name, kept.name)
