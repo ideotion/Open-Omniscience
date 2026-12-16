@@ -737,7 +737,7 @@ def volume_backup_status() -> dict:
 _BUILD_OWN_SUFFIXES = (".ooenc", ".oopar", ".oopart")
 
 
-def _only_an_unfinished_build(p: Path) -> bool:
+def _only_an_unfinished_build(p: Path, also: frozenset[str] = frozenset()) -> bool:
     """Whether the folder ``p`` holds nothing but this app's own unfinished volume build: a building log that reads (never
     through a link) as one, no finished manifest, no name a build does not write, and no volume its log does not name
     (:func:`_volumes_all_logged`). A folder that lost its ``volumes.json`` but keeps a finished set's volumes beside a stale
@@ -750,7 +750,7 @@ def _only_an_unfinished_build(p: Path) -> bool:
         return False
     for entry in p.iterdir():
         name = entry.name
-        if name == BUILDING_NAME:
+        if name == BUILDING_NAME or (name in also and entry.is_file() and not entry.is_symlink()):
             continue
         if name.startswith(".bak-build-"):
             if entry.is_symlink() or getattr(entry, "is_junction", lambda: False)() or not entry.is_dir():
@@ -763,20 +763,18 @@ def _only_an_unfinished_build(p: Path) -> bool:
 
 def _this_exports_own_folder(p: Path) -> bool:
     """Whether ``p`` is a dated export folder (``POST /api/backup/export-folder``, made by an exclusive mkdir for ONE export)
-    that holds no volume set yet: its request record and the large-data copy phase's files may be there, and the volumes
-    belong beside them. Volumes already there are taken only as this export's own unfinished build (a building log of the
-    right kind); a finished ``volumes.json`` never is."""
-    from src.backup.export_folder import is_export_folder_name
-    from src.backup.manifest_file import read_manifest_json
-    from src.backup.stream_backup import _BUILDING_KIND, BUILDING_NAME, VOLUMES_MANIFEST_MAX_BYTES
-    from src.backup.volumes import MANIFEST_NAME
+    that holds no volume set yet: nothing but its request record, or that plus this export's own unfinished build (the
+    volumes phase runs first, so the large-data copy's files are never there before it). An older, finished export (its
+    summary, copied data, a ``volumes.json``) is never one: the new backup gets a fresh subfolder (Q213 = c, final Opus read)."""
+    from src.backup.export_folder import REQUEST_NAME, is_export_folder_name
 
-    if not is_export_folder_name(p.name) or (p / MANIFEST_NAME).exists() or (p / MANIFEST_NAME).is_symlink():
+    if not is_export_folder_name(p.name):
         return False
-    if not any(e.name.endswith(_BUILD_OWN_SUFFIXES) for e in p.iterdir()):
-        return True
-    log = read_manifest_json(p / BUILDING_NAME, max_bytes=VOLUMES_MANIFEST_MAX_BYTES)
-    return isinstance(log, dict) and log.get("kind") == _BUILDING_KIND and _volumes_all_logged(p, log)
+    rec = p / REQUEST_NAME
+    if not (rec.is_file() and not rec.is_symlink()):
+        return False
+    others = [e for e in p.iterdir() if e.name != REQUEST_NAME]
+    return not others or _only_an_unfinished_build(p, also=frozenset({REQUEST_NAME}))
 
 
 def _volumes_all_logged(p: Path, log: dict) -> bool:

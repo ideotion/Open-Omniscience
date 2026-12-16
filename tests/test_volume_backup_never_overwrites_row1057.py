@@ -148,14 +148,15 @@ def test_the_panel_names_the_folder_written():
 
 
 def test_a_dated_export_folder_from_the_export_folder_route_gets_its_volumes_in_place(tmp_path):
-    """POST /api/backup/export-folder makes ONE folder per export and may write its request record and the large-data copy
-    there first: the volumes belong beside them, not in a folder nested inside."""
+    """POST /api/backup/export-folder makes ONE folder per export and writes its request record there; the volumes phase runs
+    first, so the volumes belong beside the record, not in a folder nested inside."""
     from src.backup.export_folder import REQUEST_NAME
 
     d = allocate_export_folder(tmp_path)
     (d / REQUEST_NAME).write_text("{}", encoding="utf-8")
-    (d / "dumps").mkdir()
     assert backup_v2._volume_backup_target(str(d)) == (str(d), None)
+    (d / "dumps").mkdir()  # anything else there is an earlier export's: a fresh one (final Opus read)
+    assert Path(backup_v2._volume_backup_target(str(d))[0]).parent == d
 
 
 def test_a_dated_export_folder_with_a_finished_set_still_gets_a_fresh_one(tmp_path):
@@ -205,6 +206,10 @@ def test_a_finished_set_that_lost_its_manifest_beside_a_stale_log_is_never_resum
     volumes.json was lost; resuming there would collect its volumes as orphans, so the backup goes to a fresh subfolder."""
     dest = tmp_path / ("202612160500_OpenOmniscience_Backup" if export_folder else "dest")
     dest.mkdir()
+    if export_folder:
+        from src.backup.export_folder import REQUEST_NAME
+
+        (dest / REQUEST_NAME).write_text("{}", encoding="utf-8")
     for n in ("vol-00001.ooenc", "vol-00002.ooenc", "vol-00003.ooenc", "vol-00004.ooenc"):
         (dest / n).write_bytes(n.encode())
     _stale_log(dest, ["vol-00001.ooenc", "vol-00002.ooenc"])
@@ -231,3 +236,27 @@ def test_our_build_stopped_between_placing_a_volume_and_logging_it_is_resumed(tm
     (dest / "vol-00004.ooenc.oopart").write_bytes(b"part")
     _stale_log(dest, ["vol-00001.ooenc", "vol-00002.ooenc"])
     assert backup_v2._volume_backup_target(str(dest))[0] == str(dest)
+
+
+@pytest.mark.parametrize("left", ["BACKUP_SUMMARY.md", "copied-data.bin"])
+def test_an_older_finished_export_folder_gets_a_fresh_one(tmp_path, left):
+    """Final Opus read: a dated export folder that holds anything beside its request record (its summary, copied data) is an
+    earlier export, never this one's: written in place, its summary would be rewritten."""
+    from src.backup.export_folder import REQUEST_NAME
+
+    d = allocate_export_folder(tmp_path)
+    (d / REQUEST_NAME).write_text("{}", encoding="utf-8")
+    (d / left).write_text("earlier", encoding="utf-8")
+    target = Path(backup_v2._volume_backup_target(str(d))[0])
+    assert target.parent == d and is_export_folder_name(target.name)
+    assert (d / left).read_text(encoding="utf-8") == "earlier"
+
+
+def test_a_dated_export_folder_with_its_own_unfinished_build_is_resumed(tmp_path):
+    from src.backup.export_folder import REQUEST_NAME
+
+    d = allocate_export_folder(tmp_path)
+    (d / REQUEST_NAME).write_text("{}", encoding="utf-8")
+    (d / "vol-00001.ooenc").write_bytes(b"v")
+    _stale_log(d, ["vol-00001.ooenc"])
+    assert backup_v2._volume_backup_target(str(d))[0] == str(d)

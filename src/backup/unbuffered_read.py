@@ -136,6 +136,8 @@ def unbuffered_sha256(path: Path, f: BinaryIO, max_bytes: int | None) -> str | N
             if max_bytes is not None and total > max_bytes:
                 raise LongerThanListed(sentence.said("{name}", name=str(path)))
             h.update(c.string_at(buf, n))
+            if n < CHUNK:
+                break  # a short read of a local file is its end; the pointer is no longer sector-aligned, so never read on
         return h.hexdigest()
     finally:
         if buf:
