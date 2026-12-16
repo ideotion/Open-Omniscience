@@ -1382,8 +1382,9 @@
     </section>
 
     <section class="panel">
-      <h2 style="cursor:pointer;user-select:none" tabindex="0" data-on-click="toggleMktConfig()" data-on-key="Enter Space" data-on-keydown="ooPrevent(event);toggleMktConfig()">
-        <span id="mkt-config-caret">▸</span> Configure data sources (feeds &amp; extraction rules)</h2>
+      <h2 style="user-select:none"><button type="button" id="mkt-config-toggle" aria-expanded="false" aria-controls="mkt-config"
+        style="background:none;border:none;padding:0;margin:0;font:inherit;color:inherit;cursor:pointer;text-align:start"
+        data-on-click="toggleMktConfig()"><span id="mkt-config-caret" aria-hidden="true">▸</span> Configure data sources (feeds &amp; extraction rules)</button></h2>
       <div id="mkt-config" style="display:none">
       <div class="hint" style="margin-bottom:8px">Most users won't need this. Curated feeds give trends out of
         the box; extraction rules let you add a price from a specific page (a number is recorded only where

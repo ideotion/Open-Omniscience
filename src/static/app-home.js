@@ -1659,6 +1659,7 @@
       if (prev) prev.setAttribute("aria-label", t("Previous Lead"));
       if (next) next.setAttribute("aria-label", t("Next Lead"));
       const b = $("carousel-pause");
+      if (b) b.hidden = _carReducedMotion();  // reduced motion: it never turns by itself, so there is nothing to pause
       if (b) {
         b.textContent = _carPaused ? "▶" : "⏸";
         b.setAttribute("aria-pressed", _carPaused ? "true" : "false");
@@ -1688,7 +1689,12 @@
     }
     function _carStop() { if (_carTimer) { clearInterval(_carTimer); _carTimer = null; } _carFaceLive(true); }
     function _carHold() { _carStop(); }                 // hover/focus pause (keeps the user's toggle state)
-    function _carRelease() { if (!_carPaused) _carStart(); }
+    // The pointer leaving does not restart a carousel that keyboard focus is still inside (row 1071's read).
+    function _carRelease() {
+      const car = $("home-carousel") && $("home-carousel").querySelector(".carousel");
+      if (car && car.contains(document.activeElement)) return;
+      if (!_carPaused) _carStart();
+    }
 
     // The "pleasing progress bar" for a background briefing recompute (remarks 6/7).
     // Determinate once producers report (done/total), indeterminate until then. Honest:

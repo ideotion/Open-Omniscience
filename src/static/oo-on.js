@@ -449,12 +449,13 @@
     ],
     keydown: [
       // Row 1041 (audit 0.7 D2-7): Enter and Space reach the clickable cells, cards, rows and pills that had a click only.
-      "_conceptDrillCountry", "agOpenDeduced", "agOpenMonth", "agOpenMonthYear", "agOpenYear", "agPickDate", "agShowDay", "agendaSetTag",
-      "applySrcFilters", "chartSymbol", "conjCombine", "conjContrast", "createSuperGroup", "dumpFtsSearch", "dumpReadPage",
-      "expandCitedSource", "exploreTerm", "filterDoc", "goldBuilderKey", "govShowLaw", "leadFlipKeyFrom", "loadCitedSources",
-      "loadConvergences", "loadProfile", "lookupAnnotations", "lunarTestTerm", "mbAnchorKey", "ooClearValue", "ooPrevent",
-      "openAnalysisFor", "openAnalysisForIds", "openPalette", "openSourcesForKeyword", "openTaskManager", "palKey", "pickLang", "pickTerm", "pullModelFromBox",
-      "sgAddMember", "sgAddRing", "srcFilterTag", "toggleMktConfig", "vitalsKey",
+      "_conceptDrillCountry", "agOpenDeduced", "agOpenMonth", "agOpenMonthYear", "agOpenYear", "agPickDate",
+      "agShowDay", "agendaSetTag", "applySrcFilters", "chartSymbol", "conjCombine", "conjContrast",
+      "createSuperGroup", "dumpFtsSearch", "dumpReadPage", "expandCitedSource", "exploreTerm", "filterDoc",
+      "goldBuilderKey", "govShowLaw", "leadFlipKeyFrom", "loadCitedSources", "loadConvergences", "loadProfile",
+      "lookupAnnotations", "lunarTestTerm", "mbAnchorKey", "ooClearValue", "ooPrevent", "ooStop", "openAnalysisFor",
+      "openAnalysisForIds", "openPalette", "openSourcesForKeyword", "openTaskManager", "palKey", "pickLang",
+      "pickTerm", "pullModelFromBox", "sgAddMember", "sgAddRing", "srcFilterTag", "vitalsKey",
     ],
     toggle: [
       "onAiActivityToggle",

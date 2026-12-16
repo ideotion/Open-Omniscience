@@ -86,3 +86,33 @@ def test_the_carousel_is_no_live_region_while_it_rotates_by_itself():
     assert "_carReducedMotion()" in start and "_carFaceLive(false)" in start
     assert "_carFaceLive(true)" in function_body(home, "_carStop")
     assert "prefers-reduced-motion: reduce" in function_body(home, "_carReducedMotion")
+
+
+def test_keys_on_a_button_inside_a_keyboard_card_stay_the_buttons():
+    """The Opus read of row 1041: Enter on "Analyse" inside a Markets card ran the card's chart instead, because the
+    keydown walk reached the card. Each inner button stops the walk on its own keys, and its own click then runs."""
+    markets = read_static("app-markets.js")
+    assert markets.count('data-on-key="Enter Space" data-on-keydown="ooStop(event)"') == 2
+
+
+def test_the_markets_configure_heading_is_a_real_button_that_says_whether_it_is_open():
+    html = read_static("index.html")
+    assert '<button type="button" id="mkt-config-toggle" aria-expanded="false" aria-controls="mkt-config"' in html
+    assert 'tg.setAttribute("aria-expanded", String(open))' in function_body(read_static("app-markets.js"), "toggleMktConfig")
+
+
+def test_dialogs_filled_after_opening_have_a_name_when_they_open():
+    assert '$("lv-title").textContent = t("Loading…");' in read_static("app-living.js")
+    assert read_static("app-analysis.js").count('$("pc-title").textContent = t("Loading…");') == 2
+
+
+def test_the_carousel_does_not_restart_under_keyboard_focus():
+    home = read_static("app-home.js")
+    assert "car.contains(document.activeElement)" in function_body(home, "_carRelease")
+    assert "b.hidden = _carReducedMotion()" in function_body(home, "_carLabels")
+
+
+def test_the_activity_host_gives_way_inside_the_fixed_chip():
+    css = read_static("app.css")
+    assert ".activity .act-host { flex:0 1000 160px; min-width:0; }" in css
+    assert ".activity .act-host:empty { display:none; }" in css

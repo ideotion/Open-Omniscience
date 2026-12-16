@@ -718,7 +718,10 @@
     .activity[hidden] { display:inline-flex; visibility:hidden; }
     .activity { width:270px; box-sizing:border-box; position:relative; }
     #activity-label { flex:0 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; }
-    .act-host { flex:0 0 auto; }
+    /* Inside the fixed chip the host gives way first (shrink 1000:1), so the label reads whole (the Opus read: a 160 px host left "Collecting 1,234/5,678…"
+       about 67 px); the chip's outer width is what holds the bar still, so what moves inside it moves nothing else. */
+    .activity .act-host { flex:0 1000 160px; min-width:0; }
+    .activity .act-host:empty { display:none; }
     /* At 1320 px and narrower the search box can no longer absorb the 270 px slot, so the chip is its spinner only (its
        label and host stay in the live region for screen readers, visually hidden; its colour and dashed border still say
        collecting or paused, and a click opens the task manager). Measured in
