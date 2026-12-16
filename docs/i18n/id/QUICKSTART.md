@@ -161,14 +161,7 @@ alembic upgrade head
 
 ## C. Di Windows 11 (PowerShell)
 
-**Status dukungan yang jujur — baca ini dulu.** Setiap proses CI membuktikan tiga hal di
-`windows-latest`: pemasangan dependensi, **pemeriksaan boot** (seluruh aplikasi dapat diimpor),
-dan **enkripsi SQLCipher saat disimpan** — yang terakhir pada jalur yang *memblokir*, sehingga
-enkripsinya bukan tebakan. Tidak ada yang terbukti di luar itu. **Jalur pytest
-Windows macet** (proses terbaru yang selesai tertahan di `pytest` selama 3h21m dan ~6h, dibandingkan 18 menit
-di macOS), dan **belum ada yang mengeklik seluruh antarmuka di Windows**. Jadi: harapkan pemasangan
-dan peluncuran berhasil, anggap segala sesuatu setelah boot belum terverifikasi, dan mohon laporkan apa yang
-rusak. Linux tetap menjadi gerbang rilis.
+**Status dukungan yang jujur — baca ini dulu.** Pada pull request, satu-satunya tugas Windows adalah **pemeriksaan driver**: ia memasang driver SQLCipher (`sqlcipher3`) di `windows-latest` dan membuka basis data terenkripsi dengannya, tanpa memasang atau menjalankan aplikasi. Pemasangan aplikasi, pemeriksaan boot, dan rangkaian uji berjalan di Windows hanya pada jalur Windows **malam hari** (enam bagian, masing-masing hingga dua jam; yang paling lambat memakan 70 sampai 90 menit) dan ketika seorang pemelihara menjalankan CI dengan Windows dinyalakan, atau dengan daftar berkas uji bernama yang lalu berjalan pada satu tugas Windows. Sejak baris docket 776, uji yang gagal di sana membuat run gagal alih-alih tampil hijau. **Belum ada yang mengeklik antarmuka di Windows.** Jadi: harapkan pemasangan dan peluncuran berjalan, anggap semua setelah boot kurang teruji dibanding Linux, dan mohon laporkan apa yang rusak. Linux tetap menjadi patokan rilis.
 
 ### 1. Instalasi
 

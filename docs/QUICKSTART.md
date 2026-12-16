@@ -159,14 +159,7 @@ alembic upgrade head
 
 ## C. On Windows 11 (PowerShell)
 
-**Honest support status — read this first.** On a pull request, the only Windows job is a
-**driver check**: it installs the SQLCipher driver (`sqlcipher3`) on `windows-latest` and opens an
-encrypted database with it, with no app install and no boot. The app install, the boot check and
-the test suite run on Windows only in the **nightly** Windows lane (six shards of roughly 45
-minutes) and when a maintainer dispatches CI with Windows switched on; since docket row 776 a
-failing test there fails the run instead of reading green. **Nobody has clicked through the UI on
-Windows.** So: expect install and launch to work, treat everything past boot as less tested than
-Linux, and please report what breaks. Linux remains the release gate.
+**Honest support status — read this first.** On a pull request, the only Windows job is a **driver check**: it installs the SQLCipher driver (`sqlcipher3`) on `windows-latest` and opens an encrypted database with it, with no app install and no boot. The app install, the boot check and the test suite run on Windows only in the **nightly** Windows lane (six shards, up to two hours each; the slowest has taken 70 to 90 minutes) and when a maintainer dispatches CI with Windows switched on, or with a list of named test files that then run on one Windows job. Since docket row 776 a failing test there fails the run instead of reading green. **Nobody has clicked through the UI on Windows.** So: expect install and launch to work, treat everything past boot as less tested than Linux, and please report what breaks. Linux remains the release gate.
 
 ### 1. Install
 

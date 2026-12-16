@@ -526,13 +526,13 @@ def test_render_p0_result_does_not_shadow_the_real_html_escaper():
 def test_dump_and_osm_pollers_clear_before_set():
     """Audit finding 2026-07-17 (L5): startDump's inline dump-progress poller and
     _osmPoll each created a fresh setInterval with NO shared timer variable to clear
-    first -- unlike the established _llmPullStartPoll/_volStartPoll/_fbStartPoll
-    pattern elsewhere in this file. Starting several dump editions (the multi-pick
+    first -- unlike the established _llmPullStartPoll pattern elsewhere in this file
+    (its siblings _volStartPoll and _fbStartPoll went with the dead panels they drove). Starting several dump editions (the multi-pick
     loop calls startDump once per edition) or clicking Download on several OSM
     regions in quick succession (a real action the merged region-list UI invites)
     stacked one independent 3s poller per start/click -- a polling-storm repeat of
     the 2026-06-27/07-01 item-F5 family. Regression guard: both pollers must
-    clear-before-set, matching the three known-good pollers' shape exactly."""
+    clear-before-set, matching the known-good poller's shape exactly."""
     appjs = app_js()
 
     def _fn_body(marker: str) -> str:
