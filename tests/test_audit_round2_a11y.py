@@ -54,7 +54,7 @@ def test_every_clickable_element_is_reachable_by_keyboard():
 
 def test_the_named_exceptions_still_exist():
     seen = {(name, call) for name, _line, _tag, call in _sites()}
-    assert _NOT_AN_ACTION <= seen, _NOT_AN_ACTION - seen
+    assert seen >= _NOT_AN_ACTION, _NOT_AN_ACTION - seen
 
 
 def test_every_dialog_has_an_accessible_name():
