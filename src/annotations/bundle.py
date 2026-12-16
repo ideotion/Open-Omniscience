@@ -68,7 +68,7 @@ class Annotation:
             target=d["target"],
             kind=d["kind"],
             value=d["value"],
-            note=d.get("note", ""),
+            note=d.get("note") or "",  # a stored null (an older restore adopted a backup's file whole) reads as no note
             created_at=d.get("created_at", datetime.now(UTC).isoformat()),
         )
 

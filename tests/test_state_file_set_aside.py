@@ -367,3 +367,11 @@ def test_simple_mode_keeps_no_query_in_session_storage_with_history_off():
     assert 'kept.query = ""; kept.ids = null; kept.label = "";' in src
     assert "function saveState() { ssSet(K_STATE, JSON.stringify(_storable())); }" in src
     assert 'if (view === "search") learnHistorySetting();' in src
+
+
+def test_a_stored_null_note_does_not_break_the_export(tmp_path):
+    mine = _mine(tmp_path)
+    mine.parent.mkdir(parents=True, exist_ok=True)
+    mine.write_text(json.dumps({"author_name": "me", "annotations": [
+        {"target": "a.example", "kind": "ownership", "value": "v", "note": None, "created_at": "2026-01-01T00:00:00+00:00"}]}), "utf-8")
+    assert store.export_bundle()["manifest"]["annotations"][0]["note"] == ""

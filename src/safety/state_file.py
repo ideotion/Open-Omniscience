@@ -134,9 +134,7 @@ def read_json_state(path: Path, *, shape: Callable[[Any], bool] | None = None, l
         if locked:
             kept = _move_aside(path, ident)
         else:
-            with file_lock(path) as held:
-                if not held.locked:  # no lock on this filesystem: a move could race another server's, so the file is left as it is
-                    raise StateFileUnavailable(errno.ENOLCK, f"{name} is damaged and could not be locked to move it aside")
+            with file_lock(path):  # where the filesystem cannot lock, file_lock still serialises this process's threads (see _move_aside's limit)
                 kept = _move_aside(path, ident)
         if kept is not None:
             # The class only: the file holds the user's own notes and choices, never written into a log.

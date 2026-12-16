@@ -843,7 +843,7 @@ def _annotations_markdown(lines: list[str], mine: dict[str, Any]) -> None:
             "go out signed as your own. Import them as a bundle from their author if you want them."
         )
     if mine.get("refused"):
-        lines.append(f"- {_fmt_count(mine['refused'])} in the backup were not annotations and were left out.")
+        lines.append(f"- {_fmt_count(mine['refused'])} in the backup were left out: not annotations, no date, or too large.")
     lines.append("")
 
 
