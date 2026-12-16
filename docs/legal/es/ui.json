@@ -13,5 +13,6 @@
   "decline_confirm_btn": "Desinstalar y borrar todo",
   "decline_cancel_btn": "Cancelar",
   "uninstalling": "Desinstalando — la aplicación se está cerrando y sus archivos se están eliminando. Puede cerrar esta ventana.",
-  "error": "No se han podido cargar los documentos legales."
+  "error": "No se han podido cargar los documentos legales.",
+  "decline_refused": "La aplicación se negó a desinstalarse desde esta solicitud: solo lo acepta desde su propia página de primer inicio. Recargue esta página e inténtelo de nuevo."
 }

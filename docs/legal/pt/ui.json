@@ -13,5 +13,6 @@
   "decline_confirm_btn": "Desinstalar e apagar tudo",
   "decline_cancel_btn": "Cancelar",
   "uninstalling": "A desinstalar — a aplicação está a encerrar e os seus ficheiros estão a ser removidos. Pode fechar esta janela.",
-  "error": "Não foi possível carregar os documentos jurídicos."
+  "error": "Não foi possível carregar os documentos jurídicos.",
+  "decline_refused": "O aplicativo recusou desinstalar a partir desta solicitação: ele só aceita isso a partir da sua própria página de primeira execução. Recarregue esta página e tente de novo."
 }
