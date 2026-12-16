@@ -54,6 +54,7 @@ LEGAL_UI_EN: dict[str, str] = {
     "decline_cancel_btn": "Cancel",
     "uninstalling": "Uninstalling — the app is stopping and its files are being removed. You can close this window.",
     "error": "Could not load the legal documents.",
+    "decline_refused": "The app refused to uninstall from this request: it accepts that only from its own first-launch page. Reload this page and try again.",
 }
 LEGAL_UI_FR: dict[str, str] = {
     "heading": "Documents juridiques",
@@ -71,6 +72,7 @@ LEGAL_UI_FR: dict[str, str] = {
     "decline_cancel_btn": "Annuler",
     "uninstalling": "Désinstallation — l'application s'arrête et ses fichiers sont supprimés. Vous pouvez fermer cette fenêtre.",
     "error": "Impossible de charger les documents juridiques.",
+    "decline_refused": "L'application a refusé de se désinstaller depuis cette requête : elle ne l'accepte que depuis sa propre page de premier lancement. Rechargez cette page et réessayez.",
 }
 
 # The literal confirmation word the user must type to trigger the decline-uninstall.

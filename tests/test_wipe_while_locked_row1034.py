@@ -1,0 +1,314 @@
+"""Row 1034 (R1026, R1032): a locked app can still be wiped without its passphrase, and only from the app's own page.
+
+The three wipe actions (declining the legal documents, the panic wipe, the uninstall) answer while an encrypted store is locked,
+behind one guard: the request must carry an Origin that names this server AND the per-start token
+(``src.api.action_token``), whether the store is locked or not. A client that sends no Origin, or no token, is refused before the
+body is read. A wrong passphrase typed first changes nothing. Each action, run against a real locked encrypted store in a child
+process (so nothing here latches or closes this process's own state), completes and leaves no data or key file behind. The
+uninstall's watcher is the real one, run on the plan the request made; the app folder is a stand-in, never this checkout.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from src.api import action_token
+from src.api.unlock import allowed_while_locked
+from src.database.connect import have_driver
+
+_ROOT = Path(__file__).resolve().parents[1]
+_HERE = "http://127.0.0.1:8000"
+
+
+# ----------------------------------------------------------------------------------------------- the gate itself
+
+
+@pytest.mark.parametrize("state", ["locked", "fresh"])
+def test_only_the_two_wipe_routes_join_the_locked_allowlist_and_only_as_exact_paths(state):
+    assert allowed_while_locked("/api/safety/panic", state)
+    assert allowed_while_locked("/api/safety/uninstall", state)
+    for other in ("/api/safety/uninstall/plan", "/api/safety/secure-erase", "/api/safety/settings",
+                  "/api/safety/panicX", "/api/safety/uninstall/", "/api/safety/backup/encrypted"):
+        assert not allowed_while_locked(other, state), other
+
+
+def test_the_token_never_goes_in_a_url_a_log_or_a_bundle():
+    """R1032 (4): nothing but the token module and the two answers that hand it to the app's pages reads it."""
+    readers = []
+    for p in (_ROOT / "src").rglob("*.py"):
+        text = p.read_text(encoding="utf-8", errors="replace")
+        if p.name != "action_token.py" and re.search(r"from src\.api\.action_token import[^\n]*\btoken\b|action_token\.(_TOKEN|token)\b", text):
+            readers.append(p.relative_to(_ROOT).as_posix())
+    assert readers == ["src/api/legal.py"], readers
+    legal = (_ROOT / "src/api/legal.py").read_text(encoding="utf-8")
+    assert len(re.findall(r"(?<![\w.])token\(\)", legal)) == 2  # GET /api/legal/action-token and the documents payload, nothing else
+    for js in ("src/static/unlock.js", "src/static/app-backup.js"):
+        text = (_ROOT / js).read_text(encoding="utf-8")
+        assert "X-OO-Action-Token" in text
+        assert not re.search(r"[?&]token=|action-token\?|localStorage\.setItem\([^)]*[Tt]oken|console\.\w+\([^)]*[Tt]oken", text), js
+    assert action_token.ACTION_TOKEN_HEADER == "X-OO-Action-Token"
+
+
+# --------------------------------------------------------------------------------------- the real locked store
+
+_CHILD = r"""
+import json, os, sys
+from pathlib import Path
+data = Path(os.environ["OO_DATA_DIR"])
+from src.database.connect import connect
+db = data / "open_omniscience.db"
+con = connect(db, key="the-right-passphrase-Wm3#", create_encrypted=True)
+con.execute("CREATE TABLE t(x)")
+con.executemany("INSERT INTO t VALUES (?)", [("secret-row" * 40,)] * 200)
+con.commit(); con.close()
+action, wrong_first = sys.argv[1], sys.argv[2] == "1"
+captured = {}
+import src.safety.uninstall as U
+real = U.request_uninstall
+def stub(**kw):
+    kw.pop("src_dir", None)
+    return real(src_dir=Path(os.environ["FAKE_APP"]), _spawn=lambda plan, pid: captured.update(plan=plan),
+                _arm_shutdown=lambda: None, **kw)
+U.request_uninstall = stub
+from fastapi.testclient import TestClient
+from src.api.main import app
+out = {}
+with TestClient(app, base_url="http://127.0.0.1:8000") as c:
+    out["state"] = c.get("/api/system/lock-state").json().get("state")
+    if wrong_first:
+        out["wrong"] = c.post("/api/system/unlock", json={"passphrase": "not-it"}, headers={"Origin": "http://127.0.0.1:8000"}).status_code
+    tok = c.get("/api/legal/action-token").json()["token"]
+    here = {"Origin": "http://127.0.0.1:8000"}
+    path, body = {"panic": ("/api/safety/panic", {"confirm": True}),
+                  "uninstall": ("/api/safety/uninstall", {"confirm": True, "mode": "secure"}),
+                  "decline": ("/api/legal/decline", {"confirm": True, "word": "UNINSTALL"})}[action]
+    out["no_origin"] = c.post(path, json=body, headers={"X-OO-Action-Token": tok}).status_code
+    out["no_token"] = c.post(path, json=body, headers=here).status_code
+    out["foreign"] = c.post(path, json=body, headers={"Origin": "http://127.0.0.1:9999", "X-OO-Action-Token": tok}).status_code
+    out["no_confirm"] = c.post(path, json={**body, "confirm": False}, headers={**here, "X-OO-Action-Token": tok}).status_code
+    out["db_after_refusals"] = db.exists()
+    r = c.post(path, json=body, headers={**here, "X-OO-Action-Token": tok})
+    out["status"] = r.status_code
+    out["report"] = r.json()
+out["plan"] = captured.get("plan")
+print("RESULT " + json.dumps(out, default=str))
+"""
+
+
+def _env(tmp_path: Path, data: Path, app: Path) -> dict:
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("OO_", "DATABASE_URL"))}
+    env.update({"OO_DATA_DIR": str(data), "OO_NO_SCHEDULER": "1", "OO_AUTOSEED": "0", "OO_LLM_AUTOSTART": "0",
+                "OO_STORAGE_GUARD": "0", "PYTHONPATH": os.getcwd(), "HOME": str(tmp_path / "home"), "FAKE_APP": str(app)})
+    return env
+
+
+def _run(tmp_path: Path, action: str, wrong_first: bool) -> tuple[dict, Path]:
+    data = tmp_path / "data"
+    data.mkdir()
+    (tmp_path / "home").mkdir()
+    app = tmp_path / "app"
+    (app / ".venv").mkdir(parents=True)
+    (app / "keepme.txt").write_text("x", encoding="utf-8")
+    script = tmp_path / "child.py"
+    script.write_text(_CHILD, encoding="utf-8")
+    run = subprocess.run([sys.executable, str(script), action, "1" if wrong_first else "0"], env=_env(tmp_path, data, app),
+                         capture_output=True, text=True, timeout=300, cwd=os.getcwd())
+    line = next((ln for ln in run.stdout.splitlines() if ln.startswith("RESULT ")), None)
+    assert line is not None, run.stdout[-3000:] + run.stderr[-3000:]
+    return json.loads(line.removeprefix("RESULT ")), data
+
+
+def _run_watcher(tmp_path: Path, plan: dict) -> None:
+    import src.safety.uninstall as U
+    from tests._watcher_script import watcher_file
+
+    plan = {k: v for k, v in plan.items() if k != "confirm_on_its_own"}
+    dead = subprocess.Popen([sys.executable, "-c", "pass"])
+    dead.wait()
+    subprocess.run([sys.executable, watcher_file(U._WATCHER_SRC), str(dead.pid)], input=(json.dumps(plan) + "\n").encode("utf-8"),
+                   timeout=120, check=True, cwd=str(tmp_path))
+
+
+def _nothing_left(data: Path) -> list[str]:
+    if not data.exists():
+        return []
+    return sorted(p.relative_to(data).as_posix() for p in data.rglob("*") if p.is_file())
+
+
+@pytest.mark.skipif(not have_driver(), reason="sqlcipher3 not installed")
+@pytest.mark.parametrize("action", ["panic", "uninstall", "decline"])
+@pytest.mark.parametrize("wrong_first", [False, True], ids=["", "after-a-wrong-passphrase"])
+def test_each_wipe_runs_from_a_locked_encrypted_store_and_leaves_nothing(tmp_path, action, wrong_first):
+    out, data = _run(tmp_path, action, wrong_first)
+    assert out["state"] == "locked", out
+    if wrong_first:
+        assert out["wrong"] in (400, 401, 403), out
+    # refused before anything: no Origin, no token, another origin; the confirmation still required with both
+    assert (out["no_origin"], out["no_token"], out["foreign"]) == (403, 403, 403), out
+    assert out["no_confirm"] == 400, out
+    assert out["db_after_refusals"] is True
+    assert out["status"] == 200, out
+    rep = out["report"]
+    if action == "panic":
+        # The same erase and verdict rules as unlocked (R815/R819): with no key opened in this process and no record of this
+        # installation, the store is NOT called encrypted (no evidence), it is overwritten as one that may be plaintext, and the
+        # limit says the erase cannot promise it is unreadable. Never "not encrypted" either: nothing showed that.
+        assert rep.get("corpus_encryption") in ("encrypted", "unknown"), rep
+        if rep["corpus_encryption"] == "unknown":
+            assert rep["encrypted_corpus"] is not True
+            assert "cannot promise" in rep["limit"], rep["limit"]
+            assert (rep.get("plaintext_store") or {}).get("state") in ("overwritten", "first_page"), rep
+        assert rep.get("drive_key_in_memory") is not True
+    else:
+        assert rep.get("scheduled") is True and rep.get("data_kept") is False, rep
+        assert out["plan"] and out["plan"].get("wipe_data_dir"), out
+        _run_watcher(tmp_path, out["plan"])
+        assert not (tmp_path / "app" / ".venv").exists()
+    assert _nothing_left(data) == [], _nothing_left(data)
+
+
+# ------------------------------------------------------------------------------------- the pages that send it
+
+
+def test_the_lock_screen_offers_both_wipes_with_the_apps_own_confirmations():
+    html = (_ROOT / "src/static/unlock.html").read_text(encoding="utf-8")
+    view = html[html.index('<div id="view-unlock"'):html.index('<div id="view-create"')]
+    assert 'id="lw-panic"' in view and 'id="lw-uninstall"' in view and 'id="lw-mode"' in view
+    assert 'id="lock-wipe"' in view and 'class="hidden"' not in view[view.index('id="lock-wipe"') - 40:view.index('id="lock-wipe"')]
+    js = (_ROOT / "src/static/unlock.js").read_text(encoding="utf-8")
+    backup = (_ROOT / "src/static/app-backup.js").read_text(encoding="utf-8")
+    for sentence in (
+        "PANIC WIPE: irreversibly delete the corpus and keys on this machine, and the searches this page kept in the browser?",
+        "This cannot be undone. Type-confirm follows.",
+        "To confirm, type WIPE in capitals:",
+        "UNINSTALL: remove the virtualenv and desktop launchers, then stop the server.",
+        "To confirm, type UNINSTALL in capitals:",
+        "Also WIPE your data and keys — IRREVERSIBLE.",
+    ):
+        assert sentence in js and sentence in backup, sentence
+    assert '!== "WIPE"' in js and "!== want" in js
+    # the "crypto-erased" pill and the "unrecoverable" sentence come only from the app's own clean verdict (_eraseClean)
+    lines_fn = js[js.index("function _lockPanicLines"):js.index("async function lockPanic")]
+    assert 'clean ? "crypto-erased"' in lines_fn and 'if (clean) lines.push(t("The corpus key is destroyed' in lines_fn
+    lock_part = js[js.index("async function lockPanic"):js.index("async function lockUninstall")]
+    assert "crypto-erased" not in lock_part and "unrecoverable" not in lock_part
+    unin = js[js.index("async function lockUninstall"):]
+    assert "The exact folders cannot be listed while the app is locked." in unin
+
+
+# every report field the app's own panel reads to call an erase clean; the lock screen must read each one too
+_CLEAN_FIELDS = (
+    "other_holder", "unlisted_folders", "partially_overwritten", "not_overwritten", "folder_back", "folder_kept_foreign",
+    "scope", "removed", "drive_absent", "drive_lost", "not_removed", "keys_link", "keys_left", "shaped_left", "hf_token_left",
+    "linked_files", "encrypted_corpus", "corpus_encryption", "at_rest_record", "copies_partially_overwritten",
+    "copies_not_overwritten", "corpus_segments",
+)
+
+
+def _js_slice(js: str, start: str, end: str) -> str:
+    return js[js.index(start):js.index(end)]
+
+
+def test_the_lock_screen_reads_every_field_the_app_reads_to_call_an_erase_clean():
+    js = (_ROOT / "src/static/unlock.js").read_text(encoding="utf-8")
+    backup = (_ROOT / "src/static/app-backup.js").read_text(encoding="utf-8")
+    mine = _js_slice(js, "function _eraseClean", "function _lockPanicLines")
+    theirs = backup[backup.index("const plaintext = r.encrypted_corpus !== true;"):]
+    theirs = theirs[:theirs.index("const clean = ")]
+    for field in _CLEAN_FIELDS:
+        assert f"r.{field}" in theirs, ("the app no longer reads", field)
+        assert f"r.{field}" in mine, ("the lock screen does not read", field)
+
+
+_CLEAN = {
+    "other_holder": "none", "unlisted_folders": 0, "partially_overwritten": 0, "not_overwritten": 0, "scope": "data-folder",
+    "removed": True, "encrypted_corpus": True, "corpus_encryption": "encrypted", "at_rest_record": "removed",
+    "files_seen": 3, "files_wiped": 3,
+}
+
+
+def _lines_for(report: dict) -> list:
+    js = (_ROOT / "src/static/unlock.js").read_text(encoding="utf-8")
+    body = _js_slice(js, "function _eraseClean", "async function lockPanic")
+    prog = (
+        "const t = (s) => s;\n"
+        "const tfl = (s, v) => s.replace(/\\{(\\w+)\\}/g, (m, k) => (v && v[k] != null) ? String(v[k]) : m);\n"
+        + body + "\nprocess.stdout.write(JSON.stringify(_lockPanicLines(JSON.parse(process.argv[1]))));\n"
+    )
+    out = subprocess.run(["node", "-e", prog, json.dumps(report)], capture_output=True, text=True, timeout=60, check=True)
+    return json.loads(out.stdout)
+
+
+_NEW_INSTALL = "The wipe ran. Open the app again: it starts as a new install."
+_NOT_ALL = "Not everything could be confirmed erased: some data or key material may remain on this computer."
+
+
+@pytest.mark.skipif(not __import__("shutil").which("node"), reason="node is not installed")
+def test_a_clean_report_reads_as_the_app_says_it():
+    lines = _lines_for(_CLEAN)
+    assert lines[0] == "crypto-erased" and _NEW_INSTALL in lines and _NOT_ALL not in lines
+
+
+@pytest.mark.skipif(not __import__("shutil").which("node"), reason="node is not installed")
+@pytest.mark.parametrize("change", [
+    {"drive_absent": True},
+    {"folder_back": True},
+    {"other_holder": "unknown"},
+    {"other_holder": "held"},
+    {"encrypted_corpus": None, "corpus_encryption": "unknown"},
+    {"corpus_encryption": "encrypted_key_left"},
+    {"at_rest_record": "left"},
+    {"keys_left": 1},
+    {"removed": False},
+    {"corpus_segments": {"left": 1}},
+    {"corpus_segments": {"corpus": "not_overwritten"}},
+    {"unlisted_folders": 1},
+    {"partially_overwritten": 1},
+    {"not_overwritten": 1},
+    {"keys_link": True},
+    {"not_removed": ["x"]},
+    {"shaped_left": {"models": 2}},
+    {"hf_token_left": ["token"]},
+    {"linked_files": {"left": 1}},
+    {"linked_files": {"refused": 1}},
+    {"linked_files": {"keys": 1}},
+    {"drive_lost": True},
+    {"copies_partially_overwritten": {"backups": 1}},
+    {"copies_not_overwritten": {"backups": 1}},
+])
+def test_a_report_short_of_clean_never_says_crypto_erased_or_new_install(change):
+    lines = _lines_for({**_CLEAN, **change})
+    assert lines[0] != "crypto-erased" and _NEW_INSTALL not in lines and _NOT_ALL in lines
+    assert not any("permanently unrecoverable" in line for line in lines)
+
+
+def test_the_lock_screen_clears_the_same_page_storage_as_the_app():
+    js = (_ROOT / "src/static/unlock.js").read_text(encoding="utf-8")
+    backup = (_ROOT / "src/static/app-backup.js").read_text(encoding="utf-8")
+    mine = re.search(r"const _PAGE_KEYS = (\[[^\]]*\])", js).group(1)
+    theirs = re.search(r"function _wipePageStorage\(\) \{\s*const keys = (\[[^\]]*\])", backup).group(1)
+    assert json.loads(mine.replace("\n", " ")) == json.loads(theirs.replace("\n", " "))
+
+
+def test_the_new_lock_screen_sentences_ship_in_every_locale():
+    keys = (
+        "Wipe without unlocking",
+        "A locked app can still be wiped without its passphrase: anyone at this computer can do it, which is what a panic wipe is for. Each asks for the same confirmation as inside the app.",
+        "The wipe ran. Open the app again: it starts as a new install.",
+        "A backup needs the passphrase: unlock first, then use Uninstall in Settings.",
+        "This action is accepted only from the app's own page; reload the page and try again.",
+        _NOT_ALL,
+        "The optional full overwrite of free disk space is not offered on this screen.",
+        "The exact folders cannot be listed while the app is locked.",
+    )
+    for f in sorted((_ROOT / "src/static/locales").glob("*.json")):
+        data = json.loads(f.read_text(encoding="utf-8"))
+        for k in keys:
+            assert data.get(k), (f.name, k)
