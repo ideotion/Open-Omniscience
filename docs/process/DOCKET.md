@@ -1269,7 +1269,7 @@ Found while building and reading draft PRs #2564 (row 409 claims), #2565 (row 40
 | 1069 | I18N, info (audit 0.7 D2-12): "{d} disqualified (re-checks of qualified sources are switched off)" was English in 11 locales. Fix: translated. | lane L, #2689 | small |
 | 1070 | I18N, info (audit 0.7 D2-13): three clock times followed the browser's locale. Fix: one fmtClock in the app language. | lane L, #2689 | small |
 
-## 2026-12-16 (web lane S3): audit rows 1029, 1030, 1032 (#2686) and rows 1080, 1081
+## 2026-12-16 (web lane S3): audit rows 1029, 1030, 1032 (#2686) and rows 1080, 1101
 
 | # | Item | Owner | Size |
 |---|---|---|---|
@@ -1277,4 +1277,4 @@ Found while building and reading draft PRs #2564 (row 409 claims), #2565 (row 40
 | 1030 | SEARCH, low (audit 0.7 D4-1): a query made only of exclusions (NOT x) searched everything. Fix: refused with a 400 `exclusions_only` and the omnibar's notice, in the list and the export. | lane S3, #2686 | small |
 | 1032 | SPEED, medium (audit 0.7 D5-1): the Settings re-index committed per article and walked 500-article pages. Fix: batched commits, pages of 1,500 (three precompute windows), one worker pool a run, a stop at the next window boundary; no stage or indexer bump. Measured 876 s to 343 s (2.56x) on 10,000 synthetic plaintext articles, warm, 4 CPUs, collector off. | lane S3, #2686 | medium |
 | 1080 | CI, plain correctness (Plan 12-16): `test_source_quality_export_memory.py` peak test read 20.4 MB at 9,000 articles on macOS shard 1 for two branches whose only shared change was new test files; tracemalloc counts every thread of the pytest worker, so a thread an earlier test left running counted inside the export's peak. Fix: the peaks are measured in a process of the test's own; shown with a churning leftover thread (old test 25.8 MB, fails; new passes). | lane S3, #2686 | small |
-| 1081 | CI, plain correctness (Windows shard 2 on #2686): `test_core_guard.py`'s `machine` fixture left `LOCALAPPDATA` set, so on Windows the crash-dump lister also read the runner's own `CrashDumps` (a SearchHost .dmp) and three lister tests failed on that runner. Fix: the fixture removes `LOCALAPPDATA`; the test lists only the places it makes. | lane S3, #2686 | trivial |
+| 1101 | CI, plain correctness (Windows shard 2 on #2686): `test_core_guard.py`'s `machine` fixture left `LOCALAPPDATA` set, so on Windows the crash-dump lister also read the runner's own `CrashDumps` (a SearchHost .dmp) and three lister tests failed on that runner. Fix: the fixture removes `LOCALAPPDATA`; the test lists only the places it makes. | lane S3, #2686 | trivial |
