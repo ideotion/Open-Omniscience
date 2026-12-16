@@ -3045,6 +3045,8 @@ is surfaced for you to judge, never resolved for you.
 
 Untrusting an author excludes their annotations; removing one deletes them cleanly.
 
+**From a backup this installation did not sign.** A restore adds such a backup's annotations to yours only where you have no annotations file yet, and each one it adds carries the mark *imported*. Where you already have annotations, what it would add is held: the *Shared annotations* panel names how many and asks whether to add them, marked imported, or to let them go (the backup still holds them; held ones never travel in a backup of yours). An imported annotation shows the mark in your list and in a lookup, and your exports never sign it as your own: a bundle leaves it out and says how many it left out.
+
 ### API
 
 | Method & path | Purpose |
@@ -3053,6 +3055,7 @@ Untrusting an author excludes their annotations; removing one deletes them clean
 | `POST /api/annotations/export` | a signed, portable bundle of your annotations |
 | `POST /api/annotations/import` | verify + store an imported bundle (refused if invalid) |
 | `GET /api/annotations/authors` · `PUT /authors/trust` · `DELETE /authors/{id}` | the web of trust |
+| `GET /api/annotations/withheld-mine` · `POST /withheld-mine` | annotations held from a backup not signed here: how many, then add them marked imported, or let them go |
 | `GET /api/annotations/for?target=` | transparent aggregation — who asserted what |
 
 ### Honesty constraints

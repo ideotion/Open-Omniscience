@@ -831,7 +831,7 @@ def _annotations_markdown(lines: list[str], mine: dict[str, Any]) -> None:
     if mine.get("added") and mine.get("unsigned"):
         lines.append(
             "- This backup was not signed by this installation; its annotations were added because you had no annotations file here. "
-            "Your exports sign them as your own: check them before you export."
+            "Each is marked imported, and your exports never sign it as your own."
         )
     if mine.get("same"):
         lines.append(f"- {_fmt_count(mine['same'])} were already here.")
@@ -840,7 +840,8 @@ def _annotations_markdown(lines: list[str], mine: dict[str, Any]) -> None:
     if mine.get("withheld"):
         lines.append(
             f"- {_fmt_count(mine['withheld'])} were not added: this backup was not signed by this installation, and your annotations "
-            "go out signed as your own. Import them as a bundle from their author if you want them."
+            "go out signed as your own. They are held until you choose: Source integrity, Shared annotations, asks whether to add them, "
+            "marked imported (never signed as yours), or let them go."
         )
     if mine.get("refused"):
         lines.append(f"- {_fmt_count(mine['refused'])} in the backup were left out: not annotations, no date, or too large.")

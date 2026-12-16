@@ -147,6 +147,34 @@ def settle_withheld_trust(body: WithheldTrustDecision) -> dict:
     return {"signer": body.signer.lower(), "applied" if body.apply else "declined": done}
 
 
+class WithheldMineDecision(BaseModel):
+    apply: bool = False
+    count: int
+
+
+@router.get("/withheld-mine")
+def withheld_mine() -> dict:
+    """Row 1079 (R1033): how many annotations a backup this installation did not sign would have added to yours, held for your choice."""
+    try:
+        return store.withheld_mine()
+    except StateFileUnavailable as exc:
+        raise HTTPException(status_code=503, detail=BUSY_DETAIL) from exc
+
+
+@router.post("/withheld-mine")
+def settle_withheld_mine(body: WithheldMineDecision) -> dict:
+    """Row 1079: add the held annotations to yours, each marked imported (never signed as yours in an export), or let them go. ``count`` is the
+    number the person was shown; a different number now changes nothing (409)."""
+    if body.count < 0:
+        raise HTTPException(status_code=400, detail="not a count")
+    try:
+        return store.settle_withheld_mine(apply=body.apply, expected_count=body.count)
+    except StateFileUnavailable as exc:
+        raise HTTPException(status_code=503, detail=BUSY_DETAIL) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=http_detail(exc)) from exc
+
+
 @router.delete("/authors/{author_id}")
 def remove_author(author_id: str) -> dict:
     """Remove an imported author and all their annotations."""

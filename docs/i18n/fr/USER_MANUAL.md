@@ -3054,6 +3054,8 @@ vous est présenté pour que vous en jugiez, jamais tranché à votre place.
 
 Retirer sa confiance à un auteur exclut ses annotations ; supprimer un auteur les efface proprement.
 
+**Depuis une sauvegarde que cette installation n'a pas signée.** Une restauration n'ajoute les annotations d'une telle sauvegarde aux vôtres que si vous n'avez pas encore de fichier d'annotations, et chacune qu'elle ajoute porte la marque *importée*. Si vous avez déjà des annotations, ce qu'elle ajouterait est mis en attente : le panneau *Annotations partagées* indique combien et demande s'il faut les ajouter, marquées importées, ou les laisser (la sauvegarde les contient toujours ; celles en attente ne partent jamais dans une sauvegarde de la vôtre). Une annotation importée montre la marque dans votre liste et dans une recherche, et vos exportations ne la signent jamais comme la vôtre : un paquet la laisse de côté et dit combien il en a laissé.
+
 ### API
 
 | Méthode et chemin | Rôle |
@@ -3062,6 +3064,7 @@ Retirer sa confiance à un auteur exclut ses annotations ; supprimer un auteur l
 | `POST /api/annotations/export` | un lot signé et portable de vos annotations |
 | `POST /api/annotations/import` | vérifier + enregistrer un lot importé (refusé s'il est invalide) |
 | `GET /api/annotations/authors` · `PUT /authors/trust` · `DELETE /authors/{id}` | la toile de confiance |
+| `GET /api/annotations/withheld-mine` · `POST /withheld-mine` | annotations en attente d'une sauvegarde non signée ici : combien, puis les ajouter marquées importées, ou les laisser |
 | `GET /api/annotations/for?target=` | agrégation transparente — qui a affirmé quoi |
 
 ### Contraintes d'honnêteté

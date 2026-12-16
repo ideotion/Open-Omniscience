@@ -50,6 +50,26 @@ def _imported_dir():
     return _dir() / "imported"
 
 
+def _withheld_path():
+    """Row 1079 (R1033): the annotations a backup this installation did not sign would have added to yours, held until you choose.
+
+    Never part of a backup (src/backup/artifact.py leaves it out): the backup they came from still holds them."""
+    return _dir() / WITHHELD_FILE
+
+
+#: Row 1079: the held file's name inside ``annotations/`` (src/backup/artifact.py leaves it out of every backup).
+WITHHELD_FILE = "withheld_mine.json"
+
+#: Row 1079 (R1033): an annotation of your set that came from a backup this installation did not sign carries this mark set to
+#: ``True``. Your exports never sign a marked one as yours; the panel and the lookup show it as imported.
+IMPORTED_MARK = "imported"
+
+
+def is_imported(a: dict) -> bool:
+    """Does this annotation of your set carry the imported mark (row 1079)?"""
+    return isinstance(a, dict) and a.get(IMPORTED_MARK) is True
+
+
 # --------------------------------------------------------------------------- #
 #  Your authored annotations
 # --------------------------------------------------------------------------- #
@@ -93,10 +113,15 @@ def merge_mine(incoming: dict, *, signed_here: bool = True) -> dict:
     counted as ``withheld`` (R800's rule, applied to authored assertions). Where you have no file (or a damaged one was just moved aside) it is
     adopted, as a restore onto a new installation always did; ``unsigned`` in the counts then says so.
     Returns the counts: ``kept`` (yours), ``added`` (from the backup), ``withheld``, ``same`` (in both), ``conflicts`` (in both with another
-    note: yours kept), ``refused`` (entries that are not annotations, or past the bounds)."""
+    note: yours kept), ``refused`` (entries that are not annotations, or past the bounds).
+
+    Row 1079 (R1033): what a backup not signed here adds (adopted where you had no file) carries the imported mark, and so does whatever
+    carried it in the backup; your exports never sign a marked annotation as yours. What it would have added to an existing file is kept in
+    the held file (:func:`withheld_mine`) until you choose to add it, marked imported, or to let it go."""
     if not _mine_shape(incoming):
         raise ValueError("the backup's annotations file is not an annotations file")
     counts = {"kept": 0, "added": 0, "withheld": 0, "same": 0, "conflicts": 0, "refused": 0, "unsigned": not signed_here}
+    held: list[dict] = []
     with file_lock(_mine_path()):
         existed = _mine_path().exists()
         d = load_mine(locked=True)
@@ -127,6 +152,8 @@ def merge_mine(incoming: dict, *, signed_here: bool = True) -> dict:
             if any(len(a[k]) > cap for k, cap in _MERGE_MAX_CHARS.items()):
                 counts["refused"] += 1
                 continue
+            if not signed_here or raw.get(IMPORTED_MARK) is True:
+                a[IMPORTED_MARK] = True  # row 1079: never signed as yours in an export
             key = annotation_key(a)
             mine = seen.get(key)
             if mine is None:
@@ -136,13 +163,89 @@ def merge_mine(incoming: dict, *, signed_here: bool = True) -> dict:
                     counts["added"] += 1
                 else:
                     counts["withheld"] += 1
+                    held.append(a)
             elif (mine.get("note") or "") == (a.get("note") or ""):
                 counts["same"] += 1
             else:
                 counts["conflicts"] += 1
         if add and (counts["added"] or d.get("author_name") != name_before):
             _save_mine(d)
+        if held:
+            # Inside your set's lock, as every change to the held file is (the same order everywhere: your set, then the held file).
+            counts["withheld_held"] = _hold_withheld(held)
     return counts
+
+
+def _withheld_shape(d) -> bool:
+    return isinstance(d, dict) and isinstance(d.get("annotations", []), list) and all(isinstance(a, dict) for a in d.get("annotations", []))
+
+
+def _read_withheld(*, locked: bool) -> dict:
+    from src.safety.state_file import read_json_state
+
+    d = read_json_state(_withheld_path(), shape=_withheld_shape, locked=locked, label="annotations/" + WITHHELD_FILE)
+    if d is None:
+        return {"annotations": []}
+    d.setdefault("annotations", [])
+    return d
+
+
+def _hold_withheld(new: list[dict]) -> int:
+    """Add ``new`` to the held file, by :func:`annotation_key` (one already held is not held twice), bounded like a merge. The caller holds
+    your set's lock. Returns how many are held now."""
+    with file_lock(_withheld_path()):
+        d = _read_withheld(locked=True)
+        have = {annotation_key(a) for a in d["annotations"]}
+        for a in new:
+            if len(d["annotations"]) >= MERGE_MAX_ANNOTATIONS:
+                break
+            k = annotation_key(a)
+            if k not in have:
+                have.add(k)
+                d["annotations"].append({**a, IMPORTED_MARK: True})
+        d["held_since"] = d.get("held_since") or datetime.now(UTC).isoformat()
+        atomic_replace(_withheld_path(), json.dumps(d, ensure_ascii=False, indent=2), encoding="utf-8")
+        return len(d["annotations"])
+
+
+def withheld_mine() -> dict:
+    """Row 1079: how many annotations are held from backups this installation did not sign, and since when."""
+    d = _read_withheld(locked=False)
+    return {"count": len(d["annotations"]), "held_since": d.get("held_since")}
+
+
+def settle_withheld_mine(*, apply: bool, expected_count: int) -> dict:
+    """Row 1079 (R1033): add the held annotations to your set, each marked imported (``apply``), or let them go; the held file is removed
+    either way (the backup they came from still holds them). ``expected_count`` is the number the person was shown: when it no longer
+    matches (another import held more since), nothing changes and ValueError says so, so a click never adds more than it named.
+    Returns ``added`` and ``same`` (already in your set: yours kept)."""
+    out = {"added": 0, "same": 0}
+    with file_lock(_mine_path()), file_lock(_withheld_path()):
+        held = _read_withheld(locked=True)["annotations"]
+        if len(held) != expected_count:
+            raise ValueError(
+                f"the number of held annotations is now {len(held)}, not {expected_count}; nothing was changed, look again before deciding"
+            )
+        if apply and held:
+            d = load_mine(locked=True)
+            seen = {annotation_key(a) for a in d["annotations"]}
+            for raw in held:
+                try:
+                    a = Annotation.from_dict(raw).to_dict()
+                except (KeyError, TypeError, ValueError):
+                    continue
+                a[IMPORTED_MARK] = True
+                if annotation_key(a) in seen:
+                    out["same"] += 1
+                    continue
+                seen.add(annotation_key(a))
+                d["annotations"].append(a)
+                out["added"] += 1
+            if out["added"]:
+                _save_mine(d)
+        if _withheld_path().exists():
+            _withheld_path().unlink()
+    return out
 
 
 def _save_mine(d: dict) -> dict:
@@ -175,9 +278,10 @@ def remove_annotation(index: int) -> dict:
 
 
 def export_bundle() -> dict:
-    """Sign your authored annotations into a portable bundle."""
+    """Sign your authored annotations into a portable bundle. One marked imported (row 1079, R1033: it came from a backup this
+    installation did not sign) is never signed as yours: it is left out."""
     d = load_mine()
-    annotations = [Annotation.from_dict(a) for a in d["annotations"]]
+    annotations = [Annotation.from_dict(a) for a in d["annotations"] if not is_imported(a)]
     return build_signed_bundle(d.get("author_name", _MINE_AUTHOR), annotations, annotation_signer())
 
 
@@ -462,6 +566,7 @@ def aggregate_for_target(target: str) -> dict:
                     "author_id": "me",
                     "trusted": True,
                     **a,
+                    "imported": is_imported(a),  # row 1079: in your set, but from a backup not signed here
                 }
             )
     for r in _imported_records():
@@ -475,6 +580,7 @@ def aggregate_for_target(target: str) -> dict:
                         "author_id": r.get("author_id"),
                         "trusted": True,
                         **a,
+                        "imported": False,  # the mark is about your own set (row 1079); an author's bundle is attributed to them
                     }
                 )
 
@@ -482,7 +588,7 @@ def aggregate_for_target(target: str) -> dict:
     claims: dict[tuple, list[dict]] = {}
     for c in contributions:
         claims.setdefault((c["kind"], c["value"]), []).append(
-            {"author": c["author"], "author_id": c["author_id"], "note": c.get("note", "")}
+            {"author": c["author"], "author_id": c["author_id"], "note": c.get("note", ""), "imported": c.get("imported") is True}
         )
     grouped = [
         {"kind": k, "value": v, "asserted_by": who, "count": len(who)}
