@@ -1,0 +1,2 @@
+date,area,item,status,refs,key_paths,summary
+2026-12-16,security,"row 1034 R1026 R1032 wipe actions from the app's own page, reachable while locked",shipped,PR #2688,src/api/action_token.py;src/api/unlock.py;src/api/safety.py;src/api/legal.py;src/static/unlock.js,"Panic, uninstall and decline need an Origin naming this server plus a per-start header token; panic and uninstall answer while locked (exact paths) and the lock screen offers them with the app's confirmations and clean-verdict rule. Affected 0.2.0-0.6.0."

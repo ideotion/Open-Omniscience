@@ -151,6 +151,16 @@ ALLOWED_WHILE_LOCKED = (
 #: be mounted beside them. Against a LOCKED store the answer stays what it was -- the
 #: endpoints would disclose the data folder's path, and a locked app says nothing but
 #: that it is locked. The handlers' own ``fresh`` checks remain the second wall.
+#: Row 1034 (R1032): the panic wipe and the uninstall answer while locked, matched as EXACT paths (never a prefix: the
+#: uninstall's plan preview stays locked, because the locked screen does not need it and opening it would change nothing a
+#: wipe needs; the wipes' own answers do name folders, after the wipe has run, to the page that asked). They need the app's own
+#: page (an Origin naming this server and the per-start token, src.api.action_token), as the decline does: a locked app can
+#: still be wiped without the passphrase, by whoever sits at it, which is the point of a panic wipe.
+ALLOWED_EXACT_WHILE_LOCKED = (
+    "/api/safety/panic",
+    "/api/safety/uninstall",
+)
+
 ALLOWED_ONLY_WHILE_FRESH = (
     "/api/system/data-location",
     "/api/system/data-location/check",
@@ -159,7 +169,7 @@ ALLOWED_ONLY_WHILE_FRESH = (
 
 def allowed_while_locked(path: str, state: str) -> bool:
     """Does the lock gate let ``path`` through in ``state`` (one of ``LOCKED_STATES``)?"""
-    if any(path == p or path.startswith(p) for p in ALLOWED_WHILE_LOCKED):
+    if any(path == p or path.startswith(p) for p in ALLOWED_WHILE_LOCKED) or path in ALLOWED_EXACT_WHILE_LOCKED:
         return True
     return state == "fresh" and path in ALLOWED_ONLY_WHILE_FRESH
 

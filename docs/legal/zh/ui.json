@@ -13,5 +13,6 @@
   "decline_confirm_btn": "卸载并删除全部",
   "decline_cancel_btn": "取消",
   "uninstalling": "正在卸载——应用正在关闭，其文件正在被移除。您可以关闭此窗口。",
-  "error": "无法加载法律文件。"
+  "error": "无法加载法律文件。",
+  "decline_refused": "应用拒绝了此请求中的卸载：它只接受来自自己的首次启动页面的卸载。请重新加载此页面后重试。"
 }

@@ -41,6 +41,7 @@ import shutil
 import sqlite3
 import subprocess
 import tempfile
+import threading
 import tracemalloc
 import zipfile
 from datetime import datetime
@@ -409,10 +410,19 @@ def _route_peak(s: Session) -> tuple[int, dict]:
         resp = route.source_quality(download=True, seed=7, db=s)
         total = _pieces(resp, keep)
         peak = tracemalloc.get_traced_memory()[1] - before
+        if peak > _PEAK_BOUND_MB * 1e6:  # say where it went, for a failure seen on one runner only
+            _LAST_SEEN[:] = [f"{st.traceback[0].filename.rsplit('/', 2)[-1]} {st.size / 1e6:.1f} MB"
+                             for st in tracemalloc.take_snapshot().statistics("filename")[:5]]
+            _LAST_SEEN.append("threads: " + ", ".join(sorted(t.name for t in threading.enumerate())))
     finally:
         tracemalloc.stop()
     assert total > 0
     return peak, tail
+
+
+#: Filled by :func:`_route_peak` when a peak is over the bound: the largest live allocations by file at the end of
+#: the measurement and the threads alive then (tracemalloc counts every thread's allocations, not only the route's).
+_LAST_SEEN: list[str] = []
 
 
 def test_peak_memory_is_bounded_and_does_not_follow_the_article_count(tmp_path, no_files, plenty):
@@ -426,7 +436,7 @@ def test_peak_memory_is_bounded_and_does_not_follow_the_article_count(tmp_path, 
     for store, n in ((small, small_n), (large, large_n)):  # the whole work was done: the same route, kept this time
         totals = json.loads(_members(_body(route.source_quality(download=True, seed=7, db=store)))["manifest.json"])["corpus_totals"]
         assert totals["articles"] > 0.95 * n and totals["outlier_sampling_frame"] > 0.2 * n
-    said = f"peak {peak_small / 1e6:.1f} MB at {small_n} articles, {peak_large / 1e6:.1f} MB at {large_n}"
+    said = f"peak {peak_small / 1e6:.1f} MB at {small_n} articles, {peak_large / 1e6:.1f} MB at {large_n}; {_LAST_SEEN}"
     assert peak_large < _PEAK_BOUND_MB * 1e6, said
     per_added = (peak_large - peak_small) / (large_n - small_n)
     assert per_added < _BYTES_PER_ADDED_ARTICLE, f"{said}: {per_added:.0f} bytes per added article"

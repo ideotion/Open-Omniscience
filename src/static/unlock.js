@@ -6,11 +6,11 @@
     const $ = (id) => document.getElementById(id);
     const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
 
-    async function post(path, body) {
+    async function post(path, body, extraHeaders) {
       const r = await fetch(path, { method: "POST",
-        headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+        headers: Object.assign({ "Content-Type": "application/json" }, extraHeaders || {}), body: JSON.stringify(body) });
       const data = await r.json().catch(() => ({}));
-      if (!r.ok) throw new Error(data.detail || r.statusText);
+      if (!r.ok) { const e = new Error(data.detail || r.statusText); e.status = r.status; throw e; }
       return data;
     }
 
@@ -50,7 +50,7 @@
     }
 
     // ---- First-launch legal step (chrome strings come from the endpoint) ---- //
-    let _legalLang = "en", _legalVersion = "", _legalWord = "UNINSTALL";
+    let _legalLang = "en", _legalVersion = "", _legalWord = "UNINSTALL", _legalDeclineToken = "", _legalRefused = "";
     function escHtml(s) {
       return String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
     }
@@ -112,7 +112,9 @@
         const data = await (await fetch("/api/legal/documents?lang=" + encodeURIComponent(code))).json();
         _legalVersion = data.version || "";
         _legalWord = data.confirm_word || "UNINSTALL";
+        _legalDeclineToken = data.action_token || "";  // row 1034: the decline is refused without it
         const ui = data.ui || {};
+        _legalRefused = ui.decline_refused || "";
         $("lg-heading").textContent = ui.heading || "Legal documents";
         $("lg-intro").textContent = ui.intro || "";
         $("lg-draft").textContent = ui.draft_note || "";
@@ -276,6 +278,172 @@
       const p = document.createElement("p");
       p.style.textAlign = "center"; p.textContent = msg;
       card.appendChild(p);
+    }
+
+    // ---- Row 1034 (R1032): wipe without unlocking ---------------------------------------------------------- //
+    // A locked app can still be wiped without its passphrase. The panic wipe and the uninstall are offered here with the SAME
+    // confirmations the app asks inside (the same keyed sentences, the same typed WIPE / UNINSTALL), and the server accepts
+    // them only from this page: the browser sends its Origin, and the per-start token is read afresh (never stored, never in
+    // a URL). The result says what the erase reported and never more: no "crypto-erased" pill, which the full panel gives
+    // only from evidence this screen does not draw.
+    const tfl = (s, vars) => ((window.OOI18N && OOI18N.tf) ? OOI18N.tf(s, vars)
+      : t(s).replace(/\{(\w+)\}/g, (m, k) => (vars && vars[k] != null) ? String(vars[k]) : m));
+    // The same entries the app's own wipe removes from the browser (app-backup.js _wipePageStorage; a test keeps the two equal).
+    const _PAGE_KEYS = ["oo.climate.place", "oo.an.tabs.v1", "oo.search.history.firstrun", "oo.export.lastDir",
+      "oo.feed.mark.shuffled", "oo.feed.mark.recent"];
+    function _lockWipePageStorage() {
+      const keys = _PAGE_KEYS.slice();
+      try {
+        for (let i = localStorage.length - 1; i >= 0; i--) {
+          const k = localStorage.key(i);
+          if (k && k.startsWith("oo.an.prov.")) keys.push(k);
+        }
+      } catch (_e) { /* storage may be unavailable */ }
+      for (const k of keys) { try { localStorage.removeItem(k); } catch (_e) { /* idem */ } }
+      try { if (typeof sessionStorage !== "undefined") sessionStorage.removeItem("oo.ui.simple.state"); } catch (_e) { /* idem */ }
+    }
+    async function _actionHeaders() {
+      const r = await (await fetch("/api/legal/action-token")).json();
+      return { [(r && r.header) || "X-OO-Action-Token"]: (r && r.token) || "" };
+    }
+    function _lockWipeFailed(key, e) {
+      $("lw-msg").textContent = e && e.status === 403
+        ? t("This action is accepted only from the app's own page; reload the page and try again.")
+        : tfl(key, { error: (e && e.message) || "" });
+    }
+    const _BROWSER_LINE = "Your browser's own history and cache are outside the app's reach: its history keeps the addresses of the pages you opened here, searches included, and versions up to 0.6.0 also let its cache keep the articles you read. Clear them in your browser (Clear browsing data: browsing history and cached files).";
+    // The SAME predicate as the app's own result panel (app-backup.js panicWipe, `clean`): every field it reads is read here
+    // (tests/test_wipe_while_locked_row1034.py keeps the two lists equal), so this screen never calls a result clean that the
+    // app would not. Only a clean result may say "crypto-erased", that the key is destroyed, or that the app starts anew.
+    function _eraseClean(r) {
+      const n = (v) => Number(v) || 0;
+      const sum = (o) => (o && typeof o === "object") ? Object.values(o).reduce((a, v) => a + (Number(v) || 0), 0) : 0;
+      const lf = (r.linked_files && typeof r.linked_files === "object") ? r.linked_files : {};
+      const shaped = (r.shaped_left && typeof r.shaped_left === "object") ? r.shaped_left : {};
+      const seg = (r.corpus_segments && typeof r.corpus_segments === "object") ? r.corpus_segments : {};
+      const back = r.folder_back === true;
+      const keptForeign = r.folder_kept_foreign === true;
+      const notRemoved = !back && r.scope === "data-folder" && r.removed === false && r.drive_absent !== true && r.drive_lost !== true
+        && (!keptForeign || (r.not_removed || []).length > 0);
+      const segShort = Math.max(n(seg.partially_overwritten) + n(seg.not_overwritten) + n(seg.left),
+        (seg.corpus === "not_overwritten" || seg.corpus === "partially_overwritten") ? 1 : 0);
+      const shapedN = Object.keys(shaped).filter((f) => n(shaped[f]) > 0).reduce((a, f) => a + n(shaped[f]), 0);
+      return (r.other_holder || "unknown") === "none" && n(r.unlisted_folders) === 0 && n(r.partially_overwritten) === 0
+        && n(r.not_overwritten) === 0 && !back && !notRemoved && r.keys_link !== true
+        && !((r.not_removed || []).length > 0 || n(r.keys_left) > 0) && !shapedN
+        && !(Array.isArray(r.hf_token_left) && r.hf_token_left.length) && !n(lf.left) && !n(lf.refused) && !n(lf.keys)
+        && r.drive_absent !== true && r.drive_lost !== true && r.encrypted_corpus === true
+        && r.corpus_encryption !== "encrypted_key_left" && r.at_rest_record !== "left"
+        && !(sum(r.copies_partially_overwritten) + sum(r.copies_not_overwritten)) && !segShort;
+    }
+    function _lockPanicLines(r) {
+      const clean = _eraseClean(r);
+      const driveAbsent = r.drive_absent === true;
+      const lines = [t(driveAbsent ? "erase failed" : clean ? "crypto-erased" : "erase may be incomplete")];
+      if (driveAbsent) {
+        lines.push(t(r.drive_unidentified === true
+          ? "The data drive could not be identified. Nothing on it was checked or erased. The data on that drive still exists."
+          : "The data drive was not present. Nothing on it was checked or erased. The data on that drive still exists."));
+      }
+      lines.push(tfl(driveAbsent ? "Files erased outside the data drive: {done} of {total}." : "{done} of {total} files erased.",
+        { done: String(r.files_wiped || 0), total: String(r.files_seen || 0) }));
+      if (r.drive_lost === true) lines.push(t("The data drive disconnected during the erase: it was only partially erased, and what was left on it could not be checked."));
+      const enc = {
+        encrypted: "The main database was encrypted, and its key was destroyed.",
+        encrypted_key_left: "The main database was encrypted, but its first page could not be overwritten, so its key may still be on the disk.",
+        not_encrypted: "The main database was not encrypted.",
+        unknown: "Whether the main database was encrypted could not be determined.",
+      }[r.corpus_encryption];
+      if (enc) lines.push(t(enc));
+      const ps = r.plaintext_store && typeof r.plaintext_store === "object" ? r.plaintext_store : null;
+      const psState = ps ? (ps.form === "unknown" ? {
+        overwritten: "The main database was overwritten in full.",
+        partially_overwritten: "The main database was only partially overwritten.",
+        not_overwritten: "The main database was not overwritten.",
+        first_page: "The main database had its first page overwritten.",
+      } : {
+        overwritten: "The unencrypted main database was overwritten in full.",
+        partially_overwritten: "The unencrypted main database was only partially overwritten.",
+        not_overwritten: "The unencrypted main database was not overwritten.",
+        first_page: "The unencrypted main database had its first page overwritten.",
+      })[ps.state] : null;
+      if (psState) {
+        const psReason = {
+          absent: "It was no longer there.",
+          unidentified: "It could not be identified, so nothing there was touched.",
+          changed: "Another file was at its place, so nothing there was touched.",
+          drive: "The data drive changed or went away during the erase, so it was not rewritten.",
+          reserve: "The overwrite stopped to leave free space on a nearly full disk.",
+          write_failed: "A write to it failed.",
+          stopped: "The overwrite was stopped before it finished.",
+          pool: "The app's own connection to it could not be confirmed closed.",
+        }[ps.reason];
+        lines.push([t(psState)].concat(ps.state === "first_page" ? [t("The rest was not overwritten.")] : [])
+          .concat(psReason ? [t(psReason)] : [])
+          .concat(ps.touched === true ? [t(ps.deleted === true ? "It was deleted." : "It could not be deleted: remove it by hand.")] : [])
+          .join(" "));
+      }
+      if (r.encrypted_corpus !== true && (r.encrypted_corpus === false || Number(r.files_seen) > 0 || ps)) {
+        lines.push(t(r.encrypted_corpus === false
+          ? "The main database was not encrypted, so no key was destroyed: old pages of it may remain on the disk after the overwrite and delete. Full-disk encryption is the remedy."
+          : "The main database could not be confirmed as encrypted, so this erase cannot promise it is unreadable: old pages of it may remain on the disk after the overwrite and delete. Full-disk encryption is the remedy."));
+      }
+      if (clean) lines.push(t("The corpus key is destroyed — the encrypted store is now permanently unrecoverable."));
+      if (r.limit) lines.push(String(r.limit));
+      const holder = r.other_holder || "unknown";
+      if (holder === "held") lines.push(t("Another program had the database open during the erase, so the erase may be incomplete: that program may have written the database’s key material back to the disk. Close that program or restart the computer."));
+      else if (holder !== "none") lines.push(t("The erase could not check whether another program had the database open. If one did, the erase may be incomplete: close such a program or restart the computer."));
+      if (r.removed === true && r.folder_kept_foreign !== true) lines.push(t("The data folder was removed."));
+      if (!clean) lines.push(t("Not everything could be confirmed erased: some data or key material may remain on this computer."));
+      lines.push(t("The optional full overwrite of free disk space is not offered on this screen."));
+      if (clean && r.removed === true) lines.push(t("The wipe ran. Open the app again: it starts as a new install."));
+      return lines;
+    }
+    async function lockPanic(btn) {
+      // Row 610: the at-rest state cannot be read while locked, so the first-page line is said (said when in doubt).
+      if (!confirm(t("PANIC WIPE: irreversibly delete the corpus and keys on this machine, and the searches this page kept in the browser?") + "\n\n" +
+                   t(_BROWSER_LINE) + "\n\n" +
+                   t("On this system, the erase overwrites only the first page of an unencrypted main database; the rest of that file is deleted but not overwritten, so it may be recoverable from the disk.") + "\n\n" +
+                   t("This cannot be undone. Type-confirm follows."))) return;
+      if (prompt(t("To confirm, type WIPE in capitals:")) !== "WIPE") { $("lw-msg").textContent = t("Panic wipe cancelled."); return; }
+      btn.disabled = true; $("lw-msg").textContent = "";
+      _lockWipePageStorage();
+      try {
+        const r = await post("/api/safety/panic", { confirm: true }, await _actionHeaders());
+        _lockWipePageStorage();
+        const lines = _lockPanicLines(r);
+        const box = $("lw-result"); box.textContent = "";
+        for (const l of lines) { const p = document.createElement("p"); p.textContent = l; box.appendChild(p); }
+      } catch (e) { _lockWipeFailed("Panic wipe failed: {error}", e); btn.disabled = false; }
+    }
+    async function lockUninstall(btn) {
+      const mode = ($("lw-mode") || {}).value || "minimal";
+      const removeFolder = mode === "full" || mode === "secure";
+      const wipeData = mode === "secure";
+      if (wipeData) {
+        const backFirst = confirm(t("This mode WIPES your data and keys — IRREVERSIBLE.") + "\n\n" +
+          t("Create an encrypted backup first?") + "\n\n" + t("OK = back up now (then click Uninstall again)") + "\n" +
+          t("Cancel = continue WITHOUT a backup"));
+        if (backFirst) { $("lw-msg").textContent = t("A backup needs the passphrase: unlock first, then use Uninstall in Settings."); return; }
+      }
+      let msg = t("UNINSTALL: remove the virtualenv and desktop launchers, then stop the server.");
+      if (removeFolder) msg += "\n" + t("Also delete the app folder.");
+      if (wipeData) msg += "\n" + t("Also WIPE your data and keys — IRREVERSIBLE.") + "\n\n" + t(_BROWSER_LINE);
+      else msg += "\n" + t("Your data is KEPT.");
+      msg += "\n\n" + t("The exact folders cannot be listed while the app is locked.");  // the app lists them; locked, the preview is refused
+      if (!confirm(msg + "\n\n" + t("Continue?"))) return;
+      const want = wipeData ? "WIPE" : "UNINSTALL";
+      if (prompt(want === "WIPE" ? t("To confirm, type WIPE in capitals:") : t("To confirm, type UNINSTALL in capitals:")) !== want) {
+        $("lw-msg").textContent = t("Uninstall cancelled."); return; }
+      btn.disabled = true; $("lw-msg").textContent = "";
+      try {
+        const r = await post("/api/safety/uninstall", { confirm: true, mode }, await _actionHeaders());
+        const note = (Array.isArray(r.note_parts) && r.note_parts.length)
+          ? r.note_parts.map((p) => tfl(p.i18n, p.vars || {})).join(" ") : (r.note || "");
+        if (!r.scheduled) { $("lw-result").textContent = note || t("Nothing to remove."); btn.disabled = false; return; }
+        if (wipeData) _lockWipePageStorage();
+        showUninstalling(t("Uninstalling — the app is stopping.") + (note ? " " + note : ""));
+      } catch (e) { _lockWipeFailed("Uninstall failed: {error}", e); btn.disabled = false; }
     }
 
     async function boot() {
@@ -466,6 +634,8 @@
     document.addEventListener("click", (ev) => {
       if (ev.isTrusted !== true) return;  // R673: a script's el.click() or dispatchEvent takes no step, as in oo-on (R443)
       const id = ev.target.id;
+      if (id === "lw-panic") { lockPanic(ev.target); return; }
+      if (id === "lw-uninstall") { lockUninstall(ev.target); return; }
       if (id === "btn-unlock") doUnlock(ev.target);
       if (id === "btn-create") doCreate(ev.target);
       // --- data-location step ---
@@ -493,9 +663,10 @@
       }
       if (id === "lg-decline-confirm") {
         const b = ev.target; b.disabled = true; $("lg-msg").textContent = "";
-        post("/api/legal/decline", { confirm: true, word: $("lg-decline-input").value.trim() })
+        post("/api/legal/decline", { confirm: true, word: $("lg-decline-input").value.trim() },
+          { "X-OO-Action-Token": _legalDeclineToken })
           .then((r) => showUninstalling((r && r.note) || "Uninstalling — you can close this window."))
-          .catch((e) => { $("lg-msg").textContent = e.message; b.disabled = false; });
+          .catch((e) => { $("lg-msg").textContent = (e.status === 403 && _legalRefused) || e.message; b.disabled = false; });
       }
     });
     document.addEventListener("change", (ev) => {

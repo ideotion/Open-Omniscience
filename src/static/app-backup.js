@@ -5357,7 +5357,7 @@
         // rest of _wipePageStorage's list), so a failed or refused server wipe still removes it.
         _wipePageStorage();
         // Phase 1 — instant crypto-erase (destroys the SQLCipher salt; fast at any size).
-        const r = await api("/api/safety/panic", {method: "POST", body: JSON.stringify({confirm: true})});
+        const r = await api("/api/safety/panic", {method: "POST", headers: await _wipeHeaders(), body: JSON.stringify({confirm: true})});
         _wipePageStorage();   // once more: another open window of the app may have written in between
         // R815 (3): the crypto-erase guarantee only for a main database KNOWN to be encrypted; plaintext or unknown fails closed.
         const plaintext = r.encrypted_corpus !== true;
@@ -5600,6 +5600,14 @@
           : "");
     }
 
+    // Row 1034 (R1032): the panic wipe and the uninstall are accepted only from the app's own page: an Origin naming this
+    // server (the browser sends it) and the per-start token, read afresh each time (a restart makes a new one). The token
+    // travels in a header, never in a URL, and nothing here stores or logs it.
+    async function _wipeHeaders() {
+      const r = await api("/api/legal/action-token");
+      return {"Content-Type": "application/json", [(r && r.header) || "X-OO-Action-Token"]: (r && r.token) || ""};
+    }
+
     // Phase 2 of the panic flow: an optional full free-space overwrite (defence-in-depth
     // on top of the crypto-erase). passes is 1 / 3 / 8 (Single / Triple / Octuple).
     async function secureErase(passes) {
@@ -5716,7 +5724,7 @@
       if (prompt(want === "WIPE" ? t("To confirm, type WIPE in capitals:") : t("To confirm, type UNINSTALL in capitals:")) !== want) {
         toast(t("Uninstall cancelled."), "err"); return; }
       try {
-        const r = await api("/api/safety/uninstall", {method: "POST",
+        const r = await api("/api/safety/uninstall", {method: "POST", headers: await _wipeHeaders(),
           body: JSON.stringify({confirm: true, mode: sel.mode,
             remove_folder: sel.remove_folder, wipe_data: sel.wipe_data, passes: sel.passes})});
         // Row 499 (R861 e): the server sends its note as keyed sentences (note_parts), so it is translated and follows a language
