@@ -1,0 +1,2 @@
+date,area,item,status,refs,key_paths,summary
+2026-12-16,i18n,audit rows 1039 1040 1045 1069 1070 page language,shipped,PR #2689; rows 1039 1040 1045 1069 1070,src/static/simple/simple.js; src/static/app-home.js; src/static/app-shell.js; src/static/locales; src/static/simple/locales,R773 count labels x12; simple Lead titles via title_i18n; simple country names in page language and CLDR plural forms chosen by count; one untranslated sentence; clock times in the app language (fmtClock).
