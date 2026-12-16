@@ -2573,6 +2573,7 @@
   "Grade anchors (~50)": "Anker bewerten (~50)",
   "Grade at least one anchor first.": "Bewerten Sie zuerst mindestens einen Anker.",
   "Granularity": "Granularität",
+  "GraphML": "GraphML",
   "GraphML opens in Gephi, yEd or NetworkX.": "GraphML lässt sich in Gephi, yEd oder NetworkX öffnen.",
   "Graphics": "Grafik",
   "Group": "Gruppe",
@@ -2931,6 +2932,7 @@
   "Its signing key:": "Ihr Signaturschlüssel:",
   "Its tone also diverges (sentiment gap {gap}).": "Auch der Ton weicht ab (Stimmungsdifferenz {gap}).",
   "J = junk · C = content · U = unsure on a focused row. A kind is optional — leaving it blank costs one kind case, an invented kind costs the measurement.": "J = Müll · C = Inhalt · U = unsicher auf einer fokussierten Zeile. Eine Art ist optional — sie leer zu lassen kostet einen Art-Fall, eine erfundene Art kostet die Messung.",
+  "JSON": "JSON",
   "Jobs": "Aufgaben",
   "Jobs: not readable right now.": "Aufgaben: gerade nicht lesbar.",
   "Joined on this page": "Auf dieser Seite verknüpft",
@@ -7362,6 +7364,8 @@
   "Your library file was damaged, and the app repaired it: {kept} rows were copied and up to {lost} entries could not be read. Articles that could not be read are collected again by ordinary collection.": "Ihre Bibliotheksdatei war beschädigt, und die App hat sie repariert: {kept} Zeilen wurden kopiert, und bis zu {lost} Einträge konnten nicht gelesen werden. Artikel, die nicht gelesen werden konnten, werden von der normalen Sammlung erneut gesammelt.",
   "Your library file was damaged, and the app repaired it: {kept} rows were copied. The end of the article list could not be read, so how many entries were lost is not known (at least {lost}). Articles that could not be read are collected again by ordinary collection.": "Ihre Bibliotheksdatei war beschädigt, und die App hat sie repariert: {kept} Zeilen wurden kopiert. Das Ende der Artikelliste konnte nicht gelesen werden, daher ist nicht bekannt, wie viele Einträge verloren gingen (mindestens {lost}). Artikel, die nicht gelesen werden konnten, werden von der normalen Sammlung erneut gesammelt.",
   "Your library is empty — head to Collect to gather your first material.": "Ihre Bibliothek ist leer — gehen Sie zu Sammeln, um Ihr erstes Material zu erfassen.",
+  "Your library is now stored in several parts, and this backup can copy only the main part. It is not made: use Export / Backup, which copies every part it can read and lists in its summary any part it could not.": "Ihre Bibliothek ist jetzt in mehreren Teilen gespeichert, und diese Sicherung kann nur den Hauptteil kopieren. Sie wird nicht erstellt: Verwenden Sie Exportieren / Sichern; es kopiert jeden Teil, den es lesen kann, und nennt in seiner Zusammenfassung jeden Teil, den es nicht kopieren konnte.",
+  "Your library is now stored in several parts, and this export can read only the main part so far. It is not made, so that it never leaves articles out without saying so.": "Ihre Bibliothek ist jetzt in mehreren Teilen gespeichert, und dieser Export kann bisher nur den Hauptteil lesen. Er wird nicht erstellt, damit er nie Artikel weglässt, ohne es zu sagen.",
   "Your look, your machine. These settings stay in this browser — nothing is sent anywhere.": "Ihr Stil, Ihr Rechner. Diese Einstellungen bleiben in diesem Browser — nichts wird irgendwohin gesendet.",
   "Your machine presents these local network addresses:": "Ihr Rechner präsentiert diese lokalen Netzwerkadressen:",
   "Your main database file: press articles, imported newsletters and documents, statistics, markets, laws, and the individual Wikipedia pages you track.": "Ihre Hauptdatenbankdatei: Presseartikel, importierte Newsletter und Dokumente, Statistiken, Märkte, Gesetze sowie die einzelnen Wikipedia-Seiten, denen Sie folgen.",
@@ -9391,9 +9395,5 @@
   "＋ zoom": "＋ Zoom",
   "－ zoom": "－ Zoom",
   "📍 places": "📍 Orte",
-  "🛒 Draft (": "🛒 Entwurf (",
-  "Your library is now stored in several parts, and this export can read only the main part so far. It is not made, so that it never leaves articles out without saying so.": "Ihre Bibliothek ist jetzt in mehreren Teilen gespeichert, und dieser Export kann bisher nur den Hauptteil lesen. Er wird nicht erstellt, damit er nie Artikel weglässt, ohne es zu sagen.",
-  "Your library is now stored in several parts, and this backup can copy only the main part. It is not made: use Export / Backup, which copies every part it can read and lists in its summary any part it could not.": "Ihre Bibliothek ist jetzt in mehreren Teilen gespeichert, und diese Sicherung kann nur den Hauptteil kopieren. Sie wird nicht erstellt: Verwenden Sie Exportieren / Sichern; es kopiert jeden Teil, den es lesen kann, und nennt in seiner Zusammenfassung jeden Teil, den es nicht kopieren konnte.",
-  "GraphML": "GraphML",
-  "JSON": "JSON"
+  "🛒 Draft (": "🛒 Entwurf ("
 }

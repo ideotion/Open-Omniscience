@@ -2573,6 +2573,7 @@
   "Grade anchors (~50)": "アンカーを採点（約50件）",
   "Grade at least one anchor first.": "先にアンカーを少なくとも 1 つ採点してください。",
   "Granularity": "粒度",
+  "GraphML": "GraphML",
   "GraphML opens in Gephi, yEd or NetworkX.": "GraphML は Gephi、yEd、NetworkX で開けます。",
   "Graphics": "グラフィック",
   "Group": "グループ",
@@ -2931,6 +2932,7 @@
   "Its signing key:": "署名鍵:",
   "Its tone also diverges (sentiment gap {gap}).": "トーンも異なります（感情の差 {gap}）。",
   "J = junk · C = content · U = unsure on a focused row. A kind is optional — leaving it blank costs one kind case, an invented kind costs the measurement.": "フォーカス行では J = ゴミ · C = 内容 · U = 不明です。種別は任意です — 空欄のままにすると種別の事例を1件失うだけですが、捏造した種別は測定を損ないます。",
+  "JSON": "JSON",
   "Jobs": "ジョブ",
   "Jobs: not readable right now.": "ジョブ：今は読み取れません。",
   "Joined on this page": "このページで結びつけたもの",
@@ -7362,6 +7364,8 @@
   "Your library file was damaged, and the app repaired it: {kept} rows were copied and up to {lost} entries could not be read. Articles that could not be read are collected again by ordinary collection.": "ライブラリファイルが破損していたため、アプリが修復しました。{kept} 行をコピーし、最大 {lost} 件の項目は読み取れませんでした。読み取れなかった記事は、通常の収集で再び収集されます。",
   "Your library file was damaged, and the app repaired it: {kept} rows were copied. The end of the article list could not be read, so how many entries were lost is not known (at least {lost}). Articles that could not be read are collected again by ordinary collection.": "ライブラリファイルが破損していたため、アプリが修復しました。{kept} 行をコピーしました。記事リストの末尾が読み取れなかったため、失われた項目の数は不明です（少なくとも {lost} 件）。読み取れなかった記事は、通常の収集で再び収集されます。",
   "Your library is empty — head to Collect to gather your first material.": "ライブラリは空です — 「収集」へ進んで最初の素材を集めましょう。",
+  "Your library is now stored in several parts, and this backup can copy only the main part. It is not made: use Export / Backup, which copies every part it can read and lists in its summary any part it could not.": "ライブラリは現在いくつかの部分に分けて保存されていますが、このバックアップはメイン部分しかコピーできません。作成されません。「エクスポート / バックアップ」を使ってください。読み取れるすべての部分をコピーし、コピーできなかった部分は概要に記載します。",
+  "Your library is now stored in several parts, and this export can read only the main part so far. It is not made, so that it never leaves articles out without saying so.": "ライブラリは現在いくつかの部分に分けて保存されていますが、このエクスポートは今のところメイン部分しか読めません。記事を黙って抜かすことがないよう、作成されません。",
   "Your look, your machine. These settings stay in this browser — nothing is sent anywhere.": "あなたの見た目、あなたのマシン。これらの設定はこのブラウザ内に留まり、どこにも送信されません。",
   "Your machine presents these local network addresses:": "このマシンは次のローカルネットワークアドレスを使用しています:",
   "Your main database file: press articles, imported newsletters and documents, statistics, markets, laws, and the individual Wikipedia pages you track.": "メインのデータベースファイルです。報道記事、取り込んだニュースレターと文書、統計、市場、法令、そして個別に追跡している Wikipedia ページが含まれます。",
@@ -9391,9 +9395,5 @@
   "＋ zoom": "＋ 拡大",
   "－ zoom": "－ 縮小",
   "📍 places": "📍 場所",
-  "🛒 Draft (": "🛒 草稿 (",
-  "Your library is now stored in several parts, and this export can read only the main part so far. It is not made, so that it never leaves articles out without saying so.": "ライブラリは現在いくつかの部分に分けて保存されていますが、このエクスポートは今のところメイン部分しか読めません。記事を黙って抜かすことがないよう、作成されません。",
-  "Your library is now stored in several parts, and this backup can copy only the main part. It is not made: use Export / Backup, which copies every part it can read and lists in its summary any part it could not.": "ライブラリは現在いくつかの部分に分けて保存されていますが、このバックアップはメイン部分しかコピーできません。作成されません。「エクスポート / バックアップ」を使ってください。読み取れるすべての部分をコピーし、コピーできなかった部分は概要に記載します。",
-  "GraphML": "GraphML",
-  "JSON": "JSON"
+  "🛒 Draft (": "🛒 草稿 ("
 }

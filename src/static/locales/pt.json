@@ -2573,6 +2573,7 @@
   "Grade anchors (~50)": "Classificar âncoras (~50)",
   "Grade at least one anchor first.": "Avalie primeiro pelo menos uma âncora.",
   "Granularity": "Granularidade",
+  "GraphML": "GraphML",
   "GraphML opens in Gephi, yEd or NetworkX.": "O GraphML abre no Gephi, yEd ou NetworkX.",
   "Graphics": "Gráficos",
   "Group": "Grupo",
@@ -2931,6 +2932,7 @@
   "Its signing key:": "A sua chave de assinatura:",
   "Its tone also diverges (sentiment gap {gap}).": "O tom também diverge (diferença de sentimento {gap}).",
   "J = junk · C = content · U = unsure on a focused row. A kind is optional — leaving it blank costs one kind case, an invented kind costs the measurement.": "J = lixo · C = conteúdo · U = incerto numa linha em foco. Um tipo é opcional — deixá-lo em branco custa um caso de tipo, um tipo inventado custa a medição.",
+  "JSON": "JSON",
   "Jobs": "Tarefas",
   "Jobs: not readable right now.": "Tarefas: ilegíveis no momento.",
   "Joined on this page": "Ligado nesta página",
@@ -7362,6 +7364,8 @@
   "Your library file was damaged, and the app repaired it: {kept} rows were copied and up to {lost} entries could not be read. Articles that could not be read are collected again by ordinary collection.": "O arquivo da sua biblioteca estava danificado e o aplicativo o reparou: {kept} linhas foram copiadas e até {lost} entradas não puderam ser lidas. Os artigos que não puderam ser lidos são coletados de novo pela coleta normal.",
   "Your library file was damaged, and the app repaired it: {kept} rows were copied. The end of the article list could not be read, so how many entries were lost is not known (at least {lost}). Articles that could not be read are collected again by ordinary collection.": "O arquivo da sua biblioteca estava danificado e o aplicativo o reparou: {kept} linhas foram copiadas. O fim da lista de artigos não pôde ser lido, então não se sabe quantas entradas foram perdidas (pelo menos {lost}). Os artigos que não puderam ser lidos são coletados de novo pela coleta normal.",
   "Your library is empty — head to Collect to gather your first material.": "A sua biblioteca está vazia — vá a Recolher para reunir o seu primeiro material.",
+  "Your library is now stored in several parts, and this backup can copy only the main part. It is not made: use Export / Backup, which copies every part it can read and lists in its summary any part it could not.": "A sua biblioteca está agora guardada em várias partes, e esta cópia de segurança só consegue copiar a parte principal. Não é criada: use Exportar / Cópia de segurança, que copia todas as partes que consegue ler e indica no seu resumo as partes que não conseguiu copiar.",
+  "Your library is now stored in several parts, and this export can read only the main part so far. It is not made, so that it never leaves articles out without saying so.": "A sua biblioteca está agora guardada em várias partes, e esta exportação só consegue ler, por enquanto, a parte principal. Não é criada, para nunca deixar artigos de fora sem o dizer.",
   "Your look, your machine. These settings stay in this browser — nothing is sent anywhere.": "O seu estilo, a sua máquina. Estas definições ficam neste navegador — nada é enviado para lado nenhum.",
   "Your machine presents these local network addresses:": "Sua máquina apresenta estes endereços de rede locais:",
   "Your main database file: press articles, imported newsletters and documents, statistics, markets, laws, and the individual Wikipedia pages you track.": "Seu arquivo de banco de dados principal: artigos de imprensa, newsletters e documentos importados, estatísticas, mercados, leis e as páginas da Wikipédia que você acompanha individualmente.",
@@ -9391,9 +9395,5 @@
   "＋ zoom": "＋ zoom",
   "－ zoom": "－ zoom",
   "📍 places": "📍 locais",
-  "🛒 Draft (": "🛒 Rascunho (",
-  "Your library is now stored in several parts, and this export can read only the main part so far. It is not made, so that it never leaves articles out without saying so.": "A sua biblioteca está agora guardada em várias partes, e esta exportação só consegue ler, por enquanto, a parte principal. Não é criada, para nunca deixar artigos de fora sem o dizer.",
-  "Your library is now stored in several parts, and this backup can copy only the main part. It is not made: use Export / Backup, which copies every part it can read and lists in its summary any part it could not.": "A sua biblioteca está agora guardada em várias partes, e esta cópia de segurança só consegue copiar a parte principal. Não é criada: use Exportar / Cópia de segurança, que copia todas as partes que consegue ler e indica no seu resumo as partes que não conseguiu copiar.",
-  "GraphML": "GraphML",
-  "JSON": "JSON"
+  "🛒 Draft (": "🛒 Rascunho ("
 }
