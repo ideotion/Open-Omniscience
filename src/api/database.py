@@ -981,10 +981,9 @@ def download_backup(request: Request) -> FileResponse:
     the directory carries an owner marker (:func:`src.backup.stream_backup.write_owner_marker`): the boot sweep removes a dead
     owner's directory at the next start at once, and one with no marker only by the age rule.
     """
+    from src.analytics.split_gate import refuse_when_split
     from src.backup.sqlite_backup import BackupError, backup_to, live_db_path
     from src.database.connect import is_encrypted_file
-
-    from src.analytics.split_gate import refuse_when_split
 
     _refuse_cross_site(request)
     refuse_when_split(backup=True)  # R1046 (row 1090): this snapshot copies the main file only

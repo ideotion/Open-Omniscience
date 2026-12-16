@@ -126,11 +126,10 @@ def test_the_article_export_covers_every_part_and_is_not_gated():
 
 def test_each_gated_route_calls_the_gate_before_reading():
     import inspect
+    import sys
 
     import src.api.bulletin as bulletin
     import src.api.claims as claims
-    import sys
-
     import src.api.diagnostics.keywords as dkw
     import src.api.diagnostics.source_samples  # noqa: F401  (the package re-exports a function of the same name)
     import src.api.link_analysis as links

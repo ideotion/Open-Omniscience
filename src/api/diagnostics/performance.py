@@ -284,9 +284,9 @@ def performance_report(
         # through the SAME gate the bundle's digest member does (R27, sized from this instance's
         # own counts), because a timing probe that kills a 6 GB machine is worse than no timing.
         # Imported here: the bundle module imports this one.
-        from .bundle import ram_declined_reason
-
         from src.analytics.split_gate import library_is_split
+
+        from .bundle import ram_declined_reason
 
         kw_declined = ram_declined_reason("keyword-log-digest.json", db=db, reading=kw_gate)
         if kw_declined is None and library_is_split():  # R1046: the export is refused while the library is split
