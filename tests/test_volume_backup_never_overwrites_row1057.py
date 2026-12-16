@@ -73,7 +73,7 @@ def test_a_stale_building_log_beside_anything_a_build_does_not_write_is_not_resu
         (dest / BUILDING_NAME).write_text(json.dumps({"kind": _BUILDING_KIND}), encoding="utf-8")
         (dest / extra).write_bytes(b"x")
     target, made = backup_v2._volume_backup_target(str(dest))
-    assert Path(target).parent == dest and made == Path(target)
+    assert Path(target).parent == dest and made[0] == Path(target)
 
 
 def test_a_folder_another_program_makes_meanwhile_is_not_taken_as_new(monkeypatch, tmp_path):
@@ -163,4 +163,71 @@ def test_a_dated_export_folder_with_a_finished_set_still_gets_a_fresh_one(tmp_pa
     (d / MANIFEST_NAME).write_text("{}", encoding="utf-8")
     (d / "vol-00001.ooenc").write_bytes(b"finished")
     target, made = backup_v2._volume_backup_target(str(d))
-    assert Path(target).parent == d and made == Path(target)
+    assert Path(target).parent == d and made[0] == Path(target)
+
+
+def test_a_refused_start_removes_only_the_very_folder_it_made(tmp_path):
+    """R1043: removal on refusal is checked by device and file number, never by name: a folder put at the name since is kept."""
+    dest = tmp_path / "new"
+    target, made = backup_v2._volume_backup_target(str(dest))
+    assert target == str(dest) and made is not None and made[0] == dest
+    dest.rename(tmp_path / "moved")  # the folder this call made lives on under another name
+    dest.mkdir()  # another folder at the same name: a different file number while the first still exists
+    backup_v2._remove_if_still_empty(made)
+    assert dest.is_dir(), "not the folder this call made"
+    backup_v2._remove_if_still_empty(backup_v2._made_here(dest))
+    assert not dest.exists()
+
+
+def test_a_link_at_the_folder_this_call_made_is_never_followed(tmp_path):
+    dest = tmp_path / "new"
+    _target, made = backup_v2._volume_backup_target(str(dest))
+    dest.rmdir()
+    other = tmp_path / "other"
+    other.mkdir()
+    try:
+        dest.symlink_to(other, target_is_directory=True)
+    except (OSError, NotImplementedError):
+        pytest.skip("no symlinks here")
+    backup_v2._remove_if_still_empty(made)
+    assert other.is_dir() and dest.is_symlink()
+
+
+def _stale_log(dest: Path, names: list[str]) -> None:
+    (dest / BUILDING_NAME).write_text(
+        json.dumps({"kind": _BUILDING_KIND, "volumes": [{"name": n} for n in names]}), encoding="utf-8"
+    )
+
+
+@pytest.mark.parametrize("export_folder", [False, True])
+def test_a_finished_set_that_lost_its_manifest_beside_a_stale_log_is_never_resumed(tmp_path, export_folder):
+    """R1043 (final-delta read B): a stale building log naming fewer volumes than the folder holds marks a finished set whose
+    volumes.json was lost; resuming there would collect its volumes as orphans, so the backup goes to a fresh subfolder."""
+    dest = tmp_path / ("202612160500_OpenOmniscience_Backup" if export_folder else "dest")
+    dest.mkdir()
+    for n in ("vol-00001.ooenc", "vol-00002.ooenc", "vol-00003.ooenc", "vol-00004.ooenc"):
+        (dest / n).write_bytes(n.encode())
+    _stale_log(dest, ["vol-00001.ooenc", "vol-00002.ooenc"])
+    before = {p.name: p.read_bytes() for p in dest.iterdir()}
+    target = Path(backup_v2._volume_backup_target(str(dest))[0])
+    assert target.parent == dest and is_export_folder_name(target.name)
+    assert {p.name: p.read_bytes() for p in dest.iterdir() if p != target} == before
+
+
+def test_a_parity_file_means_a_finished_set_and_is_never_resumed(tmp_path):
+    dest = tmp_path / "dest"
+    dest.mkdir()
+    (dest / "vol-00001.ooenc").write_bytes(b"v")
+    (dest / "par-00001.oopar").write_bytes(b"p")
+    _stale_log(dest, ["vol-00001.ooenc"])
+    assert Path(backup_v2._volume_backup_target(str(dest))[0]).parent == dest
+
+
+def test_our_build_stopped_between_placing_a_volume_and_logging_it_is_resumed(tmp_path):
+    dest = tmp_path / "dest"
+    dest.mkdir()
+    for n in ("vol-00001.ooenc", "vol-00002.ooenc", "vol-00003.ooenc"):
+        (dest / n).write_bytes(n.encode())
+    (dest / "vol-00004.ooenc.oopart").write_bytes(b"part")
+    _stale_log(dest, ["vol-00001.ooenc", "vol-00002.ooenc"])
+    assert backup_v2._volume_backup_target(str(dest))[0] == str(dest)

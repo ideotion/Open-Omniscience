@@ -739,13 +739,14 @@ _BUILD_OWN_SUFFIXES = (".ooenc", ".oopar", ".oopart")
 
 def _only_an_unfinished_build(p: Path) -> bool:
     """Whether the folder ``p`` holds nothing but this app's own unfinished volume build: a building log that reads (never
-    through a link) as one, no finished manifest, and no name a build does not write. A folder that lost its ``volumes.json``
-    but keeps a finished set's volumes beside a stale log is NOT one: resuming there would collect those volumes as orphans."""
+    through a link) as one, no finished manifest, no name a build does not write, and no volume its log does not name
+    (:func:`_volumes_all_logged`). A folder that lost its ``volumes.json`` but keeps a finished set's volumes beside a stale
+    log is therefore NOT one: resuming there would collect those volumes as orphans."""
     from src.backup.manifest_file import read_manifest_json
     from src.backup.stream_backup import _BUILDING_KIND, BUILDING_NAME, VOLUMES_MANIFEST_MAX_BYTES
 
     log = read_manifest_json(p / BUILDING_NAME, max_bytes=VOLUMES_MANIFEST_MAX_BYTES)
-    if not isinstance(log, dict) or log.get("kind") != _BUILDING_KIND:
+    if not isinstance(log, dict) or log.get("kind") != _BUILDING_KIND or not _volumes_all_logged(p, log):
         return False
     for entry in p.iterdir():
         name = entry.name
@@ -775,10 +776,45 @@ def _this_exports_own_folder(p: Path) -> bool:
     if not any(e.name.endswith(_BUILD_OWN_SUFFIXES) for e in p.iterdir()):
         return True
     log = read_manifest_json(p / BUILDING_NAME, max_bytes=VOLUMES_MANIFEST_MAX_BYTES)
-    return isinstance(log, dict) and log.get("kind") == _BUILDING_KIND
+    return isinstance(log, dict) and log.get("kind") == _BUILDING_KIND and _volumes_all_logged(p, log)
 
 
-def _volume_backup_target(dest: str) -> tuple[str, Path | None]:
+def _volumes_all_logged(p: Path, log: dict) -> bool:
+    """R1043 (final-delta read B): the volumes in ``p`` are this build's own only when its log names them. A finished set's
+    volumes beside a stale log that names fewer (its ``volumes.json`` lost) would be collected as orphans once a resumed run
+    finishes, so the folder is resumed only when every ``.ooenc`` there is named in the log, save at most one (a build
+    stopped between placing a volume and writing its log), and no parity file is there (parity is written only when a set
+    is finished). Temporary ``.oopart`` files are a build's own."""
+    entries = log.get("volumes", [])
+    if not isinstance(entries, list):
+        return False
+    logged = {e.get("name") for e in entries if isinstance(e, dict)}
+    unlogged = 0
+    for entry in p.iterdir():
+        name = entry.name
+        if name.endswith(".oopar"):
+            return False
+        if name.endswith(".ooenc") and name not in logged:
+            unlogged += 1
+            if unlogged > 1:
+                return False
+    return True
+
+
+def _made_here(p: Path) -> tuple[Path, tuple[int, int]] | None:
+    """The folder this call just made, with its device and file number read without following a link, so a refused start
+    removes that very folder and nothing put at its name since (R1043)."""
+    import os
+    import stat as _stat
+
+    try:
+        st = os.lstat(p)
+    except OSError:
+        return None
+    return (p, (st.st_dev, st.st_ino)) if _stat.S_ISDIR(st.st_mode) else None
+
+
+def _volume_backup_target(dest: str) -> tuple[str, tuple[Path, tuple[int, int]] | None]:
     """Row 1057 (R1027): where a volume backup started from this route is written, and the folder this call made for it (to
     remove again, while still empty, if the start is refused). An existing backup is never removed or written over: a folder
     that already holds anything gets the new backup in a FRESH dated subfolder (``YYYYMMDDHHMM_OpenOmniscience_Backup``, the
@@ -793,7 +829,7 @@ def _volume_backup_target(dest: str) -> tuple[str, Path | None]:
         if not p.exists() and not p.is_symlink():
             try:
                 p.mkdir(parents=True)  # never exist_ok: a folder that appeared since the check is not "new"
-                return dest, p
+                return dest, _made_here(p)
             except FileExistsError:
                 pass
         if p.is_dir() and not p.is_symlink():
@@ -804,17 +840,23 @@ def _volume_backup_target(dest: str) -> tuple[str, Path | None]:
     except OSError:
         pass  # unreadable: the new backup goes in a fresh subfolder, or the allocation below says why it cannot
     made = allocate_export_folder(p)  # ExportFolderError: the route answers 400 with its words
-    return str(made), made
+    return str(made), _made_here(made)
 
 
-def _remove_if_still_empty(made: Path | None) -> None:
-    """A folder this call made for a backup the start then refused: removed while still empty, so retries leave no litter."""
+def _remove_if_still_empty(made: tuple[Path, tuple[int, int]] | None) -> None:
+    """A folder this call made for a backup the start then refused: removed while still empty and still that very folder (its
+    device and file number, read without following a link, R1043), so retries leave no litter and nothing else is touched."""
     if made is None:
         return
     import contextlib
+    import os
+    import stat as _stat
 
+    path, ident = made
     with contextlib.suppress(OSError):
-        made.rmdir()  # only ever removes an empty folder
+        st = os.lstat(path)
+        if _stat.S_ISDIR(st.st_mode) and (st.st_dev, st.st_ino) == ident:
+            path.rmdir()  # only ever removes an empty folder
 
 
 @router.post("/v2/volumes/start")
@@ -830,7 +872,7 @@ def volume_backup_start(body: VolumeBackupBody) -> dict:
     # The passphrase typed into this request is not held by the process: what escapes the block is converted (and the two
     # answers below are written with it out of them).
     with scrub_and_reraise(_LOG, "volume backup start failed", body.passphrase):
-        made: Path | None = None
+        made: tuple[Path, tuple[int, int]] | None = None
         try:
             target, made = _volume_backup_target(body.dest)
             return get_volume_manager().start_backup(
@@ -847,7 +889,7 @@ def volume_backup_start(body: VolumeBackupBody) -> dict:
         except RuntimeError as exc:
             # 409, another job runs: a folder named by the request itself may be the one that job just took as new, so
             # only a fresh dated subfolder (unique to this call) is removed
-            _remove_if_still_empty(made if made is not None and made != Path(body.dest) else None)
+            _remove_if_still_empty(made if made is not None and made[0] != Path(body.dest) else None)
             raise HTTPException(status_code=409, detail=http_detail(exc, "", body.passphrase)) from None
 
 
