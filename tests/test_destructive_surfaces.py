@@ -433,7 +433,6 @@ _REQUEST_EXEMPT = {
     "exactly as it was, the unfinished copy is removed, and the rebuild can be started again from the same panel",
     "stopWikiLane": "switches the wiki lane off in the scheduler config (job control; the toggle switches it on again)",
     "undoAdmission": "reverses ONE automatic admission from the audit list; the audit row stays",
-    "volBackupCancel": "no caller in src/static (dead code); it would cancel a volume build, which discards that build's OWN partial set",
 }
 
 

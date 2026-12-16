@@ -554,10 +554,10 @@ def test_dump_and_osm_pollers_clear_before_set():
     # sites) -- each declares its own module-level timer + a `if (TIMER) clearInterval`
     # guard before assigning a new one. The third one, _fbStartPoll, was removed with
     # the dead large-data folder panel it drove (2026-09-27 fix batch B18, R1): no
-    # element, button or handler reached it.
+    # element, button or handler reached it. _volStartPoll went the same way with the dead
+    # volume-set panel (row 1056, audit 0.7 D4-5).
     for timer, fn_marker in (
         ("_llmPullPoll", "function _llmPullStartPoll("),
-        ("_volPollTimer", "function _volStartPoll("),
     ):
         body = _fn_body(fn_marker)
         assert f"if ({timer}) clearInterval({timer});" in body, (
@@ -2380,6 +2380,12 @@ def test_ui_invariants():
     assert (_ROOT / "configs" / "routes_without_ui.tsv").exists(), (
         "routes no UI calls are listed with their reason (CLAUDE.md #35, R684)"
     )
+    # 35b. Row 1056 (audit 0.7 D4-5): a route reached only from dead code counts as uncalled. The volume-set
+    #      panel's three routes are listed with what serves them now, and the panel's ids stay out of every script.
+    _rows = (_ROOT / "configs" / "routes_without_ui.tsv").read_text(encoding="utf-8")
+    for _p in ("start", "cancel", "restore"):
+        assert f"POST\t/api/backup/v2/volumes/{_p}\t" in _rows, f"/v2/volumes/{_p} is listed (#35, row 1056)"
+    assert not re.search(r"""\$\(\s*["'`]vb-""", _ui_source()), "no script reads the removed #vb-* panel (#35, row 1056)"
     # 8. external links ALWAYS confirmed via popup before opening (ruled
     #    2026-06-10) — delegated capture-phase guard in the UI.
     assert "_externalLinkGuard" in html, (
@@ -6827,7 +6833,10 @@ def test_volume_backup_job_wired_slice_1c():
     jobs = (_SRC / "api" / "jobs.py").read_text(encoding="utf-8")
     assert "_volume_backup_jobs" in jobs and "volume-backup" in jobs
     src = _ui_source()
-    assert "volBackupStart" in src and "volRestoreStart" in src and "vb-dest" in src
+    # Row 1056 (audit 0.7 D4-5): the volume-set panel (volBackupStart, volRestoreStart, #vb-dest) read
+    # elements no page had and is gone. The export dialog builds the set, the Import queue restores it,
+    # and the Verify button still calls the volume routes below.
+    assert "function volBackupStart(" not in src and "function volRestoreStart(" not in src and 'id="vb-dest"' not in src
 
     # The backend route for each volume endpoint = "/api/backup" + the decorator path.
     backend_routes = {
@@ -6839,10 +6848,8 @@ def test_volume_backup_job_wired_slice_1c():
     assert frontend_routes, "frontend calls no /api/backup/v2/volumes/* route"
     missing = frontend_routes - backend_routes
     assert not missing, f"frontend calls volume routes with no matching backend route: {missing}"
-    # all four endpoints present
-    assert {"/api/backup/v2/volumes/" + a for a in ("start", "restore", "status", "cancel")} <= (
-        backend_routes | frontend_routes
-    )
+    # all four endpoints present (the ones no page calls are listed in configs/routes_without_ui.tsv)
+    assert {"/api/backup/v2/volumes/" + a for a in ("start", "restore", "status", "cancel")} <= backend_routes
 
 
 def test_favicon_route_and_brand_icon_wired():
