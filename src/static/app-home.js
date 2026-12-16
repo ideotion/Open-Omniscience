@@ -634,6 +634,8 @@
       loadBriefing();
       // Row 553: the text-analysis libraries changed and the corpus mixes two analyses (once, dismissible).
       if (typeof loadLibraryChangeNotice === "function") loadLibraryChangeNotice("home");
+      // Row 1028: a state file of the user's own that could not be read and was kept aside (named until moved or deleted).
+      loadSetAsideNotice();
       loadHomeAlerts();
       loadHomeTrends();
       // Each panel decides its OWN visibility (it hides when it has nothing), and the
@@ -2638,29 +2640,83 @@
       } catch (e) { out.innerHTML = '<div class="muted">' + esc(e.message) + '</div>'; }
     }
 
+    // -- Row 1028 (R1024): state files of the user's own kept aside ---------- //
+    // An annotations, collapse or dismissed-cards file that could not be read is never read as empty: it is kept under a dated
+    // name beside the file and a fresh one starts. Home says so, by name, until the user moves or deletes the copy. Read once per
+    // Home load; never polled. Built as nodes: the names come from the data folder.
+    let _setAsideLast = null;
+    async function loadSetAsideNotice() {
+      try { _setAsideLast = await api("/api/system/set-aside-files"); } catch (_e) { _setAsideLast = null; }
+      setAsideRepaint();
+    }
+    const _SET_ASIDE_KIND = {
+      annotations: "your annotations",
+      collapse: "your applied collapses",
+      dismissed: "your dismissed cards",
+      dismiss_reasons: "your dismissal reasons",
+    };
+    function setAsideRepaint() {
+      const host = $("home-set-aside");
+      if (!host) return;
+      const copies = (_setAsideLast && Array.isArray(_setAsideLast.copies)) ? _setAsideLast.copies : [];
+      if (!copies.length) { host.hidden = true; host.textContent = ""; return; }
+      const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((x) => x);
+      const tf = (window.OOI18N && OOI18N.tf) ? OOI18N.tf
+        : ((x, vars) => String(x).replace(/\{(\w+)\}/g, (m, k) => (vars && k in vars ? String(vars[k]) : m)));
+      const nodes = copies.map((c) => {
+        const d = document.createElement("div");
+        d.textContent = tf("The file holding {what} could not be read, so it was kept as {name} in your data folder. Nothing in it was deleted, and a fresh file was started. Move or delete the copy once you have looked at it; this line goes away then.",
+          {what: t(_SET_ASIDE_KIND[c.kind] || "your settings"), name: "\u2068" + String(c.kept_as) + "\u2069"});
+        return d;
+      });
+      host.replaceChildren(...nodes);
+      host.hidden = false;
+    }
+
     // -- Crowdsourced annotations (web of trust) ---------------------------- //
     async function addAnnotation() {
       const target = $("anno-target").value.trim(), kind = $("anno-kind").value, value = $("anno-value").value.trim();
       if (!target || !value) { toast("Target and value are required.", "err"); return; }
       try { await api("/api/annotations/mine", {method:"POST", body: JSON.stringify({target, kind, value})});
         $("anno-value").value = ""; loadMineAnnotations(); toast("Annotation added."); }
-      catch (e) { toast(e.message, "err"); }
+      catch (e) { toast(ooServerText(e.message), "err"); }
     }
     async function loadMineAnnotations() {
       const box = $("anno-mine");
       try {
         const d = await api("/api/annotations/mine");
-        if (!d.annotations || !d.annotations.length) { box.innerHTML = '<div class="muted">No annotations yet.</div>'; return; }
+        // Row 1028 (R1024): an annotations file that could not be read was kept aside under a dated name, never emptied; say so, by name,
+        // until the user moves or deletes the copy. And a file that cannot be read just now is not "No annotations yet".
+        const note = _annoSetAsideNode(d);
+        if (d.unavailable) { box.innerHTML = '<div class="muted">' + esc(_annoT("Your annotations could not be read just now. Nothing was changed; open this panel again in a moment.")) + '</div>'; if (note) box.prepend(note); return; }
+        if (!d.annotations || !d.annotations.length) { box.innerHTML = '<div class="muted">' + esc(_annoT("No annotations yet.")) + '</div>'; if (note) box.prepend(note); return; }
         box.innerHTML = d.annotations.map((a, i) =>
           `<div class="draft-item"><div class="di-body"><b>${esc(a.target)}</b> · <span class="chip">${esc(a.kind)}</span> ${esc(a.value)}
             ${a.note ? '<div class="hint">'+esc(a.note)+'</div>' : ''}</div>
             <button class="ghost tiny" data-on-click="removeAnnotation(${i})">Remove</button></div>`).join("");
+        if (note) box.prepend(note);
       } catch (e) { box.innerHTML = '<div class="muted">Could not load.</div>'; }
+    }
+    function _annoT(x) { return (window.OOI18N && OOI18N.t) ? OOI18N.t(x) : x; }
+    function _annoTf(x, v) {
+      return (window.OOI18N && OOI18N.tf) ? OOI18N.tf(x, v) : String(x).replace(/\{(\w+)\}/g, (m, k) => (v && k in v ? String(v[k]) : m));
+    }
+    // Row 1028: the kept copies of an annotations file that could not be read, each by its name in the data folder.
+    // Built as a node with textContent, so nothing in a file name is ever read as HTML.
+    function _annoSetAsideNode(d) {
+      const copies = (d && Array.isArray(d.set_aside)) ? d.set_aside : [];
+      if (!copies.length) return null;
+      const el = document.createElement("div");
+      el.className = "hint card-caveat";
+      el.setAttribute("role", "status");
+      el.textContent = _annoTf("An earlier annotations file could not be read, so it was kept as {names} in your data folder. Nothing in it was deleted; your new annotations go in a fresh file. Move or delete the copy once you have looked at it.",
+        {names: copies.map((c) => String(c.kept_as)).join(", ")});
+      return el;
     }
     async function removeAnnotation(i) {
       const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
       if (!confirm(t("Remove this annotation? This cannot be undone."))) return;
-      try { await api("/api/annotations/mine/" + i, {method:"DELETE"}); loadMineAnnotations(); } catch (e) { toast(e.message, "err"); }
+      try { await api("/api/annotations/mine/" + i, {method:"DELETE"}); loadMineAnnotations(); } catch (e) { toast(ooServerText(e.message), "err"); }
     }
     // The "Import bundle…" button opens the hidden file chooser: the one control this clicks is the annotation bundle input (A-004).
     function annoImportPick() { const input = $("anno-import"); if (input) input.click(); }

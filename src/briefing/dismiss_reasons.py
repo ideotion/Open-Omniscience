@@ -38,22 +38,20 @@ def _path():
     return data_dir() / "briefing_dismiss_reasons.json"
 
 
-def _load() -> dict:
-    path = _path()
-    if not path.exists():
+def _shape(d) -> bool:
+    return isinstance(d, dict) and isinstance(d.get("reasons", []), list)
+
+
+def _load(*, locked: bool = False) -> dict:
+    """The captured reasons. A damaged file (not JSON, not an object, ``reasons`` not a list) is moved aside to a dated copy and a fresh one
+    starts (row 1053, R1024); one that cannot be read just now raises ``StateFileUnavailable``. ``locked``: the caller holds the file's lock."""
+    from src.safety.state_file import read_json_state
+
+    data = read_json_state(_path(), shape=_shape, locked=locked, label="briefing_dismiss_reasons.json")
+    if data is None:
         return {"version": REASONS_VERSION, "reasons": []}
-    try:
-        data = json.loads(path.read_text("utf-8"))
-        if not isinstance(data, dict):
-            raise ValueError("not a dict")
-        # A version-matching payload with a non-list "reasons" must not crash the
-        # append/iterate paths — coerce to an empty list (like hazards/store filters).
-        if not isinstance(data.get("reasons"), list):
-            data["reasons"] = []
-        return data
-    except Exception as exc:  # noqa: BLE001 - a bad file must not break the capture
-        log_failure(_LOG, "briefing_dismiss_reasons.json unreadable; starting fresh", exc, level=logging.WARNING)
-        return {"version": REASONS_VERSION, "reasons": []}
+    data.setdefault("reasons", [])
+    return data
 
 
 def _save(data: dict) -> dict:
@@ -84,7 +82,7 @@ def record_reason(
         "reason": (reason or "").strip()[:_MAX_REASON_LEN],
         "at": (now or datetime.now(UTC)).isoformat(),
     }
-    data = _load()
+    data = _load(locked=True)
     data["reasons"].append(entry)
     if len(data["reasons"]) > _MAX_ENTRIES:
         data["reasons"] = data["reasons"][-_MAX_ENTRIES:]
@@ -94,7 +92,13 @@ def record_reason(
 
 def all_reasons() -> list[dict]:
     """Every recorded dismissal reason, newest last (the raw local capture)."""
-    return list(_load().get("reasons", []))
+    from src.safety.state_file import StateFileUnavailable
+
+    try:
+        return list(_load().get("reasons", []))
+    except StateFileUnavailable as exc:  # a page that only shows: empty for this request, the file left as it is
+        log_failure(_LOG, "briefing_dismiss_reasons.json could not be read just now; shown as empty and left as it is", exc, level=logging.WARNING)
+        return []
 
 
 def reason_summary() -> dict:

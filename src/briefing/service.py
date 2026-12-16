@@ -471,14 +471,26 @@ def _sorted(cards: list[dict]) -> list[dict]:
         return sorted(cards, key=lambda c: (_bucket_rank(c["bucket"]), -_magnitude(c)))
 
 
+def _dismissed_shape(d) -> bool:
+    return isinstance(d, dict) and isinstance(d.get("ids", []), list) and all(isinstance(x, str) for x in d.get("ids", []))
+
+
+def _read_dismissed(*, locked: bool) -> set[str]:
+    from src.safety.state_file import read_json_state
+
+    d = read_json_state(_dismissed_path(), shape=_dismissed_shape, locked=locked, label="briefing_dismissed.json")
+    return set(d.get("ids", [])) if d else set()
+
+
 def dismissed_ids() -> set[str]:
-    path = _dismissed_path()
-    if not path.exists():
-        return set()
+    """The dismissed cards, for the feed. A damaged file is moved aside to a dated copy and a fresh one starts (row 1053, R1024); one that
+    cannot be read just now reads as empty for this request and is left as it is (a bad file must not break the feed)."""
+    from src.safety.state_file import StateFileUnavailable
+
     try:
-        return set(json.loads(path.read_text("utf-8")).get("ids", []))
-    except Exception as exc:  # noqa: BLE001 - a bad file must not break the feed
-        log_failure(_LOG, "briefing_dismissed.json unreadable; treating as empty", exc, level=logging.WARNING)
+        return _read_dismissed(locked=False)
+    except StateFileUnavailable as exc:
+        log_failure(_LOG, "briefing_dismissed.json could not be read just now; shown as empty and left as it is", exc, level=logging.WARNING)
         return set()
 
 
@@ -488,7 +500,7 @@ def _save_dismissed(ids: set[str]) -> None:
 
 @holding(lambda: _dismissed_path())
 def dismiss(card_id: str) -> set[str]:
-    ids = dismissed_ids()
+    ids = _read_dismissed(locked=True)  # a file that cannot be read just now refuses the change (StateFileUnavailable), never written over
     ids.add(card_id)
     _save_dismissed(ids)
     return ids
@@ -496,13 +508,15 @@ def dismiss(card_id: str) -> set[str]:
 
 @holding(lambda: _dismissed_path())
 def restore(card_id: str) -> set[str]:
-    ids = dismissed_ids()
+    ids = _read_dismissed(locked=True)
     ids.discard(card_id)
     _save_dismissed(ids)
     return ids
 
 
+@holding(lambda: _dismissed_path())
 def clear_dismissed() -> None:
+    _read_dismissed(locked=True)  # read first: a damaged file is moved aside before the empty set is written, never written over
     _save_dismissed(set())
 
 

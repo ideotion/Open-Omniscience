@@ -438,6 +438,7 @@ function makeHomeSandbox(fetchImpl) {
     function loadHomeChannels() { return Promise.resolve(); }
     function _syncHomeSubtabs() {}
     function refreshDraftCount() {}
+    function loadSetAsideNotice() {}
     function renderBriefing() { throw new Error("renderBriefing must not run on a read failure"); }
     // The module-level flags renderHomeStatsFailure()/loadHome() share. Declared here
     // because the extraction is per-function; their real declarations sit beside the

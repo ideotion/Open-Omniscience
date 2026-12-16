@@ -440,14 +440,14 @@ async function run() {
       "\nreturn { _nlAnonLine, ooLabelText };")({ OOI18N: I });
     const line = F._nlAnonLine({ recipient_redactions: 3, tracker_params_stripped: 1200, trackers_flagged: 0 });
     assert(!/[\u3002\uff1a\uff0c] /.test(line), "a Latin space after full-width punctuation: " + JSON.stringify(line));
-    assert(line === "匿名化：3 处收件人痕迹已隐去，1\u202f200 个跟踪令牌已剥离，0 个跟踪包装已标记。", JSON.stringify(line));
+    assert(line === "匿名化：3 处收件人痕迹已隐去，1\u202f200 个已知跟踪参数已剥离，0 个跟踪包装已标记。", JSON.stringify(line));
     const dl = F.ooLabelText(I.t("Download failed"), "HTTP 503");
     assert(dl === "下载失败：HTTP 503", JSON.stringify(dl));
     I.set("fr");
     assert(F.ooLabelText(I.t("Download failed"), "HTTP 503") === "Échec du téléchargement : HTTP 503", "fr keeps its own spaced colon");
     I.set("en");
     assert(F._nlAnonLine({ recipient_redactions: 3, tracker_params_stripped: 1, trackers_flagged: 0 }) ===
-      "Anonymisation: 3 recipient echoes redacted, 1 tracker tokens stripped, 0 tracker wrappers flagged.", "the English line changed");
+      "Anonymisation: 3 recipient echoes redacted, 1 known tracker parameters stripped, 0 tracker wrappers flagged.", "the English line changed");
   });
 
   console.log(`all assertions passed (${passed} tests)`);
