@@ -2409,15 +2409,20 @@ def _sweep_abandoned_locked(shared_con_factory: Any, key: str | None, rows: Any)
         try:
             ident = _plain_at(name, dfd, folder)
             if ident is None:
-                if not os.path.lexists(folder / name):
-                    forget_segment(folder / name)  # already gone: its at-rest entry goes too
-                continue  # otherwise not a regular single-named file: never touched
+                if os.path.lexists(folder / name):
+                    _LOG.warning("an abandoned segment's name holds something that is not a plain file; it is left in place")
+                elif _discard_sidecars(name, dfd, folder):
+                    forget_segment(folder / name)  # already gone (a crash after its unlink): side files and record go too
+                continue
             if not _half_built(name, dfd, folder, key):
                 _LOG.warning("an abandoned segment file records an identity or cannot be read; it is left in place")
                 continue
             if _plain_at(name, dfd, folder) != ident:
-                continue  # the name changed files while it was read: judged again at the next start
-            if not _overwrite_whole(name, dfd, folder, ident):
+                _LOG.warning("an abandoned segment file changed while it was read; it is judged again at the next start")
+                continue
+            # Side files first (a journal holds page images): a crash after the file's unlink then leaves only zeros,
+            # and the next start, finding the name gone, removes them.
+            if not _overwrite_sidecars(name, dfd, folder) or not _overwrite_whole(name, dfd, folder, ident):
                 _LOG.warning("an abandoned segment file could not be overwritten; it is left in place")
                 continue
             try:
@@ -2426,20 +2431,45 @@ def _sweep_abandoned_locked(shared_con_factory: Any, key: str | None, rows: Any)
                 log_failure(_LOG, "an abandoned segment file was overwritten but could not be removed; the next start "
                             "tries again", exc)
                 continue  # its sidecars stay with it until the file itself goes
-            for suffix in _SIDECARS:
-                side = name + suffix
-                if _plain_at(side, dfd, folder) is not None and _overwrite_whole(side, dfd, folder, None):
-                    try:
-                        os.unlink(side, dir_fd=dfd) if dfd is not None else os.unlink(folder / side)
-                    except OSError as exc:
-                        log_failure(_LOG, "a side file of an abandoned segment could not be removed", exc)
-            if not os.path.lexists(folder / name):
+            if _discard_sidecars(name, dfd, folder) and not os.path.lexists(folder / name):
                 removed += 1
                 forget_segment(folder / name)
         finally:
             if dfd is not None:
                 os.close(dfd)
     return removed
+
+
+def _overwrite_sidecars(name: str, dfd: int | None, folder: Path) -> bool:
+    """Each regular single-named side file of ``name`` overwritten in full; False when one could not be."""
+    ok = True
+    for suffix in _SIDECARS:
+        side = name + suffix
+        if _plain_at(side, dfd, folder) is not None and not _overwrite_whole(side, dfd, folder, None):
+            ok = False
+    return ok
+
+
+def _discard_sidecars(name: str, dfd: int | None, folder: Path) -> bool:
+    """Each regular single-named side file of ``name`` overwritten and removed; False when one is left (logged)."""
+    ok = True
+    for suffix in _SIDECARS:
+        side = name + suffix
+        if _plain_at(side, dfd, folder) is None:
+            if os.path.lexists(folder / side):
+                _LOG.warning("a side file of an abandoned segment is not a plain file; it is left in place")
+                ok = False
+            continue
+        if not _overwrite_whole(side, dfd, folder, None):
+            _LOG.warning("a side file of an abandoned segment could not be overwritten; it is left in place")
+            ok = False
+            continue
+        try:
+            os.unlink(side, dir_fd=dfd) if dfd is not None else os.unlink(folder / side)
+        except OSError as exc:
+            log_failure(_LOG, "a side file of an abandoned segment could not be removed", exc)
+            ok = False
+    return ok
 
 
 _HEADER_BYTES = 100

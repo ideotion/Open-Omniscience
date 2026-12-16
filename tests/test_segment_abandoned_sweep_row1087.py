@@ -267,3 +267,37 @@ def test_a_walk_in_progress_holds_off_the_sweep(data, shared):
     finally:
         segment_open._REWRITE_SWEEP_LOCK.release()
     assert path.exists()
+
+
+@posix_only
+def test_the_open_at_unlock_removes_a_half_built_file(data, shared):
+    _load, path = _crashed_load(shared, None)
+    segment_open.start_background_open(_factory(data))
+    assert not path.exists()
+
+
+@posix_only
+def test_side_files_are_overwritten_before_the_file_goes(data, shared, monkeypatch):
+    _load, path = _crashed_load(shared, None)
+    journal = Path(str(path) + "-journal")
+    journal.write_bytes(b"\xd9\xd5\x05\xf9" + b"page image" * 50)
+    order: list[str] = []
+    real_ow, real_unlink = segment_open._overwrite_whole, os.unlink
+    monkeypatch.setattr(segment_open, "_overwrite_whole",
+                        lambda n, d, f, i: order.append("ow " + n) or real_ow(n, d, f, i))
+    monkeypatch.setattr(segment_open.os, "unlink", lambda p, *a, **k: order.append("rm " + Path(str(p)).name)
+                        or real_unlink(p, *a, **k))
+    assert segment_open.sweep_abandoned_loads(_factory(data)) == 1
+    assert order.index("ow " + journal.name) < order.index("rm " + path.name)
+
+
+@posix_only
+def test_a_side_file_left_by_a_crash_after_the_unlink_goes_next_time(data, shared, monkeypatch):
+    _load, path = _crashed_load(shared, None)
+    journal = Path(str(path) + "-journal")
+    path.unlink()
+    journal.write_bytes(b"\0" * 512)  # what the overwrite left before the crash
+    forgotten: list[Path] = []
+    monkeypatch.setattr(at_rest_state, "forget_segment", lambda p: forgotten.append(p))
+    assert segment_open.sweep_abandoned_loads(_factory(data)) == 0
+    assert not journal.exists() and forgotten == [path]
