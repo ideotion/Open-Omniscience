@@ -14,6 +14,14 @@ import pytest
 import src.safety.uninstall as U
 from tests._watcher_script import watcher_file
 
+_HERE = "http://127.0.0.1:8000"
+
+
+def _wipe_headers(c) -> dict:
+    """Row 1034 (R1032): the uninstall is accepted only from the app's own page: its Origin and the per-start token."""
+    tok = c.get("/api/legal/action-token").json()["token"]
+    return {"Origin": _HERE, "X-OO-Action-Token": tok}
+
 
 def _fake_install(tmp_path, monkeypatch):
     """A throwaway 'installation': fake HOME with launchers + an app dir with a .venv."""
@@ -101,8 +109,8 @@ def test_api_uninstall_requires_confirm():
 
     from src.api.main import app
 
-    with TestClient(app) as c:
-        assert c.post("/api/safety/uninstall", json={"confirm": False}).status_code == 400
+    with TestClient(app, base_url=_HERE) as c:
+        assert c.post("/api/safety/uninstall", headers=_wipe_headers(c), json={"confirm": False}).status_code == 400
 
 
 def test_api_uninstall_confirm_calls_service(monkeypatch):
@@ -114,8 +122,8 @@ def test_api_uninstall_confirm_calls_service(monkeypatch):
 
     from src.api.main import app
 
-    with TestClient(app) as c:
-        r = c.post("/api/safety/uninstall", json={"confirm": True})
+    with TestClient(app, base_url=_HERE) as c:
+        r = c.post("/api/safety/uninstall", headers=_wipe_headers(c), json={"confirm": True})
         assert r.status_code == 200 and r.json()["scheduled"] is True
 
 
@@ -272,8 +280,8 @@ def test_api_uninstall_unknown_mode_rejected():
 
     from src.api.main import app
 
-    with TestClient(app) as c:
-        assert c.post("/api/safety/uninstall",
+    with TestClient(app, base_url=_HERE) as c:
+        assert c.post("/api/safety/uninstall", headers=_wipe_headers(c),
                       json={"confirm": True, "mode": "bogus"}).status_code == 400
 
 
@@ -285,9 +293,9 @@ def test_api_uninstall_rejects_invalid_passes():
 
     from src.api.main import app
 
-    with TestClient(app) as c:
+    with TestClient(app, base_url=_HERE) as c:
         for bad in (0, 2, 4, 100):
-            r = c.post("/api/safety/uninstall",
+            r = c.post("/api/safety/uninstall", headers=_wipe_headers(c),
                        json={"confirm": True, "mode": "secure", "passes": bad})
             assert r.status_code == 400
 
@@ -305,8 +313,8 @@ def test_api_uninstall_passes_through_to_request_uninstall(monkeypatch):
 
     from src.api.main import app
 
-    with TestClient(app) as c:
-        r = c.post("/api/safety/uninstall",
+    with TestClient(app, base_url=_HERE) as c:
+        r = c.post("/api/safety/uninstall", headers=_wipe_headers(c),
                   json={"confirm": True, "mode": "secure", "passes": 3})
         assert r.status_code == 200
         assert captured["passes"] == 3

@@ -794,6 +794,25 @@ imply a protection we cannot deliver.
   audited primitives used elsewhere — no bespoke crypto. A wrong passphrase or any tampering
   fails *loudly* (`EncryptionError`); a correctly-decrypted but non-Open-Omniscience payload
   is refused before it can overwrite the corpus.
+- **A locked app can be wiped without its passphrase (row 1034, R1032; 0.7).** `POST /api/safety/panic`,
+  `POST /api/safety/uninstall` and `POST /api/legal/decline` answer while the store is locked (exact paths in
+  `src/api/unlock.py:ALLOWED_EXACT_WHILE_LOCKED`; the uninstall's plan preview stays behind the lock, since it names folders),
+  and the unlock screen offers the panic wipe and the uninstall with the same confirmations as inside the app. Why: a panic
+  wipe is for the moment the operator cannot or must not unlock, and the at-rest threat model already grants that anyone at the
+  machine can delete the files. The limit: anyone who can drive this machine's browser while the server runs can wipe the
+  install without the passphrase. All three are accepted only from the app's own page, locked or not
+  (`src/api/action_token.py`): an `Origin` that names this server must be SENT (a client that sends none is refused, where
+  other state-changing calls let it through) and the `X-OO-Action-Token` header must hold a token made fresh at each start and
+  handed out only by `GET /api/legal/action-token` (and the first-launch documents payload). A page on another origin cannot
+  pass the Origin check, and its custom header forces a preflight the CORS policy refuses; a local non-browser program can
+  forge both, which this check does not claim to stop (it can delete the files directly). The token travels only in a header,
+  never in a URL; it is not logged or written to a diagnostics bundle. A wipe run while locked uses the same erase and verdict
+  rules as an unlocked one: with no key opened in this process the main database is called encrypted only from evidence the
+  erase can read without the key, otherwise "could not be confirmed as encrypted" and overwritten as one that may be plaintext.
+  The lock screen reads the erase report by the same rule as the app's panel: it says "crypto-erased" and "starts as a new
+  install" only when every check the app counts is clean, and otherwise says that not everything could be confirmed erased.
+  The answers of a wipe run while locked name folder paths (the data and app folders it removed or left); they go only to the
+  page that sent the request, and by then that wipe has already run.
 - **Panic wipe** (`src/safety/panic.py`, under **Advanced → Uninstall & wipe** — kept in a
   section of its own, apart from the tools above, because it cannot be undone):
   best-effort overwrite-then-delete of the whole data dir, requiring an explicit confirmation. The encrypted databases

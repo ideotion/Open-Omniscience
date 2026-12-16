@@ -25,9 +25,17 @@ def api(monkeypatch, tmp_path):
     from src.api.main import app
 
     safety._PANIC_DONE.clear()
-    with TestClient(app) as client:
+    with TestClient(app, base_url=_HERE) as client:
         yield client, safety
     safety._PANIC_DONE.clear()
+
+
+_HERE = "http://127.0.0.1:8000"
+
+
+def _wipe_headers(client) -> dict:
+    """Row 1034 (R1032): the panic is accepted only from the app's own page: its Origin and the per-start token."""
+    return {"Origin": _HERE, "X-OO-Action-Token": client.get("/api/legal/action-token").json()["token"]}
 
 
 def _spy(monkeypatch, seen: list):
@@ -64,7 +72,7 @@ def test_after_a_panic_in_this_process_the_overwrite_runs(api, monkeypatch):
     monkeypatch.setattr("src.safety.panic_wipe", lambda **_kw: {"files_seen": 0, "files_wiped": 0})
     seen: list = []
     _spy(monkeypatch, seen)
-    assert client.post("/api/safety/panic", json={"confirm": True}).status_code == 200
+    assert client.post("/api/safety/panic", headers=_wipe_headers(client), json={"confirm": True}).status_code == 200
     assert safety._PANIC_DONE.is_set()
     r = client.post("/api/safety/secure-erase", json={"confirm": True, "passes": 3})
     assert r.status_code == 200 and seen == [3]
@@ -72,7 +80,7 @@ def test_after_a_panic_in_this_process_the_overwrite_runs(api, monkeypatch):
 
 def test_a_refused_panic_does_not_open_the_gate(api):
     client, safety = api
-    assert client.post("/api/safety/panic", json={"confirm": False}).status_code == 400
+    assert client.post("/api/safety/panic", headers=_wipe_headers(client), json={"confirm": False}).status_code == 400
     assert not safety._PANIC_DONE.is_set()
 
 
