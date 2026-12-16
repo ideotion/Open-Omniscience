@@ -10,8 +10,9 @@ this module existed. A test pins that.
 HOW A TEXT SEARCH REACHES EVERY FILE. The ranked index query :func:`fts.search_ids` runs (``fts._ranked_sql``) runs on the
 shared file and on every open segment, newest first, on :data:`SEARCH_THREADS` threads, each returning ``(id, bm25)``. The
 lists are merged by the raw bm25 score and the candidate cap (``fts._MAX_CANDIDATES``) is applied ONCE, after the merge.
-bm25 is computed inside each file (its document count and average length are that file's own), so the order across files
-is close to a single index's, never exact; the method text the page shows says so.
+bm25 is computed inside each file (its document count and average length are that file's own), so this merged order is
+close to a single index's, not exact; :mod:`global_rank` then scores the page's candidates again with the whole library's
+statistics (row 1089), and where it cannot (a NEAR query, a file not read) the page says the order can differ (R1045).
 
 WHAT A SEGMENT CANNOT ANSWER IS SAID, NEVER GUESSED. A segment that is not open (unavailable, still opening, closed
 meanwhile) or whose query fails is "not searched", and :class:`Coverage` carries the count: the page then says "Searched N
@@ -81,6 +82,9 @@ class Hits:
     ids: list[int]
     where: dict[int, int]
     coverage: Coverage
+    #: Row 1089 (R1047): each ranked id's bm25 in its own file, and the compiled MATCH, for :mod:`global_rank`.
+    scores: dict[int, float] = field(default_factory=dict)
+    match: str | None = None
 
 
 def active():
@@ -325,7 +329,10 @@ def search_everywhere(
         merged = merged[:cap]
     where = {i: seg for _s, _t, i, seg in merged if seg}
     cov = Coverage(searched=total - len(missed), total=total, capped=capped, cap=cap, not_searched=missed)
-    return Hits(ids=[i for _s, _t, i, _seg in merged], where=where, coverage=cov)
+    return Hits(
+        ids=[i for _s, _t, i, _seg in merged], where=where, coverage=cov, scores={i: s for s, _t, i, _seg in merged},
+        match=match,
+    )
 
 
 def _every_match(

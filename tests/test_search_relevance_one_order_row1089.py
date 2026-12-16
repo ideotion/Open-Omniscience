@@ -1,0 +1,226 @@
+"""Row 1089 (R1047): a relevance list over the shared file and its segments is in the order one file would give.
+
+``global_rank`` scores the candidates again with the whole library's statistics, by FTS5's own formula. The tests:
+
+- on one file, the rebuilt score of every match equals FTS5's ``bm25()`` bit for bit, for every query form the compiler
+  writes except NEAR (AND, OR, NOT, phrases, prefixes, the title filter, a NOT under an OR, a repeated word);
+- the same articles split over the shared file and two segments, plaintext and encrypted, give the one-file order on every
+  page (past the re-scored depth too), with a language filter, and the list then carries no R1045 sentence;
+- with the depth made small, the bound sends a file to the full re-score, and the order is still exact;
+- a NEAR query keeps each file's order and the sentence, with the same set of results;
+- the per-phrase counts kept for a file are read again after a write to it.
+"""
+
+from __future__ import annotations
+
+import random
+import sqlite3
+from pathlib import Path
+
+import pytest
+
+import tests.test_search_golden_one_file_vs_split_row1083 as g
+from src.database import global_rank as gr
+from src.database import segment_open, segment_write
+from tests._app_engine import app_sqlite_engine
+
+_KEY = "correct horse battery staple 1089"
+_PER_FILE = 260
+# Every form the article grammar compiles to, NEAR aside (module text of ``global_rank``).
+_QUERIES = [
+    "harbour", "rail", "harbour rail", '"grain wheat"', "harbour OR rail", "harbour NOT rail", "har*", "price index",
+    "(harbour OR rail) NOT storm", "harbour OR (grain AND wheat)", "title:harbour", "title:har*", "title:port rail",
+    "(harbour NOT rail) OR storm", "harbour harbour", "w3 OR crane", "source:eight harbour", "tag:ports grain",
+]
+_PAGES = [(0, 10), (0, 50), (190, 20), (300, 40), (0, None)]
+
+
+@pytest.fixture(autouse=True)
+def _closed_after():
+    yield
+    segment_open.close_all()
+
+
+def _build(tmp_path: Path, monkeypatch, seed: int, *, key: str | None) -> tuple[Path, Path]:
+    """As row 1083's builder, with ``_PER_FILE`` articles a file and, with ``key``, keyed (sqlcipher) segment files."""
+    rng = random.Random(seed)
+    batches = [g._articles(rng, _PER_FILE) for _ in range(3)]
+    split = tmp_path / "split"
+    con = g._store(split, monkeypatch)
+    if key is not None:
+        monkeypatch.setattr(segment_open, "_shared_is_encrypted", lambda: True)
+    everything = list(zip(g._insert_shared(con, [(None, a) for a in batches[0]]), batches[0], strict=True))
+    w = segment_write.open_writer(con, key=key)
+    for n, batch in enumerate(batches[1:], start=1):
+        if n > 1:
+            w = segment_write.rollover(w, key=key)
+        with w.transaction() as t:
+            ids = t.add_articles(batch)
+            t.add_rows("keyword_mentions", [m for aid, a in zip(ids, batch, strict=True) for m in g._mentions(rng, aid, a)])
+        everything += list(zip(ids, batch, strict=True))
+    w.close()
+    con.close()
+    segment_open.close_all()
+    if key is not None:
+        assert b"SQLite format 3" not in (split / "corpus" / "seg-1.db").read_bytes()[:16]
+    whole = tmp_path / "whole"
+    con = g._store(whole, monkeypatch)
+    g._insert_shared(con, everything)
+    con.close()
+    return split, whole
+
+
+def _open_set(d: Path, monkeypatch, key: str | None):
+    if key is None:
+        return g._open(d)
+    from src.database import segments as sg
+
+    monkeypatch.setattr(segment_open, "_shared_is_encrypted", lambda: True)  # the whole store's builder set it back
+    shared = sqlite3.connect(d / "open_omniscience.db")
+    try:
+        sset = segment_open.SegmentSet(segments=segment_open.SegmentSet.wanted(sg.registry(shared)))
+    finally:
+        shared.close()
+    sset.open_all(key=key)
+    assert not sset._unavailable, sset._unavailable
+    monkeypatch.setattr(segment_open, "_CURRENT", sset)
+    return sset
+
+
+def _run(d: Path, monkeypatch, cases: list[dict], *, with_segments: bool, key: str | None = None) -> list[tuple]:
+    from sqlalchemy.orm import Session
+
+    from src.api.main import _across_parts, _query_articles
+
+    monkeypatch.setenv("OO_DATA_DIR", str(d))
+    import src.api.unlock as unlock
+
+    monkeypatch.setattr(unlock, "main_db_path", lambda **_: d / "open_omniscience.db")
+    segment_open.close_all()
+    sset = _open_set(d, monkeypatch, key) if with_segments else None
+    eng = app_sqlite_engine(d / "open_omniscience.db")
+    out = []
+    try:
+        with Session(eng) as s:
+            for c in cases:
+                kw = dict(c)
+                cov: dict = {}
+                rows, total = _query_articles(
+                    s, query=kw.pop("query"), source=kw.pop("source", None), start_date=None, end_date=None,
+                    language=kw.pop("language", None), tags=kw.pop("tags", None), offset=kw.pop("offset", 0),
+                    limit=kw.pop("limit", None), coverage=cov, **kw,
+                )
+                if with_segments:
+                    assert cov.get("searched") == cov.get("total") == 2, (c, cov)
+                out.append(([r.id for r in rows], total, bool(cov.get("relevance_exact")), _across_parts(cov)))
+    finally:
+        eng.dispose()
+        if sset is not None and key is not None:
+            sset.close()
+        segment_open.close_all()
+    return out
+
+
+def _cases(queries=_QUERIES) -> list[dict]:
+    out = [{"query": q, "offset": o, "limit": n} for q in queries for o, n in _PAGES]
+    out += [{"query": q, "language": "en", "offset": 0, "limit": 30} for q in ("harbour", "harbour OR rail", "har*")]
+    return out
+
+
+def test_the_rebuilt_score_is_fts5s_own_bit_for_bit(tmp_path, monkeypatch):
+    """On one file the library's statistics are the file's: the rebuilt score must be ``bm25()`` itself, every row."""
+    from src.database import fts
+
+    _split, whole = _build(tmp_path, monkeypatch, 1089, key=None)
+    con = sqlite3.connect(whole / "open_omniscience.db")
+    wt, wb = fts._bm25_weights()
+    try:
+        for q in _QUERIES:
+            if ":" in q and not q.startswith("title:"):
+                continue
+            match = fts.build_match(q, grammar=True)
+            tree, phrases = gr.phrases_of(match)
+            positive = [p for p in phrases if p.index not in gr._negated(tree)]
+            native = con.execute(
+                "SELECT rowid, bm25(article_fts, ?, ?) FROM article_fts WHERE article_fts MATCH ?"
+                " ORDER BY bm25(article_fts, ?, ?), rowid", (wt, wb, match, wt, wb),
+            ).fetchall()
+            assert native, q
+            ids = [int(r) for r, _s in native]
+            fc = gr.file_counts(con, ("one", 1089), phrases, ids)
+            assert fc is not None
+            got = gr.score_rows(tree, phrases, fc, gr.shared_stats([fc], positive), (wt, wb), ids)
+            assert [got[i] for i in ids] == [float(s) for _r, s in native], q
+    finally:
+        con.close()
+
+
+@pytest.mark.parametrize("key", [None, _KEY], ids=["plaintext", "encrypted"])
+def test_the_split_relevance_order_is_the_one_file_order(tmp_path, monkeypatch, key):
+    split, whole = _build(tmp_path, monkeypatch, 409, key=key)
+    cases = _cases()
+    want = _run(whole, monkeypatch, cases, with_segments=False)
+    got = _run(split, monkeypatch, cases, with_segments=True, key=key)
+    for c, (w_ids, w_total, _we, _wa), (s_ids, s_total, exact, across) in zip(cases, want, got, strict=True):
+        assert s_total == w_total, c
+        assert s_ids == w_ids, c
+        if w_total:
+            assert exact and not across, c  # no R1045 sentence: the order is the one file's
+
+
+def test_a_small_depth_sends_files_to_the_full_rescore_and_stays_exact(tmp_path, monkeypatch):
+    split, whole = _build(tmp_path, monkeypatch, 7, key=None)
+    monkeypatch.setattr(gr, "MIN_DEPTH", 3)
+    fallbacks: list[int] = []
+    real = gr.file_counts
+
+    def spy(con, label, phrases, ids):
+        fallbacks.append(len(ids))
+        return real(con, label, phrases, ids)
+
+    monkeypatch.setattr(gr, "file_counts", spy)
+    cases = [{"query": q, "offset": 0, "limit": 5} for q in ("harbour", "harbour OR rail", "har*", "price index")]
+    want = _run(whole, monkeypatch, cases, with_segments=False)
+    calls_before = len(fallbacks)
+    got = _run(split, monkeypatch, cases, with_segments=True)
+    assert [x[0] for x in got] == [x[0] for x in want]
+    assert all(x[2] for x in got)
+    # three reads a search (shared + 2 segments) when the bound holds; more when a file went to the full re-score
+    assert len(fallbacks) - calls_before > 3 * len(cases)
+
+
+def test_a_near_query_keeps_each_files_order_and_says_so(tmp_path, monkeypatch):
+    split, whole = _build(tmp_path, monkeypatch, 1083, key=None)
+    cases = [{"query": "NEAR(harbour rail, 5)", "offset": 0, "limit": None}]
+    (w_ids, w_total, _we, _wa), = _run(whole, monkeypatch, cases, with_segments=False)
+    (s_ids, s_total, exact, across), = _run(split, monkeypatch, cases, with_segments=True)
+    assert w_total and s_total == w_total and set(s_ids) == set(w_ids)
+    assert not exact and across
+
+
+def test_a_files_kept_counts_are_read_again_after_a_write():
+    con = sqlite3.connect(":memory:")
+    con.execute("CREATE VIRTUAL TABLE article_fts USING fts5(title, content)")
+    con.execute("INSERT INTO article_fts(rowid, title, content) VALUES (1, 'harbour', 'x'), (2, 'rail', 'y')")
+    con.commit()
+    ph = [gr.Phrase(0, '"harbour"')]
+    t1 = gr.file_totals(con)
+    assert t1 is not None and gr.phrase_hits(con, "f", t1, ph) == {0: 1}
+    con.execute("INSERT INTO article_fts(rowid, title, content) VALUES (3, 'harbour', 'z')")
+    con.execute("DELETE FROM article_fts WHERE rowid = 2")
+    con.commit()
+    t2 = gr.file_totals(con)
+    assert t2 is not None and t2.key != t1.key and t2.rows == 2
+    assert gr.phrase_hits(con, "f", t2, ph) == {0: 2}
+
+
+@pytest.mark.parametrize("match", ['NEAR("a" "b", 3)', '("x" OR NEAR("a" "b", 3))'])
+def test_near_is_not_covered(match):
+    with pytest.raises(gr.NotCovered):
+        gr.phrases_of(match)
+
+
+def test_the_phrases_are_numbered_as_fts5_numbers_them():
+    tree, ph = gr.phrases_of('(title : ("a" OR "b c") AND "d"*) NOT ((title : ^ "e"*))')
+    assert [p.match for p in ph] == ['title : "a"', 'title : "b c"', '"d"*', 'title : ^ "e"*']
+    assert gr._negated(tree) == {3}
