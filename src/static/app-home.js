@@ -40,6 +40,10 @@
       // the operator had switched off and one whose admission was undone (re-walk S-10,
       // Q1114).
       sources_candidates: "Not enabled",
+      // R773 (row 1039): the rows still waiting for a first verdict, and the one source figure every surface that
+      // says "sources" shares. Without a label here they printed as their raw keys in every language.
+      candidates_not_checked: "Candidates not yet checked",
+      sources_counted: "Sources counted",
     };
     // The long form of each split figure, for the #oo-tip hover (invariant #17): what it
     // counts, and that it is one part of the total. The visible surface keeps the

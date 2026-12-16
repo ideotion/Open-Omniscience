@@ -27,10 +27,12 @@ function extract(name) {
   return APP.slice(at, j);
 }
 
-const src = extract("_kwPerArticleTile") + "\nmodule.exports = { _kwPerArticleTile };";
+// fmtClock (app-shell.js, row 1070) writes the time in the app language; with no OOI18N here it is the default locale,
+// which is what the checks below compare against.
+const src = extract("fmtClock") + "\n" + extract("_kwPerArticleTile") + "\nmodule.exports = { _kwPerArticleTile };";
 const { _kwPerArticleTile } = (() => {
   const m = { exports: {} };
-  new Function("module", "exports", src)(m, m.exports);
+  new Function("module", "exports", "window", src)(m, m.exports, {});
   return m.exports;
 })();
 

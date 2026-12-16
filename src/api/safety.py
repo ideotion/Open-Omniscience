@@ -15,10 +15,11 @@ import io
 import logging
 import threading
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
+from src.api.action_token import require_this_page
 from src.monitoring.secret_scrub import UNREADABLE_TEXT, http_detail, scrub_and_reraise
 from src.safety import settings as safety_settings
 
@@ -167,10 +168,11 @@ def encrypted_backup(body: PassphraseBody) -> StreamingResponse:
 APP_CLOSING_SENTENCE = "The app is closing itself now, so that the key leaves its memory. Open the app again to go on."
 
 
-@router.post("/panic")
+@router.post("/panic", dependencies=[Depends(require_this_page)])
 def panic(body: PanicBody) -> dict:
     """Irreversibly crypto-erase the local data dir (DB, keys, caches). Requires
-    confirm=true.
+    confirm=true, sent from the app's own page (row 1034, R1032: this server's Origin and the per-start token,
+    :mod:`src.api.action_token`). Answers while the store is locked too: a locked app can be wiped without its passphrase.
 
     Phase 1 of the two-phase wipe (audit OO-02): destroys the SQLCipher salt page so the
     encrypted corpus is permanently unrecoverable at any size, then removes the data dir —
@@ -245,9 +247,10 @@ def uninstall_plan(mode: str = "minimal", remove_folder: bool = False,
     return {**plan, **(overwrite_limit_fields(plan["wipe_data_dir"], bool((plan.get("data_scope") or {}).get("broad"))) if plan.get("wipe_data_dir") else {})}
 
 
-@router.post("/uninstall")
+@router.post("/uninstall", dependencies=[Depends(require_this_page)])
 def uninstall(body: UninstallBody) -> dict:
-    """Uninstall per the chosen mode, then stop the server. Requires confirm=true.
+    """Uninstall per the chosen mode, then stop the server. Requires confirm=true, sent from the app's own page (row 1034,
+    R1032: :mod:`src.api.action_token`). Answers while the store is locked too.
 
     Modes (data dies only in 'secure'/'custom' opt-in): minimal = venv + launchers;
     full = + the app folder; secure = + wipe data & keys via the same crypto-erase as

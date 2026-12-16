@@ -13,10 +13,11 @@ store is still locked/fresh (the first-launch flow runs before the DB exists), s
 
 from __future__ import annotations
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import Response
 from pydantic import BaseModel
 
+from src.api.action_token import ACTION_TOKEN_HEADER, require_this_page, token
 from src.legal.consent import (
     CONSENT_DOC_VERSION,
     consent_status,
@@ -30,6 +31,9 @@ from src.legal.documents import (
 )
 
 router = APIRouter(prefix="/api/legal", tags=["legal"])
+
+#: Row 1034 (R1026, R1032): the decline is one of the three wipe actions that need the app's own page (src.api.action_token).
+DECLINE_TOKEN_HEADER = ACTION_TOKEN_HEADER
 
 
 class AcceptBody(BaseModel):
@@ -77,7 +81,7 @@ def get_documents(lang: str = Query("en")) -> dict:
     ``lang`` is a UI language code; an unknown one falls back to English, and a
     missing translation falls back to the authoritative French canonical.
     """
-    return documents_payload(lang)
+    return {**documents_payload(lang), "action_token": token()}
 
 
 @router.get("/download")
@@ -92,12 +96,20 @@ def download_documents(lang: str = Query("fr")) -> Response:
     )
 
 
-@router.post("/decline")
+@router.get("/action-token")
+def get_action_token() -> dict:
+    """Row 1034 (R1032): the per-start token the decline, the panic wipe and the uninstall require
+    (:mod:`src.api.action_token`). Answers while locked (the /api/legal/ prefix), so the lock screen can offer them."""
+    return {"token": token(), "header": ACTION_TOKEN_HEADER}
+
+
+@router.post("/decline", dependencies=[Depends(require_this_page)])
 def post_decline(body: DeclineBody) -> dict:
     """DECLINE the legal documents -> uninstall the app (the maintainer's policy).
 
     Requires an explicit, typed confirmation (the language-neutral word
-    ``UNINSTALL``) so an accidental click can never trigger it. On confirmation it
+    ``UNINSTALL``) so an accidental click can never trigger it, sent from the app's own page
+    (row 1034: this server's Origin and the per-start token, :mod:`src.api.action_token`). On confirmation it
     removes the virtualenv, launchers and app folder and wipes the data dir & keys,
     then stops the server.
     """
