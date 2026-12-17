@@ -382,11 +382,17 @@ def draw_groups(rows: Iterator[tuple[str, int, str | None, str | None]], rng: se
     """``(engine, article_id, language, detected_language)`` rows into groups keyed ``(engine, language_key)``, each
     ``{"articles": M, "ids": [a uniform random sample of min(SAMPLE_PER_GROUP, M)]}`` (reservoir sampling, one pass). At most
     :data:`MAX_GROUPS` groups; the second value counts the articles of groups past the cap (re-indexed)."""
+    return draw_keyed(((engine, aid, language_key(lang, detected)) for engine, aid, lang, detected in rows), rng)
+
+
+def draw_keyed(rows: Iterator[tuple[str, int, str]], rng: secrets.SystemRandom | None = None) -> tuple[dict[tuple[str, str], dict], int]:
+    """:func:`draw_groups` over ``(engine, article_id, language_key)`` rows whose group key is already computed. The caller passes
+    each article once (the merge draws from its carry plan, keyed by article id)."""
     rng = rng or secrets.SystemRandom()
     groups: dict[tuple[str, str], dict] = {}
     over = 0
-    for engine, aid, lang, detected in rows:
-        key = (engine, language_key(lang, detected))
+    for engine, aid, lang_key in rows:
+        key = (engine, lang_key)
         if key not in groups:
             if len(groups) >= MAX_GROUPS:
                 over += 1

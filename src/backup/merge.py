@@ -6356,10 +6356,6 @@ def _count_library_change(out: dict, differing: list[str], extractor: object, n:
     lib["names"] = sorted(set(lib["names"]) | set(names))
 
 
-#: How many sampled articles' scratch rows the sample plan keeps, so an article sampled for both halves is analysed once.
-_SAMPLE_CACHE_MAX = 20_000
-
-
 def _sample_scratch_rows(con, scratch, aid: int) -> dict:
     """Row 1085: both halves' canonical rows for incoming article ``aid`` as ``index_article`` writes them HERE, on the scratch database
     in memory. The article row is the backup's own, its country as the restore's conversion left it and its source this store's mapped
@@ -6390,38 +6386,35 @@ def _sample_scratch_rows(con, scratch, aid: int) -> dict:
     return scratch.analyse(article, source)
 
 
-def _sample_check_plan(con, plan: dict, accepted: tuple[str, ...], www_engine: str | None) -> dict[str, dict[str, set[str]]]:
-    """Row 1085 (R1041, R1054-R1056): with the option on, which other engines' (half, language) groups a sample lets the carry take.
-    ``{"kw": {engine: {language, ...}}, "www": {...}}``; empty when the option is off, in which case the plan and its report are exactly
-    as before. The report entry ``plan["sample_check"]`` names every group sampled, how many articles it holds and was sampled, whether
-    it passed, and why not; and the articles whose engine could not be sampled, by reason.
+def _sample_check_plan(con, plan: dict, accepted: tuple[str, ...], www_engine: str | None) -> tuple[bool, dict[str, set[str]]]:
+    """Row 1085 (R1041, R1054-R1056), step 1 of 2: with the option on, which OTHER engines' stamps may go through the carry's own
+    verification as sample candidates. Returns ``(enabled, {"kw": {engine, ...}, "www": {...}})``; ``(False, empty)`` when the option
+    is off, in which case the plan and its report are exactly as before. ``enabled`` also lets this machine's own stamps that a sample
+    carried before (``carried_from_batch < 0``) be sampled again; with it off they are refused (``sample_marked``).
 
-    A group is sampled only when its engine's record (the incoming ``index_engines`` row) recomputes to its id and every component it
-    differs in is one :data:`sample_check.SAMPLED` names; stamps this machine's engine wrote but that were themselves carried by a sample
-    (``carried_from_batch < 0``) are sampled again under that engine. A sampled article is re-analysed by ``index_article`` on a scratch
-    database in memory (:class:`sample_check.Scratch`) and compared with the backup's rows (:func:`sample_check.canonical`)."""
+    An engine is eligible only when its record (the incoming ``index_engines`` row) recomputes to its id and every component it
+    differs in is one :data:`sample_check.SAMPLED` names. The sample itself is drawn LATER (:func:`_sample_check_draw`), from the
+    articles that passed every other check of the carry, so what is sampled is what would be carried (security read, 12-17)."""
     from src.backup import sample_check as sc
 
-    out: dict[str, dict[str, set[str]]] = {"kw": {}, "www": {}}
+    eligible: dict[str, set[str]] = {"kw": set(), "www": set()}
     if _merge_option(con, sc.OPTION, "0") != "1":
-        return out
-    t0 = time.monotonic()
+        return False, eligible
     report: dict[str, Any] = {"enabled": True, "per_group": sc.SAMPLE_PER_GROUP, "groups": [], "not_sampled": {}, "over_cap": 0}
     plan["sample_check"] = report
     if not _local_has_table(con, "article_sample_checks") or not all(
         _has_column(con, "main", t, c) for t in sc.HALVES.values() for c in ("stage_version", "carried_from_batch")
     ):
         report["reason"] = "no_mark_table"  # this corpus has no table to record a sample check in
-        return out
+        return False, eligible
     needed = [(t, c) for half in sc.HALVES for t in sc.TABLES[half] for c in sc.compared_columns(t)]
     needed += [("articles", c) for c in sc.article_compared_columns()]
     missing = sorted({f"{t}.{c}" for t, c in needed if not (_inc_has_table(con, t) and _has_column(con, "inc", t, c))})
     if missing:
         report["reason"] = "backup_lacks_columns"  # the backup lacks a column the comparison reads
         report["missing_columns"] = missing[:20]  # this app's own column names, never the backup's
-        return out
+        return False, eligible
     from src.analytics.engine_identity import (
-        STAGE_VERSIONS,
         component_differences,
         engine_record,
         recorded_components,
@@ -6436,8 +6429,9 @@ def _sample_check_plan(con, plan: dict, accepted: tuple[str, ...], www_engine: s
     has_records = _inc_has_table(con, "index_engines") and all(
         _has_column(con, "inc", "index_engines", c) for c in ("engine", "components")
     )
-    draws: dict[str, dict] = {}
-    rng = secrets.SystemRandom()
+    # The comparison reads one term per mention; the carry writes a mention once per incoming keyword row with its id. A keywords table
+    # whose ids repeat (a staged file need not declare the key) would let the two differ, so the keyword half is not sampled at all.
+    kw_ids_unique = _inc_has_table(con, "keywords") and not _q(con, "SELECT 1 FROM inc.keywords GROUP BY id HAVING COUNT(*) > 1 LIMIT 1")
     for half, table in sc.HALVES.items():
         local = set(accepted) if half == "kw" else ({www_engine} if www_engine else set())
         if not local or not _inc_has_table(con, table) or not _has_column(con, "inc", table, "engine"):
@@ -6454,6 +6448,11 @@ def _sample_check_plan(con, plan: dict, accepted: tuple[str, ...], www_engine: s
                 _skip(half, "engine_unreadable", n)
             elif engine not in local:
                 foreign.append((engine, int(n)))
+        if half == "kw" and not kw_ids_unique:
+            for _e, n in foreign:
+                _skip(half, "keyword_ids_repeat", n)
+            report["kw_reason"] = "keyword_ids_repeat"
+            continue
         for _e, n in foreign[_ENGINE_RECORDS_MAX:]:
             _skip(half, "too_many_engines", n)
         foreign = foreign[:_ENGINE_RECORDS_MAX]
@@ -6471,73 +6470,95 @@ def _sample_check_plan(con, plan: dict, accepted: tuple[str, ...], www_engine: s
                     records[str(e)] = bytes(blob).decode("utf-8")
                 except (TypeError, UnicodeDecodeError):
                     continue
-        eligible: list[str] = []
         for engine, n in foreign:
             theirs = recorded_components(engine, records.get(engine))
             why = "record_unreadable" if theirs is None else sc.judge(half, component_differences(theirs, own))
             if why is None:
-                eligible.append(engine)
+                eligible[half].add(engine)
             else:
                 _skip(half, why, n)
-        marked = _has_column(con, "inc", table, "carried_from_batch")
-        if not eligible and not marked:
-            continue
-        version = STAGE_VERSIONS[half]
-        by_version = " AND (st.stage_version IS NULL OR st.stage_version = ?)" if _has_column(con, "inc", table, "stage_version") else ""
-        engines = (*eligible, *sorted(local)) if marked else tuple(eligible)
-        local_marks = ",".join("?" * len(local))
-        # Only articles whose source this store maps can carry at all (``_verify_slice``), so only they are drawn.
+    return True, eligible
+
+
+#: The bytes of scratch rows the sample keeps between its two halves (an article drawn for both is analysed once).
+_SAMPLE_CACHE_BYTES = 64 * 1024 * 1024
+
+
+def _sample_check_draw(con, plan: dict) -> None:
+    """Row 1085, step 2 of 2: draw each (half, engine, language) group's sample from the PLANNED rows that a sample would carry (every
+    other check of the carry passed: inputs digest, not already here, source mapped, language, the keyword guards), re-analyse each
+    sampled article here on a scratch database in memory (:class:`sample_check.Scratch`), and compare it with the backup's rows
+    (:func:`sample_check.canonical`). A group carries only when every sampled article matches; every other planned row that needed a
+    sample is taken out of the plan (``sample_not_passed``), and so is every row of a group past the cap. The report entry
+    ``plan["sample_check"]`` names each group, how many articles it holds and was sampled, whether it passed, and why not."""
+    from src.backup import sample_check as sc
+
+    report = plan["sample_check"]
+    t0 = time.monotonic()
+    rng = secrets.SystemRandom()
+    draws: dict[str, dict] = {}
+    for half in sc.HALVES:
         cur = con.execute(
-            "SELECT st.engine, st.article_id, a.language, a.detected_language"  # noqa: S608  # nosec B608 # module-local literal table names and clauses; one "?" per engine
-            f" FROM inc.{table} st CROSS JOIN inc.articles a ON a.id = st.article_id"
-            " JOIN temp.map_sources ms ON ms.old = a.source_id"
-            f" WHERE st.engine IN ({','.join('?' * len(engines))}){by_version}"
-            + (f" AND (st.engine NOT IN ({local_marks}) OR st.carried_from_batch < 0)" if marked else ""),
-            (*engines, *((version,) if by_version else ()), *((*sorted(local),) if marked else ())),
+            f"SELECT {half}_seen, old, sample_lang FROM temp.carry_plan WHERE {half} = 1 AND {half}_seen IS NOT NULL"  # noqa: S608  # nosec B608 # a module-local literal half name
         )
-        groups, over = sc.draw_groups(((str(r[0]), int(r[1]), r[2], r[3]) for r in cur), rng)
+        groups, over = sc.draw_keyed(((str(e), int(a), str(k)) for e, a, k in cur), rng)
         report["over_cap"] += over
         draws[half] = groups
-    if not draws:
-        report["seconds"] = round(time.monotonic() - t0, 3)
-        return out
     from src.database.country_form import CountryCode
 
     to_python = CountryCode().process_result_value
-    scratch = sc.Scratch()
-    cache: dict[int, dict] = {}
+    www_ids = {aid for g in draws["www"].values() for aid in g["ids"]}
+    cache: dict[int, Any] = {}
+    budget = [_SAMPLE_CACHE_BYTES]
+    scratch = sc.Scratch() if any(draws.values()) else None
 
     def _check(half: str, aid: int) -> str | None:
-        mine = cache.get(aid)
+        mine = cache.pop(aid, None) if half == "www" else None
         if mine is None:
             try:
-                mine = _sample_scratch_rows(con, scratch, aid)
+                rows = _sample_scratch_rows(con, scratch, aid)
             except sqlite3.Error:
                 raise  # the merge's own connection (the operator's Stop included) stays the merge's
             except Exception as exc:  # noqa: BLE001 - a scratch pass that fails refuses its group; the re-index runs as today
                 log_failure(_LOG, "a sampled article could not be re-analysed; its group is re-indexed", exc, level=logging.WARNING)
                 return "error"
-            if len(cache) < _SAMPLE_CACHE_MAX:
-                cache[aid] = mine
+            mine = rows[half]
+            if half == "kw" and aid in www_ids:
+                size = len(repr(rows["www"]))
+                if size <= budget[0]:
+                    budget[0] -= size
+                    cache[aid] = rows["www"]
         theirs = sc.canonical(con, "inc", aid, half, country_sql=lambda t, c, a: _cc(con, t, c, a),
                               to_country=lambda v: to_python(v, None))
-        return sc.differs(half, theirs, mine[half])
+        return sc.differs(half, theirs, mine)
 
     try:
         for half in sc.HALVES:
-            for entry in sc.run_groups(draws.get(half, {}), half, lambda aid, half=half: _check(half, aid)):
+            for entry in sc.run_groups(draws[half], half, lambda aid, half=half: _check(half, aid)):
                 report["groups"].append(entry)
                 if not entry["passed"]:
                     continue
-                out[half].setdefault(entry["engine"], set()).add(entry["language"])
                 con.execute(
                     "INSERT OR REPLACE INTO temp.sample_groups (half, engine, lang, sampled, articles) VALUES (?, ?, ?, ?, ?)",
                     (half, entry["engine"], entry["language"], entry["sampled"], entry["articles"]),
                 )
     finally:
-        scratch.close()
+        cache.clear()
+        if scratch is not None:
+            scratch.close()
+    refused = plan["refused"]
+    for half, inputs in (("kw", "inputs"), ("www", "www_inputs")):
+        cur = con.execute(
+            f"UPDATE temp.carry_plan SET {half} = 0, {inputs} = NULL, {half}_seen = NULL"  # noqa: S608  # nosec B608 # module-local literal column names
+            f" WHERE {half} = 1 AND {half}_seen IS NOT NULL AND NOT EXISTS (SELECT 1 FROM temp.sample_groups g"
+            f" WHERE g.half = ? AND g.engine = carry_plan.{half}_seen AND g.lang = carry_plan.sample_lang)",
+            (half,),
+        )
+        if cur.rowcount:
+            key = ("" if half == "kw" else "www_") + "sample_not_passed"
+            refused[key] = refused.get(key, 0) + int(cur.rowcount)
+    con.execute("DELETE FROM temp.carry_plan WHERE kw = 0 AND www = 0")
     report["seconds"] = round(time.monotonic() - t0, 3)
-    return out
 
 
 def sample_mark_value(batch_id: object) -> int:
@@ -6703,10 +6724,10 @@ def _plan_derived_carry(con, batch_id, results) -> None:
                 (www_engine, versions["www"]),
             )
     # Row 1085 (R1041, opt-in): the other engines' groups a sample may carry. Nothing at all when the option is off.
-    sampled = _sample_check_plan(con, plan, accepted, www_engine)
-    if sampled["www"] and versions["www"] is None and _has_column(con, "inc", "article_www_stamps", "stage_version"):
+    sampling, eligible = _sample_check_plan(con, plan, accepted, www_engine)
+    if sampling and versions["www"] is None and _has_column(con, "inc", "article_www_stamps", "stage_version"):
         versions["www"] = STAGE_VERSIONS["www"]
-    if not plan["stamped"] and not plan["www_stamped"] and not sampled["kw"] and not sampled["www"]:
+    if not plan["stamped"] and not plan["www_stamped"] and not sampling:
         plan["reason"] = "no incoming article is stamped by this engine"
         return
 
@@ -6806,22 +6827,23 @@ def _plan_derived_carry(con, batch_id, results) -> None:
                 else:
                     www_ok = True
             # Row 1085: a half whose stamp names another engine, or was itself carried by a sample (a negative carried_from_batch),
-            # carries only when its group's sample passed here; such a half is marked. Otherwise it is re-analysed, and an incoming
-            # sample-carried stamp is never read as analysed (Plan's guard, 12-17).
+            # stays in the plan only as a sample candidate (the option on): ``_sample_check_draw`` keeps it when its group's sample
+            # passes, and such a half is marked. Otherwise it is re-analysed, and an incoming sample-carried stamp is never read as
+            # analysed (Plan's guard, 12-17).
             kw_seen = www_seen = sample_lang = None
             kw_stamp, www_stamp = stamps[int(aid)]
             for half, stamp, ok, local_ids in (("kw", kw_stamp, kw_ok, accepted), ("www", www_stamp, www_ok, (www_engine,))):
                 if not ok or stamp is None or not (stamp[1] or stamp[0] not in local_ids):
                     continue
                 group = _sc.language_key(lang, detected)
-                if group in sampled[half].get(stamp[0], ()):
+                if sampling and (stamp[0] in eligible[half] or stamp[0] in local_ids):
                     sample_lang = group
                     if half == "kw":
                         kw_seen = stamp[0]
                     else:
                         www_seen = stamp[0]
                     continue
-                key = ("" if half == "kw" else "www_") + ("sample_marked" if stamp[1] else "sample_not_passed")
+                key = ("" if half == "kw" else "www_") + ("sample_marked" if stamp[1] else "sample_not_eligible")
                 refused[key] = refused.get(key, 0) + 1
                 if half == "kw":
                     kw_ok = False
@@ -6861,8 +6883,8 @@ def _plan_derived_carry(con, batch_id, results) -> None:
         )
 
     slice_: list = []
-    kw_engines = tuple(accepted) + tuple(e for e in sampled["kw"] if e not in accepted)
-    www_engines = ((www_engine,) + tuple(e for e in sampled["www"] if e != www_engine)) if www_engine is not None else ()
+    kw_engines = tuple(accepted) + tuple(sorted(e for e in eligible["kw"] if e not in accepted))
+    www_engines = ((www_engine,) + tuple(sorted(e for e in eligible["www"] if e != www_engine))) if www_engine is not None else ()
     for cand in _stamped_candidates(con, kw_engines, www_engines, versions):
         plan["candidates"] += 1
         slice_.append(cand)
@@ -6916,6 +6938,9 @@ def _plan_derived_carry(con, batch_id, results) -> None:
         " GROUP BY im.article_id, ck.new HAVING COUNT(*) > 1",
     )
     con.execute("DELETE FROM temp.carry_plan WHERE kw = 0 AND www = 0")
+    if sampling:
+        # Row 1085: the sample is drawn only now, from what would be carried.
+        _sample_check_draw(con, plan)
 
     # The article's own top keyword, exactly as src.analytics.store.top_keyword_of
     # computes it from the rows a pass writes: positive counts only; the highest count;

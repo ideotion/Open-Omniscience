@@ -376,3 +376,89 @@ def test_a_bundle_never_signs_a_sampled_article_as_confirmed(backup, tmp_path):
     finally:
         engine.dispose()
     assert "not confirmed" in SAMPLE_CHECKED_NOTE
+
+
+# ------------------------------------------------------------------------------------------------------------------------------ #
+#  Security reads (12-17): the sample is drawn from what would be carried; repeated keyword ids; the confirm's epoch and stop
+# ------------------------------------------------------------------------------------------------------------------------------ #
+
+
+def test_the_sample_is_drawn_only_from_what_would_be_carried(backup, tmp_path):
+    """An article another check refuses (here: its inputs digest) is never part of a group's sample, so a backup cannot dilute the
+    sample with articles that will not be carried."""
+    _forge(backup, kw={"python": "3.99"}, www={"python": "3.99"})
+    con = sqlite3.connect(backup)
+    con.execute("UPDATE article_index_stamps SET inputs = 'x' WHERE article_id IN (SELECT id FROM articles WHERE language = 'en')")
+    con.commit()
+    con.close()
+    counts, _b, working = _restore(backup, tmp_path, sample=True)
+    carry = counts["_derived_carry"]
+    groups = {(g["half"], g["language"]) for g in carry["sample_check"]["groups"]}
+    assert ("kw", "en") not in groups and ("www", "en") in groups
+    assert carry["refused"]["inputs_changed"] >= 1
+    planned = _q(working, "SELECT COUNT(*) FROM article_sample_checks WHERE half = 'kw' AND language = 'en'")
+    assert planned == [(0,)]
+
+
+def test_repeating_keyword_ids_are_never_sampled(backup, tmp_path):
+    """The comparison reads one term per mention, the carry one mention per keyword row: a keywords table whose ids repeat (a staged
+    file need not declare its key) keeps the keyword half out of the sample altogether."""
+    _forge(backup, kw={"python": "3.99"}, www={"python": "3.99"})
+    con = sqlite3.connect(backup)
+    con.executescript(
+        "CREATE TABLE k2 AS SELECT * FROM keywords;"
+        "INSERT INTO k2 SELECT * FROM keywords WHERE id = (SELECT MIN(id) FROM keywords);"
+        "UPDATE k2 SET normalized_term = normalized_term || 'x' WHERE rowid = (SELECT MAX(rowid) FROM k2);"
+        "DROP TABLE keywords; ALTER TABLE k2 RENAME TO keywords;"
+    )
+    con.close()
+    try:
+        counts, _b, working = _restore(backup, tmp_path, sample=True)
+    except sqlite3.IntegrityError:
+        return  # today's keyword merge refuses such a file before any carry (rep_keywords); the guard below is the second line
+    report = counts["_derived_carry"]["sample_check"]
+    assert report.get("kw_reason") == "keyword_ids_repeat" and report["not_sampled"].get("kw:keyword_ids_repeat")
+    assert not [g for g in report["groups"] if g["half"] == "kw"]
+    assert _q(working, "SELECT COUNT(*) FROM article_sample_checks WHERE half = 'kw'") == [(0,)]
+
+
+def test_the_confirm_bumps_the_epoch_at_start_and_end_even_when_stopped(backup, tmp_path, monkeypatch):
+    from src.analytics import sample_confirm as mod
+
+    _forge(backup, kw={"python": "3.99"}, www={"python": "3.99"})
+    _c, _b, working = _restore(backup, tmp_path, sample=True)
+    engine, worker = _confirm_worker(working)
+    bumps: list[str] = []
+    monkeypatch.setattr(worker, "_bump_epoch", lambda: bumps.append("bump"))
+    monkeypatch.setattr(mod, "_import_owns_the_machine", lambda: False)
+    real = worker._one_chunk
+
+    def one_then_stop():
+        n = real()
+        worker._stop.set()
+        return n
+
+    monkeypatch.setattr(worker, "_one_chunk", one_then_stop)
+    try:
+        worker._run()
+    finally:
+        engine.dispose()
+    assert bumps == ["bump", "bump"]
+    assert worker.status()["state"] == "stopped"
+
+
+def test_an_interrupted_chunk_counts_nothing_as_failed(backup, tmp_path, monkeypatch):
+    from src.analytics import sample_confirm as mod
+
+    _forge(backup, kw={"python": "3.99"}, www={"python": "3.99"})
+    _c, _b, working = _restore(backup, tmp_path, sample=True)
+    engine, worker = _confirm_worker(working)
+    monkeypatch.setattr(mod, "_import_owns_the_machine", lambda: False)
+    monkeypatch.setattr(worker, "_should_stop", lambda: True)  # the re-index stops before its first article
+    try:
+        worker._one_chunk()
+        tally = worker.status()
+    finally:
+        engine.dispose()
+    assert tally["failed"] == 0 and not worker._skip
+    assert worker._after < _q(working, "SELECT MIN(article_id) FROM article_sample_checks")[0][0]

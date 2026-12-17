@@ -115,25 +115,31 @@ class SampleConfirm:
         self._thread: threading.Thread | None = None
         self._running = False
         self._stop = threading.Event()
-        self._tally = {"confirmed_same": 0, "replaced": 0, "failed": 0}
+        # ``confirmed_same`` / ``replaced`` compare the rows before and after THIS run's pass; after a resume an article already
+        # rewritten before the restart reads as the same. ``absent``: the article went (deleted) while marked.
+        self._tally = {"confirmed_same": 0, "replaced": 0, "failed": 0, "absent": 0}
         self._state = "idle"
         self._error: str | None = None
         self._skip: set[int] = set()  # articles whose confirmation failed in this run: their marks stay, tried again next start
         self._after = 0
+        self._dirty = False
 
     def _session(self):
         return (self._session_factory or _default_session)()
 
     def start(self, *, remember: bool = True) -> bool:
         """Start the worker (the person's start, or the resume of one after a restart). Returns whether this call started it."""
-        if remember:
-            s = self._session()
-            try:
-                _set_requested(s, True)
-            finally:
-                s.close()
         with self._lock:
+            if remember:
+                s = self._session()
+                try:
+                    _set_requested(s, True)
+                finally:
+                    s.close()
             if self._running:
+                # A start that lands while a stop is winding the run down keeps it going (the person's latest word wins).
+                self._stop.clear()
+                self._state = "running"
                 return False
             self._running = True
             self._stop.clear()
@@ -152,20 +158,22 @@ class SampleConfirm:
 
     def stop(self, timeout: float | None = None, *, forget: bool = True) -> None:
         """Stop after the chunk in flight. ``forget`` (the person's stop) also forgets the start, so a restart does not resume."""
-        self._stop.set()
-        t = self._thread
+        with self._lock:
+            self._stop.set()
+            if forget:
+                s = self._session()
+                try:
+                    _set_requested(s, False)
+                finally:
+                    s.close()
+            t = self._thread
         if t is not None:
             t.join(timeout)
-        if forget:
-            s = self._session()
-            try:
-                _set_requested(s, False)
-            finally:
-                s.close()
 
     def status(self) -> dict:
         with self._lock:
-            out: dict[str, Any] = {"state": self._state, **self._tally}
+            state = "stopping" if self._running and self._stop.is_set() else self._state
+            out: dict[str, Any] = {"state": state, **self._tally}
             if self._error:
                 out["error"] = self._error
         s = self._session()
@@ -196,8 +204,10 @@ class SampleConfirm:
                 self._after = ids[-1]
                 before = _canonical_rows(session, ids)
                 session.rollback()  # end the read transaction before the re-index takes the write gate
+                self._dirty = True  # rows may change from here: the epoch is bumped again when the run ends, however it ends
                 reindex_articles(session, extractor=get_extractor("baseline"), article_ids=ids, commit_batch=50,
-                                 workers=0, bump_epoch=False)
+                                 workers=0, bump_epoch=False, should_stop=self._should_stop)
+                interrupted = self._should_stop()
                 after = _canonical_rows(session, ids)
                 # A mark goes only where its half's stamp no longer says "carried by a sample": the confirmation committed.
                 marks = ",".join(str(int(i)) for i in ids)
@@ -208,6 +218,9 @@ class SampleConfirm:
                         f" AND article_id IN (SELECT article_id FROM {table})"
                     ), {"h": half})
                 session.commit()
+                present = {int(r[0]) for r in session.execute(text(
+                    f"SELECT id FROM articles WHERE id IN ({marks})"  # noqa: S608  # nosec B608 # ints only
+                ))}
                 still = {int(r[0]) for r in session.execute(text(
                     f"SELECT DISTINCT article_id FROM article_sample_checks WHERE article_id IN ({marks})"  # noqa: S608  # nosec B608 # ints only
                 ))}
@@ -215,18 +228,40 @@ class SampleConfirm:
             with contextlib.suppress(Exception):
                 session.close()
         with self._lock:
+            left = sorted(still & present)
+            if interrupted and left:
+                # A stop or an import cut the chunk short: what it did not reach is not a failure, and the next chunk starts there.
+                self._after = left[0] - 1
             for aid in ids:
-                if aid in still:
-                    self._tally["failed"] += 1
-                    self._skip.add(aid)
+                if aid not in present:
+                    self._tally["absent"] += 1
+                elif aid in still:
+                    if not interrupted:
+                        self._tally["failed"] += 1
+                        self._skip.add(aid)
                 elif before.get(aid) == after.get(aid):
                     self._tally["confirmed_same"] += 1
                 else:
                     self._tally["replaced"] += 1
         return len(ids)
 
-    def _run(self) -> None:
+    def _should_stop(self) -> bool:
+        return self._stop.is_set() or bool(_import_owns_the_machine())
+
+    def _bump_epoch(self) -> None:
+        """``reindex_articles(bump_epoch=False)`` asks its caller to bump the corpus epoch at the start of its run and again at the end."""
+        from src.analytics.corpus_epoch import bump_corpus_epoch
+
+        s = self._session()
         try:
+            bump_corpus_epoch(s, reason="sample-confirm")
+        finally:
+            s.close()
+
+    def _run(self) -> None:
+        self._dirty = False
+        try:
+            self._bump_epoch()
             while not self._stop.is_set():
                 if _import_owns_the_machine():
                     self._stop.wait(_POLL_S)
@@ -237,18 +272,15 @@ class SampleConfirm:
                     continue
                 if n == 0:
                     break
-            finished = not self._stop.is_set()
-            if finished:
-                s = self._session()
-                try:
-                    from src.analytics.corpus_epoch import bump_corpus_epoch
-
-                    bump_corpus_epoch(s, reason="sample-confirm")
-                    if not self._skip:
-                        _set_requested(s, False)
-                finally:
-                    s.close()
             with self._lock:
+                finished = not self._stop.is_set()
+                if finished:
+                    # The walk is over: the request is done, failed articles included (their marks stay; a new start tries them again).
+                    s = self._session()
+                    try:
+                        _set_requested(s, False)
+                    finally:
+                        s.close()
                 self._state = "idle" if finished else "stopped"
         except Exception as exc:  # noqa: BLE001 - surface the failure; every mark not confirmed stays
             from src.monitoring.engine_text import engine_text
@@ -258,6 +290,11 @@ class SampleConfirm:
                 self._state = "error"
                 self._error = engine_text(exc)
         finally:
+            if self._dirty:
+                try:
+                    self._bump_epoch()
+                except Exception as exc:  # noqa: BLE001 - logged; the next pass that bumps it catches up
+                    log_failure(_LOG, "could not bump the corpus epoch after the confirmation", exc, level=logging.WARNING)
             with self._lock:
                 self._running = False
 
