@@ -178,6 +178,7 @@ _EXEMPT_GROUPS: dict[str, tuple[str, ...]] = {
         "source_management.dismiss_pending_deletion",  # R856 (2): only the prompt goes; the intent, the articles and the counts stay
         "system.floor_cleared_dismiss",  # R1034: marks the one-time notice read; the record and its CSV stay
         "database.earlier_copies_dismiss",  # R1042: marks the "removed at this start" notice read; no file or record is touched
+        "database.sample_checks_stop",  # row 1085 (R1055): stops a background confirmation after its chunk; every mark not confirmed stays
     ),
     _REVERSIBLE: (
         "article_dates.reset",  # puts one date tag back to candidate; confirm and reject set it again (the Agenda's Undo)

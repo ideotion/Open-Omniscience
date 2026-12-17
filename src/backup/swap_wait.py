@@ -35,7 +35,7 @@ _HOLDER: str | None = None
 #: ``tests/test_swap_waits_until_stop_row833.py`` checks this list against src.
 FIXED_LEASES = frozenset({
     "keyword-fold", "keyword-indexes", "newsletter-import", "offline-maintenance", "quarantine", "reindex", "reindex-resume",
-    "rollup-benchmark", "screening", "search-reindex", "source-coverage-benchmark", "storage-guard-drain", "wiki-lane-drain",
+    "rollup-benchmark", "sample-confirm", "screening", "search-reindex", "source-coverage-benchmark", "storage-guard-drain", "wiki-lane-drain",
 })
 #: Row 833 (wording approved 2026-12-09): the dialog says "It is waiting for: {holder}." only with a job label the app ALREADY
 #: shows and translates elsewhere (the background jobs list, the Wikipedia lane's button), never a raw thread or lease name. A

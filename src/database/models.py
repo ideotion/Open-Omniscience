@@ -2508,6 +2508,30 @@ class IndexEngine(Base):
     )
 
 
+class ArticleSampleCheck(Base):
+    """An article whose analysis an import carried because a SAMPLE of its group matched here, not because its own engine is this
+    machine's (row 1085, design C, R1041, R1054). One row per article and half (``kw``: keywords and dates; ``www``: places and
+    entities). Its stamp says the same on its own (``carried_from_batch`` is minus the batch id), so no reader that skips this
+    table takes the rows for analysed here. The background confirm re-analyses the article, replaces any row that differs and
+    removes this one (R1055). Created empty and only where missing: no existing row is touched."""
+
+    __tablename__ = "article_sample_checks"
+
+    article_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("articles.id", ondelete="CASCADE"), primary_key=True
+    )
+    half: Mapped[str] = mapped_column(String(4), primary_key=True)
+    batch_id: Mapped[int] = mapped_column(Integer, nullable=False)
+    #: The other engine's stamp, an opaque id (``e1-``/``w1-`` and 32 hex digits).
+    engine_seen: Mapped[str] = mapped_column(String(40), nullable=False)
+    #: The sample group's language code, ``unknown`` or ``other``.
+    language: Mapped[str] = mapped_column(String(10), nullable=False)
+    #: How many of the group's articles were re-analysed here and matched, and how many the group held.
+    sampled: Mapped[int] = mapped_column(Integer, nullable=False)
+    group_articles: Mapped[int] = mapped_column(Integer, nullable=False)
+    checked_at: Mapped[datetime | None] = mapped_column(DateTime, default=lambda: datetime.now(UTC))
+
+
 class ScreeningPending(Base):
     """An imported article the junk screening has not reached yet (R827 R10, R830; row 408 PR 3).
 

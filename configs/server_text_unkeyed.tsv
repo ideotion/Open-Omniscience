@@ -90,7 +90,7 @@ src/backup/export_summary.py	2
 src/backup/folder_backup.py	4
 src/backup/import_queue.py	2
 src/backup/lane_merge.py	8
-src/backup/merge.py	23
+src/backup/merge.py	22
 src/backup/runlog.py	2
 src/backup/stream_backup.py	1
 src/backup/volume_job.py	6

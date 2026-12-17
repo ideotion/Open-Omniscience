@@ -781,6 +781,8 @@ class ImportQueueManager:
                     # R787: only an explicit True (the person ticked the models, the folder shown)
                     # places the Hugging Face models an artifact carries.
                     "place_hf_models": raw.get("place_hf_models") is True,
+                    # Row 1085 (R1041): the sample-checked carry, only on an explicit True.
+                    "sample_checked_carry": raw.get("sample_checked_carry") is True,
                     "state": "queued",
                     "started_at": None,
                     "ended_at": None,
@@ -1941,6 +1943,7 @@ class ImportQueueManager:
                 allow_unverified=bool(item.get("allow_unverified")),
                 trust_fetch_history=item.get("trust_fetch_history"),
                 place_hf_models=item.get("place_hf_models") is True,
+                sample_checked_carry=item.get("sample_checked_carry") is True,
                 **({"prestaged": prestaged} if prestaged is not None else {}),
             )
             handed = True
@@ -2219,6 +2222,7 @@ class ImportQueueManager:
             allow_unverified=bool(item.get("allow_unverified")),
             include_newsletters=bool(item.get("include_newsletters", True)),
             trust_fetch_history=item.get("trust_fetch_history"),
+            sample_checked_carry=item.get("sample_checked_carry") is True,
         )
 
     def _run_blobs(self, item: dict) -> dict:

@@ -2507,6 +2507,7 @@
     // the redraw: a language switch is not a reason to lose input.
     function repaintLaneStorageFromCache() {
       _paintEarlierCopies();   // R1042: its words follow a language switch too
+      _paintSampleChecks();    // row 1085: so do these
       if (!_laneStorageLast) return;
       const kept = {};
       document.querySelectorAll('#storage-lanes input[id^="storage-budget-"]').forEach((el) => {
@@ -2524,6 +2525,7 @@
         ooLive($("storage-lanes"), null);   // an error line held there gives the host back to the table
         _paintLaneStorage(rep);
         loadEarlierCopies();
+        loadSampleChecks();
       } catch (e) {
         // The error is now the table's state: a language switch (repaintLaneStorageFromCache)
         // must not draw the last good table back over it (row 367), and it still redraws the
@@ -2581,6 +2583,53 @@
     async function dismissEarlierCopies() {
       try { await api("/api/database/earlier-copies/dismiss", {method: "POST"}); } catch (e) { /* shown again next time */ }
       loadEarlierCopies();
+    }
+    // Row 1085 (R1041, R1055): articles whose analysis an import kept from another version because a sample matched. Counts only; the
+    // person starts and stops the background confirmation, which analyses each again, replaces what differs and removes its mark.
+    let _sampleChecks = null;
+    let _sampleChecksTimer = null;
+    function _paintSampleChecks() {
+      const host = $("sample-checks");
+      if (!host) return;
+      const r = _sampleChecks;
+      const t = _rbT();
+      const n = r && r.marked ? Number(r.marked.articles) || 0 : 0;
+      const running = r && (r.state === "running" || r.state === "stopping");
+      if (_sampleChecksTimer) { clearTimeout(_sampleChecksTimer); _sampleChecksTimer = null; }
+      if (running && host.isConnected && host.offsetParent !== null) _sampleChecksTimer = setTimeout(loadSampleChecks, 4000);  // live tallies while it runs
+      if (!r || (!n && !running && !r.error && !(r.replaced || r.confirmed_same || r.failed || r.absent))) { host.hidden = true; host.innerHTML = ""; return; }
+      host.hidden = false;
+      let html = `<h3 style="margin:0 0 4px">${esc(t("Analysis checked by sample"))}</h3>`;
+      html += `<p style="margin:2px 0">${esc(_rbTf("{n} articles carry analysis kept from another version because a sample of their language matched.", {n: fmtNum(n, 0)}))}</p>`;
+      html += `<p class="card-caveat" style="margin:4px 0">${esc(t("A sample cannot prove every article matches: with 300 matching articles per language, the share that differs is likely below 1% (95% confidence)."))}</p>`;
+      if (r.confirmed_same || r.replaced || r.failed) {
+        html += `<p class="note" style="margin:2px 0">${esc(_rbTf("Confirmed: {same} the same, {replaced} with rows replaced, {failed} could not be confirmed.", {same: fmtNum(r.confirmed_same || 0, 0), replaced: fmtNum(r.replaced || 0, 0), failed: fmtNum(r.failed || 0, 0)}))}</p>`;
+      }
+      if (r.absent) html += `<p class="note" style="margin:2px 0">${esc(_rbTf("{n} marked articles were deleted before they were confirmed.", {n: fmtNum(r.absent, 0)}))}</p>`;
+      if (r.state === "running") html += `<p class="note" style="margin:2px 0">${esc(t("Confirming in the background."))}</p>`;
+      else if (r.state === "stopping") html += `<p class="note" style="margin:2px 0">${esc(t("Stopping after the articles in progress."))}</p>`;
+      else if (r.state === "stopped") html += `<p class="note" style="margin:2px 0">${esc(t("Stopped. The articles not yet confirmed keep their mark."))}</p>`;
+      if (r.state === "error" || r.error) html += `<p class="card-caveat" style="margin:2px 0">${esc(_rbTf("The confirmation stopped on an error: {error}", {error: String(r.error || "")}))}</p>`;
+      if (r.state === "running") {
+        html += `<button data-on-click="sampleConfirmStop(this)">${esc(t("Stop"))}</button>`;
+      } else if (n) {
+        html += `<button title="${esc(t("Analyses each marked article again with this version, replaces any row that differs and removes its mark. Runs in the background; you can stop it; a stop keeps the marks of the articles not yet confirmed, and a restart resumes it."))}" data-on-click="sampleConfirmStart(this)">${esc(t("Confirm them"))}</button>`;
+      }
+      host.innerHTML = html;
+    }
+    async function loadSampleChecks() {
+      try { _sampleChecks = await api("/api/database/sample-checks"); } catch (e) { _sampleChecks = null; }
+      _paintSampleChecks();
+    }
+    async function sampleConfirmStart(btn) {
+      if (btn) btn.disabled = true;
+      try { _sampleChecks = await api("/api/database/sample-checks/confirm", {method: "POST"}); } catch (e) { toast(ooLabelText(_rbT()("Could not start"), e.message), "err"); }
+      _paintSampleChecks();
+    }
+    async function sampleConfirmStop(btn) {
+      if (btn) btn.disabled = true;
+      try { _sampleChecks = await api("/api/database/sample-checks/stop", {method: "POST"}); } catch (e) { toast(ooLabelText(_rbT()("Could not stop"), e.message), "err"); }
+      _paintSampleChecks();
     }
     async function saveLaneBudget(kind, setting, btn) {
       const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);

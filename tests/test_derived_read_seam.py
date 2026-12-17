@@ -286,6 +286,10 @@ _RAW_CEILING: dict[str, int] = {
     # Row 1084: the opt-in import into a library part reads the BACKUP's keyword_mentions (inc.) to copy them into the part (a writer
     # of a new file), and names the table in its list of copied tables; never a read of this library's mentions.
     "src/backup/part_import.py": 3,
+    # Row 1085: the sample check compares ONE article's mention rows, the backup's (inc.) with the scratch pass's own, and the confirm
+    # the main file's before and after its re-index; a sample-carried article is always in the main file (row 1084 keeps it out of
+    # parts), and the names are the comparison's table list and exclusion keys, never a read of the library's mentions as a whole.
+    "src/backup/sample_check.py": 5,
     "src/briefing/card_audit.py": 1,
     "src/briefing/producers.py": 1,
     "src/bulletin/articles.py": 1,

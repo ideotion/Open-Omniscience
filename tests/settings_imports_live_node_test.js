@@ -87,7 +87,7 @@ function harness(answers) {
     'function _paintLaneStorage(rep, withTable = true) { _readPaints++; $("storage-reading").innerHTML = "R" + _readPaints + ":" + rep.mark;' +
     ' if (withTable) $("storage-lanes").innerHTML = "<table>" + rep.mark + "</table>"; }',
     // R1042: the earlier-copies block repaints with the table; its drawing is tested in tests/test_earlier_copies_row1088.py.
-    "function _paintEarlierCopies() {}", "async function loadEarlierCopies() {}",
+    "function _paintEarlierCopies() {}", "async function loadEarlierCopies() {}", "function _paintSampleChecks() {}", "async function loadSampleChecks() {}",
     ...["_folderImportRefresh", "loadNewsletterRemoveCount", "undoNewsletterAttach", "repaintLaneStorageFromCache",
       "loadLaneStorage", "pullMailbox"].map(extract),
     "return { _folderImportRefresh, loadNewsletterRemoveCount, undoNewsletterAttach, repaintLaneStorageFromCache, loadLaneStorage, pullMailbox, ooLiveRepaint };",

@@ -301,6 +301,7 @@ def restore_legacy_path(
     allow_unverified: bool = False,
     trust_fetch_history: bool | None = None,
     should_stop=None,
+    sample_checked_carry: bool = False,
 ) -> dict:
     """The legacy single-file restore, callable WITHOUT a request.
 
@@ -374,6 +375,7 @@ def restore_legacy_path(
                     # sends nothing is byte-identical to today.
                     trust_fetch_history=trust_fetch_history,
                     should_stop=should_stop,
+                    sample_checked_carry=sample_checked_carry is True,
                     # The import queue holds ONE exclusive window across the whole run, so
                     # a restore driven from it owns the machine: the whole-corpus snapshots
                     # may take the byte-copy fast path instead of re-encrypting the corpus
@@ -1104,6 +1106,9 @@ class ImportQueueItem(BaseModel):
     # first-launch answer. A `bool = True` default here would make every caller that
     # omits the field assert a choice it never made.
     trust_fetch_history: bool | None = None
+    # Row 1085 (R1041, design C): opt-in per import, only an explicit True. Another engine's analysis is carried where a sample of
+    # each group, re-analysed here, matches; those articles are marked.
+    sample_checked_carry: bool = False
     # THIS backup's own keys, when they differ from the run's (below). Empty means "use the run's". Held in memory by the
     # queue for the run and never stored with the item.
     passphrase: str = ""

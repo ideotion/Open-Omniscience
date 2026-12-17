@@ -147,6 +147,8 @@ def plan_library_part(con: Any, batch_id: int, results: dict) -> None:
     if not m._inc_has_table(con, "articles"):
         return
     clauses = ["cp.kw = 1", "cp.www = 1"]
+    # Row 1085: an article carried by a SAMPLE goes to the main file, where its mark and its marked stamp are written with its rows.
+    clauses += ["cp.kw_seen IS NULL", "cp.www_seen IS NULL"]
     # A row the part's NOT NULL or UNIQUE constraints would refuse sends its article to the main file, where the merge
     # refuses it before the swap exactly as before; the part path never meets it after the commit.
     clauses += ["i.hash IS NOT NULL", "i.url IS NOT NULL", "i.content IS NOT NULL", "i.canonical_url IS NOT NULL"]
