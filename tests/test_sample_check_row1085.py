@@ -592,3 +592,33 @@ def test_a_clean_exit_leaves_a_newer_threads_running_flag_alone(backup, tmp_path
     finally:
         engine.dispose()
     assert worker._running is True and worker._thread is newer
+
+
+def test_an_abnormal_exit_leaves_no_running_state_and_no_extra_walk(backup, tmp_path, monkeypatch):
+    import threading
+
+    import pytest as _pytest
+
+    from src.analytics import sample_confirm as mod
+
+    _forge(backup, kw={"python": "3.99"}, www={"python": "3.99"})
+    _c, _b, working = _restore(backup, tmp_path, sample=True)
+    engine, worker = _confirm_worker(working)
+    monkeypatch.setattr(mod, "_import_owns_the_machine", lambda: False)
+
+    def walk():
+        worker._restart = True  # a start landed mid-walk, then the walk dies with a BaseException
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(worker, "_walk", walk)
+    worker._running = True
+    worker._state = "running"
+    worker._thread = threading.current_thread()
+    try:
+        with _pytest.raises(KeyboardInterrupt):
+            worker._run()
+    finally:
+        engine.dispose()
+    assert worker._running is False
+    assert worker._restart is False
+    assert worker._state == "error"

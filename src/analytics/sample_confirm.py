@@ -165,6 +165,7 @@ class SampleConfirm:
             self._state = "running"
             self._skip = set()
             self._after = 0
+            self._restart = False  # a start left over from a thread that ended abnormally is this start, not one more walk
             self._thread = threading.Thread(target=self._run, name="oo-sample-confirm", daemon=True)
             try:
                 self._thread.start()
@@ -311,6 +312,9 @@ class SampleConfirm:
                 with self._lock:
                     if self._thread is threading.current_thread():
                         self._running = False
+                        self._restart = False
+                        if self._state == "running":
+                            self._state = "error"  # never "running" with no thread behind it
 
     def _walk(self) -> None:
         self._dirty = False
