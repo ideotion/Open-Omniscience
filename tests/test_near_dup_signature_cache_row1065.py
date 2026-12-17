@@ -44,7 +44,7 @@ def test_an_overlapping_second_set_shingles_only_the_new_texts(monkeypatch):
     calls: list[str] = []
     real = nd.shingles
     monkeypatch.setattr(nd, "shingles", lambda text, k=5: (calls.append(text), real(text, k))[1])
-    sub = {k: v for k, v in list(docs.items())[5:]}
+    sub = dict(list(docs.items())[5:])
     sub["new"] = "a text the first pass never saw " * 3
     nd.near_duplicate_clusters(sub)
     assert calls == [sub["new"]]
