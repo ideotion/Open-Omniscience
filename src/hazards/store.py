@@ -144,6 +144,18 @@ def load_snapshot(
         {"feed": str(k), "fetched_at": feeds.get(k), "count": sum(1 for r in records if r.get("source") == k)}
         for k in failed
     ]
+    # A feed carried from an earlier refresh makes the snapshot as stale as its own records (security read B of #2695): a feed that
+    # fails on every refresh must not keep old events reading as current.
+    for k in kept_feeds:
+        try:
+            when = datetime.fromisoformat(str(k["fetched_at"])) if k.get("fetched_at") else None
+        except (ValueError, TypeError):
+            when = None
+        if when is not None:
+            if when.tzinfo is None:
+                when = when.replace(tzinfo=UTC)
+            if (_now(now) - when).total_seconds() / 3600.0 > max_age_hours:
+                stale = True
     return {
         "records": records,
         "saved_at": saved_at,
@@ -189,5 +201,5 @@ def carry_failed_feeds(fetched: list[dict], failures: list[str], *, now: datetim
         if when:
             feeds[name] = str(when)
         kept.append({"feed": name, "count": len(old), "fetched_at": when})
-    records.sort(key=lambda h: h.get("time") or "", reverse=True)
+    records.sort(key=lambda h: str(h.get("time") or ""), reverse=True)  # str: an old or hand-edited snapshot's time never raises
     return records, feeds, kept

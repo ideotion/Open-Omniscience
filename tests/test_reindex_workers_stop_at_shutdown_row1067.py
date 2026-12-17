@@ -88,3 +88,24 @@ def test_the_lifespan_shutdown_ends_the_workers_after_the_jobs_had_their_deadlin
     pools = src.index("terminate_live_pools()")
     server = src.index("stop_forkserver()")
     assert jobs < pools < server < src.index("close_for_jobs([*running_job_threads()")
+
+
+def test_a_reindex_the_shutdown_cut_stays_resumable():
+    """Security read B of #2695: the shutdown pauses a running re-index before ending its workers, and a run whose writes the
+    shutdown refused is kept as paused at its last committed cursor, never "error" (which the next start would not offer to resume)."""
+    src = python_function_source((ROOT / "src/api/main.py").read_text("utf-8"), lifespan.__name__)
+    assert src.index("_reindex_job._MANAGER.pause()") < src.index("terminate_live_pools()")
+    job = (ROOT / "src/analytics/reindex_job.py").read_text("utf-8")
+    at = job.index("if isinstance(exc, WriteAfterShutdownRefused):")
+    assert job.index('self._state = "paused"', at) < job.index('self._state = "error"', at)
+
+
+def test_a_paused_state_file_is_offered_for_resume(tmp_path):
+    import json as _json
+
+    from src.analytics.reindex_job import ReindexJobManager
+
+    path = tmp_path / "reindex_job.json"
+    path.write_text(_json.dumps({"state": "paused", "cursor": 1500, "total": 9000, "done": 1500, "scope": "full"}), "utf-8")
+    m = ReindexJobManager(state_path=path)
+    assert m.status()["state"] == "paused" and m._cursor == 1500

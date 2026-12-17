@@ -112,3 +112,12 @@ def test_alerts_and_the_map_name_the_kept_feed(snap):
     track.auto_snapshot_due(None, now=datetime.now(UTC), fetch_fn=lambda: ([_rec("usgs", "us-new")], ["gdacs: x"]))
     _sigs, failures = _hazard_signals()
     assert any(f.startswith("gdacs failed at the last refresh; its records are from") for f in failures), failures
+
+
+def test_a_feed_carried_past_the_age_limit_makes_the_snapshot_stale(snap):
+    from src.hazards import track
+
+    later = T0 + timedelta(hours=snap.DEFAULT_MAX_AGE_HOURS + 5)
+    track.auto_snapshot_due(None, now=later, fetch_fn=lambda: ([_rec("usgs", "us-new")], ["gdacs: x"]))
+    loaded = snap.load_snapshot(now=later)
+    assert loaded["age_hours"] == 0.0 and loaded["stale"] is True

@@ -249,6 +249,10 @@ def _start_deferred_startup_in_background() -> None:
             finally:
                 _note_boot_init_db()
         except Exception as exc:  # noqa: BLE001 - said on the status and by the gate, never a crashed thread
+            if _boot_open_stop.is_set():
+                # The app is stopping and closed the database to this thread: a stop, not a failed open (security read B).
+                logger.info("the background open of the database was stopped by the shutdown")
+                return
             log_failure(logger, "could not open the database at start", exc, level=logging.ERROR)
             _boot_open_state = "failed"
             set_startup("error", "opening the database", error=http_detail(exc), queryable=False)
@@ -720,9 +724,10 @@ def _run_startup_upkeep() -> None:
         # in this one thread (diagnostics cause C: all three at once got the process killed).
         from src.api import boot_sequence
 
-        threading.Thread(
-            target=boot_sequence.run, args=(_warm_insights_cache,), name="oo-boot-sequence", daemon=True
-        ).start()
+        if not _boot_open_stop.is_set():  # row 1076: never started after the shutdown asked the startup to stop
+            threading.Thread(
+                target=boot_sequence.run, args=(_warm_insights_cache,), name="oo-boot-sequence", daemon=True
+            ).start()
         from src.database import verify
 
         verify.hand_over()  # the check (the sequence's first step) is that thread's now
@@ -778,7 +783,8 @@ def _run_startup_upkeep() -> None:
         try:
             from src.scheduler.offline_maintenance import start as _start_offline_maintenance
 
-            _start_offline_maintenance()
+            if not _boot_open_stop.is_set():  # row 1076: not started after the shutdown stopped it
+                _start_offline_maintenance()
         except Exception as exc:  # noqa: BLE001 - maintenance must never block startup
             log_failure(logger, "could not start the offline maintenance timer", exc, level=logging.WARNING)
         # The storage guard's supervisor (WAL pinned past this machine's limit, or the drive
@@ -789,7 +795,8 @@ def _run_startup_upkeep() -> None:
         try:
             from src.scheduler.storage_guard import start as _start_storage_guard
 
-            _start_storage_guard()
+            if not _boot_open_stop.is_set():  # row 1076: not started after the shutdown stopped it
+                _start_storage_guard()
         except Exception as exc:  # noqa: BLE001 - a guard must never block startup
             log_failure(logger, "could not start the storage guard", exc, level=logging.WARNING)
 
@@ -1002,6 +1009,14 @@ async def lifespan(app: FastAPI):
         log_failure(logger, "could not start the event-loop watchdog", exc, level=logging.WARNING)
     yield
 
+    # Row 1076 (Opus read and security reads of #2695): FIRST, a stop that comes while the store is still being opened in the
+    # background stops that open at its next step and waits for it (bounded), so nothing it would start (timers, the boot sequence,
+    # the storage guard) starts after the steps below stopped them. One still running after the wait is closed to the database with
+    # the jobs.
+    _boot_open_left = _stop_background_open(15.0)
+    if _boot_open_left is not None:
+        logger.warning("the background open of the database was still running at the shutdown disposal")
+
     # S0.2: stamp the teardown's own phases. The sentinel used to hold two states,
     # so a death DURING this window — stopping the scheduler thread, then disposing a
     # pool whose close checkpoints an encrypted store — read exactly like a death
@@ -1071,11 +1086,6 @@ async def lifespan(app: FastAPI):
         stop_heal_retry(2.0)
     except Exception as exc:  # noqa: BLE001 - best-effort shutdown
         log_failure(logger, "Error stopping the keyword index retry on shutdown", exc, level=logging.WARNING)
-    # Row 1076 (Opus read of #2695): a stop that comes while the store is still being opened in the background waits for that open
-    # (bounded); one still running after the wait is closed to the database below with the jobs.
-    _boot_open_left = _stop_background_open(15.0)
-    if _boot_open_left is not None:
-        logger.warning("the background open of the database was still running at the shutdown disposal")
     try:
         from src.jobs.background import stop_all_jobs
 
@@ -1089,8 +1099,12 @@ async def lifespan(app: FastAPI):
     # workers are ended here, after the jobs had their deadline to stop cleanly, and the forkserver is stopped. Only the power button's
     # own stop did this before (src/safety/shutdown.py).
     try:
+        from src.analytics import reindex_job as _reindex_job
         from src.analytics.reindex_parallel import stop_forkserver, terminate_live_pools
 
+        # A running Settings re-index is paused first (kept resumable), so it stops at its next window instead of carrying on serially.
+        if _reindex_job._MANAGER is not None:
+            _reindex_job._MANAGER.pause()
         terminate_live_pools()
         stop_forkserver()
     except Exception as exc:  # noqa: BLE001 - best-effort shutdown
@@ -1104,7 +1118,9 @@ async def lifespan(app: FastAPI):
 
         # Row 1067 (Opus read of #2695): the Settings re-index is not a registry job, and its pool's workers were just ended, so a window
         # still in flight falls back to computing in its own thread: that thread is closed to the database too.
-        _reindex_threads = [(t, "reindex") for t in threading.enumerate() if t.name == "reindex-job" and t.is_alive()]
+        # The upkeep's own threads (the unlock's upkeep, the boot sequence) are closed to it as well (security reads of #2695).
+        _reindex_threads = [(t, t.name) for t in threading.enumerate()
+                            if t.name in ("reindex-job", "oo-boot-sequence", "oo-startup-upkeep") and t.is_alive()]
         close_for_jobs([*running_job_threads(), *_reindex_threads,
                         *([(_boot_open_left, "boot-open")] if _boot_open_left is not None else [])])
     except Exception as exc:  # noqa: BLE001 - best-effort shutdown
@@ -1500,6 +1516,7 @@ async def health_check():
         # Row 1076: still a 200 (a launcher reads any other answer as "no server"), saying the store is being opened.
         out["opening"] = True
         out["opening_failed"] = _boot_open_state == "failed"
+        out["status"] = "open-failed" if out["opening_failed"] else "opening"
     try:
         from src.database.segment_open import current_status
 

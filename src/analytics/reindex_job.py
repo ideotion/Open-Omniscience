@@ -543,6 +543,16 @@ class ReindexJobManager:
                     drain_pool.close()
                 session.close()
         except Exception as exc:  # noqa: BLE001 - surface the failure, never crash the thread
+            from src.database.after_shutdown import WriteAfterShutdownRefused
+
+            if isinstance(exc, WriteAfterShutdownRefused):
+                # Row 1067 (security read B of #2695): the app's shutdown closed the database to this run after ending its workers.
+                # That is an interruption, not a failure: kept as paused at its last committed cursor, so the next start offers to
+                # resume it, as for a run the process ended (``_load_persisted``).
+                with self._lock:
+                    self._state = "paused"
+                    self._save()
+                return
             with self._lock:
                 self._state = "error"
                 self._error = engine_text(exc)

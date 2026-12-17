@@ -409,8 +409,12 @@ def stop_forkserver() -> bool:
         stop = getattr(server, "_stop", None)
         if stop is None:
             return False
-        stop()
-        return True
+        # ``_stop`` takes the server's lock and waits for the process with no time limit: on a thread of its own, waited for 5 s at
+        # most, so a forkserver that does not exit (or a lock held elsewhere) never holds up the shutdown (security read A of #2695).
+        t = threading.Thread(target=stop, name="oo-forkserver-stop", daemon=True)
+        t.start()
+        t.join(5.0)
+        return not t.is_alive()
     except Exception as exc:  # noqa: BLE001 - shutdown must never be blocked by this
         log_failure(_LOG, "could not stop the forkserver at shutdown", exc, level=logging.DEBUG)
         return False
