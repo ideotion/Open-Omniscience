@@ -2836,6 +2836,15 @@ def dismiss_removed_copies() -> None:
         _REMOVED_COPIES.clear()
 
 
+def _listed_entry(name: str) -> str | None:
+    """The corpus folder's own entry equal to ``name``, or None (no such entry, or the folder cannot be listed)."""
+    try:
+        names = os.listdir(corpus_folder())
+    except OSError:
+        return None
+    return next((e for e in names if e == name), None)
+
+
 def delete_earlier_copy(name: str, *, alone_acknowledged: bool = False) -> dict[str, Any]:
     """R1042: the person's Delete on one listed ``.old-`` file (the route asks for the confirm). Overwritten in full and
     removed (R892: no keyed evidence vouches for it, so it is handled as plaintext). Refused, with a reason and nothing
@@ -2846,6 +2855,14 @@ def delete_earlier_copy(name: str, *, alone_acknowledged: bool = False) -> dict[
     the page and the click never removes what may be the only copy on the milder words.
     Returns ``{"removed": bool, "bytes": n, "verdict"| "reason": ...}``."""
     m = RETIRED_RE.match(name) if isinstance(name, str) else None
+    if m is None:
+        return {"removed": False, "reason": "not_an_earlier_copy"}
+    # From here on the name is the folder's own entry, never the request's text (CodeQL py/path-injection on #2700).
+    listed = _listed_entry(name)
+    if listed is None:
+        return {"removed": False, "reason": "not_a_plain_file"}
+    name = listed
+    m = RETIRED_RE.match(name)
     if m is None:
         return {"removed": False, "reason": "not_an_earlier_copy"}
     if starting():  # row 1084: the start's encrypt recovery may be renaming this very copy back into place
