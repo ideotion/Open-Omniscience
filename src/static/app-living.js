@@ -1520,8 +1520,8 @@
       _laneVersionWire();
       const t = _livingT(), seq = ++_laneVersionSeq;
       _laneVersionLast = null;
-      $("lv-title").textContent = "";
-      $("lv-meta").textContent = t("Loading…");
+      $("lv-title").textContent = t("Loading…");  // row 1042: the dialog is named by this heading when it opens
+      $("lv-meta").textContent = "";
       ["lv-notes", "lv-out", "lv-result"].forEach((id) => { $(id).innerHTML = ""; });
       $("lv-text").textContent = "";
       $("lv-add").disabled = true;
@@ -1534,6 +1534,7 @@
         renderLaneVersion();
       } catch (e) {
         if (seq !== _laneVersionSeq) return;
+        $("lv-title").textContent = "";  // no "Loading…" left above the failure
         $("lv-meta").innerHTML = `<div class="note err">${esc(laneFailText(e, t))}</div>`;
       }
     }

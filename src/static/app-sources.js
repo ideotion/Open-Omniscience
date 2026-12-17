@@ -280,11 +280,12 @@
           const tags = (c.top_tags || []).map(([t, n]) =>
             `<span class="pill" style="cursor:pointer" title="${esc(none ? tf("show {tag} sources", {tag: t})
               : tf("show {tag} sources in {country}", {tag: t, country: where}))}"
-                data-on-click="openSourcesForKeyword(${esc(JSON.stringify(c.code))}, ${esc(JSON.stringify(t))})">${esc(t)} ${n}</span>`
+                data-on-click="openSourcesForKeyword(${esc(JSON.stringify(c.code))}, ${esc(JSON.stringify(t))})" tabindex="0" role="button" data-on-key="Enter Space" data-on-keydown="ooPrevent(event);openSourcesForKeyword(${esc(JSON.stringify(c.code))}, ${esc(JSON.stringify(t))})">${esc(t)} ${n}</span>`
           ).join(" ") || '<span class="muted">—</span>';
           const codeCell = `<strong style="cursor:pointer" title="${esc(none ? t9("no country recorded")
               : tf("show sources in {country}", {country: where}))}"
-                data-on-click="openSourcesForKeyword(${esc(JSON.stringify(c.code))}, null)">${label}</strong>`;
+                data-on-click="openSourcesForKeyword(${esc(JSON.stringify(c.code))}, null)" tabindex="0" role="button"
+                data-on-key="Enter Space" data-on-keydown="ooPrevent(event);openSourcesForKeyword(${esc(JSON.stringify(c.code))}, null)">${label}</strong>`;
           return `<tr><td>${codeCell}</td><td class="muted">${esc(c.region || "—")}</td><td>${c.sources}</td>
                   <td class="muted">${c.candidates != null ? c.candidates : "—"}</td>
                   <td class="muted">${c.enabled}</td><td>${tags}</td></tr>`;
@@ -501,7 +502,7 @@
 
     function sourceRow(s) {
       const tags = (s.tags || []).map(x =>
-        `<span class="pill" style="cursor:pointer" title="filter by this tag" data-on-click="srcFilterTag(${esc(JSON.stringify(x))})">${esc(x)}</span>`).join(" ");
+        `<span class="pill" style="cursor:pointer" title="filter by this tag" data-on-click="srcFilterTag(${esc(JSON.stringify(x))})" tabindex="0" role="button" data-on-key="Enter Space" data-on-keydown="ooPrevent(event);srcFilterTag(${esc(JSON.stringify(x))})">${esc(x)}</span>`).join(" ");
       const prio = [1,2,3].map(p =>
         `<option value="${p}" ${s.priority===p?"selected":""}>${p}</option>`).join("");
       const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((x) => x);

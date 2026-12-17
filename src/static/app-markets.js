@@ -1642,16 +1642,18 @@
           // window's Price subtab OVERLAYS the price curve with the term's corpus
           // coverage timeline (the commodity identity rides along in cOpts, below).
           return `<div class="stat" style="cursor:pointer" title="open detail + correlation"
-              data-on-click="chartSymbol(${esc(JSON.stringify(s.symbol))}, ${esc(JSON.stringify(last?last.unit:''))})">
+              data-on-click="chartSymbol(${esc(JSON.stringify(s.symbol))}, ${esc(JSON.stringify(last?last.unit:''))})" tabindex="0" role="button" data-on-key="Enter Space" data-on-keydown="ooPrevent(event);chartSymbol(${esc(JSON.stringify(s.symbol))}, ${esc(JSON.stringify(last?last.unit:''))})">
             <div style="display:flex;justify-content:space-between;align-items:baseline">
               <button type="button" title="${esc(s.name || s.symbol)}"
                 style="background:none;border:none;padding:0;margin:0;font:inherit;font-weight:700;color:var(--accent);cursor:pointer;text-decoration:none"
-                data-on-click="ooStop(event);openAnalysisFor(${esc(JSON.stringify(q))}, ${cOpts})">${esc(s.symbol)} ⊞</button> ${change}</div>
+                data-on-click="ooStop(event);openAnalysisFor(${esc(JSON.stringify(q))}, ${cOpts})"
+                data-on-key="Enter Space" data-on-keydown="ooStop(event)">${esc(s.symbol)} ⊞</button> ${change}</div>
             <div class="muted" style="font-size:12px;margin:2px 0 6px">${lv}</div>
             ${dashChartSvg(pts, last ? `${last.currency}/${last.unit}` : "", {t0: axT0, t1: axT1})}
             <div style="margin-top:4px"><button class="tiny secondary" type="button"
                 title="${esc(t("Open this in the analysis window — its corpus coverage"))}"
-                data-on-click="ooStop(event);openAnalysisFor(${esc(JSON.stringify(q))}, ${cOpts})">${esc(t("Analyse"))} ↗</button></div></div>`;
+                data-on-click="ooStop(event);openAnalysisFor(${esc(JSON.stringify(q))}, ${cOpts})"
+                data-on-key="Enter Space" data-on-keydown="ooStop(event)">${esc(t("Analyse"))} ↗</button></div></div>`;
         }).join("") + `</div>`
       ).join("");
       _renderMktViewToggle(t);
@@ -1717,6 +1719,7 @@
       const el = $("mkt-config"), open = el.style.display === "none";
       el.style.display = open ? "" : "none";
       $("mkt-config-caret").textContent = open ? "▾" : "▸";
+      const tg = $("mkt-config-toggle"); if (tg) tg.setAttribute("aria-expanded", String(open));  // row 1041: a real button
       if (open && !_mktConfigLoaded) { _mktConfigLoaded = true; loadMarketConfig(); }
     }
 
