@@ -91,6 +91,9 @@ def ensure_plan_table(con: Any) -> None:
     """``temp.part_bound``: the incoming ids bound for a part. Created empty when phase 1 did not run, so the article step
     leaves nothing out."""
     con.execute("CREATE TEMP TABLE IF NOT EXISTS part_bound (old INTEGER PRIMARY KEY)")
+    # The incoming articles a library part already holds: duplicates, written nowhere (the main file's own check sees
+    # only the main file, so without this a re-import would put a second copy there).
+    con.execute("CREATE TEMP TABLE IF NOT EXISTS part_skip (old INTEGER PRIMARY KEY)")
 
 
 def plan_library_part(con: Any, batch_id: int, results: dict) -> None:
@@ -99,6 +102,7 @@ def plan_library_part(con: Any, batch_id: int, results: dict) -> None:
 
     ensure_plan_table(con)
     con.execute("DELETE FROM temp.part_bound")
+    con.execute("DELETE FROM temp.part_skip")
     plan: dict[str, Any] = {"on": False, "planned": 0, "to_main": {}}
     sink = results.get(SINK)
     if m._merge_option(con, OPTION, "0") != "1" or not isinstance(sink, dict):
@@ -106,25 +110,44 @@ def plan_library_part(con: Any, batch_id: int, results: dict) -> None:
     results["_library_part"] = plan
     sink.update(ids=[], source_map={})
     plan["on"] = True
+    from src.database import segment_open
+
+    if not segment_open.SEGMENT_WRITES_ENABLED:
+        plan["reason"] = "this build writes no library part: every article goes into the main file"
+        return
     carry = results.get("_derived_carry") or {}
-    if not carry.get("engine"):
-        plan["reason"] = "the backup's analysis cannot be carried here: every article goes into the main file"
+    # Both halves of the analysis carried, or none goes to a part: the re-index that would make a missing half reads the
+    # main file only, so a part article must arrive complete (places and entities included).
+    if not carry.get("engine") or not carry.get("www_engine"):
+        plan["reason"] = "the backup's analysis cannot be carried here in full: every article goes into the main file"
         return
     if not m._inc_has_table(con, "articles"):
         return
-    www = bool(carry.get("www_engine"))
-    clauses = ["cp.kw = 1"] + (["cp.www = 1"] if www else [])
+    clauses = ["cp.kw = 1", "cp.www = 1"]
+    # A row the part's NOT NULL or UNIQUE constraints would refuse sends its article to the main file, where the merge
+    # refuses it before the swap exactly as before; the part path never meets it after the commit.
+    clauses += ["i.hash IS NOT NULL", "i.url IS NOT NULL", "i.content IS NOT NULL"]
     clauses.append("NOT EXISTS (SELECT 1 FROM main.articles a WHERE a.hash = i.hash)")
-    clauses.append("NOT EXISTS (SELECT 1 FROM inc.articles j WHERE j.hash = i.hash AND j.id <> i.id)")
+    # Every exclusion below is UNCORRELATED (``i.id NOT IN (SELECT ...)``): SQLite builds each list once, so a backup that
+    # ships a table without its article_id index costs one scan, never one scan per article.
+    clauses.append("i.hash NOT IN (SELECT hash FROM inc.articles WHERE hash IS NOT NULL GROUP BY hash HAVING count(*) > 1)")
     for table in keyed_elsewhere():
         if m._inc_has_table(con, table) and m._has_column(con, "inc", table, "article_id"):
-            clauses.append(f"NOT EXISTS (SELECT 1 FROM inc.{m._ident(table)} x WHERE x.article_id = i.id)")
+            clauses.append(
+                f"i.id NOT IN (SELECT article_id FROM inc.{m._ident(table)} WHERE article_id IS NOT NULL)"
+            )
     if m._inc_has_table(con, "article_links"):
         named = [c for c in ("external_source_id", "source_article_id") if m._has_column(con, "inc", "article_links", c)]
         if named:
             clauses.append(
-                "NOT EXISTS (SELECT 1 FROM inc.article_links l WHERE l.article_id = i.id AND ("
-                + " OR ".join(f"l.{c} IS NOT NULL" for c in named) + "))"
+                "i.id NOT IN (SELECT article_id FROM inc.article_links WHERE article_id IS NOT NULL AND ("
+                + " OR ".join(f"{c} IS NOT NULL" for c in named) + "))"
+            )
+    for table, key in _UNIQUE_IN_PART.items():
+        if m._inc_has_table(con, table):
+            clauses.append(
+                f"i.id NOT IN (SELECT article_id FROM inc.{m._ident(table)} WHERE article_id IS NOT NULL"  # noqa: S608  # nosec B608 # module literals
+                f" GROUP BY {key} HAVING count(*) > 1)"
             )
     con.execute(
         "INSERT INTO temp.part_bound (old) SELECT i.id FROM temp.carry_plan cp"  # noqa: S608  # nosec B608 # every clause is a literal of this module or a models table name quoted by _ident
@@ -134,13 +157,17 @@ def plan_library_part(con: Any, batch_id: int, results: dict) -> None:
     in_parts = _hashes_in_parts(con)
     if in_parts is None:
         con.execute("DELETE FROM temp.part_bound")
-        plan["reason"] = "a library part could not be read, so a duplicate could not be ruled out: every article goes into the main file"
+        plan["reason"] = ("a library part is still opening or could not be read, so a duplicate could not be ruled out: "
+                          "every article goes into the main file")
         return
     if in_parts:
         con.executemany("DELETE FROM temp.part_bound WHERE old = ?", [(i,) for i in in_parts])
-        plan["to_main"]["already_in_a_part"] = len(in_parts)
+        con.executemany("INSERT OR IGNORE INTO temp.part_skip (old) VALUES (?)", [(i,) for i in in_parts])
+        plan["already_in_a_part"] = len(in_parts)
     sink["ids"] = [int(r[0]) for r in con.execute("SELECT old FROM temp.part_bound ORDER BY old")]
     plan["planned"] = len(sink["ids"])
+    if sink["ids"]:
+        _note_owed(con, batch_id, plan["planned"])
     sink["source_map"] = {
         int(o): int(n) for o, n in con.execute(
             "SELECT ms.old, ms.new FROM temp.map_sources ms WHERE ms.old IN"
@@ -148,25 +175,79 @@ def plan_library_part(con: Any, batch_id: int, results: dict) -> None:
         )
     }
     total = int(con.execute("SELECT count(*) FROM inc.articles").fetchone()[0])
-    plan["to_main"]["other"] = total - plan["planned"] - plan["to_main"].get("already_in_a_part", 0)
+    plan["to_main"]["other"] = total - plan["planned"] - plan.get("already_in_a_part", 0)
 
 
 #: Hashes looked up per statement in one part.
 _HASH_CHUNK = 500
 
+#: How long phase 1 waits for the parts' start and open before it sends every article to the main file.
+START_WAIT_S = 120.0
+
+#: The UNIQUE keys of a part's per-article tables that the backup's own file may not enforce: an article with two rows
+#: under one key goes to the main file (whose merge refuses or dedupes them as before).
+_UNIQUE_IN_PART: dict[str, str] = {
+    "article_mentioned_places": "article_id, name",
+    "article_entities": "article_id, name, entity_class",
+}
+
+#: Row 1084: the durable record, in the main file, that a batch's part-bound articles are owed to a part. Written in the
+#: working copy before the swap (so it goes live with it), cleared when phase 2 ends; one left behind means a crash between
+#: the swap and the last seal, and :func:`owed_part_imports` says which batch to import again.
+OWED_PREFIX = "library_part_owed:"
+
+
+def _note_owed(con: Any, batch_id: int, n: int) -> None:
+    import json
+
+    con.execute(
+        "INSERT OR REPLACE INTO main.derived_meta (key, value) VALUES (?, ?)",
+        (f"{OWED_PREFIX}{int(batch_id)}", json.dumps({"articles": int(n), "at": _now()})),
+    )
+
+
+def owed_part_imports(con: Any) -> list[dict]:
+    """The batches whose part-bound articles never reached a part (a crash after the swap): import them again."""
+    import json
+
+    out = []
+    for k, v in con.execute("SELECT key, value FROM derived_meta WHERE key LIKE ?", (OWED_PREFIX + "%",)):
+        try:
+            out.append({"batch": int(k[len(OWED_PREFIX):]), **json.loads(v)})
+        except (ValueError, TypeError):
+            out.append({"batch": None})
+    return out
+
+
+def _clear_owed(shared: Any, batch_id: int) -> None:
+    shared.execute("DELETE FROM derived_meta WHERE key = ?", (f"{OWED_PREFIX}{int(batch_id)}",))
+
 
 def _hashes_in_parts(con: Any) -> list[int] | None:
-    """The part-bound ids whose hash a library part already holds (each part's own UNIQUE index on ``hash``), or None
+    """The incoming ids whose hash a library part already holds (each part's own UNIQUE index on ``hash``), or None
     when a part registered here could not be read."""
     from src.database import segment_open
+    from src.database.segments import registry
 
-    if not segment_open.wait_started(60):
+    if not segment_open.wait_started(START_WAIT_S):
         return None
     seg_set = segment_open.current_set()
+    if seg_set is None and segment_open.segments_closed():
+        return None
+    # Every part the registry names must be in the open set: a part sealed since the set was read (an earlier import of
+    # this process) would otherwise never be checked.
+    named = {s.seg_no for s in registry(con) if s.file_name and s.state in ("open", "closed")}
+    in_set = {s.seg_no for s in seg_set.segments} if seg_set is not None else set()
+    if named - in_set:
+        return None
     if seg_set is None:
-        return None if segment_open.segments_closed() else []
+        return []
+    if not seg_set._done.wait(START_WAIT_S):  # the parts open after the registry read, in their own thread
+        return None
+    # EVERY incoming article the main file does not hold, part-bound or not: one a part holds is a duplicate either way.
     rows = con.execute(
-        "SELECT pb.old, i.hash FROM temp.part_bound pb JOIN inc.articles i ON i.id = pb.old ORDER BY pb.old"
+        "SELECT i.id, i.hash FROM inc.articles i WHERE i.hash IS NOT NULL"
+        " AND NOT EXISTS (SELECT 1 FROM main.articles a WHERE a.hash = i.hash) ORDER BY i.id"
     ).fetchall()
     by_hash = {h: int(o) for o, h in rows}
     hashes = list(by_hash)
@@ -216,18 +297,23 @@ def load_library_parts(
         return out
     from src.backup.sqlite_backup import live_db_path
 
-    main = main_path if main_path is not None else live_db_path()
-    shared = shared_factory() if shared_factory is not None else _live_shared(main, key)
+    shared: Any = None
+    reader: _Reader | None = None
     try:
+        main = main_path if main_path is not None else live_db_path()
+        shared = shared_factory() if shared_factory is not None else _live_shared(main, key)
         reader = _reader(main, staged_corpus, plan, batch_id, key)
-    except BaseException:
-        shared.close()
-        raise
-    try:
         carried = reader.carried(ids)
         out["not_imported"] = len(ids) - len(carried)
         if out["not_imported"]:
             out["not_imported_reason"] = "their analysis could no longer be carried; import the backup again to add them"
+        # Checked again here, not only in phase 1: a part sealed since then could hold one of them.
+        present = _present_in_parts(reader, carried)
+        if present is None:
+            raise PartImportError("a library part could not be read, so a duplicate could not be ruled out")
+        if present:
+            carried = [i for i in carried if i not in present]
+            out["already_present"] = len(present)
         done = 0
         for start in range(0, len(carried), PART_CAP):
             part_ids = carried[start : start + PART_CAP]
@@ -237,13 +323,56 @@ def load_library_parts(
             out["junk"] += junk
             out["parts"].append({"part": sealed.seg_no, "articles": len(part_ids), "junk": junk})
     except Exception as exc:
-        out["not_imported"] += len(ids) - out["not_imported"] - out["loaded"]
+        out["not_imported"] = len(ids) - out["loaded"] - int(out.get("already_present") or 0)
         out["error"] = type(exc).__name__
+        out.setdefault("not_imported_reason", "the import into a new library part stopped; import the backup again to add them")
         log_failure(_LOG, "an import into a new library part stopped; that part was abandoned whole", exc)
     finally:
-        reader.close()
-        shared.close()
+        if reader is not None:
+            reader.close()
+        if shared is not None:
+            try:
+                _clear_owed(shared, batch_id)  # phase 2 ended (the report says how): nothing is owed silently any more
+            except Exception as exc:  # noqa: BLE001 - the record then says "owed", which is the safe side
+                log_failure(_LOG, "the owed-parts record could not be cleared", exc, level=logging.WARNING)
+            shared.close()
+        if out["parts"]:
+            _reopen_parts()
     return out
+
+
+def _reopen_parts() -> None:
+    """The parts just sealed join the live set (search, counts, and the next import's duplicate check)."""
+    from src.database import segment_open
+
+    try:
+        segment_open.start_in_background()
+    except Exception as exc:  # noqa: BLE001 - the next unlock opens them
+        log_failure(_LOG, "the new library parts could not be opened yet", exc, level=logging.WARNING)
+
+
+def _present_in_parts(reader: _Reader, ids: Sequence[int]) -> set[int] | None:
+    """Which of ``ids`` (backup ids) have a hash some open part already holds; None when a part could not be read."""
+    from src.database import segment_open
+
+    if not segment_open.wait_started(START_WAIT_S):
+        return None
+    seg_set = segment_open.current_set()
+    if seg_set is None:
+        return None if segment_open.segments_closed() else set()
+    if not seg_set._done.wait(START_WAIT_S):
+        return None
+    reader._ids_table(ids)
+    by_hash = {h: int(o) for o, h in reader.con.execute(
+        "SELECT i.id, i.hash FROM temp.part_chunk pc JOIN inc.articles i ON i.id = pc.old")}
+    hashes = list(by_hash)
+    found: set[int] = set()
+    for seg in seg_set.segments:
+        with seg_set.borrow(seg.seg_no) as part:
+            if part is None:
+                return None
+            found.update(_found_in(part, hashes, by_hash))
+    return found
 
 
 def _live_shared(main: Path, key: str | None) -> Any:
@@ -317,16 +446,20 @@ class _Reader:
             log_failure(_LOG, "the part import's reader did not close", exc, level=logging.DEBUG)
 
     def carried(self, ids: Sequence[int]) -> list[int]:
-        """The ids the carry plan still carries in full, in id order; their plan rows kept for the writes."""
-        clause = "kw = 1" + (" AND www = 1" if self.www else "")
-        want = set(ids)
-        for row in self.con.execute(
-            "SELECT old, source_id, inputs, observed_on, country, language, top_keyword_id, top_keyword_count,"  # noqa: S608  # nosec B608 # literal clause
-            f" top_keyword_tied_n, www_inputs, key_lang FROM temp.carry_plan WHERE {clause} ORDER BY old"
-        ):
-            if row[0] in want:
-                self._carry[int(row[0])] = tuple(row)
-        return sorted(self._carry)
+        """The ids the carry plan still carries in full (both halves), in id order."""
+        if not self.www:
+            return []
+        self._ids_table(ids)
+        return [int(r[0]) for r in self.con.execute(
+            "SELECT cp.old FROM temp.part_chunk pc JOIN temp.carry_plan cp ON cp.old = pc.old"
+            " WHERE cp.kw = 1 AND cp.www = 1 ORDER BY cp.old")]
+
+    def _load_carry(self) -> None:
+        """The plan rows of the chunk in ``temp.part_chunk`` (per chunk, so memory follows the chunk, not the import)."""
+        self._carry = {int(r[0]): tuple(r) for r in self.con.execute(
+            "SELECT cp.old, cp.source_id, cp.inputs, cp.observed_on, cp.country, cp.language, cp.top_keyword_id,"
+            " cp.top_keyword_count, cp.top_keyword_tied_n, cp.www_inputs, cp.key_lang"
+            " FROM temp.part_chunk pc JOIN temp.carry_plan cp ON cp.old = pc.old")}
 
     def _ids_table(self, ids: Sequence[int]) -> None:
         self.con.execute("DROP TABLE IF EXISTS temp.part_chunk")
@@ -337,6 +470,7 @@ class _Reader:
         from src.backup import merge as m
 
         self._ids_table(ids)
+        self._load_carry()
         cols = [c for c in _ARTICLE_COLUMNS if m._has_column(self.con, "inc", "articles", c)]
         country = m._cc(self.con, "articles", "country") if "country" in cols else None
         select = ", ".join(country if (c == "country" and country) else f"i.{c}" for c in cols)
@@ -449,7 +583,9 @@ def _reader(main: Path, staged_corpus: Path, plan: dict, batch_id: int, key: str
     from src.backup import merge as m
     from src.database.connect import attach, connect
 
-    con = connect(main, key=key, read_only=True, check_same_thread=False)  # temp tables only, never the file
+    # Opened as an encrypting connection whenever the staged copy is keyed (R829 A2 keys it even on a plaintext install),
+    # as the merge opens its own: a stdlib connection cannot ATTACH it.
+    con = connect(main, key=key, read_only=True, check_same_thread=False, sqlcipher_host=m._staged_keyed(staged_corpus))
     try:
         con.isolation_level = None
         con.execute("PRAGMA temp_store = MEMORY")  # R825: never a plaintext temporary file

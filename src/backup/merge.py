@@ -5717,6 +5717,8 @@ def _merge_articles(con, batch_id, results) -> None:
         " WHERE NOT EXISTS (SELECT 1 FROM articles m WHERE m.hash = i.hash)"
         # Row 1084 (R1051): an article bound for a new library part is written there after the swap, never here.
         " AND NOT EXISTS (SELECT 1 FROM temp.part_bound pb WHERE pb.old = i.id)"
+        # ... and one a part already holds is a duplicate, written nowhere.
+        " AND NOT EXISTS (SELECT 1 FROM temp.part_skip ps WHERE ps.old = i.id)"
         + _WINDOW_MARK,
         src="articles",
     )
@@ -13078,10 +13080,13 @@ def run_restore(
 
             _part_began = time.monotonic()
             _part_plan = counts.get("_library_part") if isinstance(counts, dict) else None
-            report["library_part"] = {
-                "plan": _part_plan,
-                "load": load_library_parts(staged.corpus_path, _part_sink, batch_id=int(batch_id)),
-            }
+            try:
+                _part_load = load_library_parts(staged.corpus_path, _part_sink, batch_id=int(batch_id))
+            except Exception as exc:  # noqa: BLE001 - never undo a committed, additive restore; the owed record stays
+                log_failure(_LOG, "the import into new library parts did not run", exc, level=logging.WARNING)
+                _part_load = {"loaded": 0, "not_imported": len(_part_sink.get("ids") or []), "error": type(exc).__name__,
+                              "not_imported_reason": "the import into a new library part did not run; import the backup again"}
+            report["library_part"] = {"plan": _part_plan, "load": _part_load}
             with suppress(Exception):
                 timings.record("library_parts", time.monotonic() - _part_began)
 

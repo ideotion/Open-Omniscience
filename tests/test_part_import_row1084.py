@@ -56,6 +56,21 @@ def _normal(backup: Path, target: Path) -> dict:
     return counts
 
 
+@pytest.fixture(autouse=True)
+def _opened_from_main(data, monkeypatch):
+    """The parts' start reads THIS test's main file (the app's own engine points elsewhere)."""
+    real = segment_open.start_in_background
+    main = data / "open_omniscience.db"
+
+    def start(factory=None):
+        real(factory or (lambda: sqlite3.connect(main, isolation_level=None, check_same_thread=False)))
+
+    monkeypatch.setattr(segment_open, "start_in_background", start)
+    yield
+    assert segment_open.wait_started(30)
+    segment_open.close_all()
+
+
 def _into_part(backup: Path, main: Path) -> tuple[dict, dict, dict]:
     working = main.with_name("part-working.db")
     shutil.copyfile(main, working)
@@ -108,6 +123,9 @@ def test_a_part_holds_exactly_the_rows_the_normal_path_writes(data, backup):
     assert plan["on"] and plan["planned"] == len(sink["ids"]) > 0, "the rule must fire on a carried backup"
     assert "ids" not in json.dumps(plan), "the part-bound ids never enter the merge report"
     assert report["loaded"] == plan["planned"] and report["not_imported"] == 0, report
+    m0 = sqlite3.connect(main)
+    assert part_import.owed_part_imports(m0) == [], "phase 2 ended: nothing is owed"
+    m0.close()
     parts = _part_files(data)
     assert len(parts) == 1
     con = sqlite3.connect(parts[0])
@@ -215,3 +233,47 @@ def test_a_load_that_judged_fewer_articles_than_it_holds_is_never_sealed(data, b
     _target(main)
     _counts, _sink, report = _into_part(backup, main)
     assert report["loaded"] == 0 and report["error"] == "PartImportError"
+
+
+@posix_only
+def test_a_second_import_of_the_same_backup_adds_nothing_to_a_part(data, backup):
+    main = data / "open_omniscience.db"
+    _target(main)
+    _c, sink, first = _into_part(backup, main)
+    assert first["loaded"] > 0
+    assert segment_open.wait_started(30)
+    counts, sink2, second = _into_part(backup, main)
+    assert sink2["ids"] == [], "every article is already in a part"
+    assert counts["_library_part"]["already_in_a_part"] == first["loaded"]
+    con = sqlite3.connect(main)
+    con2 = sqlite3.connect(_part_files(data)[0])
+    in_part = {r[0] for r in con2.execute("SELECT hash FROM articles")}
+    assert not in_part & {r[0] for r in con.execute("SELECT hash FROM articles")}, "never a second copy in the main file"
+    con.close()
+    con2.close()
+    assert len(_part_files(data)) == 1, "no second part with the same articles"
+
+
+@posix_only
+def test_with_the_switch_off_every_article_goes_into_the_main_file(data, backup, monkeypatch):
+    monkeypatch.setattr(segment_open, "SEGMENT_WRITES_ENABLED", False)
+    main = data / "open_omniscience.db"
+    _target(main)
+    counts, sink, report = _into_part(backup, main)
+    assert sink["ids"] == [] and report["loaded"] == 0 and "writes no library part" in counts["_library_part"]["reason"]
+    assert not _part_files(data)
+
+
+@posix_only
+def test_a_crash_after_the_swap_leaves_the_owed_record(data, backup):
+    main = data / "open_omniscience.db"
+    _target(main)
+    working = main.with_name("part-working.db")
+    shutil.copyfile(main, working)
+    sink: dict = {}
+    _counts, batch_id = merge_corpus(backup, working, _BATCH_META, library_part=sink)
+    os.replace(working, main)  # the process dies here, before phase 2
+    con = sqlite3.connect(main)
+    owed = part_import.owed_part_imports(con)
+    con.close()
+    assert owed and owed[0]["batch"] == batch_id and owed[0]["articles"] == len(sink["ids"])

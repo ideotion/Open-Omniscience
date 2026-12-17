@@ -1611,6 +1611,10 @@ _STARTS_DONE = threading.Condition(threading.Lock())
 STARTING_STATUS: dict[str, Any] = {"total": None, "opened": None, "opening": True, "unavailable": [], "registry": "starting"}
 
 
+#: How long file work (backup, restore, encrypt) waits for a running start before it is refused.
+FILE_WORK_START_WAIT_S = 120.0
+
+
 def starting() -> bool:
     """True while a start (sweeps and registry read) is running here."""
     with _STARTS_DONE:
@@ -1957,6 +1961,10 @@ def exclusive_files(*, reopen: bool = True):
     holds it. Within this process only: another process is kept out by the corpus lease, which the caller holds."""
     global _FILES_OWNER
     taken = swept = False
+    # Row 1084: the start's sweeps (encrypt recovery among them) run after the unlock returns; file work waits for them, so
+    # the two never rename the same file. Refused, as for any other holder, when they have not ended in time.
+    if not wait_started(FILE_WORK_START_WAIT_S):
+        raise SegmentError("the library parts are still being opened; try again in a moment")
     try:
         taken = _FILES_LOCK.acquire(blocking=False)
         if not taken:
