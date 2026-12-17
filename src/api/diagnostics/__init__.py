@@ -205,6 +205,8 @@ from .system import (
 )
 from .bundle import (
     _RESUME_INTEGRITY,
+    _library_split,
+    _split_member,
     _ALL_DIAG_DEADLINE_SENTINEL,
     _ALL_DIAG_JOB,
     _ALL_DIAG_TRIM_AFTER_KB,
@@ -853,6 +855,8 @@ __all__ = [
     "_all_diagnostics_volumes_dir",
     "_all_diagnostics_build",
     "_RESUME_INTEGRITY",
+    "_library_split",
+    "_split_member",
     "_resuming_integrity",
     "_corpus_integrity_member",
     "_all_diagnostics_worker",

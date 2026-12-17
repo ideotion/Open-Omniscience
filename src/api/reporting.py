@@ -63,6 +63,9 @@ def export_evidence(req: EvidenceRequest, db: Session = Depends(get_db)) -> dict
     returned bundle is independently verifiable (offline) with scripts/verify_evidence.py.
     """
     # A repair's stand-in article is a place-holder for a lost row, never evidence: it is left out of every selection, by id or by query.
+    from src.analytics.split_gate import refuse_when_split
+
+    refuse_when_split()  # R1046 (row 1090): covers every part of the library or is not made
     dossier = _dossier(req, db)
     if dossier is not None:
         # A dossier with no joined article is still a dossier (its Places, lane pages and map
@@ -115,6 +118,9 @@ def plan_evidence(req: EvidenceRequest, db: Session = Depends(get_db)) -> dict:
     will sign. READ-ONLY: it never creates the signing key (that happens at export), makes no
     network call and writes nothing, so looking costs nothing.
     """
+    from src.analytics.split_gate import refuse_when_split
+
+    refuse_when_split()  # R1046 (row 1090): covers every part of the library or is not made
     dossier = _dossier(req, db)
     ids = dossier.article_ids if dossier is not None else _selected_ids(req, db)
     n_articles, n_sources = (
@@ -213,6 +219,9 @@ def export_methods(req: MethodsRequest, db: Session = Depends(get_db)) -> dict:
     With ``include_bundle`` the response also carries the signed evidence
     bundle for the same selection, so one response holds document + proof.
     """
+    from src.analytics.split_gate import refuse_when_split
+
+    refuse_when_split()  # R1046 (row 1090): covers every part of the library or is not made
     from sqlalchemy import func
 
     articles = _select_articles(req, db)

@@ -280,11 +280,12 @@
           const tags = (c.top_tags || []).map(([t, n]) =>
             `<span class="pill" style="cursor:pointer" title="${esc(none ? tf("show {tag} sources", {tag: t})
               : tf("show {tag} sources in {country}", {tag: t, country: where}))}"
-                data-on-click="openSourcesForKeyword(${esc(JSON.stringify(c.code))}, ${esc(JSON.stringify(t))})">${esc(t)} ${n}</span>`
+                data-on-click="openSourcesForKeyword(${esc(JSON.stringify(c.code))}, ${esc(JSON.stringify(t))})" tabindex="0" role="button" data-on-key="Enter Space" data-on-keydown="ooPrevent(event);openSourcesForKeyword(${esc(JSON.stringify(c.code))}, ${esc(JSON.stringify(t))})">${esc(t)} ${n}</span>`
           ).join(" ") || '<span class="muted">—</span>';
           const codeCell = `<strong style="cursor:pointer" title="${esc(none ? t9("no country recorded")
               : tf("show sources in {country}", {country: where}))}"
-                data-on-click="openSourcesForKeyword(${esc(JSON.stringify(c.code))}, null)">${label}</strong>`;
+                data-on-click="openSourcesForKeyword(${esc(JSON.stringify(c.code))}, null)" tabindex="0" role="button"
+                data-on-key="Enter Space" data-on-keydown="ooPrevent(event);openSourcesForKeyword(${esc(JSON.stringify(c.code))}, null)">${label}</strong>`;
           return `<tr><td>${codeCell}</td><td class="muted">${esc(c.region || "—")}</td><td>${c.sources}</td>
                   <td class="muted">${c.candidates != null ? c.candidates : "—"}</td>
                   <td class="muted">${c.enabled}</td><td>${tags}</td></tr>`;
@@ -501,7 +502,7 @@
 
     function sourceRow(s) {
       const tags = (s.tags || []).map(x =>
-        `<span class="pill" style="cursor:pointer" title="filter by this tag" data-on-click="srcFilterTag(${esc(JSON.stringify(x))})">${esc(x)}</span>`).join(" ");
+        `<span class="pill" style="cursor:pointer" title="filter by this tag" data-on-click="srcFilterTag(${esc(JSON.stringify(x))})" tabindex="0" role="button" data-on-key="Enter Space" data-on-keydown="ooPrevent(event);srcFilterTag(${esc(JSON.stringify(x))})">${esc(x)}</span>`).join(" ");
       const prio = [1,2,3].map(p =>
         `<option value="${p}" ${s.priority===p?"selected":""}>${p}</option>`).join("");
       const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((x) => x);
@@ -853,6 +854,32 @@
           : _failMsg("Dismiss failed: {error}", e), "err");
         loadManagedSources();
       }
+    }
+
+    // Row 1029: the one-time notice of the source values the old-store repair cleared, and the Settings line that keeps the
+    // list reachable after it. Counts only come from the server; the list itself is the CSV download.
+    async function floorClearedCheck() {
+      let d;
+      try { d = await api("/api/system/floor-cleared"); } catch (e) { return; }  // a locked or older server: nothing to say
+      if (!d || !d.present) return;
+      const line = $("floor-cleared-line");
+      if (line) line.hidden = false;
+      const dlg = $("floor-cleared");
+      if (d.dismissed || !dlg || typeof dlg.showModal !== "function") return;
+      const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
+      const tf = (window.OOI18N && OOI18N.tf) ? OOI18N.tf : ((s, v) =>
+        String(s).replace(/\{(\w+)\}/g, (m, k) => (v && v[k] != null) ? v[k] : m));
+      ooLive($("floor-cleared-counts"), () =>
+        tf(t("{r} rating(s) of 5 cleared; {c} country value(s) “us” cleared or replaced."), {r: d.reliability || 0, c: d.country || 0}));
+      dlg.showModal();
+    }
+
+    async function floorClearedDismiss() {
+      try {
+        await api("/api/system/floor-cleared/dismiss", {method: "POST"});
+        const dlg = $("floor-cleared");
+        if (dlg && dlg.close) dlg.close();
+      } catch (e) { toast(_failMsg("Could not save: {error}", e), "err"); }
     }
 
     async function importSources() {

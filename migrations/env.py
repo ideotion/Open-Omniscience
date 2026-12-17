@@ -86,19 +86,10 @@ def _drop_views_if_migrating(conn) -> None:
 
 
 def _compare_type(context, inspected_column, metadata_column, inspected_type, metadata_type):
-    """Alembic's type comparison, except that a ``CountryCode`` column is the string column it sits on.
+    """The one type rule (``src.database.migrate.compare_type``), shared with the boot's stamp alignment (row 1029)."""
+    from src.database.migrate import compare_type
 
-    ``CountryCode`` (``src/database/country_form.py``) is a bind/result adapter over ``String``: it changes what is written
-    to the file and read from it, never the column's DDL, and the form a store holds is a fact the migration owns, not a
-    schema revision. Without this, ``alembic check`` reads the declared length (8) against the baseline's ``VARCHAR(2)``
-    as drift that no migration should ``ALTER``. ``None`` is alembic's own default comparison for everything else."""
-    from sqlalchemy.types import String
-
-    from src.database.country_form import CountryCode
-
-    if isinstance(metadata_type, CountryCode) and isinstance(inspected_type, String):
-        return False
-    return None
+    return compare_type(context, inspected_column, metadata_column, inspected_type, metadata_type)
 
 
 def run_migrations_offline() -> None:

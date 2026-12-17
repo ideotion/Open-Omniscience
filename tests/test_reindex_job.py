@@ -368,17 +368,19 @@ def test_the_standalone_reindex_precomputes_in_the_pool_not_on_one_core(tmp_path
 
 
 def test_the_watermark_is_never_stamped_past_work_that_did_not_happen():
-    """reindex_articles can abandon a window part-way through via should_stop, and
-    ``last_id`` is a RESUME watermark. Stamping ids[-1] for a window that stopped early
-    would skip every article after the stop point permanently -- so this path must not
-    grow a should_stop, however tempting the symmetry. The job stops BETWEEN batches."""
+    """``last_id`` is a RESUME watermark: stamping ids[-1] for a page that stopped early would skip every article after
+    the stop point permanently. Row 1032 gave reindex_all_batch a should_stop (a page is three windows wide now, and a
+    pause must not wait out all three) ONLY with the watermark moved back to the end of the last window walked: pinned
+    behaviourally by tests/test_reindex_drains_give_the_gate_back.py::
+    test_a_stop_ends_a_page_at_a_window_boundary_with_an_honest_watermark, and here in the source."""
     import inspect
 
     from src.analytics.store import reindex_all_batch
 
-    assert "should_stop" not in inspect.signature(reindex_all_batch).parameters, (
-        "an abandoned window would stamp a watermark over articles it never re-indexed"
-    )
+    src = inspect.getsource(reindex_all_batch)
+    assert "should_stop=should_stop" in src
+    assert 'last_id = ids[walked_ids - 1] if walked_ids > 0 else after_id' in src
+    assert '"done": not stopped and' in src
 
 
 # --------------------------------------------------------------------------- #

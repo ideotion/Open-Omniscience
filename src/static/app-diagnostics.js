@@ -1295,7 +1295,8 @@
           listing = await api(urls[mode]);
         } catch (e) {
           if (gen !== _partsGen) return;
-          const why = (e && (e.detail || e.message)) || t("unknown error");
+          // R1046 (row 1090): a refusal's detail is an object; its message is already the translated reason.
+          const why = (e && ((typeof e.detail === "string" && e.detail) || e.message)) || t("unknown error");
           _partsStatus(() => e && e.status === 404 && mode === "again"
             ? t("No keyword files are kept on this machine yet — build them with the All keywords link.")
             : tf("Could not build the keyword files: {why}", {why}));
@@ -1345,7 +1346,8 @@
           // `e.status` that api() attaches, never by pattern-matching the message --
           // a message is prose and will be reworded.
           const status = e && e.status;
-          const why = (e && (e.detail || e.message)) || t("unknown error");
+          // R1046 (row 1090): a refusal's detail is an object; its message is already the translated reason.
+          const why = (e && ((typeof e.detail === "string" && e.detail) || e.message)) || t("unknown error");
           if (status === 404) {
             _partsStatus(() => t("Nothing is built yet — press the Diagnostics button first."));
           } else if (status === 409) {
@@ -3602,6 +3604,22 @@
       // Row 855: a refused page of a paged export ends its walk, so the pieces after it are not saved either, and how
       // many there are is the server's to know: its name then reads "{name} and the ones after it" (after = true).
       const skipped = [];
+      // R1046 (row 1090): an export the server refuses while the library is stored in several parts is skipped, the others
+      // are still saved, and the line names it with the server's reason (in the reader's language).
+      const splitSkipped = [];
+      let splitWhy = null;   // the refusal body: translated at each paint, so a language switch repaints it too
+      const splitRefusal = async (r, name) => {
+        if (r.status !== 409) return false;
+        const data = await r.json().catch(() => null);
+        const d = data && data.detail;
+        if (!d || typeof d !== "object" || d.reason !== "library_split") return false;
+        splitWhy = data;
+        const tail = name.replace("oo-field-{press}-", "");
+        if (!splitSkipped.includes(tail)) splitSkipped.push(tail);
+        return true;
+      };
+      const notSplit = () => splitSkipped.length
+        ? tf("Not saved: {names}.", {names: ooListJoin(splitSkipped.map((m) => _ltrIsolate(m)))}) + " " + _apiErrorMessage(splitWhy) : "";
       const refused = (name, after) => {
         const tail = name.replace("oo-field-{press}-", "");
         if (!skipped.some((m) => m.name === tail)) skipped.push({name: tail, after: !!after});
@@ -3655,6 +3673,7 @@
             { const n = files; say(() => tf("Saving… {files} files so far.", {files: n})); }
             const r = await ask(ex.url, ex.method ? {method: ex.method} : undefined);
             if (r.status === 429) { refused(ex.name); continue; }
+            if (await splitRefusal(r, ex.name)) continue;
             if (!r.ok) throw new Error("HTTP " + r.status);
             files += await _fieldSaveParts(await r.blob(), named(ex.name, r), pause, ex.zipEnd ? zipEnd : null);
             await pause();
@@ -3665,6 +3684,7 @@
             { const n = files; say(() => tf("Saving… {files} files so far.", {files: n})); }
             const r = await ask(ex.url + after);
             if (r.status === 429) { refused(ex.name.replace("{n}", () => String(part + 1).padStart(3, "0")), true); break; }
+            if (await splitRefusal(r, ex.name.replace("{n}", () => String(part + 1).padStart(3, "0")))) break;
             if (!r.ok) throw new Error("HTTP " + r.status);
             part += 1;
             files += await _fieldSaveParts(await r.blob(), named(ex.name, r).replace("{n}", () => String(part).padStart(3, "0")), pause);
@@ -3677,15 +3697,17 @@
         // A zip the server ended early was saved (it opens, and its manifest says what is missing): the line says so.
         // Row 839: the exports still refused as busy after the retries are named (this sentence is about those only).
         { const n = files, cut = partial, gone = skipped.slice(); say(() => {
-          const miss = notSaved(gone);
-          return tf("Done: {files} files.", {files: n}) + (cut ? " " + t("(stopped early — partial)") : "") + (miss ? " " + miss : ""); }); }
+          const miss = notSaved(gone), split = notSplit();
+          return tf("Done: {files} files.", {files: n}) + (cut ? " " + t("(stopped early — partial)") : "") + (miss ? " " + miss : "")
+            + (split ? " " + split : ""); }); }
       } catch (e) {
         // Row 860: a press that stops (a network error, an HTTP 500) still names what was refused as busy before the
         // stop. That sentence comes first: it ends with its own full stop, and the reason, which is data, stays last.
         const n = files, msg = e && e.message, gone = skipped.slice();   // the server's words are data
         say(() => {
-          const miss = notSaved(gone);
-          return (miss ? miss + " " : "") + tf("Stopped after {files} files: {why}", {files: n, why: msg || t("unknown error")}); });
+          const miss = notSaved(gone), split = notSplit();   // R1046: the parts skipped as split are named here too
+          return (miss ? miss + " " : "") + (split ? split + " " : "")
+            + tf("Stopped after {files} files: {why}", {files: n, why: msg || t("unknown error")}); });
       } finally {
         if (btn) btn.disabled = false;
       }

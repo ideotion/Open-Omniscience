@@ -1,0 +1,2 @@
+date,area,item,status,refs,key_paths,summary
+2026-12-16,search,Row 1030: a search made only of exclusions is refused,shipped,PR #2686; row 1030; audit D4-1,src/database/fts.py; src/api/main.py; src/static/app-analysis.js; tests/test_search_total_cap.py,"A query of NOT terms alone (NOT election) listed and exported the whole corpus, the excluded articles included. The article list and its export now answer 400 with the omnibar's words (code exclusions_only), said in 12 languages. Exclusions beside a word or a field filter run as before."

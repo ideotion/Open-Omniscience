@@ -29,19 +29,24 @@ correctness net beneath the persisted cursor.
 
 from __future__ import annotations
 
+import contextlib
 import json
-import os
 import threading
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 from src.monitoring.engine_text import engine_text
 from src.monitoring.engine_text import is_pool_timeout
 
-# Articles per reindex_all_batch loop. Each batch commits per-article inside
-# index_article, and the cursor is persisted after each batch, so a crash loses at
-# most this many articles of *progress* (never data — the re-index is idempotent).
-_BATCH = 300
+# Articles per reindex_all_batch page. The cursor is persisted after each page, so a crash loses at most this many articles
+# of *progress* (never data — the re-index is idempotent). A pause, a cancel or an exclusive hold ends a page at its next
+# precompute-window boundary (``_page_should_stop``), so a wider page does not make them wait longer than one window.
+# Row 1032 (audit D5-1): three precompute windows (store._PRECOMPUTE_WINDOW = 500), never fewer than one. At 300 a page
+# was ONE window short of full, so the next window's extraction never overlapped this one's writing (R723's pipeline works
+# inside a call) -- measured 1.43x of the job's gap to the import drain, beside the per-article commit's 2.14x.
+_PRECOMPUTE_WINDOWS_PER_PAGE = 3
+_BATCH = 1500
 _STATE_FILE = "reindex_job.json"
 
 #: How often to re-check whether an exclusive operation still owns the machine.
@@ -68,6 +73,61 @@ def _articles_to_reindex(session, article_model) -> int:
 
     return max(0, int(session.query(article_model.id).count()) - stand_in_article_count(session))
 
+
+
+def _collector_idle() -> bool:
+    """Nothing else is writing: the collector is not running and no exclusive window is open. The import drain's own test
+    (``backup_v2._reindex_resume_worker``); an unreadable scheduler is never "idle"."""
+    try:
+        from src.scheduler.runner import exclusive_window_open, get_scheduler
+
+        if get_scheduler().is_running():
+            return False
+        return not exclusive_window_open()
+    except Exception:  # noqa: BLE001 - an unreadable scheduler is never "idle"
+        return False
+
+
+def job_batch_settings() -> tuple[int, float, Callable[[int, float], bool] | None]:
+    """``(commit_batch, hold_target_s, should_flush)`` for one page of the job, by the import drain's rules (row 1032).
+
+    The job used to commit after every article (``OO_REINDEX_COMMIT_BATCH``'s default of 1, kept "byte-identical" until
+    someone measured): one fsync through the codec per article, 2.14x of its gap to the drain. The drain has since
+    measured and shipped batched commits with identical output (row 529), under rules that keep the single-writer gate
+    short for whoever else writes:
+
+    * collector idle (row 446): the owned width (500, the precompute window) under the owned hold target (30 s), re-read
+      at every flush question, so the batch falls back to the general target the moment the collector starts;
+    * collector running (R724): the import's width (200, or ``OO_REINDEX_COMMIT_BATCH`` when wider) under the
+      collecting hold target (2 s); a collecting target of 0 is the old rule (that env var's width, no policy).
+
+    A queued writer ends any batch after about a second (the policy's own rule). Nothing else changes: the same
+    ``index_article`` writes the same rows, the batched path's rollback-then-redo-per-article keeps a failure from
+    dropping its batch-mates, and no stage, indexer or index window is involved."""
+    from src.backup.merge import (
+        default_reindex_commit_batch,
+        import_reindex_commit_batch,
+        reindex_collecting_hold_target_s,
+        reindex_flush_policy,
+        reindex_hold_target_s,
+        reindex_owned_commit_batch,
+        reindex_owned_hold_target_s,
+    )
+
+    if _collector_idle():
+        hold_target = reindex_hold_target_s()
+        owned_target = reindex_owned_hold_target_s()
+        if owned_target > hold_target:
+            return (
+                reindex_owned_commit_batch(),
+                owned_target,
+                reindex_flush_policy(hold_target, owned_target_s=owned_target, owned=_collector_idle),
+            )
+        return import_reindex_commit_batch(), hold_target, reindex_flush_policy(hold_target)
+    hold_target = reindex_collecting_hold_target_s()
+    if hold_target > 0:
+        return max(import_reindex_commit_batch(), default_reindex_commit_batch()), hold_target, reindex_flush_policy(hold_target)
+    return default_reindex_commit_batch(), hold_target, None
 
 
 class ReindexJobManager:
@@ -280,6 +340,7 @@ class ReindexJobManager:
     def _run(self) -> None:
         try:
             from src.analytics.corpus_epoch import bump_corpus_epoch
+            from src.analytics.reindex_parallel import DrainPool
             from src.analytics.store import (
                 prune_orphan_keywords,
                 reconcile_article_language,
@@ -287,25 +348,21 @@ class ReindexJobManager:
                 reconcile_keyword_language,
                 reindex_all_batch,
             )
-            from src.backup.merge import reindex_flush_policy, reindex_hold_target_s
             from src.database.corpus_lease import corpus_lease
             from src.database.models import Article
 
             session = (self._session_factory or _default_session)()
             extractor = self._extractor or _default_extractor()
+            # Row 1032 (audit D5-1): ONE worker pool for the whole run, as the import drain keeps one for its whole drain
+            # (row 416), instead of a fresh pool -- and a fresh load of every dictionary in every worker -- per page.
+            # Released while an import owns the machine (it needs the memory), closed when the run ends however it ends.
+            drain_pool = DrainPool()
             try:
                 with self._lock:
                     if not self._total:
                         self._total = _articles_to_reindex(session, Article)
                     after = self._cursor
                     self._save()
-                # Phase 1.3: batch commits to cut fsyncs through the encrypted writer.
-                # Default 1 = per-article (byte-identical); the maintainer raises it +
-                # measures, mindful the gate is held across a batch (interleave w/ scrape).
-                try:
-                    commit_batch = max(1, int(os.getenv("OO_REINDEX_COMMIT_BATCH", "1") or "1"))
-                except ValueError:
-                    commit_batch = 1
                 # Seeded from what a previous run already persisted, so a resume CONTINUES
                 # the totals rather than restarting them (the tally is int-only on reload;
                 # this keeps the sub-second remainder for the rest of this process).
@@ -328,7 +385,7 @@ class ReindexJobManager:
                 while True:
                     if self._stop.is_set():
                         break
-                    self._yield_to_exclusive()
+                    self._yield_to_exclusive(drain_pool)
                     if self._stop.is_set():
                         break
                     # The lease the atomic swap waits on. Around the BATCH, not the run:
@@ -342,15 +399,14 @@ class ReindexJobManager:
                     # seconds: _load_persisted int()s every tally value, so a float
                     # would silently truncate across a restart anyway.
                     st: dict = {}
-                    # THE WRITER THAT ARRIVES (write-gate holds, 2026-10-16). ``commit_batch`` is the CEILING on a batch; with
-                    # it raised the batch holds the single-writer gate from its first article to its commit, and a save from the
-                    # UI waits behind all of it (200 articles are 36 s at the field's rate). The policy ends a batch at the hold
-                    # target or when a writer is queued, the same one the backlog drain hands its batches. Resolved per page,
-                    # not once: the operator may change ``OO_REINDEX_HOLD_TARGET_S`` during a run that lasts days. Unused at
-                    # width 1, which commits inside ``index_article``. A failure to build it ends the run loudly (the error
-                    # state below) rather than silently putting the count-only rule back.
-                    hold_target_s = reindex_hold_target_s()
-                    flush_policy = reindex_flush_policy(hold_target_s)
+                    # THE WRITER THAT ARRIVES (write-gate holds, 2026-10-16). ``commit_batch`` is the CEILING on a batch; the
+                    # batch holds the single-writer gate from its first article to its commit, and the policy ends it at the hold
+                    # target or when a writer is queued, so a save from the UI waits about a second. Row 1032 (audit D5-1): the
+                    # width and the policy are the import drain's own (:func:`job_batch_settings`), where it committed after every
+                    # article (2.14x of its measured gap to the drain). Resolved per page, not once: the collector may start or
+                    # stop, and the operator may change the knobs, during a run that lasts days. A failure to build them ends the
+                    # run loudly (the error state below) rather than silently putting the count-only rule back.
+                    commit_batch, hold_target_s, flush_policy = job_batch_settings()
                     with corpus_lease("reindex"):
                         r = reindex_all_batch(
                             session,
@@ -362,8 +418,14 @@ class ReindexJobManager:
                             stats=st,
                             bump_epoch=False,
                             should_flush=flush_policy,
+                            drain_pool=drain_pool,
+                            should_stop=self._page_should_stop,
                         )
                     after = int(r["last_id"])
+                    if drain_pool._closed:
+                        # A page stopped with a window computing ahead closes the pool for good, so that window cannot start
+                        # another; the run's next page gets a fresh one rather than running serial (row 1032).
+                        drain_pool = DrainPool()
                     with self._lock:
                         self._tally["reindexed"] = self._tally.get("reindexed", 0) + int(r["reindexed"])
                         self._tally["failed"] = self._tally.get("failed", 0) + int(r["failed"])
@@ -378,6 +440,7 @@ class ReindexJobManager:
                         for _k in ("batch_commits", "early_batch_commits"):
                             self._tally[_k] = self._tally.get(_k, 0) + int(st.get(_k, 0) or 0)
                         self._tally["hold_target_ms"] = int(round(hold_target_s * 1000))
+                        self._tally["commit_batch"] = int(commit_batch)  # the width this page ran at (row 1032)
                         _longest = st.get("longest_batch_s")
                         if _longest is not None:
                             self._tally["longest_batch_ms"] = max(self._tally.get("longest_batch_ms", 0), int(round(float(_longest) * 1000)))
@@ -476,6 +539,8 @@ class ReindexJobManager:
                         bump_corpus_epoch(session, reason="reindex_job:end")
                 except Exception:  # noqa: BLE001 - never let the epoch bump mask a failure
                     pass
+                with contextlib.suppress(Exception):  # closing the workers must never replace the real error
+                    drain_pool.close()
                 session.close()
         except Exception as exc:  # noqa: BLE001 - surface the failure, never crash the thread
             with self._lock:
@@ -484,8 +549,24 @@ class ReindexJobManager:
                 self._pool_timeout = is_pool_timeout(exc)
                 self._save()
 
-    def _yield_to_exclusive(self) -> None:
+    def _page_should_stop(self) -> bool:
+        """Asked at each precompute window of a page (row 1032): a pause, a cancel, or an operation that wants the machine
+        (a restore's ``hold_exclusive``, which the lease the swap waits on also follows) ends the page at the next window
+        boundary, at most one window (500 articles) away, instead of after the whole page."""
+        if self._stop.is_set():
+            return True
+        try:
+            from src.scheduler.runner import get_scheduler
+
+            return bool(get_scheduler().holds_exclusive())
+        except Exception:  # noqa: BLE001 - an unreadable hold never stops a page; the page-boundary yield still runs
+            return False
+
+    def _yield_to_exclusive(self, drain_pool=None) -> None:
         """Block between batches while an exclusive operation owns the machine.
+
+        Row 1032: the run's kept worker pool (``drain_pool``) is released before parking, so its idle workers do not hold
+        their memory through the import that owns the machine; the next page starts a fresh one.
 
         A restore claims the machine via ``BackgroundScheduler.hold_exclusive()``
         and, on that premise, takes all cores and an enlarged page cache. That
@@ -517,6 +598,8 @@ class ReindexJobManager:
                     return
                 with self._lock:
                     self._parked = True
+                if drain_pool is not None:
+                    drain_pool.release()  # idempotent: nothing to close on the next poll
                 self._stop.wait(_EXCLUSIVE_POLL_S)
         finally:
             # ALWAYS clear, on every exit path -- a stuck `parked` flag would
