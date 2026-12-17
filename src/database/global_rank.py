@@ -13,10 +13,12 @@ one file would give: bit for bit where SQLite is built without fused multiply-ad
 on every computer.
 
 HOW A ROW'S SCORE IS REBUILT. bm25 needs, per row and per query phrase, the phrase's weighted frequency; FTS5 offers no SQL
-function that returns it. Each file therefore runs each phrase alone (with its column filter, ``^`` and ``*``) once over its
-rows, selecting ``bm25(article_fts, 1, 0)`` and ``bm25(article_fts, 0, 1)``: with one column weighted 1 and the other 0 the
-score is a function of that column's instance count alone, which is inverted and rounded to the integer it is, and the
-number of rows returned is the phrase's row count. The row's length is read from ``article_fts_docsize`` and the file's row and token totals from its averages record (rowid 1
+function that returns it. Each file counts each phrase's rows inside the index (``count(*)`` over the phrase alone, with its
+column filter, ``^`` and ``*``: FTS5's ``nHit``), and reads the candidates' per-column instance counts by the cheaper of two
+exact reads (row 1092): the phrase run alone selecting ``bm25(article_fts, 1, 0)`` and ``bm25(article_fts, 0, 1)``, keeping
+only the candidates (with one column weighted 1 and the other 0 the score is a function of that column's instance count
+alone, inverted and rounded to the integer it is), or the candidates' indexed values put in a small in-memory FTS5 index
+with the file's tokenizer, whose instance table is read. Only the candidates' counts are kept, bounded per process. The row's length is read from ``article_fts_docsize`` and the file's row and token totals from its averages record (rowid 1
 of ``article_fts_data``), the values FTS5 itself reads. Which phrases count for a row follows FTS5's rule for a full-detail
 index: a phrase's instances count when every node above it matches the row (an AND when all its children do, an OR when
 one does, a NOT when its left side does and its right side does not), so the right side of a NOT never counts.
@@ -35,8 +37,9 @@ most that factor when ``avgdl`` does). When the bound does not hold, every candi
 equal scores; for two scores that differ only past the 13th digit it keeps their score order, so there (and only there) the
 two lists can differ. "Exact" below means exact up to such ties.
 
-NOTHING IS WRITTEN. Every statement here is a read; no temp table is made (so no temp file can spill beside an encrypted
-corpus, R825). A file whose statistics cannot be read leaves the order as it was, and the sentence stays.
+NOTHING IS WRITTEN. Every statement on a library file is a read; no temp table is made there (so no temp file can spill
+beside an encrypted corpus, R825). The one index this module builds is a separate ``:memory:`` connection with its temp
+store in memory too, dropped when the read ends. A file whose statistics cannot be read leaves the order as it was, and the sentence stays.
 """
 
 from __future__ import annotations
@@ -334,27 +337,13 @@ class _PhraseRows:
         return at if at < len(self.ids) and self.ids[at] == rid else -1
 
 
-#: The rows of each phrase, keyed by the file's label and its index key (so any write or delete in the file is a new key):
-#: a closed segment's are read once and kept, the shared file's are read again after each of its writes. Bounded by rows
-#: held (24 bytes a row), oldest first out. STATED LIMIT (Plan 12-16, kept at 2M under R1040's 3 GB budget): a query whose
-#: phrase rows overflow it is read again on every search, slower (about +5 s at 1M articles, 2 CPUs) and still exact.
-#: Row 1092 replaces this with a bounded-memory re-score for very common terms.
-_ROWS_CACHE: OrderedDict[tuple[Any, bytes, str], _PhraseRows] = OrderedDict()
 _ROWS_LOCK = threading.Lock()
-_ROWS_MAX = 2_000_000
-_rows_held = 0
 
 
 def phrase_rows(con: Any, label: Any, totals: FileTotals, phrase: Phrase) -> _PhraseRows:
-    """One scan of the phrase alone over the file. A ``rowid IN`` restriction would be no cheaper: FTS5 counts the
-    phrase's rows again for its IDF at every rowid it seeks, so one pass over the phrase's rows is the least it costs."""
-    global _rows_held
-    k = (label, totals.key, phrase.match)
-    with _ROWS_LOCK:
-        got = _ROWS_CACHE.get(k)
-        if got is not None:
-            _ROWS_CACHE.move_to_end(k)
-            return got
+    """One scored scan of the phrase alone over the file, every matching row held: the reference :func:`file_counts` is
+    checked against (row 1092 keeps nothing of this size; ``label`` and ``totals`` name what was read)."""
+    del label, totals
     ids, title, body = array("q"), array("d"), array("d")
     for rid, s_title, s_body in con.execute(
         "SELECT rowid, bm25(article_fts, 1.0, 0.0), bm25(article_fts, 0.0, 1.0) FROM article_fts"
@@ -364,22 +353,7 @@ def phrase_rows(con: Any, label: Any, totals: FileTotals, phrase: Phrase) -> _Ph
         ids.append(int(rid))
         title.append(float(s_title))
         body.append(float(s_body))
-    got = _PhraseRows(ids, title, body)
-    with _ROWS_LOCK:
-        if k not in _ROWS_CACHE and len(ids) <= _ROWS_MAX:
-            _ROWS_CACHE[k] = got
-            _rows_held += len(ids)
-            _trim_rows_locked()
-    return got
-
-
-def _trim_rows_locked() -> None:
-    """Oldest phrase rows out until the cache is within :data:`_ROWS_MAX`. The caller holds ``_ROWS_LOCK``; the loop
-    sits in this frame, outside any ``with``, so an interrupt between two turns skips no cleanup (A-012, R162)."""
-    global _rows_held
-    while _rows_held > _ROWS_MAX and _ROWS_CACHE:
-        _old, gone = _ROWS_CACHE.popitem(last=False)
-        _rows_held -= len(gone.ids)
+    return _PhraseRows(ids, title, body)
 
 
 class _Moved(RuntimeError):
@@ -387,18 +361,24 @@ class _Moved(RuntimeError):
 
 
 def _forget(label: Any, key: bytes) -> None:
+    """Drop what was kept of one file state (its index moved while it was read)."""
     with _ROWS_LOCK:
-        _drop_rows_locked(label, key)
+        _forget_locked(label, key)
 
 
-def _drop_rows_locked(label: Any, key: bytes) -> None:
-    """The phrase rows kept for one file state, dropped. The caller holds ``_ROWS_LOCK`` (loop outside any ``with``, as
-    :func:`_trim_rows_locked`)."""
-    global _rows_held
-    for k in list(_ROWS_CACHE):
+# The ``*_locked`` helpers run with ``_ROWS_LOCK`` held by their caller. Their loops sit in a frame with no ``with`` of its
+# own, so an interrupt landing on a loop's back-edge skips no release (A-012, R162; tests/test_database_loop_heads_are_classified.py).
+
+
+def _forget_locked(label: Any, key: bytes) -> None:
+    global _cand_held
+    gone = _CAND.pop((label, key), None)
+    if gone is not None:
+        _cand_held -= len(gone.lengths)
+    for k in list(_PHRASE_DOCS):
         if k[0] != label or k[1] != key:
             continue
-        _rows_held -= len(_ROWS_CACHE.pop(k).ids)
+        del _PHRASE_DOCS[k]
 
 
 def phrase_hits(con: Any, label: Any, totals: FileTotals, phrases: Iterable[Phrase]) -> dict[int, int]:
@@ -440,8 +420,9 @@ class FileCounts:
     counts: dict[int, dict[int, tuple[int, int]]]  # phrase -> {row: (title, body)}
 
 
-def file_counts(con: Any, label: Any, phrases: Sequence[Phrase], ids: Sequence[int]) -> FileCounts | None:
-    """Read what the shared-weights score needs for ``ids`` in one file. None: the file's index is empty."""
+def file_counts_scan(con: Any, label: Any, phrases: Sequence[Phrase], ids: Sequence[int]) -> FileCounts | None:
+    """Read what the shared-weights score needs for ``ids`` in one file by one scored scan of each phrase's rows (row
+    1089's read; :func:`file_counts` replaced it in row 1092 and is checked against it). None: empty index."""
     totals = file_totals(con)
     if totals is None:
         return None
@@ -693,3 +674,287 @@ def reorder(
         return ordered, False
     done = set(page)
     return page + [i for i in ordered if i not in done], True
+
+
+# --------------------------------------------------------------------------- #
+# Row 1092: the counts without a scan of every matching row
+# --------------------------------------------------------------------------- #
+
+
+def _tokenizer_of(con: Any) -> str:
+    """The ``tokenize=`` option this file's index was created with (an index made before 0.5 has the older one)."""
+    row = con.execute("SELECT sql FROM sqlite_master WHERE name = 'article_fts'", {}).fetchone()
+    sql = str(row[0] if row else "")
+    at = sql.find("tokenize=")
+    if at < 0:
+        return "tokenize='unicode61'"
+    end = sql.find("'", at + len("tokenize='"))
+    while end >= 0 and sql[end : end + 2] == "''":  # a quote inside the option is written doubled
+        end = sql.find("'", end + 2)
+    return sql[at : end + 1]
+
+
+def _phrase_parts(match: str) -> tuple[str | None, bool, str, bool]:
+    """``(column, first, text, prefix)`` of one phrase's MATCH: ``title : ^ "a b"*`` -> ("title", True, "a b", True)."""
+    col = None
+    body = match.strip()
+    if " : " in body:
+        col, body = body.split(" : ", 1)
+        col = col.strip()
+    first = body.startswith("^ ")
+    if first:
+        body = body[2:].strip()
+    prefix = body.endswith("*")
+    if prefix:
+        body = body[:-1]
+    return col, first, body[1:-1].replace('""', '"'), prefix
+
+
+class _Scratch:
+    """An in-memory FTS5 index (never a file: R825, encrypted stores keep temp in memory) with the file's tokenizer, holding
+    the candidates' indexed values; its instance table gives each phrase's exact per-column instance counts."""
+
+    def __init__(self, tokenize: str) -> None:
+        import sqlite3
+
+        self.con = sqlite3.connect(":memory:")
+        self.con.execute("PRAGMA temp_store = MEMORY")  # a sort or index build of article text never spills to a temp file
+        self.con.execute(f"CREATE VIRTUAL TABLE t USING fts5(title, content, {tokenize})")  # nosec B608 # the file's own option
+        self.con.execute("CREATE VIRTUAL TABLE temp.ti USING fts5vocab(main, t, instance)")
+        self.con.execute(f"CREATE VIRTUAL TABLE q USING fts5(x, {tokenize})")  # nosec B608 # the same option
+        self.con.execute("CREATE VIRTUAL TABLE temp.qi USING fts5vocab(main, q, instance)")
+
+    def tokens(self, text: str) -> list[str]:
+        self.con.execute("DELETE FROM q")
+        self.con.execute("INSERT INTO q(rowid, x) VALUES (1, ?)", (text,))
+        return [str(r[0]) for r in self.con.execute("SELECT term FROM qi ORDER BY offset")]
+
+    def close(self) -> None:
+        self.con.close()
+
+
+def _instances(sc: _Scratch, col: str | None, first: bool, toks: list[str], prefix: bool) -> dict[int, list[int]]:
+    """Per candidate, ``[title, body]`` instance counts of the phrase ``toks`` (the last token a prefix when ``prefix``)."""
+    if not toks:
+        return {}
+    last = len(toks) - 1
+    pos: dict[tuple[int, str, int], set[int]] = {}
+    for i, tok in enumerate(toks):
+        if i == last and prefix:
+            rows = sc.con.execute("SELECT doc, col, offset FROM ti WHERE term >= ? AND term < ?", (tok, tok + "\U0010ffff"))
+        else:
+            rows = sc.con.execute("SELECT doc, col, offset FROM ti WHERE term = ?", (tok,))
+        for doc, c, off in rows:
+            pos.setdefault((int(doc), str(c), i), set()).add(int(off))
+    out: dict[int, list[int]] = {}
+    for (doc, c, i), offs in pos.items():
+        if i != 0 or (col is not None and c != col):
+            continue
+        n = 0
+        for o in offs:
+            if first and o != 0:
+                continue
+            if all(o + k in pos.get((doc, c, k), ()) for k in range(1, len(toks))):
+                n += 1
+        if n:
+            out.setdefault(doc, [0, 0])[0 if c == "title" else 1] += n
+    return out
+
+
+def file_counts(con: Any, label: Any, phrases: Sequence[Phrase], ids: Sequence[int]) -> FileCounts | None:
+    """What the shared-weights score needs for ``ids`` in one file (None: the file's index is empty). As
+    :func:`file_counts_scan`, without keeping or scoring every matching row (row 1092): each phrase's ``nHit`` counted
+    inside the index, the candidates' instance counts read from a small in-memory index of their own indexed values.
+    What one search learnt of a row (its length, its instance counts) is kept per file state, so the next search with
+    the same rows reads only the rows it has not seen; bounded by rows kept (:data:`_CAND_MAX`)."""
+    totals = file_totals(con)
+    if totals is None:
+        return None
+    hits = {p.index: _phrase_docs(con, label, totals, p) for p in phrases}
+    lengths: dict[int, int] = {}
+    counts: dict[int, dict[int, tuple[int, int]]] = {p.index: {} for p in phrases}
+    if not ids:
+        return FileCounts(totals, hits, lengths, counts)
+    fkey = (label, totals.key)
+    with _ROWS_LOCK:
+        todo = _todo_locked(fkey, phrases, ids)
+        known = None if todo else _CAND.get(fkey)
+        if known is not None:  # everything already kept: read out under the same hold
+            _pick_locked(known, phrases, ids, lengths, counts)
+    if known is not None:
+        return FileCounts(totals, hits, lengths, counts)
+    todo = todo or sorted(set(ids))
+    fresh = _read_candidates(con, phrases, todo, totals, {p.match: hits[p.index] for p in phrases})
+    after = file_totals(con)
+    if after is None or after.key != totals.key:
+        _forget(label, totals.key)
+        raise _Moved(str(label))
+    known = _remember(fkey, phrases, todo, fresh)
+    with _ROWS_LOCK:
+        _pick_locked(known, phrases, ids, lengths, counts)
+    return FileCounts(totals, hits, lengths, counts)
+
+
+def _todo_locked(fkey: tuple[Any, bytes], phrases: Sequence[Phrase], ids: Sequence[int]) -> list[int]:
+    """The rows of ``ids`` still to read: a row's length, or a phrase's count for a row it was not read for, missing."""
+    known = _CAND.get(fkey)
+    if known is None:
+        return sorted(set(ids))
+    _CAND.move_to_end(fkey)
+    todo = {i for i in ids if i not in known.lengths}
+    for p in phrases:
+        seen = known.covered.get(p.match, set())
+        todo.update(i for i in ids if i not in seen)
+    return sorted(todo)
+
+
+def _pick_locked(
+    known: _Known, phrases: Sequence[Phrase], ids: Sequence[int],
+    lengths: dict[int, int], counts: dict[int, dict[int, tuple[int, int]]],
+) -> None:
+    for i in ids:
+        if i not in known.lengths:
+            continue
+        lengths[i] = known.lengths[i]
+    for p in phrases:
+        got = known.counts.get(p.match, {})
+        counts[p.index] = {i: got[i] for i in ids if i in got}
+
+
+@dataclass
+class _Known:
+    """One file state's rows read so far: their lengths, and per phrase (by its MATCH) the rows its counts were read for
+    (``covered``) and the counts of those that hold it (a covered row with no count holds no instance)."""
+
+    lengths: dict[int, int]
+    counts: dict[str, dict[int, tuple[int, int]]]
+    covered: dict[str, set[int]]
+
+
+_CAND: OrderedDict[tuple[Any, bytes], _Known] = OrderedDict()
+#: Rows kept over every file state, all phrases counted (a length and a few counts each: well under 1 KB a row).
+_CAND_MAX = 200_000
+_cand_held = 0
+
+
+#: One candidate put in the in-memory index costs about as much as this many rows of a scored pass (measured, see
+#: :func:`_read_candidates`); the read with the smaller estimate is taken. Both are exact, so only the time depends on it.
+_SCRATCH_COST = 150
+
+
+def _stream_counts(
+    con: Any, totals: FileTotals, phrase: Phrase, n_hit: int, lengths: dict[int, int],
+) -> dict[int, tuple[int, int]]:
+    """One scored pass over the phrase's rows, keeping only the counts of the rows in ``lengths`` (nothing else held)."""
+    local_idf = idf(totals.rows, n_hit)
+    avgdl = totals.tokens / totals.rows
+    out: dict[int, tuple[int, int]] = {}
+    for rid, s_title, s_body in con.execute(
+        "SELECT rowid, bm25(article_fts, 1.0, 0.0), bm25(article_fts, 0.0, 1.0) FROM article_fts"
+        " WHERE article_fts MATCH :q",
+        {"q": phrase.match},
+    ):
+        d = lengths.get(rid)
+        if d is None:
+            continue
+        out[int(rid)] = (_count_from(float(s_title), local_idf, float(d), avgdl),
+                         _count_from(float(s_body), local_idf, float(d), avgdl))
+    return out
+
+
+def _read_candidates(
+    con: Any, phrases: Sequence[Phrase], rows: list[int], totals: FileTotals, n_hits: dict[str, int],
+) -> tuple[dict[int, int], dict[str, dict[int, tuple[int, int]]]]:
+    """The lengths of ``rows`` and every phrase's instance counts in them, by the cheaper of two exact reads (measured
+    at 1M articles, 2 CPUs: a scored pass costs about 1 us per row holding the phrase, an in-memory index of the
+    candidates' values about 0.15 ms per candidate): one scored pass per phrase keeping only these rows, or the
+    candidates' indexed values put in a small in-memory index whose instance table is read."""
+    from src.database.fts import _indexed
+
+    lengths: dict[int, int] = {}
+    counts: dict[str, dict[int, tuple[int, int]]] = {}
+    for at in range(0, len(rows), _CHUNK):
+        part = _ids_json(rows[at : at + _CHUNK])
+        for rid, sz in con.execute(
+            "SELECT id, sz FROM article_fts_docsize WHERE id IN (SELECT value FROM json_each(:ids))", {"ids": part}
+        ):
+            lengths[int(rid)] = sum(_varints(bytes(sz or b"")))
+    if sum(n_hits[p.match] for p in phrases) <= _SCRATCH_COST * len(rows):
+        for p in phrases:
+            counts[p.match] = _stream_counts(con, totals, p, n_hits[p.match], lengths)
+        return lengths, counts
+    sc = _Scratch(_tokenizer_of(con))
+    try:
+        for at in range(0, len(rows), _CHUNK):
+            part = _ids_json(rows[at : at + _CHUNK])
+            got = con.execute(
+                f"SELECT a.id, {_indexed('a', 'title')}, {_indexed('a', 'content')} FROM articles a"  # nosec B608 # module SQL
+                " WHERE a.id IN (SELECT value FROM json_each(:ids))", {"ids": part},
+            ).fetchall()
+            sc.con.executemany("INSERT INTO t(rowid, title, content) VALUES (?, ?, ?)", [tuple(r) for r in got])
+        for p in phrases:
+            col, first, text, prefix = _phrase_parts(p.match)
+            found = _instances(sc, col, first, sc.tokens(text), prefix)
+            counts[p.match] = {rid: (v[0], v[1]) for rid, v in found.items()}
+    finally:
+        sc.close()
+    return lengths, counts
+
+
+def _remember(
+    fkey: tuple[Any, bytes], phrases: Sequence[Phrase], rows: list[int],
+    fresh: tuple[dict[int, int], dict[str, dict[int, tuple[int, int]]]],
+) -> _Known:
+    with _ROWS_LOCK:
+        return _remember_locked(fkey, phrases, rows, fresh)
+
+
+def _remember_locked(
+    fkey: tuple[Any, bytes], phrases: Sequence[Phrase], rows: list[int],
+    fresh: tuple[dict[int, int], dict[str, dict[int, tuple[int, int]]]],
+) -> _Known:
+    global _cand_held
+    lengths, counts = fresh
+    read = set(rows)
+    known = _CAND.get(fkey)
+    if known is None:
+        known = _Known({}, {}, {})
+        _CAND[fkey] = known
+    before = len(known.lengths)
+    known.lengths.update(lengths)
+    _cand_held += len(known.lengths) - before
+    for p in phrases:
+        known.counts.setdefault(p.match, {}).update(counts.get(p.match, {}))
+        known.covered.setdefault(p.match, set()).update(read)
+    _CAND.move_to_end(fkey)
+    while _cand_held > _CAND_MAX and len(_CAND) > 1:
+        _old, gone = _CAND.popitem(last=False)
+        _cand_held -= len(gone.lengths)
+    return known
+
+
+_PHRASE_DOCS: OrderedDict[tuple[Any, bytes, str], int] = OrderedDict()
+_PHRASE_DOCS_MAX = 100_000
+
+
+def _phrase_docs(con: Any, label: Any, totals: FileTotals, phrase: Phrase) -> int:
+    """FTS5's ``nHit`` for the phrase alone: its rows counted inside the index (no score, no row kept), kept per file state.
+    Measured at 1M articles, 2 CPUs: 2 to 31 ms a phrase, where the scored scan took 50 to 700 ms and kept every row."""
+    k = (label, totals.key, phrase.match)
+    with _ROWS_LOCK:
+        got = _PHRASE_DOCS.get(k)
+        if got is not None:
+            return got
+    row = con.execute(
+        "SELECT count(*) FROM (SELECT rowid FROM article_fts WHERE article_fts MATCH :q)", {"q": phrase.match}
+    ).fetchone()
+    n = int(row[0]) if row else 0
+    with _ROWS_LOCK:
+        _keep_docs_locked(k, n)
+    return n
+
+
+def _keep_docs_locked(k: tuple[Any, bytes, str], n: int) -> None:
+    _PHRASE_DOCS[k] = n
+    while len(_PHRASE_DOCS) > _PHRASE_DOCS_MAX:
+        _PHRASE_DOCS.popitem(last=False)
