@@ -514,6 +514,9 @@ def machine(monkeypatch, tmp_path):
     """A machine whose only places are the ones the test makes: no ``/var/crash``, no store, no cores directory."""
     monkeypatch.setattr(G, "_PLACES", ())
     monkeypatch.setattr(G, "_read_pattern", lambda: "core")
+    # Row 1101: on Windows the lister also reads %LOCALAPPDATA%\CrashDumps, and a runner's own crash dumps (seen on
+    # CI: a SearchHost .dmp) were listed beside the test's. The test makes its places; the machine's are not read.
+    monkeypatch.delenv("LOCALAPPDATA", raising=False)
     cwd = tmp_path / "cwd"
     cwd.mkdir()
     monkeypatch.chdir(cwd)

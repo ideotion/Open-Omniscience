@@ -79,7 +79,17 @@ def test_t1_phone_topbar_collapse_block() -> None:
         "(160px act-host + 110px health + 46px llm + gaps = 434px) is the measured 375px "
         "overflow mechanism"
     )
-    acthost = block.split(".act-host", 1)[1].split("}", 1)[0].replace(" ", "")
+    # Row 1038 (invariant #3): from 1320 px down the whole chip is one 30 px constant and .act-host is visually
+    # hidden there, so the phone block no longer needs its own .act-host rule; the footprint stays a constant.
+    if ".act-host" in block:
+        acthost = block.split(".act-host", 1)[1].split("}", 1)[0].replace(" ", "")
+    else:
+        narrow = [b for b in _media_blocks(_strip_css_comments(_css()), "max-width:1320px") if ".act-host" in b]
+        assert len(narrow) == 1, "expected the one (max-width:1320px) block that collapses the activity chip"
+        assert re.search(r"\.activity\{[^}]*width:30px", narrow[0].replace(" ", "")), (
+            "the activity chip's narrow footprint must be a fixed pixel constant"
+        )
+        acthost = narrow[0].split(".act-host", 1)[1].split("}", 1)[0].replace(" ", "")
     assert re.search(r"width:\d+px", acthost), (
         ".act-host's phone footprint must stay a FIXED pixel constant (a smaller slot), "
         "never auto — invariant #3's no-reflow-as-labels-change property holds per "

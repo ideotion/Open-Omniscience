@@ -291,7 +291,7 @@ _RAW_CEILING: dict[str, int] = {
     "src/bulletin/stories.py": 3,
     "src/database/fts.py": 1,
     "src/database/maintenance.py": 16,
-    "src/database/migrate.py": 2,
+    "src/database/migrate.py": 3,  # row 1029 (R1034): the floor steps rewrite the mention geography of changed sources (a writer)
     "src/database/read_snapshot.py": 2,
     "src/database/session.py": 1,
     # R826 stage 3b (row 409): the segment schema names the per-article tables a segment file holds, keyword_mentions

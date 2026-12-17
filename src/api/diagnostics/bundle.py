@@ -124,6 +124,26 @@ from .system import (
 )
 
 
+def _library_split() -> bool:
+    """R1046 (row 1090): is the library stored in several parts? Never raises (a diagnostics bundle reports, it never fails)."""
+    try:
+        from src.analytics.split_gate import library_is_split
+
+        return library_is_split()
+    except Exception:  # noqa: BLE001 - unknown: said as split, so a count is never claimed whole on a guess
+        return True
+
+def _split_member() -> dict | None:
+    """The stand-in for a member whose export is refused while the library is split (R1046): ``None`` when it is not."""
+    if not _library_split():
+        return None
+    from src.analytics.split_gate import REFUSAL
+
+    # bundle_note: the manifest entry repeats it, so a reader of the manifest alone sees the member was not made.
+    return {"not_made": "library_split", "reason": REFUSAL, "covers": "nothing (refused, see reason)",
+            "bundle_note": "not made: " + REFUSAL}
+
+
 def _debug_bundle_member_budget_s() -> float:
     """Per-member wall-clock budget for the debug bundle (OO_DEBUG_BUNDLE_MEMBER_BUDGET_S,
     default 20s). A member exceeding it is recorded ``{skipped: budget}`` and abandoned, so
@@ -490,6 +510,9 @@ def debug_bundle(
                 for r in rows
             ],
             "method": "sources with no stored article (quarantined ones count as stored), grouped; at most 200 groups",
+            # R1046 (row 1090): this count reads the main part of the library only; with several parts a source whose
+            # articles all sit in another part is counted here, so the section says which parts it read.
+            "covers": "main part only (the library is stored in several parts)" if _library_split() else "whole library",
         }
 
     def _standing() -> dict:
@@ -1269,7 +1292,8 @@ def _all_diagnostics_members(db: Session) -> list[tuple[str, object]]:
         ("keyword-log-digest.json",
          # per_lang/page are the route's OWN declared defaults, not numbers chosen
          # here: passing anything else would silently change what this member exports.
-         lambda: keyword_log(
+         # R1046 (row 1090): while the library is split the log is refused; the member says so instead of an error.
+         lambda: _split_member() or keyword_log(
              db=db, digest=True, fmt="json", per_lang=_MAX_KEYWORDS_PER_LANG, page=1,
              max_mb=None,
          )),
@@ -2957,6 +2981,12 @@ def _all_diagnostics_manifest(
         # file, and the manifest says so by name, so a reader of this archive is told the member did
         # not exist yet rather than that it came back empty.
         "slots": {"not_in_build": _slots.not_in_build()},
+        # R1046 (row 1090): the article figures in this archive read the main part of the library; with several parts that
+        # is said here, once, at the head of the file, so no figure below is taken for the whole library.
+        "library_covers": (
+            "main part only: the library is stored in several parts and these figures do not count the others"
+            if _library_split() else "whole library"
+        ),
         # RUN HEADER (DIAGNOSE-THE-DIAGNOSTICS, 2026-07-20): the 0.3 gate row-3 tie-in --
         # a failed hour-long 5M-scale run must be diagnosable FROM THE ARCHIVE ITSELF, not
         # just from having watched it live. Corpus size + app/schema version + the hardware

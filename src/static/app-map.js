@@ -2987,7 +2987,7 @@
       const rowsFor = (areas, label) => areas.length
         ? "<tr><th>" + label + "</th><th>Top keywords</th></tr>" + areas.map(a =>
             `<tr><td><strong>${a.code ? ooCountryCell(a.code) : esc(a.name)}</strong>${a.country&&a.name?` <span class="muted">${ooCountryCell(a.country)}</span>`:""}</td><td>` +
-            a.top.map(t => `<span class="pill" style="cursor:pointer" translate="no" data-on-click='pickTerm(${esc(JSON.stringify(t.term))})'>${esc(t.term)} ${t.mentions}</span>`).join(" ") +
+            a.top.map(t => `<span class="pill" style="cursor:pointer" translate="no" data-on-click='pickTerm(${esc(JSON.stringify(t.term))})' tabindex="0" role="button" data-on-key="Enter Space" data-on-keydown='ooPrevent(event);pickTerm(${esc(JSON.stringify(t.term))})'>${esc(t.term)} ${t.mentions}</span>`).join(" ") +
             `</td></tr>`).join("")
         : `<tr><td class="muted">No data yet: no mention in this window comes from a source with a country or city. Rows appear on their own as such articles are indexed.</td></tr>`;
       $("map-countries").innerHTML = rowsFor(d.countries || [], "Country");

@@ -541,6 +541,9 @@ def source_samples(
     """ONE zip (<= 200 KB) holding one randomly chosen article per source for the next run of sources
     after ``after``; ``X-Source-Samples-Next`` carries the cursor for the next call (empty = done).
     Plain ``def`` -> threadpool. Read-only."""
+    from src.analytics.split_gate import refuse_when_split
+
+    refuse_when_split()  # R1046 (row 1090): covers every part of the library or is not made
     data, nxt, covered, total = build_sample_zip(
         db, after=after, seed=seed, cap=SAMPLE_ZIP_MAX_BYTES, include_newsletters=include_newsletter_text(),
     )
