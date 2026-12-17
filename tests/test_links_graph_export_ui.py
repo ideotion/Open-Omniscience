@@ -22,9 +22,11 @@ _LINKS = (_ROOT / "src" / "api" / "link_analysis.py").read_text(encoding="utf-8"
 
 def test_the_two_downloads_are_same_origin_files():
     body = function_body(_AN, "_anLinksHtml")
-    hrefs = re.findall(r'href="([^"]+)"', body)
-    assert hrefs == ["/api/links/export.graphml", "/api/links/export.json"], hrefs
-    assert body.count(" download=") == 2
+    # R1046 (row 1090): buttons that fetch the same-origin file (so a refusal can show its reason), each saved
+    # under its own file name.
+    urls = re.findall(r'data-graph-url="([^"]+)"', body)
+    assert urls == ["/api/links/export.graphml", "/api/links/export.json"], urls
+    assert re.findall(r'data-graph-name="([^"]+)"', body) == ["citation-graph.graphml", "citation-graph.json"]
     assert "target=" not in body and "http" not in body
 
 

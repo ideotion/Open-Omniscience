@@ -4048,6 +4048,8 @@
         msg = d.map((item) => (item && typeof item === "object" && item.msg) ? item.msg : JSON.stringify(item)).join("; ");
       } else if (d && typeof d === "object") {
         msg = d.error || d.detail || d.msg || JSON.stringify(d);
+        // R1046 (row 1090): a refusal the server marks as a translation key is shown in the reader's language.
+        if (d.i18n && typeof msg === "string" && window.OOI18N && OOI18N.t) msg = OOI18N.t(msg);
       } else {
         msg = d;
       }

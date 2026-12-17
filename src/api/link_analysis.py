@@ -705,6 +705,9 @@ def export_graph_json(
     db: Session = Depends(get_db),
 ) -> dict:
     """The citation graph as JSON, wrapped in the versioned export envelope."""
+    from src.analytics.split_gate import refuse_when_split
+
+    refuse_when_split()  # R1046 (row 1090): covers every part of the library or is not made
     from src.utils.export_envelope import envelope
 
     g = _citation_graph(db, min_citations=min_citations)
@@ -722,6 +725,9 @@ def export_graph_graphml(
     db: Session = Depends(get_db),
 ):
     """The citation graph as GraphML (stdlib XML; opens in Gephi/yEd/NetworkX)."""
+    from src.analytics.split_gate import refuse_when_split
+
+    refuse_when_split()  # R1046 (row 1090): covers every part of the library or is not made
     import xml.etree.ElementTree as ET
 
     from fastapi.responses import Response
