@@ -728,9 +728,11 @@ def _run_startup_upkeep() -> None:
             threading.Thread(
                 target=boot_sequence.run, args=(_warm_insights_cache,), name="oo-boot-sequence", daemon=True
             ).start()
-        from src.database import verify
+            from src.database import verify
 
-        verify.hand_over()  # the check (the sequence's first step) is that thread's now
+            # The check (the sequence's first step) is that thread's now. Only when it started: a sequence the shutdown kept
+            # from starting hands nothing over, so ``withdraw_unless_handed_over`` still disarms the armed check.
+            verify.hand_over()
 
     # Content-first (maintainer 2026-06-13): the app BOOTS IN AIRPLANE MODE
     # (offline) every time — nothing scrapes until the operator crosses online
@@ -825,6 +827,8 @@ async def lifespan(app: FastAPI):
         raise RuntimeError(SERVER_EVENT_LOOP_REFUSAL)
     global _serving_loop_checked
     _serving_loop_checked = True
+    # Row 1076: a stop an earlier lifespan of this process set (its shutdown) never reaches this start's upkeep.
+    _boot_open_stop.clear()
     # The airplane guard is armed HERE, before any request (R644): ``_ServingGate`` answers 503 until it is, and the unlock flow of a
     # locked store is served before ``run_deferred_startup`` (which arms it again, idempotently) ever runs. Transparent while online.
     # Whatever OO_NO_SCHEDULER says (R646): only OO_AIRPLANE_SOCKET_GUARD=0 leaves it out.

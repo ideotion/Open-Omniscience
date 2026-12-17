@@ -109,3 +109,33 @@ def test_a_paused_state_file_is_offered_for_resume(tmp_path):
     path.write_text(_json.dumps({"state": "paused", "cursor": 1500, "total": 9000, "done": 1500, "scope": "full"}), "utf-8")
     m = ReindexJobManager(state_path=path)
     assert m.status()["state"] == "paused" and m._cursor == 1500
+
+
+def test_a_page_the_shutdown_cut_does_not_move_the_cursor(tmp_path, monkeypatch):
+    """Final read of #2695: when the shutdown closes the database to the run mid-page, that page's writes were refused (counted
+    as failed per article), so its last id is not a committed cursor. The run ends paused at the previous page's cursor."""
+    from src.analytics import store as _store
+    from src.analytics.extract import BaselineExtractor
+    from src.analytics.reindex_job import ReindexJobManager
+    from src.database import after_shutdown
+    from tests.test_reindex_job import _join, _seed
+    from tests.test_reindex_job import env as _env_fixture
+
+    Session, tmp = _env_fixture.__wrapped__(tmp_path)
+    _seed(Session, 5)
+    real = _store.reindex_all_batch
+    cut = {"on": False}
+
+    def page_then_shutdown(*a, **kw):
+        r = real(*a, **kw)
+        cut["on"] = True  # the shutdown closed the database to this run while the page ran
+        return r
+
+    monkeypatch.setattr(_store, "reindex_all_batch", page_then_shutdown)
+    monkeypatch.setattr(after_shutdown, "refused_kind", lambda: "reindex" if cut["on"] else None)
+    mgr = ReindexJobManager(state_path=tmp / "reindex_state.json")
+    mgr.start(_session_factory=Session, _extractor=BaselineExtractor())
+    _join(mgr)
+    s = mgr.status()
+    assert s["state"] == "paused", s
+    assert mgr._cursor == 0, mgr._cursor
