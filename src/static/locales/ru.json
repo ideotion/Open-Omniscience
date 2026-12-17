@@ -3141,6 +3141,7 @@
   "Lexical divergence": "Лексическое расхождение",
   "Lexical strip, not a render — templates and infoboxes are peeled away; references, comments, tables and file links are removed; link labels are kept. Anything a template would have produced is absent rather than rendered.": "Лексическая очистка, а не отображение — шаблоны и карточки удаляются; сноски, комментарии, таблицы и ссылки на файлы убираются; подписи ссылок сохраняются. То, что создал бы шаблон, отсутствует, а не отображается.",
   "Library": "Библиотека",
+  "Library part {n}": "Часть библиотеки {n}",
   "Licence": "Лицензия",
   "Licence not recorded": "Лицензия не зафиксирована",
   "Licence.": "Лицензия.",

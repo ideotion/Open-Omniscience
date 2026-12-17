@@ -3141,6 +3141,7 @@
   "Lexical divergence": "Lexical divergence",
   "Lexical strip, not a render — templates and infoboxes are peeled away; references, comments, tables and file links are removed; link labels are kept. Anything a template would have produced is absent rather than rendered.": "Lexical strip, not a render — templates and infoboxes are peeled away; references, comments, tables and file links are removed; link labels are kept. Anything a template would have produced is absent rather than rendered.",
   "Library": "Library",
+  "Library part {n}": "Library part {n}",
   "Licence": "Licence",
   "Licence not recorded": "Licence not recorded",
   "Licence.": "Licence.",

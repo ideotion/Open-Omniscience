@@ -1671,6 +1671,10 @@ def start_background_open(shared_con_factory: Any = None) -> SegmentSet | None:
     except Exception as exc:  # noqa: BLE001 - a leftover that cannot be removed now is tried again at the next unlock
         log_failure(_LOG, "the corpus recovery folder could not be swept", exc, level=logging.DEBUG)
     try:
+        recover_interrupted_encrypt()  # R872 step 2: a part an encrypt left with no file at its name gets its plaintext back
+    except Exception as exc:  # noqa: BLE001 - tried again at the next unlock; the part reads "missing" meanwhile
+        log_failure(_LOG, "an interrupted encrypt of a library part could not be rolled back", exc, level=logging.DEBUG)
+    try:
         sweep_rewrite_leftovers()  # R871: a rewrite a crash interrupted, removed while the segment's own file is in place
     except Exception as exc:  # noqa: BLE001 - tried again at the next unlock
         log_failure(_LOG, "an interrupted segment rewrite could not be removed", exc, level=logging.DEBUG)
@@ -2437,6 +2441,73 @@ def _erase_copy(name: str, dfd: int | None, folder: Path, ident: tuple[int, int]
     return "overwritten"
 
 
+def erase_retired(retired: str, pin: tuple[int, int]) -> str:
+    """R872 (4), inside :func:`exclusive_files`: the encrypt's own overwrite of the plaintext it retired, after the keyed
+    reopen of the new file. Only while the name still leads to the pinned file. Returns :func:`_erase_copy`'s outcome
+    (``"untouched"`` when the name no longer leads to that file); a copy no longer named in the folder drops its entry."""
+    _require_exclusive()
+    if RETIRED_RE.match(retired) is None:
+        return "untouched"
+    folder = corpus_folder()
+    dfd = _folder_fd(folder)
+    try:
+        ident = _plain_at(retired, dfd, folder)
+        done = _erase_copy(retired, dfd, folder, ident) if ident is not None and ident == tuple(pin) else "untouched"
+    finally:
+        if dfd is not None:
+            os.close(dfd)
+    if done != "untouched":
+        main = _main_path()
+        if main is not None:
+            from src.database.at_rest_state import drop_retired
+
+            drop_retired(main, retired)
+    return done
+
+
+def recover_interrupted_encrypt() -> int:
+    """R872 step 2's recovery, at start before any part opens: a crash between an encrypt's two renames left no file at a
+    part's name and its plaintext under a ``.old-`` name. Only where the at-rest record pins that part, and only the ``.old-``
+    file whose identity is the pin, is renamed back to the part's name (the verified ciphertext copy beside it is then the
+    leftover sweep's). Never while :func:`exclusive_files` is held. Makes nothing; returns how many parts were put back."""
+    from src.database.at_rest_state import plaintext_pins
+
+    main = _main_path()
+    if main is None or _FILES_LOCK.locked():
+        return 0
+    pins = plaintext_pins(main)
+    if not pins:
+        return 0
+    folder = corpus_folder()
+    try:
+        names = sorted(os.listdir(folder))
+        dfd = _folder_fd(folder)
+    except OSError:
+        return 0
+    try:
+        return _recover_locked(pins, names, dfd, folder)
+    finally:
+        if dfd is not None:
+            os.close(dfd)
+
+
+def _recover_locked(pins: dict[str, tuple[int, int]], names: list[str], dfd: int | None, folder: Path) -> int:
+    back = 0
+    for n in names:
+        m = RETIRED_RE.match(n)
+        part = m.group(1) if m is not None else None
+        if part is None or part not in pins or os.path.lexists(folder / part):
+            continue
+        if _plain_at(n, dfd, folder) != tuple(pins[part]):
+            continue  # not the pinned plaintext: left, listed
+        _rename(n, part, dfd, folder)
+        _sync_folder(dfd, folder)
+        _LOG.warning("an interrupted encrypt was rolled back for part %s; it is plaintext and pending",
+                     part.split(".")[0].split("-")[1])
+        back += 1
+    return back
+
+
 def sweep_retired_copies(seg_set: SegmentSet | None) -> int:
     """R1042 (row 1088): at start, once the segments are open, a retired copy is overwritten and removed ONLY when the swap
     record names it (the at-rest record's entry, bound to that very file by device, inode and a MAC of its first bytes) AND
@@ -2461,6 +2532,13 @@ def _attached_from(seg_set: SegmentSet) -> dict[str, tuple[int, int]]:
         if got is not None and s.file_name:
             out[s.file_name] = got
     return out
+
+
+def _drop_pin_of(main: Path, part: str, ident: tuple[int, int]) -> None:
+    from src.database.at_rest_state import drop_pins, plaintext_pins
+
+    if plaintext_pins(main).get(part) == tuple(ident):
+        drop_pins(main, part)
 
 
 def _sweep_retired_locked(seg_set: SegmentSet) -> int:
@@ -2501,6 +2579,7 @@ def _sweep_retired_locked(seg_set: SegmentSet) -> int:
                 _LOG.warning("a retired segment copy could not be overwritten in full; it stays, listed")
                 continue
             gone.append(name)
+            _drop_pin_of(main, m.group(1), ident)  # R872: an encrypt that stopped before its own overwrite leaves no pin
             if done == "overwritten":
                 _LOG.warning("a retired segment copy was overwritten in full but a name of it is still there; listed")
                 continue

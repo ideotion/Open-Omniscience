@@ -3141,6 +3141,7 @@
   "Lexical divergence": "词汇差异度",
   "Lexical strip, not a render — templates and infoboxes are peeled away; references, comments, tables and file links are removed; link labels are kept. Anything a template would have produced is absent rather than rendered.": "词法清理，并非渲染——模板和信息框被剥离；参考文献、注释、表格和文件链接被移除；链接文字保留。模板本会生成的内容是缺失的，而非被渲染。",
   "Library": "文库",
+  "Library part {n}": "资料库第 {n} 部分",
   "Licence": "许可证",
   "Licence not recorded": "许可证未记录",
   "Licence.": "许可证。",

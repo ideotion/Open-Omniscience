@@ -3141,6 +3141,7 @@
   "Lexical divergence": "Divergensi leksikal",
   "Lexical strip, not a render — templates and infoboxes are peeled away; references, comments, tables and file links are removed; link labels are kept. Anything a template would have produced is absent rather than rendered.": "Pembersihan leksikal, bukan render — templat dan infobox dikupas; referensi, komentar, tabel, dan tautan berkas dihapus; label tautan dipertahankan. Apa pun yang akan dihasilkan templat tidak ada, bukan dirender.",
   "Library": "Pustaka",
+  "Library part {n}": "Bagian pustaka {n}",
   "Licence": "Lisensi",
   "Licence not recorded": "Lisensi tidak tercatat",
   "Licence.": "Lisensi.",

@@ -3141,6 +3141,7 @@
   "Lexical divergence": "শব্দগত বিচ্যুতি",
   "Lexical strip, not a render — templates and infoboxes are peeled away; references, comments, tables and file links are removed; link labels are kept. Anything a template would have produced is absent rather than rendered.": "আভিধানিক ছাঁটাই, রেন্ডার নয় — টেমপ্লেট ও ইনফোবক্স সরানো হয়; তথ্যসূত্র, মন্তব্য, সারণি ও ফাইল লিঙ্ক বাদ যায়; লিঙ্কের লেবেল রাখা হয়। একটি টেমপ্লেট যা তৈরি করত তা রেন্ডার নয়, অনুপস্থিত।",
   "Library": "লাইব্রেরি",
+  "Library part {n}": "লাইব্রেরির অংশ {n}",
   "Licence": "লাইসেন্স",
   "Licence not recorded": "লাইসেন্স লিপিবদ্ধ নেই",
   "Licence.": "লাইসেন্স।",

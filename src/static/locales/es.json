@@ -3141,6 +3141,7 @@
   "Lexical divergence": "Divergencia léxica",
   "Lexical strip, not a render — templates and infoboxes are peeled away; references, comments, tables and file links are removed; link labels are kept. Anything a template would have produced is absent rather than rendered.": "Limpieza léxica, no un renderizado: se retiran plantillas e infoboxes; se eliminan referencias, comentarios, tablas y enlaces de archivos; se conservan las etiquetas de enlace. Lo que una plantilla habría producido está ausente, no renderizado.",
   "Library": "Biblioteca",
+  "Library part {n}": "Parte {n} de la biblioteca",
   "Licence": "Licencia",
   "Licence not recorded": "Licencia no registrada",
   "Licence.": "Licencia.",

@@ -116,6 +116,8 @@ _MAY_IMPORT_THE_WRITER = frozenset({
     "segment_write.py",
     # Stage 4b (Plan, 2026-11-28): a source delete reaches every segment, or is refused with nothing changed.
     "segment_delete.py",
+    # R872 (row 1081): the encrypt reads whether an import is loading a part (it refuses then); it writes through segment_open.
+    "encrypt_segments.py",
 })
 
 

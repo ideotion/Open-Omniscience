@@ -3141,6 +3141,7 @@
   "Lexical divergence": "शाब्दिक विचलन",
   "Lexical strip, not a render — templates and infoboxes are peeled away; references, comments, tables and file links are removed; link labels are kept. Anything a template would have produced is absent rather than rendered.": "शाब्दिक छँटाई, रेंडर नहीं — टेम्पलेट और इन्फ़ोबॉक्स हटा दिए जाते हैं; संदर्भ, टिप्पणियाँ, तालिकाएँ और फ़ाइल लिंक निकाल दिए जाते हैं; लिंक के लेबल रखे जाते हैं। टेम्पलेट ने जो बनाया होता वह रेंडर नहीं, अनुपस्थित है।",
   "Library": "पुस्तकालय",
+  "Library part {n}": "लाइब्रेरी का भाग {n}",
   "Licence": "लाइसेंस",
   "Licence not recorded": "लाइसेंस दर्ज नहीं है",
   "Licence.": "लाइसेंस।",

@@ -236,6 +236,9 @@ def _serialisable(doc: dict[str, Any]) -> dict[str, Any]:
     retired = _retired_entries(doc)
     if retired:
         out[RETIRED_FIELD] = retired
+    pins = _pin_entries(doc)
+    if pins:
+        out[PIN_FIELD] = pins
     return out
 
 
@@ -584,6 +587,90 @@ def retired_entry_names(main: Path) -> frozenset[str]:
         return frozenset()
 
 
+# --- R872 (row 536, stage 8; gate row 1081): the plaintext pins of an encrypt across the library's parts -------------------
+
+#: R872 step 0: before an encrypt touches any file, each plaintext segment's (device, inode) is written here. Once the shared
+#: file is ciphertext, a plaintext segment beside it is read only when its identity is its pin (``segment_open.open_segment``'s
+#: ``plaintext_pin``), so a plaintext file put there later, with another inode, stays refused. No byte of the file and no salt
+#: is stored (R828); the record is never in a backup. A pin goes once its segment is encrypted, proven and its plaintext
+#: overwritten, or when no file with that identity is left.
+PIN_FIELD = "plaintext_pins"
+_PIN_NAME_RE = re.compile(r"\Aseg-[1-9][0-9]{0,3}\.db\Z")
+_PIN_MAX = 10_000
+
+
+def _pin_entries(doc: Any) -> dict[str, dict[str, int]]:
+    raw = doc.get(PIN_FIELD) if isinstance(doc, dict) else None
+    if not isinstance(raw, dict):
+        return {}
+    out: dict[str, dict[str, int]] = {}
+    for name, e in raw.items():
+        if not isinstance(name, str) or _PIN_NAME_RE.match(name) is None or not isinstance(e, dict):
+            continue
+        dev, ino = e.get("dev"), e.get("ino")
+        if type(dev) is int and type(ino) is int:
+            out[name] = {"dev": dev, "ino": ino}
+    return dict(sorted(out.items())[:_PIN_MAX])
+
+
+def note_pins(main: Path, pins: dict[str, tuple[int, int]]) -> bool:
+    """R872 step 0: write the pins ``{"seg-<n>.db": (device, inode)}`` (an entry already there for a name is replaced). False,
+    with nothing written, when the record cannot be written: the encrypt is then refused before any file is touched."""
+    from src.safety.file_lock import atomic_replace, file_lock
+
+    want = {n: (int(i[0]), int(i[1])) for n, i in pins.items() if _PIN_NAME_RE.match(n)}
+    if len(want) != len(pins):
+        return False
+    path = _record_path(main)
+    try:
+        if not path.parent.is_dir():
+            return False
+        with file_lock(path):
+            doc = _read_record_at(path)
+            entries = _pin_entries(doc)
+            entries.update({n: {"dev": i[0], "ino": i[1]} for n, i in want.items()})
+            doc[PIN_FIELD] = entries
+            text = json.dumps(_serialisable(doc), indent=1, sort_keys=True)
+            if len(text.encode("utf-8")) > RECORD_MAX_BYTES:
+                return False
+            atomic_replace(path, text)
+        return True
+    except Exception as exc:  # noqa: BLE001 - no pin, no encrypt
+        log_failure(_LOG, "the at-rest record could not hold the plaintext pins", exc, level=logging.DEBUG)
+        return False
+
+
+def plaintext_pins(main: Path) -> dict[str, tuple[int, int]]:
+    """The pins the record holds, ``{"seg-<n>.db": (device, inode)}``. Never raises."""
+    try:
+        return {n: (e["dev"], e["ino"]) for n, e in _pin_entries(_read_record_at(_record_path(main))).items()}
+    except Exception:  # noqa: BLE001
+        return {}
+
+
+def drop_pins(main: Path, names: Any) -> None:
+    """Remove the pins of ``names``. Never creates the record; never raises."""
+    from src.safety.file_lock import atomic_replace, file_lock
+
+    want = {names} if isinstance(names, str) else set(names)
+    path = _record_path(main)
+    if _record_bytes(path) is None or not want:
+        return
+    try:
+        with file_lock(path):
+            doc = _read_record_at(path)
+            entries = _pin_entries(doc)
+            if not want & entries.keys():
+                return
+            kept = dict(entries)
+            for k in want:  # no filtered comprehension under the lock (R162)
+                kept.pop(k, None)
+            doc[PIN_FIELD] = kept
+            atomic_replace(path, json.dumps(_serialisable(doc), indent=1, sort_keys=True))
+    except Exception as exc:  # noqa: BLE001 - a stale pin names an identity no new file can have while it is still in use
+        log_failure(_LOG, "the at-rest record could not drop plaintext pins", exc)
+
+
 # --- R862: the per-run token -------------------------------------------------------------------------------------------------
 
 #: R862 (1): the run token the record holds beside the one the corpus file holds (``segment_delete.RUN_TOKEN_KEY``). Both are
@@ -761,6 +848,9 @@ def _read_record_at(path: Path) -> dict[str, Any]:
     retired = _retired_entries(doc)
     if retired:
         out[RETIRED_FIELD] = retired
+    pins = _pin_entries(doc)
+    if pins:
+        out[PIN_FIELD] = pins
     return out
 
 
@@ -1294,6 +1384,10 @@ def status(main: Path | None = None) -> dict[str, Any]:
         r["recorded_at"] = (record["stores"].get(r["store"]) or {}).get("encrypted_at")
     corpus_encrypted = bool(out_rows) and out_rows[0]["state"] == "encrypted"
     pending = _pending_of(out_rows) if corpus_encrypted else []
+    if corpus_encrypted and rows:
+        from src.database.encrypt_segments import plaintext_parts
+
+        pending += plaintext_parts(rows[0][1])  # R872: a part still plaintext beside the encrypted shared file
     busy = [r["store"] for r in out_rows if r["state"] == "busy"]
     not_this_key = [r["store"] for r in out_rows if r["state"] == "not_this_key"]
     unchecked = [r["store"] for r in out_rows if r.get("key_checked") is False]
@@ -1399,6 +1493,9 @@ def finish_pending(key: str, main: Path | None = None, *, encrypt: Callable[...,
         return {"finished": [], "still_pending": []}
     run = encrypt or encrypt_tool.encrypt_store
     paths = dict(stores(main))
+    main_path = paths.get("corpus")
+    parts_pending = [n for n in st["pending"] if n.startswith("corpus:seg-")]  # R872: the library's parts, finished apart
+    store_pending = [n for n in st["pending"] if n in paths]
     finished: list[str] = []
     failed: list[str] = []
     with exclusive_window(resume_retries=0):
@@ -1408,7 +1505,13 @@ def finish_pending(key: str, main: Path | None = None, *, encrypt: Callable[...,
             return {"finished": [], "still_pending": list(st["pending"])}
         with write_lock():
             encrypt_tool.dispose_lane_engines()
-            for name in st["pending"]:
+            if parts_pending and main_path is not None:
+                from src.database import encrypt_segments
+
+                parts_done, parts_left = encrypt_segments.finish(key, main_path)  # R872: the parts, with the encrypt's pins
+                finished += parts_done
+                failed += parts_left
+            for name in store_pending:
                 if paths[name].is_file() and encrypt_tool.room_refusal(name, paths[name]) is not None:
                     # A store is copied three times beside itself (the snapshot, the private copy the export reads since row 1020, then
                     # the encrypted copy) under the write gate: without the room for all three (its file and its write-ahead log, row 323) it would hold every save for hours and end on a full
