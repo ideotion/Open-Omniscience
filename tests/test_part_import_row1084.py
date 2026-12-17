@@ -296,3 +296,22 @@ def test_a_keyed_staged_copy_on_a_plaintext_install_reaches_the_part(data, backu
         assert sink["ids"] and report["loaded"] == len(sink["ids"]) and "error" not in report, report
     finally:
         staged_key.forget(staged)
+
+
+@posix_only
+def test_a_duplicate_keyword_row_makes_the_part_refused_never_a_claim_of_success(data, backup, monkeypatch):
+    """Row 1084 (Plan): the keyword rows' unique index is built at the seal; a duplicate there abandons the part and the
+    report counts every article of it as not imported, with the reason."""
+    real = part_import._Reader._mentions
+
+    def doubled(self, new_of, now):
+        rows = real(self, new_of, now)
+        return rows + rows[:1]
+
+    monkeypatch.setattr(part_import._Reader, "_mentions", doubled)
+    main = data / "open_omniscience.db"
+    _target(main)
+    _counts, sink, report = _into_part(backup, main)
+    assert report["loaded"] == 0 and report["parts"] == []
+    assert report["not_imported"] == len(sink["ids"]) and report["error"] and report["not_imported_reason"]
+    assert not [p for p in _part_files(data) if p.exists()]
