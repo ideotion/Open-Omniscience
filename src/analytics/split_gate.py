@@ -17,6 +17,7 @@ so every gated surface behaves exactly as before.
 from __future__ import annotations
 
 import logging
+from typing import Any
 
 from fastapi import HTTPException
 
@@ -70,3 +71,55 @@ def refuse_when_split(*, backup: bool = False) -> None:
     if library_is_split():
         raise HTTPException(status_code=409, detail={"error": REFUSAL_BACKUP if backup else REFUSAL, "i18n": True,
                                                      "reason": "library_split"})
+
+
+#: Row 1082 (R1040): the note a page with figures built from the main part alone shows while the library is split. A
+#: translation key; ``{n}`` is the number of articles in the other parts, or the second form when it could not be counted.
+PARTS_NOTE = "Some figures here count only the main part of your library: {n} articles in its other parts are not included yet."
+PARTS_NOTE_UNCOUNTED = "Some figures here count only the main part of your library: articles in its other parts are not included yet."
+
+_COUNT_CACHE: dict[str, tuple[float, int | None]] = {}
+_COUNT_TTL_S = 60.0
+
+
+def articles_in_parts() -> tuple[bool, int | None]:
+    """(split, articles in the parts other than the main file). ``None`` for the count when one part could not be read (not
+    open, unavailable): the note then says so without a number, never a smaller one. One ``count(*)`` per open part, kept
+    for a minute (a part's count changes only when an import writes one)."""
+    import time
+
+    if not library_is_split():
+        return False, 0
+    now = time.monotonic()
+    hit = _COUNT_CACHE.get("n")
+    if hit is not None and now - hit[0] < _COUNT_TTL_S:
+        return True, hit[1]
+    n = _count_parts()
+    _COUNT_CACHE["n"] = (now, n)
+    return True, n
+
+
+def _count_parts() -> int | None:
+    from src.database import segment_search
+
+    s = segment_search.active()
+    if s is None:
+        return None
+    total = 0
+    for seg in s.segments:
+        got = _count_one(s, seg.seg_no)
+        if got is None:
+            return None
+        total += got
+    return total
+
+
+def _count_one(seg_set: Any, seg_no: int) -> int | None:
+    try:
+        with seg_set.borrow(seg_no) as con:
+            if con is None:
+                return None
+            return int(con.execute("SELECT count(*) FROM articles").fetchone()[0])
+    except Exception as exc:  # noqa: BLE001 - unread: no number, never a smaller one
+        _LOG.debug("a library part could not be counted (%s)", type(exc).__name__)
+        return None

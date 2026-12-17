@@ -158,6 +158,37 @@
       el.textContent = (status ? F("{n} articles", {n: num(all)}) + " · " : "") + parts.join(" · ");
       el.title = hovers.join(" ");
     }
+    // Row 1082 (R1040): the pages whose figures are built (at least in part) from the main part of the library alone. While
+    // the library is stored in several parts each shows one plain note at its top, with how many articles are left out.
+    // Explore and the Library read every part (row 409 stage 4f) and show no note.
+    const _PARTS_NOTE_TABS = new Set(["home", "feed", "insights", "observatory", "timemap", "agenda", "claim", "integrity"]);
+    let _partsInfo = null, _partsAt = 0;
+    async function _partsNote(name) {
+      const page = document.getElementById("tab-" + name);
+      if (!page || !_PARTS_NOTE_TABS.has(name)) return;
+      if (Date.now() - _partsAt > 60000) {
+        _partsAt = Date.now();
+        try { _partsInfo = await api("/api/database/parts-note", {polled: true}); } catch (_e) { _partsInfo = null; }
+      }
+      let el = page.querySelector(":scope > .parts-note");
+      if (!_partsInfo || !_partsInfo.split) { if (el) el.hidden = true; return; }
+      const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((x) => x);
+      const tf = (window.OOI18N && OOI18N.tf) ? OOI18N.tf
+        : ((x, v) => x.replace(/\{(\w+)\}/g, (m, k) => (v && v[k] != null) ? String(v[k]) : m));
+      if (!el) {
+        el = document.createElement("p");
+        el.className = "parts-note card-caveat";
+        el.setAttribute("role", "note");
+        page.prepend(el);
+      }
+      const n = _partsInfo.articles_in_parts;
+      el.textContent = (n === null || n === undefined)
+        ? t("Some figures here count only the main part of your library: articles in its other parts are not included yet.")
+        : tf("Some figures here count only the main part of your library: {n} articles in its other parts are not included yet.",
+             { n: Number(n).toLocaleString() });
+      el.hidden = false;
+    }
+
     function showTab(name, push = true) {
       if (name === "database") name = "library";  // legacy #database deep-links
       // Search and the analysis are one page, Explore (R47): every older entry point --
@@ -193,6 +224,7 @@
       document.querySelectorAll(".tab-page").forEach(p =>
         p.classList.toggle("active", p.id === "tab-" + name));
       _relocateSubtabs(name);   // move this tab's facet subtabs into the top strip (under the status bar)
+      _partsNote(name);         // row 1082: a page whose figures read the main part alone says so when the library is split
       // S3.1 (c): a tab's own loader and its live poller overlap for home,
       // insights and library -- `insights` is literally the SAME function in
       // both maps -- so the first open of those tabs issued every request twice

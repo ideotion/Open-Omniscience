@@ -744,6 +744,16 @@ def rebuild_remove_kept(body: RemoveKeptBody) -> dict:
         raise HTTPException(status_code=409, detail=f"the file could not be removed ({type(exc).__name__})") from None
 
 
+@router.get("/parts-note")
+def parts_note() -> dict:
+    """Row 1082 (R1040): whether the library is stored in several parts, and how many articles its other parts hold (None:
+    not counted), for the note on pages whose figures read the main part alone."""
+    from src.analytics.split_gate import articles_in_parts
+
+    split, n = articles_in_parts()
+    return {"split": split, "articles_in_parts": n}
+
+
 # --- R1042 (row 1088): earlier copies of library parts ----------------------------------------------------------------------
 
 
