@@ -147,11 +147,10 @@ def test_the_export_says_what_the_list_says(client):
 
 
 def test_a_query_with_no_ranked_part_never_reaches_the_cap(client):
-    """``NOT exact`` searches nothing (a negative alone), and field filters alone are a browse: neither takes the
-    capped candidate list, so neither is called a lower bound."""
-    for q in ("NOT exact", "author:nobody NOT exact"):
-        d = _get(client, query=q)
-        assert d["total_exact"] is True and "candidate_cap" not in d, q
+    """Field filters alone are a browse: it never takes the capped candidate list, so it is never called a lower bound.
+    (``NOT exact``, a negative alone, is refused since row 1030: see the tests at the end of this file.)"""
+    d = _get(client, query="author:nobody NOT exact")
+    assert d["total_exact"] is True and "candidate_cap" not in d
 
 def test_the_analysis_list_and_the_synthesis_pool_say_at_least_past_the_cap():
     """The two other places the list's total is drawn read ``total_exact`` too (the independent read's finding)."""
@@ -163,3 +162,41 @@ def test_the_analysis_list_and_the_synthesis_pool_say_at_least_past_the_cap():
     assert "totalExact: data.total_exact !== false" in js
     matched = js[js.index('t("Matched")'):][:300]
     assert "totalExact === false" in matched and "At least {n} articles" in matched
+
+
+# --- Row 1030 (audit D4-1): a query of exclusions alone is refused, never answered with every article ---------------
+
+@pytest.mark.parametrize("q", ["NOT broad", "NOT broad NOT exact", "NOT (broad OR exact)"])
+def test_a_query_of_exclusions_alone_is_refused_in_the_list_and_the_export(client, q):
+    from src.database.fts import EXCLUSIONS_ONLY_CODE, EXCLUSIONS_ONLY_NOTICE
+
+    r = client.get("/api/articles", params={"query": q})
+    assert r.status_code == 400, r.text
+    assert r.json()["detail"] == {"error": EXCLUSIONS_ONLY_NOTICE, "code": EXCLUSIONS_ONLY_CODE}
+    for fmt in ("csv", "json"):
+        e = client.get("/api/articles/export", params={"query": q, "format": fmt})
+        assert e.status_code == 400, e.text  # no file of the whole corpus with the query in its header
+        assert e.json()["detail"]["code"] == EXCLUSIONS_ONLY_CODE
+    # the omnibar's own words for the same text
+    assert EXCLUSIONS_ONLY_NOTICE.startswith("Query not searchable as typed")
+
+
+def test_exclusions_beside_a_word_or_a_field_still_run(client):
+    d = _get(client, query="story NOT exact")
+    assert d["total"] > 0 and not any(a["title"].startswith("exact") for a in d["results"])
+    f = _get(client, query="source:wire.test NOT broad")
+    assert f["total"] == CAP and all(a["title"].startswith("exact") for a in f["results"])
+
+
+def test_the_refusal_is_said_in_the_readers_language():
+    from pathlib import Path
+
+    from src.database.fts import EXCLUSIONS_ONLY_CODE, EXCLUSIONS_ONLY_NOTICE
+
+    js = Path("src/static/app-analysis.js").read_text(encoding="utf-8")
+    assert f'e.detail.code === "{EXCLUSIONS_ONLY_CODE}"' in js
+    assert f't("{EXCLUSIONS_ONLY_NOTICE}")' in js
+    import json
+
+    for loc in Path("src/static/locales").glob("*.json"):
+        assert EXCLUSIONS_ONLY_NOTICE in json.loads(loc.read_text(encoding="utf-8")), loc.name

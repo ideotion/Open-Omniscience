@@ -165,10 +165,16 @@ def test_the_article_list_the_browse_and_an_explicit_id_set_never_show_the_stand
 def test_a_query_of_negative_terms_or_field_filters_only_never_returns_the_stand_in(client, query, include):
     flag = {"include_quarantined": "true"} if include else {}
     got = client.get("/api/articles", params={"query": query, "limit": 100, **flag})
+    if query == "NOT zzzqq":
+        # Row 1030: a query of negative terms alone is refused (it names nothing to look for), so it lists no row at all;
+        # the unfiltered browse it used to fall through to is the positive control instead.
+        assert got.status_code == 400 and got.json()["detail"]["code"] == "exclusions_only", got.text
+        got = client.get("/api/articles", params={"limit": 100, **flag})
+        assert got.status_code == 200, got.text
+        assert STAND_IN_ARTICLE not in _ids(got.json()) and len(_ids(got.json())) == 100
+        return
     assert got.status_code == 200, got.text
     assert STAND_IN_ARTICLE not in _ids(got.json())
-    if query == "NOT zzzqq":  # the positive control: a query with nothing but a negative term lists real rows
-        assert len(_ids(got.json())) == 100
 
 
 @pytest.mark.parametrize("include", [False, True], ids=["default", "includes-quarantined"])
@@ -179,7 +185,9 @@ def test_the_export_never_holds_the_stand_in(client, fmt, include):
     assert got.status_code == 200, got.text
     assert "(lost articles" not in got.text, "the export holds the stand-in"
     assert "https://e.org/0" in got.text or "e.org" in got.text, "the positive control: the export holds the real rows"
-    got = client.get("/api/articles/export", params={"format": fmt, "query": "NOT zzzqq", **flag})
+    # Row 1030: the whole-corpus export is the unfiltered one (a query of negative terms alone is refused, never a browse).
+    assert client.get("/api/articles/export", params={"format": fmt, "query": "NOT zzzqq", **flag}).status_code == 400
+    got = client.get("/api/articles/export", params={"format": fmt, **flag})
     assert got.status_code == 200 and "(lost articles" not in got.text and "e.org" in got.text
 
 

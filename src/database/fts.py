@@ -1942,6 +1942,31 @@ def has_ranked_part(query: str | None) -> bool:
     return parsed.ast is not None and not parsed.negative_only
 
 
+#: Row 1030 (audit D4-1): the refusal a query of exclusions alone gets, in the article list and its export alike. The
+#: omnibar already answers such a query "query not searchable as typed"; the list read the missing text constraint as
+#: "everything" and listed (and exported) the whole corpus, the excluded articles included. The UI shows this sentence
+#: through its own translated key (``EXCLUSIONS_ONLY_CODE``); the English here is what a script reading the API sees.
+EXCLUSIONS_ONLY_CODE = "exclusions_only"
+EXCLUSIONS_ONLY_NOTICE = (
+    "Query not searchable as typed: it is made only of exclusions (NOT …), so it names nothing to look for. "
+    "Add a word to find, or a filter such as source:."
+)
+
+
+def is_exclusions_only(query: str | None) -> bool:
+    """True when ``query`` (grammar on) is made of exclusions and nothing else: no positive term and no SQL field filter.
+
+    FTS5 cannot run such a query (:func:`_render`), and the caller must refuse it rather than read "no text constraint"
+    as "every article" (row 1030). A query with a field filter beside its exclusions (``source:x NOT climate``) is not
+    this shape: :func:`field_only_where` runs it as a browse. A query that does not parse reports ``False``: it is
+    refused with its own message."""
+    try:
+        parsed = parse_query(query, grammar=True)
+    except SearchQueryError:
+        return False
+    return parsed.negative_only and not parsed.fields
+
+
 def field_only_where(
     query: str | None, *, near_default: int = NEAR_DEFAULT, exact: bool = False
 ) -> tuple[str, dict] | None:

@@ -4863,6 +4863,90 @@ def _incoming_feed_keys(con) -> dict[int, str]:
     return keys
 
 
+def _carry_floor_record(con, batch_id) -> None:
+    """Row 1029 (R1034): carry the values a restored OLD backup had cleared into this store's kept record.
+
+    A backup of a store below the data floor gets the skipped data steps on its staged copy (``upgrade_database_file`` aligns
+    it first), and those steps write their record into the STAGED copy's ``app_state``, which a merge never reads. For a
+    source this merge INSERTED (``merged_rows``), the cleared value is now this store's: its record line is appended to the
+    live record under the new source id, marked ``from_backup``, and the one-time notice is shown again. A source that was
+    already here kept its own values (local wins), so its line is not carried.
+
+    The backup is UNTRUSTED (second security read of #2686): a line is rebuilt from known keys only, its source's id, domain,
+    name and feed are this store's row the merge inserted, never the backup's words, its field must be one the steps clear and
+    its values plain short ones, at most one line per (source, field), and at most :data:`_FLOOR_CARRY_MAX` lines. It runs in a
+    SAVEPOINT: a failure undoes only the carry and is logged, and one that took the merge's transaction with it is raised."""
+    import json
+    from datetime import UTC, datetime
+
+    from src.database.migrate import FLOOR_CLEARED_KEY
+
+    def _plain(v):
+        return v if v is None or (isinstance(v, int) and not isinstance(v, bool) and -1000 < v < 1000) or (
+            isinstance(v, str) and len(v) <= 64) else None
+
+    held = bool(con.in_transaction)
+    try:
+        has = con.execute("SELECT 1 FROM inc.sqlite_master WHERE type = 'table' AND name = 'app_state'").fetchone()
+        row = con.execute("SELECT value FROM inc.app_state WHERE key = ?", (FLOOR_CLEARED_KEY,)).fetchone() if has else None
+        if row is None:
+            return
+        con.execute("SAVEPOINT oo_floor_carry")
+        staged = json.loads(row[0])
+        _SAME = _same_source()
+        carried: list[dict] = []
+        seen: set[tuple[int, str]] = set()
+        for item in (staged.get("items") or []) if isinstance(staged, dict) else []:
+            if len(carried) >= _FLOOR_CARRY_MAX:
+                break
+            if not isinstance(item, dict) or type(item.get("source_id")) is not int:
+                continue
+            field = item.get("field")
+            if field not in ("country", "reliability_score") or (item["source_id"], field) in seen:
+                continue
+            seen.add((item["source_id"], field))
+            hit = con.execute(
+                "SELECT m.id, m.domain, m.name FROM inc.sources i JOIN main.sources m ON " + _SAME +  # nosec B608 # {_SAME} is built by _same_source from this module's literal aliases
+                " JOIN main.merged_rows r ON r.batch_id = ? AND r.table_name = 'sources' AND r.row_id = m.id"
+                " WHERE i.id = ?",
+                (batch_id, item["source_id"]),
+            ).fetchone()
+            if hit is None:
+                continue
+            step = item.get("step") if item.get("step") in ("a3b4c5d6e7f8", "f4b5c6d7e8a9") else None
+            # No feed address here (R734): the list's CSV reads each source's feed from the store when it is asked for.
+            carried.append({"source_id": int(hit[0]), "domain": hit[1], "name": hit[2], "rss_url": None, "field": field,
+                            "old": _plain(item.get("old")), "new": _plain(item.get("new")), "step": step, "from_backup": True})
+        if carried:
+            live = con.execute("SELECT value FROM main.app_state WHERE key = ?", (FLOOR_CLEARED_KEY,)).fetchone()
+            try:
+                rec = json.loads(live[0]) if live is not None else None
+            except ValueError:
+                rec = None
+            if not isinstance(rec, dict) or not isinstance(rec.get("items"), list):
+                rec = {"from_stamp": None, "items": []}
+            now = datetime.now(UTC).isoformat()
+            rec["items"] = rec["items"] + carried
+            rec["at"], rec["dismissed"] = now, False
+            con.execute(
+                "INSERT OR REPLACE INTO main.app_state (key, value, updated_at) VALUES (?, ?, ?)",
+                (FLOOR_CLEARED_KEY, json.dumps(rec, ensure_ascii=False, sort_keys=True), now),
+            )
+        con.execute("RELEASE oo_floor_carry")
+    except Exception as exc:  # noqa: BLE001 - the record is a courtesy on top of the merge's rows
+        if con.in_transaction:
+            with suppress(Exception):
+                con.execute("ROLLBACK TO oo_floor_carry")
+                con.execute("RELEASE oo_floor_carry")
+        if held and not con.in_transaction:
+            raise  # the merge's transaction went with it: nothing of the merge may continue outside it
+        log_failure(_LOG, "carrying a restored backup's cleared-values record failed", exc, level=logging.WARNING)
+
+
+#: At most this many record lines carried from one backup (two per source at most; a backup holding more is crafted).
+_FLOOR_CARRY_MAX = 200_000
+
+
 def _merge_sources(con, batch_id, results) -> None:
     keys = _incoming_feed_keys(con)
     con.create_function("oo_inc_feed_key", 1, keys.get, deterministic=True)
@@ -5026,6 +5110,7 @@ def _merge_sources(con, batch_id, results) -> None:
         f" WHERE NOT EXISTS (SELECT 1 FROM sources m WHERE {_SAME})",
     )
     r.samples = _new_row_samples(con, batch_id, "sources", "m.domain")
+    _carry_floor_record(con, batch_id)
 
     # ---- ADOPTION: a never-judged local row takes the incoming verdict ----
     # Field report 2026-08-10: "Export and import should integrate source having been
