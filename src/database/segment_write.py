@@ -853,9 +853,10 @@ class BulkLoad:
             section.close()
             self._lock.release()
 
-    def seal(self) -> Segment:
+    def seal(self, *, screened_with: str | None = None) -> Segment:
         """Finish the load (see the class note) and return the segment as the registry now has it, ``closed``. On any
-        failure the load is abandoned and its file removed, and the error is raised."""
+        failure the load is abandoned and its file removed, and the error is raised. ``screened_with`` (row 1084, R1053):
+        the junk screening's rule version every article was judged with, recorded in the part's identity."""
         from src.database import fts
         from src.database.segment_open import _identity_of_name, record_keyed, segment_ddl
         from src.database.segment_schema import bulk_split
@@ -884,7 +885,7 @@ class BulkLoad:
                     raise
                 if _identity_of_name(self._path) != self._ident:
                     raise SegmentError("the segment's name led to another file while it was loaded; it is not sealed")
-                commit_segment(con, self._r, next_id=self._next)
+                commit_segment(con, self._r, next_id=self._next, screened_with=screened_with)
                 con.close()
                 if self._encrypted:
                     record_keyed(self.seg, self._path, self._key)

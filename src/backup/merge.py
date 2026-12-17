@@ -3502,6 +3502,7 @@ def merge_corpus(
     step_cb: Callable[[int, int, str, float], None] | None = None,
     stmt_cb: Callable[[int, str, str, float, bool], None] | None = None,
     trust_fetch_history: bool = True,
+    library_part: dict | None = None,
 ) -> tuple[dict, int]:
     """Merge the staged corpus into the working copy. Returns (per-domain counts,
     batch_id). The working copy is disposable; the live DB is never touched.
@@ -3621,6 +3622,12 @@ def merge_corpus(
         # handed to `_merge_fetch_history` through the per-connection options table.
         # Set here, ONCE, so the step cannot read it from two places and disagree.
         _set_merge_option(con, "trust_fetch_history", "1" if trust_fetch_history else "0")
+        if library_part is not None:  # row 1084 (R1051): opt-in; the caller's dict receives the part-bound ids
+            from src.backup import part_import
+
+            _set_merge_option(con, part_import.OPTION, "1")
+            _sinks: dict[str, Any] = results  # type: ignore[assignment]  # a step's plain-dict channel, as _derived_carry
+            _sinks[part_import.SINK] = library_part
 
         steps = _merge_steps()
         pre_merge_max_id = int(con.execute("SELECT COALESCE(max(id), 0) FROM main.articles").fetchone()[0])
@@ -3694,6 +3701,7 @@ def merge_corpus(
 
         # Underscore keys carry non-table diagnostic blocks (the same convention
         # `_unmerged_tables` below uses); they are plain dicts, not DomainResults.
+        results.pop("_library_part_sink", None)  # row 1084: the part-bound ids go to the caller, never into the report
         counts: dict[str, object] = {
             k: (v.as_dict() if hasattr(v, "as_dict") else v) for k, v in results.items()
         }
@@ -4021,6 +4029,10 @@ def _merge_steps() -> tuple[tuple[str, Callable[..., None]], ...]:
         # value rides the insert instead of a second write of every carried article row.
         ("keywords", _merge_keywords),
         ("derived-row carry plan", _plan_derived_carry),
+        # Row 1084 (R1051): with the opt-in on, which new articles go into a new library part instead (each placed before
+        # any article row is written). After the carry plan, whose verdicts it reads; before ``articles``, which leaves
+        # them out. Off, it writes nothing.
+        ("library part plan", _plan_library_part),
         ("articles", _merge_articles),
         ("article-keyword links", _merge_article_keyword_links),
         ("keyword mentions", _merge_keyword_mentions),
@@ -5611,9 +5623,18 @@ def _tally_article_overlap(con, samples: list) -> tuple[int, int, dict]:
     return dup, conflict, kinds
 
 
+def _plan_library_part(con, batch_id, results) -> None:
+    from src.backup.part_import import plan_library_part
+
+    plan_library_part(con, batch_id, results)
+
+
 def _merge_articles(con, batch_id, results) -> None:
     r = DomainResult()
     _ensure_carry_tables(con)  # an empty plan when the plan step did not run: carry nothing
+    from src.backup.part_import import ensure_plan_table
+
+    ensure_plan_table(con)  # an empty plan when the part step did not run: every article lands here
     # Bit-level duplicate test: same hash AND same content bytes = duplicate; same hash,
     # different bytes = a collision or normalisation drift, i.e. a conflict (local kept,
     # surfaced with both ids).
@@ -5694,6 +5715,8 @@ def _merge_articles(con, batch_id, results) -> None:
         " FROM inc.articles i JOIN temp.map_sources ms ON ms.old = i.source_id"
         " LEFT JOIN temp.carry_plan cp ON cp.old = i.id"
         " WHERE NOT EXISTS (SELECT 1 FROM articles m WHERE m.hash = i.hash)"
+        # Row 1084 (R1051): an article bound for a new library part is written there after the swap, never here.
+        " AND NOT EXISTS (SELECT 1 FROM temp.part_bound pb WHERE pb.old = i.id)"
         + _WINDOW_MARK,
         src="articles",
     )
@@ -12267,8 +12290,13 @@ def run_restore(
     trust_fetch_history: bool | None = None,
     final_activation: bool = True,
     counters_left_to_drain: bool = False,
+    into_library_part: bool = False,
 ) -> dict:
     """Preview (commit=False) or perform (commit=True) a merge-restore.
+
+    ``into_library_part`` (row 1084, R1040 design B, R1051, R1053; default False, opt-in): new articles whose analysis is
+    carried and that name no shared row are written into new library parts after the swap (:mod:`src.backup.part_import`);
+    every other article merges into the main file as before. The report's ``library_part`` says how many went where.
 
     ``counters_left_to_drain`` (row 422 P6, default False): True only from a caller that starts the deferred re-index
     drain after this import (the volume job when ``defer_reindex()``: its hand-off, or the queue's end). The commit then
@@ -12659,6 +12687,7 @@ def run_restore(
             pass
 
     _abort_point("merge")
+    _part_sink: dict | None = {} if into_library_part else None  # row 1084: phase 1's part-bound ids, read after the swap
     # R827 R3(a): the staged copy's quick_check runs beside the merge and is waited for at its end;
     # a failure raises here, before the verify stage and any swap.
     # R830: the safety net's read-back runs beside it too, and is waited for there; a mismatch refuses before the swap.
@@ -12673,6 +12702,7 @@ def run_restore(
             progress_cb=_timed_progress_cb, cache_mb=merge_cache_mb,
             should_stop=should_stop, step_cb=_step_tick, stmt_cb=_stmt_tick,
             trust_fetch_history=_trust_history,
+            library_part=_part_sink,
         )
     # Per-statement rollup into the import report: the SUM per statement, so a
     # step whose cost is spread over several executions is still attributable.
@@ -13038,6 +13068,22 @@ def run_restore(
 
         report["committed"] = True
         report["batch_id"] = batch_id
+
+        # Row 1084 (R1051, R1053): the articles phase 1 left out of the main file, written into new library parts now that
+        # the live main file holds every shared row they name. A failure abandons the part being loaded whole and is
+        # stated; the import stays committed (it is additive: importing the backup again adds what is missing).
+        # Timed as a record, not a stage: it runs only with the opt-in on, and the stage plan lists what every commit walks.
+        if _part_sink is not None:
+            from src.backup.part_import import load_library_parts
+
+            _part_began = time.monotonic()
+            _part_plan = counts.get("_library_part") if isinstance(counts, dict) else None
+            report["library_part"] = {
+                "plan": _part_plan,
+                "load": load_library_parts(staged.corpus_path, _part_sink, batch_id=int(batch_id)),
+            }
+            with suppress(Exception):
+                timings.record("library_parts", time.monotonic() - _part_began)
 
         # Corpus-delta "after": same cheap aggregates, now against the just-swapped-in
         # merged corpus. Only set alongside "before" (both best-effort; a partial pair

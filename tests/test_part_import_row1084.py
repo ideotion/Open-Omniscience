@@ -1,0 +1,217 @@
+"""Row 1084 (R1040 design B, R1051, R1053): an opt-in import writes the articles it can into a new library part.
+
+THE ACCEPTANCE CRITERION IS A DIFFERENTIAL, as for the carry it builds on (tests/test_derived_carry.py): the same backup
+is restored twice into two identical targets, once the normal way (every article into the main file, its analysis
+carried) and once with the part path on. Every row a part-bound article has in the part must equal, by natural identity,
+the row the normal path wrote for it in the main file. Then each placement rule (R1051) is made to fire, the screening
+is shown to be the normal path's own verdict and to be recorded (R1053), and a failed load leaves no part behind."""
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import sqlite3
+from pathlib import Path
+
+import pytest
+
+from src.backup import part_import
+from src.backup.merge import merge_corpus
+from src.database import at_rest_state, segment_open, segment_write
+from src.database import segments as sg
+from tests.test_derived_carry import _BATCH_META, _backup, _schema, _snapshot
+
+posix_only = pytest.mark.skipif(os.name != "posix", reason="segment files and inode checks (POSIX)")
+
+
+@pytest.fixture()
+def data(tmp_path, monkeypatch) -> Path:
+    d = tmp_path / "OOS data"
+    d.mkdir()
+    (d / at_rest_state.RECORD_NAME).write_text(json.dumps({"version": 1, "stores": {}}), encoding="utf-8")
+    monkeypatch.setenv("OO_DATA_DIR", str(d))
+    monkeypatch.setenv("OO_CARRY_DERIVED", "1")
+    monkeypatch.setattr(segment_open, "SEGMENT_WRITES_ENABLED", True)
+    monkeypatch.setattr(segment_open, "_shared_is_encrypted", lambda: False)
+    yield d
+    segment_write._BULK_LOADING.clear()
+
+
+@pytest.fixture(scope="module")
+def backup(tmp_path_factory) -> Path:
+    path = tmp_path_factory.mktemp("row1084") / "backup.db"
+    _backup(path)
+    return path
+
+
+def _target(path: Path) -> None:
+    _schema(path)
+
+
+def _normal(backup: Path, target: Path) -> dict:
+    working = target.with_name("normal-working.db")
+    shutil.copyfile(target, working)
+    counts, _ = merge_corpus(backup, working, _BATCH_META)
+    os.replace(working, target)
+    return counts
+
+
+def _into_part(backup: Path, main: Path) -> tuple[dict, dict, dict]:
+    working = main.with_name("part-working.db")
+    shutil.copyfile(main, working)
+    sink: dict = {}
+    counts, batch_id = merge_corpus(backup, working, _BATCH_META, library_part=sink)
+    os.replace(working, main)
+    report = part_import.load_library_parts(backup, sink, batch_id=batch_id, main_path=main)
+    return counts, sink, report
+
+
+def _part_files(data: Path) -> list[Path]:
+    folder = data / at_rest_state.SEGMENT_DIR
+    return sorted(folder.glob("seg-*.db")) if folder.exists() else []
+
+
+def _part_snapshot(part: Path, main: Path) -> dict:
+    """The part's rows copied beside the shared file's keywords and sources (a part has neither table)."""
+    view = part.with_name("view.db")
+    con = sqlite3.connect(view)
+    try:
+        con.execute("ATTACH DATABASE ? AS p", (str(part),))
+        con.execute("ATTACH DATABASE ? AS sh", (str(main),))
+        for t in ("articles", "keyword_mentions", "article_mentioned_places", "article_entities",
+                  "article_mentioned_dates", "article_index_stamps", "article_www_stamps"):
+            con.execute(f"CREATE TABLE {t} AS SELECT * FROM p.{t}")  # noqa: S608 - test-local literal names
+        for t in ("keywords", "sources"):
+            con.execute(f"CREATE TABLE {t} AS SELECT * FROM sh.{t}")  # noqa: S608 - test-local literal names
+        con.commit()
+    finally:
+        con.close()
+    try:
+        return _snapshot(view)
+    finally:
+        view.unlink()
+
+
+def _only(snap: dict, hashes: set[str]) -> dict:
+    return {k: [r for r in v if r[0] in hashes] for k, v in snap.items() if k != "keywords"}
+
+
+@posix_only
+def test_a_part_holds_exactly_the_rows_the_normal_path_writes(data, backup):
+    normal = data / "normal.db"
+    _target(normal)
+    _normal(backup, normal)
+    main = data / "open_omniscience.db"
+    _target(main)
+    counts, sink, report = _into_part(backup, main)
+    plan = counts["_library_part"]
+    assert plan["on"] and plan["planned"] == len(sink["ids"]) > 0, "the rule must fire on a carried backup"
+    assert "ids" not in json.dumps(plan), "the part-bound ids never enter the merge report"
+    assert report["loaded"] == plan["planned"] and report["not_imported"] == 0, report
+    parts = _part_files(data)
+    assert len(parts) == 1
+    con = sqlite3.connect(parts[0])
+    hashes = {r[0] for r in con.execute("SELECT hash FROM articles")}
+    assert con.execute("SELECT screened_with FROM segment_meta").fetchone()[0] == report["screened_with"]
+    con.close()
+    m = sqlite3.connect(main)
+    assert not {r[0] for r in m.execute("SELECT hash FROM articles")} & hashes, "a part-bound article never reaches the main file"
+    m.close()
+    mine = _only(_part_snapshot(parts[0], main), hashes)
+    theirs = _only(_snapshot(normal), hashes)
+    for key in mine:
+        assert mine[key] == theirs[key], key  # both targets start empty, so the shared keyword ids agree too
+    assert {k for k in ("mentions", "stamps", "www_stamps", "places", "entities", "dates") if not mine[k]} == set(), "real rows"
+
+
+@posix_only
+def test_an_article_with_a_row_in_a_shared_table_goes_into_the_main_file(data, backup, tmp_path):
+    marked = tmp_path / "marked.db"
+    shutil.copyfile(backup, marked)
+    con = sqlite3.connect(marked)
+    first = con.execute("SELECT min(id) FROM articles").fetchone()[0]
+    con.execute("INSERT INTO article_analyses (article_id, kind, result, model, created_at)"
+                " VALUES (?, 'summary', 'x', 'm', '2024-01-01')", (first,))
+    con.commit()
+    h = con.execute("SELECT hash FROM articles WHERE id = ?", (first,)).fetchone()[0]
+    con.close()
+    main = data / "open_omniscience.db"
+    _target(main)
+    _counts, sink, _report = _into_part(marked, main)
+    assert first not in sink["ids"]
+    m = sqlite3.connect(main)
+    assert m.execute("SELECT count(*) FROM articles WHERE hash = ?", (h,)).fetchone()[0] == 1
+    assert m.execute("SELECT count(*) FROM article_analyses").fetchone()[0] == 1, "nothing is dropped"
+    m.close()
+
+
+def test_every_shared_table_keyed_to_articles_is_listed():
+    assert set(part_import.keyed_elsewhere()) >= {
+        "ai_keyword", "article_analyses", "article_keyword_association", "article_keywords",
+        "article_source_relationships", "article_title_translations", "hazard_event_details", "places",
+        "screening_pending",
+    }
+
+
+@posix_only
+def test_off_by_default_nothing_goes_to_a_part(data, backup):
+    main = data / "open_omniscience.db"
+    _target(main)
+    counts = _normal(backup, main)
+    assert "_library_part" not in counts
+    assert not _part_files(data)
+
+
+@posix_only
+def test_the_part_screening_is_the_normal_verdict_and_junk_is_stamped(data, backup, tmp_path, monkeypatch):
+    from src.analytics import quarantine_job
+
+    calls: list[str] = []
+    real = quarantine_job.judge_one
+
+    def judge(url, *a, **kw):
+        calls.append(url)
+        return "test_junk" if url.endswith("/0") else real(url, *a, **kw)
+
+    monkeypatch.setattr(quarantine_job, "judge_one", judge)
+    main = data / "open_omniscience.db"
+    _target(main)
+    _counts, sink, report = _into_part(backup, main)
+    assert len(calls) == report["loaded"], "every part-bound article is judged, once"
+    con = sqlite3.connect(_part_files(data)[0])
+    junk = con.execute("SELECT url, quarantine_reason, quarantine_criteria_version FROM articles WHERE quarantined = 1").fetchall()
+    con.close()
+    assert report["junk"] == len(junk)
+    assert all(r[1] == "test_junk" and r[2] == report["screened_with"] for r in junk)
+
+
+@posix_only
+def test_a_failed_load_leaves_no_part_and_says_so(data, backup, monkeypatch):
+    def boom(*_a, **_kw):
+        raise RuntimeError("disk gone")
+
+    monkeypatch.setattr(part_import, "_write_chunk", boom)
+    main = data / "open_omniscience.db"
+    _target(main)
+    _counts, sink, report = _into_part(backup, main)
+    assert report["loaded"] == 0 and report["not_imported"] == len(sink["ids"]) and report["error"] == "RuntimeError"
+    shared = sqlite3.connect(main)
+    states = [s.state for s in sg.registry(shared) if s.file_name]
+    shared.close()
+    assert states and all(s == "abandoned" for s in states), states
+    assert not [p for p in _part_files(data) if p.exists() and p.stat().st_size], "the abandoned part's file is removed"
+
+
+@posix_only
+def test_a_load_that_judged_fewer_articles_than_it_holds_is_never_sealed(data, backup, monkeypatch):
+    real = part_import._write_chunk
+
+    def short(t, reader, chunk, criteria):
+        junk, n = real(t, reader, chunk, criteria)
+        return junk, n - 1
+
+    monkeypatch.setattr(part_import, "_write_chunk", short)
+    main = data / "open_omniscience.db"
+    _target(main)
+    _counts, _sink, report = _into_part(backup, main)
+    assert report["loaded"] == 0 and report["error"] == "PartImportError"

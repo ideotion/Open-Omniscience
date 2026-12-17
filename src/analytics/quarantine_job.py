@@ -38,9 +38,10 @@ from __future__ import annotations
 import json
 import threading
 import time
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
 from src.database.corpus_lease import corpus_lease
 from src.shared import import_owns_the_machine as _import_owns_the_machine
@@ -152,6 +153,41 @@ def _release_pending(session, ids: list[int]) -> int:
     return gone
 
 
+def judge_one(
+    url: str | None,
+    word_count: int | None,
+    content: str | None,
+    language: str | None,
+    detected_language: str | None,
+    *,
+    include_prose_gate: bool = True,
+    include_stubs: bool = False,
+    index_page_tiers: frozenset[int] | set[int] | None = None,
+) -> str | None:
+    """The junk screening's verdict on ONE article: the signal that marks it, or None. The one rule path: the batch judge
+    below and the import into a library part (row 1084, R1053) both call it, so the two can never disagree."""
+    from src.ingest.furniture import stub_verdict
+    from src.ingest.non_article import _ARTICLE_MIN_WORDS, classify_index_page, classify_non_article
+    from src.services.prose_gate import prose_gate_verdict
+
+    wc, lang, detected = word_count, language, detected_language
+    verdict = classify_non_article(url or "", word_count=wc)  # URL-shape rules (text=None)
+    signal: str | None = verdict.signal if verdict is not None else None
+    if signal is None and index_page_tiers:
+        idx = classify_index_page(url or "")
+        if idx is not None and idx.tier in index_page_tiers:
+            signal = f"index_page_tier{idx.tier}:{idx.signal}"
+    if signal is None and include_prose_gate and wc is not None and wc >= _ARTICLE_MIN_WORDS:
+        prose_verdict = prose_gate_verdict(content or "", language=lang or detected)
+        signal = prose_verdict.signal if prose_verdict is not None else None
+    if signal is None and include_stubs and wc is not None and wc < _ARTICLE_MIN_WORDS:
+        # THIN bodies only: a menu-line body or a subscriber prompt (src.ingest.furniture).
+        # Needs the text, so it cannot ride the URL-shape call above.
+        stub = stub_verdict(content or "")
+        signal = stub[0] if stub is not None else None
+    return signal
+
+
 def default_quarantine_candidates_batch(
     session: Any,
     *,
@@ -230,14 +266,7 @@ def default_quarantine_candidates_batch(
     here, strictly, in the same commit."""
     from src.analytics.criteria_calibration import CRITERIA_VERSION
     from src.database.models import Article, HostMismatchConfirmed, Source
-    from src.ingest.furniture import stub_verdict
     from src.ingest.host_mismatch import check_host
-    from src.ingest.non_article import (
-        _ARTICLE_MIN_WORDS,
-        classify_index_page,
-        classify_non_article,
-    )
-    from src.services.prose_gate import prose_gate_verdict
 
     criteria_version = criteria_version or CRITERIA_VERSION
 
@@ -288,20 +317,10 @@ def default_quarantine_candidates_batch(
                     ids_by_reason.setdefault("host_mismatch", []).append(int(aid))
                 elif state == "confirmed":
                     ids_by_reason.setdefault("host_confirmed", []).append(int(aid))
-            verdict = classify_non_article(url or "", word_count=wc)  # URL-shape rules (text=None)
-            signal: str | None = verdict.signal if verdict is not None else None
-            if signal is None and index_page_tiers:
-                idx = classify_index_page(url or "")
-                if idx is not None and idx.tier in index_page_tiers:
-                    signal = f"index_page_tier{idx.tier}:{idx.signal}"
-            if signal is None and include_prose_gate and wc is not None and wc >= _ARTICLE_MIN_WORDS:
-                prose_verdict = prose_gate_verdict(content or "", language=lang or detected)
-                signal = prose_verdict.signal if prose_verdict is not None else None
-            if signal is None and include_stubs and wc is not None and wc < _ARTICLE_MIN_WORDS:
-                # THIN bodies only: a menu-line body or a subscriber prompt (src.ingest.furniture).
-                # Needs the text, so it cannot ride the URL-shape call above.
-                stub = stub_verdict(content or "")
-                signal = stub[0] if stub is not None else None
+            signal = judge_one(
+                url, wc, content, lang, detected,
+                include_prose_gate=include_prose_gate, include_stubs=include_stubs, index_page_tiers=index_page_tiers,
+            )
             if signal is not None:
                 quarantined_ids.append(int(aid))
                 by_reason[signal] = by_reason.get(signal, 0) + 1

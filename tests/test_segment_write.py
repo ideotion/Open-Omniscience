@@ -118,6 +118,8 @@ _MAY_IMPORT_THE_WRITER = frozenset({
     "segment_delete.py",
     # R872 (row 1081): the encrypt reads whether an import is loading a part (it refuses then); it writes through segment_open.
     "encrypt_segments.py",
+    # Row 1084 (R1040 design B, R1051, R1053): the opt-in import's bulk load into a new part; off by default.
+    "part_import.py",
 })
 
 
