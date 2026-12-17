@@ -8850,6 +8850,8 @@
   "{d}d {h}h": "{d} д {h} ч",
   "{event} {time} UTC — {note}": "{event} {time} UTC — {note}",
   "{feeds} feeds · {folders} folders · {checked} checked": "каналов: {feeds} · папок: {folders} · проверено: {checked}",
+  "{feed} failed at the last refresh; its records are from {date}": "{feed}: сбой при последнем обновлении; записи от {date}",
+  "{feed} failed at the last refresh; none of its records are shown": "{feed}: сбой при последнем обновлении; записи не показаны",
   "{fetched} fetched · {missing} no longer on Wikidata · {refused} refused · {pending} left": "загружено: {fetched} · больше нет в Викиданных: {missing} · отказано: {refused} · осталось: {pending}",
   "{fetched} fetched · {stored} stored · {duplicate} already had this vintage · {gaps} published gaps": "Получено: {fetched} · сохранено: {stored} · уже было в этой версии: {duplicate} · опубликованных пропусков: {gaps}",
   "{file} cannot be read as a thesaurus ({error}).": "{file} не читается как тезаурус ({error}).",

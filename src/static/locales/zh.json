@@ -8850,6 +8850,8 @@
   "{d}d {h}h": "{d}天{h}小时",
   "{event} {time} UTC — {note}": "{event} {time} UTC — {note}",
   "{feeds} feeds · {folders} folders · {checked} checked": "{feeds} 个数据源 · {folders} 个文件夹 · 已检查 {checked} 个",
+  "{feed} failed at the last refresh; its records are from {date}": "{feed} 在上次刷新时失败；其记录来自 {date}",
+  "{feed} failed at the last refresh; none of its records are shown": "{feed} 在上次刷新时失败；未显示其任何记录",
   "{fetched} fetched · {missing} no longer on Wikidata · {refused} refused · {pending} left": "已获取 {fetched} · 已不在 Wikidata {missing} · 被拒绝 {refused} · 剩余 {pending}",
   "{fetched} fetched · {stored} stored · {duplicate} already had this vintage · {gaps} published gaps": "已获取 {fetched} · 已保存 {stored} · {duplicate} 条已有此版本 · 已公布缺口 {gaps}",
   "{file} cannot be read as a thesaurus ({error}).": "无法将 {file} 作为词表读取（{error}）。",

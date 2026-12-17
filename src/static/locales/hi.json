@@ -8850,6 +8850,8 @@
   "{d}d {h}h": "{d} दि {h} घं",
   "{event} {time} UTC — {note}": "{event} {time} UTC — {note}",
   "{feeds} feeds · {folders} folders · {checked} checked": "{feeds} फ़ीड · {folders} फ़ोल्डर · {checked} जाँचे गए",
+  "{feed} failed at the last refresh; its records are from {date}": "{feed} पिछली बार रीफ़्रेश में विफल रहा; इसके रिकॉर्ड {date} के हैं",
+  "{feed} failed at the last refresh; none of its records are shown": "{feed} पिछली बार रीफ़्रेश में विफल रहा; इसका कोई रिकॉर्ड नहीं दिखाया गया है",
   "{fetched} fetched · {missing} no longer on Wikidata · {refused} refused · {pending} left": "{fetched} लाए गए · {missing} अब Wikidata पर नहीं · {refused} अस्वीकृत · {pending} शेष",
   "{fetched} fetched · {stored} stored · {duplicate} already had this vintage · {gaps} published gaps": "{fetched} प्राप्त · {stored} सहेजे गए · {duplicate} में यह संस्करण पहले से था · {gaps} प्रकाशित अंतराल",
   "{file} cannot be read as a thesaurus ({error}).": "{file} को थिसॉरस के रूप में नहीं पढ़ा जा सकता ({error})।",

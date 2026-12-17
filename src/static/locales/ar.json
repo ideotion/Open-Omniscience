@@ -8850,6 +8850,8 @@
   "{d}d {h}h": "{d} ي {h} س",
   "{event} {time} UTC — {note}": "{event} {time} UTC — {note}",
   "{feeds} feeds · {folders} folders · {checked} checked": "الموجزات: {feeds} · المجلدات: {folders} · المفحوصة: {checked}",
+  "{feed} failed at the last refresh; its records are from {date}": "فشل {feed} في آخر تحديث؛ سجلاته من {date}",
+  "{feed} failed at the last refresh; none of its records are shown": "فشل {feed} في آخر تحديث؛ لا تُعرض أي من سجلاته",
   "{fetched} fetched · {missing} no longer on Wikidata · {refused} refused · {pending} left": "جُلب {fetched} · {missing} لم يعد في ويكي بيانات · رُفض {refused} · تبقّى {pending}",
   "{fetched} fetched · {stored} stored · {duplicate} already had this vintage · {gaps} published gaps": "مجلوبة: {fetched} · محفوظة: {stored} · موجودة مسبقًا بهذا الإصدار: {duplicate} · فجوات منشورة: {gaps}",
   "{file} cannot be read as a thesaurus ({error}).": "لا يمكن قراءة {file} بوصفه مكنزًا ({error}).",

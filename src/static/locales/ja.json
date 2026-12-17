@@ -8850,6 +8850,8 @@
   "{d}d {h}h": "{d}日{h}時間",
   "{event} {time} UTC — {note}": "{event} {time} UTC — {note}",
   "{feeds} feeds · {folders} folders · {checked} checked": "フィード {feeds} 件 · フォルダー {folders} 件 · 確認済み {checked} 件",
+  "{feed} failed at the last refresh; its records are from {date}": "{feed} は前回の更新で失敗しました。記録は {date} のものです",
+  "{feed} failed at the last refresh; none of its records are shown": "{feed} は前回の更新で失敗しました。記録は表示されていません",
   "{fetched} fetched · {missing} no longer on Wikidata · {refused} refused · {pending} left": "取得 {fetched} · Wikidata から消えたもの {missing} · 拒否 {refused} · 残り {pending}",
   "{fetched} fetched · {stored} stored · {duplicate} already had this vintage · {gaps} published gaps": "取得 {fetched} · 保存 {stored} · この版を取得済み {duplicate} · 公表された欠損 {gaps}",
   "{file} cannot be read as a thesaurus ({error}).": "{file} はシソーラスとして読めません（{error}）。",

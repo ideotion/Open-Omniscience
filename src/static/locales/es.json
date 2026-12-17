@@ -8850,6 +8850,8 @@
   "{d}d {h}h": "{d} d {h} h",
   "{event} {time} UTC — {note}": "{event} {time} UTC — {note}",
   "{feeds} feeds · {folders} folders · {checked} checked": "{feeds} canales · {folders} carpetas · {checked} comprobados",
+  "{feed} failed at the last refresh; its records are from {date}": "{feed} falló en la última actualización; sus registros son del {date}",
+  "{feed} failed at the last refresh; none of its records are shown": "{feed} falló en la última actualización; no se muestra ninguno de sus registros",
   "{fetched} fetched · {missing} no longer on Wikidata · {refused} refused · {pending} left": "{fetched} obtenidos · {missing} ya no están en Wikidata · {refused} rechazados · {pending} pendientes",
   "{fetched} fetched · {stored} stored · {duplicate} already had this vintage · {gaps} published gaps": "{fetched} obtenidos · {stored} guardados · {duplicate} ya tenían esta versión · {gaps} lagunas publicadas",
   "{file} cannot be read as a thesaurus ({error}).": "{file} no se puede leer como tesauro ({error}).",

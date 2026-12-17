@@ -8850,6 +8850,8 @@
   "{d}d {h}h": "{d} দি {h} ঘ",
   "{event} {time} UTC — {note}": "{event} {time} UTC — {note}",
   "{feeds} feeds · {folders} folders · {checked} checked": "{feeds}টি ফিড · {folders}টি ফোল্ডার · {checked}টি যাচাই হয়েছে",
+  "{feed} failed at the last refresh; its records are from {date}": "{feed} শেষ রিফ্রেশে ব্যর্থ হয়েছে; এর রেকর্ডগুলি {date} তারিখের",
+  "{feed} failed at the last refresh; none of its records are shown": "{feed} শেষ রিফ্রেশে ব্যর্থ হয়েছে; এর কোনো রেকর্ড দেখানো হচ্ছে না",
   "{fetched} fetched · {missing} no longer on Wikidata · {refused} refused · {pending} left": "{fetched}টি আনা হয়েছে · {missing}টি আর Wikidata-তে নেই · {refused}টি প্রত্যাখ্যাত · {pending}টি বাকি",
   "{fetched} fetched · {stored} stored · {duplicate} already had this vintage · {gaps} published gaps": "{fetched}টি আনা হয়েছে · {stored}টি সংরক্ষিত · {duplicate}টিতে এই সংস্করণ আগেই ছিল · {gaps}টি প্রকাশিত ফাঁক",
   "{file} cannot be read as a thesaurus ({error}).": "{file} থিসরাস হিসেবে পড়া যায় না ({error})।",

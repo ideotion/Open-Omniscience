@@ -1240,7 +1240,11 @@
       if (d.hazards_available) {
         const age = (d.hazards_age_hours != null) ? " (" + esc(_tfn("{h}h old", { h: Math.round(d.hazards_age_hours) })) + ")" : "";
         const asof = d.hazards_as_of ? esc(ooIsoDateTime(d.hazards_as_of)) : "—";
-        stale = `<span class="hint">${ooLabelHtml(esc(t("Hazard snapshot")), asof + age)}${d.hazards_stale ? " · " + esc(t("stale")) : ""}</span>`;
+        // Row 1051: a feed that failed at the last refresh keeps its earlier records; say which, and from when.
+        const kept = (Array.isArray(d.hazards_kept_feeds) ? d.hazards_kept_feeds : []).map((k) => " · " + esc(k.fetched_at
+          ? _tfn("{feed} failed at the last refresh; its records are from {date}", { feed: String(k.feed || ""), date: ooIsoDateTime(k.fetched_at) })
+          : _tfn("{feed} failed at the last refresh; none of its records are shown", { feed: String(k.feed || "") }))).join("");
+        stale = `<span class="hint">${ooLabelHtml(esc(t("Hazard snapshot")), asof + age)}${d.hazards_stale ? " · " + esc(t("stale")) : ""}${kept}</span>`;
       } else {
         stale = `<span class="hint">${esc(t("No local hazard snapshot — silence is not safety."))}</span>`;
       }

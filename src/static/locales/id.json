@@ -8850,6 +8850,8 @@
   "{d}d {h}h": "{d} hr {h} j",
   "{event} {time} UTC — {note}": "{event} {time} UTC — {note}",
   "{feeds} feeds · {folders} folders · {checked} checked": "{feeds} umpan · {folders} folder · {checked} diperiksa",
+  "{feed} failed at the last refresh; its records are from {date}": "{feed} gagal pada penyegaran terakhir; catatannya dari {date}",
+  "{feed} failed at the last refresh; none of its records are shown": "{feed} gagal pada penyegaran terakhir; tidak ada catatannya yang ditampilkan",
   "{fetched} fetched · {missing} no longer on Wikidata · {refused} refused · {pending} left": "{fetched} diambil · {missing} tidak lagi di Wikidata · {refused} ditolak · {pending} tersisa",
   "{fetched} fetched · {stored} stored · {duplicate} already had this vintage · {gaps} published gaps": "{fetched} diambil · {stored} disimpan · {duplicate} sudah memiliki versi ini · {gaps} celah yang dipublikasikan",
   "{file} cannot be read as a thesaurus ({error}).": "{file} tidak dapat dibaca sebagai tesaurus ({error}).",
