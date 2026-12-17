@@ -4144,6 +4144,8 @@ def _resolver_argv(
                 exit_code = int(line.split(" ", 1)[1].strip() or "1")
                 continue
             tail.append(line)
+    except VllmLifecycleError:
+        raise  # R1050: a step refused past the window's deadline is not a uv failure; the job stops and says why
     except Exception as exc:  # noqa: BLE001 - uv is an accelerator; pip is the floor
         log_failure(_LOG, "could not install uv; falling back to pip", exc, level=logging.WARNING)
         exit_code = None
