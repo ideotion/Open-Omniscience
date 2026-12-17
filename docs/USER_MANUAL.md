@@ -2027,6 +2027,18 @@ Official **figures** are not here at all — they are data, so they live under
     installer creates next to the two app launchers.
     If you choose a mode that also wipes your data, that erase runs after the app has stopped and records what it did in `.open-omniscience-uninstall.log` in your home folder. It too is complete only when no other program has the database open: the log says when another program still had it open, or when the erase could not check (it never can on Windows). A program that has the database open but holds no lock on it at that moment cannot be seen, so the check can miss it.
 
+  **Both also work while the app is locked, without the passphrase** (0.7, R1032): the
+  unlock screen shows **Wipe without unlocking**, with the panic wipe and the uninstall and
+  the same confirmations as inside the app. This is deliberate: a panic wipe is for the
+  moment you cannot or must not unlock, and the files can be deleted by anyone at the
+  computer anyway. Anyone who can use this computer's browser while the app is running can
+  therefore wipe it. The server accepts these two actions, and declining the legal documents,
+  only from the app's own page (the page's own address and a code the app makes fresh at
+  each start); a program that sends neither is refused. Run while locked, the erase cannot
+  use the key, so it calls the database encrypted only from evidence it can read without
+  the key, and otherwise says it could not be confirmed as encrypted and overwrites it as a file that may
+  be unencrypted; the unlock screen shows the erase's own summary, not the full result panel.
+
   Governance and the dual-use red lines that bound all of this are in
   [`GOVERNANCE.md`](GOVERNANCE.md) (also in **Help & docs**).
 

@@ -75,7 +75,9 @@ def test_decline_requires_typed_confirmation():
     orig = legal_api.perform_decline_uninstall
     legal_api.perform_decline_uninstall = lambda: (calls.append(1), {"scheduled": True, "note": "stub"})[1]
     try:
-        c = TestClient(_app())
+        # Row 1034: the decline is sent from the app's own page (this server's Origin and the per-start token).
+        c = TestClient(_app(), base_url="http://127.0.0.1:8000")
+        c.headers.update({"Origin": "http://127.0.0.1:8000", legal_api.DECLINE_TOKEN_HEADER: legal_api.token()})
         # Wrong word -> 400, no uninstall.
         assert c.post("/api/legal/decline", json={"confirm": True, "word": "nope"}).status_code == 400
         # Not confirmed -> 400, no uninstall.

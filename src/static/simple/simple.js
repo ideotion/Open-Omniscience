@@ -45,20 +45,62 @@
   // so the twelve shared locale files are untouched. A key missing there falls back to the
   // main engine (OOI18N.t), then to English.
   var STR = {};
-  var strLang = "en";
+  var strLang = null;
   function curLang() { try { return (window.OOI18N && OOI18N.current()) || "en"; } catch (e) { return "en"; } }
+  // English is its own key, so of the English file only the values with plural forms are kept (row 1045): "1 article",
+  // never "1 articles". Every other language keeps its whole file.
   function loadStrings() {
     var l = curLang();
-    if (l === strLang && (l === "en" || Object.keys(STR).length)) return Promise.resolve();
+    if (l === strLang) return Promise.resolve();
     strLang = l;
-    if (l === "en") { STR = {}; return Promise.resolve(); }
     return fetch("/static/simple/locales/" + encodeURIComponent(l) + ".json")
       .then(function (r) { return r.ok ? r.json() : {}; })
-      .then(function (d) { STR = (d && d.strings) || {}; })
-      .catch(function () { STR = {}; });
+      .then(function (d) {
+        var all = (d && d.strings) || {};
+        if (l !== "en") { STR = all; return; }
+        var plural = {};
+        Object.keys(all).forEach(function (k) { if (pluralForms(all[k])) plural[k] = all[k]; });
+        STR = plural;
+      })
+      .catch(function () { STR = {}; strLang = null; });  // a failed read is tried again on the next call
+  }
+  // Row 1045: simple mode's own strings may carry one form per CLDR plural category ("[one]...[few]...[other]..."),
+  // the format the main engine reads (i18n.js). A string the simple files do not hold goes through the main engine's tf,
+  // which chooses there. The number that chooses is n, else count, else the key's first placeholder; it arrives already
+  // formatted for the page language (grouping marks, Arabic-Indic or Bengali digits), so it is read back digit by digit.
+  var PLURAL_MARK = /\[(zero|one|two|few|many|other)\]/g;
+  function pluralForms(v) {
+    if (typeof v !== "string" || v.charAt(0) !== "[") return null;
+    var parts = v.split(PLURAL_MARK);
+    if (parts[0] !== "" || parts.length < 3) return null;
+    var forms = {};
+    for (var i = 1; i < parts.length; i += 2) forms[parts[i]] = parts[i + 1];
+    return forms.other == null ? null : forms;
+  }
+  function countOf(s, vars) {
+    if (!vars) return NaN;
+    var name = vars.n != null ? "n" : (vars.count != null ? "count" : null);
+    if (name == null) { var m = /\{(\w+)\}/.exec(s); if (m) name = m[1]; }
+    if (name == null || vars[name] == null) return NaN;
+    if (typeof vars[name] === "number") return vars[name];
+    var digits = String(vars[name]).replace(/[\u0660-\u0669\u06f0-\u06f9\u0966-\u096f\u09e6-\u09ef]/g, function (ch) {
+      var c = ch.charCodeAt(0);
+      return String(c - (c >= 0x09e6 ? 0x09e6 : c >= 0x0966 ? 0x0966 : c >= 0x06f0 ? 0x06f0 : 0x0660));
+    });
+    var neg = /^\s*[-\u2212]/.test(digits);
+    digits = digits.replace(/[^0-9]/g, "");
+    return digits ? (neg ? -1 : 1) * Number(digits) : NaN;
+  }
+  function pluralPick(forms, s, vars) {
+    var x = countOf(s, vars), cat;
+    try { cat = new Intl.PluralRules(curLang()).select(isFinite(x) ? x : 5); } catch (e) { cat = "other"; }
+    return forms[cat] != null ? forms[cat] : forms.other;
   }
   function t(s, vars) {
+    if (STR[s] == null && vars && window.OOI18N && OOI18N.tf) return OOI18N.tf(s, vars);
     var o = STR[s] != null ? STR[s] : ((window.OOI18N && OOI18N.t) ? OOI18N.t(s) : s);
+    var forms = pluralForms(o);
+    if (forms) o = pluralPick(forms, s, vars);
     if (vars) o = String(o).replace(/\{(\w+)\}/g, function (m, k) { return vars[k] == null ? m : String(vars[k]); });
     return o;
   }
@@ -87,6 +129,14 @@
     if (isNaN(d)) return String(iso);
     try { return new Intl.DateTimeFormat(curLang(), { dateStyle: "medium", timeStyle: "short" }).format(d); }
     catch (e) { return String(iso); }
+  }
+  // Row 1045: a country's name in the page language, never the server's English one. The full app's helper knows the
+  // codes CLDR names wrongly and the non-ISO ones; simple mode uses it when it is loaded, else the browser's own names.
+  function countryName(code, fallback) {
+    if (!code) return fallback || "";
+    if (typeof window.ooCountryName === "function") return window.ooCountryName(code, fallback || "") || fallback || code;
+    try { return new Intl.DisplayNames([curLang()], { type: "region" }).of(String(code).toUpperCase()) || fallback || code; }
+    catch (e) { return fallback || code; }
   }
   function langName(code) {
     if (!code) return "";
@@ -357,6 +407,13 @@
     if (Array.isArray(parts) && parts.length) return parts.map(function (p) { return tf(p.t, p.v); }).join(" ");
     return (c && c[field]) || "";
   }
+  // Row 1040: a Lead's title in the page language. The full app's cardTitle reads the producer's translatable title
+  // (title_i18n with its language-neutral title_vars) first, as the full view does; without it, the template here.
+  function cardTitleText(c) {
+    if (typeof window.cardTitle === "function") { var full = window.cardTitle(c); if (full) return full; }
+    if (c && c.title_i18n) return tf(c.title_i18n, c.title_vars || {});
+    return cardText(c, "title") || (c && c.title) || "";
+  }
   function bucketLabel(b) { return b ? t(b.label || b.bucket) : ""; }
 
   function StatusPanel() {
@@ -436,7 +493,7 @@
   var MAX_IDS = 500;   // the most article ids one request carries
   function LeadCard(props) {
     var c = props.card;
-    var title = cardText(c, "title") || c.title;
+    var title = cardTitleText(c);
     var summary = cardText(c, "summary") || c.summary;
     var thin = typeof c.n === "number" && c.n < 5;
     var trig = c.trigger || {};
@@ -770,7 +827,9 @@
       <div class="s-count">${r.data.total_exact === false ? t("At least {n} articles", { n: fmtInt(total) }) : t("{n} articles", { n: fmtInt(total) })}
         ${total > rows.length ? html`<span class="s-muted"> · ${t("showing the first {n}", { n: fmtInt(rows.length) })}</span>` : null}
         ${r.data.total_exact === false && segReason(r.data) ? html`<${Mark} kind="partial"/><${Details} what=${t("At least {n} articles", { n: fmtInt(total) })}>
-          <p class="s-caveat" id="s-seg-reason">${segReason(r.data)}</p><//>` : null}</div>
+          <p class="s-caveat" id="s-seg-reason">${segReason(r.data)}</p><//>` : null}
+        ${r.data.ordering && r.data.ordering.parts_statement ? html`<${Mark} kind="approx"/><${Details} what=${t("Order")}>
+          <p class="s-caveat" id="s-parts-order">${t("Ranked separately in each part of your library, so the order can differ from a single-file search; the set of results is the same.")}</p><//>` : null}</div>
       <${Glance} s=${s}/>
       <div class="s-actions"><button type="button" class="s-btn" onClick=${function () { openFullAnalysis(s); }}>
         ${t("Open the full analysis")}</button></div>
@@ -883,13 +942,13 @@
         <//>
       </div>
       ${withArt.length ? html`<ol class="s-ranks">${withArt.map(function (c) {
-        return html`<li><button type="button" class="s-rank" title=${c.name || c.country}
-          aria-label=${(c.name ? c.name + " (" + c.country + ")" : c.country) + ", " + t("{n} articles", { n: fmtInt(c.articles) })}
+        var cname = countryName(c.country, c.name);
+        return html`<li><button type="button" class="s-rank" title=${cname}
           onClick=${function () { go("search", { query: "", ids: null, countries: [c.country], langs: null, label: "" }); }}>
           <b class="s-code">${c.country}</b>
           <span class="s-barbox" aria-hidden="true"><span class="s-bar" style=${"width:" + Math.max(2, Math.round(100 * c.articles / max)) + "%"}></span></span>
           <span class="s-n">${t("{n} articles", { n: fmtInt(c.articles) })}</span>
-          <span class="s-sr">${c.name || ""}</span></button></li>`;
+          <span class="s-sr">${cname && cname !== c.country ? cname : ""}</span></button></li>`;
       })}</ol>` : html`<${Empty}>${t("No articles yet. Go online on Today to start collecting.")}<//>`}
       ${waiting > 0 ? html`<p class="s-muted s-foot">${t("{n} more countries have sources but no articles yet.", { n: fmtInt(waiting) })}</p>` : null}
       <button type="button" class="s-link" onClick=${function () { peekFull("timemap"); }}>${t("The map and timeline in the full view")}</button>
@@ -914,9 +973,7 @@
         <p class="s-caveat">${t("A price can be old: read its date.")}</p>
       <//></div><ul class="s-nums">${rows.map(function (x) {
       var l = x.latest || {};
-      return html`<li class="s-num"><button type="button" class="s-num-btn" onClick=${function () { peekFull("markets"); }}
-        aria-label=${[x.name || x.symbol, fmtNum(l.price) + " " + (l.currency || "") + (l.unit ? "/" + l.unit : ""), fmtDate(l.observed_on),
-          t("{n} values stored", { n: fmtInt(x.points) })].join(", ")}>
+      return html`<li class="s-num"><button type="button" class="s-num-btn" onClick=${function () { peekFull("markets"); }}>
         <span class="s-num-name" dir="auto">${x.name || x.symbol}</span>
         <b class="s-num-val">${fmtNum(l.price)} <small>${(l.currency || "") + (l.unit ? "/" + l.unit : "")}</small></b>
         <span class="s-meta">${fmtDate(l.observed_on)}</span>

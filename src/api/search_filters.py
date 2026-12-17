@@ -354,6 +354,12 @@ _ORDER_STATEMENTS = {
 }
 
 
+# R1044/R1045 (row 1083): relevance is scored inside each corpus file (bm25 reads that file's own counts), so a list ranked
+# across the shared file and its segments can differ in order from the one-file list (same set). The wording is R1045's. Said wherever such a list is shown or
+# exported; the text is the translation KEY (the page translates it, an export states it in English).
+PARTS_STATEMENT = "Ranked separately in each part of your library, so the order can differ from a single-file search; the set of results is the same."
+
+
 # R864 (3), row 508: when a text query matched more articles than search ranks, a sort other than
 # relevance ordered only the most relevant ones, and the list says so. ``{n}`` is the cap.
 _CAP_STATEMENTS = {
@@ -376,6 +382,7 @@ def result_ordering(
     ids: bool = False,
     keyword_resolved: bool = True,
     capped_at: int | None = None,
+    across_parts: bool = False,
 ) -> dict[str, str | int | None]:
     """The order a result list is in: ``{"by", "direction", "statement"}``.
 
@@ -389,7 +396,10 @@ def result_ordering(
 
     ``capped_at`` (R864, row 508): the query matched more than the ``capped_at`` candidates search
     ranks, so a sort other than relevance ordered those only; ``cap_statement`` says so. (A query with no
-    ranked part never reaches the cap: field filters alone are a browse, and a negative alone searches nothing.)"""
+    ranked part never reaches the cap: field filters alone are a browse, and a negative alone searches nothing.)
+
+    ``across_parts`` (R1044, row 1083): the ranked matches were merged from more than one corpus file, so a relevance order
+    can differ from the one-file order (R1045); ``parts_statement`` says so (only for relevance: every other order is exact across files)."""
     if ids:
         return {"by": "request", "direction": None, "statement": _ORDER_STATEMENTS["request"]}
     by = sort_by or ("relevance" if query else "date")
@@ -403,4 +413,6 @@ def result_ordering(
         # The statement is the KEY (a {n} template, translated on screen); the export states it filled in.
         out["among_most_relevant"] = int(capped_at)
         out["cap_statement"] = _CAP_STATEMENTS[by]
+    if across_parts and by == "relevance":
+        out["parts_statement"] = PARTS_STATEMENT
     return out

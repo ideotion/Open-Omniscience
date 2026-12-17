@@ -163,6 +163,18 @@ def start() -> None:
         _open_locked()
 
 
+def stop() -> None:
+    """Close this process's map and never open it again in this process. Called by the panic wipe before it erases: on Windows a
+    mapped file cannot be deleted, so the wipe left it in the data folder (row 1034, found by the locked-wipe test on Windows CI), and
+    a later wired call would otherwise make the file, and its folder, again inside the wiped data folder. Never raises."""
+    with _LOCK:
+        mm = _STATE["map"]
+        _STATE.update({"map": None, "failed": True})
+        if mm is not None:
+            with contextlib.suppress(Exception):
+                mm.close()
+
+
 def capture_previous_now() -> None:
     """Preserve the previous process's file before anything of this process's can replace it. Called at boot; also done by the
     first :func:`native_call`, so the order of the two cannot lose it."""

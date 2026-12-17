@@ -181,6 +181,7 @@
   "These figures were not read yet.": "ये आँकड़े अभी पढ़े नहीं गए हैं।",
   "Read them now (this slows the import's analysis while it runs)": "अभी पढ़ें (पढ़ते समय यह आयात के विश्लेषण को धीमा करता है)",
   "{n} of {m} corpus files could not be searched.": "{m} में से {n} कॉर्पस फ़ाइलों में खोज नहीं हो सकी।",
-  "This kind of search does not cover the other parts of your corpus yet.": "इस तरह की खोज अभी आपके संग्रह के बाकी भागों तक नहीं पहुँचती।"
+  "This kind of search does not cover the other parts of your corpus yet.": "इस तरह की खोज अभी आपके संग्रह के बाकी भागों तक नहीं पहुँचती।",
+  "Ranked separately in each part of your library, so the order can differ from a single-file search; the set of results is the same.": "आपकी लाइब्रेरी के हर भाग में अलग से क्रमबद्ध किया जाता है, इसलिए क्रम एक ही फ़ाइल वाली खोज से अलग हो सकता है; परिणामों का समूह वही है।"
  }
 }
