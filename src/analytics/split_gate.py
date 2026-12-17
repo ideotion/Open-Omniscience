@@ -54,6 +54,17 @@ def library_is_split() -> bool:
         return True
 
 
+#: What an article-derived file covers, said in the file itself (R1046, row 1082). Plain words, never "segment" (#8).
+COVERS_WHOLE = "whole library"
+COVERS_MAIN = "main part only: the library is stored in several parts and this file does not count the others"
+
+
+def covers() -> str:
+    """The ``library_covers`` value for a file built from the main part's articles: :data:`COVERS_MAIN` when the library
+    is split (or the check fails: fails closed, as :func:`library_is_split`), :data:`COVERS_WHOLE` otherwise."""
+    return COVERS_MAIN if library_is_split() else COVERS_WHOLE
+
+
 def refuse_when_split(*, backup: bool = False) -> None:
     """Raise a 409 carrying :data:`REFUSAL` (or :data:`REFUSAL_BACKUP`) when the library is split; return otherwise."""
     if library_is_split():

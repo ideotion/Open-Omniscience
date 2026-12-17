@@ -1695,6 +1695,7 @@ def _write_stopped(parts: _Parts, generated_at: str, reason: str, during: str, d
         parts.put("README.md", _readme())
     parts.put("manifest.json", _json({
         "schema": SCHEMA,
+        "library_covers": _covers(),  # R1046 (row 1082): what the articles read here cover
         "generated_at": generated_at,
         "temporary": True,
         "provenance": "deduced · not a verdict · propose, never auto-apply · EXPORT-ONLY, no writes",
@@ -2170,3 +2171,10 @@ def _write_report_members(
     parts.put("README.md", _readme())
     parts.put("manifest.json", _json(manifest))  # last: see ZIP_MEMBER_ORDER
     yield
+
+
+def _covers() -> str:
+    """R1046 (row 1082): ``library_covers`` for a file built from the articles (imported here, when a file is made)."""
+    from src.analytics.split_gate import covers
+
+    return covers()

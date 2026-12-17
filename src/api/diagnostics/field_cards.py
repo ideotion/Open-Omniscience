@@ -53,6 +53,7 @@ from fastapi import Depends, HTTPException
 from fastapi.responses import Response
 from sqlalchemy.orm import Session
 
+from src.analytics.split_gate import covers as _library_covers
 from src.database.session import get_db
 
 from ._base import router
@@ -250,6 +251,7 @@ def build_field_cards_files(db: Session, *, now: datetime | None = None) -> dict
     meta = {k: payload.get(k) for k in meta_keys if k in payload}
     feed = {
         "schema": FIELD_CARDS_SCHEMA,
+        "library_covers": _library_covers(),  # R1046 (row 1082): what the cards and their evidence cover
         "feed_present": has_feed,
         "feed": meta,
         "stale_by_corpus_growth": stale,
