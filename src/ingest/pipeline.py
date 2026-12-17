@@ -968,7 +968,10 @@ def ingest_source(
     # otherwise freeze the validators for as long as the entry stays in the feed. After that the validator is stored, as
     # before row 526, and the entry comes back with the feed's next change.
     unanswered_held = unanswered_entries if _no_answer_run(source.id, unanswered_entries) <= HELD_NO_ANSWER_PASSES else 0
-    held = deferred_entries + unanswered_held > 0
+    # Row 1049 (audit D3-6): an entry OUR store failed to write (the batch redo's "errors") was read but not kept. A validator
+    # stored now would make the next pass a 304 and the entry would wait for the feed's next change, while the log says it is
+    # "re-fetched next pass"; the old validators are kept, so it is.
+    held = deferred_entries + unanswered_held + tally.get("errors", 0) > 0
     _record_feed_state(session, source.id, feed_resp, keep_validators=held)
     if after_failure:
         # The first READ after a run of failures (row 454): the failures' climb ends here, so a quiet 200 starts the
