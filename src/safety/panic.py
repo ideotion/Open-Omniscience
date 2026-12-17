@@ -226,6 +226,12 @@ def _close_database_now() -> None:
     except Exception:  # noqa: BLE001 - never stops the wipe  # nosec B110
         pass
     try:
+        from src.monitoring.native_inflight import stop as _native_stop
+
+        _native_stop()  # row 1034: its mapped file cannot be deleted on Windows while mapped, and is never made again after this
+    except Exception:  # noqa: BLE001 - never stops the wipe  # nosec B110
+        pass
+    try:
         from src.database.after_shutdown import refuse_threads, stop_jobs_and_close
 
         stop_jobs_and_close(0.0)

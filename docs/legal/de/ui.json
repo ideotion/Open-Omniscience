@@ -13,5 +13,6 @@
   "decline_confirm_btn": "Deinstallieren und alles löschen",
   "decline_cancel_btn": "Abbrechen",
   "uninstalling": "Wird deinstalliert — die App wird beendet und ihre Dateien werden entfernt. Sie können dieses Fenster schließen.",
-  "error": "Die Rechtsdokumente konnten nicht geladen werden."
+  "error": "Die Rechtsdokumente konnten nicht geladen werden.",
+  "decline_refused": "Die App hat die Deinstallation über diese Anfrage abgelehnt: Sie nimmt sie nur von ihrer eigenen Startseite für den ersten Start an. Laden Sie diese Seite neu und versuchen Sie es erneut."
 }

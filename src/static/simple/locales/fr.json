@@ -57,7 +57,7 @@
   "Newest": "Plus récents",
   "Mixed": "Mélangés",
   "This list": "Cette liste",
-  "{n} articles are held back until their source has been checked.": "{n} articles sont retenus jusqu'à ce que leur source ait été vérifiée.",
+  "{n} articles are held back until their source has been checked.": "[one]{n} article est retenu jusqu'à ce que sa source ait été vérifiée.[other]{n} articles sont retenus jusqu'à ce que leur source ait été vérifiée.",
   "No articles yet. Go online on Today to start collecting.": "Aucun article pour l'instant. Passez en ligne depuis Aujourd'hui pour commencer la collecte.",
   "Show more": "Afficher plus",
   "Most coverage from": "Le plus couvert par",
@@ -69,8 +69,8 @@
   "Articles read": "Articles lus",
   "Computed": "Calculé",
   "No article matches. Try fewer or different words.": "Aucun article ne correspond. Essayez moins de mots ou d'autres mots.",
-  "At least {n} articles": "Au moins {n} articles",
-  "{n} articles": "{n} articles",
+  "At least {n} articles": "[one]Au moins {n} article[other]Au moins {n} articles",
+  "{n} articles": "[one]{n} article[other]{n} articles",
   "showing the first {n}": "les {n} premiers affichés",
   "Open the full analysis": "Ouvrir l'analyse complète",
   "Search your articles": "Rechercher dans vos articles",
@@ -134,9 +134,9 @@
   "Where your articles come from. Choose a country to read its articles.": "D'où viennent vos articles. Choisissez un pays pour lire ses articles.",
   "World": "Monde",
   "and {n} more": "et {n} de plus",
-  "{n} more countries have sources but no articles yet.": "{n} autres pays ont des sources mais pas encore d'articles.",
-  "{n} values": "{n} valeurs",
-  "{n} values stored": "{n} valeurs stockées",
+  "{n} more countries have sources but no articles yet.": "[one]{n} autre pays a des sources mais pas encore d'articles.[other]{n} autres pays ont des sources mais pas encore d'articles.",
+  "{n} values": "[one]{n} valeur[other]{n} valeurs",
+  "{n} values stored": "[one]{n} valeur stockée[other]{n} valeurs stockées",
   "{name} is already in your sources.": "{name} fait déjà partie de vos sources.",
   "The latest stored price of each series.": "Le dernier prix stocké de chaque série.",
   "Prices are imported in the full view, with your consent; nothing is fetched here. Each card shows the newest stored value and its date.": "Les prix s'importent dans la vue complète, avec votre accord ; rien n'est récupéré ici. Chaque carte montre la valeur stockée la plus récente et sa date.",
@@ -181,6 +181,7 @@
   "These figures were not read yet.": "Ces chiffres n'ont pas encore été lus.",
   "Read them now (this slows the import's analysis while it runs)": "Les lire maintenant (cela ralentit l'analyse de l'importation pendant la lecture)",
   "{n} of {m} corpus files could not be searched.": "{n} fichiers du corpus sur {m} n'ont pas pu être parcourus.",
-  "This kind of search does not cover the other parts of your corpus yet.": "Ce type de recherche ne couvre pas encore les autres parties de votre corpus."
+  "This kind of search does not cover the other parts of your corpus yet.": "Ce type de recherche ne couvre pas encore les autres parties de votre corpus.",
+  "Ranked separately in each part of your library, so the order can differ from a single-file search; the set of results is the same.": "Classé séparément dans chaque partie de votre bibliothèque : l'ordre peut donc différer de celui d'une recherche dans un seul fichier ; l'ensemble des résultats est le même."
  }
 }

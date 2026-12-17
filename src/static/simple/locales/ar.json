@@ -57,7 +57,7 @@
   "Newest": "الأحدث",
   "Mixed": "مختلط",
   "This list": "هذه القائمة",
-  "{n} articles are held back until their source has been checked.": "{n} مقالة محجوزة حتى يُفحص مصدرها.",
+  "{n} articles are held back until their source has been checked.": "[zero]{n} مقالة محجوزة حتى يُفحص مصدرها.[one]{n} مقالة محجوزة حتى يُفحص مصدرها.[two]{n} مقالتان محجوزتان حتى يُفحص مصدرهما.[few]{n} مقالات محجوزة حتى يُفحص مصدرها.[many]{n} مقالة محجوزة حتى يُفحص مصدرها.[other]{n} مقالة محجوزة حتى يُفحص مصدرها.",
   "No articles yet. Go online on Today to start collecting.": "لا مقالات بعد. اتصل بالشبكة من «اليوم» لبدء الجمع.",
   "Show more": "عرض المزيد",
   "Most coverage from": "أكثر تغطية من",
@@ -69,8 +69,8 @@
   "Articles read": "المقالات المقروءة",
   "Computed": "وقت الحساب",
   "No article matches. Try fewer or different words.": "لا مقالة مطابقة. جرّب كلمات أقل أو مختلفة.",
-  "At least {n} articles": "{n} مقالة على الأقل",
-  "{n} articles": "{n} مقالة",
+  "At least {n} articles": "[zero]{n} مقالة على الأقل[one]{n} مقالة على الأقل[two]{n} مقالتان على الأقل[few]{n} مقالات على الأقل[many]{n} مقالة على الأقل[other]{n} مقالة على الأقل",
+  "{n} articles": "[zero]{n} مقالة[one]{n} مقالة[two]{n} مقالتان[few]{n} مقالات[many]{n} مقالة[other]{n} مقالة",
   "showing the first {n}": "عرض أول {n}",
   "Open the full analysis": "فتح التحليل الكامل",
   "Search your articles": "ابحث في مقالاتك",
@@ -134,9 +134,9 @@
   "Where your articles come from. Choose a country to read its articles.": "من أين تأتي مقالاتك. اختر بلدًا لقراءة مقالاته.",
   "World": "العالم",
   "and {n} more": "و{n} أخرى",
-  "{n} more countries have sources but no articles yet.": "لدى {n} من البلدان الأخرى مصادر لكن لا مقالات بعد.",
-  "{n} values": "{n} قيمة",
-  "{n} values stored": "{n} قيمة مخزنة",
+  "{n} more countries have sources but no articles yet.": "[zero]لدى {n} من البلدان الأخرى مصادر لكن لا مقالات بعد.[one]لدى بلد آخر ({n}) مصادر لكن لا مقالات بعد.[two]لدى بلدين آخرين ({n}) مصادر لكن لا مقالات بعد.[few]لدى {n} بلدان أخرى مصادر لكن لا مقالات بعد.[many]لدى {n} بلدًا آخر مصادر لكن لا مقالات بعد.[other]لدى {n} من البلدان الأخرى مصادر لكن لا مقالات بعد.",
+  "{n} values": "[zero]{n} قيمة[one]{n} قيمة[two]{n} قيمتان[few]{n} قيم[many]{n} قيمة[other]{n} قيمة",
+  "{n} values stored": "[zero]{n} قيمة مخزنة[one]{n} قيمة مخزنة[two]{n} قيمتان مخزنتان[few]{n} قيم مخزنة[many]{n} قيمة مخزنة[other]{n} قيمة مخزنة",
   "{name} is already in your sources.": "{name} موجود بالفعل في مصادرك.",
   "The latest stored price of each series.": "آخر سعر مخزّن لكل سلسلة.",
   "Prices are imported in the full view, with your consent; nothing is fetched here. Each card shows the newest stored value and its date.": "تُستورد الأسعار في العرض الكامل بموافقتك؛ لا يُجلب شيء هنا. تعرض كل بطاقة أحدث قيمة مخزّنة وتاريخها.",
@@ -181,6 +181,7 @@
   "These figures were not read yet.": "لم تُقرأ هذه الأرقام بعد.",
   "Read them now (this slows the import's analysis while it runs)": "اقرأها الآن (يُبطئ هذا تحليل الاستيراد أثناء القراءة)",
   "{n} of {m} corpus files could not be searched.": "تعذّر البحث في {n} من {m} من ملفات مجموعتك.",
-  "This kind of search does not cover the other parts of your corpus yet.": "هذا النوع من البحث لا يشمل الأجزاء الأخرى من مجموعتك بعد."
+  "This kind of search does not cover the other parts of your corpus yet.": "هذا النوع من البحث لا يشمل الأجزاء الأخرى من مجموعتك بعد.",
+  "Ranked separately in each part of your library, so the order can differ from a single-file search; the set of results is the same.": "يُرتَّب كل جزء من مكتبتك على حدة، لذا قد يختلف الترتيب عن البحث في ملف واحد؛ أما مجموعة النتائج فهي نفسها."
  }
 }
