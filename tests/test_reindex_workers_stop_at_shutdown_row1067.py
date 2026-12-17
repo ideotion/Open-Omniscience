@@ -55,14 +55,14 @@ if fs_pid is not None:
             pass
         time.sleep(0.05)
 print("RESULT " + json.dumps({"method": ctx.get_start_method(), "workers": len(workers), "killed": killed,
-      "alive": [w.is_alive() for w in workers], "fs": fs_pid is not None, "stopped": stopped, "fs_alive": alive_fs}))
+      "alive": [w.is_alive() for w in workers], "fs": fs_pid is not None, "stopped": stopped, "fs_alive": alive_fs}), flush=True)
 os._exit(0)
 """
 
 
 def test_the_shutdown_calls_end_busy_workers_and_the_forkserver():
     proc = subprocess.run([sys.executable, "-c", _CHILD], cwd=ROOT, capture_output=True, text=True, timeout=180,
-                          env={**__import__("os").environ, "PYTHONPATH": str(ROOT)})
+                          env={**__import__("os").environ, "PYTHONPATH": str(ROOT), "PYTHONUNBUFFERED": "1"})
     line = next((ln for ln in proc.stdout.splitlines() if ln.startswith("RESULT ")), None)
     assert line, (proc.stdout + proc.stderr)[-2000:]
     got = json.loads(line[7:])

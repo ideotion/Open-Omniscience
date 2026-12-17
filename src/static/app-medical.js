@@ -229,16 +229,16 @@
   const _CR_SAID = {retracted: "a retraction", notice: "a notice that is not a retraction",
     none_listed: "no retraction or notice", not_in_crossref: "nothing: the DOI was not in Crossref"};
   function _crossrefDropped(cr) {
-    const e = (cr && cr.earlier) || [];
-    const prev = e.length ? e[e.length - 1] : null;
-    return !!prev && (prev.outcome === "retracted" || prev.outcome === "notice") && cr.outcome !== prev.outcome;
+    const crEarlier = (cr && cr.earlier) || [];
+    const crLast = crEarlier.length ? crEarlier[crEarlier.length - 1] : null;
+    return !!crLast && (crLast.outcome === "retracted" || crLast.outcome === "notice") && cr.outcome !== crLast.outcome;
   }
   function _crossrefEarlierHtml(cr) {
-    const e = (cr && cr.earlier) || [];
-    if (!e.length) return "";
-    const prev = e[e.length - 1];
-    const said = Object.hasOwn(_CR_SAID, prev.outcome) ? _t(_CR_SAID[prev.outcome]) : String(prev.outcome || "");
-    const line = _tf("Crossref's answer changed. Asked {date}, it listed {before}.", {date: ooIsoDate(prev.checked_at), before: said});
+    const crList = (cr && cr.earlier) || [];
+    if (!crList.length) return "";
+    const crBefore = crList[crList.length - 1];
+    const said = Object.hasOwn(_CR_SAID, crBefore.outcome) ? _t(_CR_SAID[crBefore.outcome]) : String(crBefore.outcome || "");
+    const line = _tf("Crossref's answer changed. Asked {date}, it listed {before}.", {date: ooIsoDate(crBefore.checked_at), before: said});
     return `<div class="${_crossrefDropped(cr) ? "card-caveat" : "hint"}">${esc(line)}</div>`;
   }
 
