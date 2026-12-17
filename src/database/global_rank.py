@@ -369,10 +369,17 @@ def phrase_rows(con: Any, label: Any, totals: FileTotals, phrase: Phrase) -> _Ph
         if k not in _ROWS_CACHE and len(ids) <= _ROWS_MAX:
             _ROWS_CACHE[k] = got
             _rows_held += len(ids)
-            while _rows_held > _ROWS_MAX and _ROWS_CACHE:
-                _old, gone = _ROWS_CACHE.popitem(last=False)
-                _rows_held -= len(gone.ids)
+            _trim_rows_locked()
     return got
+
+
+def _trim_rows_locked() -> None:
+    """Oldest phrase rows out until the cache is within :data:`_ROWS_MAX`. The caller holds ``_ROWS_LOCK``; the loop
+    sits in this frame, outside any ``with``, so an interrupt between two turns skips no cleanup (A-012, R162)."""
+    global _rows_held
+    while _rows_held > _ROWS_MAX and _ROWS_CACHE:
+        _old, gone = _ROWS_CACHE.popitem(last=False)
+        _rows_held -= len(gone.ids)
 
 
 class _Moved(RuntimeError):
@@ -380,10 +387,18 @@ class _Moved(RuntimeError):
 
 
 def _forget(label: Any, key: bytes) -> None:
-    global _rows_held
     with _ROWS_LOCK:
-        for k in [k for k in _ROWS_CACHE if k[0] == label and k[1] == key]:
-            _rows_held -= len(_ROWS_CACHE.pop(k).ids)
+        _drop_rows_locked(label, key)
+
+
+def _drop_rows_locked(label: Any, key: bytes) -> None:
+    """The phrase rows kept for one file state, dropped. The caller holds ``_ROWS_LOCK`` (loop outside any ``with``, as
+    :func:`_trim_rows_locked`)."""
+    global _rows_held
+    for k in list(_ROWS_CACHE):
+        if k[0] != label or k[1] != key:
+            continue
+        _rows_held -= len(_ROWS_CACHE.pop(k).ids)
 
 
 def phrase_hits(con: Any, label: Any, totals: FileTotals, phrases: Iterable[Phrase]) -> dict[int, int]:
