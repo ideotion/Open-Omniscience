@@ -233,6 +233,12 @@ def _serialisable(doc: dict[str, Any]) -> dict[str, Any]:
     tokens = _run_tokens(doc)
     if tokens:
         out[RUN_TOKEN_FIELD] = tokens
+    retired = _retired_entries(doc)
+    if retired:
+        out[RETIRED_FIELD] = retired
+    pins = _pin_entries(doc)
+    if pins:
+        out[PIN_FIELD] = pins
     return out
 
 
@@ -447,6 +453,224 @@ def pending_delete_nonces(main: Path) -> frozenset[str]:
     except Exception:  # noqa: BLE001
         return frozenset()
 
+# --- R1042 (row 1088): the record of a retired segment copy ------------------------------------------------------------------
+
+#: R1042: a segment copy retired by a swap (``corpus/seg-<n>.db.old-<16 hex>``, written by ``segment_open.replace_segment``) is
+#: removed automatically only when this field names it: the swap wrote the entry, bound to the retired file's own (device, inode)
+#: (that, with the name's 64 random bits, is the binding; the MAC of its first 16 bytes under the record's binding key adds
+#: little, since a plaintext SQLite file always starts with the same header, and no byte of the file is stored), with the name
+#: and the (device, inode) of the segment file that replaced it. A ``.old-`` file with no entry, or one whose entry no longer names it, is only ever listed for the person.
+RETIRED_FIELD = "retired_copies"
+_RETIRED_NAME_RE = re.compile(r"\A(seg-[1-9][0-9]{0,3}\.db)\.old-[0-9a-f]{16}\Z")
+_RETIRED_MAX = 64
+
+
+def _retired_entries(doc: Any) -> dict[str, dict[str, Any]]:
+    """The well-formed retired-copy entries of ``doc`` (name -> dev, ino, mac, replacement); anything malformed is dropped."""
+    raw = doc.get(RETIRED_FIELD) if isinstance(doc, dict) else None
+    if not isinstance(raw, dict):
+        return {}
+    out: dict[str, dict[str, Any]] = {}
+    for name, e in raw.items():
+        m = _RETIRED_NAME_RE.match(name) if isinstance(name, str) else None
+        if m is None or not isinstance(e, dict):
+            continue
+        dev, ino, mac, rep_ = e.get("dev"), e.get("ino"), e.get("mac"), e.get("replacement")
+        rdev, rino = e.get("rep_dev"), e.get("rep_ino")
+        if (type(dev) is int and type(ino) is int and isinstance(mac, str) and len(mac) == 64 and rep_ == m.group(1)
+                and type(rdev) is int and type(rino) is int):
+            out[name] = {"dev": dev, "ino": ino, "mac": mac, "replacement": rep_, "rep_dev": rdev, "rep_ino": rino}
+    return dict(sorted(out.items())[:_RETIRED_MAX])
+
+
+def _retired_mac(key: bytes, name: str, head: bytes) -> str:
+    import hashlib
+    import hmac
+
+    return hmac.new(key, b"retired-copy\0" + name.encode("ascii") + b"\0" + head[:16], hashlib.sha256).hexdigest()
+
+
+def note_retired(main: Path, retired: Path, replacement: tuple[int, int]) -> bool:
+    """R1042: record that a swap of this installation retired the segment copy at ``retired`` (its name
+    ``seg-<n>.db.old-<16 hex>``; the replacement is ``seg-<n>.db``, the file with (device, inode) ``replacement``), bound to
+    that very file. Returns False (nothing recorded:
+    the copy is then only listed for the person, never removed automatically) when the name is not a retired name, the file
+    cannot be marked or the record cannot be written. Never raises."""
+    name = retired.name
+    if _RETIRED_NAME_RE.match(name) is None:
+        return False
+    mark = _head_mark(retired)
+    if mark is None:
+        return False
+    import secrets
+
+    from src.safety.file_lock import atomic_replace, file_lock
+
+    path = _record_path(main)
+    try:
+        if not path.parent.is_dir():
+            return False  # never makes the data folder (R802/R806)
+        with file_lock(path):
+            doc = _read_record_at(path)
+            key = _binding_key(doc)
+            if key is None:
+                key = secrets.token_bytes(32)
+                doc[BINDING_KEY_FIELD] = key.hex()
+            entries = _retired_entries(doc)
+            if len(entries) >= _RETIRED_MAX and name not in entries:
+                return False
+            entries[name] = {"dev": int(mark[0]), "ino": int(mark[1]), "mac": _retired_mac(key, name, mark[2]),
+                             "replacement": name.split(".old-", 1)[0],
+                             "rep_dev": int(replacement[0]), "rep_ino": int(replacement[1])}
+            doc[RETIRED_FIELD] = entries
+            text = json.dumps(_serialisable(doc), indent=1, sort_keys=True)
+            if len(text.encode("utf-8")) > RECORD_MAX_BYTES:
+                return False
+            atomic_replace(path, text)
+        return True
+    except Exception as exc:  # noqa: BLE001 - without the entry the copy is listed for the person, never removed on its name
+        log_failure(_LOG, "the at-rest record could not note a retired segment copy", exc, level=logging.DEBUG)
+        return False
+
+
+def retired_names(main: Path, retired: Path) -> tuple[int, int] | None:
+    """R1042: when the record holds an entry for the retired copy's name AND it names the very file at ``retired`` now (the
+    same device, inode and MAC of its first 16 bytes), the (device, inode) of the replacement the swap put in its place; else
+    None (anything unreadable, missing or malformed). Never raises."""
+    try:
+        name = retired.name
+        doc = _read_record_at(_record_path(main))
+        key = _binding_key(doc)
+        entry = _retired_entries(doc).get(name)
+        mark = _head_mark(retired)
+        if key is None or entry is None or mark is None:
+            return None
+        import hmac
+
+        if (entry["dev"], entry["ino"]) == (mark[0], mark[1]) and hmac.compare_digest(
+            bytes.fromhex(entry["mac"]), bytes.fromhex(_retired_mac(key, name, mark[2]))
+        ):
+            return (entry["rep_dev"], entry["rep_ino"])
+        return None
+    except Exception:  # noqa: BLE001 - no evidence
+        return None
+
+
+def drop_retired(main: Path, names: Any) -> None:
+    """Remove the entries of the retired copies ``names`` (removed, or gone). Never creates the record; never raises."""
+    from src.safety.file_lock import atomic_replace, file_lock
+
+    want = {names} if isinstance(names, str) else set(names)
+    path = _record_path(main)
+    if _record_bytes(path) is None or not want:
+        return
+    try:
+        with file_lock(path):
+            doc = _read_record_at(path)
+            entries = _retired_entries(doc)
+            if not want & entries.keys():
+                return
+            kept = dict(entries)
+            for k in want:  # no filtered comprehension under the lock: its back-edge would sit outside the with (R162)
+                kept.pop(k, None)
+            doc[RETIRED_FIELD] = kept
+            atomic_replace(path, json.dumps(_serialisable(doc), indent=1, sort_keys=True))
+    except Exception as exc:  # noqa: BLE001 - an entry left names a file that is gone: it can never match a new one's MAC
+        log_failure(_LOG, "the at-rest record could not drop retired segment copies", exc)
+
+
+def retired_entry_names(main: Path) -> frozenset[str]:
+    """The retired-copy names the record holds. Never raises."""
+    try:
+        return frozenset(_retired_entries(_read_record_at(_record_path(main))))
+    except Exception:  # noqa: BLE001
+        return frozenset()
+
+
+# --- R872 (row 536, stage 8; gate row 1081): the plaintext pins of an encrypt across the library's parts -------------------
+
+#: R872 step 0: before an encrypt touches any file, each plaintext segment's (device, inode) is written here. Once the shared
+#: file is ciphertext, a plaintext segment beside it is read only when its identity is its pin (``segment_open.open_segment``'s
+#: ``plaintext_pin``), so a plaintext file put there later, with another inode, stays refused. No byte of the file and no salt
+#: is stored (R828); the record is never in a backup. A pin goes once its segment is encrypted, proven and its plaintext
+#: overwritten, or when no file with that identity is left.
+PIN_FIELD = "plaintext_pins"
+_PIN_NAME_RE = re.compile(r"\Aseg-[1-9][0-9]{0,3}\.db\Z")
+_PIN_MAX = 10_000
+
+
+def _pin_entries(doc: Any) -> dict[str, dict[str, int]]:
+    raw = doc.get(PIN_FIELD) if isinstance(doc, dict) else None
+    if not isinstance(raw, dict):
+        return {}
+    out: dict[str, dict[str, int]] = {}
+    for name, e in raw.items():
+        if not isinstance(name, str) or _PIN_NAME_RE.match(name) is None or not isinstance(e, dict):
+            continue
+        dev, ino = e.get("dev"), e.get("ino")
+        if type(dev) is int and type(ino) is int:
+            out[name] = {"dev": dev, "ino": ino}
+    return dict(sorted(out.items())[:_PIN_MAX])
+
+
+def note_pins(main: Path, pins: dict[str, tuple[int, int]]) -> bool:
+    """R872 step 0: write the pins ``{"seg-<n>.db": (device, inode)}`` (an entry already there for a name is replaced). False,
+    with nothing written, when the record cannot be written: the encrypt is then refused before any file is touched."""
+    from src.safety.file_lock import atomic_replace, file_lock
+
+    want = {n: (int(i[0]), int(i[1])) for n, i in pins.items() if _PIN_NAME_RE.match(n)}
+    if len(want) != len(pins):
+        return False
+    path = _record_path(main)
+    try:
+        if not path.parent.is_dir():
+            return False
+        with file_lock(path):
+            doc = _read_record_at(path)
+            entries = _pin_entries(doc)
+            entries.update({n: {"dev": i[0], "ino": i[1]} for n, i in want.items()})
+            doc[PIN_FIELD] = entries
+            text = json.dumps(_serialisable(doc), indent=1, sort_keys=True)
+            if len(text.encode("utf-8")) > RECORD_MAX_BYTES:
+                return False
+            atomic_replace(path, text)
+        return True
+    except Exception as exc:  # noqa: BLE001 - no pin, no encrypt
+        log_failure(_LOG, "the at-rest record could not hold the plaintext pins", exc, level=logging.DEBUG)
+        return False
+
+
+def plaintext_pins(main: Path) -> dict[str, tuple[int, int]]:
+    """The pins the record holds, ``{"seg-<n>.db": (device, inode)}``. Never raises."""
+    try:
+        return {n: (e["dev"], e["ino"]) for n, e in _pin_entries(_read_record_at(_record_path(main))).items()}
+    except Exception:  # noqa: BLE001
+        return {}
+
+
+def drop_pins(main: Path, names: Any) -> None:
+    """Remove the pins of ``names``. Never creates the record; never raises."""
+    from src.safety.file_lock import atomic_replace, file_lock
+
+    want = {names} if isinstance(names, str) else set(names)
+    path = _record_path(main)
+    if _record_bytes(path) is None or not want:
+        return
+    try:
+        with file_lock(path):
+            doc = _read_record_at(path)
+            entries = _pin_entries(doc)
+            if not want & entries.keys():
+                return
+            kept = dict(entries)
+            for k in want:  # no filtered comprehension under the lock (R162)
+                kept.pop(k, None)
+            doc[PIN_FIELD] = kept
+            atomic_replace(path, json.dumps(_serialisable(doc), indent=1, sort_keys=True))
+    except Exception as exc:  # noqa: BLE001 - a stale pin names an identity no new file can have while it is still in use
+        log_failure(_LOG, "the at-rest record could not drop plaintext pins", exc)
+
+
 # --- R862: the per-run token -------------------------------------------------------------------------------------------------
 
 #: R862 (1): the run token the record holds beside the one the corpus file holds (``segment_delete.RUN_TOKEN_KEY``). Both are
@@ -621,6 +845,12 @@ def _read_record_at(path: Path) -> dict[str, Any]:
     tokens = _run_tokens(doc)
     if tokens:
         out[RUN_TOKEN_FIELD] = tokens
+    retired = _retired_entries(doc)
+    if retired:
+        out[RETIRED_FIELD] = retired
+    pins = _pin_entries(doc)
+    if pins:
+        out[PIN_FIELD] = pins
     return out
 
 
@@ -1154,6 +1384,10 @@ def status(main: Path | None = None) -> dict[str, Any]:
         r["recorded_at"] = (record["stores"].get(r["store"]) or {}).get("encrypted_at")
     corpus_encrypted = bool(out_rows) and out_rows[0]["state"] == "encrypted"
     pending = _pending_of(out_rows) if corpus_encrypted else []
+    if corpus_encrypted and rows:
+        from src.database.encrypt_segments import plaintext_parts
+
+        pending += plaintext_parts(rows[0][1])  # R872: a part still plaintext beside the encrypted shared file
     busy = [r["store"] for r in out_rows if r["state"] == "busy"]
     not_this_key = [r["store"] for r in out_rows if r["state"] == "not_this_key"]
     unchecked = [r["store"] for r in out_rows if r.get("key_checked") is False]
@@ -1259,6 +1493,9 @@ def finish_pending(key: str, main: Path | None = None, *, encrypt: Callable[...,
         return {"finished": [], "still_pending": []}
     run = encrypt or encrypt_tool.encrypt_store
     paths = dict(stores(main))
+    main_path = paths.get("corpus")
+    parts_pending = [n for n in st["pending"] if n.startswith("corpus:seg-")]  # R872: the library's parts, finished apart
+    store_pending = [n for n in st["pending"] if n in paths]
     finished: list[str] = []
     failed: list[str] = []
     with exclusive_window(resume_retries=0):
@@ -1268,7 +1505,13 @@ def finish_pending(key: str, main: Path | None = None, *, encrypt: Callable[...,
             return {"finished": [], "still_pending": list(st["pending"])}
         with write_lock():
             encrypt_tool.dispose_lane_engines()
-            for name in st["pending"]:
+            if parts_pending and main_path is not None:
+                from src.database import encrypt_segments
+
+                parts_done, parts_left = encrypt_segments.finish(key, main_path)  # R872: the parts, with the encrypt's pins
+                finished += parts_done
+                failed += parts_left
+            for name in store_pending:
                 if paths[name].is_file() and encrypt_tool.room_refusal(name, paths[name]) is not None:
                     # A store is copied three times beside itself (the snapshot, the private copy the export reads since row 1020, then
                     # the encrypted copy) under the write gate: without the room for all three (its file and its write-ahead log, row 323) it would hold every save for hours and end on a full

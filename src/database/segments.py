@@ -262,11 +262,14 @@ _SEGMENT_META_DDL = (
     " seg_no INTEGER NOT NULL, id_lo INTEGER NOT NULL, id_hi INTEGER NOT NULL, created_at TEXT NOT NULL,"
     " generation INTEGER NOT NULL, next_id INTEGER NOT NULL,"
     # R856 (1a)/(1b): the corpus this segment belongs to, and the newest source delete it finished.
-    " corpus_id TEXT, delete_generation INTEGER NOT NULL DEFAULT 0)"
+    " corpus_id TEXT, delete_generation INTEGER NOT NULL DEFAULT 0,"
+    # Row 1084 (R1053): the junk screening's rule version every article of an imported part was judged with before the
+    # seal; NULL for a part the import did not screen (none is written so). A later rules change can re-screen by it.
+    " screened_with TEXT)"
 )
 
 
-def commit_segment(seg_con: Any, r: Reservation, *, next_id: int | None = None) -> None:
+def commit_segment(seg_con: Any, r: Reservation, *, next_id: int | None = None, screened_with: str | None = None) -> None:
     """Step 2: the segment file's own transaction records its number and range. ``seg_con`` is a DB-API connection to
     the (new, empty) segment file in autocommit mode, opened by the caller with the app's factory and the corpus key.
     ``next_id`` is for a bulk-loaded segment (``segment_write.BulkLoad``), whose rows are in the file before its identity
@@ -285,9 +288,10 @@ def commit_segment(seg_con: Any, r: Reservation, *, next_id: int | None = None) 
                 "this file already records a segment identity; it is not a new segment"
             )
         seg_con.execute(
-            "INSERT INTO segment_meta (seg_no, id_lo, id_hi, created_at, generation, next_id, corpus_id)"
-            " VALUES (?, ?, ?, ?, 1, ?, ?)",
-            (r.seg_no, r.id_lo, r.id_hi, _now(), next_id, r.corpus_id if is_corpus_id(r.corpus_id) else None),
+            "INSERT INTO segment_meta (seg_no, id_lo, id_hi, created_at, generation, next_id, corpus_id, screened_with)"
+            " VALUES (?, ?, ?, ?, 1, ?, ?, ?)",
+            (r.seg_no, r.id_lo, r.id_hi, _now(), next_id, r.corpus_id if is_corpus_id(r.corpus_id) else None,
+             screened_with),
         )
     except BaseException:
         _rollback(seg_con)

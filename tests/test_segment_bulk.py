@@ -79,11 +79,28 @@ def test_the_split_defers_only_non_unique_indexes_and_the_search_sync_triggers()
     now, later = bulk_split(segment_open.segment_ddl())
     assert len(now) + len(later) == len(segment_open.segment_ddl())
     folded = [" ".join(s.split()).upper() for s in later]
-    assert folded and all(s.startswith("CREATE INDEX ") or s.startswith("CREATE TRIGGER IF NOT EXISTS ARTICLE_FTS_A") for s in folded)
+    assert folded and all(s.startswith(("CREATE INDEX ", "CREATE UNIQUE INDEX ", "CREATE TRIGGER IF NOT EXISTS ARTICLE_FTS_A"))
+                          for s in folded)
     assert sum(s.startswith("CREATE TRIGGER") for s in folded) == len(fts._FTS_TRIGGERS)
+    # Row 1084 (Plan): the ONE unique index built at the seal, pinned so no other is deferred silently.
+    assert [s.split()[3] for s in folded if s.startswith("CREATE UNIQUE INDEX ")] == ["IX_MENTION_KEYWORD_ARTICLE"]
     kept = " ".join(" ".join(s.split()).upper() for s in now)
-    assert "CREATE UNIQUE INDEX IX_MENTION_KEYWORD_ARTICLE" in kept, "a unique index is a constraint: it stays for the load"
+    assert "CREATE UNIQUE INDEX" in kept, "every other unique index is a constraint: it stays for the load"
     assert "ARTICLE_FTS_TITLE_AI" in kept, "the title index keeps its triggers"
+
+
+@posix_only
+def test_a_duplicate_keyword_row_is_refused_at_the_seal_and_the_part_abandoned(data, shared):
+    """Row 1084 (Plan): with the keyword rows' unique index built at the seal, a duplicate is still never sealed."""
+    load = segment_write.open_bulk_load(shared, size=50)
+    with load.transaction() as t:
+        ids = _load(t, 1, 3)
+        t.add_rows("keyword_mentions", [{"keyword_id": 3, "article_id": ids[0], "source_id": 7, "count": 2}])
+    path = segment_open.corpus_folder() / load.seg.file_name
+    with pytest.raises(Exception, match="UNIQUE"):
+        load.seal()
+    assert _row(shared, load.seg.seg_no).state == "abandoned"
+    assert not path.exists(), "the abandoned part's file is removed"
 
 
 @posix_only

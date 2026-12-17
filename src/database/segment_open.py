@@ -145,6 +145,12 @@ class SegmentUnavailable(Exception):
         self.detail = detail
 
 
+def writes_enabled() -> bool:
+    """Whether this build writes segment files (:data:`SEGMENT_WRITES_ENABLED`), for a caller that chooses a path by it
+    rather than refusing (row 1084): the switch itself is named only here."""
+    return SEGMENT_WRITES_ENABLED
+
+
 def require_writes() -> None:
     """Refuse unless :data:`SEGMENT_WRITES_ENABLED`: the first statement of every function that writes a segment file,
     here and in ``segment_write``, so the one switch stays in this module (and stays False until R826's stages allow).
@@ -323,6 +329,18 @@ def open_segment(seg: Segment, *, key: str | None = None, plaintext_pin: tuple[i
     inode)`` names; without it such a file is refused ("encryption_differs"), the refusal that keeps a planted file out.
     While :func:`exclusive_files` is held, only the thread holding it opens a segment ("files_busy" for any other)."""
     return _open_with_identity(seg, key=key, plaintext_pin=plaintext_pin)[0]
+
+
+def _name_identity(seg: Segment) -> tuple[int, int] | None:
+    """R1042: the (device, inode) of the regular file at the segment's name now, or None. Read just before and just after the
+    set opens a segment: equal, the connection was opened from that file (the name led to it throughout)."""
+    if not seg.file_name:
+        return None
+    try:
+        st = os.lstat(corpus_folder() / seg.file_name)
+    except OSError:
+        return None
+    return (int(st.st_dev), int(st.st_ino)) if stat.S_ISREG(st.st_mode) else None
 
 
 def _open_with_identity(seg: Segment, *, key: str | None, plaintext_pin: tuple[int, int] | None = None):
@@ -1319,6 +1337,9 @@ class SegmentSet:
 
     segments: list[Segment] = field(default_factory=list)
     _cons: dict[int, Any] = field(default_factory=dict)
+    #: R1042: the (device, inode) of the very file each segment was opened and checked from (the sweep of retired copies
+    #: removes one only while the file now at the replacement's name is that file).
+    _opened_from: dict[int, tuple[int, int]] = field(default_factory=dict)
     _unavailable: dict[int, str] = field(default_factory=dict)
     _lock: threading.Lock = field(default_factory=threading.Lock)
     _done: threading.Event = field(default_factory=threading.Event)
@@ -1351,13 +1372,19 @@ class SegmentSet:
                     pass
         finally:
             self._done.set()
+        try:
+            sweep_retired_copies(self)  # R1042 (row 1088): a retired copy whose replacement is open and checked goes
+        except Exception as exc:  # noqa: BLE001 - tried again at the next unlock
+            log_failure(_LOG, "a retired segment copy could not be removed", exc, level=logging.DEBUG)
 
     def _open_one(self, seg: Segment, key: str | None) -> None:
         with self._lock:
             if self._closed:
                 return  # a closed set opens nothing more
         try:
+            before = _name_identity(seg)
             con = open_segment(seg, key=key)
+            opened_from = before if before is not None and _name_identity(seg) == before else None
         except SegmentUnavailable as exc:
             with self._lock:
                 self._unavailable[seg.seg_no] = exc.reason
@@ -1375,11 +1402,20 @@ class SegmentSet:
                 con.close()
                 return
             self._cons[seg.seg_no] = con
+            if opened_from is not None:
+                self._opened_from[seg.seg_no] = opened_from
+            else:
+                self._opened_from.pop(seg.seg_no, None)
         bump_view()  # opened late: a lower bound memoised while it was opening is not kept for the memo's whole TTL
 
     def connection(self, seg_no: int):
         with self._lock:
             return self._cons.get(seg_no)
+
+    def opened_from(self, seg_no: int) -> tuple[int, int] | None:
+        """R1042: the (device, inode) segment ``seg_no`` was opened and checked from, while it is open; else None."""
+        with self._lock:
+            return self._opened_from.get(seg_no) if seg_no in self._cons else None
 
     def opened(self) -> list[int]:
         """The segments open now, newest first."""
@@ -1571,6 +1607,78 @@ _REGISTRY_EVER_READ = False
 REGISTRY_UNREADABLE: dict[str, Any] = {"total": None, "opened": None, "opening": False, "unavailable": [], "registry": "unreadable"}
 
 
+#: Row 1084 (Plan, item 6): the start (the sweeps, then the registry read) runs off the unlock request, in its own thread.
+#: Until it ends no reader lists the parts (:func:`segments_closed` is True, the status says "starting") and no import writes
+#: a new part (:func:`wait_started`). A count, since a second init can start one while the first still runs.
+_STARTS = 0
+_STARTS_LOCK = threading.RLock()
+_STARTS_DONE = threading.Condition(_STARTS_LOCK)  # entered through _STARTS_LOCK only (R144)
+
+#: What the status says while the start runs: the number of parts is not known yet, never 0.
+STARTING_STATUS: dict[str, Any] = {"total": None, "opened": None, "opening": True, "unavailable": [], "registry": "starting"}
+
+
+#: How long file work (backup, restore, encrypt) waits for a running start before it is refused.
+FILE_WORK_START_WAIT_S = 120.0
+
+
+def starting() -> bool:
+    """True while a start (sweeps and registry read) is running here."""
+    with _STARTS_LOCK:
+        return _STARTS > 0
+
+
+def wait_started(timeout: float | None = None) -> bool:
+    """Wait until no start is running; False if one still runs after ``timeout`` seconds. Never waits inside a start's own
+    thread (a disposal or file work it reaches would otherwise wait on itself)."""
+    if getattr(_IN_START, "on", False):
+        return True
+    from src.utils.interrupts import wait
+
+    deadline = None if timeout is None else time.monotonic() + float(timeout)
+    with _STARTS_LOCK:
+        while True:  # the guard-clause form (R161)
+            if _STARTS == 0:
+                return True
+            left = None if deadline is None else deadline - time.monotonic()
+            if left is not None and left <= 0:
+                return False
+            wait(_STARTS_DONE, _STARTS_LOCK, left)
+
+
+def start_in_background(shared_con_factory: Any = None) -> None:
+    """:func:`start_background_open` in its own thread (row 1084), so the unlock request never waits on a sweep. Marked as
+    started BEFORE this returns, so a reader or an import that comes after the unlock already sees the start running."""
+    global _STARTS
+    with _STARTS_LOCK:
+        _STARTS += 1
+    try:
+        threading.Thread(target=_run_start, args=(shared_con_factory,), name="oo-segment-start", daemon=True).start()
+    except BaseException:
+        _start_ended()
+        raise
+
+
+_IN_START = threading.local()
+
+
+def _run_start(shared_con_factory: Any) -> None:
+    _IN_START.on = True
+    try:
+        start_background_open(shared_con_factory)
+    except Exception as exc:  # noqa: BLE001 - a start that fails opens nothing; the next unlock starts again
+        log_failure(_LOG, "the library parts could not be opened", exc, level=logging.DEBUG)
+    finally:
+        _start_ended()
+
+
+def _start_ended() -> None:
+    global _STARTS
+    with _STARTS_LOCK:
+        _STARTS -= 1
+        _STARTS_DONE.notify_all()
+
+
 def bump_view() -> None:
     """Say that what this process can read of the segment files may have changed (:data:`_VIEW`)."""
     global _VIEW
@@ -1589,6 +1697,8 @@ def segments_closed() -> bool:
     (:func:`exclusive_files`), or the last registry read found segments and no set is open now (closed by a lock, a
     restore or encrypt, and not yet opened again). A cache key then says so (R826 condition (1)), so an answer stored for a
     corpus without segments is never served in that window."""
+    if starting():
+        return True  # row 1084: the start's sweeps have not ended, so no set is listed yet
     with _CURRENT_LOCK:
         if _CURRENT is not None:
             return False
@@ -1609,8 +1719,22 @@ def segment_files_present() -> bool:
         return True
 
 
+def segment_file_numbers() -> frozenset[int] | None:
+    """The part numbers of the ``seg-<n>.db`` files in the corpus folder, from one directory listing, never memoised. No
+    folder: empty. A folder that cannot be listed: None (the caller fails closed)."""
+    try:
+        with os.scandir(corpus_folder()) as it:
+            return frozenset(int(m.group(1)) for e in it if (m := SEGMENT_NAME_RE.match(e.name)))
+    except FileNotFoundError:
+        return frozenset()
+    except OSError:
+        return None
+
+
 def current_set() -> SegmentSet | None:
-    """The live set, or None (no segment registered, nothing started, or the registry unread)."""
+    """The live set, or None (no segment registered, nothing started, the registry unread, or a start still running)."""
+    if starting():
+        return None  # row 1084: never a set the start's sweeps have not finished with
     with _CURRENT_LOCK:
         return _CURRENT
 
@@ -1620,6 +1744,8 @@ def current_status() -> dict:
     registry; an empty set's (``total`` 0) when none is registered or nothing was started."""
     if _FILES_LOCK.locked():
         return dict(FILES_BUSY_STATUS)
+    if starting():
+        return dict(STARTING_STATUS)
     with _CURRENT_LOCK:
         cur, unread = _CURRENT, _REGISTRY_UNREAD
     if cur is None:
@@ -1640,6 +1766,10 @@ def start_background_open(shared_con_factory: Any = None) -> SegmentSet | None:
         sweep_recovery_leftovers()  # R854 (5): a copy a crash left is removed, never used; makes nothing when none is there
     except Exception as exc:  # noqa: BLE001 - a leftover that cannot be removed now is tried again at the next unlock
         log_failure(_LOG, "the corpus recovery folder could not be swept", exc, level=logging.DEBUG)
+    try:
+        recover_interrupted_encrypt()  # R872 step 2: a part an encrypt left with no file at its name gets its plaintext back
+    except Exception as exc:  # noqa: BLE001 - tried again at the next unlock; the part reads "missing" meanwhile
+        log_failure(_LOG, "an interrupted encrypt of a library part could not be rolled back", exc, level=logging.DEBUG)
     try:
         sweep_rewrite_leftovers()  # R871: a rewrite a crash interrupted, removed while the segment's own file is in place
     except Exception as exc:  # noqa: BLE001 - tried again at the next unlock
@@ -1866,11 +1996,19 @@ def exclusive_files(*, reopen: bool = True):
     holds it. Within this process only: another process is kept out by the corpus lease, which the caller holds."""
     global _FILES_OWNER
     taken = swept = False
+    # Row 1084: the start's sweeps (encrypt recovery among them) run after the unlock returns; file work waits for them, so
+    # the two never rename the same file. Refused, as for any other holder, when they have not ended in time.
+    if not wait_started(FILE_WORK_START_WAIT_S):
+        raise SegmentError("the library parts are still being opened; try again in a moment")
     try:
         taken = _FILES_LOCK.acquire(blocking=False)
         if not taken:
             raise SegmentError("another operation is working on the segment files")
         _FILES_OWNER = threading.get_ident()
+        # A start launched between the wait above and the lock may be sweeping: it is let finish (any start launched from
+        # here on sees the lock and returns at once), so no sweep renames a file the holder works on.
+        if not wait_started(FILE_WORK_START_WAIT_S):
+            raise SegmentError("the library parts are still being opened; try again in a moment")
         swept = _REWRITE_SWEEP_LOCK.acquire()  # a sweep already walking finishes first (it never blocks)
         close_all()
         yield
@@ -2204,8 +2342,9 @@ def replace_segment(rw: Rewritten, *, key: str | None = None, retire: bool = Fal
     ``retire=False`` (a rekey or a decrypt): the rewrite is renamed over the segment's name in one step. ``retire=True`` (an
     encrypt, R872 (3)): the segment's file is first renamed to ``seg-<n>.db.old-<16 hex>`` and the folder synced, then the
     rewrite renamed to ``seg-<n>.db`` and the folder synced again, so the old file has one name at all times and is never
-    unlinked here: the caller overwrites it in full after its own keyed reopen (R872 (4)), and the unlock sweep never
-    touches a ``.old-`` name. Returns that name, or None. A plaintext source is only ever retired (``retire=False`` is
+    unlinked here: the caller overwrites it in full after its own keyed reopen (R872 (4)). The swap then records the retired
+    copy and the identity of its replacement (R1042); only :func:`sweep_retired_copies` removes a ``.old-`` name on its own,
+    on that record. Returns that name, or None. A plaintext source is only ever retired (``retire=False`` is
     refused for it: a rename over it would unlink it unoverwritten). Then the at-rest entry of the old file goes and, for an
     encrypted rewrite, the new file is named in the record while a keyed read of it is open (R872 (5), R828). The replace is
     complete once the renames are done: a record that cannot be written then raises :class:`ReplacedNotRecorded`, which
@@ -2249,6 +2388,8 @@ def _replace_segment(rw: Rewritten, key: str | None, retire: bool) -> str | None
         else:
             _replace(rw.path.name, name, dfd, folder)
         _sync_folder(dfd, folder)
+        if retired is not None:
+            _note_retired(folder / retired, rw.ident)  # R1042: the swap names its retired copy; without it, only listed
     finally:
         if dfd is not None:
             os.close(dfd)
@@ -2343,6 +2484,439 @@ def _sweep_rewrites_locked() -> int:
         if dfd is not None:
             os.close(dfd)
     return removed
+
+
+# --- R1042 (row 1088): retired copies (``seg-<n>.db.old-<16 hex>``) -------------------------------------------------------
+
+
+def _main_path() -> Path | None:
+    from src.api.unlock import main_db_path
+
+    got = main_db_path()
+    return Path(got) if got is not None else None
+
+
+def _note_retired(path: Path, replacement: tuple[int, int] | None) -> bool:
+    """Never raises: the swap is done, and a copy with no entry is only listed for the person (R1042)."""
+    from src.database.at_rest_state import note_retired
+
+    try:
+        main = _main_path()
+        return bool(main is not None and replacement is not None and note_retired(main, path, replacement))
+    except Exception as exc:  # noqa: BLE001
+        log_failure(_LOG, "a retired segment copy could not be recorded; it will only be listed", exc, level=logging.DEBUG)
+        return False
+
+
+#: What the last start removed, told to the person once (the Storage panel shows it until it is dismissed); the log has it too.
+_REMOVED_COPIES: list[dict[str, Any]] = []
+_REMOVED_LOCK = threading.Lock()
+
+
+def _copy_size(name: str, folder: Path) -> int:
+    total = 0
+    for n in (name, *(name + x for x in _SIDECARS)):
+        with contextlib.suppress(OSError):
+            st = os.lstat(folder / n)
+            if stat.S_ISREG(st.st_mode):
+                total += int(st.st_size)
+    return total
+
+
+def _erase_copy(name: str, dfd: int | None, folder: Path, ident: tuple[int, int]) -> str:
+    """The erase rule for a retired copy, whatever its record says: it may be plaintext (the segment as it was before an
+    encrypt) and no keyed read vouches for it, so it is overwritten in full with zeros and synced, side files first, then
+    unlinked (R815/R892: "overwritten", never "destroyed"). Returns what is true afterwards: ``"removed"`` (the name is gone
+    with every side file), ``"overwritten"`` (overwritten in full, but the name or a side file is still there) or
+    ``"untouched"`` (not overwritten in full: it stays, listed). Never raises."""
+    if _plain_at(name, dfd, folder) != tuple(ident):
+        return "untouched"  # another file now at the name: neither it nor its side files are touched
+    try:
+        if not _overwrite_sidecars(name, dfd, folder) or not _overwrite_whole(name, dfd, folder, ident):
+            return "untouched"
+    except OSError as exc:
+        log_failure(_LOG, "a retired segment copy could not be overwritten in full", exc)
+        return "untouched"
+    try:
+        os.unlink(name, dir_fd=dfd) if dfd is not None else os.unlink(folder / name)
+    except OSError as exc:
+        log_failure(_LOG, "a retired segment copy was overwritten but could not be removed", exc)
+        return "overwritten"
+    if _discard_sidecars(name, dfd, folder) and not os.path.lexists(folder / name):
+        return "removed"
+    return "overwritten"
+
+
+def erase_retired(retired: str, pin: tuple[int, int]) -> str:
+    """R872 (4), inside :func:`exclusive_files`: the encrypt's own overwrite of the plaintext it retired, after the keyed
+    reopen of the new file. Only while the name still leads to the pinned file. Returns :func:`_erase_copy`'s outcome
+    (``"untouched"`` when the name no longer leads to that file); a copy no longer named in the folder drops its entry."""
+    _require_exclusive()
+    if RETIRED_RE.match(retired) is None:
+        return "untouched"
+    folder = corpus_folder()
+    dfd = _folder_fd(folder)
+    try:
+        ident = _plain_at(retired, dfd, folder)
+        done = _erase_copy(retired, dfd, folder, ident) if ident is not None and ident == tuple(pin) else "untouched"
+    finally:
+        if dfd is not None:
+            os.close(dfd)
+    if done != "untouched":
+        main = _main_path()
+        if main is not None:
+            from src.database.at_rest_state import drop_retired
+
+            drop_retired(main, retired)
+    return done
+
+
+def undo_replace(seg: Segment, retired: str, pin: tuple[int, int]) -> bool:
+    """R872 step 3's recovery, inside :func:`exclusive_files`: the new file did not open with the key. It is renamed to a
+    ``.rw-`` name (the leftover sweep overwrites and removes it) and the retired plaintext, only while its name leads to the
+    pinned file, back to the part's name, the folder synced after each; its retired entry goes. True when the part is back
+    as it was."""
+    import secrets
+
+    _require_exclusive()
+    name = seg.file_name
+    m = RETIRED_RE.match(retired)
+    if not name or m is None or m.group(1) != name:
+        return False
+    folder = corpus_folder()
+    main = _main_path()
+    if main is not None:
+        from src.database.at_rest_state import drop_retired
+
+        drop_retired(main, retired)  # first: a crash between the renames below is then the start-up recovery's to finish
+    dfd = _folder_fd(folder)
+    try:
+        if _plain_at(retired, dfd, folder) != tuple(pin):
+            return False
+        if _plain_at(name, dfd, folder) is not None:
+            _rename(name, f"{name}.rw-{secrets.token_hex(8)}", dfd, folder)
+            _sync_folder(dfd, folder)
+        _rename(retired, name, dfd, folder)
+        _sync_folder(dfd, folder)
+    finally:
+        if dfd is not None:
+            os.close(dfd)
+    _LOG.warning("part %d did not open with the key after its encrypt; it was put back unencrypted and stays pending",
+                 seg.seg_no)
+    return True
+
+
+def earlier_copies_of(part: str) -> list[str]:
+    """The ``.old-`` names of ``part`` in the corpus folder now (names only)."""
+    try:
+        return sorted(n for n in os.listdir(corpus_folder()) if (m := RETIRED_RE.match(n)) is not None and m.group(1) == part)
+    except OSError:
+        return []
+
+
+def erase_pinned_copies(part: str, pin: tuple[int, int]) -> bool:
+    """R872 step 5's recovery, inside :func:`exclusive_files`, once the part's encrypted file opened with the key: every
+    retired copy of ``part`` whose identity is the pin (whole, partly overwritten, recorded or not) is overwritten in full and
+    removed. True when none is left."""
+    _require_exclusive()
+    folder = corpus_folder()
+    try:
+        names = sorted(os.listdir(folder))
+    except OSError:
+        return False
+    dfd = _folder_fd(folder)
+    try:
+        return _erase_pinned_locked(part, (int(pin[0]), int(pin[1])), names, dfd, folder)
+    finally:
+        if dfd is not None:
+            os.close(dfd)
+
+
+def _erase_pinned_locked(part: str, pin: tuple[int, int], names: list[str], dfd: int | None, folder: Path) -> bool:
+    main = _main_path()
+    clean = True
+    for n in names:
+        m = RETIRED_RE.match(n)
+        if m is None or m.group(1) != part or _plain_at(n, dfd, folder) != pin:
+            continue
+        done = _erase_copy(n, dfd, folder, pin)
+        clean = clean and done == "removed"
+        if done != "untouched" and main is not None:
+            from src.database.at_rest_state import drop_retired
+
+            drop_retired(main, n)
+    return clean
+
+
+def recover_interrupted_encrypt() -> int:
+    """R872 step 2's recovery, at start before any part opens: a crash between an encrypt's two renames left no file at a
+    part's name, its plaintext under a ``.old-`` name and the new copy under a ``.rw-`` name. Only where the at-rest record
+    pins that part, only while a ``.rw-`` copy of it lies there, only the ``.old-`` file whose identity is the pin and that no
+    completed swap recorded, is renamed back to the part's name (the copy beside it is then the leftover sweep's). A pin
+    forged into the record gains nothing: beside an encrypted library a plaintext part opens only through the pin the
+    library itself holds (``encrypt_segments``). Never while :func:`exclusive_files` is held. Makes nothing; returns how many parts were put back."""
+    from src.database.at_rest_state import plaintext_pins
+
+    main = _main_path()
+    if main is None or _FILES_LOCK.locked():
+        return 0
+    pins = plaintext_pins(main)
+    if not pins:
+        return 0
+    # The person's Delete of an earlier copy holds this lock while it overwrites one: the rename back never runs beside it
+    # (a reopen after file work starts without the start counter). Busy: the next start recovers.
+    if not _REWRITE_SWEEP_LOCK.acquire(blocking=False):
+        return 0
+    try:
+        return _recover_listed(pins, main)
+    finally:
+        _REWRITE_SWEEP_LOCK.release()
+
+
+def _recover_listed(pins: dict[str, tuple[int, int]], main: Path) -> int:
+    folder = corpus_folder()
+    try:
+        names = sorted(os.listdir(folder))
+        dfd = _folder_fd(folder)
+    except OSError:
+        return 0
+    try:
+        return _recover_locked(pins, names, dfd, folder)
+    finally:
+        if dfd is not None:
+            os.close(dfd)
+
+
+def _recover_locked(pins: dict[str, tuple[int, int]], names: list[str], dfd: int | None, folder: Path) -> int:
+    from src.database.at_rest_state import retired_names
+
+    main = _main_path()
+    copies = {m.group(1) for m in map(REWRITE_RE.match, names) if m is not None and not m.group(2)}
+    back = 0
+    for n in names:
+        m = RETIRED_RE.match(n)
+        part = m.group(1) if m is not None else None
+        if part is None or part not in pins or part not in copies or os.path.lexists(folder / part):
+            continue  # only the crash between the two renames: no file at the name AND the new copy still beside it
+        if _plain_at(n, dfd, folder) != tuple(pins[part]):
+            continue  # not the pinned plaintext: left, listed
+        if main is not None and retired_names(main, folder / n) is not None:
+            continue  # the swap completed (it recorded this copy): never brought back over a newer part
+        _rename(n, part, dfd, folder)
+        _sync_folder(dfd, folder)
+        _LOG.warning("an interrupted encrypt was rolled back for part %s; it is plaintext and pending",
+                     part.split(".")[0].split("-")[1])
+        back += 1
+    return back
+
+
+def sweep_retired_copies(seg_set: SegmentSet | None) -> int:
+    """R1042 (row 1088): at start, once the segments are open, a retired copy is overwritten and removed ONLY when the swap
+    record names it (the at-rest record's entry, bound to that very file by device, inode and a MAC of its first bytes) AND
+    the segment that replaced it is open in ``seg_set`` (opened, its schema and identity checked). Any other ``.old-`` file
+    stays and is listed for the person (:func:`earlier_copies`). Never while :func:`exclusive_files` is held. The person is
+    told once what went and the space returned. Returns how many copies were removed."""
+    if seg_set is None or _FILES_LOCK.locked() or not _REWRITE_SWEEP_LOCK.acquire(blocking=False):
+        return 0
+    try:
+        if _FILES_LOCK.locked():
+            return 0
+        return _sweep_retired_locked(seg_set)
+    finally:
+        _REWRITE_SWEEP_LOCK.release()
+
+
+def _attached_from(seg_set: SegmentSet) -> dict[str, tuple[int, int]]:
+    """Each open segment's file name -> the (device, inode) it was opened and checked from."""
+    out: dict[str, tuple[int, int]] = {}
+    for s in seg_set.segments:
+        got = seg_set.opened_from(s.seg_no) if s.file_name else None
+        if got is not None and s.file_name:
+            out[s.file_name] = got
+    return out
+
+
+def _drop_pin_of(main: Path, part: str, ident: tuple[int, int]) -> None:
+    from src.database.at_rest_state import drop_pins, plaintext_pins
+
+    if plaintext_pins(main).get(part) == tuple(ident):
+        drop_pins(main, part)
+
+
+def _sweep_retired_locked(seg_set: SegmentSet) -> int:
+    from src.database.at_rest_state import drop_retired, retired_entry_names, retired_names
+
+    main = _main_path()
+    if main is None:
+        return 0
+    recorded = retired_entry_names(main)
+    if not recorded:
+        return 0
+    attached = _attached_from(seg_set)
+    folder = corpus_folder()
+    try:
+        dfd = _folder_fd(folder)
+    except OSError:
+        return 0
+    removed = 0
+    gone: list[str] = []
+    try:
+        for name in sorted(recorded):
+            m = RETIRED_RE.match(name)
+            if m is None:
+                continue
+            ident = _plain_at(name, dfd, folder)
+            if ident is None:
+                if not os.path.lexists(folder / name):
+                    gone.append(name)  # removed by hand or by a wipe: the entry names nothing now
+                continue
+            replaced_by = retired_names(main, folder / name)
+            if replaced_by is None:
+                continue  # the entry no longer names this file: listed, never removed on its name
+            if attached.get(m.group(1)) != replaced_by or _plain_at(m.group(1), dfd, folder) != replaced_by:
+                continue  # the replacement the swap put there is not the file open and checked now: the copy stays, listed
+            size = _copy_size(name, folder)
+            done = _erase_copy(name, dfd, folder, ident)
+            if done == "untouched":
+                _LOG.warning("a retired segment copy could not be overwritten in full; it stays, listed")
+                continue
+            gone.append(name)
+            _drop_pin_of(main, m.group(1), ident)  # R872: an encrypt that stopped before its own overwrite leaves no pin
+            if done == "overwritten":
+                _LOG.warning("a retired segment copy was overwritten in full but a name of it is still there; listed")
+                continue
+            removed += 1
+            _LOG.warning("a retired copy of part %s was overwritten and removed (%d bytes returned)",
+                         m.group(1).split(".")[0].split("-")[1], size)
+            with _REMOVED_LOCK:
+                _REMOVED_COPIES.append({"part": int(m.group(1).split(".")[0].split("-")[1]), "bytes": size,
+                                        "verdict": "overwritten and removed"})
+    finally:
+        if dfd is not None:
+            os.close(dfd)
+    if gone:
+        drop_retired(main, gone)
+    return removed
+
+
+def earlier_copies() -> dict[str, Any]:
+    """R1042: what the Storage panel shows: the copies the last start removed (told once, until dismissed) and every ``.old-``
+    file still in the corpus folder, with its part, size (with side files), date and whether the part it was replaced by is
+    there. Reads names and sizes only; opens no file."""
+    from datetime import UTC, datetime
+
+    with _REMOVED_LOCK:
+        removed = [dict(x) for x in _REMOVED_COPIES]
+    listed: list[dict[str, Any]] = []
+    folder = corpus_folder()
+    try:
+        names = sorted(os.listdir(folder))
+    except OSError:
+        names = []
+    for n in names:
+        m = RETIRED_RE.match(n)
+        if m is None:
+            continue
+        try:
+            st = os.lstat(folder / n)
+        except OSError:
+            continue
+        if not stat.S_ISREG(st.st_mode):
+            continue
+        listed.append({
+            "name": n,
+            "part": int(m.group(1).split(".")[0].split("-")[1]),
+            "bytes": _copy_size(n, folder),
+            "modified": datetime.fromtimestamp(st.st_mtime, UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            # True only when the part at the name is the very file the live set opened and checked (R1042): a part that
+            # is there but did not open makes this copy possibly the only readable one, and the confirm says so.
+            "replacement_present": _replacement_checked(folder, m.group(1)),
+        })
+    return {"removed": removed, "listed": listed}
+
+
+def _replacement_checked(folder: Path, part: str, dfd: int | None = None) -> bool:
+    cur = current_set()
+    m = SEGMENT_NAME_RE.match(part)
+    if cur is None or m is None:
+        return False
+    opened = cur.opened_from(int(m.group(1)))
+    try:
+        st = os.lstat(part, dir_fd=dfd) if dfd is not None else os.lstat(folder / part)
+    except OSError:
+        return False
+    return opened is not None and stat.S_ISREG(st.st_mode) and (st.st_dev, st.st_ino) == opened
+
+
+def dismiss_removed_copies() -> None:
+    with _REMOVED_LOCK:
+        _REMOVED_COPIES.clear()
+
+
+def _listed_entry(name: str) -> str | None:
+    """The corpus folder's own entry equal to ``name``, or None (no such entry, or the folder cannot be listed)."""
+    try:
+        names = os.listdir(corpus_folder())
+    except OSError:
+        return None
+    return next((e for e in names if e == name), None)
+
+
+def delete_earlier_copy(name: str, *, alone_acknowledged: bool = False) -> dict[str, Any]:
+    """R1042: the person's Delete on one listed ``.old-`` file (the route asks for the confirm). Overwritten in full and
+    removed (R892: no keyed evidence vouches for it, so it is handled as plaintext). Refused, with a reason and nothing
+    touched: a name that is not a retired copy's, anything but a regular single-named file there, or while the segment files
+    are being worked on. The milder confirm (the part that replaced it is there) is checked again here, under the sweep
+    lock: unless the person was asked the stronger question (``alone_acknowledged``), a copy whose replacement this
+    process has not opened and checked at that name is refused with "confirm_alone", so a listing that went stale between
+    the page and the click never removes what may be the only copy on the milder words.
+    Returns ``{"removed": bool, "bytes": n, "verdict"| "reason": ...}``."""
+    m = RETIRED_RE.match(name) if isinstance(name, str) else None
+    if m is None:
+        return {"removed": False, "reason": "not_an_earlier_copy"}
+    # From here on the name is the folder's own entry, never the request's text (CodeQL py/path-injection on #2700).
+    listed = _listed_entry(name)
+    if listed is None:
+        return {"removed": False, "reason": "not_a_plain_file"}
+    name = listed
+    m = RETIRED_RE.match(name)
+    if m is None:
+        return {"removed": False, "reason": "not_an_earlier_copy"}
+    if starting():  # row 1084: the start's encrypt recovery may be renaming this very copy back into place
+        return {"removed": False, "reason": "busy"}
+    if _FILES_LOCK.locked() or not _REWRITE_SWEEP_LOCK.acquire(blocking=False):
+        return {"removed": False, "reason": "busy"}
+    try:
+        if _FILES_LOCK.locked() or starting():
+            return {"removed": False, "reason": "busy"}
+        folder = corpus_folder()
+        try:
+            dfd = _folder_fd(folder)
+        except OSError:
+            return {"removed": False, "reason": "unreadable"}
+        try:
+            ident = _plain_at(name, dfd, folder)
+            if ident is None:
+                return {"removed": False, "reason": "not_a_plain_file"}
+            if not alone_acknowledged and not _replacement_checked(folder, m.group(1), dfd):
+                return {"removed": False, "reason": "confirm_alone"}
+            size = _copy_size(name, folder)
+            done = _erase_copy(name, dfd, folder, ident)
+            if done == "untouched":
+                return {"removed": False, "reason": "not_overwritten"}
+            if done == "overwritten":
+                return {"removed": False, "reason": "overwritten_not_removed", "bytes": size}
+        finally:
+            if dfd is not None:
+                os.close(dfd)
+        main = _main_path()
+        if main is not None:
+            from src.database.at_rest_state import drop_retired
+
+            drop_retired(main, name)
+        return {"removed": True, "bytes": size, "verdict": "overwritten and removed"}
+    finally:
+        _REWRITE_SWEEP_LOCK.release()
 
 
 def sweep_abandoned_loads(shared_con_factory: Any = None, *, key: str | None = None, rows: Any = None) -> int:

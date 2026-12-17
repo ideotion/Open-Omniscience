@@ -5143,7 +5143,8 @@
       const laneWord = (k) => ({ wiki: t("Wikipedia / Wikimedia"), law: t("Law"), osm: t("Maps / OpenStreetMap"),
                                  medical: t("Medical papers (PubMed)") })[k] || k;
       const storeLabel = (id) => id === "corpus" ? t("Corpus") : id === "custody" ? t("Custody log")
-        : String(id).startsWith("lane:") ? tfw("Source store ({kind})", { kind: laneWord(String(id).slice(5)) }) : String(id);
+        : String(id).startsWith("lane:") ? tfw("Source store ({kind})", { kind: laneWord(String(id).slice(5)) })
+        : String(id).startsWith("corpus:seg-") ? tfw("Library part {n}", { n: String(id).slice(11) }) : String(id);
       const names = (ids) => ids.map(storeLabel).join(", ");
       const ar = d.at_rest || { complete: false, pending: [], not_this_key: [], plaintext_snapshots: [] };
       const pending = Array.isArray(ar.pending) ? ar.pending : [];

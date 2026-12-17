@@ -129,15 +129,24 @@ def segment_search_ddl() -> tuple[str, ...]:
     return tuple(str(s).strip() for s in (*fts._FTS_DDL, *fts_title._ddl()))
 
 
+#: Row 1084: the one unique index a bulk load builds at its seal (see :func:`_deferred_in_bulk`).
+_SEALED_UNIQUE = "CREATE UNIQUE INDEX IX_MENTION_KEYWORD_ARTICLE "
+
+
 def _deferred_in_bulk(sql: str) -> bool:
     """A statement a bulk load runs only when it seals the segment: a non-unique index (maintained per row otherwise) or one
     of the article search index's sync triggers (each runs the text transform per row; the seal indexes every article once
     instead, ``fts.rebuild_index``). The unique indexes stay from the start: they are constraints, not speed (the same rule
-    as ``analytics.bulk_build``), so a load can never insert a row they would refuse."""
+    as ``analytics.bulk_build``), so a load can never insert a row they would refuse.
+
+    ONE EXCEPTION (row 1084, measured): the keyword rows' unique index on ``(keyword_id, article_id)``. A load inserts each
+    chunk's rows at random places in it, which made a 200,000-article part take 23 minutes; built once at the seal, a
+    50,000-article part took 73 s instead of 251 s. The constraint still holds: the seal's ``CREATE UNIQUE INDEX`` refuses a
+    duplicate, and the whole part is then abandoned (never sealed with one)."""
     from src.database import fts
 
     head = " ".join(sql.split()).upper()
-    if head.startswith("CREATE INDEX "):
+    if head.startswith("CREATE INDEX ") or head.startswith(_SEALED_UNIQUE):
         return True
     return any(head.startswith(f"CREATE TRIGGER IF NOT EXISTS {t.upper()} ") for t in fts._FTS_TRIGGERS)
 
