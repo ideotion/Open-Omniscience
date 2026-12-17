@@ -6533,7 +6533,7 @@ def _sample_check_draw(con, plan: dict) -> None:
 
     try:
         for half in sc.HALVES:
-            for entry in sc.run_groups(draws[half], half, lambda aid, half=half: _check(half, aid)):
+            for entry in sc.run_groups(draws[half], half, functools.partial(_check, half)):
                 report["groups"].append(entry)
                 if not entry["passed"]:
                     continue
