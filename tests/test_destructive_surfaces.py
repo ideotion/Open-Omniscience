@@ -419,7 +419,6 @@ _NOT_SCANNED = {"i18n.js", "sw.js", "oo-on.js"}
 #: not on that table, so an entry cannot outlive the reason for it.
 _REQUEST_EXEMPT = {
     "dismissEarlierCopies": "marks the earlier-copies notice read (/api/database/earlier-copies/dismiss); no file or record is touched",
-    "sampleConfirmStop": "stops the background confirmation of sample-checked articles (/api/database/sample-checks/stop); every mark not confirmed stays",
     "_dismissCardNow": "files a dismissed card with its reason; the briefing's Restore puts it back (/api/briefing/restore)",
     "maintPairAct": "confirms or withdraws ONE host pair (/api/quarantine/host-pairs): each undoes the other, only the next "
     "dry run's count changes, and no article or source is marked or removed",

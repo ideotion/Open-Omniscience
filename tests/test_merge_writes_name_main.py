@@ -993,6 +993,7 @@ def test_a_callable_used_as_a_value_names_what_it_is():
 #: The functions OUTSIDE ``merge.py`` that receive the merge connection, each with why it is not a way to write unqualified. The scan reads
 #: ``merge.py`` only, so a callee in another module is read by a person once, here, and a NEW one fails the test below until it is.
 _CROSS_MODULE_CALLEES: dict[str, str] = {
+    "src.backup.sample_check.canonical": "row 1085: SELECTs only, on the schema it is handed (`inc` or `main`), one article at a time; writes nothing",
     "src.backup.country_codes.plan_staged_country_codes": "row 439: writes only `temp.` tables it names itself (DROP/CREATE/INSERT, and the conversion's UPDATEs and SAVEPOINTs on its `temp.` copies); `inc` and `main` are only read",
     "src.backup.country_codes.staged_country_sql": "builds an SQL expression; its only statements are SELECTs on `temp.`",
     "src.backup.country_codes.staged_alternates_sql": "builds a JOIN and two column names; its only statement is a SELECT on `temp.sqlite_master`",

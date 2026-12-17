@@ -26,6 +26,7 @@ _SRC = Path(__file__).resolve().parents[1] / "src"
 _ALLOWED: dict[tuple[str, str], str] = {
     ("analytics/poll_cache.py", "_one_bounded_read_at_a_time"): "the alert refresh thread's own Session instance, used by that one thread (row 789)",
     ("analytics/golden_output.py", "run_pass"): "an engine this function creates, on a temporary store, before its first use",
+    ("backup/sample_check.py", "Scratch.__init__"): "an engine this function creates, in memory, before its first use (row 1085)",
     ("analytics/reindex_cache.py", "_PoolHooks.__init__"): "the Pool CLASS, from the module-level _HOOKS at import (session.py imports it first)",
     ("database/after_shutdown.py", "install"): "the Engine CLASS, called once at src.database.session import, before its engine",
     ("database/damage.py", "attach"): "called on the app engine during session.py import and on engines read_snapshot/versioned build",
