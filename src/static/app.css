@@ -201,9 +201,11 @@
     :root[data-theme="dawn"] {
       --ok-text:color-mix(in srgb, var(--fg) 75%, var(--ok) 25%);
       --err-text:color-mix(in srgb, var(--fg) 30%, var(--err) 70%); }
+    /* solar --err-text 50% read 4.49:1 on --panel2, the activity chip's background (row 1043): 55% reads 4.82 there,
+       5.63 on panel and 6.50 on bg. */
     :root[data-theme="solar"] {
       --ok-text:color-mix(in srgb, var(--fg) 40%, var(--ok) 60%);
-      --err-text:color-mix(in srgb, var(--fg) 50%, var(--err) 50%); }
+      --err-text:color-mix(in srgb, var(--fg) 55%, var(--err) 45%); }
     /* The world map (journalist walk 2026-09-30, findings 1b/1c). A country under the pointer
        is outlined, so the hover bubble and the shape it describes are visibly the same thing;
        the stroke is in screen pixels whatever the zoom. The scale bar sits inside the map,
@@ -708,7 +710,28 @@
     .activity { display:inline-flex; align-items:center; gap:6px; padding:1px 9px;
       border:1px solid var(--border); border-radius:999px; background:var(--panel2);
       font-size:12px; color:var(--muted); white-space:nowrap; }
-    .activity[hidden] { display:none; }
+    /* Row 1038 (invariant #3): the chip and the import pill keep their slots while hidden, so their appearing moves
+       nothing to their right. A fixed width, so a longer label never does either; the label ellipsizes, and the task
+       manager the chip opens shows the whole of it. */
+    /* Row 1044: the OpenStreetMap note's Settings link is told from its sentence by more than colour (WCAG 1.4.1). */
+    #oomap-osm-vintage a { text-decoration:underline; }
+    .activity[hidden] { display:inline-flex; visibility:hidden; }
+    .activity { width:270px; box-sizing:border-box; position:relative; }
+    #activity-label { flex:0 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; }
+    /* Inside the fixed chip the host gives way first (shrink 1000:1), so the label reads whole (the Opus read: a 160 px host left "Collecting 1,234/5,678…"
+       about 67 px); the chip's outer width is what holds the bar still, so what moves inside it moves nothing else. */
+    .activity .act-host { flex:0 1000 160px; min-width:0; }
+    .activity .act-host:empty { display:none; }
+    /* At 1320 px and narrower the search box can no longer absorb the 270 px slot, so the chip is its spinner only (its
+       label and host stay in the live region for screen readers, visually hidden; its colour and dashed border still say
+       collecting or paused, and a click opens the task manager). Measured in
+       Chromium at 375-1600 px: no control moves when the chip or the pill appears; at about 880-950 px the language
+       switcher sits on a second row all the time instead of jumping there. */
+    @media (max-width:1320px) {
+      .activity { width:30px; justify-content:center; padding:1px 0; gap:0; }
+      .activity #activity-label, .activity .act-host { position:absolute; width:1px; height:1px; overflow:hidden;
+        clip:rect(0 0 0 0); clip-path:inset(50%); white-space:nowrap; }
+    }
     .activity.bg { color:var(--ok); border-color:color-mix(in srgb,var(--ok) 40%,var(--border)); }
     .activity .spin { width:11px; height:11px; border-radius:50%; flex:0 0 auto;
       border:2px solid color-mix(in srgb,var(--fg) 22%,transparent); border-top-color:var(--accent);
@@ -721,6 +744,9 @@
        fetched. Honest status by construction (no fabricated "collecting" while paused). */
     .activity.paused { color:var(--err); border-color:color-mix(in srgb,var(--err) 45%,var(--border));
       border-style:dashed; }
+    /* Row 1043: the words take the text-safe variant of the same red (--err-text, mixed toward the theme's own text
+       colour where --err alone is too faint to read: Solar measured 2.4:1); the border and spinner keep --err. */
+    .activity.paused #activity-label, .activity.paused .act-host { color:var(--err-text, var(--err)); }
     .activity.paused .spin { animation:none; border-top-color:var(--err);
       border-color:color-mix(in srgb,var(--err) 45%,transparent); }
     /* Fixed-width slot for the live fetch URL so the topbar never reflows as URLs change. */
@@ -2033,7 +2059,6 @@
          narrower scope keeps this pass design-scoped as briefed. */
       .tab-page.active { grid-template-columns:minmax(0, 1fr); }
       .status-cluster { flex-wrap:wrap; min-width:0; }
-      .act-host { width:96px; }
       #health { min-width:0; max-width:88px; overflow:hidden; text-overflow:ellipsis;
         white-space:nowrap; }
       /* .row > div's 140px min-width (two-up plus a select's intrinsic width) forced
@@ -2557,7 +2582,13 @@
       padding:1px 8px 1px 4px; border:1px solid color-mix(in srgb, var(--accent) 45%, var(--border));
       border-radius:999px; background:var(--panel2); color:var(--fg); font:inherit; font-size:12px;
       font-variant-numeric:tabular-nums; cursor:pointer; min-height:0; box-shadow:none; white-space:nowrap; overflow:hidden; }
-    .imp-pill[hidden] { display:none; }
+    .imp-pill[hidden] { display:inline-flex; visibility:hidden; }  /* row 1038: the slot stays reserved (#3) */
+    /* At 1100 px and narrower the pill is its ring only; the percentage stays its text, visually hidden. */
+    @media (max-width:1100px) {
+      .imp-pill { width:30px; flex:0 0 30px; justify-content:center; padding-inline:0; gap:0; }
+      .imp-pill .imp-pill-pct { position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0);
+        clip-path:inset(50%); white-space:nowrap; }
+    }
     .imp-pill:focus-visible { outline:2px solid var(--accent); outline-offset:1px; }
     .imp-pill-icon { position:relative; width:20px; height:20px; flex:0 0 20px; }
     .imp-pill-svg { position:absolute; inset:0; width:20px; height:20px; }
