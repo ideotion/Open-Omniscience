@@ -12,6 +12,7 @@ import pytest
 from fastapi import HTTPException
 
 from src.database import at_rest_state, segment_open
+from tests.os_scope import scope_os
 
 posix_only = pytest.mark.skipif(os.name != "posix", reason="inode checks (POSIX)")
 OLD = "seg-1.db.old-0123456789abcdef"
@@ -239,7 +240,7 @@ def test_a_copy_overwritten_but_not_unlinked_is_reported_as_such(data, monkeypat
     def refuse(*a, **k):
         raise PermissionError("held")
 
-    monkeypatch.setattr(segment_open.os, "unlink", refuse)
+    scope_os(monkeypatch, segment_open, unlink=refuse)
     got = segment_open.delete_earlier_copy(OLD, alone_acknowledged=True)
     assert got["removed"] is False and got["reason"] == "overwritten_not_removed"
     monkeypatch.undo()

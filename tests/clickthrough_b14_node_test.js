@@ -205,6 +205,8 @@ async function run() {
       // loadLaneStorage releases/holds #storage-lanes through ooLive (row 367); a no-op stand-in here,
       // where only the success path runs (tests/settings_imports_live_node_test.js drives the real one).
       const ooLive = () => {}, ooLiveHtml = () => {};
+      // R1042: the earlier-copies block repaints with the table; its own drawing is tested in tests/test_earlier_copies_row1088.py.
+      const _paintEarlierCopies = () => {};
       let _laneStorageLast = null, _laneStorageErr = false;
       ${extract("_paintLaneStorage", null, SETTINGS)}
       ${extract("repaintLaneStorageFromCache", null, SETTINGS)}

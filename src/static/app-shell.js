@@ -186,7 +186,7 @@
       el.textContent = (n === null || n === undefined)
         ? t("Some figures here count only the main part of your library: articles in its other parts are not included yet.")
         : tf("Some figures here count only the main part of your library: {n} articles in its other parts are not included yet.",
-             { n: Number(n).toLocaleString() });
+             { n: (typeof fmtNum === "function") ? fmtNum(Number(n), 0) : String(n) });
       el.hidden = false;
     }
     // A language switch repaints every parts note already shown (from the cached reply, no new request within the minute).

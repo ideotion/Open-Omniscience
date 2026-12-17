@@ -11,6 +11,7 @@ import pytest
 
 from src.database import segment_open, segment_write
 from src.database.segment_open import SegmentError
+from tests.os_scope import scope_os
 from tests.test_segment_abandoned_sweep_row1087 import _crashed_load, _factory, data, shared  # noqa: F401 - fixtures
 
 posix_only = pytest.mark.skipif(os.name != "posix", reason="links and inode checks (POSIX)")
@@ -100,7 +101,7 @@ def test_a_crash_during_the_sweep_leaves_what_the_next_sweep_removes(data, share
             raise _Crash
 
     monkeypatch.setattr(segment_open, "_overwrite_whole", over)
-    monkeypatch.setattr(segment_open.os, "unlink", unlink)
+    scope_os(monkeypatch, segment_open, unlink=unlink)
     with pytest.raises(_Crash):
         segment_open.sweep_abandoned_loads(_factory(data))
     monkeypatch.undo()

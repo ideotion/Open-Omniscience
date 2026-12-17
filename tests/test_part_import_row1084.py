@@ -113,6 +113,12 @@ def _only(snap: dict, hashes: set[str]) -> dict:
 
 @posix_only
 def test_a_part_holds_exactly_the_rows_the_normal_path_writes(data, backup):
+    # The backup's mentioned places in the other country form (CI: a cached form made the fixture write alpha-3): both paths
+    # must read them through the restore's conversion, so the part holds what the main file would.
+    b = sqlite3.connect(backup)
+    b.execute("UPDATE article_mentioned_places SET country = 'DEU' WHERE country = 'de'")
+    b.commit()
+    b.close()
     normal = data / "normal.db"
     _target(normal)
     _normal(backup, normal)

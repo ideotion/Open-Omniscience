@@ -37,6 +37,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from src.monitoring import sentence
 from src.monitoring.secret_scrub import log_failure
 
 _LOG = logging.getLogger(__name__)
@@ -97,7 +98,7 @@ def _digest(path: Path, ident: tuple[int, int]) -> tuple[int, str] | None:
 
     flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_CLOEXEC", 0)
     try:
-        fd = os.open(path, flags)
+        fd = os.open(path, flags | getattr(os, "O_BINARY", 0))
     except OSError:
         return None
     try:
@@ -287,10 +288,11 @@ def _checked_parts(segs: list[Any], key: str, pins: dict[str, Pin], resumed: boo
         try:
             out.append(_check_one(seg, key, pins, resumed))
         except _Skip as why:
+            reason = str(why.reason)  # one of the module's fixed reason codes, never an error's words
             if not resumed:
-                raise EncryptToolError(PART_UNAVAILABLE.format(n=seg.seg_no, reason=why.reason)) from None
-            _LOG.warning("part %d of the library was not encrypted now (%s); it stays pending", seg.seg_no, why.reason)
-            out.append(Part(seg, None, skipped=why.reason))
+                raise EncryptToolError(sentence.said(PART_UNAVAILABLE, n=seg.seg_no, reason=sentence.judged(reason))) from None
+            _LOG.warning("part %d of the library was not encrypted now (%s); it stays pending", seg.seg_no, reason)
+            out.append(Part(seg, None, skipped=reason))
     return out
 
 
@@ -443,7 +445,7 @@ def _may_be_plaintext(path: Path) -> bool:
 
     flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_CLOEXEC", 0)
     try:
-        fd = os.open(path, flags)
+        fd = os.open(path, flags | getattr(os, "O_BINARY", 0))
     except OSError:
         return True  # unread: said to be pending, never "complete" on a guess
     try:

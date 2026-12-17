@@ -363,6 +363,7 @@ app-settings.js _folderImportRefresh 1
 app-settings.js _langDetectSay 1
 app-settings.js _llmPullRefresh 1
 app-settings.js _paintDefaultModel 2
+app-settings.js _paintEarlierCopies 1
 app-settings.js _paintLaneStorage 3
 app-settings.js _rbPaint 1
 app-settings.js _rbPaintLanes 1

@@ -1611,7 +1611,8 @@ REGISTRY_UNREADABLE: dict[str, Any] = {"total": None, "opened": None, "opening":
 #: Until it ends no reader lists the parts (:func:`segments_closed` is True, the status says "starting") and no import writes
 #: a new part (:func:`wait_started`). A count, since a second init can start one while the first still runs.
 _STARTS = 0
-_STARTS_DONE = threading.Condition(threading.Lock())
+_STARTS_LOCK = threading.RLock()
+_STARTS_DONE = threading.Condition(_STARTS_LOCK)  # entered through _STARTS_LOCK only (R144)
 
 #: What the status says while the start runs: the number of parts is not known yet, never 0.
 STARTING_STATUS: dict[str, Any] = {"total": None, "opened": None, "opening": True, "unavailable": [], "registry": "starting"}
@@ -1623,21 +1624,33 @@ FILE_WORK_START_WAIT_S = 120.0
 
 def starting() -> bool:
     """True while a start (sweeps and registry read) is running here."""
-    with _STARTS_DONE:
+    with _STARTS_LOCK:
         return _STARTS > 0
 
 
 def wait_started(timeout: float | None = None) -> bool:
-    """Wait until no start is running; False if one still runs after ``timeout`` seconds."""
-    with _STARTS_DONE:
-        return _STARTS_DONE.wait_for(lambda: _STARTS == 0, timeout)
+    """Wait until no start is running; False if one still runs after ``timeout`` seconds. Never waits inside a start's own
+    thread (a disposal or file work it reaches would otherwise wait on itself)."""
+    if getattr(_IN_START, "on", False):
+        return True
+    from src.utils.interrupts import wait
+
+    deadline = None if timeout is None else time.monotonic() + float(timeout)
+    with _STARTS_LOCK:
+        while True:  # the guard-clause form (R161)
+            if _STARTS == 0:
+                return True
+            left = None if deadline is None else deadline - time.monotonic()
+            if left is not None and left <= 0:
+                return False
+            wait(_STARTS_DONE, _STARTS_LOCK, left)
 
 
 def start_in_background(shared_con_factory: Any = None) -> None:
     """:func:`start_background_open` in its own thread (row 1084), so the unlock request never waits on a sweep. Marked as
     started BEFORE this returns, so a reader or an import that comes after the unlock already sees the start running."""
     global _STARTS
-    with _STARTS_DONE:
+    with _STARTS_LOCK:
         _STARTS += 1
     try:
         threading.Thread(target=_run_start, args=(shared_con_factory,), name="oo-segment-start", daemon=True).start()
@@ -1646,7 +1659,11 @@ def start_in_background(shared_con_factory: Any = None) -> None:
         raise
 
 
+_IN_START = threading.local()
+
+
 def _run_start(shared_con_factory: Any) -> None:
+    _IN_START.on = True
     try:
         start_background_open(shared_con_factory)
     except Exception as exc:  # noqa: BLE001 - a start that fails opens nothing; the next unlock starts again
@@ -1657,7 +1674,7 @@ def _run_start(shared_con_factory: Any) -> None:
 
 def _start_ended() -> None:
     global _STARTS
-    with _STARTS_DONE:
+    with _STARTS_LOCK:
         _STARTS -= 1
         _STARTS_DONE.notify_all()
 

@@ -2551,9 +2551,9 @@
       if ((r.listed || []).length) {
         html += `<p class="card-caveat" style="margin:6px 0">${esc(t("When the app changes how a part of your library is stored, it keeps the earlier copy until the new one has opened and passed its checks. These copies are still here, and each may hold articles in readable form."))}</p><ul style="margin:4px 0;padding-left:18px">`;
         for (const c of r.listed) {
-          html += `<li>${esc(_rbTf("Part {part}, {size}, from {date}", {part: fmtNum(c.part, 0), size: _fmtBytes(c.bytes || 0), date: (c.modified || "").slice(0, 10)}))}`;
+          html += `<li>${esc(_rbTf("Part {part}, {size}, from {date}", {part: fmtNum(c.part, 0), size: _fmtBytes(c.bytes || 0), date: ooIsoDate(c.modified || "")}))}`;
           if (!c.replacement_present) html += ` <span class="note err">${esc(t("The part that replaced it is missing: this copy may be the only one of these articles."))}</span>`;
-          html += ` <button data-earlier-copy="${esc(c.name)}" data-earlier-part="${esc(String(c.part))}" data-earlier-alone="${c.replacement_present ? "" : "1"}" data-on-click="deleteEarlierCopy(this)">${esc(t("Delete"))}</button></li>`;
+          html += ` <button data-earlier-copy="${esc(c.name)}" data-earlier-part="${esc(String(c.part))}" data-earlier-alone="${esc(c.replacement_present ? "" : "1")}" data-on-click="deleteEarlierCopy(this)">${esc(t("Delete"))}</button></li>`;
         }
         html += "</ul>";
       }

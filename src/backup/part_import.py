@@ -681,6 +681,11 @@ def _reader(main: Path, staged_corpus: Path, plan: dict, batch_id: int, key: str
         attach(con, staged_corpus, "inc")
         con.execute("CREATE TEMP TABLE map_sources (old INTEGER PRIMARY KEY, new INTEGER NOT NULL)")
         con.executemany("INSERT INTO temp.map_sources (old, new) VALUES (?, ?)", sorted(plan["source_map"].items()))
+        # The merge's step 1 again, on this connection: the country conversions live in its temp schema, so without them
+        # every staged country column (articles, mentioned places, the carry's inputs) would be read as stored.
+        from src.backup.country_codes import plan_staged_country_codes
+
+        plan_staged_country_codes(con, schema="inc")
         results: dict[str, Any] = {}
         m._plan_derived_carry(con, batch_id, results)
         carry = results.get("_derived_carry") or {}

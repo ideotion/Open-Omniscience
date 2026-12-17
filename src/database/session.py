@@ -1170,8 +1170,11 @@ def _forget_keyed_reads() -> None:
 
 def _close_segments() -> None:
     try:
-        from src.database.segment_open import close_all
+        from src.database.segment_open import FILE_WORK_START_WAIT_S, close_all, wait_started
 
+        # Row 1084: the parts' start runs in its own thread and holds a connection to the shared file while it reads the
+        # registry; a disposal lets it end first (bounded), so "the pool holds nothing" is true when this returns.
+        wait_started(FILE_WORK_START_WAIT_S)
         close_all()
     except Exception as exc:  # noqa: BLE001 - a disposal never fails on the segments; their read-only connections write nothing on close
         logging.getLogger(__name__).debug("corpus segments not closed (%s)", type(exc).__name__)
