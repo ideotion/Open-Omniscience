@@ -20,7 +20,10 @@ Everything here is pure: deterministic hashing, no DB, no network, fully unit-te
 
 from __future__ import annotations
 
+import hashlib
 import re
+import threading
+from array import array
 from collections import OrderedDict
 from collections.abc import Collection, Hashable, Mapping
 from dataclasses import dataclass, field
@@ -148,8 +151,6 @@ def shared_word_ngrams(
 
 def _h64(s: str) -> int:
     """A stable 64-bit hash of a string (blake2b, not Python's salted hash())."""
-    import hashlib
-
     return int.from_bytes(hashlib.blake2b(s.encode("utf-8"), digest_size=8).digest(), "big")
 
 
@@ -187,6 +188,33 @@ def minhash_signature(elements: set[int], num_perm: int = 128, *, seed: int = 0)
         return [int(v) for v in hashed.min(axis=1)]
     reduced = [x & _MAX_HASH for x in elements]
     return [min((a * x + b) % _MERSENNE for x in reduced) for a, b in family]
+
+
+#: Row 1065 (audit D5-4): the MinHash signature of a text, kept for the process so a text is shingled and hashed once.
+#: Home's first load ran two passes over overlapping sets of recent articles (the coordination card and the reprint
+#: collapse of the latest list), and every cache expiry paid them again; the shingling was nearly all of it. A signature
+#: is a pure function of (text, num_perm, seed), so the cache can never change an answer, only skip the work. Keyed by a
+#: 128-bit digest of the text (not the article id: an article whose text changes gets a new entry, never a stale one).
+#: Stored as an unsigned 64-bit array, about 1 KB each at 128 permutations, so the bound below is about 8 MB.
+_SIG_CACHE_MAX = 8192
+_sig_cache: OrderedDict[tuple[bytes, int, int], array] = OrderedDict()
+_sig_lock = threading.Lock()
+
+
+def cached_signature(text: str, num_perm: int = 128, *, seed: int = 0) -> list[int]:
+    """``minhash_signature(shingles(text), num_perm, seed=seed)``, computed once per distinct text in this process."""
+    key = (hashlib.blake2b(text.encode("utf-8", "surrogatepass"), digest_size=16).digest(), num_perm, seed)
+    with _sig_lock:
+        hit = _sig_cache.get(key)
+        if hit is not None:
+            _sig_cache.move_to_end(key)
+            return hit.tolist()
+    sig = minhash_signature(shingles(text), num_perm, seed=seed)
+    with _sig_lock:
+        _sig_cache[key] = array("Q", sig)
+        while len(_sig_cache) > _SIG_CACHE_MAX:
+            _sig_cache.popitem(last=False)
+    return sig
 
 
 def jaccard_estimate(sig_a: list[int], sig_b: list[int]) -> float:
@@ -289,8 +317,6 @@ _memo: OrderedDict[bytes, NearDupResult] = OrderedDict()
 
 
 def _fingerprint(docs: dict[str, str], params: tuple) -> bytes:
-    import hashlib
-
     h = hashlib.blake2b(digest_size=16)
     h.update(repr(params).encode())
     for doc_id in sorted(docs):
@@ -397,10 +423,7 @@ def near_duplicate_clusters(
                     edges.add((a, b))
                     sims[(a, b)] = s
     else:
-        signatures = {
-            doc_id: minhash_signature(shingles(text), num_perm, seed=seed)
-            for doc_id, text in docs.items()
-        }
+        signatures = {doc_id: cached_signature(text, num_perm, seed=seed) for doc_id, text in docs.items()}
         for a, b in _lsh_candidate_pairs(signatures, bands, rows):
             s = jaccard_estimate(signatures[a], signatures[b])
             if s >= threshold:
