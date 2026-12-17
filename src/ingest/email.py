@@ -1595,6 +1595,46 @@ def _newsletter_article_ids(session: Session) -> list[int]:
     return sorted(found)
 
 
+#: Row 1081 (R1040): said, with nothing removed, when another part of a split library holds imported newsletters (or a part
+#: could not be read): the removal reaches the main part only, so it never removes some and says it removed every one.
+NEWSLETTERS_IN_PARTS = (
+    "Some imported newsletters are in other parts of your library, which this removal cannot reach yet, or a part could not "
+    "be read. Nothing was removed."
+)
+
+
+def newsletters_in_parts(session: Session) -> bool:
+    """Row 1081 (R1040): whether any part of a split library other than the main file holds an imported newsletter. True also
+    when a part is not open or cannot be read (fail closed). False for a library in one file."""
+    from src.analytics.split_gate import library_is_split
+    from src.database import segment_search
+
+    if not library_is_split():
+        return False
+    s = segment_search.active()
+    if s is None:
+        return True
+    src_ids = [int(x) for (x,) in session.query(Source.id).filter(Source.domain.in_(NEWSLETTER_SOURCE_DOMAINS))]
+    return any(_part_holds_newsletters(s, seg.seg_no, src_ids) for seg in s.segments)
+
+
+def _part_holds_newsletters(seg_set: Any, seg_no: int, src_ids: list[int]) -> bool:
+    marks = ",".join("?" * len(src_ids))
+    try:
+        with seg_set.borrow(seg_no) as con:
+            if con is None:
+                return True
+            row = con.execute(
+                "SELECT 1 FROM articles WHERE canonical_url >= ? AND canonical_url < ? AND newsletter_attached_via IS NOT NULL"
+                + (f" UNION ALL SELECT 1 FROM articles WHERE source_id IN ({marks})" if src_ids else "") + " LIMIT 1",
+                (EMAIL_CANONICAL_LO, EMAIL_CANONICAL_HI, *src_ids),
+            ).fetchone()
+            return row is not None
+    except Exception as exc:  # noqa: BLE001 - a part that cannot be read refuses the removal
+        log_failure(_LOG, "a library part could not be checked for imported newsletters", exc, level=logging.DEBUG)
+        return True
+
+
 def count_imported_newsletters(session: Session) -> int:
     """How many imported-newsletter articles the live corpus holds (for the confirm)."""
     return len(_newsletter_article_ids(session))
