@@ -212,7 +212,7 @@ def cached_signature(text: str, num_perm: int = 128, *, seed: int = 0) -> list[i
     sig = minhash_signature(shingles(text), num_perm, seed=seed)
     with _sig_lock:
         _sig_cache[key] = array("Q", sig)
-        while len(_sig_cache) > _SIG_CACHE_MAX:
+        if len(_sig_cache) > _SIG_CACHE_MAX:  # one in, at most one out: no loop under the lock (tests/test_loop_heads_reach.py)
             _sig_cache.popitem(last=False)
     return sig
 

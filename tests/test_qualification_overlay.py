@@ -337,15 +337,15 @@ def _calls_with_binding(source: str, name: str) -> list[int]:
 
 def test_both_boot_paths_actually_adopt_the_shipped_verdicts():
     """A helper with no caller is a dead end -- the shape this repo has paid for repeatedly.
-    main.py seeds the catalog in TWO places (the lifespan startup and the __main__ launcher),
-    and a fix that reaches one of two callers is the recorded gate-every-entry-point defect,
-    so both are required rather than "at least one"."""
+    main.py seeded the catalog in TWO places (the lifespan startup and the __main__ launcher)
+    until row 1076 removed the launcher's; every start now reaches the ONE site in
+    ``_run_startup_upkeep``, so exactly one is required."""
     src = (Path(__file__).resolve().parents[1] / "src" / "api" / "main.py").read_text(
         encoding="utf-8"
     )
     lines = _calls_with_binding(src, "apply_overlay")
-    assert len(lines) == 2, (
-        f"expected the overlay to be applied at BOTH boot seeding sites, found {lines}"
+    assert len(lines) == 1, (
+        f"expected the overlay to be applied at the boot seeding site, found {lines}"
     )
 
 
