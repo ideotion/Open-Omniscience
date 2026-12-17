@@ -4939,8 +4939,8 @@
       _placeCardWire();
       const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
       const seq = ++_placeCardSeq;
-      $("pc-title").textContent = "";
-      $("pc-body").innerHTML = `<div class="muted">${esc(t("Loading…"))}</div>`;
+      $("pc-title").textContent = t("Loading…");  // row 1042: the dialog is named by this heading when it opens
+      $("pc-body").innerHTML = "";
       if (!dlg.open) dlg.showModal();
       const lang = (typeof uiLangCode === "function") ? String(uiLangCode()).split("-")[0].toLowerCase() : "en";
       try {
@@ -4950,6 +4950,7 @@
         renderPlaceCard();
       } catch (e) {
         if (seq !== _placeCardSeq) return;
+        $("pc-title").textContent = "";  // no "Loading…" left above the failure
         $("pc-body").innerHTML = `<div class="note err">${esc(t("Could not open the place card:") + " " + e.message)}</div>`;
       }
     }
@@ -4997,8 +4998,8 @@
       _placeCardWire();
       const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
       const seq = ++_placeCardSeq;
-      $("pc-title").textContent = "";
-      $("pc-body").innerHTML = `<div class="muted">${esc(t("Loading…"))}</div>`;
+      $("pc-title").textContent = t("Loading…");  // row 1042: the dialog is named by this heading when it opens
+      $("pc-body").innerHTML = "";
       if (!dlg.open) dlg.showModal();
       try {
         const d = await api("/api/osm/objects/" + String(ref).split("/").map(encodeURIComponent).join("/"));
@@ -5007,6 +5008,7 @@
         renderOsmObjectCard();
       } catch (e) {
         if (seq !== _placeCardSeq) return;
+        $("pc-title").textContent = "";  // no "Loading…" left above the failure
         $("pc-body").innerHTML = `<div class="note err">${esc(t("Could not open the place card:") + " " + e.message)}</div>`;
       }
     }

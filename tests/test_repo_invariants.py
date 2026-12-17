@@ -2257,6 +2257,15 @@ def test_ui_invariants():
     assert ".imp-pill { display:inline-flex; align-items:center; gap:5px; width:76px; flex:0 0 76px;" in html, (
         "the top-bar import pill needs a fixed footprint (CLAUDE.md #3, row 440)"
     )
+    # 3 (row 1038, audit 0.7 D2-4): the chip and the pill keep their slots WHILE HIDDEN (visibility, never display:none),
+    # the chip has one fixed width, and below the widths where the search box can absorb it the chip and the pill go
+    # compact by a constant -- measured in Chromium at 375-1600 px (tests/test_topbar_layout_row1038.py).
+    assert ".activity[hidden] { display:inline-flex; visibility:hidden; }" in html, "the activity chip keeps its slot (#3)"
+    assert ".imp-pill[hidden] { display:inline-flex; visibility:hidden; }" in html, "the import pill keeps its slot (#3)"
+    assert ".activity[hidden] { display:none; }" not in html and ".imp-pill[hidden] { display:none; }" not in html
+    assert ".activity { width:270px;" in html, "the activity chip needs a fixed width (#3)"
+    assert "@media (max-width:1320px) {\n      .activity { width:30px;" in html
+    assert "@media (max-width:1100px) {\n      .imp-pill { width:30px; flex:0 0 30px;" in html
     _cluster = re.sub(r"<!--.*?-->", "", html.split('id="statusCluster">', 1)[1], flags=re.S)
     _first = re.search(r"<\w+[^>]*\bid=\"([\w-]+)\"", _cluster)
     assert _first and _first.group(1) == "imp-pill", "the import pill must be the first item of the status cluster (#3)"
@@ -5911,7 +5920,7 @@ def test_concept_map_two_tier_browse_and_clickable_countries():
     # Clickable countries: the ooMap polygon drill, the table-row drill, and the
     # "not mapped" bucket drill all resolve through the SAME shared function.
     assert "onCountry: (iso) => _conceptDrillCountry(ringId, iso)" in js
-    assert '<tr style="cursor:pointer" data-on-click="_conceptDrillCountry(' in js
+    assert '<tr style="cursor:pointer" tabindex="0" data-on-click="_conceptDrillCountry(' in js  # row 1041: keyboard too
     assert 'data-on-click="_conceptDrillCountry(${esc(JSON.stringify(ringId))}, null)"' in js, (
         "the not-mapped/unlocated bucket must be a clickable drill, never a dead-end div"
     )
