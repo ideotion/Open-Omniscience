@@ -12689,7 +12689,12 @@ def run_restore(
             pass
 
     _abort_point("merge")
-    _part_sink: dict | None = {} if into_library_part else None  # row 1084: phase 1's part-bound ids, read after the swap
+    # Row 1084: phase 1's part-bound ids, read after the swap. Only for a restore that swaps its own working copy: a held
+    # checkpoint or a carried working copy (an import queue's items) would leave earlier items' part-bound articles in
+    # neither file, so there every article merges into the main file as before.
+    _part_sink: dict | None = (
+        {} if into_library_part and not hold_after_merge and working_copy is None else None
+    )
     # R827 R3(a): the staged copy's quick_check runs beside the merge and is waited for at its end;
     # a failure raises here, before the verify stage and any swap.
     # R830: the safety net's read-back runs beside it too, and is waited for there; a mismatch refuses before the swap.

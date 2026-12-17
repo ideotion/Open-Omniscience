@@ -34,7 +34,7 @@ from __future__ import annotations
 
 import functools
 import logging
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -63,6 +63,28 @@ _COPIED = (
     "keyword_mentions", "article_mentioned_places", "article_entities", "article_index_stamps", "article_www_stamps",
     "article_mentioned_dates", "article_links",
 )
+
+
+@functools.cache
+def _required_columns() -> dict[str, tuple[str, ...]]:
+    """Each copied table's NOT NULL columns in a part (its own schema, read from an in-memory copy), less the ids the
+    load maps itself."""
+    import sqlite3
+
+    from src.database.segment_schema import segment_table_ddl
+
+    mem = sqlite3.connect(":memory:")
+    try:
+        for sql in segment_table_ddl():
+            mem.execute(sql)
+        return {table: _not_null(mem, table) for table in _COPIED}
+    finally:
+        mem.close()
+
+
+def _not_null(mem: Any, table: str) -> tuple[str, ...]:
+    info = mem.execute(f"PRAGMA table_info({table})").fetchall()  # noqa: S608  # nosec B608 # a module literal
+    return tuple(str(r[1]) for r in info if r[3] and not r[5] and r[1] not in ("article_id", "keyword_id"))
 
 
 @functools.cache
@@ -143,6 +165,14 @@ def plan_library_part(con: Any, batch_id: int, results: dict) -> None:
             clauses.append(
                 "i.id NOT IN (SELECT article_id FROM inc.article_links WHERE article_id IS NOT NULL AND ("  # nosec B608 # fixed column names
                 + " OR ".join(f"{c} IS NOT NULL" for c in named) + "))"
+            )
+    # The copied rows' own NOT NULL columns (Opus read on #2700): a NULL there would refuse the whole part after the commit.
+    for table, cols in _required_columns().items():
+        held = [c for c in cols if m._inc_has_table(con, table) and m._has_column(con, "inc", table, c)]
+        if held:
+            clauses.append(
+                f"i.id NOT IN (SELECT article_id FROM inc.{m._ident(table)} WHERE article_id IS NOT NULL AND ("  # noqa: S608  # nosec B608 # column names from the part's own schema
+                + " OR ".join(f"{m._ident(c)} IS NULL" for c in held) + "))"
             )
     for table, key in _UNIQUE_IN_PART.items():
         if m._inc_has_table(con, table):
@@ -265,7 +295,7 @@ def _hashes_in_parts(con: Any) -> list[int] | None:
         "SELECT i.id, i.hash FROM inc.articles i WHERE i.hash IS NOT NULL"
         " AND NOT EXISTS (SELECT 1 FROM main.articles a WHERE a.hash = i.hash) ORDER BY i.id"
     ).fetchall()
-    by_hash = {h: int(o) for o, h in rows}
+    by_hash = _ids_by_hash(rows)
     hashes = list(by_hash)
     found: set[int] = set()
     for seg in seg_set.segments:
@@ -276,12 +306,20 @@ def _hashes_in_parts(con: Any) -> list[int] | None:
     return sorted(found)
 
 
-def _found_in(part: Any, hashes: list[str], by_hash: dict[str, int]) -> Iterator[int]:
+def _ids_by_hash(rows: Iterable[tuple[Any, Any]]) -> dict[str, list[int]]:
+    """Every incoming id per hash: an older or foreign backup can hold one hash twice, and each copy is a duplicate."""
+    out: dict[str, list[int]] = {}
+    for o, h in rows:
+        out.setdefault(h, []).append(int(o))
+    return out
+
+
+def _found_in(part: Any, hashes: list[str], by_hash: dict[str, list[int]]) -> Iterator[int]:
     for i in range(0, len(hashes), _HASH_CHUNK):
         chunk = hashes[i : i + _HASH_CHUNK]
         q = f"SELECT hash FROM articles WHERE hash IN ({','.join('?' * len(chunk))})"  # noqa: S608  # nosec B608 # one "?" per value
         for (h,) in part.execute(q, chunk):
-            yield by_hash[h]
+            yield from by_hash[h]
 
 
 # --------------------------------------------------------------------------------------------------------------------
@@ -396,8 +434,8 @@ def _present_in_parts(reader: _Reader, ids: Sequence[int]) -> set[int] | None:
     if not seg_set._done.wait(START_WAIT_S):
         return None
     reader._ids_table(ids)
-    by_hash = {h: int(o) for o, h in reader.con.execute(
-        "SELECT i.id, i.hash FROM temp.part_chunk pc JOIN inc.articles i ON i.id = pc.old")}
+    by_hash = _ids_by_hash(reader.con.execute(
+        "SELECT i.id, i.hash FROM temp.part_chunk pc JOIN inc.articles i ON i.id = pc.old"))
     hashes = list(by_hash)
     found: set[int] = set()
     for seg in seg_set.segments:

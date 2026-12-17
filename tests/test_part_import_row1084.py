@@ -319,3 +319,17 @@ def test_a_duplicate_keyword_row_makes_the_part_refused_never_a_claim_of_success
     assert report["loaded"] == 0 and report["parts"] == []
     assert report["not_imported"] == len(sink["ids"]) and report["error"] and report["not_imported_reason"]
     assert not [p for p in _part_files(data) if p.exists()]
+
+
+def test_a_copied_row_with_a_null_required_column_sends_its_article_to_the_main_file():
+    """Opus read on #2700: a NULL in a column the part requires would refuse the part after the commit, so phase 1 lists
+    every such column from the part's own schema."""
+    req = part_import._required_columns()
+    assert req["keyword_mentions"] == ("count",)
+    assert {"url", "normalized_url"} <= set(req["article_links"])
+    assert {"mentioned_on", "precision", "status"} <= set(req["article_mentioned_dates"])
+
+
+def test_every_incoming_copy_of_a_hash_a_part_holds_is_skipped():
+    by_hash = part_import._ids_by_hash([(1, "h"), (2, "h"), (3, "g")])
+    assert by_hash == {"h": [1, 2], "g": [3]}

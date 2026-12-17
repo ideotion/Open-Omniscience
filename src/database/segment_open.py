@@ -2512,6 +2512,8 @@ def _erase_copy(name: str, dfd: int | None, folder: Path, ident: tuple[int, int]
     unlinked (R815/R892: "overwritten", never "destroyed"). Returns what is true afterwards: ``"removed"`` (the name is gone
     with every side file), ``"overwritten"`` (overwritten in full, but the name or a side file is still there) or
     ``"untouched"`` (not overwritten in full: it stays, listed). Never raises."""
+    if _plain_at(name, dfd, folder) != tuple(ident):
+        return "untouched"  # another file now at the name: neither it nor its side files are touched
     try:
         if not _overwrite_sidecars(name, dfd, folder) or not _overwrite_whole(name, dfd, folder, ident):
             return "untouched"
@@ -2644,6 +2646,17 @@ def recover_interrupted_encrypt() -> int:
     pins = plaintext_pins(main)
     if not pins:
         return 0
+    # The person's Delete of an earlier copy holds this lock while it overwrites one: the rename back never runs beside it
+    # (a reopen after file work starts without the start counter). Busy: the next start recovers.
+    if not _REWRITE_SWEEP_LOCK.acquire(blocking=False):
+        return 0
+    try:
+        return _recover_listed(pins, main)
+    finally:
+        _REWRITE_SWEEP_LOCK.release()
+
+
+def _recover_listed(pins: dict[str, tuple[int, int]], main: Path) -> int:
     folder = corpus_folder()
     try:
         names = sorted(os.listdir(folder))
@@ -2805,14 +2818,14 @@ def earlier_copies() -> dict[str, Any]:
     return {"removed": removed, "listed": listed}
 
 
-def _replacement_checked(folder: Path, part: str) -> bool:
+def _replacement_checked(folder: Path, part: str, dfd: int | None = None) -> bool:
     cur = current_set()
     m = SEGMENT_NAME_RE.match(part)
     if cur is None or m is None:
         return False
     opened = cur.opened_from(int(m.group(1)))
     try:
-        st = os.lstat(folder / part)
+        st = os.lstat(part, dir_fd=dfd) if dfd is not None else os.lstat(folder / part)
     except OSError:
         return False
     return opened is not None and stat.S_ISREG(st.st_mode) and (st.st_dev, st.st_ino) == opened
@@ -2840,7 +2853,7 @@ def delete_earlier_copy(name: str, *, alone_acknowledged: bool = False) -> dict[
     if _FILES_LOCK.locked() or not _REWRITE_SWEEP_LOCK.acquire(blocking=False):
         return {"removed": False, "reason": "busy"}
     try:
-        if _FILES_LOCK.locked():
+        if _FILES_LOCK.locked() or starting():
             return {"removed": False, "reason": "busy"}
         folder = corpus_folder()
         try:
@@ -2851,7 +2864,7 @@ def delete_earlier_copy(name: str, *, alone_acknowledged: bool = False) -> dict[
             ident = _plain_at(name, dfd, folder)
             if ident is None:
                 return {"removed": False, "reason": "not_a_plain_file"}
-            if not alone_acknowledged and not _replacement_checked(folder, m.group(1)):
+            if not alone_acknowledged and not _replacement_checked(folder, m.group(1), dfd):
                 return {"removed": False, "reason": "confirm_alone"}
             size = _copy_size(name, folder)
             done = _erase_copy(name, dfd, folder, ident)
