@@ -351,6 +351,8 @@ def sample_checked_ids(session, ids: Iterable[int]) -> set[int]:
     """The ids among ``ids`` whose analysis an import carried by a sample (``article_sample_checks``); empty on a store without it."""
     from sqlalchemy import text
 
+    from src.analytics.sample_confirm import LIVE_MARK_SQL
+
     wanted = sorted({int(i) for i in ids})
     out: set[int] = set()
     if not session.execute(text("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'article_sample_checks'")).first():
@@ -359,7 +361,8 @@ def sample_checked_ids(session, ids: Iterable[int]) -> set[int]:
         chunk = wanted[i:i + 500]
         out |= {
             int(r[0]) for r in session.execute(text(
-                f"SELECT DISTINCT article_id FROM article_sample_checks WHERE article_id IN ({','.join(str(x) for x in chunk)})"  # noqa: S608  # nosec B608 # ints only
+                f"SELECT DISTINCT m.article_id FROM article_sample_checks m WHERE m.article_id IN ({','.join(str(x) for x in chunk)})"  # noqa: S608  # nosec B608 # ints and a module constant only
+                f" AND {LIVE_MARK_SQL}"
             ))
         }
     return out

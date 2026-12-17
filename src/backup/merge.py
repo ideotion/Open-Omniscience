@@ -5739,7 +5739,8 @@ def _merge_articles(con, batch_id, results) -> None:
     # two narrow tables, normally nothing to delete. The carry writes its own stamps after.
     # (The places-and-entities stamp is the same hazard in a second table, R415: a leftover www stamp at a reissued rowid would let the
     # re-index skip a NEW article's places and entities.)
-    for stamps_table in ("article_index_stamps", "article_www_stamps"):
+    # (Row 1085: and a leftover sample mark, which would read a NEW article as "checked by sample", or refuse the mark the carry writes.)
+    for stamps_table in ("article_index_stamps", "article_www_stamps", "article_sample_checks"):
         if _local_has_table(con, stamps_table):  # else an unqualified name reaches the backup's
             con.execute(
                 f"DELETE FROM main.{stamps_table} WHERE article_id IN ("  # noqa: S608  # nosec B608 # two module-local literal table names
@@ -6974,7 +6975,10 @@ def _plan_derived_carry(con, batch_id, results) -> None:
     plan["planned"] = _count(con, "SELECT COUNT(*) FROM temp.carry_plan WHERE kw = 1")
     plan["www_planned"] = _count(con, "SELECT COUNT(*) FROM temp.carry_plan WHERE www = 1")
     if not plan["planned"] and not plan["www_planned"]:
-        plan["reason"] = "every verified article was refused by a keyword guard"
+        plan["reason"] = (
+            "sample_not_passed" if refused.get("sample_not_passed") or refused.get("www_sample_not_passed")
+            else "every verified article was refused by a keyword guard"
+        )
 
 
 def _record_local_engines(con, engine: str, www_engine: str | None) -> None:

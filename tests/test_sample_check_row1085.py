@@ -484,13 +484,14 @@ def test_a_start_during_a_stop_runs_a_fresh_walk_and_status_never_blocks(backup,
     def walk():
         walks.append(1)
         if len(walks) == 1:
-            # The person stops, then starts again while this walk is still ending.
-            worker._stop.set()
-            worker._restart = True
+            # The person stops, then starts again while this walk is still ending (through the real calls, with the lock).
+            worker.stop(timeout=0)
+            assert worker.start() is False  # the thread in flight runs the new walk
         real_walk()
 
     monkeypatch.setattr(worker, "_walk", walk)
     worker._running = True
+    worker._thread = None
     try:
         worker._run()
         tally = worker.status()
@@ -498,3 +499,28 @@ def test_a_start_during_a_stop_runs_a_fresh_walk_and_status_never_blocks(backup,
         engine.dispose()
     assert len(walks) == 2 and not worker._running
     assert tally["state"] == "idle" and tally["marked"]["articles"] == 0
+
+
+def test_a_mark_an_ordinary_reindex_overtook_is_no_longer_counted(backup, tmp_path):
+    """Any ordinary pass over the article rewrites its stamp as analysed here; the mark then says nothing, so no reader counts it."""
+    from sqlalchemy.orm import sessionmaker
+
+    from src.analytics.claim_bundle import sample_checked_ids
+    from src.analytics.extract import get_extractor
+    from src.analytics.sample_confirm import marked_counts
+    from src.analytics.store import reindex_articles
+    from tests._app_engine import app_sqlite_engine
+
+    _forge(backup, kw={"python": "3.99"}, www={"python": "3.99"})
+    _c, _b, working = _restore(backup, tmp_path, sample=True)
+    ids = [r[0] for r in _q(working, "SELECT DISTINCT article_id FROM article_sample_checks")]
+    engine = app_sqlite_engine(working, future=True)
+    s = sessionmaker(bind=engine, future=True)()
+    try:
+        assert marked_counts(s)["articles"] == len(ids) and sample_checked_ids(s, ids) == set(ids)
+        reindex_articles(s, extractor=get_extractor("baseline"), article_ids=ids[:1], commit_batch=1, workers=0)
+        assert marked_counts(s)["articles"] == len(ids) - 1
+        assert sample_checked_ids(s, ids) == set(ids[1:])
+    finally:
+        s.close()
+        engine.dispose()

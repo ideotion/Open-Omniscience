@@ -3016,6 +3016,15 @@
           for (const x of lib.names || []) names.add(String(x));
         }
       }
+      // Row 1085: articles a sample let the import keep are not analysed again, so they are not in this line's count.
+      let kept = 0;
+      for (const it of (st && st.items) || []) {
+        const s = it && it.summary;
+        const rep = s && typeof s === "object" ? (s.report || s) : null;
+        const carry = rep && rep.plan && rep.plan._derived_carry;
+        kept += Number(carry && (carry.carried || {}).sample_marked) || 0;
+      }
+      n = Math.max(0, n - kept);
       if (n > 0 && unread) {
         out.push({ ok: false, text: tf(
           "Articles in this backup were analysed with other text-analysis libraries ({libs}); their number could not be read. Those new to your corpus are analysed again here in stage 4. Keyword views can be slower until it finishes.",

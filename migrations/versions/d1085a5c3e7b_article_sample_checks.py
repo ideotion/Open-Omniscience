@@ -1,8 +1,9 @@
 """article_sample_checks -- articles an import carried because a sample of their group matched (row 1085, R1041, R1054).
 
 One new table, created empty and only where missing; no existing row is read or rewritten, so it costs the same on any store
-(R1054). See ``ArticleSampleCheck`` in ``src/database/models.py``. An earlier release ignores the table; the stamp's own
-``carried_from_batch`` (minus the batch id) still says the rows were carried, never analysed there.
+(R1054). See ``ArticleSampleCheck`` in ``src/database/models.py``. An earlier release ignores the table and reads a negative
+``carried_from_batch`` as an ordinary carry; a DOWNGRADE through this step therefore deletes the stamps a sample carried, so those
+articles are analysed again there.
 
 GUARDED like the other steps: the boot path's ``create_all`` and the restore path's chain may either reach the table first.
 
@@ -49,5 +50,11 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    if _TABLE in _tables():
+    tables = _tables()
+    # An earlier release never reads a negative carried_from_batch, so it would take such a stamp for an analysis done here: the
+    # stamps a sample carried go with their marks, and those articles are analysed again by the earlier release's own backlog.
+    for stamps in ("article_index_stamps", "article_www_stamps"):
+        if stamps in tables and "carried_from_batch" in {c["name"] for c in sa.inspect(op.get_bind()).get_columns(stamps)}:
+            op.execute(sa.text(f"DELETE FROM {stamps} WHERE carried_from_batch < 0"))  # noqa: S608  # nosec B608 # two literal names
+    if _TABLE in tables:
         op.drop_table(_TABLE)

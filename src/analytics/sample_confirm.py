@@ -43,6 +43,16 @@ _YIELDED = -1
 
 _HALF_STAMP = {"kw": "article_index_stamps", "www": "article_www_stamps"}
 
+#: A mark is LIVE while its half's stamp still says "carried by a sample" (``carried_from_batch < 0``). Any ordinary pass over the article
+#: (the drain, Clean up keywords, a single re-index) rewrites the stamp with NULL, and the mark then says nothing: every reader counts
+#: live marks only; the confirm removes the rest when it walks them. ``m`` is the ``article_sample_checks`` alias.
+LIVE_MARK_SQL = (
+    "(CASE m.half"
+    " WHEN 'kw' THEN EXISTS (SELECT 1 FROM article_index_stamps s WHERE s.article_id = m.article_id AND s.carried_from_batch < 0)"
+    " WHEN 'www' THEN EXISTS (SELECT 1 FROM article_www_stamps s WHERE s.article_id = m.article_id AND s.carried_from_batch < 0)"
+    " ELSE 0 END)"
+)
+
 
 def _default_session():
     from src.database.session import SessionLocal
@@ -54,12 +64,14 @@ def marked_counts(session: Any) -> dict[str, int]:
     """How many articles carry a mark, per half and in all (an article marked for both halves counts once in ``articles``)."""
     from sqlalchemy import text
 
-    rows = session.execute(text("SELECT half, COUNT(*) FROM article_sample_checks GROUP BY half")).fetchall()
+    rows = session.execute(text(f"SELECT m.half, COUNT(*) FROM article_sample_checks m WHERE {LIVE_MARK_SQL} GROUP BY m.half")).fetchall()  # noqa: S608  # nosec B608 # a module constant
     out = {"kw": 0, "www": 0}
     for half, n in rows:
         if half in out:
             out[half] = int(n)
-    out["articles"] = int(session.execute(text("SELECT COUNT(DISTINCT article_id) FROM article_sample_checks")).scalar() or 0)
+    out["articles"] = int(session.execute(text(
+        f"SELECT COUNT(DISTINCT m.article_id) FROM article_sample_checks m WHERE {LIVE_MARK_SQL}"  # noqa: S608  # nosec B608 # a module constant
+    )).scalar() or 0)
     return out
 
 
@@ -144,6 +156,7 @@ class SampleConfirm:
                 self._state = "running"
                 return False
             self._running = True
+            self._tally = dict.fromkeys(self._tally, 0)  # the tallies describe one run
             self._stop.clear()
             self._error = None
             self._state = "running"
@@ -219,9 +232,15 @@ class SampleConfirm:
                 for half, table in _HALF_STAMP.items():
                     session.execute(text(
                         f"DELETE FROM article_sample_checks WHERE half = :h AND article_id IN ({marks})"  # noqa: S608  # nosec B608 # ints and a module literal only
-                        f" AND article_id NOT IN (SELECT article_id FROM {table} WHERE carried_from_batch < 0)"
-                        f" AND article_id IN (SELECT article_id FROM {table})"
+                        f" AND NOT EXISTS (SELECT 1 FROM {table} s WHERE s.article_id = article_sample_checks.article_id"
+                        " AND s.carried_from_batch < 0)"
+                        f" AND EXISTS (SELECT 1 FROM {table} s WHERE s.article_id = article_sample_checks.article_id)"
                     ), {"h": half})
+                # A mark whose article is gone (deleted with foreign keys off, which the app's own engine never does) says nothing.
+                session.execute(text(
+                    f"DELETE FROM article_sample_checks WHERE article_id IN ({marks})"  # noqa: S608  # nosec B608 # ints only
+                    " AND NOT EXISTS (SELECT 1 FROM articles a WHERE a.id = article_sample_checks.article_id)"
+                ))
                 session.commit()
                 present = {int(r[0]) for r in session.execute(text(
                     f"SELECT id FROM articles WHERE id IN ({marks})"  # noqa: S608  # nosec B608 # ints only
@@ -266,19 +285,24 @@ class SampleConfirm:
 
     def _run(self) -> None:
         """The thread: one walk, then (under the lock, in the same step that ends the thread) a fresh walk if a start landed meanwhile."""
-        while True:
-            self._walk()
+        try:
+            while True:
+                self._walk()
+                with self._lock:
+                    if self._restart:
+                        self._restart = False
+                        self._stop.clear()
+                        self._error = None
+                        self._state = "running"
+                        self._skip = set()
+                        self._after = 0
+                        self._tally = dict.fromkeys(self._tally, 0)
+                        continue
+                    self._running = False
+                    return
+        finally:
             with self._lock:
-                if self._restart:
-                    self._restart = False
-                    self._stop.clear()
-                    self._error = None
-                    self._state = "running"
-                    self._skip = set()
-                    self._after = 0
-                    continue
                 self._running = False
-                return
 
     def _walk(self) -> None:
         self._dirty = False
@@ -312,7 +336,7 @@ class SampleConfirm:
             with self._lock:
                 self._state = "error"
                 self._error = engine_text(exc)
-                self._restart = False
+                # A start that landed meanwhile still runs (``_run`` decides): its own walk clears the error.
         finally:
             if self._dirty:
                 try:
