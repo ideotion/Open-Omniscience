@@ -2550,8 +2550,14 @@ def _query_articles(
     capped: dict | None = None,
     count_all: bool = False,
     where_out: dict | None = None,
+    undated_out: dict | None = None,
 ) -> tuple[list, int]:
     """Return ``(articles, total)`` applying full-text search + structured filters.
+
+    ``undated_out`` (row 1055, audit D4-4): a dict the caller passes in. When a publication-date range is set, it gets
+    ``{"count": N, "exact": bool}``, N the articles the same query and filters match that carry NO publication date, which
+    a date range leaves out; ``count`` is ``None`` (with ``reason``) where it is not counted (corpus segment files are
+    searched), and ``exact`` is False when the text search was capped (N then counts among the ranked candidates only).
 
     ``where_out`` (R826 stage 4f part 3): a dict the caller passes in, filled with ``{id: segment}`` for each returned id
     read from a segment file (an id absent from it was read from the shared file), so a caller aggregating over the
@@ -2622,6 +2628,17 @@ def _query_articles(
 
     adv = adv if isinstance(adv, AdvancedSearch) else AdvancedSearch()
     filters.extend(adv.conditions(session))
+    # Row 1055: the same conditions with the publication range swapped for "no publication date", to count what it leaves out.
+    _undated: list | None = None
+    if undated_out is not None and (start_date or end_date or adv.published_from or adv.published_to):
+        import dataclasses as _dc
+
+        _undated = _structured_filters(
+            session, source=source, start_date=None, end_date=None, language=language, tags=tags,
+            provenance=provenance, source_type=source_type,
+        )
+        _undated.extend(_dc.replace(adv, published_from=None, published_to=None).conditions(session))
+        _undated.append(Article.published_at.is_(None))
     # R856 (4): a source whose delete is open is out of every list and search, whatever the reader includes. A gate beside
     # the quarantine one rather than a structured filter, so an unfiltered browse keeps its cached total (which leaves the same
     # articles out, ``_browse_total_with_source``). Read after the timer starts (below): nothing is looked up before the clock.
@@ -2642,6 +2659,8 @@ def _query_articles(
             from sqlalchemy import text as _sql_text
 
             filters.append(_sql_text(_fo[0]).bindparams(**_fo[1]))
+            if _undated is not None:
+                _undated.append(_sql_text(_fo[0]).bindparams(**_fo[1]))
             # A field-only query is a browse with one more condition; over segment files (stage 4f) one that names the
             # sources table reads it through each segment's mirror.
             _fo_names_sources = "sources" in _fo[0]
@@ -2726,9 +2745,13 @@ def _query_articles(
     if fts_ids is not None:
         # A text query was given. fts_ids is relevance-ordered (best first).
         if not fts_ids:
+            if _undated is not None:
+                undated_out.update(count=0, exact=True)  # type: ignore[union-attr]
             _record_search_timing(_timer)
             return [], 0
         if _hits is not None and _hits.where:
+            if _undated is not None:
+                undated_out.update(count=None, exact=False, reason="segments")  # type: ignore[union-attr]
             # The segments get the gate as the same literal list (they have no ``derived_meta``).
             seg_rows, seg_total = _query_segmented(
                 session, _segs, _hits, id_q_filters=(_q_gate, [*filters, *_dgate]), sort_by=None if count_all else sort_by,
@@ -2760,6 +2783,14 @@ def _query_articles(
         )
         if _timer is not None:
             _timer.phase("resolve")
+        if _undated is not None:
+            # The ranked candidates again, through the same gates, with "no publication date" in place of the range.
+            u_rows, _u_form = resolve_rows(
+                session, _fts_id_query(session, None), fts_ids, _q_gate, [*_undated, *_dgate], None,
+                plain_gate=not adv.include_quarantined,
+            )
+            # Capped (the list ranks _MAX_FTS_CANDIDATES only): the count is among those, a lower bound. Never capped when counting.
+            undated_out.update(count=len(u_rows), exact=count_all or len(fts_ids) < _MAX_FTS_CANDIDATES)  # type: ignore[union-attr]
         if count_all:
             _record_search_timing(_timer)
             return [], len(id_rows)
@@ -2827,6 +2858,17 @@ def _query_articles(
         total, count_phase = _browse_total_with_source(session)
     if _timer is not None:
         _timer.phase(count_phase)
+    if _undated is not None:
+        if _segsearch.active() is not None and not shared_only:
+            undated_out.update(count=None, exact=False, reason="segments")  # type: ignore[union-attr]
+        else:
+            undated_out.update(  # type: ignore[union-attr]
+                count=session.query(Article.id).filter(
+                    *(_quarantine_gate(True) if adv.include_quarantined else [_not_quarantined_by_index()]), *_dgate,
+                    and_(*_undated),
+                ).count(),
+                exact=True,
+            )
     # Stage 4f: a browse reads every corpus segment file too. A paged browse merges each file's first ``offset + limit``
     # rows in the browse's own order; the export (``limit=None``, every row) still reads the main file alone and says so.
     _bsegs = None if shared_only else _segsearch.active()
@@ -3196,6 +3238,7 @@ def search_articles(  # plain def -> Starlette threadpool (S2.5): the synchronou
     )
     seg_coverage: dict = {}  # R826 stage 4c: filled only when a text search ran over corpus segment files
     capped: dict = {}  # R864: filled when more articles match than the search ranks
+    undated: dict = {}  # row 1055: filled when a publication range is set, with the undated matches it leaves out
     from src.analytics import corpus_files as _cf
 
     seg_before = _cf.snapshot()  # row 409: read before the search looks the segment set up
@@ -3219,6 +3262,7 @@ def search_articles(  # plain def -> Starlette threadpool (S2.5): the synchronou
         time_browse=True,
         coverage=seg_coverage,
         capped=capped,
+        undated_out=undated,
     )
 
     # Per-article keyword count for the displayed page only (a cheap mentions-only
@@ -3252,6 +3296,10 @@ def search_articles(  # plain def -> Starlette threadpool (S2.5): the synchronou
     }
     if capped:
         payload["candidate_cap"] = capped["cap"]
+    if undated:
+        # Row 1055 (audit D4-4): a publication range cannot hold an article with no publication date. How many matched
+        # everything else is said beside the total, never left silent ({"count": N | None, "exact": bool[, "reason"]}).
+        payload["undated_left_out"] = undated
     if not adv.is_default:
         payload["advanced"] = adv.to_dict()
     if seg_coverage:

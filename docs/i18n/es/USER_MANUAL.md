@@ -512,7 +512,7 @@ pestaña **Explorar** de la barra lateral; el análisis de los artículos coinci
 botón que pulsar. Una búsqueda sin palabras y sin filtro simplemente enumera todos los artículos y
 no analiza nada.
 
-- **Consulta booleana**: admite `AND` / `OR` / `NOT`, `"exact phrases"` y
+- **Consulta booleana**: admite `AND` / `OR` / `NOT` (o `-word`), `"exact phrases"` y
   paréntesis con la precedencia correcta, p. ej.
   `(climate OR energy) AND policy NOT opinion`. Se apoya en SQLite FTS5 y está totalmente
   parametrizada (sin inyección).

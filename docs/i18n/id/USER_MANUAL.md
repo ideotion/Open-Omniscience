@@ -490,7 +490,7 @@ tab **Jelajahi** di bilah sisi; analisis artikel yang cocok
 tombol yang perlu ditekan. Pencarian tanpa kata dan tanpa filter cukup mencantumkan setiap artikel dan
 tidak menganalisis apa pun.
 
-- **Kueri Boolean** — mendukung `AND` / `OR` / `NOT`, `"exact phrases"`, dan
+- **Kueri Boolean** — mendukung `AND` / `OR` / `NOT` (atau `-word`), `"exact phrases"`, dan
   tanda kurung dengan urutan prioritas yang benar, mis.
   `(climate OR energy) AND policy NOT opinion`. Didukung oleh SQLite FTS5 dan sepenuhnya
   terparameterisasi (tanpa injeksi).

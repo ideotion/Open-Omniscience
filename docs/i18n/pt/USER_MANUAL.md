@@ -490,7 +490,7 @@ o seu método, a sua contagem e a sua ressalva a um clique de distância.
 botão para apertar. Uma pesquisa sem palavras e sem filtro simplesmente lista todos os artigos e
 não analisa nada.
 
-- **Consulta booleana** — aceita `AND` / `OR` / `NOT`, `"exact phrases"` e
+- **Consulta booleana** — aceita `AND` / `OR` / `NOT` (ou `-word`), `"exact phrases"` e
   parênteses com a precedência correta, por exemplo
   `(climate OR energy) AND policy NOT opinion`. Baseada no SQLite FTS5 e totalmente
   parametrizada (sem injeção).
