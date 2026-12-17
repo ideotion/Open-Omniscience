@@ -172,6 +172,9 @@ def test_an_encrypt_reads_a_pinned_plaintext_file_and_retires_it_by_rename(data,
     assert (data / "corpus" / retired).read_bytes()[:15] == b"SQLite format 3"
     assert (data / "corpus" / "seg-1.db").read_bytes()[:15] != b"SQLite format 3"
     assert sorted(_names(data)) == sorted(["seg-1.db", retired])
+    main = data / "open_omniscience.db"
+    assert at_rest_state.retired_names(main, data / "corpus" / retired) == _ident(data / "corpus" / "seg-1.db"), (
+        "R1042: the swap records its retired copy, bound to it and to the replacement it put in place")
     segment_open.open_segment(_seg(1), key=_PW).close()
     assert segment_open.sweep_rewrite_leftovers() == 0 and retired in _names(data), "a retired file is never swept"
 
@@ -278,6 +281,7 @@ def test_only_the_segment_modules_reach_the_corpus_folder_and_they_build_only_th
     assert set(modules) == {
         "src/backup/segment_members.py",  # R873: a backup lists and reads each registered file; it makes none, writes none
         "src/database/at_rest_state.py",  # SEGMENT_DIR itself, and the record's entries (never a file made there)
+        "src/database/encrypt_segments.py",  # R872: lists and reads the parts; every file it makes is segment_open's
         "src/database/segment_open.py",  # every file made in the corpus folder is made here
         "src/database/segment_write.py",  # through segment_open's creators only (a failed load frees its name)
         "src/database/segments.py",  # the names, and the manifest

@@ -1293,3 +1293,27 @@ Found while building and reading draft PRs #2564 (row 409 claims), #2565 (row 40
 | 1032 | SPEED, medium (audit 0.7 D5-1): the Settings re-index committed per article and walked 500-article pages. Fix: batched commits, pages of 1,500 (three precompute windows), one worker pool a run, a stop at the next window boundary; no stage or indexer bump. Measured 876 s to 343 s (2.56x) on 10,000 synthetic plaintext articles, warm, 4 CPUs, collector off. | lane S3, #2686 | medium |
 | 1080 | CI, plain correctness (Plan 12-16): `test_source_quality_export_memory.py` peak test read 20.4 MB at 9,000 articles on macOS shard 1 for two branches whose only shared change was new test files; tracemalloc counts every thread of the pytest worker, so a thread an earlier test left running counted inside the export's peak. Fix: the peaks are measured in a process of the test's own; shown with a churning leftover thread (old test 25.8 MB, fails; new passes). | lane S3, #2686 | small |
 | 1101 | CI, plain correctness (Windows shard 2 on #2686): `test_core_guard.py`'s `machine` fixture left `LOCALAPPDATA` set, so on Windows the crash-dump lister also read the runner's own `CrashDumps` (a SearchHost .dmp) and three lister tests failed on that runner. Fix: the fixture removes `LOCALAPPDATA`; the test lists only the places it makes. | lane S3, #2686 | trivial |
+
+## 2026-12-17 (import thread): row 1081, switch-on gate list for library parts (R1040, from #2700)
+
+The opt-in import into library parts (row 1084, R1040 design B) is built but has no caller, and segment writing stays off. Neither is switched on until every item below is done. Plan asked for this list to sit here so it outlives the PR.
+
+| # | Item | Owner | Size |
+|---|---|---|---|
+| 1081.1 | `.ooenc` and `.db` snapshot over parts: done (both refuse while the library is split, #2694) | import thread | gate |
+| 1081.2 | passphrase change over parts: done as encrypt over parts (row 1081, #2700); the app has no passphrase-change feature | import thread | gate |
+| 1081.3 | write-wiring locks (lane S writes-on conditions) | import thread | gate |
+| 1081.4 | re-check after copy / `frozen_files()` hold (TOCTOU) | import thread | gate |
+| 1081.5 | covers fields for field-cards, source-quality, card-audit, perception-extract, p0-validation, keyword-triage, source-tags and keyword parts | import thread | gate |
+| 1081.6 | opt-in switch text x12 listing what does not work yet; the switch is shown only when this list is met AND the import hold is lifted (absent, not greyed) | import thread | gate |
+| 1081.7 | owed-parts record read and acted on at start, and `report["library_part"]` (planned / to main / loaded / not imported / junk / already quarantined) shown in the import report, reasons x12 | import thread | gate |
+| 1081.8 | parts note in simple mode | import thread | gate |
+| 1081.9 | a resumed progressive run's covers header | import thread | gate |
+| 1081.10 | older `segment_meta` DDL (no `screened_with`) accepted on open | import thread | gate |
+| 1081.11 | carry re-plan limited to part ids; phase 1 hash map paged | import thread | gate |
+| 1081.12 | shared rows of duplicates already in a part kept or surfaced | import thread | gate |
+| 1081.13 | `.old-` removal notice kept across restarts; `undo_replace` double-fault repeat; identity compared between the sweep's lstat and the record match | import thread | gate |
+| 1081.14 | newsletter removal: a leftover abandoned part file gets its own refusal reason (it now fails closed with the newsletter wording); check and removal under one hold | import thread | gate |
+| 1081.15 | a seal whose closing registry read fails is counted as loaded, not owed | import thread | gate |
+| 1081.16 | one end-to-end `run_restore(into_library_part=True)` test before any caller is wired | import thread | gate |
+| 1081.17 | row 1093 merges small parts (Plan) | import thread | gate |

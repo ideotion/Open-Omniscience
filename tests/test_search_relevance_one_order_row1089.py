@@ -21,8 +21,8 @@ from pathlib import Path
 import pytest
 
 import tests.test_search_golden_one_file_vs_split_row1083 as g
+from src.database import fts_norm, segment_open, segment_write
 from src.database import global_rank as gr
-from src.database import segment_open, segment_write
 from tests._app_engine import app_sqlite_engine
 
 _KEY = "correct horse battery staple 1089"
@@ -157,6 +157,7 @@ def test_the_rebuilt_score_is_fts5s_own_bit_for_bit(tmp_path, monkeypatch):
 
     _split, whole = _build(tmp_path, monkeypatch, 1089, key=None)
     con = sqlite3.connect(whole / "open_omniscience.db")
+    fts_norm.register(con)  # the app's connections carry it; the candidates' indexed values use it
     wt, wb = fts._bm25_weights()
     try:
         for q in _QUERIES:
@@ -295,6 +296,7 @@ def test_every_covered_query_form_scores_as_fts5_does_random_queries(tmp_path, m
 
     _split, whole = _build(tmp_path, monkeypatch, 1092, key=None)
     con = sqlite3.connect(whole / "open_omniscience.db")
+    fts_norm.register(con)  # the app's connections carry it; the candidates' indexed values use it
     wt, wb = fts._bm25_weights()
     rng = random.Random(20261217)
     words = ["harbour", "rail", "storm", "grain", "wheat", "price", "index", "port", "crane", "w3", "w7", "w12"]

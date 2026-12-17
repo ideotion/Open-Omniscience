@@ -283,6 +283,9 @@ _RAW_CEILING: dict[str, int] = {
     "src/backup/country_codes.py": 1,
     "src/backup/import_queue.py": 1,
     "src/backup/merge.py": 22,
+    # Row 1084: the opt-in import into a library part reads the BACKUP's keyword_mentions (inc.) to copy them into the part (a writer
+    # of a new file), and names the table in its list of copied tables; never a read of this library's mentions.
+    "src/backup/part_import.py": 3,
     "src/briefing/card_audit.py": 1,
     "src/briefing/producers.py": 1,
     "src/bulletin/articles.py": 1,

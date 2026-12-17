@@ -177,6 +177,7 @@ _EXEMPT_GROUPS: dict[str, tuple[str, ...]] = {
         "source_management.dismiss_feed_proposal",  # R852: a dismissed feed proposal is kept, never re-proposed
         "source_management.dismiss_pending_deletion",  # R856 (2): only the prompt goes; the intent, the articles and the counts stay
         "system.floor_cleared_dismiss",  # R1034: marks the one-time notice read; the record and its CSV stay
+        "database.earlier_copies_dismiss",  # R1042: marks the "removed at this start" notice read; no file or record is touched
     ),
     _REVERSIBLE: (
         "article_dates.reset",  # puts one date tag back to candidate; confirm and reject set it again (the Agenda's Undo)
@@ -416,6 +417,7 @@ _NOT_SCANNED = {"i18n.js", "sw.js", "oo-on.js"}
 #: with the reason it is safe as it is. The test checks every entry still makes that request, still does not confirm and is
 #: not on that table, so an entry cannot outlive the reason for it.
 _REQUEST_EXEMPT = {
+    "dismissEarlierCopies": "marks the earlier-copies notice read (/api/database/earlier-copies/dismiss); no file or record is touched",
     "_dismissCardNow": "files a dismissed card with its reason; the briefing's Restore puts it back (/api/briefing/restore)",
     "maintPairAct": "confirms or withdraws ONE host pair (/api/quarantine/host-pairs): each undoes the other, only the next "
     "dry run's count changes, and no article or source is marked or removed",
