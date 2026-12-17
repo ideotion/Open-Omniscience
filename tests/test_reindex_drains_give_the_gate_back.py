@@ -168,12 +168,16 @@ def test_the_job_re_reads_the_target_for_every_page(world, monkeypatch):
     maker, tmp = world
     monkeypatch.setattr(job_mod, "_BATCH", 3)
     monkeypatch.setattr("src.database.writer.write_gate_waiters", lambda: 0)
+    # Row 1032: the job takes the drain's rules, so with the collector running the page's target is the collecting one.
+    monkeypatch.setattr(job_mod, "_collector_idle", lambda: False)
     targets = iter([1000.0, 4.0, 0.0])
-    monkeypatch.setattr("src.backup.merge.reindex_hold_target_s", lambda: next(targets))
+    current = {"t": next(targets)}
+    monkeypatch.setattr("src.backup.merge.reindex_collecting_hold_target_s", lambda: current["t"])
     seen: list = []
 
     def _page(session, *, extractor, limit, after_id, should_flush=None, **kw):
         seen.append(should_flush)
+        current["t"] = next(targets, 0.0)  # the operator turns the knob between two pages
         rows = session.query(Article.id).filter(Article.id > after_id).order_by(Article.id).limit(limit).all()
         last = rows[-1][0] if rows else after_id
         remaining = session.query(Article.id).filter(Article.id > last).count()
@@ -302,3 +306,160 @@ def test_the_restore_helper_re_reads_the_knob_on_every_call(monkeypatch):
     second: dict = {}
     merge_mod._restore_reindex_policy(second)
     assert (first["hold_target_s"], second["hold_target_s"]) == (25.0, 4.0)
+
+
+# --------------------------------------------------------------------------- #
+#  Row 1032 (audit D5-1): the job takes the drain's width and pages, and keeps one pool
+# --------------------------------------------------------------------------- #
+def test_the_job_no_longer_commits_after_every_article_by_default(world, fake_clock, monkeypatch):
+    """The default run used OO_REINDEX_COMMIT_BATCH's 1: seven commits for seven articles. With nobody else writing it now
+    takes the drain's owned width (500) under the owned hold target (30 s): one batch here."""
+    maker, tmp = world
+    for k in ("OO_REINDEX_COMMIT_BATCH", "OO_REINDEX_HOLD_TARGET_S", "OO_IMPORT_REINDEX_COMMIT_BATCH", "OO_REINDEX_OWNED_HOLD_TARGET_S"):
+        monkeypatch.delenv(k, raising=False)
+    monkeypatch.setattr(job_mod, "_collector_idle", lambda: True)
+    monkeypatch.setattr("src.database.writer.write_gate_waiters", lambda: 0)
+
+    status = _run_job(maker, tmp)
+
+    assert status["state"] == "done" and status["tally"]["reindexed"] == 7
+    # 5 s per article on the fake clock: 35 s in one batch passes the 30 s owned target at the 6th article, so two commits
+    assert status["tally"]["batch_commits"] == 2 and status["tally"]["early_batch_commits"] == 1
+    assert status["tally"]["commit_batch"] == merge_mod.REINDEX_OWNED_COMMIT_BATCH
+    assert status["tally"]["hold_target_ms"] == 30_000
+
+
+def test_job_batch_settings_are_the_drains_rules(monkeypatch):
+    for k in ("OO_REINDEX_COMMIT_BATCH", "OO_REINDEX_HOLD_TARGET_S", "OO_IMPORT_REINDEX_COMMIT_BATCH",
+              "OO_REINDEX_OWNED_HOLD_TARGET_S", "OO_REINDEX_COLLECTING_HOLD_TARGET_S"):
+        monkeypatch.delenv(k, raising=False)
+    monkeypatch.setattr(job_mod, "_collector_idle", lambda: True)
+    width, target, policy = job_mod.job_batch_settings()
+    assert (width, target) == (merge_mod.reindex_owned_commit_batch(), merge_mod.reindex_owned_hold_target_s()) and callable(policy)
+    monkeypatch.setattr(job_mod, "_collector_idle", lambda: False)
+    width, target, policy = job_mod.job_batch_settings()
+    assert width == merge_mod.import_reindex_commit_batch() and target == merge_mod.reindex_collecting_hold_target_s()
+    assert callable(policy)
+    monkeypatch.setenv("OO_REINDEX_COLLECTING_HOLD_TARGET_S", "0")
+    assert job_mod.job_batch_settings() == (merge_mod.default_reindex_commit_batch(), 0.0, None), "0 is the old rule"
+    monkeypatch.setenv("OO_REINDEX_COMMIT_BATCH", "1")
+    assert job_mod.job_batch_settings()[0] == 1, "the operator's way back to one article per commit still works"
+
+
+def test_a_page_is_at_least_the_precompute_window():
+    """At 300 a page was one window short of full, so the next window's extraction never overlapped this one's writing."""
+    assert job_mod._BATCH >= job_mod._PRECOMPUTE_WINDOWS_PER_PAGE * store_mod._PRECOMPUTE_WINDOW
+    assert job_mod._PRECOMPUTE_WINDOWS_PER_PAGE >= 2, "one window per page pipelines nothing"
+
+
+def test_the_job_keeps_one_worker_pool_for_the_whole_run_and_closes_it(world, monkeypatch):
+    maker, tmp = world
+    monkeypatch.setattr(job_mod, "_BATCH", 3)
+    from src.analytics import reindex_parallel
+
+    made: list = []
+
+    class _Pool(reindex_parallel.DrainPool):
+        def __init__(self, *a, **k):
+            super().__init__(*a, **k)
+            made.append(self)
+
+    monkeypatch.setattr(reindex_parallel, "DrainPool", _Pool)
+    handed: list = []
+    real = store_mod.reindex_all_batch
+
+    def _page(session, **kw):
+        handed.append(kw.get("drain_pool"))
+        return real(session, **kw)
+
+    monkeypatch.setattr(store_mod, "reindex_all_batch", _page)
+
+    status = _run_job(maker, tmp)
+
+    assert status["state"] == "done" and len(handed) == 3, "7 articles in pages of 3"
+    assert len(made) == 1 and all(p is made[0] for p in handed), "one pool, handed to every page"
+    assert made[0]._closed, "closed when the run ends"
+
+
+def test_a_callers_pool_survives_the_call_and_reports_only_its_own_share(world):
+    """reindex_articles closes only a pool it made; a kept pool's counters are reported as this call's share."""
+    from src.analytics.reindex_parallel import DrainPool
+
+    maker, _ = world
+    pool = DrainPool()
+    pool.started = 4  # an earlier page's pools
+    stats: dict = {}
+    try:
+        with maker() as s:
+            reindex_all_batch(s, extractor=BaselineExtractor(), limit=100, after_id=0, commit_batch=100, workers=0,
+                              stats=stats, drain_pool=pool)
+        assert not pool._closed
+        assert stats["precompute"]["pools_started"] == 0, "workers=0 starts no pool; the earlier 4 are not this call's"
+    finally:
+        pool.close()
+
+
+def test_a_stop_ends_a_page_at_a_window_boundary_with_an_honest_watermark(world, monkeypatch):
+    """Row 1032 (Opus read, finding 4): a page is three windows wide now, so a pause, a cancel or an exclusive hold is
+    answered at the next WINDOW, not after the page; ``last_id`` is the end of the last window walked, so the resumed run
+    re-indexes every article after it and skips none."""
+    maker, _ = world
+    monkeypatch.setattr(store_mod, "_PRECOMPUTE_WINDOW", 2)
+    asked = {"n": 0}
+
+    def _stop_at_the_third_window() -> bool:
+        asked["n"] += 1
+        return asked["n"] >= 3
+
+    stats: dict = {}
+    with maker() as s:
+        ids = [a.id for a in s.query(Article.id).order_by(Article.id)]
+        r = reindex_all_batch(s, extractor=BaselineExtractor(), limit=100, after_id=0, commit_batch=100, workers=0,
+                              stats=stats, should_stop=_stop_at_the_third_window)
+    assert (r["reindexed"], r["last_id"], r["done"], stats["windows_walked"]) == (4, ids[3], False, 2)
+    with maker() as s:
+        rest = reindex_all_batch(s, extractor=BaselineExtractor(), limit=100, after_id=r["last_id"], commit_batch=100, workers=0)
+    assert (rest["reindexed"], rest["last_id"], rest["done"]) == (3, ids[-1], True)
+    with maker() as s:
+        first = reindex_all_batch(s, extractor=BaselineExtractor(), limit=100, after_id=0, commit_batch=100, workers=0,
+                                  should_stop=lambda: True)
+    assert (first["reindexed"], first["last_id"], first["done"]) == (0, 0, False), "stopped before any window: nothing moves"
+
+
+def test_the_job_hands_every_page_its_window_stop(world, monkeypatch):
+    maker, tmp = world
+    monkeypatch.setattr(job_mod, "_BATCH", 3)
+    handed: list = []
+    real = store_mod.reindex_all_batch
+
+    def _page(session, **kw):
+        handed.append(kw.get("should_stop"))
+        return real(session, **kw)
+
+    monkeypatch.setattr(store_mod, "reindex_all_batch", _page)
+    assert _run_job(maker, tmp)["state"] == "done"
+    assert handed and all(callable(f) and getattr(f, "__name__", "") == "_page_should_stop" for f in handed)
+
+
+def test_a_page_that_closed_its_pool_gets_a_fresh_one_on_the_next_page(world, monkeypatch):
+    """Row 1032 (Opus read, findings 2 and 5): a page stopped with a window computing ahead closes the caller's pool for good,
+    so that window cannot start another; the job then hands the next page a FRESH pool rather than a closed one, which would
+    run every later page serial."""
+    maker, tmp = world
+    monkeypatch.setattr(job_mod, "_BATCH", 3)
+    handed: list = []
+    real = store_mod.reindex_all_batch
+
+    def _page(session, **kw):
+        pool = kw.get("drain_pool")
+        handed.append(pool)
+        out = real(session, **kw)
+        if len(handed) == 1:
+            pool.close(abandon=True)  # what a stop with a look-ahead in flight does
+        return out
+
+    monkeypatch.setattr(store_mod, "reindex_all_batch", _page)
+    assert _run_job(maker, tmp)["state"] == "done"
+    assert len(handed) == 3 and handed[1] is not handed[0] and handed[2] is handed[1]
+    assert all(p._closed for p in handed), "the replacement is closed when the run ends"
+    assert "if _own_pool or _pending_fut is not None:" in inspect.getsource(store_mod._reindex_articles_impl)

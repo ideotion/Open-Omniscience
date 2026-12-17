@@ -111,6 +111,8 @@ def upgrade_database_file(path: Path, target: str = "head") -> str | None:
     keyed = {"creator": lambda: open_staged(path, read_only=False, check_same_thread=False)} if is_keyed(path) else {}
     eng = create_engine("sqlite://" if keyed else f"sqlite:///{path}", future=True, hide_parameters=True, **keyed)
     try:
+        if target == "head":
+            _align_staged_copy(eng)
         with eng.begin() as conn:
             cfg = _alembic_config()
             cfg.attributes["connection"] = conn
@@ -118,6 +120,31 @@ def upgrade_database_file(path: Path, target: str = "head") -> str | None:
     finally:
         eng.dispose()
     return file_revision(path)
+
+
+def _align_staged_copy(eng) -> dict:
+    """Before a staged copy is upgraded: tell its stamp the truth, as the boot does for the live store (row 1029).
+
+    A backup carries the stamp its store had. A store a boot healed while its stamp stayed behind (below the data floor,
+    or past it with the stamp left behind, row 708) holds tables later migrations create, and replaying those
+    migrations failed the restore ("table market_extraction_rules already exists"). :func:`align_stamp_to_head` runs
+    the floor's skipped data steps and advances the stamp when the schema is verified at head. A copy whose only
+    remaining difference is head indexes it lacks (the live boot builds some of them later, in the background) gets
+    them here, which the upgrade would otherwise have built, and is aligned again. Anything else is left to the
+    upgrade exactly as before. Never raises: a failure here leaves the upgrade to say what is wrong."""
+    try:
+        verdict = align_stamp_to_head(eng)
+        if verdict.get("action") != "schema-behind":
+            return verdict
+        entries = _schema_diff_entries(eng)
+        if not entries or any(op != "add_index" for op, _n, _o in entries):
+            return verdict
+        with eng.begin() as conn:
+            for _op, _name, index in entries:
+                index.create(conn, checkfirst=True)  # type: ignore[attr-defined]
+        return align_stamp_to_head(eng)
+    except Exception:  # noqa: BLE001 - the upgrade below reports what is wrong
+        return {"action": "error"}
 
 
 def stamp_if_unstamped(engine) -> bool:
@@ -198,10 +225,14 @@ _FTS_SHADOW_TABLES = frozenset(
 #     wrong-format country ('USA') that breaks that source's country matching.
 # ``a5b6c7d8e9f0`` is the child of the NEWER of the two (f4b5c6d7e8a9), so any store stamped
 # AT OR AFTER it has already applied both. We advance the stamp ONLY for such stores. A store
-# stamped BELOW the floor keeps its stamp (verdict ``behind-data-floor``) and migrates
-# properly instead. Data migrations NEWER than the floor leave only gracefully-MISSING values
-# (e.g. NULL keyword_mentions.source_id — the flood/bury card degrades on NULL), never
-# fabricated/wrong data, so advancing past them is an acceptable, disclosed bound. Guarded by
+# stamped BELOW the floor whose schema a boot has healed first gets the steps no heal redoes
+# (:data:`_FLOOR_SKIPPED_STEPS`, row 1029: nothing on the live store ever ran ``alembic upgrade``,
+# so the old "keeps its stamp and migrates properly instead" never happened), run once with the
+# stamp's move to the floor; one whose schema still lacks a table or column keeps its stamp
+# (verdict ``behind-data-floor``) and migrates the ordinary way. Data migrations NEWER than the
+# floor leave only gracefully-MISSING values (e.g. NULL keyword_mentions.source_id — the
+# flood/bury card degrades on NULL), never fabricated/wrong data, so advancing past them is an
+# acceptable, disclosed bound. Guarded by
 # tests/test_alembic_stamp_align.py::test_data_floor_matches_the_data_migrations.
 _SAFE_ADVANCE_FLOOR = "a5b6c7d8e9f0"
 
@@ -222,22 +253,42 @@ def _stamp_at_or_after_floor(current: str, floor: str = _SAFE_ADVANCE_FLOOR) -> 
         return None
 
 
-def _schema_diffs_vs_head(engine) -> list[str] | None:
-    """Real schema differences between the live DB and the ORM head (empty == at head).
+def compare_type(context, inspected_column, metadata_column, inspected_type, metadata_type):
+    """Alembic's type comparison, except that a ``CountryCode`` column is the string column it sits on.
 
-    Uses alembic's own ``compare_metadata`` (its drift detector) and filters ONLY the FTS5
-    shadow tables it cannot know about. CONSERVATIVE by construction: any diff we cannot
-    classify as benign counts AGAINST parity, so we never falsely claim head. ``None`` if
-    the comparison itself failed (treated as "cannot verify" -> do not advance)."""
+    ``CountryCode`` (``src/database/country_form.py``) is a bind/result adapter over ``String``: it changes what is written
+    to the file and read from it, never the column's DDL, and the form a store holds is a fact the migration owns, not a
+    schema revision. Without this, the baseline's ``VARCHAR(2)`` reads as drift against the declared length (8) that no
+    migration ``ALTER``s. ``None`` is alembic's own default comparison for everything else.
+
+    ONE rule for the two readers of schema parity: ``migrations/env.py`` (``alembic check``, every migration run) and
+    :func:`_schema_diffs_vs_head` (the boot's stamp alignment). Row 1029: the alignment compared without it, so every
+    store whose country columns were made by the baseline read as ``schema-behind`` for good and its stamp never moved."""
+    from sqlalchemy.types import String
+
+    from src.database.country_form import CountryCode
+
+    if isinstance(metadata_type, CountryCode) and isinstance(inspected_type, String):
+        return False
+    return None
+
+
+def _schema_diff_entries(engine) -> list[tuple[str, str, object]] | None:
+    """``(op, name, object)`` for each real schema difference between ``engine``'s DB and the ORM head.
+
+    Uses alembic's own ``compare_metadata`` (its drift detector) with the migrations' own type rule
+    (:func:`compare_type`) and filters ONLY the FTS5 shadow tables it cannot know about. CONSERVATIVE by construction:
+    any diff we cannot classify as benign counts AGAINST parity, so we never falsely claim head. ``None`` if the
+    comparison itself failed (treated as "cannot verify" -> do not advance)."""
     try:
         from alembic.autogenerate import compare_metadata
         from alembic.migration import MigrationContext
 
         from src.database.models import Base
 
-        real: list[str] = []
+        real: list[tuple[str, str, object]] = []
         with engine.connect() as conn:
-            ctx = MigrationContext.configure(conn)
+            ctx = MigrationContext.configure(conn, opts={"compare_type": compare_type})
             for diff in compare_metadata(ctx, Base.metadata):
                 entries = diff if isinstance(diff, list) else [diff]
                 for entry in entries:
@@ -246,10 +297,207 @@ def _schema_diffs_vs_head(engine) -> list[str] | None:
                     name = str(getattr(obj, "name", obj))
                     if op == "remove_table" and name in _FTS_SHADOW_TABLES:
                         continue  # ensure_fts's shadow table, not an ORM object
-                    real.append(f"{op}:{name}")
+                    real.append((op, name, obj))
         return real
     except Exception:  # noqa: BLE001 - cannot verify parity -> caller must not advance
         return None
+
+
+def _schema_diffs_vs_head(engine) -> list[str] | None:
+    """Real schema differences between the live DB and the ORM head (empty == at head), as ``"op:name"`` strings.
+    ``None`` if the comparison itself failed. See :func:`_schema_diff_entries`."""
+    entries = _schema_diff_entries(engine)
+    return None if entries is None else [f"{op}:{name}" for op, name, _obj in entries]
+
+
+# THE STEPS BELOW THE FLOOR THAT NO BOOT SELF-HEAL REDOES (row 1029, audit D3-2). Every other migration below the floor
+# creates a table, a column or an index, which the boot's ``create_all`` and ``ensure_*`` self-heals build too; these
+# three do something else, so a store stamped below the floor and healed by a boot (a store made in the 0.0.8 window,
+# about 2026-06-04 to 06-12, and never ``make migrate``d) never got them:
+#   * f1a2b3c4d5e6 -- drops ``idx_article_content``, an index over every article's whole text (``DROP INDEX IF EXISTS``);
+#   * a3b4c5d6e7f8 -- canonicalises country values, clears the fabricated default US and the fabricated credibility 50,
+#     and rebuilds the mention geography from the corrected sources;
+#   * f4b5c6d7e8a9 -- NULLs the fabricated ``reliability_score = 5`` (one UPDATE).
+# They run MONTHS late, on a store the app has written to since, so they are run as :func:`_floor_data_steps` -- the
+# migrations' own rules, bounded to the rows they were written for -- not by replaying the scripts: the country steps
+# are skipped on a store that holds (or is moving to) alpha-3 codes, whose canonical form is not the scripts' alpha-2, and
+# the mention rebuild touches only the articles of the sources whose country this run changed, so a boot is never held
+# for a rewrite of every mention row. They run in ONE transaction with the stamp's move to the floor, so they run once:
+# a second boot finds the stamp at the floor and runs nothing. Guarded by
+# tests/test_alembic_stamp_align.py::test_the_skipped_steps_are_every_step_below_the_floor_no_heal_redoes.
+_FLOOR_SKIPPED_STEPS = ("f1a2b3c4d5e6", "a3b4c5d6e7f8", "f4b5c6d7e8a9")
+
+
+def _steps_to_floor(current: str) -> list[str] | None:
+    """The :data:`_FLOOR_SKIPPED_STEPS` above ``current`` and at or below the floor, oldest first (``None`` on doubt)."""
+    from alembic.script import ScriptDirectory
+
+    try:
+        script = ScriptDirectory.from_config(_alembic_config())
+        chain = [r.revision for r in script.iterate_revisions(_SAFE_ADVANCE_FLOOR, current)]
+    except Exception:  # noqa: BLE001 - unresolved ancestry -> the caller runs nothing
+        return None
+    return [rev for rev in reversed(chain) if rev in _FLOOR_SKIPPED_STEPS and rev != current]
+
+
+def _country_form_is_alpha2(conn) -> bool:
+    """True only when the store holds alpha-2 codes and no alpha-3 move was ever started on it (no marker naming alpha-3,
+    no migration journal). The country steps canonicalise to alpha-2; on any other store they would undo that move."""
+    from sqlalchemy import text
+
+    from src.database.country_form import JOURNAL_KEY, KEY
+
+    names = {r[0] for r in conn.execute(text("SELECT name FROM sqlite_master WHERE type = 'table'"))}
+    if "app_state" not in names:
+        return True
+    rows = dict(conn.execute(text("SELECT key, value FROM app_state WHERE key IN (:k, :j)"), {"k": KEY, "j": JOURNAL_KEY}).all())
+    if JOURNAL_KEY in rows:
+        return False
+    return "alpha3" not in str(rows.get(KEY) or "")
+
+
+#: The app_state key of the kept record of the values the floor steps cleared (row 1029, coordinator ruling 2026-12-16): a
+#: rating of 5 or a country "us" may have been the operator's own, and a store this old cannot tell it from the default it
+#: invented, so each cleared value is written here, in the same transaction, before it is cleared. It is user data inside the
+#: store: a backup carries it, an erase or a panic wipe removes it with the store, a restore keeps the live one and appends
+#: the lines of the sources it adds from an old backup (src.backup.merge._carry_floor_record), and a diagnostics bundle
+#: never reads it. Served by /api/system/floor-cleared (counts, the CSV, the one-time notice's dismissal).
+FLOOR_CLEARED_KEY = "maintenance.floor_cleared"
+
+
+def _source_ids_where(conn, where: str, params: dict | None = None) -> list[tuple]:
+    from sqlalchemy import text
+
+    return [
+        tuple(r)
+        for r in conn.execute(text(f"SELECT id, domain, name, rss_url, country, reliability_score FROM sources WHERE {where}"), params or {})  # nosec B608 # fixed clauses of this file
+    ]
+
+
+def _write_floor_record(conn, items: list[dict], from_stamp: str | None) -> None:
+    """Write the kept record (:data:`FLOOR_CLEARED_KEY`) in ``conn``'s transaction. Nothing is written for no items."""
+    import json
+    from datetime import UTC, datetime
+
+    from sqlalchemy import text
+
+    if not items:
+        return
+    now = datetime.now(UTC).isoformat()
+    # Appended to a record already there (one a restore carried in, say), never written over it.
+    prior = conn.execute(text("SELECT value FROM app_state WHERE key = :k"), {"k": FLOOR_CLEARED_KEY}).first()
+    try:
+        kept = list(json.loads(prior[0]).get("items") or []) if prior is not None else []
+    except (ValueError, TypeError, AttributeError) as exc:
+        import logging
+
+        logging.getLogger(__name__).warning(
+            "the kept record of cleared values could not be read (%s); it is replaced by this run's lines", type(exc).__name__
+        )
+        kept = []
+    value = json.dumps(
+        {"at": now, "from_stamp": from_stamp, "items": kept + items, "dismissed": False}, ensure_ascii=False, sort_keys=True
+    )
+    conn.execute(
+        text("INSERT OR REPLACE INTO app_state (key, value, updated_at) VALUES (:k, :v, :u)"),
+        {"k": FLOOR_CLEARED_KEY, "v": value, "u": now},
+    )
+
+
+def _floor_data_steps(conn, steps: list[str], from_stamp: str | None = None) -> dict:
+    """Run ``steps`` (a subset of :data:`_FLOOR_SKIPPED_STEPS`) on ``conn`` by the migrations' own rules, bounded (see the
+    block above). Every source value it clears (a country "us", a rating of 5) is first written to the kept record
+    (:data:`FLOOR_CLEARED_KEY`), in the same transaction. Returns what each did, counts only."""
+    from alembic.script import ScriptDirectory
+    from sqlalchemy import text
+
+    done: dict = {"ran": list(steps)}
+    items: list[dict] = []
+
+    def _item(row: tuple, field: str, old, new, step: str) -> dict:
+        sid, domain, name, rss_url = row[0], row[1], row[2], row[3]
+        return {"source_id": int(sid), "domain": domain, "name": name, "rss_url": rss_url, "field": field,
+                "old": old, "new": new, "step": step}
+    if "f1a2b3c4d5e6" in steps:
+        conn.execute(text("DROP INDEX IF EXISTS idx_article_content"))
+    if "a3b4c5d6e7f8" in steps:
+        if not _country_form_is_alpha2(conn):
+            done["country_steps"] = "skipped: the store holds alpha-3 country codes"
+        else:
+            mig = ScriptDirectory.from_config(_alembic_config()).get_revision("a3b4c5d6e7f8").module
+            changed_sources: set[int] = set()
+            # Each source's country as the operator last saw it, so the record names the value they had (``USA``), not the
+            # canonical form Phase A wrote a moment before Phase B cleared it.
+            as_found = {r[0]: r for r in _source_ids_where(conn, "country IS NOT NULL")}
+            # Phase A: canonicalise encodings (the migration's own plan: unrecognisable values stay as they are).
+            for table, col in mig._COUNTRY_COLUMNS:
+                plan = mig._plan_updates(
+                    [r[0] for r in conn.execute(text(f"SELECT DISTINCT {col} FROM {table} WHERE {col} IS NOT NULL"))]  # nosec B608 # module constants
+                )
+                for old, new in plan.items():
+                    if table == "sources":
+                        changed_sources.update(
+                            r[0] for r in conn.execute(text("SELECT id FROM sources WHERE country = :o"), {"o": old})
+                        )
+                    conn.execute(text(f"UPDATE {table} SET {col} = :new WHERE {col} = :old"), {"new": new, "old": old})  # nosec B608 # module constants
+            # Phase B: the fabricated default "us" re-derived from the shipped catalog, else the domain's ccTLD, else NULL.
+            from src.catalog.cctld import infer_country
+
+            catalog = mig._catalog_domain_countries()
+            for sid, domain in conn.execute(text("SELECT id, domain FROM sources WHERE country = 'us'")).all():
+                cc = catalog.get(domain or "") or infer_country(domain)
+                if cc != "us":
+                    found = as_found.get(sid) or (sid, domain, None, None, "us")  # never a clear without its line
+                    items.append(_item(found, "country", found[4], cc, "a3b4c5d6e7f8"))
+                    conn.execute(text("UPDATE sources SET country = :cc WHERE id = :sid"), {"cc": cc, "sid": sid})
+                    changed_sources.add(int(sid))
+            # Phase C: the mention geography is the source's country; rebuilt for the sources this run changed only (a
+            # mention of a source that was already canonical was written right).
+            for sid in sorted(changed_sources):
+                conn.execute(
+                    text(
+                        "UPDATE keyword_mentions SET country = (SELECT country FROM sources WHERE id = :sid)"
+                        " WHERE article_id IN (SELECT id FROM articles WHERE source_id = :sid)"
+                    ),
+                    {"sid": sid},
+                )
+            done["sources_recountried"] = len(changed_sources)
+        # Phase D: the fabricated neutral credibility of an external source (nothing ever computed it, and no route or screen
+        # sets it, so nothing of the operator's is lost and nothing is recorded). Not a country step: it runs on any store.
+        conn.execute(text("UPDATE external_sources SET credibility_score = NULL WHERE credibility_score = 50.0"))
+    if "f4b5c6d7e8a9" in steps:
+        items.extend(_item(r, "reliability_score", r[5], None, "f4b5c6d7e8a9") for r in _source_ids_where(conn, "reliability_score = 5"))
+        res = conn.execute(text("UPDATE sources SET reliability_score = NULL WHERE reliability_score = 5"))
+        done["reliability_cleared"] = int(res.rowcount or 0)
+    _write_floor_record(conn, items, from_stamp)
+    done["recorded"] = len(items)
+    return done
+
+
+def _bring_data_to_floor(engine, current: str) -> dict:
+    """For a store stamped below the data floor whose schema a boot has healed: run the steps no heal redoes, then stamp
+    the floor, in one transaction (row 1029).
+
+    Runs only when the schema lacks no table and no column of the head (``add_table`` / ``add_column`` absent from the
+    diffs): those are the objects the steps read and write, and a store that lacks one is genuinely old and migrates
+    the ordinary way (a restore's staged copy). Returns ``{"ran": [...], "to": floor}``, or ``{"skipped": reason}``."""
+    entries = _schema_diff_entries(engine)
+    if entries is None:
+        return {"skipped": "cannot-verify"}
+    missing = [f"{op}:{name}" for op, name, _o in entries if op in ("add_table", "add_column")]
+    if missing:
+        return {"skipped": "schema-behind", "diffs": missing[:10]}
+    steps = _steps_to_floor(current)
+    if steps is None:
+        return {"skipped": "cannot-verify"}
+    from alembic import command
+
+    with engine.begin() as conn:
+        done = _floor_data_steps(conn, steps, current)
+        cfg = _alembic_config()
+        cfg.attributes["connection"] = conn
+        command.stamp(cfg, _SAFE_ADVANCE_FLOOR)
+    return {**done, "to": _SAFE_ADVANCE_FLOOR}
 
 
 def align_stamp_to_head(engine) -> dict:
@@ -267,7 +515,10 @@ def align_stamp_to_head(engine) -> dict:
     (a missing column/index/table) keeps its stamp and still migrates — AND (2) the current
     stamp is at or after the DATA floor (:data:`_SAFE_ADVANCE_FLOOR`), so advancing can never
     skip a pure-DATA migration that would leave FABRICATED or WRONG data (compare_metadata is
-    blind to data-only migrations). Best-effort and never raises into boot. The cheap stamp
+    blind to data-only migrations). A store stamped below the floor whose healed schema has
+    every head table and column gets those data migrations FIRST (row 1029,
+    :func:`_bring_data_to_floor`), with its stamp moved to the floor in the same transaction; the
+    verdict then carries ``data_steps``, the revisions that ran. Best-effort and never raises into boot. The cheap stamp
     check runs first, so the (metadata-only, corpus-size-independent) compare_metadata cost is
     paid only on the transient behind-stamp store, never at steady state.
 
@@ -293,15 +544,25 @@ def align_stamp_to_head(engine) -> dict:
         if current not in known_revisions():
             return {"action": "unknown-revision", "rev": current}  # newer/foreign: leave alone
         floor_ok = _stamp_at_or_after_floor(current)
-        if floor_ok is not True:
-            # Below the data floor (or ancestry unresolved) -> a fabricated/wrong-data
-            # migration may be unapplied; KEEP the stamp so it migrates. Never advance on doubt.
+        data_steps: list[str] | None = None
+        if floor_ok is False:
+            # Below the data floor: a fabricated/wrong-data migration is unapplied. Row 1029: no live boot ever runs
+            # ``alembic upgrade``, so "keep the stamp so it migrates" meant "never" -- run the skipped steps here, once,
+            # when the healed schema has every table and column they touch; otherwise KEEP the stamp.
+            brought = _bring_data_to_floor(engine, current)
+            if "skipped" in brought:
+                return {"action": "behind-data-floor", "from": current, "floor": _SAFE_ADVANCE_FLOOR,
+                        "why": brought["skipped"], **({"diffs": brought["diffs"]} if "diffs" in brought else {})}
+            data_steps = brought["ran"]
+        elif floor_ok is not True:
+            # Ancestry unresolved -> never advance on doubt.
             return {"action": "behind-data-floor", "from": current, "floor": _SAFE_ADVANCE_FLOOR}
+        steps = {"data_steps": data_steps} if data_steps is not None else {}
         diffs = _schema_diffs_vs_head(engine)
         if diffs is None:
-            return {"action": "cannot-verify", "from": current}  # never advance on doubt
+            return {"action": "cannot-verify", "from": current, **steps}  # never advance on doubt
         if diffs:
-            return {"action": "schema-behind", "from": current, "diffs": diffs[:10]}
+            return {"action": "schema-behind", "from": current, "diffs": diffs[:10], **steps}
         # Verified at head AND past the data floor: safe to tell the truth in the stamp.
         from alembic import command
 
@@ -309,6 +570,6 @@ def align_stamp_to_head(engine) -> dict:
             cfg = _alembic_config()
             cfg.attributes["connection"] = conn
             command.stamp(cfg, "head")
-        return {"action": "advanced", "from": current, "to": head}
+        return {"action": "advanced", "from": current, "to": head, **steps}
     except Exception:  # noqa: BLE001 - a stamp-alignment must never break app startup
         return {"action": "error"}
