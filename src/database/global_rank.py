@@ -374,7 +374,7 @@ def _forget_locked(label: Any, key: bytes) -> None:
     global _cand_held
     gone = _CAND.pop((label, key), None)
     if gone is not None:
-        _cand_held -= len(gone.lengths)
+        _cand_held -= gone.size()
     for k in list(_PHRASE_DOCS):
         if k[0] != label or k[1] != key:
             continue
@@ -568,6 +568,20 @@ def _tie_sorted(scored: dict[int, float]) -> list[int]:
     return out
 
 
+def _reproduces(
+    tree: _Node, phrases: Sequence[Phrase], positive: Sequence[Phrase], fc: FileCounts, weights: tuple[float, float],
+    ids: Sequence[int], scores: dict[int, float],
+) -> bool:
+    """Self-check: the file's own statistics give back, for each of ``ids``, the score its own search returned. A miss means
+    the file changed since the search, or a query form or tokenizer this module does not reproduce: not exact."""
+    own = score_rows(tree, phrases, fc, shared_stats([fc], positive), weights, ids)
+    for i, mine in own.items():
+        was = scores.get(i)
+        if was is None or abs(mine - was) > 1e-7 * max(1e-6, abs(was)):
+            return False
+    return True
+
+
 def reorder(
     session: Any, seg_set: Any, hits: Any, ordered: list[int], *, page_end: int, watch: Any = None,
 ) -> tuple[list[int], bool]:
@@ -627,11 +641,8 @@ def reorder(
         # Self-check: each file's own statistics must give back the score the search itself returned for its rows. A
         # mismatch means the file changed since the search, or a query form this module does not reproduce: not exact.
         for f, fc in counts.items():
-            own = score_rows(tree, phrases, fc, shared_stats([fc], positive), weights, by_file.get(f, [])[:depth])
-            for i, mine in own.items():
-                was = hits.scores.get(i)
-                if was is None or abs(mine - was) > 1e-7 * max(1e-6, abs(was)):
-                    return ordered, False
+            if not _reproduces(tree, phrases, positive, fc, weights, by_file.get(f, [])[:depth], hits.scores):
+                return ordered, False
         shared = shared_stats(counts.values(), positive)
         scored: dict[int, float] = {}
         for f, fc in counts.items():
@@ -656,6 +667,8 @@ def reorder(
                 return ordered, False
             for f, extra in more.items():
                 if extra is None or extra.totals != counts[f].totals:  # written meanwhile: not one library's statistics
+                    return ordered, False
+                if not _reproduces(tree, phrases, positive, extra, weights, again[f], hits.scores):
                     return ordered, False
                 fc_all = counts[f]
                 fc_all.lengths.update(extra.lengths)
@@ -698,7 +711,7 @@ def _phrase_parts(match: str) -> tuple[str | None, bool, str, bool]:
     """``(column, first, text, prefix)`` of one phrase's MATCH: ``title : ^ "a b"*`` -> ("title", True, "a b", True)."""
     col = None
     body = match.strip()
-    if " : " in body:
+    if not body.startswith(('"', "^")) and " : " in body:  # a column name comes first, before any quote
         col, body = body.split(" : ", 1)
         col = col.strip()
     first = body.startswith("^ ")
@@ -766,11 +779,15 @@ def file_counts(con: Any, label: Any, phrases: Sequence[Phrase], ids: Sequence[i
     :func:`file_counts_scan`, without keeping or scoring every matching row (row 1092): each phrase's ``nHit`` counted
     inside the index, the candidates' instance counts read from a small in-memory index of their own indexed values.
     What one search learnt of a row (its length, its instance counts) is kept per file state, so the next search with
-    the same rows reads only the rows it has not seen; bounded by rows kept (:data:`_CAND_MAX`)."""
+    the same rows reads only the rows it has not seen; bounded by entries kept (:data:`_CAND_MAX`)."""
     totals = file_totals(con)
     if totals is None:
         return None
     hits = {p.index: _phrase_docs(con, label, totals, p) for p in phrases}
+    after = file_totals(con)
+    if after is None or after.key != totals.key:  # written while the phrases were counted: no count under the old key
+        _forget(label, totals.key)
+        raise _Moved(str(label))
     lengths: dict[int, int] = {}
     counts: dict[int, dict[int, tuple[int, int]]] = {p.index: {} for p in phrases}
     if not ids:
@@ -830,9 +847,14 @@ class _Known:
     counts: dict[str, dict[int, tuple[int, int]]]
     covered: dict[str, set[int]]
 
+    def size(self) -> int:
+        """Entries held: a length per row and a covered mark per (phrase, row); the counts are a subset of the marks."""
+        return len(self.lengths) + sum(len(c) for c in self.covered.values())
+
 
 _CAND: OrderedDict[tuple[Any, bytes], _Known] = OrderedDict()
-#: Rows kept over every file state, all phrases counted (a length and a few counts each: well under 1 KB a row).
+#: Entries kept over every file state (:meth:`_Known.size`: a row's length, and a mark per phrase and row read for it,
+#: with its counts when it holds the phrase; tens of bytes each), oldest file state out first.
 _CAND_MAX = 200_000
 _cand_held = 0
 
@@ -920,16 +942,19 @@ def _remember_locked(
     if known is None:
         known = _Known({}, {}, {})
         _CAND[fkey] = known
-    before = len(known.lengths)
+    before = known.size()
     known.lengths.update(lengths)
-    _cand_held += len(known.lengths) - before
     for p in phrases:
         known.counts.setdefault(p.match, {}).update(counts.get(p.match, {}))
         known.covered.setdefault(p.match, set()).update(read)
+    _cand_held += known.size() - before
     _CAND.move_to_end(fkey)
     while _cand_held > _CAND_MAX and len(_CAND) > 1:
         _old, gone = _CAND.popitem(last=False)
-        _cand_held -= len(gone.lengths)
+        _cand_held -= gone.size()
+    if _cand_held > _CAND_MAX:  # one file state past the bound on its own (many phrases searched): start it again
+        _cand_held -= known.size()
+        _CAND.pop(fkey, None)
     return known
 
 

@@ -82,3 +82,27 @@ def test_the_kept_rows_stay_bounded(tmp_path, monkeypatch):
     for k in range(6):
         gr.file_counts(con, ("bound", k), phrases, all_ids[:40])
     assert gr._cand_held <= 50 + 40
+
+
+def test_a_quoted_phrase_holding_a_colon_is_not_read_as_a_column_filter():
+    """The Opus read of #2699: ``"ratio 3 : 1"`` is a phrase, not the column ``"ratio 3`` filtering ``1"``."""
+    assert gr._phrase_parts('"ratio 3 : 1"') == (None, False, "ratio 3 : 1", False)
+    assert gr._phrase_parts('^ "a : b"*') == (None, True, "a : b", True)
+    assert gr._phrase_parts('title : "a : b"') == ("title", False, "a : b", False)
+    assert gr._phrase_parts('title : ^ "harbour"') == ("title", True, "harbour", False)
+
+
+def test_the_bound_counts_every_phrase_searched_not_only_rows(tmp_path, monkeypatch):
+    """Many different phrases over the same rows of one file state still stay within the bound."""
+    monkeypatch.setattr(gr, "_CAND_MAX", 300)
+    gr._CAND.clear()
+    monkeypatch.setattr(gr, "_cand_held", 0)
+    _s, whole = _build(tmp_path, monkeypatch, 77, key=None)
+    con = sqlite3.connect(whole / "open_omniscience.db")
+    fts_norm.register(con)
+    ids = [int(r[0]) for r in con.execute("SELECT rowid FROM article_fts LIMIT 40")]
+    for w in ["harbour", "rail", "storm", "grain", "wheat", "price", "index", "port", "crane", "w3", "w7", "w12"]:
+        _tree, phrases = gr.phrases_of(fts.build_match(w, grammar=True))
+        gr.file_counts(con, ("one state", 1), phrases, ids)
+        assert gr._cand_held == sum(k.size() for k in gr._CAND.values())
+        assert gr._cand_held <= 300
