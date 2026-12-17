@@ -657,10 +657,12 @@ class OllamaClient:
                 "non-loopback address. Turn airplane mode off to use the local LLM."
             )
         if clearnet and not egress_permitted(PURPOSE_AI_INSTALL):
-            raise LLMUnavailable(
+            from src.llm.install_transport import past_deadline_or
+
+            raise LLMUnavailable(past_deadline_or(
                 "Network is OFF (airplane mode): refusing the Ollama request. "
                 "Turn airplane mode off to use the local LLM."
-            )
+            ))
 
     # -- availability ------------------------------------------------------ #
 

@@ -466,3 +466,61 @@ def test_the_app_ends_the_install_children_it_still_holds_when_it_exits():
         if proc.poll() is None:
             proc.kill()
             proc.wait()
+
+
+def test_past_the_deadline_the_running_install_is_shown_logged_and_stoppable(monkeypatch):
+    """R1050 (3)-(5): the window reached its deadline while the install it covered still downloads: the status says so (never
+    just "closed"), a NEW step is refused with the deadline named, the timeline records it running past the deadline and its
+    end, and Close/Stop ends it like any explicit close."""
+    from src.ingest import activate_kill_switch, egress_window
+    from src.monitoring import session_history
+
+    events: list[tuple[str, dict]] = []
+    monkeypatch.setattr(session_history, "record_event", lambda ev, **f: events.append((ev, f)))
+    activate_kill_switch()
+    egress_window.open_window(egress_window.PURPOSE_AI_INSTALL, ttl_s=60)
+    w = it.install_watch()
+    clock = [egress_window._now()]
+    monkeypatch.setattr(egress_window, "_now", lambda: clock[0])
+    clock[0] += 120
+    egress_window.reap_idle(is_busy=lambda: True)
+    st = egress_window.status()
+    assert st["open"] is False and st["past_deadline"] is True and st["purpose"] == egress_window.PURPOSE_AI_INSTALL
+    assert w.stop_reason() is None
+    assert it.past_deadline_or("plain") == it.PAST_DEADLINE_REFUSAL
+    assert [(e, f["phase"]) for e, f in events] == [("ai-install-past-deadline", "running")]
+    assert events[0][1]["deadline_at"] and events[0][1]["running_since"]
+    egress_window.close_window()  # the bar's Stop
+    assert w.stop_reason() == "offline"
+    assert "past_deadline" not in egress_window.status()
+    assert events[-1][1]["phase"] == "ended" and events[-1][1]["how"] == "stopped" and events[-1][1]["ended_at"]
+    assert it.past_deadline_or("plain") == "plain"
+
+
+def test_past_the_deadline_state_ends_when_the_install_finishes(monkeypatch):
+    from src.ingest import activate_kill_switch, egress_window
+    from src.monitoring import session_history
+
+    events: list[tuple[str, dict]] = []
+    monkeypatch.setattr(session_history, "record_event", lambda ev, **f: events.append((ev, f)))
+    activate_kill_switch()
+    egress_window.open_window(egress_window.PURPOSE_AI_INSTALL, ttl_s=60)
+    clock = [egress_window._now()]
+    monkeypatch.setattr(egress_window, "_now", lambda: clock[0])
+    clock[0] += 120
+    egress_window.reap_idle(is_busy=lambda: True)
+    egress_window.reap_idle(is_busy=lambda: False)
+    assert not egress_window.past_deadline() and "past_deadline" not in egress_window.status()
+    assert [f["phase"] for _e, f in events] == ["running", "ended"] and events[-1][1]["how"] == "finished"
+
+
+def test_a_window_that_expires_with_nothing_running_leaves_no_past_deadline_state(monkeypatch):
+    from src.ingest import activate_kill_switch, egress_window
+
+    activate_kill_switch()
+    egress_window.open_window(egress_window.PURPOSE_AI_INSTALL, ttl_s=60)
+    clock = [egress_window._now()]
+    monkeypatch.setattr(egress_window, "_now", lambda: clock[0])
+    clock[0] += 120
+    assert egress_window.reap_idle(is_busy=lambda: False) is True
+    assert not egress_window.past_deadline() and "past_deadline" not in egress_window.status()

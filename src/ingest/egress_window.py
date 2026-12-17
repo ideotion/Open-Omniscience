@@ -175,6 +175,30 @@ class EgressWindowError(ValueError):
 _CLOSES = 0  # row 1026: explicit closes so far (close_count)
 
 
+class _Lapsed:
+    """R1050: a window that reached its deadline while an install it covered was still downloading. Nothing new is allowed
+    (the window is closed for every gate and the socket guard); it is kept only so the app can say that download is still
+    live, with Stop beside it, and log when it ran past the deadline."""
+
+    __slots__ = ("purpose", "deadline_wall", "since_wall", "seen_busy")
+
+    def __init__(self, win: _Window, now: float) -> None:
+        self.purpose = win.purpose
+        self.deadline_wall = time.time() - max(0.0, now - win.deadline)
+        self.since_wall: float | None = None  # when it was first seen still downloading past the deadline
+        self.seen_busy = False
+
+
+_LAPSED: _Lapsed | None = None
+
+
+def _expire_locked(win: _Window, now: float) -> None:
+    """Drop a window that reached its deadline, keeping what R1050 needs to show an install that runs on past it."""
+    global _WINDOW, _LAPSED
+    _WINDOW = None
+    _LAPSED = _Lapsed(win, now)
+
+
 def _now() -> float:
     # Monotonic: a wall-clock jump (NTP, suspend/resume) must never extend a
     # window past its deadline.
@@ -197,8 +221,9 @@ def any_window_open() -> bool:
         win = _WINDOW
         if win is None:
             return False
-        if _expired(win, _now()):
-            _WINDOW = None
+        now = _now()
+        if _expired(win, now):
+            _expire_locked(win, now)
             return False
         return True
 
@@ -210,8 +235,9 @@ def window_open(purpose: str) -> bool:
         win = _WINDOW
         if win is None:
             return False
-        if _expired(win, _now()):
-            _WINDOW = None
+        now = _now()
+        if _expired(win, now):
+            _expire_locked(win, now)
             return False
         return win.purpose == purpose
 
@@ -301,20 +327,24 @@ def close_window(*, purpose: str | None = None) -> bool:
     """Close the window. Returns True if one was actually open.
 
     ``purpose=None`` closes whatever is open (the operator's "close now", going
-    offline, shutdown). Naming a purpose closes only that one.
+    offline, shutdown). Naming a purpose closes only that one. R1050: it also ends
+    the past-deadline state of an install still running on from a window that
+    reached its deadline, and counts as an explicit close (:func:`close_count`).
     """
-    global _WINDOW, _CLOSES
+    global _WINDOW, _CLOSES, _LAPSED
     with _LOCK:
-        win = _WINDOW
-        if purpose is None:
+        win, lapsed = _WINDOW, _LAPSED
+        closes_win = win is not None and (purpose is None or win.purpose == purpose)
+        ends_lapsed = lapsed is not None and (purpose is None or lapsed.purpose == purpose)
+        if purpose is None or closes_win or ends_lapsed:
             _CLOSES += 1  # row 1026: an explicit close (going offline, "close now", shutdown), never a deadline running out
-        if win is None:
-            return False
-        if purpose is not None and win.purpose != purpose:
-            return False
-        _CLOSES += purpose is not None
-        _WINDOW = None
-        return True
+        if closes_win:
+            _WINDOW = None
+        if ends_lapsed:
+            _LAPSED = None
+    if ends_lapsed and lapsed is not None and lapsed.seen_busy:
+        _log_past_deadline(lapsed, "ended", how="stopped")
+    return closes_win
 
 
 def close_count() -> int:
@@ -362,9 +392,17 @@ def status(*, with_collector: bool = False) -> dict:
     with _LOCK:
         win = _WINDOW
         if win is not None and _expired(win, now):
-            _WINDOW = None
+            _expire_locked(win, now)
             win = None
         out = _status_locked(win, now)
+        lapsed = _LAPSED if win is None else None
+        if lapsed is not None and lapsed.seen_busy:
+            # R1050 (3): the install that started before the deadline is still downloading: never shown as closed
+            out |= {
+                "past_deadline": True,
+                "purpose": lapsed.purpose,
+                "seconds_past_deadline": max(0, int(time.time() - lapsed.deadline_wall)),
+            }
     if with_collector:
         out["collector_running"] = collector_running()
     return out
@@ -473,11 +511,15 @@ def reap_idle(is_busy=None) -> bool:
     now = _now()
     with _LOCK:
         win = _WINDOW
-        if win is None:
-            return False
-        if _expired(win, now):
-            _WINDOW = None
-            return True
+        expired_now = win is not None and _expired(win, now)
+        if expired_now and win is not None:
+            _expire_locked(win, now)
+            win = None
+        lapsed = _LAPSED
+    if win is None:
+        if lapsed is not None:
+            _reap_lapsed(lapsed, (is_busy or _default_is_busy)())
+        return expired_now
     busy = (is_busy or _default_is_busy)()
     with _LOCK:
         win = _WINDOW
@@ -490,6 +532,49 @@ def reap_idle(is_busy=None) -> bool:
             _WINDOW = None
             return True
         return False
+
+
+def _reap_lapsed(lapsed: _Lapsed, busy: bool) -> None:
+    """R1050 (5): log an install running past its window's deadline when first seen, and its end once nothing runs."""
+    global _LAPSED
+    event = None
+    with _LOCK:
+        if _LAPSED is not lapsed:
+            return
+        if busy and not lapsed.seen_busy:
+            lapsed.seen_busy, lapsed.since_wall = True, time.time()
+            event = "running"
+        elif not busy:
+            _LAPSED = None
+            event = "ended" if lapsed.seen_busy else None
+    if event is not None:
+        _log_past_deadline(lapsed, event)
+
+
+def _log_past_deadline(lapsed: _Lapsed, phase: str, how: str = "finished") -> None:
+    """The timeline record (the session history, where every online/offline crossing is recorded) of an AI install that ran
+    on past its window's deadline: when it was first seen doing so, and when it ended and how. Best-effort."""
+    try:
+        from datetime import UTC, datetime
+
+        from src.monitoring.session_history import record_event
+
+        def iso(t: float | None) -> str | None:
+            return None if t is None else datetime.fromtimestamp(t, UTC).isoformat(timespec="seconds")
+
+        fields = {"purpose": lapsed.purpose, "phase": phase, "deadline_at": iso(lapsed.deadline_wall),
+                  "running_since": iso(lapsed.since_wall)}
+        if phase == "ended":
+            fields |= {"ended_at": iso(time.time()), "how": how}
+        record_event("ai-install-past-deadline", **fields)
+    except Exception:  # noqa: BLE001 - the record never fails the window
+        pass
+
+
+def past_deadline() -> bool:
+    """R1050 (4): whether a window reached its deadline while its install still ran: a NEW install step is refused, and says so."""
+    with _LOCK:
+        return _LAPSED is not None
 
 
 # --------------------------------------------------------------------------- #
@@ -512,7 +597,7 @@ def _reaper_loop() -> None:
         except Exception:  # noqa: BLE001 - a reap hiccup must never kill the reaper
             pass
         with _LOCK:
-            if _WINDOW is None:
+            if _WINDOW is None and _LAPSED is None:
                 # Cleared under the same lock ``_ensure_reaper_locked`` takes, so
                 # a window opening concurrently either sees a live reaper or
                 # starts a fresh one -- never neither, never two.
@@ -532,7 +617,8 @@ def _ensure_reaper_locked() -> None:
 
 
 def _reset_for_tests() -> None:
-    global _WINDOW
+    global _WINDOW, _LAPSED
     with _LOCK:
         _WINDOW = None
+        _LAPSED = None
     _THREAD_STATE.socket_exempt = 0

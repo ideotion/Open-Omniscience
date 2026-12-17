@@ -2879,10 +2879,12 @@ def _check_online() -> None:
     from src.ingest.egress_window import PURPOSE_AI_INSTALL, egress_permitted
 
     if not egress_permitted(PURPOSE_AI_INSTALL):
-        raise VllmLifecycleError(
+        from src.llm.install_transport import past_deadline_or
+
+        raise VllmLifecycleError(past_deadline_or(
             "Network is OFF (airplane mode): refusing to install vLLM. "
             "Turn airplane mode off, or allow the AI install to go online on its own."
-        )
+        ))
     # R763: pip/uv and the Hugging Face snapshot run as separate processes, outside the protected-mode proxy
     from src.llm.install_transport import refuse_if_protected
 

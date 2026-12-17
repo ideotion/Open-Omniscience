@@ -111,6 +111,8 @@ AI_INSTALLER_OFFLINE_NOTE = (
 
 import threading as _threading  # noqa: E402 - kept beside the R765 block it serves
 
+from src.safety.transport_watch import TransportWatch  # noqa: E402 - row 1026: the install watch's base
+
 _STOP_LOCK = _threading.Lock()
 _STOPPED_AT: dict[str, tuple[float, str]] = {}  # kind -> (when, reason) of the last stop by a transport change
 _PROCS: dict = {}  # spawned install child -> (leads its own process group, kind)
@@ -150,6 +152,23 @@ def _offline_for_installs(since: tuple[bool, int] | None = None) -> bool:
         return True
 
 
+#: R1050 (4): what a NEW install step says when the window reached its deadline while an earlier download ran on.
+PAST_DEADLINE_REFUSAL = (
+    "The AI install window reached its deadline. The download that had already started was allowed to finish, but this "
+    "new install step needs the network again: allow the AI install online to continue."
+)
+
+
+def past_deadline_or(message: str) -> str:
+    """The refusal for a new install step: :data:`PAST_DEADLINE_REFUSAL` while an install runs on past the window's deadline."""
+    try:
+        from src.ingest.egress_window import past_deadline
+
+        return PAST_DEADLINE_REFUSAL if past_deadline() else message
+    except Exception:  # noqa: BLE001 - the plain refusal
+        return message
+
+
 def _window_mark() -> tuple[bool, int] | None:
     """Whether an AI-install window covers an install starting now (airplane mode on, window open), with the close count."""
     try:
@@ -162,25 +181,28 @@ def _window_mark() -> tuple[bool, int] | None:
         return None
 
 
+class _InstallWatch(TransportWatch):
+    """:class:`TransportWatch` that also stops on going offline (row 1026), and keeps the window mark it started under (R1050)."""
+
+    def __init__(self, mark: tuple[bool, int] | None) -> None:
+        super().__init__()
+        self._mark = mark
+
+    def stop_reason(self) -> str | None:
+        if _offline_for_installs(self._mark):
+            with self._lock:
+                if self._reason is None:
+                    self._reason = "offline"
+                return self._reason
+        return super().stop_reason()
+
+
 def install_watch():
     """Row 1026 (R1023): the watch an AI-install step checks at its boundaries. It stops on a transport change, exactly as
     every long download does, AND on going offline: airplane mode or the Stop button engaged with no AI-install window open,
     or that window closed (``"offline"``). The child it watches is a separate process the app's socket guard does not
     reach, so without this it went on downloading after the app said it was offline."""
-    from src.safety.transport_watch import TransportWatch
-
-    mark = _window_mark()
-
-    class _InstallWatch(TransportWatch):
-        def stop_reason(self) -> str | None:
-            if _offline_for_installs(mark):
-                with self._lock:
-                    if self._reason is None:
-                        self._reason = "offline"
-                    return self._reason
-            return super().stop_reason()
-
-    return _InstallWatch()
+    return _InstallWatch(_window_mark())
 
 
 def record_stop(kind: str, reason: str) -> None:

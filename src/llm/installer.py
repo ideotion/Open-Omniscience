@@ -358,10 +358,12 @@ def _check_online() -> None:
     from src.ingest.egress_window import PURPOSE_AI_INSTALL, egress_permitted
 
     if not egress_permitted(PURPOSE_AI_INSTALL):
-        raise InstallerUnavailable(
+        from src.llm.install_transport import past_deadline_or
+
+        raise InstallerUnavailable(past_deadline_or(
             "Network is OFF (airplane mode): refusing to download the Ollama installer. "
             "Turn airplane mode off, or allow the AI install to go online on its own."
-        )
+        ))
 
 
 def prepare_installer(
