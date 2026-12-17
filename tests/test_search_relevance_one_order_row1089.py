@@ -2,7 +2,7 @@
 
 ``global_rank`` scores the candidates again with the whole library's statistics, by FTS5's own formula. The tests:
 
-- on one file, the rebuilt score of every match equals FTS5's ``bm25()`` bit for bit, for every query form the compiler
+- on one file, the rebuilt score of every match equals FTS5's ``bm25()`` (bit for bit, or to 1e-13 where SQLite fuses multiply-add), for every query form the compiler
   writes except NEAR (AND, OR, NOT, phrases, prefixes, the title filter, a NOT under an OR, a repeated word);
 - the same articles split over the shared file and two segments, plaintext and encrypted, give the one-file order on every
   page (past the re-scored depth too), with a language filter, and the list then carries no R1045 sentence;
@@ -383,3 +383,17 @@ def test_a_capped_list_is_exact_on_the_page_only_when_the_rows_past_the_cap_cann
         else:
             assert across, c  # not exact: the sentence stays
     assert exact_seen, "the bound holds for some capped list"
+
+
+def test_near_ties_are_listed_by_article_number_and_do_not_chain():
+    """Plan 12-17: scores within TIE are one tie (lowest id first) so a page is the same on every computer; a run is
+    anchored on its first row, and anything further apart keeps its score order."""
+    base = -3.0
+    near = base * (1 + gr.TIE / 4)  # within TIE of base, and better (more negative)
+    far = base * (1 + 1e-9)
+    assert gr._tie_sorted({9: near, 2: base, 5: far}) == [5, 2, 9]
+    assert gr._tie_sorted({1: -2.0, 2: -2.0, 3: -1.0}) == [1, 2, 3]
+    step = base * gr.TIE * 0.6  # each next row within TIE of the one before, the third not of the first
+    chain = {30: base, 20: base - step, 10: base - 2 * step}
+    assert gr._tie_sorted(chain) == [20, 30, 10]  # 30 and 20 tie (by id), 10 is past TIE from 30: after
+    assert not _same_order([1, 2], [2, 1], {1: -3.0, 2: -2.0})  # a real difference still fails the order test

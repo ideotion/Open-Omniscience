@@ -8,7 +8,9 @@ per phrase, how many rows hold it. A library stored in several files therefore r
 weights, and the merged order can differ from the order one file holding every article would give (R1045). This module
 scores the candidates again with the statistics of the WHOLE library, summed over the files, using FTS5's own formula
 (``ext/fts5/fts5_aux.c``, ``fts5Bm25Function``) in the same operations and the same order, so a score here is the score the
-one file would give, bit for bit.
+one file would give: bit for bit where SQLite is built without fused multiply-add, to about the 16th digit where it is
+(macOS on arm64). Two scores within :data:`TIE` of each other are one tie, listed by article number, so a page is the same
+on every computer.
 
 HOW A ROW'S SCORE IS REBUILT. bm25 needs, per row and per query phrase, the phrase's weighted frequency; FTS5 offers no SQL
 function that returns it. Each file therefore runs each phrase alone (with its column filter, ``^`` and ``*``) once over its
@@ -28,8 +30,10 @@ candidate further down a file cannot beat the page when an upper bound on its sh
 score: its own file's score is no better than the first candidate not re-scored, and the shared score of any row is at most
 its own file's score times ``max(1, shared avgdl / file avgdl) * max over phrases of (shared IDF / file IDF)`` (each phrase's
 term grows by at most the IDF ratio, and by at most the length ratio, since ``f / (f + k(1 - b + b D / avgdl))`` changes by at
-most that factor when ``avgdl`` does). When the bound does not hold, every candidate of that file is re-scored. Ties fall to
-the lower id first, the order one file's ranked query gives (``fts._ranked_sql``).
+most that factor when ``avgdl`` does). When the bound does not hold, every candidate of that file is re-scored. Ties
+(scores within :data:`TIE`) fall to the lower id first. One file's ranked query (``fts._ranked_sql``) does the same for
+equal scores; for two scores that differ only past the 13th digit it keeps their score order, so there (and only there) the
+two lists can differ. "Exact" below means exact up to such ties.
 
 NOTHING IS WRITTEN. Every statement here is a read; no temp table is made (so no temp file can spill beside an encrypted
 corpus, R825). A file whose statistics cannot be read leaves the order as it was, and the sentence stays.
@@ -545,11 +549,34 @@ class _SessionReads:
 SHARED = 0
 
 
+#: Two scores this close (relative) are one tie, listed lowest article number first. FTS5's ``bm25()`` and this module's
+#: same arithmetic agree bit for bit where SQLite is built without fused multiply-add, and to about the 16th digit where it
+#: is fused (clang's default on arm64, so macOS): without this, two rows that tie in the one-file order could be listed
+#: either way round, depending on the computer.
+TIE = 1e-13
+
+
+def _tie_sorted(scored: dict[int, float]) -> list[int]:
+    """Best score first (scores are negative); rows within :data:`TIE` of the first row of their run are one tie, listed
+    by article number. Each run is anchored on its first row, so the grouping does not chain."""
+    order = sorted(scored, key=lambda i: (scored[i], i))
+    out: list[int] = []
+    at = 0
+    while at < len(order):
+        head = scored[order[at]]
+        end = at + 1
+        while end < len(order) and abs(scored[order[end]] - head) <= TIE * abs(head):
+            end += 1
+        out.extend(sorted(order[at:end]))
+        at = end
+    return out
+
+
 def reorder(
     session: Any, seg_set: Any, hits: Any, ordered: list[int], *, page_end: int, watch: Any = None,
 ) -> tuple[list[int], bool]:
     """``ordered`` (the relevance list after the filters, each file's rows in its own score order) in the order one file
-    holding the whole library would give, exact for the first ``page_end`` rows; ``(ordered, False)`` unchanged when that
+    holding the whole library would give, exact (up to ties, :data:`TIE`) for the first ``page_end`` rows; ``(ordered, False)`` unchanged when that
     cannot be made (a NEAR query, a file not read, a capped list whose rows past the cap could still reach the page), and
     True with the new order when it is exact.
 
@@ -613,7 +640,7 @@ def reorder(
         scored: dict[int, float] = {}
         for f, fc in counts.items():
             scored.update(score_rows(tree, phrases, fc, shared, weights, by_file.get(f, [])[:depth]))
-        page = sorted(scored, key=lambda i: (scored[i], i))
+        page = _tie_sorted(scored)
         last = -scored[page[min(len(page), int(page_end)) - 1]] if page else 0.0
         # A capped list (R864) left out every row whose own score is past the cap's last one, in any file: such a row is no
         # better than that score, so it is bounded the same way (and a file that could still reach the page through it
@@ -639,7 +666,7 @@ def reorder(
                 for k, v in extra.counts.items():
                     fc_all.counts[k].update(v)
                 scored.update(score_rows(tree, phrases, fc_all, shared, weights, again[f]))
-            page = sorted(scored, key=lambda i: (scored[i], i))
+            page = _tie_sorted(scored)
     except Exception as exc:  # noqa: BLE001 - the order stays each file's own, and the sentence stays
         from src.database.maintenance import StatementTimeout
         from src.monitoring.secret_scrub import log_failure
