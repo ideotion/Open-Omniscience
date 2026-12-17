@@ -529,7 +529,8 @@ def retraction_todo(session: Session, sendable: Any) -> tuple[list[str], int]:
 def record_retraction_check(
     session: Session, doi: str, outcome: str, notices: list[dict], *, error_class: str | None, checked_at: datetime
 ) -> bool:
-    """Store one answer for a DOI. A failure never overwrites an earlier answer: it stamps the attempt and its class.
+    """Store one answer for a DOI. A failure never overwrites an earlier answer: it stamps the attempt and its class. An
+    answer that differs from the stored one replaces it and keeps it, dated, among the earlier answers (row 1050).
 
     Returns True when an earlier answer was KEPT in place of this one (a failure or a "not found" after an answer)."""
     row = session.execute(select(MedicalRetractionCheck).where(MedicalRetractionCheck.doi == doi)).scalar_one_or_none()
@@ -553,10 +554,41 @@ def record_retraction_check(
     if row is None:
         session.add(MedicalRetractionCheck(doi=doi, outcome=outcome, checked_at=checked_at, notices_json=payload))
     else:
+        if row.checked_at is not None and (row.outcome, row.notices_json) != (outcome, payload):
+            # Row 1050 (audit D3-7): a DIFFERENT answer. The one it replaces is kept with its date, never overwritten silently.
+            row.history_json = _with_earlier_answer(row.history_json, row.outcome, row.checked_at, row.notices_json)
         row.outcome, row.checked_at, row.notices_json = outcome, checked_at, payload
         row.last_failed_at, row.error = None, None
     session.flush()
     return False
+
+
+#: Row 1050: the earlier answers kept per DOI, newest. Crossref's record of one paper changes a handful of times at most; the
+#: cap only bounds a pathological flip-flop.
+RETRACTION_HISTORY_MAX = 50
+
+
+def _with_earlier_answer(history_json: str | None, outcome: str, checked_at: datetime, notices_json: str | None) -> str:
+    try:
+        history = json.loads(history_json or "[]")
+    except ValueError:
+        history = []  # an unreadable list is replaced; the answer being kept now is still kept
+    if not isinstance(history, list):
+        history = []
+    try:
+        notices = json.loads(notices_json or "[]")
+    except ValueError:
+        notices = []
+    history.append({"outcome": outcome, "checked_at": checked_at.isoformat(), "notices": notices})
+    return json.dumps(history[-RETRACTION_HISTORY_MAX:], ensure_ascii=False, sort_keys=True)
+
+
+def _earlier_answers(history_json: str | None) -> list[dict]:
+    try:
+        history = json.loads(history_json or "[]")
+    except ValueError:
+        return []
+    return [h for h in history if isinstance(h, dict)] if isinstance(history, list) else []
 
 
 def retraction_checks(session: Session, dois: list[str]) -> dict[str, dict]:
@@ -571,6 +603,8 @@ def retraction_checks(session: Session, dois: list[str]) -> dict[str, dict]:
                 "checked_at": row.checked_at.isoformat() if row.checked_at else None,
                 "notices": json.loads(row.notices_json or "[]"),
                 "last_failed_at": row.last_failed_at.isoformat() if row.last_failed_at else None,
+                # Row 1050: what Crossref said before, when it said something else (oldest first; empty = no change seen).
+                "earlier": _earlier_answers(row.history_json),
             }
     return out
 

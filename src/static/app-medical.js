@@ -224,6 +224,23 @@
       date: n.date || _t("undated")}));
     return `<div class="card-caveat">${esc(_tf("Crossref, asked {date}:", {date: asked}) + " " + items.join("; ") + ".")}</div>`;
   }
+  // Row 1050 (audit D3-7): what Crossref said BEFORE, when it said something else. A newer answer never hides an older one: the
+  // latest change is shown under the current answer, as a caveat when a listed retraction or notice is no longer listed.
+  const _CR_SAID = {retracted: "a retraction", notice: "a notice that is not a retraction",
+    none_listed: "no retraction or notice", not_in_crossref: "nothing: the DOI was not in Crossref"};
+  function _crossrefDropped(cr) {
+    const e = (cr && cr.earlier) || [];
+    const prev = e.length ? e[e.length - 1] : null;
+    return !!prev && (prev.outcome === "retracted" || prev.outcome === "notice") && cr.outcome !== prev.outcome;
+  }
+  function _crossrefEarlierHtml(cr) {
+    const e = (cr && cr.earlier) || [];
+    if (!e.length) return "";
+    const prev = e[e.length - 1];
+    const said = Object.hasOwn(_CR_SAID, prev.outcome) ? _t(_CR_SAID[prev.outcome]) : String(prev.outcome || "");
+    const line = _tf("Crossref's answer changed. Asked {date}, it listed {before}.", {date: ooIsoDate(prev.checked_at), before: said});
+    return `<div class="${_crossrefDropped(cr) ? "card-caveat" : "hint"}">${esc(line)}</div>`;
+  }
 
   function _badge(text, cls, hover) {
     const ti = hover ? ` title="${esc(_t(hover))}"` : "";
@@ -235,6 +252,10 @@
       _CLASS_HOVER[p.provenance_class])];
     (p.notices || []).forEach((n) => { if (_NOTICE_LABEL[n]) badges.push(_badge(_NOTICE_LABEL[n], "notice-" + n)); });
     if (p.withdrawn) badges.push(_badge("Withdrawn from PubMed", "withdrawn"));
+    if (_crossrefDropped(p.crossref) && p.crossref.earlier[p.crossref.earlier.length - 1].outcome === "retracted") {
+      badges.push(_badge("Retraction no longer listed by Crossref", "crossref-dropped",
+        "Crossref listed a retraction for this DOI before and does not now. Both answers are kept here, each with its date."));
+    }
     if (p.crossref && p.crossref.outcome === "retracted") {
       badges.push(_badge("Retraction listed by Crossref", "crossref-retracted",
         "Crossref lists a retraction for this DOI. It is shown beside the class the PubMed record states, never in place of it."));
@@ -250,7 +271,7 @@
     return `<div class="med-paper" style="padding:8px 0;border-bottom:1px solid var(--line)">
       <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">${badges.join("")}</div>
       <div style="margin-top:4px;font-weight:600">${esc(title)}</div>
-      <div class="muted">${meta}${meta ? " · " : ""}${esc(ids.join(" · "))}</div>${since}${_crossrefHtml(p)}
+      <div class="muted">${meta}${meta ? " · " : ""}${esc(ids.join(" · "))}</div>${since}${_crossrefHtml(p)}${p.doi && p.crossref ? _crossrefEarlierHtml(p.crossref) : ""}
       <div class="hint" style="margin-top:2px">${esc(_tf("Cited by {n} of the analysed articles.", {n: p.cited_by}))}
         <button type="button" class="linkish" data-med-open="${i}">${esc(_t("Open the citing articles"))}</button></div>
     </div>`;

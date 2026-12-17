@@ -475,3 +475,76 @@ def test_a_not_found_that_keeps_an_earlier_answer_is_counted_apart(medical):
 def test_a_prototype_key_never_names_a_notice_kind():
     js = (ROOT / "src" / "static" / "app-medical.js").read_text(encoding="utf-8")
     assert "Object.hasOwn(_CR_KIND, n.type)" in js and "Object.hasOwn(_CR_SOURCE, n.source)" in js
+
+
+# --- Row 1050 (audit D3-7): a newer answer keeps the earlier one when it differs -------------------------------------
+
+
+def test_a_retraction_crossref_no_longer_lists_stays_visible_with_its_date(medical):
+    _keep("90000001")
+    C.run_check(session=_Session({C.WORKS_BASE + DOI_A: (200, RETRACTED)}), sleep=lambda _s: None)
+    first = _checks()[DOI_A]
+    C.run_check(session=_Session({C.WORKS_BASE + DOI_A: (200, _none_for(DOI_A))}), sleep=lambda _s: None)
+    row = _checks()[DOI_A]
+    assert row.outcome == "none_listed"  # the latest answer shows
+    earlier = json.loads(row.history_json)
+    assert [e["outcome"] for e in earlier] == ["retracted"]  # and the change is kept, never overwritten silently
+    assert earlier[0]["checked_at"] == first.checked_at.isoformat() and earlier[0]["notices"]
+    with store.lane_session(M.LANE) as s:
+        papers = M.papers_cited_by(s, {1: _wanted_pmid("90000001")})["papers"]
+    assert papers[0]["crossref"]["outcome"] == "none_listed"
+    assert [e["outcome"] for e in papers[0]["crossref"]["earlier"]] == ["retracted"]
+
+
+def test_the_same_answer_again_only_moves_its_date(medical):
+    _keep("90000001")
+    with store.lane_session(M.LANE) as s:
+        for day in (1, 2, 3):
+            M.record_retraction_check(s, DOI_A, "none_listed", [], error_class=None, checked_at=datetime(2026, 1, day, tzinfo=UTC))
+        s.commit()
+    row = _checks()[DOI_A]
+    assert row.history_json is None and row.checked_at.day == 3
+
+
+def test_failures_and_a_late_not_found_add_nothing_to_the_earlier_answers(medical):
+    _keep("90000001")
+    with store.lane_session(M.LANE) as s:
+        M.record_retraction_check(s, DOI_A, "failed", [], error_class="Timeout", checked_at=datetime(2026, 1, 1, tzinfo=UTC))
+        M.record_retraction_check(s, DOI_A, "retracted", [{"type": "retraction"}], error_class=None,
+                                  checked_at=datetime(2026, 1, 2, tzinfo=UTC))
+        M.record_retraction_check(s, DOI_A, "failed", [], error_class="Timeout", checked_at=datetime(2026, 1, 3, tzinfo=UTC))
+        M.record_retraction_check(s, DOI_A, "not_in_crossref", [], error_class=None, checked_at=datetime(2026, 1, 4, tzinfo=UTC))
+        s.commit()
+    row = _checks()[DOI_A]
+    assert row.outcome == "retracted" and row.history_json is None
+
+
+def test_the_earlier_answers_are_bounded_newest_kept(medical):
+    _keep("90000001")
+    with store.lane_session(M.LANE) as s:
+        for i in range(M.RETRACTION_HISTORY_MAX + 5):
+            outcome = "retracted" if i % 2 else "none_listed"
+            M.record_retraction_check(s, DOI_A, outcome, [{"type": "retraction"}] if i % 2 else [], error_class=None,
+                                      checked_at=datetime(2026, 1, 1, tzinfo=UTC).replace(microsecond=i))
+        s.commit()
+    earlier = json.loads(_checks()[DOI_A].history_json)
+    assert len(earlier) == M.RETRACTION_HISTORY_MAX
+    assert earlier[-1]["checked_at"].endswith(f".{M.RETRACTION_HISTORY_MAX + 3:06d}+00:00")
+
+
+def test_a_lane_file_an_older_build_wrote_gains_the_column(medical):
+    from sqlalchemy import text
+
+    _keep("90000001")
+    eng = store.lane_engine(M.LANE)
+    with eng.begin() as c:
+        c.execute(text("ALTER TABLE medical_retraction_checks DROP COLUMN history_json"))
+    store.dispose_all()
+    assert "medical_retraction_checks.history_json" in store.add_missing_columns(store.lane_engine(M.LANE))
+
+
+def test_the_page_shows_the_change_and_a_dropped_retraction():
+    js = Path("src/static/app-medical.js").read_text(encoding="utf-8")
+    body = function_source(js, "_crossrefEarlierHtml")
+    assert "Crossref's answer changed. Asked {date}, it listed {before}." in body
+    assert "Retraction no longer listed by Crossref" in js and "_crossrefEarlierHtml(p.crossref)" in js
