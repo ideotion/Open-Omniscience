@@ -13,6 +13,7 @@
 
 from __future__ import annotations
 
+import math
 import random
 import sqlite3
 from pathlib import Path
@@ -127,8 +128,31 @@ def _cases(queries=_QUERIES) -> list[dict]:
     return out
 
 
+#: How far the rebuilt score may stand from FTS5's own: a few units in the last place. Where SQLite is built to fuse a
+#: multiply and an add into one rounding (clang's default on arm64, so macOS), ``bm25()`` and the same arithmetic done
+#: in Python round differently at the 16th digit; elsewhere they agree bit for bit.
+_ULPS = 1e-13
+
+
+def _same_scores(got: list[float], want: list[float]) -> bool:
+    if len(got) != len(want):
+        return False
+    return all(math.isclose(a, b, rel_tol=_ULPS, abs_tol=0.0) for a, b in zip(got, want, strict=True))
+
+
+def _same_order(got: list[int], want: list[int], score: dict[int, float]) -> bool:
+    """The one-file order, where two rows may change places only when their scores agree to the last digits."""
+    if len(got) != len(want):
+        return False
+    return all(
+        a == b or math.isclose(score[a], score[b], rel_tol=_ULPS * 10, abs_tol=0.0)
+        for a, b in zip(got, want, strict=True)
+    )
+
+
 def test_the_rebuilt_score_is_fts5s_own_bit_for_bit(tmp_path, monkeypatch):
-    """On one file the library's statistics are the file's: the rebuilt score must be ``bm25()`` itself, every row."""
+    """On one file the library's statistics are the file's: the rebuilt score must be ``bm25()`` itself, every row (to
+    the last few digits where SQLite fuses multiply-add, see :data:`_ULPS`)."""
     from src.database import fts
 
     _split, whole = _build(tmp_path, monkeypatch, 1089, key=None)
@@ -150,9 +174,29 @@ def test_the_rebuilt_score_is_fts5s_own_bit_for_bit(tmp_path, monkeypatch):
             fc = gr.file_counts(con, ("one", 1089), phrases, ids)
             assert fc is not None
             got = gr.score_rows(tree, phrases, fc, gr.shared_stats([fc], positive), (wt, wb), ids)
-            assert [got[i] for i in ids] == [float(s) for _r, s in native], q
+            assert _same_scores([got[i] for i in ids], [float(s) for _r, s in native]), q
     finally:
         con.close()
+
+
+def _one_file_scores(whole, key, queries) -> dict[str, dict[int, float]]:
+    """FTS5's own score of every matching row of the one-file store, per query (to tell a near-tie from a wrong order)."""
+    from src.database import fts
+
+    eng = app_sqlite_engine(whole / "open_omniscience.db")
+    wt, wb = fts._bm25_weights()
+    out: dict[str, dict[int, float]] = {}
+    try:
+        with eng.connect() as con:
+            for q in queries:
+                match = fts.build_match(q, grammar=True)
+                rows = con.exec_driver_sql(
+                    "SELECT rowid, bm25(article_fts, ?, ?) FROM article_fts WHERE article_fts MATCH ?", (wt, wb, match),
+                ).fetchall()
+                out[q] = {int(r): float(v) for r, v in rows}
+    finally:
+        eng.dispose()
+    return out
 
 
 @pytest.mark.parametrize("key", [None, _KEY], ids=["plaintext", "encrypted"])
@@ -161,9 +205,10 @@ def test_the_split_relevance_order_is_the_one_file_order(tmp_path, monkeypatch, 
     cases = _cases()
     want = _run(whole, monkeypatch, cases, with_segments=False)
     got = _run(split, monkeypatch, cases, with_segments=True, key=key)
+    scores = _one_file_scores(whole, key, {c["query"] for c in cases})
     for c, (w_ids, w_total, _we, _wa), (s_ids, s_total, exact, across) in zip(cases, want, got, strict=True):
         assert s_total == w_total, c
-        assert s_ids == w_ids, c
+        assert _same_order(s_ids, w_ids, scores[c["query"]]), c
         if w_total:
             assert exact and not across, c  # no R1045 sentence: the order is the one file's
 
@@ -294,7 +339,7 @@ def test_every_covered_query_form_scores_as_fts5_does_random_queries(tmp_path, m
             fc = gr.file_counts(con, ("fuzz", 1092), phrases, ids)
             assert fc is not None
             got = gr.score_rows(tree, phrases, fc, gr.shared_stats([fc], positive), (wt, wb), ids)
-            assert [got[i] for i in ids] == [float(x) for _r, x in native], (q, match)
+            assert _same_scores([got[i] for i in ids], [float(x) for _r, x in native]), (q, match)
             covered += 1
     finally:
         con.close()
