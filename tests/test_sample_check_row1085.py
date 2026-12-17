@@ -20,7 +20,13 @@ from pathlib import Path
 
 import pytest
 
-from src.analytics.engine_identity import _canonical_blob, baseline_engine_id, engine_record, www_engine_id, www_engine_record
+from src.analytics.engine_identity import (
+    _canonical_blob,
+    baseline_engine_id,
+    engine_record,
+    www_engine_id,
+    www_engine_record,
+)
 from src.backup import sample_check as sc
 from src.backup.merge import merge_corpus, sample_mark_value
 from tests.test_derived_carry import _BATCH_META, _backup, _schema
@@ -39,7 +45,7 @@ def _forge(path: Path, *, kw: dict | None = None, www: dict | None = None, mark:
     out: dict[str, str] = {}
     con = sqlite3.connect(path)
     try:
-        for half, change, (own_id, blob), table, prefix in (
+        for half, change, (_own_id, blob), table, prefix in (
             ("kw", kw, engine_record(extractor_name="baseline"), "article_index_stamps", "e1-"),
             ("www", www, www_engine_record(), "article_www_stamps", "w1-"),
         ):
@@ -462,3 +468,33 @@ def test_an_interrupted_chunk_counts_nothing_as_failed(backup, tmp_path, monkeyp
         engine.dispose()
     assert tally["failed"] == 0 and not worker._skip
     assert worker._after < _q(working, "SELECT MIN(article_id) FROM article_sample_checks")[0][0]
+
+
+def test_a_start_during_a_stop_runs_a_fresh_walk_and_status_never_blocks(backup, tmp_path, monkeypatch):
+    from src.analytics import sample_confirm as mod
+
+    _forge(backup, kw={"python": "3.99"}, www={"python": "3.99"})
+    _c, _b, working = _restore(backup, tmp_path, sample=True)
+    engine, worker = _confirm_worker(working)
+    monkeypatch.setattr(worker, "_bump_epoch", lambda: None)
+    monkeypatch.setattr(mod, "_import_owns_the_machine", lambda: False)
+    walks: list[int] = []
+    real_walk = worker._walk
+
+    def walk():
+        walks.append(1)
+        if len(walks) == 1:
+            # The person stops, then starts again while this walk is still ending.
+            worker._stop.set()
+            worker._restart = True
+        real_walk()
+
+    monkeypatch.setattr(worker, "_walk", walk)
+    worker._running = True
+    try:
+        worker._run()
+        tally = worker.status()
+    finally:
+        engine.dispose()
+    assert len(walks) == 2 and not worker._running
+    assert tally["state"] == "idle" and tally["marked"]["articles"] == 0

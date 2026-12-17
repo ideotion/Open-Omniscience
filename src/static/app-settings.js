@@ -2596,7 +2596,7 @@
       const n = r && r.marked ? Number(r.marked.articles) || 0 : 0;
       const running = r && (r.state === "running" || r.state === "stopping");
       if (_sampleChecksTimer) { clearTimeout(_sampleChecksTimer); _sampleChecksTimer = null; }
-      if (running && host.isConnected) _sampleChecksTimer = setTimeout(loadSampleChecks, 4000);  // live tallies while it runs
+      if (running && host.isConnected && host.offsetParent !== null) _sampleChecksTimer = setTimeout(loadSampleChecks, 4000);  // live tallies while it runs
       if (!r || (!n && !running && !r.error && !(r.replaced || r.confirmed_same || r.failed || r.absent))) { host.hidden = true; host.innerHTML = ""; return; }
       host.hidden = false;
       let html = `<h3 style="margin:0 0 4px">${esc(t("Analysis checked by sample"))}</h3>`;

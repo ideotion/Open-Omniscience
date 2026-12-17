@@ -6477,11 +6477,9 @@ def _sample_check_plan(con, plan: dict, accepted: tuple[str, ...], www_engine: s
                 eligible[half].add(engine)
             else:
                 _skip(half, why, n)
+    if not kw_ids_unique:
+        eligible["no_kw"] = {"keyword_ids_repeat"}  # not even this machine's own sample-marked stamps are sampled for the keyword half
     return True, eligible
-
-
-#: The bytes of scratch rows the sample keeps between its two halves (an article drawn for both is analysed once).
-_SAMPLE_CACHE_BYTES = 64 * 1024 * 1024
 
 
 def _sample_check_draw(con, plan: dict) -> None:
@@ -6508,26 +6506,26 @@ def _sample_check_draw(con, plan: dict) -> None:
 
     to_python = CountryCode().process_result_value
     www_ids = {aid for g in draws["www"].values() for aid in g["ids"]}
-    cache: dict[int, Any] = {}
-    budget = [_SAMPLE_CACHE_BYTES]
+    # An article drawn for both halves is analysed once: the keyword half keeps a digest per places-and-entities table (32 bytes each).
+    cache: dict[int, dict[str, bytes]] = {}
     scratch = sc.Scratch() if any(draws.values()) else None
 
     def _check(half: str, aid: int) -> str | None:
-        mine = cache.pop(aid, None) if half == "www" else None
-        if mine is None:
-            try:
-                rows = _sample_scratch_rows(con, scratch, aid)
-            except sqlite3.Error:
-                raise  # the merge's own connection (the operator's Stop included) stays the merge's
-            except Exception as exc:  # noqa: BLE001 - a scratch pass that fails refuses its group; the re-index runs as today
-                log_failure(_LOG, "a sampled article could not be re-analysed; its group is re-indexed", exc, level=logging.WARNING)
-                return "error"
-            mine = rows[half]
-            if half == "kw" and aid in www_ids:
-                size = len(repr(rows["www"]))
-                if size <= budget[0]:
-                    budget[0] -= size
-                    cache[aid] = rows["www"]
+        digests = cache.pop(aid, None) if half == "www" else None
+        if digests is not None:
+            theirs = sc.canonical(con, "inc", aid, half, country_sql=lambda t, c, a: _cc(con, t, c, a),
+                                  to_country=lambda v: to_python(v, None))
+            return next((t for t in sc.TABLES["www"] if sc.table_digest(theirs.get(t)) != digests[t]), None)
+        try:
+            rows = _sample_scratch_rows(con, scratch, aid)
+        except sqlite3.Error:
+            raise  # the merge's own connection (the operator's Stop included) stays the merge's
+        except Exception as exc:  # noqa: BLE001 - a scratch pass that fails refuses its group; the re-index runs as today
+            log_failure(_LOG, "a sampled article could not be re-analysed; its group is re-indexed", exc, level=logging.WARNING)
+            return "error"
+        mine = rows[half]
+        if half == "kw" and aid in www_ids:
+            cache[aid] = {t: sc.table_digest(rows["www"].get(t)) for t in sc.TABLES["www"]}
         theirs = sc.canonical(con, "inc", aid, half, country_sql=lambda t, c, a: _cc(con, t, c, a),
                               to_country=lambda v: to_python(v, None))
         return sc.differs(half, theirs, mine)
@@ -6836,7 +6834,7 @@ def _plan_derived_carry(con, batch_id, results) -> None:
                 if not ok or stamp is None or not (stamp[1] or stamp[0] not in local_ids):
                     continue
                 group = _sc.language_key(lang, detected)
-                if sampling and (stamp[0] in eligible[half] or stamp[0] in local_ids):
+                if sampling and (stamp[0] in eligible[half] or (stamp[0] in local_ids and not (half == "kw" and eligible.get("no_kw")))):
                     sample_lang = group
                     if half == "kw":
                         kw_seen = stamp[0]
@@ -6910,7 +6908,7 @@ def _plan_derived_carry(con, batch_id, results) -> None:
         # The three guards below are about the KEYWORDS, so a refusal takes the keyword half of the article's plan and leaves its places and
         # entities (whose own stamp verified) where they are: they depend on no keyword row, and a re-index would write the same ones.
         cur = con.execute(
-            f"UPDATE temp.carry_plan SET kw = 0, inputs = NULL WHERE kw = 1 AND old IN ({sql})"  # noqa: S608  # nosec B608 # module-local literal subqueries only
+            f"UPDATE temp.carry_plan SET kw = 0, inputs = NULL, kw_seen = NULL WHERE kw = 1 AND old IN ({sql})"  # noqa: S608  # nosec B608 # module-local literal subqueries only
         )
         refused[key] += int(cur.rowcount or 0)
 

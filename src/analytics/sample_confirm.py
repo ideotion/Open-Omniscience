@@ -123,6 +123,7 @@ class SampleConfirm:
         self._skip: set[int] = set()  # articles whose confirmation failed in this run: their marks stay, tried again next start
         self._after = 0
         self._dirty = False
+        self._restart = False
 
     def _session(self):
         return (self._session_factory or _default_session)()
@@ -137,8 +138,9 @@ class SampleConfirm:
                 finally:
                     s.close()
             if self._running:
-                # A start that lands while a stop is winding the run down keeps it going (the person's latest word wins).
-                self._stop.clear()
+                # A start that lands while a run is ending (a stop, or the walk's end) is kept: the thread runs a fresh walk once this
+                # one ends, decided under this lock in ``_run`` (the person's latest word wins).
+                self._restart = True
                 self._state = "running"
                 return False
             self._running = True
@@ -160,6 +162,7 @@ class SampleConfirm:
         """Stop after the chunk in flight. ``forget`` (the person's stop) also forgets the start, so a restart does not resume."""
         with self._lock:
             self._stop.set()
+            self._restart = False
             if forget:
                 s = self._session()
                 try:
@@ -171,11 +174,11 @@ class SampleConfirm:
             t.join(timeout)
 
     def status(self) -> dict:
-        with self._lock:
-            state = "stopping" if self._running and self._stop.is_set() else self._state
-            out: dict[str, Any] = {"state": state, **self._tally}
-            if self._error:
-                out["error"] = self._error
+        # Read without the lock: start() and stop() hold it across a database write, and a status poll must not wait on that.
+        state = "stopping" if self._running and self._stop.is_set() and not self._restart else self._state
+        out: dict[str, Any] = {"state": state, **dict(self._tally)}
+        if self._error:
+            out["error"] = self._error
         s = self._session()
         try:
             out["marked"] = marked_counts(s)
@@ -191,7 +194,7 @@ class SampleConfirm:
         from sqlalchemy import text
 
         from src.analytics.extract import get_extractor
-        from src.analytics.store import reindex_articles
+        from src.analytics.store import _PRECOMPUTE_WINDOW, reindex_articles
 
         session = self._session()
         try:
@@ -205,9 +208,11 @@ class SampleConfirm:
                 before = _canonical_rows(session, ids)
                 session.rollback()  # end the read transaction before the re-index takes the write gate
                 self._dirty = True  # rows may change from here: the epoch is bumped again when the run ends, however it ends
+                stats: dict = {}
                 reindex_articles(session, extractor=get_extractor("baseline"), article_ids=ids, commit_batch=50,
-                                 workers=0, bump_epoch=False, should_stop=self._should_stop)
-                interrupted = self._should_stop()
+                                 workers=0, bump_epoch=False, should_stop=self._should_stop, stats=stats)
+                # What the re-index actually walked (whole precompute windows), never a second look at the stop flag afterwards.
+                reached = set(ids[: int(stats.get("windows_walked", 0) or 0) * _PRECOMPUTE_WINDOW])
                 after = _canonical_rows(session, ids)
                 # A mark goes only where its half's stamp no longer says "carried by a sample": the confirmation committed.
                 marks = ",".join(str(int(i)) for i in ids)
@@ -228,17 +233,18 @@ class SampleConfirm:
             with contextlib.suppress(Exception):
                 session.close()
         with self._lock:
-            left = sorted(still & present)
-            if interrupted and left:
+            unreached = [aid for aid in ids if aid not in reached]
+            if unreached:
                 # A stop or an import cut the chunk short: what it did not reach is not a failure, and the next chunk starts there.
-                self._after = left[0] - 1
+                self._after = unreached[0] - 1
             for aid in ids:
+                if aid not in reached:
+                    continue
                 if aid not in present:
                     self._tally["absent"] += 1
                 elif aid in still:
-                    if not interrupted:
-                        self._tally["failed"] += 1
-                        self._skip.add(aid)
+                    self._tally["failed"] += 1
+                    self._skip.add(aid)
                 elif before.get(aid) == after.get(aid):
                     self._tally["confirmed_same"] += 1
                 else:
@@ -259,6 +265,22 @@ class SampleConfirm:
             s.close()
 
     def _run(self) -> None:
+        """The thread: one walk, then (under the lock, in the same step that ends the thread) a fresh walk if a start landed meanwhile."""
+        while True:
+            self._walk()
+            with self._lock:
+                if self._restart:
+                    self._restart = False
+                    self._stop.clear()
+                    self._error = None
+                    self._state = "running"
+                    self._skip = set()
+                    self._after = 0
+                    continue
+                self._running = False
+                return
+
+    def _walk(self) -> None:
         self._dirty = False
         try:
             self._bump_epoch()
@@ -274,14 +296,15 @@ class SampleConfirm:
                     break
             with self._lock:
                 finished = not self._stop.is_set()
-                if finished:
+                if finished and not self._restart:
                     # The walk is over: the request is done, failed articles included (their marks stay; a new start tries them again).
                     s = self._session()
                     try:
                         _set_requested(s, False)
                     finally:
                         s.close()
-                self._state = "idle" if finished else "stopped"
+                if not self._restart:
+                    self._state = "idle" if finished else "stopped"
         except Exception as exc:  # noqa: BLE001 - surface the failure; every mark not confirmed stays
             from src.monitoring.engine_text import engine_text
 
@@ -289,14 +312,13 @@ class SampleConfirm:
             with self._lock:
                 self._state = "error"
                 self._error = engine_text(exc)
+                self._restart = False
         finally:
             if self._dirty:
                 try:
                     self._bump_epoch()
                 except Exception as exc:  # noqa: BLE001 - logged; the next pass that bumps it catches up
                     log_failure(_LOG, "could not bump the corpus epoch after the confirmation", exc, level=logging.WARNING)
-            with self._lock:
-                self._running = False
 
 
 _WORKER: SampleConfirm | None = None

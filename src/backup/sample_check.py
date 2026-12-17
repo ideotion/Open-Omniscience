@@ -27,6 +27,7 @@ marked articles and removes the mark (R1055).
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import re
 import secrets
@@ -269,6 +270,11 @@ def canonical(conn: Any, schema: str, aid: int, half: str, *, country_sql: Calla
             (aid,),
         )
     return out
+
+
+def table_digest(rows: Any) -> bytes:
+    """A table's canonical rows (as :func:`canonical` reads them and the scratch pass writes them), digested for an equality test."""
+    return hashlib.sha256(repr(rows).encode("utf-8", "surrogatepass")).digest()
 
 
 def differs(half: str, theirs: dict[str, Any], mine: dict[str, Any]) -> str | None:
