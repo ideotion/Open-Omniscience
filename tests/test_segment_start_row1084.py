@@ -110,3 +110,15 @@ def test_a_crash_during_the_sweep_leaves_what_the_next_sweep_removes(data, share
     segment_open.sweep_abandoned_loads(_factory(data))
     assert not path.exists(), crash_at
     assert not any(Path(str(path) + s).exists() for s in segment_open._SIDECARS), crash_at
+
+
+def test_a_backup_waits_for_the_start_before_any_gate_and_refuses_when_it_has_not_ended(tmp_path, monkeypatch):
+    """Reader C (#2700): the wait is at the backup's entry, never under the freeze; refused with nothing written."""
+    from src.backup import stream_backup
+    from src.backup.volumes import VolumeError
+
+    monkeypatch.setattr(segment_open, "wait_started", lambda _t: False)
+    dest = tmp_path / "dest"
+    with pytest.raises(VolumeError, match="still being opened"):
+        stream_backup.write_stream_backup(dest, "not a real passphrase")
+    assert not dest.exists()

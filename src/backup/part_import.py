@@ -135,13 +135,13 @@ def plan_library_part(con: Any, batch_id: int, results: dict) -> None:
     for table in keyed_elsewhere():
         if m._inc_has_table(con, table) and m._has_column(con, "inc", table, "article_id"):
             clauses.append(
-                f"i.id NOT IN (SELECT article_id FROM inc.{m._ident(table)} WHERE article_id IS NOT NULL)"
+                f"i.id NOT IN (SELECT article_id FROM inc.{m._ident(table)} WHERE article_id IS NOT NULL)"  # nosec B608 # a fixed table name, quoted
             )
     if m._inc_has_table(con, "article_links"):
         named = [c for c in ("external_source_id", "source_article_id") if m._has_column(con, "inc", "article_links", c)]
         if named:
             clauses.append(
-                "i.id NOT IN (SELECT article_id FROM inc.article_links WHERE article_id IS NOT NULL AND ("
+                "i.id NOT IN (SELECT article_id FROM inc.article_links WHERE article_id IS NOT NULL AND ("  # nosec B608 # fixed column names
                 + " OR ".join(f"{c} IS NOT NULL" for c in named) + "))"
             )
     for table, key in _UNIQUE_IN_PART.items():
@@ -208,12 +208,17 @@ _UNIQUE_IN_PART: dict[str, str] = {
 OWED_PREFIX = "library_part_owed:"
 
 
-def _note_owed(con: Any, batch_id: int, n: int) -> None:
+def _note_owed(con: Any, batch_id: int, n: int, reason: str | None = None) -> None:
+    """The batch's record of articles in neither file yet: written with the planned count before the main file's swap,
+    rewritten after the load with the count that no part took and why."""
     import json
 
+    doc: dict[str, Any] = {"articles": int(n), "at": _now()}
+    if reason:
+        doc["reason"] = reason
     con.execute(
         "INSERT OR REPLACE INTO main.derived_meta (key, value) VALUES (?, ?)",
-        (f"{OWED_PREFIX}{int(batch_id)}", json.dumps({"articles": int(n), "at": _now()})),
+        (f"{OWED_PREFIX}{int(batch_id)}", json.dumps(doc)),
     )
 
 
@@ -328,7 +333,7 @@ def load_library_parts(
         if present is None:
             raise PartImportError("a library part could not be read, so a duplicate could not be ruled out")
         if present:
-            carried = [i for i in carried if i not in present]
+            carried = _without(carried, present)
             out["already_present"] = len(present)
         done = 0
         for start in range(0, len(carried), PART_CAP):
@@ -351,10 +356,12 @@ def load_library_parts(
             try:
                 if not out["not_imported"]:
                     _clear_owed(shared, batch_id)  # every article is in a part or already present: nothing is owed
-                # Otherwise the record stays (with the report's count): those articles are in neither file until the
-                # backup is imported again, and the record is what says so after this run's report is gone.
-            except Exception as exc:  # noqa: BLE001 - the record then says "owed", which is the safe side
-                log_failure(_LOG, "the owed-parts record could not be cleared", exc, level=logging.WARNING)
+                else:
+                    # The record stays, rewritten with the count no part took and why: those articles are in neither
+                    # file until the backup is imported again, and the record says so after this run's report is gone.
+                    _note_owed(shared, batch_id, int(out["not_imported"]), out.get("not_imported_reason"))
+            except Exception as exc:  # noqa: BLE001 - the record then keeps the planned count, which is the safe side
+                log_failure(_LOG, "the owed-parts record could not be updated", exc, level=logging.WARNING)
             shared.close()
         if out["parts"]:
             _reopen_parts()
@@ -422,15 +429,26 @@ def _load_one_part(shared: Any, reader: _Reader, part_ids: Sequence[int], key: s
                 j, n = _write_chunk(t, reader, chunk, criteria)
             junk += j
             judged += n
-            if progress is not None:
-                try:
-                    progress(done + i + len(chunk), total)
-                except Exception as exc:  # noqa: BLE001 - reporting never stops a load
-                    log_failure(_LOG, "part import progress report failed", exc, level=logging.DEBUG)
+            _report(progress, done + i + len(chunk), total)  # a call last: the loop's back-edge stays inside the with (R163)
         if judged != len(part_ids):
             raise PartImportError("not every article of the part was screened; the part is not sealed")
         sealed = load.seal(screened_with=criteria)
     return sealed, junk
+
+
+def _report(progress: Callable[[int, int], None] | None, n: int, total: int) -> None:
+    if progress is None:
+        return
+    try:
+        progress(n, total)
+    except Exception as exc:  # noqa: BLE001 - reporting never stops a load
+        log_failure(_LOG, "part import progress report failed", exc, level=logging.DEBUG)
+
+
+def _without(ids: Sequence[int], drop: set[int]) -> list[int]:
+    """``ids`` less ``drop``, in a frame of its own (a filtered comprehension inside the caller's try would leave its
+    back-edge outside the cleanup, R163)."""
+    return [i for i in ids if i not in drop]
 
 
 def _write_chunk(t: Any, reader: _Reader, chunk: Sequence[int], criteria: str) -> tuple[int, int]:
@@ -541,7 +559,7 @@ class _Reader:
             return []
         select = ", ".join(expr.get(c, f"x.{c}") for c in cols)
         group = _DEDUPE.get(table)
-        where = f" AND x.id IN (SELECT MIN(y.id) FROM inc.{table} y JOIN temp.part_chunk q ON q.old = y.article_id GROUP BY {group})" if group else ""
+        where = f" AND x.id IN (SELECT MIN(y.id) FROM inc.{table} y JOIN temp.part_chunk q ON q.old = y.article_id GROUP BY {group})" if group else ""  # noqa: S608  # nosec B608 # fixed table and column names
         out = []
         for r in self.con.execute(
             f"SELECT x.article_id, {select} FROM temp.part_chunk pc JOIN inc.{table} x ON x.article_id = pc.old"  # noqa: S608  # nosec B608 # table from this module's list, columns checked against the backup

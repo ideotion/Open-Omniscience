@@ -1702,6 +1702,18 @@ def segment_files_present() -> bool:
         return True
 
 
+def segment_file_numbers() -> frozenset[int] | None:
+    """The part numbers of the ``seg-<n>.db`` files in the corpus folder, from one directory listing, never memoised. No
+    folder: empty. A folder that cannot be listed: None (the caller fails closed)."""
+    try:
+        with os.scandir(corpus_folder()) as it:
+            return frozenset(int(m.group(1)) for e in it if (m := SEGMENT_NAME_RE.match(e.name)))
+    except FileNotFoundError:
+        return frozenset()
+    except OSError:
+        return None
+
+
 def current_set() -> SegmentSet | None:
     """The live set, or None (no segment registered, nothing started, the registry unread, or a start still running)."""
     if starting():
@@ -2811,11 +2823,15 @@ def dismiss_removed_copies() -> None:
         _REMOVED_COPIES.clear()
 
 
-def delete_earlier_copy(name: str) -> dict[str, Any]:
+def delete_earlier_copy(name: str, *, alone_acknowledged: bool = False) -> dict[str, Any]:
     """R1042: the person's Delete on one listed ``.old-`` file (the route asks for the confirm). Overwritten in full and
     removed (R892: no keyed evidence vouches for it, so it is handled as plaintext). Refused, with a reason and nothing
     touched: a name that is not a retired copy's, anything but a regular single-named file there, or while the segment files
-    are being worked on. Returns ``{"removed": bool, "bytes": n, "verdict"| "reason": ...}``."""
+    are being worked on. The milder confirm (the part that replaced it is there) is checked again here, under the sweep
+    lock: unless the person was asked the stronger question (``alone_acknowledged``), a copy whose replacement this
+    process has not opened and checked at that name is refused with "confirm_alone", so a listing that went stale between
+    the page and the click never removes what may be the only copy on the milder words.
+    Returns ``{"removed": bool, "bytes": n, "verdict"| "reason": ...}``."""
     m = RETIRED_RE.match(name) if isinstance(name, str) else None
     if m is None:
         return {"removed": False, "reason": "not_an_earlier_copy"}
@@ -2835,6 +2851,8 @@ def delete_earlier_copy(name: str) -> dict[str, Any]:
             ident = _plain_at(name, dfd, folder)
             if ident is None:
                 return {"removed": False, "reason": "not_a_plain_file"}
+            if not alone_acknowledged and not _replacement_checked(folder, m.group(1)):
+                return {"removed": False, "reason": "confirm_alone"}
             size = _copy_size(name, folder)
             done = _erase_copy(name, dfd, folder, ident)
             if done == "untouched":

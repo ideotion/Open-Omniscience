@@ -37,9 +37,10 @@ class _Q:
 @pytest.fixture()
 def split(monkeypatch):
     from src.analytics import split_gate
-    from src.database import segment_search
+    from src.database import segment_open, segment_search
 
     monkeypatch.setattr(split_gate, "library_is_split", lambda: True)
+    monkeypatch.setattr(segment_open, "segment_file_numbers", lambda: frozenset({1}))
 
     def use(part):
         monkeypatch.setattr(segment_search, "active", lambda: part)
@@ -99,3 +100,14 @@ def test_a_part_being_loaded_refuses_the_removal(monkeypatch):
     monkeypatch.setattr(split_gate, "library_is_split", lambda: True)
     monkeypatch.setattr(segment_write, "_BULK_LOADING", {3})
     assert email.newsletters_in_parts(None) is True
+
+
+def test_a_part_sealed_but_not_yet_in_the_set_refuses_the_removal(split, monkeypatch):
+    """Reader C on #2700: an import seals a part before the set reopens; a file the set does not hold is unread: refuse."""
+    from src.database import segment_open
+
+    split(_part([("https://x.test/1", 9, None)]))
+    monkeypatch.setattr(segment_open, "segment_file_numbers", lambda: frozenset({1, 2}))
+    assert em.newsletters_in_parts(_session([5])) is True
+    monkeypatch.setattr(segment_open, "segment_file_numbers", lambda: None)  # the folder could not be listed
+    assert em.newsletters_in_parts(_session([5])) is True

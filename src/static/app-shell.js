@@ -179,6 +179,7 @@
         el = document.createElement("p");
         el.className = "parts-note card-caveat";
         el.setAttribute("role", "note");
+        el.setAttribute("data-i18n-dyn", "");
         page.prepend(el);
       }
       const n = _partsInfo.articles_in_parts;
@@ -188,6 +189,13 @@
              { n: Number(n).toLocaleString() });
       el.hidden = false;
     }
+    // A language switch repaints every parts note already shown (from the cached reply, no new request within the minute).
+    document.addEventListener("oo:langchange", () => {
+      for (const name of _PARTS_NOTE_TABS) {
+        const page = document.getElementById("tab-" + name);
+        if (page && page.querySelector(":scope > .parts-note")) _partsNote(name);
+      }
+    });
 
     function showTab(name, push = true) {
       if (name === "database") name = "library";  // legacy #database deep-links

@@ -194,7 +194,7 @@ def test_person_delete_overwrites_and_removes_with_side_files(data):
     f = _folder(data)
     old = _write(f / OLD)
     wal = _write(f / (OLD + "-wal"), b"w" * 64)
-    got = segment_open.delete_earlier_copy(OLD)
+    got = segment_open.delete_earlier_copy(OLD, alone_acknowledged=True)
     assert got["removed"] is True and got["verdict"] == "overwritten and removed" and got["bytes"] == 4096 + 64
     assert not old.exists() and not wal.exists()
 
@@ -219,7 +219,7 @@ def test_routes_confirm_404_and_success(data):
     with pytest.raises(HTTPException) as e:
         api.earlier_copy_delete(api.EarlierCopyBody(name="open_omniscience.db", confirm=True))
     assert e.value.status_code == 404
-    assert api.earlier_copy_delete(api.EarlierCopyBody(name=OLD, confirm=True))["removed"] is True
+    assert api.earlier_copy_delete(api.EarlierCopyBody(name=OLD, confirm=True, alone_acknowledged=True))["removed"] is True
     assert api.earlier_copies() == {"removed": [], "listed": []}
     assert api.earlier_copies_dismiss() == {"ok": True}
 
@@ -240,7 +240,47 @@ def test_a_copy_overwritten_but_not_unlinked_is_reported_as_such(data, monkeypat
         raise PermissionError("held")
 
     monkeypatch.setattr(segment_open.os, "unlink", refuse)
-    got = segment_open.delete_earlier_copy(OLD)
+    got = segment_open.delete_earlier_copy(OLD, alone_acknowledged=True)
     assert got["removed"] is False and got["reason"] == "overwritten_not_removed"
     monkeypatch.undo()
     assert old.read_bytes() == b"\0" * 4096  # overwritten in full, never reported as "left in place"
+
+
+@posix_only
+def test_the_milder_confirm_applies_only_to_a_replacement_this_process_opened_at_that_name(data, monkeypatch):
+    """Reader C (#2700): the route re-checks the replacement under the sweep lock. Present AND opened from the file at its
+    name: the milder confirm removes the copy. Present but not opened (or another file now at the name): refused with
+    "confirm_alone" (409 "confirm again"), the copy untouched, until the page asks the stronger question."""
+    from src.api import database as api
+
+    f = _folder(data)
+    _write(f / "seg-1.db")
+    old = _write(f / OLD)
+    monkeypatch.setattr(segment_open, "current_set", lambda: _set(data))  # the part is there but not opened
+    assert segment_open.earlier_copies()["listed"][0]["replacement_present"] is False
+    assert segment_open.delete_earlier_copy(OLD) == {"removed": False, "reason": "confirm_alone"}
+    with pytest.raises(HTTPException) as e:
+        api.earlier_copy_delete(api.EarlierCopyBody(name=OLD, confirm=True))
+    assert e.value.status_code == 409 and "confirm again" in e.value.detail
+    assert old.exists()
+    opened = _set(data, "seg-1.db")
+    monkeypatch.setattr(segment_open, "current_set", lambda: opened)
+    assert segment_open.earlier_copies()["listed"][0]["replacement_present"] is True
+    os.replace(_write(f / "newer"), f / "seg-1.db")  # another file at the name after the listing: not the opened one
+    assert segment_open.delete_earlier_copy(OLD)["reason"] == "confirm_alone"
+    assert old.exists()
+    monkeypatch.setattr(segment_open, "current_set", lambda: _set(data, "seg-1.db"))
+    assert segment_open.delete_earlier_copy(OLD)["removed"] is True
+    assert not old.exists()
+
+
+def test_the_delete_is_busy_while_the_start_runs(data, monkeypatch):
+    _write(_folder(data) / OLD)
+    monkeypatch.setattr(segment_open, "starting", lambda: True)
+    assert segment_open.delete_earlier_copy(OLD, alone_acknowledged=True) == {"removed": False, "reason": "busy"}
+    assert (_folder(data) / OLD).exists()
+
+
+def test_the_page_sends_the_stronger_question_s_acknowledgement():
+    js = (Path(__file__).resolve().parents[1] / "src/static/app-settings.js").read_text(encoding="utf-8")
+    assert "alone_acknowledged: !!btn.dataset.earlierAlone" in js

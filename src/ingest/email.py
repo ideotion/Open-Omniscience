@@ -1607,7 +1607,7 @@ def newsletters_in_parts(session: Session) -> bool:
     """Row 1081 (R1040): whether any part of a split library other than the main file holds an imported newsletter. True also
     when a part is not open or cannot be read (fail closed). False for a library in one file."""
     from src.analytics.split_gate import library_is_split
-    from src.database import segment_search
+    from src.database import segment_open, segment_search
 
     if not library_is_split():
         return False
@@ -1617,6 +1617,11 @@ def newsletters_in_parts(session: Session) -> bool:
         return True  # row 1084: a part being loaded is not readable yet and may hold one: refuse rather than miss it
     s = segment_search.active()
     if s is None:
+        return True
+    # Row 1084 (reader C, #2700): a part an import has just sealed is in the folder before the set is reopened; one this set
+    # does not hold is unread, so it counts as holding one.
+    on_disk = segment_open.segment_file_numbers()
+    if on_disk is None or not on_disk <= {int(seg.seg_no) for seg in s.segments}:
         return True
     src_ids = [int(x) for (x,) in session.query(Source.id).filter(Source.domain.in_(NEWSLETTER_SOURCE_DOMAINS))]
     return any(_part_holds_newsletters(s, seg.seg_no, src_ids) for seg in s.segments)
@@ -1629,8 +1634,8 @@ def _part_holds_newsletters(seg_set: Any, seg_no: int, src_ids: list[int]) -> bo
             if con is None:
                 return True
             row = con.execute(
-                "SELECT 1 FROM articles WHERE canonical_url >= ? AND canonical_url < ? AND newsletter_attached_via IS NOT NULL"
-                + (f" UNION ALL SELECT 1 FROM articles WHERE source_id IN ({marks})" if src_ids else "") + " LIMIT 1",
+                "SELECT 1 FROM articles WHERE canonical_url >= ? AND canonical_url < ? AND newsletter_attached_via IS NOT NULL"  # nosec B608 # only ?-placeholders
+                + (f" UNION ALL SELECT 1 FROM articles WHERE source_id IN ({marks})" if src_ids else "") + " LIMIT 1",  # nosec B608 # only ?-placeholders
                 (EMAIL_CANONICAL_LO, EMAIL_CANONICAL_HI, *src_ids),
             ).fetchone()
             return row is not None

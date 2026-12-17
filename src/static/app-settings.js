@@ -2571,7 +2571,7 @@
       if (!window.confirm(ask)) return;
       btn.disabled = true;
       try {
-        const r = await api("/api/database/earlier-copies/delete", {method: "POST", body: JSON.stringify({name, confirm: true})});
+        const r = await api("/api/database/earlier-copies/delete", {method: "POST", body: JSON.stringify({name, confirm: true, alone_acknowledged: !!btn.dataset.earlierAlone})});
         toast(_rbTf("Overwritten and removed. {size} returned.", {size: _fmtBytes(r.bytes || 0)}), "ok");
       } catch (e) {
         toast(ooLabelText(_rbT()("Could not delete the copy"), e.message), "err");

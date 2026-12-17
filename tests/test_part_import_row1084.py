@@ -215,9 +215,13 @@ def test_a_failed_load_leaves_no_part_and_says_so(data, backup, monkeypatch):
     assert report["loaded"] == 0 and report["not_imported"] == len(sink["ids"]) and report["error"] == "RuntimeError"
     shared = sqlite3.connect(main)
     states = [s.state for s in sg.registry(shared) if s.file_name]
+    owed = part_import.owed_part_imports(shared)
     shared.close()
     assert states and all(s == "abandoned" for s in states), states
     assert not [p for p in _part_files(data) if p.exists() and p.stat().st_size], "the abandoned part's file is removed"
+    # Reader C (#2700): the record kept says how many no part took and why, not the planned count.
+    assert len(owed) == 1 and owed[0]["articles"] == report["not_imported"]
+    assert owed[0]["reason"] == report["not_imported_reason"]
 
 
 @posix_only

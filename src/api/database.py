@@ -761,6 +761,8 @@ class EarlierCopyBody(BaseModel):
     name: str = ""
     #: The page asks before it deletes (the copy may hold articles; once overwritten it comes back only from a backup).
     confirm: bool = False
+    #: The page asked the stronger question (the part that replaced the copy is missing, so it may be the only one).
+    alone_acknowledged: bool = False
 
 
 @router.get("/earlier-copies")
@@ -776,12 +778,13 @@ def earlier_copies() -> dict:
 def earlier_copy_delete(body: EarlierCopyBody) -> dict:
     """R1042: the person's Delete on one listed earlier copy: overwritten in full and removed. Without ``confirm`` 400; a name
     that is not an earlier copy's 404; while the library's files are being worked on 409; a file that could not be
-    overwritten 409 (it stays, listed)."""
+    overwritten 409 (it stays, listed); a copy whose replacement is no longer open and checked, when the page asked only
+    the milder question, 409 "confirm again"."""
     from src.database import segment_open
 
     if not body.confirm:
         raise HTTPException(status_code=400, detail="confirm the deletion (confirm: true)")
-    got = segment_open.delete_earlier_copy(body.name)
+    got = segment_open.delete_earlier_copy(body.name, alone_acknowledged=body.alone_acknowledged)
     if got.get("removed"):
         return got
     reason = got.get("reason")
@@ -789,6 +792,8 @@ def earlier_copy_delete(body: EarlierCopyBody) -> dict:
         raise HTTPException(status_code=404, detail="that is not an earlier copy the library's folder holds")
     if reason == "busy":
         raise HTTPException(status_code=409, detail="the library's files are being worked on; try again when that is done")
+    if reason == "confirm_alone":
+        raise HTTPException(status_code=409, detail="the part that replaced this copy is no longer open; confirm again")
     if reason == "overwritten_not_removed":
         raise HTTPException(status_code=409, detail="the copy was overwritten in full, but its name could not be removed")
     raise HTTPException(status_code=409, detail="the copy could not be overwritten; it was left in place")
