@@ -4765,92 +4765,11 @@
     // dialogs drive the same /api/backup/folder engine; _fbRefusalLines below is still
     // theirs.
 
-    // Large ENCRYPTED backup as a volume set + Reed-Solomon parity (field test
-    // 2026-06-24; slice 1c). Server-side folder, cancellable background job.
-    // Browser-unverified (fork-3) — node-checked + invariant-guarded.
-    let _volPollTimer = null;
-    async function _volRefresh(progId, btn, cancelId) {
-      const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
-      const tf = (window.OOI18N && OOI18N.tf) ? OOI18N.tf : ((s, vars) => {
-        let out = s;
-        if (vars) out = out.replace(/\{(\w+)\}/g, (m, k) => (vars[k] === undefined || vars[k] === null) ? m : String(vars[k]));
-        return out;
-      });
-      const prog = $(progId);
-      try {
-        const s = await api("/api/backup/v2/volumes/status");
-        const p = s.progress || {};
-        const phase = p.phase || s.state;
-        // Row 366: each line is a render kept by ooLive, drawn again in the language the operator switches to.
-        const vols = () => (p.volumes_written ? (" · " + p.volumes_written + " " + t("volumes")) : "");
-        const cancel = cancelId ? $(cancelId) : null;
-        if (s.state === "running") {
-          ooLive(prog, () => (s.mode === "restore" ? t("Restoring") : t("Backing up")) + "… " + phase + vols());
-          if (cancel) cancel.style.display = "";
-        } else {
-          if (_volPollTimer) { clearInterval(_volPollTimer); _volPollTimer = null; }
-          if (cancel) cancel.style.display = "none";
-          if (btn) btn.disabled = false;
-          const sum = s.summary || {};
-          if (s.state === "done" && s.mode === "restore") {
-            ooLive(prog, () => t("Restore complete."));
-          } else if (s.state === "done") {
-            const par = () => (sum.parity_available === false ? (" " + t("(volumes only — parity needs the analysis features)")) : "");
-            // "How long did this take?" — the export side's own real, measured
-            // wall/gate-held numbers (stream_backup.py), same "instrument first"
-            // ask as the restore side; gate_held_s is the corpus writes-paused
-            // window, always <= wall_s.
-            const timing = () => ((typeof sum.wall_s === "number")
-              ? " (" + tf("took {wall}, {gate} with writes paused", {
-                  wall: _uxFmtS(sum.wall_s), gate: _uxFmtS(sum.gate_held_s || 0),
-                }) + ")"
-              : "");
-            ooLive(prog, () => t("Backup complete:") + " " + (sum.volumes || "?") + " " + t("volumes") + par() + timing());
-          } else if (s.state === "cancelled") {
-            ooLive(prog, () => t("Cancelled."));
-          } else if (s.state === "error") {
-            ooLive(prog, () => t("Failed:") + " " + (s.error ? ooServerText(s.error) : t("unknown error")));
-          }
-        }
-      } catch (e) { ooLive(prog, () => t("Status check failed.")); if (btn) btn.disabled = false; }
-    }
-    function _volStartPoll(progId, btn, cancelId) {
-      if (_volPollTimer) clearInterval(_volPollTimer);
-      _volRefresh(progId, btn, cancelId);
-      _volPollTimer = setInterval(() => _volRefresh(progId, btn, cancelId), 1500);
-    }
-    async function volBackupStart(btn) {
-      const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
-      const dest = ($("vb-dest").value || "").trim();
-      const pass = $("vb-pass").value || "";
-      if (!dest) { toast(t("Choose a destination folder."), "warn"); return; }
-      if (!pass) { toast(t("Enter a passphrase."), "warn"); return; }
-      btn.disabled = true;
-      const prog = $("vb-progress"); ooLive(prog, () => t("Starting…"));
-      try {
-        await api("/api/backup/v2/volumes/start",
-          { method: "POST", body: JSON.stringify({ dest, passphrase: pass, include_newsletters: true, parity_fraction: 0.1 }) });
-        _volStartPoll("vb-progress", btn, "vb-cancel");
-      } catch (e) { ooLive(prog, () => ooServerText(e.message || e)); btn.disabled = false; }
-    }
-    async function volBackupCancel(_btn) {
-      try { await api("/api/backup/v2/volumes/cancel", { method: "POST" }); } catch (e) { /* best effort */ }
-    }
-    async function volRestoreStart(btn) {
-      const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
-      const src = ($("vb-src").value || "").trim();
-      const pass = $("vb-rpass").value || "";
-      if (!src) { toast(t("Choose a folder to restore from."), "warn"); return; }
-      if (!pass) { toast(t("Enter the passphrase."), "warn"); return; }
-      if (!confirm(t("Restore merges this backup into your corpus (additive — nothing is replaced). Continue?"))) return;
-      btn.disabled = true;
-      const prog = $("vb-rprogress"); ooLive(prog, () => t("Starting…"));
-      try {
-        await api("/api/backup/v2/volumes/restore",
-          { method: "POST", body: JSON.stringify({ src, passphrase: pass }) });
-        _volStartPoll("vb-rprogress", btn, null);
-      } catch (e) { ooLive(prog, () => ooServerText(e.message || e)); btn.disabled = false; }
-    }
+    // The volume-set panel is gone too (row 1056, audit 0.7 D4-5): volBackupStart, volBackupCancel, volRestoreStart
+    // and their poller (_volStartPoll / _volRefresh) read `#vb-*` elements that are in no page, and nothing reached
+    // them. Their three routes are listed in configs/routes_without_ui.tsv with what serves them now: the export
+    // dialog's one job builds the volume set, the Import queue restores it.
+
     // What a folder RESTORE turned away, and what it could not check. The restore
     // hashes every file as it streams and discards a member whose bytes do not match
     // the checksum the backup recorded when it wrote them -- before it reaches the

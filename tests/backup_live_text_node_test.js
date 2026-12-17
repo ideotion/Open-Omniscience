@@ -75,10 +75,10 @@ function harness(byId, extra = []) {
   const window = { OOI18N, console: { warn() {} } };
   const document = { createElement: (tag) => new El(tag.toUpperCase()), getElementById: (id) => byId[id] || null };
   const names = ["_ooLiveWatch", "_ooLiveMark", "_ooLiveForeign", "_ooLiveDrop", "_ooLiveDraw", "_ooLiveTake", "ooLive", "ooLiveHtml",
-    "ooLiveRepaint", "_volRefresh", "loadAlternates", "_altFetch", ...extra];
-  const src = ["const _ooLiveNodes = new Set();", "let _ooLiveObs = null;", "let _volPollTimer = null;", "let _altRep = null;",
+    "ooLiveRepaint", "loadAlternates", "_altFetch", ...extra];
+  const src = ["const _ooLiveNodes = new Set();", "let _ooLiveObs = null;", "let _altRep = null;",
     ...names.map((n) => extractFrom(APP, n)),
-    "return { " + ["ooLiveRepaint", "_volRefresh", "loadAlternates", ...extra].join(", ") + " };"].join("\n");
+    "return { " + ["ooLiveRepaint", "loadAlternates", ...extra].join(", ") + " };"].join("\n");
   const api = async (url) => { requests.push(url); if (answer instanceof Error) throw answer; return answer; };
   const fns = new Function("window", "document", "console", "OOI18N", "$", "api", "ooServerText", "_uxFmtS", "esc", "_altHtml", "MutationObserver", src)(
     window, document, window.console, OOI18N, (id) => byId[id] || null, api, (s) => String(s), (n) => n + " s",
@@ -132,41 +132,7 @@ function keyRowsHarness() {
 
 async function main() {
   const fr = locale("fr");
-  // the volume status line, in each state it draws
-  for (const [status, en, frKey] of [
-    [{ state: "done", mode: "restore" }, "Restore complete.", "Restore complete."],
-    [{ state: "cancelled" }, "Cancelled.", "Cancelled."],
-    [{ state: "error" }, "Failed: unknown error", null],
-  ]) {
-    const prog = new El("SPAN");
-    const h = harness({ "vb-progress": prog });
-    h.answer(status);
-    await h.fns._volRefresh("vb-progress", null, null);
-    assert.strictEqual(prog.textContent, en);
-    const asked = h.requests.length;
-    h.switchTo("fr");
-    const want = frKey ? fr[frKey] : fr["Failed:"] + " " + fr["unknown error"];
-    assert.strictEqual(prog.textContent, want, "the volume line follows the switch");
-    assert.strictEqual(h.requests.length, asked, "a repaint never asks the server again");
-  }
-  {
-    const prog = new El("SPAN");
-    const h = harness({ "vb-progress": prog });
-    h.answer({ state: "done", summary: { volumes: 3 } });
-    await h.fns._volRefresh("vb-progress", null, null);
-    assert.strictEqual(prog.textContent, "Backup complete: 3 volumes");
-    h.switchTo("fr");
-    assert.strictEqual(prog.textContent, fr["Backup complete:"] + " 3 " + fr["volumes"]);
-  }
-  {
-    const prog = new El("SPAN");
-    const h = harness({ "vb-progress": prog });
-    h.answer(new Error("offline"));
-    await h.fns._volRefresh("vb-progress", null, null);
-    assert.strictEqual(prog.textContent, "Status check failed.");
-    h.switchTo("fr");
-    assert.strictEqual(prog.textContent, fr["Status check failed."]);
-  }
+  // (the volume status line went with the dead volume-set panel, row 1056)
   // the differences panel: drawn from the page it read, and its failure line
   {
     const host = new El("DIV");

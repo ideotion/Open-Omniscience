@@ -101,7 +101,7 @@ open-omniscience                     # serves http://127.0.0.1:8000
 ```
 
 Au premier lancement, l'application **amorce automatiquement un catalogue mondial
-(~3 400 domaines uniques couvrant l'actualité, les marchés, l'ensemble du spectre
+(environ 6 600 sources sur environ 6 400 domaines couvrant l'actualité, les marchés, l'ensemble du spectre
 politique et les portails officiels du droit et de la propriété intellectuelle)** pour que
 vous ayez immédiatement quelque chose à collecter, initialise la base de données SQLite et
 l'index FTS, et (si c'est activé) démarre le planificateur en arrière-plan.
@@ -2260,9 +2260,7 @@ L'application est un serveur FastAPI sur `127.0.0.1:8000` ; l'interface web est 
 `index.html` sans dépendance servi à `/`. Le schéma lisible par machine se trouve à **`/openapi.json`**. Les pages interactives Swagger (`/docs`) et ReDoc
 (`/redoc`) sont **désactivées par défaut** : elles font télécharger au navigateur des scripts, des styles et une police depuis des hôtes
 tiers ; un développeur qui les veut démarre donc l'application avec `OO_API_DOCS=1`. Métriques Prometheus à `/metrics`. Il n'y a **aucune authentification**, à dessein
-(boucle locale uniquement, un seul utilisateur). Tous les points d'accès sont **soumis à une limite de débit** (en gros : lectures
-100/h, écritures/exportations 50/h, suppressions 20/h, importations en masse 10/h ; `429` avec
-`Retry-After` en cas de dépassement).
+(boucle locale uniquement, un seul utilisateur). Environ soixante-dix routes sont **soumises à une limite de débit**, choisie selon le coût de chacune (par exemple 100/h pour une lecture lourde, 50/h pour une écriture ou une exportation, 20/h pour une suppression, 10/h pour une importation en masse) ; les autres n'en ont aucune. Un appel venant de l'interface de cette machine (boucle locale) a droit à dix fois chaque limite. Au-delà d'une limite, la réponse est `429` avec `Retry-After`.
 
 Un inventaire condensé (voir `/openapi.json`, ou `/docs` avec `OO_API_DOCS=1`, pour le schéma faisant foi, toujours à jour, et
 `docs/ARCHITECTURE.md` pour la description rédigée) :
@@ -2283,13 +2281,7 @@ CSV à `/api/catalog/sources`, `/export.csv`, `/template.csv`, `POST /import`.
 `PUT /api/scheduler/config` ; `POST /api/scheduler/start|stop|run-now`.
 
 **Base de données & sauvegarde** — `GET /api/database/stats|coverage|countries` ;
-`GET /api/database/backup` (instantané `.db` brut ; sous un nom que vous avez listé dans `OO_ALLOWED_HOSTS`, une requête qui n'indique aucune page d'origine doit ajouter l'en-tête `X-OO-Download: 1`, comme le fait `curl -H "X-OO-Download: 1" …` ; taper l'adresse dans un navigateur, ou ouvrir un favori, sur un nom de ce type en HTTP simple n'envoie rien de ce qu'un navigateur ajouterait en boucle locale ou en HTTPS, et la requête y est donc refusée). Les sauvegardes sont **créées** par les moteurs
-en flux : volumes chiffrés + parité à `POST /api/backup/v2/volumes/start` (+ `/restore`,
-`/cancel`, `GET /volumes/status`) et la copie de dossier pour gros volumes de données à
-`POST /api/backup/folder/start` (+ `/plan`, `/restore`, `/{action}`, `GET /folder/status`).
-La restauration d'une ancienne archive en fichier unique est la **fusion additive** :
-`POST /api/backup/v2/restore/preview`, `POST /api/backup/v2/restore/commit`,
-`GET /api/backup/v2/batches`. *(Les points d'accès destructeurs `POST /api/database/restore` et
+`GET /api/database/backup` (instantané `.db` brut ; sous un nom que vous avez listé dans `OO_ALLOWED_HOSTS`, une requête qui n'indique aucune page d'origine doit ajouter l'en-tête `X-OO-Download: 1`, comme le fait `curl -H "X-OO-Download: 1" …` ; taper l'adresse dans un navigateur, ou ouvrir un favori, sur un nom de ce type en HTTP simple n'envoie rien de ce qu'un navigateur ajouterait en boucle locale ou en HTTPS, et la requête y est donc refusée). Les sauvegardes sont **créées** par la tâche unique de la boîte de dialogue Exporter, à `POST /api/backup/export/start` (+ `/pause`, `/resume`, `/cancel`, `GET /export/status`), qui écrit les volumes chiffrés + parité et la copie de dossier pour gros volumes de données. Toute restauration, d'un jeu de volumes comme d'une ancienne archive en fichier unique, passe par la **file d'importation** et est la **fusion additive** : `POST /api/backup/import-queue/start` (+ `/stop`, `/clear`, `GET /import-queue/status`) ; `GET /api/backup/v2/batches` liste ce qu'ont ajouté les importations précédentes. (`POST /api/backup/v2/volumes/start` et `/folder/start` répondent encore à un script qui les appelle ; `/restore` et `/cancel` des volumes n'ont aucun bouton.) *(Les points d'accès destructeurs `POST /api/database/restore` et
 `/api/safety/restore/encrypted` ont été supprimés.)*
 
 **Système & réseau** — `GET /api/system/vitals|network|interfaces` ;

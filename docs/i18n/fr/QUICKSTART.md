@@ -161,14 +161,7 @@ alembic upgrade head
 
 ## C. Sous Windows 11 (PowerShell)
 
-**État réel de la prise en charge — à lire en premier.** Chaque exécution de la CI prouve trois choses sur
-`windows-latest` : l'installation des dépendances, la **vérification du démarrage** (toute l'application s'importe)
-et le **chiffrement au repos SQLCipher** — ce dernier sur une voie *bloquante*, si bien que
-le chiffrement n'est pas une supposition. Rien d'autre n'est prouvé. La **voie pytest de Windows
-se bloque** (les dernières exécutions terminées sont restées dans `pytest` pendant 3h21m et ~6h, contre 18 minutes
-sous macOS), et **personne n'a parcouru l'interface sous Windows**. Donc : attendez-vous à ce que l'installation
-et le lancement fonctionnent, considérez tout ce qui suit le démarrage comme non vérifié, et signalez s'il vous plaît ce qui
-ne fonctionne pas. Linux reste la référence pour valider une version.
+**État réel de la prise en charge — à lire en premier.** Sur une pull request, la seule tâche Windows est une **vérification du pilote** : elle installe le pilote SQLCipher (`sqlcipher3`) sur `windows-latest` et ouvre avec lui une base chiffrée, sans installer ni démarrer l'application. L'installation de l'application, la vérification du démarrage et la suite de tests ne tournent sous Windows que dans la voie Windows **nocturne** (six tranches, jusqu'à deux heures chacune ; la plus lente a pris de 70 à 90 minutes) et quand un mainteneur lance la CI avec Windows activé, ou avec une liste de fichiers de test nommés qui tournent alors sur une seule tâche Windows. Depuis la ligne 776 du registre, un test qui échoue y fait échouer l'exécution au lieu de s'afficher en vert. **Personne n'a parcouru l'interface sous Windows.** Donc : attendez-vous à ce que l'installation et le lancement fonctionnent, considérez tout ce qui suit le démarrage comme moins testé que sous Linux, et signalez s'il vous plaît ce qui ne fonctionne pas. Linux reste la référence pour valider une version.
 
 ### 1. Installation
 
