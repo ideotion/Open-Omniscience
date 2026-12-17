@@ -168,7 +168,8 @@ def test_the_bundle_member_is_the_call_this_evidence_makes():
     """The evidence is about ``keyword-log-digest.json``: the member must be the digest, with the
     route's own window, and nothing else."""
     bundle = (_ROOT / "src" / "api" / "diagnostics" / "bundle.py").read_text(encoding="utf-8")
-    call = re.search(r'\("keyword-log-digest\.json",.*?lambda: keyword_log\((.*?)\)\),', bundle, re.S)
+    call = re.search(r'\("keyword-log-digest\.json",.*?lambda: (?:_split_member\(\) or )?keyword_log\((.*?)\)\),', bundle, re.S)
+    # R1046 (row 1090): while the library is split the member is a "not made" stand-in, else this same call.
     assert call, "the digest member moved: re-point this evidence at the new call"
     args = re.sub(r"\s+", " ", call.group(1)).strip().rstrip(",")
     assert args == 'db=db, digest=True, fmt="json", per_lang=_MAX_KEYWORDS_PER_LANG, page=1, max_mb=None'
