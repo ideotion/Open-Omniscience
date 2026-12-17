@@ -207,6 +207,25 @@ OPENING_WORDS = "the database is being opened: the app answers as soon as it is 
 OPENING_FAILED_WORDS = "the database could not be opened: restart the app; the diagnostics log names the step"
 
 
+#: Set by the shutdown: the background open stops at its next step (it cannot cut ``init_db`` itself), and the shutdown waits for it.
+_boot_open_stop = threading.Event()
+_boot_open_thread: threading.Thread | None = None
+
+
+def _stop_background_open(timeout: float) -> threading.Thread | None:
+    """For the shutdown (Opus read of #2695): ask the background open to stop at its next step and wait for it up to ``timeout``.
+    Returns its thread when it is still running (the shutdown then closes the database to it), else None. Never raises."""
+    try:
+        _boot_open_stop.set()
+        t = _boot_open_thread
+        if t is None or not t.is_alive():
+            return None
+        t.join(max(0.0, timeout))
+        return t if t.is_alive() else None
+    except Exception:  # noqa: BLE001 - a shutdown step never raises
+        return None
+
+
 def _opening_gate_closed() -> bool:
     return _boot_open_state in ("opening", "failed")
 
@@ -215,9 +234,10 @@ def _start_deferred_startup_in_background() -> None:
     """Row 1076: ``run_deferred_startup`` off the lifespan, in the order the unlock path uses (``api/unlock._finish_unlock``):
     ``init_db``, airplane engaged, the store marked queryable (the gate opens), then the best-effort upkeep. The status is
     published before the thread starts, so the first request already meets the gate."""
-    global _boot_open_state
+    global _boot_open_state, _boot_open_thread
     from src.api.startup_status import mark_queryable, set_startup
 
+    _boot_open_stop.clear()
     _boot_open_state = "opening"
     set_startup("running", "opening the database", queryable=False)
 
@@ -233,6 +253,8 @@ def _start_deferred_startup_in_background() -> None:
             _boot_open_state = "failed"
             set_startup("error", "opening the database", error=http_detail(exc), queryable=False)
             return
+        if _boot_open_stop.is_set():
+            return  # the app is stopping: no airplane step, no upkeep (it would start timers and threads after the shutdown)
         # Airplane engaged BEFORE the gate opens, exactly as at unlock: no request reaches the app before it is offline.
         # The upkeep engages it again unless the operator crossed online in between (src/api/main._run_startup_upkeep).
         if os.getenv("OO_NO_SCHEDULER", "0") != "1":
@@ -244,6 +266,8 @@ def _start_deferred_startup_in_background() -> None:
                 log_failure(logger, "could not engage airplane mode at start", exc, level=logging.WARNING)
         _boot_open_state = "open"
         mark_queryable()
+        if _boot_open_stop.is_set():
+            return
         try:
             _run_startup_upkeep()
             set_startup("ready", "")
@@ -252,7 +276,8 @@ def _start_deferred_startup_in_background() -> None:
             set_startup("ready", "", error=http_detail(exc))
 
     try:
-        threading.Thread(target=_body, name="oo-boot-open", daemon=True).start()
+        _boot_open_thread = threading.Thread(target=_body, name="oo-boot-open", daemon=True)
+        _boot_open_thread.start()
     except Exception as exc:  # noqa: BLE001 - e.g. "can't start new thread": open the store here instead, as before row 1076
         log_failure(logger, "could not start the background open; opening in the lifespan", exc, level=logging.WARNING)
         _boot_open_state = None
@@ -1046,6 +1071,11 @@ async def lifespan(app: FastAPI):
         stop_heal_retry(2.0)
     except Exception as exc:  # noqa: BLE001 - best-effort shutdown
         log_failure(logger, "Error stopping the keyword index retry on shutdown", exc, level=logging.WARNING)
+    # Row 1076 (Opus read of #2695): a stop that comes while the store is still being opened in the background waits for that open
+    # (bounded); one still running after the wait is closed to the database below with the jobs.
+    _boot_open_left = _stop_background_open(15.0)
+    if _boot_open_left is not None:
+        logger.warning("the background open of the database was still running at the shutdown disposal")
     try:
         from src.jobs.background import stop_all_jobs
 
@@ -1072,7 +1102,11 @@ async def lifespan(app: FastAPI):
         from src.database.after_shutdown import close_for_jobs
         from src.jobs.background import running_job_threads
 
-        close_for_jobs(running_job_threads())
+        # Row 1067 (Opus read of #2695): the Settings re-index is not a registry job, and its pool's workers were just ended, so a window
+        # still in flight falls back to computing in its own thread: that thread is closed to the database too.
+        _reindex_threads = [(t, "reindex") for t in threading.enumerate() if t.name == "reindex-job" and t.is_alive()]
+        close_for_jobs([*running_job_threads(), *_reindex_threads,
+                        *([(_boot_open_left, "boot-open")] if _boot_open_left is not None else [])])
     except Exception as exc:  # noqa: BLE001 - best-effort shutdown
         log_failure(logger, "Error closing the database to background jobs on shutdown", exc, level=logging.WARNING)
 
@@ -1553,8 +1587,13 @@ async def _opening_gate(request: Request, call_next):
 
         path = request.url.path
         if path == "/" or path == "/index.html":
-            return RedirectResponse(url="/unlock", status_code=307, headers=_NO_STORE)  # outside the headers middleware (row 1025)
-        if not (path == "/api/system/startup-status" or allowed_while_locked(path, "locked")):
+            # The query (a deep link such as ``?corpus=``) rides along: the progress view enters "/" with it once the store is open.
+            query = request.url.query
+            return RedirectResponse(url="/unlock" + (f"?{query}" if query else ""), status_code=307,
+                                    headers=_NO_STORE)  # outside the headers middleware (row 1025)
+        # The app's own stop answers too (the power button, the TUI's "Stop app"): it needs no open store, and the shutdown waits for
+        # the open (``_stop_background_open``).
+        if not (path in ("/api/system/startup-status", "/api/system/shutdown") or allowed_while_locked(path, "locked")):
             failed = _boot_open_state == "failed"
             return JSONResponse(
                 status_code=503,
@@ -2777,6 +2816,7 @@ def _query_articles(
             )
 
     fts_ids: list | None = None
+    _fts_truncated = False  # row 1055: the ranked list was cut at _MAX_FTS_CANDIDATES (the undated count is then a lower bound)
     # S5: per-phase search timing (best-effort, near-zero); a browse only when asked for
     _timer = _new_search_timer(query, browse=time_browse, limit=limit, offset=offset)
     _dgate = _deletion_pending_gate(session)
@@ -2834,6 +2874,7 @@ def _query_articles(
                 )
                 if fts_ids is not None and len(fts_ids) > _MAX_FTS_CANDIDATES:
                     fts_ids = fts_ids[:_MAX_FTS_CANDIDATES]
+                    _fts_truncated = True
                     if capped is not None:
                         capped["cap"] = _MAX_FTS_CANDIDATES
         except SearchQueryError as exc:
@@ -2894,7 +2935,7 @@ def _query_articles(
                 plain_gate=not adv.include_quarantined,
             )
             # Capped (the list ranks _MAX_FTS_CANDIDATES only): the count is among those, a lower bound. Never capped when counting.
-            undated_out.update(count=len(u_rows), exact=count_all or len(fts_ids) < _MAX_FTS_CANDIDATES)  # type: ignore[union-attr]
+            undated_out.update(count=len(u_rows), exact=count_all or not _fts_truncated)  # type: ignore[union-attr]
         if count_all:
             _record_search_timing(_timer)
             return [], len(id_rows)

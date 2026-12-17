@@ -183,7 +183,8 @@ def carry_failed_feeds(fetched: list[dict], failures: list[str], *, now: datetim
     kept: list[dict] = []
     for name in failed:
         old = [r for r in prev_records if r.get("source") == name]
-        when = prev_feeds.get(name) or (prev.get("saved_at") if old else None)
+        # A date only for records actually kept: "its records are from X" with none kept would say something untrue.
+        when = (prev_feeds.get(name) or prev.get("saved_at")) if old else None
         records.extend(old)
         if when:
             feeds[name] = str(when)

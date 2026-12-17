@@ -554,13 +554,25 @@ def record_retraction_check(
     if row is None:
         session.add(MedicalRetractionCheck(doi=doi, outcome=outcome, checked_at=checked_at, notices_json=payload))
     else:
-        if row.checked_at is not None and (row.outcome, row.notices_json) != (outcome, payload):
+        if row.checked_at is not None and (row.outcome, _notice_set(row.notices_json)) != (outcome, _notice_set(payload)):
             # Row 1050 (audit D3-7): a DIFFERENT answer. The one it replaces is kept with its date, never overwritten silently.
             row.history_json = _with_earlier_answer(row.history_json, row.outcome, row.checked_at, row.notices_json)
         row.outcome, row.checked_at, row.notices_json = outcome, checked_at, payload
         row.last_failed_at, row.error = None, None
     session.flush()
     return False
+
+
+def _notice_set(notices_json: str | None) -> frozenset[str]:
+    """The notices of an answer as a set of canonical texts: the same notices listed in another order (Crossref's order is not
+    fixed) are the same answer, not a change (Opus read of #2695). Unreadable text compares as itself."""
+    try:
+        items = json.loads(notices_json or "[]")
+    except ValueError:
+        return frozenset({notices_json or ""})
+    if not isinstance(items, list):
+        return frozenset({notices_json or ""})
+    return frozenset(json.dumps(i, ensure_ascii=False, sort_keys=True) for i in items)
 
 
 #: Row 1050: the earlier answers kept per DOI, newest. Crossref's record of one paper changes a handful of times at most; the

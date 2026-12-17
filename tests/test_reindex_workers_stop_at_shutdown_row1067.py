@@ -87,4 +87,4 @@ def test_the_lifespan_shutdown_ends_the_workers_after_the_jobs_had_their_deadlin
     jobs = src.index("stop_all_jobs(5.0)")
     pools = src.index("terminate_live_pools()")
     server = src.index("stop_forkserver()")
-    assert jobs < pools < server < src.index("close_for_jobs(running_job_threads())")
+    assert jobs < pools < server < src.index("close_for_jobs([*running_job_threads()")

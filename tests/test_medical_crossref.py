@@ -506,6 +506,16 @@ def test_the_same_answer_again_only_moves_its_date(medical):
     assert row.history_json is None and row.checked_at.day == 3
 
 
+def test_the_same_notices_in_another_order_are_the_same_answer(medical):
+    _keep("90000001")
+    a, b = {"type": "retraction", "doi": "10.1/r"}, {"type": "correction", "doi": "10.1/c"}
+    with store.lane_session(M.LANE) as s:
+        M.record_retraction_check(s, DOI_A, "retracted", [a, b], error_class=None, checked_at=datetime(2026, 1, 1, tzinfo=UTC))
+        M.record_retraction_check(s, DOI_A, "retracted", [b, a], error_class=None, checked_at=datetime(2026, 1, 2, tzinfo=UTC))
+        s.commit()
+    assert _checks()[DOI_A].history_json is None
+
+
 def test_failures_and_a_late_not_found_add_nothing_to_the_earlier_answers(medical):
     _keep("90000001")
     with store.lane_session(M.LANE) as s:

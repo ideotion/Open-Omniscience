@@ -61,3 +61,14 @@ def test_the_next_pass_asks_for_the_feed_in_full_again(db, monkeypatch):
     second = _Fetcher({}, etag='"v1"')
     tally = ingest_source(db, src, fetcher=second)
     assert tally.get("not_modified", 0) == 0  # a 200, not a 304: the entries are walked again
+
+
+def test_an_entry_that_never_stores_holds_the_validators_three_passes_at_most(db, monkeypatch):
+    """The same cap as a no-answer entry (row 526): a store failure that repeats every pass must not freeze the feed's validators."""
+    _staged(monkeypatch, failed=1)
+    src = _source(db)
+    for _ in range(pipeline.HELD_NO_ANSWER_PASSES):
+        ingest_source(db, src, fetcher=_Fetcher({}, etag='"new"'))
+        assert _state(db, src).etag == '"old"'
+    ingest_source(db, src, fetcher=_Fetcher({}, etag='"new"'))
+    assert _state(db, src).etag == '"new"'

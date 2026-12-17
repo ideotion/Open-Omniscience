@@ -455,7 +455,7 @@
           // same progress the unlock shows, and enter the app the moment the store is queryable.
           let st = null;
           try { st = await (await fetch("/api/system/startup-status")).json(); } catch (e) { st = null; }
-          if (st && !st.queryable && (st.state === "running" || st.state === "error")) { waitReadyThenEnter(false); return; }
+          if (st && !st.queryable && (st.state === "running" || st.state === "error")) { waitReadyThenEnter(false, true); return; }
         }
         const view = s.state === "locked" ? "view-unlock" : "view-open";
         // R821: "encrypted" only on this installation's record naming this very file; a header alone only looks encrypted
@@ -485,8 +485,9 @@
     // at "/?wikiwizard=1" and the app opens the dialog once; an ordinary unlock
     // enters at "/" exactly as before, because an operator who has already answered
     // must not be asked again on every launch.
-    async function waitReadyThenEnter(fresh) {
-      const dest = fresh ? "/?wikiwizard=1" : "/";
+    async function waitReadyThenEnter(fresh, keepQuery) {
+      // Row 1076: a deep link sent here while the store opened (for example "/?corpus=...") enters the app with its query.
+      const dest = fresh ? "/?wikiwizard=1" : (keepQuery && location.search ? "/" + location.search : "/");
       ["view-unlock", "view-create", "view-open"].forEach((v) => $(v).classList.add("hidden"));
       $("view-preparing").classList.remove("hidden");
       const phaseEl = $("prep-phase");

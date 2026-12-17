@@ -70,6 +70,8 @@ def test_the_app_answers_while_the_store_opens_and_opens_after(opener):
     assert refused.headers["cache-control"] == "no-store"
     home = client.get("/", follow_redirects=False)
     assert home.status_code == 307 and home.headers["location"] == "/unlock"
+    deep = client.get("/?corpus=abc", follow_redirects=False)
+    assert deep.status_code == 307 and deep.headers["location"] == "/unlock?corpus=abc"
     assert client.get("/unlock").status_code == 200
     release.set()
     assert _wait_for(lambda: client.get("/api/system/startup-status").json()["state"] == "ready")
@@ -110,4 +112,26 @@ def test_serve_no_longer_opens_the_store_before_the_server_listens():
 
 def test_the_unlock_page_shows_the_opening_progress():
     js = (ROOT / "src/static/unlock.js").read_text("utf-8")
-    assert 'st.state === "running" || st.state === "error"' in js and "waitReadyThenEnter(false)" in js
+    assert 'st.state === "running" || st.state === "error"' in js and "waitReadyThenEnter(false, true)" in js
+
+
+def test_a_shutdown_during_the_open_stops_it_before_the_upkeep(opener):
+    release, seen = opener
+    main._start_deferred_startup_in_background()
+    t = main._boot_open_thread
+    assert t is not None and t.is_alive()
+    stopper = threading.Thread(target=lambda: seen.__setitem__("left", main._stop_background_open(10.0)))
+    stopper.start()
+    release.set()
+    stopper.join(15)
+    assert seen["left"] is None and not t.is_alive()
+    assert seen["upkeep"] == 0  # no timers or threads started after the shutdown asked it to stop
+
+
+def test_a_still_running_open_is_handed_to_the_shutdown(opener):
+    release, _seen = opener
+    main._start_deferred_startup_in_background()
+    left = main._stop_background_open(0.05)
+    assert left is main._boot_open_thread and left.is_alive()
+    release.set()
+    left.join(10)
