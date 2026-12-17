@@ -1254,6 +1254,27 @@ def pytest_runtest_teardown(item, nextitem):
                 )
 
 
+# Row 1102: ``OO_TEST_REPEAT=N`` (a dispatch's macos_repeat, for the named macOS files) runs every collected test N times, each a
+# test of its own (``[...-r0]`` to ``[...-rN-1]``), so a rare failure can be looked for in one job. Unset or 1 (every ordinary run):
+# nothing is added and no test id changes.
+def _test_repeat() -> int:
+    raw = os.environ.get("OO_TEST_REPEAT", "")
+    try:
+        n = int(raw) if raw else 1
+    except ValueError:
+        raise pytest.UsageError(f"OO_TEST_REPEAT must be a whole number, got {raw!r}") from None
+    if not 1 <= n <= 500:
+        raise pytest.UsageError(f"OO_TEST_REPEAT must be between 1 and 500, got {n}")
+    return n
+
+
+def pytest_generate_tests(metafunc):
+    n = _test_repeat()
+    if n > 1:
+        metafunc.fixturenames.append("_oo_repeat")
+        metafunc.parametrize("_oo_repeat", range(n), ids=[f"r{i}" for i in range(n)])
+
+
 # `--dist loadfile` runs here with a FIXED placement of test files on workers instead of xdist's own first-free-worker one (CI's `test`,
 # `core-only` and docs-only jobs run `-n auto --dist loadfile`). xdist's order moves with the runner's timing, and this suite has tests that
 # read what an earlier test in the same process left behind: two full runs at one commit (2026-11-08) went red on two different sets of
