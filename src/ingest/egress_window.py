@@ -193,10 +193,33 @@ _LAPSED: _Lapsed | None = None
 
 
 def _expire_locked(win: _Window, now: float) -> None:
-    """Drop a window that reached its deadline, keeping what R1050 needs to show an install that runs on past it."""
-    global _WINDOW, _LAPSED
+    """Drop a window that reached its deadline, keeping what R1050 needs to show an install that runs on past it (only while
+    airplane mode is on: online, nothing is held back and there is nothing to show). A record it replaces is ended first by
+    the caller (:func:`_take_replaced`)."""
+    global _WINDOW, _LAPSED, _REPLACED
     _WINDOW = None
-    _LAPSED = _Lapsed(win, now)
+    if _LAPSED is not None and _LAPSED.seen_busy:
+        _REPLACED.append(_LAPSED)
+    _LAPSED = _Lapsed(win, now) if _airplane_on() else None
+
+
+_REPLACED: list = []  # lapsed records replaced before their end was logged (logged outside the lock)
+
+
+def _airplane_on() -> bool:
+    try:
+        from src.ingest import kill_switch_active
+
+        return bool(kill_switch_active())
+    except Exception:  # noqa: BLE001 - unknown: treat as on, so a running install is shown rather than hidden
+        return True
+
+
+def _take_replaced() -> None:
+    with _LOCK:
+        gone, _REPLACED[:] = list(_REPLACED), []
+    for old in gone:
+        _log_past_deadline(old, "ended", how="replaced")
 
 
 def _now() -> float:
@@ -304,7 +327,7 @@ def open_window(purpose: str, *, ttl_s: float | None = None) -> dict:
     the operator what it does and does not protect. Opening does not start, queue
     or schedule anything: it only stops the AI-install gates from refusing.
     """
-    global _WINDOW
+    global _WINDOW, _LAPSED
     if purpose not in _PURPOSES:
         raise EgressWindowError(f"unknown egress-window purpose: {purpose!r}")
     cap = _max_ttl()
@@ -318,9 +341,14 @@ def open_window(purpose: str, *, ttl_s: float | None = None) -> dict:
         # One window at a time. Re-opening the same purpose refreshes its deadline
         # (the operator re-consented); a DIFFERENT purpose replaces it rather than
         # accumulating, so there is never a set of purposes to reason about.
+        if _LAPSED is not None and _LAPSED.seen_busy:
+            _REPLACED.append(_LAPSED)  # R1050 (5): a new consent ends the past-deadline record; its end is logged below
+        _LAPSED = None
         _WINDOW = _Window(purpose=purpose, opened_at=now, deadline=now + ttl)
         _ensure_reaper_locked()
-        return _status_locked(_WINDOW, now)
+        out = _status_locked(_WINDOW, now)
+    _take_replaced()
+    return out
 
 
 def close_window(*, purpose: str | None = None) -> bool:
@@ -343,7 +371,7 @@ def close_window(*, purpose: str | None = None) -> bool:
         if ends_lapsed:
             _LAPSED = None
     if ends_lapsed and lapsed is not None and lapsed.seen_busy:
-        _log_past_deadline(lapsed, "ended", how="stopped")
+        _log_past_deadline(lapsed, "ended", how="closed")
     return closes_win
 
 
@@ -396,13 +424,14 @@ def status(*, with_collector: bool = False) -> dict:
             win = None
         out = _status_locked(win, now)
         lapsed = _LAPSED if win is None else None
-        if lapsed is not None and lapsed.seen_busy:
+        if lapsed is not None and lapsed.seen_busy and _airplane_on():
             # R1050 (3): the install that started before the deadline is still downloading: never shown as closed
             out |= {
                 "past_deadline": True,
                 "purpose": lapsed.purpose,
                 "seconds_past_deadline": max(0, int(time.time() - lapsed.deadline_wall)),
             }
+    _take_replaced()
     if with_collector:
         out["collector_running"] = collector_running()
     return out
@@ -484,10 +513,12 @@ def _default_is_busy() -> bool:
         pass
     try:
         # Row 1026: a pull through the direct route (not the queue) is install work too; closing the window under it now
-        # stops it, so it must keep the window open.
-        from src.llm.install_transport import pulls_streaming
+        # stops it, so it must keep the window open. R1050 (security reads): and a live install child (the Ollama installer
+        # script counts only through a hold, which goes with the window at its deadline), so a download running on past
+        # the deadline is always seen.
+        from src.llm.install_transport import installs_running
 
-        if pulls_streaming():
+        if installs_running():
             return True
     except Exception:  # noqa: BLE001 - same as above
         pass
@@ -516,6 +547,7 @@ def reap_idle(is_busy=None) -> bool:
             _expire_locked(win, now)
             win = None
         lapsed = _LAPSED
+    _take_replaced()
     if win is None:
         if lapsed is not None:
             _reap_lapsed(lapsed, (is_busy or _default_is_busy)())
@@ -537,18 +569,22 @@ def reap_idle(is_busy=None) -> bool:
 def _reap_lapsed(lapsed: _Lapsed, busy: bool) -> None:
     """R1050 (5): log an install running past its window's deadline when first seen, and its end once nothing runs."""
     global _LAPSED
-    event = None
+    event, how = None, "finished"
+    online = not _airplane_on()
     with _LOCK:
         if _LAPSED is not lapsed:
             return
-        if busy and not lapsed.seen_busy:
+        if online:
+            _LAPSED = None  # back online: nothing is held back any more
+            event, how = ("ended", "online") if lapsed.seen_busy else (None, how)
+        elif busy and not lapsed.seen_busy:
             lapsed.seen_busy, lapsed.since_wall = True, time.time()
             event = "running"
         elif not busy:
             _LAPSED = None
             event = "ended" if lapsed.seen_busy else None
     if event is not None:
-        _log_past_deadline(lapsed, event)
+        _log_past_deadline(lapsed, event, how=how)
 
 
 def _log_past_deadline(lapsed: _Lapsed, phase: str, how: str = "finished") -> None:
@@ -621,4 +657,5 @@ def _reset_for_tests() -> None:
     with _LOCK:
         _WINDOW = None
         _LAPSED = None
+        _REPLACED.clear()
     _THREAD_STATE.socket_exempt = 0

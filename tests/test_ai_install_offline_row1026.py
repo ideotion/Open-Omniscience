@@ -493,7 +493,7 @@ def test_past_the_deadline_the_running_install_is_shown_logged_and_stoppable(mon
     egress_window.close_window()  # the bar's Stop
     assert w.stop_reason() == "offline"
     assert "past_deadline" not in egress_window.status()
-    assert events[-1][1]["phase"] == "ended" and events[-1][1]["how"] == "stopped" and events[-1][1]["ended_at"]
+    assert events[-1][1]["phase"] == "ended" and events[-1][1]["how"] == "closed" and events[-1][1]["ended_at"]
     assert it.past_deadline_or("plain") == "plain"
 
 
@@ -524,3 +524,82 @@ def test_a_window_that_expires_with_nothing_running_leaves_no_past_deadline_stat
     clock[0] += 120
     assert egress_window.reap_idle(is_busy=lambda: False) is True
     assert not egress_window.past_deadline() and "past_deadline" not in egress_window.status()
+
+
+def test_a_live_installer_child_alone_keeps_the_past_deadline_state(monkeypatch):
+    """Security reads: the Ollama installer script counts as busy only through a hold, which goes with the window at its
+    deadline; a live registered child is install work by itself, so the download is still shown and logged."""
+    import subprocess
+
+    from src.ingest import activate_kill_switch, egress_window
+    from src.monitoring import session_history
+
+    events: list[tuple[str, dict]] = []
+    monkeypatch.setattr(session_history, "record_event", lambda ev, **f: events.append((ev, f)))
+    monkeypatch.setattr("src.jobs.background.all_job_statuses", lambda: [])
+    monkeypatch.setattr("src.jobs.background.get_job", lambda kind: None)
+    monkeypatch.setattr("src.llm.pull_queue.get_pull_manager",
+                        lambda: type("M", (), {"status": lambda self: {}, "stop_all": lambda self, n: False})())
+    activate_kill_switch()
+    egress_window.open_window(egress_window.PURPOSE_AI_INSTALL, ttl_s=60)
+    proc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    try:
+        it.register_child(proc, kind="ollama-installer")
+        clock = [egress_window._now()]
+        monkeypatch.setattr(egress_window, "_now", lambda: clock[0])
+        clock[0] += 120
+        egress_window.reap_idle()
+        assert egress_window.status().get("past_deadline") is True
+        assert [f["phase"] for _e, f in events] == ["running"]
+    finally:
+        it.unregister_child(proc)
+        proc.kill()
+        proc.wait()
+    egress_window.reap_idle()
+    assert "past_deadline" not in egress_window.status()
+    assert [f["phase"] for _e, f in events] == ["running", "ended"]
+
+
+def test_online_a_window_reaching_its_deadline_shows_nothing_held_back(monkeypatch):
+    from src.ingest import egress_window
+
+    egress_window.open_window(egress_window.PURPOSE_AI_INSTALL, ttl_s=60)
+    clock = [egress_window._now()]
+    monkeypatch.setattr(egress_window, "_now", lambda: clock[0])
+    clock[0] += 120
+    egress_window.reap_idle(is_busy=lambda: True)
+    assert "past_deadline" not in egress_window.status() and not egress_window.past_deadline()
+
+
+def test_a_new_window_ends_the_past_deadline_record(monkeypatch):
+    from src.ingest import activate_kill_switch, egress_window
+    from src.monitoring import session_history
+
+    events: list[tuple[str, dict]] = []
+    monkeypatch.setattr(session_history, "record_event", lambda ev, **f: events.append((ev, f)))
+    activate_kill_switch()
+    egress_window.open_window(egress_window.PURPOSE_AI_INSTALL, ttl_s=60)
+    clock = [egress_window._now()]
+    monkeypatch.setattr(egress_window, "_now", lambda: clock[0])
+    clock[0] += 120
+    egress_window.reap_idle(is_busy=lambda: True)
+    egress_window.open_window(egress_window.PURPOSE_AI_INSTALL, ttl_s=60)
+    assert [(f["phase"], f.get("how")) for _e, f in events] == [("running", None), ("ended", "replaced")]
+
+
+def test_past_the_deadline_a_new_vllm_step_is_refused_before_it_spawns(monkeypatch):
+    """Security read B: the job's watch lets the step already running finish; the NEXT step (uv after pip) never starts."""
+    import src.llm.vllm_lifecycle as vl
+    from src.ingest import activate_kill_switch, egress_window
+
+    activate_kill_switch()
+    egress_window.open_window(egress_window.PURPOSE_AI_INSTALL, ttl_s=60)
+    clock = [egress_window._now()]
+    monkeypatch.setattr(egress_window, "_now", lambda: clock[0])
+    clock[0] += 120
+    egress_window.reap_idle(is_busy=lambda: True)
+    spawned: list = []
+    monkeypatch.setattr(vl.subprocess, "Popen", lambda *a, **k: spawned.append(a) or (_ for _ in ()).throw(AssertionError))
+    with pytest.raises(vl.VllmLifecycleError) as err:
+        next(vl._default_runner([sys.executable, "-c", "pass"], should_stop=lambda: False))
+    assert str(err.value) == it.PAST_DEADLINE_REFUSAL and spawned == []

@@ -4486,6 +4486,17 @@ def _default_runner(
         # (the uv step falls back to pip on a stop, and pip must not then be started over a connection the operator turned away from).
         yield _HEARTBEAT
         return
+    # R1050 (4): an install allowed past its window's deadline finishes only the step already running; a NEW step (a new child,
+    # a new download) needs the network again and stops the job, saying why
+    from src.ingest.egress_window import PURPOSE_AI_INSTALL, egress_permitted
+
+    if not egress_permitted(PURPOSE_AI_INSTALL):
+        from src.llm.install_transport import past_deadline_or
+
+        raise VllmLifecycleError(past_deadline_or(
+            "Network is OFF (airplane mode): refusing the next vLLM install step. "
+            "Turn airplane mode off, or allow the AI install to go online on its own."
+        ))
     # Row 1026 (R1023): the child leads its own process group (POSIX) or process tree (Windows), so a stop ends what it started
     # as well (uv and pip can run helpers that download), and it is registered so going offline reaches it directly.
     group_kw: dict = (

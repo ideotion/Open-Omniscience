@@ -333,10 +333,12 @@ def _signal(proc, sig, group: bool) -> None:
         try:
             # The system's own copy by full path: a bare name is looked up in the app's and the current folder first.
             taskkill = os.path.join(os.environ.get("SYSTEMROOT", r"C:\Windows"), "System32", "taskkill.exe")
-            subprocess.run(  # noqa: S603 - fixed argv, the system's own tool
+            done = subprocess.run(  # noqa: S603 - fixed argv, the system's own tool
                 [taskkill, "/PID", str(proc.pid), "/T", "/F"], capture_output=True, timeout=10, check=False, env=child_env()
             )
-            return
+            if done.returncode == 0 or proc.poll() is not None:
+                return
+            # security read A: taskkill refused (access denied, ...): end the child itself below rather than leave it running
         except (OSError, subprocess.SubprocessError):
             pass  # the child itself below
     if group and hasattr(os, "killpg"):
