@@ -732,15 +732,15 @@ class _Scratch:
 
         self.con = sqlite3.connect(":memory:")
         self.con.execute("PRAGMA temp_store = MEMORY")  # a sort or index build of article text never spills to a temp file
-        self.con.execute(f"CREATE VIRTUAL TABLE t USING fts5(title, content, {tokenize})")  # nosec B608 # the file's own option
-        self.con.execute("CREATE VIRTUAL TABLE temp.ti USING fts5vocab(main, t, instance)")
-        self.con.execute(f"CREATE VIRTUAL TABLE q USING fts5(x, {tokenize})")  # nosec B608 # the same option
-        self.con.execute("CREATE VIRTUAL TABLE temp.qi USING fts5vocab(main, q, instance)")
+        self.con.execute(f"CREATE VIRTUAL TABLE scratch_rows USING fts5(title, content, {tokenize})")  # nosec B608 # the file's own option
+        self.con.execute("CREATE VIRTUAL TABLE scratch_rows_i USING fts5vocab(scratch_rows, instance)")
+        self.con.execute(f"CREATE VIRTUAL TABLE scratch_phrase USING fts5(x, {tokenize})")  # nosec B608 # the same option
+        self.con.execute("CREATE VIRTUAL TABLE scratch_phrase_i USING fts5vocab(scratch_phrase, instance)")
 
     def tokens(self, text: str) -> list[str]:
-        self.con.execute("DELETE FROM q")
-        self.con.execute("INSERT INTO q(rowid, x) VALUES (1, ?)", (text,))
-        return [str(r[0]) for r in self.con.execute("SELECT term FROM qi ORDER BY offset")]
+        self.con.execute("DELETE FROM scratch_phrase")
+        self.con.execute("INSERT INTO scratch_phrase(rowid, x) VALUES (1, ?)", (text,))
+        return [str(r[0]) for r in self.con.execute("SELECT term FROM scratch_phrase_i ORDER BY offset")]
 
     def close(self) -> None:
         self.con.close()
@@ -754,9 +754,9 @@ def _instances(sc: _Scratch, col: str | None, first: bool, toks: list[str], pref
     pos: dict[tuple[int, str, int], set[int]] = {}
     for i, tok in enumerate(toks):
         if i == last and prefix:
-            rows = sc.con.execute("SELECT doc, col, offset FROM ti WHERE term >= ? AND term < ?", (tok, tok + "\U0010ffff"))
+            rows = sc.con.execute("SELECT doc, col, offset FROM scratch_rows_i WHERE term >= ? AND term < ?", (tok, tok + "\U0010ffff"))
         else:
-            rows = sc.con.execute("SELECT doc, col, offset FROM ti WHERE term = ?", (tok,))
+            rows = sc.con.execute("SELECT doc, col, offset FROM scratch_rows_i WHERE term = ?", (tok,))
         for doc, c, off in rows:
             pos.setdefault((int(doc), str(c), i), set()).add(int(off))
     out: dict[int, list[int]] = {}
@@ -913,7 +913,7 @@ def _read_candidates(
                 f"SELECT a.id, {_indexed('a', 'title')}, {_indexed('a', 'content')} FROM articles a"  # nosec B608 # module SQL
                 " WHERE a.id IN (SELECT value FROM json_each(:ids))", {"ids": part},
             ).fetchall()
-            sc.con.executemany("INSERT INTO t(rowid, title, content) VALUES (?, ?, ?)", [tuple(r) for r in got])
+            sc.con.executemany("INSERT INTO scratch_rows(rowid, title, content) VALUES (?, ?, ?)", [tuple(r) for r in got])
         for p in phrases:
             col, first, text, prefix = _phrase_parts(p.match)
             found = _instances(sc, col, first, sc.tokens(text), prefix)
