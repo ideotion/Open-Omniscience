@@ -3242,7 +3242,7 @@
     }
 
     // Audit finding 2026-07-17 (L5): a shared, clear-before-set poll timer -- mirrors
-    // the established _llmPullStartPoll/_volStartPoll pattern. Without
+    // the established _llmPullStartPoll pattern. Without
     // this, starting several dump downloads in quick succession (the multi-edition
     // picker loop just below calls startDump once per edition, sequentially awaited
     // but each spawning its OWN fire-and-forget poller) stacked one independent 3s
@@ -3373,7 +3373,7 @@
     }
 
     // Audit finding 2026-07-17 (L5): a shared, clear-before-set poll timer -- mirrors
-    // the established _llmPullStartPoll/_volStartPoll pattern. Without
+    // the established _llmPullStartPoll pattern. Without
     // this, clicking Download on several regions in quick succession (a real user
     // action the merged region-list UI invites -- each click calls startOsmDownload,
     // which calls _osmPoll) stacked one independent 3s poller per click -- a

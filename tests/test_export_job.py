@@ -504,8 +504,10 @@ def test_the_old_phase_routes_stay_for_the_advanced_panel():
                  ("POST", "/api/backup/export/pause"), ("POST", "/api/backup/export/resume"),
                  ("POST", "/api/backup/export/cancel")):
         assert (m, p) in paths, p
-    js = app_js()
-    assert '"/api/backup/v2/volumes/start"' in function_body(js, "volBackupStart"), "the advanced panel lost its start"
+    # Row 1056: the advanced panel that called /v2/volumes/start read elements no page had and is gone; the
+    # route stays for API callers and is listed as internal in configs/routes_without_ui.tsv.
+    tsv = (Path(__file__).resolve().parents[1] / "configs" / "routes_without_ui.tsv").read_text(encoding="utf-8")
+    assert "POST\t/api/backup/v2/volumes/start\tinternal" in tsv
 
 
 # =========================================================================== #

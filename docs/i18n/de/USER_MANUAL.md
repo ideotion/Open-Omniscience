@@ -95,7 +95,7 @@ pytest -q                            # full suite should be green
 open-omniscience                     # serves http://127.0.0.1:8000
 ```
 
-Beim ersten Start **legt die App automatisch einen weltweiten Katalog an (~3.400 eindeutige Domains
+Beim ersten Start **legt die App automatisch einen weltweiten Katalog an (rund 6.600 Quellen über rund 6.400 Domains
 aus Nachrichten, Märkten, dem Satz zum politischen Spektrum und amtlichen Rechts-/IP-Portalen)**, damit Sie
 sofort etwas zum Erfassen haben, initialisiert die SQLite-Datenbank und den FTS-Index
 und startet (falls aktiviert) den Hintergrund-Zeitplaner.
@@ -2165,9 +2165,7 @@ Die App ist ein FastAPI-Server auf `127.0.0.1:8000`; die Weboberfläche ist eine
 abhängigkeitsfreie `index.html`, ausgeliefert unter `/`. Das maschinenlesbare Schema liegt unter **`/openapi.json`**. Die interaktiven Seiten Swagger (`/docs`) und ReDoc
 (`/redoc`) sind **standardmäßig aus**: Sie lassen den Browser Skripte, Stylesheets und eine Schrift von Drittanbieter-
 Hosts laden, daher startet ein Entwickler, der sie haben möchte, die App mit `OO_API_DOCS=1`. Prometheus-Metriken unter `/metrics`. Es gibt bewusst **keine Authentifizierung**
-(nur Loopback, ein einzelner Benutzer). Alle Endpunkte sind **ratenbegrenzt** (ungefähr: Lesen
-100/h, Schreiben/Exporte 50/h, Löschen 20/h, Massenimporte 10/h; `429` mit
-`Retry-After` bei Überschreitung).
+(nur Loopback, ein einzelner Benutzer). Rund siebzig der Routen sind **ratenbegrenzt**, je nachdem, wie aufwendig jede ist (zum Beispiel 100/h für ein schweres Lesen, 50/h für ein Schreiben oder einen Export, 20/h für ein Löschen, 10/h für einen Massenimport); die übrigen haben keine Grenze. Ein Aufruf aus der eigenen Oberfläche dieses Rechners (Loopback) erhält das Zehnfache jeder Grenze. Jenseits einer Grenze lautet die Antwort `429` mit `Retry-After`.
 
 Eine verdichtete Übersicht (siehe `/openapi.json` oder `/docs` mit `OO_API_DOCS=1` für das maßgebliche, stets aktuelle Schema und
 `docs/ARCHITECTURE.md` für die Beschreibung in Textform):
@@ -2188,13 +2186,7 @@ Katalog unter `/api/catalog/sources`, `/export.csv`, `/template.csv`, `POST /imp
 `PUT /api/scheduler/config`; `POST /api/scheduler/start|stop|run-now`.
 
 **Datenbank & Sicherung** — `GET /api/database/stats|coverage|countries`;
-`GET /api/database/backup` (roher `.db`-Schnappschuss; unter einem Namen, den Sie in `OO_ALLOWED_HOSTS` aufgeführt haben, muss eine Anfrage, die keine Herkunftsseite nennt, den Header `X-OO-Download: 1` hinzufügen, wie es `curl -H "X-OO-Download: 1" …` tut; wird die Adresse in einem Browser eingetippt oder ein Lesezeichen geöffnet, sendet ein solcher Name über reines HTTP nichts von dem, was ein Browser bei Loopback oder HTTPS hinzufügen würde, daher wird es dort abgelehnt). Sicherungen werden von den Streaming-
-Engines **erstellt**: verschlüsselte Volumes+Parität unter `POST /api/backup/v2/volumes/start` (+ `/restore`,
-`/cancel`, `GET /volumes/status`) und die Ordnerkopie für große Datenmengen unter
-`POST /api/backup/folder/start` (+ `/plan`, `/restore`, `/{action}`, `GET /folder/status`).
-Die Wiederherstellung eines älteren Einzeldatei-Archivs ist die **additive Zusammenführung**:
-`POST /api/backup/v2/restore/preview`, `POST /api/backup/v2/restore/commit`,
-`GET /api/backup/v2/batches`. *(Die destruktiven `POST /api/database/restore` und
+`GET /api/database/backup` (roher `.db`-Schnappschuss; unter einem Namen, den Sie in `OO_ALLOWED_HOSTS` aufgeführt haben, muss eine Anfrage, die keine Herkunftsseite nennt, den Header `X-OO-Download: 1` hinzufügen, wie es `curl -H "X-OO-Download: 1" …` tut; wird die Adresse in einem Browser eingetippt oder ein Lesezeichen geöffnet, sendet ein solcher Name über reines HTTP nichts von dem, was ein Browser bei Loopback oder HTTPS hinzufügen würde, daher wird es dort abgelehnt). Sicherungen werden von dem einen Auftrag des Export-Dialogs **erstellt**, unter `POST /api/backup/export/start` (+ `/pause`, `/resume`, `/cancel`, `GET /export/status`), der die verschlüsselten Volumes+Parität und die Ordnerkopie für große Datenmengen schreibt. Jede Wiederherstellung, ob eines Volume-Satzes oder eines älteren Einzeldatei-Archivs, läuft über die **Importwarteschlange** und ist die **additive Zusammenführung**: `POST /api/backup/import-queue/start` (+ `/stop`, `/clear`, `GET /import-queue/status`); `GET /api/backup/v2/batches` listet, was frühere Importe hinzugefügt haben. (`POST /api/backup/v2/volumes/start` und `/folder/start` antworten weiterhin einem Skript, das sie aufruft; `/restore` und `/cancel` der Volumes haben keine Schaltfläche.) *(Die destruktiven `POST /api/database/restore` und
 `/api/safety/restore/encrypted` wurden entfernt.)*
 
 **System & Netzwerk** — `GET /api/system/vitals|network|interfaces`;

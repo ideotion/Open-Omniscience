@@ -95,7 +95,7 @@ open-omniscience                     # serves http://127.0.0.1:8000
 ```
 
 初回起動時、アプリは**世界規模のカタログ（ニュース、市場、政治的立場の幅をカバーするセット、
-公式の法令／知的財産ポータルにわたる約 3,400 の一意なドメイン）を自動的に登録**するので、
+公式の法令／知的財産ポータルにわたる約 6,400 のドメインにわたる約 6,600 の情報源）を自動的に登録**するので、
 すぐに取り込みを始められます。また、SQLite データベースと FTS
 インデックスを初期化し、（有効になっていれば）バックグラウンドのスケジューラーを開始します。
 
@@ -2133,9 +2133,7 @@ Hugging Face 自身の `~/.cache/huggingface/hub/` に残っています。設�
 単一の `index.html` です。機械可読なスキーマは **`/openapi.json`** にあります。対話型の Swagger（`/docs`）と ReDoc
 （`/redoc`）のページは**既定でオフ**です。これらはブラウザーに第三者のホストからスクリプト、スタイル、フォントを
 取得させるため、使いたい開発者は `OO_API_DOCS=1` を付けてアプリを起動します。Prometheus のメトリクスは `/metrics` にあります。設計上、**認証はありません**
-（ループバックのみ、単一ユーザー）。すべてのエンドポイントには**レート制限**があります（おおよそ：読み取り
-100 回／時、書き込み／エクスポート 50 回／時、削除 20 回／時、一括インポート 10 回／時。超えると
-`Retry-After` 付きの `429`）。
+（ループバックのみ、単一ユーザー）。およそ 70 のルートに**レート制限**があり、それぞれの重さに応じて決められています（たとえば重い読み取りは 100 回／時、書き込みやエクスポートは 50 回／時、削除は 20 回／時、一括インポートは 10 回／時）。残りのルートには制限がありません。このマシン自身の UI（ループバック）からの呼び出しには各制限の 10 倍が適用されます。制限を超えると `Retry-After` 付きの `429` が返ります。
 
 要約した一覧です（正式で常に最新のスキーマは `/openapi.json`、または `OO_API_DOCS=1` を付けた `/docs` を、
 文章による説明は `docs/ARCHITECTURE.md` を参照してください）。
@@ -2156,13 +2154,7 @@ Hugging Face 自身の `~/.cache/huggingface/hub/` に残っています。設�
 `PUT /api/scheduler/config`；`POST /api/scheduler/start|stop|run-now`。
 
 **データベースとバックアップ** — `GET /api/database/stats|coverage|countries`；
-`GET /api/database/backup`（生の `.db` スナップショット。`OO_ALLOWED_HOSTS` に挙げた名前の下では、送信元のページを示さないリクエストは、`curl -H "X-OO-Download: 1" …` のように、ヘッダー `X-OO-Download: 1` を付けなければなりません。そのような平文 HTTP の名前では、ブラウザーでアドレスを入力したりブックマークを開いたりしても、ループバックや HTTPS ならブラウザーが付け加えるものが何も送られないため、そこでは拒否されます）。バックアップはストリーミング
-エンジンによって**作成**されます。暗号化されたボリューム + パリティは `POST /api/backup/v2/volumes/start`（+ `/restore`、
-`/cancel`、`GET /volumes/status`）、大容量データのフォルダーコピーは
-`POST /api/backup/folder/start`（+ `/plan`、`/restore`、`/{action}`、`GET /folder/status`）です。
-古い単一ファイルのアーカイブの復元は**追加型の統合**です：
-`POST /api/backup/v2/restore/preview`、`POST /api/backup/v2/restore/commit`、
-`GET /api/backup/v2/batches`。*（破壊的な `POST /api/database/restore` と
+`GET /api/database/backup`（生の `.db` スナップショット。`OO_ALLOWED_HOSTS` に挙げた名前の下では、送信元のページを示さないリクエストは、`curl -H "X-OO-Download: 1" …` のように、ヘッダー `X-OO-Download: 1` を付けなければなりません。そのような平文 HTTP の名前では、ブラウザーでアドレスを入力したりブックマークを開いたりしても、ループバックや HTTPS ならブラウザーが付け加えるものが何も送られないため、そこでは拒否されます）。バックアップはエクスポートダイアログの一つのジョブによって**作成**されます。`POST /api/backup/export/start`（+ `/pause`, `/resume`, `/cancel`, `GET /export/status`）で、暗号化されたボリューム + パリティと大容量データのフォルダーコピーを書き出します。復元はすべて、ボリュームセットでも古い単一ファイルのアーカイブでも、**インポートキュー**を通り、**追加型の統合**になります：`POST /api/backup/import-queue/start`（+ `/stop`, `/clear`, `GET /import-queue/status`）。`GET /api/backup/v2/batches` は以前のインポートが追加したものを一覧にします。（`POST /api/backup/v2/volumes/start` と `/folder/start` は、呼び出すスクリプトには今も応答します。ボリュームの `/restore` と `/cancel` にはボタンがありません。）*（破壊的な `POST /api/database/restore` と
 `/api/safety/restore/encrypted` は削除されました。）*
 
 **システムとネットワーク** — `GET /api/system/vitals|network|interfaces`；

@@ -280,7 +280,9 @@ def test_quickstart_documents_windows_and_its_limits():
     assert "## C. On Windows 11 (PowerShell)" in text
     # The honest-status paragraph is the point of the section, not decoration.
     section = text.split("## C. On Windows 11 (PowerShell)", 1)[1].split("\n## ", 1)[0]
-    assert "pytest lane" in section, "the section must state that the test suite does not pass"
+    # Row 1060 (audit 0.7 D4-9): it states what CI runs on Windows, per pull request and nightly, not more.
+    assert "driver check" in section and "nightly" in section, "the section must state what CI really runs on Windows"
+    assert "Every CI run proves" not in section, "a pull request runs only the driver check on Windows"
     assert "no recovery" in section, "the passphrase warning must reach Windows readers"
     assert "install.ps1" in section
 

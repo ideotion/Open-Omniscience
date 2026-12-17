@@ -7295,7 +7295,6 @@
   "Writing the archive… a long period can take several minutes.": "正在写入归档… 较长的时段可能需要几分钟。",
   "Written and re-read — all {total} volumes matched their checksums, but this system could not read past its own cache, so a drive that stored different bytes may not show here. Parity and the checksums a restore reads still check it.": "已写入并重新读取 — 全部 {total} 个卷与校验和一致，但此系统无法绕过自身缓存读取，因此存储了不同字节的磁盘在这里可能看不出来。奇偶校验和恢复时读取的校验和仍会检查它。",
   "Written to your corpus": "已写入您的语料库",
-  "Written to {folder}.": "已写入 {folder}。",
   "Written:": "已写入：",
   "Wrong passphrase for this backup: its first volume matches the list of volumes signed by this installation but does not open with the passphrase given. Nothing was read past that volume and nothing was changed on this computer.": "此备份的密码短语错误：它的第一个卷与本安装实例签名的卷列表一致，但无法用所给的密码短语打开。没有读取该卷之后的任何内容，本机上也没有任何更改。",
   "Wrong passphrase for {names}: each backup's first volume matches its list of volumes signed by this installation but does not open with the passphrase given. Nothing was started and nothing was changed on this computer; correct it and import again.": "{names} 的密码短语错误：每个备份的第一个卷都与本安装实例签名的卷列表一致，但无法用所给的密码短语打开。没有启动任何操作，本机上也没有任何更改；请更正后重新导入。",

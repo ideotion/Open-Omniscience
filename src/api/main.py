@@ -2497,6 +2497,16 @@ def _query_segmented(
     else:
         keep = {r[0] for r in id_rows}
         ordered_ids = [i for i in hits.ids if i in keep]
+        if sort_by in (None, "relevance"):
+            # Row 1089 (R1047): the order one file holding the whole library would give, scored again with the library's
+            # statistics; each file's own order, and the R1045 sentence, where that cannot be made (a NEAR query, a file
+            # not read).
+            from src.database import global_rank
+
+            page_end = (offset + limit) if limit is not None else len(ordered_ids)
+            ordered_ids, exact = global_rank.reorder(session, segs, hits, ordered_ids, page_end=page_end, watch=page_watch)
+            if coverage is not None:
+                coverage["relevance_exact"] = bool(exact and not missed)
     # A segment that fails while its page rows load is not searched: its ids leave the ordered list (so the total and the
     # rows shown describe one set) and the page is made again from what is left. At most once per segment.
     while True:
@@ -2510,6 +2520,8 @@ def _query_segmented(
         if not load_missed:
             break
         missed = sorted(set(missed) | set(load_missed), reverse=True)
+        if coverage is not None:
+            coverage["relevance_exact"] = False  # rows left the list: not the one file's order any more
         gone = set(load_missed)
         ordered_ids = [i for i in ordered_ids if hits.where.get(i) not in gone]
     shared_rows = {a.id: a for a in _load_articles_in_order(session, [i for i in page_ids if i not in hits.where])}
@@ -2728,8 +2740,9 @@ def _query_articles(
         if not fts_ids:
             _record_search_timing(_timer)
             return [], 0
-        if _hits is not None and _hits.where:
-            # The segments get the gate as the same literal list (they have no ``derived_meta``).
+        if _hits is not None and (_hits.where or (sort_by in (None, "relevance") and not count_all and _hits.match)):
+            # The segments get the gate as the same literal list (they have no ``derived_meta``). A relevance list whose
+            # matches all sit in the main file comes here too: the library's statistics still order it (row 1089).
             seg_rows, seg_total = _query_segmented(
                 session, _segs, _hits, id_q_filters=(_q_gate, [*filters, *_dgate]), sort_by=None if count_all else sort_by,
                 descending=descending, keyword_id=keyword_id, limit=limit, offset=offset, timer=_timer, coverage=coverage,
@@ -3013,8 +3026,9 @@ def _coverage_complete(coverage: dict) -> bool:
 
 
 def _across_parts(coverage: dict | None) -> bool:
-    """R1044 (row 1083): the ranked matches were merged from the shared file and at least one segment file."""
-    return bool(coverage) and int((coverage or {}).get("searched") or 0) >= 1
+    """R1044 (row 1083): the ranked matches were merged from the shared file and at least one segment file, and (row 1089,
+    R1047) not ordered with the whole library's statistics, which give the one-file order exactly."""
+    return bool(coverage) and int((coverage or {}).get("searched") or 0) >= 1 and not (coverage or {}).get("relevance_exact")
 
 
 def _segments_unread(coverage: dict) -> int:

@@ -7295,7 +7295,6 @@
   "Writing the archive… a long period can take several minutes.": "アーカイブを書き込み中… 長い期間では数分かかることがあります。",
   "Written and re-read — all {total} volumes matched their checksums, but this system could not read past its own cache, so a drive that stored different bytes may not show here. Parity and the checksums a restore reads still check it.": "書き込みと再読み込み済み — {total} 個のボリュームはすべてチェックサムと一致しましたが、このシステムは自身のキャッシュを通さずに読むことができなかったため、異なるバイトを保存したドライブはここでは分からない場合があります。パリティと復元時に読むチェックサムで引き続き確認されます。",
   "Written to your corpus": "コーパスに書き込み済み",
-  "Written to {folder}.": "{folder} に書き込みました。",
   "Written:": "書き込み先:",
   "Wrong passphrase for this backup: its first volume matches the list of volumes signed by this installation but does not open with the passphrase given. Nothing was read past that volume and nothing was changed on this computer.": "このバックアップのパスフレーズが間違っています。最初のボリュームはこのインストール環境が署名したボリューム一覧と一致しますが、入力されたパスフレーズでは開けません。そのボリューム以降は何も読み込まれておらず、このコンピューター上では何も変更されていません。",
   "Wrong passphrase for {names}: each backup's first volume matches its list of volumes signed by this installation but does not open with the passphrase given. Nothing was started and nothing was changed on this computer; correct it and import again.": "{names} のパスフレーズが間違っています。各バックアップの最初のボリュームはこのインストール環境が署名したボリューム一覧と一致しますが、入力されたパスフレーズでは開けません。何も開始されておらず、このコンピューター上では何も変更されていません。修正してもう一度インポートしてください。",

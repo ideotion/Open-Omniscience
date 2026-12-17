@@ -161,14 +161,7 @@ alembic upgrade head
 
 ## C. No Windows 11 (PowerShell)
 
-**Situação honesta do suporte — leia isto primeiro.** Cada execução da CI comprova três coisas no
-`windows-latest`: a instalação das dependências, a **verificação de inicialização** (o aplicativo inteiro é importado)
-e a **criptografia em repouso do SQLCipher** — esta última numa via *bloqueante*, então a
-criptografia não é um palpite. Nada além disso está comprovado. A **via de pytest do Windows
-trava** (execuções recentes concluídas ficaram em `pytest` por 3h21m e ~6h, contra 18 minutos
-no macOS), e **ninguém clicou pela interface no Windows**. Portanto: espere que a instalação
-e a abertura funcionem, trate tudo o que vem depois da inicialização como não verificado e, por favor, relate o que
-quebrar. O Linux continua sendo o critério de lançamento.
+**Situação real do suporte — leia isto primeiro.** Num pull request, a única tarefa do Windows é uma **verificação do driver**: ela instala o driver do SQLCipher (`sqlcipher3`) no `windows-latest` e abre com ele um banco criptografado, sem instalar nem iniciar o aplicativo. A instalação do aplicativo, a verificação de inicialização e a bateria de testes só rodam no Windows na linha **noturna** do Windows (seis partes, de até duas horas cada; a mais lenta levou de 70 a 90 minutos) e quando um mantenedor dispara a CI com o Windows ativado, ou com uma lista de arquivos de teste nomeados que então rodam numa única tarefa do Windows. Desde a linha 776 do registro, um teste que falha ali faz a execução falhar em vez de aparecer verde. **Ninguém percorreu a interface no Windows.** Então: espere que a instalação e a inicialização funcionem, trate tudo depois da inicialização como menos testado que no Linux, e por favor relate o que quebrar. O Linux continua sendo a referência para lançar uma versão.
 
 ### 1. Instalar
 
