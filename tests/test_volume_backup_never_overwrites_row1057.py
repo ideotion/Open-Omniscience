@@ -142,9 +142,10 @@ def test_the_route_starts_the_backup_in_the_target(monkeypatch, tmp_path):
     assert Path(seen[0]).parent == tmp_path and is_export_folder_name(Path(seen[0]).name)
 
 
-def test_the_panel_names_the_folder_written():
-    js = (Path(__file__).resolve().parents[1] / "src/static/app-backup.js").read_text(encoding="utf-8")
-    assert 'tf("Written to {folder}.", { folder: sum.dest })' in js
+def test_the_manual_names_the_dated_subfolder_for_the_script_route():
+    # Row 1056 removed the volume-set panel; the route answers scripts, and the manual says where it writes.
+    manual = (Path(__file__).resolve().parents[1] / "docs/USER_MANUAL.md").read_text(encoding="utf-8")
+    assert "`GET /volumes/status` names the folder written" in manual
 
 
 def test_a_dated_export_folder_from_the_export_folder_route_gets_its_volumes_in_place(tmp_path):
