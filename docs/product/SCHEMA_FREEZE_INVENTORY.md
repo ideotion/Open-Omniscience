@@ -1927,6 +1927,10 @@ not listed). "ORM" marks a name that is also a model table above.
 | `osm_addresses` | virtual |  | `src/osm/places.py` |
 | `osm_names` | virtual |  | `src/osm/places.py` |
 | `osm_rtree` | virtual |  | `src/osm/view.py` |
+| `scratch_phrase` | virtual |  | `src/database/global_rank.py` |
+| `scratch_phrase_i` | virtual |  | `src/database/global_rank.py` |
+| `scratch_rows` | virtual |  | `src/database/global_rank.py` |
+| `scratch_rows_i` | virtual |  | `src/database/global_rank.py` |
 | `segment_meta` | table |  | `src/database/segments.py` |
 | `t` | table |  | `src/database/segment_open.py`, `src/monitoring/merge_diag.py` |
 | `wiki_lane_fts` | virtual |  | `src/wiki/lane_search.py` |
