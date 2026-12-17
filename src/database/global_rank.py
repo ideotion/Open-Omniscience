@@ -187,10 +187,40 @@ class _Parser:
         return _Node("phrase", [], phrase=n)
 
 
+def _position_checked(phrase: Phrase) -> bool:
+    """A phrase FTS5 tests position by position: a column filter, a ``^`` or more than one word."""
+    body = phrase.match
+    if " : " in body or body.startswith("^ "):
+        return True
+    inner = body[body.find('"') + 1 : body.rfind('"')] if '"' in body else body
+    return len(re.findall(r"\w+", inner)) > 1
+
+
+def _zeroed_under_and(node: _Node, phrases: list[Phrase], root: bool = True) -> bool:
+    """Whether a non-root AND holds a position-checked phrase. FTS5 empties the position lists of every phrase under an
+    AND that does not match a row (``fts5ExprNodeZeroPoslist``), phrases already moved to a later row included, so their
+    instances there are not counted: the presence rule of :func:`_live` cannot follow that (Opus read of row 1089)."""
+    if node.kind == "phrase":
+        return False
+    if node.kind == "and" and not root and any(_position_checked(phrases[i]) for i in _phrase_ids(node)):
+        return True
+    return any(_zeroed_under_and(c, phrases, False) for c in node.children)
+
+
+def _phrase_ids(node: _Node) -> list[int]:
+    if node.kind == "phrase":
+        return [node.phrase]
+    return [i for c in node.children for i in _phrase_ids(c)]
+
+
 def phrases_of(match: str) -> tuple[_Node, list[Phrase]]:
-    """The query tree and its phrases, numbered as FTS5 numbers them (left to right). Raises :class:`NotCovered`."""
+    """The query tree and its phrases, numbered as FTS5 numbers them (left to right). Raises :class:`NotCovered`, also for
+    a query whose scores this module cannot reproduce (a position-checked phrase under an AND that is not the root)."""
     p = _Parser(_tokens(match))
-    return p.parse(), p.phrases
+    tree = p.parse()
+    if _zeroed_under_and(tree, p.phrases):
+        raise NotCovered("position-checked phrase under a nested AND")
+    return tree, p.phrases
 
 
 def _negated(node: _Node, under_not: bool = False, out: set[int] | None = None) -> set[int]:
@@ -341,6 +371,17 @@ def phrase_rows(con: Any, label: Any, totals: FileTotals, phrase: Phrase) -> _Ph
     return got
 
 
+class _Moved(RuntimeError):
+    """A file's index changed while it was read: the statistics would mix two states."""
+
+
+def _forget(label: Any, key: bytes) -> None:
+    global _rows_held
+    with _ROWS_LOCK:
+        for k in [k for k in _ROWS_CACHE if k[0] == label and k[1] == key]:
+            _rows_held -= len(_ROWS_CACHE.pop(k).ids)
+
+
 def phrase_hits(con: Any, label: Any, totals: FileTotals, phrases: Iterable[Phrase]) -> dict[int, int]:
     """How many rows of this file hold each phrase (FTS5's ``nHit``: the phrase alone, with its column filter)."""
     return {p.index: len(phrase_rows(con, label, totals, p).ids) for p in phrases}
@@ -386,6 +427,10 @@ def file_counts(con: Any, label: Any, phrases: Sequence[Phrase], ids: Sequence[i
     if totals is None:
         return None
     rows = {p.index: phrase_rows(con, label, totals, p) for p in phrases}
+    after = file_totals(con)
+    if after is None or after.key != totals.key:  # written during the scans: drop what was kept under the older key
+        _forget(label, totals.key)
+        raise _Moved(str(label))
     hits = {i: len(r.ids) for i, r in rows.items()}
     lengths: dict[int, int] = {}
     counts: dict[int, dict[int, tuple[int, int]]] = {p.index: {} for p in phrases}
@@ -553,7 +598,17 @@ def reorder(
         first = read({f: by_file.get(f, [])[:depth] for f in files})
         if first is None:
             return ordered, False
+        if any(first.get(f) is None for f in files if by_file.get(f)):  # candidates in a file read without totals
+            return ordered, False
         counts = {f: fc for f, fc in first.items() if fc is not None}
+        # Self-check: each file's own statistics must give back the score the search itself returned for its rows. A
+        # mismatch means the file changed since the search, or a query form this module does not reproduce: not exact.
+        for f, fc in counts.items():
+            own = score_rows(tree, phrases, fc, shared_stats([fc], positive), weights, by_file.get(f, [])[:depth])
+            for i, mine in own.items():
+                was = hits.scores.get(i)
+                if was is None or abs(mine - was) > 1e-7 * max(1e-6, abs(was)):
+                    return ordered, False
         shared = shared_stats(counts.values(), positive)
         scored: dict[int, float] = {}
         for f, fc in counts.items():
@@ -585,8 +640,12 @@ def reorder(
                     fc_all.counts[k].update(v)
                 scored.update(score_rows(tree, phrases, fc_all, shared, weights, again[f]))
             page = sorted(scored, key=lambda i: (scored[i], i))
-    except (ArithmeticError, KeyError, ValueError) as exc:  # the order stays each file's own, and the sentence stays
+    except Exception as exc:  # noqa: BLE001 - the order stays each file's own, and the sentence stays
+        from src.database.maintenance import StatementTimeout
         from src.monitoring.secret_scrub import log_failure
+
+        if isinstance(exc, StatementTimeout):  # a deadline or a memory stop (MemoryShort) is the caller's to handle
+            raise
 
         log_failure(_LOG, "the shared relevance order could not be made", exc, level=logging.WARNING)
         return ordered, False

@@ -221,9 +221,101 @@ def test_near_is_not_covered(match):
 
 
 def test_the_phrases_are_numbered_as_fts5_numbers_them():
-    tree, ph = gr.phrases_of('(title : ("a" OR "b c") AND "d"*) NOT ((title : ^ "e"*))')
-    assert [p.match for p in ph] == ['title : "a"', 'title : "b c"', '"d"*', 'title : ^ "e"*']
+    q = '(title : ("a" OR "b c") AND "d"*) NOT ((title : ^ "e"*))'
+    p = gr._Parser(gr._tokens(q))
+    tree, ph = p.parse(), p.phrases
+    assert [x.match for x in ph] == ['title : "a"', 'title : "b c"', '"d"*', 'title : ^ "e"*']
     assert gr._negated(tree) == {3}
+    with pytest.raises(gr.NotCovered):  # its title filter sits under an AND that is not the root
+        gr.phrases_of(q)
+
+
+@pytest.mark.parametrize("match", [
+    '"delta" OR (title : ("eps") AND ("zeta" OR "gamma"))',  # the Opus read's minimal case
+    '"alpha" OR ("beta gamma" AND ("delta" OR "eps"))',
+    '("a" AND ^ "b") OR "c"',
+])
+def test_a_position_checked_phrase_under_a_nested_and_is_not_covered(match):
+    """FTS5 empties the position lists under an AND that misses a row, phrases already on a later row included, so their
+    instances there do not count: the module cannot follow that, and such a query keeps each file's order."""
+    with pytest.raises(gr.NotCovered):
+        gr.phrases_of(match)
+
+
+def test_every_covered_query_form_scores_as_fts5_does_random_queries(tmp_path, monkeypatch):
+    """A fuzz on one file: random queries mixing the title filter, prefixes, quoted phrases, OR, NOT and groups, compiled
+    by the app. Each one the module covers scores exactly as ``bm25()`` (the Opus read found 401 of 1,500 such queries
+    differing before nested ANDs with position-checked phrases were left out)."""
+    from src.database import fts
+
+    _split, whole = _build(tmp_path, monkeypatch, 1092, key=None)
+    con = sqlite3.connect(whole / "open_omniscience.db")
+    wt, wb = fts._bm25_weights()
+    rng = random.Random(20261217)
+    words = ["harbour", "rail", "storm", "grain", "wheat", "price", "index", "port", "crane", "w3", "w7", "w12"]
+
+    def term() -> str:
+        w = rng.choice(words)
+        k = rng.random()
+        if k < 0.2:
+            return "title:" + w
+        if k < 0.3:
+            return w[:3] + "*"
+        if k < 0.45:
+            return '"' + w + " " + rng.choice(words) + '"'
+        return w
+
+    def expr(depth: int) -> str:
+        if depth == 0 or rng.random() < 0.35:
+            return term()
+        op = rng.choice([" ", " OR ", " NOT "])
+        return "(" + expr(depth - 1) + op + expr(depth - 1) + ")"
+
+    covered = 0
+    try:
+        for _ in range(400):
+            q = expr(3)
+            match = fts.build_match(q, grammar=True)
+            if not match:
+                continue
+            try:
+                tree, phrases = gr.phrases_of(match)
+            except gr.NotCovered:
+                continue
+            native = con.execute(
+                "SELECT rowid, bm25(article_fts, ?, ?) FROM article_fts WHERE article_fts MATCH ?", (wt, wb, match),
+            ).fetchall()
+            if not native:
+                continue
+            positive = [p for p in phrases if p.index not in gr._negated(tree)]
+            if not positive:
+                continue
+            ids = [int(r) for r, _s in native]
+            fc = gr.file_counts(con, ("fuzz", 1092), phrases, ids)
+            assert fc is not None
+            got = gr.score_rows(tree, phrases, fc, gr.shared_stats([fc], positive), (wt, wb), ids)
+            assert [got[i] for i in ids] == [float(x) for _r, x in native], (q, match)
+            covered += 1
+    finally:
+        con.close()
+    assert covered >= 100, covered
+
+
+def test_the_self_check_refuses_exact_when_a_files_own_score_is_not_reproduced(tmp_path, monkeypatch):
+    """With the nested-AND rule switched off, a query the module scores wrongly is still never called exact: each file's
+    own statistics must give back the score the search returned, and here they do not."""
+    split, _whole = _build(tmp_path, monkeypatch, 409, key=None)
+    monkeypatch.setattr(gr, "_zeroed_under_and", lambda *a, **k: False)
+    real = gr.score_rows
+
+    def off(tree, phrases, fc, shared, weights, ids):
+        out = real(tree, phrases, fc, shared, weights, ids)
+        return {i: v * 1.5 for i, v in out.items()}  # as a wrong reproduction would
+
+    monkeypatch.setattr(gr, "score_rows", off)
+    (ids, total, exact, across), = _run(split, monkeypatch, [{"query": "harbour", "offset": 0, "limit": 10}],
+                                         with_segments=True)
+    assert total and not exact and across
 
 
 def test_a_capped_list_is_exact_on_the_page_only_when_the_rows_past_the_cap_cannot_reach_it(tmp_path, monkeypatch):
