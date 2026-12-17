@@ -43,8 +43,9 @@ from src.monitoring.secret_scrub import log_failure
 
 _LOG = logging.getLogger(__name__)
 
-#: Plan, row 1084 item 4: the most articles one part holds. A part's index sort runs in memory (R825) at the seal; 100,000
-#: articles peaked at 954 MB on the bench, so 200,000 fits a 3-4 GB machine. A larger import writes several parts.
+#: Plan, row 1084 item 4: the most articles one part holds. A part's index sort runs in memory (R825) at the seal; 200,000
+#: articles with 16 million keyword rows peaked at 1.48 GB under a 3 GB limit on the bench (4 CPU, encrypted, synthetic).
+#: A larger import writes several parts.
 PART_CAP = 200_000
 
 #: Articles written per transaction of a load.
@@ -126,7 +127,7 @@ def plan_library_part(con: Any, batch_id: int, results: dict) -> None:
     clauses = ["cp.kw = 1", "cp.www = 1"]
     # A row the part's NOT NULL or UNIQUE constraints would refuse sends its article to the main file, where the merge
     # refuses it before the swap exactly as before; the part path never meets it after the commit.
-    clauses += ["i.hash IS NOT NULL", "i.url IS NOT NULL", "i.content IS NOT NULL"]
+    clauses += ["i.hash IS NOT NULL", "i.url IS NOT NULL", "i.content IS NOT NULL", "i.canonical_url IS NOT NULL"]
     clauses.append("NOT EXISTS (SELECT 1 FROM main.articles a WHERE a.hash = i.hash)")
     # Every exclusion below is UNCORRELATED (``i.id NOT IN (SELECT ...)``): SQLite builds each list once, so a backup that
     # ships a table without its article_id index costs one scan, never one scan per article.
@@ -348,12 +349,21 @@ def load_library_parts(
             reader.close()
         if shared is not None:
             try:
-                _clear_owed(shared, batch_id)  # phase 2 ended (the report says how): nothing is owed silently any more
+                if not out["not_imported"]:
+                    _clear_owed(shared, batch_id)  # every article is in a part or already present: nothing is owed
+                # Otherwise the record stays (with the report's count): those articles are in neither file until the
+                # backup is imported again, and the record is what says so after this run's report is gone.
             except Exception as exc:  # noqa: BLE001 - the record then says "owed", which is the safe side
                 log_failure(_LOG, "the owed-parts record could not be cleared", exc, level=logging.WARNING)
             shared.close()
         if out["parts"]:
             _reopen_parts()
+        try:
+            from src.analytics import split_gate
+
+            split_gate._COUNT_CACHE.clear()  # the "N not included" note counts the new parts at once, never fewer
+        except Exception as exc:  # noqa: BLE001 - the note's own minute-long cache then catches up
+            log_failure(_LOG, "the parts note could not be refreshed", exc, level=logging.DEBUG)
     return out
 
 

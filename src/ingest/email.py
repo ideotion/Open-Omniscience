@@ -1611,6 +1611,10 @@ def newsletters_in_parts(session: Session) -> bool:
 
     if not library_is_split():
         return False
+    from src.database import segment_write
+
+    if segment_write._BULK_LOADING:
+        return True  # row 1084: a part being loaded is not readable yet and may hold one: refuse rather than miss it
     s = segment_search.active()
     if s is None:
         return True

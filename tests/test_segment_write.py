@@ -120,6 +120,8 @@ _MAY_IMPORT_THE_WRITER = frozenset({
     "encrypt_segments.py",
     # Row 1084 (R1040 design B, R1051, R1053): the opt-in import's bulk load into a new part; off by default.
     "part_import.py",
+    # Row 1081/1084 (security read on #2700): remove-imported-newsletters reads whether a part is being loaded (refuses then).
+    "email.py",
 })
 
 

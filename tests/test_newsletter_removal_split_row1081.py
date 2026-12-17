@@ -88,3 +88,14 @@ def test_the_route_refuses_with_fixed_words_and_removes_nothing(monkeypatch):
     with pytest.raises(HTTPException) as e:
         ingestion.remove_imported_newsletters(SimpleNamespace(confirm=True), db=None)
     assert e.value.status_code == 409 and e.value.detail == em.NEWSLETTERS_IN_PARTS
+
+
+def test_a_part_being_loaded_refuses_the_removal(monkeypatch):
+    """Security read on #2700: a part still loading cannot be read, and may hold a newsletter: refuse, never miss it."""
+    from src.analytics import split_gate
+    from src.database import segment_write
+    from src.ingest import email
+
+    monkeypatch.setattr(split_gate, "library_is_split", lambda: True)
+    monkeypatch.setattr(segment_write, "_BULK_LOADING", {3})
+    assert email.newsletters_in_parts(None) is True

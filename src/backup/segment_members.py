@@ -219,6 +219,7 @@ def _article_count(seg_no: int, newsletter_sources: list[int] | None = None) -> 
     (count, "holds_newsletters"): its file cannot ride as it is without carrying them."""
     from src.database import segment_open
 
+    segment_open.wait_started(segment_open.FILE_WORK_START_WAIT_S)  # row 1084: a backup right after unlock waits for the start
     cur = segment_open.current_set()
     if cur is None:
         return None, "not_open"

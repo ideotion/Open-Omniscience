@@ -2786,9 +2786,24 @@ def earlier_copies() -> dict[str, Any]:
             "part": int(m.group(1).split(".")[0].split("-")[1]),
             "bytes": _copy_size(n, folder),
             "modified": datetime.fromtimestamp(st.st_mtime, UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
-            "replacement_present": os.path.isfile(folder / m.group(1)) and not os.path.islink(folder / m.group(1)),
+            # True only when the part at the name is the very file the live set opened and checked (R1042): a part that
+            # is there but did not open makes this copy possibly the only readable one, and the confirm says so.
+            "replacement_present": _replacement_checked(folder, m.group(1)),
         })
     return {"removed": removed, "listed": listed}
+
+
+def _replacement_checked(folder: Path, part: str) -> bool:
+    cur = current_set()
+    m = SEGMENT_NAME_RE.match(part)
+    if cur is None or m is None:
+        return False
+    opened = cur.opened_from(int(m.group(1)))
+    try:
+        st = os.lstat(folder / part)
+    except OSError:
+        return False
+    return opened is not None and stat.S_ISREG(st.st_mode) and (st.st_dev, st.st_ino) == opened
 
 
 def dismiss_removed_copies() -> None:
@@ -2804,6 +2819,8 @@ def delete_earlier_copy(name: str) -> dict[str, Any]:
     m = RETIRED_RE.match(name) if isinstance(name, str) else None
     if m is None:
         return {"removed": False, "reason": "not_an_earlier_copy"}
+    if starting():  # row 1084: the start's encrypt recovery may be renaming this very copy back into place
+        return {"removed": False, "reason": "busy"}
     if _FILES_LOCK.locked() or not _REWRITE_SWEEP_LOCK.acquire(blocking=False):
         return {"removed": False, "reason": "busy"}
     try:
