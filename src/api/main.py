@@ -827,8 +827,6 @@ async def lifespan(app: FastAPI):
         raise RuntimeError(SERVER_EVENT_LOOP_REFUSAL)
     global _serving_loop_checked
     _serving_loop_checked = True
-    # Row 1076: a stop an earlier lifespan of this process set (its shutdown) never reaches this start's upkeep.
-    _boot_open_stop.clear()
     # The airplane guard is armed HERE, before any request (R644): ``_ServingGate`` answers 503 until it is, and the unlock flow of a
     # locked store is served before ``run_deferred_startup`` (which arms it again, idempotently) ever runs. Transparent while online.
     # Whatever OO_NO_SCHEDULER says (R646): only OO_AIRPLANE_SOCKET_GUARD=0 leaves it out.
@@ -848,6 +846,8 @@ async def lifespan(app: FastAPI):
         arm_exit_disposal()  # a stop that skips the lifespan's shutdown still closes the jobs out and disposes, at exit
     except Exception as exc:  # noqa: BLE001 - never blocks a start
         log_failure(logger, "could not reset the shutdown's job refusal", exc, level=logging.WARNING)
+    # Row 1076: a stop an earlier lifespan of this process set (its shutdown) never reaches this start's upkeep.
+    _boot_open_stop.clear()
     # Row 840: the same for the download retries' timers, which a process on its way out no longer starts.
     try:
         from src.ingest.download_retry import allow_retry_timers
