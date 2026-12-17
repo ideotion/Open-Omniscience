@@ -2478,6 +2478,11 @@ def undo_replace(seg: Segment, retired: str, pin: tuple[int, int]) -> bool:
     if not name or m is None or m.group(1) != name:
         return False
     folder = corpus_folder()
+    main = _main_path()
+    if main is not None:
+        from src.database.at_rest_state import drop_retired
+
+        drop_retired(main, retired)  # first: a crash between the renames below is then the start-up recovery's to finish
     dfd = _folder_fd(folder)
     try:
         if _plain_at(retired, dfd, folder) != tuple(pin):
@@ -2490,14 +2495,17 @@ def undo_replace(seg: Segment, retired: str, pin: tuple[int, int]) -> bool:
     finally:
         if dfd is not None:
             os.close(dfd)
-    main = _main_path()
-    if main is not None:
-        from src.database.at_rest_state import drop_retired
-
-        drop_retired(main, retired)
     _LOG.warning("part %d did not open with the key after its encrypt; it was put back unencrypted and stays pending",
                  seg.seg_no)
     return True
+
+
+def earlier_copies_of(part: str) -> list[str]:
+    """The ``.old-`` names of ``part`` in the corpus folder now (names only)."""
+    try:
+        return sorted(n for n in os.listdir(corpus_folder()) if (m := RETIRED_RE.match(n)) is not None and m.group(1) == part)
+    except OSError:
+        return []
 
 
 def erase_pinned_copies(part: str, pin: tuple[int, int]) -> bool:

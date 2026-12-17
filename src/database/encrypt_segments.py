@@ -51,6 +51,11 @@ SPLIT_LOADING = "An import is writing a part of your library. Encrypt it once th
 PART_UNAVAILABLE = "Part {n} of your library could not be opened ({reason}), so nothing was encrypted."
 #: Said while a backup, a restore or another encrypt works on the part files.
 PARTS_BUSY = "A backup or restore is working on your library's files. Encrypt once it has finished. Nothing was encrypted."
+#: Said when the list of parts in the library cannot be read.
+REGISTRY_UNREAD = "The list of your library's parts could not be read, so nothing was encrypted."
+#: Said beside the pending words for a part whose earlier copy is still on the disk (only the person removes one, R1042).
+EARLIER_COPY_LEFT = ("An earlier, possibly unencrypted copy of part {n} of your library is still on the disk. Settings > "
+                     "Storage lists it under earlier copies; delete it there once you no longer need it.")
 #: Said when the record cannot hold the pins.
 PINS_NOT_WRITTEN = "The app's at-rest record could not be written, so nothing was encrypted."
 
@@ -171,7 +176,9 @@ def _drop_pin(main: Path, key: str, name: str) -> None:
     try:
         con = _connect(main, key, write=True)
         try:
+            con.execute("BEGIN IMMEDIATE")
             con.execute("DELETE FROM derived_meta WHERE key = ?", (PIN_KEY + name,))
+            con.execute("COMMIT")
         finally:
             con.close()
     except Exception as exc:  # noqa: BLE001 - a pin left names a file whose plaintext is gone: it matches no new file's digest
@@ -203,7 +210,12 @@ def prepare(main: Path, key: str) -> list[Part]:
     from src.database.connect import is_encrypted_file
     from src.database.encrypt_tool import EncryptNoRoom, EncryptToolError, room_refusal
 
-    segs = sorted(_registry(main, key), key=lambda s: s.seg_no)
+    try:
+        segs = sorted(_registry(main, key), key=lambda s: s.seg_no)
+    except Exception as exc:  # noqa: BLE001 - a registry that cannot be read: fixed words, nothing touched
+        log_failure(_LOG, "the library's list of parts could not be read for the encrypt", exc, key, level=logging.WARNING)
+        raise EncryptToolError(REGISTRY_UNREAD) from None
+    _forget_stale_pins(main, {s.file_name for s in segs})
     if not segs:
         return []
     try:
@@ -217,7 +229,12 @@ def prepare(main: Path, key: str) -> list[Part]:
         refused = room_refusal("corpus", main)  # the shared file's own room first, before any pin is written
         if refused is not None:
             raise EncryptNoRoom(refused)
-    parts = _checked_parts(segs, key, _shared_pins(main, key) if resumed else {}, resumed)
+    try:
+        held = _shared_pins(main, key) if resumed else {}
+    except Exception as exc:  # noqa: BLE001
+        log_failure(_LOG, "the library's pins could not be read for the encrypt", exc, key, level=logging.WARNING)
+        raise EncryptToolError(REGISTRY_UNREAD) from None
+    parts = _checked_parts(segs, key, held, resumed)
     largest = _largest(parts)
     if largest is not None:
         refused = room_refusal(store_name(largest.seg.seg_no), segment_open.corpus_folder() / largest.seg.file_name)
@@ -227,8 +244,27 @@ def prepare(main: Path, key: str) -> list[Part]:
     if new:
         if not _write_shared_pins(main, key, new):
             raise EncryptToolError(PINS_NOT_WRITTEN)
-        at_rest_state.note_pins(main, {n: p.ident for n, p in new.items()})  # the start-up recovery's and the status's copy
+        # The start-up recovery's and the status's copy: without it a crash between two renames could not be undone at start.
+        if not at_rest_state.note_pins(main, {n: p.ident for n, p in new.items()}):
+            raise EncryptToolError(PINS_NOT_WRITTEN)
     return parts
+
+
+def _forget_stale_pins(main: Path, registered: set[str]) -> None:
+    """The record's pins of parts that are no longer in the library and whose pinned file is gone (an erased part, a restore
+    without it) are dropped, so the status does not wait for them for ever."""
+    import os
+
+    from src.database import at_rest_state, segment_open
+
+    folder = segment_open.corpus_folder()
+    try:
+        idents = {(st.st_dev, st.st_ino) for st in (os.lstat(folder / n) for n in os.listdir(folder))}
+    except OSError:
+        return
+    stale = [n for n, ident in at_rest_state.plaintext_pins(main).items() if n not in registered and ident not in idents]
+    if stale:
+        at_rest_state.drop_pins(main, stale)
 
 
 def _largest(parts: list[Part]) -> Part | None:
@@ -312,7 +348,9 @@ def run(parts: list[Part], key: str, main: Path, reports: dict, reasons: list[st
             log_failure(_LOG, f"part {part.seg.seg_no} of the library could not be encrypted yet; it stays pending", exc, key,
                         level=logging.WARNING)
             pending.append(name)
-        if name in pending:
+        if name in pending and (reports.get(name) or {}).get("earlier_copy"):
+            reasons.append(EARLIER_COPY_LEFT.format(n=part.seg.seg_no))
+        elif name in pending:
             reasons.append(f"Part {part.seg.seg_no} of your library was not encrypted yet; the same encrypt finishes it.")
     return pending
 
@@ -335,6 +373,10 @@ def _one(part: Part, key: str, main: Path) -> dict:
             if not segment_open.erase_pinned_copies(seg.file_name, part.leftover.ident):
                 return {"status": "encrypted", "pending": True, "plaintext": "still there, pending"}
             _drop_pin(main, key, seg.file_name)
+            if not segment_open.earlier_copies_of(seg.file_name):
+                return {"status": "encrypted", "plaintext": "overwritten and removed"}
+        if segment_open.earlier_copies_of(seg.file_name):
+            return {"status": "skipped", "pending": True, "reason": "earlier copy", "earlier_copy": True}
         return {"status": "skipped", "reason": "already encrypted"}
     pin = part.pin
     rw = segment_open.rewrite_segment(seg, key_from=None, key_to=key, plaintext_pin=pin.ident)
@@ -376,16 +418,18 @@ def plaintext_parts(main: Path) -> list[str]:
     from src.database import at_rest_state, segment_open
 
     found: set[int] = set()
+    folder = main.parent / at_rest_state.SEGMENT_DIR  # the parts of THIS library
     try:
-        names = sorted(os.listdir(segment_open.corpus_folder()))
+        names = sorted(os.listdir(folder))
     except OSError:
         names = []
     for n in names:
         m = segment_open.SEGMENT_NAME_RE.match(n)
         r = segment_open.RETIRED_RE.match(n)
-        part = n if m is not None else r.group(1) if r is not None else None
-        if part is not None and _may_be_plaintext(segment_open.corpus_folder() / n):
-            found.add(int(part.split(".")[0].split("-")[1]))
+        if r is not None:
+            found.add(int(r.group(1).split(".")[0].split("-")[1]))  # an earlier copy: the part as it was, possibly plaintext
+        elif m is not None and _may_be_plaintext(folder / n):
+            found.add(int(n.split(".")[0].split("-")[1]))
     for part in at_rest_state.plaintext_pins(main):
         found.add(int(part.split(".")[0].split("-")[1]))
     return [store_name(n) for n in sorted(found)]
@@ -397,15 +441,19 @@ def _may_be_plaintext(path: Path) -> bool:
 
     from src.database import segment_open
 
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_CLOEXEC", 0)
     try:
-        st = os.lstat(path)
-        if not stat.S_ISREG(st.st_mode):
+        fd = os.open(path, flags)
+    except OSError:
+        return True  # unread: said to be pending, never "complete" on a guess
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
             return False  # not a file of the app's (the opener refuses it; the erase covers the folder)
-        with open(path, "rb", buffering=0) as f:  # noqa: PTH123 - 100 bytes, a regular file just checked
-            header = f.read(100)
-        return segment_open._header_encrypted(header) is not True
-    except Exception:  # noqa: BLE001 - unread: said to be pending, never "complete" on a guess
+        return segment_open._header_encrypted(os.read(fd, 100)) is not True
+    except Exception:  # noqa: BLE001
         return True
+    finally:
+        os.close(fd)
 
 def finish(key: str, main: Path) -> tuple[list[str], list[str]]:
     """The unlock-time finish (``at_rest_state.finish_pending``, R742) for the parts still plaintext beside the encrypted
@@ -419,11 +467,12 @@ def finish(key: str, main: Path) -> tuple[list[str], list[str]]:
             reports: dict = {}
             reasons: list[str] = []
             pending = run(parts, key, main, reports, reasons)
-        return _done_of(parts, pending), pending
+        return _done_of(parts, pending, reports), pending
     except Exception as exc:  # noqa: BLE001 - tried again at the next unlock or by the encrypt button
         log_failure(_LOG, "the library's parts could not be encrypted yet; they stay pending", exc, key, level=logging.WARNING)
         return [], plaintext_parts(main)
 
 
-def _done_of(parts: list[Part], pending: list[str]) -> list[str]:
-    return [store_name(p.seg.seg_no) for p in parts if store_name(p.seg.seg_no) not in pending]
+def _done_of(parts: list[Part], pending: list[str], reports: dict) -> list[str]:
+    return [store_name(p.seg.seg_no) for p in parts if store_name(p.seg.seg_no) not in pending
+            and (reports.get(store_name(p.seg.seg_no)) or {}).get("status") == "encrypted"]

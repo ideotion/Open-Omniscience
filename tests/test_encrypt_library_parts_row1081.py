@@ -394,3 +394,70 @@ def test_a_completed_swap_s_copy_is_never_brought_back_when_the_part_goes_missin
     os.unlink(_folder(data) / seg.file_name)  # the encrypted part disappears for another reason
     assert segment_open.recover_interrupted_encrypt() == 0, "no .rw- copy beside it and the swap recorded it: left, listed"
     assert not (_folder(data) / seg.file_name).exists()
+
+
+def test_the_library_s_own_pins_go_once_every_part_is_done(data):
+    _part(data)
+    encrypt_tool.encrypt_all(_KEY)
+    assert encrypt_segments._shared_pins(data / _MAIN, _KEY) == {}
+
+
+def test_a_record_that_cannot_hold_the_pins_refuses_before_anything(data, monkeypatch):
+    _part(data)
+    monkeypatch.setattr(at_rest_state, "note_pins", lambda *a, **k: False)
+    with pytest.raises(encrypt_tool.EncryptToolError, match="at-rest record could not be written"):
+        encrypt_tool.encrypt_all(_KEY)
+    assert is_encrypted_file(data / _MAIN) is False
+
+
+def test_a_registry_that_cannot_be_read_refuses_with_fixed_words(data, monkeypatch):
+    _part(data)
+    monkeypatch.setattr(encrypt_segments, "_registry", lambda *a, **k: (_ for _ in ()).throw(sqlite3.DatabaseError("x")))
+    with pytest.raises(encrypt_tool.EncryptToolError, match="list of your library's parts could not be read"):
+        encrypt_tool.encrypt_all(_KEY)
+    assert is_encrypted_file(data / _MAIN) is False
+
+
+def test_any_earlier_copy_keeps_the_library_pending_whatever_its_header_and_record_say(data, monkeypatch):
+    seg = _part(data)
+    encrypt_tool.encrypt_all(_KEY)
+    old = _folder(data) / (seg.file_name + ".old-0123456789abcdef")
+    old.write_bytes(b"\0" * 8192)  # zero head (a half-overwritten copy), no record pin
+    from src.database import connect as connect_mod
+
+    monkeypatch.setattr(connect_mod, "get_passphrase", lambda: _KEY)
+    name = encrypt_segments.store_name(seg.seg_no)
+    assert name in at_rest_state.status(data / _MAIN)["pending"]
+    with pytest.raises(encrypt_tool.EncryptPartial) as partial:
+        encrypt_tool.encrypt_all(_KEY)
+    assert "Settings > Storage" in str(partial.value)
+    assert old.exists(), "an unpinned earlier copy is the person's to delete (R1042)"
+
+
+def test_a_crash_inside_the_undo_is_finished_at_start(data, monkeypatch):
+    seg = _part(data)
+    real_open = segment_open.open_segment
+    real_rename = segment_open._rename
+
+    def fail_step4(s, *, key=None, plaintext_pin=None):
+        import inspect
+
+        if inspect.stack()[1].function == "_one" and key == _KEY and plaintext_pin is None:
+            raise segment_open.SegmentUnavailable(s.seg_no, "unreadable")
+        return real_open(s, key=key, plaintext_pin=plaintext_pin)
+
+    def die_on_put_back(old, new, dfd, folder):
+        if ".old-" in old:
+            raise KeyboardInterrupt
+        return real_rename(old, new, dfd, folder)
+
+    monkeypatch.setattr(segment_open, "open_segment", fail_step4)
+    monkeypatch.setattr(segment_open, "_rename", lambda o, n, d, f: (
+        die_on_put_back(o, n, d, f) if ".rw-" not in o and ".old-" in o and n.endswith(".db") else real_rename(o, n, d, f)))
+    with pytest.raises(KeyboardInterrupt):
+        encrypt_tool.encrypt_all(_KEY)
+    monkeypatch.undo()
+    _redo_fixture(monkeypatch, data)
+    assert not (_folder(data) / seg.file_name).exists()
+    assert segment_open.recover_interrupted_encrypt() == 1
+    assert is_encrypted_file(_folder(data) / seg.file_name) is False
