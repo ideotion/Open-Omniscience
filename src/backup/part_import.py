@@ -112,7 +112,7 @@ def plan_library_part(con: Any, batch_id: int, results: dict) -> None:
     plan["on"] = True
     from src.database import segment_open
 
-    if not segment_open.SEGMENT_WRITES_ENABLED:
+    if not segment_open.writes_enabled():
         plan["reason"] = "this build writes no library part: every article goes into the main file"
         return
     carry = results.get("_derived_carry") or {}
@@ -164,6 +164,16 @@ def plan_library_part(con: Any, batch_id: int, results: dict) -> None:
         con.executemany("DELETE FROM temp.part_bound WHERE old = ?", [(i,) for i in in_parts])
         con.executemany("INSERT OR IGNORE INTO temp.part_skip (old) VALUES (?)", [(i,) for i in in_parts])
         plan["already_in_a_part"] = len(in_parts)
+        # Such a duplicate cannot take rows a shared table keys to an article (they cannot name an article in a part):
+        # how many there were is stated, never dropped silently.
+        dropped = 0
+        for table in keyed_elsewhere():
+            if m._inc_has_table(con, table) and m._has_column(con, "inc", table, "article_id"):
+                dropped += int(con.execute(
+                    f"SELECT count(*) FROM inc.{m._ident(table)} WHERE article_id IN (SELECT old FROM temp.part_skip)"  # noqa: S608  # nosec B608 # models table name, quoted
+                ).fetchone()[0])
+        if dropped:
+            plan["rows_of_duplicates_in_parts_not_kept"] = dropped
     sink["ids"] = [int(r[0]) for r in con.execute("SELECT old FROM temp.part_bound ORDER BY old")]
     plan["planned"] = len(sink["ids"])
     if sink["ids"]:
@@ -304,9 +314,14 @@ def load_library_parts(
         shared = shared_factory() if shared_factory is not None else _live_shared(main, key)
         reader = _reader(main, staged_corpus, plan, batch_id, key)
         carried = reader.carried(ids)
-        out["not_imported"] = len(ids) - len(carried)
-        if out["not_imported"]:
-            out["not_imported_reason"] = "their analysis could no longer be carried; import the backup again to add them"
+        refused = len(ids) - len(carried)
+        if refused:
+            # An article the main file now holds (written since phase 1) is a duplicate, not a loss.
+            in_main = reader.present_in_main(sorted(set(ids) - set(carried)))
+            out["already_in_main"] = in_main
+            out["not_imported"] = refused - in_main
+            if out["not_imported"]:
+                out["not_imported_reason"] = "their analysis could no longer be carried; import the backup again to add them"
         # Checked again here, not only in phase 1: a part sealed since then could hold one of them.
         present = _present_in_parts(reader, carried)
         if present is None:
@@ -323,9 +338,10 @@ def load_library_parts(
             out["junk"] += junk
             out["parts"].append({"part": sealed.seg_no, "articles": len(part_ids), "junk": junk})
     except Exception as exc:
-        out["not_imported"] = len(ids) - out["loaded"] - int(out.get("already_present") or 0)
+        out["not_imported"] = (len(ids) - out["loaded"] - int(out.get("already_present") or 0)
+                               - int(out.get("already_in_main") or 0))
         out["error"] = type(exc).__name__
-        out.setdefault("not_imported_reason", "the import into a new library part stopped; import the backup again to add them")
+        out["not_imported_reason"] = "the import into a new library part stopped; import the backup again to add them"
         log_failure(_LOG, "an import into a new library part stopped; that part was abandoned whole", exc)
     finally:
         if reader is not None:
@@ -453,6 +469,13 @@ class _Reader:
         return [int(r[0]) for r in self.con.execute(
             "SELECT cp.old FROM temp.part_chunk pc JOIN temp.carry_plan cp ON cp.old = pc.old"
             " WHERE cp.kw = 1 AND cp.www = 1 ORDER BY cp.old")]
+
+    def present_in_main(self, ids: Sequence[int]) -> int:
+        """How many of ``ids`` (backup ids) have a hash the live main file holds."""
+        self._ids_table(ids)
+        return int(self.con.execute(
+            "SELECT count(*) FROM temp.part_chunk pc JOIN inc.articles i ON i.id = pc.old"
+            " WHERE EXISTS (SELECT 1 FROM main.articles a WHERE a.hash = i.hash)").fetchone()[0])
 
     def _load_carry(self) -> None:
         """The plan rows of the chunk in ``temp.part_chunk`` (per chunk, so memory follows the chunk, not the import)."""

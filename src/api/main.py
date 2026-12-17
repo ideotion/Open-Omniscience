@@ -1389,9 +1389,10 @@ async def health_check():
         segments = current_status()
     except Exception:  # noqa: BLE001 - health never fails on this question
         segments = None
-    if segments and (segments.get("total") or segments.get("registry") == "unreadable"):
+    if segments and (segments.get("total") or segments.get("registry") in ("unreadable", "starting")):
         # R826 stage 2: "N of M segments" open, and each unavailable one by number and reason code; a registry that could
-        # not be read says so (total null), never 0. Absent for a corpus with no segment file (every corpus today).
+        # not be read says so (total null), never 0; so does one still starting (row 1084). Absent for a corpus with no segment
+        # file (every corpus today).
         out["segments"] = segments
     return out
 

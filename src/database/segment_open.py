@@ -145,6 +145,12 @@ class SegmentUnavailable(Exception):
         self.detail = detail
 
 
+def writes_enabled() -> bool:
+    """Whether this build writes segment files (:data:`SEGMENT_WRITES_ENABLED`), for a caller that chooses a path by it
+    rather than refusing (row 1084): the switch itself is named only here."""
+    return SEGMENT_WRITES_ENABLED
+
+
 def require_writes() -> None:
     """Refuse unless :data:`SEGMENT_WRITES_ENABLED`: the first statement of every function that writes a segment file,
     here and in ``segment_write``, so the one switch stays in this module (and stays False until R826's stages allow).
@@ -1970,6 +1976,10 @@ def exclusive_files(*, reopen: bool = True):
         if not taken:
             raise SegmentError("another operation is working on the segment files")
         _FILES_OWNER = threading.get_ident()
+        # A start launched between the wait above and the lock may be sweeping: it is let finish (any start launched from
+        # here on sees the lock and returns at once), so no sweep renames a file the holder works on.
+        if not wait_started(FILE_WORK_START_WAIT_S):
+            raise SegmentError("the library parts are still being opened; try again in a moment")
         swept = _REWRITE_SWEEP_LOCK.acquire()  # a sweep already walking finishes first (it never blocks)
         close_all()
         yield
