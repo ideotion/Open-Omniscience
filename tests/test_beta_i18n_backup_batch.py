@@ -24,15 +24,18 @@ _SRC = app_js() + (_STATIC / "index.html").read_text(encoding="utf-8")
 _BATCH = [
     "Corpus backup", "Large data", "Legacy", "Backing up…", "Building encrypted volumes…",
     "Writing encrypted volumes…", "Writing parity…", "Verifying volumes…", "Reassembling the archive…",
-    "Restoring…", "Restore complete.", "Merging (additive)…", "Preparing…", "Choose a destination folder.",
-    "Choose a folder to restore from.", "This folder is not writable — pick another for a backup destination.",
-    "Enter a passphrase.", "Enter the passphrase.",
-    "(volumes only — parity needs the analysis features)",
+    "Restoring…", "Merging (additive)…", "Preparing…",
+    "This folder is not writable — pick another for a backup destination.",
     "Import successful", "Import failed:", "Import continues in the background — watch it in the task manager.",
-    "Backup complete:", "Export / Backup", "Destination folder (on this machine / a mounted drive)",
+    "Export / Backup", "Destination folder (on this machine / a mounted drive)",
     "Folder to import from", "Passphrase (to decrypt the corpus backup)",
     "Passphrase — encrypts the corpus (no recovery for a lost passphrase)",
 ]
+# Dropped 2026-12-16 (row 1056, #2697) with the dead volume-set panel that was their only UI:
+# "Restore complete.", "Choose a destination folder.", "Choose a folder to restore from.",
+# "Enter a passphrase.", "Enter the passphrase.", "(volumes only — parity needs the analysis
+# features)" and "Backup complete:". Their locale entries stay, as with the 2026-07-31 drop below.
+#
 # Dropped 2026-07-31 (Settings review, ruling 7) with the legacy-restore panel that was
 # their only UI: "Plaintext archive — no passphrase needed.", "Encrypted backup — enter
 # its passphrase." and "Restore a legacy backup file". Their locale entries are LEFT in

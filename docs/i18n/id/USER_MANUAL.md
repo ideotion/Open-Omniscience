@@ -95,7 +95,7 @@ pytest -q                            # full suite should be green
 open-omniscience                     # serves http://127.0.0.1:8000
 ```
 
-Pada peluncuran pertama, aplikasi **secara otomatis mengisi katalog sedunia (~3.400 domain unik
+Pada peluncuran pertama, aplikasi **secara otomatis mengisi katalog sedunia (sekitar 6.600 sumber di sekitar 6.400 domain
 yang mencakup berita, pasar, set spektrum politik, dan portal resmi hukum/HKI)** sehingga Anda
 langsung punya sesuatu untuk diambil, menginisialisasi basis data SQLite dan indeks
 FTS, dan (jika diaktifkan) memulai penjadwal latar belakang.
@@ -2155,9 +2155,7 @@ Aplikasi ini adalah server FastAPI di `127.0.0.1:8000`; UI web adalah satu
 `index.html` tanpa dependensi yang disajikan di `/`. Skema yang dapat dibaca mesin ada di **`/openapi.json`**. Halaman interaktif Swagger (`/docs`) dan ReDoc
 (`/redoc`) **nonaktif secara bawaan**: halaman itu membuat peramban mengambil skrip, gaya, dan sebuah fon dari host
 pihak ketiga, sehingga pengembang yang menginginkannya menjalankan aplikasi dengan `OO_API_DOCS=1`. Metrik Prometheus ada di `/metrics`. **Tidak ada autentikasi** secara sengaja
-(hanya loopback, satu pengguna). Semua endpoint **dibatasi lajunya** (kira-kira: baca
-100/jam, tulis/ekspor 50/jam, hapus 20/jam, impor massal 10/jam; `429` dengan
-`Retry-After` bila terlampaui).
+(hanya loopback, satu pengguna). Sekitar tujuh puluh rute **dibatasi lajunya**, dipilih menurut seberapa mahal masing-masing (misalnya 100/jam untuk baca yang berat, 50/jam untuk tulis atau ekspor, 20/jam untuk hapus, 10/jam untuk impor massal); sisanya tanpa batas. Panggilan dari UI mesin ini sendiri (loopback) mendapat sepuluh kali setiap batas. Melewati batas, jawabannya `429` dengan `Retry-After`.
 
 Inventaris ringkas (lihat `/openapi.json`, atau `/docs` dengan `OO_API_DOCS=1`, untuk skema yang otoritatif dan selalu mutakhir, serta
 `docs/ARCHITECTURE.md` untuk uraian prosa):
@@ -2178,13 +2176,7 @@ CSV di `/api/catalog/sources`, `/export.csv`, `/template.csv`, `POST /import`.
 `PUT /api/scheduler/config`; `POST /api/scheduler/start|stop|run-now`.
 
 **Basis data & cadangan** — `GET /api/database/stats|coverage|countries`;
-`GET /api/database/backup` (snapshot `.db` mentah; di bawah nama yang Anda cantumkan di `OO_ALLOWED_HOSTS`, permintaan yang tidak menyebutkan halaman asalnya harus menambahkan header `X-OO-Download: 1`, seperti yang dilakukan `curl -H "X-OO-Download: 1" …`; mengetik alamat itu di peramban, atau membuka markah, pada nama HTTP biasa semacam itu tidak mengirimkan apa pun yang akan ditambahkan peramban pada loopback atau HTTPS, sehingga permintaan itu ditolak di sana). Cadangan **dibuat** oleh mesin
-streaming: volume terenkripsi+paritas di `POST /api/backup/v2/volumes/start` (+ `/restore`,
-`/cancel`, `GET /volumes/status`) dan penyalinan folder data besar di
-`POST /api/backup/folder/start` (+ `/plan`, `/restore`, `/{action}`, `GET /folder/status`).
-Pemulihan arsip berkas tunggal yang lebih lama adalah **penggabungan aditif**:
-`POST /api/backup/v2/restore/preview`, `POST /api/backup/v2/restore/commit`,
-`GET /api/backup/v2/batches`. *(`POST /api/database/restore` dan
+`GET /api/database/backup` (snapshot `.db` mentah; di bawah nama yang Anda cantumkan di `OO_ALLOWED_HOSTS`, permintaan yang tidak menyebutkan halaman asalnya harus menambahkan header `X-OO-Download: 1`, seperti yang dilakukan `curl -H "X-OO-Download: 1" …`; mengetik alamat itu di peramban, atau membuka markah, pada nama HTTP biasa semacam itu tidak mengirimkan apa pun yang akan ditambahkan peramban pada loopback atau HTTPS, sehingga permintaan itu ditolak di sana). Cadangan **dibuat** oleh satu tugas dialog Ekspor di `POST /api/backup/export/start` (+ `/pause`, `/resume`, `/cancel`, `GET /export/status`), yang menulis volume terenkripsi+paritas dan salinan folder data besar. Setiap pemulihan, baik set volume maupun arsip berkas tunggal yang lebih lama, melewati **antrean impor** dan merupakan **penggabungan aditif**: `POST /api/backup/import-queue/start` (+ `/stop`, `/clear`, `GET /import-queue/status`); `GET /api/backup/v2/batches` mencantumkan apa yang ditambahkan impor sebelumnya. (`POST /api/backup/v2/volumes/start` dan `/folder/start` masih menjawab skrip yang memanggilnya; `/restore` dan `/cancel` volume tidak punya tombol.) *(`POST /api/database/restore` dan
 `/api/safety/restore/encrypted` yang bersifat destruktif telah dihapus.)*
 
 **Sistem & jaringan** — `GET /api/system/vitals|network|interfaces`;

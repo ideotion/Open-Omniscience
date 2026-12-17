@@ -97,7 +97,7 @@ open-omniscience                     # serves http://127.0.0.1:8000
 ```
 
 पहली बार चलने पर ऐप **अपने-आप एक विश्वव्यापी सूची भर देता है (समाचार, बाज़ार,
-राजनीतिक-स्पेक्ट्रम सेट और आधिकारिक कानून/IP पोर्टलों के लगभग 3,400 अद्वितीय domains)**
+राजनीतिक-स्पेक्ट्रम सेट और आधिकारिक कानून/IP पोर्टलों के लगभग 6,400 domains पर लगभग 6,600 स्रोत)**
 ताकि आपके पास तुरंत संग्रह करने के लिए कुछ हो, SQLite डेटाबेस और FTS index तैयार
 करता है, और (यदि सक्षम हो) background scheduler शुरू करता है।
 
@@ -2139,9 +2139,7 @@ snapshots, और `models/` — स्थानीय AI weights, जो हर 
 बिना निर्भरता वाली `index.html` है जो `/` पर दी जाती है। machine-readable schema **`/openapi.json`** पर है। interactive Swagger (`/docs`) और ReDoc
 (`/redoc`) पृष्ठ **डिफ़ॉल्ट रूप से बंद** हैं: वे browser से तीसरे पक्ष के hosts से scripts, styles और एक font
 fetch करवाते हैं, इसलिए जो developer इन्हें चाहता है वह ऐप को `OO_API_DOCS=1` के साथ शुरू करता है। Prometheus metrics `/metrics` पर। डिज़ाइन के अनुसार **कोई authentication नहीं** है
-(केवल loopback, एक उपयोगकर्ता)। सभी endpoints **rate-limited** हैं (मोटे तौर पर: reads
-100/घंटा, writes/exports 50/घंटा, deletes 20/घंटा, bulk imports 10/घंटा; सीमा पार होने पर `Retry-After` के साथ
-`429`)।
+(केवल loopback, एक उपयोगकर्ता)। लगभग सत्तर routes **rate-limited** हैं, इस आधार पर कि हर एक कितना महँगा है (उदाहरण के लिए भारी read के लिए 100/घंटा, write या export के लिए 50/घंटा, delete के लिए 20/घंटा, bulk import के लिए 10/घंटा); बाकी पर कोई सीमा नहीं है। इस मशीन के अपने UI (loopback) से आई call को हर सीमा का दस गुना मिलता है। सीमा पार होने पर उत्तर `Retry-After` के साथ `429` होता है।
 
 एक संक्षिप्त सूची (प्रामाणिक, हमेशा-ताज़ा schema के लिए `/openapi.json`, या `OO_API_DOCS=1` के साथ `/docs` देखें, और
 गद्य विवरण के लिए `docs/ARCHITECTURE.md`):
@@ -2162,13 +2160,7 @@ catalog `/api/catalog/sources`, `/export.csv`, `/template.csv`, `POST /import` �
 `PUT /api/scheduler/config`; `POST /api/scheduler/start|stop|run-now`।
 
 **डेटाबेस और बैकअप** — `GET /api/database/stats|coverage|countries`;
-`GET /api/database/backup` (कच्चा `.db` snapshot; `OO_ALLOWED_HOSTS` में सूचीबद्ध किसी नाम के अंतर्गत, जो request यह नहीं बताती कि वह किस पृष्ठ से आई है उसे header `X-OO-Download: 1` जोड़ना होगा, जैसा `curl -H "X-OO-Download: 1" …` करता है; उस तरह के किसी plain-HTTP नाम पर browser में address टाइप करना, या bookmark खोलना, वह कुछ नहीं भेजता जो browser loopback या HTTPS पर जोड़ता, इसलिए वहाँ इसे अस्वीकार कर दिया जाता है)। बैकअप streaming
-engines द्वारा **बनाए** जाते हैं: एन्क्रिप्टेड volumes+parity `POST /api/backup/v2/volumes/start` पर (+ `/restore`,
-`/cancel`, `GET /volumes/status`) और बड़े-डेटा वाली फ़ोल्डर कॉपी
-`POST /api/backup/folder/start` पर (+ `/plan`, `/restore`, `/{action}`, `GET /folder/status`)।
-किसी पुराने एकल-फ़ाइल archive का restore **योगात्मक विलय** है:
-`POST /api/backup/v2/restore/preview`, `POST /api/backup/v2/restore/commit`,
-`GET /api/backup/v2/batches`। *(विनाशकारी `POST /api/database/restore` और
+`GET /api/database/backup` (कच्चा `.db` snapshot; `OO_ALLOWED_HOSTS` में सूचीबद्ध किसी नाम के अंतर्गत, जो request यह नहीं बताती कि वह किस पृष्ठ से आई है उसे header `X-OO-Download: 1` जोड़ना होगा, जैसा `curl -H "X-OO-Download: 1" …` करता है; उस तरह के किसी plain-HTTP नाम पर browser में address टाइप करना, या bookmark खोलना, वह कुछ नहीं भेजता जो browser loopback या HTTPS पर जोड़ता, इसलिए वहाँ इसे अस्वीकार कर दिया जाता है)। बैकअप Export dialog का एक ही job **बनाता** है, `POST /api/backup/export/start` पर (+ `/pause`, `/resume`, `/cancel`, `GET /export/status`), जो एन्क्रिप्टेड volumes+parity और बड़े-डेटा वाली फ़ोल्डर कॉपी लिखता है। हर restore, चाहे volume set हो या पुराना एकल-फ़ाइल archive, **Import queue** से होकर जाता है और **योगात्मक विलय** है: `POST /api/backup/import-queue/start` (+ `/stop`, `/clear`, `GET /import-queue/status`); `GET /api/backup/v2/batches` बताता है कि पिछले imports ने क्या जोड़ा। (`POST /api/backup/v2/volumes/start` और `/folder/start` अब भी किसी script के बुलाने पर उत्तर देते हैं; volume के `/restore` और `/cancel` का कोई बटन नहीं है।) *(विनाशकारी `POST /api/database/restore` और
 `/api/safety/restore/encrypted` हटा दिए गए।)*
 
 **सिस्टम और नेटवर्क** — `GET /api/system/vitals|network|interfaces`;

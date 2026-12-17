@@ -2225,6 +2225,8 @@
       if (offlineOnly) offlineOnly.hidden = !needsWindow;
       for (const el of dlg.querySelectorAll(".ai-eg-off")) el.hidden = !needsWindow;
       for (const el of dlg.querySelectorAll(".ai-eg-on")) el.hidden = needsWindow;
+      // Row 1042: the dialog is named by the heading it shows (a hidden heading named by aria-labelledby is still read).
+      dlg.setAttribute("aria-labelledby", needsWindow ? "ai-eg-h-off" : "ai-eg-h-on");
       return new Promise((resolve) => {
         const ok = document.getElementById("ai-egress-ok");
         const cancel = document.getElementById("ai-egress-cancel");
@@ -4048,6 +4050,8 @@
         msg = d.map((item) => (item && typeof item === "object" && item.msg) ? item.msg : JSON.stringify(item)).join("; ");
       } else if (d && typeof d === "object") {
         msg = d.error || d.detail || d.msg || JSON.stringify(d);
+        // R1046 (row 1090): a refusal the server marks as a translation key is shown in the reader's language.
+        if (d.i18n && typeof msg === "string" && window.OOI18N && OOI18N.t) msg = OOI18N.t(msg);
       } else {
         msg = d;
       }

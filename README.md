@@ -118,15 +118,15 @@ spine. See **[docs/QUICKSTART.md](docs/QUICKSTART.md)** to run it.
   green on Linux CI, a type-check ratchet, and advisory cross-OS/style lanes — all
   tracked in CI (see [`.github/workflows/ci.yml`](.github/workflows/ci.yml)).
 - ✅ **Web UI** — a **flat sidebar** of data tabs: Home · Insights · World map ·
-  Governments · Agenda · Indices · Commodities · Library. There is no **Analysis**
-  sidebar tab: an analysis **spawns as its own window** from the omnibar (or the
-  command palette), one per query. A **minimal top bar** carries the always-on
+  Governments · Agenda · Indices · Commodities · Library, plus **Explore**: search and
+  its analysis on one page, the analysis subtabs opening under the results the moment a
+  search returns (never a second window). A **minimal top bar** carries the always-on
   **search** omnibar (also the Ctrl/⌘-K command palette), live status, a
   **task-manager** button, the **airplane-mode** network toggle, a **language
   switcher**, an in-app **Help/docs** reader (the top-bar `?`) and a **power /
   shutdown** button (stops the server; your data is untouched). **Settings** opens
-  from the **gear at the bottom of the sidebar**. (Search is the top-bar omnibar —
-  there is no separate Search sidebar tab; the full Boolean search opens from it.)
+  from the **gear at the bottom of the sidebar**. (The top-bar omnibar searches too, and
+  opens the full Boolean search on the Explore page.)
   *Content-first reorg:* the acquisition + management surfaces — **Collect**,
   **Sources**, **Wikipedia**, **Newsletters**, **Statistics**, **Offline map** and
   **AI** — live as **Settings** sections (the sidebar shows the *data*); Source
@@ -313,7 +313,7 @@ Open Omniscience is an **ethically oriented**, **open-source**, and **portable**
 - Preserve **data integrity and provenance** for accountability.
 - **NEW:** Analyze, translate, and synthesize content using **local LLM capabilities**
 
-This project is a **Debian-based Linux application** built on Python, leveraging robust crawling capabilities for **ethical scraping**, **duplicate detection**, **data management**, and now **AI-powered analysis**.
+This project is a **local application for Linux (Debian-based first), with a Windows install (PowerShell, less tested)**, built on Python, leveraging robust crawling capabilities for **ethical scraping**, **duplicate detection**, **data management**, and now **AI-powered analysis**.
 
 ---
 
@@ -347,9 +347,9 @@ one-command install above.
 ```bash
 # Local dev (any Linux with Python 3.13):
 python3.13 -m venv .venv && . .venv/bin/activate
-pip install -e ".[analysis,dev]"
+pip install -e ".[analysis,compression,columnar,dev]"   # install.sh installs analysis,compression,columnar
 pytest -q
-open-omniscience          # serves http://127.0.0.1:8000 (auto-seeds ~3,400 sources)
+open-omniscience          # serves http://127.0.0.1:8000 (auto-seeds about 6,600 sources)
 ```
 
 On Qubes: `sudo ./install.sh --template` (in the TemplateVM, then reboot the AppVM)

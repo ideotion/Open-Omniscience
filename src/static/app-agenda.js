@@ -1358,7 +1358,7 @@
       const tfa = (window.OOI18N && OOI18N.tf) ? OOI18N.tf : ((s2, v) =>
         String(s2).replace(/\{(\w+)\}/g, (m2, k) => (v && v[k] != null) ? v[k] : m2));
       const conf = agConfPill(e);
-      const tags = (e.tags||[]).map(t => `<span class="ag-tag" data-on-click="agendaSetTag(${esc(JSON.stringify(t))})">${esc(t)}</span>`).join("");
+      const tags = (e.tags||[]).map(t => `<span class="ag-tag" data-on-click="agendaSetTag(${esc(JSON.stringify(t))})" tabindex="0" role="button" data-on-key="Enter Space" data-on-keydown="ooPrevent(event);agendaSetTag(${esc(JSON.stringify(t))})">${esc(t)}</span>`).join("");
       const alsoIn = (e.also_in && e.also_in.length)
         ? ` <span class="pill" title="${esc(tfa("This event also appears in: {calendars}", {calendars: e.also_in.join(", ")}))}">`
           + `${esc(tfa("also in {n}", {n: e.also_in.length}))}</span>` : "";
@@ -1432,7 +1432,14 @@
         : (e.deduced && Array.isArray(e.article_ids) && e.article_ids.length)
         ? `openAnalysisForIds(${esc(JSON.stringify(e.article_ids))}, ${esc(JSON.stringify(e.title))})`
         : `openAnalysisFor(${esc(JSON.stringify(e.title))})`;
-      const titleEl = `<b class="ag-evtitle" style="cursor:pointer" title="Open in analysis — explore this event in your corpus" data-on-click="ooStop(event);${openExpr}">${esc(e.title)}</b>`;
+      // Row 1041: Enter and Space open it too. The keydown binding names its action literally (the event table is read
+      // from the markup, and only a click binding may interpolate its name), one per branch above.
+      const keyExpr = (e.deduced && e.ids_complete === false && e.next_occurrence)
+        ? `data-on-keydown="ooPrevent(event);agOpenDeduced(${esc(JSON.stringify(e.next_occurrence))}, ${esc(JSON.stringify(e.title))})"`
+        : (e.deduced && Array.isArray(e.article_ids) && e.article_ids.length)
+        ? `data-on-keydown="ooPrevent(event);openAnalysisForIds(${esc(JSON.stringify(e.article_ids))}, ${esc(JSON.stringify(e.title))})"`
+        : `data-on-keydown="ooPrevent(event);openAnalysisFor(${esc(JSON.stringify(e.title))})"`;
+      const titleEl = `<b class="ag-evtitle" style="cursor:pointer" title="Open in analysis — explore this event in your corpus" data-on-click="ooStop(event);${openExpr}" tabindex="0" role="button" data-on-key="Enter Space" ${keyExpr}>${esc(e.title)}</b>`;
       // A deduced date can be checked mention by mention (Lane M, R684): the button opens the
       // articles that mention this date, each with its snippet and Confirm / Reject / Undo.
       const review = (e.deduced && e.next_occurrence)
@@ -1688,7 +1695,7 @@
         const chips = evs.slice(0, 4).map(e =>
           `<span class="ag-chip${agChipCls(e) ? " " + agChipCls(e) : ""}" title="${esc(e.title + agChipTitleSuffix(e))}">${esc(e.title.length > 20 ? e.title.slice(0, 19) + "…" : e.title)}</span>`).join("");
         const more = evs.length > 4 ? `<span class="ag-more">${ooLtrIsolate("+" + (evs.length - 4))}</span>` : "";
-        cards += `<div class="ag-ycard${isCur ? " today" : ""}${evs.length ? " has" : ""}" data-on-click="agOpenMonth(${m})" title="${esc(name)}">
+        cards += `<div class="ag-ycard${isCur ? " today" : ""}${evs.length ? " has" : ""}" data-on-click="agOpenMonth(${m})" tabindex="0" role="button" data-on-key="Enter Space" data-on-keydown="ooPrevent(event);agOpenMonth(${m})" title="${esc(name)}">
           <div class="ag-ymon">${esc(name)} <span class="muted">${evs.length || ""}</span></div>${chips}${more}</div>`;
       }
       box.innerHTML = `<div class="ag-ygrid">${cards}</div>`;
@@ -1726,7 +1733,7 @@
       const chips = evs.slice(0, 4).map(e =>
         `<span class="ag-chip${agChipCls(e) ? " " + agChipCls(e) : ""}" title="${esc(e.title + agChipTitleSuffix(e))}">${esc(e.title.length > 20 ? e.title.slice(0, 19) + "…" : e.title)}</span>`).join("");
       const more = evs.length > 4 ? `<span class="ag-more">${ooLtrIsolate("+" + (evs.length - 4))}</span>` : "";
-      return `<div class="ag-ycard${isCur ? " today" : ""}${evs.length ? " has" : ""}" data-on-click="agOpenMonthYear(${y},${m})" title="${esc(name)}">
+      return `<div class="ag-ycard${isCur ? " today" : ""}${evs.length ? " has" : ""}" data-on-click="agOpenMonthYear(${y},${m})" tabindex="0" role="button" data-on-key="Enter Space" data-on-keydown="ooPrevent(event);agOpenMonthYear(${y},${m})" title="${esc(name)}">
         <div class="ag-ymon">${esc(name)} <span class="muted">${evs.length || ""}</span></div>${chips}${more}</div>`;
     }
     // TRIMESTER (3 months) + SEMESTER (6 months): a row of consecutive month
@@ -1769,7 +1776,7 @@
       let cells = "";
       for (let y = y0; y < y0 + 10; y++) {
         const n = yearCount(y), isCur = y === curY;
-        cells += `<div class="ag-ycard${isCur ? " today" : ""}${n ? " has" : ""}" data-on-click="agOpenYear(${y})" title="${y}">
+        cells += `<div class="ag-ycard${isCur ? " today" : ""}${n ? " has" : ""}" data-on-click="agOpenYear(${y})" tabindex="0" role="button" data-on-key="Enter Space" data-on-keydown="ooPrevent(event);agOpenYear(${y})" title="${y}">
           <div class="ag-ymon">${y} <span class="muted">${n || ""}</span></div></div>`;
       }
       box.innerHTML = `<div class="ag-dgrid">${cells}</div>`;
@@ -2083,7 +2090,7 @@
         const chips = evs.slice(0, 3).map(e =>
           `<span class="ag-chip${agChipCls(e) ? " " + agChipCls(e) : ""}" title="${esc(e.title + agChipTitleSuffix(e, e.confirmed ? "" : " — exact date moves; check the official source"))}">${esc(e.title.length > 22 ? e.title.slice(0, 21) + "…" : e.title)}</span>`).join("");
         const more = evs.length > 3 ? `<span class="ag-more">${ooLtrIsolate("+" + (evs.length - 3))}</span>` : "";
-        return `<div class="ag-cell${today ? " today" : ""}${evs.length ? " has" : ""}${AGV.day === c.d ? " sel" : ""}" data-on-click="agShowDay(${c.d})">
+        return `<div class="ag-cell${today ? " today" : ""}${evs.length ? " has" : ""}${AGV.day === c.d ? " sel" : ""}" data-on-click="agShowDay(${c.d})" tabindex="0" role="button" data-on-key="Enter Space" data-on-keydown="ooPrevent(event);agShowDay(${c.d})">
           <span class="ag-dn">${c.d}</span>${moonHtml}${seasonHtml}${chips}${more}</div>`;
       }).join("") + `</div>`;
       const t9 = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
@@ -2146,7 +2153,7 @@
         const chips = evs.slice(0, 6).map(e =>
           `<span class="ag-chip${agChipCls(e) ? " " + agChipCls(e) : ""}" title="${esc(e.title + agChipTitleSuffix(e, e.confirmed ? "" : " — exact date moves; check the official source"))}">${esc(e.title.length > 30 ? e.title.slice(0, 29) + "…" : e.title)}</span>`).join("");
         const more = evs.length > 6 ? `<span class="ag-more">${ooLtrIsolate("+" + (evs.length - 6))}</span>` : "";
-        return `<div class="ag-cell${isToday ? " today" : ""}${evs.length ? " has" : ""}${isSel ? " sel" : ""}" data-on-click="agPickDate(${d.getFullYear()},${d.getMonth() + 1},${d.getDate()})">
+        return `<div class="ag-cell${isToday ? " today" : ""}${evs.length ? " has" : ""}${isSel ? " sel" : ""}" data-on-click="agPickDate(${d.getFullYear()},${d.getMonth() + 1},${d.getDate()})" tabindex="0" role="button" data-on-key="Enter Space" data-on-keydown="ooPrevent(event);agPickDate(${d.getFullYear()},${d.getMonth() + 1},${d.getDate()})">
           <div class="ag-wd">${esc(wd)} <span class="ag-wd-d">${esc(dn)}</span>${moonHtml}</div>${chips}${more}</div>`;
       }).join("") + `</div>`;
       const monthOnly = rows.filter(e => e.month && !e.day && !e.next_occurrence && monthsInWeek.has(e.month)

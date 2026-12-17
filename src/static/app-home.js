@@ -1663,6 +1663,7 @@
       if (prev) prev.setAttribute("aria-label", t("Previous Lead"));
       if (next) next.setAttribute("aria-label", t("Next Lead"));
       const b = $("carousel-pause");
+      if (b) b.hidden = _carReducedMotion();  // reduced motion: it never turns by itself, so there is nothing to pause
       if (b) {
         b.textContent = _carPaused ? "▶" : "⏸";
         b.setAttribute("aria-pressed", _carPaused ? "true" : "false");
@@ -1677,10 +1678,27 @@
       _carLabels();
       _carPaint();
     }
-    function _carStart() { _carStop(); if (_carPaused || _carCards.length < 2) return; _carTimer = setInterval(() => carouselStep(1), 7000); }
-    function _carStop() { if (_carTimer) { clearInterval(_carTimer); _carTimer = null; } }
+    // Row 1071 (the APG carousel pattern): while it rotates by itself the face is not a live region, so a screen reader
+    // is not interrupted every 7 s; stopped (paused, hovered, focused), a slide the person moved to is announced. A
+    // person who asked for reduced motion gets no automatic rotation at all.
+    function _carFaceLive(live) { const f = $("carousel-face"); if (f) f.setAttribute("aria-live", live ? "polite" : "off"); }
+    function _carReducedMotion() {
+      try { return !!(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches); } catch (e) { return false; }
+    }
+    function _carStart() {
+      _carStop();
+      if (_carPaused || _carCards.length < 2 || _carReducedMotion()) return;
+      _carFaceLive(false);
+      _carTimer = setInterval(() => carouselStep(1), 7000);
+    }
+    function _carStop() { if (_carTimer) { clearInterval(_carTimer); _carTimer = null; } _carFaceLive(true); }
     function _carHold() { _carStop(); }                 // hover/focus pause (keeps the user's toggle state)
-    function _carRelease() { if (!_carPaused) _carStart(); }
+    // The pointer leaving does not restart a carousel that keyboard focus is still inside (row 1071's read).
+    function _carRelease() {
+      const car = $("home-carousel") && $("home-carousel").querySelector(".carousel");
+      if (car && car.contains(document.activeElement)) return;
+      if (!_carPaused) _carStart();
+    }
 
     // The "pleasing progress bar" for a background briefing recompute (remarks 6/7).
     // Determinate once producers report (done/total), indeterminate until then. Honest:

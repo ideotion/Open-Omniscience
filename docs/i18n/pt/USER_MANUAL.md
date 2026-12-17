@@ -95,7 +95,7 @@ pytest -q                            # full suite should be green
 open-omniscience                     # serves http://127.0.0.1:8000
 ```
 
-Na primeira execução, o aplicativo **carrega automaticamente um catálogo mundial (~3.400 domínios únicos
+Na primeira execução, o aplicativo **carrega automaticamente um catálogo mundial (cerca de 6.600 fontes em cerca de 6.400 domínios
 entre notícias, mercados, o conjunto do espectro político e portais oficiais de leis/PI)** para que você
 tenha algo a coletar imediatamente, inicializa o banco de dados SQLite e o índice FTS
 e (se ativado) inicia o agendador em segundo plano.
@@ -2157,9 +2157,7 @@ O aplicativo é um servidor FastAPI em `127.0.0.1:8000`; a interface web é um �
 `index.html` sem dependências, servido em `/`. O esquema legível por máquina fica em **`/openapi.json`**. As páginas interativas Swagger (`/docs`) e ReDoc
 (`/redoc`) ficam **desligadas por padrão**: elas fazem o navegador buscar scripts, estilos e uma fonte em hosts
 de terceiros, então um desenvolvedor que as queira inicia o aplicativo com `OO_API_DOCS=1`. Métricas Prometheus em `/metrics`. **Não há autenticação**, por concepção
-(somente loopback, um único usuário). Todos os endpoints têm **limite de taxa** (aproximadamente: leituras
-100/h, escritas/exportações 50/h, exclusões 20/h, importações em lote 10/h; `429` com
-`Retry-After` quando o limite é ultrapassado).
+(somente loopback, um único usuário). Cerca de setenta das rotas têm **limite de taxa**, escolhido conforme o custo de cada uma (por exemplo 100/h para uma leitura pesada, 50/h para uma escrita ou exportação, 20/h para uma exclusão, 10/h para uma importação em lote); as demais não têm nenhum. Uma chamada da própria interface desta máquina (loopback) recebe dez vezes cada limite. Passado um limite, a resposta é `429` com `Retry-After`.
 
 Um inventário resumido (consulte `/openapi.json`, ou `/docs` com `OO_API_DOCS=1`, para o esquema oficial e sempre atual, e
 `docs/ARCHITECTURE.md` para a descrição em texto):
@@ -2180,13 +2178,7 @@ CSV em `/api/catalog/sources`, `/export.csv`, `/template.csv`, `POST /import`.
 `PUT /api/scheduler/config`; `POST /api/scheduler/start|stop|run-now`.
 
 **Banco de dados e backup** — `GET /api/database/stats|coverage|countries`;
-`GET /api/database/backup` (instantâneo `.db` bruto; sob um nome que você listou em `OO_ALLOWED_HOSTS`, uma requisição que não indica de qual página vem precisa acrescentar o cabeçalho `X-OO-Download: 1`, como faz `curl -H "X-OO-Download: 1" …`; digitar o endereço num navegador, ou abrir um favorito, num nome desse tipo em HTTP simples não envia nada do que um navegador acrescentaria em loopback ou em HTTPS, então é recusado ali). Os backups são **criados** pelos motores
-de fluxo contínuo: volumes criptografados + paridade em `POST /api/backup/v2/volumes/start` (+ `/restore`,
-`/cancel`, `GET /volumes/status`) e a cópia de pasta para grandes volumes de dados em
-`POST /api/backup/folder/start` (+ `/plan`, `/restore`, `/{action}`, `GET /folder/status`).
-A restauração de um arquivo único mais antigo é a **mesclagem aditiva**:
-`POST /api/backup/v2/restore/preview`, `POST /api/backup/v2/restore/commit`,
-`GET /api/backup/v2/batches`. *(Os destrutivos `POST /api/database/restore` e
+`GET /api/database/backup` (instantâneo `.db` bruto; sob um nome que você listou em `OO_ALLOWED_HOSTS`, uma requisição que não indica de qual página vem precisa acrescentar o cabeçalho `X-OO-Download: 1`, como faz `curl -H "X-OO-Download: 1" …`; digitar o endereço num navegador, ou abrir um favorito, num nome desse tipo em HTTP simples não envia nada do que um navegador acrescentaria em loopback ou em HTTPS, então é recusado ali). Os backups são **criados** pela tarefa única do diálogo Exportar, em `POST /api/backup/export/start` (+ `/pause`, `/resume`, `/cancel`, `GET /export/status`), que grava os volumes criptografados + paridade e a cópia de pasta para grandes volumes de dados. Toda restauração, de um conjunto de volumes ou de um arquivo único mais antigo, passa pela **fila de importação** e é a **mesclagem aditiva**: `POST /api/backup/import-queue/start` (+ `/stop`, `/clear`, `GET /import-queue/status`); `GET /api/backup/v2/batches` lista o que importações anteriores acrescentaram. (`POST /api/backup/v2/volumes/start` e `/folder/start` ainda respondem a um script que as chame; `/restore` e `/cancel` dos volumes não têm botão.) *(Os destrutivos `POST /api/database/restore` e
 `/api/safety/restore/encrypted` foram removidos.)*
 
 **Sistema e rede** — `GET /api/system/vitals|network|interfaces`;

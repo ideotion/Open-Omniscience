@@ -82,6 +82,9 @@ def claim_trail_bundle(req: TrailBundleRequest, db: Session = Depends(get_db)) -
 
     An OSM-derived row rides with OpenStreetMap's credit and the ODbL line (Q823 = a);
     the 409 that refused such a bundle before the ruling is gone."""
+    from src.analytics.split_gate import refuse_when_split
+
+    refuse_when_split()  # R1046 (row 1090): covers every part of the library or is not made
     from src.analytics.claim_bundle import build_trail_bundle
 
     try:

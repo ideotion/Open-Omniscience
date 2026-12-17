@@ -383,7 +383,7 @@ def test_reindex_background_job_is_wired():
     assert "if commit:" in store  # the conditional final commit
     assert "commit_batch: int = 1" in store  # reindex_all_batch batches (default 1 = byte-identical)
     assert "_redo_committed" in store  # the no-loss fallback (mirror ingest_emails)
-    assert "OO_REINDEX_COMMIT_BATCH" in job  # the job reads the batch-size knob (default 1)
+    assert "def job_batch_settings(" in job  # the job's width: the drain's rules since row 1032 (OO_REINDEX_COMMIT_BATCH still honoured)
     # Phase 1.4: a tuning pass (FTS5 segment-merge + PRAGMA optimize planner stats) wired after the bulk
     # re-index AND the bulk newsletter import. Since 2026-11-15 the merge is bounded steps of a negative-count
     # 'merge' (the same single segment as 'optimize', without holding the writer gate for half an hour).
@@ -526,13 +526,13 @@ def test_render_p0_result_does_not_shadow_the_real_html_escaper():
 def test_dump_and_osm_pollers_clear_before_set():
     """Audit finding 2026-07-17 (L5): startDump's inline dump-progress poller and
     _osmPoll each created a fresh setInterval with NO shared timer variable to clear
-    first -- unlike the established _llmPullStartPoll/_volStartPoll/_fbStartPoll
-    pattern elsewhere in this file. Starting several dump editions (the multi-pick
+    first -- unlike the established _llmPullStartPoll pattern elsewhere in this file
+    (its siblings _volStartPoll and _fbStartPoll went with the dead panels they drove). Starting several dump editions (the multi-pick
     loop calls startDump once per edition) or clicking Download on several OSM
     regions in quick succession (a real action the merged region-list UI invites)
     stacked one independent 3s poller per start/click -- a polling-storm repeat of
     the 2026-06-27/07-01 item-F5 family. Regression guard: both pollers must
-    clear-before-set, matching the three known-good pollers' shape exactly."""
+    clear-before-set, matching the known-good poller's shape exactly."""
     appjs = app_js()
 
     def _fn_body(marker: str) -> str:
@@ -554,10 +554,10 @@ def test_dump_and_osm_pollers_clear_before_set():
     # sites) -- each declares its own module-level timer + a `if (TIMER) clearInterval`
     # guard before assigning a new one. The third one, _fbStartPoll, was removed with
     # the dead large-data folder panel it drove (2026-09-27 fix batch B18, R1): no
-    # element, button or handler reached it.
+    # element, button or handler reached it. _volStartPoll went the same way with the dead
+    # volume-set panel (row 1056, audit 0.7 D4-5).
     for timer, fn_marker in (
         ("_llmPullPoll", "function _llmPullStartPoll("),
-        ("_volPollTimer", "function _volStartPoll("),
     ):
         body = _fn_body(fn_marker)
         assert f"if ({timer}) clearInterval({timer});" in body, (
@@ -2257,6 +2257,15 @@ def test_ui_invariants():
     assert ".imp-pill { display:inline-flex; align-items:center; gap:5px; width:76px; flex:0 0 76px;" in html, (
         "the top-bar import pill needs a fixed footprint (CLAUDE.md #3, row 440)"
     )
+    # 3 (row 1038, audit 0.7 D2-4): the chip and the pill keep their slots WHILE HIDDEN (visibility, never display:none),
+    # the chip has one fixed width, and below the widths where the search box can absorb it the chip and the pill go
+    # compact by a constant -- measured in Chromium at 375-1600 px (tests/test_topbar_layout_row1038.py).
+    assert ".activity[hidden] { display:inline-flex; visibility:hidden; }" in html, "the activity chip keeps its slot (#3)"
+    assert ".imp-pill[hidden] { display:inline-flex; visibility:hidden; }" in html, "the import pill keeps its slot (#3)"
+    assert ".activity[hidden] { display:none; }" not in html and ".imp-pill[hidden] { display:none; }" not in html
+    assert ".activity { width:270px;" in html, "the activity chip needs a fixed width (#3)"
+    assert "@media (max-width:1320px) {\n      .activity { width:30px;" in html
+    assert "@media (max-width:1100px) {\n      .imp-pill { width:30px; flex:0 0 30px;" in html
     _cluster = re.sub(r"<!--.*?-->", "", html.split('id="statusCluster">', 1)[1], flags=re.S)
     _first = re.search(r"<\w+[^>]*\bid=\"([\w-]+)\"", _cluster)
     assert _first and _first.group(1) == "imp-pill", "the import pill must be the first item of the status cluster (#3)"
@@ -2380,6 +2389,12 @@ def test_ui_invariants():
     assert (_ROOT / "configs" / "routes_without_ui.tsv").exists(), (
         "routes no UI calls are listed with their reason (CLAUDE.md #35, R684)"
     )
+    # 35b. Row 1056 (audit 0.7 D4-5): a route reached only from dead code counts as uncalled. The volume-set
+    #      panel's three routes are listed with what serves them now, and the panel's ids stay out of every script.
+    _rows = (_ROOT / "configs" / "routes_without_ui.tsv").read_text(encoding="utf-8")
+    for _p in ("start", "cancel", "restore"):
+        assert f"POST\t/api/backup/v2/volumes/{_p}\t" in _rows, f"/v2/volumes/{_p} is listed (#35, row 1056)"
+    assert not re.search(r"""\$\(\s*["'`]vb-""", _ui_source()), "no script reads the removed #vb-* panel (#35, row 1056)"
     # 8. external links ALWAYS confirmed via popup before opening (ruled
     #    2026-06-10) — delegated capture-phase guard in the UI.
     assert "_externalLinkGuard" in html, (
@@ -5911,7 +5926,7 @@ def test_concept_map_two_tier_browse_and_clickable_countries():
     # Clickable countries: the ooMap polygon drill, the table-row drill, and the
     # "not mapped" bucket drill all resolve through the SAME shared function.
     assert "onCountry: (iso) => _conceptDrillCountry(ringId, iso)" in js
-    assert '<tr style="cursor:pointer" data-on-click="_conceptDrillCountry(' in js
+    assert '<tr style="cursor:pointer" tabindex="0" data-on-click="_conceptDrillCountry(' in js  # row 1041: keyboard too
     assert 'data-on-click="_conceptDrillCountry(${esc(JSON.stringify(ringId))}, null)"' in js, (
         "the not-mapped/unlocated bucket must be a clickable drill, never a dead-end div"
     )
@@ -6827,7 +6842,10 @@ def test_volume_backup_job_wired_slice_1c():
     jobs = (_SRC / "api" / "jobs.py").read_text(encoding="utf-8")
     assert "_volume_backup_jobs" in jobs and "volume-backup" in jobs
     src = _ui_source()
-    assert "volBackupStart" in src and "volRestoreStart" in src and "vb-dest" in src
+    # Row 1056 (audit 0.7 D4-5): the volume-set panel (volBackupStart, volRestoreStart, #vb-dest) read
+    # elements no page had and is gone. The export dialog builds the set, the Import queue restores it,
+    # and the Verify button still calls the volume routes below.
+    assert "function volBackupStart(" not in src and "function volRestoreStart(" not in src and 'id="vb-dest"' not in src
 
     # The backend route for each volume endpoint = "/api/backup" + the decorator path.
     backend_routes = {
@@ -6839,10 +6857,8 @@ def test_volume_backup_job_wired_slice_1c():
     assert frontend_routes, "frontend calls no /api/backup/v2/volumes/* route"
     missing = frontend_routes - backend_routes
     assert not missing, f"frontend calls volume routes with no matching backend route: {missing}"
-    # all four endpoints present
-    assert {"/api/backup/v2/volumes/" + a for a in ("start", "restore", "status", "cancel")} <= (
-        backend_routes | frontend_routes
-    )
+    # all four endpoints present (the ones no page calls are listed in configs/routes_without_ui.tsv)
+    assert {"/api/backup/v2/volumes/" + a for a in ("start", "restore", "status", "cancel")} <= backend_routes
 
 
 def test_favicon_route_and_brand_icon_wired():

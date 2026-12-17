@@ -2987,7 +2987,7 @@
       const rowsFor = (areas, label) => areas.length
         ? "<tr><th>" + label + "</th><th>Top keywords</th></tr>" + areas.map(a =>
             `<tr><td><strong>${a.code ? ooCountryCell(a.code) : esc(a.name)}</strong>${a.country&&a.name?` <span class="muted">${ooCountryCell(a.country)}</span>`:""}</td><td>` +
-            a.top.map(t => `<span class="pill" style="cursor:pointer" translate="no" data-on-click='pickTerm(${esc(JSON.stringify(t.term))})'>${esc(t.term)} ${t.mentions}</span>`).join(" ") +
+            a.top.map(t => `<span class="pill" style="cursor:pointer" translate="no" data-on-click='pickTerm(${esc(JSON.stringify(t.term))})' tabindex="0" role="button" data-on-key="Enter Space" data-on-keydown='ooPrevent(event);pickTerm(${esc(JSON.stringify(t.term))})'>${esc(t.term)} ${t.mentions}</span>`).join(" ") +
             `</td></tr>`).join("")
         : `<tr><td class="muted">No data yet: no mention in this window comes from a source with a country or city. Rows appear on their own as such articles are indexed.</td></tr>`;
       $("map-countries").innerHTML = rowsFor(d.countries || [], "Country");
@@ -3242,7 +3242,7 @@
     }
 
     // Audit finding 2026-07-17 (L5): a shared, clear-before-set poll timer -- mirrors
-    // the established _llmPullStartPoll/_volStartPoll pattern. Without
+    // the established _llmPullStartPoll pattern. Without
     // this, starting several dump downloads in quick succession (the multi-edition
     // picker loop just below calls startDump once per edition, sequentially awaited
     // but each spawning its OWN fire-and-forget poller) stacked one independent 3s
@@ -3373,7 +3373,7 @@
     }
 
     // Audit finding 2026-07-17 (L5): a shared, clear-before-set poll timer -- mirrors
-    // the established _llmPullStartPoll/_volStartPoll pattern. Without
+    // the established _llmPullStartPoll pattern. Without
     // this, clicking Download on several regions in quick succession (a real user
     // action the merged region-list UI invites -- each click calls startOsmDownload,
     // which calls _osmPoll) stacked one independent 3s poller per click -- a
