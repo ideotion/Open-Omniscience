@@ -779,6 +779,8 @@ def earlier_copy_delete(body: EarlierCopyBody) -> dict:
         raise HTTPException(status_code=404, detail="that is not an earlier copy the library's folder holds")
     if reason == "busy":
         raise HTTPException(status_code=409, detail="the library's files are being worked on; try again when that is done")
+    if reason == "overwritten_not_removed":
+        raise HTTPException(status_code=409, detail="the copy was overwritten in full, but its name could not be removed")
     raise HTTPException(status_code=409, detail="the copy could not be overwritten; it was left in place")
 
 

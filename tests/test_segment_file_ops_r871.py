@@ -172,6 +172,9 @@ def test_an_encrypt_reads_a_pinned_plaintext_file_and_retires_it_by_rename(data,
     assert (data / "corpus" / retired).read_bytes()[:15] == b"SQLite format 3"
     assert (data / "corpus" / "seg-1.db").read_bytes()[:15] != b"SQLite format 3"
     assert sorted(_names(data)) == sorted(["seg-1.db", retired])
+    main = data / "open_omniscience.db"
+    assert at_rest_state.retired_names(main, data / "corpus" / retired) == _ident(data / "corpus" / "seg-1.db"), (
+        "R1042: the swap records its retired copy, bound to it and to the replacement it put in place")
     segment_open.open_segment(_seg(1), key=_PW).close()
     assert segment_open.sweep_rewrite_leftovers() == 0 and retired in _names(data), "a retired file is never swept"
 

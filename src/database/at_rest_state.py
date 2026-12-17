@@ -454,8 +454,9 @@ def pending_delete_nonces(main: Path) -> frozenset[str]:
 
 #: R1042: a segment copy retired by a swap (``corpus/seg-<n>.db.old-<16 hex>``, written by ``segment_open.replace_segment``) is
 #: removed automatically only when this field names it: the swap wrote the entry, bound to the retired file's own (device, inode)
-#: and a MAC of its first 16 bytes under the record's binding key (no byte of the file is stored), with the name of the segment
-#: that replaced it. A ``.old-`` file with no entry, or one whose entry no longer names it, is only ever listed for the person.
+#: (that, with the name's 64 random bits, is the binding; the MAC of its first 16 bytes under the record's binding key adds
+#: little, since a plaintext SQLite file always starts with the same header, and no byte of the file is stored), with the name
+#: and the (device, inode) of the segment file that replaced it. A ``.old-`` file with no entry, or one whose entry no longer names it, is only ever listed for the person.
 RETIRED_FIELD = "retired_copies"
 _RETIRED_NAME_RE = re.compile(r"\A(seg-[1-9][0-9]{0,3}\.db)\.old-[0-9a-f]{16}\Z")
 _RETIRED_MAX = 64
@@ -472,8 +473,10 @@ def _retired_entries(doc: Any) -> dict[str, dict[str, Any]]:
         if m is None or not isinstance(e, dict):
             continue
         dev, ino, mac, rep_ = e.get("dev"), e.get("ino"), e.get("mac"), e.get("replacement")
-        if type(dev) is int and type(ino) is int and isinstance(mac, str) and len(mac) == 64 and rep_ == m.group(1):
-            out[name] = {"dev": dev, "ino": ino, "mac": mac, "replacement": rep_}
+        rdev, rino = e.get("rep_dev"), e.get("rep_ino")
+        if (type(dev) is int and type(ino) is int and isinstance(mac, str) and len(mac) == 64 and rep_ == m.group(1)
+                and type(rdev) is int and type(rino) is int):
+            out[name] = {"dev": dev, "ino": ino, "mac": mac, "replacement": rep_, "rep_dev": rdev, "rep_ino": rino}
     return dict(sorted(out.items())[:_RETIRED_MAX])
 
 
@@ -484,9 +487,10 @@ def _retired_mac(key: bytes, name: str, head: bytes) -> str:
     return hmac.new(key, b"retired-copy\0" + name.encode("ascii") + b"\0" + head[:16], hashlib.sha256).hexdigest()
 
 
-def note_retired(main: Path, retired: Path) -> bool:
+def note_retired(main: Path, retired: Path, replacement: tuple[int, int]) -> bool:
     """R1042: record that a swap of this installation retired the segment copy at ``retired`` (its name
-    ``seg-<n>.db.old-<16 hex>``; the replacement is ``seg-<n>.db``), bound to that very file. Returns False (nothing recorded:
+    ``seg-<n>.db.old-<16 hex>``; the replacement is ``seg-<n>.db``, the file with (device, inode) ``replacement``), bound to
+    that very file. Returns False (nothing recorded:
     the copy is then only listed for the person, never removed automatically) when the name is not a retired name, the file
     cannot be marked or the record cannot be written. Never raises."""
     name = retired.name
@@ -513,7 +517,8 @@ def note_retired(main: Path, retired: Path) -> bool:
             if len(entries) >= _RETIRED_MAX and name not in entries:
                 return False
             entries[name] = {"dev": int(mark[0]), "ino": int(mark[1]), "mac": _retired_mac(key, name, mark[2]),
-                             "replacement": name.split(".old-", 1)[0]}
+                             "replacement": name.split(".old-", 1)[0],
+                             "rep_dev": int(replacement[0]), "rep_ino": int(replacement[1])}
             doc[RETIRED_FIELD] = entries
             text = json.dumps(_serialisable(doc), indent=1, sort_keys=True)
             if len(text.encode("utf-8")) > RECORD_MAX_BYTES:
@@ -525,9 +530,10 @@ def note_retired(main: Path, retired: Path) -> bool:
         return False
 
 
-def retired_names(main: Path, retired: Path) -> bool:
-    """R1042: whether the record holds an entry for the retired copy's name AND it names the very file at ``retired`` now (the
-    same device, inode and MAC of its first 16 bytes). Anything unreadable, missing or malformed is False. Never raises."""
+def retired_names(main: Path, retired: Path) -> tuple[int, int] | None:
+    """R1042: when the record holds an entry for the retired copy's name AND it names the very file at ``retired`` now (the
+    same device, inode and MAC of its first 16 bytes), the (device, inode) of the replacement the swap put in its place; else
+    None (anything unreadable, missing or malformed). Never raises."""
     try:
         name = retired.name
         doc = _read_record_at(_record_path(main))
@@ -535,14 +541,16 @@ def retired_names(main: Path, retired: Path) -> bool:
         entry = _retired_entries(doc).get(name)
         mark = _head_mark(retired)
         if key is None or entry is None or mark is None:
-            return False
+            return None
         import hmac
 
-        return (entry["dev"], entry["ino"]) == (mark[0], mark[1]) and hmac.compare_digest(
+        if (entry["dev"], entry["ino"]) == (mark[0], mark[1]) and hmac.compare_digest(
             bytes.fromhex(entry["mac"]), bytes.fromhex(_retired_mac(key, name, mark[2]))
-        )
+        ):
+            return (entry["rep_dev"], entry["rep_ino"])
+        return None
     except Exception:  # noqa: BLE001 - no evidence
-        return False
+        return None
 
 
 def drop_retired(main: Path, names: Any) -> None:

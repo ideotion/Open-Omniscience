@@ -41,16 +41,27 @@ def _write(p: Path, body: bytes = b"SQLite format 3\x00" + b"x" * 4080) -> Path:
     return p
 
 
-def _set(*open_names: str):
+def _ident(p: Path) -> tuple[int, int]:
+    st = os.lstat(p)
+    return (st.st_dev, st.st_ino)
+
+
+def _set(data: Path, *open_names: str):
+    """A stand-in for the open set: each named part open, opened from the file at its name now."""
     segs = [SimpleNamespace(file_name=n, seg_no=int(n.split("-")[1].split(".")[0])) for n in open_names]
-    return SimpleNamespace(segments=segs, opened=lambda: [s.seg_no for s in segs])
+    froms = {s.seg_no: _ident(_folder(data) / s.file_name) for s in segs}
+    return SimpleNamespace(segments=segs, opened=lambda: sorted(froms), opened_from=froms.get)
+
+
+def _note(main: Path, old: Path, rep: tuple[int, int] = (0, 0)) -> bool:
+    return at_rest_state.note_retired(main, old, rep)
 
 
 def test_record_holds_only_retired_names(data):
     main = data / "open_omniscience.db"
     bad = _write(_folder(data) / "seg-1.db")
-    assert not at_rest_state.note_retired(main, bad)
-    assert not at_rest_state.note_retired(main, _write(_folder(data) / "seg-1.db.old-XYZ"))
+    assert not _note(main, bad)
+    assert not _note(main, _write(_folder(data) / "seg-1.db.old-XYZ"))
     assert at_rest_state.retired_entry_names(main) == frozenset()
 
 
@@ -58,7 +69,7 @@ def test_record_holds_only_retired_names(data):
 def test_note_binds_the_entry_to_that_very_file(data):
     main = data / "open_omniscience.db"
     old = _write(_folder(data) / OLD)
-    assert at_rest_state.note_retired(main, old)
+    assert _note(main, old)
     assert at_rest_state.retired_entry_names(main) == {OLD}
     assert at_rest_state.retired_names(main, old)
     # another file (same first bytes) moved under the same name is not the one the swap retired
@@ -73,7 +84,7 @@ def test_note_binds_the_entry_to_that_very_file(data):
 def test_changed_head_breaks_the_binding(data):
     main = data / "open_omniscience.db"
     old = _write(_folder(data) / OLD)
-    assert at_rest_state.note_retired(main, old)
+    assert _note(main, old)
     with open(old, "r+b") as f:
         f.write(b"Z" * 16)
     assert not at_rest_state.retired_names(main, old)
@@ -81,11 +92,13 @@ def test_changed_head_breaks_the_binding(data):
 
 def test_malformed_entries_are_dropped():
     doc = {at_rest_state.RETIRED_FIELD: {
-        OLD: {"dev": 1, "ino": 2, "mac": "a" * 64, "replacement": "seg-1.db"},
-        "seg-2.db.old-0123456789abcdef": {"dev": 1, "ino": 2, "mac": "a" * 64, "replacement": "seg-1.db"},
-        "../x.db.old-0123456789abcdef": {"dev": 1, "ino": 2, "mac": "a" * 64, "replacement": "x.db"},
-        "seg-3.db.old-0123456789abcdef": {"dev": "1", "ino": 2, "mac": "a" * 64, "replacement": "seg-3.db"},
+        OLD: {"dev": 1, "ino": 2, "mac": "a" * 64, "replacement": "seg-1.db", "rep_dev": 1, "rep_ino": 3},
+        "seg-2.db.old-0123456789abcdef": {"dev": 1, "ino": 2, "mac": "a" * 64, "replacement": "seg-1.db", "rep_dev": 1, "rep_ino": 3},
+        "../x.db.old-0123456789abcdef": {"dev": 1, "ino": 2, "mac": "a" * 64, "replacement": "x.db", "rep_dev": 1, "rep_ino": 3},
+        "seg-3.db.old-0123456789abcdef": {"dev": "1", "ino": 2, "mac": "a" * 64, "replacement": "seg-3.db", "rep_dev": 1, "rep_ino": 3},
     }}
+    doc[at_rest_state.RETIRED_FIELD]["seg-4.db.old-0123456789abcdef"] = {
+        "dev": 1, "ino": 2, "mac": "a" * 64, "replacement": "seg-4.db"}  # no replacement identity: dropped
     assert set(at_rest_state._retired_entries(doc)) == {OLD}
 
 
@@ -93,15 +106,15 @@ def test_malformed_entries_are_dropped():
 def test_sweep_removes_only_a_recorded_copy_whose_replacement_is_open(data):
     main = data / "open_omniscience.db"
     f = _folder(data)
-    _write(f / "seg-1.db")
+    rep = _ident(_write(f / "seg-1.db"))
     recorded = _write(f / OLD)
-    assert at_rest_state.note_retired(main, recorded)
+    assert _note(main, recorded, rep)
     unrecorded = _write(f / "seg-1.db.old-fedcba9876543210")
     # replacement not open: nothing goes
-    assert segment_open.sweep_retired_copies(_set()) == 0
+    assert segment_open.sweep_retired_copies(_set(data)) == 0
     assert recorded.exists() and unrecorded.exists()
     # replacement open: only the recorded copy goes
-    assert segment_open.sweep_retired_copies(_set("seg-1.db")) == 1
+    assert segment_open.sweep_retired_copies(_set(data, "seg-1.db")) == 1
     assert not recorded.exists() and unrecorded.exists()
     assert at_rest_state.retired_entry_names(main) == frozenset()
     got = segment_open.earlier_copies()
@@ -116,23 +129,39 @@ def test_sweep_removes_only_a_recorded_copy_whose_replacement_is_open(data):
 def test_sweep_keeps_a_recorded_copy_when_its_replacement_file_is_missing(data):
     main = data / "open_omniscience.db"
     recorded = _write(_folder(data) / OLD)
-    assert at_rest_state.note_retired(main, recorded)
-    assert segment_open.sweep_retired_copies(_set("seg-1.db")) == 0
+    assert _note(main, recorded)
+    assert segment_open.sweep_retired_copies(_set(data)) == 0
     assert recorded.exists()
     assert segment_open.earlier_copies()["listed"][0]["replacement_present"] is False
+
+
+@posix_only
+def test_sweep_keeps_a_copy_when_the_open_part_is_not_the_swap_s_replacement(data):
+    main = data / "open_omniscience.db"
+    f = _folder(data)
+    swapped_in = _write(f / "seg-1.db")
+    rep = _ident(swapped_in)
+    recorded = _write(f / OLD)
+    assert _note(main, recorded, rep)
+    stale = _set(data, "seg-1.db")  # this process opened the file the swap put there
+    # another process then put yet another file at the part's name: the open file is no longer the one at the name
+    os.replace(_write(f / "newer"), f / "seg-1.db")
+    assert segment_open.sweep_retired_copies(stale) == 0
+    assert segment_open.sweep_retired_copies(_set(data, "seg-1.db")) == 0  # the file now there is not the recorded one
+    assert recorded.exists()
 
 
 @posix_only
 def test_sweep_never_follows_a_link(data, tmp_path):
     main = data / "open_omniscience.db"
     f = _folder(data)
-    _write(f / "seg-1.db")
+    rep = _ident(_write(f / "seg-1.db"))
     target = _write(tmp_path / "elsewhere.db")
     real = _write(f / OLD)
-    assert at_rest_state.note_retired(main, real)
+    assert _note(main, real, rep)
     real.unlink()
     os.symlink(target, f / OLD)
-    assert segment_open.sweep_retired_copies(_set("seg-1.db")) == 0
+    assert segment_open.sweep_retired_copies(_set(data, "seg-1.db")) == 0
     assert target.read_bytes().startswith(b"SQLite format 3")
 
 
@@ -140,11 +169,11 @@ def test_sweep_never_follows_a_link(data, tmp_path):
 def test_sweep_waits_while_the_files_are_held(data, monkeypatch):
     main = data / "open_omniscience.db"
     f = _folder(data)
-    _write(f / "seg-1.db")
+    rep = _ident(_write(f / "seg-1.db"))
     recorded = _write(f / OLD)
-    assert at_rest_state.note_retired(main, recorded)
+    assert _note(main, recorded, rep)
     with segment_open._FILES_LOCK:
-        assert segment_open.sweep_retired_copies(_set("seg-1.db")) == 0
+        assert segment_open.sweep_retired_copies(_set(data, "seg-1.db")) == 0
         assert segment_open.delete_earlier_copy(OLD) == {"removed": False, "reason": "busy"}
     assert recorded.exists()
 
@@ -199,5 +228,19 @@ def test_swap_writes_the_record():
     import inspect
 
     src = inspect.getsource(segment_open._replace_segment)
-    assert "_note_retired(" in src
+    assert "_note_retired(folder / retired, rw.ident)" in src
     assert "sweep_retired_copies(self)" in inspect.getsource(segment_open.SegmentSet.open_all)
+
+
+@posix_only
+def test_a_copy_overwritten_but_not_unlinked_is_reported_as_such(data, monkeypatch):
+    old = _write(_folder(data) / OLD)
+
+    def refuse(*a, **k):
+        raise PermissionError("held")
+
+    monkeypatch.setattr(segment_open.os, "unlink", refuse)
+    got = segment_open.delete_earlier_copy(OLD)
+    assert got["removed"] is False and got["reason"] == "overwritten_not_removed"
+    monkeypatch.undo()
+    assert old.read_bytes() == b"\0" * 4096  # overwritten in full, never reported as "left in place"
