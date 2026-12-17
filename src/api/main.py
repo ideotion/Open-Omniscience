@@ -1054,6 +1054,17 @@ async def lifespan(app: FastAPI):
             logger.warning("background jobs still running at the shutdown disposal: %s", ", ".join(jobs_left))
     except Exception as exc:  # noqa: BLE001 - best-effort shutdown
         log_failure(logger, "Error stopping the background jobs on shutdown", exc, level=logging.WARNING)
+    # Row 1067 (audit D5-7, the A-029 shape one level down): a re-index computes in worker PROCESSES, which no thread stop reaches. A
+    # SIGTERM right after a re-index started left its forkserver and three workers (~290 MB each) running past the app. Every live pool's
+    # workers are ended here, after the jobs had their deadline to stop cleanly, and the forkserver is stopped. Only the power button's
+    # own stop did this before (src/safety/shutdown.py).
+    try:
+        from src.analytics.reindex_parallel import stop_forkserver, terminate_live_pools
+
+        terminate_live_pools()
+        stop_forkserver()
+    except Exception as exc:  # noqa: BLE001 - best-effort shutdown
+        log_failure(logger, "Error ending the re-index worker processes on shutdown", exc, level=logging.WARNING)
     # A job past the deadline keeps its thread, and the disposal below would not stop it writing: the pool opens a fresh connection on
     # its next checkout. From here on the database is closed to jobs (those threads by name, any job thread, their helper threads and
     # the manual collection pass), whatever the wait found, even if the wait itself failed (R689).

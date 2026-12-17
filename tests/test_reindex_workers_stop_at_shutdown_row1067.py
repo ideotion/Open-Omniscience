@@ -1,0 +1,90 @@
+"""Row 1067 (audit D5-7): the re-index worker processes and their forkserver end at the app's shutdown.
+
+A SIGTERM right after a re-index started left its forkserver and three workers (~290 MB each) running past the server: the
+lifespan shutdown stopped job THREADS (A-029), and nothing reached the worker PROCESSES. The shutdown now ends every live pool's
+workers and stops the forkserver. Exercised in a child process (its own pools and forkserver, nothing shared with the test run):
+a pool is busy on a long task, the shutdown's two calls run, and every process they owned is gone.
+"""
+
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from src.api.main import lifespan
+from tests.test_core_guard import python_function_source
+
+ROOT = Path(__file__).resolve().parents[1]
+
+_CHILD = r"""
+import json, os, time
+from concurrent.futures import ProcessPoolExecutor
+from src.analytics import reindex_parallel as rp
+
+ctx = rp._pool_context()
+pool = ProcessPoolExecutor(max_workers=2, mp_context=ctx)
+rp._register_pool(pool)
+futs = [pool.submit(time.sleep, 120) for _ in range(2)]
+for _ in range(200):
+    if len(pool._processes) == 2 and all(p.is_alive() for p in pool._processes.values()):
+        break
+    time.sleep(0.05)
+workers = list(pool._processes.values())
+from multiprocessing import forkserver as fs
+fs_pid = getattr(fs._forkserver, "_forkserver_pid", None)
+killed = rp.terminate_live_pools()
+stopped = rp.stop_forkserver()
+for w in workers:
+    w.join(10)
+alive_fs = None
+if fs_pid is not None:
+    for _ in range(200):
+        try:
+            os.kill(fs_pid, 0)
+            alive_fs = True
+        except OSError:
+            alive_fs = False
+            break
+        try:
+            os.waitpid(fs_pid, os.WNOHANG)
+        except (ChildProcessError, OSError):
+            pass
+        time.sleep(0.05)
+print("RESULT " + json.dumps({"method": ctx.get_start_method(), "workers": len(workers), "killed": killed,
+      "alive": [w.is_alive() for w in workers], "fs": fs_pid is not None, "stopped": stopped, "fs_alive": alive_fs}))
+os._exit(0)
+"""
+
+
+def test_the_shutdown_calls_end_busy_workers_and_the_forkserver():
+    proc = subprocess.run([sys.executable, "-c", _CHILD], cwd=ROOT, capture_output=True, text=True, timeout=180,
+                          env={**__import__("os").environ, "PYTHONPATH": str(ROOT)})
+    line = next((ln for ln in proc.stdout.splitlines() if ln.startswith("RESULT ")), None)
+    assert line, (proc.stdout + proc.stderr)[-2000:]
+    got = json.loads(line[7:])
+    assert got["workers"] == 2 and got["killed"] == 2 and got["alive"] == [False, False], got
+    if got["method"] == "forkserver":
+        assert got["fs"] and got["stopped"] is True and got["fs_alive"] is False, got
+    else:  # spawn (Windows): there is no forkserver to stop
+        assert got["stopped"] is False, got
+
+
+def test_stop_forkserver_is_a_no_op_without_one(monkeypatch):
+    fs = pytest.importorskip("multiprocessing.forkserver")
+
+    from src.analytics import reindex_parallel as rp
+
+    monkeypatch.setattr(fs._forkserver, "_forkserver_pid", None)
+    assert rp.stop_forkserver() is False
+
+
+def test_the_lifespan_shutdown_ends_the_workers_after_the_jobs_had_their_deadline():
+    src = python_function_source((ROOT / "src/api/main.py").read_text("utf-8"), lifespan.__name__)
+    jobs = src.index("stop_all_jobs(5.0)")
+    pools = src.index("terminate_live_pools()")
+    server = src.index("stop_forkserver()")
+    assert jobs < pools < server < src.index("close_for_jobs(running_job_threads())")
