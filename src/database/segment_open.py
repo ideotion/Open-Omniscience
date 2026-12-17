@@ -1601,6 +1601,57 @@ _REGISTRY_EVER_READ = False
 REGISTRY_UNREADABLE: dict[str, Any] = {"total": None, "opened": None, "opening": False, "unavailable": [], "registry": "unreadable"}
 
 
+#: Row 1084 (Plan, item 6): the start (the sweeps, then the registry read) runs off the unlock request, in its own thread.
+#: Until it ends no reader lists the parts (:func:`segments_closed` is True, the status says "starting") and no import writes
+#: a new part (:func:`wait_started`). A count, since a second init can start one while the first still runs.
+_STARTS = 0
+_STARTS_DONE = threading.Condition(threading.Lock())
+
+#: What the status says while the start runs: the number of parts is not known yet, never 0.
+STARTING_STATUS: dict[str, Any] = {"total": None, "opened": None, "opening": True, "unavailable": [], "registry": "starting"}
+
+
+def starting() -> bool:
+    """True while a start (sweeps and registry read) is running here."""
+    with _STARTS_DONE:
+        return _STARTS > 0
+
+
+def wait_started(timeout: float | None = None) -> bool:
+    """Wait until no start is running; False if one still runs after ``timeout`` seconds."""
+    with _STARTS_DONE:
+        return _STARTS_DONE.wait_for(lambda: _STARTS == 0, timeout)
+
+
+def start_in_background(shared_con_factory: Any = None) -> None:
+    """:func:`start_background_open` in its own thread (row 1084), so the unlock request never waits on a sweep. Marked as
+    started BEFORE this returns, so a reader or an import that comes after the unlock already sees the start running."""
+    global _STARTS
+    with _STARTS_DONE:
+        _STARTS += 1
+    try:
+        threading.Thread(target=_run_start, args=(shared_con_factory,), name="oo-segment-start", daemon=True).start()
+    except BaseException:
+        _start_ended()
+        raise
+
+
+def _run_start(shared_con_factory: Any) -> None:
+    try:
+        start_background_open(shared_con_factory)
+    except Exception as exc:  # noqa: BLE001 - a start that fails opens nothing; the next unlock starts again
+        log_failure(_LOG, "the library parts could not be opened", exc, level=logging.DEBUG)
+    finally:
+        _start_ended()
+
+
+def _start_ended() -> None:
+    global _STARTS
+    with _STARTS_DONE:
+        _STARTS -= 1
+        _STARTS_DONE.notify_all()
+
+
 def bump_view() -> None:
     """Say that what this process can read of the segment files may have changed (:data:`_VIEW`)."""
     global _VIEW
@@ -1619,6 +1670,8 @@ def segments_closed() -> bool:
     (:func:`exclusive_files`), or the last registry read found segments and no set is open now (closed by a lock, a
     restore or encrypt, and not yet opened again). A cache key then says so (R826 condition (1)), so an answer stored for a
     corpus without segments is never served in that window."""
+    if starting():
+        return True  # row 1084: the start's sweeps have not ended, so no set is listed yet
     with _CURRENT_LOCK:
         if _CURRENT is not None:
             return False
@@ -1640,7 +1693,9 @@ def segment_files_present() -> bool:
 
 
 def current_set() -> SegmentSet | None:
-    """The live set, or None (no segment registered, nothing started, or the registry unread)."""
+    """The live set, or None (no segment registered, nothing started, the registry unread, or a start still running)."""
+    if starting():
+        return None  # row 1084: never a set the start's sweeps have not finished with
     with _CURRENT_LOCK:
         return _CURRENT
 
@@ -1650,6 +1705,8 @@ def current_status() -> dict:
     registry; an empty set's (``total`` 0) when none is registered or nothing was started."""
     if _FILES_LOCK.locked():
         return dict(FILES_BUSY_STATUS)
+    if starting():
+        return dict(STARTING_STATUS)
     with _CURRENT_LOCK:
         cur, unread = _CURRENT, _REGISTRY_UNREAD
     if cur is None:

@@ -698,11 +698,24 @@ def _open_segments(segs: list[Segment]) -> list[Segment]:
     return [s for s in segs if not s.implicit and s.seg_no >= 1 and s.state == "open"]
 
 
+#: Row 1084 (Plan, item 6): how long a new part waits for the start's sweeps (they end in seconds on any store).
+START_WAIT_S = 120.0
+
+
+def _after_start() -> None:
+    """No new part is written before the start's sweeps end, so a sweep never meets a file a load is making."""
+    from src.database.segment_open import wait_started
+
+    if not wait_started(START_WAIT_S):
+        raise SegmentError("the library parts are still being opened; try again in a moment")
+
+
 def open_writer(shared_con: Any, *, key: str | None = None) -> SegmentWriter:
     """The writer of the one open segment, making the first segment when there is none. ``shared_con`` is a DB-API
     connection to the SHARED file in autocommit mode (``isolation_level=None``). Raises :class:`WriterBusy` while this
     process already has a writer: settling then could close the segment it is writing."""
     require_writes()
+    _after_start()
     with _REGISTRY_LOCK:
         if _WRITER_LOCK.locked():
             raise WriterBusy("this process already has the open segment open for writing")
@@ -950,6 +963,7 @@ def open_bulk_load(shared_con: Any, *, key: str | None = None, size: int | None 
     :func:`open_writer` settles it, unless this process has a writer open: settling then could close the segment it is
     writing, and that writer's own open already settled what a crash left."""
     require_writes()
+    _after_start()
     with _REGISTRY_LOCK:
         segs = _on_shared(registry, shared_con) if _WRITER_LOCK.locked() else _settle(shared_con, key)
         # The claim is on disk BEFORE the reservation commits (another process's settle that sees the reservation then

@@ -775,9 +775,9 @@ def init_db() -> None:
 
 def _open_segments() -> None:
     try:
-        from src.database.segment_open import start_background_open
+        from src.database.segment_open import start_in_background
 
-        start_background_open()
+        start_in_background()  # row 1084: the sweeps and the registry read run off the unlock request
     except Exception as exc:  # noqa: BLE001 - a segment that cannot open is "unavailable", never a failed start
         logging.getLogger(__name__).debug("corpus segments not opened (%s)", type(exc).__name__)
 
