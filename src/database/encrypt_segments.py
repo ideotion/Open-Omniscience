@@ -4,9 +4,12 @@ A library stored in several parts (the shared file plus ``corpus/seg-<n>.db``) i
 passphrase. The order and every crash point follow the design note (postgres-evaluation/ROW-536-encrypt-across-segments-
 design-note.md, revised for R872 and its amendment):
 
-0. Before any file is touched, every registered part is opened with every reader check (one that cannot be opened refuses
-   the whole run, nothing encrypted), room is checked for the largest, and each plaintext part's (device, inode) is pinned in
-   the at-rest record (:func:`src.database.at_rest_state.note_pins`).
+0. Before any file is touched, room is checked for the shared file and the largest part, every registered part is opened
+   with every reader check (one that cannot be opened refuses the whole run, nothing encrypted), and each plaintext part is
+   pinned: its (device, inode), size and SHA-256 are written INTO THE SHARED FILE (``derived_meta``), which the next step
+   encrypts, so from then on the pins are under the library's own authentication and a forged or reset at-rest record cannot
+   name a file the library did not pin. A copy of the (device, inode) goes in the at-rest record, for the start-up recovery
+   and the status only.
 C. The shared file is encrypted as before (``encrypt_tool.encrypt_all``), then, one part at a time:
 1. ``segment_open.rewrite_segment`` makes and verifies a ciphertext copy ``seg-<n>.db.rw-<16 hex>`` from the pinned plaintext.
 2-3. ``segment_open.replace_segment(retire=True)`` renames the plaintext to ``seg-<n>.db.old-<16 hex>`` (one name at all times,
@@ -17,9 +20,13 @@ C. The shared file is encrypted as before (``encrypt_tool.encrypt_all``), then, 
 6. The pin goes.
 
 A stop between steps leaves each part either plaintext and pinned (it reads "unavailable" beside the encrypted shared file,
-is listed as pending, and the same encrypt with the same passphrase finishes it) or encrypted with its retired copy recorded
-(the start-up sweep overwrites and removes it once the new file has opened, R1042). A crash between the two renames leaves no
-file at the part's name: the next start renames the pinned plaintext back (:func:`segment_open.recover_interrupted_encrypt`).
+is listed as pending, and the same encrypt with the same passphrase, or the next unlock, finishes it, reading it only when its
+identity, size and SHA-256 are still the pinned ones, checked again after the copy) or encrypted with its plaintext copy still
+there and its pin kept (pending; the finish overwrites every copy with the pinned identity, whole or partly overwritten,
+recorded or not, once the encrypted part opens with the key). A new file that did not open with the key is put aside and the
+plaintext put back (:func:`segment_open.undo_replace`). A crash between the two renames leaves no file at the part's name and
+the new copy beside it: the next start renames the pinned plaintext back (:func:`segment_open.recover_interrupted_encrypt`).
+Limit: while a part is pending it is plaintext on the disk, as the whole library was before the encrypt.
 No plaintext copy of a part is ever made; the shared file keeps its own pre-encrypt snapshot, which holds the shared file only.
 The key goes to SQLCipher only as a bound value, and no path or key is in any message (part numbers only).
 """
@@ -53,20 +60,132 @@ def store_name(seg_no: int) -> str:
     return f"corpus:seg-{int(seg_no)}"
 
 
+#: The ``derived_meta`` key prefix of a pin in the shared file (key ``encrypt_pin:seg-<n>.db``, a JSON value).
+PIN_KEY = "encrypt_pin:"
+
+
+@dataclass(frozen=True)
+class Pin:
+    dev: int
+    ino: int
+    size: int
+    sha256: str
+
+    @property
+    def ident(self) -> tuple[int, int]:
+        return (self.dev, self.ino)
+
+
 @dataclass(frozen=True)
 class Part:
     seg: Any  # segments.Segment
-    pin: tuple[int, int] | None  # None: the part's file is already encrypted (a resumed run)
+    pin: Pin | None  # the plaintext part's pin; None when the part's file is already encrypted
+    leftover: Pin | None = None  # an encrypted part's pin still held: its plaintext copies are overwritten, then it goes
+    skipped: str | None = None  # a resumed run's part that is not read now (its reason); it stays pending
 
 
-def _registry(main: Path, key: str | None) -> list[Any]:
-    from src.database import segments as sg
+def _digest(path: Path, ident: tuple[int, int]) -> tuple[int, str] | None:
+    """(size, SHA-256) of the regular, single-named file at ``path`` read through a descriptor that is ``ident``; else None."""
+    import hashlib
+    import os
+    import stat
+
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_CLOEXEC", 0)
+    try:
+        fd = os.open(path, flags)
+    except OSError:
+        return None
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1 or (st.st_dev, st.st_ino) != tuple(ident):
+            return None
+        h = hashlib.sha256()
+        size = 0
+        while True:
+            chunk = os.read(fd, 1 << 20)
+            if not chunk:
+                break
+            h.update(chunk)
+            size += len(chunk)
+        return size, h.hexdigest()
+    except OSError:
+        return None
+    finally:
+        os.close(fd)
+
+
+def _connect(main: Path, key: str, *, write: bool = False) -> Any:
     from src.database.connect import connect, is_encrypted_file
+
+    return connect(main, key=key if is_encrypted_file(main) else None, read_only=not write)
+
+
+def _shared_pins(main: Path, key: str) -> dict[str, Pin]:
+    import json
+
+    from src.database.segment_open import SEGMENT_NAME_RE
+
+    con = _connect(main, key)
+    try:
+        rows = con.execute("SELECT key, value FROM derived_meta WHERE key LIKE ?", (PIN_KEY + "%",)).fetchall()
+    except Exception:  # noqa: BLE001 - no table: no pin
+        rows = []
+    finally:
+        con.close()
+    out: dict[str, Pin] = {}
+    for k, v in rows:
+        name = str(k)[len(PIN_KEY):]
+        try:
+            d = json.loads(v)
+            pin = Pin(int(d["dev"]), int(d["ino"]), int(d["size"]), str(d["sha256"]))
+        except Exception:  # noqa: BLE001 - a malformed pin pins nothing
+            continue
+        if SEGMENT_NAME_RE.match(name) and len(pin.sha256) == 64:
+            out[name] = pin
+    return out
+
+
+def _write_shared_pins(main: Path, key: str, pins: dict[str, Pin]) -> bool:
+    import json
+    from datetime import UTC, datetime
+
+    rows = [(PIN_KEY + n, json.dumps({"dev": p.dev, "ino": p.ino, "size": p.size, "sha256": p.sha256}, sort_keys=True),
+             datetime.now(UTC).strftime("%Y-%m-%d %H:%M:%S.%f")) for n, p in sorted(pins.items())]
+    try:
+        con = _connect(main, key, write=True)
+        try:
+            con.execute("BEGIN IMMEDIATE")
+            con.executemany("INSERT OR REPLACE INTO derived_meta (key, value, updated_at) VALUES (?, ?, ?)", rows)
+            con.execute("COMMIT")
+        finally:
+            con.close()
+        return True
+    except Exception as exc:  # noqa: BLE001 - no pin, no encrypt
+        log_failure(_LOG, "the library could not hold the pins of its parts", exc, key, level=logging.WARNING)
+        return False
+
+
+def _drop_pin(main: Path, key: str, name: str) -> None:
+    from src.database import at_rest_state
+
+    try:
+        con = _connect(main, key, write=True)
+        try:
+            con.execute("DELETE FROM derived_meta WHERE key = ?", (PIN_KEY + name,))
+        finally:
+            con.close()
+    except Exception as exc:  # noqa: BLE001 - a pin left names a file whose plaintext is gone: it matches no new file's digest
+        log_failure(_LOG, "a part's pin could not be dropped from the library", exc, key, level=logging.DEBUG)
+    at_rest_state.drop_pins(main, name)
+
+
+def _registry(main: Path, key: str) -> list[Any]:
+    from src.database import segments as sg
     from src.database.segment_open import SegmentSet
 
     if not main.is_file():
         return []
-    con = connect(main, key=key if is_encrypted_file(main) else None, read_only=True)
+    con = _connect(main, key)
     try:
         return SegmentSet.wanted(sg.registry(con))
     finally:
@@ -75,10 +194,13 @@ def _registry(main: Path, key: str | None) -> list[Any]:
 
 def prepare(main: Path, key: str) -> list[Part]:
     """Step 0, inside ``segment_open.exclusive_files`` and the write gate, before the shared file is touched. Returns the parts
-    to encrypt, oldest first ([] for a library in one file: nothing is opened, created or written). Raises
-    ``EncryptToolError`` (or ``EncryptNoRoom``) with fixed words, nothing touched, when a part cannot be opened, there is no room
-    for the largest, an import is writing, this build may not rewrite parts, or the pins cannot be written."""
+    to encrypt, oldest first ([] for a library in one file: nothing is opened, created or written). On a first run (the shared
+    file still plaintext) raises ``EncryptToolError`` (or ``EncryptNoRoom``) with fixed words, nothing touched, when the shared
+    file or the largest part has no room, a part cannot be opened, an import is writing, this build may not rewrite parts, or
+    the pins cannot be written. On a resumed run (the shared file encrypted) a part that cannot be read through its pin is
+    skipped and stays pending; the others go on."""
     from src.database import at_rest_state, segment_open, segment_write
+    from src.database.connect import is_encrypted_file
     from src.database.encrypt_tool import EncryptNoRoom, EncryptToolError, room_refusal
 
     segs = sorted(_registry(main, key), key=lambda s: s.seg_no)
@@ -90,139 +212,200 @@ def prepare(main: Path, key: str) -> list[Part]:
         raise EncryptToolError(SPLIT_NEEDS_WRITES) from None
     if segment_write._BULK_LOADING or segment_write._STARTING:
         raise EncryptToolError(SPLIT_LOADING)
-    pins = at_rest_state.plaintext_pins(main)
-    parts = _checked_parts(segs, key, pins)
+    resumed = is_encrypted_file(main) is True
+    if not resumed:
+        refused = room_refusal("corpus", main)  # the shared file's own room first, before any pin is written
+        if refused is not None:
+            raise EncryptNoRoom(refused)
+    parts = _checked_parts(segs, key, _shared_pins(main, key) if resumed else {}, resumed)
     largest = _largest(parts)
     if largest is not None:
         refused = room_refusal(store_name(largest.seg.seg_no), segment_open.corpus_folder() / largest.seg.file_name)
         if refused is not None:
             raise EncryptNoRoom(refused)
-    new = {p.seg.file_name: p.pin for p in parts if p.pin is not None}
-    if new and not at_rest_state.note_pins(main, new):
-        raise EncryptToolError(PINS_NOT_WRITTEN)
+    new = {p.seg.file_name: p.pin for p in parts if p.pin is not None and not resumed}
+    if new:
+        if not _write_shared_pins(main, key, new):
+            raise EncryptToolError(PINS_NOT_WRITTEN)
+        at_rest_state.note_pins(main, {n: p.ident for n, p in new.items()})  # the start-up recovery's and the status's copy
     return parts
 
 
 def _largest(parts: list[Part]) -> Part | None:
-    import os
-
-    from src.database import segment_open
-
-    best, size = None, -1
+    best: Part | None = None
+    size = -1
     for p in parts:
-        if p.pin is None:
-            continue
-        try:
-            n = os.lstat(segment_open.corpus_folder() / p.seg.file_name).st_size
-        except OSError:
-            n = 0
-        if n > size:
-            best, size = p, n
+        if p.pin is not None and p.skipped is None and p.pin.size > size:
+            best, size = p, p.pin.size
     return best
 
 
-def _checked_parts(segs: list[Any], key: str, pins: dict[str, tuple[int, int]]) -> list[Part]:
-    """Every part opened with every reader check: a plaintext one beside a plaintext shared file as it is, beside an encrypted
-    one only through its pin (a resumed run); an encrypted one with the key. One that cannot be opened refuses the run."""
-    from src.database import segment_open
+def _checked_parts(segs: list[Any], key: str, pins: dict[str, Pin], resumed: bool) -> list[Part]:
+    """Every part opened with every reader check. First run: a plaintext part as it is (and pinned), an encrypted one with the
+    key; one that cannot be opened refuses the run. Resumed run: a plaintext part only when its identity, size and SHA-256 are
+    its pin's; an encrypted one with the key; one that fails is skipped and stays pending."""
     from src.database.encrypt_tool import EncryptToolError
 
     out: list[Part] = []
     for seg in segs:
-        path = segment_open.corpus_folder() / seg.file_name
-        ident = segment_open._identity_of_name(path)
-        header = segment_open._header_of(path, ident) if ident is not None else None
-        on_disk = segment_open._header_encrypted(header) if header is not None else None
-        pin = None
         try:
-            if on_disk is False:
-                pin = pins.get(seg.file_name) if segment_open._shared_is_encrypted() else ident
-                segment_open.open_segment(seg, key=None, plaintext_pin=pin).close()
-            else:
-                segment_open.open_segment(seg, key=key).close()
-        except segment_open.SegmentUnavailable as exc:
-            raise EncryptToolError(PART_UNAVAILABLE.format(n=seg.seg_no, reason=exc.reason)) from None
-        except Exception as exc:  # noqa: BLE001 - one part that cannot be read refuses the run, nothing touched
-            log_failure(_LOG, "a library part could not be opened before the encrypt", exc, key, level=logging.DEBUG)
-            raise EncryptToolError(PART_UNAVAILABLE.format(n=seg.seg_no, reason="unreadable")) from None
-        out.append(Part(seg, pin if on_disk is False else None))
+            out.append(_check_one(seg, key, pins, resumed))
+        except _Skip as why:
+            if not resumed:
+                raise EncryptToolError(PART_UNAVAILABLE.format(n=seg.seg_no, reason=why.reason)) from None
+            _LOG.warning("part %d of the library was not encrypted now (%s); it stays pending", seg.seg_no, why.reason)
+            out.append(Part(seg, None, skipped=why.reason))
     return out
+
+
+class _Skip(Exception):
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
+
+
+def _check_one(seg: Any, key: str, pins: dict[str, Pin], resumed: bool) -> Part:
+    from src.database import segment_open
+
+    path = segment_open.corpus_folder() / seg.file_name
+    ident = segment_open._identity_of_name(path)
+    header = segment_open._header_of(path, ident) if ident is not None else None
+    on_disk = segment_open._header_encrypted(header) if header is not None else None
+    try:
+        if on_disk is False:
+            if resumed:
+                pin = pins.get(seg.file_name)
+                if pin is None or ident != pin.ident:
+                    raise _Skip("not the file the encrypt pinned")
+                if _digest(path, pin.ident) != (pin.size, pin.sha256):
+                    raise _Skip("changed since the encrypt pinned it")
+            else:
+                got = _digest(path, ident) if ident is not None else None
+                if got is None:
+                    raise _Skip("unreadable")
+                pin = Pin(ident[0], ident[1], got[0], got[1])  # type: ignore[index]
+            segment_open.open_segment(seg, key=None, plaintext_pin=pin.ident).close()
+            return Part(seg, pin)
+        segment_open.open_segment(seg, key=key).close()
+        return Part(seg, None, leftover=pins.get(seg.file_name))
+    except segment_open.SegmentUnavailable as exc:
+        raise _Skip(exc.reason) from None
+    except _Skip:
+        raise
+    except Exception as exc:  # noqa: BLE001 - one part that cannot be read: refused (first run) or skipped (resumed)
+        log_failure(_LOG, "a library part could not be opened for the encrypt", exc, key, level=logging.DEBUG)
+        raise _Skip("unreadable") from None
 
 
 def run(parts: list[Part], key: str, main: Path, reports: dict, reasons: list[str]) -> list[str]:
     """Steps 1-6 for each part, inside ``exclusive_files`` and the write gate, after the shared file is encrypted with ``key``.
-    A part that fails stays as it was (plaintext and pinned, or encrypted with its retired copy recorded) and is named in the
+    A part that fails stays as it was (plaintext and pinned, or encrypted with its plaintext copy pinned) and is named in the
     returned pending list; the others go on. A function with the loop and nothing around it (R162)."""
     pending: list[str] = []
     for part in parts:
         name = store_name(part.seg.seg_no)
         try:
             reports[name] = _one(part, key, main)
+            if reports[name].get("pending"):
+                pending.append(name)
         except Exception as exc:  # noqa: BLE001 - one part's failure must not hide the others or the encrypted library
             log_failure(_LOG, f"part {part.seg.seg_no} of the library could not be encrypted yet; it stays pending", exc, key,
                         level=logging.WARNING)
-            reasons.append(f"Part {part.seg.seg_no} of your library was not encrypted yet; the same encrypt finishes it.")
             pending.append(name)
+        if name in pending:
+            reasons.append(f"Part {part.seg.seg_no} of your library was not encrypted yet; the same encrypt finishes it.")
     return pending
 
 
 def _one(part: Part, key: str, main: Path) -> dict:
-    from src.database import at_rest_state, segment_open
+    from src.database import segment_open
 
     seg = part.seg
+    if part.skipped is not None:
+        return {"status": "pending", "pending": True, "reason": part.skipped}
     if part.pin is None:
-        # Already ciphertext (a resumed run): proven with the key and every check, and its evidence written (R828).
+        # Already ciphertext (a resumed run): proven with the key and every check, its evidence written (R828), then every
+        # plaintext copy with its pin's identity overwritten and removed, and only then the pin dropped.
         con = segment_open.open_segment(seg, key=key)
         try:
             segment_open.record_keyed(seg, segment_open.corpus_folder() / seg.file_name, key)
         finally:
             con.close()
-        at_rest_state.drop_pins(main, seg.file_name)
+        if part.leftover is not None:
+            if not segment_open.erase_pinned_copies(seg.file_name, part.leftover.ident):
+                return {"status": "encrypted", "pending": True, "plaintext": "still there, pending"}
+            _drop_pin(main, key, seg.file_name)
         return {"status": "skipped", "reason": "already encrypted"}
-    rw = segment_open.rewrite_segment(seg, key_from=None, key_to=key, plaintext_pin=part.pin)
+    pin = part.pin
+    rw = segment_open.rewrite_segment(seg, key_from=None, key_to=key, plaintext_pin=pin.ident)
+    path = segment_open.corpus_folder() / seg.file_name
+    if _digest(path, pin.ident) != (pin.size, pin.sha256):
+        # The plaintext changed while it was copied: the copy is not of the pinned content. Left for the leftover sweep.
+        raise RuntimeError("the part changed while it was copied")
     try:
         retired = segment_open.replace_segment(rw, key=key, retire=True)
         recorded = True
     except segment_open.ReplacedNotRecorded as nr:
         retired, recorded = nr.retired, False
-    segment_open.open_segment(seg, key=key).close()  # step 4: the new file, with the key and every check
-    done = segment_open.erase_retired(retired, part.pin) if retired else "untouched"
+    if retired is None:
+        raise RuntimeError("the part was not retired")
+    try:
+        segment_open.open_segment(seg, key=key).close()  # step 4: the new file, with the key and every check
+    except Exception:
+        segment_open.undo_replace(seg, retired, pin.ident)  # never left with only an unproven file at the name
+        raise
+    done = segment_open.erase_retired(retired, pin.ident)
     if done == "removed":
-        at_rest_state.drop_pins(main, seg.file_name)
-    out = {"status": "encrypted", "plaintext": "overwritten and removed" if done == "removed" else
-           "overwritten, a name still there" if done == "overwritten" else "still there, listed in Storage"}
+        _drop_pin(main, key, seg.file_name)
+    out: dict[str, Any] = {"status": "encrypted", "plaintext": "overwritten and removed" if done == "removed" else
+                           "overwritten, a name still there" if done == "overwritten" else "still there, pending"}
+    if done != "removed":
+        out["pending"] = True  # its pin stays: the finish overwrites the copy and drops it
     if not recorded:
         out["record"] = "not written"
     return out
 
 
 def plaintext_parts(main: Path) -> list[str]:
-    """The at-rest names of the part files in the corpus folder whose header is plaintext (one listing, the first bytes of
-    each; no driver opens anything). For the status: beside an encrypted shared file each is pending. Never raises."""
+    """The at-rest names of the parts that may still hold plaintext beside an encrypted shared file, for the status: a part
+    file whose header is plaintext or could not be read, a retired copy (``.old-``) whose header is plaintext or could not be
+    read, and a part the at-rest record still pins (its plaintext is not known to be gone). One listing and the first bytes
+    of each file; no driver opens anything. Never raises."""
     import os
 
-    from src.database import segment_open
+    from src.database import at_rest_state, segment_open
 
-    out: list[str] = []
+    found: set[int] = set()
     try:
         names = sorted(os.listdir(segment_open.corpus_folder()))
     except OSError:
-        return out
+        names = []
     for n in names:
         m = segment_open.SEGMENT_NAME_RE.match(n)
-        if m is None:
-            continue
-        try:
-            path = segment_open.corpus_folder() / n
-            ident = segment_open._identity_of_name(path)
-            header = segment_open._header_of(path, ident) if ident is not None else None
-            plain = header is not None and segment_open._header_encrypted(header) is not True
-        except Exception:  # noqa: BLE001 - unread: not said to be plaintext here; the encrypt's own checks read it
-            plain = False
-        if plain:
-            out.append(store_name(int(n.split(".")[0].split("-")[1])))
-    return out
+        r = segment_open.RETIRED_RE.match(n)
+        part = n if m is not None else r.group(1) if r is not None else None
+        if part is not None and _may_be_plaintext(segment_open.corpus_folder() / n):
+            found.add(int(part.split(".")[0].split("-")[1]))
+    for part in at_rest_state.plaintext_pins(main):
+        found.add(int(part.split(".")[0].split("-")[1]))
+    return [store_name(n) for n in sorted(found)]
 
+
+def _may_be_plaintext(path: Path) -> bool:
+    import os
+    import stat
+
+    from src.database import segment_open
+
+    try:
+        st = os.lstat(path)
+        if not stat.S_ISREG(st.st_mode):
+            return False  # not a file of the app's (the opener refuses it; the erase covers the folder)
+        with open(path, "rb", buffering=0) as f:  # noqa: PTH123 - 100 bytes, a regular file just checked
+            header = f.read(100)
+        return segment_open._header_encrypted(header) is not True
+    except Exception:  # noqa: BLE001 - unread: said to be pending, never "complete" on a guess
+        return True
 
 def finish(key: str, main: Path) -> tuple[list[str], list[str]]:
     """The unlock-time finish (``at_rest_state.finish_pending``, R742) for the parts still plaintext beside the encrypted

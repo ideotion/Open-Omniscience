@@ -744,18 +744,17 @@ def encrypt_all(key: str, *, on_library_encrypted: Callable[[], object] | None =
     # one list, shared with the status and the finish, so the three can never disagree about a file.
     rows = at_rest_state.stores(main)
     reports: dict = {}
-    if not _library_has_parts(main):
-        with write_lock():
-            return _encrypt_all_locked(rows, key, main, reports, on_library_encrypted, [])
     from src.database import encrypt_segments, segment_open
 
     with write_lock(), ExitStack() as held:
-        try:
-            held.enter_context(segment_open.exclusive_files())
-        except segment_open.SegmentError:
-            raise EncryptToolError(encrypt_segments.PARTS_BUSY) from None
-        # R872 step 0, before the shared file is touched: every part checked, room for the largest, plaintext parts pinned.
-        parts = encrypt_segments.prepare(main, key)
+        parts: list = []
+        if _library_has_parts(main):  # looked at under the gate: a part made just before is seen
+            try:
+                held.enter_context(segment_open.exclusive_files())
+            except segment_open.SegmentError:
+                raise EncryptToolError(encrypt_segments.PARTS_BUSY) from None
+            # R872 step 0, before the shared file is touched: every part checked, room checked, plaintext parts pinned.
+            parts = encrypt_segments.prepare(main, key)
         return _encrypt_all_locked(rows, key, main, reports, on_library_encrypted, parts)
 
 
@@ -796,7 +795,7 @@ def _encrypt_all_locked(rows: list, key: str, main: Path, reports: dict, on_libr
         # The library IS ciphertext and the key is held, but it did not read back: the other stores are left for the next
         # unlock (or the encrypt button), and the caller takes the partial path (the keyed pool, the plaintext serves retired).
         log_failure(_LOG, "the library is encrypted but did not read back with the key", exc, key, level=logging.WARNING)
-        raise EncryptPartial(_still_plaintext(rows[1:])) from None
+        raise EncryptPartial(_parts_pending(parts) + _still_plaintext(rows[1:])) from None
     if not handed:
         _hand()
     dispose_lane_engines()

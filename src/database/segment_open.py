@@ -2465,11 +2465,82 @@ def erase_retired(retired: str, pin: tuple[int, int]) -> str:
     return done
 
 
+def undo_replace(seg: Segment, retired: str, pin: tuple[int, int]) -> bool:
+    """R872 step 3's recovery, inside :func:`exclusive_files`: the new file did not open with the key. It is renamed to a
+    ``.rw-`` name (the leftover sweep overwrites and removes it) and the retired plaintext, only while its name leads to the
+    pinned file, back to the part's name, the folder synced after each; its retired entry goes. True when the part is back
+    as it was."""
+    import secrets
+
+    _require_exclusive()
+    name = seg.file_name
+    m = RETIRED_RE.match(retired)
+    if not name or m is None or m.group(1) != name:
+        return False
+    folder = corpus_folder()
+    dfd = _folder_fd(folder)
+    try:
+        if _plain_at(retired, dfd, folder) != tuple(pin):
+            return False
+        if _plain_at(name, dfd, folder) is not None:
+            _rename(name, f"{name}.rw-{secrets.token_hex(8)}", dfd, folder)
+            _sync_folder(dfd, folder)
+        _rename(retired, name, dfd, folder)
+        _sync_folder(dfd, folder)
+    finally:
+        if dfd is not None:
+            os.close(dfd)
+    main = _main_path()
+    if main is not None:
+        from src.database.at_rest_state import drop_retired
+
+        drop_retired(main, retired)
+    _LOG.warning("part %d did not open with the key after its encrypt; it was put back unencrypted and stays pending",
+                 seg.seg_no)
+    return True
+
+
+def erase_pinned_copies(part: str, pin: tuple[int, int]) -> bool:
+    """R872 step 5's recovery, inside :func:`exclusive_files`, once the part's encrypted file opened with the key: every
+    retired copy of ``part`` whose identity is the pin (whole, partly overwritten, recorded or not) is overwritten in full and
+    removed. True when none is left."""
+    _require_exclusive()
+    folder = corpus_folder()
+    try:
+        names = sorted(os.listdir(folder))
+    except OSError:
+        return False
+    dfd = _folder_fd(folder)
+    try:
+        return _erase_pinned_locked(part, (int(pin[0]), int(pin[1])), names, dfd, folder)
+    finally:
+        if dfd is not None:
+            os.close(dfd)
+
+
+def _erase_pinned_locked(part: str, pin: tuple[int, int], names: list[str], dfd: int | None, folder: Path) -> bool:
+    main = _main_path()
+    clean = True
+    for n in names:
+        m = RETIRED_RE.match(n)
+        if m is None or m.group(1) != part or _plain_at(n, dfd, folder) != pin:
+            continue
+        done = _erase_copy(n, dfd, folder, pin)
+        clean = clean and done == "removed"
+        if done != "untouched" and main is not None:
+            from src.database.at_rest_state import drop_retired
+
+            drop_retired(main, n)
+    return clean
+
+
 def recover_interrupted_encrypt() -> int:
     """R872 step 2's recovery, at start before any part opens: a crash between an encrypt's two renames left no file at a
-    part's name and its plaintext under a ``.old-`` name. Only where the at-rest record pins that part, and only the ``.old-``
-    file whose identity is the pin, is renamed back to the part's name (the verified ciphertext copy beside it is then the
-    leftover sweep's). Never while :func:`exclusive_files` is held. Makes nothing; returns how many parts were put back."""
+    part's name, its plaintext under a ``.old-`` name and the new copy under a ``.rw-`` name. Only where the at-rest record
+    pins that part, only while a ``.rw-`` copy of it lies there, only the ``.old-`` file whose identity is the pin and that no
+    completed swap recorded, is renamed back to the part's name (the copy beside it is then the leftover sweep's). A pin
+    forged into the record gains nothing: beside an encrypted library a plaintext part opens only through the pin the
+    library itself holds (``encrypt_segments``). Never while :func:`exclusive_files` is held. Makes nothing; returns how many parts were put back."""
     from src.database.at_rest_state import plaintext_pins
 
     main = _main_path()
@@ -2492,14 +2563,20 @@ def recover_interrupted_encrypt() -> int:
 
 
 def _recover_locked(pins: dict[str, tuple[int, int]], names: list[str], dfd: int | None, folder: Path) -> int:
+    from src.database.at_rest_state import retired_names
+
+    main = _main_path()
+    copies = {m.group(1) for m in map(REWRITE_RE.match, names) if m is not None and not m.group(2)}
     back = 0
     for n in names:
         m = RETIRED_RE.match(n)
         part = m.group(1) if m is not None else None
-        if part is None or part not in pins or os.path.lexists(folder / part):
-            continue
+        if part is None or part not in pins or part not in copies or os.path.lexists(folder / part):
+            continue  # only the crash between the two renames: no file at the name AND the new copy still beside it
         if _plain_at(n, dfd, folder) != tuple(pins[part]):
             continue  # not the pinned plaintext: left, listed
+        if main is not None and retired_names(main, folder / n) is not None:
+            continue  # the swap completed (it recorded this copy): never brought back over a newer part
         _rename(n, part, dfd, folder)
         _sync_folder(dfd, folder)
         _LOG.warning("an interrupted encrypt was rolled back for part %s; it is plaintext and pending",
