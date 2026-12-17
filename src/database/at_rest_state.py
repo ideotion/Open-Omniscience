@@ -233,6 +233,9 @@ def _serialisable(doc: dict[str, Any]) -> dict[str, Any]:
     tokens = _run_tokens(doc)
     if tokens:
         out[RUN_TOKEN_FIELD] = tokens
+    retired = _retired_entries(doc)
+    if retired:
+        out[RETIRED_FIELD] = retired
     return out
 
 
@@ -447,6 +450,132 @@ def pending_delete_nonces(main: Path) -> frozenset[str]:
     except Exception:  # noqa: BLE001
         return frozenset()
 
+# --- R1042 (row 1088): the record of a retired segment copy ------------------------------------------------------------------
+
+#: R1042: a segment copy retired by a swap (``corpus/seg-<n>.db.old-<16 hex>``, written by ``segment_open.replace_segment``) is
+#: removed automatically only when this field names it: the swap wrote the entry, bound to the retired file's own (device, inode)
+#: and a MAC of its first 16 bytes under the record's binding key (no byte of the file is stored), with the name of the segment
+#: that replaced it. A ``.old-`` file with no entry, or one whose entry no longer names it, is only ever listed for the person.
+RETIRED_FIELD = "retired_copies"
+_RETIRED_NAME_RE = re.compile(r"\A(seg-[1-9][0-9]{0,3}\.db)\.old-[0-9a-f]{16}\Z")
+_RETIRED_MAX = 64
+
+
+def _retired_entries(doc: Any) -> dict[str, dict[str, Any]]:
+    """The well-formed retired-copy entries of ``doc`` (name -> dev, ino, mac, replacement); anything malformed is dropped."""
+    raw = doc.get(RETIRED_FIELD) if isinstance(doc, dict) else None
+    if not isinstance(raw, dict):
+        return {}
+    out: dict[str, dict[str, Any]] = {}
+    for name, e in raw.items():
+        m = _RETIRED_NAME_RE.match(name) if isinstance(name, str) else None
+        if m is None or not isinstance(e, dict):
+            continue
+        dev, ino, mac, rep_ = e.get("dev"), e.get("ino"), e.get("mac"), e.get("replacement")
+        if type(dev) is int and type(ino) is int and isinstance(mac, str) and len(mac) == 64 and rep_ == m.group(1):
+            out[name] = {"dev": dev, "ino": ino, "mac": mac, "replacement": rep_}
+    return dict(sorted(out.items())[:_RETIRED_MAX])
+
+
+def _retired_mac(key: bytes, name: str, head: bytes) -> str:
+    import hashlib
+    import hmac
+
+    return hmac.new(key, b"retired-copy\0" + name.encode("ascii") + b"\0" + head[:16], hashlib.sha256).hexdigest()
+
+
+def note_retired(main: Path, retired: Path) -> bool:
+    """R1042: record that a swap of this installation retired the segment copy at ``retired`` (its name
+    ``seg-<n>.db.old-<16 hex>``; the replacement is ``seg-<n>.db``), bound to that very file. Returns False (nothing recorded:
+    the copy is then only listed for the person, never removed automatically) when the name is not a retired name, the file
+    cannot be marked or the record cannot be written. Never raises."""
+    name = retired.name
+    if _RETIRED_NAME_RE.match(name) is None:
+        return False
+    mark = _head_mark(retired)
+    if mark is None:
+        return False
+    import secrets
+
+    from src.safety.file_lock import atomic_replace, file_lock
+
+    path = _record_path(main)
+    try:
+        if not path.parent.is_dir():
+            return False  # never makes the data folder (R802/R806)
+        with file_lock(path):
+            doc = _read_record_at(path)
+            key = _binding_key(doc)
+            if key is None:
+                key = secrets.token_bytes(32)
+                doc[BINDING_KEY_FIELD] = key.hex()
+            entries = _retired_entries(doc)
+            if len(entries) >= _RETIRED_MAX and name not in entries:
+                return False
+            entries[name] = {"dev": int(mark[0]), "ino": int(mark[1]), "mac": _retired_mac(key, name, mark[2]),
+                             "replacement": name.split(".old-", 1)[0]}
+            doc[RETIRED_FIELD] = entries
+            text = json.dumps(_serialisable(doc), indent=1, sort_keys=True)
+            if len(text.encode("utf-8")) > RECORD_MAX_BYTES:
+                return False
+            atomic_replace(path, text)
+        return True
+    except Exception as exc:  # noqa: BLE001 - without the entry the copy is listed for the person, never removed on its name
+        log_failure(_LOG, "the at-rest record could not note a retired segment copy", exc, level=logging.DEBUG)
+        return False
+
+
+def retired_names(main: Path, retired: Path) -> bool:
+    """R1042: whether the record holds an entry for the retired copy's name AND it names the very file at ``retired`` now (the
+    same device, inode and MAC of its first 16 bytes). Anything unreadable, missing or malformed is False. Never raises."""
+    try:
+        name = retired.name
+        doc = _read_record_at(_record_path(main))
+        key = _binding_key(doc)
+        entry = _retired_entries(doc).get(name)
+        mark = _head_mark(retired)
+        if key is None or entry is None or mark is None:
+            return False
+        import hmac
+
+        return (entry["dev"], entry["ino"]) == (mark[0], mark[1]) and hmac.compare_digest(
+            bytes.fromhex(entry["mac"]), bytes.fromhex(_retired_mac(key, name, mark[2]))
+        )
+    except Exception:  # noqa: BLE001 - no evidence
+        return False
+
+
+def drop_retired(main: Path, names: Any) -> None:
+    """Remove the entries of the retired copies ``names`` (removed, or gone). Never creates the record; never raises."""
+    from src.safety.file_lock import atomic_replace, file_lock
+
+    want = {names} if isinstance(names, str) else set(names)
+    path = _record_path(main)
+    if _record_bytes(path) is None or not want:
+        return
+    try:
+        with file_lock(path):
+            doc = _read_record_at(path)
+            entries = _retired_entries(doc)
+            if not want & entries.keys():
+                return
+            kept = dict(entries)
+            for k in want:  # no filtered comprehension under the lock: its back-edge would sit outside the with (R162)
+                kept.pop(k, None)
+            doc[RETIRED_FIELD] = kept
+            atomic_replace(path, json.dumps(_serialisable(doc), indent=1, sort_keys=True))
+    except Exception as exc:  # noqa: BLE001 - an entry left names a file that is gone: it can never match a new one's MAC
+        log_failure(_LOG, "the at-rest record could not drop retired segment copies", exc)
+
+
+def retired_entry_names(main: Path) -> frozenset[str]:
+    """The retired-copy names the record holds. Never raises."""
+    try:
+        return frozenset(_retired_entries(_read_record_at(_record_path(main))))
+    except Exception:  # noqa: BLE001
+        return frozenset()
+
+
 # --- R862: the per-run token -------------------------------------------------------------------------------------------------
 
 #: R862 (1): the run token the record holds beside the one the corpus file holds (``segment_delete.RUN_TOKEN_KEY``). Both are
@@ -621,6 +750,9 @@ def _read_record_at(path: Path) -> dict[str, Any]:
     tokens = _run_tokens(doc)
     if tokens:
         out[RUN_TOKEN_FIELD] = tokens
+    retired = _retired_entries(doc)
+    if retired:
+        out[RETIRED_FIELD] = retired
     return out
 
 

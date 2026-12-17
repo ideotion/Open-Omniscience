@@ -2506,6 +2506,7 @@
     // nothing until the panel was first drawn. A budget the operator is typing survives
     // the redraw: a language switch is not a reason to lose input.
     function repaintLaneStorageFromCache() {
+      _paintEarlierCopies();   // R1042: its words follow a language switch too
       if (!_laneStorageLast) return;
       const kept = {};
       document.querySelectorAll('#storage-lanes input[id^="storage-budget-"]').forEach((el) => {
@@ -2522,6 +2523,7 @@
         _laneStorageErr = false;
         ooLive($("storage-lanes"), null);   // an error line held there gives the host back to the table
         _paintLaneStorage(rep);
+        loadEarlierCopies();
       } catch (e) {
         // The error is now the table's state: a language switch (repaintLaneStorageFromCache)
         // must not draw the last good table back over it (row 367), and it still redraws the
@@ -2529,6 +2531,56 @@
         _laneStorageErr = true;
         ooLiveHtml($("storage-lanes"), () => `<span class="note err">${ooLabelHtml(esc(t("Storage could not be read")), esc(e.message))}</span>`);
       }
+    }
+    // R1042 (row 1088): earlier copies of library parts, kept by a change of how a part is stored until the new part opened and
+    // passed its checks. One the app can vouch for goes at the next start (told once here); any other is listed, and only the
+    // person's Delete, after a confirm, overwrites and removes it.
+    let _earlierCopies = null;
+    function _paintEarlierCopies() {
+      const host = $("earlier-copies");
+      if (!host) return;
+      const r = _earlierCopies;
+      const t = _rbT();
+      if (!r || (!(r.removed || []).length && !(r.listed || []).length)) { host.hidden = true; host.innerHTML = ""; return; }
+      host.hidden = false;
+      let html = `<h3 style="margin:0 0 4px">${esc(t("Earlier copies of library parts"))}</h3>`;
+      for (const x of (r.removed || [])) {
+        html += `<p class="note ok" style="margin:2px 0">${esc(_rbTf("At this start, the earlier copy of part {part} was overwritten and removed, because the part that replaced it opened and passed its checks. {size} returned.", {part: fmtNum(x.part, 0), size: _fmtBytes(x.bytes || 0)}))}</p>`;
+      }
+      if ((r.removed || []).length) html += `<button data-on-click="dismissEarlierCopies()">${esc(t("Dismiss"))}</button>`;
+      if ((r.listed || []).length) {
+        html += `<p class="card-caveat" style="margin:6px 0">${esc(t("When the app changes how a part of your library is stored, it keeps the earlier copy until the new one has opened and passed its checks. These copies are still here, and each may hold articles in readable form."))}</p><ul style="margin:4px 0;padding-left:18px">`;
+        for (const c of r.listed) {
+          html += `<li>${esc(_rbTf("Part {part}, {size}, from {date}", {part: fmtNum(c.part, 0), size: _fmtBytes(c.bytes || 0), date: (c.modified || "").slice(0, 10)}))}`;
+          if (!c.replacement_present) html += ` <span class="note err">${esc(t("The part that replaced it is missing: this copy may be the only one of these articles."))}</span>`;
+          html += ` <button data-earlier-copy="${esc(c.name)}" data-earlier-part="${esc(String(c.part))}" data-earlier-alone="${c.replacement_present ? "" : "1"}" data-on-click="deleteEarlierCopy(this)">${esc(t("Delete"))}</button></li>`;
+        }
+        html += "</ul>";
+      }
+      host.innerHTML = html;
+    }
+    async function loadEarlierCopies() {
+      try { _earlierCopies = await api("/api/database/earlier-copies"); } catch (e) { _earlierCopies = null; }
+      _paintEarlierCopies();
+    }
+    async function deleteEarlierCopy(btn) {
+      const name = btn.dataset.earlierCopy, part = btn.dataset.earlierPart;
+      const ask = btn.dataset.earlierAlone
+        ? _rbTf("Delete this earlier copy of part {part}? The part that replaced it is missing, so this may be the only copy of these articles. It is overwritten with zeros and removed, and cannot be brought back except from a backup.", {part})
+        : _rbTf("Delete this earlier copy of part {part}? It is overwritten with zeros and removed, and cannot be brought back except from a backup.", {part});
+      if (!window.confirm(ask)) return;
+      btn.disabled = true;
+      try {
+        const r = await api("/api/database/earlier-copies/delete", {method: "POST", body: JSON.stringify({name, confirm: true})});
+        toast(_rbTf("Overwritten and removed. {size} returned.", {size: _fmtBytes(r.bytes || 0)}), "ok");
+      } catch (e) {
+        toast(ooLabelText(_rbT()("Could not delete the copy"), e.message), "err");
+      }
+      loadEarlierCopies();
+    }
+    async function dismissEarlierCopies() {
+      try { await api("/api/database/earlier-copies/dismiss", {method: "POST"}); } catch (e) { /* shown again next time */ }
+      loadEarlierCopies();
     }
     async function saveLaneBudget(kind, setting, btn) {
       const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);

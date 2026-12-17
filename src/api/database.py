@@ -744,6 +744,53 @@ def rebuild_remove_kept(body: RemoveKeptBody) -> dict:
         raise HTTPException(status_code=409, detail=f"the file could not be removed ({type(exc).__name__})") from None
 
 
+# --- R1042 (row 1088): earlier copies of library parts ----------------------------------------------------------------------
+
+
+class EarlierCopyBody(BaseModel):
+    name: str = ""
+    #: The page asks before it deletes (the copy may hold articles; once overwritten it comes back only from a backup).
+    confirm: bool = False
+
+
+@router.get("/earlier-copies")
+def earlier_copies() -> dict:
+    """R1042: the earlier copies a start removed (told once) and every one still in the library's folder, each with its
+    part, size, date and whether the part that replaced it is there. Names and sizes only; nothing is opened."""
+    from src.database import segment_open
+
+    return segment_open.earlier_copies()
+
+
+@router.post("/earlier-copies/delete")
+def earlier_copy_delete(body: EarlierCopyBody) -> dict:
+    """R1042: the person's Delete on one listed earlier copy: overwritten in full and removed. Without ``confirm`` 400; a name
+    that is not an earlier copy's 404; while the library's files are being worked on 409; a file that could not be
+    overwritten 409 (it stays, listed)."""
+    from src.database import segment_open
+
+    if not body.confirm:
+        raise HTTPException(status_code=400, detail="confirm the deletion (confirm: true)")
+    got = segment_open.delete_earlier_copy(body.name)
+    if got.get("removed"):
+        return got
+    reason = got.get("reason")
+    if reason in ("not_an_earlier_copy", "not_a_plain_file"):
+        raise HTTPException(status_code=404, detail="that is not an earlier copy the library's folder holds")
+    if reason == "busy":
+        raise HTTPException(status_code=409, detail="the library's files are being worked on; try again when that is done")
+    raise HTTPException(status_code=409, detail="the copy could not be overwritten; it was left in place")
+
+
+@router.post("/earlier-copies/dismiss")
+def earlier_copies_dismiss() -> dict:
+    """R1042: the person has read what the last start removed."""
+    from src.database import segment_open
+
+    segment_open.dismiss_removed_copies()
+    return {"ok": True}
+
+
 #: A snapshot directory this old is a crashed server's. It is the line between "a download still in flight" and "a leftover":
 #: another server on the same data folder (R176) may be streaming its own snapshot, and no download of one lasts a day (an
 #: 11.7 GB file at 1 MB/s is about 3.3 hours), so a younger directory is never touched and an older one is removed. It also bounds

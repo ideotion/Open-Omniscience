@@ -1351,6 +1351,10 @@ class SegmentSet:
                     pass
         finally:
             self._done.set()
+        try:
+            sweep_retired_copies(self)  # R1042 (row 1088): a retired copy whose replacement is open and checked goes
+        except Exception as exc:  # noqa: BLE001 - tried again at the next unlock
+            log_failure(_LOG, "a retired segment copy could not be removed", exc, level=logging.DEBUG)
 
     def _open_one(self, seg: Segment, key: str | None) -> None:
         with self._lock:
@@ -2245,6 +2249,7 @@ def _replace_segment(rw: Rewritten, key: str | None, retire: bool) -> str | None
                 raise SegmentError("a file already has the retired name; nothing was replaced")
             _rename(name, retired, dfd, folder)
             _sync_folder(dfd, folder)
+            _note_retired(folder / retired)  # R1042: the swap names its retired copy; without it the copy is only listed
             _rename(rw.path.name, name, dfd, folder)
         else:
             _replace(rw.path.name, name, dfd, folder)
@@ -2343,6 +2348,200 @@ def _sweep_rewrites_locked() -> int:
         if dfd is not None:
             os.close(dfd)
     return removed
+
+
+# --- R1042 (row 1088): retired copies (``seg-<n>.db.old-<16 hex>``) -------------------------------------------------------
+
+
+def _main_path() -> Path | None:
+    from src.api.unlock import main_db_path
+
+    got = main_db_path()
+    return Path(got) if got is not None else None
+
+
+def _note_retired(path: Path) -> bool:
+    from src.database.at_rest_state import note_retired
+
+    main = _main_path()
+    return bool(main is not None and note_retired(main, path))
+
+
+#: What the last start removed, told to the person once (the Storage panel shows it until it is dismissed); the log has it too.
+_REMOVED_COPIES: list[dict[str, Any]] = []
+_REMOVED_LOCK = threading.Lock()
+
+
+def _copy_size(name: str, folder: Path) -> int:
+    total = 0
+    for n in (name, *(name + x for x in _SIDECARS)):
+        with contextlib.suppress(OSError):
+            st = os.lstat(folder / n)
+            if stat.S_ISREG(st.st_mode):
+                total += int(st.st_size)
+    return total
+
+
+def _erase_copy(name: str, dfd: int | None, folder: Path, ident: tuple[int, int]) -> bool:
+    """The erase rule for a retired copy, whatever its record says: it may be plaintext (the segment as it was before an
+    encrypt) and no keyed read vouches for it, so it is overwritten in full with zeros and synced, side files first, then
+    unlinked (R815/R892: "overwritten", never "destroyed"). True only when the name is gone with every side file."""
+    if not _overwrite_sidecars(name, dfd, folder) or not _overwrite_whole(name, dfd, folder, ident):
+        return False
+    try:
+        os.unlink(name, dir_fd=dfd) if dfd is not None else os.unlink(folder / name)
+    except OSError as exc:
+        log_failure(_LOG, "a retired segment copy was overwritten but could not be removed", exc)
+        return False
+    return _discard_sidecars(name, dfd, folder) and not os.path.lexists(folder / name)
+
+
+def sweep_retired_copies(seg_set: SegmentSet | None) -> int:
+    """R1042 (row 1088): at start, once the segments are open, a retired copy is overwritten and removed ONLY when the swap
+    record names it (the at-rest record's entry, bound to that very file by device, inode and a MAC of its first bytes) AND
+    the segment that replaced it is open in ``seg_set`` (opened, its schema and identity checked). Any other ``.old-`` file
+    stays and is listed for the person (:func:`earlier_copies`). Never while :func:`exclusive_files` is held. The person is
+    told once what went and the space returned. Returns how many copies were removed."""
+    if seg_set is None or _FILES_LOCK.locked() or not _REWRITE_SWEEP_LOCK.acquire(blocking=False):
+        return 0
+    try:
+        if _FILES_LOCK.locked():
+            return 0
+        return _sweep_retired_locked(seg_set)
+    finally:
+        _REWRITE_SWEEP_LOCK.release()
+
+
+def _attached_names(seg_set: SegmentSet) -> frozenset[str]:
+    open_now = set(seg_set.opened())
+    return frozenset(s.file_name for s in seg_set.segments if s.file_name and s.seg_no in open_now)
+
+
+def _sweep_retired_locked(seg_set: SegmentSet) -> int:
+    from src.database.at_rest_state import drop_retired, retired_entry_names, retired_names
+
+    main = _main_path()
+    if main is None:
+        return 0
+    recorded = retired_entry_names(main)
+    if not recorded:
+        return 0
+    attached = _attached_names(seg_set)
+    folder = corpus_folder()
+    try:
+        dfd = _folder_fd(folder)
+    except OSError:
+        return 0
+    removed = 0
+    gone: list[str] = []
+    try:
+        for name in sorted(recorded):
+            m = RETIRED_RE.match(name)
+            if m is None:
+                continue
+            ident = _plain_at(name, dfd, folder)
+            if ident is None:
+                if not os.path.lexists(folder / name):
+                    gone.append(name)  # removed by hand or by a wipe: the entry names nothing now
+                continue
+            if m.group(1) not in attached or _plain_at(m.group(1), dfd, folder) is None:
+                continue  # the replacement is not open and checked: the copy stays, listed
+            if not retired_names(main, folder / name):
+                continue  # the entry no longer names this file: listed, never removed on its name
+            size = _copy_size(name, folder)
+            if not _erase_copy(name, dfd, folder, ident):
+                _LOG.warning("a retired segment copy could not be overwritten and removed; it stays, listed")
+                continue
+            gone.append(name)
+            removed += 1
+            _LOG.warning("a retired copy of part %s was overwritten and removed (%d bytes returned)",
+                         m.group(1).split(".")[0].split("-")[1], size)
+            with _REMOVED_LOCK:
+                _REMOVED_COPIES.append({"part": int(m.group(1).split(".")[0].split("-")[1]), "bytes": size,
+                                        "verdict": "overwritten and removed"})
+    finally:
+        if dfd is not None:
+            os.close(dfd)
+    if gone:
+        drop_retired(main, gone)
+    return removed
+
+
+def earlier_copies() -> dict[str, Any]:
+    """R1042: what the Storage panel shows: the copies the last start removed (told once, until dismissed) and every ``.old-``
+    file still in the corpus folder, with its part, size (with side files), date and whether the part it was replaced by is
+    there. Reads names and sizes only; opens no file."""
+    from datetime import UTC, datetime
+
+    with _REMOVED_LOCK:
+        removed = [dict(x) for x in _REMOVED_COPIES]
+    listed: list[dict[str, Any]] = []
+    folder = corpus_folder()
+    try:
+        names = sorted(os.listdir(folder))
+    except OSError:
+        names = []
+    for n in names:
+        m = RETIRED_RE.match(n)
+        if m is None:
+            continue
+        try:
+            st = os.lstat(folder / n)
+        except OSError:
+            continue
+        if not stat.S_ISREG(st.st_mode):
+            continue
+        listed.append({
+            "name": n,
+            "part": int(m.group(1).split(".")[0].split("-")[1]),
+            "bytes": _copy_size(n, folder),
+            "modified": datetime.fromtimestamp(st.st_mtime, UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "replacement_present": os.path.isfile(folder / m.group(1)) and not os.path.islink(folder / m.group(1)),
+        })
+    return {"removed": removed, "listed": listed}
+
+
+def dismiss_removed_copies() -> None:
+    with _REMOVED_LOCK:
+        _REMOVED_COPIES.clear()
+
+
+def delete_earlier_copy(name: str) -> dict[str, Any]:
+    """R1042: the person's Delete on one listed ``.old-`` file (the route asks for the confirm). Overwritten in full and
+    removed (R892: no keyed evidence vouches for it, so it is handled as plaintext). Refused, with a reason and nothing
+    touched: a name that is not a retired copy's, anything but a regular single-named file there, or while the segment files
+    are being worked on. Returns ``{"removed": bool, "bytes": n, "verdict"| "reason": ...}``."""
+    m = RETIRED_RE.match(name) if isinstance(name, str) else None
+    if m is None:
+        return {"removed": False, "reason": "not_an_earlier_copy"}
+    if _FILES_LOCK.locked() or not _REWRITE_SWEEP_LOCK.acquire(blocking=False):
+        return {"removed": False, "reason": "busy"}
+    try:
+        if _FILES_LOCK.locked():
+            return {"removed": False, "reason": "busy"}
+        folder = corpus_folder()
+        try:
+            dfd = _folder_fd(folder)
+        except OSError:
+            return {"removed": False, "reason": "unreadable"}
+        try:
+            ident = _plain_at(name, dfd, folder)
+            if ident is None:
+                return {"removed": False, "reason": "not_a_plain_file"}
+            size = _copy_size(name, folder)
+            if not _erase_copy(name, dfd, folder, ident):
+                return {"removed": False, "reason": "not_overwritten"}
+        finally:
+            if dfd is not None:
+                os.close(dfd)
+        main = _main_path()
+        if main is not None:
+            from src.database.at_rest_state import drop_retired
+
+            drop_retired(main, name)
+        return {"removed": True, "bytes": size, "verdict": "overwritten and removed"}
+    finally:
+        _REWRITE_SWEEP_LOCK.release()
 
 
 def sweep_abandoned_loads(shared_con_factory: Any = None, *, key: str | None = None, rows: Any = None) -> int:
