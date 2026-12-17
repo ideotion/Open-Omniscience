@@ -8978,7 +8978,7 @@
   "{n} articles not analysed yet": "[one]{n} Artikel noch nicht analysiert[other]{n} Artikel noch nicht analysiert",
   "{n} articles not screened yet": "[one]{n} Artikel noch nicht geprüft[other]{n} Artikel noch nicht geprüft",
   "{n} articles planned": "{n} Artikel geplant",
-  "{n} articles: analysis kept from another version because a sample of their language matched here. Settings, Storage can confirm them in the background.": "{n} Artikel: Analyse einer anderen Version behalten, weil eine Stichprobe ihrer Sprache hier übereinstimmte. Einstellungen, Speicher kann sie im Hintergrund bestätigen.",
+  "{n} articles: analysis kept from another version because a sample of their language matched here. You can confirm them in the background in Settings, Storage.": "{n} Artikel: Analyse einer anderen Version behalten, weil eine Stichprobe ihrer Sprache hier übereinstimmte. Sie können sie unter Einstellungen, Speicher im Hintergrund bestätigen.",
   "{n} blocked by the site's robots.txt": "{n} durch die robots.txt der Website blockiert",
   "{n} bytes": "{n} Bytes",
   "{n} bytes of wikitext, read when the walk reached the page.": "{n} Byte Wikitext, gelesen, als der Durchlauf die Seite erreichte.",

@@ -8978,7 +8978,7 @@
   "{n} articles not analysed yet": "[zero]{n} مقال لم يُحلَّل بعد[one]{n} مقال لم يُحلَّل بعد[two]{n} مقالان لم يُحلَّلا بعد[few]{n} مقالات لم تُحلَّل بعد[many]{n} مقالًا لم يُحلَّل بعد[other]{n} مقال لم يُحلَّل بعد",
   "{n} articles not screened yet": "[zero]{n} مقال لم يُفحص بعد[one]{n} مقال لم يُفحص بعد[two]{n} مقالان لم يُفحصا بعد[few]{n} مقالات لم تُفحص بعد[many]{n} مقالًا لم يُفحص بعد[other]{n} مقال لم يُفحص بعد",
   "{n} articles planned": "[zero]{n} مقال مُخطَّط[one]{n} مقال مُخطَّط[two]{n} مقالان مُخطَّطان[few]{n} مقالات مُخطَّطة[many]{n} مقالاً مُخطَّطاً[other]{n} مقال مُخطَّط",
-  "{n} articles: analysis kept from another version because a sample of their language matched here. Settings, Storage can confirm them in the background.": "{n} مقالة: احتُفظ بتحليل إصدار آخر لأن عينة من لغتها تطابقت هنا. يمكن للإعدادات، التخزين تأكيدها في الخلفية.",
+  "{n} articles: analysis kept from another version because a sample of their language matched here. You can confirm them in the background in Settings, Storage.": "{n} مقالة: احتُفظ بتحليل إصدار آخر لأن عينة من لغتها تطابقت هنا. يمكنك تأكيدها في الخلفية من الإعدادات، التخزين.",
   "{n} blocked by the site's robots.txt": "{n} حظرها ملف robots.txt الخاص بالموقع",
   "{n} bytes": "{n} بايت",
   "{n} bytes of wikitext, read when the walk reached the page.": "{n} بايت من النص الويكي، قُرئت حين بلغ المسح الصفحة.",

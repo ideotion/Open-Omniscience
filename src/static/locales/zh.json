@@ -8978,7 +8978,7 @@
   "{n} articles not analysed yet": "[other]{n} 篇文章尚未分析",
   "{n} articles not screened yet": "[other]{n} 篇文章尚未筛查",
   "{n} articles planned": "计划 {n} 篇文章",
-  "{n} articles: analysis kept from another version because a sample of their language matched here. Settings, Storage can confirm them in the background.": "{n} 篇文章：因其语言的样本在此一致，保留了另一版本的分析。“设置”的“存储”可以在后台确认它们。",
+  "{n} articles: analysis kept from another version because a sample of their language matched here. You can confirm them in the background in Settings, Storage.": "{n} 篇文章：因其语言的样本在此一致，保留了另一版本的分析。可在“设置”的“存储”中于后台确认它们。",
   "{n} blocked by the site's robots.txt": "{n} 个被该网站的 robots.txt 阻止",
   "{n} bytes": "{n} 字节",
   "{n} bytes of wikitext, read when the walk reached the page.": "{n} 字节维基文本，在遍历到该页面时读取。",

@@ -524,3 +524,71 @@ def test_a_mark_an_ordinary_reindex_overtook_is_no_longer_counted(backup, tmp_pa
     finally:
         s.close()
         engine.dispose()
+
+
+# ------------------------------------------------------------------------------------------------------------------------------ #
+#  Row 1103 (fix-forward of #2701): a mark stays live while its half has no stamp; a clean exit never clears a newer thread's flag
+# ------------------------------------------------------------------------------------------------------------------------------ #
+
+
+def test_a_mark_whose_half_lost_its_stamp_stays_counted(backup, tmp_path):
+    from sqlalchemy.orm import sessionmaker
+
+    from src.analytics.claim_bundle import sample_checked_ids
+    from src.analytics.sample_confirm import marked_counts
+    from tests._app_engine import app_sqlite_engine
+
+    _forge(backup, kw={"python": "3.99"}, www={"python": "3.99"})
+    _c, _b, working = _restore(backup, tmp_path, sample=True)
+    ids = [r[0] for r in _q(working, "SELECT DISTINCT article_id FROM article_sample_checks WHERE half = 'kw'")]
+    con = sqlite3.connect(working)
+    con.execute("DELETE FROM article_index_stamps WHERE article_id = ?", (ids[0],))  # a pass removed the stamp without re-analysing
+    con.commit()
+    con.close()
+    engine = app_sqlite_engine(working, future=True)
+    s = sessionmaker(bind=engine, future=True)()
+    try:
+        assert marked_counts(s)["kw"] == len(ids)
+        assert ids[0] in sample_checked_ids(s, ids)
+    finally:
+        s.close()
+        engine.dispose()
+
+
+def test_a_clean_exit_leaves_a_newer_threads_running_flag_alone(backup, tmp_path, monkeypatch):
+    import threading
+
+    from src.analytics import sample_confirm as mod
+
+    _forge(backup, kw={"python": "3.99"}, www={"python": "3.99"})
+    _c, _b, working = _restore(backup, tmp_path, sample=True)
+    engine, worker = _confirm_worker(working)
+    monkeypatch.setattr(mod, "_import_owns_the_machine", lambda: False)
+    newer = threading.Thread(target=lambda: None)
+
+    def walk():
+        pass
+
+    monkeypatch.setattr(worker, "_walk", walk)
+    worker._running = True
+    worker._thread = threading.current_thread()
+    real_lock = worker._lock
+
+    class _Lock:
+        """After the clean exit releases the lock, a start() takes over: a new thread, running again."""
+
+        def __enter__(self):
+            return real_lock.__enter__()
+
+        def __exit__(self, *a):
+            out = real_lock.__exit__(*a)
+            if not worker._running and worker._thread is threading.current_thread():
+                worker._running, worker._thread = True, newer
+            return out
+
+    worker._lock = _Lock()
+    try:
+        worker._run()
+    finally:
+        engine.dispose()
+    assert worker._running is True and worker._thread is newer

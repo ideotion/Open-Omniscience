@@ -3024,7 +3024,7 @@
         const carry = rep && rep.plan && rep.plan._derived_carry;
         kept += Number(carry && (carry.carried || {}).sample_marked) || 0;
       }
-      n = Math.max(0, n - kept);
+      if (!unread) n = Math.max(0, n - kept);   // when the count could not be read, n is a lower bound: leave it as it is
       if (n > 0 && unread) {
         out.push({ ok: false, text: tf(
           "Articles in this backup were analysed with other text-analysis libraries ({libs}); their number could not be read. Those new to your corpus are analysed again here in stage 4. Keyword views can be slower until it finishes.",
@@ -3047,7 +3047,7 @@
       }
       if (marked > 0) {
         out.push({ ok: false, text: tf(
-          "{n} articles: analysis kept from another version because a sample of their language matched here. Settings, Storage can confirm them in the background.",
+          "{n} articles: analysis kept from another version because a sample of their language matched here. You can confirm them in the background in Settings, Storage.",
           { n: fmtNum(marked, 0) }) });
       }
       if (differed > 0) {
