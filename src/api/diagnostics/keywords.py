@@ -735,6 +735,9 @@ def keyword_log(
     the scan and the ranking, and ``ZipJob`` (keyword_log_export) for the archive, which is written to disk a
     batch at a time. The read memory stop now runs on this export whatever its deadline is.
     """
+    from src.analytics.split_gate import refuse_when_split
+
+    refuse_when_split()  # R1046 (row 1090): the keyword log counts the main part only, so it is not made when split
     started = time.monotonic()
 
     def check() -> None:
