@@ -1553,6 +1553,9 @@
     // overriding it here changes THIS import only -- the stored default is untouched,
     // because an import is not the place to silently re-answer a setting.
     async function _uxImTrustRow(applies) {
+      // Row 1085: the sample-checked carry rides the same condition (a corpus or legacy backup), and is never ticked for the person.
+      const sampleRow = document.getElementById("ux-imp-sample-row");
+      if (sampleRow) sampleRow.style.display = applies ? "block" : "none";
       const row = document.getElementById("ux-imp-trust-row");
       const box = document.getElementById("ux-imp-trust");
       if (!row || !box) return;
@@ -1567,6 +1570,13 @@
         // nobody made. Mirrors resolve_trust_fetch_history's own fallback.
         box.checked = true;
       }
+    }
+
+    // Row 1085 (R1041): true only when the row is shown and the person ticked it.
+    function _uxImSample() {
+      const row = document.getElementById("ux-imp-sample-row");
+      const box = document.getElementById("ux-imp-sample");
+      return !!(row && box && row.style.display !== "none" && box.checked);
     }
 
     // null when the row is hidden -- "this import did not choose", which the server
@@ -1871,13 +1881,14 @@
       // their behalf. `_uxImTrust()` reads the checkbox only when the row is really
       // shown, so an unseen control can never speak for the operator.
       const trust = _uxImTrust();
+      const sample = _uxImSample();
       if (corpus.length && cb("ux-i-corpus")) {
         // R787: only a tick the person made places the Hugging Face models an artifact carries.
         const hfTick = cb("ux-i-corpus-hf") === true;
-        for (const c of corpus) items.push({ kind: "corpus", path: c.path, label: _uxImLabel(c.path, t("Corpus backup")), trust_fetch_history: trust, ...(c.hf_models ? { place_hf_models: hfTick } : {}), ..._uxImOwnKeys(c.path) });
+        for (const c of corpus) items.push({ kind: "corpus", path: c.path, label: _uxImLabel(c.path, t("Corpus backup")), trust_fetch_history: trust, ...(sample ? { sample_checked_carry: true } : {}), ...(c.hf_models ? { place_hf_models: hfTick } : {}), ..._uxImOwnKeys(c.path) });
       }
       if (legacy.length && cb("ux-i-legacy")) {
-        for (const lg of legacy) items.push({ kind: "legacy", path: lg.path, label: lg.name, trust_fetch_history: trust, ..._uxImOwnKeys(lg.path) });
+        for (const lg of legacy) items.push({ kind: "legacy", path: lg.path, label: lg.name, trust_fetch_history: trust, ...(sample ? { sample_checked_carry: true } : {}), ..._uxImOwnKeys(lg.path) });
       }
       // R787 reads: the model cache is restored only when its own box was ticked, and that box alone
       // is enough; the other large-data categories follow the "Restore large data" box.
@@ -3013,6 +3024,25 @@
         out.push({ ok: false, text: tf(
           "{n} articles in this backup were analysed with other text-analysis libraries ({libs}); those new to your corpus are analysed again here in stage 4. Keyword views can be slower until it finishes.",
           { n: fmtNum(n, 0), libs: [...names].sort().join(", ") }) });
+      }
+      // Row 1085 (R1041): what the sample-checked carry kept, and the language groups whose sample differed.
+      let marked = 0, differed = 0;
+      for (const it of (st && st.items) || []) {
+        const s = it && it.summary;
+        const rep = s && typeof s === "object" ? (s.report || s) : null;
+        const carry = rep && rep.plan && rep.plan._derived_carry;
+        const sc = carry && carry.sample_check;
+        if (!sc) continue;
+        marked += Number((carry.carried || {}).sample_marked) || 0;
+        differed += (sc.groups || []).filter((g) => g && !g.passed).length;
+      }
+      if (marked > 0) {
+        out.push({ ok: false, text: tf(
+          "{n} articles: analysis kept from another version because a sample of their language matched here. Settings, Storage can confirm them in the background.",
+          { n: fmtNum(marked, 0) }) });
+      }
+      if (differed > 0) {
+        out.push({ ok: false, text: tf("In {n} language groups the sample differed, so those articles are analysed again here.", { n: fmtNum(differed, 0) }) });
       }
       const lc = rx && rx.library_change;
       if (lc && lc.changed) {

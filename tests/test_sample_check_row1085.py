@@ -222,6 +222,7 @@ def test_another_python_is_sampled_carried_and_marked(backup, tmp_path):
     assert len([m for m in marks if m[0] == "kw"]) == carried["keyword_articles"]
     assert len([m for m in marks if m[0] == "www"]) == carried["www_articles"]
     assert all(m[1] == batch_id and 0 < m[4] <= m[5] for m in marks)
+    assert carried["sample_marked"] == _q(working, "SELECT COUNT(DISTINCT article_id) FROM article_sample_checks")[0][0]
 
 
 def test_the_sampled_rows_are_the_rows_an_ordinary_carry_writes(backup, tmp_path):
@@ -295,3 +296,83 @@ def test_with_the_option_an_incoming_mark_is_sampled_again_and_kept(backup, tmp_
     stamps = _q(working, "SELECT DISTINCT carried_from_batch FROM article_index_stamps")
     assert stamps == [(-batch_id,)]
     assert _q(working, "SELECT DISTINCT engine_seen FROM article_sample_checks WHERE half = 'kw'") == [(baseline_engine_id(),)]
+
+
+# ------------------------------------------------------------------------------------------------------------------------------ #
+#  The background confirm (R1055) and what a bundle says (R1041)
+# ------------------------------------------------------------------------------------------------------------------------------ #
+
+
+def _confirm_worker(working: Path):
+    from sqlalchemy.orm import sessionmaker
+
+    from src.analytics.sample_confirm import SampleConfirm
+    from tests._app_engine import app_sqlite_engine
+
+    engine = app_sqlite_engine(working, future=True)
+    return engine, SampleConfirm(session_factory=sessionmaker(bind=engine, future=True))
+
+
+def test_confirm_reanalyses_marked_articles_clears_marks_and_counts(backup, tmp_path):
+    _forge(backup, kw={"python": "3.99"}, www={"python": "3.99"})
+    counts, _b, working = _restore(backup, tmp_path, sample=True)
+    marked = _q(working, "SELECT COUNT(DISTINCT article_id) FROM article_sample_checks")[0][0]
+    assert marked > 0
+    # One marked article's carried row is altered, so the confirm has something to replace.
+    aid = _q(working, "SELECT MIN(article_id) FROM article_sample_checks WHERE half = 'kw'")[0][0]
+    con = sqlite3.connect(working)
+    con.execute("UPDATE keyword_mentions SET count = count + 5 WHERE id = (SELECT MIN(id) FROM keyword_mentions WHERE article_id = ?)", (aid,))
+    con.commit()
+    con.close()
+    engine, worker = _confirm_worker(working)
+    try:
+        while worker._one_chunk() > 0:
+            pass
+        tally = worker.status()
+    finally:
+        engine.dispose()
+    assert tally["replaced"] >= 1
+    assert tally["replaced"] + tally["confirmed_same"] == marked and tally["failed"] == 0
+    assert tally["marked"]["articles"] == 0
+    assert _q(working, "SELECT COUNT(*) FROM article_sample_checks") == [(0,)]
+    # Confirmed: analysed here now, so the stamp no longer says "carried by a sample".
+    assert _q(working, "SELECT COUNT(*) FROM article_index_stamps WHERE carried_from_batch < 0") == [(0,)]
+    assert _q(working, "SELECT COUNT(*) FROM article_www_stamps WHERE carried_from_batch < 0") == [(0,)]
+
+
+def test_confirm_touches_only_marked_articles(backup, tmp_path):
+    _forge(backup, kw={"python": "3.99"}, www={"python": "3.99"})
+    _c, _b, working = _restore(backup, tmp_path, sample=True)
+    keep = _q(working, "SELECT MAX(article_id) FROM article_sample_checks")[0][0]
+    con = sqlite3.connect(working)
+    con.execute("DELETE FROM article_sample_checks WHERE article_id = ?", (keep,))
+    con.commit()
+    con.close()
+    before = _q(working, "SELECT stamped_at, carried_from_batch FROM article_index_stamps WHERE article_id = ?", (keep,))
+    engine, worker = _confirm_worker(working)
+    try:
+        while worker._one_chunk() > 0:
+            pass
+    finally:
+        engine.dispose()
+    assert _q(working, "SELECT stamped_at, carried_from_batch FROM article_index_stamps WHERE article_id = ?", (keep,)) == before
+
+
+def test_a_bundle_never_signs_a_sampled_article_as_confirmed(backup, tmp_path):
+    from sqlalchemy.orm import sessionmaker
+
+    from src.analytics.claim_bundle import SAMPLE_CHECKED_NOTE, sample_checked_ids
+    from tests._app_engine import app_sqlite_engine
+
+    _forge(backup, kw={"python": "3.99"}, www={"python": "3.99"})
+    _c, _b, working = _restore(backup, tmp_path, sample=True)
+    ids = [r[0] for r in _q(working, "SELECT id FROM articles")]
+    marked = {r[0] for r in _q(working, "SELECT article_id FROM article_sample_checks")}
+    engine = app_sqlite_engine(working, future=True)
+    try:
+        s = sessionmaker(bind=engine, future=True)()
+        assert sample_checked_ids(s, ids) == marked
+        s.close()
+    finally:
+        engine.dispose()
+    assert "not confirmed" in SAMPLE_CHECKED_NOTE

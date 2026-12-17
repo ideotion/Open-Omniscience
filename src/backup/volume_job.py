@@ -643,6 +643,7 @@ class VolumeBackupManager:
         already_merged_digests: Collection[str] = (),
         trust_fetch_history: bool | None = None,
         place_hf_models: bool = False,
+        sample_checked_carry: bool = False,
         prestaged: Any = None,
         _restore_fn: Callable[..., dict] | None = None,
     ) -> dict:
@@ -723,6 +724,8 @@ class VolumeBackupManager:
                     # ticked them, with the target folder shown; False (every caller that does not
                     # ask) leaves them in the artifact, counted.
                     "place_hf_models": place_hf_models is True,
+                    # Row 1085 (R1041): opt-in per import, only an explicit True.
+                    "sample_checked_carry": sample_checked_carry is True,
                     "prestaged": prestaged,
                 },
                 daemon=True,
@@ -743,6 +746,7 @@ class VolumeBackupManager:
         *,
         trust_fetch_history: bool | None = None,
         place_hf_models: bool = False,
+        sample_checked_carry: bool = False,
         working_copy: Path | None = None,
         hold_after_merge: bool = False,
         final_activation: bool = True,
@@ -1078,6 +1082,7 @@ class VolumeBackupManager:
                         commit=True,
                         allow_unverified=allow_unverified,
                         trust_fetch_history=trust_fetch_history,
+                        sample_checked_carry=sample_checked_carry is True,
                         # Recorded WITH the merge, in its transaction, so the next
                         # import of these same bytes is answered in milliseconds
                         # instead of hours. None when unreadable -- an unknown

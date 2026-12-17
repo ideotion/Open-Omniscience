@@ -6411,13 +6411,13 @@ def _sample_check_plan(con, plan: dict, accepted: tuple[str, ...], www_engine: s
     if not _local_has_table(con, "article_sample_checks") or not all(
         _has_column(con, "main", t, c) for t in sc.HALVES.values() for c in ("stage_version", "carried_from_batch")
     ):
-        report["reason"] = "this corpus has no table to record a sample check in"
+        report["reason"] = "no_mark_table"  # this corpus has no table to record a sample check in
         return out
     needed = [(t, c) for half in sc.HALVES for t in sc.TABLES[half] for c in sc.compared_columns(t)]
     needed += [("articles", c) for c in sc.article_compared_columns()]
     missing = sorted({f"{t}.{c}" for t, c in needed if not (_inc_has_table(con, t) and _has_column(con, "inc", t, c))})
     if missing:
-        report["reason"] = "the backup lacks a column the comparison reads"
+        report["reason"] = "backup_lacks_columns"  # the backup lacks a column the comparison reads
         report["missing_columns"] = missing[:20]  # this app's own column names, never the backup's
         return out
     from src.analytics.engine_identity import (
@@ -6527,12 +6527,13 @@ def _sample_check_plan(con, plan: dict, accepted: tuple[str, ...], www_engine: s
         for half in sc.HALVES:
             for entry in sc.run_groups(draws.get(half, {}), half, lambda aid, half=half: _check(half, aid)):
                 report["groups"].append(entry)
-                if entry["passed"]:
-                    out[half].setdefault(entry["engine"], set()).add(entry["language"])
-                    con.execute(
-                        "INSERT OR REPLACE INTO temp.sample_groups (half, engine, lang, sampled, articles) VALUES (?, ?, ?, ?, ?)",
-                        (half, entry["engine"], entry["language"], entry["sampled"], entry["articles"]),
-                    )
+                if not entry["passed"]:
+                    continue
+                out[half].setdefault(entry["engine"], set()).add(entry["language"])
+                con.execute(
+                    "INSERT OR REPLACE INTO temp.sample_groups (half, engine, lang, sampled, articles) VALUES (?, ?, ?, ?, ?)",
+                    (half, entry["engine"], entry["language"], entry["sampled"], entry["articles"]),
+                )
     finally:
         scratch.close()
     report["seconds"] = round(time.monotonic() - t0, 3)
@@ -7179,7 +7180,10 @@ def _carry_derived_rows(con, batch_id, results) -> dict:
                     (www_engine, now),
                 )
         if sampling:
-            out["sample_marked"] += _write_sample_marks(con, int(batch_id), now)
+            _write_sample_marks(con, int(batch_id), now)
+            out["sample_marked"] += _count(
+                con, "SELECT COUNT(*) FROM temp.carry_win WHERE (kw = 1 AND kw_seen IS NOT NULL) OR (www = 1 AND www_seen IS NOT NULL)"
+            )
         n_kw, n_www, n_both = con.execute(
             "SELECT COALESCE(SUM(kw), 0), COALESCE(SUM(www), 0), COALESCE(SUM(kw AND www), 0) FROM temp.carry_win"
         ).fetchone()

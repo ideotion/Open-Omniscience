@@ -426,6 +426,10 @@ def _run_startup_upkeep() -> None:
     from src.analytics.screening_drain import kick_if_pending
 
     kick_if_pending()
+    # Row 1085 (R1055): a confirmation of sample-checked articles the person started and did not stop resumes, off the startup path.
+    from src.analytics.sample_confirm import resume_if_requested
+
+    resume_if_requested()
 
     # R827 R7(a) / R830 stop rule (3): an import activation checked only on the tables it wrote, whose whole-file
     # check never ran (the process stopped first), is checked once here, read-only, in the background. A failure

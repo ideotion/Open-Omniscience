@@ -2408,6 +2408,8 @@
       <div class="hint" id="storage-disk" style="margin-top:8px"></div>
       <!-- R1042 (row 1088): earlier copies of library parts. Hidden while there is none; filled by loadEarlierCopies(). -->
       <div id="earlier-copies" data-i18n-dyn style="margin-top:10px" hidden></div>
+      <!-- Row 1085 (R1041, R1055): articles an import carried by a sample, and the person-started confirm. Hidden while none is marked. -->
+      <div id="sample-checks" data-i18n-dyn style="margin-top:10px" hidden></div>
       <p class="card-caveat" title="Each size is the lane’s database file with its -wal and -shm sidecars. Sizes are recorded at most hourly, in whole MiB, while collection runs. The rate is the change between the first and last reading of the last 30 days, over the time between them, including hours the app was closed. 1 GB = 1024³ bytes.">Growth is each lane’s own size change over the last 30 days, shown once there are 7 days of readings. It is a rate, not a forecast.</p>
     </section>
     <section class="panel">
@@ -4080,6 +4082,14 @@
                  title="A backup records what each source last served — the validators that let a server answer &quot;nothing changed&quot; instead of sending the whole feed again. Trusting that record is what stops a restored install re-downloading everything it already has.">
           <span>Trust the backup's scraping history</span></label>
         <p class="card-caveat" id="ux-imp-trust-note" style="margin:4px 0 0">Trusting it skips re-fetching what the history says was already fetched; not trusting it re-fetches everything from scratch.</p>
+      </div>
+      <!-- Row 1085 (R1041, design C): opt-in per import, never ticked by default. Shown with the trust row (a corpus or legacy backup). -->
+      <div id="ux-imp-sample-row" style="display:none;margin-top:8px">
+        <label style="display:flex;gap:8px;align-items:flex-start">
+          <input type="checkbox" id="ux-imp-sample" style="width:auto"
+                 title="A backup analysed by another version (another Python, Unicode or word-splitting library) is otherwise analysed again here. With this on, up to 300 random articles per language are analysed again and compared row by row; where every one matches, that language's analysis is kept, and each such article is marked.">
+          <span>Keep analysis from another version where a sample matches</span></label>
+        <p class="card-caveat" id="ux-imp-sample-note" style="margin:4px 0 0">A sample cannot prove every article matches: with 300 matching articles per language, the share that differs is likely below 1% (95% confidence). Marked articles can be confirmed later in Settings, Storage.</p>
       </div>
       <div class="row" style="margin-top:12px;justify-content:flex-end;gap:8px">
         <button id="ux-imp-stop" class="secondary" style="display:none" data-on-click="_uxImStop(this)" title="Stops the import now. Before a backup's atomic swap this is a complete abort — your corpus is untouched. After it, that backup has already merged and this stops the remaining work (the re-index resumes later from where it left off); it is not an undo.">Stop</button>

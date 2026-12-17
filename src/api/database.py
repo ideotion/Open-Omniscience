@@ -808,6 +808,36 @@ def earlier_copies_dismiss() -> dict:
     return {"ok": True}
 
 
+@router.get("/sample-checks")
+def sample_checks() -> dict:
+    """Row 1085 (R1041, R1055): how many articles an import carried by a sample (per half, and in all), and the background
+    confirmation's state and tallies (confirmed the same, replaced, failed). Counts only."""
+    from src.analytics.sample_confirm import get_sample_confirm
+
+    return get_sample_confirm().status()
+
+
+@router.post("/sample-checks/confirm")
+def sample_checks_confirm() -> dict:
+    """Row 1085 (R1055): the person starts the background confirmation of the sample-checked articles. Remembered across a
+    restart until they stop it or it finishes. Idempotent."""
+    from src.analytics.sample_confirm import get_sample_confirm
+
+    worker = get_sample_confirm()
+    worker.start()
+    return worker.status()
+
+
+@router.post("/sample-checks/stop")
+def sample_checks_stop() -> dict:
+    """Row 1085 (R1055): the person stops it, after the chunk in flight; every article not yet confirmed keeps its mark."""
+    from src.analytics.sample_confirm import get_sample_confirm
+
+    worker = get_sample_confirm()
+    worker.stop(timeout=30.0)
+    return worker.status()
+
+
 #: A snapshot directory this old is a crashed server's. It is the line between "a download still in flight" and "a leftover":
 #: another server on the same data folder (R176) may be streaming its own snapshot, and no download of one lasts a day (an
 #: 11.7 GB file at 1 MB/s is about 3.3 hours), so a younger directory is never touched and an older one is removed. It also bounds

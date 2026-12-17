@@ -336,7 +336,7 @@ class Scratch:
         with writing_in("alpha2"), Session(self.engine, future=True) as s:
             try:
                 for table, row in (("sources", source), ("articles", article)):
-                    cols = [c for c in self.columns[table] if c in row]
+                    cols = list(filter(row.__contains__, self.columns[table]))
                     raw = s.connection().connection.dbapi_connection
                     assert raw is not None
                     raw.execute(

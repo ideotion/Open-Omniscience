@@ -207,6 +207,7 @@ async function run() {
       const ooLive = () => {}, ooLiveHtml = () => {};
       // R1042: the earlier-copies block repaints with the table; its own drawing is tested in tests/test_earlier_copies_row1088.py.
       const _paintEarlierCopies = () => {};
+      const _paintSampleChecks = () => {};
       let _laneStorageLast = null, _laneStorageErr = false;
       ${extract("_paintLaneStorage", null, SETTINGS)}
       ${extract("repaintLaneStorageFromCache", null, SETTINGS)}
