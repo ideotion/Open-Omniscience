@@ -1891,7 +1891,9 @@ def _ranked_sql(
         + " FROM article_fts WHERE article_fts MATCH :q"
         + gate
         + (" AND " + extra if extra else "")
-        + (" ORDER BY bm25(article_fts, :wt, :wb)" if ranked else "")
+        # Row 1089: equal scores fall to the lower id first, stated rather than left to the sorter, so the order over several
+        # library files (``global_rank``) can be the one this statement gives over one.
+        + (" ORDER BY bm25(article_fts, :wt, :wb), article_fts.rowid" if ranked else "")
         + " LIMIT :lim"
     )
     bound = {"q": match, "lim": limit, **params}
