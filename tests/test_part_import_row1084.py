@@ -277,3 +277,22 @@ def test_a_crash_after_the_swap_leaves_the_owed_record(data, backup):
     owed = part_import.owed_part_imports(con)
     con.close()
     assert owed and owed[0]["batch"] == batch_id and owed[0]["articles"] == len(sink["ids"])
+
+
+@posix_only
+@pytest.mark.skipif(not __import__("src.database.connect", fromlist=["have_driver"]).have_driver(), reason="sqlcipher3 not installed")
+def test_a_keyed_staged_copy_on_a_plaintext_install_reaches_the_part(data, backup, tmp_path):
+    """R829 A2 keys even a plaintext install's staged copy: phase 2's reader must read it through an encrypting connection."""
+    from src.backup import staged_key
+
+    staged = tmp_path / "staged.db"
+    shutil.copyfile(backup, staged)
+    staged_key.seal_plaintext(staged)
+    try:
+        assert staged_key.is_keyed(staged)
+        main = data / "open_omniscience.db"
+        _target(main)
+        _counts, sink, report = _into_part(staged, main)
+        assert sink["ids"] and report["loaded"] == len(sink["ids"]) and "error" not in report, report
+    finally:
+        staged_key.forget(staged)
