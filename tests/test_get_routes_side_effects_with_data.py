@@ -61,6 +61,8 @@ _NOT_DRIVEN: dict[str, str] = {
     "/api/diagnostics/p0-validation/download": "serves only the in-memory result of POST /api/diagnostics/p0-validation",
     "/api/diagnostics/perception-extract/download": "serves only the in-memory result of POST /api/diagnostics/perception-extract",
     "/api/diagnostics/source-tags/download": "serves only the in-memory result of POST /api/diagnostics/source-tags",
+    "/api/system/floor-cleared.csv": "serves the kept record an old store's first boot writes (R1034, src/database/migrate.py); a store at head "
+    "never has one, so it answers 404 here; driven in tests/test_floor_cleared_notice.py",
     "/api/osm/objects/{osm_type}/{osm_id}": "reads the OpenStreetMap lane store, a second database an import job builds (buildable locally; more than this file's seed)",
     "/api/wiki/lane/version": "reads the Wikipedia lane store, a second database an import job builds (buildable locally; more than this file's seed)",
 }
