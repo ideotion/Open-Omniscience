@@ -302,7 +302,9 @@ class _PhraseRows:
 
 #: The rows of each phrase, keyed by the file's label and its index key (so any write or delete in the file is a new key):
 #: a closed segment's are read once and kept, the shared file's are read again after each of its writes. Bounded by rows
-#: held (24 bytes a row), oldest first out.
+#: held (24 bytes a row), oldest first out. STATED LIMIT (Plan 12-16, kept at 2M under R1040's 3 GB budget): a query whose
+#: phrase rows overflow it is read again on every search, slower (about +5 s at 1M articles, 2 CPUs) and still exact.
+#: Row 1092 replaces this with a bounded-memory re-score for very common terms.
 _ROWS_CACHE: OrderedDict[tuple[Any, bytes, str], _PhraseRows] = OrderedDict()
 _ROWS_LOCK = threading.Lock()
 _ROWS_MAX = 2_000_000
