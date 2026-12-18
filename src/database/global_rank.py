@@ -915,8 +915,11 @@ def _read_candidates(
     at 1M articles, 2 CPUs: a scored pass costs about 1 us per row holding the phrase, an in-memory index of the
     candidates' values about 0.15 ms per candidate): one scored pass per phrase keeping only these rows, or the
     candidates' indexed values put in a small in-memory index whose instance table is read. ``from_text``: always the
-    second (row 1104 B: a page that must make no read of a prefix in the index), and each row's length in the small index
-    must equal the index's own, else :class:`TextMoved` (the text no longer gives the index's counts)."""
+    second (row 1104 B: a page that must make no read of a prefix in the index). The values are those the index's own delete
+    path relies on (``fts._indexed``: the kept segmenter output or the fold re-run from ``article_fts_norm``), and each row's
+    per-column token counts in the small index must equal the index's own record, else :class:`TextMoved`. That catches a
+    row the index holds other values for, unless they have the same token count in each column (an index out of step with
+    its triggers, which the caller refuses separately by requiring them)."""
     from src.database.fts import _indexed
 
     lengths: dict[int, int] = {}
@@ -941,8 +944,17 @@ def _read_candidates(
             ).fetchall()
             sc.con.executemany("INSERT INTO scratch_rows(rowid, title, content) VALUES (?, ?, ?)", [tuple(r) for r in got])
         if from_text:
-            derived = {int(rid): sum(_varints(bytes(sz or b""))) for rid, sz in sc.con.execute("SELECT id, sz FROM scratch_rows_docsize")}
-            if any(derived.get(rid) != n for rid, n in lengths.items()):
+            # Each column's token count, as the index's own record holds it (the same blob layout: both tables have the
+            # columns title, content and the default columnsize).
+            derived = {int(rid): bytes(sz or b"") for rid, sz in sc.con.execute("SELECT id, sz FROM scratch_rows_docsize")}
+            held: dict[int, bytes] = {}
+            for at in range(0, len(rows), _CHUNK):
+                for rid, sz in con.execute(
+                    "SELECT id, sz FROM article_fts_docsize WHERE id IN (SELECT value FROM json_each(:ids))",
+                    {"ids": _ids_json(rows[at : at + _CHUNK])},
+                ):
+                    held[int(rid)] = bytes(sz or b"")
+            if any(derived.get(rid) != held.get(rid) for rid in rows):
                 raise TextMoved("indexed text moved")
         for p in phrases:
             col, first, text, prefix = _phrase_parts(p.match)

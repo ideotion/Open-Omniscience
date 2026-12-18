@@ -93,7 +93,7 @@ MAX_PREFIXES = 2000
 
 #: New articles a one-prefix page reads from their text rather than ranking them with FTS5 (row 1104 B: every FTS5 read of a
 #: prefix merges the posting lists of all its words, about 1 s for a two-letter prefix at 1M, so the page makes none).
-MAX_TAIL_READS = 1000
+MAX_TAIL_READS = 500
 
 #: The bound must be beaten by this relative margin: rounding (fused multiply-add, R1047's TIE) can never decide a page.
 MARGIN = 1e-9
@@ -547,12 +547,15 @@ def page(session: Any, plan: Plan, k: int, *, gate: str, weights: tuple[float, f
     # which the page compares at its end, so a word added under the prefix since the plan refuses the page.
     if any(_only_word_under(session, pre) != plan.terms[pi] for pi, pre in plan.prefixes.items()):
         return no("prefix_moved")
+    # The lists' two triggers, and the index's own three (security read A, row 1104 B: a row is read from its text only while
+    # the index follows that text).
     have_triggers = int(session.execute(text(
-        "SELECT count(*) FROM sqlite_master WHERE type = 'trigger' AND name IN ('article_fts_top_au', 'article_fts_top_ai')"
+        "SELECT count(*) FROM sqlite_master WHERE type = 'trigger' AND name IN ('article_fts_top_au', 'article_fts_top_ai',"
+        " 'article_fts_ai', 'article_fts_ad', 'article_fts_au')"
     )).scalar() or 0)
     gen, tok = _state(session)
-    if have_triggers != 2 or tok != gr._tokenizer_of(reads):
-        return no("unwatched")  # without both triggers a rewrite would go unseen; another tokenizer, other terms
+    if have_triggers != 5 or tok != gr._tokenizer_of(reads):
+        return no("unwatched")  # without the triggers a rewrite would go unseen; another tokenizer, other terms
     terms = sorted(set(plan.terms.values()))
     meta = {
         str(r[0]): r for r in session.execute(
@@ -598,7 +601,7 @@ def page(session: Any, plan: Plan, k: int, *, gate: str, weights: tuple[float, f
         m = meta[plan.terms[p.index]]
         then_avgdl = float(m[4]) / float(m[3])
         idf_then = gr.idf(int(m[3]), int(m[5]))
-        grow = max(1.0, avgdl / then_avgdl)
+        grow = _length_growth(avgdl, then_avgdl)
         ratio = idf_now[p.index] / idf_then
         if grow > MAX_DRIFT or ratio > MAX_DRIFT:
             stale.append(plan.terms[p.index])
@@ -748,6 +751,11 @@ def page(session: Any, plan: Plan, k: int, *, gate: str, weights: tuple[float, f
     return [i for i, _ in merged[:k]]
 
 
+def _length_growth(avgdl_now: float, avgdl_then: float) -> float:
+    """How much a row's term can have grown since the build through the average length alone (``f`` grows by at most this)."""
+    return max(1.0, avgdl_now / avgdl_then)
+
+
 def _json(items: Sequence[Any]) -> str:
     import json
 
@@ -892,7 +900,7 @@ def wanted_prefixes(session: Any, *, cap: int | None = None, stop: threading.Eve
 
 
 def due_terms(session: Any, want: list[str] | None = None, *, stop: threading.Event | None = None,
-              busy: Callable[[], bool] | None = None) -> list[str]:
+              busy: Callable[[], bool] | None = None, complete: list[bool] | None = None) -> list[str]:
     """The words whose list is missing, or worth building again (the statistics drifted past :data:`MAX_DRIFT`, too many new
     articles above its watermark, or too many rewritten ones): missing ones first. A prefix list is never counted here (each
     count merges every word's posting list): a prefix alone is ranked with the IDF its list was built under, so only the
@@ -918,6 +926,8 @@ def due_terms(session: Any, want: list[str] | None = None, *, stop: threading.Ev
         for w in want:
             m = listed.get(w)
             if (stop is not None and stop.is_set()) or (busy is not None and busy()):
+                if complete is not None:
+                    complete[0] = False  # not looked at to the end: the pass looks again
                 break
             if m is None:
                 continue
@@ -1045,7 +1055,8 @@ class Builder:
             want = wanted_terms(s) + wanted_prefixes(s, stop=self._stop)
             if self._stop.is_set():
                 return 0
-            terms = due_terms(s, want, stop=self._stop, busy=self._busy)
+            complete = [True]
+            terms = due_terms(s, want, stop=self._stop, busy=self._busy, complete=complete)
             s.rollback()
             if _has_tables(s):
                 keep = set(want)
@@ -1074,8 +1085,8 @@ class Builder:
                     self.built += 1
                 elif is_prefix(term) and not self._stop.is_set():
                     self._below = {totals.key: self._below.get(totals.key, set()) | {term}}
-            if not self._stop.is_set():
-                self._last_key = totals.key
+            if not self._stop.is_set() and complete[0]:
+                self._last_key = totals.key  # a look cut short by a collection pass is made again next pass
             return n
         finally:
             s.close()
@@ -1123,8 +1134,12 @@ def _capped_by_list(session: Any, plan: Plan, cap: int, gate: str) -> bool:
     changed = int(session.execute(text(f"SELECT count(*) FROM {CHANGES} WHERE seq > :s"), {"s": int(m[3])}).scalar() or 0)  # noqa: S608  # nosec B608 # a module constant
     left_out = int(session.execute(text("SELECT count(*) FROM articles a WHERE NOT (1" + gate.replace("article_fts.rowid", "a.id") + ")")).scalar() or 0)  # nosec B608 # the module gate fragment
     after = gr.file_totals(reads)
-    if after is None or after.key != totals.key:
-        return False  # a write landed between the reads (security read A, row 1104 B): counted as before
+    again = session.execute(text(f"SELECT hits, rows, watermark, change_seq FROM {WORDS} WHERE term = :t"),  # noqa: S608  # nosec B608 # a module constant
+                            {"t": plan.terms[plan.phrases[0].index]}).fetchone()
+    if after is None or after.key != totals.key or again is None or tuple(again) != tuple(m):
+        # A write landed between the reads, or the list was built again (its build prunes the change log, which the index's
+        # key does not see): counted as before (security read A, row 1104 B).
+        return False
     return int(m[0]) - gone - 2 * changed - left_out > cap
 
 

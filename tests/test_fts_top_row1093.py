@@ -752,23 +752,85 @@ def test_prefix_pages_stay_exact_when_the_average_length_grows(tmp_path, monkeyp
     assert used > 10, dict(fts_top.STATS)
 
 
-def test_a_new_row_whose_text_no_longer_gives_the_index_length_refuses(tmp_path, monkeypatch):
-    """Security read A (da8413ae0): a prefix alone reads its new rows from their text; when that text no longer gives the
-    length the index holds (a fold change without a re-index), the page refuses instead of trusting the text."""
+def test_a_new_row_the_index_holds_other_values_for_refuses(tmp_path, monkeypatch):
+    """Security read A (da8413ae0, 5c1d596a5): a prefix alone reads its new rows from their text; when the index holds other
+    values for such a row (out of step with it: here its update trigger was dropped for one write and put back), the
+    per-column sizes differ and the page refuses instead of trusting the text."""
     from src.database import global_rank as gr
 
     rng, eng = _library(tmp_path, monkeypatch, 67, n=200)
+    db = Path(eng.url.database)
     with Session(eng) as s:
         assert fts_top.build_term(s, "w1*")
         s.commit()
-        g._insert_shared(sqlite3.connect(Path(eng.url.database)), [(None, a) for a in g._articles(rng, 5)])
+    new = g._insert_shared(sqlite3.connect(db), [(None, a) for a in g._articles(rng, 5)])
+    raw = sqlite3.connect(db)
+    sql = raw.execute("SELECT sql FROM sqlite_master WHERE name = 'article_fts_au'").fetchone()[0]
+    raw.execute("DROP TRIGGER article_fts_au")
+    raw.execute("UPDATE articles SET content = 'w1 w1 w1 w1 w1 w1 w1 w1 w1 w1 w1 w1 w1 w1 w1 w1 w1 w1 w1 w1' WHERE id = ?", (new[0],))
+    raw.execute(sql)
+    raw.commit()
+    raw.close()
+    raised: list[int] = []
+    real = gr._read_candidates
+
+    def spy(*a, **k):
+        try:
+            return real(*a, **k)
+        except gr.TextMoved:
+            raised.append(1)
+            raise
+
+    monkeypatch.setattr(gr, "_read_candidates", spy)
+    with Session(eng) as s:
         plan = fts_top.plan_of(s, fts.build_match("w1*", grammar=True))
-        real = gr._varints
-        monkeypatch.setattr(gr, "_varints", lambda b: [*real(b), 1] if b else real(b))  # the text now gives one more token
         out: list = []
         assert fts_top.page(s, plan, 5, gate=fts._user_gate(), outcome=out) is None
-        assert out[-1].reason == "length_moved"
+        assert out[-1].reason == "length_moved" and raised
     eng.dispose()
+
+
+def test_a_dropped_index_trigger_refuses_the_lists(tmp_path, monkeypatch):
+    """Security read A (5c1d596a5): with one of the index's own triggers gone, rows may be out of step with their text, so
+    no page is answered from the lists."""
+    _rng, eng = _library(tmp_path, monkeypatch, 69, n=100)
+    with Session(eng) as s:
+        assert fts_top.build_term(s, "w1*")
+        s.execute(text("DROP TRIGGER article_fts_au"))
+        s.commit()
+        plan = fts_top.plan_of(s, fts.build_match("w1*", grammar=True))
+        out: list = []
+        assert fts_top.page(s, plan, 5, gate=fts._user_gate(), outcome=out) is None and out[-1].reason == "unwatched"
+    eng.dispose()
+
+
+def test_without_the_length_factor_a_wrong_prefix_page_is_seen(tmp_path, monkeypatch):
+    """Security read A (5c1d596a5): the twin of the test above, as for the bound check: with the average-length factor
+    forced to 1, a library whose new articles are long yields a prefix page that is not the full ranking's."""
+    monkeypatch.setattr(fts_top, "DEPTH", 3)
+    real_growth = fts_top._length_growth
+    wrong = {True: 0, False: 0}
+    for seed, forced in [(sd, f) for sd in range(59, 75) for f in (True, False)]:
+        monkeypatch.setattr(fts_top, "_length_growth", (lambda now, then: 1.0) if forced else real_growth)
+        (tmp_path / ("forced" if forced else "real")).mkdir(exist_ok=True)
+        rng, eng = _library(tmp_path / ("forced" if forced else "real"), monkeypatch, seed, n=300)
+        with Session(eng) as s:
+            for p in _MULTI:
+                assert fts_top.build_term(s, p)
+            s.commit()
+            long_ones = g._articles(rng, 60)
+            for a in long_ones:
+                a["content"] = " ".join(["zzfill"] * 900)  # long rows holding no prefix: only the average length moves
+            g._insert_shared(sqlite3.connect(Path(eng.url.database)), [(None, a) for a in long_ones])
+            for p in _MULTI:
+                plan = fts_top.plan_of(s, fts.build_match(p, grammar=True))
+                for k in (1, 2, 3):
+                    got = fts_top.page(s, plan, k, gate=fts._user_gate())
+                    s.rollback()
+                    if got is not None and not _same_page(got, _full(s, plan.match, k)):
+                        wrong[forced] += 1
+        eng.dispose()
+    assert wrong[True] > 0 and wrong[False] == 0  # forced to 1 it errs; the real factor keeps every page exact
 
 
 def test_prefixes_are_summed_run_by_run_in_bounded_memory(tmp_path, monkeypatch):
