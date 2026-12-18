@@ -63,6 +63,23 @@ def test_a_copy_beside_a_library_in_the_data_folder_says_its_missed_overwrite_as
     assert said and all("<data>/" in m and ".../" not in m for m in said)
 
 
+def test_a_stop_inside_an_overwrite_is_said_and_passed_on(tmp_path, monkeypatch, caplog):
+    """Security read B of #2706's final head: an interrupt inside one file's overwrite leaves the loop, and the removal that follows
+    takes the files by name, unwritten. That is said in the log, and the interrupt is passed on as it is."""
+    import src.safety.crypto_erase as ce
+
+    def stopped(path, **kw):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(ce, "_shred", stopped)
+    src = tmp_path / "custody_log.db"
+    _store(src)
+    with caplog.at_level(logging.WARNING, logger="database.connect"), pytest.raises(KeyboardInterrupt), private_plain_copy(src):
+        pass
+    assert "overwrite was stopped; its files are removed unwritten" in caplog.text
+    assert str(tmp_path) not in caplog.text
+
+
 def test_a_file_another_name_holds_is_said_as_such(tmp_path, monkeypatch, caplog):
     import src.safety.crypto_erase as ce
 

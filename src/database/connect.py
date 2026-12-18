@@ -2350,31 +2350,38 @@ def _overwrite_private(work: Path, ident: tuple[int, int] | None, held: int | No
         names = os.listdir(held) if held is not None else os.listdir(work)
     except OSError:
         return
-    for name in names:
-        try:
-            if held is not None:
-                st = os.stat(name, dir_fd=held, follow_symlinks=False)
-                if not stat.S_ISREG(st.st_mode):
-                    continue
-                seen, overwritten, unlinked = _shred(work / name, keyed=False, at=_At(held, name), pin=(st.st_dev, st.st_ino))
-            else:
-                if _dir_identity(work) != ident:
-                    return
-                st = os.lstat(work / name)
-                if not stat.S_ISREG(st.st_mode):
-                    continue
-                seen, overwritten, unlinked = _shred(work / name, keyed=False, pin=(st.st_dev, st.st_ino))
-            if seen and not overwritten:
-                # Row 1022(b): the overwrite did not happen (a stop, or a second name holds the file: never written through). Said
-                # as removed only when ``_shred`` removed it; a file it could not remove is said by the folder's removal below.
-                _LOG.warning(
-                    "a private plaintext copy was %s without its overwrite (%s): %s",
-                    "removed" if unlinked else "not overwritten and is not removed yet",
-                    "another name holds the file" if overwritten is None else "the overwrite did not complete",
-                    _masked_place(work.name, in_data=in_data),
-                )
-        except Exception:  # noqa: BLE001 - one entry never stops the others; the removal below says what stays
-            _LOG.warning("a private plaintext copy could not be overwritten before its removal: %s", _masked_place(work.name, in_data=in_data))
+    try:
+        for name in names:
+            try:
+                if held is not None:
+                    st = os.stat(name, dir_fd=held, follow_symlinks=False)
+                    if not stat.S_ISREG(st.st_mode):
+                        continue
+                    seen, overwritten, unlinked = _shred(work / name, keyed=False, at=_At(held, name), pin=(st.st_dev, st.st_ino))
+                else:
+                    if _dir_identity(work) != ident:
+                        return
+                    st = os.lstat(work / name)
+                    if not stat.S_ISREG(st.st_mode):
+                        continue
+                    seen, overwritten, unlinked = _shred(work / name, keyed=False, pin=(st.st_dev, st.st_ino))
+                if seen and not overwritten:
+                    # Row 1022(b): the overwrite did not happen (a stop, or a second name holds the file: never written through). Said
+                    # as removed only when ``_shred`` removed it; a file it could not remove is said by the folder's removal below.
+                    _LOG.warning(
+                        "a private plaintext copy was %s without its overwrite (%s): %s",
+                        "removed" if unlinked else "not overwritten and is not removed yet",
+                        "another name holds the file" if overwritten is None else "the overwrite did not complete",
+                        _masked_place(work.name, in_data=in_data),
+                    )
+            except Exception:  # noqa: BLE001 - one entry never stops the others; the removal below says what stays
+                _LOG.warning("a private plaintext copy could not be overwritten before its removal: %s", _masked_place(work.name, in_data=in_data))
+    except BaseException:
+        # Security read B of #2706: a stop (an interrupt, an exit) inside one file's overwrite leaves this loop; the caller's
+        # removal then takes that file and the ones after it by name, unwritten. Said, then passed on as it is.
+        _LOG.warning("a private plaintext copy's overwrite was stopped; its files are removed unwritten where the removal runs: %s",
+                     _masked_place(work.name, in_data=in_data))
+        raise
 
 
 #: Row 1020 (R1015): said when the private copy a plaintext store is read through could not be made from it (an unreadable
