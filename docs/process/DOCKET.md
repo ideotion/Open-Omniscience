@@ -1258,6 +1258,12 @@ Found while building and reading draft PRs #2564 (row 409 claims), #2565 (row 40
 | 1057 | HONESTY, low (audit 0.7 D4-6; R1027): starting a volume backup (`/api/backup/v2/volumes/start`) could remove an earlier backup in the same folder, while the manual promised an existing folder is never written over. Fix: a folder that holds anything goes to a fresh dated subfolder (made new, never reused); a folder is resumed in place only when it holds nothing but this app's own unfinished build; a refused start removes only the folder it made. Affected: 0.2.0 to 0.6.0. | lane P, #2691 | small |
 | 1077 | PRIVACY, low (security reads of #2684, row 1027): the simple view keeps its open search (query, article ids, label) in sessionStorage `oo.ui.simple.state` whatever the search-history setting; a browser may write session storage to disk for session restore. The panic wipe removes it (#2684); not tied to the history setting. Coordinator-class (privacy). Fix (R1030): with history off, simple mode stores nothing about the search in sessionStorage. | lane L, #2685 | small |
 
+## 2026-12-18 (web lane L, fresh thread): row 1078
+
+| row | what | owner | severity |
+|---|---|---|---|
+| 1078 | SECURITY, medium (filed with row 1034, audit 0.7; R1037; R1043: the volume backup start route in backup_v2.py with its typed destination, covered by the same check; R1032 kept): the CSRF guard let a state-changing request with no Origin and no Referer through, and a page the user merely visits can send one, so it could change settings or start work. Fix: every POST, PUT, PATCH and DELETE, on every path, must carry the per-start token (`X-OO-Action-Token`, `src/api/action_token.py`), checked once in `csrf_and_security_headers` before any route runs, with no exemption list; the pages add it through `/static/oo-token.js` (loaded first on every page that runs a script; read again once when stale after a restart); the terminal panel and the fault harness read `GET /api/legal/action-token`; QUICKSTART shows scripts how; SECURITY.md states the limit (a local non-browser program can read it). Ratchet: `tests/test_action_token_every_route_row1078.py` sends every state-changing route a request without it. Affected: 0.2.0 to 0.6.0. | lane L, #2714 | medium |
+
 ## 2026-12-16 (web lane L): audit 0.7 rows built by lane L, and row 1079 (follow-up of R1033, filed with #2685)
 
 | # | Item | Owner | Size |
