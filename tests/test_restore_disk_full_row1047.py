@@ -80,7 +80,10 @@ def test_the_page_translates_both_sentences():
     )
     without = "could not restore this backup: a drive ran out of space. Free up space, then import again."
     out = _run_server_text([with_free, without], translate=True)
-    assert out[0].startswith("T[Could not restore this backup: a drive ran out of space (") and "5" in out[0], out
+    assert out[0].startswith("T[Could not restore this backup: a drive ran out of space (") and out[0].endswith(
+        " free now on the drive of your data folder). Free up space, then import again.]"
+    ), out
+    assert "5" in out[0] and "MB" in out[0] and "{free}" not in out[0], out
     assert out[1] == "T[Could not restore this backup: a drive ran out of space. Free up space, then import again.]", out
 
 
@@ -94,3 +97,13 @@ def test_both_keys_are_in_all_twelve_locales():
         for k in keys:
             assert d.get(k), f"{p.name} lacks {k!r}"
         assert "{free}" in d[keys[0]], p.name
+
+
+def test_a_full_quota_is_said_without_the_drives_free_space(monkeypatch):
+    """Read 1 on ed527ebbb: a drive's free space says nothing about a disk quota, so the figure is left out."""
+    if not hasattr(errno, "EDQUOT"):
+        pytest.skip("no EDQUOT on this platform")
+    monkeypatch.setattr(shutil, "disk_usage", lambda p: shutil._ntuple_diskusage(10**12, 1, 10**12))  # type: ignore[attr-defined]
+    assert merge.classify_restore_error("restore", OSError(errno.EDQUOT, "Disk quota exceeded")) == (
+        "could not restore this backup: a drive ran out of space. Free up space, then import again."
+    )

@@ -980,8 +980,26 @@ def _db_integrity_error_types() -> tuple[type, ...]:
 
 #: Row 1047 (audit D3-4): the OS codes and SQLite's own words for a full drive. SQLite's text is fixed English in every locale.
 _DISK_FULL_ERRNOS = frozenset(x for x in (getattr(errno, "ENOSPC", None), getattr(errno, "EDQUOT", None)) if x is not None)
+#: A full disk QUOTA: the drive's free space says nothing about it, so the sentence then carries no figure (read 1 on ed527ebbb).
+_QUOTA_ERRNOS = frozenset(x for x in (getattr(errno, "EDQUOT", None),) if x is not None)
 _DISK_FULL_WINERRORS = frozenset({39, 112})  # ERROR_HANDLE_DISK_FULL, ERROR_DISK_FULL
 _SQLITE_FULL = 13
+
+
+def _quota_in_chain(exc: BaseException) -> bool:
+    """Whether a disk-quota error is in ``exc``'s chain (bounded walk, never raises)."""
+    seen: set[int] = set()
+    todo: list[BaseException | None] = [exc]
+    while todo and len(seen) < 32:
+        link = todo.pop()
+        if link is None or id(link) in seen:
+            continue
+        seen.add(id(link))
+        with suppress(Exception):
+            if isinstance(link, OSError) and link.errno in _QUOTA_ERRNOS:
+                return True
+        todo.extend((link.__cause__, link.__context__))
+    return False
 
 
 def _disk_is_full(exc: BaseException) -> bool:
@@ -1075,7 +1093,7 @@ def classify_restore_error(action: str, exc: Exception) -> str:
     # Row 1047 (audit D3-4): a drive that ran out of space is said as such, in plain words, with the free space now when it can
     # be read; the driver's own words ("database or disk is full", an errno) said nothing a person could act on.
     if _disk_is_full(exc):
-        free = _data_drive_free()
+        free = None if _quota_in_chain(exc) else _data_drive_free()
         if free is not None:
             return (
                 f"could not {action} this backup: a drive ran out of space ({free} free now on the drive of your data folder). "
