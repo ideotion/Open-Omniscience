@@ -2157,6 +2157,8 @@ Aplikasi ini adalah server FastAPI di `127.0.0.1:8000`; UI web adalah satu
 pihak ketiga, sehingga pengembang yang menginginkannya menjalankan aplikasi dengan `OO_API_DOCS=1`. Metrik Prometheus ada di `/metrics`. **Tidak ada autentikasi** secara sengaja
 (hanya loopback, satu pengguna). Sekitar tujuh puluh rute **dibatasi lajunya**, dipilih menurut seberapa mahal masing-masing (misalnya 100/jam untuk baca yang berat, 50/jam untuk tulis atau ekspor, 20/jam untuk hapus, 10/jam untuk impor massal); sisanya tanpa batas. Panggilan dari UI mesin ini sendiri (loopback) mendapat sepuluh kali setiap batas. Melewati batas, jawabannya `429` dengan `Retry-After`.
 
+**Setiap permintaan yang mengubah sesuatu** (`POST`, `PUT`, `PATCH`, `DELETE`) harus membawa token aksi yang dibuat aplikasi setiap kali dijalankan, di header `X-OO-Action-Token`; jika tidak, permintaan ditolak dengan `403`. Halaman aplikasi dan panel terminal mengirimkannya sendiri; skrip membacanya dulu dari `GET /api/legal/action-token` dan membacanya lagi setelah aplikasi dimulai ulang. `QUICKSTART.md` menunjukkan satu baris shell-nya.
+
 Inventaris ringkas (lihat `/openapi.json`, atau `/docs` dengan `OO_API_DOCS=1`, untuk skema yang otoritatif dan selalu mutakhir, serta
 `docs/ARCHITECTURE.md` untuk uraian prosa):
 

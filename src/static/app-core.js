@@ -922,6 +922,7 @@
     // ===================================================================== //
     const _OO_ERR_EP = "/api/diagnostics/frontend-error";
     const _ooErrSeen = new Map();   // signature -> last-sent ms (client-side throttle)
+    // "Raw" = not this reporter's own wrapping; it is the page's fetch, so it carries the row 1078 token (/static/oo-token.js).
     const _ooRawFetch = window.fetch ? window.fetch.bind(window) : null;
     function _ooReportError(kind, message, source, endpoint, lineno) {
       try {
