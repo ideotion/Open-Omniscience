@@ -109,6 +109,9 @@
   function tf(s, vars) { return (window.OOI18N && OOI18N.tf) ? OOI18N.tf(s, vars) : t(s, vars); }
 
   // ---------------------------------------------------------------- formatting
+  function fmtFrac(n) {
+    try { return new Intl.NumberFormat(curLang(), { maximumFractionDigits: 2 }).format(n); } catch (e) { return String(n); }
+  }
   function fmtInt(n) {
     if (n == null || isNaN(n)) return "—";
     try { return new Intl.NumberFormat(curLang()).format(n); } catch (e) { return String(n); }
@@ -405,15 +408,15 @@
   // The most articles a card opens HERE: its ids, cut to what one request carries (MAX_IDS).
   function opensHere(c) { return Array.isArray(c && c.article_ids) ? Math.min(c.article_ids.length, MAX_IDS) : null; }
   // Row 1138: a frame's {opened} is how many articles the card opens; this view opens at most MAX_IDS, so it says
-  // its own count. Every other number is written the page language's way: a count in full, a fraction to 4 significant
-  // digits (the full view's fmtNum rule differs in detail; no card frame carries a fraction today).
+  // its own count. Every other number is written the page language's way: a count in full, a fraction to the 2 places
+  // the producers round it to (the capacity Lead's per-day rate and median).
   function frameVars(c, p) {
     var v = (p && p.v) || {}, tr = (p && p.tr) || [], out = {}, here = opensHere(c);
     Object.keys(v).forEach(function (k) {
       if (v[k] == null) return;
       var x = (k === "opened" && typeof v[k] === "number" && here != null) ? Math.min(v[k], here) : v[k];
       out[k] = tr.indexOf(k) !== -1 ? t(String(x))
-        : (typeof x !== "number") ? x : Number.isInteger(x) ? fmtInt(x) : fmtNum(x);
+        : (typeof x !== "number") ? x : Number.isInteger(x) ? fmtInt(x) : fmtFrac(x);
     });
     return out;
   }
