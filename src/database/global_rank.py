@@ -746,6 +746,20 @@ class _Scratch:
         self.con.close()
 
 
+def prefix_successor(prefix: str) -> str | None:
+    """The smallest string above every string that starts with ``prefix``, in SQLite's binary order of UTF-8 text (which is
+    code point order): ``prefix`` with its last character moved up by one (past the surrogates, which UTF-8 cannot hold),
+    the last character dropped first when it is already the highest. None when there is no such string."""
+    while prefix:
+        cp = ord(prefix[-1]) + 1
+        if cp == 0xD800:
+            cp = 0xE000
+        if cp <= 0x10FFFF:
+            return prefix[:-1] + chr(cp)
+        prefix = prefix[:-1]
+    return None
+
+
 def _instances(sc: _Scratch, col: str | None, first: bool, toks: list[str], prefix: bool) -> dict[int, list[int]]:
     """Per candidate, ``[title, body]`` instance counts of the phrase ``toks`` (the last token a prefix when ``prefix``)."""
     if not toks:
@@ -754,7 +768,11 @@ def _instances(sc: _Scratch, col: str | None, first: bool, toks: list[str], pref
     pos: dict[tuple[int, str, int], set[int]] = {}
     for i, tok in enumerate(toks):
         if i == last and prefix:
-            rows = sc.con.execute("SELECT doc, col, offset FROM scratch_rows_i WHERE term >= ? AND term < ?", (tok, tok + "\U0010ffff"))
+            # Every term starting with ``tok`` and no other (an upper bound of tok + U+10FFFF missed a term holding that
+            # character next, row 1104 read): below the prefix's successor, or with no bound when it has none.
+            hi = prefix_successor(tok)
+            rows = (sc.con.execute("SELECT doc, col, offset FROM scratch_rows_i WHERE term >= ? AND term < ?", (tok, hi)) if hi is not None
+                    else sc.con.execute("SELECT doc, col, offset FROM scratch_rows_i WHERE term >= ?", (tok,)))
         else:
             rows = sc.con.execute("SELECT doc, col, offset FROM scratch_rows_i WHERE term = ?", (tok,))
         for doc, c, off in rows:
