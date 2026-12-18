@@ -556,13 +556,26 @@ def test_unreadable_stored_ids_and_refused_stored_filters_block_nothing(db):
     assert {f["name"] for f in W.evaluate_watches(db)} == {"W", "V"}  # one bad row ends nothing: read as no mark
     db.commit()
     wid = next(w["id"] for w in W.list_watches(db) if w["name"] == "W")
-    for bad in ('{"near": -5}', '{"near": 1e400}', '{"langs": 5}'):  # stored sets today's rules refuse
-        db.execute(text("UPDATE watches SET filters = :f WHERE name = 'W'"), {"f": bad})
+    deep = '{"langs":' + "[" * 100000 + "]" * 100000 + "}"
+    for bad in ('{"near": -5}', '{"near": 1e400}', '{"langs": 5}', '{"published_from": {"a": 1}}', deep):
+        W.evaluate_watches(db)  # each spelling starts from a watch with a mark
+        db.commit()
+        assert db.get(W.Watch, wid).last_seen_ids is not None
+        db.execute(text("UPDATE watches SET filters = :f WHERE name = 'W'"), {"f": bad})  # today's rules refuse it
         db.commit()
         W.update_watch(db, wid, filters={"langs": ["en"]})  # valid filters replace it; the old value refuses nothing
         db.commit()
-        assert W.watch_filters(db.get(W.Watch, wid)).langs == ["en"]
-        assert db.get(W.Watch, wid).last_seen_ids is None  # a change of question
+        assert W.watch_filters(db.get(W.Watch, wid)).langs == ["en"], bad[:30]
+        assert db.get(W.Watch, wid).last_seen_ids is None, bad[:30]  # a change of question
+    # A refused set the watch reads as the default compares as the default: re-saving the default keeps the mark.
+    W.evaluate_watches(db)
+    db.commit()
+    db.execute(text("""UPDATE watches SET filters = '{"near": -5}' WHERE name = 'W'"""))
+    db.commit()
+    assert W.watch_filters(db.get(W.Watch, wid)).is_default
+    W.update_watch(db, wid, filters={})
+    db.commit()
+    assert db.get(W.Watch, wid).last_seen_ids is not None
     for odd in ('"987"', '{"5": 1}', '[true, 1.9]', '[-1]', '[99999999999999999999]'):
         assert W._id_list(odd) == [], odd  # shapes no writer of ours stores read as no ids
     assert W._id_list("[3, 1]") == [3, 1]

@@ -363,7 +363,7 @@ def _id_list(blob: str | None) -> list[int]:
         return []
     if not isinstance(loaded, list):
         return []
-    # Only what a writer of ours stores: positive ids in SQLite's range. Anything else (a hand edit) reads as no ids.
+    # Only what a writer of ours stores: ids above 0 in SQLite's range. Anything else (a hand edit) reads as no ids.
     return [x for x in loaded if type(x) is int and 0 < x < 2**63]
 
 
@@ -401,7 +401,7 @@ def watch_filters(w: Watch):
 
     try:
         data = json.loads(w.filters) if w.filters else None
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, RecursionError):
         data = None
     adv = AdvancedSearch.from_dict(data)
     if not (isinstance(data, dict) and "near" in data):
@@ -499,15 +499,21 @@ def _stored_filters_blob(stored: str | None) -> str | None:
         return None
     try:
         loaded = json.loads(stored)
-    except (ValueError, TypeError):
+    except (ValueError, TypeError, RecursionError):
         return None
     if not isinstance(loaded, dict):
         return None
     try:
         return _filters_blob(loaded)
-    except (ValueError, TypeError, OverflowError, RecursionError):
-        # A stored set today's rules refuse (a merge, an older version, a hand edit): never equal to a valid set, so
-        # saving valid filters over it is a change, as it always was, and is never refused for the old value.
+    except Exception:  # noqa: BLE001 - a stored set today's rules refuse (a merge, an older version, a hand edit)
+        pass
+    # Compared as the watch reads it: a set the reader takes as the default compares as the default; any other is never
+    # equal to a valid set, so saving valid filters over it is a change and is never refused for the old value.
+    from src.api.search_filters import AdvancedSearch
+
+    try:
+        return None if AdvancedSearch.from_dict(loaded).is_default else "\x00refused"
+    except Exception:  # noqa: BLE001 - the reader cannot read it either: that watch fails alone each pass
         return "\x00refused"
 
 
@@ -674,7 +680,8 @@ def _lower_mark(w: Watch, top: int) -> None:
     and SQLite may hand their ids out again; lower it to the top, so an article that reuses one of them is new."""
     seen = _id_list(w.last_seen_ids)
     if seen and max(seen) > top:
-        w.last_seen_ids = json.dumps(sorted({a for a in seen if a <= top} | {top}))
+        # An emptied store (top 0) keeps no mark: every article ingested later is new either way.
+        w.last_seen_ids = json.dumps(sorted({a for a in seen if a <= top} | {top})) if top > 0 else None
 
 
 def _pass_cutoff(pass_now: datetime, window_days: object) -> datetime | None:
