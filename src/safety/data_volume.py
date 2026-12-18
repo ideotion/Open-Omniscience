@@ -353,6 +353,14 @@ def waiting_page(state: dict[str, Any], accept: str = "", nonce: str = "") -> st
 
 _LOOPBACK_NAMES = frozenset({"127.0.0.1", "localhost", "::1"})
 _QUIT_BODY_MAX = 1024
+_QUIT_REFUSED = (
+    b"Refused: Quit is accepted only from this page (its own address, Origin and page value). "
+    b"Reload the page and try again; if it keeps failing, stop the app from its terminal."
+)
+_HOST_REFUSED = (
+    b"Refused: this address name is not one this app answers to. Open it as http://127.0.0.1 or http://localhost "
+    b"with its port, or list the name in OO_ALLOWED_HOSTS."
+)
 
 
 def _new_nonce() -> str:
@@ -365,13 +373,18 @@ def _host_allowed(host_header: str | None, bound_host: str, bound_port: int) -> 
 
     The port must be the bound one (a Host without a port means 80, as browsers send it). A loopback bind answers to the
     loopback names; a wildcard bind (``OO_HOST=0.0.0.0`` or ``::``) to the loopback names and to any IP address literal, never to
-    a DNS name, so a page that rebinds a name of its own to this address is refused; any other bind to its own address only."""
+    an unlisted DNS name, so a page that rebinds a name of its own to this address is refused; any other bind to its own address.
+    Every bind also answers to the names the operator listed in ``OO_ALLOWED_HOSTS``, as the app's own Host guard does."""
     if not host_header:
         return None
     value = host_header.strip().lower()
     if value.startswith("["):
         name, _, rest = value[1:].partition("]")
-        port_s = rest[1:] if rest.startswith(":") else "80"
+        if rest and not rest.startswith(":"):
+            return None
+        if ":" not in name:
+            return None  # brackets hold an IPv6 address only
+        port_s = rest[1:] if rest else "80"
     elif value.count(":") == 1:
         name, _, port_s = value.rpartition(":")
     elif ":" not in value:
@@ -381,6 +394,9 @@ def _host_allowed(host_header: str | None, bound_host: str, bound_port: int) -> 
     if not (port_s.isascii() and port_s.isdigit() and len(port_s) <= 5 and int(port_s) == bound_port):
         return None
     bound = bound_host.strip("[]").lower()
+    listed = {e.strip().lower() for e in os.getenv("OO_ALLOWED_HOSTS", "").split(",") if e.strip()}
+    if name in listed or f"[{name}]" in listed:
+        return value
     if bound in {"0.0.0.0", "::", ""}:
         import ipaddress
 
@@ -402,8 +418,8 @@ def _quit_allowed(host_header: str | None, origin: str | None, body: bytes, boun
     ``http://`` + that Host (a missing Origin is refused: a modern browser sends one on a form POST, since this page sets no
     Referrer-Policy that would make it ``null``); (c) the form's hidden ``nonce``, made fresh at each start, matches
     (constant-time). A page the user merely visits can send the POST but cannot read the nonce, and its Origin is not this
-    server's. The limit: a program on this computer, or a browser extension allowed on this address, can read the page and send
-    the same request; this stops other web pages."""
+    server's. The limit: a program on this computer, a browser extension allowed on this address, or, on a wildcard bind, any
+    device that can reach it can read the page and send the same request; this stops other web pages."""
     value = _host_allowed(host_header, bound_host, bound_port)
     if value is None or not origin:
         return False
@@ -436,7 +452,7 @@ def _waiting_handler(current: dict[str, Any], quit_flag: threading.Event, bound_
         def do_GET(self) -> None:  # noqa: N802 - http.server's name
             if _host_allowed(self.headers.get("Host"), bound_host, bound_port) is None:
                 # Row 1120: a name rebound to this address reads neither the page (its nonce) nor the drive's state.
-                self._send(403, b"Refused.", "text/plain; charset=utf-8")
+                self._send(403, _HOST_REFUSED, "text/plain; charset=utf-8")
                 return
             if self.path.startswith("/api/"):
                 # 200 so the launcher opens the browser at once rather than after 20 s.
@@ -459,7 +475,7 @@ def _waiting_handler(current: dict[str, Any], quit_flag: threading.Event, bound_
                 return
             body = self.rfile.read(length) if length else b""
             if not _quit_allowed(self.headers.get("Host"), self.headers.get("Origin"), body, bound_host, bound_port, nonce):
-                self._send(403, b"Refused: the request did not come from this page. Reload the page and press Quit again.", "text/plain; charset=utf-8")
+                self._send(403, _QUIT_REFUSED, "text/plain; charset=utf-8")
                 return
             self._send(200, b"Open Omniscience has stopped.", "text/plain; charset=utf-8")
             quit_flag.set()

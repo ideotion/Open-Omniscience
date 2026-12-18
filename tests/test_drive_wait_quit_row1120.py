@@ -148,3 +148,16 @@ def test_a_wildcard_bind_answers_loopback_and_address_literals_never_a_dns_name(
 def test_a_host_without_a_port_means_port_80():
     assert dv._quit_allowed("127.0.0.1", "http://127.0.0.1", b"nonce=x", "127.0.0.1", 80, "x")
     assert not dv._quit_allowed("127.0.0.1", "http://127.0.0.1", b"nonce=x", "127.0.0.1", 8000, "x")
+
+
+def test_operator_listed_names_are_answered_as_by_the_app(monkeypatch):
+    assert not dv._quit_allowed("omni.lan:8000", "http://omni.lan:8000", b"nonce=x", "0.0.0.0", 8000, "x")
+    monkeypatch.setenv("OO_ALLOWED_HOSTS", "omni.lan, [fd00::5]")
+    assert dv._quit_allowed("omni.lan:8000", "http://omni.lan:8000", b"nonce=x", "0.0.0.0", 8000, "x")
+    assert dv._host_allowed("[fd00::5]:8000", "192.168.1.2", 8000) == "[fd00::5]:8000"
+
+
+@pytest.mark.parametrize("host", ["[::1]x", "[1.2.3.4]:8000", "[::1]junk:8000"])
+def test_a_malformed_bracketed_host_is_refused(host):
+    assert dv._host_allowed(host, "0.0.0.0", 8000) is None
+    assert dv._host_allowed(host, "::1", 80) is None

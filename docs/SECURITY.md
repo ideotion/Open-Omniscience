@@ -820,12 +820,14 @@ imply a protection we cannot deliver.
   the app does not start its API: a small separate server (`src/safety/data_volume.py::wait_for_volume`) serves a waiting page
   with a Quit button on the app's address, and the app's own CSRF and token checks do not see it. Its `POST /quit` ends the
   process, so it is accepted only when the `Host` names that server (its own address and port; another loopback name on a
-  loopback bind; on a wildcard bind such as `OO_HOST=0.0.0.0`, a loopback name or an IP address, never a DNS name), an `Origin`
+  loopback bind; on a wildcard bind such as `OO_HOST=0.0.0.0`, a loopback name or an IP address, never a DNS name; on any
+  bind, a name listed in `OO_ALLOWED_HOSTS`, as the app's own `Host` guard), an `Origin`
   is sent and equals that server, and the form's hidden value, made fresh at each start, matches. The page and its status are
   served only to the same host names, so a site that points a name of its own at this address reads neither. Before (up to
   0.6.0), any page the user visited could make the waiting process exit; nothing was read or changed. Every other request to
-  that server only reads the page or a status. The limit: a program on this computer, or a browser extension allowed on this
-  address, can read the page and send the same request; this stops other web pages.
+  that server only reads the page or a status. The limit: a program on this computer, a browser extension allowed on this
+  address, or, on a wildcard bind, any device that can reach it can read the page and send the same request; this stops other
+  web pages.
 - **A locked app can be wiped without its passphrase (row 1034, R1032; 0.7).** `POST /api/safety/panic`,
   `POST /api/safety/uninstall` and `POST /api/legal/decline` answer while the store is locked (exact paths in
   `src/api/unlock.py:ALLOWED_EXACT_WHILE_LOCKED`; the uninstall's plan preview stays behind the lock, since it names folders),
