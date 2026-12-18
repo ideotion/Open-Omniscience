@@ -283,10 +283,11 @@ def _db_errors() -> tuple[type[BaseException], ...]:
 
     out: tuple[type[BaseException], ...] = (sqlite3.DatabaseError, DBAPIError, OSError)
     try:
-        from sqlcipher3 import dbapi2
+        # The exception class only (no open: tests/test_import_scoped_file_check.py).
+        from sqlcipher3.dbapi2 import DatabaseError as SqlcipherDatabaseError
     except ImportError:
         return out
-    return (*out, dbapi2.DatabaseError)
+    return (*out, SqlcipherDatabaseError)
 
 
 def heal_or_drop(conn: Any) -> int:
