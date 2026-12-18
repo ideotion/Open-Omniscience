@@ -120,7 +120,8 @@ def test_a_bad_or_oversized_body_length_is_refused(server, length):
         for k, v in {"Host": here, "Origin": f"http://{here}", "Content-Length": length}.items():
             conn.putheader(k, v)
         conn.endheaders()
-        assert conn.getresponse().status == 403
+        r = conn.getresponse()
+        assert r.status == 403 and r.read() == dv._BODY_REFUSED
     finally:
         conn.close()
     assert not flag.is_set()
@@ -133,7 +134,9 @@ def test_the_page_is_not_served_to_a_rebound_name(server):
         try:
             conn.request("GET", path, headers={"Host": f"rebound.example:{port}"})
             r = conn.getresponse()
-            assert r.status == 403 and b"nonce" not in r.read()
+            body = r.read()
+            assert r.status == 403 and b"nonce" not in body
+            assert body == dv._HOST_REFUSED
         finally:
             conn.close()
 
