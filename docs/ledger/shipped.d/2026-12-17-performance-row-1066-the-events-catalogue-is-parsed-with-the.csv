@@ -1,0 +1,2 @@
+date,area,item,status,refs,key_paths,summary
+2026-12-17,performance,Row 1066: the events catalogue is parsed with the shared safe loader,shipped,PR #2695; row 1066; audit D5-5,src/events/catalog.py; tests/test_events_catalogue_loader_row1066.py,"The first omnibar query parsed the events catalogue with PyYAML's pure-Python loader. It now uses src/utils/safe_yaml.py (libyaml, nesting bound), same values: parse 70 ms to 8 ms, agenda() cold 72 ms to 18 ms in a 4-core container."

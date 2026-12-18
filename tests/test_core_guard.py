@@ -684,11 +684,12 @@ def _source(rel: str) -> str:
 
 def test_the_server_engages_the_guard_before_anything_else_it_does():
     """MUTATION TARGET. The key of an unlocked store is in this process's memory from the first thing it does: the guard
-    comes before the crash trace, the seeding (which opens the store) and the server."""
+    comes before the crash trace and the server (whose lifespan opens the store, since row 1076; ``_serve`` no longer does)."""
     serve = python_function_source(_source("src/api/main.py"), "_serve")
     at = serve.index("guard_process()")
     assert at < serve.index("import uvicorn") < serve.index("arm_crash_trace()")
-    assert at < serve.index("init_db()") and at < serve.index("uvicorn.run(")
+    assert "init_db()" not in serve
+    assert at < serve.index("_BOOT_IN_BACKGROUND = True") and at < serve.index("uvicorn.run(")
     handler = serve[at:serve.index("arm_crash_trace()")]
     assert "except Exception" in handler, "a guard that cannot be engaged must not stop the app from starting"
 

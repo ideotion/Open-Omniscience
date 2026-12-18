@@ -23,6 +23,7 @@ import yaml
 
 from src.catalog.countries import config_country, country_query_forms
 from src.civic.elections import annotate as annotate_election
+from src.utils.safe_yaml import load_safe_yaml
 
 CATALOG_PATH = Path(__file__).resolve().parents[2] / "configs" / "world_events.yml"
 
@@ -42,7 +43,9 @@ def _read_catalogue() -> tuple[dict, dict]:
     if not CATALOG_PATH.exists():
         return {}, {"state": "absent"}
     try:
-        data = yaml.safe_load(CATALOG_PATH.read_text("utf-8"))
+        # Row 1066 (audit D5-5): the shared safe loader (libyaml when the wheel has it, src/utils/safe_yaml.py), not
+        # yaml.safe_load's pure-Python one. The same values (pinned by test); about 8x less time on the first omnibar query.
+        data = load_safe_yaml(CATALOG_PATH.read_text("utf-8"))
     except (OSError, UnicodeDecodeError, ValueError, RecursionError, yaml.YAMLError) as exc:
         return {}, {"state": "unreadable", "error": type(exc).__name__}
     if data is None:

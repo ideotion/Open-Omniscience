@@ -170,8 +170,25 @@ class _AndGroup:
     excludes: list = field(default_factory=list)
 
 
+def _minus_as_not(query: str) -> str:
+    """Row 1054 (audit D4-3): ``-word``, ``-"a phrase"`` and ``-(a b)`` exclude, as ``NOT`` does. A ``-`` counts only
+    at the start of a word (the query's start, after a space or after ``(``), outside quotes, and only before a letter,
+    a quote or ``(``: ``covid-19``, ``-5`` and a lone ``-`` between words keep their meaning."""
+    out: list[str] = []
+    in_quote = False
+    for i, ch in enumerate(query):
+        if ch == '"':
+            in_quote = not in_quote
+        elif (ch == "-" and not in_quote and (i == 0 or query[i - 1].isspace() or query[i - 1] == "(")
+              and i + 1 < len(query) and (query[i + 1].isalpha() or query[i + 1] in '"(_')):
+            out.append("NOT ")
+            continue
+        out.append(ch)
+    return "".join(out)
+
+
 def _tokenize(query: str, grammar: bool = False) -> list[str]:
-    return (_GRAMMAR_TOKEN_RE if grammar else _TOKEN_RE).findall(query)
+    return (_GRAMMAR_TOKEN_RE if grammar else _TOKEN_RE).findall(_minus_as_not(query))
 
 
 def _near_node(tok: str):

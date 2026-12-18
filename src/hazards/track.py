@@ -57,7 +57,7 @@ def auto_snapshot_due(
     scrape pass this rides). ``session=None`` (the default) keeps this function's
     original snapshot-only behaviour, unchanged, for callers/tests that don't need it.
     """
-    from src.hazards.store import load_snapshot, save_snapshot
+    from src.hazards.store import carry_failed_feeds, load_snapshot, save_snapshot
     from src.ingest import kill_switch_active, kill_switch_engaged_since, kill_switch_epoch
 
     snap = load_snapshot(now=now)
@@ -95,8 +95,14 @@ def auto_snapshot_due(
             "failures": failures,
             "note": "no records (offline or all feeds failed) -- previous snapshot kept",
         }
-    saved = save_snapshot(records, now=now)
-    out = {"snapshotted": len(saved["records"]), "failures": failures}
+    feeds: dict[str, str] | None = None
+    kept: list[dict] = []
+    if failures:
+        # Row 1051 (audit D3-8): some feeds answered and others failed. The failed feeds keep their earlier records, dated,
+        # and are named, instead of vanishing from the snapshot for the whole refresh interval.
+        records, feeds, kept = carry_failed_feeds(records, failures, now=now)
+    saved = save_snapshot(records, now=now, feeds=feeds, failed_feeds=[k["feed"] for k in kept])
+    out = {"snapshotted": len(saved["records"]), "failures": failures, "kept_from_previous": kept}
     if session is not None:
         try:
             from src.hazards.ingest import ingest_hazard_records

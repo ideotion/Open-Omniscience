@@ -968,7 +968,14 @@ def ingest_source(
     # otherwise freeze the validators for as long as the entry stays in the feed. After that the validator is stored, as
     # before row 526, and the entry comes back with the feed's next change.
     unanswered_held = unanswered_entries if _no_answer_run(source.id, unanswered_entries) <= HELD_NO_ANSWER_PASSES else 0
-    held = deferred_entries + unanswered_held > 0
+    # Row 1049 (audit D3-6): an entry OUR store failed to write (the batch redo's "errors") was read but not kept. A validator
+    # stored now would make the next pass a 304 and the entry would wait for the feed's next change, while the log says it is
+    # "re-fetched next pass"; the old validators are kept, so it is.
+    # Held for HELD_NO_ANSWER_PASSES passes in a row at most, as a no-answer entry is: an entry that fails to store the same way on
+    # every pass would otherwise freeze the validators for as long as it stays in the feed (Opus read of #2695).
+    store_errors = tally.get("errors", 0)
+    errors_held = store_errors if _store_error_run(source.id, store_errors) <= HELD_NO_ANSWER_PASSES else 0
+    held = deferred_entries + unanswered_held + errors_held > 0
     _record_feed_state(session, source.id, feed_resp, keep_validators=held)
     if after_failure:
         # The first READ after a run of failures (row 454): the failures' climb ends here, so a quiet 200 starts the
@@ -1199,6 +1206,20 @@ def _no_answer_run(source_id: int, unanswered: int) -> int:
         return 0
     run = _NO_ANSWER_RUNS.get(source_id, 0) + 1
     _NO_ANSWER_RUNS[source_id] = run
+    return run
+
+
+#: Row 1049: the run of READ passes in a row where our store failed to write an entry, per feed (process memory, as above).
+_STORE_ERROR_RUNS: dict[int, int] = {}
+
+
+def _store_error_run(source_id: int, errors: int) -> int:
+    """This pass's place in the feed's run of passes with a store error (1 for the first), or 0 when this pass had none."""
+    if not errors:
+        _STORE_ERROR_RUNS.pop(source_id, None)
+        return 0
+    run = _STORE_ERROR_RUNS.get(source_id, 0) + 1
+    _STORE_ERROR_RUNS[source_id] = run
     return run
 
 

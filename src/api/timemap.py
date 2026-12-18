@@ -59,6 +59,11 @@ def _hazard_signals(db: Session | None = None) -> tuple[list[dict], list[str]]:
     if not snap.get("available"):
         return [], ["no local hazard snapshot yet — it fills in automatically during your next online collect pass"]
     failures: list[str] = ["hazard snapshot is stale"] if snap.get("stale") else []
+    for k in snap.get("kept_feeds") or []:  # row 1051: a feed that failed at the last refresh is named, with its records' date
+        failures.append(
+            f"{k.get('feed')} failed at the last refresh; its records are from {k.get('fetched_at')}"
+            if k.get("fetched_at") else f"{k.get('feed')} failed at the last refresh; none of its records are shown"
+        )
 
     # Batch-resolve the internal Article id per event (one query, never N+1) so a
     # click can deep-link to the local reader (item 2's "INTERNAL article/reader

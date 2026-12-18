@@ -140,9 +140,9 @@ def _seed_law_catalogue(session, seed_legal_sources, register_documents) -> None
 def _note_boot_init_db() -> None:
     """Keep the per-step time of this process's cold ``init_db`` in the sentinel (STORE-02).
 
-    On the default start that is the first call to complete, which ``serve`` made before the server came up,
-    not the warm one the lifespan just made, which is why it asks for the first completed record and not the
-    last. When no call has completed (the lifespan's own just raised) the latest record is kept instead: a
+    It asks for the first completed record and not the last: before row 1076 the default start opened the store
+    twice (once before the server came up, then warm in the lifespan), and the cold call is the one worth keeping;
+    now it opens once, in the background open's thread. When no call has completed (the lifespan's own just raised) the latest record is kept instead: a
     call that failed is the one whose record names the step and the class. The unlock path carries its own
     record inside ``last_unlock``; a start with no unlock has nowhere else to keep one.
     Never raises: a record that cannot be kept must not fail a boot.
@@ -192,6 +192,100 @@ def run_deferred_startup() -> None:
         _note_boot_init_db()
     _run_startup_upkeep()
     set_startup("ready", "")
+
+
+#: Row 1076 (audit D5-6): a real launch (``_serve()``) opens an unlocked store in a background thread, so the server answers
+#: HTTP at once instead of after ``init_db`` and the startup upkeep (measured on a store's first boot before this: 12 s at
+#: 10k articles, 55 s at 100k with no answer at all, while a first boot builds the indexes the file lacks). Off for an app
+#: imported by tests or mounted elsewhere, where the lifespan runs the startup whole, as before.
+_BOOT_IN_BACKGROUND = False
+#: ``None`` (no background open in this process), ``"opening"`` (``init_db`` running: the opening gate answers instead of
+#: the app) or ``"failed"`` (``init_db`` raised: the gate stays closed and says so). ``"open"`` once the store is queryable.
+_boot_open_state: str | None = None
+#: What the opening gate answers an API request while the store is being opened (a fixed sentence, never a path).
+OPENING_WORDS = "the database is being opened: the app answers as soon as it is ready"
+OPENING_FAILED_WORDS = "the database could not be opened: restart the app; the diagnostics log names the step"
+
+
+#: Set by the shutdown: the background open stops at its next step (it cannot cut ``init_db`` itself), and the shutdown waits for it.
+_boot_open_stop = threading.Event()
+_boot_open_thread: threading.Thread | None = None
+
+
+def _stop_background_open(timeout: float) -> threading.Thread | None:
+    """For the shutdown (Opus read of #2695): ask the background open to stop at its next step and wait for it up to ``timeout``.
+    Returns its thread when it is still running (the shutdown then closes the database to it), else None. Never raises."""
+    try:
+        _boot_open_stop.set()
+        t = _boot_open_thread
+        if t is None or not t.is_alive():
+            return None
+        t.join(max(0.0, timeout))
+        return t if t.is_alive() else None
+    except Exception:  # noqa: BLE001 - a shutdown step never raises
+        return None
+
+
+def _opening_gate_closed() -> bool:
+    return _boot_open_state in ("opening", "failed")
+
+
+def _start_deferred_startup_in_background() -> None:
+    """Row 1076: ``run_deferred_startup`` off the lifespan, in the order the unlock path uses (``api/unlock._finish_unlock``):
+    ``init_db``, airplane engaged, the store marked queryable (the gate opens), then the best-effort upkeep. The status is
+    published before the thread starts, so the first request already meets the gate."""
+    global _boot_open_state, _boot_open_thread
+    from src.api.startup_status import mark_queryable, set_startup
+
+    _boot_open_stop.clear()
+    _boot_open_state = "opening"
+    set_startup("running", "opening the database", queryable=False)
+
+    def _body() -> None:
+        global _boot_open_state
+        try:
+            try:
+                init_db()
+            finally:
+                _note_boot_init_db()
+        except Exception as exc:  # noqa: BLE001 - said on the status and by the gate, never a crashed thread
+            if _boot_open_stop.is_set():
+                # The app is stopping and closed the database to this thread: a stop, not a failed open (security read B).
+                logger.info("the background open of the database was stopped by the shutdown")
+                return
+            log_failure(logger, "could not open the database at start", exc, level=logging.ERROR)
+            _boot_open_state = "failed"
+            set_startup("error", "opening the database", error=http_detail(exc), queryable=False)
+            return
+        if _boot_open_stop.is_set():
+            return  # the app is stopping: no airplane step, no upkeep (it would start timers and threads after the shutdown)
+        # Airplane engaged BEFORE the gate opens, exactly as at unlock: no request reaches the app before it is offline.
+        # The upkeep engages it again unless the operator crossed online in between (src/api/main._run_startup_upkeep).
+        if os.getenv("OO_NO_SCHEDULER", "0") != "1":
+            try:
+                from src.ingest import activate_kill_switch
+
+                activate_kill_switch()
+            except Exception as exc:  # noqa: BLE001 - never block the open on this; the upkeep tries again
+                log_failure(logger, "could not engage airplane mode at start", exc, level=logging.WARNING)
+        _boot_open_state = "open"
+        mark_queryable()
+        if _boot_open_stop.is_set():
+            return
+        try:
+            _run_startup_upkeep()
+            set_startup("ready", "")
+        except Exception as exc:  # noqa: BLE001 - the store is queryable; report, never trap the user
+            log_failure(logger, "startup upkeep failed", exc, level=logging.WARNING)
+            set_startup("ready", "", error=http_detail(exc))
+
+    try:
+        _boot_open_thread = threading.Thread(target=_body, name="oo-boot-open", daemon=True)
+        _boot_open_thread.start()
+    except Exception as exc:  # noqa: BLE001 - e.g. "can't start new thread": open the store here instead, as before row 1076
+        log_failure(logger, "could not start the background open; opening in the lifespan", exc, level=logging.WARNING)
+        _boot_open_state = None
+        run_deferred_startup()
 
 
 def _say_boot_library_change() -> None:
@@ -647,12 +741,15 @@ def _run_startup_upkeep() -> None:
         # in this one thread (diagnostics cause C: all three at once got the process killed).
         from src.api import boot_sequence
 
-        threading.Thread(
-            target=boot_sequence.run, args=(_warm_insights_cache,), name="oo-boot-sequence", daemon=True
-        ).start()
-        from src.database import verify
+        if not _boot_open_stop.is_set():  # row 1076: never started after the shutdown asked the startup to stop
+            threading.Thread(
+                target=boot_sequence.run, args=(_warm_insights_cache,), name="oo-boot-sequence", daemon=True
+            ).start()
+            from src.database import verify
 
-        verify.hand_over()  # the check (the sequence's first step) is that thread's now
+            # The check (the sequence's first step) is that thread's now. Only when it started: a sequence the shutdown kept
+            # from starting hands nothing over, so ``withdraw_unless_handed_over`` still disarms the armed check.
+            verify.hand_over()
 
     # Content-first (maintainer 2026-06-13): the app BOOTS IN AIRPLANE MODE
     # (offline) every time — nothing scrapes until the operator crosses online
@@ -705,7 +802,8 @@ def _run_startup_upkeep() -> None:
         try:
             from src.scheduler.offline_maintenance import start as _start_offline_maintenance
 
-            _start_offline_maintenance()
+            if not _boot_open_stop.is_set():  # row 1076: not started after the shutdown stopped it
+                _start_offline_maintenance()
         except Exception as exc:  # noqa: BLE001 - maintenance must never block startup
             log_failure(logger, "could not start the offline maintenance timer", exc, level=logging.WARNING)
         # The storage guard's supervisor (WAL pinned past this machine's limit, or the drive
@@ -716,7 +814,8 @@ def _run_startup_upkeep() -> None:
         try:
             from src.scheduler.storage_guard import start as _start_storage_guard
 
-            _start_storage_guard()
+            if not _boot_open_stop.is_set():  # row 1076: not started after the shutdown stopped it
+                _start_storage_guard()
         except Exception as exc:  # noqa: BLE001 - a guard must never block startup
             log_failure(logger, "could not start the storage guard", exc, level=logging.WARNING)
 
@@ -764,6 +863,8 @@ async def lifespan(app: FastAPI):
         arm_exit_disposal()  # a stop that skips the lifespan's shutdown still closes the jobs out and disposes, at exit
     except Exception as exc:  # noqa: BLE001 - never blocks a start
         log_failure(logger, "could not reset the shutdown's job refusal", exc, level=logging.WARNING)
+    # Row 1076: a stop an earlier lifespan of this process set (its shutdown) never reaches this start's upkeep.
+    _boot_open_stop.clear()
     # Row 840: the same for the download retries' timers, which a process on its way out no longer starts.
     try:
         from src.ingest.download_retry import allow_retry_timers
@@ -903,7 +1004,10 @@ async def lifespan(app: FastAPI):
 
     state = app_lock_state()
     if state.startswith("unlocked"):
-        run_deferred_startup()
+        if _BOOT_IN_BACKGROUND:
+            _start_deferred_startup_in_background()  # row 1076: the server answers while the store opens
+        else:
+            run_deferred_startup()
     else:
         logger.info(f"started LOCKED ({state}): serving the unlock flow only")
         # The files cannot be read without the key, so nothing is armed; a check that is due is written down as
@@ -925,6 +1029,14 @@ async def lifespan(app: FastAPI):
     except Exception as exc:  # noqa: BLE001 - the watchdog must never block startup
         log_failure(logger, "could not start the event-loop watchdog", exc, level=logging.WARNING)
     yield
+
+    # Row 1076 (Opus read and security reads of #2695): FIRST, a stop that comes while the store is still being opened in the
+    # background stops that open at its next step and waits for it (bounded), so nothing it would start (timers, the boot sequence,
+    # the storage guard) starts after the steps below stopped them. One still running after the wait is closed to the database with
+    # the jobs.
+    _boot_open_left = _stop_background_open(15.0)
+    if _boot_open_left is not None:
+        logger.warning("the background open of the database was still running at the shutdown disposal")
 
     # S0.2: stamp the teardown's own phases. The sentinel used to hold two states,
     # so a death DURING this window — stopping the scheduler thread, then disposing a
@@ -1003,6 +1115,21 @@ async def lifespan(app: FastAPI):
             logger.warning("background jobs still running at the shutdown disposal: %s", ", ".join(jobs_left))
     except Exception as exc:  # noqa: BLE001 - best-effort shutdown
         log_failure(logger, "Error stopping the background jobs on shutdown", exc, level=logging.WARNING)
+    # Row 1067 (audit D5-7, the A-029 shape one level down): a re-index computes in worker PROCESSES, which no thread stop reaches. A
+    # SIGTERM right after a re-index started left its forkserver and three workers (~290 MB each) running past the app. Every live pool's
+    # workers are ended here, after the jobs had their deadline to stop cleanly, and the forkserver is stopped. Only the power button's
+    # own stop did this before (src/safety/shutdown.py).
+    try:
+        from src.analytics import reindex_job as _reindex_job
+        from src.analytics.reindex_parallel import stop_forkserver, terminate_live_pools
+
+        # A running Settings re-index is paused first (kept resumable), so it stops at its next window instead of carrying on serially.
+        if _reindex_job._MANAGER is not None:
+            _reindex_job._MANAGER.pause()
+        terminate_live_pools()
+        stop_forkserver()
+    except Exception as exc:  # noqa: BLE001 - best-effort shutdown
+        log_failure(logger, "Error ending the re-index worker processes on shutdown", exc, level=logging.WARNING)
     # A job past the deadline keeps its thread, and the disposal below would not stop it writing: the pool opens a fresh connection on
     # its next checkout. From here on the database is closed to jobs (those threads by name, any job thread, their helper threads and
     # the manual collection pass), whatever the wait found, even if the wait itself failed (R689).
@@ -1010,7 +1137,13 @@ async def lifespan(app: FastAPI):
         from src.database.after_shutdown import close_for_jobs
         from src.jobs.background import running_job_threads
 
-        close_for_jobs(running_job_threads())
+        # Row 1067 (Opus read of #2695): the Settings re-index is not a registry job, and its pool's workers were just ended, so a window
+        # still in flight falls back to computing in its own thread: that thread is closed to the database too.
+        # The upkeep's own threads (the unlock's upkeep, the boot sequence) are closed to it as well (security reads of #2695).
+        _reindex_threads = [(t, t.name) for t in threading.enumerate()
+                            if t.name in ("reindex-job", "oo-boot-sequence", "oo-startup-upkeep") and t.is_alive()]
+        close_for_jobs([*running_job_threads(), *_reindex_threads,
+                        *([(_boot_open_left, "boot-open")] if _boot_open_left is not None else [])])
     except Exception as exc:  # noqa: BLE001 - best-effort shutdown
         log_failure(logger, "Error closing the database to background jobs on shutdown", exc, level=logging.WARNING)
 
@@ -1400,6 +1533,11 @@ async def health_check():
         erased = False
     if erased:
         out.update(status="data-erased", data_erased=True, detail=ERASED_WORDS)
+    if _opening_gate_closed():
+        # Row 1076: still a 200 (a launcher reads any other answer as "no server"), saying the store is being opened.
+        out["opening"] = True
+        out["opening_failed"] = _boot_open_state == "failed"
+        out["status"] = "open-failed" if out["opening_failed"] else "opening"
     try:
         from src.database.segment_open import current_status
 
@@ -1474,6 +1612,32 @@ async def _lock_gate(request: Request, call_next):
                 status_code=503,
                 content={"detail": "the database is locked: unlock it first", "locked": True},
                 headers=_NO_STORE,  # outside the headers middleware (row 1025)
+            )
+    return await call_next(request)
+
+
+# Row 1076: while a real launch opens an unlocked store in the background, only what a locked store serves answers (the page, its
+# progress poll, health, the panic wipe and uninstall) plus the startup progress; "/" goes to the page that shows the progress and
+# enters the app when the store is queryable. Every other request answers 503 ``{"opening": true}``, never a half-opened store.
+@app.middleware("http")
+async def _opening_gate(request: Request, call_next):
+    if _opening_gate_closed():
+        from src.api.unlock import allowed_while_locked
+
+        path = request.url.path
+        if path == "/" or path == "/index.html":
+            # The query (a deep link such as ``?corpus=``) rides along: the progress view enters "/" with it once the store is open.
+            query = request.url.query
+            return RedirectResponse(url="/unlock" + (f"?{query}" if query else ""), status_code=307,
+                                    headers=_NO_STORE)  # outside the headers middleware (row 1025)
+        # The app's own stop answers too (the power button, the TUI's "Stop app"): it needs no open store, and the shutdown waits for
+        # the open (``_stop_background_open``).
+        if not (path in ("/api/system/startup-status", "/api/system/shutdown") or allowed_while_locked(path, "locked")):
+            failed = _boot_open_state == "failed"
+            return JSONResponse(
+                status_code=503,
+                content={"detail": OPENING_FAILED_WORDS if failed else OPENING_WORDS, "opening": True, "failed": failed},
+                headers=_NO_STORE,
             )
     return await call_next(request)
 
@@ -2580,8 +2744,14 @@ def _query_articles(
     capped: dict | None = None,
     count_all: bool = False,
     where_out: dict | None = None,
+    undated_out: dict | None = None,
 ) -> tuple[list, int]:
     """Return ``(articles, total)`` applying full-text search + structured filters.
+
+    ``undated_out`` (row 1055, audit D4-4): a dict the caller passes in. When a publication-date range is set, it gets
+    ``{"count": N, "exact": bool}``, N the articles the same query and filters match that carry NO publication date, which
+    a date range leaves out; ``count`` is ``None`` (with ``reason``) where it is not counted (corpus segment files are
+    searched), and ``exact`` is False when the text search was capped (N then counts among the ranked candidates only).
 
     ``where_out`` (R826 stage 4f part 3): a dict the caller passes in, filled with ``{id: segment}`` for each returned id
     read from a segment file (an id absent from it was read from the shared file), so a caller aggregating over the
@@ -2652,6 +2822,17 @@ def _query_articles(
 
     adv = adv if isinstance(adv, AdvancedSearch) else AdvancedSearch()
     filters.extend(adv.conditions(session))
+    # Row 1055: the same conditions with the publication range swapped for "no publication date", to count what it leaves out.
+    _undated: list | None = None
+    if undated_out is not None and (start_date or end_date or adv.published_from or adv.published_to):
+        import dataclasses as _dc
+
+        _undated = _structured_filters(
+            session, source=source, start_date=None, end_date=None, language=language, tags=tags,
+            provenance=provenance, source_type=source_type,
+        )
+        _undated.extend(_dc.replace(adv, published_from=None, published_to=None).conditions(session))
+        _undated.append(Article.published_at.is_(None))
     # R856 (4): a source whose delete is open is out of every list and search, whatever the reader includes. A gate beside
     # the quarantine one rather than a structured filter, so an unfiltered browse keeps its cached total (which leaves the same
     # articles out, ``_browse_total_with_source``). Read after the timer starts (below): nothing is looked up before the clock.
@@ -2672,6 +2853,8 @@ def _query_articles(
             from sqlalchemy import text as _sql_text
 
             filters.append(_sql_text(_fo[0]).bindparams(**_fo[1]))
+            if _undated is not None:
+                _undated.append(_sql_text(_fo[0]).bindparams(**_fo[1]))
             # A field-only query is a browse with one more condition; over segment files (stage 4f) one that names the
             # sources table reads it through each segment's mirror.
             _fo_names_sources = "sources" in _fo[0]
@@ -2684,6 +2867,7 @@ def _query_articles(
             )
 
     fts_ids: list | None = None
+    _fts_truncated = False  # row 1055: the ranked list was cut at _MAX_FTS_CANDIDATES (the undated count is then a lower bound)
     # S5: per-phase search timing (best-effort, near-zero); a browse only when asked for
     _timer = _new_search_timer(query, browse=time_browse, limit=limit, offset=offset)
     _dgate = _deletion_pending_gate(session)
@@ -2760,6 +2944,7 @@ def _query_articles(
                 )
                 if fts_ids is not None and len(fts_ids) > _MAX_FTS_CANDIDATES:
                     fts_ids = fts_ids[:_MAX_FTS_CANDIDATES]
+                    _fts_truncated = True
                     if capped is not None:
                         capped["cap"] = _MAX_FTS_CANDIDATES
         except SearchQueryError as exc:
@@ -2775,9 +2960,13 @@ def _query_articles(
     if fts_ids is not None:
         # A text query was given. fts_ids is relevance-ordered (best first).
         if not fts_ids:
+            if _undated is not None:
+                undated_out.update(count=0, exact=True)  # type: ignore[union-attr]
             _record_search_timing(_timer)
             return [], 0
         if _hits is not None and (_hits.where or (sort_by in (None, "relevance") and not count_all and _hits.match)):
+            if _undated is not None:
+                undated_out.update(count=None, exact=False, reason="segments")  # type: ignore[union-attr]
             # The segments get the gate as the same literal list (they have no ``derived_meta``). A relevance list whose
             # matches all sit in the main file comes here too: the library's statistics still order it (row 1089).
             seg_rows, seg_total = _query_segmented(
@@ -2810,6 +2999,14 @@ def _query_articles(
         )
         if _timer is not None:
             _timer.phase("resolve")
+        if _undated is not None:
+            # The ranked candidates again, through the same gates, with "no publication date" in place of the range.
+            u_rows, _u_form = resolve_rows(
+                session, _fts_id_query(session, None), fts_ids, _q_gate, [*_undated, *_dgate], None,
+                plain_gate=not adv.include_quarantined,
+            )
+            # Capped (the list ranks _MAX_FTS_CANDIDATES only): the count is among those, a lower bound. Never capped when counting.
+            undated_out.update(count=len(u_rows), exact=count_all or not _fts_truncated)  # type: ignore[union-attr]
         if count_all:
             _record_search_timing(_timer)
             return [], len(id_rows)
@@ -2877,6 +3074,17 @@ def _query_articles(
         total, count_phase = _browse_total_with_source(session)
     if _timer is not None:
         _timer.phase(count_phase)
+    if _undated is not None:
+        if _segsearch.active() is not None and not shared_only:
+            undated_out.update(count=None, exact=False, reason="segments")  # type: ignore[union-attr]
+        else:
+            undated_out.update(  # type: ignore[union-attr]
+                count=session.query(Article.id).filter(
+                    *(_quarantine_gate(True) if adv.include_quarantined else [_not_quarantined_by_index()]), *_dgate,
+                    and_(*_undated),
+                ).count(),
+                exact=True,
+            )
     # Stage 4f: a browse reads every corpus segment file too. A paged browse merges each file's first ``offset + limit``
     # rows in the browse's own order; the export (``limit=None``, every row) still reads the main file alone and says so.
     _bsegs = None if shared_only else _segsearch.active()
@@ -3247,6 +3455,7 @@ def search_articles(  # plain def -> Starlette threadpool (S2.5): the synchronou
     )
     seg_coverage: dict = {}  # R826 stage 4c: filled only when a text search ran over corpus segment files
     capped: dict = {}  # R864: filled when more articles match than the search ranks
+    undated: dict = {}  # row 1055: filled when a publication range is set, with the undated matches it leaves out
     from src.analytics import corpus_files as _cf
 
     seg_before = _cf.snapshot()  # row 409: read before the search looks the segment set up
@@ -3270,6 +3479,7 @@ def search_articles(  # plain def -> Starlette threadpool (S2.5): the synchronou
         time_browse=True,
         coverage=seg_coverage,
         capped=capped,
+        undated_out=undated,
     )
 
     # Per-article keyword count for the displayed page only (a cheap mentions-only
@@ -3303,6 +3513,10 @@ def search_articles(  # plain def -> Starlette threadpool (S2.5): the synchronou
     }
     if capped:
         payload["candidate_cap"] = capped["cap"]
+    if undated:
+        # Row 1055 (audit D4-4): a publication range cannot hold an article with no publication date. How many matched
+        # everything else is said beside the total, never left silent ({"count": N | None, "exact": bool[, "reason"]}).
+        payload["undated_left_out"] = undated
     if not adv.is_default:
         payload["advanced"] = adv.to_dict()
     if seg_coverage:
@@ -5223,8 +5437,9 @@ def _serve() -> None:
     except Exception as exc:  # noqa: BLE001 - a guard that cannot be engaged never blocks startup; the boot record says so
         log_failure(logger, "could not engage the core-dump guard", exc, level=logging.DEBUG)
 
-    # The boot reading of the -wal, before ``init_db()`` below (and the seeding) open the store: that connection makes a new -wal or
-    # deletes the leftover one, so the lifespan's own reading would describe this process and not the previous end.
+    # The boot reading of the -wal, before anything opens the store (since row 1076 the lifespan's background open does, after the server
+    # starts): that connection makes a new -wal or deletes the leftover one, so a later reading would describe this process and not the
+    # previous end.
     try:
         from src.monitoring.forensics import take_boot_wal_reading
 
@@ -5267,52 +5482,12 @@ def _serve() -> None:
     except Exception:  # noqa: BLE001 - a notice must never break startup
         pass
 
-    # Preconfigure the database on first run so a fresh install is immediately
-    # usable (the curated catalog is seeded only when the sources table is empty).
-    # This runs for real launches but NOT during tests, which import `app`
-    # directly rather than calling main(). Disable with OO_AUTOSEED=0.
-    if os.getenv("OO_AUTOSEED", "1") != "0":
-        try:
-            init_db()
-            from src.ingest.seed_sources import seed_default_sources
-            from src.law.catalog import register_documents, seed_legal_sources
-
-            with session_scope() as session:
-                result = seed_default_sources(session)
-                # Worldwide law & IP catalog (portals as ingestible sources) + the
-                # curated set of trackable consolidated-law documents — on by default.
-                _seed_law_catalogue(session, seed_legal_sources, register_documents)
-                from src.catalog.provenance import ensure_channel_tags
-
-                ensure_channel_tags(session)
-                # SHIPPED QUALIFICATION VERDICTS (2026-09-04 ruling): adopt what earlier
-                # instances already measured onto sources this one has never judged, so a
-                # fresh install starts with app-qualified sources rather than re-earning
-                # every verdict from scratch. Idempotent and near-free after the first
-                # boot -- it only touches rows still reading 'unqualified'. A local
-                # verdict always wins, in both directions.
-                from src.catalog.qualification_overlay import apply_overlay
-
-                adopted = apply_overlay(session)
-                # The curated catalogue is qualified by ruling (2026-09-10); see the
-                # lifespan path above for why this runs after the overlay.
-                from src.catalog.qualification import stamp_curated_catalog
-
-                curated = stamp_curated_catalog(session)
-            if result["created"]:
-                logger.info("Seeded %d starter sources on first run.", result["created"])
-            if adopted.get("adopted"):
-                logger.info(
-                    "Adopted %d shipped qualification verdict(s) on first run.",
-                    adopted["adopted"],
-                )
-            if curated.get("stamped"):
-                logger.info(
-                    "Stamped %d curated catalogue source(s) qualified by ruling on first run.",
-                    curated["stamped"],
-                )
-        except Exception as exc:  # noqa: BLE001 - never block startup on seeding
-            log_failure(logger, "Could not seed default sources", exc, level=logging.WARNING)
+    # Row 1076 (audit D5-6): the store is no longer opened and seeded HERE, before the server listens. That made a store's first
+    # boot answer nothing for its whole ``init_db`` (12 s at 10k articles, 55 s at 100k), and the lifespan did the same work again
+    # (``run_deferred_startup``: ``init_db``, then the catalogue seeding under OO_AUTOSEED). The lifespan now runs it in a background
+    # thread for a real launch, and the opening gate answers meanwhile.
+    global _BOOT_IN_BACKGROUND
+    _BOOT_IN_BACKGROUND = True
 
     host = os.getenv("OO_HOST", "127.0.0.1")
     port = int(os.getenv("OO_PORT", "8000"))

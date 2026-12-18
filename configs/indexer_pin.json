@@ -1,6 +1,6 @@
 {
   "version": 3,
-  "digest": "094cb57c44dca060191f26a6c214935a299e7fdfa91ee13939c5f880a9f243a5",
+  "digest": "8d4a421911b2fb989d718cffb8182f0fc1e06aa761efb9603ba37472f7d58a9d",
   "log": [
     {
       "version": 1,
@@ -223,6 +223,12 @@
       "digest": "094cb57c44dca060191f26a6c214935a299e7fdfa91ee13939c5f880a9f243a5",
       "kind": "same",
       "note": "Row 1032 (PR #2686): the full re-index's page driver (reindex_all_batch, _reindex_articles_impl) gains a caller-kept worker pool, a window-boundary stop with an honest watermark and per-call pool counters; scheduling and commit grouping only, every article's rows are what index_article wrote before (output digest unchanged)."
+    },
+    {
+      "version": 3,
+      "digest": "8d4a421911b2fb989d718cffb8182f0fc1e06aa761efb9603ba37472f7d58a9d",
+      "kind": "same",
+      "note": "row 1067 (#2695): reindex_parallel gains stop_forkserver(), a shutdown helper that stops the forkserver; no function an indexing pass calls changed, so no row index_article writes changed"
     }
   ]
 }

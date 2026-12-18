@@ -190,8 +190,8 @@ class MedicalFile(LaneBase):
 class MedicalRetractionCheck(LaneBase):
     """What Crossref listed for one kept paper's DOI, the last time this install asked (row 1002, R1004; ``src/medical/crossref.py``).
 
-    One row per DOI, replaced by each newer ANSWER; a request that failed only stamps ``last_failed_at`` and ``error``, so it never
-    erases what an earlier answer said. A DOI with no row was never asked, and reads "not checked" -- never "not retracted".
+    One row per DOI, replaced by each newer ANSWER, the earlier answer kept in ``history_json`` when it differed (row 1050); a request
+    that failed only stamps ``last_failed_at`` and ``error``, so it never erases what an earlier answer said. A DOI with no row was never asked, and reads "not checked" -- never "not retracted".
     Crossref's word never overwrites the PubMed class on ``medical_papers``: the two are shown side by side.
     """
 
@@ -210,6 +210,12 @@ class MedicalRetractionCheck(LaneBase):
     last_failed_at: Mapped[datetime | None] = mapped_column(LaneUTCDateTime)
     #: The failure's class or HTTP status, never a URL or a server's words.
     error: Mapped[str | None] = mapped_column(String(64))
+    #: Row 1050 (audit D3-7): every EARLIER answer that differed from the one above, oldest first, as JSON
+    #: ``[{outcome, checked_at, notices}]`` (``checked_at`` the last time that answer was read). A newer answer never wipes
+    #: what Crossref said before: "listed as retracted, now not" stays visible. The same answer read again only moves
+    #: ``checked_at``, so this grows with CHANGES, not with checks; the newest ``RETRACTION_HISTORY_MAX`` are kept. NULL =
+    #: no change seen (and on a file an older build wrote, which the lane reconciler gives the column).
+    history_json: Mapped[str | None] = mapped_column(Text)
 
     __table_args__ = (UniqueConstraint("doi", name="uq_medical_retraction_check_doi"),)
 

@@ -393,6 +393,33 @@ def terminate_live_pools() -> int:
     return killed
 
 
+def stop_forkserver() -> bool:
+    """Row 1067 (audit D5-7): stop the forkserver this process started for its pools, if any. Returns whether one was stopped.
+
+    The forkserver is a separate process the first pool starts (``_pool_context``) and keeps for the life of the app: every worker
+    is forked from it. It ends on its own when this process exits, but a server whose shutdown was asked for by SIGTERM had left it,
+    and three workers of about 290 MB each, running behind it. Called at the app's shutdown after :func:`terminate_live_pools`. Uses
+    the standard library's own stop (``ForkServer._stop``, private, the one way to stop it); best-effort and never raises."""
+    try:
+        from multiprocessing import forkserver as _fs
+
+        server = getattr(_fs, "_forkserver", None)
+        if server is None or getattr(server, "_forkserver_pid", None) is None:
+            return False
+        stop = getattr(server, "_stop", None)
+        if stop is None:
+            return False
+        # ``_stop`` takes the server's lock and waits for the process with no time limit: on a thread of its own, waited for 5 s at
+        # most, so a forkserver that does not exit (or a lock held elsewhere) never holds up the shutdown (security read A of #2695).
+        t = threading.Thread(target=stop, name="oo-forkserver-stop", daemon=True)
+        t.start()
+        t.join(5.0)
+        return not t.is_alive()
+    except Exception as exc:  # noqa: BLE001 - shutdown must never be blocked by this
+        log_failure(_LOG, "could not stop the forkserver at shutdown", exc, level=logging.DEBUG)
+        return False
+
+
 def _abandon_pool(pool: ProcessPoolExecutor) -> None:
     """Tear a pool down WITHOUT waiting for its workers.
 

@@ -1,0 +1,2 @@
+date,area,item,status,refs,key_paths,summary
+2026-12-17,search,Row 1054: a leading minus excludes the same way NOT does,shipped,PR #2695; row 1054; audit D4-3,src/database/fts.py; src/static/app-analysis.js; docs/USER_MANUAL.md (x12); tests/test_search_grammar.py,"-word, -""phrase"", -(a OR b) and -title:x were searched as words; they now exclude, and a query of minus terms alone is refused like NOT alone (row 1030). covid-19, temp -5 and a - b keep their meaning."

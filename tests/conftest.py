@@ -334,7 +334,18 @@ def _serving_gate_open_for_in_process_clients():
     main = sys.modules.get("src.api.main")
     if main is not None:
         _open_serving_gate(main)
+        _no_background_open(main)
     yield
+    main = sys.modules.get("src.api.main")
+    if main is not None:
+        _no_background_open(main)
+
+
+def _no_background_open(main: object) -> None:
+    """Row 1076: ``_serve`` turns the background open on for a real launch, and a test that runs ``_serve`` in this process (its server
+    replaced) would leave it on, so every later lifespan would open in a thread and the opening gate would answer 503. Off per test."""
+    main._BOOT_IN_BACKGROUND = False  # type: ignore[attr-defined]
+    main._boot_open_state = None  # type: ignore[attr-defined]
 
 
 @pytest.fixture(autouse=True)
@@ -345,6 +356,7 @@ def _no_feed_read_held_over():
     if pipeline is not None:
         pipeline._LAST_FEED_READ_AT.clear()
         pipeline._NO_ANSWER_RUNS.clear()  # row 526: a no-answer run is per process too
+        pipeline._STORE_ERROR_RUNS.clear()  # row 1049: so is a store-error run
     yield
 
 
@@ -1257,6 +1269,36 @@ def pytest_runtest_teardown(item, nextitem):
                 )
 
 
+# Row 1102: ``OO_TEST_REPEAT=N`` (a dispatch's macos_repeat, for the named macOS files) runs every collected test N times, each a
+# test of its own (``[...-r0]`` to ``[...-rN-1]``), so a rare failure can be looked for in one job. Unset or 1 (every ordinary run):
+# nothing is added and no test id changes. Read once and taken out of the environment, like the report variables below, so a test
+# that starts pytest in a child process never passes it on; an xdist worker gets it through its ``workerinput``.
+_REPEAT_RAW = os.environ.pop("OO_TEST_REPEAT", "")
+_REPEAT_WORKERINPUT_KEY = "oo_test_repeat"
+
+
+def _test_repeat(raw: str) -> int:
+    try:
+        n = int(raw) if raw else 1
+    except ValueError:
+        raise pytest.UsageError(f"OO_TEST_REPEAT must be a whole number, got {raw!r}") from None
+    if not 1 <= n <= 500:
+        raise pytest.UsageError(f"OO_TEST_REPEAT must be between 1 and 500, got {n}")
+    return n
+
+
+def _repeat_for(config) -> int:
+    workerinput = getattr(config, "workerinput", None)
+    return _test_repeat(workerinput.get(_REPEAT_WORKERINPUT_KEY, "") if workerinput is not None else _REPEAT_RAW)
+
+
+def pytest_generate_tests(metafunc):
+    n = _repeat_for(metafunc.config)
+    if n > 1:
+        metafunc.fixturenames.append("_oo_repeat")
+        metafunc.parametrize("_oo_repeat", range(n), ids=[f"r{i}" for i in range(n)])
+
+
 # `--dist loadfile` runs here with a FIXED placement of test files on workers instead of xdist's own first-free-worker one (CI's `test`,
 # `core-only` and docs-only jobs run `-n auto --dist loadfile`). xdist's order moves with the runner's timing, and this suite has tests that
 # read what an earlier test in the same process left behind: two full runs at one commit (2026-11-08) went red on two different sets of
@@ -1392,9 +1434,11 @@ def _arm_reports(settings: dict, suffix: str) -> None:
 def pytest_configure_node(node):
     """Controller side, once per xdist worker it starts: hand the worker the report settings the environment no longer holds."""
     node.workerinput[_REPORT_WORKERINPUT_KEY] = dict(_REPORT_SETTINGS)
+    node.workerinput[_REPEAT_WORKERINPUT_KEY] = _REPEAT_RAW
 
 
 def pytest_configure(config):
+    _repeat_for(config)  # row 1102: a bad OO_TEST_REPEAT stops the run before anything is collected
     config.pluginmanager.register(_SuiteDbGuard(), "oo-suite-db-guard")
     if os.environ.get("GITHUB_ACTIONS") == "true":
         config.pluginmanager.register(_DiskWatch(), "oo-disk-watch")

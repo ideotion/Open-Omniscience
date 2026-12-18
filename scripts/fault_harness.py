@@ -145,8 +145,10 @@ def _wait_health(port: int, proc: subprocess.Popen[bytes]) -> bool:
     end = time.monotonic() + BOOT_WAIT_S
     while time.monotonic() < end and proc.poll() is None:
         try:
-            with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/health", timeout=2) as r:
-                if r.status == 200:
+            # Row 1076: health answers 200 while the store is still being opened in the background; the store is ready when
+            # the startup status says it is queryable.
+            with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/system/startup-status", timeout=2) as r:
+                if r.status == 200 and json.loads(r.read()).get("queryable"):
                     return True
         except OSError:
             pass

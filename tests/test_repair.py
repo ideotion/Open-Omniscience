@@ -502,7 +502,9 @@ def test_a_stop_given_during_the_start_up_check_still_stops_the_repair_and_only_
     repair.reset_for_start()
     assert not repair._CANCEL.is_set()
     main = (Path(__file__).resolve().parents[1] / "src/api/main.py").read_text(encoding="utf-8")
-    assert main.index("_repair.reset_for_start()") < main.index("        run_deferred_startup()"), "cleared after the boot thread began"
+    # The lifespan's start of the store's opening (row 1076: in the lifespan itself, or in the background open's thread).
+    start = main.index("        if _BOOT_IN_BACKGROUND:\n            _start_deferred_startup_in_background()")
+    assert main.index("_repair.reset_for_start()") < start, "cleared after the boot thread began"
 
 
 # --------------------------------------------------------------------------- #

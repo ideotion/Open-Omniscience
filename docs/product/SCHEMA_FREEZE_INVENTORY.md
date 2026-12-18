@@ -1263,6 +1263,7 @@ One file per lane kind; each lane file holds the shared versioned tables and its
 | `notices_json` | TEXT | no |  |
 | `last_failed_at` | DATETIME | yes |  |
 | `error` | VARCHAR(64) | yes |  |
+| `history_json` | TEXT | yes |  |
 
 ### `medical_wanted` (`src.medical.lane_models`)
 

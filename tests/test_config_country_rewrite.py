@@ -769,7 +769,7 @@ def test_a_syntax_error_or_a_wrong_shape_in_a_law_catalogue_is_the_same_named_er
 
 def test_both_boot_sites_seed_the_law_catalogue_through_the_helper_and_say_so_on_the_startup_status(monkeypatch):
     src = (ROOT / "src" / "api" / "main.py").read_text(encoding="utf-8")
-    assert len(re.findall(r"^\s+_seed_law_catalogue\(session, seed_legal_sources, register_documents\)$", src, re.M)) == 2
+    assert len(re.findall(r"^\s+_seed_law_catalogue\(session, seed_legal_sources, register_documents\)$", src, re.M)) == 1  # row 1076: one boot site, the upkeep every start reaches
     assert "register_documents(session)" not in src.replace("        register_documents(session)\n    except LawCatalogUnreadable", ""), (
         "a boot site calls register_documents itself again"
     )

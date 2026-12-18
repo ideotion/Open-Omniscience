@@ -65,6 +65,19 @@ ok("a chip edits its own span and nothing else (two-way, Q602)", () => {
   assert.strictEqual(h._advParse(q2)[0].mode, "prefix");
 });
 
+ok("a leading minus is a NOT'd chip, and its span includes the minus (row 1054)", () => {
+  const q = "climate -url:example.com covid-19";
+  const chips = h._advParse(q);
+  assert.strictEqual(chips.length, 1);
+  assert.deepStrictEqual([chips[0].field, chips[0].value, chips[0].neg], ["url", "example.com", true]);
+  assert.strictEqual(q.slice(chips[0].start, chips[0].end), "-url:example.com");
+  // Unticking "exclude" rewrites the chip without the minus; the rest of the box is untouched.
+  const back = h._advSplice(q, chips[0].start, chips[0].end, h._advFieldToken(Object.assign({}, chips[0], {neg: false})));
+  assert.strictEqual(back, "climate url:example.com covid-19");
+  // A minus inside a word is not an exclusion.
+  assert.strictEqual(h._advParse("a-url:x").length, 0);
+});
+
 ok("the three modes round-trip through the box", () => {
   for (const mode of ["contains", "prefix", "exact"]) {
     for (const value of ["heat", "heat wave", "a*b", "x*"]) {

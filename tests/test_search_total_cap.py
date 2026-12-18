@@ -166,7 +166,7 @@ def test_the_analysis_list_and_the_synthesis_pool_say_at_least_past_the_cap():
 
 # --- Row 1030 (audit D4-1): a query of exclusions alone is refused, never answered with every article ---------------
 
-@pytest.mark.parametrize("q", ["NOT broad", "NOT broad NOT exact", "NOT (broad OR exact)"])
+@pytest.mark.parametrize("q", ["NOT broad", "NOT broad NOT exact", "NOT (broad OR exact)", "-broad", "-broad -exact", "-(broad OR exact)"])
 def test_a_query_of_exclusions_alone_is_refused_in_the_list_and_the_export(client, q):
     from src.database.fts import EXCLUSIONS_ONLY_CODE, EXCLUSIONS_ONLY_NOTICE
 
@@ -186,6 +186,15 @@ def test_exclusions_beside_a_word_or_a_field_still_run(client):
     assert d["total"] > 0 and not any(a["title"].startswith("exact") for a in d["results"])
     f = _get(client, query="source:wire.test NOT broad")
     assert f["total"] == CAP and all(a["title"].startswith("exact") for a in f["results"])
+
+
+def test_a_minus_excludes_as_not_does(client):
+    """Row 1054 (audit D4-3): ``-word`` made the word REQUIRED; it now excludes, with the same rows as ``NOT word``."""
+    for minus, word in (("story -exact", "story NOT exact"), ('story -"exact"', 'story NOT "exact"'),
+                        ("source:wire.test -broad", "source:wire.test NOT broad")):
+        a, b = _get(client, query=minus), _get(client, query=word)
+        assert a["total"] == b["total"] > 0, minus
+        assert [r["id"] for r in a["results"]] == [r["id"] for r in b["results"]], minus
 
 
 def test_the_refusal_is_said_in_the_readers_language():

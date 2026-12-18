@@ -1,0 +1,2 @@
+date,area,item,status,refs,key_paths,summary
+2026-12-17,search,Row 1055: a date-range search says how many undated matches it leaves out,shipped,PR #2695; row 1055; audit D4-4,src/api/main.py; src/static/app-analysis.js; tests/test_search_undated_left_out.py,"Articles with no publication date silently fell out of any date-range search. The list now says how many matching undated articles the range leaves out (exact, 'at least' past the candidate cap, or not counted across segment files); 3 strings x12."
