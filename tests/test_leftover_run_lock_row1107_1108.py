@@ -118,7 +118,8 @@ def test_a_sidecar_that_is_not_a_plain_file_of_its_own_refuses(folder, planted):
     assert not out["removed"] and out["message"] == el.NOT_IDENTIFIED and p.exists()
 
 
-def test_a_run_whose_sidecar_cannot_be_made_does_not_start(folder, tmp_path):
+@pytest.mark.parametrize("planted", ["folder", "file"])
+def test_a_run_whose_sidecar_cannot_be_made_does_not_start(folder, tmp_path, planted):
     """Security read B of 17a73739a: no sidecar would leave the copy to the time window alone, so the run stops before any
     export, in the tool's fixed words (no path)."""
     import sqlite3
@@ -132,7 +133,11 @@ def test_a_run_whose_sidecar_cannot_be_made_does_not_start(folder, tmp_path):
     con.commit()
     con.close()
     ts = "20261218T000000Z"
-    (tmp_path / f"custody_log.db.enc-{ts}{el.HELD_SUFFIX}").mkdir()  # the name is taken: the sidecar cannot be made
+    taken = tmp_path / f"custody_log.db.enc-{ts}{el.HELD_SUFFIX}"
+    if planted == "folder":
+        taken.mkdir()  # the name is taken: the sidecar cannot be made
+    else:
+        taken.write_bytes(b"")  # a plain file at the name is never adopted as the run's sidecar
     with pytest.raises(et.EncryptToolError) as got:
         et._export_and_swap(store, "k" * 64, ts, False, [])
     assert "could not be copied for encryption" in str(got.value) and str(tmp_path) not in str(got.value)
@@ -254,3 +259,21 @@ def test_note_overwritten_never_raises_even_on_its_import(monkeypatch, which):
         assert own.note_overwritten("x.db", os.stat(__file__), "pending", True) is False
     else:
         assert own.drop_overwritten("x.db") is None
+
+
+def test_a_run_whose_lock_stays_contended_does_not_start_unheld(tmp_path, monkeypatch):
+    """Reads of ff0b9a5f5: a Delete's look holding the new sidecar for longer than the run's short retries makes the run
+    refuse, never go on unheld."""
+    import errno
+
+    import src.safety.file_lock as fl
+    from src.database import enc_leftover as el
+
+    def busy(fd, shared):
+        raise BlockingIOError(errno.EWOULDBLOCK, "held")
+
+    monkeypatch.setattr(fl, "_try_os_lock", busy)
+    enc = tmp_path / "corpus.db.enc-20261218T000000Z"
+    with pytest.raises(OSError), el.export_held(enc):
+        pytest.fail("the run must not start")
+    assert not enc.with_name(enc.name + el.HELD_SUFFIX).exists()

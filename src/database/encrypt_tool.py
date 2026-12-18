@@ -459,14 +459,13 @@ def _export_and_swap(p: Path, key: str, ts: str, library: bool, removed: list[st
     enc_tmp = p.with_name(p.name + f".enc-{ts}")
     from src.database.enc_leftover import export_held
 
-    run_held = ExitStack()
-    try:
-        run_held.enter_context(export_held(enc_tmp))
-    except OSError as exc:
-        # row 1107: no sidecar, no run: without it a Delete would have only the time window to go by. The OS's words name a path.
-        log_failure(_LOG, f"the run lock beside {p.name} could not be made; it was not encrypted", exc, level=logging.WARNING)
-        raise EncryptToolError(sentence.said(_SOURCE_UNREADABLE, name=p.name)) from None
-    with run_held:  # row 1107: a Delete in any process refuses this copy for the whole run
+    with ExitStack() as run_held:  # row 1107: a Delete in any process refuses this copy for the whole run
+        try:
+            run_held.enter_context(export_held(enc_tmp))
+        except OSError as exc:
+            # row 1107: no sidecar, no run: without it a Delete would have only the time window to go by. The OS's words name a path.
+            log_failure(_LOG, f"the run lock beside {p.name} could not be made; it was not encrypted", exc, level=logging.WARNING)
+            raise EncryptToolError(sentence.said(_SOURCE_UNREADABLE, name=p.name)) from None
         try:
             seen = None
             if not library:  # the library keeps its gates (R741); another store has none that holds an outside connection

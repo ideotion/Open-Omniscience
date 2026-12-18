@@ -88,7 +88,7 @@ def export_held(enc_tmp: Path) -> Iterator[None]:
     alone). Where the sidecar is made but the filesystem cannot lock it, the run goes on unheld, and a Delete on that filesystem
     cannot lock it either, so it refuses (:func:`_run_holds`). The sidecar is removed at the end. A Delete that can lock where the
     run could not (a transient lock-service failure) is the stated limit: the time window then still applies."""
-    from src.safety.file_lock import _release_os_lock, _try_os_lock
+    from src.safety.file_lock import _contended, _release_os_lock, _try_os_lock
 
     side: Path | None = None
     fd: int | None = None
@@ -97,11 +97,17 @@ def export_held(enc_tmp: Path) -> Iterator[None]:
         side = enc_tmp.with_name(enc_tmp.name + HELD_SUFFIX)
         flags = os.O_RDWR | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
         fd = os.open(side, flags, 0o600)  # a new file only: never one planted at the name
-        try:
-            _try_os_lock(fd, False)
-            locked = True
-        except OSError:
-            pass  # a filesystem that cannot lock: the Delete there cannot lock it either and refuses
+        for attempt in range(5):
+            try:
+                _try_os_lock(fd, False)
+                locked = True
+                break
+            except OSError as fault:
+                if not _contended(fault):
+                    break  # a filesystem that cannot lock: the Delete there cannot lock it either and refuses
+                if attempt == 4:
+                    raise  # a Delete's look kept it all this time: the run does not start unheld (read on ff0b9a5f5)
+                time.sleep(0.05)
         yield
     finally:
         if fd is not None and side is not None:
