@@ -800,8 +800,9 @@ imply a protection we cannot deliver.
   and `DELETE`, on every route, must carry the `X-OO-Action-Token` header holding the token this run of the app made at start
   (`src/api/action_token.py`), or it is refused with 403 before any route runs (`src/api/main.py::csrf_and_security_headers`,
   one check for every path, with no exemption list). The gates outside it answer first and are not changed by it: a locked
-  store answers 503 before this check (except on the routes the lock screen needs, which then meet it), and the `Host`
-  guard and the server's opening and serving gates refuse on their own terms. Before this, a request with no `Origin` and no `Referer` passed on that
+  store answers 503 before this check (except on the routes the lock screen needs, which then meet it), and the server's
+  opening and serving gates refuse on their own terms; the `Host` guard runs after this check, so a write to a foreign host
+  name without the token meets the 403 first. Before this, a request with no `Origin` and no `Referer` passed on that
   alone, and a page the user merely visits can send one (a no-cors request, or a navigation that drops the header), so it could
   change settings or start work. Such a page cannot read the token: `GET /api/legal/action-token` and `GET /api/legal/documents` refuse a request from
   another site or origin (`src/api/cross_site.py::refuse_cross_site_get`: `Sec-Fetch-Site`, then `Origin` or `Referer`, with its
@@ -818,10 +819,13 @@ imply a protection we cannot deliver.
 - **The waiting page's Quit is accepted only from that page (row 1120; 0.7).** When the data folder's drive is not connected,
   the app does not start its API: a small separate server (`src/safety/data_volume.py::wait_for_volume`) serves a waiting page
   with a Quit button on the app's address, and the app's own CSRF and token checks do not see it. Its `POST /quit` ends the
-  process, so it is accepted only when the `Host` names the address and port it bound (or another loopback name on a loopback
-  bind), an `Origin` is sent and equals that server, and the form's hidden value, made fresh at each start, matches. Before
-  (up to 0.6.0), any page the user visited could make the waiting process exit; nothing was read or changed. Every other
-  request to that server only reads the page or a status.
+  process, so it is accepted only when the `Host` names that server (its own address and port; another loopback name on a
+  loopback bind; on a wildcard bind such as `OO_HOST=0.0.0.0`, a loopback name or an IP address, never a DNS name), an `Origin`
+  is sent and equals that server, and the form's hidden value, made fresh at each start, matches. The page and its status are
+  served only to the same host names, so a site that points a name of its own at this address reads neither. Before (up to
+  0.6.0), any page the user visited could make the waiting process exit; nothing was read or changed. Every other request to
+  that server only reads the page or a status. The limit: a program on this computer, or a browser extension allowed on this
+  address, can read the page and send the same request; this stops other web pages.
 - **A locked app can be wiped without its passphrase (row 1034, R1032; 0.7).** `POST /api/safety/panic`,
   `POST /api/safety/uninstall` and `POST /api/legal/decline` answer while the store is locked (exact paths in
   `src/api/unlock.py:ALLOWED_EXACT_WHILE_LOCKED`; the uninstall's plan preview stays behind the lock, since it names folders),

@@ -379,7 +379,7 @@ manually from **Settings → Advanced → Collection / Sources**.
 
 **Via the API:** every request that changes something (POST, PUT, PATCH, DELETE) must carry the
 app's **action token** in the `X-OO-Action-Token` header, or it is refused (403). The app makes a new
-token each time it starts, and a program on this computer reads it first; the app's own pages
+token each time it starts, and a program on this computer must read it first; the app's own pages
 do this for you. In a shell:
 ```bash
 # read the token once per app start (again after the app restarts)
