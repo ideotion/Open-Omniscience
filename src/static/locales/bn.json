@@ -9499,5 +9499,8 @@
   "＋ zoom": "＋ জুম",
   "－ zoom": "－ জুম",
   "📍 places": "📍 স্থান",
-  "🛒 Draft (": "🛒 খসড়া ("
+  "🛒 Draft (": "🛒 খসড়া (",
+  "the library is not encrypted, and library parts need an encrypted library: every article goes into the main file": "লাইব্রেরি এনক্রিপ্ট করা নেই, আর লাইব্রেরির অংশগুলোর জন্য এনক্রিপ্ট করা লাইব্রেরি দরকার: প্রতিটি নিবন্ধ মূল ফাইলে যায়",
+  "the library is being encrypted right now: every article goes into the main file": "লাইব্রেরি এখন এনক্রিপ্ট করা হচ্ছে: প্রতিটি নিবন্ধ মূল ফাইলে যায়",
+  "the library's encryption is not finished: every article goes into the main file": "লাইব্রেরির এনক্রিপশন শেষ হয়নি: প্রতিটি নিবন্ধ মূল ফাইলে যায়"
 }

@@ -110,6 +110,47 @@ def _now() -> str:
 # Phase 1: which incoming articles go into a part (the merge's working copy, the backup attached as ``inc``)
 # --------------------------------------------------------------------------------------------------------------------
 
+#: Row 1109 (R1070): why no library part is written, said in the plan (phase 1) or the load's report (phase 2). Translated x12.
+NOT_ENCRYPTED = "the library is not encrypted, and library parts need an encrypted library: every article goes into the main file"
+ENCRYPTING = "the library is being encrypted right now: every article goes into the main file"
+ENCRYPTION_UNFINISHED = "the library's encryption is not finished: every article goes into the main file"
+
+
+def parts_refusal(main: Path) -> str | None:
+    """Row 1109 (R1070): the ONE guard every builder of a library part asks first, before it opens or writes anything.
+    A sentence saying why no part is written, or None when parts may be written.
+
+    Why: a part load reads the live main file through the encrypting driver (sqlcipher3), which an ATTACH of the
+    import's keyed staged copy needs. On an unencrypted library the app's own connections hold that same file through
+    the standard library's SQLite, and two SQLite libraries in one process do not see each other's locks (row 1020: a
+    sqlcipher3 open beside them can truncate the ``-shm`` under them, SIGBUS). On an encrypted library every connection
+    to the main file is sqlcipher3's, so the two never meet. Decided from the file itself at the moment of asking, never
+    from a setting: a main file whose header is not encrypted (or cannot be read), an encryption running in this
+    process, or a part still unencrypted beside an encrypted main file (an encryption not finished) all refuse."""
+    from src.database.connect import is_encrypted_file
+
+    try:
+        from src.database import encrypt_tool
+
+        if encrypt_tool.export_running():
+            return ENCRYPTING
+    except Exception:  # noqa: BLE001 - cannot tell whether an encryption runs: refused, the safe side
+        return ENCRYPTING
+    try:
+        if is_encrypted_file(Path(main)) is not True:
+            return NOT_ENCRYPTED
+    except Exception:  # noqa: BLE001 - a header that cannot be read is not shown encrypted
+        return NOT_ENCRYPTED
+    try:
+        from src.database.encrypt_segments import plaintext_parts
+
+        if plaintext_parts(Path(main)):
+            return ENCRYPTION_UNFINISHED
+    except Exception:  # noqa: BLE001 - cannot tell: refused
+        return ENCRYPTION_UNFINISHED
+    return None
+
+
 def ensure_plan_table(con: Any) -> None:
     """``temp.part_bound``: the incoming ids bound for a part. Created empty when phase 1 did not run, so the article step
     leaves nothing out."""
@@ -137,6 +178,12 @@ def plan_library_part(con: Any, batch_id: int, results: dict) -> None:
 
     if not segment_open.writes_enabled():
         plan["reason"] = "this build writes no library part: every article goes into the main file"
+        return
+    from src.backup.sqlite_backup import live_db_path
+
+    refused = parts_refusal(live_db_path())  # row 1109 (R1070): asked before any article is bound for a part
+    if refused is not None:
+        plan["reason"] = refused
         return
     carry = results.get("_derived_carry") or {}
     # Both halves of the analysis carried, or none goes to a part: the re-index that would make a missing half reads the
@@ -355,8 +402,16 @@ def load_library_parts(
 
     shared: Any = None
     reader: _Reader | None = None
+    main = main_path if main_path is not None else live_db_path()
+    refused = parts_refusal(main)  # row 1109 (R1070): asked again here, before any connection to the main file opens
+    if refused is not None:
+        # Nothing is opened or written: the owed record phase 1 wrote keeps its planned count (the safe side), and these
+        # articles are in neither file until the backup is imported again, which this report says.
+        out["not_imported"] = len(ids)
+        out["not_imported_reason"] = refused
+        out["refused"] = True
+        return out
     try:
-        main = main_path if main_path is not None else live_db_path()
         shared = shared_factory() if shared_factory is not None else _live_shared(main, key)
         reader = _reader(main, staged_corpus, plan, batch_id, key)
         carried = reader.carried(ids)

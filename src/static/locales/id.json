@@ -9499,5 +9499,8 @@
   "＋ zoom": "＋ perbesar",
   "－ zoom": "－ perkecil",
   "📍 places": "📍 tempat",
-  "🛒 Draft (": "🛒 Draf ("
+  "🛒 Draft (": "🛒 Draf (",
+  "the library is not encrypted, and library parts need an encrypted library: every article goes into the main file": "pustaka tidak terenkripsi, dan bagian pustaka memerlukan pustaka terenkripsi: setiap artikel masuk ke berkas utama",
+  "the library is being encrypted right now: every article goes into the main file": "pustaka sedang dienkripsi saat ini: setiap artikel masuk ke berkas utama",
+  "the library's encryption is not finished: every article goes into the main file": "enkripsi pustaka belum selesai: setiap artikel masuk ke berkas utama"
 }

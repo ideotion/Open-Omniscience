@@ -9499,5 +9499,8 @@
   "＋ zoom": "＋ 拡大",
   "－ zoom": "－ 縮小",
   "📍 places": "📍 場所",
-  "🛒 Draft (": "🛒 草稿 ("
+  "🛒 Draft (": "🛒 草稿 (",
+  "the library is not encrypted, and library parts need an encrypted library: every article goes into the main file": "ライブラリは暗号化されておらず、ライブラリのパートには暗号化されたライブラリが必要です：すべての記事はメインファイルに入ります",
+  "the library is being encrypted right now: every article goes into the main file": "ライブラリは現在暗号化中です：すべての記事はメインファイルに入ります",
+  "the library's encryption is not finished: every article goes into the main file": "ライブラリの暗号化が完了していません：すべての記事はメインファイルに入ります"
 }

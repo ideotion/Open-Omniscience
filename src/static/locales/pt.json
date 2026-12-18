@@ -9499,5 +9499,8 @@
   "＋ zoom": "＋ zoom",
   "－ zoom": "－ zoom",
   "📍 places": "📍 locais",
-  "🛒 Draft (": "🛒 Rascunho ("
+  "🛒 Draft (": "🛒 Rascunho (",
+  "the library is not encrypted, and library parts need an encrypted library: every article goes into the main file": "a biblioteca não está criptografada, e as partes da biblioteca exigem uma biblioteca criptografada: cada artigo vai para o arquivo principal",
+  "the library is being encrypted right now: every article goes into the main file": "a biblioteca está sendo criptografada agora: cada artigo vai para o arquivo principal",
+  "the library's encryption is not finished: every article goes into the main file": "a criptografia da biblioteca não terminou: cada artigo vai para o arquivo principal"
 }
