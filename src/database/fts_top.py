@@ -102,9 +102,9 @@ _DDL = (
     f"CREATE TABLE IF NOT EXISTS {STATE} (k INTEGER PRIMARY KEY CHECK (k = 1), watermark INTEGER NOT NULL)",
     # Every rewrite of an article's indexed text, and an insert that reuses a number at or below the watermark (SQLite reuses
     # the highest free rowid after the last rows were deleted), is written down: those rows are scored from their text.
-    f"CREATE TRIGGER IF NOT EXISTS article_fts_top_au AFTER UPDATE OF id, title, content ON articles BEGIN"
+    f"CREATE TRIGGER IF NOT EXISTS article_fts_top_au AFTER UPDATE OF id, title, content ON articles BEGIN"  # nosec B608 # module constants only
     f" INSERT INTO {CHANGES}(article_id) VALUES (old.id); INSERT INTO {CHANGES}(article_id) VALUES (new.id); END",
-    f"CREATE TRIGGER IF NOT EXISTS article_fts_top_ai AFTER INSERT ON articles"
+    f"CREATE TRIGGER IF NOT EXISTS article_fts_top_ai AFTER INSERT ON articles"  # nosec B608 # module constants only
     f" WHEN new.id <= (SELECT watermark FROM {STATE} WHERE k = 1) BEGIN"
     f" INSERT INTO {CHANGES}(article_id) VALUES (new.id); END",
 )
@@ -516,18 +516,22 @@ def _gated(session: Any, ids: list[int], gate: str) -> list[int]:
 # --------------------------------------------------------------------------- #
 
 
+_TEMP_VOCAB = "temp.oo_fts_top_vocab"
+
+
 def wanted_terms(session: Any) -> list[str]:
     """The words to list: every index term held by at least :func:`min_articles` articles, the commonest first, at most
     :data:`MAX_WORDS`. Chosen from the index alone, never from what was searched (R1021: with search history off nothing
     about a query is written, and these lists are written)."""
-    session.execute(text("CREATE VIRTUAL TABLE IF NOT EXISTS temp.oo_fts_top_vocab USING fts5vocab(main, article_fts, row)"))
+    # A temp virtual table holds no data of its own (it reads the index); it is not a table of the store.
+    session.execute(text(f"CREATE VIRTUAL TABLE IF NOT EXISTS {_TEMP_VOCAB} USING fts5vocab(main, article_fts, row)"))
     try:
         return [str(r[0]) for r in session.execute(
-            text("SELECT term FROM temp.oo_fts_top_vocab WHERE doc >= :f ORDER BY doc DESC, term LIMIT :n"),
+            text(f"SELECT term FROM {_TEMP_VOCAB} WHERE doc >= :f ORDER BY doc DESC, term LIMIT :n"),  # noqa: S608  # nosec B608 # a module constant
             {"f": min_articles(), "n": MAX_WORDS},
         )]
     finally:
-        session.execute(text("DROP TABLE IF EXISTS temp.oo_fts_top_vocab"))
+        session.execute(text(f"DROP TABLE IF EXISTS {_TEMP_VOCAB}"))
 
 
 def due_terms(session: Any) -> list[str]:

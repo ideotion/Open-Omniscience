@@ -226,7 +226,7 @@ def test_searching_never_changes_which_lists_exist(tmp_path, monkeypatch):
         assert fts_top.build_term(s, "harbour")
         before = s.execute(text(f"SELECT * FROM {fts_top.WORDS} ORDER BY term")).fetchall()
         before_rows = s.execute(text(f"SELECT count(*) FROM {fts_top.TOP}")).scalar()
-        wake = fts_top.BUILDER._wake.is_set()
+        wake, thread = fts_top.BUILDER._wake.is_set(), fts_top.BUILDER._thread
         for q in ("harbour", "rail", "crane OR pilot", "w5", "zzzunseenword"):
             m._query_articles(s, query=q, source=None, start_date=None, end_date=None, language=None, tags=None, offset=0,
                               limit=5, coverage={}, ids_only=True)
@@ -234,7 +234,7 @@ def test_searching_never_changes_which_lists_exist(tmp_path, monkeypatch):
         assert s.execute(text(f"SELECT * FROM {fts_top.WORDS} ORDER BY term")).fetchall() == before
         assert s.execute(text(f"SELECT count(*) FROM {fts_top.TOP}")).scalar() == before_rows
         assert fts_top.BUILDER._wake.is_set() == wake
-        assert fts_top.BUILDER._thread is None or not fts_top.BUILDER._thread.is_alive()
+        assert fts_top.BUILDER._thread is thread
     eng.dispose()
 
 def test_only_the_newest_lists_are_kept(tmp_path, monkeypatch):
