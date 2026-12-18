@@ -486,14 +486,18 @@ def _match_dict(m: WatchMatch) -> dict:
 
 
 def _stored_filters_blob(stored: str | None) -> str | None:
-    """A watch's stored filter set in today's stored form, so a re-save of the same filters is not read as a change."""
+    """A watch's stored filter set in today's stored form, so a re-save of the same filters is not read as a change.
+
+    Stored text that is not a JSON object (unparseable, ``null``, a list) is read by watch_filters as the default
+    set, so it compares as the default set here too: re-saving the default filters is then not a change.
+    """
     if not stored:
         return None
     try:
         loaded = json.loads(stored)
-        return _filters_blob(loaded) if isinstance(loaded, dict) else stored
     except (ValueError, TypeError):
-        return stored
+        return None
+    return _filters_blob(loaded) if isinstance(loaded, dict) else None
 
 
 def update_watch(session: Session, watch_id: int, **fields) -> Watch | None:

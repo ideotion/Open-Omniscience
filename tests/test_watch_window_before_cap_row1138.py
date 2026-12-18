@@ -246,7 +246,7 @@ def test_the_card_says_when_it_opens_fewer_articles_than_it_counts(db, monkeypat
     assert "Articles the card opens (the latest ingested)" in labels
     assert card.caveat.endswith("opens the latest 2 ingested."), card.caveat  # beside the open action
     caveat_frame = card.i18n["caveat"][1]
-    assert caveat_frame["v"] == {"n": 2}, caveat_frame  # a number, so each language writes it its own way
+    assert caveat_frame["v"] == {"opened": 2}, caveat_frame  # a number, so each language writes it its own way
     assert W.watch_history(db, W.list_watches(db)[0]["id"])[0]["ids_capped"] is True
     from src.analytics import alerts
 
@@ -592,10 +592,25 @@ def test_filters_stored_in_another_form_re_saved_keep_the_mark(db):
     W.update_watch(db, wid, filters={"langs": ["en"]})
     db.commit()
     assert W.evaluate_watches(db) == []  # the same question: the mark stays
-    db.execute(text("""UPDATE watches SET filters = '["x"]'"""))  # not an object: compared as stored, never raises
+    db.execute(text("""UPDATE watches SET filters = '["x"]'"""))  # not an object: never raises
     db.commit()
     W.update_watch(db, wid, filters={"langs": ["en"]})
     db.commit()
+    # Stored text that is not an object is read as the default filter set (watch_filters), so re-saving the
+    # default set is the same question and keeps the mark.
+    assert len(W.evaluate_watches(db)) == 1  # '["x"]' to a real filter set was a change: everything is new again
+    db.commit()
+    for stored in ("null", "[]", "not json"):
+        db.execute(text("UPDATE watches SET filters = :f"), {"f": stored})
+        db.commit()
+        W.update_watch(db, wid, filters={})
+        db.commit()
+        assert W.evaluate_watches(db) == [], stored
+        db.commit()
+        W.update_watch(db, wid, filters={"langs": ["en"]})  # back to a real filter set for the next spelling
+        db.commit()
+        assert len(W.evaluate_watches(db)) == 1  # a real change of question: everything it matches is new again
+        db.commit()
 
 
 def test_a_failing_watch_still_has_its_mark_lowered(db, monkeypatch):
@@ -645,3 +660,62 @@ def test_the_severity_alert_card_opens_and_says_the_latest_of_a_large_tier(db, m
     cards = [c for c in producers.severity_alerts(db) if c.signal.get("tier") == "watch"]
     assert cards and cards[0].article_ids == [4, 3]
     assert cards[0].caveat.endswith("It opens the latest 2 ingested of the articles behind this tier.")
+
+
+# --- simple mode opens at most 500 per request, and says its own count ------------------------------------------------
+
+
+def _simple(card: dict, field_or_row: str) -> str:
+    import json
+    import shutil
+    import subprocess
+
+    from tests.js_source_helper import function_source, read_static
+
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node is not installed")
+    js = read_static("simple/simple.js")
+    prog = (
+        "var MAX_IDS = 500;\nvar OPENS_ROW = 'Articles the card opens (the latest ingested)';\n"
+        "const fmtInt = (x) => new Intl.NumberFormat('en').format(x);\n"
+        "const t = (s, v) => String(s).replace(/\\{(\\w+)\\}/g, (m, k) => (v && v[k] != null ? String(v[k]) : m));\n"
+        "const tf = t;\n"
+        + function_source(js, "opensHere") + "\n" + function_source(js, "frameVars") + "\n"
+        + function_source(js, "cardText") + "\n" + function_source(js, "mathValue") + "\n"
+        + f"const c = {json.dumps(card)};\n"
+        + (
+            "process.stdout.write(JSON.stringify(c.trigger.math.map((m) => mathValue(c, m)).join('|')));\n"
+            if field_or_row == "math"
+            else f"process.stdout.write(JSON.stringify(cardText(c, {json.dumps(field_or_row)})));\n"
+        )
+    )
+    out = subprocess.run([node, "-e", prog], capture_output=True, text=True, encoding="utf-8", check=True).stdout
+    return json.loads(out)
+
+
+def test_simple_mode_states_the_count_it_opens_not_the_full_views(db, monkeypatch):
+    from src.briefing import producers
+
+    monkeypatch.setattr(W, "_MAX_FIRING_IDS", 600)
+    for _ in range(700):
+        _art(db, strong=False, days_ago=1)
+    _fire(db, "flood", threshold=1)
+    card = producers.watch_matches(db)[0]
+    assert len(card.article_ids) == 600 and card.n == 700
+    data = {"article_ids": card.article_ids, "i18n": card.i18n, "trigger": card.trigger}
+    caveat = _simple(data, "caveat")
+    assert caveat.endswith("opens the latest 500 ingested."), caveat  # the 500 simple mode opens, never 600
+    math = _simple(data, "math").split("|")
+    labels = [row["label"] for row in card.trigger["math"]]
+    assert math[labels.index("Articles the card opens (the latest ingested)")] == "500"
+    # A card that opens fewer than 500 states its own figure, written the page language's way.
+    small = {"article_ids": [3, 2], "i18n": {"caveat": [{"t": "{a} of {opened}", "v": {"a": 12345, "opened": 2}}]}}
+    assert _simple(small, "caveat") == "12,345 of 2"
+
+
+def test_simple_mode_joins_sentences_without_a_space_after_a_full_width_stop():
+    card = {"i18n": {"caveat": [{"t": "一。", "v": {}}, {"t": "二。", "v": {}}, {"t": "three.", "v": {}}]}}
+    assert _simple(card, "caveat") == "一。二。three."
+    card = {"i18n": {"caveat": [{"t": "One.", "v": {}}, {"t": "Two.", "v": {}}]}}
+    assert _simple(card, "caveat") == "One. Two."

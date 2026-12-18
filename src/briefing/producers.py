@@ -2531,9 +2531,10 @@ def watch_matches(session) -> list[Card]:
         if capped:
             rows.append(("Articles the card opens (the latest ingested)", str(len(ids))))
         # Past the cap the caveat beside the open action says what the set holds, not only the math; the number rides
-        # as a number, so each language writes it its own way.
+        # as a number, so each language writes it its own way. It is named {opened}: an interface that opens fewer
+        # (simple mode, 500 per request) puts its own count there.
         caveat_fx = {"caveat": [frame(_WATCH_CAVEAT)] + (
-            [frame("It counts every match in its window and opens the latest {n} ingested.", n=len(ids))] if capped else []
+            [frame("It counts every match in its window and opens the latest {opened} ingested.", opened=len(ids))] if capped else []
         )}
         cards.append(
             Card(
@@ -3257,7 +3258,7 @@ def severity_alerts(session) -> list[Card]:
                 type="severity_alert",
                 **_fx(
                     caveat=[frame(ALERT_CAVEAT)] + (
-                        [frame("It opens the latest {n} ingested of the articles behind this tier.", n=_ANALYSIS_OPENS)]
+                        [frame("It opens the latest {opened} ingested of the articles behind this tier.", opened=_ANALYSIS_OPENS)]
                         if len(tier_ids) > _ANALYSIS_OPENS else []
                     ),
                     title=[
