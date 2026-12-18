@@ -93,7 +93,7 @@ MAX_PREFIXES = 2000
 
 #: New articles a one-prefix page reads from their text rather than ranking them with FTS5 (row 1104 B: every FTS5 read of a
 #: prefix merges the posting lists of all its words, about 1 s for a two-letter prefix at 1M, so the page makes none).
-MAX_TAIL_READS = 256
+MAX_TAIL_READS = 1000
 
 #: The bound must be beaten by this relative margin: rounding (fused multiply-add, R1047's TIE) can never decide a page.
 MARGIN = 1e-9
@@ -243,9 +243,17 @@ def _term_of(session: Any, phrase_match: str) -> tuple[str, str | None] | None:
     under = _words_under(session, toks[0])
     if len(under) == 1:
         return under[0], toks[0]
-    if len(under) > 1 and len(toks[0]) in PREFIX_LENGTHS:
+    if len(under) > 1 and len(toks[0]) in PREFIX_LENGTHS and _listed(session, toks[0] + "*"):
         return toks[0] + "*", None  # row 1104 B: the prefix's own list, when it has one (the page says no_list otherwise)
     return None
+
+
+def _listed(session: Any, term: str) -> bool:
+    """``term`` has a list (one primary-key read): a prefix with none keeps today's path at no cost (security read B, row 1104
+    B: a plan for it would first count the prefix, about 1 s at 1M, and then fall back anyway)."""
+    if not _has_tables(session):
+        return False
+    return session.execute(text(f"SELECT 1 FROM {WORDS} WHERE term = :t"), {"t": term}).first() is not None  # noqa: S608  # nosec B608 # a module constant
 
 
 _PREFIX_VOCAB = "temp.oo_fts_top_prefix_vocab"
@@ -702,11 +710,14 @@ def page(session: Any, plan: Plan, k: int, *, gate: str, weights: tuple[float, f
         if not pending:
             break
         batch = [i for i, _ in pending[:64]]
-        reads_done += len(batch)
+        reads_done += sum(1 for i in batch if i <= watermark)  # a prefix alone's new rows have their own limit (MAX_TAIL_READS)
         if reads_done > MAX_READS:
             return no("too_many_reads", stale)
-        fresh = gr._read_candidates(reads, plan.phrases, batch, totals, {p.match: hits[p.index] for p in plan.phrases},
-                                    from_text=alone)
+        try:
+            fresh = gr._read_candidates(reads, plan.phrases, batch, totals, {p.match: hits[p.index] for p in plan.phrases},
+                                        from_text=alone)
+        except gr.TextMoved:
+            return no("length_moved", terms)
         for p in plan.phrases:
             got = fresh[1].get(p.match, {})
             for i in batch:
@@ -793,7 +804,7 @@ def _script(ch: str) -> str:
     return name.split(" ", 1)[0] if name else "OTHER"
 
 
-def wanted_prefixes(session: Any, *, cap: int | None = None) -> list[str]:
+def wanted_prefixes(session: Any, *, cap: int | None = None, stop: threading.Event | None = None) -> list[str]:
     """The prefixes to list (row 1104 B): every prefix of :data:`PREFIX_LENGTHS` characters that two or more index words start
     with and whose words' article counts add up to at least :func:`min_articles` (the build then counts the articles holding
     any of them and lists the prefix only when they are at least that many), as ``prefix*``.
@@ -802,35 +813,62 @@ def wanted_prefixes(session: Any, *, cap: int | None = None) -> list[str]:
     index (the sum of their words' article counts), so one language cannot starve another in a mixed library: each script first
     gets its share of the cap, filled with its commonest prefixes, then any slot a script leaves unused goes to the commonest
     prefixes left, whatever their script. Prefixes of one script (en, fr and de all write ``con``) serve every language
-    written in it."""
+    written in it.
+
+    Bounded memory (security read B: a CJK index has millions of distinct short prefixes): the vocabulary comes in term order,
+    so the words under a prefix are one run, summed with one running total per length and kept only when past the floor.
+    ``stop`` interrupts the pass (none is chosen then)."""
     cap = MAX_PREFIXES if cap is None else int(cap)
     if cap <= 0:
         return []
+    floor = min_articles()
     con = session.connection()
     con.exec_driver_sql(f"CREATE VIRTUAL TABLE IF NOT EXISTS {_TEMP_VOCAB} USING fts5vocab(main, article_fts, row)")
     # One pass over the vocabulary (each read of an fts5vocab table reads the whole index: about 4 s at 1M articles).
     by_first: dict[str, int] = {}
-    sums: dict[str, list[int]] = {}  # prefix -> [words, sum of their article counts]
+    kept: dict[str, int] = {}  # prefix -> sum of its words' article counts, only past the floor
+    run: dict[int, list] = {n: ["", 0, 0] for n in PREFIX_LENGTHS}  # length -> [prefix, words, sum]
+
+    def close_run(r: list) -> None:
+        if r[1] >= 2 and r[2] >= floor:
+            kept[r[0]] = kept.get(r[0], 0) + r[2]  # a run seen twice (an order not by term) adds up
+
+    reading = None
     try:
-        for term, docs in session.execute(text(f"SELECT term, doc FROM {_TEMP_VOCAB}")):  # noqa: S608  # nosec B608 # a module constant
+        if stop is not None:  # a stop interrupts the pass, as it does a build's reads
+            reading = (stop, con.connection.dbapi_connection)
+            with _READING_LOCK:
+                _READING.append(reading)
+        for seen, (term, docs) in enumerate(session.execute(text(f"SELECT term, doc FROM {_TEMP_VOCAB}"))):  # noqa: S608  # nosec B608 # a module constant
+            if stop is not None and seen % 65536 == 0 and stop.is_set():
+                return []
             if not term:  # a NULL or empty term (an index can hold one) names no prefix
                 continue
             term, docs = str(term), int(docs or 0)
             by_first[term[0]] = by_first.get(term[0], 0) + docs
             for n in PREFIX_LENGTHS:
+                r = run[n]
                 if len(term) < n:  # the guard-clause form: no loop here ends in a bare ``if`` (R163)
                     continue
-                acc = sums.setdefault(term[:n], [0, 0])
-                acc[0] += 1
-                acc[1] += docs
+                if term[:n] != r[0]:
+                    close_run(r)
+                    r[0], r[1], r[2] = term[:n], 0, 0
+                r[1] += 1
+                r[2] += docs
+        for r in run.values():
+            close_run(r)
     finally:
+        if reading is not None:
+            with _READING_LOCK:
+                _READING.remove(reading)
         con.exec_driver_sql(f"DROP TABLE IF EXISTS {_TEMP_VOCAB}")
+    if stop is not None and stop.is_set():
+        return []
     weight: dict[str, int] = {}
     for ch, docs in by_first.items():
         sc = _script(ch)
         weight[sc] = weight.get(sc, 0) + docs
-    floor = min_articles()
-    found = [(acc[1], pre + "*") for pre, acc in sums.items() if acc[0] >= 2 and acc[1] >= floor]
+    found = [(n, pre + "*") for pre, n in kept.items()]
     found.sort(key=lambda x: (-x[0], x[1]))
     total = sum(weight.values()) or 1
     share = {sc: int(cap * w // total) for sc, w in weight.items()}
@@ -853,9 +891,13 @@ def wanted_prefixes(session: Any, *, cap: int | None = None) -> list[str]:
     return sorted(chosen[:cap], key=lambda t: order[t])
 
 
-def due_terms(session: Any, want: list[str] | None = None) -> list[str]:
+def due_terms(session: Any, want: list[str] | None = None, *, stop: threading.Event | None = None,
+              busy: Callable[[], bool] | None = None) -> list[str]:
     """The words whose list is missing, or worth building again (the statistics drifted past :data:`MAX_DRIFT`, too many new
-    articles above its watermark, or too many rewritten ones): missing ones first."""
+    articles above its watermark, or too many rewritten ones): missing ones first. A prefix list is never counted here (each
+    count merges every word's posting list): a prefix alone is ranked with the IDF its list was built under, so only the
+    average length, its new rows (more than half of :data:`MAX_TAIL_READS`) and the rewrites decide. ``stop`` or ``busy``
+    (a collection pass, an import) ends the look early with what is known so far."""
     from src.database import global_rank as gr
 
     if want is None:
@@ -875,14 +917,20 @@ def due_terms(session: Any, want: list[str] | None = None) -> list[str]:
         avgdl = totals.tokens / totals.rows
         for w in want:
             m = listed.get(w)
+            if (stop is not None and stop.is_set()) or (busy is not None and busy()):
+                break
             if m is None:
                 continue
             tail = int(session.execute(text("SELECT count(*) FROM article_fts_docsize WHERE id > :w"), {"w": int(m[4])}).scalar() or 0)
-            hits = int(session.execute(text("SELECT count(*) FROM (SELECT rowid FROM article_fts WHERE article_fts MATCH :q)"),
-                                       {"q": match_of(w)}).scalar() or 0)
-            drift = max(avgdl / (float(m[2]) / float(m[1])), gr.idf(totals.rows, hits) / gr.idf(int(m[1]), int(m[3])))
-            if (drift > MAX_DRIFT or tail > MAX_TAIL_FRACTION * totals.rows
-                    or changes_max - int(m[5]) > MAX_CHANGED // 2):
+            drift = avgdl / (float(m[2]) / float(m[1]))
+            if is_prefix(w):
+                tail_limit = MAX_TAIL_READS // 2
+            else:
+                hits = int(session.execute(text("SELECT count(*) FROM (SELECT rowid FROM article_fts WHERE article_fts MATCH :q)"),
+                                           {"q": match_of(w)}).scalar() or 0)
+                drift = max(drift, gr.idf(totals.rows, hits) / gr.idf(int(m[1]), int(m[3])))
+                tail_limit = int(MAX_TAIL_FRACTION * totals.rows)
+            if drift > MAX_DRIFT or tail > tail_limit or changes_max - int(m[5]) > MAX_CHANGED // 2:
                 again.append(w)
     return missing + again
 
@@ -994,8 +1042,10 @@ class Builder:
             s.rollback()
             if totals is None or totals.key == self._last_key:
                 return 0
-            want = wanted_terms(s) + wanted_prefixes(s)
-            terms = due_terms(s, want)
+            want = wanted_terms(s) + wanted_prefixes(s, stop=self._stop)
+            if self._stop.is_set():
+                return 0
+            terms = due_terms(s, want, stop=self._stop, busy=self._busy)
             s.rollback()
             if _has_tables(s):
                 keep = set(want)
@@ -1064,13 +1114,17 @@ def _capped_by_list(session: Any, plan: Plan, cap: int, gate: str) -> bool:
         return False
     m = session.execute(text(f"SELECT hits, rows, watermark, change_seq FROM {WORDS} WHERE term = :t"),  # noqa: S608  # nosec B608 # a module constant
                         {"t": plan.terms[plan.phrases[0].index]}).fetchone()
-    totals = gr.file_totals(gr._SessionReads(session))
+    reads = gr._SessionReads(session)
+    totals = gr.file_totals(reads)
     if m is None or totals is None:
         return False
     tail = int(session.execute(text("SELECT count(*) FROM article_fts_docsize WHERE id > :w"), {"w": int(m[2])}).scalar() or 0)
     gone = max(0, int(m[1]) - (totals.rows - tail))
     changed = int(session.execute(text(f"SELECT count(*) FROM {CHANGES} WHERE seq > :s"), {"s": int(m[3])}).scalar() or 0)  # noqa: S608  # nosec B608 # a module constant
     left_out = int(session.execute(text("SELECT count(*) FROM articles a WHERE NOT (1" + gate.replace("article_fts.rowid", "a.id") + ")")).scalar() or 0)  # nosec B608 # the module gate fragment
+    after = gr.file_totals(reads)
+    if after is None or after.key != totals.key:
+        return False  # a write landed between the reads (security read A, row 1104 B): counted as before
     return int(m[0]) - gone - 2 * changed - left_out > cap
 
 

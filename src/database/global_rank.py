@@ -902,6 +902,11 @@ def _stream_counts(
     return out
 
 
+class TextMoved(Exception):
+    """A candidate's indexed values, derived again from its article, do not have the length the index holds for it (a fold
+    change without a re-index, another connection's folding): counts read from that text are not the index's."""
+
+
 def _read_candidates(
     con: Any, phrases: Sequence[Phrase], rows: list[int], totals: FileTotals, n_hits: dict[str, int], *,
     from_text: bool = False,
@@ -910,7 +915,8 @@ def _read_candidates(
     at 1M articles, 2 CPUs: a scored pass costs about 1 us per row holding the phrase, an in-memory index of the
     candidates' values about 0.15 ms per candidate): one scored pass per phrase keeping only these rows, or the
     candidates' indexed values put in a small in-memory index whose instance table is read. ``from_text``: always the
-    second (row 1104 B: a page that must make no read of a prefix in the index)."""
+    second (row 1104 B: a page that must make no read of a prefix in the index), and each row's length in the small index
+    must equal the index's own, else :class:`TextMoved` (the text no longer gives the index's counts)."""
     from src.database.fts import _indexed
 
     lengths: dict[int, int] = {}
@@ -934,6 +940,10 @@ def _read_candidates(
                 " WHERE a.id IN (SELECT value FROM json_each(:ids))", {"ids": part},
             ).fetchall()
             sc.con.executemany("INSERT INTO scratch_rows(rowid, title, content) VALUES (?, ?, ?)", [tuple(r) for r in got])
+        if from_text:
+            derived = {int(rid): sum(_varints(bytes(sz or b""))) for rid, sz in sc.con.execute("SELECT id, sz FROM scratch_rows_docsize")}
+            if any(derived.get(rid) != n for rid, n in lengths.items()):
+                raise TextMoved("indexed text moved")
         for p in phrases:
             col, first, text, prefix = _phrase_parts(p.match)
             found = _instances(sc, col, first, sc.tokens(text), prefix)

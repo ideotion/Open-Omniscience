@@ -195,7 +195,10 @@ def test_a_query_the_lists_do_not_cover_has_no_plan(tmp_path, monkeypatch):
         # w1x* covers no word, w12x* none; title:/NOT/phrases keep today's path
         for q in ['"grain wheat"', "harbour NOT rail", "w1x*", "title:harbour", "title:harb*", "title:w1*"]:
             assert fts_top.plan_of(s, fts.build_match(q, grammar=True)) is None, q
-        # Row 1104 B: a prefix of 2 or 3 characters over several words is its own term; a longer one is not listed
+        # Row 1104 B: a prefix of 2 or 3 characters over several words is its own term when it has a list (with none, no
+        # plan: today's path at no cost); a longer one is never listed
+        assert fts_top.plan_of(s, fts.build_match("w1*", grammar=True)) is None
+        assert fts_top.build_term(s, "w1*") and fts_top.build_term(s, "w12*")
         assert fts_top.plan_of(s, fts.build_match("w1*", grammar=True)).terms == {0: "w1*"}
         assert fts_top.plan_of(s, fts.build_match("w12*", grammar=True)).terms == {0: "w12*"}
         assert fts_top.plan_of(s, fts.build_match("w1*", grammar=True)).prefixes == {}
@@ -712,4 +715,83 @@ def test_a_prefix_alone_is_answered_without_reading_the_prefix_in_the_index(tmp_
         s.execute(text("UPDATE articles SET quarantined = 1 WHERE id > 15"))
         s.commit()
         assert not fts_top._capped_by_list(s, fts_top.plan_of(s, fts.build_match("w1*", grammar=True)), 20, fts._user_gate())
+    eng.dispose()
+
+
+def test_prefix_pages_stay_exact_when_the_average_length_grows(tmp_path, monkeypatch):
+    """Security read A (da8413ae0): with the IDF from the build, the average-length factor is the only thing that scales a
+    prefix's bound, and no test moved it. Longer new articles raise it (a few percent: past about 8% these shallow lists stop
+    proving pages, and past MAX_DRIFT they are built again); every page answered is still exact."""
+    from src.database import global_rank as gr
+
+    monkeypatch.setattr(fts_top, "DEPTH", 25)
+    used = 0
+    for seed in range(59, 67):
+        rng, eng = _library(tmp_path, monkeypatch, seed, n=300)
+        with Session(eng) as s:
+            for p in _MULTI:
+                assert fts_top.build_term(s, p)
+            before = gr.file_totals(gr._SessionReads(s))
+            s.commit()
+            long_ones = g._articles(rng, 10)
+            for a in long_ones:
+                a["content"] = " ".join([a["content"]] * 3)
+            g._insert_shared(sqlite3.connect(Path(eng.url.database)), [(None, a) for a in long_ones])
+            after = gr.file_totals(gr._SessionReads(s))
+            assert (after.tokens / after.rows) > 1.01 * (before.tokens / before.rows)
+            for p in _MULTI:
+                plan = fts_top.plan_of(s, fts.build_match(p, grammar=True))
+                for k in (1, 3, 5, 10):
+                    got = fts_top.page(s, plan, k, gate=fts._user_gate())
+                    s.rollback()
+                    if got is None:
+                        continue
+                    used += 1
+                    assert _same_page(got, _full(s, plan.match, k)), (seed, p, k)
+        eng.dispose()
+    assert used > 10, dict(fts_top.STATS)
+
+
+def test_a_new_row_whose_text_no_longer_gives_the_index_length_refuses(tmp_path, monkeypatch):
+    """Security read A (da8413ae0): a prefix alone reads its new rows from their text; when that text no longer gives the
+    length the index holds (a fold change without a re-index), the page refuses instead of trusting the text."""
+    from src.database import global_rank as gr
+
+    rng, eng = _library(tmp_path, monkeypatch, 67, n=200)
+    with Session(eng) as s:
+        assert fts_top.build_term(s, "w1*")
+        s.commit()
+        g._insert_shared(sqlite3.connect(Path(eng.url.database)), [(None, a) for a in g._articles(rng, 5)])
+        plan = fts_top.plan_of(s, fts.build_match("w1*", grammar=True))
+        real = gr._varints
+        monkeypatch.setattr(gr, "_varints", lambda b: [*real(b), 1] if b else real(b))  # the text now gives one more token
+        out: list = []
+        assert fts_top.page(s, plan, 5, gate=fts._user_gate(), outcome=out) is None
+        assert out[-1].reason == "length_moved"
+    eng.dispose()
+
+
+def test_prefixes_are_summed_run_by_run_in_bounded_memory(tmp_path, monkeypatch):
+    """Security read B (da8413ae0): the pass keeps one running total per length (the vocabulary comes in term order), never one
+    entry per distinct prefix; it chooses what a plain sum over every prefix chooses, and a stop ends it with none chosen."""
+    _rng, eng = _library(tmp_path, monkeypatch, 71, n=200)
+    monkeypatch.setenv("OO_SEARCH_TOP_MIN", "20")
+    with Session(eng) as s:
+        got = fts_top.wanted_prefixes(s, cap=10_000)
+        con = s.connection()
+        con.exec_driver_sql("CREATE VIRTUAL TABLE temp.chk USING fts5vocab(main, article_fts, row)")
+        sums: dict[str, list[int]] = {}
+        for term, doc in s.execute(text("SELECT term, doc FROM temp.chk")):
+            for n in fts_top.PREFIX_LENGTHS:
+                if term and len(term) >= n:
+                    acc = sums.setdefault(term[:n], [0, 0])
+                    acc[0] += 1
+                    acc[1] += int(doc)
+        con.exec_driver_sql("DROP TABLE temp.chk")
+        want = {p + "*" for p, (w, d) in sums.items() if w >= 2 and d >= 20}
+        assert got and set(got) == want
+        stop = threading.Event()
+        stop.set()
+        assert fts_top.wanted_prefixes(s, cap=10_000, stop=stop) == []
+        assert not fts_top._READING  # the pass left nothing registered
     eng.dispose()
