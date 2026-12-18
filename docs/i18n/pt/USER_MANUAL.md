@@ -570,16 +570,16 @@ publicação não pode cair nele: a linha da contagem diz então quantos desses 
 correspondiam e ficaram de fora (ou *pelo menos* quantos, ou que o número não foi contado em
 todos os arquivos da sua biblioteca).
 
-O **Histórico de pesquisa** fica desligado até você ligá-lo, no subaba **Avançado** da análise
+O **Histórico de pesquisa** fica desligado até você ligá-lo, na subaba **Avançado** da análise
 → **Histórico de pesquisa** → *Manter um histórico das minhas pesquisas*. É guardado dentro da sua biblioteca nesta máquina (uma cópia de segurança da biblioteca o leva), nunca em uma exportação de artigos e nunca em um arquivo de diagnóstico;
-**Limpar o histórico** apaga todas as entradas. Enquanto está desligado, os seus abas de
-pesquisa abertos vivem só na memória da página: fecham-se com ela, e os abas que uma
-versão anterior guardou no armazenamento do navegador são removidos. A visualização simples guarda então só a visualização, a ordem e os âmbitos de país e de idioma, não as suas palavras.
+**Limpar o histórico** apaga todas as entradas. Enquanto está desligado, as suas abas de
+pesquisa abertas vivem só na memória da página: fecham-se com ela, e as abas que uma
+versão anterior guardou no armazenamento do navegador são removidas. A visualização simples guarda então só a visualização, a ordem e os âmbitos de país e de idioma, não as suas palavras.
 
-**Um link para um site externo pergunta primeiro.** Um clique nela, com o botão esquerdo ou
+**Um link para um site externo pergunta primeiro.** Um clique nele, com o botão esquerdo ou
 o do meio, pergunta primeiro *Abrir esta ligação externa no seu navegador?* e mostra o endereço
-completo; os leitores de artigos e de leis perguntam do mesmo modo antes de qualquer pedido em
-direto.
+completo; os leitores de artigos e de leis perguntam do mesmo modo antes de qualquer pedido ao
+vivo.
 
 ### 3.1a Análise — a janela de corpora
 
@@ -2015,9 +2015,9 @@ blocos). Nada aqui pode ser excluído enquanto ocorre uma importação, restaura
 **Instalações de IA e modo de avião.** Ficar offline (modo de avião ou o corte de rede) para de
 imediato o download de uma instalação de IA; a tarefa diz que parou porque o aplicativo
 ficou offline e que a instalação pode estar incompleta: volte a executá-la quando estiver
-online. Uma instalação iniciada dentro da janela que permitiu paro downloads de IA pode
+online. Uma instalação iniciada dentro da janela que permitiu para downloads de IA pode
 terminar depois do prazo dessa janela: o consentimento diz isso antes de aceitar, e depois uma
-barra no topo mostra que ainda está transferindo, com **Parar**. Só esso download continua;
+barra no topo mostra que ainda está transferindo, com **Parar**. Só esse download continua;
 qualquer outro pedido é recusado.
 
 ### 3.10 Ajuda e documentação
