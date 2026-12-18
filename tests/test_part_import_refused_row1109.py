@@ -318,6 +318,14 @@ def test_one_guard_is_asked_before_any_part_is_planned_opened_or_written():
         if "open_bulk_load(" in p.read_text(encoding="utf-8") and p.name != "segment_write.py"
     )
     assert builders == [os.path.join("backup", "part_import.py")], builders
+    # The other ways to build a part (``segment_write.open_writer`` / ``rollover``) have no caller outside their module
+    # today; a new one must ask the guard too, and be added here.
+    others = sorted(
+        str(p.relative_to(src)) for p in src.rglob("*.py")
+        if p.name != "segment_write.py"
+        and any(w in p.read_text(encoding="utf-8") for w in ("open_writer(", "segment_write.rollover(", "rollover(shared"))
+    )
+    assert others == [], others
     callers = sorted(
         str(p.relative_to(src)) for p in src.rglob("*.py")
         if "load_library_parts(" in p.read_text(encoding="utf-8") and p.name != "part_import.py"
@@ -332,3 +340,54 @@ def test_every_refusal_is_said_in_all_twelve_languages():
         for words in (part_import.NOT_ENCRYPTED, part_import.ENCRYPTING, part_import.ENCRYPTION_UNFINISHED,
                       *part_import.LOAD_REFUSED.values()):
             assert table.get(words), f"{loc} lacks: {words}"
+
+
+@pytest.mark.skipif(os.name == "nt", reason="fcntl locks are POSIX; Windows keeps its own read path")
+def test_the_part_header_read_keeps_this_process_s_locks_on_the_part(tmp_path):
+    """R789: the guard reads every part's header while ``segment_open`` may hold connections on the parts. A lock this
+    process holds on a part must survive that read: another process still cannot take the part."""
+    import subprocess
+    import sys
+    import textwrap
+
+    from src.database import encrypt_segments
+
+    part = tmp_path / "seg-1.db"
+    holder = sqlite3.connect(part, isolation_level=None)
+    try:
+        holder.execute("CREATE TABLE t (x)")
+        holder.execute("BEGIN IMMEDIATE")  # a RESERVED lock, held through the read below
+        holder.execute("INSERT INTO t VALUES (1)")
+        assert encrypt_segments._may_be_plaintext(part) is True  # a plaintext header: may be plaintext
+        taker = textwrap.dedent(
+            """
+            import sqlite3, sys
+            c = sqlite3.connect(sys.argv[1], timeout=0.2, isolation_level=None)
+            try:
+                c.execute("BEGIN IMMEDIATE")
+                print("TOOK")
+            except sqlite3.OperationalError:
+                print("REFUSED")
+            """
+        )
+        out = subprocess.run([sys.executable, "-c", taker, str(part)], capture_output=True, text=True, timeout=60)
+        assert out.stdout.strip() == "REFUSED", out.stdout + out.stderr
+    finally:
+        holder.execute("ROLLBACK")
+        holder.close()
+
+
+def test_an_at_rest_record_that_cannot_be_read_is_not_shown_free_of_pins(tmp_path):
+    """The pins of an unreadable record cannot be told: the guard refuses rather than reading them as none."""
+    from src.database import encrypt_segments
+
+    main = tmp_path / "open_omniscience.db"
+    main.write_bytes(b"x" * 100)
+    assert at_rest_state.plaintext_pins_readable(main) is True  # no record: nothing pinned
+    record = tmp_path / at_rest_state.RECORD_NAME
+    record.write_text("{not json", encoding="utf-8")
+    assert at_rest_state.plaintext_pins_readable(main) is False
+    assert encrypt_segments.parts_may_hold_plaintext(main) is True
+    record.write_text(json.dumps({"version": 1, "stores": {}}), encoding="utf-8")
+    assert at_rest_state.plaintext_pins_readable(main) is True
+    assert encrypt_segments.parts_may_hold_plaintext(main) is False
