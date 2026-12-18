@@ -3360,8 +3360,8 @@
       // Row 1104 B: a search that still ranks every match (a very common short prefix in a large library) can take seconds;
       // after one second the count line says it is still searching, until the list or its failure replaces it.
       const _slow = setTimeout(() => {
-        if (seq !== _searchSeq) return;
-        const m = $("search-meta"), tt = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
+        const m = seq === _searchSeq ? $("search-meta") : null;   // a newer search owns the line
+        const tt = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
         if (m) m.innerHTML = `<span id="search-busy" class="muted" role="status">${esc(tt("Searching…"))}</span>`;
       }, 1000);
       try {
