@@ -39,6 +39,9 @@ The other 76 create tables, add nullable or defaulted columns, or add indexes. *
    past the data floor `a5b6c7d8e9f0`. Two self-heals are not additive: `ensure_source_composite_key` (the same rebuild
    as #77, `src/database/source_identity.py`) and `ensure_law_source_type` (`src/database/maintenance.py`), a boot-time
    `UPDATE sources SET source_type = 'law'` with no Alembic revision at all.
+   A third came later (row 1029, R1034; recorded by the 2026-12-18 re-audit, §2b): `_bring_data_to_floor`
+   (`src/database/migrate.py`) runs the data steps of #9, #12 and #15 at boot on a store stamped below the data floor whose
+   schema a boot has healed, keeping every source value it clears in a local record.
 3. **The five lane stores** (versioned, law, medical, OSM, wiki) have no Alembic and no version check:
    `create_schema` (`src/versioned/store.py`) runs `create_all` and then `add_missing_columns`, which adds only nullable
    or defaulted columns and raises `LaneSchemaError` on anything else. `lane_meta.schema_version` is written as `1` and
@@ -122,8 +125,9 @@ of the 0.8 close, beside row B's owed alpha-3 run.
 
 ## 2b. Re-audit at `1306e89ea` (2026-12-18, 0.8 row B, S08-02 S5)
 
-**Status: a REPORT (R1088). The two items marked PROPOSAL are the coordinator's to rule; no code comes with them, and
-nothing below changes F1 to F8.** Read against everything that landed after `d8d5d6a06`, with the data-loss lens (can an
+**Status: a REPORT (R1088); its two proposals were RULED by the coordinator on 2026-12-18 at 20:34 UTC (numbers from the
+planner): K8-1 approved as gate row 1081.19 with conditions (a) to (f) below, K8-2 approved as wording. No code comes with
+this section, and nothing below changes F1 to F8.** Read against everything that landed after `d8d5d6a06`, with the data-loss lens (can an
 update or a restore lose or hide a row the user had?) and the negative-space lens (what path does the freeze not see?).
 
 **Checked, exit codes captured.** `alembic upgrade head` (exit 0) and `alembic check` (exit 0, «No new upgrade
@@ -154,8 +158,18 @@ any other difference is still refused, as R909's exact check intends (no foreign
 alternative, «after the freeze no column is ever added to the eight tables», would make the blob store's
 `articles.blob_addr` impossible and is not recommended.
 
-**PROPOSAL K8-2 — record row 3 in §1.** A wording change only: §1 point 2 names two non-additive boot self-heals; the
-R1034 floor steps are a third. Nothing to build.
+**RULED (coordinator, 2026-12-18): approved as gate row 1081.19, under these conditions.** (a) Only a part whose schema
+exactly equals a schema an EARLIER build of this app made is brought up to date, matched against a list compiled into
+the build; «any nullable column or index is fine» is refused, because parts stay untrusted input (R908, R909). (b) That
+exact comparison happens before anything evaluates an expression stored in the part. (c) The change runs in one
+transaction under the corpus key, and the part must then pass the normal exact check; on any failure the part is left
+byte for byte as it was and refused with a plain message. (d) A part made by a NEWER build than the one running is
+refused, never altered. (e) Each upgrade is recorded (part, from, to) and shown in diagnostics. (f) No re-extraction,
+no stage or indexer bump. Coordinator-class gates (two security reads and two independent reads on the exact final
+head). The alternative, freezing the eight tables for good, is refused.
+
+**K8-2 — row 3 recorded in §1 (RULED: approved, wording only).** §1 point 2 now names the R1034 floor steps as the
+third non-additive boot path. Nothing to build.
 
 **Still the operator's (F8):** a real restore of a pre-audit backup into this schema, `not-measurable-here` in the
 sandbox.
