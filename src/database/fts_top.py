@@ -746,10 +746,17 @@ def page(session: Any, plan: Plan, k: int, *, gate: str, weights: tuple[float, f
     kth = -merged[k - 1][1]
     if check_bound and not kth > unseen * (1 + MARGIN):
         return no("bound", stale)
-    if alone and any(0.0 < abs(a[1] - b[1]) <= MARGIN * abs(b[1]) for a, b in zip(merged[:k], merged[1 : k + 1], strict=False)):
+    if alone:
         # Scores here carry the build's IDF, FTS5's the current one: two rows within rounding of each other could round
         # equal under one and not the other, and the article-number tie-break then orders them differently (Opus read).
-        return no("near_tie")
+        # Equal scores are a true tie only for rows with the same counts and length (bit-identical under any IDF).
+        pi0 = plan.phrases[0].index
+        for a, b in zip(merged[:k], merged[1 : k + 1], strict=False):
+            if abs(a[1] - b[1]) > MARGIN * abs(b[1]):
+                continue
+            same = a[1] == b[1] and counts[pi0].get(a[0]) == counts[pi0].get(b[0]) and lengths.get(a[0]) == lengths.get(b[0])
+            if not same:
+                return no("near_tie")
     after = gr.file_totals(reads)
     if after is None or after.key != totals.key:
         return no("moved")

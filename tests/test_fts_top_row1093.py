@@ -945,3 +945,20 @@ def test_a_prefix_alone_with_too_many_new_rows_falls_back_without_reading_the_pr
         out: list = []
         assert fts_top.page(s, plan, 5, gate=fts._user_gate(), outcome=out) is None and out[-1].reason == "stale"
     eng.dispose()
+
+
+def test_a_prefix_alone_refuses_rows_within_rounding_of_each_other(tmp_path, monkeypatch):
+    """Security read A (bcbacacaa): a one-prefix page's scores carry the build's IDF, so two different rows within rounding
+    of each other could order otherwise than FTS5's; such a page refuses (here the margin is widened so real rows fall in
+    it), while rows with the same counts and length tie under any IDF and are allowed."""
+    _rng, eng = _library(tmp_path, monkeypatch, 83, n=300)
+    with Session(eng) as s:
+        assert fts_top.build_term(s, "w1*")
+        plan = fts_top.plan_of(s, fts.build_match("w1*", grammar=True))
+        assert fts_top.page(s, plan, 10, gate=fts._user_gate()) is not None  # answered at the real margin
+        s.rollback()
+        monkeypatch.setattr(fts_top, "MARGIN", 0.5)
+        out: list = []
+        assert fts_top.page(s, plan, 10, gate=fts._user_gate(), check_bound=False, outcome=out) is None
+        assert out[-1].reason == "near_tie"
+    eng.dispose()
