@@ -53,7 +53,7 @@ const SRC = [
   "const _aiRuns = {}; const _aiProg = {};",
   "let _searchCut = null, _anCut = null; let _bulkP = new URLSearchParams(); const _bulkParams = () => _bulkP;",
   "const fmtNum = (n) => String(n);",
-  fnSource("_ooCutTf"), fnSource("_ooCutHtml"), fnSource("_bulkCutHint"),
+  fnSource("_ooCutTf"), fnSource("_ooCutText"), fnSource("_ooCutHtml"), fnSource("_bulkCutText"), fnSource("_bulkCutHint"),
   fnSource("_synthSelectListHtml"), fnSource("_synthSelectIntroHtml"), fnSource("_bulkPanelHtml"),
   fnSource("_bulkQueueHtml"), fnSource("_bulkJobLine"), fnSource("_aiRunOptionsHtml"), fnSource("_aiProgSet"),
   "module.exports = { _synthSelectListHtml, _synthSelectIntroHtml, _bulkPanelHtml, _bulkQueueHtml, _aiRunOptionsHtml, _aiProgSet,",

@@ -3914,7 +3914,7 @@
       return (window.OOI18N && OOI18N.tf) ? OOI18N.tf
         : ((s, v) => s.replace(/\{(\w+)\}/g, (m, k) => (v && v[k] != null ? String(v[k]) : m)));
     }
-    function _ooCutHtml(cut) {
+    function _ooCutText(cut) {
       if (!cut || typeof cut.cap !== "number") return "";
       const tf = _ooCutTf();
       const n = fmtNum(cut.cap, 0), taken = fmtNum(Number(cut.taken) || 0, 0);
@@ -3923,14 +3923,22 @@
         : cut.listed === false
           ? tf("This run took {taken} of the {matching} articles this search matches: those among its {n} most relevant matches. The others could not be listed for this run.", { n, taken, matching: fmtNum(cut.matching, 0) })
           : tf("This run took {taken} of the {matching} articles this search matches: those among its {n} most relevant matches. A run covers every match only when they number {n} or fewer.", { n, taken, matching: fmtNum(cut.matching, 0) });
-      return `<div class="note" style="flex-basis:100%">${esc(text)}</div>`;
+      return text;
     }
-    function _bulkCutHint(ctx) {
+    function _ooCutHtml(cut) {
+      const text = _ooCutText(cut);
+      return text ? `<div class="note" style="flex-basis:100%">${esc(text)}</div>` : "";
+    }
+    function _bulkCutText(ctx) {
       const c = ctx === "an" ? _anCut : ctx === "search" ? _searchCut : null;
       if (!c || typeof c.cap !== "number") return "";
       const p = _bulkParams(ctx);
       if (p.get("article_ids") || p.toString() !== c.key) return "";   // a selection, or not the search the cut was read for
-      return `<div class="note" style="margin-bottom:8px">${esc(_ooCutTf()("This search matches more than {n} articles before its filters are applied. A run over it covers every match when, after its filters, they number {n} or fewer; otherwise it takes only those among the {n} most relevant, and says so.", { n: fmtNum(c.cap, 0) }))}</div>`;
+      return _ooCutTf()("This search matches more than {n} articles before its filters are applied. A run over it covers every match when, after its filters, they number {n} or fewer; otherwise it takes only those among the {n} most relevant, and says so.", { n: fmtNum(c.cap, 0) });
+    }
+    function _bulkCutHint(ctx) {
+      const text = _bulkCutText(ctx);
+      return text ? `<div class="note" style="margin-bottom:8px">${esc(text)}</div>` : "";
     }
     function _bulkJobLine(job) {
       const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
@@ -4001,8 +4009,10 @@
       _aiRunFrame(mount, ctx);
       ooLiveHtml($("ai-run-head-" + ctx), () =>
         `<div style="font-weight:600;margin-bottom:4px">${esc(t("Run a custom extractor"))}</div>`
-        + `<div class="hint" style="margin-bottom:8px">${esc(t("Runs your prompt with the local model over each matched article. Results are stored as AI-derived metadata of that type, labelled unreliable — the trusted keyword index is never affected; nothing leaves your machine."))}</div>`
-        + _bulkCutHint(ctx));
+        + `<div class="hint" style="margin-bottom:8px">${esc(t("Runs your prompt with the local model over each matched article. Results are stored as AI-derived metadata of that type, labelled unreliable — the trusted keyword index is never affected; nothing leaves your machine."))}</div>`);
+      // Rows 1140/1141: the run's cut said before it starts, as text in its own leaf.
+      const cutEl = $("ai-run-cut-" + ctx);
+      if (cutEl) { cutEl.hidden = !_bulkCutText(ctx); ooLive(cutEl, () => _bulkCutText(ctx)); }
       ooLiveHtml($("ai-run-pick-" + ctx), () => _aiRunOptionsHtml(ctx, usable));
       ooLive($("ai-run-skiplbl-" + ctx), () => t("Skip articles already done"));
       ooLive($("ai-run-start-" + ctx), () => t("Start"));
@@ -4016,6 +4026,7 @@
       ooLive(mount, null);
       mount.innerHTML = `<div class="card">
         <div id="ai-run-head-${ctx}"></div>
+        <div id="ai-run-cut-${ctx}" class="note" style="margin-bottom:8px" hidden></div>
         <div class="row" style="gap:12px;align-items:center;flex-wrap:wrap">
           <select id="ai-run-pick-${ctx}"></select>
           <label style="display:flex;align-items:center;gap:5px"><input type="checkbox" id="ai-run-skip-${ctx}" checked> <span id="ai-run-skiplbl-${ctx}"></span></label>
