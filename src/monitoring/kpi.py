@@ -180,10 +180,17 @@ BAR_PROVENANCE_FIELDS = ("run", "corpus", "date", "machine", "release")
 _BARS: dict[str, dict] = {}
 
 
+def _bar_target_is_open(key: str) -> bool:
+    """A bar may only stand where the measure's target is still the open V1-6 ruling: on a measure the V1 board already
+    judges against a stated target (K1, K2, K11 …) a second number would sit beside a verdict judged against the first."""
+    spec = next((s for s in _SPECS if s["id"] == key.split(".", 1)[0]), None)
+    return spec is not None and "pending-ruling" in str(spec.get("target"))
+
+
 def bar_for(key: str) -> dict | None:
     """The bar set for a measure or a K13 block, or None (no bar set yet). A copy, so a caller cannot edit the table."""
     bar = _BARS.get(key)
-    if not bar_is_honest(bar):
+    if not bar_is_honest(bar) or not _bar_target_is_open(key):
         return None  # absent, or a guess the self-test names (bars_table_honest): never served as a bar
     return {"value": bar["value"], "unit": bar.get("unit", ""),
             "provenance": {k: str(bar["provenance"][k]) for k in BAR_PROVENANCE_FIELDS}}
@@ -1493,7 +1500,8 @@ def run_kpi_selftest() -> dict:
     bars = [m.get("bar") for m in metrics] + [b.get("bar") for m in metrics for b in (m.get("verticals") or [])]
     _check("bars_only_from_recorded_runs", all(b is None or bar_is_honest(b) for b in bars),
            f"{sum(1 for b in bars if b is not None)} bars set")
-    _check("bars_table_honest", all(bar_is_honest(b) for b in _BARS.values()), f"{len(_BARS)} in the table")
+    _check("bars_table_honest", all(bar_is_honest(b) and _bar_target_is_open(k) for k, b in _BARS.items()),
+           f"{len(_BARS)} in the table")
 
     failed = sum(1 for c in checks if not c["passed"])
     return {

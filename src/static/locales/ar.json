@@ -8238,6 +8238,7 @@
   "not fetched yet": "لم يُجلب بعد",
   "not installed": "غير مثبَّت",
   "not installed, not contacted": "غير مثبَّت، لا يتصل به التطبيق",
+  "not judged against this bar yet": "لم يُقيَّم بعد مقابل هذه العتبة",
   "not macOS (platform.system() = {system})": "ليس macOS (platform.system() = {system})",
   "not mapped": "غير مُمثَّل",
   "not measurable here": "غير قابل للقياس هنا",

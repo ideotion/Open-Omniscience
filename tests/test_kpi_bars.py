@@ -30,7 +30,7 @@ _STRINGS = [
     "Show the measures",
     "Reads the measures this install has recorded, in one quick read: nothing is scanned and nothing goes online. Hover a "
     "measure for its method.",
-    "KPI bar", "no bar set yet", "value", "The target the V1 board states for this measure.", "not measured yet", "recorded", "as of", "n = {n}",
+    "KPI bar", "no bar set yet", "value", "The target the V1 board states for this measure.", "target", "not judged against this bar yet", "not measured yet", "recorded", "as of", "n = {n}",
     "A bar is set only from values that real runs recorded, never from a guess.",
     "Set from the run {run} on {corpus}, {date}, on {machine} ({release}).",
 ]
@@ -77,6 +77,15 @@ def test_a_bar_without_a_recorded_run_fails_the_selftest(monkeypatch, bad) -> No
     assert any(c["name"] == "bars_table_honest" and not c["passed"] for c in result["checks"])
     k7 = next(m for m in K.kpi_snapshot()["metrics"] if m["id"] == "K7")
     assert k7["bar"] is None, "a bar without its recorded run is never served"
+
+
+def test_a_bar_on_a_measure_with_a_stated_target_is_refused(monkeypatch) -> None:
+    """K2 and K11 are judged against the target the V1 board states: a recorded bar there would sit beside a verdict
+    judged against another number, so it is never served and the self-test names it."""
+    monkeypatch.setattr(K, "_BARS", {"K2": {"value": 450, "unit": "ms", "provenance": dict(_PROV)}})
+    k2 = next(m for m in K.kpi_snapshot()["metrics"] if m["id"] == "K2")
+    assert k2["bar"] is None
+    assert not K.run_kpi_selftest()["passed"]
 
 
 def test_a_bar_with_its_provenance_is_served_beside_the_value(monkeypatch) -> None:

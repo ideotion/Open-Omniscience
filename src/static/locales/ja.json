@@ -8238,6 +8238,7 @@
   "not fetched yet": "未取得",
   "not installed": "未インストール",
   "not installed, not contacted": "未インストール、接続しない",
+  "not judged against this bar yet": "この基準値ではまだ判定されていません",
   "not macOS (platform.system() = {system})": "macOS ではありません（platform.system() = {system}）",
   "not mapped": "マッピングなし",
   "not measurable here": "ここでは測定不可",

@@ -8238,6 +8238,7 @@
   "not fetched yet": "noch nicht abgerufen",
   "not installed": "nicht installiert",
   "not installed, not contacted": "nicht installiert, nicht kontaktiert",
+  "not judged against this bar yet": "noch nicht an dieser Schwelle gemessen",
   "not macOS (platform.system() = {system})": "kein macOS (platform.system() = {system})",
   "not mapped": "nicht zugeordnet",
   "not measurable here": "hier nicht messbar",

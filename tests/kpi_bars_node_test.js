@@ -76,7 +76,8 @@ const barred = Object.assign({}, rec, {bar: {value: 0.6, unit: "share", provenan
   corpus: "the maintainer's corpus", date: "2026-12-01", machine: "reference VM", release: "0.7.0"}}});
 html = kpiBarsHtml({metrics: [barred]}, H);
 txt = text(html);
-assert.ok(txt.includes("KPI bar: 0.6 share · value: 0.62"), txt);
+assert.ok(txt.includes("KPI bar: 0.6 share · value: 0.62 · n = 1500 · as of: 2026-12-01 · not judged against this bar yet"), txt);
+assert.ok(!txt.includes("no target set yet"), "a set bar never sits beside \"no target set yet\"");
 assert.ok(html.includes("title=\"Set from the run dates-2026-12-01 on the maintainer&#39;s corpus, 2026-12-01, on reference VM (0.7.0).\""), html);
 // A bar without provenance is refused, drawn as no bar at all.
 const unproven = Object.assign({}, rec, {bar: {value: 0.6, unit: "share"}});
@@ -107,7 +108,8 @@ const ruled = {id: "K11", name: "i18n completeness", value: 100, n: 12, as_of: n
   target: "min 100% ×12", method: "minimum locale key-coverage"};
 html = kpiBarsHtml({metrics: [ruled]}, H);
 txt = text(html);
-assert.ok(txt.includes("KPI bar: min 100% ×12 · value: 100 · n = 12 · meets its target"), txt);
+assert.ok(txt.includes("target: min 100% ×12 · value: 100 · n = 12 · meets its target"), txt);
+assert.ok(!txt.includes("KPI bar"), "a stated target is never drawn as a bar a run set");
 assert.ok(!txt.includes("no bar set yet"), txt);
 assert.ok(html.includes('title="The target the V1 board states for this measure."'));
 // A K13 block with no method has an EMPTY title of its own, so its parent's method never shows on it.

@@ -242,9 +242,11 @@
         return `<span title="${esc(prov)}">` + label(esc(t("KPI bar")),
           `<b>${esc(h.fmt(bar.value))}${bar.unit ? " " + esc(bar.unit) : ""}</b>`) + `</span>`;
       }
+      // A target the V1 board states (K1, K2, K11 …) is what the verdict is judged against: drawn under the System tab's
+      // own word, "target", never as a bar a run set (K9's and K10's targets say their floors are still pending).
       if (typeof target === "string" && target && !target.includes("pending-ruling")) {
         return `<span title="${esc(t("The target the V1 board states for this measure."))}">`
-          + label(esc(t("KPI bar")), esc(t(target))) + `</span>`;
+          + label(esc(t("target")), esc(t(target))) + `</span>`;
       }
       return `<span title="${esc(t("A bar is set only from values that real runs recorded, never from a guess."))}">`
         + label(esc(t("KPI bar")), esc(t("no bar set yet"))) + `</span>`;
@@ -252,7 +254,11 @@
     function _kpiRecordedCell(m, h) {
       const t = h.t;
       const {tf, esc, label} = h;
-      const verdict = _KPI_VERDICT[m.verdict] ? t(_KPI_VERDICT[m.verdict]) : "";
+      // A bar a run set is served only on a measure whose target is still the open ruling (kpi.bar_for), whose verdict is
+      // "measured, no target set yet": beside a bar that reads as a contradiction, so it says what is true instead.
+      const barSet = m.bar && typeof m.bar.value === "number" && isFinite(m.bar.value) && m.bar.provenance;
+      const verdict = (barSet && m.verdict === "measured-no-bar") ? t("not judged against this bar yet")
+        : (_KPI_VERDICT[m.verdict] ? t(_KPI_VERDICT[m.verdict]) : String(m.verdict ?? ""));
       const value = m.value;
       const bits = (typeof value === "number" && isFinite(value))
         ? [label(esc(t("value")), `<b>${esc(h.fmt(value))}</b>`)]
