@@ -602,3 +602,29 @@ def test_lock_state_says_while_the_encryption_runs(monkeypatch):
         assert unlock.encrypt_at_start_running() is True
         st = unlock.lock_state()
         assert st["state"] == "encrypt-at-start" and st["encrypting"] is True
+
+
+# --- from the reads on f26c4aa4f ---------------------------------------------------------------------------------------------
+
+
+def test_the_opening_gate_answers_until_the_answered_open_is_done(monkeypatch):
+    """After either answer the lock gate is open before init_db runs; the opening gate (row 1076) answers every request until the
+    store is open and airplane mode engaged, as at a boot open."""
+    from src.api import main as app_main
+    from src.api import unlock
+
+    seen = []
+    monkeypatch.setattr(unlock, "_finish_unlock", lambda *a, **k: seen.append(app_main._boot_open_state))
+    monkeypatch.setattr(app_main, "_boot_open_state", None)
+    unlock._open_after_the_answer(encrypted=False)
+    assert seen == ["opening"] and app_main._boot_open_state == "open"
+
+
+def test_a_cleared_key_is_not_read_as_the_hand_over():
+    """The panic wipe's clear moves the key generation too; only a generation moved WITH a key held is the hand-over."""
+    import inspect
+
+    from src.api import unlock
+
+    src = inspect.getsource(unlock.encrypt_at_start_now)
+    assert "key_generation() != gen_before and get_passphrase() is not None" in src

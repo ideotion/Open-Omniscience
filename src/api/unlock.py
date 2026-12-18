@@ -590,10 +590,12 @@ def _close_until_restart(encrypted: bool, words: str) -> None:
     except Exception as exc:  # noqa: BLE001 - the gate below is what keeps the app closed
         log_failure(_LOG, "could not engage airplane mode after a failed open at start", exc, level=logging.WARNING)
     set_startup("error", "opening the database", error=words, queryable=False)
-    if encrypted:
-        return  # the key is dropped: the lock gate is closed, and an unlock opens the app the usual way (and says its own status)
     from src.api import main as app_main
 
+    if encrypted:
+        # the key is dropped: the lock gate is closed, and an unlock opens the app the usual way (and says its own status)
+        app_main._boot_open_state = None
+        return
     app_main._boot_open_state = "failed"
 
 
@@ -601,9 +603,13 @@ def _open_after_the_answer(*, encrypted: bool) -> None:
     """After the page's answer at a start asked to encrypt: the store opens and the start-up upkeep runs as after an unlock. A
     failure to open is handled as the unlock handles it: the key (if any) and the engine are dropped, so the app never reads as open
     when it is not, and the page is told what is true now in fixed words (the migration sentence, or that it could not open)."""
+    from src.api import main as app_main
     from src.database.connect import set_passphrase
     from src.database.country_form import MigrationUnfinished
 
+    # The opening gate (row 1076) answers every request until the store is open AND airplane mode is engaged (_finish_unlock
+    # engages it before it returns): the lock gate is already open here (the request is cleared, or the key is held).
+    app_main._boot_open_state = "opening"
     waits_for_migration = False
     try:
         try:
@@ -629,6 +635,7 @@ def _open_after_the_answer(*, encrypted: bool) -> None:
         ) if waits_for_migration else (AT_START_ENCRYPTED_NOT_OPENED if encrypted else AT_START_NOT_OPENED)
         _close_until_restart(encrypted, words)
         raise HTTPException(status_code=409 if waits_for_migration else 500, detail=words) from None
+    app_main._boot_open_state = "open"
 
 
 @router.post("/encrypt-at-start/skip", dependencies=[Depends(require_this_page)])

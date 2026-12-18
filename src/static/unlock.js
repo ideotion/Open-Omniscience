@@ -463,6 +463,14 @@
       return t(s);
     }
 
+    // Row 1021: an encryption at start that could not open its library said why (the start-up status); a reload is told the same
+    async function _sayStartError() {
+      try {
+        const st = await (await fetch("/api/system/startup-status")).json();
+        if (st && st.state === "error" && st.error) $("msg").textContent = t(String(st.error));
+      } catch (_e) { /* nothing to add */ }
+    }
+
     async function boot() {
       try {
         const s = await (await fetch("/api/system/lock-state")).json();
@@ -485,7 +493,10 @@
           $("unlock-claim-encrypted").classList.remove("hidden");
         }
         $(view).classList.remove("hidden");
-        if (view === "view-unlock") $("pw").focus();
+        if (view === "view-unlock") {
+          await _sayStartError();
+          $("pw").focus();
+        }
       } catch (e) { $("view-unlock").classList.remove("hidden"); }
     }
 
@@ -669,9 +680,9 @@
         // error inside it) reappears, instead of a blank page.
         $("view-preparing").classList.add("hidden");
         if (_prepPriorView) $(_prepPriorView).classList.remove("hidden");
-        // a library that could not be proven quiet stays so for this process: only "Start without encrypting" or a restart helps
+        // a library that could not be proven quiet stays so for this process (the server refuses again): disabled on this page
         if (btn.id === "btn-at-start" && /could not prove that nothing else in it had the file open/.test(String(e.message || ""))) btn.disabled = true;
-        if (atStart) await _afterAtStartFailure(box.textContent);
+        if (atStart) await _afterAtStartFailure(box.textContent, btn.id === "btn-at-start");
       }
     }
 
@@ -699,7 +710,7 @@
       $("view-preparing").classList.add("hidden");
       return s;
     }
-    async function _afterAtStartFailure(words) {
+    async function _afterAtStartFailure(words, sentEncrypt) {
       const s = await _waitOutTheRun(await _lockState());
       if (!s || s.state === "encrypt-at-start") { $("view-at-start").classList.remove("hidden"); return; }
       for (const id of ["as-pw1", "as-pw2"]) { if ($(id)) $(id).value = ""; }  // the answer is over: the typed passphrase leaves the page
@@ -713,7 +724,8 @@
         $("pw").focus();
         return;
       }
-      const opened = !st || st.state !== "error";
+      const opened = !!st && st.state !== "error";
+      const unknown = !st;  // the status could not be read: neither "opened" nor "failed" is said
       if (s.state === "unlocked-encrypted" && opened) {
         _startPrep(null);
         $("prep-phase").textContent = t("opening the database");
@@ -721,15 +733,16 @@
         await waitReadyThenEnter(false);
         return;
       }
-      if (opened) {
-        // started without encrypting (here or in another tab): the app opens; an answer of this page that met it is told so
-        if (words) { _startPrep(null); $("prep-phase").textContent = t("opening the database"); await sayBeforeEntering(t("The library was not encrypted: this start was answered elsewhere, without encrypting.")); }
+      if (opened || unknown) {
+        // started without encrypting: the app opens; an "Encrypt now" of this page that met a start answered elsewhere is told so
+        if (sentEncrypt && opened) { _startPrep(null); $("prep-phase").textContent = t("opening the database"); await sayBeforeEntering(t("The library was not encrypted: this start was answered elsewhere, without encrypting.")); }
         await waitReadyThenEnter(false);
         return;
       }
       // the request is gone and the library did not open: only the words that say so stay on the page (restart, or the migration)
       $("view-at-start").classList.remove("hidden");
       for (const el of Array.from($("view-at-start").children)) { if (el.id !== "as-msg") el.classList.add("hidden"); }
+      for (const id of ["btn-at-start", "btn-at-start-skip", "as-pw1", "as-pw2", "as-consent"]) { if ($(id)) $(id).disabled = true; }
       if ($("as-msg")) $("as-msg").textContent = said;
     }
 
