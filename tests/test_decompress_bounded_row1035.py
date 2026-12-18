@@ -43,7 +43,7 @@ def _bomb_payload(algo: Algo) -> bytes:
         return lz4f.compress(zeros)
     if algo is Algo.BLOSC:
         blosc = pytest.importorskip("blosc")
-        return blosc.compress(zeros[: 1024 * 1024 * 1024 // 512], typesize=1)  # blosc chunks are capped near 2 GB
+        return blosc.compress(zeros, typesize=1)  # one blosc chunk (its limit is near 2 GB)
     if algo is Algo.SNAPPY:
         snappy = pytest.importorskip("snappy")
         return snappy.compress(zeros)
@@ -107,3 +107,37 @@ def test_an_unknown_codec_entry_with_no_bounded_reader_is_refused(monkeypatch):
     monkeypatch.setitem(comp._ALGORITHMS, Algo.ZLIB, entry)
     with pytest.raises(CompressionError, match="bounded"):
         comp.decompress(blob)
+
+
+@pytest.mark.parametrize("algo", _CODECS, ids=lambda a: a.value)
+def test_a_tiny_value_claiming_the_cap_does_not_allocate_the_cap(algo):
+    """Read 2 on #2711: a codec that sizes its buffer from the request must be asked in chunks."""
+    comp = C.Compressor()
+    if not comp.is_available(algo):
+        pytest.skip(f"{algo.value} is not installed")
+    payload = comp.compress(b"x" * 100, algorithm=algo)[C.HEADER_SIZE:]
+    value = _value(comp, algo, payload, C.MAX_DECOMPRESSED_BYTES)
+    tracemalloc.start()
+    try:
+        with pytest.raises(CompressionError):
+            comp.decompress(value)
+        _cur, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert peak < 16 * 1024 * 1024, f"{algo.value}: peak {peak} bytes for a value of {len(value)} bytes"
+
+
+def test_a_gzip_value_of_several_members_still_reads_whole():
+    import hashlib as _h
+
+    comp = C.Compressor()
+    data = b"a" * 50 + b"b" * 50
+    payload = gzip.compress(data[:50]) + gzip.compress(data[50:])
+    value = comp._create_header(Algo.GZIP, 6, len(data), _h.sha256(data).digest()) + payload
+    assert comp.decompress(value) == data
+
+
+def test_a_value_past_the_cap_is_refused_when_written(monkeypatch):
+    monkeypatch.setattr(C, "MAX_DECOMPRESSED_BYTES", 1000)
+    with pytest.raises(CompressionError, match="limit"):
+        C.Compressor().compress(b"x" * 1001, algorithm=Algo.ZLIB)

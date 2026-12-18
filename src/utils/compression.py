@@ -202,15 +202,54 @@ HEADER_SIZE = 48
 MAX_DECOMPRESSED_BYTES = 256 * 1024 * 1024
 
 
+#: The most a bounded decompressor asks a codec for at once: a codec that sizes its output buffer from the request (zstd's
+#: stream reader, lz4's frame decompressor) would otherwise allocate the whole bound for a value of a few bytes (read 2 on #2711).
+_CHUNK = 1 << 20
+
+
 def _read_up_to(reader: Any, n: int) -> bytes:
-    """``n`` bytes from a stream reader, or fewer at its end."""
-    out = bytearray()
-    while len(out) < n:
-        chunk = reader.read(n - len(out))
+    """``n`` bytes from a stream reader, or fewer at its end, asked for in chunks of at most :data:`_CHUNK`."""
+    parts: list[bytes] = []
+    got = 0
+    while got < n:
+        chunk = reader.read(min(n - got, _CHUNK))
         if not chunk:
             break
-        out += chunk
-    return bytes(out)
+        parts.append(chunk)
+        got += len(chunk)
+    return b"".join(parts)
+
+
+def _lz4_up_to(data: bytes, n: int) -> bytes:
+    """At most ``n`` bytes of an lz4 frame, asked for in chunks of at most :data:`_CHUNK`."""
+    import lz4.frame
+
+    dec = lz4.frame.LZ4FrameDecompressor()
+    parts = [dec.decompress(data, max_length=min(n, _CHUNK))]
+    got = len(parts[0])
+    while got < n and not dec.eof:
+        chunk = dec.decompress(b"", max_length=min(n - got, _CHUNK))
+        if not chunk:
+            break
+        parts.append(chunk)
+        got += len(chunk)
+    return b"".join(parts)
+
+
+def _gzip_up_to(data: bytes, n: int) -> bytes:
+    """At most ``n`` bytes of a gzip stream, every member in turn (as ``gzip.decompress`` reads them)."""
+    parts: list[bytes] = []
+    got = 0
+    rest = data
+    while rest and got < n:
+        dec = zlib.decompressobj(31)
+        chunk = dec.decompress(rest, n - got)
+        parts.append(chunk)
+        got += len(chunk)
+        if not dec.eof:
+            break
+        rest = dec.unused_data
+    return b"".join(parts)
 
 
 def _too_big() -> bytes:
@@ -342,7 +381,7 @@ class Compressor:
                     data, compression_level=config.level
                 ),
                 "decompress": lambda data, config: lz4.frame.decompress(data),
-                "bounded": lambda data, config, n: lz4.frame.LZ4FrameDecompressor().decompress(data, max_length=n),
+                "bounded": lambda data, config, n: _lz4_up_to(data, n),
                 "available": True,
             }
         except ImportError:
@@ -385,7 +424,7 @@ class Compressor:
             self._ALGORITHMS[CompressionAlgorithm.GZIP] = {
                 "compress": lambda data, config: gzip.compress(data, compresslevel=config.level),
                 "decompress": lambda data, config: gzip.decompress(data),
-                "bounded": lambda data, config, n: zlib.decompressobj(31).decompress(data, n),
+                "bounded": lambda data, config, n: _gzip_up_to(data, n),
                 "available": True,
             }
         except ImportError:
@@ -454,6 +493,12 @@ class Compressor:
             data_bytes = data.encode("utf-8")
         else:
             data_bytes = data
+
+        # Row 1035: what is written must stay readable, and a reader refuses a value over the cap
+        if len(data_bytes) > MAX_DECOMPRESSED_BYTES:
+            raise CompressionError(
+                f"Refused: {len(data_bytes)} bytes is past the {MAX_DECOMPRESSED_BYTES} limit a stored value may have"
+            )
 
         # Get the compression function
         compress_func = self._ALGORITHMS[effective_algorithm]["compress"]
