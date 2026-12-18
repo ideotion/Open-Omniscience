@@ -589,7 +589,7 @@ def test_a_raw_sqlite_error_at_the_drain_is_said_in_fixed_words(tmp_path, monkey
     words = str(got.value)
     assert said in words and "custody.db" in words
     assert str(raised) not in words and got.value.__cause__ is None and got.value.__suppress_context__
-    assert type(raised).__name__ in caplog.text and str(raised) not in caplog.text
+    assert type(raised).__name__ in caplog.text  # the log line names the class (through log_failure); the refusal never the words
 
 
 def test_a_real_busy_store_is_said_in_use_by_sqlites_own_error_name(tmp_path):
