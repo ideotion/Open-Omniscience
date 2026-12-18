@@ -902,13 +902,24 @@ def _stream_counts(
     return out
 
 
+class TextMoved(Exception):
+    """A candidate's indexed values, derived again from its article, do not have the length the index holds for it (a fold
+    change without a re-index, another connection's folding): counts read from that text are not the index's."""
+
+
 def _read_candidates(
-    con: Any, phrases: Sequence[Phrase], rows: list[int], totals: FileTotals, n_hits: dict[str, int],
+    con: Any, phrases: Sequence[Phrase], rows: list[int], totals: FileTotals, n_hits: dict[str, int], *,
+    from_text: bool = False,
 ) -> tuple[dict[int, int], dict[str, dict[int, tuple[int, int]]]]:
     """The lengths of ``rows`` and every phrase's instance counts in them, by the cheaper of two exact reads (measured
     at 1M articles, 2 CPUs: a scored pass costs about 1 us per row holding the phrase, an in-memory index of the
     candidates' values about 0.15 ms per candidate): one scored pass per phrase keeping only these rows, or the
-    candidates' indexed values put in a small in-memory index whose instance table is read."""
+    candidates' indexed values put in a small in-memory index whose instance table is read. ``from_text``: always the
+    second (row 1104 B: a page that must make no read of a prefix in the index). The values are those the index's own delete
+    path relies on (``fts._indexed``: the kept segmenter output or the fold re-run from ``article_fts_norm``), and each row's
+    per-column token counts in the small index must equal the index's own record, else :class:`TextMoved`. That catches a
+    row the index holds other values for, unless they have the same token count in each column (an index out of step with
+    its triggers, which the caller refuses separately by requiring them)."""
     from src.database.fts import _indexed
 
     lengths: dict[int, int] = {}
@@ -919,7 +930,7 @@ def _read_candidates(
             "SELECT id, sz FROM article_fts_docsize WHERE id IN (SELECT value FROM json_each(:ids))", {"ids": part}
         ):
             lengths[int(rid)] = sum(_varints(bytes(sz or b"")))
-    if sum(n_hits[p.match] for p in phrases) <= _SCRATCH_COST * len(rows):
+    if not from_text and sum(n_hits[p.match] for p in phrases) <= _SCRATCH_COST * len(rows):
         for p in phrases:
             counts[p.match] = _stream_counts(con, totals, p, n_hits[p.match], lengths)
         return lengths, counts
@@ -932,6 +943,19 @@ def _read_candidates(
                 " WHERE a.id IN (SELECT value FROM json_each(:ids))", {"ids": part},
             ).fetchall()
             sc.con.executemany("INSERT INTO scratch_rows(rowid, title, content) VALUES (?, ?, ?)", [tuple(r) for r in got])
+        if from_text:
+            # Each column's token count, as the index's own record holds it (the same blob layout: both tables have the
+            # columns title, content and the default columnsize).
+            derived = {int(rid): bytes(sz or b"") for rid, sz in sc.con.execute("SELECT id, sz FROM scratch_rows_docsize")}
+            held: dict[int, bytes] = {}
+            for at in range(0, len(rows), _CHUNK):
+                for rid, sz in con.execute(
+                    "SELECT id, sz FROM article_fts_docsize WHERE id IN (SELECT value FROM json_each(:ids))",
+                    {"ids": _ids_json(rows[at : at + _CHUNK])},
+                ):
+                    held[int(rid)] = bytes(sz or b"")
+            if any(derived.get(rid) != held.get(rid) for rid in rows):
+                raise TextMoved("indexed text moved")
         for p in phrases:
             col, first, text, prefix = _phrase_parts(p.match)
             found = _instances(sc, col, first, sc.tokens(text), prefix)
