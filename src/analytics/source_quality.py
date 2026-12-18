@@ -454,6 +454,7 @@ def _pages(query: Any, size: int = _STREAM_ROWS, *, key: Any = None) -> Iterator
 def iter_article_stats(
     session: Session, *, audited_ids: set[int] | None = None,
     check: Callable[[], None] | None = None,
+    since: datetime | None = None,
 ) -> Iterator[ArticleStat]:
     """The unscoped :func:`collect_article_stats` as a STREAM: the same articles, in the same order, with the
     same values, one at a time (row 786).
@@ -470,11 +471,14 @@ def iter_article_stats(
 
     ``check`` is called once per read; it stops the pass by raising (the export passes the app's
     memory stop). Quarantined, not yet screened and being-deleted articles are left out, and
-    ``audited_ids`` filters, exactly as in the list form."""
+    ``audited_ids`` filters, exactly as in the list form. ``since`` is the list form's: articles
+    stored on or after it (row 1115)."""
     art_q = session.query(
         Article.id, Article.word_count, Article.language, Article.source_id, Article.url,
         Article.detected_language,
     ).filter(not_counted(Article.id))
+    if since is not None:
+        art_q = art_q.filter(Article.created_at >= since)
     for page in _pages(art_q, key=Article.id):
         if check is not None:
             check()
@@ -583,6 +587,30 @@ class _StatColumns:
                 if v is not None:
                     values[m].append(v)
         return {m: robust_stats(values[m]) for m in _METRICS}
+
+
+def collect_article_columns(
+    session: Session, *, should_pause: Callable[[], bool] | None = None,
+    since: datetime | None = None,
+) -> _StatColumns:
+    """The unscoped :func:`collect_article_stats` held as :class:`_StatColumns` (row 1115).
+
+    WHY. The qualification cohort (``source_audit.frozen_cohort``) read the whole corpus as a list of
+    ``ArticleStat``, about 640 bytes an article with its metrics dict, URL and row: some 1.2 GB at the
+    1.88 M articles of the 2026-12-16 field diagnostics, on a machine of 1 to 4.8 GB that was killed
+    out of memory. Here the articles are streamed (:func:`iter_article_stats`) and kept as 52 bytes
+    an article, and the keyword counts are read a page at a time rather than as one dict for the
+    whole corpus. Read back, every stat is the one the list held, in the same order, except
+    ``url`` (``None``), which no cohort statistic reads.
+
+    ``should_pause`` keeps the list form's contract: consulted every ``_PAUSE_CHECK_EVERY``
+    articles, and :class:`ScanPaused` is raised here, never a partial result returned."""
+    out = _StatColumns()
+    for seen, st in enumerate(iter_article_stats(session, since=since), start=1):
+        if should_pause is not None and seen % _PAUSE_CHECK_EVERY == 0 and should_pause():
+            raise ScanPaused(f"paused after {seen} rows")
+        out.append(st)
+    return out
 
 
 def robust_stats(values: Sequence[float | None]) -> dict:
