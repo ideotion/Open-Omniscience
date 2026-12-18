@@ -143,8 +143,10 @@ def parts_refusal(main: Path) -> str | None:
         encrypted = False
     if not encrypted:
         # Refused either way; the words say whether an encryption is running in this process (the library's own export
-        # leaves its header plaintext until the swap). Asked only here: on an encrypted main file a running export is
-        # another store's, which changes nothing about how the main file is opened.
+        # leaves its header plaintext until the swap; another store's export may be the one counted, so the words can say
+        # "being encrypted" for a plaintext library that is not: the refusal is the same). Asked only here: on an encrypted
+        # main file a running export is another store's, or the library's own in the instant after its swap, when every
+        # connection made before it is refused by ``library_generation``'s window; neither changes how the load opens it.
         try:
             from src.database import encrypt_tool
 
@@ -427,14 +429,17 @@ def load_library_parts(
 
     shared: Any = None
     reader: _Reader | None = None
-    main = main_path if main_path is not None else live_db_path()
-    refused = parts_refusal(main)  # row 1109 (R1070): asked again here, before any connection to the main file opens
-    if refused is not None:
+    try:
+        main = main_path if main_path is not None else live_db_path()
+        why_not = parts_refusal(main)  # row 1109 (R1070): asked again here, before any connection to the main file opens
+    except Exception:  # noqa: BLE001 - no main file to read: refused, nothing opened
+        why_not = NOT_ENCRYPTED
+    if why_not is not None:
         # Nothing is opened or written: the owed record phase 1 wrote keeps its planned count (the safe side; writing the reason
         # into it would need the connection just refused, so the reason is in this run's report only), and these articles are
         # in neither file until the backup is imported again, which the report says.
         out["not_imported"] = len(ids)
-        out["not_imported_reason"] = LOAD_REFUSED[refused]
+        out["not_imported_reason"] = LOAD_REFUSED[why_not]
         out["refused"] = True
         return out
     try:
@@ -756,7 +761,8 @@ def _reader(main: Path, staged_corpus: Path, plan: dict, batch_id: int, key: str
     from src.database.connect import attach, connect
 
     # Opened as an encrypting connection whenever the staged copy is keyed (R829 A2 keys it even on a plaintext install),
-    # as the merge opens its own: a stdlib connection cannot ATTACH it.
+    # as the merge opens its own: a stdlib connection cannot ATTACH it. The main file is encrypted here (row 1109:
+    # :func:`parts_refusal` refused a plaintext one before this), so ``sqlcipher_host`` never opens a plaintext main file.
     con = connect(main, key=key, read_only=True, check_same_thread=False, sqlcipher_host=m._staged_keyed(staged_corpus))
     try:
         con.isolation_level = None
