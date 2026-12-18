@@ -317,3 +317,28 @@ def test_a_dossier_export_carrying_conflict_events_carries_ucdps_licence_line(db
     block = dossier_selection(db, LAND, "en").block
     assert "conflict" in block["rails_carried"]
     assert [a for a in block["attribution"] if a["key"] == "ucdp" and a["because"] == "table:conflict_events"]
+
+
+def test_the_conflict_rail_never_draws_a_missing_death_figure_as_0(db, country, lanes):
+    """Reads of row 1150: the three sums cover the same events (those with all three figures); none at all is None."""
+    _release(db, "ged", "26.1")
+    _event(db, "ged", "26.1", 1, "FR", low=None, best=None, high=None)
+    _event(db, "ged", "26.1", 2, "FR", low=None, best=None, high=None)
+    _release(db, "candidate", "26.0.10")
+    _event(db, "candidate", "26.0.10", 3, "FR", low=1, best=2, high=3)
+    _event(db, "candidate", "26.0.10", 4, "FR", low=10, best=20, high=None)  # a partial row joins none of the sums
+    db.commit()
+    ged, cand = _rail(DO.qid_dossier(db, LAND, "en"), "conflict")["datasets"]
+    assert ged["deaths"] == {"low": None, "best": None, "high": None, "events_without": 2}
+    assert cand["deaths"] == {"low": 1, "best": 2, "high": 3, "events_without": 1}
+
+
+def test_the_conflict_rail_reads_through_its_covering_index(db):
+    """Reads of row 1150: the per-country read is covering, so a large country costs no row lookup per event."""
+    from sqlalchemy import text
+
+    plan = " ".join(str(r[-1]) for r in db.execute(text(
+        "EXPLAIN QUERY PLAN SELECT count(*), total(deaths_low), total(deaths_best), total(deaths_high), min(date_start), "
+        "count(CASE WHEN violence_type = 1 THEN 1 END) FROM conflict_events "
+        "WHERE dataset = 'ged' AND version = '26.1' AND iso2 = 'FR'")))
+    assert "COVERING INDEX ix_conflict_event_country_tally" in plan, plan

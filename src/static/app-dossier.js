@@ -173,7 +173,7 @@
           const dd = b.deaths || {};
           html += `<div>${esc(tf("{n} events", {n: b.events}))} · <span dir="ltr">${esc((b.first || "?") + " – " + (b.last || "?"))}</span></div>`
             + `<div>${esc(tf("Summed over these events: {range}", {range: range(dd.low, dd.best, dd.high)}))}`
-            + (dd.events_without ? ` <span class="muted small">${esc(tf("{n} events carry no death figure", {n: dd.events_without}))}</span>` : "") + `</div>`
+            + (dd.events_without ? ` <span class="muted small">${esc(tf("{n} events left out of these sums: a death figure is missing", {n: dd.events_without}))}</span>` : "") + `</div>`
             + (kinds ? `<div class="muted small">${esc(tf("By type of violence: {list}", {list: kinds}))}</div>` : "")
             + `<ul class="dossier-list">` + (b.recent || []).map((e) =>
               `<li><span dir="ltr">${esc(e.date_start || "?")}</span> <span dir="auto">${esc(e.conflict_name || t("(unnamed)"))}</span>`

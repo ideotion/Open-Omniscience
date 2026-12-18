@@ -498,13 +498,19 @@ def _conflict_rail(session, country: dict) -> dict:
             datasets.append({"dataset": ds, "held": False, "status": CS.DATASETS[ds]})
             continue
         where = (E.dataset == ds, E.version == row.version, E.iso2 == code)
-        n, low, best, high, no_deaths, first, last = session.execute(
-            select(func.count(), func.sum(E.deaths_low), func.sum(E.deaths_best), func.sum(E.deaths_high),
-                   func.sum(case((E.deaths_best.is_(None), 1), else_=0)),
-                   func.min(E.date_start), func.max(E.date_start)).where(*where)
+        # The three sums run over the same events: those that carry all three figures. An event missing any of them is
+        # counted apart and never read as 0 (a gap is a gap). total() rather than sum(): SQLite's sum() raises on an
+        # integer overflow, which a forged backup at the bounds could reach; total() never does.
+        full = and_(E.deaths_low.is_not(None), E.deaths_best.is_not(None), E.deaths_high.is_not(None))
+        kinds = (1, 2, 3)
+        (n, n_full, low, best, high, first, last, *per_kind) = session.execute(
+            select(func.count(), func.count(case((full, 1))),
+                   func.total(case((full, E.deaths_low))), func.total(case((full, E.deaths_best))),
+                   func.total(case((full, E.deaths_high))),
+                   func.min(E.date_start), func.max(E.date_start),
+                   *[func.count(case((E.violence_type == k, 1))) for k in kinds]).where(*where)
         ).one()
-        by_type = {int(t): int(k) for t, k in session.execute(
-            select(E.violence_type, func.count()).where(*where, E.violence_type.is_not(None)).group_by(E.violence_type))}
+        by_type = {k: int(c) for k, c in zip(kinds, per_kind, strict=True) if c}
         recent = session.execute(
             select(E.event_id, E.date_start, E.date_end, E.violence_type, E.conflict_name, E.where_description, E.adm_1,
                    E.deaths_low, E.deaths_best, E.deaths_high)
@@ -516,8 +522,8 @@ def _conflict_rail(session, country: dict) -> dict:
             "dataset": ds, "held": True, "status": CS.DATASETS[ds], "version": row.version,
             "loaded_at": row.loaded_at.isoformat() if row.loaded_at else None, "attribution": row.attribution,
             "events": n, "first": first, "last": last, "by_violence_type": by_type,
-            "deaths": {"low": int(low or 0), "best": int(best or 0), "high": int(high or 0),
-                       "events_without": int(no_deaths or 0)},
+            "deaths": {"low": int(low) if n_full else None, "best": int(best) if n_full else None,
+                       "high": int(high) if n_full else None, "events_without": n - int(n_full or 0)},
             "recent": [{"event_id": int(r.event_id), "date_start": r.date_start, "date_end": r.date_end,
                         "violence_type": r.violence_type, "conflict_name": r.conflict_name,
                         "where": r.where_description or r.adm_1, "deaths_low": r.deaths_low,

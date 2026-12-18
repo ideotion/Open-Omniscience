@@ -993,7 +993,9 @@ def _conflict_block() -> dict:
                 "event count and when it was loaded, beside the last attempt and its outcome. ",
                 n=len(loaded), listed=len(_CONFLICT_DATASETS)),
             _fr("Each age is the load's own; no freshness bar is set (S08-02 S2), so no release is called fresh or stale. "
-                "Counts, versions and outcome tokens only; nothing from the file or the library is written to the record."),
+                "Counts, versions and outcome tokens only; nothing from the file or the library is written to the record. "
+                "A release carried in by a restore is not a load and is not recorded here, and neither is an attempt "
+                "refused before its dataset was known."),
         ]),
     }
 

@@ -9,7 +9,7 @@ pending column is declared additive, is the audit's judgement and is not written
 
 ## 1. Main database: the migration chain
 
-Head: `e1149c0f1a7d` (95 migrations, base first).
+Head: `f1150a7c2b9e` (96 migrations, base first).
 
 | # | revision | after | file |
 |---|---|---|---|
@@ -108,6 +108,7 @@ Head: `e1149c0f1a7d` (95 migrations, base first).
 | 93 | `c3f7a1e9d5b2` | `d7e3b1a9c4f2` | `c3f7a1e9d5b2_feed_proposals.py` |
 | 94 | `d1085a5c3e7b` | `c3f7a1e9d5b2` | `d1085a5c3e7b_article_sample_checks.py` |
 | 95 | `e1149c0f1a7d` | `d1085a5c3e7b` | `e1149c0f1a7d_conflict_events.py` |
+| 96 | `f1150a7c2b9e` | `e1149c0f1a7d` | `f1150a7c2b9e_conflict_event_country_covering_index.py` |
 
 ## 2. Main database: tables (70, from `src/database/models.py`)
 

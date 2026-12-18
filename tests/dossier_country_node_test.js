@@ -125,7 +125,7 @@ const hc = R._dossierRailBody(conflict, d, t, tf);
 const vk = visible(hc);
 assert.ok(vk.includes("GED (final) version 26.1, loaded 2026-12-18"), vk);
 assert.ok(vk.includes("Summed over these events: deaths 100 to 300, best 140"), vk);
-assert.ok(vk.includes("2 events carry no death figure"), vk);
+assert.ok(vk.includes("2 events left out of these sums: a death figure is missing"), vk);
 assert.ok(vk.includes("By type of violence: state-based 20 · one-sided 10"), vk);
 assert.ok(vk.includes("deaths 1 to 5, best 2") && vk.includes("no death figure"), vk);
 assert.ok(vk.includes("2 of 30 shown, newest first"), vk);
