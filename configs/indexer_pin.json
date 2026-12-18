@@ -1,6 +1,6 @@
 {
   "version": 3,
-  "digest": "8d4a421911b2fb989d718cffb8182f0fc1e06aa761efb9603ba37472f7d58a9d",
+  "digest": "ae9d0ca5689f82d07150c16f5897fa92c0631d7bf3a35dddba90352e3a535efe",
   "log": [
     {
       "version": 1,
@@ -229,6 +229,12 @@
       "digest": "8d4a421911b2fb989d718cffb8182f0fc1e06aa761efb9603ba37472f7d58a9d",
       "kind": "same",
       "note": "row 1067 (#2695): reindex_parallel gains stop_forkserver(), a shutdown helper that stops the forkserver; no function an indexing pass calls changed, so no row index_article writes changed"
+    },
+    {
+      "version": 3,
+      "digest": "ae9d0ca5689f82d07150c16f5897fa92c0631d7bf3a35dddba90352e3a535efe",
+      "kind": "same",
+      "note": "Row 1117: catch_up_source_counters reads the created_at half of its range through idx_article_created_at (Source.article_count bookkeeping); no function index_article calls changed, so the rows an article gets are identical"
     }
   ]
 }

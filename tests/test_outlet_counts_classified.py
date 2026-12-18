@@ -57,6 +57,7 @@ FEED_LEVEL = {
 NOT_A_SOURCE_COUNT = {
     ("src/analytics/queries.py", "ring_country_article_ids"): "distinct ARTICLE ids; source_id appears only in the join",
     ("src/analytics/store.py", "catch_up_source_counters"): "the ids whose counters a pass end recounts",
+    ("src/analytics/store.py", "_sources_created_since"): "the ids whose counters a pass end recounts (its created_at half, row 1117)",
     ("src/backup/merge.py", "_touched_source_ids"): "the ids whose counters a restore recounts",
     ("src/bulletin/evidence.py", "period_source_rows"): "distinct (source type, domain) rows listed for licence review, one per domain already",
     ("src/reporting/dossier_evidence.py", "_signals"): "distinct (domain, source type) pairs of the bundled articles, turned into licence signals; nothing is counted",

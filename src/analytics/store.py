@@ -3300,6 +3300,41 @@ SOURCE_COUNTER_CREATED_MARGIN = 15 * 60
 _SOURCE_ID_CHUNK = 900
 
 
+#: Row 1117: the created_at half of the catch-up, read through ``idx_article_created_at``.
+_SOURCES_CREATED_SINCE = (
+    "SELECT DISTINCT source_id FROM articles INDEXED BY idx_article_created_at "
+    "WHERE created_at > :since AND id <= :top AND source_id IS NOT NULL"
+)
+
+
+def _sources_created_since(session: Session, since: datetime, top: int) -> set[int]:
+    """The sources of the articles created after ``since`` with an id at or below ``top``.
+
+    Row 1117 (crash bundle 2026-12-16: the pass-end "source-counters" phase ran 37 to 52 minutes). Asked through the ORM,
+    the planner served this with ``SCAN articles USING INDEX idx_article_source_id`` (it saves the DISTINCT a sort) and
+    read every article ROW to test ``created_at``, which sits after ``content`` in the record: the whole table, overflow
+    pages included, through the codec, at every pass end. Measured on a 975 MB plaintext store (150,000 articles of
+    6,000 characters, 300 sources, 200 articles in the window, 8 MB page cache, no mmap; ``/proc/self/io`` rchar):
+    1,242.7 MB and 547 ms, against 0.4 MB and under 1 ms forced onto ``idx_article_created_at``. Same sources.
+
+    Forced, the scan is the window's range of the date index, and each article in it costs one read of the start of its
+    record (``source_id`` comes before ``content``), so the cost follows the articles added since the last count, not
+    the library. A store without the index (a boot heal not yet run) would fail the prepare, so the schema is asked
+    first and such a store runs the old statement, slower, with the same answer (as ``source_article_counts`` does)."""
+    from src.analytics.source_article_counts import _have
+
+    if _have(session, "idx_article_created_at"):
+        param = bindparam("since", since, type_=Article.__table__.c.created_at.type)
+        found = session.execute(text(_SOURCES_CREATED_SINCE).bindparams(param), {"top": int(top)}).scalars()
+        return {int(sid) for sid in found if sid is not None}
+    old = (
+        session.query(Article.source_id)
+        .filter(Article.created_at > since, Article.id <= top, Article.source_id.isnot(None))
+        .distinct()
+    )
+    return {int(sid) for (sid,) in old if sid is not None}
+
+
 def catch_up_source_counters(session: Session) -> dict:
     """Recount ``Source.article_count`` for the sources that gained articles since the last count.
 
@@ -3347,14 +3382,9 @@ def catch_up_source_counters(session: Session) -> dict:
         # AUTOINCREMENT, so after the newest rows are deleted the next inserts take ids at or below
         # the mark, and an id range alone would never see them).
         by_id = session.query(Article.source_id).filter(Article.id > mark, Article.id <= top)
-        by_time = session.query(Article.source_id).filter(Article.created_at > since, Article.id <= top)
-        touched = sorted(
-            {
-                int(sid)
-                for q in (by_id, by_time)
-                for (sid,) in q.filter(Article.source_id.isnot(None)).distinct()
-            }
-        )
+        touched_set = {int(sid) for (sid,) in by_id.filter(Article.source_id.isnot(None)).distinct()}
+        touched_set.update(_sources_created_since(session, since, top))
+        touched = sorted(touched_set)
         if not touched and top == mark:
             return {"sources": 0, "after_id": mark, "start": start}
         out = reconcile_source_counters(session, source_ids=touched) if touched else {"sources": 0}
