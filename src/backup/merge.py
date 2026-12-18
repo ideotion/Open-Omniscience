@@ -75,6 +75,7 @@ from src.monitoring.secret_scrub import (
 )
 from src.paths import data_dir
 from src.safety import data_scope as _data_scope
+from src.utils.drive_flush import drive_flush
 from src.utils.interrupts import kept
 
 _LOG = logging.getLogger("backup.merge")
@@ -11492,6 +11493,7 @@ def _replace_file_bytes(target: Path, data: bytes) -> None:
             fh.write(data)
             fh.flush()
             os.fsync(fh.fileno())
+            drive_flush(fh.fileno())  # row 1074: on macOS, the drive's own cache too
         os.replace(tmp, target)
     except BaseException:
         tmp.unlink(missing_ok=True)

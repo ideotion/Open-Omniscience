@@ -45,6 +45,7 @@ from pathlib import Path
 from typing import Any
 
 from src.monitoring import sentence
+from src.utils.drive_flush import drive_flush
 
 #: How a staged copy came to be keyed: ``member`` = the backup's own encrypted member, opened with the passphrase that
 #: opens it (A1); ``ephemeral`` = a plaintext member re-keyed under a random key held only in this process (A2).
@@ -558,6 +559,7 @@ def seal_plaintext(path: os.PathLike[str] | str) -> None:
     # read-only handle (EBADF), which failed every backup import there.
     with open(sealed, "r+b") as fh:
         os.fsync(fh.fileno())
+        drive_flush(fh.fileno())  # row 1074: on macOS, the drive's own cache too
     os.replace(sealed, p)
     register(p, StagedKey(secret=secret, page_size=page_size, origin="ephemeral"))  # before anything else can fail
     for suffix in ("-wal", "-shm", "-journal"):

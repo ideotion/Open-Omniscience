@@ -32,6 +32,7 @@ from __future__ import annotations
 import logging
 import math
 import os
+import sys
 import threading
 import weakref
 from collections.abc import Iterator
@@ -230,6 +231,10 @@ def _sqlite_pragmas(dbapi_connection, _connection_record) -> None:
         cursor.execute("PRAGMA foreign_keys=ON")
         cursor.execute("PRAGMA busy_timeout=30000")  # ms; wait instead of erroring
         cursor.execute("PRAGMA synchronous=NORMAL")  # safe with WAL, much faster
+        if sys.platform == "darwin":
+            # Row 1074: a checkpoint is where a WAL commit reaches the database file; on macOS make that flush reach the
+            # drive's own cache too (F_FULLFSYNC). Each commit stays synchronous=NORMAL, as on every platform.
+            cursor.execute("PRAGMA checkpoint_fullfsync=ON")
         # Trade RAM for CPU (maintainer field report 2026-06-12: 600 MB RAM idle
         # while 2 cores saturate). SQLite's default page cache is ~2 MB per
         # connection, so a 243 MB corpus is re-walked from cold pages on every

@@ -51,6 +51,7 @@ if os.name != "nt":
 
 from src.database import open_stats, store_pins
 from src.monitoring import sentence
+from src.utils.drive_flush import drive_flush
 
 _LOG = logging.getLogger("database.connect")
 
@@ -2950,6 +2951,7 @@ def _fsync_file(path: Path) -> None:
     fd = os.open(path, os.O_RDWR | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0))
     try:
         os.fsync(fd)
+        drive_flush(fd)  # row 1074: on macOS, the drive's own cache too
     finally:
         os.close(fd)
 
@@ -2962,6 +2964,7 @@ def _fsync_dir(path: Path) -> None:
         fd = os.open(path, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_CLOEXEC", 0))
         try:
             os.fsync(fd)
+            drive_flush(fd)  # row 1074: on macOS, the drive's own cache too
         finally:
             os.close(fd)
 

@@ -34,6 +34,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import IO, Any
 
+from src.utils.drive_flush import drive_flush
 from src.utils.interrupts import wait as _wait
 
 #: How long a waiter sleeps between two non-blocking attempts at the operating-system lock, in seconds. It is a poll interval, not a limit: a wait has no end
@@ -201,6 +202,7 @@ def flush_folder(folder: Path) -> bool:
             return False
         try:
             os.fsync(fd)
+            drive_flush(fd)  # row 1074: on macOS, the drive's own cache too
         except OSError as fault:
             if not _fsync_unsupported(fault):
                 raise
@@ -397,6 +399,7 @@ def atomic_replace(
             if fsync:
                 try:
                     os.fsync(f.fileno())
+                    drive_flush(f.fileno())  # row 1074: on macOS, the drive's own cache too
                 except OSError as fault:
                     # A filesystem that has no fsync (EINVAL, ENOTSUP) cannot promise it; any other failure (EIO, a full disk reported only here) means the data is
                     # NOT on disk, and renaming it over the good file would replace it with something that may read back empty.
