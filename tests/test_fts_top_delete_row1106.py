@@ -52,6 +52,10 @@ def _counts_agree(s: Session) -> bool:
     return int(bad or 0) == 0
 
 
+def _rows(s: Session) -> set[tuple[str, int]]:
+    return {(str(t), int(a)) for t, a in s.execute(text(f"SELECT term, article_id FROM {fts_top.TOP}"))}  # noqa: S608
+
+
 def _logged(s: Session) -> set[int]:
     return {int(r[0]) for r in s.execute(text(f"SELECT DISTINCT article_id FROM {fts_top.CHANGES}"))}  # noqa: S608
 
@@ -66,6 +70,9 @@ def test_a_single_article_delete_takes_its_list_rows_and_pages_stay_exact(tmp_pa
     with Session(eng) as s:
         _built(s)
         victims = sorted(_listed(s))[:5]
+        s.execute(text("UPDATE articles SET content = content || ' x' WHERE id = :i"), {"i": victims[0]})
+        s.commit()
+        assert victims[0] in _logged(s)  # the trigger must take its change-log entries too
         for v in victims:
             s.execute(text("DELETE FROM articles WHERE id = :i"), {"i": v})
         s.commit()
@@ -108,9 +115,11 @@ def test_an_orm_cascade_delete_takes_the_list_rows(tmp_path, monkeypatch):
     eng.dispose()
 
 
-def test_lists_made_before_the_trigger_lose_their_leftovers_at_the_next_open(tmp_path, monkeypatch):
+@pytest.mark.parametrize("rewritten", [False, True])
+def test_lists_made_before_the_trigger_lose_their_leftovers_at_the_next_open(tmp_path, monkeypatch, rewritten):
     """R1064 (c): a library whose lists predate the trigger kept rows of deleted articles; the open (ensure_fts, every unlock)
-    purges them and adds the trigger and its index in one transaction, and then has nothing more to do."""
+    purges them and adds the trigger and its indexes in one transaction, and then has nothing more to do. Victims never
+    rewritten are found by the orphan purge alone; rewritten ones are in the change log too. No other row goes."""
     _rng, eng = _library(tmp_path, monkeypatch, 109, n=300)
     with Session(eng) as s:
         _built(s)
@@ -119,10 +128,14 @@ def test_lists_made_before_the_trigger_lose_their_leftovers_at_the_next_open(tmp
         s.execute(text(f"DROP INDEX {fts_top.CHANGES_INDEX}"))
         s.commit()
         victims = set(sorted(_listed(s))[:4])
-        for v in victims:  # rewritten first: their numbers are in the change log too
-            s.execute(text("UPDATE articles SET content = content || ' x' WHERE id = :i"), {"i": v})
-        s.commit()
-        assert victims <= _logged(s)
+        if rewritten:  # their numbers are in the change log too
+            for v in victims:
+                s.execute(text("UPDATE articles SET content = content || ' x' WHERE id = :i"), {"i": v})
+            s.commit()
+            assert victims <= _logged(s)
+        else:
+            assert not victims & _logged(s)  # only the orphan purge can find these
+        kept = _rows(s) - {r for r in _rows(s) if r[1] in victims}
         for v in victims:
             s.execute(text("DELETE FROM articles WHERE id = :i"), {"i": v})
         s.commit()
@@ -132,6 +145,7 @@ def test_lists_made_before_the_trigger_lose_their_leftovers_at_the_next_open(tmp
     fts.ensure_fts(eng)
     with Session(eng) as s:
         assert _no_trace(s, victims) and _counts_agree(s)
+        assert _rows(s) == kept  # every other article's rows stay
         names = {str(r[0]) for r in s.execute(text("SELECT name FROM sqlite_master WHERE type IN ('trigger', 'index')"))}
         assert {"article_fts_top_ad", fts_top.ARTICLE_INDEX, fts_top.CHANGES_INDEX} <= names
         assert fts_top.heal_delete_trigger(s.connection()) == -1  # once only
@@ -176,11 +190,16 @@ def test_a_number_given_again_before_the_trigger_keeps_no_old_rows(tmp_path, mon
     fts.ensure_fts(eng)
     with Session(eng) as s:
         assert top not in _listed(s) and _counts_agree(s)
-        for w in ("harbour", "port"):
+        answered = 0
+        for w in _WORDS_TO_LIST:
             plan = fts_top.plan_of(s, fts.build_match(w, grammar=True))
             got = fts_top.page(s, plan, 10, gate=fts._user_gate())
             s.rollback()
-            assert got is None or (_same_page(got, _full(s, plan.match, 10)) and top not in got), w
+            if got is not None:
+                answered += 1
+                assert _same_page(got, _full(s, plan.match, 10)) and top not in got, w
+        assert answered  # the healed lists still answer, exactly
+
     eng.dispose()
 
 
@@ -253,9 +272,9 @@ def test_a_delete_during_a_build_is_never_listed(tmp_path, monkeypatch):
     eng.dispose()
 
 
-def test_the_newsletter_free_copy_keeps_each_list_count_true(tmp_path, monkeypatch):
-    """The backup copy without newsletters deletes their rows table by table, the lists' rows before the articles, so the
-    trigger counts nothing down: the copy sets each count again from the rows it holds."""
+def test_the_newsletter_free_copy_carries_no_lists(tmp_path, monkeypatch):
+    """The backup copy without newsletters deletes their rows table by table, so the trigger counts nothing down, and the
+    lists' totals and bounds were taken over the newsletters: the copy carries no lists (rebuilt when idle after a restore)."""
     import sqlite3
 
     from src.backup.artifact import _drop_newsletter_rows
@@ -277,5 +296,72 @@ def test_the_newsletter_free_copy_keeps_each_list_count_true(tmp_path, monkeypat
         con.close()
     eng = app_sqlite_engine(Path(str(tmp_path / "lib141" / "open_omniscience.db")))
     with Session(eng) as s:
-        assert _no_trace(s, set(victims)) and _counts_agree(s)
+        left = s.execute(text("SELECT name FROM sqlite_master WHERE name LIKE 'article_fts_top%'")).fetchall()
+        assert not left, left
+        assert int(s.execute(text("SELECT count(*) FROM articles")).scalar()) == 200 - len(victims)
+    eng.dispose()
+
+
+def test_a_heal_that_fails_drops_the_lists_and_the_library_opens(tmp_path, monkeypatch):
+    """A full disk or a lock during the one-time heal must not keep the library shut, nor leave leftovers without a trigger:
+    the lists (derived) are dropped instead and built again when idle."""
+    _rng, eng = _library(tmp_path, monkeypatch, 151, n=120)
+    with Session(eng) as s:
+        _built(s)
+        s.execute(text("DROP TRIGGER article_fts_top_ad"))
+        s.commit()
+        victim = sorted(_listed(s))[0]
+        s.execute(text("DELETE FROM articles WHERE id = :i"), {"i": victim})
+        s.commit()
+    eng.dispose()
+
+    def boom(conn):
+        conn.execute(text(fts_top._DELETE_DDL[0]))  # part of the work done, then the failure
+        raise OSError("disk full")
+
+    monkeypatch.setattr(fts_top, "heal_delete_trigger", boom)
+    eng = app_sqlite_engine(Path(str(tmp_path / "lib151" / "open_omniscience.db")))
+    fts.ensure_fts(eng)  # opens
+    with Session(eng) as s:
+        left = s.execute(text("SELECT name FROM sqlite_master WHERE name LIKE 'article_fts_top%'")).fetchall()
+        assert not left, left
+        aid = int(s.execute(text("SELECT min(id) FROM articles")).scalar())
+        s.execute(text("DELETE FROM keyword_mentions WHERE article_id = :i"), {"i": aid})
+        s.execute(text("DELETE FROM articles WHERE id = :i"), {"i": aid})  # deletes still work
+        s.commit()
+    eng.dispose()
+
+
+def test_a_list_trigger_left_without_its_tables_goes(tmp_path, monkeypatch):
+    """An older build drops the tables but knows only its own triggers: a delete trigger naming missing tables would fail
+    every article delete, so the heal drops it."""
+    _rng, eng = _library(tmp_path, monkeypatch, 157, n=60)
+    with Session(eng) as s:
+        _built(s)
+        for t in (fts_top.TOP, fts_top.WORDS, fts_top.CHANGES, fts_top.STATE):
+            s.execute(text(f"DROP TABLE {t}"))
+        s.commit()
+        assert s.execute(text("SELECT 1 FROM sqlite_master WHERE name = 'article_fts_top_ad'")).fetchone()
+        assert fts_top.heal_delete_trigger(s.connection()) == -1
+        s.commit()
+        assert not s.execute(text("SELECT 1 FROM sqlite_master WHERE type = 'trigger' AND name LIKE 'article_fts_top%'")).fetchone()
+        aid = int(s.execute(text("SELECT min(id) FROM articles")).scalar())
+        s.execute(text("DELETE FROM keyword_mentions WHERE article_id = :i"), {"i": aid})
+        s.execute(text("DELETE FROM articles WHERE id = :i"), {"i": aid})
+        s.commit()
+    eng.dispose()
+
+
+def test_a_page_needs_the_delete_trigger(tmp_path, monkeypatch):
+    """Without the delete trigger, deletes would leave rows again: pages fall back to the full ranking until the heal adds it."""
+    _rng, eng = _library(tmp_path, monkeypatch, 163, n=120)
+    with Session(eng) as s:
+        _built(s)
+        plan = fts_top.plan_of(s, fts.build_match("harbour", grammar=True))
+        assert fts_top.page(s, plan, 10, gate=fts._user_gate()) is not None
+        s.rollback()
+        s.execute(text("DROP TRIGGER article_fts_top_ad"))
+        s.commit()
+        assert fts_top.page(s, plan, 10, gate=fts._user_gate()) is None
+        s.rollback()
     eng.dispose()

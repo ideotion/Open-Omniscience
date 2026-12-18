@@ -668,11 +668,13 @@ def _drop_newsletter_rows(con, *, vacuum: bool = True) -> int:
         if "article_id" in cols:
             _delete_in(cur, t, "article_id", art_ids)
     _delete_in(cur, "articles", "id", art_ids)
-    if "article_fts_top_words" in tables and "article_fts_top" in tables:
-        # Row 1106: the loop above took the top lists' rows before the articles, so the delete trigger found none to count
-        # down; each list's row count is set again from what it holds (else its pages read "moved" until rebuilt).
-        cur.execute("UPDATE article_fts_top_words SET n = (SELECT count(*) FROM article_fts_top t"
-                    " WHERE t.term = article_fts_top_words.term)")
+    if any(t.startswith("article_fts_top") for t in tables):
+        # Row 1106: the search top lists go from the copy whole (derived; the restored library builds them again when idle).
+        # Recounting them was not enough: their per-word totals, bounds and watermarks were still taken over the newsletters,
+        # and a copy's tables may be of another layout. Dropping needs neither.
+        from src.database import fts_top
+
+        fts_top.drop_all(con)
     _recount_keywords(cur, touched)
     _recount_days(cur, tables, days)
     _merge_fts_index(con)
