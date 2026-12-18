@@ -82,18 +82,32 @@ def _lists_in_part(path: Path) -> int:
 
 
 def _move_part(path: Path, rng: random.Random) -> None:
-    """In a part, after its lists: rows deleted and rewritten (the part's own triggers see them)."""
+    """In a part, after its lists: rows deleted, rewritten (the part's own triggers see them) and quarantined (the gate)."""
     con = sqlite3.connect(path, isolation_level=None)
     fts_norm.register(con)
+    con.execute("PRAGMA trusted_schema = ON")  # as the app's part writes run (after the exact schema check)
     try:
         ids = [int(r[0]) for r in con.execute("SELECT id FROM articles ORDER BY id")]
+        picked = rng.sample(ids, 22)
         con.execute("BEGIN")
-        for i in rng.sample(ids, 12):
+        for i in picked[:12]:
             con.execute("DELETE FROM keyword_mentions WHERE article_id = ?", (i,))
             con.execute("DELETE FROM articles WHERE id = ?", (i,))
+        for i in picked[12:17]:
+            con.execute("UPDATE articles SET content = ? WHERE id = ?",
+                        (" ".join(rng.choice(_WORDS) for _ in range(rng.randint(5, 40))), i))
+        _quarantine_best(con, 5)
         con.execute("COMMIT")
     finally:
         con.close()
+
+
+def _quarantine_best(con, n: int) -> None:
+    """Quarantine the ``n`` rows that hold the most of the commonest words (rows a page would otherwise show)."""
+    for w in ("harbour", "rail", "w3"):
+        for (i,) in con.execute("SELECT rowid FROM article_fts WHERE article_fts MATCH ? ORDER BY bm25(article_fts) LIMIT ?",
+                                (fts.build_match(w, grammar=True), n)).fetchall():
+            con.execute("UPDATE articles SET quarantined = 1 WHERE id = ?", (i,))
 
 
 def _library(tmp_path: Path, monkeypatch, seed: int, rng: random.Random, *, lists: tuple[bool, bool, bool]):
@@ -137,6 +151,13 @@ def _run(tmp_path, monkeypatch, seed: int, *, check: bool, lists: tuple[bool, bo
                 s.commit()
             else:
                 new = []
+            q = sqlite3.connect(split / "open_omniscience.db", isolation_level=None)
+            try:
+                q.execute("BEGIN")
+                _quarantine_best(q, 4)
+                q.execute("COMMIT")
+            finally:
+                q.close()
             # the one-file library gets the same writes (it is the reference)
             _mirror(split, whole, new)
             for q in _queries(rng):
@@ -169,11 +190,13 @@ def _run(tmp_path, monkeypatch, seed: int, *, check: bool, lists: tuple[bool, bo
 def _mirror(split: Path, whole: Path, new: list) -> None:
     """Make the one-file library hold exactly the split library's articles (the deletes, rewrites and new rows above)."""
     rows: dict[int, tuple] = {}
+    quarantined: dict[int, object] = {}
     for p in [split / "open_omniscience.db", *_part_paths(split)]:
         con = sqlite3.connect(p)
         try:
-            for r in con.execute("SELECT id, title, content FROM articles"):
+            for r in con.execute("SELECT id, title, content, quarantined FROM articles"):
                 rows[int(r[0])] = (r[1], r[2])
+                quarantined[int(r[0])] = r[3]
         finally:
             con.close()
     if new:
@@ -188,6 +211,8 @@ def _mirror(split: Path, whole: Path, new: list) -> None:
             for i, (t, c) in rows.items():
                 if i in have and have[i] != (t, c):
                     w.execute(text("UPDATE articles SET title = :t, content = :c WHERE id = :i"), {"t": t, "c": c, "i": i})
+            for i, mark in quarantined.items():
+                w.execute(text("UPDATE articles SET quarantined = :m WHERE id = :i"), {"m": mark, "i": i})
             w.commit()
             assert {int(r[0]) for r in w.execute(text("SELECT id FROM articles"))} == set(rows)
     finally:
@@ -402,6 +427,88 @@ def test_the_search_list_over_parts_takes_the_page_from_the_lists(tmp_path, monk
         eng.dispose()
         sset.close()
     assert fts_top.STATS.get("parts_used", 0) >= 6, fts_top.STATS
+
+
+def _app_split(tmp_path, monkeypatch, seed: int):
+    import src.api.main as m
+
+    rng = random.Random(seed)
+    monkeypatch.setattr(fts_top, "DEPTH", 40)
+    monkeypatch.setattr(m, "_MAX_FTS_CANDIDATES", 30)
+    monkeypatch.setattr(fts, "_MAX_CANDIDATES", 30)
+    split, _whole = _library(tmp_path, monkeypatch, seed, rng, lists=(True, True, True))
+    monkeypatch.setenv("OO_DATA_DIR", str(split))
+    sset = g._open(split)
+    assert not sset._unavailable
+    monkeypatch.setattr(segment_open, "_CURRENT", sset)
+    return m, split, sset
+
+
+def _ask(m, s, q: str, **kw):
+    cov: dict = {}
+    rows, total = m._query_articles(s, query=q, source=None, start_date=None, end_date=None, language=kw.pop("language", None),
+                                    tags=None, offset=0, limit=10, coverage=cov, **kw)
+    return [r.id for r in rows], total
+
+
+def test_an_error_reading_a_part_falls_back_to_the_search_as_before(tmp_path, monkeypatch):
+    """Any driver's error (sqlcipher3's shares no base class with sqlite3's) in the lists over parts is not the search's: it
+    ranks as before."""
+    m, split, sset = _app_split(tmp_path, monkeypatch, 67)
+    eng = app_sqlite_engine(split / "open_omniscience.db")
+
+    class DriverError(Exception):
+        pass
+
+    def boom(*_a, **_k):
+        raise DriverError("disk I/O error")
+
+    try:
+        with Session(eng) as s:
+            for w in _WORDS:
+                assert fts_top.build_term(s, w)
+            s.commit()
+            fts_top.STATS.clear()
+            with_lists = _ask(m, s, "harbour")
+            assert fts_top.STATS.get("parts_used", 0) == 1
+            monkeypatch.setattr(fts_top_parts, "parts_page", boom)
+            ids, total = _ask(m, s, "harbour")
+            assert total == with_lists[1] and len(ids) == len(with_lists[0])  # ranked by the segment path, as before
+            assert fts_top.STATS.get("parts_error", 0) == 1
+    finally:
+        eng.dispose()
+        sset.close()
+
+
+def test_a_filter_or_quarantined_items_included_never_take_a_page_from_the_lists_over_parts(tmp_path, monkeypatch):
+    from src.api.search_filters import AdvancedSearch
+
+    m, split, sset = _app_split(tmp_path, monkeypatch, 71)
+    eng = app_sqlite_engine(split / "open_omniscience.db")
+    try:
+        with Session(eng) as s:
+            for w in _WORDS:
+                assert fts_top.build_term(s, w)
+            s.commit()
+            fts_top.STATS.clear()
+            _ask(m, s, "harbour", language="en")
+            _ask(m, s, "harbour", adv=AdvancedSearch(include_quarantined=True))
+            assert not any(k.startswith("parts_") for k in fts_top.STATS), fts_top.STATS
+            _ask(m, s, "harbour")
+            assert fts_top.STATS.get("parts_used", 0) == 1  # the same query without them does
+    finally:
+        eng.dispose()
+        sset.close()
+
+
+def test_the_list_layout_in_parts_is_pinned():
+    """A part sealed with lists is opened only if its list objects are exactly this build's (``check_schema``), and no
+    idle builder writes into a closed part: a change to the list DDL makes every part sealed before it unreadable until a
+    migration of parts (or the row 1105 B merge) rewrites them. Change this digest only together with that path."""
+    import hashlib
+
+    got = hashlib.sha256("".join(fts_top.list_ddl()).encode()).hexdigest()
+    assert got == "88c2d579d0986fda850e6220120e35e87ec93a10497569e03768a8729c7f629a"
 
 
 @pytest.mark.skipif(not __import__("src.database.connect", fromlist=["have_driver"]).have_driver(), reason="sqlcipher3 not installed")

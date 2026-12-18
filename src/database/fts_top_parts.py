@@ -127,6 +127,8 @@ def build_part_lists(con: Any, *, stop: threading.Event | None = None) -> int:
     from src.database import fts, fts_top
     from src.database import global_rank as gr
 
+    if not fts_top.enabled():
+        return 0  # lists turned off (OO_SEARCH_TOP=0): none made, the part is valid without them
     wt, wb = fts._bm25_weights()
     floor = part_min()
     built: list[tuple[str, int, list[tuple[int, int, int, int]], float]] = []
@@ -289,9 +291,10 @@ def _meta(reads: Any, terms: Sequence[str]) -> dict[str, tuple]:
 def _held(reads: Any, terms: Sequence[str]) -> dict[str, int]:
     from src.database import fts_top
 
-    return {str(r[0]): int(r[1]) for r in reads.execute(
+    got = {str(r[0]): int(r[1]) for r in reads.execute(
         f"SELECT term, count(*) FROM {fts_top.TOP} WHERE term IN (SELECT value FROM json_each(:t)) GROUP BY term",  # noqa: S608  # nosec B608 # a module constant
         {"t": fts_top._json(terms)}).fetchall()}
+    return {t: got.get(t, 0) for t in terms}  # a list whose rows were all deleted holds 0, as its n says
 
 
 def _has_lists(reads: Any) -> bool:
@@ -326,7 +329,8 @@ def _ranked(f: _File, plan: Any, k: int, weights: tuple[float, float], leaving: 
     # One phrase: each column's own score as well (measured at 1M, on an encrypted 333k part: no time added), from which
     # the row's counts follow (:func:`_counts_from_scores`) without reading the candidates again.
     cols = ", bm25(article_fts, :wt, :wb), bm25(article_fts, 1.0, 0.0), bm25(article_fts, 0.0, 1.0) FROM"
-    assert sql.count(", bm25(article_fts, :wt, :wb) FROM") == 1  # noqa: S101 # the statement _ranked_sql writes
+    if sql.count(", bm25(article_fts, :wt, :wb) FROM") != 1:
+        raise _No("sql")  # not the statement this reads: ranked as before
     rows = f.reads.execute(sql.replace(", bm25(article_fts, :wt, :wb) FROM", cols), bound).fetchall()
     for r in rows:
         f.scored[int(r[0])] = (float(r[1]), float(r[2]), float(r[3]))
@@ -363,7 +367,7 @@ def _counts_from_scores(f: _File, plan: Any, weights: tuple[float, float]) -> No
             continue
         a = gr._freq(t_n, b_n, weights)
         again = -local_idf * ((a * (gr.K1 + 1.0)) / (a + gr.K1 * (1 - gr.B + gr.B * d / avgdl))) if a > 0 else 0.0
-        if a <= 0 or abs(again - s) > 1e-9 * max(1.0, abs(s)):
+        if a <= 0 or abs(again - s) > 1e-12 * max(1e-300, abs(s)):
             continue  # not this file's score: read as before
         f.counts[p.index][i] = (t_n, b_n)
         f.unread.discard(i)
@@ -409,11 +413,11 @@ def _prepare(label: int, reads: Any, gate: str, leaving: list[int] | None, plan:
     if not any(f.hits.values()):
         return f  # no row of the query: its statistics count, nothing else
     if not usable:
-        if sum(f.hits.values()) >= fts_top.min_articles():
+        if sum(f.hits.values()) >= (fts_top.min_articles() if label == 0 else max(fts_top.min_articles(), part_min())):
             raise _No("no_list")  # too many matches to rank here: the search ranks them as before
         _take_region(f, _ranked(f, plan, k, weights, leaving, None), k)
-        f.unread = set(_gated(f, f.unread))
-        f.lengths = _lengths(f, f.unread)
+        f.unread = set(_gated(f, sorted(f.unread)))
+        f.lengths = _lengths(f, sorted(f.unread))
         f.unread &= set(f.lengths)  # an index row gone since the ranking: nothing to rank
         _counts_from_scores(f, plan, weights)
         return f
@@ -479,7 +483,7 @@ def parts_page(session: Any, seg_set: Any, plan: Any, k: int, *, weights: tuple[
     from src.database import fts, fts_top
     from src.database import global_rank as gr
 
-    def no(reason: str) -> None:
+    def no(reason: str) -> Any:
         fts_top._count("parts_" + reason)
         if outcome is not None:
             outcome.append(fts_top.Outcome(False, reason))
@@ -528,7 +532,7 @@ def _prepare_parts(stack: contextlib.ExitStack, seg_set: Any, gate: str, leaving
 
 
 def _rank(files: list[_File], plan: Any, k: int, weights: tuple[float, float], check_bound: bool,
-          no: Callable[[str], None], outcome: list | None) -> tuple[list[int], dict[int, int]] | None:
+          no: Callable[[str], Any], outcome: list | None) -> tuple[list[int], dict[int, int]] | None:
     from src.database import fts_top
     from src.database import global_rank as gr
 
@@ -592,7 +596,7 @@ def _rank(files: list[_File], plan: Any, k: int, weights: tuple[float, float], c
         if not pending or (kth is not None and kth > pending[0][1] * (1 + fts_top.MARGIN) + 1e-300):
             break
         batch = [i for i, _u in pending[:64]]
-        reads_done += sum(1 for i in batch if i in owner[i].partial)
+        reads_done += len(batch)  # every row read again, unread and partial alike
         if reads_done > fts_top.MAX_READS:
             return no("too_many_reads")
         for f in {id(owner[i]): owner[i] for i in batch}.values():
@@ -631,12 +635,7 @@ def top_page_over_parts(session: Any, seg_set: Any, query: str, k: int, *, cap: 
     with no prefix, field or exact-phrase condition, and more than ``cap`` articles of the library pass the
     user gate (so the list's total is the cap and says so, R864, as :func:`fts_top._top_page`). A database error in the
     lists is never the search's: None."""
-    import sqlite3
-
-    from sqlalchemy.exc import DBAPIError
-
     from src.database import fts, fts_top
-    from src.database import global_rank as gr
 
     if not fts_top.enabled() or k <= 0 or k > fts_top.DEPTH or k > cap:
         return None
@@ -660,9 +659,13 @@ def top_page_over_parts(session: Any, seg_set: Any, query: str, k: int, *, cap: 
             session.rollback()
             got = parts_page(session, seg_set, plan, k, outcome=outcome)
         return got
-    except (sqlite3.Error, DBAPIError, gr._Moved) as exc:
+    except Exception as exc:  # noqa: BLE001 - either driver's error (sqlcipher3's shares no base with sqlite3's), an interrupt
+        # from a close: the search ranks as before, as segment_search.fan_out does for a part it cannot read
+        from src.database.maintenance import StatementTimeout
         from src.monitoring.engine_text import engine_text
 
+        if isinstance(exc, StatementTimeout):
+            raise  # a deadline or a memory stop is the caller's to handle
         fts_top._count("parts_error")
         _LOG.warning("search top lists over parts not read: %s", engine_text(exc))
         session.rollback()
