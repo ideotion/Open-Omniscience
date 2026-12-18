@@ -500,11 +500,19 @@ def _render(
 #: Row 1121 (regression audit G-1): an OR alternative made only of exclusions ("-a OR -b", "c OR -a") names every article
 #: but some; FTS5 cannot run it, and the renderer dropped it (the whole corpus listed, or the exclusion lost). Refused.
 EXCLUSIONS_IN_OR = (
-    "an alternative of OR is made only of exclusions (NOT ... or -word), which a search cannot run: "
-    "write a word to find in it, or put the exclusion outside the OR"
+    "An alternative of OR is made only of exclusions (NOT … or -word), which a search cannot run. "
+    "Write a word to find in it, or put the exclusion outside the OR."
 )
 #: An exclusion of a group made only of exclusions ("NOT (-a)") is refused for the same reason.
-EXCLUSION_OF_EXCLUSIONS = "an exclusion of exclusions (NOT (NOT ...)) cannot be searched: write the words to find instead"
+EXCLUSION_OF_EXCLUSIONS = "An exclusion of exclusions (NOT (NOT …)) cannot be searched. Write the words to find instead."
+#: The code the API gives either refusal; the two sentences are translation keys (x12).
+EXCLUSION_SHAPE_CODE = "exclusion_shape"
+
+
+class ExclusionShapeError(SearchQueryError):
+    """Row 1121: the query parses, but an exclusion sits where no search can run it (:data:`EXCLUSIONS_IN_OR`,
+    :data:`EXCLUSION_OF_EXCLUSIONS`). Not a half-typed query: a caller that retries a bad query as a quoted phrase (the
+    omnibar) must not, since the phrase would find the very words the reader excluded."""
 
 
 def _exclusions_only_group(node) -> bool:
@@ -519,7 +527,7 @@ def _lift_exclusions(node):
     if isinstance(node, _Or):
         kids = [_lift_exclusions(c) for c in node.children]
         if any(_exclusions_only_group(c) for c in kids):
-            raise SearchQueryError(EXCLUSIONS_IN_OR)
+            raise ExclusionShapeError(EXCLUSIONS_IN_OR)
         return _Or(kids)
     if isinstance(node, _AndGroup):
         inc: list = []
@@ -533,7 +541,7 @@ def _lift_exclusions(node):
         for c in node.excludes:
             c = _lift_exclusions(c)
             if _exclusions_only_group(c):
-                raise SearchQueryError(EXCLUSION_OF_EXCLUSIONS)
+                raise ExclusionShapeError(EXCLUSION_OF_EXCLUSIONS)
             exc.append(c)
         if len(inc) == 1 and not exc:
             return inc[0]
@@ -559,6 +567,8 @@ _SQL_FIELD_PLACEMENT = (
     "author:, source:, url:, tag: and title:= can only be combined with AND or NOT at the "
     "top level of a query, never inside OR or parentheses"
 )
+# (A bracketed group of exclusions beside the rest, "(-author:x) climate", is not "inside parentheses" by then: row 1121
+# lifts it to the top level before the fields are split off, so it runs as "-author:x climate" does.)
 
 
 @dataclass

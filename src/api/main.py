@@ -2844,8 +2844,10 @@ def _query_articles(
     )
     from src.api.search_filters import AdvancedSearch
     from src.database.fts import (
+        EXCLUSION_SHAPE_CODE,
         EXCLUSIONS_ONLY_CODE,
         EXCLUSIONS_ONLY_NOTICE,
+        ExclusionShapeError,
         field_only_where,
         is_exclusions_only,
     )
@@ -2877,6 +2879,11 @@ def _query_articles(
     if query:
         try:
             _fo = field_only_where(query, near_default=adv.near, exact=adv.exact)
+        except ExclusionShapeError as exc:
+            # Row 1121: an exclusion no search can run; its sentence is a translation key, as row 1122's refusal is.
+            raise HTTPException(
+                status_code=400, detail={"error": http_detail(exc), "code": EXCLUSION_SHAPE_CODE, "i18n": True}
+            ) from exc
         except SearchQueryError as exc:
             raise HTTPException(status_code=400, detail=http_detail(exc, "Invalid search query: ")) from exc
         if _fo is not None:
@@ -2979,6 +2986,10 @@ def _query_articles(
                     _fts_truncated = True
                     if capped is not None:
                         capped["cap"] = _MAX_FTS_CANDIDATES
+        except ExclusionShapeError as exc:
+            raise HTTPException(
+                status_code=400, detail={"error": http_detail(exc), "code": EXCLUSION_SHAPE_CODE, "i18n": True}
+            ) from exc
         except SearchQueryError as exc:
             raise HTTPException(status_code=400, detail=http_detail(exc, "Invalid search query: ")) from exc
         if _timer is not None:

@@ -235,9 +235,11 @@ def search(
 
     Returns ranked hits ``{wiki, title, pageid, snippet}`` — each openable via the local
     dump reader. A query that names nothing to look for (exclusions alone) returns no items
-    with ``reason: "exclusions-only"`` (row 1124), one that does not parse ``"search-error"``.
+    with ``reason: "exclusions-only"`` (row 1124), one with an exclusion no search can run ``"exclusion-shape"`` and its
+    sentence in ``detail`` (row 1121), one that does not parse ``"search-error"``.
     """
-    from src.database.fts import SearchQueryError, build_match, parse_query
+    from src.database.fts import ExclusionShapeError, SearchQueryError, build_match, parse_query
+    from src.monitoring.secret_scrub import http_detail
 
     path = index_file or index_path(base_dir)
     out: dict = {
@@ -255,6 +257,10 @@ def search(
     try:
         match = build_match(query)
         negative = match is None and parse_query(query, grammar=False).ast is not None
+    except ExclusionShapeError as exc:
+        out["reason"] = "exclusion-shape"  # row 1121: it parsed; an exclusion sits where no search can run it
+        out["detail"] = http_detail(exc)  # a translation key (x12)
+        return out
     except SearchQueryError:
         out["reason"] = "search-error"
         return out

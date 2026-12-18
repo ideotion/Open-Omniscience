@@ -190,6 +190,33 @@ def watch_filters(w: Watch):
     return adv
 
 
+class WatchQueryShapeError(ValueError):
+    """Row 1121: a watch query holding an exclusion no search can run; its text is a translation key (x12)."""
+
+
+def _refuse_exclusion_shape(query: str | None) -> None:
+    """Row 1121: a watch whose query holds an exclusion no search can run ("climate OR -coal") would fail every pass;
+    refused when saved (ValueError, a 422 at the API). Other parse errors keep their old handling."""
+    from src.database.fts import (
+        EXCLUSION_OF_EXCLUSIONS,
+        EXCLUSIONS_IN_OR,
+        ExclusionShapeError,
+        SearchQueryError,
+        parse_query,
+    )
+
+    try:
+        parse_query(query, grammar=True)
+    except ExclusionShapeError as exc:
+        from src.monitoring.secret_scrub import http_detail
+
+        # One of the two fixed sentences (translation keys); anything else is not shown as typed.
+        said = http_detail(exc)
+        raise WatchQueryShapeError(said if said in (EXCLUSIONS_IN_OR, EXCLUSION_OF_EXCLUSIONS) else EXCLUSIONS_IN_OR) from None
+    except SearchQueryError:
+        pass
+
+
 def create_watch(
     session: Session, *, name: str, query: str, threshold: int = 3, window_days: int = 7,
     enabled: bool = True, filters: dict | None = None,
@@ -201,6 +228,7 @@ def create_watch(
     cross, so it can never fire or surface a Lead card. A saved search may hold filters
     and no query text (every German article from these three sources, say)."""
     blob = _filters_blob(filters)
+    _refuse_exclusion_shape(query)
     name = (name or "").strip() or (query or "").strip()[:120] or "watch"
     if not (query or "").strip() and not (int(threshold) == 0 and blob):
         raise ValueError("a watch needs a query condition")
@@ -266,6 +294,7 @@ def update_watch(session: Session, watch_id: int, **fields) -> Watch | None:
     if "name" in fields and fields["name"]:
         w.name = str(fields["name"]).strip()[:120]
     if "query" in fields and str(fields["query"]).strip():
+        _refuse_exclusion_shape(str(fields["query"]))
         w.query = str(fields["query"]).strip()
     if "threshold" in fields and fields["threshold"] is not None:
         w.threshold = max(0, int(fields["threshold"]))

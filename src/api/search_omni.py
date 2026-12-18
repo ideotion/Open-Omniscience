@@ -25,7 +25,13 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import and_, or_
 from sqlalchemy.orm import Session
 
-from src.database.fts import MAX_CANDIDATES, SearchQueryError, search_ids, search_total
+from src.database.fts import (
+    MAX_CANDIDATES,
+    ExclusionShapeError,
+    SearchQueryError,
+    search_ids,
+    search_total,
+)
 from src.database.models import Article, Keyword, LawDocument, Source, WikiPage
 from src.database.session import get_db
 from src.database.stand_in import not_a_stand_in_source
@@ -75,6 +81,10 @@ def _fts_hits(db: Session, q: str, expand: object | None = None) -> tuple[list[i
     try:
         ids = search_ids(db, q, exclude_quarantined=True, expand=expand)  # type: ignore[arg-type]
         return ([], q, False) if ids is None else (ids, q, True)
+    except ExclusionShapeError:
+        # Row 1121: not half-typed but an exclusion no search can run ("-a OR -b"); the phrase retry would find the
+        # very words excluded, so it is unsearchable, as "-a -b" is.
+        return [], q, False
     except SearchQueryError:
         phrase = '"' + q.replace('"', " ") + '"'
         try:
@@ -292,7 +302,7 @@ def _dump_hits(q: str) -> tuple[list[dict], bool, bool]:
     except Exception as exc:  # noqa: BLE001 - a dump-index hiccup must never break the omnibar
         log_failure(_LOG, f"omni dump search failed for {q!r}", exc, level=logging.WARNING)
         return [], False, False
-    if res.get("reason") in ("no-index", "search-error"):
+    if res.get("reason") in ("no-index", "search-error", "exclusion-shape", "exclusions-only"):
         # no-index: nothing indexed yet. search-error: even the phrase retry failed
         # (a genuinely un-FTS-able query) -> no dump results, honestly, never a fake zero.
         return [], res.get("reason") != "no-index", False

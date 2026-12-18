@@ -151,7 +151,8 @@ def test_the_dump_search_says_why_an_exclusions_only_query_lists_nothing(tmp_pat
 def test_the_dump_search_still_excludes_beside_a_word_and_refuses_an_or_of_exclusions(tmp_path):
     path = _dump_index(tmp_path)
     assert [i["title"] for i in dump_index.search("bar -foo", index_file=path)["items"]] == ["Bar"]
-    assert dump_index.search("bar OR -foo", index_file=path)["reason"] == "search-error"
+    out = dump_index.search("bar OR -foo", index_file=path)
+    assert out["items"] == [] and out["reason"] == "exclusion-shape" and out["detail"] == fts.EXCLUSIONS_IN_OR, out
     assert "reason" not in dump_index.search("!!!", index_file=path)  # nothing typed to look for: no reason invented
 
 
@@ -160,3 +161,68 @@ def test_the_dump_ui_names_the_exclusions_only_reason():
 
     js = (Path(__file__).resolve().parent.parent / "src" / "static" / "app-map.js").read_text(encoding="utf-8")
     assert 'reason === "exclusions-only"' in js
+    assert 'reason === "exclusion-shape"' in js
+
+
+@pytest.mark.parametrize("query", ["-apple OR -banana", "NOT (-apple)"])
+def test_the_list_refusal_of_an_exclusion_shape_is_a_translated_key(client, query):
+    got = client.get("/api/articles", params={"query": query})
+    assert got.status_code == 400, got.text
+    detail = got.json()["detail"]
+    assert detail["code"] == fts.EXCLUSION_SHAPE_CODE and detail["i18n"] is True
+    assert detail["error"] in (fts.EXCLUSIONS_IN_OR, fts.EXCLUSION_OF_EXCLUSIONS)
+
+
+def test_both_exclusion_shape_sentences_are_keys_in_every_language():
+    import json
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parent.parent / "src" / "static" / "locales"
+    for f in sorted(root.glob("*.json")):
+        keys = json.loads(f.read_text(encoding="utf-8"))
+        assert fts.EXCLUSIONS_IN_OR in keys and fts.EXCLUSION_OF_EXCLUSIONS in keys, f.name
+
+
+def test_the_exclusion_shape_error_is_a_search_query_error():
+    with pytest.raises(fts.ExclusionShapeError):
+        parse_query("-a OR -b", grammar=True)
+    assert issubclass(fts.ExclusionShapeError, SearchQueryError)  # older callers still refuse it
+
+
+@pytest.mark.parametrize("query", ["-apple OR -banana", "durian OR -apple"])
+def test_the_omnibar_never_retries_an_exclusion_shape_as_a_phrase(client, query):
+    """A phrase retry of "-apple OR -banana" would find the very words excluded; the omnibar answers nothing instead."""
+    from src.api.search_omni import _fts_hits
+
+    db = next(app.dependency_overrides[get_db]())
+    try:
+        assert _fts_hits(db, query) == ([], query, False)
+    finally:
+        db.close()
+
+
+@pytest.mark.parametrize(
+    ("query", "fields", "match"),
+    [
+        ("(NOT author:x) c", [("author", True)], '"c"'),
+        ("(-author:x) (-tag:y) c", [("author", True), ("tag", True)], '"c"'),
+        ("author:x (-a) c", [("author", False)], '("c") NOT ("a")'),
+    ],
+)
+def test_field_filters_beside_bracketed_exclusions(query, fields, match):
+    """Field shapes: a bracketed negated field filter stays a negated SQL condition, and a bracketed word exclusion beside a
+    field filter is lifted to the words it sits with, never dropped."""
+    parsed = parse_query(query, grammar=True)
+    assert [(f.field, f.negated) for f in parsed.fields] == fields
+    assert build_match(query, grammar=True) == match
+
+
+def test_a_watch_with_an_exclusion_shape_is_refused_when_saved(client):
+    got = client.post("/api/watches", json={"name": "w", "query": "climate OR -coal", "threshold": 3, "window_days": 7})
+    assert got.status_code == 422, got.text
+    detail = got.json()["detail"]
+    assert detail["code"] == "exclusion_shape" and detail["i18n"] is True and detail["error"] == fts.EXCLUSIONS_IN_OR
+    ok = client.post("/api/watches", json={"name": "w", "query": "climate -coal", "threshold": 3, "window_days": 7})
+    assert ok.status_code == 200, ok.text
+    bad = client.patch(f"/api/watches/{ok.json()['id']}", json={"query": "NOT (-coal)"})
+    assert bad.status_code == 422 and bad.json()["detail"]["error"] == fts.EXCLUSION_OF_EXCLUSIONS, bad.text
