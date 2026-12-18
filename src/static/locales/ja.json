@@ -1531,6 +1531,8 @@
   "Could not remove these copies, which may be open in another program:": "次のコピーを削除できませんでした。別のプログラムで開かれている可能性があります:",
   "Could not remove: {error}": "削除できませんでした: {error}",
   "Could not resolve places:": "場所を照合できませんでした:",
+  "Could not restore this backup: a drive ran out of space ({free} free now on the drive of your data folder). Free up space, then import again.": "このバックアップを復元できませんでした：ドライブの空き容量がなくなりました（データフォルダーのドライブの現在の空き容量は {free}）。空き容量を確保してから、もう一度インポートしてください。",
+  "Could not restore this backup: a drive ran out of space. Free up space, then import again.": "このバックアップを復元できませんでした：ドライブの空き容量がなくなりました。空き容量を確保してから、もう一度インポートしてください。",
   "Could not resume:": "再開できませんでした：",
   "Could not run:": "実行できませんでした:",
   "Could not save note: {error}": "メモを保存できませんでした: {error}",

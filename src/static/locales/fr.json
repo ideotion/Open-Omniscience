@@ -1531,6 +1531,8 @@
   "Could not remove these copies, which may be open in another program:": "Impossible de supprimer ces copies, peut-être ouvertes dans un autre programme :",
   "Could not remove: {error}": "Impossible de supprimer : {error}",
   "Could not resolve places:": "Impossible de résoudre les lieux :",
+  "Could not restore this backup: a drive ran out of space ({free} free now on the drive of your data folder). Free up space, then import again.": "Impossible de restaurer cette sauvegarde : un disque est plein ({free} libres maintenant sur le disque de votre dossier de données). Libérez de l’espace, puis importez à nouveau.",
+  "Could not restore this backup: a drive ran out of space. Free up space, then import again.": "Impossible de restaurer cette sauvegarde : un disque est plein. Libérez de l’espace, puis importez à nouveau.",
   "Could not resume:": "Impossible de reprendre :",
   "Could not run:": "Impossible d'exécuter :",
   "Could not save note: {error}": "Impossible d'enregistrer la note: {error}",
