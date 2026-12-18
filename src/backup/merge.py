@@ -844,6 +844,23 @@ def swap_in_corpus(working: Path, target: Path, *, check: Callable[[], None] | N
             at_rest_state.forget("corpus", target)
 
 
+def _flush_corpus_folder(target: Path) -> None:
+    """Flush the folder that holds the live corpus after the swap renamed the merged copy onto it (row 1073).
+
+    The merged copy's data was flushed before the move, but the move is a change to the folder, and until the folder
+    is flushed a power cut can bring the OLD corpus back under the name while the restore reported success. The swap
+    has already happened when this runs, so a failure here is logged and the restore stands: undoing an atomic
+    rename that worked to report a flush that did not would lose the merged corpus. A platform or filesystem that
+    cannot flush a folder is named once by :func:`flush_folder` itself.
+    """
+    from src.safety.file_lock import flush_folder
+
+    try:
+        flush_folder(target.parent)
+    except OSError as exc:
+        log_failure(_LOG, "the corpus folder could not be flushed after the swap; a power cut now may bring the old corpus back", exc, level=logging.WARNING)
+
+
 def _replace_live_corpus(working: Path, target: Path, *, wait_s: float | None = None, own_holder_check: bool = False) -> None:
     """Put the merged corpus in place, waiting out a lock on the DESTINATION.
 
@@ -887,6 +904,7 @@ def _replace_live_corpus(working: Path, target: Path, *, wait_s: float | None = 
         # serving the pre-restore counts. It is dropped by name for that reason,
         # never left to a probe that cannot see the write.
         invalidate_served_counts()
+    _flush_corpus_folder(target)  # row 1073: the rename itself is a change to the folder
     # The swap happened: whatever the corpus latch said about the file that was live (database/damage.py)
     # was about a file that no longer is. The first failed read of the new one puts it back.
     from src.database import damage
@@ -2883,7 +2901,7 @@ def _preflight_scratch_space(working_copy: Path | str, incoming_rows: dict[str, 
         raise MergeError(
             sentence.said(
                 "Not enough free space for the restore: needs about {needed}, only {free} free at {target}. Free up "
-                "space or choose another location, or use the large-data/volume backup for a big corpus.",
+                "space or choose another location.",  # row 1073: no volume-backup hint for a restore
                 needed=sentence.judged(human_bytes(needed)),
                 free=sentence.judged(human_bytes(free)),
                 target=target,
@@ -9075,9 +9093,9 @@ def _take_safety_net_with_the_copy(working: Path, timings: object = None) -> tup
     net_dir = data_dir()
     working.parent.mkdir(parents=True, exist_ok=True)
     same_device = net_dir.stat().st_dev == working.parent.stat().st_dev
-    preflight_free_space(net_dir, need * (2 if same_device else 1), what="restore")
+    preflight_free_space(net_dir, need * (2 if same_device else 1), what="restore", suggest_volume=False)
     if not same_device:
-        preflight_free_space(working.parent, need, what="restore")
+        preflight_free_space(working.parent, need, what="restore", suggest_volume=False)
     net = net_dir / f"pre-restore-{datetime.now(UTC).strftime('%Y%m%dT%H%M%SZ')}.db"
     if net.exists() or net.is_symlink():
         return None  # never replace a snapshot already there (same second): the old path names its own

@@ -9390,6 +9390,7 @@
   "{verb} — {phase}, {volumes}": "{verb} — {phase}، {volumes}",
   "{verb} — {volumes}": "{verb} — {volumes}",
   "{what}: not enough free space — needs about {needed}, only {free} free at {path}. Free up space or choose another location, or use the large-data/volume backup for a big corpus.": "{what}: لا توجد مساحة حرة كافية — يلزم نحو {needed}، والمتاح {free} فقط في {path}. حرّر مساحة أو اختر موقعًا آخر، أو استخدم النسخ الاحتياطي للبيانات الكبيرة أو بالوحدات لمجموعة كبيرة.",
+  "{what}: not enough free space — needs about {needed}, only {free} free at {path}. Free up space or choose another location.": "{what}: لا توجد مساحة حرة كافية — يلزم نحو {needed}، والمتاح {free} فقط في {path}. حرّر مساحة أو اختر موقعًا آخر.",
   "{who} taken from the operator's population table ({source}, as of {as_of}).": "{who}: مأخوذة من جدول السكان الخاص بالمشغّل ({source}، حتى {as_of}).",
   "{with_figures} of them with figures from the source at some fetch. Each age is the fetch's own; no freshness bar is set (S08-02 S2), so no dataset is called fresh or stale.": "{with_figures} منها بأرقام من المصدر في إحدى عمليات الجلب. كل عمر هو عمر عملية الجلب نفسها؛ لا عتبة حداثة محددة (S08-02 S2)، لذا لا تُوصف أي مجموعة بيانات بأنها حديثة أو قديمة.",
   "{w} × {h} px": "{w} × {h} بكسل",

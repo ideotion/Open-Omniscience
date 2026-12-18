@@ -9390,6 +9390,7 @@
   "{verb} — {phase}, {volumes}": "{verb} — {phase}, {volumes}",
   "{verb} — {volumes}": "{verb} — {volumes}",
   "{what}: not enough free space — needs about {needed}, only {free} free at {path}. Free up space or choose another location, or use the large-data/volume backup for a big corpus.": "{what}: पर्याप्त खाली जगह नहीं — लगभग {needed} चाहिए, {path} पर केवल {free} खाली है। जगह खाली करें या कोई दूसरा स्थान चुनें, या बड़े कॉर्पस के लिए बड़े-डेटा/वॉल्यूम बैकअप का उपयोग करें।",
+  "{what}: not enough free space — needs about {needed}, only {free} free at {path}. Free up space or choose another location.": "{what}: पर्याप्त खाली जगह नहीं — लगभग {needed} चाहिए, {path} पर केवल {free} खाली है। जगह खाली करें या कोई दूसरा स्थान चुनें।",
   "{who} taken from the operator's population table ({source}, as of {as_of}).": "{who}: ऑपरेटर की जनसंख्या तालिका से लिए गए ({source}, {as_of} तक)।",
   "{with_figures} of them with figures from the source at some fetch. Each age is the fetch's own; no freshness bar is set (S08-02 S2), so no dataset is called fresh or stale.": "उनमें से {with_figures} के पास किसी फ़ेच पर स्रोत से आँकड़े हैं। हर आयु फ़ेच की अपनी है; कोई ताज़गी मानदंड तय नहीं (S08-02 S2), इसलिए किसी डेटासेट को ताज़ा या बासी नहीं कहा जाता।",
   "{w} × {h} px": "{w} × {h} px",

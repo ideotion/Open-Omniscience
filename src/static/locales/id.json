@@ -9390,6 +9390,7 @@
   "{verb} — {phase}, {volumes}": "{verb} — {phase}, {volumes}",
   "{verb} — {volumes}": "{verb} — {volumes}",
   "{what}: not enough free space — needs about {needed}, only {free} free at {path}. Free up space or choose another location, or use the large-data/volume backup for a big corpus.": "{what}: ruang kosong tidak cukup — perlu sekitar {needed}, hanya {free} kosong di {path}. Kosongkan ruang atau pilih lokasi lain, atau gunakan cadangan data besar/volume untuk korpus yang besar.",
+  "{what}: not enough free space — needs about {needed}, only {free} free at {path}. Free up space or choose another location.": "{what}: ruang kosong tidak cukup — perlu sekitar {needed}, hanya {free} kosong di {path}. Kosongkan ruang atau pilih lokasi lain.",
   "{who} taken from the operator's population table ({source}, as of {as_of}).": "{who}: diambil dari tabel populasi operator ({source}, per {as_of}).",
   "{with_figures} of them with figures from the source at some fetch. Each age is the fetch's own; no freshness bar is set (S08-02 S2), so no dataset is called fresh or stale.": "{with_figures} di antaranya dengan angka dari sumber pada suatu pengambilan. Setiap usia adalah milik pengambilannya sendiri; tidak ada ambang kesegaran yang ditetapkan (S08-02 S2), jadi tidak ada dataset yang disebut segar atau basi.",
   "{w} × {h} px": "{w} × {h} px",
