@@ -1256,9 +1256,13 @@ def pytest_runtest_teardown(item, nextitem):
 
 # Row 1102: ``OO_TEST_REPEAT=N`` (a dispatch's macos_repeat, for the named macOS files) runs every collected test N times, each a
 # test of its own (``[...-r0]`` to ``[...-rN-1]``), so a rare failure can be looked for in one job. Unset or 1 (every ordinary run):
-# nothing is added and no test id changes.
-def _test_repeat() -> int:
-    raw = os.environ.get("OO_TEST_REPEAT", "")
+# nothing is added and no test id changes. Read once and taken out of the environment, like the report variables below, so a test
+# that starts pytest in a child process never passes it on; an xdist worker gets it through its ``workerinput``.
+_REPEAT_RAW = os.environ.pop("OO_TEST_REPEAT", "")
+_REPEAT_WORKERINPUT_KEY = "oo_test_repeat"
+
+
+def _test_repeat(raw: str) -> int:
     try:
         n = int(raw) if raw else 1
     except ValueError:
@@ -1268,8 +1272,13 @@ def _test_repeat() -> int:
     return n
 
 
+def _repeat_for(config) -> int:
+    workerinput = getattr(config, "workerinput", None)
+    return _test_repeat(workerinput.get(_REPEAT_WORKERINPUT_KEY, "") if workerinput is not None else _REPEAT_RAW)
+
+
 def pytest_generate_tests(metafunc):
-    n = _test_repeat()
+    n = _repeat_for(metafunc.config)
     if n > 1:
         metafunc.fixturenames.append("_oo_repeat")
         metafunc.parametrize("_oo_repeat", range(n), ids=[f"r{i}" for i in range(n)])
@@ -1410,9 +1419,11 @@ def _arm_reports(settings: dict, suffix: str) -> None:
 def pytest_configure_node(node):
     """Controller side, once per xdist worker it starts: hand the worker the report settings the environment no longer holds."""
     node.workerinput[_REPORT_WORKERINPUT_KEY] = dict(_REPORT_SETTINGS)
+    node.workerinput[_REPEAT_WORKERINPUT_KEY] = _REPEAT_RAW
 
 
 def pytest_configure(config):
+    _repeat_for(config)  # row 1102: a bad OO_TEST_REPEAT stops the run before anything is collected
     config.pluginmanager.register(_SuiteDbGuard(), "oo-suite-db-guard")
     if os.environ.get("GITHUB_ACTIONS") == "true":
         config.pluginmanager.register(_DiskWatch(), "oo-disk-watch")

@@ -1236,7 +1236,7 @@ jobs:
           OO_TEST_HANG_LIMIT_S: "600"
           OO_TEST_HANG_REPORT: test-hang-report.txt
           OO_TEST_FAIL_REPORT: test-fail-report.txt
-        run: python -m pytest -q -rsfE -p no:cacheprovider -n auto @files.args
+        run: python -m pytest -q -rsfE -p no:cacheprovider -n auto --dist loadfile @files.args
 
       - name: Name a test that hung, and every failure
         if: always()
