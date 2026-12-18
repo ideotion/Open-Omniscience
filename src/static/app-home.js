@@ -2715,13 +2715,60 @@
         // until the user moves or deletes the copy. And a file that cannot be read just now is not "No annotations yet".
         const note = _annoSetAsideNode(d);
         if (d.unavailable) { box.innerHTML = '<div class="muted">' + esc(_annoT("Your annotations could not be read just now. Nothing was changed; open this panel again in a moment.")) + '</div>'; if (note) box.prepend(note); return; }
-        if (!d.annotations || !d.annotations.length) { box.innerHTML = '<div class="muted">' + esc(_annoT("No annotations yet.")) + '</div>'; if (note) box.prepend(note); return; }
+        if (!d.annotations || !d.annotations.length) { box.innerHTML = '<div class="muted">' + esc(_annoT("No annotations yet.")) + '</div>'; if (note) box.prepend(note); _annoHeldQuestion(box); return; }
+        // Row 1079 (R1033): one that came from a backup this installation did not sign carries the imported mark, shown beside it.
+        const mark = '<span class="chip" title="' + esc(_annoT("From a backup this installation did not sign. Your exports never sign it as yours.")) + '">'
+          + esc(_annoT("marked imported")) + '</span> ';
         box.innerHTML = d.annotations.map((a, i) =>
-          `<div class="draft-item"><div class="di-body"><b>${esc(a.target)}</b> · <span class="chip">${esc(a.kind)}</span> ${esc(a.value)}
+          `<div class="draft-item"><div class="di-body">${a.imported === true ? mark : ""}<b>${esc(a.target)}</b> · <span class="chip">${esc(a.kind)}</span> ${esc(a.value)}
             ${a.note ? '<div class="hint">'+esc(a.note)+'</div>' : ''}</div>
             <button class="ghost tiny" data-on-click="removeAnnotation(${i})">Remove</button></div>`).join("");
         if (note) box.prepend(note);
       } catch (e) { box.innerHTML = '<div class="muted">Could not load.</div>'; }
+      _annoHeldQuestion(box);
+    }
+    // Row 1079 (R1033): annotations a backup this installation did not sign would have added to yours are held, never added on their own.
+    // One question names how many and asks; "No" (focused first) lets them go, "Add as imported" adds them with the imported mark.
+    async function _annoHeldQuestion(box) {
+      let n = 0, digest = null;
+      try {
+        const w = await api("/api/annotations/withheld-mine");
+        n = Number(w.count) || 0;
+        digest = typeof w.digest === "string" ? w.digest : null;
+      } catch (_e) { return; }
+      if (!box) return;
+      box.querySelectorAll(".withheld-mine").forEach((x) => x.remove());  // a second load in flight never shows the question twice
+      if (!n) return;
+      const el = document.createElement("div");
+      el.className = "draft-item withheld-mine";
+      el.setAttribute("role", "group");
+      const body = document.createElement("div");
+      body.className = "di-body";
+      const q = document.createElement("p");
+      q.textContent = _annoTf("{count} annotations from a backup this installation did not sign were not added to yours. Add them, marked as imported?", {count: n});
+      const hint = document.createElement("p");
+      hint.className = "hint";
+      hint.textContent = _annoT("An annotation marked imported stays in your list and in lookups, labelled as imported, and your exports never sign it as yours.");
+      body.append(q, hint);
+      const no = document.createElement("button");
+      no.className = "ghost tiny";
+      no.textContent = _annoT("No");
+      no.addEventListener("click", () => answerHeldAnnotations(n, false, digest));
+      const yes = document.createElement("button");
+      yes.className = "tiny";
+      yes.textContent = _annoT("Add as imported");
+      yes.addEventListener("click", () => answerHeldAnnotations(n, true, digest));
+      el.append(body, no, yes);
+      box.prepend(el);
+      if (box.offsetParent) no.focus({preventScroll: true});  // the default answer is No (only on a panel that is showing)
+    }
+    async function answerHeldAnnotations(count, apply, digest) {
+      try {
+        const r = await api("/api/annotations/withheld-mine", {method: "POST", body: JSON.stringify({count, apply: apply === true, digest})});
+        toast(apply === true ? _annoTf("Added as imported: {count}.", {count: r.added || 0})
+          : _annoT("Not added. The backup they came from still holds them."));
+      } catch (e) { toast(ooServerText(e.message), "err"); }
+      loadMineAnnotations();
     }
     function _annoT(x) { return (window.OOI18N && OOI18N.t) ? OOI18N.t(x) : x; }
     function _annoTf(x, v) {
@@ -2758,6 +2805,11 @@
         a.click();
         a.remove();
         setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+        // Row 1079: say how many were left out because they carry the imported mark (read after the export; it only informs).
+        try {
+          const left = ((await api("/api/annotations/mine")).annotations || []).filter((x) => x && x.imported === true).length;
+          if (left) toast(_annoTf("{count} annotations marked imported were left out of the signed bundle.", {count: left}));
+        } catch (_e) { /* the bundle is saved; the count is only a note */ }
       } catch (e) { toast(_failMsg("Export: {error}", e), "err"); }
     }
     async function importAnnotations(input) {
@@ -2837,7 +2889,7 @@
         box.innerHTML = `<p class="hint">${ooSaidHtml(d, "caveat")}</p>` +
           (d.dissent_kinds.length ? `<p class="hint"><b>Dissent on:</b> ${d.dissent_kinds.map(esc).join(", ")}</p>` : "") +
           d.claims.map(c => `<div class="draft-item"><div class="di-body"><span class="chip">${esc(c.kind)}</span> <b>${esc(c.value)}</b>
-            <div class="hint">asserted by: ${c.asserted_by.map(a=>esc(a.author)).join(", ")}</div></div></div>`).join("");
+            <div class="hint">asserted by: ${c.asserted_by.map(a=>esc(a.author) + (a.imported === true ? " (" + esc(_annoT("marked imported")) + ")" : "")).join(", ")}</div></div></div>`).join("");
       } catch (e) { box.innerHTML = '<div class="muted">' + esc(e.message) + '</div>'; }
     }
 

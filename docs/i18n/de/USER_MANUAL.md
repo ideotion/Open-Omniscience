@@ -2952,6 +2952,8 @@ werden Ihnen zur Beurteilung gezeigt, niemals für Sie aufgelöst.
 
 Wenn Sie einem Autor das Vertrauen entziehen, werden seine Anmerkungen ausgeschlossen; wenn Sie ihn entfernen, werden sie sauber gelöscht.
 
+**Aus einer Sicherung, die diese Installation nicht signiert hat.** Eine Wiederherstellung fügt die Anmerkungen einer solchen Sicherung Ihren nur hinzu, wenn Sie noch keine Anmerkungsdatei haben, und jede, die sie hinzufügt, trägt die Markierung *importiert*. Haben Sie bereits Anmerkungen, wird zurückgehalten, was sie hinzufügen würde: Das Panel *Geteilte Anmerkungen* nennt die Anzahl und fragt, ob sie als importiert markiert hinzugefügt oder verworfen werden sollen (die Sicherung enthält sie weiterhin; zurückgehaltene reisen nie in einer Sicherung von Ihnen mit). Eine importierte Anmerkung zeigt die Markierung in Ihrer Liste und in einer Abfrage, und Ihre Exporte signieren sie nie als Ihre eigene: Ein Paket lässt sie weg und sagt, wie viele es weggelassen hat.
+
 ### API
 
 | Methode & Pfad | Zweck |
@@ -2960,6 +2962,7 @@ Wenn Sie einem Autor das Vertrauen entziehen, werden seine Anmerkungen ausgeschl
 | `POST /api/annotations/export` | ein signiertes, portables Paket Ihrer Anmerkungen |
 | `POST /api/annotations/import` | ein importiertes Paket prüfen + speichern (bei Ungültigkeit zurückgewiesen) |
 | `GET /api/annotations/authors` · `PUT /authors/trust` · `DELETE /authors/{id}` | das Web of Trust |
+| `GET /api/annotations/withheld-mine` · `POST /withheld-mine` | zurückgehaltene Anmerkungen aus einer hier nicht signierten Sicherung: wie viele, dann als importiert hinzufügen oder verwerfen |
 | `GET /api/annotations/for?target=` | transparente Zusammenführung — wer was behauptet hat |
 
 ### Ehrlichkeitsvorgaben

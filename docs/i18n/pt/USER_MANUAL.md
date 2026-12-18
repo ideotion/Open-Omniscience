@@ -2944,6 +2944,8 @@ ver as afirmações dele", não "as afirmações dele são verdadeiras". A diver
 
 Deixar de confiar num autor exclui as anotações dele; remover um autor as apaga de forma limpa.
 
+**De um backup que esta instalação não assinou.** Uma restauração só adiciona as anotações desse backup às suas se você ainda não tiver um arquivo de anotações, e cada uma que adiciona leva a marca *importada*. Se você já tem anotações, o que ela adicionaria fica retido: o painel *Anotações compartilhadas* diz quantas e pergunta se deve adicioná-las, marcadas como importadas, ou deixá-las (o backup ainda as contém; as retidas nunca vão num backup seu). Uma anotação importada mostra a marca na sua lista e numa consulta, e suas exportações nunca a assinam como sua: um pacote a deixa de fora e diz quantas deixou.
+
 ### API
 
 | Método e caminho | Finalidade |
@@ -2952,6 +2954,7 @@ Deixar de confiar num autor exclui as anotações dele; remover um autor as apag
 | `POST /api/annotations/export` | um pacote assinado e portátil das suas anotações |
 | `POST /api/annotations/import` | verificar + armazenar um pacote importado (recusado se inválido) |
 | `GET /api/annotations/authors` · `PUT /authors/trust` · `DELETE /authors/{id}` | a rede de confiança |
+| `GET /api/annotations/withheld-mine` · `POST /withheld-mine` | anotações retidas de um backup não assinado aqui: quantas, depois adicioná-las marcadas como importadas ou deixá-las |
 | `GET /api/annotations/for?target=` | agregação transparente — quem afirmou o quê |
 
 ### Restrições de honestidade
