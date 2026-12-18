@@ -630,3 +630,12 @@ def test_only_a_holder_or_the_swap_windows_short_read_is_said_in_use_by_name(err
     """Row 1023 (Opus reads A and B of the final head): a failing disk or low memory is not "in use by another connection" (a retry
     at the next unlock would meet it again); WAL recovery contention is."""
     assert encrypt_tool._held_by_another(_Named(errorname)) is in_use
+
+
+@pytest.mark.parametrize(("message", "in_use"), [
+    ("locking protocol", True), ("disk I/O error", True), ("database is locked", True),
+    ("attempt to write a readonly database", False), ("database disk image is malformed", False),
+])
+def test_an_unnamed_error_is_read_from_sqlites_fixed_message(message, in_use):
+    """Row 1023: an error that carries no SQLite error name (a wrapped one) is read from SQLite's fixed message."""
+    assert encrypt_tool._held_by_another(sqlite3.DatabaseError(message)) is in_use

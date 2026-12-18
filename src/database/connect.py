@@ -2228,7 +2228,7 @@ def snapshot_to_plaintext(src: Path | str, dest: Path | str) -> Path:
             _LOG.error(
                 "a plaintext copy failed (%s) and its unfinished file could not be removed: %s",
                 type(failed).__name__,
-                _masked_place(left.name, in_data=_in_data_folder(work)),
+                _masked_place(left.name, in_data=not moved and _in_data_folder(work)),  # a moved folder: no place claimed
             )
             if not isinstance(failed, Exception):
                 # an interrupt, an exit: passed on as it is, carrying the path, so no caller removes that name again by itself
