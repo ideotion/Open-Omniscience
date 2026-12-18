@@ -213,6 +213,12 @@ _FTS_SHADOW_TABLES = frozenset(
         "article_fts_title_config",
         "article_fts_title_vocab",
         "article_fts_title_state",
+        # Row 1093 (R1057): the per-word top lists and their change log (src/database/fts_top.py), built in the background
+        # beside the index, never by the ORM.
+        "article_fts_top",
+        "article_fts_top_words",
+        "article_fts_top_changes",
+        "article_fts_top_state",
     }
 )
 

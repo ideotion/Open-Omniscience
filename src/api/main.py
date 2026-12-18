@@ -305,6 +305,12 @@ def _stop_database_check() -> None:
     except Exception as exc:  # noqa: BLE001 - best-effort shutdown
         logger.debug("could not give back the article-list index attempt (%s)", type(exc).__name__)
     try:
+        from src.database.fts_top import BUILDER
+
+        BUILDER.stop()  # row 1093: the per-word top-list builder ends at its next look
+    except Exception as exc:  # noqa: BLE001 - best-effort shutdown
+        logger.debug("could not stop the search top-list builder (%s)", type(exc).__name__)
+    try:
         from src.database import repair
 
         repair.stop()  # the copy in hand ends at its next batch; the attempt is given back like the index build's
@@ -430,6 +436,13 @@ def _run_startup_upkeep() -> None:
     from src.analytics.sample_confirm import resume_if_requested
 
     resume_if_requested()
+    # Row 1093 (R1057): the search top lists are built in the background, idle only, from two minutes after this on.
+    try:
+        from src.database.fts_top import BUILDER as _top_lists
+
+        _top_lists.start()
+    except Exception as exc:  # noqa: BLE001 - the lists are never needed: every search can rank every match
+        log_failure(logger, "search top lists not started", exc, level=logging.WARNING)
 
     # R827 R7(a) / R830 stop rule (3): an import activation checked only on the tables it wrote, whose whole-file
     # check never ran (the process stopped first), is checked once here, read-only, in the background. A failure
@@ -2716,6 +2729,25 @@ def _query_articles(
                     near_default=adv.near, exact=adv.exact, ranked=False,
                 )
             else:
+                # Row 1093 (R1057): the page from the per-word top lists when it can be proved to be the full ranking's page,
+                # for a capped relevance list with nothing else to filter; None ranks every match below, as before.
+                if (sort_by in (None, "relevance") and not filters and not _dgate and not adv.include_quarantined
+                        and limit is not None and offset is not None):  # keyword_id serves only the keyword-count sort
+                    from src.database import fts_top as _fts_top
+
+                    _top = _fts_top.top_page(session, query, int(offset) + int(limit), cap=_MAX_FTS_CANDIDATES,
+                                             expand=expand, near_default=adv.near, exact=adv.exact)
+                    if _top is not None:
+                        if capped is not None:
+                            capped["cap"] = _MAX_FTS_CANDIDATES
+                        page_ids = _top[int(offset) : int(offset) + int(limit)]
+                        if _timer is not None:
+                            _timer.phase("fts")
+                        result = (list(page_ids) if ids_only else _load_articles_in_order(session, page_ids)), _MAX_FTS_CANDIDATES
+                        if _timer is not None:
+                            _timer.phase("load")
+                        _record_search_timing(_timer)
+                        return result
                 # One past the cap (R864): whether more articles match than are ranked is then known, at no
                 # extra query. The extra id is dropped, so the list and its order are the cap's as before.
                 # R875, row 541: the cap counts the articles this list can show. A quarantined match the reader has
