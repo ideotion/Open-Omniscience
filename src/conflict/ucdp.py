@@ -375,6 +375,7 @@ def parse_ged_csv(
         fields = reader.fieldnames or []
     except (UnicodeDecodeError, csv.Error):
         raise UcdpFormatError("not a UCDP GED or Candidate file: the header is not readable UTF-8 CSV") from None
+    bound.fed = 0  # the header is its own record
     if "id" not in fields:
         raise UcdpFormatError("not a UCDP GED or Candidate file: the header has no 'id' column")
     if len(set(fields)) != len(fields):

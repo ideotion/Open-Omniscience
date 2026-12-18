@@ -47,8 +47,8 @@
     const unread = (cfTally.skipped_no_id || 0) + (cfTally.skipped_duplicate_id || 0) + (cfTally.ragged_rows || 0);
     if (unread) heldOut.push(_tf("{n} rows of the file could not be read and were left out (counted, never guessed).", {n: unread}));
     heldOut.push(d.origin === "fetch"
-      ? _tf("Fetched from ucdp.uu.se on {date}.", {date: ooIsoDate(d.loaded_at)})
-      : _tf("Imported from a file on {date}.", {date: ooIsoDate(d.loaded_at)}));
+      ? _tf("Fetched from ucdp.uu.se on {date}.", {date: d.loaded_at ? ooIsoDate(d.loaded_at) : "?"})
+      : _tf("Imported from a file on {date}.", {date: d.loaded_at ? ooIsoDate(d.loaded_at) : "?"}));
     if (d.replaced_version) {
       heldOut.push(_tf("It replaced version {version} ({n} events).", {version: d.replaced_version, n: d.replaced_events || 0}));
     }
@@ -104,7 +104,11 @@
     }
     const last = _lastStatus.last || {};
     const cfSt = document.getElementById("conflict-status");
-    if (cfSt && last.ok === false && !cfSt.textContent) ooLive(cfSt, () => _why(last.reason));
+    // A past outcome is shown as one: its dataset and time beside it, never as the state of now.
+    if (cfSt && last.ok === false && !cfSt.textContent) {
+      ooLive(cfSt, () => _tf("Last load ({name}, {date}): {why}",
+        {name: last.dataset ? _name(last.dataset) : "?", date: last.at ? ooIsoDate(last.at) : "?", why: _why(last.reason)}));
+    }
   }
 
   async function _follow(followEl) {

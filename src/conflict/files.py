@@ -146,10 +146,12 @@ class Release:
 
 
 def _latest_year() -> int:
-    """The last two digits of the latest release year accepted: next year's (UCDP names a release by its year)."""
+    """The last two digits of the latest release year accepted: this year's (UCDP names each release by the year it comes
+    out in, GED's in June and Candidate's monthly). A file naming a later year is not a release: held, it would make every
+    real release read as older and lock it out."""
     from datetime import UTC, datetime
 
-    return (datetime.now(UTC).year + 1) % 100
+    return datetime.now(UTC).year % 100
 
 
 def release_of(name: str) -> tuple[str, str] | None:
@@ -159,7 +161,7 @@ def release_of(name: str) -> tuple[str, str] | None:
         return None
     year, month = m.group(1), m.group(3)
     if int(year) > _latest_year():
-        return None  # a release from years ahead would lock every real one out as "older than held"
+        return None  # a release from a year still to come would lock every real one out as "older than held"
     if month is None:
         return "ged", f"{year}.1"
     return "candidate", f"{year}.0.{int(month)}"

@@ -8345,25 +8345,51 @@ _CONFLICT_EVENT_VALID = (
     " AND (i.deaths_b IS NULL OR (typeof(i.deaths_b) = 'integer' AND i.deaths_b BETWEEN 0 AND 1000000000000))"
     " AND (i.deaths_civilians IS NULL OR (typeof(i.deaths_civilians) = 'integer' AND i.deaths_civilians BETWEEN 0 AND 1000000000000))"
     " AND (i.deaths_unknown IS NULL OR (typeof(i.deaths_unknown) = 'integer' AND i.deaths_unknown BETWEEN 0 AND 1000000000000))"
+    " AND ((i.latitude IS NULL) = (i.longitude IS NULL))"
     " AND (i.latitude IS NULL OR (typeof(i.latitude) IN ('real', 'integer') AND i.latitude BETWEEN -90 AND 90))"
     " AND (i.longitude IS NULL OR (typeof(i.longitude) IN ('real', 'integer') AND i.longitude BETWEEN -180 AND 180))"
-    " AND (i.conflict_name IS NULL OR (typeof(i.conflict_name) = 'text' AND instr(i.conflict_name, char(0)) = 0 AND length(i.conflict_name) <= 300))"
-    " AND (i.dyad_name IS NULL OR (typeof(i.dyad_name) = 'text' AND instr(i.dyad_name, char(0)) = 0 AND length(i.dyad_name) <= 300))"
-    " AND (i.side_a IS NULL OR (typeof(i.side_a) = 'text' AND instr(i.side_a, char(0)) = 0 AND length(i.side_a) <= 300))"
-    " AND (i.side_b IS NULL OR (typeof(i.side_b) = 'text' AND instr(i.side_b, char(0)) = 0 AND length(i.side_b) <= 300))"
-    " AND (i.country IS NULL OR (typeof(i.country) = 'text' AND instr(i.country, char(0)) = 0 AND length(i.country) <= 120))"
-    " AND (i.region IS NULL OR (typeof(i.region) = 'text' AND instr(i.region, char(0)) = 0 AND length(i.region) <= 60))"
-    " AND (i.adm_1 IS NULL OR (typeof(i.adm_1) = 'text' AND instr(i.adm_1, char(0)) = 0 AND length(i.adm_1) <= 200))"
-    " AND (i.adm_2 IS NULL OR (typeof(i.adm_2) = 'text' AND instr(i.adm_2, char(0)) = 0 AND length(i.adm_2) <= 200))"
-    " AND (i.where_description IS NULL OR (typeof(i.where_description) = 'text' AND instr(i.where_description, char(0)) = 0 AND length(i.where_description) <= 500))"
-    " AND (i.source_original IS NULL OR (typeof(i.source_original) = 'text' AND instr(i.source_original, char(0)) = 0 AND length(i.source_original) <= 500))"
-    " AND (i.date_start IS NULL OR (typeof(i.date_start) = 'text' AND instr(i.date_start, char(0)) = 0 AND date(i.date_start) = i.date_start))"
-    " AND (i.date_end IS NULL OR (typeof(i.date_end) = 'text' AND instr(i.date_end, char(0)) = 0 AND date(i.date_end) = i.date_end))"
+    " AND (i.conflict_name IS NULL OR (typeof(i.conflict_name) = 'text' AND oo_utf8(CAST(i.conflict_name AS BLOB)) AND instr(i.conflict_name, char(0)) = 0 AND length(i.conflict_name) <= 300))"
+    " AND (i.dyad_name IS NULL OR (typeof(i.dyad_name) = 'text' AND oo_utf8(CAST(i.dyad_name AS BLOB)) AND instr(i.dyad_name, char(0)) = 0 AND length(i.dyad_name) <= 300))"
+    " AND (i.side_a IS NULL OR (typeof(i.side_a) = 'text' AND oo_utf8(CAST(i.side_a AS BLOB)) AND instr(i.side_a, char(0)) = 0 AND length(i.side_a) <= 300))"
+    " AND (i.side_b IS NULL OR (typeof(i.side_b) = 'text' AND oo_utf8(CAST(i.side_b AS BLOB)) AND instr(i.side_b, char(0)) = 0 AND length(i.side_b) <= 300))"
+    " AND (i.country IS NULL OR (typeof(i.country) = 'text' AND oo_utf8(CAST(i.country AS BLOB)) AND instr(i.country, char(0)) = 0 AND length(i.country) <= 120))"
+    " AND (i.region IS NULL OR (typeof(i.region) = 'text' AND oo_utf8(CAST(i.region AS BLOB)) AND instr(i.region, char(0)) = 0 AND length(i.region) <= 60))"
+    " AND (i.adm_1 IS NULL OR (typeof(i.adm_1) = 'text' AND oo_utf8(CAST(i.adm_1 AS BLOB)) AND instr(i.adm_1, char(0)) = 0 AND length(i.adm_1) <= 200))"
+    " AND (i.adm_2 IS NULL OR (typeof(i.adm_2) = 'text' AND oo_utf8(CAST(i.adm_2 AS BLOB)) AND instr(i.adm_2, char(0)) = 0 AND length(i.adm_2) <= 200))"
+    " AND (i.where_description IS NULL OR (typeof(i.where_description) = 'text' AND oo_utf8(CAST(i.where_description AS BLOB)) AND instr(i.where_description, char(0)) = 0 AND length(i.where_description) <= 500))"
+    " AND (i.source_original IS NULL OR (typeof(i.source_original) = 'text' AND oo_utf8(CAST(i.source_original AS BLOB)) AND instr(i.source_original, char(0)) = 0 AND length(i.source_original) <= 500))"
+    " AND (i.date_start IS NULL OR (typeof(i.date_start) = 'text' AND oo_utf8(CAST(i.date_start AS BLOB)) AND instr(i.date_start, char(0)) = 0 AND date(i.date_start) = i.date_start"
+    " AND i.date_start >= '0001-01-01'))"
+    " AND (i.date_end IS NULL OR (typeof(i.date_end) = 'text' AND oo_utf8(CAST(i.date_end AS BLOB)) AND instr(i.date_end, char(0)) = 0 AND date(i.date_end) = i.date_end"
+    " AND i.date_end >= '0001-01-01'))"
 )
 
 
 #: The one load-time shape this app writes (SQLAlchemy's SQLite DateTime text): anything else is carried as NULL.
 _LOADED_AT = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{1,6})?")
+
+
+def _utf8_or_none(value):
+    """Bytes read from the incoming file, as text when they are UTF-8, else None (a None never matches a check below)."""
+    if not isinstance(value, bytes):
+        return value
+    try:
+        return value.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+
+
+def _is_utf8_text(value) -> int:
+    """SQLite helper for the event filter: 1 when a text value's bytes are UTF-8 (a forged one would break later reads)."""
+    if value is None:
+        return 1
+    if isinstance(value, str):
+        return 1
+    try:
+        bytes(value).decode("utf-8")
+    except (UnicodeDecodeError, TypeError):
+        return 0
+    return 1
 
 
 def _latest_ucdp_year() -> int:
@@ -8430,10 +8456,21 @@ def _merge_conflict_events(con, batch_id, results) -> None:
         results["conflict_events"] = d  # a backup written before the tables existed carries none
         return
     local = {r[0]: r[1] for r in _q(con, "SELECT dataset, version FROM main.conflict_datasets")}
-    for ds, version, origin, loaded_at, _events, tally in _q(
+    # Text read as bytes and decoded strictly here: a value that is not UTF-8 would otherwise abort the whole restore.
+    con.create_function("oo_utf8", 1, _is_utf8_text, deterministic=True)
+    seen: set[str] = set()
+    for raw in _q(
         con,
-        "SELECT dataset, version, origin, loaded_at, events, tally_json FROM inc.conflict_datasets ORDER BY dataset",
+        "SELECT CAST(dataset AS BLOB), CAST(version AS BLOB), CAST(origin AS BLOB), CAST(loaded_at AS BLOB), events,"
+        " CAST(tally_json AS BLOB) FROM inc.conflict_datasets ORDER BY dataset",
     ):
+        ds, version, origin, loaded_at, _events, tally = (_utf8_or_none(v) if i != 4 else v for i, v in enumerate(raw))
+        if ds in seen:  # a forged table without its key: one release per dataset, the first one read
+            d.deferred += 1
+            d.note = "an incoming conflict dataset listed twice was carried once"
+            continue
+        if isinstance(ds, str):
+            seen.add(ds)
         if (ds not in ("ged", "candidate") or not isinstance(version, str) or not _UCDP_VERSION.fullmatch(version)
                 or int(version[:2]) > _latest_ucdp_year()):
             d.deferred += 1

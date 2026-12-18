@@ -3115,6 +3115,7 @@
   "Last fetch: {new} new, {revised} revised, {unchanged} unchanged values; {gaps} published gaps.": "Последняя загрузка: новых {new}, пересмотренных {revised}, без изменений {unchanged}; опубликованных пропусков {gaps}.",
   "Last fetched": "Последняя загрузка",
   "Last import": "Последний импорт",
+  "Last load ({name}, {date}): {why}": "Последняя загрузка ({name}, {date}): {why}",
   "Last migration": "Последняя миграция",
   "Last quarter moon": "Последняя четверть",
   "Last rebuild finished in {secs} s. The old file was kept as {name}.": "Последняя перестройка завершилась за {secs} с. Старый файл сохранён как {name}.",

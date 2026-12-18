@@ -3115,6 +3115,7 @@
   "Last fetch: {new} new, {revised} revised, {unchanged} unchanged values; {gaps} published gaps.": "Pengambilan terakhir: {new} baru, {revised} direvisi, {unchanged} tidak berubah; {gaps} celah yang dipublikasikan.",
   "Last fetched": "Terakhir diambil",
   "Last import": "Impor terakhir",
+  "Last load ({name}, {date}): {why}": "Pemuatan terakhir ({name}, {date}): {why}",
   "Last migration": "Migrasi terakhir",
   "Last quarter moon": "Bulan perbani akhir",
   "Last rebuild finished in {secs} s. The old file was kept as {name}.": "Pembangunan ulang terakhir selesai dalam {secs} dtk. Berkas lama disimpan sebagai {name}.",

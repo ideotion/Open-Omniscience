@@ -3115,6 +3115,7 @@
   "Last fetch: {new} new, {revised} revised, {unchanged} unchanged values; {gaps} published gaps.": "آخر جلب: {new} جديدة، {revised} منقّحة، {unchanged} دون تغيير؛ {gaps} فجوات منشورة.",
   "Last fetched": "آخر جلب",
   "Last import": "آخر استيراد",
+  "Last load ({name}, {date}): {why}": "آخر تحميل ({name}، {date}): {why}",
   "Last migration": "آخر ترحيل",
   "Last quarter moon": "التربيع الأخير",
   "Last rebuild finished in {secs} s. The old file was kept as {name}.": "انتهت آخر إعادة بناء في {secs} ث. احتُفظ بالملف القديم باسم {name}.",

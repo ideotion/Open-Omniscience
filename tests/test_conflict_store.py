@@ -777,3 +777,39 @@ def test_an_ssrf_refusal_is_a_network_failure_and_an_import_never_the_switchs(mo
     assert F.failure_reason(ConnectTargetRefused("private address")) == "network"
     monkeypatch.setattr(fetch_mod, "kill_switch_active", lambda: True)
     assert F.failure_reason(OSError("disk"), "file") == "other"
+
+
+def test_a_restore_survives_text_that_is_not_utf8_and_a_dataset_listed_twice(tmp_path):
+    from sqlalchemy import text
+
+    from src.backup.merge import merge_corpus
+
+    inc, live = tmp_path / "inc.db", tmp_path / "live.db"
+    _load(_corpus(inc), _csv(4), "GEDEvent_v26_1.csv")
+    with _corpus(inc)() as s:
+        s.execute(text("UPDATE conflict_events SET conflict_name = CAST(x'61ff62' AS TEXT) WHERE event_id = 1"))
+        s.execute(text("UPDATE conflict_events SET date_start = '0000-01-01' WHERE event_id = 2"))
+        s.execute(text("UPDATE conflict_events SET longitude = NULL WHERE event_id = 3"))
+        s.commit()
+    _corpus(live)
+    results, _ = merge_corpus(inc, live, _META)
+    assert (results["conflict_events"]["new"], results["conflict_events"]["deferred"]) == (1, 3)
+    with _corpus(live)() as s:
+        assert [e.event_id for e in s.query(ConflictEvent).all()] == [4]
+
+    inc2, live2 = tmp_path / "inc2.db", tmp_path / "live2.db"
+    _load(_corpus(inc2), _csv(2), "GEDEvent_v26_1.csv")
+    with _corpus(inc2)() as s:  # a forged table without its key, and an origin that is not UTF-8
+        s.execute(text("CREATE TABLE cd2 AS SELECT * FROM conflict_datasets"))
+        s.execute(text("INSERT INTO cd2 SELECT * FROM conflict_datasets"))
+        s.execute(text("UPDATE cd2 SET origin = CAST(x'ff' AS TEXT)"))
+        s.execute(text("DROP TABLE conflict_datasets"))
+        s.execute(text("ALTER TABLE cd2 RENAME TO conflict_datasets"))
+        s.commit()
+    _corpus(live2)
+    results, _ = merge_corpus(inc2, live2, _META)
+    assert results["conflict_events"]["new"] == 2 and results["conflict_events"]["deferred"] == 1
+
+
+def test_a_nul_in_a_cell_is_never_stored():
+    assert S._cut("a\x00b", 10) == "ab"  # every text a load writes passes through _cut

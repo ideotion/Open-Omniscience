@@ -3115,6 +3115,7 @@
   "Last fetch: {new} new, {revised} revised, {unchanged} unchanged values; {gaps} published gaps.": "শেষ আনা: {new}টি নতুন, {revised}টি সংশোধিত, {unchanged}টি অপরিবর্তিত; {gaps}টি প্রকাশিত ফাঁক।",
   "Last fetched": "শেষবার আনা হয়েছে",
   "Last import": "শেষ আমদানি",
+  "Last load ({name}, {date}): {why}": "শেষ লোড ({name}, {date}): {why}",
   "Last migration": "সর্বশেষ মাইগ্রেশন",
   "Last quarter moon": "শেষ চতুর্থাংশ চাঁদ",
   "Last rebuild finished in {secs} s. The old file was kept as {name}.": "শেষবারের আবার তৈরি {secs} সেকেন্ডে শেষ হয়েছে। পুরনো ফাইলটি {name} নামে রাখা হয়েছে।",

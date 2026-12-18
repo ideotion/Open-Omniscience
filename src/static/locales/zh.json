@@ -3115,6 +3115,7 @@
   "Last fetch: {new} new, {revised} revised, {unchanged} unchanged values; {gaps} published gaps.": "上次获取：新增 {new}，修订 {revised}，未变 {unchanged}；已发布的缺口 {gaps} 个。",
   "Last fetched": "上次获取",
   "Last import": "上次导入",
+  "Last load ({name}, {date}): {why}": "上次载入（{name}，{date}）：{why}",
   "Last migration": "上次迁移",
   "Last quarter moon": "下弦月",
   "Last rebuild finished in {secs} s. The old file was kept as {name}.": "上次重建用时 {secs} 秒完成。旧文件保留为 {name}。",

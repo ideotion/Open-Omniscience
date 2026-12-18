@@ -3115,6 +3115,7 @@
   "Last fetch: {new} new, {revised} revised, {unchanged} unchanged values; {gaps} published gaps.": "前回の取得：新規 {new}、改訂 {revised}、変更なし {unchanged}。公表された欠測 {gaps} 件。",
   "Last fetched": "最終取得",
   "Last import": "前回のインポート",
+  "Last load ({name}, {date}): {why}": "前回の読み込み（{name}、{date}）：{why}",
   "Last migration": "前回の移行",
   "Last quarter moon": "下弦の月",
   "Last rebuild finished in {secs} s. The old file was kept as {name}.": "前回の再構築は {secs} 秒で完了しました。古いファイルは {name} として残してあります。",

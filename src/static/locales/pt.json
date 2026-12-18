@@ -3115,6 +3115,7 @@
   "Last fetch: {new} new, {revised} revised, {unchanged} unchanged values; {gaps} published gaps.": "Última obtenção: {new} novos, {revised} revistos, {unchanged} inalterados; {gaps} lacunas publicadas.",
   "Last fetched": "Última obtenção",
   "Last import": "Última importação",
+  "Last load ({name}, {date}): {why}": "Último carregamento ({name}, {date}): {why}",
   "Last migration": "Última migração",
   "Last quarter moon": "Quarto minguante",
   "Last rebuild finished in {secs} s. The old file was kept as {name}.": "A última reconstrução terminou em {secs} s. O ficheiro antigo foi mantido como {name}.",

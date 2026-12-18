@@ -78,7 +78,8 @@ def _former_state():
 
 
 def _cut(text: str | None, limit: int) -> str | None:
-    return text[:limit] if text is not None else None
+    """The text as stored: NUL removed (a database text value is cut at it by some readers) and cut to ``limit``."""
+    return text.replace("\x00", "")[:limit] if text is not None else None
 
 
 def current_version(session: Session, dataset: str) -> str | None:

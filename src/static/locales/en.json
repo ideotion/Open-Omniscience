@@ -3115,6 +3115,7 @@
   "Last fetch: {new} new, {revised} revised, {unchanged} unchanged values; {gaps} published gaps.": "Last fetch: {new} new, {revised} revised, {unchanged} unchanged values; {gaps} published gaps.",
   "Last fetched": "Last fetched",
   "Last import": "Last import",
+  "Last load ({name}, {date}): {why}": "Last load ({name}, {date}): {why}",
   "Last migration": "Last migration",
   "Last quarter moon": "Last quarter moon",
   "Last rebuild finished in {secs} s. The old file was kept as {name}.": "Last rebuild finished in {secs} s. The old file was kept as {name}.",

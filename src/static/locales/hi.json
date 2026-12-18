@@ -3115,6 +3115,7 @@
   "Last fetch: {new} new, {revised} revised, {unchanged} unchanged values; {gaps} published gaps.": "पिछली प्राप्ति: {new} नए, {revised} संशोधित, {unchanged} अपरिवर्तित; {gaps} प्रकाशित रिक्तियाँ।",
   "Last fetched": "अंतिम प्राप्ति",
   "Last import": "पिछला आयात",
+  "Last load ({name}, {date}): {why}": "पिछला लोड ({name}, {date}): {why}",
   "Last migration": "पिछला माइग्रेशन",
   "Last quarter moon": "अंतिम चतुर्थांश चंद्रमा",
   "Last rebuild finished in {secs} s. The old file was kept as {name}.": "पिछली बार फिर से बनाना {secs} से. में पूरा हुआ। पुरानी फ़ाइल {name} के रूप में रखी गई।",
