@@ -190,7 +190,7 @@ def _bar_target_is_open(key: str) -> bool:
 def bar_for(key: str) -> dict | None:
     """The bar set for a measure or a K13 block, or None (no bar set yet). A copy, so a caller cannot edit the table."""
     bar = _BARS.get(key)
-    if not bar_is_honest(bar) or not _bar_target_is_open(key):
+    if bar is None or not bar_is_honest(bar) or not _bar_target_is_open(key):
         return None  # absent, or a guess the self-test names (bars_table_honest): never served as a bar
     return {"value": bar["value"], "unit": bar.get("unit", ""),
             "provenance": {k: str(bar["provenance"][k]) for k in BAR_PROVENANCE_FIELDS}}
