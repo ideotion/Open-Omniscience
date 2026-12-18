@@ -2080,7 +2080,7 @@ def _folder_in_use(held: int | None) -> bool:
     return False
 
 
-def _overwrite_and_remove(work: Path, ident: tuple[int, int]) -> bool:
+def _overwrite_and_remove(work: Path, ident: tuple[int, int], *, in_data: bool = False) -> bool:
     """A leftover private folder's plaintext files are overwritten before they are removed (row 1020, R1015: the plaintext-removal
     rule), through a descriptor of the folder held for both steps. Returns whether no file of it is left. Never raises."""
     held = _open_dir(work, ident)
@@ -2088,7 +2088,7 @@ def _overwrite_and_remove(work: Path, ident: tuple[int, int]) -> bool:
         if _folder_in_use(held):  # a copy another process is still reading (row 1020)
             return False
         try:
-            _overwrite_private(work, ident, held)
+            _overwrite_private(work, ident, held, in_data=in_data)
         finally:
             removed = _empty_and_remove(work, ident, held)
         return removed
@@ -2106,7 +2106,8 @@ def _live_library_folder() -> Path | None:
         live = main_db_path()
         # Row 1022(b): an in-memory DATABASE_URL (or one naming no file) has no folder and no private copies: it adds none to the
         # sweep. A relative one is opened against the folder the app runs in, and its private copies are made there, so that folder
-        # is the library's and stays swept (security read A of #2706), resolved the way the store's own open resolves it.
+        # is the library's and stays swept (security read A of #2706). Limit: a dialect or query-string URL gives a folder named from
+        # the URL's text, which does not exist, so the sweep finds nothing there and removes nothing (Opus read B of #2706).
         if live is None or live.name in ("", ":memory:") or str(live).startswith("sqlite:"):
             return None
         return Path(os.path.realpath(os.path.dirname(os.path.abspath(live))))
@@ -2152,7 +2153,7 @@ def sweep_snapshot_leftovers(folder: Path | str) -> int:
                 newest = max([st.st_mtime] + [os.lstat(path / n).st_mtime for n in os.listdir(path)])
                 if time.time() - newest < _LEFTOVER_QUIET_S:
                     why = "changed recently (a copy may still be running)"
-            if why is None and _overwrite_and_remove(path, (st.st_dev, st.st_ino)):
+            if why is None and _overwrite_and_remove(path, (st.st_dev, st.st_ino), in_data=in_data):
                 removed += 1
                 _LOG.info("removed a snapshot folder a stopped copy left: %s", _masked_place(name, in_data=in_data))
                 continue
@@ -2317,11 +2318,12 @@ def reencrypt_plain_to(src_plain: Path | str, dest: Path | str, key: str) -> Pat
     return dest_p
 
 
-def _overwrite_private(work: Path, ident: tuple[int, int] | None, held: int | None) -> None:
+def _overwrite_private(work: Path, ident: tuple[int, int] | None, held: int | None, *, in_data: bool = False) -> None:
     """Row 1020 (R1015): overwrite every regular file in a private plaintext folder before it is removed (the plaintext-removal
     rule: defence in depth only, as for the replaced store; SSDs and copy-on-write file systems may keep old blocks). Through the
     folder's held descriptor where there is one, so a folder moved or swapped for a link is never written through; on Windows by
-    name, the folder's identity checked first. A link, or any entry that is not a regular file, is never written. Never raises."""
+    name, the folder's identity checked first. A link, or any entry that is not a regular file, is never written. ``in_data``: the
+    folder is inside the data folder, so its lines name it the way the start-up sweep does (Opus read A of #2706). Never raises."""
     if ident is None:
         return
     try:
@@ -2353,10 +2355,10 @@ def _overwrite_private(work: Path, ident: tuple[int, int] | None, held: int | No
                     "a private plaintext copy was %s without its overwrite (%s): %s",
                     "removed" if unlinked else "not overwritten and is not removed yet",
                     "another name holds the file" if overwritten is None else "the overwrite did not complete",
-                    _masked_place(work.name, in_data=False),
+                    _masked_place(work.name, in_data=in_data),
                 )
         except Exception:  # noqa: BLE001 - one entry never stops the others; the removal below says what stays
-            _LOG.warning("a private plaintext copy could not be overwritten before its removal: %s", _masked_place(work.name, in_data=False))
+            _LOG.warning("a private plaintext copy could not be overwritten before its removal: %s", _masked_place(work.name, in_data=in_data))
 
 
 #: Row 1020 (R1015): said when the private copy a plaintext store is read through could not be made from it (an unreadable

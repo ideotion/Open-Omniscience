@@ -609,3 +609,23 @@ def test_a_real_busy_store_is_said_in_use_by_sqlites_own_error_name(tmp_path):
         a.close()
     assert str(got.value.sqlite_errorname).startswith("SQLITE_BUSY")  # the name branch is the one read, not the text fallback
     assert encrypt_tool._held_by_another(got.value)
+
+
+class _Named(sqlite3.OperationalError):
+    """A driver error carrying SQLite's own error name, as Python 3.11+ sets it."""
+
+    def __init__(self, errorname: str):
+        super().__init__("some driver text")
+        self.sqlite_errorname = errorname
+
+
+@pytest.mark.parametrize(("errorname", "in_use"), [
+    ("SQLITE_BUSY", True), ("SQLITE_BUSY_SNAPSHOT", True), ("SQLITE_LOCKED_SHAREDCACHE", True), ("SQLITE_PROTOCOL", True),
+    ("SQLITE_IOERR", True), ("SQLITE_IOERR_SHORT_READ", True), ("SQLITE_IOERR_SHMLOCK", True), ("SQLITE_IOERR_SHMOPEN", True),
+    ("SQLITE_IOERR_READ", False), ("SQLITE_IOERR_WRITE", False), ("SQLITE_IOERR_NOMEM", False), ("SQLITE_IOERR_CORRUPTFS", False),
+    ("SQLITE_READONLY", False), ("SQLITE_CANTOPEN", False), ("SQLITE_CORRUPT", False),
+])
+def test_only_a_holder_or_a_side_file_refusal_is_said_in_use_by_name(errorname, in_use):
+    """Row 1023 (Opus reads A and B of the final head): a failing disk or low memory is not "in use by another connection" (a retry
+    at the next unlock would meet it again); WAL recovery contention is."""
+    assert encrypt_tool._held_by_another(_Named(errorname)) is in_use

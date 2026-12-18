@@ -347,13 +347,23 @@ def _drain_wal(p: Path) -> None:
         raise EncryptToolError(sentence.said(_IN_USE_BEFORE_ENCRYPTING, name=p.name))
 
 
+#: Row 1023: the SQLite error names said as "in use": a busy or locked store, WAL recovery contention, the plain I/O error a
+#: refusal inside the swap window gives, and the side-file (-shm) and lock I/O codes. Other ``SQLITE_IOERR_*`` codes are a disk.
+_IN_USE_ERROR_NAMES = frozenset({
+    "SQLITE_BUSY", "SQLITE_LOCKED", "SQLITE_PROTOCOL", "SQLITE_IOERR", "SQLITE_IOERR_SHORT_READ", "SQLITE_IOERR_LOCK",
+    "SQLITE_IOERR_SHMOPEN", "SQLITE_IOERR_SHMMAP", "SQLITE_IOERR_SHMLOCK", "SQLITE_IOERR_SHMSIZE",
+})
+
+
 def _held_by_another(exc: BaseException) -> bool:
     """Row 1023 (security read B of #2706): only a busy or locked store, or the I/O error SQLite answers after a refusal inside
     the swap window removed its side files, is said as in use; a read-only or unopenable store is not (it would never be "tried
-    again" with any other result). Read from SQLite's own error name, else from its fixed message."""
+    again" with any other result), and neither is a failing disk or low memory (the other I/O codes: Opus reads A and B of the
+    final head). WAL recovery contention (SQLITE_PROTOCOL) is in use. Read from SQLite's own error name, else from its fixed
+    message."""
     name = str(getattr(exc, "sqlite_errorname", "") or "")
     if name:
-        return name in ("SQLITE_BUSY", "SQLITE_LOCKED") or name.startswith(("SQLITE_BUSY_", "SQLITE_LOCKED_", "SQLITE_IOERR"))
+        return name in _IN_USE_ERROR_NAMES or name.startswith(("SQLITE_BUSY_", "SQLITE_LOCKED_"))
     text = str(exc).lower()
     return "database is locked" in text or "database table is locked" in text or "disk i/o error" in text
 

@@ -104,6 +104,35 @@ def test_a_leftover_outside_the_data_folder_is_not_labelled_as_in_it(tmp_path, m
     assert "<data>/" in inside
 
 
+@pytest.mark.skipif(os.name == "nt", reason="the held-folder overwrite path is POSIX; Windows overwrites by name")
+def test_a_swept_leftover_in_the_data_folder_says_its_missed_overwrite_as_in_it(tmp_path, monkeypatch, caplog):
+    """Opus read A of #2706's final head: the start-up sweep's own overwrite line names a leftover in the data folder the way the
+    sweep's other lines do (``<data>/``), not as outside it."""
+    import src.safety.crypto_erase as ce
+
+    real = ce._shred
+
+    def not_overwritten(path, **kw):
+        seen, _over, unlinked = real(path, **kw)
+        return (seen, False, unlinked)
+
+    monkeypatch.setattr(ce, "_shred", not_overwritten)
+    data = tmp_path / "data"
+    data.mkdir()
+    monkeypatch.setattr("src.paths.data_dir", lambda: data)
+    monkeypatch.setattr(connect_mod, "_live_library_folder", lambda: None)
+    left = data / (SNAPSHOT_WORK_PREFIX + "left")
+    left.mkdir(mode=0o700)
+    (left / "copy.db").write_bytes(b"plaintext" * 10)
+    old = 1_000_000_000
+    os.utime(left / "copy.db", (old, old))
+    os.utime(left, (old, old))
+    with caplog.at_level(logging.WARNING, logger="database.connect"):
+        connect_mod.sweep_snapshot_leftovers(data)
+    said = [r.getMessage() for r in caplog.records if "without its overwrite" in r.getMessage()]
+    assert said and all("<data>/" in m and ".../" not in m for m in said)
+
+
 def test_a_copy_stopped_before_it_looked_at_its_folder_leaves_no_folder_and_names_no_copy(tmp_path, monkeypatch, caplog):
     src = tmp_path / "custody_log.db"
     _store(src)
@@ -129,7 +158,8 @@ def test_an_in_memory_library_adds_no_folder_to_the_sweep(monkeypatch, url):
 
 def test_a_relative_library_adds_the_folder_it_is_opened_in(tmp_path, monkeypatch):
     """Security read A of #2706: a relative library is opened against the folder the app runs in, and its private copies are made
-    there, so that folder stays swept (a crash leftover beside it is not left unseen)."""
+    there, so that folder stays swept (a crash leftover beside it is not left unseen). A regression guard: the code before #2706
+    gave the same folder here; it keeps the in-memory refusal above from widening to relative addresses."""
     import src.database.session as session_mod
 
     monkeypatch.chdir(tmp_path)
