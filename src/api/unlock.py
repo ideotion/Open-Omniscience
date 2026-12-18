@@ -21,6 +21,7 @@ machine or a copied file, never a compromised running session.
 
 from __future__ import annotations
 
+import contextlib
 import functools
 import logging
 import os
@@ -515,10 +516,8 @@ def _at_start_offer() -> dict:
             if not p.is_file() or p.stat().st_size == 0 or is_encrypted_file(p) is not False:
                 continue
             size = p.stat().st_size
-            try:
+            with contextlib.suppress(FileNotFoundError):  # no log file: nothing beyond the file itself is copied
                 size += os.stat(str(p) + "-wal").st_size
-            except FileNotFoundError:
-                pass
             free = _disk_free(p.parent)
         except OSError:
             return {**out, "why": "not-read"}
@@ -592,7 +591,12 @@ def encrypt_at_start_now(body: AtStartBody) -> dict:
     and the stores left are finished at the next unlock, as after the encrypt button."""
     from src.database import at_rest_state, encrypt_at_start
     from src.database.connect import SnapshotLeftOnDisk, invalidate_header_cache, set_passphrase
-    from src.database.encrypt_tool import EncryptNoRoom, EncryptPartial, EncryptToolError, encrypt_all
+    from src.database.encrypt_tool import (
+        EncryptNoRoom,
+        EncryptPartial,
+        EncryptToolError,
+        encrypt_all,
+    )
 
     if app_lock_state() != "encrypt-at-start":
         raise HTTPException(status_code=409, detail="this start was not asked to encrypt")
