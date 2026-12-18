@@ -150,7 +150,7 @@ def settle_withheld_trust(body: WithheldTrustDecision) -> dict:
 class WithheldMineDecision(BaseModel):
     apply: bool = False
     count: int
-    digest: str | None = None
+    digest: str  # required (final-head security read): the answer names the held set, never only its size
 
 
 @router.get("/withheld-mine")

@@ -73,10 +73,10 @@ def test_withheld_annotations_are_held_until_the_person_chooses(tmp_path):
     store.merge_mine(_incoming("c.example", "d.example"), signed_here=False)
     assert store.withheld_mine()["count"] == 2
     with pytest.raises(ValueError, match="nothing was changed"):
-        store.settle_withheld_mine(apply=True, expected_count=1)  # not the number shown
+        store.settle_withheld_mine(apply=True, expected_count=1, expected_digest=store.withheld_mine()["digest"])  # not the number shown
     assert store.withheld_mine()["count"] == 2
     assert [a["target"] for a in store.load_mine()["annotations"]] == ["a.example"]
-    out = store.settle_withheld_mine(apply=True, expected_count=2)
+    out = store.settle_withheld_mine(apply=True, expected_count=2, expected_digest=store.withheld_mine()["digest"])
     assert out == {"added": 2, "same": 0, "conflicts": 0}
     got = {a["target"]: a.get("imported") is True for a in store.load_mine()["annotations"]}
     assert got == {"a.example": False, "c.example": True, "d.example": True}
@@ -87,7 +87,7 @@ def test_withheld_annotations_are_held_until_the_person_chooses(tmp_path):
 def test_letting_them_go_adds_nothing(tmp_path):
     store.add_annotation("a.example", "ownership", "owned by A")
     store.merge_mine(_incoming("c.example"), signed_here=False)
-    assert store.settle_withheld_mine(apply=False, expected_count=1) == {"added": 0, "same": 0, "conflicts": 0}
+    assert store.settle_withheld_mine(apply=False, expected_count=1, expected_digest=store.withheld_mine()["digest"]) == {"added": 0, "same": 0, "conflicts": 0}
     assert store.withheld_mine()["count"] == 0
     assert [a["target"] for a in store.load_mine()["annotations"]] == ["a.example"]
 
@@ -96,7 +96,7 @@ def test_one_you_already_have_is_not_added_twice(tmp_path):
     store.add_annotation("a.example", "ownership", "owned by A")
     store.merge_mine(_incoming("c.example"), signed_here=False)
     store.merge_mine(_incoming("c.example"), signed_here=True)  # your own backup brings the same annotation, unmarked
-    out = store.settle_withheld_mine(apply=True, expected_count=1)
+    out = store.settle_withheld_mine(apply=True, expected_count=1, expected_digest=store.withheld_mine()["digest"])
     assert out == {"added": 0, "same": 1, "conflicts": 0}
     c = [a for a in store.load_mine()["annotations"] if a["target"] == "c.example"]
     assert len(c) == 1 and c[0].get("imported") is not True, "yours wins"
@@ -127,7 +127,7 @@ def test_a_held_conflict_is_counted_as_one(tmp_path):
     store.merge_mine(_incoming("c.example", note="theirs"), signed_here=False)
     store.merge_mine({"annotations": [{"target": "c.example", "kind": "ownership", "value": "owned by c.example", "note": "mine",
                                        "created_at": T0}]}, signed_here=True)
-    assert store.settle_withheld_mine(apply=True, expected_count=1) == {"added": 0, "same": 0, "conflicts": 1}
+    assert store.settle_withheld_mine(apply=True, expected_count=1, expected_digest=store.withheld_mine()["digest"]) == {"added": 0, "same": 0, "conflicts": 1}
     [c] = [a for a in store.load_mine()["annotations"] if a["target"] == "c.example"]
     assert c["note"] == "mine" and c.get("imported") is not True
 
@@ -177,10 +177,15 @@ def test_the_routes_ask_with_the_number_shown(tmp_path):
     c = TestClient(app)
     store.add_annotation("a.example", "ownership", "owned by A")
     store.merge_mine(_incoming("c.example"), signed_here=False)
-    assert c.get("/api/annotations/withheld-mine").json()["count"] == 1
-    assert c.post("/api/annotations/withheld-mine", json={"apply": True, "count": 2}).status_code == 409
-    assert c.post("/api/annotations/withheld-mine", json={"apply": True, "count": -1}).status_code == 400
-    r = c.post("/api/annotations/withheld-mine", json={"apply": True, "count": 1})
+    shown = c.get("/api/annotations/withheld-mine").json()
+    assert shown["count"] == 1
+    digest = shown["digest"]
+    assert c.post("/api/annotations/withheld-mine", json={"apply": True, "count": 2, "digest": digest}).status_code == 409
+    assert c.post("/api/annotations/withheld-mine", json={"apply": True, "count": -1, "digest": digest}).status_code == 400
+    # the answer must name the held set: no digest, or another one, changes nothing
+    assert c.post("/api/annotations/withheld-mine", json={"apply": True, "count": 1}).status_code == 422
+    assert c.post("/api/annotations/withheld-mine", json={"apply": True, "count": 1, "digest": "0" * 64}).status_code == 409
+    r = c.post("/api/annotations/withheld-mine", json={"apply": True, "count": 1, "digest": digest})
     assert r.status_code == 200 and r.json()["added"] == 1
     mine = c.get("/api/annotations/mine").json()["annotations"]
     assert [a.get("imported") is True for a in mine] == [False, True]
@@ -198,7 +203,7 @@ def test_the_same_number_of_other_annotations_is_not_the_set_shown(tmp_path):
     store.add_annotation("a.example", "ownership", "owned by A")
     store.merge_mine(_incoming("c.example"), signed_here=False)
     shown = store.withheld_mine()["digest"]
-    store.settle_withheld_mine(apply=False, expected_count=1)
+    store.settle_withheld_mine(apply=False, expected_count=1, expected_digest=store.withheld_mine()["digest"])
     store.merge_mine(_incoming("z.example"), signed_here=False)
     with pytest.raises(ValueError, match="no longer the ones shown"):
         store.settle_withheld_mine(apply=True, expected_count=1, expected_digest=shown)

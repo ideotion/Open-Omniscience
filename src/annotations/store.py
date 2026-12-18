@@ -239,11 +239,11 @@ def withheld_mine() -> dict:
     return {"count": len(d["annotations"]), "held_since": d.get("held_since"), "digest": _held_digest(d["annotations"])}
 
 
-def settle_withheld_mine(*, apply: bool, expected_count: int, expected_digest: str | None = None) -> dict:
+def settle_withheld_mine(*, apply: bool, expected_count: int, expected_digest: str) -> dict:
     """Row 1079 (R1033): add the held annotations to your set, each marked imported (``apply``), or let them go; the held file is removed
     either way (the backup they came from still holds them). ``expected_count`` is the number the person was shown: when it no longer
-    matches (another import held more since), nothing changes and ValueError says so, so a click never adds more than it named; with
-    ``expected_digest`` (from :func:`withheld_mine`) the set itself must still be the one shown.
+    matches (another import held more since), nothing changes and ValueError says so, so a click never adds more than it named; and
+    ``expected_digest`` (from :func:`withheld_mine`, always required) must still name the set that was shown.
     Returns ``added``, ``same`` (already in your set) and ``conflicts`` (in your set with another note: yours kept)."""
     out = {"added": 0, "same": 0, "conflicts": 0}
     with file_lock(_mine_path()), file_lock(_withheld_path()):
@@ -252,7 +252,7 @@ def settle_withheld_mine(*, apply: bool, expected_count: int, expected_digest: s
             raise ValueError(
                 f"the number of held annotations is now {len(held)}, not {expected_count}; nothing was changed, look again before deciding"
             )
-        if expected_digest is not None and expected_digest != _held_digest(held):
+        if held and expected_digest != _held_digest(held):
             raise ValueError("the held annotations are no longer the ones shown; nothing was changed, look again before deciding")
         if apply and held:
             d = load_mine(locked=True)
