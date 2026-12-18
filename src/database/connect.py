@@ -2098,6 +2098,19 @@ def _overwrite_and_remove(work: Path, ident: tuple[int, int], *, in_data: bool =
                 os.close(held)
 
 
+def _in_data_folder(folder: Path) -> bool:
+    """Whether ``folder`` is inside the data folder (the start-up sweep's own test), so its log lines say ``<data>/`` the way the
+    sweep's do (Opus delta read of #2706). Never raises: anything unreadable is said as outside (``.../``)."""
+    try:
+        from src.paths import data_dir
+
+        root = Path(os.path.realpath(data_dir()))
+        here = Path(os.path.realpath(folder))
+        return here == root or root in here.parents
+    except Exception:  # noqa: BLE001 - a label only
+        return False
+
+
 def _live_library_folder() -> Path | None:
     """The real folder of the library the app is configured with, or ``None``. Never raises."""
     try:
@@ -2436,7 +2449,7 @@ def private_plain_copy(src: Path | str, *, for_rebuild: bool = False, should_sto
         try:
             if work is not None:
                 try:
-                    _overwrite_private(work, ident, held)
+                    _overwrite_private(work, ident, held, in_data=_in_data_folder(work))
                 finally:  # an interrupt during the overwrite still removes the copy
                     if ident is not None:
                         gone = _empty_and_remove(work, ident, held)
@@ -2455,7 +2468,7 @@ def private_plain_copy(src: Path | str, *, for_rebuild: bool = False, should_sto
                 with contextlib.suppress(OSError):
                     os.close(held)
         if not gone and work is not None:
-            _LOG.error("a private plaintext copy could not be removed: %s", _masked_place(work.name, in_data=False))
+            _LOG.error("a private plaintext copy could not be removed: %s", _masked_place(work.name, in_data=_in_data_folder(work)))
             if pending is not None and not isinstance(pending, Exception):
                 # an interrupt, an exit: passed on as it is, carrying the path (as snapshot_to_plaintext does)
                 with contextlib.suppress(Exception):

@@ -42,6 +42,27 @@ def test_a_file_removed_without_its_overwrite_is_said_in_the_log(tmp_path, monke
     assert str(tmp_path) not in caplog.text
 
 
+def test_a_copy_beside_a_library_in_the_data_folder_says_its_missed_overwrite_as_in_it(tmp_path, monkeypatch, caplog):
+    """Opus delta read of #2706: a private copy is made beside its store, normally inside the data folder; its missed-overwrite
+    line says ``<data>/`` there, as the start-up sweep's lines do."""
+    import src.safety.crypto_erase as ce
+
+    real = ce._shred
+
+    def not_overwritten(path, **kw):
+        seen, _over, unlinked = real(path, **kw)
+        return (seen, False, unlinked)
+
+    monkeypatch.setattr(ce, "_shred", not_overwritten)
+    monkeypatch.setattr("src.paths.data_dir", lambda: tmp_path)
+    src = tmp_path / "custody_log.db"
+    _store(src)
+    with caplog.at_level(logging.WARNING, logger="database.connect"), private_plain_copy(src):
+        pass
+    said = [r.getMessage() for r in caplog.records if "without its overwrite" in r.getMessage()]
+    assert said and all("<data>/" in m and ".../" not in m for m in said)
+
+
 def test_a_file_another_name_holds_is_said_as_such(tmp_path, monkeypatch, caplog):
     import src.safety.crypto_erase as ce
 

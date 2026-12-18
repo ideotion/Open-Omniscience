@@ -347,12 +347,12 @@ def _drain_wal(p: Path) -> None:
         raise EncryptToolError(sentence.said(_IN_USE_BEFORE_ENCRYPTING, name=p.name))
 
 
-#: Row 1023: the SQLite error names said as "in use": a busy or locked store, WAL recovery contention, the plain I/O error a
-#: refusal inside the swap window gives, and the side-file (-shm) and lock I/O codes. Other ``SQLITE_IOERR_*`` codes are a disk.
-_IN_USE_ERROR_NAMES = frozenset({
-    "SQLITE_BUSY", "SQLITE_LOCKED", "SQLITE_PROTOCOL", "SQLITE_IOERR", "SQLITE_IOERR_SHORT_READ", "SQLITE_IOERR_LOCK",
-    "SQLITE_IOERR_SHMOPEN", "SQLITE_IOERR_SHMMAP", "SQLITE_IOERR_SHMLOCK", "SQLITE_IOERR_SHMSIZE",
-})
+#: Row 1023: the SQLite error names said as "in use": a busy or locked store, WAL recovery contention, and the I/O error a refusal
+#: inside the swap window gives (reproduced: a holder open, its -shm removed, a TRUNCATE checkpoint answers SQLITE_IOERR_SHORT_READ;
+#: the plain SQLITE_IOERR kept for builds that do not extend it). A truncated main file answers the same short read, so a damaged
+#: store can still be said as in use (stays pending, the safe side). Every other ``SQLITE_IOERR_*`` (a disk, memory, mmap or lock
+#: fault) is said as unreadable.
+_IN_USE_ERROR_NAMES = frozenset({"SQLITE_BUSY", "SQLITE_LOCKED", "SQLITE_PROTOCOL", "SQLITE_IOERR", "SQLITE_IOERR_SHORT_READ"})
 
 
 def _held_by_another(exc: BaseException) -> bool:
@@ -360,7 +360,8 @@ def _held_by_another(exc: BaseException) -> bool:
     the swap window removed its side files, is said as in use; a read-only or unopenable store is not (it would never be "tried
     again" with any other result), and neither is a failing disk or low memory (the other I/O codes: Opus reads A and B of the
     final head). WAL recovery contention (SQLITE_PROTOCOL) is in use. Read from SQLite's own error name, else from its fixed
-    message."""
+    message; the message fallback (an error with no name) cannot tell the I/O codes apart, so it leans to "in use" for any disk I/O
+    error, the side that keeps the store pending."""
     name = str(getattr(exc, "sqlite_errorname", "") or "")
     if name:
         return name in _IN_USE_ERROR_NAMES or name.startswith(("SQLITE_BUSY_", "SQLITE_LOCKED_"))

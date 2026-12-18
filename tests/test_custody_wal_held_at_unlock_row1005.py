@@ -621,7 +621,8 @@ class _Named(sqlite3.OperationalError):
 
 @pytest.mark.parametrize(("errorname", "in_use"), [
     ("SQLITE_BUSY", True), ("SQLITE_BUSY_SNAPSHOT", True), ("SQLITE_LOCKED_SHAREDCACHE", True), ("SQLITE_PROTOCOL", True),
-    ("SQLITE_IOERR", True), ("SQLITE_IOERR_SHORT_READ", True), ("SQLITE_IOERR_SHMLOCK", True), ("SQLITE_IOERR_SHMOPEN", True),
+    ("SQLITE_IOERR", True), ("SQLITE_IOERR_SHORT_READ", True), ("SQLITE_IOERR_SHMMAP", False), ("SQLITE_IOERR_SHMSIZE", False),
+    ("SQLITE_IOERR_SHMOPEN", False), ("SQLITE_IOERR_LOCK", False),
     ("SQLITE_IOERR_READ", False), ("SQLITE_IOERR_WRITE", False), ("SQLITE_IOERR_NOMEM", False), ("SQLITE_IOERR_CORRUPTFS", False),
     ("SQLITE_READONLY", False), ("SQLITE_CANTOPEN", False), ("SQLITE_CORRUPT", False),
 ])
