@@ -184,7 +184,7 @@ def test_no_graceful_stop_path_disposes_on_its_own():
     main = (ROOT / "src/api/main.py").read_text(encoding="utf-8")
     i_stop, i_refuse, i_dispose = (
         main.index("jobs_left = stop_all_jobs("),
-        main.index("close_for_jobs(running_job_threads())"),
+        main.index("close_for_jobs([*running_job_threads()"),
         main.index("disposed = dispose_engine()"),
     )
     assert i_stop < i_refuse < i_dispose

@@ -334,7 +334,18 @@ def _serving_gate_open_for_in_process_clients():
     main = sys.modules.get("src.api.main")
     if main is not None:
         _open_serving_gate(main)
+        _no_background_open(main)
     yield
+    main = sys.modules.get("src.api.main")
+    if main is not None:
+        _no_background_open(main)
+
+
+def _no_background_open(main: object) -> None:
+    """Row 1076: ``_serve`` turns the background open on for a real launch, and a test that runs ``_serve`` in this process (its server
+    replaced) would leave it on, so every later lifespan would open in a thread and the opening gate would answer 503. Off per test."""
+    main._BOOT_IN_BACKGROUND = False  # type: ignore[attr-defined]
+    main._boot_open_state = None  # type: ignore[attr-defined]
 
 
 @pytest.fixture(autouse=True)
@@ -345,6 +356,7 @@ def _no_feed_read_held_over():
     if pipeline is not None:
         pipeline._LAST_FEED_READ_AT.clear()
         pipeline._NO_ANSWER_RUNS.clear()  # row 526: a no-answer run is per process too
+        pipeline._STORE_ERROR_RUNS.clear()  # row 1049: so is a store-error run
     yield
 
 

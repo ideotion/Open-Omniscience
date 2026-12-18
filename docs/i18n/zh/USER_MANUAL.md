@@ -474,7 +474,7 @@ Python 的 curses 模块，Windows 通过 windows-curses 软件包获得该模�
 按任何按钮。不带任何词语和筛选条件的搜索只会列出所有文章，
 不做任何分析。
 
-- **布尔查询**——支持 `AND` / `OR` / `NOT`、`"exact phrases"`，以及
+- **布尔查询**——支持 `AND` / `OR` / `NOT` (或 `-word`)、`"exact phrases"`，以及
   具有正确优先级的括号，例如
   `(climate OR energy) AND policy NOT opinion`。由 SQLite FTS5 支持，并完全
   参数化（无注入风险）。

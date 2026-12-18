@@ -1,0 +1,2 @@
+date,area,item,status,refs,key_paths,summary
+2026-12-17,performance,Row 1065: a text's MinHash signature is computed once per process,shipped,PR #2695; row 1065; audit D5-4,src/signals/near_dup.py; tests/test_near_dup_signature_cache_row1065.py,"Home's first load clustered two overlapping sets of recent articles and every cache expiry did it again. Signatures are now cached by a digest of the text (bounded, about 8 MB). 400 synthetic articles, 4-core container: overlapping set 0.34 s to 0.009 s, rerun after expiry 0.44 s to 0.012 s, first pass unchanged."

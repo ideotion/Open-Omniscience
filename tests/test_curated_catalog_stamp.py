@@ -747,14 +747,15 @@ def _calls_with_binding(src: str, name: str) -> list[int]:
 
 
 def test_both_boot_paths_stamp_the_curated_catalogue_after_the_overlay():
-    """main.py seeds in TWO places; a stamp reaching one of them is the recorded
+    """main.py seeded in TWO places until row 1076 (the launcher's pre-listen block is gone; every start, a launch, a
+    lifespan and an unlock, now reaches the ONE site in ``_run_startup_upkeep``); a stamp reaching one of two was the recorded
     gate-every-entry-point defect. And the ORDER matters: the overlay must land first so a
     shipped measured verdict wins -- pinned by line position at each site."""
     src = (_ROOT / "src" / "api" / "main.py").read_text(encoding="utf-8")
     stamps = _calls_with_binding(src, "stamp_curated_catalog")
     overlays = _calls_with_binding(src, "apply_overlay")
-    assert len(stamps) == 2, f"expected the stamp at BOTH boot seeding sites, found {stamps}"
-    assert len(overlays) == 2
+    assert len(stamps) == 1, f"expected the stamp at the boot seeding site, found {stamps}"
+    assert len(overlays) == 1
     for stamp_line in stamps:
         preceding = [o for o in overlays if o < stamp_line]
         assert preceding, f"stamp at line {stamp_line} is not preceded by apply_overlay"

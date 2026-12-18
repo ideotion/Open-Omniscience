@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "digest": "bdad1cec2cfeb19c6727c100726d6429fd85e32ce7eec52a0a3bfbc2bad8210b",
+  "digest": "2e90cebe06df547802844767b390ffe407da49f1746111fda5991deb968307d2",
   "log": [
     {
       "version": 1,
@@ -85,6 +85,12 @@
       "digest": "bdad1cec2cfeb19c6727c100726d6429fd85e32ce7eec52a0a3bfbc2bad8210b",
       "kind": "same",
       "note": "Row 418: places and entities are written by one executemany each and the www stamp by SQL text written once, instead of the ORM unit of work; rows, ids and stored values are identical, pinned by tests/test_apply_core_row418.py and the golden output digest"
+    },
+    {
+      "version": 1,
+      "digest": "2e90cebe06df547802844767b390ffe407da49f1746111fda5991deb968307d2",
+      "kind": "same",
+      "note": "row 1067 (#2695): reindex_parallel gains stop_forkserver(), a shutdown helper that stops the forkserver; no function an indexing pass calls changed, so no row index_article writes changed"
     }
   ]
 }

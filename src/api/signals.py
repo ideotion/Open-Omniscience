@@ -198,10 +198,12 @@ def signals_hazards_snapshot(
     Articles (one per provider event id — see ``src.hazards.ingest``), zero-network (the
     records are already local), best-effort (an ingest hiccup never fails the snapshot
     save itself)."""
-    from src.hazards.store import save_snapshot
+    from src.hazards.store import carry_failed_feeds, save_snapshot
 
     records = list((body.records if body else None) or [])
     failures: list[str] = []
+    feeds: dict[str, str] | None = None
+    kept: list[dict] = []
     if refresh:
         from src.ingest import kill_switch_engaged_since, kill_switch_epoch
 
@@ -214,13 +216,17 @@ def signals_hazards_snapshot(
             # fetched set the feeds that happened to answer, not the hazards: it does not replace the snapshot, exactly as a refresh
             # that answered nothing does not. The failures are still reported, and posted records are still saved.
             if not (failures and kill_switch_engaged_since(epoch)):
+                if fetched and failures:
+                    # Row 1051 (audit D3-8): some feeds answered and others failed. The failed feeds keep their earlier
+                    # records, dated, and are named, instead of vanishing from the snapshot until the next good refresh.
+                    fetched, feeds, kept = carry_failed_feeds(fetched, failures)
                 records = fetched or records
         except Exception as exc:  # noqa: BLE001 - a bad relay must not 500 the local write
             failures.append(f"refresh: {record_text(exc, typed=True)}")
     if not records:
         return {"saved": False, "count": 0, "failures": failures,
                 "note": "no records to save (offline or empty) — the previous snapshot is kept"}
-    saved = save_snapshot(records)
+    saved = save_snapshot(records, feeds=feeds, failed_feeds=[k["feed"] for k in kept])
     ingested: dict = {}
     try:
         from src.hazards.ingest import ingest_hazard_records
@@ -229,7 +235,7 @@ def signals_hazards_snapshot(
     except Exception as exc:  # noqa: BLE001 - the snapshot save must never fail on an ingest hiccup
         failures.append(f"corpus ingest: {record_text(exc, typed=True)}")
     return {"saved": True, "count": len(saved["records"]), "saved_at": saved["saved_at"],
-            "failures": failures, "ingested": ingested}
+            "failures": failures, "ingested": ingested, "kept_from_previous": kept}
 
 
 class DismissReasonBody(BaseModel):

@@ -450,6 +450,13 @@
       try {
         const s = await (await fetch("/api/system/lock-state")).json();
         if (s.state === "fresh") { showLanguageStep(); return; }  // first launch: language first
+        if (s.state !== "locked") {
+          // Row 1076: an unlocked store is opened in the background at start, and the app sends "/" here meanwhile. Show the
+          // same progress the unlock shows, and enter the app the moment the store is queryable.
+          let st = null;
+          try { st = await (await fetch("/api/system/startup-status")).json(); } catch (e) { st = null; }
+          if (st && !st.queryable && (st.state === "running" || st.state === "error")) { waitReadyThenEnter(false, true); return; }
+        }
         const view = s.state === "locked" ? "view-unlock" : "view-open";
         // R821: "encrypted" only on this installation's record naming this very file; a header alone only looks encrypted
         // both sentences are static text the page's own translation pass covers; boot only picks which one shows
@@ -478,8 +485,9 @@
     // at "/?wikiwizard=1" and the app opens the dialog once; an ordinary unlock
     // enters at "/" exactly as before, because an operator who has already answered
     // must not be asked again on every launch.
-    async function waitReadyThenEnter(fresh) {
-      const dest = fresh ? "/?wikiwizard=1" : "/";
+    async function waitReadyThenEnter(fresh, keepQuery) {
+      // Row 1076: a deep link sent here while the store opened (for example "/?corpus=...") enters the app with its query.
+      const dest = fresh ? "/?wikiwizard=1" : (keepQuery && location.search ? "/" + location.search : "/");
       ["view-unlock", "view-create", "view-open"].forEach((v) => $(v).classList.add("hidden"));
       $("view-preparing").classList.remove("hidden");
       const phaseEl = $("prep-phase");
@@ -494,6 +502,11 @@
         try { s = await (await fetch("/api/system/startup-status")).json(); }
         catch (e) { s = null; }
         if (s && s.phase) phaseEl.textContent = PHRASES[s.phase] || s.phase;
+        if (s && s.state === "error" && !s.queryable) {
+          // Row 1076: the store could not be opened at start; polling on would only wait out the cap
+          phaseEl.textContent = t("The database could not be opened. Restart the app; the diagnostics log names the step.");
+          return;
+        }
         // Enter as soon as the corpus is queryable (or fully ready) — the upkeep
         // keeps running in the background; nothing the app does needs it finished.
         if (s && (s.queryable || s.state === "ready")) { location.replace(dest); return; }

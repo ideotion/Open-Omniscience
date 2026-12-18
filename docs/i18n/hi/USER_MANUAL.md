@@ -488,7 +488,7 @@ Sidebar data उपकरणों की एक **सपाट सूची** �
 की ज़रूरत नहीं। बिना शब्दों और बिना फ़िल्टर वाली खोज बस हर लेख की सूची देती है और किसी का
 विश्लेषण नहीं करती।
 
-- **Boolean query** — `AND` / `OR` / `NOT`, `"exact phrases"`, और सही वरीयता क्रम वाले
+- **Boolean query** — `AND` / `OR` / `NOT` (या `-word`), `"exact phrases"`, और सही वरीयता क्रम वाले
   कोष्ठक समर्थित हैं, जैसे
   `(climate OR energy) AND policy NOT opinion`। SQLite FTS5 पर आधारित और पूरी तरह
   parameterised (कोई injection नहीं)।

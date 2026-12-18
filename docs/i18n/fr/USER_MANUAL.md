@@ -567,7 +567,7 @@ supérieure de l'onglet **Explorer** de la barre latérale ; l'analyse des artic
 à presser. Une recherche sans aucun mot ni filtre liste simplement tous les articles et
 n'analyse rien.
 
-- **Requête booléenne** — prend en charge `AND` / `OR` / `NOT`, les `"exact phrases"`
+- **Requête booléenne** — prend en charge `AND` / `OR` / `NOT` (ou `-word`), les `"exact phrases"`
   (expressions exactes) et les parenthèses avec une priorité correcte, par ex.
   `(climate OR energy) AND policy NOT opinion`. Repose sur SQLite FTS5 et entièrement
   paramétrée (aucune injection possible).
