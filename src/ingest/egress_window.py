@@ -172,6 +172,56 @@ class EgressWindowError(ValueError):
     """An unknown purpose, or a ttl that is not a number."""
 
 
+_CLOSES = 0  # row 1026: explicit closes so far (close_count)
+
+
+class _Lapsed:
+    """R1050: a window that reached its deadline while an install it covered was still downloading. Nothing new is allowed
+    (the window is closed for every gate and the socket guard); it is kept only so the app can say that download is still
+    live, with Stop beside it, and log when it ran past the deadline."""
+
+    __slots__ = ("purpose", "deadline_wall", "since_wall", "seen_busy")
+
+    def __init__(self, win: _Window, now: float) -> None:
+        self.purpose = win.purpose
+        self.deadline_wall = time.time() - max(0.0, now - win.deadline)
+        self.since_wall: float | None = None  # when it was first seen still downloading past the deadline
+        self.seen_busy = False
+
+
+_LAPSED: _Lapsed | None = None
+
+
+def _expire_locked(win: _Window, now: float) -> None:
+    """Drop a window that reached its deadline, keeping what R1050 needs to show an install that runs on past it (only while
+    airplane mode is on: online, nothing is held back and there is nothing to show). A record it replaces is ended first by
+    the caller (:func:`_take_replaced`)."""
+    global _WINDOW, _LAPSED, _REPLACED
+    _WINDOW = None
+    if _LAPSED is not None and _LAPSED.seen_busy:
+        _REPLACED.append(_LAPSED)
+    _LAPSED = _Lapsed(win, now) if _airplane_on() else None
+
+
+_REPLACED: list = []  # lapsed records replaced before their end was logged (logged outside the lock)
+
+
+def _airplane_on() -> bool:
+    try:
+        from src.ingest import kill_switch_active
+
+        return bool(kill_switch_active())
+    except Exception:  # noqa: BLE001 - unknown: treat as on, so a running install is shown rather than hidden
+        return True
+
+
+def _take_replaced() -> None:
+    with _LOCK:
+        gone, _REPLACED[:] = list(_REPLACED), []
+    for old in gone:
+        _log_past_deadline(old, "ended", how="replaced")
+
+
 def _now() -> float:
     # Monotonic: a wall-clock jump (NTP, suspend/resume) must never extend a
     # window past its deadline.
@@ -194,8 +244,9 @@ def any_window_open() -> bool:
         win = _WINDOW
         if win is None:
             return False
-        if _expired(win, _now()):
-            _WINDOW = None
+        now = _now()
+        if _expired(win, now):
+            _expire_locked(win, now)
             return False
         return True
 
@@ -207,8 +258,9 @@ def window_open(purpose: str) -> bool:
         win = _WINDOW
         if win is None:
             return False
-        if _expired(win, _now()):
-            _WINDOW = None
+        now = _now()
+        if _expired(win, now):
+            _expire_locked(win, now)
             return False
         return win.purpose == purpose
 
@@ -275,7 +327,7 @@ def open_window(purpose: str, *, ttl_s: float | None = None) -> dict:
     the operator what it does and does not protect. Opening does not start, queue
     or schedule anything: it only stops the AI-install gates from refusing.
     """
-    global _WINDOW
+    global _WINDOW, _LAPSED
     if purpose not in _PURPOSES:
         raise EgressWindowError(f"unknown egress-window purpose: {purpose!r}")
     cap = _max_ttl()
@@ -289,26 +341,45 @@ def open_window(purpose: str, *, ttl_s: float | None = None) -> dict:
         # One window at a time. Re-opening the same purpose refreshes its deadline
         # (the operator re-consented); a DIFFERENT purpose replaces it rather than
         # accumulating, so there is never a set of purposes to reason about.
+        if _LAPSED is not None and _LAPSED.seen_busy:
+            _REPLACED.append(_LAPSED)  # R1050 (5): a new consent ends the past-deadline record; its end is logged below
+        _LAPSED = None
         _WINDOW = _Window(purpose=purpose, opened_at=now, deadline=now + ttl)
         _ensure_reaper_locked()
-        return _status_locked(_WINDOW, now)
+        out = _status_locked(_WINDOW, now)
+    _take_replaced()
+    return out
 
 
 def close_window(*, purpose: str | None = None) -> bool:
     """Close the window. Returns True if one was actually open.
 
     ``purpose=None`` closes whatever is open (the operator's "close now", going
-    offline, shutdown). Naming a purpose closes only that one.
+    offline, shutdown). Naming a purpose closes only that one. R1050: it also ends
+    the past-deadline state of an install still running on from a window that
+    reached its deadline, and counts as an explicit close (:func:`close_count`).
     """
-    global _WINDOW
+    global _WINDOW, _CLOSES, _LAPSED
     with _LOCK:
-        win = _WINDOW
-        if win is None:
-            return False
-        if purpose is not None and win.purpose != purpose:
-            return False
-        _WINDOW = None
-        return True
+        win, lapsed = _WINDOW, _LAPSED
+        closes_win = win is not None and (purpose is None or win.purpose == purpose)
+        ends_lapsed = lapsed is not None and (purpose is None or lapsed.purpose == purpose)
+        if purpose is None or closes_win or ends_lapsed:
+            _CLOSES += 1  # row 1026: an explicit close (going offline, "close now", shutdown), never a deadline running out
+        if closes_win:
+            _WINDOW = None
+        if ends_lapsed:
+            _LAPSED = None
+    if ends_lapsed and lapsed is not None and lapsed.seen_busy:
+        _log_past_deadline(lapsed, "ended", how="closed")
+    return closes_win
+
+
+def close_count() -> int:
+    """Row 1026: how many times the window was closed on purpose (:func:`close_window`). A window that only reached its deadline
+    does not count, so an install the window covered when it started is stopped by an operator's close, never by the clock."""
+    with _LOCK:
+        return _CLOSES
 
 
 def collector_running() -> bool | None:
@@ -349,9 +420,18 @@ def status(*, with_collector: bool = False) -> dict:
     with _LOCK:
         win = _WINDOW
         if win is not None and _expired(win, now):
-            _WINDOW = None
+            _expire_locked(win, now)
             win = None
         out = _status_locked(win, now)
+        lapsed = _LAPSED if win is None else None
+        if lapsed is not None and lapsed.seen_busy and _airplane_on():
+            # R1050 (3): the install that started before the deadline is still downloading: never shown as closed
+            out |= {
+                "past_deadline": True,
+                "purpose": lapsed.purpose,
+                "seconds_past_deadline": max(0, int(time.time() - lapsed.deadline_wall)),
+            }
+    _take_replaced()
     if with_collector:
         out["collector_running"] = collector_running()
     return out
@@ -431,6 +511,17 @@ def _default_is_busy() -> bool:
             return True
     except Exception:  # noqa: BLE001 - same: unknown -> not busy -> the window closes sooner
         pass
+    try:
+        # Row 1026: a pull through the direct route (not the queue) is install work too; closing the window under it now
+        # stops it, so it must keep the window open. R1050 (security reads): and a live install child (the Ollama installer
+        # script counts only through a hold, which goes with the window at its deadline), so a download running on past
+        # the deadline is always seen.
+        from src.llm.install_transport import installs_running
+
+        if installs_running():
+            return True
+    except Exception:  # noqa: BLE001 - same as above
+        pass
     return False
 
 
@@ -451,11 +542,16 @@ def reap_idle(is_busy=None) -> bool:
     now = _now()
     with _LOCK:
         win = _WINDOW
-        if win is None:
-            return False
-        if _expired(win, now):
-            _WINDOW = None
-            return True
+        expired_now = win is not None and _expired(win, now)
+        if expired_now and win is not None:
+            _expire_locked(win, now)
+            win = None
+        lapsed = _LAPSED
+    _take_replaced()
+    if win is None:
+        if lapsed is not None:
+            _reap_lapsed(lapsed, (is_busy or _default_is_busy)())
+        return expired_now
     busy = (is_busy or _default_is_busy)()
     with _LOCK:
         win = _WINDOW
@@ -468,6 +564,55 @@ def reap_idle(is_busy=None) -> bool:
             _WINDOW = None
             return True
         return False
+
+
+def _reap_lapsed(lapsed: _Lapsed, busy: bool) -> None:
+    """R1050 (5): log an install running past its window's deadline when first seen, and its end once nothing runs."""
+    global _LAPSED
+    event, how = None, "finished"
+    online = not _airplane_on()
+    with _LOCK:
+        if _LAPSED is not lapsed:
+            return
+        if online:
+            _LAPSED = None  # back online: nothing is held back any more
+            event, how = ("ended", "online") if lapsed.seen_busy else (None, how)
+        elif busy and not lapsed.seen_busy:
+            lapsed.seen_busy, lapsed.since_wall = True, time.time()
+            event = "running"
+        elif not busy:
+            _LAPSED = None
+            event = "ended" if lapsed.seen_busy else None
+    if event is not None:
+        _log_past_deadline(lapsed, event, how=how)
+
+
+def _log_past_deadline(lapsed: _Lapsed, phase: str, how: str = "finished") -> None:
+    """The timeline record (the session history, where every online/offline crossing is recorded) of an AI install that ran
+    on past its window's deadline: when it was first seen doing so, and when it ended and how. Best-effort."""
+    try:
+        from datetime import UTC, datetime
+
+        from src.monitoring.session_history import record_event
+
+        def iso(t: float | None) -> str | None:
+            return None if t is None else datetime.fromtimestamp(t, UTC).isoformat(timespec="seconds")
+
+        fields = {"purpose": lapsed.purpose, "phase": phase, "deadline_at": iso(lapsed.deadline_wall),
+                  "running_since": iso(lapsed.since_wall)}
+        if phase == "ended":
+            fields |= {"ended_at": iso(time.time()), "how": how}
+        record_event("ai-install-past-deadline", **fields)
+    except Exception:  # noqa: BLE001 - the record never fails the window
+        pass
+
+
+def past_deadline() -> bool:
+    """R1050 (4): whether a window reached its deadline while its install still ran: a NEW install step is refused, and says so."""
+    with _LOCK:
+        # Only once the reaper saw that install still running: a window that expired with nothing running leaves a record
+        # until the next reap, and a refusal then must not speak of a download that never ran.
+        return _LAPSED is not None and _LAPSED.seen_busy
 
 
 # --------------------------------------------------------------------------- #
@@ -490,7 +635,7 @@ def _reaper_loop() -> None:
         except Exception:  # noqa: BLE001 - a reap hiccup must never kill the reaper
             pass
         with _LOCK:
-            if _WINDOW is None:
+            if _WINDOW is None and _LAPSED is None:
                 # Cleared under the same lock ``_ensure_reaper_locked`` takes, so
                 # a window opening concurrently either sees a live reaper or
                 # starts a fresh one -- never neither, never two.
@@ -510,7 +655,9 @@ def _ensure_reaper_locked() -> None:
 
 
 def _reset_for_tests() -> None:
-    global _WINDOW
+    global _WINDOW, _LAPSED
     with _LOCK:
         _WINDOW = None
+        _LAPSED = None
+        _REPLACED.clear()
     _THREAD_STATE.socket_exempt = 0

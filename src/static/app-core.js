@@ -1569,7 +1569,8 @@
           // The instant paint above already read the Wikipedia toggle, before this POST
           // stopped the stream; read it again now that the server says it did.
           if (typeof _wikiLaneRefreshSoon === "function") _wikiLaneRefreshSoon();
-          if (!r.online) toast(t("Offline — every new network request is refused. One in-flight request may finish."), "err");
+          if (!r.online && r.ai_install_still_running) toast(t("Offline for this app, but the AI install it started has not stopped yet: it may still be downloading. Check the task manager."), "err");
+          else if (!r.online) toast(t("Offline — every new network request is refused. One in-flight request may finish."), "err");
         } catch (e) {
           _paintNetwork(true);      // the backend refused -> we are NOT offline; revert honestly
           toast(e.message, "err");
@@ -1658,7 +1659,8 @@
       // and a hover that lies about the operator's own exposure is exactly the
       // fabricated assurance this project forbids. The plane's FILL still means
       // the kill switch (invariant #14, untouched); only the words change.
-      const _egressOpen = !!(_egressState && _egressState.open);
+      // R1050: an install still downloading past the window's deadline keeps this third state: never shown fully offline.
+      const _egressOpen = !!(_egressState && (_egressState.open || _egressState.past_deadline));
       btn.title = online
         ? t("Online — click to go offline (airplane mode); every new network request will be refused.")
         : _egressOpen
@@ -2274,13 +2276,16 @@
         const st = await api("/api/system/egress-window",
           {method: "POST", body: JSON.stringify({open: false})});
         _paintEgressWindow(st);
-        // NOT "the install can no longer reach the network": a download already
-        // in flight runs in a child process (pip / Hugging Face / Ollama's
-        // daemon) that this app cannot stop, exactly as the consent dialog said
-        // when it was opened. Closing revokes the GATES -- the next step is
-        // refused -- and claiming more than that here would contradict the
-        // dialog three clicks earlier.
-        toast(t("Closed. New install steps are refused again; a download already running finishes on its own."), "ok");
+        // Row 1026: closing while airplane mode is on stops the install steps that were running (the server ends their
+        // child processes and waits for them); one still going after that wait is said plainly. Online, a running
+        // download goes on, as the app itself is online.
+        if (st && st.ai_install_still_running) {
+          toast(t("Offline for this app, but the AI install it started has not stopped yet: it may still be downloading. Check the task manager."), "err");
+        } else if (st && st.ai_installs_stopped) {
+          toast(t("Closed. New install steps are refused again, and the install steps that were running were stopped."), "ok");
+        } else {
+          toast(t("Closed. New install steps are refused again; a download already running finishes on its own."), "ok");
+        }
       } catch (e) { toast(e.message, "err"); }
     }
 
@@ -2290,9 +2295,12 @@
     function _paintEgressWindow(st) {
       const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
       const bar = document.getElementById("egress-window-bar");
-      const was = _egressState && _egressState.open;
+      const was = !!(_egressState && (_egressState.open || _egressState.past_deadline));
       _egressState = st || null;
-      const open = !!(st && st.open);
+      // R1050 (3): past the deadline, an install that started before it is still downloading: the bar stays, says so, and
+      // keeps Stop beside it; the window is never shown as closed while that download is live.
+      const late = !!(st && !st.open && st.past_deadline);
+      const open = !!(st && st.open) || late;
       // Re-derive the airplane button's hover title from its ONE source rather
       // than duplicating the wording here: while a window is open the plain
       // "every new network request will be refused" line is false, and a hover
@@ -2316,7 +2324,12 @@
           ? t("Warning: the collector is running.")
           : t("The collector's state could not be read just now.");
       bar.hidden = false;
-      const html =
+      const html = late ?
+        `<span aria-hidden="true">⬤</span>` +
+        `<span class="egress-msg"><b>${esc(t("The AI install is still downloading: it started before the window's deadline."))}</b> ` +
+        `<span class="egress-sub">${esc(t("Only that download goes on; new install steps and every other request are refused. Stop ends it."))}` +
+        `</span></span>` +
+        `<button class="tiny secondary" id="egress-close-btn">${esc(t("Stop"))}</button>` :
         `<span aria-hidden="true">⬤</span>` +
         `<span class="egress-msg"><b>${esc(t("The AI install is allowed online."))}</b> ` +
         `<span class="egress-sub">${esc(collLine)} ` +
@@ -2359,7 +2372,7 @@
       try {
         const st = await api("/api/system/egress-window");
         _paintEgressWindow(st);
-        if (st.open) _startEgressPoll();
+        if (st.open || st.past_deadline) _startEgressPoll();
       } catch (_e) { /* the bar simply stays hidden */ }
     }
 
