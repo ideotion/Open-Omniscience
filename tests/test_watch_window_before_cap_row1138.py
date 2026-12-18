@@ -8,8 +8,10 @@ window to those, so a broad watch whose recent matches ranked lower counted only
 it under-counted, or never fired. The cap is patched down to a handful here, so a small corpus crosses it.
 
 Pinned: a broad watch whose recent matches all rank below the cap fires with the exact count (fails before the fix);
-the exact date rule still decides (published date first, then ingest date, an undated article counts as recent); a
-field-only watch is windowed the same way; the window statement reads indexes only.
+the exact date rule still decides (published date first, then ingest date, an undated article counts as recent); the
+quarantine gate holds; a field-only watch is windowed the same way; the window is read from the date indexes alone and
+the search stays a plain MATCH; a firing's id list is bounded while its count is not; a store without a date index gives
+the same answer.
 """
 
 from __future__ import annotations
@@ -37,9 +39,12 @@ def db(tmp_path, monkeypatch):
     Base.metadata.create_all(engine)
     fts.ensure_fts(engine)
     # search_ids' default limit is MAX_CANDIDATES; lowered so a small corpus crosses it
+    import inspect
+
     defaults = list(fts.search_ids.__defaults__)
     defaults[0] = CAP
     monkeypatch.setattr(fts.search_ids, "__defaults__", tuple(defaults))
+    assert inspect.signature(fts.search_ids).parameters["limit"].default == CAP
     s = sessionmaker(bind=engine, future=True)()
     s.add(Source(id=1, name="S", domain="x.test", ))
     s.commit()
@@ -105,29 +110,56 @@ def test_a_field_only_watch_is_windowed_too(db):
     assert len(fired) == 1 and fired[0]["n_articles"] == CAP + 2 and not old & set(fired[0]["article_ids"])
 
 
-def test_the_window_statement_reads_indexes_only(db):
+def test_the_window_is_read_from_the_date_indexes_and_the_search_is_a_plain_match(db):
     for _ in range(3):
         _art(db, strong=False, days_ago=1)
     seen: list[tuple[str, object]] = []
 
     def grab(_conn, _cursor, statement, parameters, _context, _many):
-        if "dated_lo" in statement or ("published_at >=" in statement and "article_fts" in statement):
+        if "INDEXED BY idx_article_" in statement or "MATCH" in statement:
             seen.append((statement, parameters))
 
     engine = db.get_bind()
     event.listen(engine, "before_cursor_execute", grab)
     try:
-        _fire(db, "flood", threshold=1)
+        assert len(_fire(db, "flood", threshold=1)) == 1
     finally:
         event.remove(engine, "before_cursor_execute", grab)
-    assert seen, "the windowed search did not run"
+    window = [x for x in seen if "INDEXED BY" in x[0]]
+    search = [x for x in seen if "MATCH" in x[0]]
+    assert len(window) == 6 and search, seen
     raw = engine.raw_connection()
     try:
-        for statement, params in seen:
+        for statement, params in window + search:
             plan = [r[3] for r in raw.cursor().execute("EXPLAIN QUERY PLAN " + statement, params).fetchall()]
             assert not any(p.startswith("SCAN articles") for p in plan), " | ".join(plan)
+            if statement in {w[0] for w in window}:
+                assert all("COVERING INDEX" in p for p in plan), " | ".join(plan)
+            # the search is driven by the MATCH, never by an id list pushed into FTS5 (``0:=M``)
+            assert not any(":=M" in p for p in plan), " | ".join(plan)
     finally:
         raw.close()
+
+
+def test_an_undated_article_counts_and_quarantined_or_leaving_ones_never_do(db):
+    from sqlalchemy import text
+
+    keep = _art(db, strong=False, days_ago=None)
+    db.execute(text("UPDATE articles SET published_at = NULL, created_at = NULL WHERE id = :i"), {"i": keep})
+    hidden = _art(db, strong=False, days_ago=1)
+    db.execute(text("UPDATE articles SET quarantined = 1 WHERE id = :i"), {"i": hidden})
+    db.commit()
+    fired = _fire(db, "flood", threshold=1)
+    assert len(fired) == 1 and fired[0]["article_ids"] == [keep], fired
+
+
+def test_a_firing_counts_every_match_but_keeps_a_bounded_id_list(db, monkeypatch):
+    monkeypatch.setattr(W, "_MAX_FIRING_IDS", 3)
+    recent = sorted(_art(db, strong=False, days_ago=1) for _ in range(7))
+    fired = _fire(db, "flood", threshold=1)
+    assert fired[0]["n_articles"] == 7 and fired[0]["article_ids"] == recent[-3:], fired
+    latest = W.recent_fired_watches(db)[0]
+    assert latest["n_articles"] == 7 and latest["article_ids"] == recent[-3:]
 
 
 def test_a_store_without_a_date_index_gives_the_same_answer(db):

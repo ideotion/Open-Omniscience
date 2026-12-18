@@ -1800,7 +1800,7 @@ def search_ids(
     exact: bool = False,
     ranked: bool = True,
     exclude_stand_ins: bool = False,
-    dated_since: str | None = None,
+    keep: Callable[[int], bool] | None = None,
 ) -> list[int] | None:
     """Return article ids matching ``query``, ranked best-first (BM25F).
 
@@ -1845,9 +1845,10 @@ def search_ids(
     ``ranked=False`` (R864 (2), row 509) leaves the order out: the SAME matches in no particular order, with no
     bm25 score computed, for a caller that only COUNTS them. ``limit=-1`` is no limit (SQLite's own reading).
 
-    ``dated_since`` (row 1138, R1081) keeps only articles that MAY be dated at or after it, applied inside the search,
-    before ``limit``: see :func:`_dated_since_where`. It is a superset, so a caller that needs the exact date rule (the
-    watches') applies it to what comes back.
+    ``keep`` (row 1138, R1081) is asked of each match AS IT IS READ, and only the ones it keeps are returned: the result is
+    streamed from the cursor rather than fetched whole, so a caller that wants the matches inside a set it holds (the
+    watches' date window) never holds every match of a broad query. Pass it with ``ranked=False, limit=-1`` to see every
+    match: a limit or an order still applies before ``keep``.
     """
     from src.database.fts_norm import query_variants
 
@@ -1867,53 +1868,14 @@ def search_ids(
         if match is None:
             return _field_only_ids(
                 session, query, limit=limit, exclude_quarantined=exclude_quarantined,
-                expand=expand, near_default=near_default, exact=exact, neg=neg, dated_since=dated_since,
+                expand=expand, near_default=near_default, exact=exact, neg=neg, ranked=ranked, keep=keep,
             )
-    if dated_since is not None:
-        extra = (extra + " AND " if extra else "") + _dated_since_where(
-            "article_fts.rowid", forced=_dated_indexes(session)
-        )
-        params = {**params, "dated_lo": dated_since}
     sql, bound = _ranked_sql(match, extra, params, weights=weights, exclude_quarantined=exclude_quarantined,
                              limit=limit, with_score=False, ranked=ranked, exclude_stand_ins=exclude_stand_ins)
+    if keep is not None:
+        return [r[0] for r in session.execute(text(sql), bound) if keep(r[0])]
     rows = session.execute(text(sql), bound).fetchall()
     return [r[0] for r in rows]
-
-
-def _dated_since_where(outer: str, *, forced: bool) -> str:
-    """``outer`` is an article that MAY be dated at or after ``:dated_lo`` (row 1138, R1081).
-
-    Watches and alerts count the matches whose date (``published_at``, else ``created_at``, else none) is in their
-    window. They applied that window to the ids the search returned, and the search kept only the best 20,000 by
-    relevance (``_MAX_CANDIDATES``), so a broad watch whose recent matches ranked lower under-counted or never fired.
-    This lets the search itself keep only articles that can be in the window, before any limit.
-
-    A SUPERSET by construction: ``published_at`` at or after the bound, OR ``created_at`` at or after it, OR no
-    ``created_at`` at all (an article with no date counts as recent). Every article the exact rule keeps is in one of
-    the three; the caller applies the exact rule to the rest. Each branch is a range of its own index
-    (``idx_article_published_at``, ``idx_article_created_at``), read as ids only: no article row is read to decide it.
-    Without statistics SQLite plans each branch as a SCAN of the articles table (every row read), so the branches are
-    forced onto their indexes with ``INDEXED BY`` when both are present (``forced``). The bound is compared as stored
-    text, so a caller passes it a little early (the watches pass a day) and loses
-    nothing to a stored form that differs in its separator or offset."""
-    if not forced:  # a store missing either index plans these as it can, slower, with the same answer
-        return (
-            f"{outer} IN (SELECT id FROM articles WHERE published_at >= :dated_lo "  # nosec B608 # outer is one of two literal column names
-            "UNION SELECT id FROM articles WHERE created_at >= :dated_lo "
-            "UNION SELECT id FROM articles WHERE created_at IS NULL)"
-        )
-    return (
-        f"{outer} IN (SELECT id FROM articles INDEXED BY idx_article_published_at WHERE published_at >= :dated_lo "  # nosec B608 # outer is one of two literal column names
-        "UNION SELECT id FROM articles INDEXED BY idx_article_created_at WHERE created_at >= :dated_lo "
-        "UNION SELECT id FROM articles INDEXED BY idx_article_created_at WHERE created_at IS NULL)"
-    )
-
-
-def _dated_indexes(session: Session) -> bool:
-    """Whether the two date indexes :func:`_dated_since_where` forces are in this store (one read of the schema)."""
-    from src.analytics.source_article_counts import _have
-
-    return _have(session, "idx_article_published_at", "idx_article_created_at")
 
 
 def _ranked_sql(
@@ -2067,19 +2029,20 @@ def field_only_where(
 
 
 def _field_only_ids(session: Session, query, *, limit, exclude_quarantined, expand,
-                    near_default, exact, neg, dated_since: str | None = None) -> list[int]:
+                    near_default, exact, neg, ranked: bool = True,
+                    keep: Callable[[int], bool] | None = None) -> list[int]:
     where, params = _field_only_sql(
         query, exclude_quarantined=exclude_quarantined, expand=expand,
         near_default=near_default, exact=exact, neg=neg,
     )
-    if dated_since is not None:
-        where += " AND " + _dated_since_where("a0.id", forced=_dated_indexes(session))
-        params = {**params, "dated_lo": dated_since}
     sql = (
         "SELECT a0.id FROM articles a0 WHERE "  # nosec B608 # `where` is built by _field_only_sql from literals and bound :params only
         + where
-        + " ORDER BY a0.published_at DESC, a0.id DESC LIMIT :lim"
+        + (" ORDER BY a0.published_at DESC, a0.id DESC" if ranked else "")
+        + " LIMIT :lim"
     )
+    if keep is not None:
+        return [r[0] for r in session.execute(text(sql), {**params, "lim": limit}) if keep(r[0])]
     return [r[0] for r in session.execute(text(sql), {**params, "lim": limit}).fetchall()]
 
 
