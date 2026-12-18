@@ -117,8 +117,9 @@ def _trim_measured(what: str) -> dict | None:
 
 def release_after_burst(what: str) -> dict | None:
     """Give the memory a burst freed back to the system (row 1114), after a briefing refresh, the alert strip's refresh, a
-    qualification run or a diagnostics export. Call it once the burst's locks and session are let go, and only when the
-    burst did its work.
+    bulk qualification run or the all-diagnostics archive build. Call it once the burst's locks and session are let go.
+    The briefing callers call it only after a refresh that ran and the alert strip only after a refresh that ran its
+    convergence scan; the qualification and diagnostics workers call it however their work ended.
 
     Field evidence (12-16 diagnostics, glibc 2.41, 2 arenas): RSS stayed at 3.6 GB after a burst while the Python block
     count fell from 36 M to 9 M; ``malloc_trim`` ran only after collect passes and merges. This is the trim alone, no
