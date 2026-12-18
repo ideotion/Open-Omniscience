@@ -3318,8 +3318,9 @@ def _sources_created_since(session: Session, since: datetime, top: int) -> set[i
     1,242.7 MB and 547 ms, against 0.4 MB and under 1 ms forced onto ``idx_article_created_at``. Same sources.
 
     Forced, the scan is the window's range of the date index, and each article in it costs one read of the start of its
-    record (``source_id`` comes before ``content``), so the cost follows the articles added since the last count, not
-    the library. A store without the index (a boot heal not yet run) would fail the prepare, so the schema is asked
+    record (``source_id`` comes before ``content``). Once a watermark exists the window is the articles added since the
+    last count (plus the margin), so the cost follows them, not the library; on the first catch-up of a store the window
+    reaches back to the oldest counter stamp, still a range of the date index. A store without the index (a boot heal not yet run) would fail the prepare, so the schema is asked
     first and such a store runs the old statement, slower, with the same answer (as ``source_article_counts`` does)."""
     from src.analytics.source_article_counts import _have
 
@@ -3333,6 +3334,26 @@ def _sources_created_since(session: Session, since: datetime, top: int) -> set[i
         .distinct()
     )
     return {int(sid) for (sid,) in old if sid is not None}
+
+
+#: Row 1117: the first catch-up's starting id, read from ``idx_article_created_at`` alone.
+_LAST_ID_CREATED_BY = "SELECT max(id) FROM articles INDEXED BY idx_article_created_at WHERE created_at <= :since"
+
+
+def _last_id_created_by(session: Session, since: datetime) -> int:
+    """The highest id of an article created at or before ``since`` (0 if none).
+
+    Asked through the ORM this is a walk down the rowid from the newest article, decoding each record up to
+    ``created_at`` (after ``content``) until one is old enough: on a store whose oldest counter stamp is weeks old, weeks
+    of whole records. Forced onto the date index it reads index entries only (the index carries the id). It runs once
+    per store, on the first catch-up; the same guard as :func:`_sources_created_since` keeps a store without the index
+    on the old statement."""
+    from src.analytics.source_article_counts import _have
+
+    if _have(session, "idx_article_created_at"):
+        param = bindparam("since", since, type_=Article.__table__.c.created_at.type)
+        return int(session.execute(text(_LAST_ID_CREATED_BY).bindparams(param)).scalar() or 0)
+    return int(session.query(func.max(Article.id)).filter(Article.created_at <= since).scalar() or 0)
 
 
 def catch_up_source_counters(session: Session) -> dict:
@@ -3373,7 +3394,7 @@ def catch_up_source_counters(session: Session) -> dict:
                 # never counted: the readers count live (a NULL counter), so there is nothing stale yet
                 return {"skipped": "never-reconciled"}
             since = oldest.replace(tzinfo=None) - margin
-            mark = int(session.query(func.max(Article.id)).filter(Article.created_at <= since).scalar() or 0)
+            mark = _last_id_created_by(session, since)
             start = "oldest-stamp"
         else:
             since = datetime.fromtimestamp(mark_at, UTC).replace(tzinfo=None) - margin

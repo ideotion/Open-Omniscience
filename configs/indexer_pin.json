@@ -1,6 +1,6 @@
 {
   "version": 3,
-  "digest": "ae9d0ca5689f82d07150c16f5897fa92c0631d7bf3a35dddba90352e3a535efe",
+  "digest": "a9659cc40cd34eba565d9ac0cc496741b4404ecb3d57a0a1027461ce19678f65",
   "log": [
     {
       "version": 1,
@@ -232,9 +232,9 @@
     },
     {
       "version": 3,
-      "digest": "ae9d0ca5689f82d07150c16f5897fa92c0631d7bf3a35dddba90352e3a535efe",
+      "digest": "a9659cc40cd34eba565d9ac0cc496741b4404ecb3d57a0a1027461ce19678f65",
       "kind": "same",
-      "note": "Row 1117: catch_up_source_counters reads the created_at half of its range through idx_article_created_at (Source.article_count bookkeeping); no function index_article calls changed, so the rows an article gets are identical"
+      "note": "Row 1117: catch_up_source_counters reads the created_at half of its range and its first-run starting id through idx_article_created_at (Source.article_count bookkeeping); no function index_article calls changed, so the rows an article gets are identical"
     }
   ]
 }
