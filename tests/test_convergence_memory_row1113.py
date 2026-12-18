@@ -350,7 +350,7 @@ def test_a_stand_in_and_a_quarantined_article_stay_out(session):
     """Two twins of a member article, with its source, places and dates: an ordinary one, which joins the member's
     spans, and a stand-in (the salvage hash, NOT quarantined, so only the stand-in filter can leave it out)."""
     _seed(session, 4)
-    gates = dict(today=TODAY, min_articles=1, min_sources=1, limit=10_000)
+    gates = {"today": TODAY, "min_articles": 1, "min_sources": 1, "limit": 10_000}
     out = find_convergences(session, **gates)
     members = {a for c in out["clusters"] for a in c["article_ids"]}
     assert members and not {a for a in members if a % 97 == 0}, "a quarantined article is never a member"

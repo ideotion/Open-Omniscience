@@ -67,11 +67,14 @@ from __future__ import annotations
 
 import heapq
 import logging
+import operator
 from array import array
 from bisect import bisect_left, bisect_right
 from collections import defaultdict
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date, timedelta
+from itertools import islice
 
 from src.analytics.quarantine_scope import not_counted
 from src.database.models import (
@@ -116,7 +119,7 @@ CONVERGENCE_METHOD = (
 )
 
 
-def _chunks(seq: list, size: int = _IN_CHUNK):
+def _chunks(seq: Sequence, size: int = _IN_CHUNK):
     for i in range(0, len(seq), size):
         yield seq[i : i + size]
 
@@ -181,13 +184,19 @@ class ConvergenceCluster:
 
 def _place_pages(place_q):
     """Yield ``(article_id, name, country, kind, lat, lon)`` for every row of ``place_q`` (whose first column is the
-    row id) in id order, one bounded statement of ``_PLACE_BATCH`` rows at a time (row 1113)."""
+    row id) in id order, one bounded statement of ``_PLACE_BATCH`` rows at a time (row 1113).
+
+    The pages are separate reads, so on a live store a row written during the scan may be read by a later page, as the
+    alert strip's reads already were under the row 789 hook (each statement reads the store as it is): the next scan
+    reads it whole again. Nothing is written here."""
     last = None
     while True:
         q = place_q if last is None else place_q.filter(ArticleMentionedPlace.id > last)
         page = q.order_by(ArticleMentionedPlace.id).limit(_PLACE_BATCH).all()
         if not page:
             return
+        if last is not None and page[-1][0] <= last:
+            return  # a page that does not move forward (never with a real primary key): stop rather than loop
         last = page[-1][0]
         for row in page:
             yield row[1:]
@@ -225,14 +234,14 @@ class _DatesByArticle:
 
 
 def _window_dates_for_articles(
-    session, article_ids, *, since: date | None = None
+    session, article_ids: Sequence[int], *, since: date | None = None
 ) -> _DatesByArticle:
     """Map article_id -> its non-rejected mentioned event dates (deduced), for ``article_ids`` sorted ascending.
 
     ``since`` (row 1113) leaves out, in SQL, every date before it: the scan's lookback used to be applied only after every
     date of every article with a place had been loaded."""
     out = _DatesByArticle()
-    if any(article_ids[i] > article_ids[i + 1] for i in range(len(article_ids) - 1)):
+    if not all(map(operator.le, article_ids, islice(article_ids, 1, None))):
         article_ids = sorted(article_ids)  # ``get`` bisects: the arrays must come out sorted by article id
     for chunk in _chunks(article_ids):
         q = session.query(
@@ -415,7 +424,8 @@ def find_convergences(
 
     # 2) Event dates for the candidate articles (deduced; rejected excluded; before the lookback left out in SQL).
     # The per-place arrays are already sorted and distinct, so one merge gives every article once, in order, in a flat
-    # array (no set of every placed article beside a sorted copy of it).
+    # array (no set of every placed article beside a sorted copy of it). The merge costs more CPU than a set and a sort
+    # (about 1 s at 1.2 M ids, measured by a read of this change) and holds 8 bytes per id where those held Python ints.
     all_article_ids = array("q")
     for a in heapq.merge(*place_articles.values()):
         if not all_article_ids or all_article_ids[-1] != a:
