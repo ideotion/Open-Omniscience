@@ -740,6 +740,7 @@
   "Articles that day": "সেদিনের নিবন্ধ",
   "Articles that mention this day": "এই দিনের উল্লেখ থাকা নিবন্ধ",
   "Articles that mention {date}": "{date} উল্লেখ করা নিবন্ধ",
+  "Articles the card opens (the latest ingested)": "কার্ড যে নিবন্ধগুলো খোলে (সবশেষে যুক্ত হওয়াগুলো)",
   "Articles whose language is unknown are waiting, and the local model is available.": "অজানা ভাষার প্রবন্ধ অপেক্ষায় আছে, এবং স্থানীয় মডেল উপলব্ধ।",
   "Articles whose publication date falls on today's month-and-day in a prior year. Counts only, no score.": "যেসব নিবন্ধের প্রকাশের তারিখ আগের কোনো বছরে আজকের মাস ও দিনে পড়ে। শুধু গণনা, কোনো স্কোর নেই।",
   "Articles with a field discarded (language not cleared)": "যে নিবন্ধের একটি ক্ষেত্র বাদ পড়েছে (ভাষা অনুমোদিত নয়)",

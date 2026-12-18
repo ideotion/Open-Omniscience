@@ -2512,6 +2512,16 @@ def watch_matches(session) -> list[Card]:
     cards: list[Card] = []
     for f in fired:
         n, new = f["n_articles"], f["new_articles"]
+        ids = list(f.get("article_ids", []))
+        rows = [
+            ("Articles matching the watch in its window", str(n)),
+            ("New since the watch last fired", str(new)),
+        ]
+        # Row 1138: n counts every match in the window; a firing keeps the latest-ingested 20,000 ids, so past that the
+        # card opens fewer than it counts, and says so.
+        capped = isinstance(n, int) and n > len(ids)
+        if capped:
+            rows.append(("Articles the card opens (the latest ingested)", str(len(ids))))
         cards.append(
             Card(
                 type="watch_match",
@@ -2533,6 +2543,7 @@ def watch_matches(session) -> list[Card]:
                     "new_articles": new,
                     "query": f["query"],
                     "watch_id": f["id"],
+                    **({"ids_capped": True} if capped else {}),
                 },
                 method=(
                     "A saved local watch fired: the count of articles matching your "
@@ -2543,18 +2554,15 @@ def watch_matches(session) -> list[Card]:
                     "A watch is a saved search reaching your own threshold — a prompt to "
                     "read, never a verdict that something happened or is important."
                 ),
-                # The EXACT firing set, so the card opens the analysis window over it.
-                article_ids=list(f.get("article_ids", [])),
+                # The firing set (its latest-ingested 20,000 past that size), so the card opens the analysis window over it.
+                article_ids=ids,
                 n=n,
                 key=str(f["id"]),
                 trigger=_trigger(
                     "You saved a watch for this. The engine fires it when enough new "
                     "articles match the condition you set — it is your reminder to look, "
                     "nothing more.",
-                    [
-                        ("Articles matching the watch in its window", str(n)),
-                        ("New since the watch last fired", str(new)),
-                    ],
+                    rows,
                 ),
             )
         )

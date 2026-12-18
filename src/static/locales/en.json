@@ -740,6 +740,7 @@
   "Articles that day": "Articles that day",
   "Articles that mention this day": "Articles that mention this day",
   "Articles that mention {date}": "Articles that mention {date}",
+  "Articles the card opens (the latest ingested)": "Articles the card opens (the latest ingested)",
   "Articles whose language is unknown are waiting, and the local model is available.": "Articles whose language is unknown are waiting, and the local model is available.",
   "Articles whose publication date falls on today's month-and-day in a prior year. Counts only, no score.": "Articles whose publication date falls on today's month-and-day in a prior year. Counts only, no score.",
   "Articles with a field discarded (language not cleared)": "Articles with a field discarded (language not cleared)",

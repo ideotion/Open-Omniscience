@@ -740,6 +740,7 @@
   "Articles that day": "Artikel an diesem Tag",
   "Articles that mention this day": "Artikel, die diesen Tag erwähnen",
   "Articles that mention {date}": "Artikel, die den {date} erwähnen",
+  "Articles the card opens (the latest ingested)": "Artikel, die die Karte öffnet (die zuletzt aufgenommenen)",
   "Articles whose language is unknown are waiting, and the local model is available.": "Artikel mit unbekannter Sprache warten, und das lokale Modell ist verfügbar.",
   "Articles whose publication date falls on today's month-and-day in a prior year. Counts only, no score.": "Artikel, deren Veröffentlichungsdatum in einem früheren Jahr auf den heutigen Monat und Tag fällt. Nur Zählungen, kein Score.",
   "Articles with a field discarded (language not cleared)": "Artikel mit verworfenem Feld (Sprache nicht freigegeben)",

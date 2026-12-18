@@ -1557,7 +1557,9 @@ def _corpus_fidelity(card, resolved: dict) -> dict:
     own_ids = len(set(getattr(card, "article_ids", None) or []))
     # An articles card is compared even when it carries no ids of its own (only evidence ones):
     # an n with nothing behind it is the mismatch this check exists to show.
-    compared = isinstance(n, int) and n_counts == "articles"
+    # A watch card past 20,000 matches opens the latest-ingested 20,000 and says so (row 1138): n is not its id count.
+    capped = bool((getattr(card, "signal", None) or {}).get("ids_capped"))
+    compared = isinstance(n, int) and n_counts == "articles" and not capped
     return {
         "has_article_ids": True,
         "article_ids_total": total,

@@ -740,6 +740,7 @@
   "Articles that day": "مقالات ذلك اليوم",
   "Articles that mention this day": "مقالات تذكر هذا اليوم",
   "Articles that mention {date}": "مقالات تذكر {date}",
+  "Articles the card opens (the latest ingested)": "المقالات التي تفتحها البطاقة (آخر ما أُدخل)",
   "Articles whose language is unknown are waiting, and the local model is available.": "هناك مقالات مجهولة اللغة تنتظر، والنموذج المحلي متاح.",
   "Articles whose publication date falls on today's month-and-day in a prior year. Counts only, no score.": "مقالات يقع تاريخ نشرها على شهر اليوم ويومه في سنة سابقة. أعداد فقط، بلا درجة.",
   "Articles with a field discarded (language not cleared)": "مقالات استُبعد منها حقل (لغة غير مُجازة)",

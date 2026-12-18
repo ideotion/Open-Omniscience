@@ -740,6 +740,7 @@
   "Articles that day": "उस दिन के लेख",
   "Articles that mention this day": "इस दिन का उल्लेख करने वाले लेख",
   "Articles that mention {date}": "{date} का उल्लेख करने वाले लेख",
+  "Articles the card opens (the latest ingested)": "कार्ड जो लेख खोलता है (सबसे हाल में जोड़े गए)",
   "Articles whose language is unknown are waiting, and the local model is available.": "अज्ञात भाषा वाले लेख प्रतीक्षा में हैं, और स्थानीय मॉडल उपलब्ध है।",
   "Articles whose publication date falls on today's month-and-day in a prior year. Counts only, no score.": "वे लेख जिनकी प्रकाशन तारीख़ किसी पिछले वर्ष में आज के महीने और दिन पर पड़ती है। केवल गिनती, कोई स्कोर नहीं।",
   "Articles with a field discarded (language not cleared)": "जिन लेखों का एक फ़ील्ड हटाया गया (भाषा स्वीकृत नहीं)",

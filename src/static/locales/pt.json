@@ -740,6 +740,7 @@
   "Articles that day": "Artigos nesse dia",
   "Articles that mention this day": "Artigos que mencionam este dia",
   "Articles that mention {date}": "Artigos que mencionam {date}",
+  "Articles the card opens (the latest ingested)": "Artigos que o cartão abre (os últimos incorporados)",
   "Articles whose language is unknown are waiting, and the local model is available.": "Há artigos de idioma desconhecido à espera, e o modelo local está disponível.",
   "Articles whose publication date falls on today's month-and-day in a prior year. Counts only, no score.": "Artigos cuja data de publicação cai no dia e mês de hoje em um ano anterior. Apenas contagens, sem pontuação.",
   "Articles with a field discarded (language not cleared)": "Artigos com um campo descartado (idioma não habilitado)",

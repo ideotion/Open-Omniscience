@@ -740,6 +740,7 @@
   "Articles that day": "Статей в этот день",
   "Articles that mention this day": "Статьи, упоминающие этот день",
   "Articles that mention {date}": "Статьи, упоминающие {date}",
+  "Articles the card opens (the latest ingested)": "Статьи, которые открывает карточка (последние добавленные)",
   "Articles whose language is unknown are waiting, and the local model is available.": "Статьи с неизвестным языком ждут, и локальная модель доступна.",
   "Articles whose publication date falls on today's month-and-day in a prior year. Counts only, no score.": "Статьи, дата публикации которых приходится на сегодняшние месяц и день в одном из прошлых лет. Только подсчёты, без балла.",
   "Articles with a field discarded (language not cleared)": "Статей с отброшенным полем (язык не допущен)",

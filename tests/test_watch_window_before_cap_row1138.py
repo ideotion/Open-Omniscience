@@ -10,8 +10,9 @@ it under-counted, or never fired. The cap is patched down to a handful here, so 
 Pinned: a broad watch whose recent matches all rank below the cap fires with the exact count (fails before the fix);
 the exact date rule still decides (published date first, then ingest date, an undated article counts as recent); the
 quarantine gate holds; a field-only watch is windowed the same way; the window is read from the date indexes alone and
-the search stays a plain MATCH; a firing's id list is bounded while its count is not; a store without a date index gives
-the same answer.
+the search stays a plain MATCH; dates within a day of the cutoff are judged by the exact rule; an article committed after
+the window was read goes to its row; a deadline stop ends the pass with the watch unstamped; a firing's id list is
+bounded while its count is not, and the card says so; a store without a date index gives the same answer.
 """
 
 from __future__ import annotations
@@ -148,6 +149,11 @@ def test_an_undated_article_counts_and_quarantined_or_leaving_ones_never_do(db):
     db.execute(text("UPDATE articles SET published_at = NULL, created_at = NULL WHERE id = :i"), {"i": keep})
     hidden = _art(db, strong=False, days_ago=1)
     db.execute(text("UPDATE articles SET quarantined = 1 WHERE id = :i"), {"i": hidden})
+    db.add(Source(id=2, name="Leaving", domain="y.test"))
+    db.commit()
+    leaving = _art(db, strong=False, days_ago=1)
+    db.execute(text("UPDATE articles SET source_id = 2 WHERE id = :i"), {"i": leaving})
+    db.execute(text("INSERT INTO derived_meta(key, value) VALUES ('segment_delete.source.2', '1')"))
     db.commit()
     fired = _fire(db, "flood", threshold=1)
     assert len(fired) == 1 and fired[0]["article_ids"] == [keep], fired
@@ -172,3 +178,63 @@ def test_a_store_without_a_date_index_gives_the_same_answer(db):
     recent = {_art(db, strong=False, days_ago=1) for _ in range(3)}
     fired = _fire(db, "flood", threshold=3)
     assert len(fired) == 1 and set(fired[0]["article_ids"]) == recent, fired
+
+
+def test_dates_within_a_day_of_the_cutoff_are_judged_by_the_exact_rule(db):
+    """The indexes settle a date a day or more from the cutoff; nearer ones read the row (the old exact rule)."""
+    from sqlalchemy import text
+
+    hour = 1 / 24
+    pub_in = _art(db, strong=False, days_ago=7 - hour)
+    pub_out = _art(db, strong=False, days_ago=7 + hour)
+    made_in = _art(db, strong=False, days_ago=None, created_days_ago=7 - hour)
+    made_out = _art(db, strong=False, days_ago=None, created_days_ago=7 + hour)
+    db.execute(text("UPDATE articles SET published_at = NULL WHERE id IN (:a, :b)"), {"a": made_in, "b": made_out})
+    db.commit()
+    fired = _fire(db, "flood", threshold=1, window_days=7)
+    assert len(fired) == 1 and set(fired[0]["article_ids"]) == {pub_in, made_in}, (fired, pub_out, made_out)
+
+
+def test_an_article_committed_after_the_window_was_read_is_asked_of_its_row(db):
+    from datetime import datetime as _dt
+
+    old = _art(db, strong=False, days_ago=30)
+    cutoff = (_dt.now(UTC) - timedelta(days=7)).replace(tzinfo=None)
+    window = W._DateWindow(db, cutoff)
+    late = _art(db, strong=False, days_ago=0)  # in none of the window's ranges
+    assert window.sort(old) == "out" and window.sort(late) == "edge"
+
+
+def test_a_deadline_stop_inside_the_streamed_search_ends_the_pass_and_leaves_the_watch_unstamped(db):
+    import sqlite3
+
+    _art(db, strong=False, days_ago=1)
+    W.create_watch(db, name="W", query="flood", threshold=1, window_days=7)
+    db.commit()
+
+    def interrupted(session, query, *, keep=None):
+        keep(1)  # the window is built, then the read is interrupted mid-stream
+        raise sqlite3.OperationalError("interrupted")
+
+    interrupted.takes_window = True
+    with pytest.raises(sqlite3.OperationalError):
+        W.evaluate_watches(db, matcher=interrupted)
+    db.rollback()
+    assert all(w["last_evaluated_at"] is None for w in W.list_watches(db))
+
+
+def test_the_card_says_when_it_opens_fewer_articles_than_it_counts(db, monkeypatch):
+    from src.briefing import card_audit, producers
+
+    monkeypatch.setattr(W, "_MAX_FIRING_IDS", 2)
+    for _ in range(4):
+        _art(db, strong=False, days_ago=1)
+    _fire(db, "flood", threshold=1)
+    cards = producers.watch_matches(db)
+    assert len(cards) == 1
+    card = cards[0]
+    labels = [row["label"] for row in card.trigger["math"]]
+    assert card.n == 4 and len(card.article_ids) == 2 and card.signal.get("ids_capped") is True
+    assert "Articles the card opens (the latest ingested)" in labels
+    fidelity = card_audit._corpus_fidelity(card, {"total": 2, "resolved_total": 2})
+    assert fidelity["n_matches_ids"] is None

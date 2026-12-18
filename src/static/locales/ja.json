@@ -740,6 +740,7 @@
   "Articles that day": "当日の記事",
   "Articles that mention this day": "この日に言及している記事",
   "Articles that mention {date}": "{date} に言及している記事",
+  "Articles the card opens (the latest ingested)": "カードが開く記事（最近取り込まれたもの）",
   "Articles whose language is unknown are waiting, and the local model is available.": "言語不明の記事が待機しており、ローカルモデルが利用可能です。",
   "Articles whose publication date falls on today's month-and-day in a prior year. Counts only, no score.": "公開日が過去の年の今日と同じ月日にあたる記事。件数のみで、スコアはありません。",
   "Articles with a field discarded (language not cleared)": "項目を破棄した記事（言語が未承認）",
