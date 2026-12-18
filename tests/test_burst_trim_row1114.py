@@ -67,7 +67,7 @@ def test_an_interrupt_during_a_trim_leaves_no_trim_marked_running(trims, monkeyp
     monkeypatch.setattr(hygiene, "_malloc_trim", interrupted)
     with pytest.raises(KeyboardInterrupt):
         hygiene.release_after_burst("a briefing refresh")
-    assert hygiene._burst_trim["running"] is False
+    assert hygiene._burst_trim == {"running": False, "again": None}
     monkeypatch.setattr(hygiene, "_malloc_trim", lambda: trims.append("trim") or True)
     assert hygiene.release_after_burst("a briefing refresh") is not None, "later bursts still trim"
 
@@ -86,6 +86,30 @@ def test_a_failed_walk_still_answers_a_waiting_note(trims, monkeypatch):
     hygiene.release_after_burst("a briefing refresh")
     assert walks == ["walk", "walk"], "the note left during the failed walk is still answered"
     assert hygiene._burst_trim == {"running": False, "again": None}
+
+
+def test_a_finished_trim_never_unmarks_the_trim_of_a_burst_that_started_after_it(trims, monkeypatch):
+    """Between a trim handing its flag back and its call returning, another burst may start its own trim: that trim stays
+    marked running (a third burst then leaves a note instead of walking alongside)."""
+    import threading
+
+    real = threading.Lock()
+    sections = [0]
+
+    class _Lock:
+        def __enter__(self):
+            real.acquire()
+
+        def __exit__(self, *exc):
+            real.release()
+            sections[0] += 1
+            if sections[0] == 2:  # the first call's loop has just handed the flag back
+                with real:
+                    hygiene._burst_trim["running"] = True  # another burst starts its trim here
+
+    monkeypatch.setattr(hygiene, "_burst_trim_lock", _Lock())
+    assert hygiene.release_after_burst("a briefing refresh") is not None
+    assert hygiene._burst_trim["running"] is True, "the other burst's trim is still marked running"
 
 
 def test_where_no_trim_is_possible_nothing_is_attempted(trims, monkeypatch):

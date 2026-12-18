@@ -125,7 +125,7 @@ def release_after_burst(what: str) -> dict | None:
     ``gc.collect`` (the burst's objects are freed by their counts when its frames return; a full collection of a large
     heap would cost more than the trim). Linux on glibc only; ``OO_PASS_HYGIENE=0`` or ``OO_PASS_MALLOC_TRIM=0`` turn it
     off. One trim runs at a time: a burst that ends while one runs is covered by one more walk of that trim. Returns the
-    measured record of the trim this call ran, or None. Never raises."""
+    measured record of the trim this call ran, or None. Never raises an Exception."""
     try:
         if not hygiene_enabled() or not _trim_possible():
             return None
@@ -153,11 +153,14 @@ def release_after_burst(what: str) -> dict | None:
                     _burst_trim["running"] = False
                     return first
             what = again
-    finally:
-        # However the loop ended (an interrupt included), no trim stays marked running: else every later burst would
-        # only leave a note and trims would stop for the life of the process.
+    except BaseException:
+        # An interrupt ended the walk: no trim stays marked running (else every later burst would only leave a note and
+        # trims would stop for the life of the process), and a note left during it is dropped. Only on this path: the
+        # normal return hands the flag back under the lock itself, and clearing it again here could unmark the trim of a
+        # burst that started in between.
         with _burst_trim_lock:
-            _burst_trim["running"] = False
+            _burst_trim["running"], _burst_trim["again"] = False, None
+        raise
 
 
 def release_pass_state() -> dict | None:
