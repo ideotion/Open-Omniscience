@@ -1417,6 +1417,7 @@ def view_law_document(
      on a surface whose whole job is a legal text. The walker matches a text node
      EXACTLY, which is why every phrase this page emits is in its own element with
      the dates and byte counts beside it as data. -->
+<script src="/static/oo-token.js"></script>
 <script src="/static/i18n.js" defer></script>
 <script src="/static/ext-confirm.js" defer></script>
 </head><body data-ext-confirm="law">

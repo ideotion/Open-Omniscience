@@ -2159,6 +2159,8 @@ O aplicativo é um servidor FastAPI em `127.0.0.1:8000`; a interface web é um �
 de terceiros, então um desenvolvedor que as queira inicia o aplicativo com `OO_API_DOCS=1`. Métricas Prometheus em `/metrics`. **Não há autenticação**, por concepção
 (somente loopback, um único usuário). Cerca de setenta das rotas têm **limite de taxa**, escolhido conforme o custo de cada uma (por exemplo 100/h para uma leitura pesada, 50/h para uma escrita ou exportação, 20/h para uma exclusão, 10/h para uma importação em lote); as demais não têm nenhum. Uma chamada da própria interface desta máquina (loopback) recebe dez vezes cada limite. Passado um limite, a resposta é `429` com `Retry-After`.
 
+**Qualquer pedido que altere algo** (`POST`, `PUT`, `PATCH`, `DELETE`) tem de levar o token de ação que a aplicação cria a cada arranque, no cabeçalho `X-OO-Action-Token`; caso contrário é recusado com `403`. As páginas da aplicação e o painel do terminal enviam-no sozinhos; um script lê-o primeiro em `GET /api/legal/action-token` e volta a lê-lo depois de a aplicação reiniciar. O `QUICKSTART.md` mostra a linha de shell.
+
 Um inventário resumido (consulte `/openapi.json`, ou `/docs` com `OO_API_DOCS=1`, para o esquema oficial e sempre atual, e
 `docs/ARCHITECTURE.md` para a descrição em texto):
 

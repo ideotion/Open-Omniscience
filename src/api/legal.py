@@ -18,6 +18,7 @@ from fastapi.responses import Response
 from pydantic import BaseModel
 
 from src.api.action_token import ACTION_TOKEN_HEADER, require_this_page, token
+from src.api.cross_site import refuse_cross_site_get
 from src.legal.consent import (
     CONSENT_DOC_VERSION,
     consent_status,
@@ -74,7 +75,7 @@ def post_consent(body: AcceptBody) -> dict:
     return consent_status()
 
 
-@router.get("/documents")
+@router.get("/documents", dependencies=[Depends(refuse_cross_site_get)])  # row 1078: it carries the token
 def get_documents(lang: str = Query("en")) -> dict:
     """The legal documents + localized chrome for the first-launch step.
 
@@ -96,7 +97,7 @@ def download_documents(lang: str = Query("fr")) -> Response:
     )
 
 
-@router.get("/action-token")
+@router.get("/action-token", dependencies=[Depends(refuse_cross_site_get)])  # row 1078: never to another site's page
 def get_action_token() -> dict:
     """Row 1034 (R1032): the per-start token the decline, the panic wipe and the uninstall require
     (:mod:`src.api.action_token`). Answers while locked (the /api/legal/ prefix), so the lock screen can offer them."""
