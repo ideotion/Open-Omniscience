@@ -246,3 +246,108 @@ def test_only_the_newest_lists_are_kept(tmp_path, monkeypatch):
         assert {str(r[0]) for r in s.execute(text(f"SELECT term FROM {fts_top.WORDS}"))} == {"rail", "port"}
         assert {str(r[0]) for r in s.execute(text(f"SELECT DISTINCT term FROM {fts_top.TOP}"))} == {"rail", "port"}
     eng.dispose()
+
+
+def test_change_numbers_are_never_reused_after_a_prune(tmp_path, monkeypatch):
+    """Security reads A/B (c521ca35a): a pruned change log handed out its numbers again, so a list built after the prune
+    could skip a rewrite logged with an old number. Build, rewrite, build again (prunes), rewrite: the page stays exact."""
+    rng, eng = _library(tmp_path, monkeypatch, 31, n=200)
+    monkeypatch.setattr(fts_top, "DEPTH", 3)
+    with Session(eng) as s:
+        assert fts_top.build_term(s, "harbour")
+        ids = [int(r[0]) for r in s.execute(text("SELECT id FROM articles ORDER BY id LIMIT 40")).fetchall()]
+        s.execute(text("UPDATE articles SET content = 'harbour' WHERE id = :i"), {"i": ids[0]})
+        s.commit()
+        first = int(s.execute(text(f"SELECT max(seq) FROM {fts_top.CHANGES}")).scalar())
+        assert fts_top.build_term(s, "harbour")  # its change mark passes the log: the log is emptied
+        assert s.execute(text(f"SELECT count(*) FROM {fts_top.CHANGES}")).scalar() == 0
+        s.execute(text("UPDATE articles SET content = 'harbour harbour harbour', title = 'harbour' WHERE id = :i"), {"i": ids[1]})
+        s.commit()
+        assert int(s.execute(text(f"SELECT min(seq) FROM {fts_top.CHANGES}")).scalar()) > first
+        plan = fts_top.plan_of(s, fts.build_match("harbour", grammar=True))
+        got = fts_top.page(s, plan, 3, gate=fts._user_gate())
+        s.rollback()
+        assert got is not None and _same_page(got, _full(s, plan.match, 3))
+        assert ids[1] in got  # the rewritten article now leads, and the lists saw it
+    eng.dispose()
+
+
+def test_choosing_the_words_does_not_take_the_writer_gate(tmp_path, monkeypatch):
+    """Security read B (c521ca35a): the temp vocabulary's CREATE went through the session and took the writer gate for the
+    whole scan of the index. The gated session's own listeners are attached; the gate is free while the scan runs."""
+    from sqlalchemy import event
+    from sqlalchemy.orm import sessionmaker
+
+    from src.database import writer
+
+    if not writer.gate_enabled():
+        pytest.skip("write gate disabled")
+    _rng, eng = _library(tmp_path, monkeypatch, 37, n=60)
+    factory = sessionmaker(bind=eng)
+    event.listen(factory, "do_orm_execute", writer._on_orm_execute)
+    event.listen(factory, "after_transaction_end", writer._on_after_transaction_end)
+    seen: list[int] = []
+
+    def during_the_scan() -> int:
+        seen.append(writer.write_gate.depth_of_current_thread())
+        return 30
+
+    monkeypatch.setattr(fts_top, "min_articles", during_the_scan)
+    s = factory()
+    try:
+        assert fts_top.due_terms(s)
+        assert seen and set(seen) == {0}
+    finally:
+        s.close()
+    eng.dispose()
+
+
+@pytest.mark.parametrize("what", ["rebuild", "swap", "first_build_rebuild"])
+def test_a_build_that_read_an_older_index_writes_nothing(tmp_path, monkeypatch, what):
+    """Security read B (c521ca35a): a list read before a rebuild of the index, or before the library file was swapped,
+    must not be written after it."""
+    from src.database import library_generation
+
+    _rng, eng = _library(tmp_path, monkeypatch, 41, n=120)
+    with Session(eng) as s:
+        if what != "first_build_rebuild":
+            assert fts_top.build_term(s, "rail")
+        real_ensure = fts_top.ensure
+        gen0 = library_generation.current()
+
+        def moved_meanwhile(session):
+            real_ensure(session)
+            if what == "swap":
+                monkeypatch.setattr(library_generation, "current", lambda: gen0 + 1)
+            else:  # the index rebuilt between the reads and the write (moves the generation, or the index's own totals)
+                fts.rebuild_index(session.connection())
+
+        monkeypatch.setattr(fts_top, "ensure", moved_meanwhile)
+        if what == "first_build_rebuild":
+            monkeypatch.setattr(fts_top, "_has_tables", lambda session: False)
+        before = s.execute(text(f"SELECT count(*) FROM {fts_top.TOP} WHERE term = 'harbour'")).scalar() if what != "first_build_rebuild" else 0
+        assert not fts_top.build_term(s, "harbour")
+        monkeypatch.undo()
+        if what != "first_build_rebuild" or fts_top._has_tables(s):
+            assert s.execute(text(f"SELECT count(*) FROM {fts_top.TOP} WHERE term = 'harbour'")).scalar() == before
+    eng.dispose()
+
+
+def test_a_missing_trigger_or_another_tokenizer_falls_back(tmp_path, monkeypatch):
+    """Without both triggers a rewrite would go unseen (a store written by an older release); with another tokenizer the
+    listed terms are other terms. Either way the search ranks every match."""
+    _rng, eng = _library(tmp_path, monkeypatch, 43, n=120)
+    with Session(eng) as s:
+        assert fts_top.build_term(s, "harbour")
+        plan = fts_top.plan_of(s, fts.build_match("harbour", grammar=True))
+        assert fts_top.page(s, plan, 5, gate=fts._user_gate()) is not None
+        s.rollback()
+        s.execute(text(f"UPDATE {fts_top.STATE} SET tok = 'porter unicode61'"))
+        out: list = []
+        assert fts_top.page(s, plan, 5, gate=fts._user_gate(), outcome=out) is None and out[-1].reason == "unwatched"
+        s.rollback()
+        s.execute(text("DROP TRIGGER article_fts_top_au"))
+        out = []
+        assert fts_top.page(s, plan, 5, gate=fts._user_gate(), outcome=out) is None and out[-1].reason == "unwatched"
+        s.rollback()
+    eng.dispose()

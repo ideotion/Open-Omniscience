@@ -244,7 +244,7 @@ def _close_database_now() -> None:
 _HOLDS_TAKEN = 0
 
 #: The collector's own threads, refused by name on the panic path only (the graceful stop joins them).
-_COLLECTOR_THREADS = ("oo-scheduler", "oo-collect", "oo-briefing-bg", "oo-housekeeping-lane")
+_COLLECTOR_THREADS = ("oo-scheduler", "oo-collect", "oo-briefing-bg", "oo-housekeeping-lane", "oo-search-top")
 
 
 # A custody append can hold its transaction open across an OpenTimestamps call of up to 10 s (src/custody/log.py), so

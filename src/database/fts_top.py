@@ -10,7 +10,7 @@ takes half a second on every search, warm, and the count of the same rows takes 
 WHAT IS KEPT. For a word a search found in many articles, ``article_fts_top`` keeps the ``DEPTH`` articles where that word
 alone scores best, with the word's instance count per column and the row's length, and ``article_fts_top_words`` keeps
 the statistics the list was built under and its BOUND: the word's own score in the first row left out of the list. Article
-numbers and counts only, inside the library file (encrypted with it); no text. It is derived: nothing needs it, a missing,
+numbers, counts and the word itself, inside the library file (encrypted with it); no article text. It is derived: nothing needs it, a missing,
 partial or stale list leaves the search on the full ranking (R1057), and :func:`forget_all` empties it whenever the index is
 rebuilt.
 
@@ -95,11 +95,15 @@ def enabled() -> bool:
 _DDL = (
     f"CREATE TABLE IF NOT EXISTS {WORDS} (term TEXT PRIMARY KEY, wt REAL NOT NULL, wb REAL NOT NULL, rows INTEGER NOT NULL,"
     " tokens INTEGER NOT NULL, hits INTEGER NOT NULL, watermark INTEGER NOT NULL, change_seq INTEGER NOT NULL,"
-    " bound REAL NOT NULL, depth INTEGER NOT NULL)",
+    " bound REAL NOT NULL, depth INTEGER NOT NULL, n INTEGER NOT NULL)",
     f"CREATE TABLE IF NOT EXISTS {TOP} (term TEXT NOT NULL, article_id INTEGER NOT NULL, title_n INTEGER NOT NULL,"
     " body_n INTEGER NOT NULL, len INTEGER NOT NULL, PRIMARY KEY (term, article_id)) WITHOUT ROWID",
-    f"CREATE TABLE IF NOT EXISTS {CHANGES} (seq INTEGER PRIMARY KEY, article_id INTEGER NOT NULL)",
-    f"CREATE TABLE IF NOT EXISTS {STATE} (k INTEGER PRIMARY KEY CHECK (k = 1), watermark INTEGER NOT NULL)",
+    # AUTOINCREMENT: a number is never given out twice, even after the log was emptied (a list reads ``seq >`` its own mark).
+    f"CREATE TABLE IF NOT EXISTS {CHANGES} (seq INTEGER PRIMARY KEY AUTOINCREMENT, article_id INTEGER NOT NULL)",
+    # ``gen`` moves at every full rebuild of the index (a build read before it is never written after it); ``tok`` is the
+    # index's tokenizer option the lists were built under.
+    f"CREATE TABLE IF NOT EXISTS {STATE} (k INTEGER PRIMARY KEY CHECK (k = 1), watermark INTEGER NOT NULL,"
+    " gen INTEGER NOT NULL DEFAULT 0, tok TEXT)",
     # Every rewrite of an article's indexed text, and an insert that reuses a number at or below the watermark (SQLite reuses
     # the highest free rowid after the last rows were deleted), is written down: those rows are scored from their text.
     f"CREATE TRIGGER IF NOT EXISTS article_fts_top_au AFTER UPDATE OF id, title, content ON articles BEGIN"  # nosec B608 # module constants only
@@ -129,8 +133,8 @@ def forget_all(con: Any) -> None:
     for t in (TOP, WORDS, CHANGES):
         if t in have:
             _run(con, f"DELETE FROM {t}")  # nosec B608 # module constants
-    if STATE in have:
-        _run(con, f"DELETE FROM {STATE}")  # nosec B608 # a module constant
+    if STATE in have:  # kept, with its generation moved on: a build that read the old index is refused at its write
+        _run(con, f"UPDATE {STATE} SET watermark = 0, gen = gen + 1, tok = NULL")  # nosec B608 # a module constant
 
 
 def note_rewritten(con: Any, ids: Sequence[int]) -> None:
@@ -210,8 +214,11 @@ def build_term(session: Any, term: str, *, depth: int | None = None, weights: tu
                min_hits: int = 0) -> bool:
     """Build (or build again) ``term``'s list from one ranked read of the word alone; True when written.
 
-    The reads run in one read transaction, so the counts, lengths, totals, watermark and change mark describe one state of the
-    index; the write follows under the writer gate. A row whose counts do not give back FTS5's own score is never listed (the
+    The reads describe one state of the index: the index's totals key (which any write to it moves) is the same before and
+    after them, so no rewrite, insert or delete came between. The write follows under the writer gate and is refused when the
+    index was rebuilt (``gen``), its tokenizer changed, or the library file was swapped (``library_generation``) since the
+    reads; writes that came after the reads are what the lists already allow for (new rows above the watermark, rewrites
+    logged after the change mark, deletes). A row whose counts do not give back FTS5's own score to 1e-12 is never listed (the
     list is not written at all)."""
     from src.database import fts
     from src.database import global_rank as gr
@@ -221,12 +228,17 @@ def build_term(session: Any, term: str, *, depth: int | None = None, weights: tu
     wt, wb = weights if weights is not None else fts._bm25_weights()
     reads = gr._SessionReads(session)
     q = '"' + term.replace('"', '""') + '"'
+    from src.database import library_generation
+
     session.rollback()
+    lib_gen = library_generation.current()
     try:
         totals = gr.file_totals(reads)
         if totals is None:
             return False
         have = _has_tables(session)
+        gen = _state(session)[0] if have else None
+        tok = gr._tokenizer_of(reads)
         change_seq = int(session.execute(text(f"SELECT coalesce(max(seq), 0) FROM {CHANGES}")).scalar() or 0) if have else 0  # noqa: S608  # nosec B608 # a module constant
         watermark = int(session.execute(text("SELECT coalesce(max(id), 0) FROM article_fts_docsize")).scalar() or 0)
         hits = int(session.execute(text("SELECT count(*) FROM (SELECT rowid FROM article_fts WHERE article_fts MATCH :q)"), {"q": q}).scalar() or 0)
@@ -264,37 +276,57 @@ def build_term(session: Any, term: str, *, depth: int | None = None, weights: tu
             return False
         a = gr._freq(t_n, b_n, (wt, wb))
         mine = -1.0 * (local_idf * ((a * (gr.K1 + 1.0)) / (a + gr.K1 * (1 - gr.B + gr.B * d / avgdl))))
-        if abs(mine - float(s)) > 1e-9 * max(1e-12, abs(float(s))):
+        if abs(mine - float(s)) > 1e-12 * max(1e-12, abs(float(s))):
             return False  # the counts do not give back FTS5's score: never listed
         entries.append((int(rid), t_n, b_n, d))
     bound = -float(rows[depth][1]) if len(rows) > depth else 0.0
     connection_first(session)
     with write_lock():
         ensure(session)
+        now_gen = _state(session)[0]
+        # With no lists yet there is no generation to compare (a rebuild before the first list leaves none): the index must
+        # then be exactly as read.
+        now_totals = gr.file_totals(reads) if gen is None else None
+        unseen = gen is None and (now_totals is None or now_totals.key != totals.key)
+        if (library_generation.current() != lib_gen or (gen is not None and now_gen != gen) or unseen
+                or gr._tokenizer_of(reads) != tok):
+            session.rollback()
+            return False  # the index was rebuilt, re-tokenized or swapped since the reads
         session.execute(text(f"DELETE FROM {TOP} WHERE term = :t"), {"t": term})  # noqa: S608  # nosec B608 # a module constant
         session.execute(
             text(f"INSERT INTO {TOP}(term, article_id, title_n, body_n, len) VALUES (:t, :i, :tn, :bn, :d)"),  # noqa: S608  # nosec B608 # a module constant
             [{"t": term, "i": i, "tn": tn, "bn": bn, "d": d} for i, tn, bn, d in entries],
         )
         session.execute(
-            text(f"INSERT OR REPLACE INTO {WORDS}(term, wt, wb, rows, tokens, hits, watermark, change_seq, bound, depth)"  # noqa: S608  # nosec B608 # a module constant
-                 " VALUES (:t, :wt, :wb, :r, :tok, :h, :w, :c, :b, :dep)"),
+            text(f"INSERT OR REPLACE INTO {WORDS}(term, wt, wb, rows, tokens, hits, watermark, change_seq, bound, depth, n)"  # noqa: S608  # nosec B608 # a module constant
+                 " VALUES (:t, :wt, :wb, :r, :tok, :h, :w, :c, :b, :dep, :n)"),
             {"t": term, "wt": wt, "wb": wb, "r": totals.rows, "tok": totals.tokens, "h": hits, "w": watermark,
-             "c": change_seq, "b": bound, "dep": depth},
+             "c": change_seq, "b": bound, "dep": depth, "n": len(entries)},
         )
         session.execute(
-            text(f"INSERT INTO {STATE}(k, watermark) VALUES (1, :w) ON CONFLICT(k) DO UPDATE SET watermark = max(watermark, :w)"),  # noqa: S608  # nosec B608 # a module constant
-            {"w": watermark},
+            text(f"INSERT INTO {STATE}(k, watermark, tok) VALUES (1, :w, :tk) ON CONFLICT(k) DO UPDATE SET"  # noqa: S608  # nosec B608 # a module constant
+                 " watermark = max(watermark, :w), tok = :tk"),
+            {"w": watermark, "tk": tok},
         )
         # The oldest lists go past MAX_WORDS (INSERT OR REPLACE gives a rebuilt word a new rowid, so rowid order is build order).
         session.execute(text(f"DELETE FROM {TOP} WHERE term IN (SELECT term FROM {WORDS} ORDER BY rowid DESC LIMIT -1 OFFSET :m)"),  # noqa: S608  # nosec B608 # module constants
                         {"m": MAX_WORDS})
         session.execute(text(f"DELETE FROM {WORDS} WHERE term IN (SELECT term FROM {WORDS} ORDER BY rowid DESC LIMIT -1 OFFSET :m)"),  # noqa: S608  # nosec B608 # module constants
                         {"m": MAX_WORDS})
-        # Changes older than every list's build are read by no list any more.
-        session.execute(text(f"DELETE FROM {CHANGES} WHERE seq <= (SELECT coalesce(min(change_seq), 0) FROM {WORDS})"))  # noqa: S608  # nosec B608 # module constants
+        _prune_changes(session)
         session.commit()
     return True
+
+
+def _state(session: Any) -> tuple[int, str | None]:
+    """``(gen, tok)`` of the state row (``(0, None)`` before any build)."""
+    row = session.execute(text(f"SELECT gen, tok FROM {STATE} WHERE k = 1")).fetchone()  # noqa: S608  # nosec B608 # a module constant
+    return (int(row[0]), row[1]) if row else (0, None)
+
+
+def _prune_changes(session: Any) -> None:
+    """Changes older than every list's build are read by no list any more (all of them when no list is left). Writer gate held."""
+    session.execute(text(f"DELETE FROM {CHANGES} WHERE seq <= (SELECT coalesce(min(change_seq), 9223372036854775807) FROM {WORDS})"))  # noqa: S608  # nosec B608 # module constants
 
 
 # --------------------------------------------------------------------------- #
@@ -338,16 +370,22 @@ def page(session: Any, plan: Plan, k: int, *, gate: str, weights: tuple[float, f
     if k <= 0:
         return no("empty")
     if not _has_tables(session):
-        return no("no_lists", tuple(sorted(set(plan.terms.values()))))
+        return no("no_lists")
     wt, wb = weights if weights is not None else fts._bm25_weights()
     reads = gr._SessionReads(session)
     totals = gr.file_totals(reads)
     if totals is None:
         return no("empty_index")
+    have_triggers = int(session.execute(text(
+        "SELECT count(*) FROM sqlite_master WHERE type = 'trigger' AND name IN ('article_fts_top_au', 'article_fts_top_ai')"
+    )).scalar() or 0)
+    gen, tok = _state(session)
+    if have_triggers != 2 or tok != gr._tokenizer_of(reads):
+        return no("unwatched")  # without both triggers a rewrite would go unseen; another tokenizer, other terms
     terms = sorted(set(plan.terms.values()))
     meta = {
         str(r[0]): r for r in session.execute(
-            text(f"SELECT term, wt, wb, rows, tokens, hits, watermark, change_seq, bound, depth FROM {WORDS}"  # noqa: S608  # nosec B608 # a module constant
+            text(f"SELECT term, wt, wb, rows, tokens, hits, watermark, change_seq, bound, depth, n, rowid FROM {WORDS}"  # noqa: S608  # nosec B608 # a module constant
                  " WHERE term IN (SELECT value FROM json_each(:t))"),
             {"t": _json(terms)},
         )
@@ -360,7 +398,9 @@ def page(session: Any, plan: Plan, k: int, *, gate: str, weights: tuple[float, f
     if any(int(meta[t][9]) < k for t in terms):
         return no("deeper_than_list")
     avgdl = totals.tokens / totals.rows
-    hits = {p.index: gr._phrase_docs(reads, ("fts_top", 0), totals, p) for p in plan.phrases}
+    # Counted here, never kept: nothing of the query outlives the search (R1021).
+    hits = {p.index: int(session.execute(text("SELECT count(*) FROM (SELECT rowid FROM article_fts WHERE article_fts MATCH :q)"),
+                                          {"q": p.match}).scalar() or 0) for p in plan.phrases}
     idf_now = {p.index: gr.idf(totals.rows, hits[p.index]) for p in plan.phrases}
     stale = []
     bound_of: dict[int, float] = {}
@@ -399,6 +439,21 @@ def page(session: Any, plan: Plan, k: int, *, gate: str, weights: tuple[float, f
         for pi in by_term[str(term)]:
             counts[pi][aid] = (int(tn), int(bn))
         listed_len[aid] = int(d)
+    # The reads above are separate statements: a list built again, or dropped, between them would mix two builds. The same
+    # lists (same build, same rows) and the same state are read again; anything else and the full ranking answers.
+    again = {
+        str(r[0]): r for r in session.execute(
+            text(f"SELECT term, wt, wb, rows, tokens, hits, watermark, change_seq, bound, depth, n, rowid FROM {WORDS}"  # noqa: S608  # nosec B608 # a module constant
+                 " WHERE term IN (SELECT value FROM json_each(:t))"),
+            {"t": _json(terms)},
+        )
+    }
+    held = {str(r[0]): int(r[1]) for r in session.execute(
+        text(f"SELECT term, count(*) FROM {TOP} WHERE term IN (SELECT value FROM json_each(:t)) GROUP BY term"),  # noqa: S608  # nosec B608 # a module constant
+        {"t": _json(terms)},
+    )}
+    if again != meta or _state(session) != (gen, tok) or any(held.get(t, 0) != int(meta[t][10]) for t in terms):
+        return no("moved")
     cands = sorted(set(listed_len) | {i for i in changed if i <= watermark})
     keep = _gated(session, cands, gate)
     lengths: dict[int, int] = {}
@@ -523,15 +578,17 @@ def wanted_terms(session: Any) -> list[str]:
     """The words to list: every index term held by at least :func:`min_articles` articles, the commonest first, at most
     :data:`MAX_WORDS`. Chosen from the index alone, never from what was searched (R1021: with search history off nothing
     about a query is written, and these lists are written)."""
-    # A temp virtual table holds no data of its own (it reads the index); it is not a table of the store.
-    session.execute(text(f"CREATE VIRTUAL TABLE IF NOT EXISTS {_TEMP_VOCAB} USING fts5vocab(main, article_fts, row)"))
+    # A temp virtual table holds no data of its own (it reads the index); it is not a table of the store. Made on the
+    # connection directly: through the session a CREATE would count as a write and take the writer gate for the whole scan.
+    con = session.connection()
+    con.exec_driver_sql(f"CREATE VIRTUAL TABLE IF NOT EXISTS {_TEMP_VOCAB} USING fts5vocab(main, article_fts, row)")
     try:
         return [str(r[0]) for r in session.execute(
             text(f"SELECT term FROM {_TEMP_VOCAB} WHERE doc >= :f ORDER BY doc DESC, term LIMIT :n"),  # noqa: S608  # nosec B608 # a module constant
             {"f": min_articles(), "n": MAX_WORDS},
         )]
     finally:
-        session.execute(text(f"DROP TABLE IF EXISTS {_TEMP_VOCAB}"))
+        con.exec_driver_sql(f"DROP TABLE IF EXISTS {_TEMP_VOCAB}")
 
 
 def due_terms(session: Any) -> list[str]:
@@ -576,6 +633,7 @@ class Builder:
     PERIOD_S = 900.0
 
     def __init__(self, session_factory: Callable[[], Any] | None = None) -> None:
+        self._last_key: bytes | None = None
         self._lock = threading.Lock()
         self._thread: threading.Thread | None = None
         self._stop = threading.Event()
@@ -594,6 +652,7 @@ class Builder:
 
     def poke(self) -> None:
         """An import or re-index finished: look again once the machine is idle."""
+        self._last_key = None
         self._wake.set()
 
     def stop(self) -> None:
@@ -609,9 +668,17 @@ class Builder:
 
     @staticmethod
     def _busy() -> bool:
-        from src.shared import import_owns_the_machine
+        """An import, a re-index or another exclusive operation holds the machine, or a collection pass is running."""
+        try:
+            from src.scheduler.runner import get_scheduler, owns_the_machine
 
-        return bool(import_owns_the_machine())
+            if owns_the_machine():
+                return True
+            sched = get_scheduler()
+            with sched._state_lock:
+                return bool(sched._active)
+        except Exception:  # noqa: BLE001 - an unreadable scheduler is never "idle"
+            return True
 
     def _run(self, delay_s: float) -> None:
         self._stop.wait(delay_s)
@@ -626,15 +693,42 @@ class Builder:
             self._wake.wait(self.PERIOD_S)
 
     def pass_once(self) -> int:
-        """Build every due list once (idle only); the number built."""
-        if not enabled():
-            return 0
+        """Build every due list once (idle only); the number built. Nothing is read when the index has not moved since the
+        last pass; the change log is trimmed every pass; with the lists turned off they are emptied."""
+        from src.database import global_rank as gr
+        from src.database.writer import connection_first, write_lock
+
         while self._busy() and not self._stop.is_set():
             self._stop.wait(5.0)
+        if self._stop.is_set():
+            return 0
         s = self._session()
         try:
+            if not enabled():
+                if _has_tables(s):
+                    connection_first(s)
+                    with write_lock():
+                        forget_all(s.connection())
+                        s.commit()
+                return 0
+            totals = gr.file_totals(gr._SessionReads(s))
+            s.rollback()
+            if totals is None or totals.key == self._last_key:
+                return 0
             terms = due_terms(s)
             s.rollback()
+            if _has_tables(s):
+                keep = set(wanted_terms(s))
+                gone = [str(r[0]) for r in s.execute(text(f"SELECT term FROM {WORDS}"))  # noqa: S608  # nosec B608 # a module constant
+                        if str(r[0]) not in keep]
+                s.rollback()
+                connection_first(s)
+                with write_lock():
+                    for g in gone:  # no longer common enough: its list goes, and no change mark is pinned by it
+                        s.execute(text(f"DELETE FROM {TOP} WHERE term = :t"), {"t": g})  # noqa: S608  # nosec B608 # a module constant
+                        s.execute(text(f"DELETE FROM {WORDS} WHERE term = :t"), {"t": g})  # noqa: S608  # nosec B608 # a module constant
+                    _prune_changes(s)
+                    s.commit()
             n = 0
             for term in terms:
                 if self._stop.is_set():
@@ -644,6 +738,8 @@ class Builder:
                 if build_term(s, term):
                     n += 1
                     self.built += 1
+            if not self._stop.is_set():
+                self._last_key = totals.key
             return n
         finally:
             s.close()
@@ -651,13 +747,14 @@ class Builder:
 
 BUILDER = Builder()
 
+
 def top_page(session: Any, query: str, k: int, *, cap: int, expand: Any = None, near_default: int | None = None,
              exact: bool = False) -> list[int] | None:
     """The user list's first ``k`` relevance-ordered ids for ``query`` from the lists, or None (the caller ranks every match).
 
     Only for a search whose list is capped (more than ``cap`` articles pass the user gate, so the list's total is the cap and
-    says so, R864), of plain words, with no field or exact-phrase condition. A word that held at least
-    :func:`min_articles` articles and had no usable list is handed to the background builder (R1057)."""
+    says so, R864), of plain words, with no field or exact-phrase condition. Which words have lists is decided from the
+    index's statistics alone (:func:`wanted_terms`); a search never asks for one (R1021)."""
     from src.database import fts
 
     if not enabled() or k <= 0 or k > DEPTH:

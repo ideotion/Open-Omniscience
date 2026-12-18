@@ -305,6 +305,12 @@ def _stop_database_check() -> None:
     except Exception as exc:  # noqa: BLE001 - best-effort shutdown
         logger.debug("could not give back the article-list index attempt (%s)", type(exc).__name__)
     try:
+        from src.database.fts_top import BUILDER
+
+        BUILDER.stop()  # row 1093: the per-word top-list builder ends at its next look
+    except Exception as exc:  # noqa: BLE001 - best-effort shutdown
+        logger.debug("could not stop the search top-list builder (%s)", type(exc).__name__)
+    try:
         from src.database import repair
 
         repair.stop()  # the copy in hand ends at its next batch; the attempt is given back like the index build's
