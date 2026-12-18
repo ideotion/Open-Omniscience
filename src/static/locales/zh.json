@@ -6734,6 +6734,7 @@
   "This preview is {age} old and is being refreshed in the background.": "此预览已生成 {age}，正在后台刷新。",
   "This preview is {age} old: the last refresh has not completed, so the figures may no longer be true.": "此预览已生成 {age}：最近一次刷新尚未完成，因此数字可能已不准确。",
   "This proves the file was not changed since that key signed it. It proves who signed it only if that key matches the one the sender gave you some other way.": "这证明文件自该密钥签名以来未被更改。只有当该密钥与发送者通过其他途径给你的密钥一致时，才能证明是谁签的名。",
+  "This query is made only of exclusions (NOT … or -word), so it names nothing to look for. Add a word to find.": "此查询只包含排除项（NOT … 或 -词），因此没有要查找的内容。请添加要查找的词。",
   "This reads almost word-for-word like something published much earlier. Old text coming back is often innocent — an anniversary, an evergreen re-run — but it can also be recycled to look like fresh news. Read both and judge.": "这读起来几乎与很早以前发表的内容逐字相同。旧文本重现往往无害——周年纪念、常青内容重发——但它也可能被翻新成看似新鲜的新闻。请两者都读一读再判断。",
   "This reads every article row, so it runs only when you ask.": "这会读取每一行文章记录，因此只有在你要求时才运行。",
   "This report is not stored in your corpus yet: fetch it first.": "此报告尚未保存在您的语料库中:请先获取。",

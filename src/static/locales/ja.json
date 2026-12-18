@@ -6734,6 +6734,7 @@
   "This preview is {age} old and is being refreshed in the background.": "このプレビューは {age} 前のもので、バックグラウンドで更新しています。",
   "This preview is {age} old: the last refresh has not completed, so the figures may no longer be true.": "このプレビューは {age} 前のものです。直近の更新が完了していないため、数値はすでに正しくない可能性があります。",
   "This proves the file was not changed since that key signed it. It proves who signed it only if that key matches the one the sender gave you some other way.": "これは、その鍵が署名してからファイルが変更されていないことを証明します。誰が署名したかは、その鍵が送り主から別の手段で受け取ったものと一致する場合にのみ証明されます。",
+  "This query is made only of exclusions (NOT … or -word), so it names nothing to look for. Add a word to find.": "このクエリは除外（NOT … または -語）だけでできているため、探すものがありません。探す語を加えてください。",
   "This reads almost word-for-word like something published much earlier. Old text coming back is often innocent — an anniversary, an evergreen re-run — but it can also be recycled to look like fresh news. Read both and judge.": "これはずっと以前に公開されたものとほぼ一字一句同じに読めます。古い文章の再登場は多くの場合無害です — 記念日や定番記事の再掲など — が、新しいニュースに見せかけるために使い回されることもあります。両方を読んで判断してください。",
   "This reads every article row, so it runs only when you ask.": "これはすべての記事行を読み取るため、要求したときにのみ実行されます。",
   "This report is not stored in your corpus yet: fetch it first.": "この報告書はまだコーパスに保存されていません。先に取得してください。",

@@ -1,0 +1,162 @@
+"""Rows 1121, 1122, 1124 (regression audit 2026-12-18, G-1, G-2, G-4): exclusions the search could not run.
+
+* 1121: exclusions written inside brackets or an OR ("(-a) (-b)", "(NOT a) AND (NOT b)", "-a OR -b", "c OR -a") listed the
+  whole corpus or silently lost the exclusion, because row 1030's refusal looked at the top level only. A group made only of
+  exclusions inside an AND now applies them to that AND; one inside an OR, or excluded itself, is refused.
+* 1122: the exclusions-only refusal is marked a translation key, so every surface shows it in the reader's language.
+* 1124: the Wikipedia dump search answers an exclusions-only query with a reason, never a silent empty list.
+"""
+
+from __future__ import annotations
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy.orm import sessionmaker
+
+from src.api.main import app
+from src.database import fts
+from src.database.fts import (
+    SearchQueryError,
+    build_match,
+    ensure_fts,
+    is_exclusions_only,
+    parse_query,
+)
+from src.database.models import Article, Base, Source
+from src.database.session import get_db
+from src.wiki import dump_index
+from tests._app_engine import app_sqlite_engine
+
+
+@pytest.mark.parametrize("query", ["(NOT a) AND (NOT b)", "(-a) (-b)", "(-a)", "((NOT a))"])
+def test_bracketed_exclusions_alone_are_exclusions_only(query):
+    assert is_exclusions_only(query), query
+    assert build_match(query, grammar=True) is None
+
+
+@pytest.mark.parametrize("query", ["-a OR -b", "c OR -a", "(NOT a) OR c", "c OR (d -a) OR -b", "NOT (-a)", "-(NOT a)"])
+def test_an_exclusion_that_cannot_be_run_is_refused_never_dropped(query):
+    with pytest.raises(SearchQueryError):
+        parse_query(query, grammar=True)
+    with pytest.raises(SearchQueryError):
+        build_match(query)  # the plain grammar (the Wikipedia dump index) refuses it the same way
+
+
+@pytest.mark.parametrize(
+    ("query", "match"),
+    [
+        ("(-a) c", '("c") NOT ("a")'),
+        ("c (NOT a) (-b)", '("c") NOT ("a" OR "b")'),
+        ("(-a) c -d", '("c") NOT ("a" OR "d")'),
+    ],
+)
+def test_bracketed_exclusions_beside_a_word_exclude(query, match):
+    assert build_match(query, grammar=True) == match
+
+
+@pytest.mark.parametrize(
+    "query",
+    ["climate", "a -b", "(a OR b) -c", "a (b -c)", "a OR b", "NOT x y", '"a phrase" -"other one"', "NEAR(a b) -c", "(a b) OR (c d)"],
+)
+def test_every_other_query_keeps_its_match(query, monkeypatch):
+    """The lifting returns the same tree for any query without these shapes: the MATCH is the one before it."""
+    lifted = build_match(query, grammar=True)
+    monkeypatch.setattr(fts, "_lift_exclusions", lambda node: node)
+    assert build_match(query, grammar=True) == lifted
+
+
+@pytest.fixture()
+def client(tmp_path):
+    engine = app_sqlite_engine(tmp_path / "api.db", future=True, connect_args={"check_same_thread": False})
+    Base.metadata.create_all(engine)
+    ensure_fts(engine)
+    session_factory = sessionmaker(bind=engine, future=True)
+    with session_factory() as s:
+        src = Source(name="Alpha", domain="alpha.example")
+        s.add(src)
+        s.flush()
+        texts = ["apple banana", "apple cherry", "banana cherry", "durian"]
+        s.add_all([
+            Article(url=f"https://alpha.example/{i}", canonical_url=f"https://alpha.example/{i}", source_id=src.id,
+                    title=t, content=t, hash=str(i).ljust(64, "0"), language="en")
+            for i, t in enumerate(texts, 1)
+        ])
+        s.commit()
+
+    def _override_get_db():
+        db = session_factory()
+        try:
+            yield db
+        finally:
+            db.close()
+
+    app.dependency_overrides[get_db] = _override_get_db
+    with TestClient(app) as c:
+        yield c
+    app.dependency_overrides.clear()
+
+
+def _titles(resp) -> set[str]:
+    return {r["title"] for r in resp.json()["results"]}
+
+
+@pytest.mark.parametrize("query", ["(NOT apple) AND (NOT banana)", "(-apple) (-banana)"])
+def test_the_list_refuses_bracketed_exclusions_alone_in_the_readers_language(client, query):
+    got = client.get("/api/articles", params={"query": query})
+    assert got.status_code == 400, got.text
+    detail = got.json()["detail"]
+    assert detail["code"] == "exclusions_only" and detail["i18n"] is True  # row 1122: a key the client translates
+    assert detail["error"] == fts.EXCLUSIONS_ONLY_NOTICE
+
+
+@pytest.mark.parametrize("query", ["-apple OR -banana", "durian OR -apple"])
+def test_the_list_refuses_an_or_of_exclusions_instead_of_listing_everything(client, query):
+    got = client.get("/api/articles", params={"query": query})
+    assert got.status_code == 400, got.text
+
+
+def test_a_bracketed_exclusion_beside_a_word_is_applied(client):
+    got = client.get("/api/articles", params={"query": "(-banana) cherry"})
+    assert got.status_code == 200, got.text
+    assert _titles(got) == {"apple cherry"}  # "banana cherry" excluded; before, the exclusion was dropped
+
+
+def test_the_exclusions_only_refusal_is_a_translated_key_in_every_language():
+    import json
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parent.parent / "src" / "static" / "locales"
+    for f in sorted(root.glob("*.json")):
+        assert fts.EXCLUSIONS_ONLY_NOTICE in json.loads(f.read_text(encoding="utf-8")), f.name
+
+
+def _dump_index(tmp_path):
+    path = tmp_path / "dump.db"
+    conn = dump_index._open(path)
+    conn.executemany(
+        "INSERT INTO dump_pages (title, body, wiki, pageid) VALUES (?, ?, ?, ?)",
+        [("Foo", "foo bar", "enwiki", 1), ("Bar", "bar only", "enwiki", 2)],
+    )
+    conn.commit()
+    conn.close()
+    return path
+
+
+@pytest.mark.parametrize("query", ["-foo", "NOT foo", "(-foo)"])
+def test_the_dump_search_says_why_an_exclusions_only_query_lists_nothing(tmp_path, query):
+    out = dump_index.search(query, index_file=_dump_index(tmp_path))
+    assert out["items"] == [] and out["reason"] == "exclusions-only", out
+
+
+def test_the_dump_search_still_excludes_beside_a_word_and_refuses_an_or_of_exclusions(tmp_path):
+    path = _dump_index(tmp_path)
+    assert [i["title"] for i in dump_index.search("bar -foo", index_file=path)["items"]] == ["Bar"]
+    assert dump_index.search("bar OR -foo", index_file=path)["reason"] == "search-error"
+    assert "reason" not in dump_index.search("!!!", index_file=path)  # nothing typed to look for: no reason invented
+
+
+def test_the_dump_ui_names_the_exclusions_only_reason():
+    from pathlib import Path
+
+    js = (Path(__file__).resolve().parent.parent / "src" / "static" / "app-map.js").read_text(encoding="utf-8")
+    assert 'reason === "exclusions-only"' in js

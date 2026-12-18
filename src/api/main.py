@@ -2893,7 +2893,9 @@ def _query_articles(
             # Row 1030 (audit D4-1): exclusions alone name nothing to look for. Refused, in the list and the export
             # alike, with the omnibar's own words -- never answered with every article, the excluded ones included.
             raise HTTPException(
-                status_code=400, detail={"error": EXCLUSIONS_ONLY_NOTICE, "code": EXCLUSIONS_ONLY_CODE}
+                # Row 1122 (G-2): marked a translation key, so every surface (simple mode, the analysis subtabs) shows it in
+                # the reader's language, not only the main list that knows the code.
+                status_code=400, detail={"error": EXCLUSIONS_ONLY_NOTICE, "code": EXCLUSIONS_ONLY_CODE, "i18n": True}
             )
 
     fts_ids: list | None = None

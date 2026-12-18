@@ -6734,6 +6734,7 @@
   "This preview is {age} old and is being refreshed in the background.": "عمر هذه المعاينة {age} ويجري تحديثها في الخلفية.",
   "This preview is {age} old: the last refresh has not completed, so the figures may no longer be true.": "عمر هذه المعاينة {age}: لم يكتمل آخر تحديث، لذا قد لا تكون الأرقام صحيحة بعد الآن.",
   "This proves the file was not changed since that key signed it. It proves who signed it only if that key matches the one the sender gave you some other way.": "هذا يثبت أن الملف لم يتغير منذ أن وقّعه هذا المفتاح. ولا يثبت من وقّعه إلا إذا طابق هذا المفتاح المفتاح الذي أعطاك إياه المرسل بطريقة أخرى.",
+  "This query is made only of exclusions (NOT … or -word), so it names nothing to look for. Add a word to find.": "هذا الاستعلام مكوّن من استثناءات فقط (NOT … أو ‎-كلمة)، فلا يحدد شيئًا للبحث عنه. أضف كلمة للبحث عنها.",
   "This reads almost word-for-word like something published much earlier. Old text coming back is often innocent — an anniversary, an evergreen re-run — but it can also be recycled to look like fresh news. Read both and judge.": "يُقرأ هذا كلمة بكلمة تقريبًا مثل شيء نُشر قبل ذلك بكثير. عودة النص القديم كثيرًا ما تكون بريئة — ذكرى سنوية، أو إعادة نشر دائمة الصلاحية — لكن قد يُعاد تدويره أيضًا ليبدو خبرًا جديدًا. اقرأ الاثنين واحكم.",
   "This reads every article row, so it runs only when you ask.": "يقرأ هذا كل صفوف المقالات، لذلك لا يعمل إلا عندما تطلبه.",
   "This report is not stored in your corpus yet: fetch it first.": "هذا التقرير غير مخزّن في مدوّنتك بعد: اجلبه أولًا.",

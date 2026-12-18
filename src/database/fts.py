@@ -497,6 +497,50 @@ def _render(
     raise AssertionError(f"unknown node type: {type(node)!r}")
 
 
+#: Row 1121 (regression audit G-1): an OR alternative made only of exclusions ("-a OR -b", "c OR -a") names every article
+#: but some; FTS5 cannot run it, and the renderer dropped it (the whole corpus listed, or the exclusion lost). Refused.
+EXCLUSIONS_IN_OR = (
+    "an alternative of OR is made only of exclusions (NOT ... or -word), which a search cannot run: "
+    "write a word to find in it, or put the exclusion outside the OR"
+)
+#: An exclusion of a group made only of exclusions ("NOT (-a)") is refused for the same reason.
+EXCLUSION_OF_EXCLUSIONS = "an exclusion of exclusions (NOT (NOT ...)) cannot be searched: write the words to find instead"
+
+
+def _exclusions_only_group(node) -> bool:
+    return isinstance(node, _AndGroup) and not node.includes and bool(node.excludes)
+
+
+def _lift_exclusions(node):
+    """Row 1121 (G-1): a group made only of exclusions inside an AND (``(-a) c``, ``(NOT a) AND (NOT b)``) is its
+    exclusions applied to that AND, so they move up to it; the renderer dropped them before (``c`` alone was searched,
+    or nothing and so the whole corpus). One inside an OR, or excluded itself, cannot be run: refused, never dropped.
+    Every other query comes back as the same tree, so its MATCH is unchanged."""
+    if isinstance(node, _Or):
+        kids = [_lift_exclusions(c) for c in node.children]
+        if any(_exclusions_only_group(c) for c in kids):
+            raise SearchQueryError(EXCLUSIONS_IN_OR)
+        return _Or(kids)
+    if isinstance(node, _AndGroup):
+        inc: list = []
+        exc: list = []
+        for c in node.includes:
+            c = _lift_exclusions(c)
+            if _exclusions_only_group(c):
+                exc.extend(c.excludes)
+            else:
+                inc.append(c)
+        for c in node.excludes:
+            c = _lift_exclusions(c)
+            if _exclusions_only_group(c):
+                raise SearchQueryError(EXCLUSION_OF_EXCLUSIONS)
+            exc.append(c)
+        if len(inc) == 1 and not exc:
+            return inc[0]
+        return _AndGroup(inc, exc)
+    return node
+
+
 def _is_sql_field(node) -> bool:
     return isinstance(node, FieldFilter) and not node.in_index
 
@@ -542,7 +586,7 @@ def parse_query(query: str | None, *, grammar: bool = True) -> ParsedQuery:
     tokens = _tokenize(query, grammar)
     if not tokens:
         return ParsedQuery(None)
-    root = _Parser(tokens, grammar).parse()
+    root = _lift_exclusions(_Parser(tokens, grammar).parse())
     if not grammar:
         return ParsedQuery(root)
     fields: list[FieldFilter] = []
