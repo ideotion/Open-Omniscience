@@ -14,7 +14,7 @@ it exact (R625: "do not rely on the backstop alone").
 from __future__ import annotations
 
 import dataclasses
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 
 import pytest
 from sqlalchemy import event, text
@@ -836,3 +836,82 @@ def test_trending_never_asks_the_table_for_every_keyword(tmp_path, monkeypatch):
     res = queries.trending(s, window_days=2, baseline_days=2, end=date(2026, 3, 5), min_recent=2)
     assert res.get("basis", {}).get("source") == "day-counts"
     assert res["keywords_with_recent_mentions"] >= res["scanned"]
+
+
+def test_the_window_read_is_the_group_by_it_replaced(tmp_path):
+    """Same sums, same (ascending keyword id) order as the single ``GROUP BY`` the serve ran before 2026-12-18."""
+    eng, s, ex = _corpus(tmp_path, n=12)
+    _build(eng)
+    for lo, hi in ((LO, HI), (date(2026, 3, 2), date(2026, 3, 3)), (date(2026, 3, 4), date(2026, 3, 4))):
+        want = [
+            (int(k), int(v))
+            for k, v in s.execute(
+                text(
+                    f"SELECT keyword_id, SUM(mentions) FROM {day_counts.TABLE} WHERE observed_on >= :lo AND observed_on <= :hi "
+                    "GROUP BY keyword_id"
+                ),
+                {"lo": lo.isoformat(), "hi": hi.isoformat()},
+            )
+        ]
+        got = _served(s, lo, hi)
+        assert got is not None and list(got.items()) == want, (lo, hi)
+
+
+def test_no_statement_of_the_window_read_sorts_the_window(tmp_path):
+    """The memory the 2026-12-16 kill spent outside Python: a ``GROUP BY`` over the window built a temporary B-tree of
+    every row in it, in RAM (``temp_store=MEMORY``). Every statement the serve runs on the table must walk its key."""
+    eng, s, _ex = _corpus(tmp_path)
+    _build(eng)
+    seen: list[str] = []
+
+    @event.listens_for(eng, "before_cursor_execute")
+    def _grab(_conn, _cur, statement, _params, _ctx, _many):
+        if day_counts.TABLE in statement and statement.lstrip().upper().startswith("SELECT"):
+            seen.append(statement)
+
+    assert _served(s) is not None
+    event.remove(eng, "before_cursor_execute", _grab)
+    assert seen
+    with eng.connect() as conn:
+        for st in seen:
+            plan = " ".join(str(r[-1]) for r in conn.exec_driver_sql("EXPLAIN QUERY PLAN " + st, ("2026-03-02",) * st.count("?")))
+            assert "TEMP B-TREE" not in plan, (st, plan)
+
+
+def test_trending_holds_only_the_keywords_it_ranks(tmp_path, monkeypatch):
+    """Fails if the Home trends read grows with the keyword count again: what trending hands its ranking is exactly the
+    keywords over its floor, and their baseline, never every keyword of the two windows."""
+    from src.analytics import queries
+
+    monkeypatch.setenv("OO_COLUMNAR_SERVE", "0")
+    eng, s, ex = _corpus(tmp_path, n=12)
+    _build(eng)
+    a = Article(  # a day of words seen once, so the floor has something to leave out
+        url="https://x.test/once", canonical_url="https://x.test/once", source_id=1, title="T",
+        content="Quokkas, narwhals and axolotls appeared once in this unusual dispatch about lichens.",
+        hash="once", country="fr", language="en",
+        published_at=datetime(2026, 3, 4, tzinfo=UTC), created_at=datetime.now(UTC),
+    )
+    s.add(a)
+    s.flush()
+    index_article(s, a, extractor=ex, country="fr")
+    s.commit()
+    _build(eng)
+    held: dict = {}
+    real = queries._rising_in_rank_order
+
+    def _spy(recent, prior, **kw):
+        held["recent"], held["prior"] = dict(recent), dict(prior)
+        return real(recent, prior, **kw)
+
+    monkeypatch.setattr(queries, "_rising_in_rank_order", _spy)
+    end = date(2026, 3, 5)
+    s.info.pop("keyword_day_counts", None)
+    res = queries.trending(s, window_days=4, baseline_days=4, end=end, min_recent=2)
+    assert res.get("basis", {}).get("source") == "day-counts"
+    every = _live(s, end - timedelta(days=4), end - timedelta(days=1))
+    over = {k for k, v in every.items() if v >= 2}
+    assert len(over) < len(every), "the scenario must have keywords under the floor"
+    assert set(held["recent"]) == over
+    assert set(held["prior"]) <= over
+    assert res["keywords_with_recent_mentions"] == len(every)

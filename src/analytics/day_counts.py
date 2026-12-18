@@ -55,6 +55,7 @@ Counts only. Not a score, no verdict, nothing leaves the machine.
 
 from __future__ import annotations
 
+import heapq
 import logging
 import threading
 import time
@@ -96,7 +97,7 @@ MAX_LIVE_DAYS = 8
 #: The serve answers ``None`` when the tail (mention ids above the table's watermark) is longer than this: the
 #: scan for its days would cost more than it saves. The fold (no cap) catches up between passes.
 MAX_TAIL_ROWS = 250_000
-_STREAM_CHUNK = 10_000  # rows per fetch of the window read: the read is never held whole
+_STREAM_CHUNK = 2_000  # rows per fetch of each day of the window read: the read is never held whole
 
 JOB_KIND = "keyword-day-counts"
 LABEL = "Building the daily keyword counts"
@@ -613,39 +614,70 @@ def _windowed(
                 memo[dkey] = live
             for k, v in live.items():
                 live_total[k] = live_total.get(k, 0) + v
-        holes = ",".join("?" for _ in stale)
-        not_stale = f" AND observed_on NOT IN ({holes})" if stale else ""
-        # THE 2026-12-16 OUT-OF-MEMORY KILL (field diagnostics 20261216-191231): this read was a ``fetchall()``
-        # turned into a dict of EVERY keyword with a mention in the window. On an 18 M-keyword corpus the 30-day
-        # preset's 90-day baseline is millions of rows, held twice (the fetched list and the dict) beside the recent
-        # window's: 24 M Python blocks in 20 s, and the process was killed out of memory on a 4.8 GB machine. Now the
-        # rows stream in chunks and only what ``keep`` accepts is held; ``groups`` still counts every keyword.
+        # THE 2026-12-16 OUT-OF-MEMORY KILL (field diagnostics 20261216-191231): this read was ONE
+        # ``SELECT keyword_id, SUM(mentions) ... GROUP BY keyword_id`` over the window, ``fetchall()``-ed into a dict of
+        # EVERY keyword with a mention in it. On an 18 M-keyword corpus the 30-day preset's 90-day baseline is millions
+        # of rows: the fetched list and the dict in Python, and before them the GROUP BY's temporary B-tree over every
+        # row of the window, in RAM (the app's connections run ``temp_store=MEMORY``, so a sorter never spills plaintext):
+        # 24 M Python blocks in 20 s, and the process was killed on a 4.8 GB machine. Now each stored day is read in its
+        # primary-key order (``observed_on, keyword_id``: no sorter at all), the days are merged by keyword id as they
+        # stream, and only what ``keep`` accepts is held. The answer is the same sums in the same (ascending keyword id)
+        # order the GROUP BY gave; ``groups`` still counts every keyword. The stored values are walked with the very
+        # predicates the GROUP BY used (``>= lo``, ``<= hi``, not one of the stale days), so a value that ever carried a
+        # time part is taken or left exactly as before.
+        stale_set = set(stale)
+        days: list[Any] = []
+        nxt = conn.exec_driver_sql(
+            f"SELECT min(observed_on) FROM {TABLE} WHERE observed_on >= ? AND observed_on <= ?", (lo_s, hi_s)  # nosec B608 # a constant
+        ).scalar()
+        while nxt is not None:
+            if nxt not in stale_set:
+                days.append(nxt)
+            nxt = conn.exec_driver_sql(
+                f"SELECT min(observed_on) FROM {TABLE} WHERE observed_on > ? AND observed_on <= ?", (nxt, hi_s)  # nosec B608 # a constant
+            ).scalar()
         out: dict[int, int] = {}
         groups = 0
         seen_live: set[int] = set()
-        res = conn.exec_driver_sql(
-            f"SELECT keyword_id, SUM(mentions) FROM {TABLE} WHERE observed_on >= ? AND observed_on <= ?{not_stale} "  # nosec B608 # placeholders only
-            "GROUP BY keyword_id",
-            (lo_s, hi_s, *stale),
-        )
-        try:
+        opened: list[Any] = []
+
+        def _day_rows(day: Any):
+            res = conn.exec_driver_sql(
+                f"SELECT keyword_id, mentions FROM {TABLE} WHERE observed_on = ? ORDER BY keyword_id", (day,)  # nosec B608 # a constant
+            )
+            opened.append(res)
             while True:
                 rows = res.fetchmany(_STREAM_CHUNK)
                 if not rows:
-                    break
-                if deadline is not None and time.monotonic() >= deadline:
+                    return
+                yield from rows
+
+        def _emit(kid: int, total: int) -> None:
+            nonlocal groups
+            if kid in live_total:
+                total += live_total[kid]
+                seen_live.add(kid)
+            groups += 1
+            if keep is None or keep(kid, total):
+                out[kid] = total
+
+        try:
+            cur_kid: int | None = None
+            cur_total = 0
+            for n, (k, v) in enumerate(heapq.merge(*(_day_rows(d) for d in days), key=lambda r: r[0]), 1):
+                if n % _STREAM_CHUNK == 0 and deadline is not None and time.monotonic() >= deadline:
                     return None
-                for k, v in rows:
-                    kid = int(k)
-                    total = int(v)
-                    if kid in live_total:
-                        total += live_total[kid]
-                        seen_live.add(kid)
-                    groups += 1
-                    if keep is None or keep(kid, total):
-                        out[kid] = total
+                kid = int(k)
+                if kid != cur_kid:
+                    if cur_kid is not None:
+                        _emit(cur_kid, cur_total)
+                    cur_kid, cur_total = kid, 0
+                cur_total += int(v)
+            if cur_kid is not None:
+                _emit(cur_kid, cur_total)
         finally:
-            res.close()
+            for res in opened:
+                res.close()
         for kid, v in live_total.items():  # keywords only the stale days mention, in the order they first appear
             if kid in seen_live:
                 continue
