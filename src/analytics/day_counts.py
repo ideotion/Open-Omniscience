@@ -672,7 +672,10 @@ def _worker(ctx: JobContext, *, engine: Engine | None = None) -> dict[str, Any]:
     return build(engine, ctx)
 
 
-DAY_COUNTS_JOB = register_job(BackgroundJob(JOB_KIND, LABEL, _worker, is_writer=True, cancellable=True))
+# Row 1110: started by the boot and the idle maintenance, resumes from its cursor: an import pauses it and starts it again when it ends.
+DAY_COUNTS_JOB = register_job(
+    BackgroundJob(JOB_KIND, LABEL, _worker, is_writer=True, cancellable=True, resume_after_import=lambda: start_build_if_needed())
+)
 
 
 #: Row 460 (2026-11-28): the job whose run ends with a corpus-epoch bump. The field's Linux A spent 35,291 s of the single-writer gate

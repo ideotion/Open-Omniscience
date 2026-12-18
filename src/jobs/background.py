@@ -33,7 +33,9 @@ import contextlib
 import logging
 import threading
 import time
-from typing import Any, Callable
+from contextlib import contextmanager
+from collections.abc import Callable, Iterator
+from typing import Any
 
 from src.monitoring.secret_scrub import log_failure, record_text
 from src.utils.interrupts import kept
@@ -79,8 +81,21 @@ class JobContext:
 
     @property
     def stopping(self) -> bool:
-        """True once cancel() was called — the worker should stop at the next safe point."""
-        return self._job._stop.is_set()
+        """True once cancel() was called — the worker should stop at the next safe point. For a job that pauses for an import
+        (``resume_after_import``, row 1110) also once an import asked it to step aside: its worker stops at the same safe point it
+        stops at for a cancel, and the job ends ``paused``, never ``cancelled`` (:meth:`BackgroundJob._run`)."""
+        job = self._job
+        return job._stop.is_set() or (job.pauses_for_import and job._yield.is_set())
+
+    @contextmanager
+    def parked_while_held(self) -> Iterator[None]:
+        """Row 1110: mark this job as parked while an exclusive window holds the machine. Enter it only after reading that a window holds
+        the machine, and write nothing inside it; the mark is cleared on the way out, before the worker writes again."""
+        try:
+            self._job._parked.set()
+            yield
+        finally:
+            self._job._parked.clear()
 
     def set_progress(
         self, *, done: int | None = None, total: int | None = None, detail: str | None = None
@@ -172,6 +187,7 @@ class BackgroundJob:
         is_writer: bool = False,
         cancellable: bool = False,
         stops_for_restore: bool = False,
+        resume_after_import: Callable[[], Any] | None = None,
     ) -> None:
         self.kind = kind
         self.label = label
@@ -188,14 +204,27 @@ class BackgroundJob:
         # be interrupted mid-pass — for those cancellable=False, so /api/jobs offers no
         # cancel button and a completed run is NEVER mislabelled 'cancelled'.
         self.cancellable = cancellable
+        # ``resume_after_import`` (row 1110): a job the APP starts by itself that resumes from a durable mark. An import asks it to
+        # stop at its next safe point (``pause_jobs_for_import``; its worker reads ``ctx.stopping``, also when the operator has no
+        # Cancel for it), holds its starts while it runs, and when it ends calls this, the job's own idempotent start-if-needed,
+        # once. A run the OPERATOR started (``start_for_operator``) is never paused: the import waits for it. Exclusive with
+        # ``stops_for_restore`` (the re-index drain, which the import restarts itself).
+        self.resume_after_import = resume_after_import if not self.stops_for_restore else None
+        #: Row 1110: whether the run in flight (``_by_operator``) and the next start (``_next_by_operator``) are the operator's own.
+        self._by_operator = False
+        self._next_by_operator = False
         self._lock = threading.RLock()
         self._stop = threading.Event()
         # Set by a committing restore (``stop_jobs_for_restore``, R659) on a ``stops_for_restore`` job: a request to step aside for the
         # import, NOT the operator's cancel, so the run ends as a yield ('done', the worker says it paused for the import), never as
         # 'cancelled'. Read by the worker through ``ctx.yielding``.
         self._yield = threading.Event()
+        # Row 1110: set by the worker (``ctx.parked_while_held``) only AFTER it saw an exclusive window hold the machine and while it waits
+        # for that window to close, writing nothing; cleared before it goes on. The writer check leaves a parked job out, so an import
+        # does not wait for a job that is itself waiting for the import (the window is the import's for its whole run).
+        self._parked = threading.Event()
         self._thread: threading.Thread | None = None
-        self._state = "idle"  # idle | running | done | cancelled | error
+        self._state = "idle"  # idle | running | done | cancelled | paused (row 1110) | error
         self._error: str | None = None
         self._result: Any = None
         self._done = 0
@@ -209,6 +238,22 @@ class BackgroundJob:
     def _alive(self) -> bool:
         return self._thread is not None and self._thread.is_alive()
 
+    @property
+    def pauses_for_import(self) -> bool:
+        """An app-started run an import pauses and starts again (row 1110); False for a run the operator started."""
+        return self.resume_after_import is not None and not self._by_operator
+
+    def start_for_operator(self, **kwargs: Any) -> dict:
+        """:meth:`start` for a button the operator pressed (row 1110): this run is never paused by an import (the import waits for it
+        instead), and it is not held while an import runs."""
+        with self._lock:
+            self._next_by_operator = True
+        try:
+            return self.start(**kwargs)
+        finally:
+            with self._lock:
+                self._next_by_operator = False
+
     def start(self, **kwargs: Any) -> dict:
         """Spawn the worker on a daemon thread and return the initial status immediately.
 
@@ -216,6 +261,22 @@ class BackgroundJob:
         returns the current status — a single job of a kind runs at a time)."""
         refused: list[str] = []
         try:
+            if self.resume_after_import is not None and not self._next_by_operator:
+                # Row 1110: while an import runs, the boot's, the idle maintenance's and the retry loops' starts are held and made when
+                # it ends. The check and the start under ONE hold of the import pause's lock, so a start that got in first is running
+                # when the pause opens, and the pause then asks it to stop.
+                stale: dict[str, int] = {}
+                try:
+                    with _IMPORT_PAUSE_LOCK:
+                        if _IMPORT_PAUSE["open"]:
+                            if _an_import_holds():
+                                _IMPORT_PAUSE["kinds"].setdefault(self.kind, stop_all_count())
+                                raise StartHeldForRestore(f"an import is running; the {self.kind} job starts when it ends")
+                            stale = _close_stale_pause_locked()
+                        return self._start(kwargs, refused)
+                finally:
+                    if stale:
+                        _resume_in_background(stale, but=self.kind)
             if not self.stops_for_restore:
                 return self._start(kwargs, refused)
             # Row 383: a committing restore holds these starts from its first writer check to its end, so a drain started by the boot,
@@ -244,6 +305,7 @@ class BackgroundJob:
                 raise RuntimeError(f"a {self.kind} job is already running")
             self._stop.clear()
             self._yield.clear()
+            self._by_operator = self._next_by_operator  # row 1110: whose run this is
             self._state = "running"
             self._error = None
             self._result = None
@@ -286,7 +348,15 @@ class BackgroundJob:
                 # Only a COOPERATIVELY-cancellable worker can end 'cancelled' (it broke on
                 # ctx.stopping). An opaque worker always runs to completion -> 'done', so a
                 # late cancel() never mislabels a finished-with-full-result run.
-                self._state = "cancelled" if (self.cancellable and self._stop.is_set()) else "done"
+                if self.cancellable and self._stop.is_set():
+                    self._state = "cancelled"
+                elif self.pauses_for_import and self._yield.is_set():
+                    # Row 1110: stopped at a safe point for an import, not by the operator; the import starts it again when it ends.
+                    self._state = "paused"
+                    self._detail = PAUSED_FOR_IMPORT
+                    self._detail_frame = {"i18n": PAUSED_FOR_IMPORT, "vars": {}}
+                else:
+                    self._state = "done"
         except Exception as exc:  # noqa: BLE001 - a worker crash must not take the app down
             failure = exc
             # The error is shown in the task manager and /api/jobs, and an engine's error can quote the statement that held
@@ -489,17 +559,25 @@ def running_writer_jobs(*, include_stoppable: bool = True) -> list[tuple[str, st
     THE ONE LIST: derived from the registry's own flags, never kept by hand, so a new writer kind is named the moment it registers. A job is
     named while its thread is alive, whatever window is open: only a job that has actually ended is left out. Kinds and labels only (a job's
     kwargs can hold a passphrase). A job whose state cannot be read is named: naming a job that was idle costs a retry, leaving out one
-    that writes costs its rows. ``include_stoppable=False`` leaves out the jobs a restore stops for itself (``stops_for_restore``): what the
+    that writes costs its rows. ``include_stoppable=False`` leaves out the jobs a restore stops for itself (``stops_for_restore``, and
+    the app-started jobs an import pauses, ``pauses_for_import``, row 1110): what the
     restore would still refuse for, read without stopping anything (the import page's question before it starts)."""
     with _REG_LOCK:
         # kept(): a filtered comprehension under the lock is a loop whose back-edge an interrupt can land on (src/utils/interrupts.py)
-        jobs = kept(list(_REGISTRY.values()), lambda j: include_stoppable or not getattr(j, "stops_for_restore", False))
+        jobs = kept(
+            list(_REGISTRY.values()),
+            lambda j: include_stoppable or not (getattr(j, "stops_for_restore", False) or getattr(j, "pauses_for_import", False)),
+        )
     return [pair for pair in (_writer_pair(job) for job in jobs) if pair is not None]
 
 
 def _writer_pair(job: BackgroundJob) -> tuple[str, str] | None:
     try:
         if not job.is_writer or not job._alive():
+            return None
+        # Row 1110: parked while the window holds the machine, writing nothing (``JobContext.parked_while_held``). The hold is read
+        # BEFORE the mark: the worker clears the mark and then reads the hold again, so it cannot leave unseen while this reads held.
+        if _exclusive_window_holds() and job._parked.is_set():
             return None
     except Exception:  # noqa: BLE001 - unreadable state: named, see running_writer_jobs
         pass
@@ -670,6 +748,153 @@ def start_held_jobs(held: dict[str, int]) -> list[str]:
     return started
 
 
+# ---- the import pause (row 1110) ---------------------------------------------------------------------------------------- #
+#
+# The user's ask (2026-12-18): an import must not fail because background work runs; the background work steps aside and comes back.
+# The jobs the APP starts by itself and that resume from a durable mark (``resume_after_import``) are asked to stop at their next safe
+# point when a committing restore checks for writers (``src.backup.merge.refuse_while_writer_jobs_run``); while the import runs, their
+# starts are held; when it ends -- done, refused, failed, stopped -- each is started again by its own start-if-needed, once.
+#
+# A FLAG, NOT A COUNT: restores into one data folder never overlap (R907), and the pause is closed by the import's end whichever way
+# it ends (the restore's ``finally`` outside a window, the window's last exit inside one), so a count could only go wrong. Process
+# memory only: a crash or a restart forgets it, and the boot starts these jobs again as it always did.
+
+#: The detail a paused job shows in the task manager (a locale key, translated x12).
+PAUSED_FOR_IMPORT = "Paused while an import runs; it starts again when the import ends."
+
+_IMPORT_PAUSE_LOCK = threading.Lock()
+#: ``open``: an import's pause stands. ``kinds``: every kind it paused or whose start it held, with :func:`stop_all_count` then.
+_IMPORT_PAUSE: dict[str, Any] = {"open": False, "kinds": {}}
+
+
+def _exclusive_window_holds() -> bool:
+    """Row 1110: does an exclusive window hold the machine now (the hold a parked job waits on)? Unreadable reads as NOT held, so a parked
+    job is named: naming one that waits costs a wait, leaving out one that writes costs its rows."""
+    try:
+        from src.scheduler.runner import get_scheduler
+
+        return bool(get_scheduler().holds_exclusive())
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _an_import_holds() -> bool:
+    """Does an import still hold this data folder: the restore claim (R907, every committing restore takes it) or an exclusive window?
+    Unreadable reads as held. The safety net under the import's own end (row 1110): a pause whose import is gone, by a path that never
+    reached its ``finally``, is closed by the next start that meets it instead of holding these jobs for the life of the process."""
+    try:
+        from src.backup import restore_claim
+        from src.scheduler.runner import exclusive_window_open
+
+        return bool(restore_claim.held() or exclusive_window_open())
+    except Exception:  # noqa: BLE001
+        return True
+
+
+def _close_stale_pause_locked() -> dict[str, int]:
+    """Under ``_IMPORT_PAUSE_LOCK``: close a pause whose import is gone and hand back what it paused or held."""
+    kinds = dict(_IMPORT_PAUSE["kinds"])
+    _IMPORT_PAUSE["open"] = False
+    _IMPORT_PAUSE["kinds"].clear()
+    with contextlib.suppress(Exception):
+        _LOG.warning("an import pause outlived its import; the jobs it held start again now")
+    return kinds
+
+
+def _resume_in_background(kinds: dict[str, int], *, but: str = "") -> None:
+    """Start again, on a thread of their own, the kinds a stale pause held (never in the caller's start, which holds a job's lock)."""
+
+    def _go() -> None:
+        for kind in sorted(kinds):
+            if kind != but:
+                _resume_one(kind, kinds[kind])
+
+    with contextlib.suppress(Exception):
+        threading.Thread(target=_go, name="bgjob-resume-after-import", daemon=True).start()
+
+
+def import_pause_open() -> bool:
+    """Is an import's pause standing now (row 1110)? Never raises (unreadable reads as open: a start then waits, never a writer on a
+    guess)."""
+    try:
+        with _IMPORT_PAUSE_LOCK:
+            return bool(_IMPORT_PAUSE["open"])
+    except Exception:  # noqa: BLE001
+        return True
+
+
+def note_stood_aside_for_import(kind: str) -> None:
+    """A ``pauses_for_import`` job ended ON ITS OWN because an import holds the machine (row 1110): while the import's pause stands,
+    its kind is recorded, so the import's end starts it again with the ones it asked. Outside a pause, nothing. Never raises."""
+    with contextlib.suppress(Exception), _IMPORT_PAUSE_LOCK:
+        if _IMPORT_PAUSE["open"]:
+            _IMPORT_PAUSE["kinds"].setdefault(kind, stop_all_count())
+
+
+def pause_jobs_for_import(timeout: float) -> list[str]:
+    """Open the import pause and ask every running ``pauses_for_import`` job to stop at its next safe point; wait for them against ONE
+    deadline. Returns the kinds asked. A job still running when the wait ends has its ask WITHDRAWN (the caller then names it, waits or
+    refuses), so it is never left to stop later for an import that went away; its kind stays recorded, so the end of the import makes
+    its start-if-needed, which finds it running and does nothing. Never kills, never raises."""
+    asked: list[BackgroundJob] = []
+    try:
+        with _REG_LOCK:
+            jobs = kept(list(_REGISTRY.values()), lambda j: j.pauses_for_import)
+        with _IMPORT_PAUSE_LOCK:  # opened BEFORE the asks: a start between two asks is held, not run under the import
+            _IMPORT_PAUSE["open"] = True
+            seq = stop_all_count()
+            asked = kept(jobs, _ask_to_stop)
+            for j in asked:
+                _IMPORT_PAUSE["kinds"].setdefault(j.kind, seq)
+        deadline = time.monotonic() + max(0.0, float(timeout))
+        for j in asked:
+            if _joined(j, deadline):
+                continue
+            j._yield.clear()
+    except Exception:  # noqa: BLE001 - the caller then names whatever still runs
+        pass
+    return [j.kind for j in asked]
+
+
+def resume_jobs_after_import() -> list[str]:
+    """Close the import pause and start again every kind it paused or held, through the job's own start-if-needed (row 1110). A kind is
+    skipped when a shutdown (or a wipe: ``stop_all_jobs``) began since, or when the operator cancelled the job since. Returns the kinds
+    whose start-if-needed was called. Idempotent (a closed pause does nothing); never raises: a job that cannot start stays stopped,
+    its durable mark intact, and the boot or the idle maintenance starts it later."""
+    try:
+        with _IMPORT_PAUSE_LOCK:
+            if not _IMPORT_PAUSE["open"] and not _IMPORT_PAUSE["kinds"]:
+                return []
+            _IMPORT_PAUSE["open"] = False
+            kinds = dict(_IMPORT_PAUSE["kinds"])
+            _IMPORT_PAUSE["kinds"].clear()
+    except Exception:  # noqa: BLE001
+        return []
+    resumed: list[str] = []
+    for kind in sorted(kinds):
+        if _resume_one(kind, kinds[kind]):
+            resumed.append(kind)
+    return resumed
+
+
+def _resume_one(kind: str, seq: int) -> bool:
+    try:
+        with _REG_LOCK:
+            job = _REGISTRY.get(kind)
+        if job is None or job.resume_after_import is None or stop_all_count() != seq:
+            return False
+        if job._stop.is_set():  # the operator's Cancel since: their decision stands
+            return False
+        if job._alive():  # met the ask late and may be in its own ``finally``; a start then would find it running
+            job.join(_RESTART_JOIN_S)
+        job.resume_after_import()
+        return True
+    except Exception as exc:  # noqa: BLE001 - never raised: the boot or the idle maintenance starts it later
+        with contextlib.suppress(Exception):
+            _LOG.warning("background job %s was not started again after the import (%s)", kind, type(exc).__name__)
+        return False
+
+
 def _ask_to_stop(job: BackgroundJob) -> bool:
     try:
         if job._alive():
@@ -712,3 +937,6 @@ def _reset_registry_for_tests() -> None:
     with _RESTORE_HOLD_LOCK:
         _RESTORE_HOLDS[0] = 0
         _DEFERRED_FOR_RESTORE.clear()
+    with _IMPORT_PAUSE_LOCK:
+        _IMPORT_PAUSE["open"] = False
+        _IMPORT_PAUSE["kinds"].clear()

@@ -41,6 +41,7 @@ import json
 import logging
 import threading
 import time
+from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any
 
@@ -526,14 +527,12 @@ class LlmBulkQueue:
             from src.scheduler.runner import get_scheduler
 
             sched = get_scheduler()
-            said = False
+            # Row 1110: parked while the window holds the machine, writing nothing, so an import that waits for the operator's work
+            # does not wait for this queue, which waits for the import. Marked only after the hold was seen; the hold is read again
+            # AFTER the mark is cleared, so a window that opened meanwhile parks it again (the writer check reads the hold first).
             while not _halt() and sched.holds_exclusive():
-                if not said:
-                    _say(Framed(_FRAME_RESTORE_WAIT, _FRAME_RESTORE_WAIT))
-                    said = True
-                deadline = time.monotonic() + STAND_ASIDE_POLL_S
-                while not _halt() and time.monotonic() < deadline:
-                    time.sleep(0.25)
+                with ctx.parked_while_held():
+                    self._park(_halt, sched, _say)
         except Exception:  # noqa: BLE001
             pass
         try:
@@ -545,6 +544,18 @@ class LlmBulkQueue:
         if before and tok is not None:
             _tasks.update(int(tok), **before)
         return not ctx.stopping
+
+    @staticmethod
+    def _park(halt: Callable[[], bool], sched: Any, say: Callable[[Any], None]) -> None:
+        """Wait while an exclusive window holds the machine (a restore, an import), until it closes or the run is stopped."""
+        said = False
+        while not halt() and sched.holds_exclusive():
+            if not said:
+                say(Framed(_FRAME_RESTORE_WAIT, _FRAME_RESTORE_WAIT))
+                said = True
+            deadline = time.monotonic() + STAND_ASIDE_POLL_S
+            while not halt() and time.monotonic() < deadline:
+                time.sleep(0.25)
 
     def _run(self, ctx: JobContext, entry: dict, gen0: int) -> None:
         """Run one queued entry to its end, a Stop, or the job's own stop (which leaves it paused)."""

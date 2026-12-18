@@ -41,7 +41,7 @@ MEM_OLD = (
     "Not enough free memory to merge into an encrypted corpus: needs about {needed}, only {free} available. Close other programs "
     "and import again. Nothing was written to your corpus."
 )
-HOVER_START = "Paused: the collection loop, the Collect now button and the saving of Wikipedia updates. Not paused: "
+HOVER_START = "Paused: the collection loop, the Collect now button, the saving of Wikipedia updates, and the index and count builds the app starts by itself (they start again after the import). Not paused: "  # row 1110
 
 
 def _table(lang: str) -> dict:
@@ -160,6 +160,9 @@ def test_every_locale_has_the_three_sentences_translated_with_the_same_placehold
         assert "Open Omniscience" in table[MEM_APP], f"{lang}: the app's name is kept as it is"
         old = [k for k in table if k.startswith("Paused: the collection loop and the Collect now button.")]
         assert not old, f"{lang}: the old, now untrue hover is still there"
+        # Row 1110: the hover that said "other background jobs" were not paused is gone too (the app's builds pause now).
+        older = [k for k in table if k.startswith("Paused: the collection loop, the Collect now button and the saving of Wikipedia")]
+        assert not older, f"{lang}: the row 823 hover, now untrue, is still there"
 
 
 def test_the_dialog_looks_the_sentences_up_by_their_exact_keys() -> None:

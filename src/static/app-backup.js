@@ -1923,19 +1923,9 @@
       // has always asked; the import never did, so a re-index quietly parked with no
       // word to the operator about why its counter stopped. The reassurance is the
       // point of asking here: the honest answer is "yes, and nothing is lost".
-      // ASK THE SERVER FIRST WHETHER IT WOULD REFUSE (R659): while a background job writes to the corpus a committing import refuses, so
-      // offering "Start anyway?" for it would be a choice the server then takes back. The refusal is the server's own sentence.
-      // Only an import that switches the corpus is refused: large data and newsletters alone never are.
-      let _refusal = null;
-      if (items.some((it) => it.kind === "corpus" || it.kind === "legacy")) {
-        try { _refusal = (await api("/api/jobs")).import_refused || null; } catch { _refusal = null; }
-      }
-      if (_refusal) {
-        btn.disabled = false;
-        const refusal = _refusal;
-        ooLiveHtml(progEl, () => `<span style="color:var(--err)">${esc(ooServerText(refusal))}</span>`);
-        return;
-      }
+      // Row 1110: no longer asked here. While a job the person started writes to the corpus (or an export or a rebuild runs), the run
+      // WAITS for it before each import and goes on by itself, its dialog saying what it waits for; the app's own background builds
+      // pause for the import. So nothing is refused before the start for that reason any more.
       if (!await arbitrate(t("Import"), t("A running re-index pauses while the import runs and resumes afterwards — nothing is lost."))) {
         btn.disabled = false;
         if (progEl) progEl.replaceChildren();
@@ -2623,7 +2613,7 @@
           + (exitWait.elapsed_s != null ? ` · ${_uxImDur(exitWait.elapsed_s)}` : "")
           + (otherSaid ? "" : otherWork));
       }
-      const collHover = esc(t("Paused: the collection loop, the Collect now button and the saving of Wikipedia updates. Not paused: the background tasks (markets, calendars, law, hazards, crawling and backfill), other background jobs, AI sweeps, start-up upkeep and anything you change in the app. Wikipedia changes that arrive during the import wait in a limited buffer and are saved after it; on a long import the oldest are dropped and the gap is recorded. Some background jobs wait at their next batch and carry on after the import, so a batch that is already running can still save to your corpus. Starting collection again yourself while the import runs (the Collection switch, the Start button, or switching the network back on) is not blocked. The import merges the backup into a copy of your corpus and then replaces your corpus with that copy. Whatever is saved to your corpus after the copy was made and before it is replaced is not in the copy, except your settings, agenda and interface choices, which are carried over. Before it makes each copy, the import waits up to 10 minutes for a collection pass that was still running; if one is still running after that, the import goes on and says so."));
+      const collHover = esc(t("Paused: the collection loop, the Collect now button, the saving of Wikipedia updates, and the index and count builds the app starts by itself (they start again after the import). Not paused: the background tasks (markets, calendars, law, hazards, crawling and backfill), background jobs you started (the import first waits for them to finish), AI sweeps, start-up upkeep and anything you change in the app. Wikipedia changes that arrive during the import wait in a limited buffer and are saved after it; on a long import the oldest are dropped and the gap is recorded. Some background jobs wait at their next batch and carry on after the import, so a batch that is already running can still save to your corpus. Starting collection again yourself while the import runs (the Collection switch, the Start button, or switching the network back on) is not blocked. The import merges the backup into a copy of your corpus and then replaces your corpus with that copy. Whatever is saved to your corpus after the copy was made and before it is replaced is not in the copy, except your settings, agenda and interface choices, which are carried over. Before it makes each copy, the import waits up to 10 minutes for a collection pass that was still running; if one is still running after that, the import goes on and says so."));
       const collHtml = collLines.map((line) => `<div title="${collHover}">${esc(line)}</div>`).join("");
       // Row 823: the swap's wait for another job that is still writing (row 819: it can last hours, and the stage alone
       // says only "swap"). Said while the server's own heartbeat says it waits, with the time since the swap began.
@@ -2637,11 +2627,23 @@
             ? ` ${esc(tf("It is waiting for: {holder}.", { holder: swapWait.holder_labels.map((l) => t(String(l))).join(", ") }))}`
             : ""}</div>`
         : "";
+      // Row 1110: the run waits for other work to finish before an import (work the person started, an export, a rebuild, or a
+      // job of the app's own that has not reached a safe point yet) and goes on by itself when it ends. Said while the server's own
+      // heartbeat says it waits, with the time waited and the jobs' labels (each translated where the page has it).
+      const writerWait = running ? st.writer_wait : null;
+      const writerWaitLine = writerWait
+        ? `<div>${esc(t("Waiting for other work to finish before importing. The import starts by itself when it ends; you can stop the import at any time.")
+          + (writerWait.elapsed_s != null ? ` · ${_uxImDur(writerWait.elapsed_s)}` : ""))}${
+          Array.isArray(writerWait.labels) && writerWait.labels.length
+            ? ` ${esc(tf("It is waiting for: {holder}.", { holder: writerWait.labels.map((l) => t(String(l))).join(", ") }))}`
+            : ""}</div>`
+        : "";
       const bodyHtml = stagedLine
         + corpusCheckLine
         + safetyLine
         + tailLine
         + collHtml
+        + writerWaitLine
         + swapWaitLine
         + (st.state === "interrupted" ? _uxImInterruptedHtml(t) + (typeof _uxImLandingUnknownRunHtml === "function" ? _uxImLandingUnknownRunHtml(t, st) : "") : "");
       if (note) {

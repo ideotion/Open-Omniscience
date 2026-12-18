@@ -2646,6 +2646,10 @@
           job: t(_ex[1]),
         });
       }
+      // backup/writer_wait.py STOPPED_WHILE_WAITING (row 1110): an import's wait for other work ended by its Stop (or a wipe).
+      if (s.trim() === "the import was stopped while it waited for other work to finish — nothing was imported by it") {
+        return t("The import was stopped while it waited for other work to finish. Nothing was imported by it.");
+      }
       // backup/merge.py _WRITER_JOBS_REFUSAL (R659): a restore refused while a background job writes to the corpus. Whole message only;
       // the jobs are the registry's own labels, each translated where the page has it, joined by "; ".
       const _wj = /^a background job is writing to your corpus \((.+)\) — nothing was imported, and nothing was written to your corpus\. What it writes during an import would be lost when your corpus is switched\. Let it finish, or stop it if it can be stopped, then import again\.$/.exec(s.trim());

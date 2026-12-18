@@ -444,7 +444,7 @@ test("a job with no unit at all is a plain count, never bytes", () => {
 const PAUSED_SENTENCE = "Background collection is paused for this whole import";
 const OTHER_WORK = "Other background work is not paused";
 const UNCONFIRMED = "It could not be confirmed that background collection had stopped";
-const HOVER_START = "Paused: the collection loop, the Collect now button and the saving of Wikipedia updates.";
+const HOVER_START = "Paused: the collection loop, the Collect now button, the saving of Wikipedia updates, and the index and count builds the app starts by itself (they start again after the import).";  // row 1110: the app's own builds pause too
 
 test("R360: a running import says collection is paused AND that other work is not", () => {
   const note = render(Object.assign({}, TAIL_RUN, { collection_exit_unconfirmed: false }));
@@ -458,7 +458,7 @@ test("R360: the long form rides on the line as its hover", () => {
   const at = note.indexOf('title="' + HOVER_START);
   assert(at !== -1, "the line carries the long form as its translated title: " + note);
   const title = note.slice(at, note.indexOf('"', at + 7));
-  for (const word of ["Not paused:", "other background jobs", "AI sweeps", "start-up upkeep", "(the Collection switch, the Start button, or switching the network back on) is not blocked", "Before it makes each copy", "up to 10 minutes", "settings, agenda and interface choices"]) {
+  for (const word of ["Not paused:", "background jobs you started (the import first waits for them to finish)", "AI sweeps", "start-up upkeep", "(the Collection switch, the Start button, or switching the network back on) is not blocked", "Before it makes each copy", "up to 10 minutes", "settings, agenda and interface choices"]) {
     assert(title.indexOf(word) !== -1, "the hover names " + word + ": " + title);
   }
 });

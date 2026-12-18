@@ -40,12 +40,13 @@ import secrets
 import shutil
 import threading
 import time
-from contextlib import suppress
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from src.backup import collector_exit, restore_marker, swap_wait
+from src.backup import collector_exit, restore_marker, swap_wait, writer_wait
 from src.monitoring import sentence
 from src.monitoring.secret_scrub import holding, log_failure, record_text, scrubbed, scrubbed_value
 from src.paths import data_dir
@@ -482,6 +483,34 @@ class _Prestage:
     lock: threading.Lock = field(default_factory=threading.Lock)
 
 
+@contextmanager
+def jobs_paused_for_import() -> Iterator[None]:
+    """Row 1110: the background jobs the app started by itself step aside for the WHOLE run (not only at each restore's writer check),
+    so the import has the machine; their starts are held while it runs, and they start again when it ends, whichever way it ends (done,
+    refused, failed, stopped, an exception), AFTER the run hands the re-index drain its start (the daily counts and the keyword-index heal
+    defer to a running drain). Opened before the exclusive window, so a job that stands aside on its own when the window holds the
+    machine (the Insights backlog) is recorded and started again with the others."""
+    from src.jobs.background import pause_jobs_for_import, resume_jobs_after_import
+
+    try:
+        pause_jobs_for_import(_PAUSE_JOBS_S)
+        yield
+    finally:
+        resume_jobs_after_import()
+
+
+def _wait_stopped_class() -> type[Exception]:
+    """Row 1110: the class a wait for other work ends an item with (its Stop, a shutdown or a wipe); told by class, never by the text."""
+    from src.backup.merge import WaitStopped
+
+    return WaitStopped
+
+
+#: Row 1110: how long the run's start waits for the app's own background jobs to reach their next safe point (the restore's writer
+#: check waits again, and an import waits rather than fails for one that takes longer).
+_PAUSE_JOBS_S = 30.0
+
+
 class ImportQueueManager:
     """ONE import run at a time. Items are executed in order; the run owns a single
     exclusive collection window spanning all of them (ruling item 10)."""
@@ -867,7 +896,6 @@ class ImportQueueManager:
         from src.backup.merge import (
             HalfMigratedStoreRefused,
             refuse_half_migrated_store,
-            writer_jobs_refusal,
         )
 
         if not any(
@@ -883,9 +911,8 @@ class ImportQueueManager:
             refuse_half_migrated_store()
         except HalfMigratedStoreRefused as refused:
             raise ValueError(str(refused)) from None
-        said = writer_jobs_refusal()
-        if said:
-            raise ValueError(said)
+        # Row 1110: a background job writing to the corpus (or an export) no longer refuses the start: the run WAITS for it before each
+        # restore and goes on by itself when it ends (``_wait_for_writers``), and the jobs the app started pause for the import.
 
     @staticmethod
     def _refuse_unreadable_backup_manifests(items: list[dict]) -> None:
@@ -1019,7 +1046,14 @@ class ImportQueueManager:
         try:
             # row 111: the run's keys are held while it runs, so a third-party logger's record is scrubbed of them too.
             # Row 619: the items' restores are this run's own, so they run under its claim.
-            with holding(*self._secrets()), restore_claim.acting_under(getattr(self, "_claim", None)):
+            # Row 1110: a restore of this run waits for blocking background work instead of refusing, until the run's Stop, a
+            # shutdown or a wipe (``stop_all_jobs``) ends the wait.
+            with (
+                holding(*self._secrets()),
+                restore_claim.acting_under(getattr(self, "_claim", None)),
+                writer_wait.waiting_allowed(self._wait_ender()),
+                jobs_paused_for_import(),
+            ):
                 self._run_with_keys()
         finally:
             # Whatever way the run ends, an error escaping it included, the keys go with it, and the claim.
@@ -1130,6 +1164,7 @@ class ImportQueueManager:
                     item["commits_itself"] = not hold
                     self._save()
                 try:
+                    self._wait_for_writers(item)  # row 1110: wait, never fail, for work the operator started
                     summary = self._run_item(item, hold=hold)
                     state = "stopped" if self._stop.is_set() else "done"
                     if summary.get("paused_part_way") and state == "done":
@@ -1190,6 +1225,8 @@ class ImportQueueManager:
                     # group is discarded exactly as for a failure -- a half-merged copy
                     # is unsafe whatever interrupted it.
                     stopped_here = self._stop.is_set()
+                    if isinstance(exc, _wait_stopped_class()):
+                        halted = True  # row 1110: a wait ended by a Stop, a shutdown or a wipe ends the run, never the next item
                     # What the item raised is the item's error (served by the status route and persisted in
                     # ``import_queue.json``) and a log record. A single-file restore raises the route layer's own
                     # ``HTTPException``, whose text can name the exception that caused it, and the queue is the
@@ -1831,6 +1868,30 @@ class ImportQueueManager:
                 ),
                 why="verification-refused",
             )
+
+    def _wait_ender(self) -> Callable[[], bool]:
+        """When a wait of this run ends without the work it waited for (row 1110): the run's Stop, or a shutdown or a wipe since the
+        run began (``stop_all_jobs``, which the panic wipe and the erase call)."""
+        from src.jobs.background import stop_all_count
+
+        seq = stop_all_count()
+        stop = self._stop
+        return lambda: stop.is_set() or stop_all_count() != seq
+
+    def _wait_for_writers(self, item: dict) -> None:
+        """Row 1110: before an item that restores into the corpus, wait while a job the operator started writes to it (or an export
+        reads it, or a rebuild switches it), the dialog saying what it waits for; go on by itself when it ends. Raises the stop's
+        refusal when the run's Stop, a shutdown or a wipe ends the wait. Nothing is paused or cancelled here: the jobs the app
+        started by itself are paused by the restore's own writer check."""
+        if item.get("kind") not in ("corpus", "legacy"):
+            return
+        from src.backup.merge import WaitStopped, _blocking_labels, writer_jobs_refusal
+
+        ender = writer_wait.wait_policy() or self._wait_ender()
+        while writer_jobs_refusal() is not None:
+            if not writer_wait.wait_a_moment(ender, _blocking_labels()):
+                raise WaitStopped(writer_wait.STOPPED_WHILE_WAITING)
+        writer_wait.clear()
 
     def _run_item(self, item: dict, *, hold: bool = False) -> dict:
         kind = item["kind"]
@@ -2555,6 +2616,14 @@ class ImportQueueManager:
         if swap_wait_info is not None and swap_waiting and swap_waiting.get("holder_labels"):
             # row 833: what it waits for, as job labels the app already shows (locale keys); never a raw thread or lease name
             swap_wait_info["holder_labels"] = list(swap_waiting["holder_labels"])
+        # Row 1110: while the run waits for background work the operator started (or an export, a rebuild, an app job that has
+        # not reached its safe point yet): since when, on the server's clock, and the job labels the app already shows.
+        writer_waiting = writer_wait.wait_state() if state == "running" else None
+        writer_wait_info = (
+            {"elapsed_s": round(max(0.0, now - writer_waiting["since"]), 1), "labels": list(writer_waiting["labels"])}
+            if writer_waiting
+            else None
+        )
         # R835: the folder the copies are in, for the screen only: added here at read time, never stored with the run (the
         # queue file can travel in a diagnostic bundle or field data) and never logged.
         if isinstance(safety_copies, dict) and ((safety_copies.get("leftovers") or {}).get("count") or 0) > 0:
@@ -2619,6 +2688,8 @@ class ImportQueueManager:
             # While the swap waits for another job to finish writing before the import is put in place (row 823): how long
             # it has waited. None otherwise.
             "swap_wait": swap_wait_info,
+            # Row 1110: while the run waits for other work to finish before an import (it goes on by itself). None otherwise.
+            "writer_wait": writer_wait_info,
             # True when the run could not pause collection at all (the exclusive window failed to open). Not the same as
             # "unconfirmed": nothing was paused, so nothing was waited for either.
             "collection_window_failed": window_failed,
