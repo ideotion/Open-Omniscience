@@ -489,7 +489,8 @@ def compute_alerts(
         tiers[t]["count"] = (
             len(hz) + len(tiers[t]["watches"]) + tiers[t]["convergences_total"]
         )
-        tiers[t]["article_ids"] = sorted(tiers[t]["article_ids"])
+        # Newest first: the analysis window opens the first 5,000 of an id list, so a larger tier opens its latest.
+        tiers[t]["article_ids"] = sorted(tiers[t]["article_ids"], reverse=True)
 
     highest = None
     for t in reversed(TIERS):  # urgent, watch, info

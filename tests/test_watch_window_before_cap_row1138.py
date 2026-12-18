@@ -169,10 +169,11 @@ def test_a_firing_counts_every_match_but_keeps_a_bounded_id_list(db, monkeypatch
     monkeypatch.setattr(W, "_MAX_FIRING_IDS", 3)
     recent = sorted(_art(db, strong=False, days_ago=1) for _ in range(7))
     fired = _fire(db, "flood", threshold=1)
-    assert fired[0]["n_articles"] == 7 and fired[0]["article_ids"] == recent[-3:], fired
+    newest = recent[::-1][:3]  # newest first, so a surface that opens fewer still opens the latest
+    assert fired[0]["n_articles"] == 7 and fired[0]["article_ids"] == newest, fired
     assert fired[0]["ids_capped"] is True  # the evaluate route's rows carry the flag too
     latest = W.recent_fired_watches(db)[0]
-    assert latest["n_articles"] == 7 and latest["article_ids"] == recent[-3:]
+    assert latest["n_articles"] == 7 and latest["article_ids"] == newest
 
 
 def test_a_store_without_a_date_index_gives_the_same_answer(db):
@@ -441,17 +442,57 @@ def test_unreadable_date_indexes_are_tried_and_logged_once_a_pass(db, monkeypatc
 
 
 def test_the_shortest_windows_run_first(db, monkeypatch):
+    """Shortest windows first, and within one length the listed order (the sort is stable)."""
     _art(db, strong=False, days_ago=1)
     for name, days in (("year", 365), ("day", 1), ("week", 7), ("day2", 1)):
-        W.create_watch(db, name=name, query="flood", threshold=1, window_days=days)
+        W.create_watch(db, name=name, query=f"flood {name}", threshold=1, window_days=days)
     db.commit()
-    ran: list[int] = []
+    ran: list[str] = []
     real = W._recent_matching
 
     def spy(session, query, window_days, matcher, adv=None, **kw):
-        ran.append(window_days)
+        ran.append(query.split()[1])
         return real(session, query, window_days, matcher, adv, **kw)
 
     monkeypatch.setattr(W, "_recent_matching", spy)
     W.evaluate_watches(db)
-    assert ran == [1, 1, 7, 365], ran
+    assert ran == ["day", "day2", "week", "year"], ran
+
+def test_the_firing_cap_is_what_the_analysis_window_opens():
+    """The set a surface names is the set it opens: the firing keeps exactly as many ids as openAnalysisForIds keeps."""
+    import re
+    from pathlib import Path
+
+    js = (Path(__file__).resolve().parents[1] / "src" / "static" / "app-analysis.js").read_text(encoding="utf-8")
+    kept = re.search(r"function openAnalysisForIds\(ids, label, prov, lens\) \{\s+_anSpawn\(\{kind: \"ids\", "
+                     r"ids: Array\.isArray\(ids\) \? ids\.slice\(0, (\d+)\)", js)
+    assert kept and int(kept.group(1)) == W._MAX_FIRING_IDS
+
+
+def test_new_since_the_last_firing_is_exact_past_500_matches(db, monkeypatch):
+    """Row 1146: a watch with more matches than the 500 remembered ids neither re-fires nor counts old articles as new
+    when nothing was ingested since it fired; one article ingested since is one new."""
+    monkeypatch.setattr(W, "_MAX_SEEN", 3)
+    for _ in range(8):
+        _art(db, strong=False, days_ago=1)
+    first = _fire(db, "flood", threshold=1)
+    assert first[0]["new_articles"] == 8
+    assert W.evaluate_watches(db) == []  # nothing new: no second firing (it fired every pass before)
+    db.commit()
+    _art(db, strong=False, days_ago=0)
+    again = W.evaluate_watches(db)
+    assert again[0]["n_articles"] == 9 and again[0]["new_articles"] == 1, again
+
+
+def test_a_watch_asked_a_different_question_counts_everything_as_new(db):
+    for _ in range(3):
+        _art(db, strong=False, days_ago=1)
+    _fire(db, "flood", threshold=1)
+    wid = W.list_watches(db)[0]["id"]
+    W.update_watch(db, wid, query="flood")  # the same question: the mark stays
+    db.commit()
+    assert W.evaluate_watches(db) == []
+    W.update_watch(db, wid, query="report OR flood")
+    db.commit()
+    fired = W.evaluate_watches(db)
+    assert fired and fired[0]["new_articles"] == fired[0]["n_articles"] == 3, fired

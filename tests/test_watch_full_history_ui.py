@@ -66,3 +66,10 @@ def test_the_alert_strip_says_when_a_watch_opens_fewer_than_it_counts():
     alerts = (_ROOT / "src" / "analytics" / "alerts.py").read_text(encoding="utf-8")
     assert '_tfn("opens the latest {n} ingested", { n: fmtNum(w.n_opened, 0) })' in home and "w.ids_capped" in home
     assert '"ids_capped": bool(w.get("ids_capped"))' in alerts and '"n_opened": len(w.get("article_ids") or [])' in alerts
+
+
+def test_the_alert_strip_says_when_a_tier_opens_its_latest_5000():
+    home = (_ROOT / "src" / "static" / "app-home.js").read_text(encoding="utf-8")
+    alerts = (_ROOT / "src" / "analytics" / "alerts.py").read_text(encoding="utf-8")
+    assert 'T.article_ids.length > 5000' in home and '_tfn("opens the latest {n} ingested", { n: fmtNum(5000, 0) })' in home
+    assert 'sorted(tiers[t]["article_ids"], reverse=True)' in alerts

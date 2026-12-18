@@ -1235,6 +1235,10 @@
         }
         const open = (Array.isArray(T.article_ids) && T.article_ids.length)
           ? ` <button class="ghost tiny" data-on-click="openAnalysisForIds(${esc(JSON.stringify(T.article_ids))}, ${esc(JSON.stringify(TIER_LABEL[tier]))})">${esc(t("Open corpus"))} ↗</button>`
+            // Row 1138: the analysis window opens the first 5,000 ids, and the server lists them newest first.
+            + (T.article_ids.length > 5000
+              ? ` <span class="muted">(${esc(_tfn("opens the latest {n} ingested", { n: fmtNum(5000, 0) }))})</span>`
+              : "")
           : "";
         return `<div class="alert-tier"><span class="pill ${TIER_CLASS[tier]}">${esc(TIER_LABEL[tier])} · ${esc(String(T.count))}</span>${open}<ul>${items.join("")}</ul></div>`;
       }).join("");

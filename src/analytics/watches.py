@@ -49,18 +49,22 @@ _LOG = logging.getLogger(__name__)
 # unranked and unlimited, and the list they return is empty (row 1138).
 Matcher = Callable[[Session, str], "list[int] | None"]
 
-# Keep the stored "already reported" set bounded (one busy window's worth is plenty).
+# The stored ids of the last firing, bounded; its highest id is the watch's mark: an in-window match above it was
+# ingested since the watch last fired (row 1146).
 _MAX_SEEN = 500
-# The ids a firing stores and carries (row 1138): the highest this many (latest ingested). Its COUNT is never
-# capped ("a cap may bound which EXAMPLES are listed; it must never bound a displayed NUMBER", 2026-07-18), and the
-# card says when it opens fewer than it counts. The old search returned at most this many.
-_MAX_FIRING_IDS = 20_000
+# The ids a firing stores and carries (row 1138), newest first: the highest this many (latest ingested). It is the most
+# the analysis window opens from an id list (``openAnalysisForIds`` in app-analysis.js keeps 5,000), so the set a
+# surface names is the set it opens. Its COUNT is never capped ("a cap may bound which EXAMPLES are listed; it must
+# never bound a displayed NUMBER", 2026-07-18), and every surface says when it opens fewer than it counts.
+_MAX_FIRING_IDS = 5_000
 
 
 def _ids_capped(n: object, ids: list[int]) -> bool:
     """Whether a firing opens fewer articles than it counts because of the :data:`_MAX_FIRING_IDS` cap (row 1138): the
     one gap every surface showing a firing discloses. Any other gap is not excused."""
     return isinstance(n, int) and n > len(ids) and len(ids) >= _MAX_FIRING_IDS
+
+
 # Chunk size for the Article.id IN(...) date lookup in _recent_matching (audit finding
 # 2026-07-17): the ids it reads can number far more than 999 (every match in the window
 # for a filtered watch since row 1138; up to _MAX_CANDIDATES before) -- well past SQLite's historical ~999
@@ -359,10 +363,6 @@ def _id_list(blob: str | None) -> list[int]:
         return []
 
 
-def _loads_ids(blob: str | None) -> set[int]:
-    return set(_id_list(blob))
-
-
 # --------------------------------------------------------------------------- #
 # CRUD (the Watches view: create / list / edit / enable-disable / delete)
 # --------------------------------------------------------------------------- #
@@ -485,12 +485,16 @@ def update_watch(session: Session, watch_id: int, **fields) -> Watch | None:
         return None
     if "name" in fields and fields["name"]:
         w.name = str(fields["name"]).strip()[:120]
-    if "query" in fields and str(fields["query"]).strip():
+    if "query" in fields and str(fields["query"]).strip() and str(fields["query"]).strip() != w.query:
         w.query = str(fields["query"]).strip()
+        w.last_seen_ids = None  # a different question: everything it matches is new to it (row 1146)
     if "threshold" in fields and fields["threshold"] is not None:
         w.threshold = max(0, int(fields["threshold"]))
     if "filters" in fields and fields["filters"] is not None:
-        w.filters = _filters_blob(fields["filters"])
+        blob = _filters_blob(fields["filters"])
+        if blob != w.filters:
+            w.filters = blob
+            w.last_seen_ids = None  # a different question: everything it matches is new to it (row 1146)
     if "window_days" in fields and fields["window_days"] is not None:
         w.window_days = max(1, int(fields["window_days"]))
     if "enabled" in fields and fields["enabled"] is not None:
@@ -686,13 +690,17 @@ def _evaluate_each(session: Session, now_naive: datetime, matcher: Matcher, stop
             w.last_evaluated_at = now_naive
             continue
         w.last_evaluated_at = now_naive
-        seen = _loads_ids(w.last_seen_ids)
-        n_new = sum(1 for a in recent if a not in seen)  # counted, never listed: recent can be every match in the window
+        # Row 1146: new = ingested since the watch last fired, i.e. above the highest id of its last firing (ids are given
+        # in ingest order). It was "not among the 500 ids remembered", which past 500 matches counted old articles as new
+        # and fired the watch on every pass. Counted, never listed: recent can be every match in the window.
+        seen = _id_list(w.last_seen_ids)
+        mark = max(seen) if seen else None
+        n_new = len(recent) if mark is None else sum(1 for a in recent if a > mark)
         if len(recent) >= w.threshold and n_new:
             # Row 1138: the COUNT is every match in the window; the ids kept with a firing are the _MAX_FIRING_IDS highest
-            # (the latest ingested), as many as the old search could return, so a broad watch stores and carries no more
-            # than it did. The card says so when it opens fewer than it counts.
-            listed = sorted(heapq.nlargest(_MAX_FIRING_IDS, recent))
+            # (the latest ingested), newest first, so any surface that opens fewer still opens the latest. Every surface
+            # says so when it opens fewer than it counts.
+            listed = heapq.nlargest(_MAX_FIRING_IDS, recent)
             m = WatchMatch(
                 watch_id=w.id, matched_at=now_naive,
                 n_articles=len(recent), new_articles=n_new,
@@ -701,7 +709,7 @@ def _evaluate_each(session: Session, now_naive: datetime, matcher: Matcher, stop
             session.add(m)
             w.last_matched_at = now_naive
             # Remember this firing set (bounded) so we only fire again on NEW evidence.
-            w.last_seen_ids = json.dumps(listed[-_MAX_SEEN:])
+            w.last_seen_ids = json.dumps(sorted(listed[:_MAX_SEEN]))
             row = {"id": w.id, "name": w.name, "query": w.query,
                    "n_articles": len(recent), "new_articles": n_new,
                    "article_ids": listed, "ids_capped": _ids_capped(len(recent), listed)}
