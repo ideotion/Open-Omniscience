@@ -379,16 +379,22 @@ cd $HOME\Open-Omniscience
 يدويًا من **الإعدادات ← متقدم ← الجمع / المصادر**.
 
 **عبر واجهة البرمجة (API):**
+كل طلب يغيّر شيئًا (POST وPUT وPATCH وDELETE) يجب أن يحمل **رمز الإجراء** الخاص بالتطبيق في الترويسة `X-OO-Action-Token`، وإلا رُفض (403). ينشئ التطبيق رمزًا جديدًا عند كل تشغيل؛ ويقرؤه البرنامج على هذا الحاسوب أولًا (الصف 1078)، وصفحات التطبيق تفعل ذلك عنك. في الصدفة:
+```bash
+# اقرأ الرمز مرة واحدة لكل تشغيل للتطبيق (ومجددًا بعد إعادة التشغيل)
+H="X-OO-Action-Token: $(curl -s http://127.0.0.1:8000/api/legal/action-token | python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])')"
+```
+كل عملية كتابة أدناه تمرّره بـ `-H "$H"`؛ أما القراءة (GET) فلا تحتاج شيئًا.
 ```bash
 # add a source
-curl -X POST http://127.0.0.1:8000/api/sources/ -H 'Content-Type: application/json' \
+curl -X POST -H "$H" http://127.0.0.1:8000/api/sources/ -H 'Content-Type: application/json' \
   -d '{"name":"Example News","domain":"example.com","rss_url":"https://example.com/feed.xml"}'
 
 # ingest its feed (ethical: robots.txt respected fail-closed, rate-limited)
-curl -X POST http://127.0.0.1:8000/api/sources/1/ingest
+curl -X POST -H "$H" http://127.0.0.1:8000/api/sources/1/ingest
 
 # or ingest a single article URL under that source
-curl -X POST http://127.0.0.1:8000/api/ingest -H 'Content-Type: application/json' \
+curl -X POST -H "$H" http://127.0.0.1:8000/api/ingest -H 'Content-Type: application/json' \
   -d '{"source_id":1,"url":"https://example.com/some-article"}'
 
 # Boolean full-text search (AND / OR / NOT, "phrases", parentheses)
@@ -415,13 +421,13 @@ Ollama بنفسك من **ollama.com** ثم `ollama pull llama3.2:3b`. تخرج �
 نتيجة بحث زرّا **تلخيص** و**ترجمة**. واجهة البرمجة:
 ```bash
 curl http://127.0.0.1:8000/api/llm/health          # {available, installed_models}
-curl -X POST http://127.0.0.1:8000/api/llm/articles/1/summarize -d '{}'  # persisted with provenance
+curl -X POST -H "$H" http://127.0.0.1:8000/api/llm/articles/1/summarize -d '{}'  # persisted with provenance
 ```
 إذا لم يكن Ollama قيد التشغيل، تُعيد هذه الطلبات HTTP 503 مع رسالة واضحة — لا ملخصًا مزيّفًا.
 
 **أسعار السلع + ارتباط صادق.**
 ```bash
-curl -X POST http://127.0.0.1:8000/api/commodities/Nd/prices -H 'Content-Type: application/json' \
+curl -X POST -H "$H" http://127.0.0.1:8000/api/commodities/Nd/prices -H 'Content-Type: application/json' \
   -d '{"points":[{"observed_on":"2026-01-01","price":100,"unit":"kg"}]}'
 curl 'http://127.0.0.1:8000/api/commodities/Nd/correlation?query=neodymium'
 ```
@@ -455,9 +461,9 @@ python scripts/verify_evidence.py evidence-bundle.json   # exit 0 = verified
 إضافته مثبَّتة. واجهة البرمجة:
 ```bash
 curl http://127.0.0.1:8000/api/custody/settings                       # effective state
-curl -X PUT http://127.0.0.1:8000/api/custody/settings \
+curl -X PUT -H "$H" http://127.0.0.1:8000/api/custody/settings \
   -H 'Content-Type: application/json' -d '{"pqc_enabled": true}'
-curl -X POST http://127.0.0.1:8000/api/custody/log -H 'Content-Type: application/json' \
+curl -X POST -H "$H" http://127.0.0.1:8000/api/custody/log -H 'Content-Type: application/json' \
   -d '{"item_id":"article:1","item_hash":"<sha256>","action":"ingest"}'
 curl 'http://127.0.0.1:8000/api/custody/export' > custody-bundle.json  # offline-verifiable
 python scripts/verify_custody.py custody-bundle.json                   # exit 0 = verified

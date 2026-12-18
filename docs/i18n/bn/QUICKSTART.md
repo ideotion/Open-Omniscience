@@ -376,16 +376,22 @@ robots মেনে এবং হার-সীমিতভাবে (rate-limite
 ম্যানুয়ালি একটি একক ফিড বা URL *আনতে (Ingest)* পারেন।
 
 **API-এর মাধ্যমে:**
+যে অনুরোধ কিছু বদলায় (POST, PUT, PATCH, DELETE), তাকে অ্যাপের **action token** `X-OO-Action-Token` header-এ বহন করতে হবে, নইলে তা প্রত্যাখ্যাত হয় (403)। অ্যাপ প্রতিবার চালু হলে নতুন token বানায়; এই কম্পিউটারের কোনো program আগে তা পড়ে (সারি 1078), অ্যাপের পাতা আপনার হয়ে এটি করে। shell-এ:
+```bash
+# অ্যাপ প্রতিবার চালু হলে token একবার পড়ুন (আবার চালু হলে আবার)
+H="X-OO-Action-Token: $(curl -s http://127.0.0.1:8000/api/legal/action-token | python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])')"
+```
+নিচের প্রতিটি লেখা এটি `-H "$H"` দিয়ে পাঠায়; পড়ার (GET) জন্য কিছু লাগে না।
 ```bash
 # add a source
-curl -X POST http://127.0.0.1:8000/api/sources/ -H 'Content-Type: application/json' \
+curl -X POST -H "$H" http://127.0.0.1:8000/api/sources/ -H 'Content-Type: application/json' \
   -d '{"name":"Example News","domain":"example.com","rss_url":"https://example.com/feed.xml"}'
 
 # ingest its feed (ethical: robots.txt respected fail-closed, rate-limited)
-curl -X POST http://127.0.0.1:8000/api/sources/1/ingest
+curl -X POST -H "$H" http://127.0.0.1:8000/api/sources/1/ingest
 
 # or ingest a single article URL under that source
-curl -X POST http://127.0.0.1:8000/api/ingest -H 'Content-Type: application/json' \
+curl -X POST -H "$H" http://127.0.0.1:8000/api/ingest -H 'Content-Type: application/json' \
   -d '{"source_id":1,"url":"https://example.com/some-article"}'
 
 # Boolean full-text search (AND / OR / NOT, "phrases", parentheses)
@@ -412,13 +418,13 @@ curl 'http://127.0.0.1:8000/api/articles/export?format=csv&query=climate'
 অনুসন্ধান-ফলাফলে **সারসংক্ষেপ** এবং **অনুবাদ** বোতাম আছে। API:
 ```bash
 curl http://127.0.0.1:8000/api/llm/health          # {available, installed_models}
-curl -X POST http://127.0.0.1:8000/api/llm/articles/1/summarize -d '{}'  # persisted with provenance
+curl -X POST -H "$H" http://127.0.0.1:8000/api/llm/articles/1/summarize -d '{}'  # persisted with provenance
 ```
 Ollama না চললে, এগুলো একটি স্পষ্ট বার্তাসহ HTTP 503 ফেরত দেয় — নকল সারসংক্ষেপ নয়।
 
 **পণ্যের দাম + সৎ সহসম্পর্ক (correlation)।**
 ```bash
-curl -X POST http://127.0.0.1:8000/api/commodities/Nd/prices -H 'Content-Type: application/json' \
+curl -X POST -H "$H" http://127.0.0.1:8000/api/commodities/Nd/prices -H 'Content-Type: application/json' \
   -d '{"points":[{"observed_on":"2026-01-01","price":100,"unit":"kg"}]}'
 curl 'http://127.0.0.1:8000/api/commodities/Nd/correlation?query=neodymium'
 ```
@@ -452,9 +458,9 @@ post-quantum স্বাক্ষর, anchoring mode (অফলাইন `local
 কিছুই দাবি করে না। API:
 ```bash
 curl http://127.0.0.1:8000/api/custody/settings                       # effective state
-curl -X PUT http://127.0.0.1:8000/api/custody/settings \
+curl -X PUT -H "$H" http://127.0.0.1:8000/api/custody/settings \
   -H 'Content-Type: application/json' -d '{"pqc_enabled": true}'
-curl -X POST http://127.0.0.1:8000/api/custody/log -H 'Content-Type: application/json' \
+curl -X POST -H "$H" http://127.0.0.1:8000/api/custody/log -H 'Content-Type: application/json' \
   -d '{"item_id":"article:1","item_hash":"<sha256>","action":"ingest"}'
 curl 'http://127.0.0.1:8000/api/custody/export' > custody-bundle.json  # offline-verifiable
 python scripts/verify_custody.py custody-bundle.json                   # exit 0 = verified

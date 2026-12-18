@@ -380,16 +380,22 @@ méthodologique, preuves signées). Vous pouvez toujours ajouter une source et *
 manuellement depuis **Paramètres → Avancé → Collecte / Sources**.
 
 **Via l'API :**
+Toute requête qui modifie quelque chose (POST, PUT, PATCH, DELETE) doit porter le **jeton d'action** de l'application dans l'en-tête `X-OO-Action-Token`, sinon elle est refusée (403). L'application en crée un nouveau à chaque démarrage ; un programme sur cet ordinateur le lit d'abord (ligne 1078), les pages de l'application le font pour vous. Dans un shell :
+```bash
+# lire le jeton une fois par démarrage de l'application (et à nouveau après un redémarrage)
+H="X-OO-Action-Token: $(curl -s http://127.0.0.1:8000/api/legal/action-token | python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])')"
+```
+Chaque écriture ci-dessous le transmet avec `-H "$H"` ; les lectures (GET) n'ont besoin de rien.
 ```bash
 # add a source
-curl -X POST http://127.0.0.1:8000/api/sources/ -H 'Content-Type: application/json' \
+curl -X POST -H "$H" http://127.0.0.1:8000/api/sources/ -H 'Content-Type: application/json' \
   -d '{"name":"Example News","domain":"example.com","rss_url":"https://example.com/feed.xml"}'
 
 # ingest its feed (ethical: robots.txt respected fail-closed, rate-limited)
-curl -X POST http://127.0.0.1:8000/api/sources/1/ingest
+curl -X POST -H "$H" http://127.0.0.1:8000/api/sources/1/ingest
 
 # or ingest a single article URL under that source
-curl -X POST http://127.0.0.1:8000/api/ingest -H 'Content-Type: application/json' \
+curl -X POST -H "$H" http://127.0.0.1:8000/api/ingest -H 'Content-Type: application/json' \
   -d '{"source_id":1,"url":"https://example.com/some-article"}'
 
 # Boolean full-text search (AND / OR / NOT, "phrases", parentheses)
@@ -416,13 +422,13 @@ consentement. La pastille LLM de la barre supérieure affiche l'état en direct 
 résultat de recherche dispose des boutons **Résumer** et **Traduire**. API :
 ```bash
 curl http://127.0.0.1:8000/api/llm/health          # {available, installed_models}
-curl -X POST http://127.0.0.1:8000/api/llm/articles/1/summarize -d '{}'  # persisted with provenance
+curl -X POST -H "$H" http://127.0.0.1:8000/api/llm/articles/1/summarize -d '{}'  # persisted with provenance
 ```
 Si Ollama ne tourne pas, ces appels renvoient une erreur HTTP 503 avec un message clair — et non un faux résumé.
 
 **Prix des matières premières + corrélation honnête.**
 ```bash
-curl -X POST http://127.0.0.1:8000/api/commodities/Nd/prices -H 'Content-Type: application/json' \
+curl -X POST -H "$H" http://127.0.0.1:8000/api/commodities/Nd/prices -H 'Content-Type: application/json' \
   -d '{"points":[{"observed_on":"2026-01-01","price":100,"unit":"kg"}]}'
 curl 'http://127.0.0.1:8000/api/commodities/Nd/correlation?query=neodymium'
 ```
@@ -456,9 +462,9 @@ panneau affiche l'état **effectif**, si bien que rien ne prétend être activé
 n'est pas installé. API :
 ```bash
 curl http://127.0.0.1:8000/api/custody/settings                       # effective state
-curl -X PUT http://127.0.0.1:8000/api/custody/settings \
+curl -X PUT -H "$H" http://127.0.0.1:8000/api/custody/settings \
   -H 'Content-Type: application/json' -d '{"pqc_enabled": true}'
-curl -X POST http://127.0.0.1:8000/api/custody/log -H 'Content-Type: application/json' \
+curl -X POST -H "$H" http://127.0.0.1:8000/api/custody/log -H 'Content-Type: application/json' \
   -d '{"item_id":"article:1","item_hash":"<sha256>","action":"ingest"}'
 curl 'http://127.0.0.1:8000/api/custody/export' > custody-bundle.json  # offline-verifiable
 python scripts/verify_custody.py custody-bundle.json                   # exit 0 = verified

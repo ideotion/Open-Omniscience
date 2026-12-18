@@ -1493,12 +1493,12 @@ async def csrf_and_security_headers(request: Request, call_next):
     # CSRF: a cross-origin browser request to a state-changing endpoint carries an
     # Origin (or at least a Referer); if present and not THIS server (the same host and the
     # same port as the Host header), refuse. Requests with no Origin/Referer (CLI,
-    # same-origin server-side) are allowed.
+    # same-origin server-side) pass this first check, and then need the per-start token like every other (row 1078).
     if request.method in _STATE_CHANGING:
         # A header that is PRESENT but names no host is a browser telling us it will not say where the request came
         # from: ``Origin: null`` (a sandboxed iframe, a ``file://`` page, a redirect across origins) parses to no
         # hostname, and the old test (``host is not None``) read that as "no Origin sent" and let it through. Only an
-        # ABSENT header (a CLI, a server-side caller) is allowed; the Origin, when sent, decides alone, so a loopback
+        # ABSENT header (a CLI, a server-side caller) passes this check (the token, below, is still required); the Origin, when sent, decides alone, so a loopback
         # Referer cannot vouch for an Origin that is not loopback.
         # A native <form method=post> navigation sends ``Origin: null`` and is refused too: the app's own UI posts with
         # fetch (a real Origin) and has no POST form, so a future one must use fetch.

@@ -25,12 +25,13 @@
 
   function readToken(again) {
     if (again || !pending) {
-      pending = plain("/api/legal/action-token", { cache: "no-store", credentials: "same-origin" })
+      var p = plain("/api/legal/action-token", { cache: "no-store", credentials: "same-origin" })
         .then(function (r) { return r.ok ? r.json() : null; })
         .then(function (d) { return (d && typeof d.token === "string") ? d.token : ""; })
         .catch(function () { return ""; });
-      // a failed read is not kept: the next request tries again
-      pending.then(function (t) { if (!t) pending = null; });
+      pending = p;
+      // a failed read is not kept (the next request tries again), unless a newer read has replaced it already
+      p.then(function (t) { if (!t && pending === p) pending = null; });
     }
     return pending;
   }
@@ -40,6 +41,10 @@
   }
 
   function wrapped(input, init) {
+    try { return wrap(input, init); } catch (e) { return Promise.reject(e); }  // as fetch does: a bad header rejects, never throws
+  }
+
+  function wrap(input, init) {
     var isRequest = typeof Request !== "undefined" && input instanceof Request;
     var method = String((init && init.method) || (isRequest ? input.method : "GET")).toUpperCase();
     var url = isRequest ? input.url : String(input);

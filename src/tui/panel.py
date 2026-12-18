@@ -157,7 +157,8 @@ def _one(port: int, method: str, path: str, data: bytes | None, headers: dict[st
 def _action_token(port: int, timeout: float, again: bool = False) -> str:
     if again or port not in _ACTION_TOKENS:
         status, raw, _stale = _one(port, "GET", "/api/legal/action-token", None, {"Accept": "application/json"}, timeout)
-        got = json.loads(raw or b"{}").get("token") if status == 200 else None
+        data = json.loads(raw or b"{}") if status == 200 else None
+        got = data.get("token") if isinstance(data, dict) else None
         _ACTION_TOKENS[port] = got if isinstance(got, str) else ""
     return _ACTION_TOKENS[port]
 
@@ -165,8 +166,8 @@ def _action_token(port: int, timeout: float, again: bool = False) -> str:
 def api(port: int, method: str, path: str, body: dict[str, Any] | None = None, timeout: float = 3.0) -> Any:
     """One JSON request to the local app. Returns the decoded body, ``{"_error": status}`` for an HTTP error, or None when unreachable.
 
-    No Origin or Referer header is sent: the app's CSRF guard admits a request that carries neither (a CLI caller), and refuses only a
-    foreign one. A state-changing request carries the app's per-start token (row 1078). A JSON body goes with its Content-Type,
+    No Origin or Referer header is sent: the app's CSRF guard refuses only a foreign one; a state-changing request also carries the
+    app's per-start token (row 1078), which the guard requires of every caller. A JSON body goes with its Content-Type,
     which the app requires (fastapi's strict content type)."""
     try:
         headers = {"Accept": "application/json"}
@@ -179,12 +180,14 @@ def api(port: int, method: str, path: str, body: dict[str, Any] | None = None, t
             headers["X-OO-Action-Token"] = _action_token(port, timeout)
         status, raw, stale = _one(port, method, path, data, headers, timeout)
         if changing and stale:  # the app restarted and made a new token; the refusal came before any route ran
-            headers["X-OO-Action-Token"] = _action_token(port, timeout, again=True)
-            status, raw, stale = _one(port, method, path, data, headers, timeout)
+            fresh = _action_token(port, timeout, again=True)
+            if fresh and fresh != headers["X-OO-Action-Token"]:
+                headers["X-OO-Action-Token"] = fresh
+                status, raw, stale = _one(port, method, path, data, headers, timeout)
         if status >= 400:
             return {"_error": status}
         return json.loads(raw or b"{}")
-    except (OSError, ValueError, AttributeError, http.client.HTTPException):
+    except (OSError, ValueError, http.client.HTTPException):
         return None
 
 
