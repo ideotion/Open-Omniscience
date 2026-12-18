@@ -607,4 +607,5 @@ def test_a_real_busy_store_is_said_in_use_by_sqlites_own_error_name(tmp_path):
         b.close()
         a.rollback()
         a.close()
+    assert str(got.value.sqlite_errorname).startswith("SQLITE_BUSY")  # the name branch is the one read, not the text fallback
     assert encrypt_tool._held_by_another(got.value)
