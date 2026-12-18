@@ -61,10 +61,13 @@ def _same_page(got: list[int], full: list[tuple[int, float]]) -> bool:
 
 
 _PREFIXES = ["harb*", "cran*", "pilo*", "rai*", "freig*"]  # row 1104: each covers one word of the synthetic vocabulary
+#: Row 1104 B: prefixes of 2 and 3 characters over several words, with lists of their own.
+_MULTI = ["st*", "w1*", "w2*", "w3*", "w12*"]
 
 
 def _queries(rng: random.Random) -> list[str]:
     qs = list(_WORDS) + _PREFIXES + ["harb* rai*", "pilo* OR freig*", "harbour cran*", "harb* harbour"]
+    qs += _MULTI  # alone only: with other words a prefix over several words keeps today's path
     for _ in range(25):
         a, b = rng.sample(_WORDS, 2)
         qs.append(f"{a} {b}")
@@ -90,15 +93,16 @@ def _move(s: Session, rng: random.Random, n_new: int) -> None:
     s.commit()
 
 
-def _run(tmp_path, monkeypatch, seed: int, *, check: bool, prefixed: list | None = None) -> tuple[int, int]:
+def _run(tmp_path, monkeypatch, seed: int, *, check: bool, prefixed: list | None = None,
+         multi: list | None = None, only: list | None = None) -> tuple[int, int]:
     rng, eng = _library(tmp_path, monkeypatch, seed)
     used = wrong = 0
     with Session(eng) as s:
-        for w in _WORDS:
+        for w in _WORDS + _MULTI:
             assert fts_top.build_term(s, w)
         _move(s, rng, 120)
         gate = fts._user_gate()
-        for q in _queries(rng):
+        for q in (_queries(rng) if only is None else only):
             match = fts.build_match(q, grammar=True)
             plan = fts_top.plan_of(s, match)
             assert plan is not None, q
@@ -110,6 +114,8 @@ def _run(tmp_path, monkeypatch, seed: int, *, check: bool, prefixed: list | None
                 used += 1
                 if prefixed is not None and plan.prefixes:
                     prefixed.append(len(plan.prefixes))
+                if multi is not None and any(fts_top.is_prefix(t) for t in plan.terms.values()):
+                    multi.append(sum(fts_top.is_prefix(t) for t in plan.terms.values()))
                 if not _same_page(got, _full(s, match, k)):
                     wrong += 1
     eng.dispose()
@@ -121,10 +127,13 @@ def _run(tmp_path, monkeypatch, seed: int, *, check: bool, prefixed: list | None
 def test_every_page_the_lists_answer_is_the_full_rankings_page(tmp_path, monkeypatch, seed, depth):
     monkeypatch.setattr(fts_top, "DEPTH", depth)
     prefixed: list[int] = []
-    used, wrong = _run(tmp_path, monkeypatch, seed, check=True, prefixed=prefixed)
+    multi: list[int] = []
+    used, wrong = _run(tmp_path, monkeypatch, seed, check=True, prefixed=prefixed, multi=multi)
     assert wrong == 0
     if depth > 5:  # row 1104: prefix pages are answered too, a query of two prefixes among them
         assert prefixed and max(prefixed) >= 2
+        assert multi  # row 1104 B: and from the prefixes' own lists
+        assert fts_top.STATS.get("one_prefix", 0) > 0  # a prefix alone, with no FTS5 read of it (new rows read from text)
     assert used > (5 if depth < 5 else 20)  # the lists do answer, not only fall back
 
 
@@ -135,6 +144,16 @@ def test_without_the_bound_check_a_wrong_page_is_seen(tmp_path, monkeypatch):
     wrong = 0
     for seed in (3, 11, 29):
         wrong += _run(tmp_path, monkeypatch, seed, check=False)[1]
+    assert wrong > 0
+
+
+def test_without_the_bound_check_a_wrong_prefix_page_is_seen(tmp_path, monkeypatch):
+    """Row 1104 B: the same for a prefix alone (its IDF from the build, its new rows read from text): the bound is what keeps
+    its pages exact."""
+    monkeypatch.setattr(fts_top, "DEPTH", 3)
+    wrong = 0
+    for seed in (3, 11, 29):
+        wrong += _run(tmp_path, monkeypatch, seed, check=False, only=_MULTI)[1]
     assert wrong > 0
 
 
@@ -173,7 +192,17 @@ def test_rewrites_and_reused_numbers_are_logged_and_a_rebuild_empties_the_lists(
 def test_a_query_the_lists_do_not_cover_has_no_plan(tmp_path, monkeypatch):
     _rng, eng = _library(tmp_path, monkeypatch, 9, n=40)
     with Session(eng) as s:
-        for q in ['"grain wheat"', "harbour NOT rail", "w1*", "title:harbour", "title:harb*"]:  # w1* covers many words
+        # w1x* covers no word, w12x* none; title:/NOT/phrases keep today's path
+        for q in ['"grain wheat"', "harbour NOT rail", "w1x*", "title:harbour", "title:harb*", "title:w1*"]:
+            assert fts_top.plan_of(s, fts.build_match(q, grammar=True)) is None, q
+        # Row 1104 B: a prefix of 2 or 3 characters over several words is its own term when it has a list (with none, no
+        # plan: today's path at no cost); a longer one is never listed
+        assert fts_top.plan_of(s, fts.build_match("w1*", grammar=True)) is None
+        assert fts_top.build_term(s, "w1*") and fts_top.build_term(s, "w12*")
+        assert fts_top.plan_of(s, fts.build_match("w1*", grammar=True)).terms == {0: "w1*"}
+        assert fts_top.plan_of(s, fts.build_match("w12*", grammar=True)).terms == {0: "w12*"}
+        assert fts_top.plan_of(s, fts.build_match("w1*", grammar=True)).prefixes == {}
+        for q in ("w1* harbour", "w1* OR w2*", "st* w12*"):  # with other words: today's path (it would be slower)
             assert fts_top.plan_of(s, fts.build_match(q, grammar=True)) is None, q
         assert fts_top.plan_of(s, fts.build_match("harbour OR (grain AND wheat)", grammar=True)) is not None
     eng.dispose()
@@ -211,11 +240,17 @@ def test_the_builder_lists_common_words_from_the_index_alone(tmp_path, monkeypat
     _rng, eng = _library(tmp_path, monkeypatch, 17, n=60)
     monkeypatch.setattr("src.shared.import_owns_the_machine", lambda: False)
     monkeypatch.setenv("OO_SEARCH_TOP_MIN", "30")
+    def held(s, t):
+        return int(s.execute(text("SELECT count(*) FROM article_fts WHERE article_fts MATCH :q"), {"q": fts_top.match_of(t)}).scalar())
+
     with Session(eng) as s:
-        expected = set(fts_top.wanted_terms(s))
-        assert expected and all(
-            int(s.execute(text("SELECT count(*) FROM article_fts WHERE article_fts MATCH :q"), {"q": f'"{w}"'}).scalar()) >= 30
-            for w in expected)
+        words = set(fts_top.wanted_terms(s))
+        assert words and all(held(s, w) >= 30 for w in words)
+        # Row 1104 B: prefixes chosen from the vocabulary; those whose words share articles below the threshold are not built
+        prefixes = fts_top.wanted_prefixes(s)
+        assert prefixes and all(fts_top.is_prefix(p) and len(p) - 1 in fts_top.PREFIX_LENGTHS for p in prefixes)
+        expected = words | {p for p in prefixes if held(s, p) >= 30}
+        assert expected - words
     b = fts_top.Builder(session_factory=lambda: Session(eng))
     assert b.pass_once() == len(expected)
     assert b.pass_once() == 0  # nothing due on a quiet library
@@ -245,6 +280,79 @@ def test_searching_never_changes_which_lists_exist(tmp_path, monkeypatch):
         assert fts_top.BUILDER._wake.is_set() == wake
         assert fts_top.BUILDER._thread is thread
     eng.dispose()
+
+def test_prefix_lists_have_their_own_cap(tmp_path, monkeypatch):
+    """Row 1104 B: MAX_PREFIXES counts prefix lists only, MAX_WORDS words only: neither pushes the other kind out."""
+    _rng, eng = _library(tmp_path, monkeypatch, 41, n=60)
+    monkeypatch.setattr(fts_top, "MAX_WORDS", 2)
+    monkeypatch.setattr(fts_top, "MAX_PREFIXES", 2)
+    with Session(eng) as s:
+        for w in ("harbour", "rail", "st*", "w1*", "w2*", "port"):
+            assert fts_top.build_term(s, w)
+        assert {str(r[0]) for r in s.execute(text(f"SELECT term FROM {fts_top.WORDS}"))} == {"rail", "port", "w1*", "w2*"}
+        assert {str(r[0]) for r in s.execute(text(f"SELECT DISTINCT term FROM {fts_top.TOP}"))} == {"rail", "port", "w1*", "w2*"}
+    eng.dispose()
+
+
+def test_the_prefix_cap_is_shared_between_scripts(tmp_path, monkeypatch):
+    """Plan's condition (2): in a mixed library one script cannot take every slot. Each script gets its share of the cap by
+    its share of the index; a script with fewer articles still gets its slots, even where the other's prefixes are commoner."""
+    rng, eng = _library(tmp_path, monkeypatch, 43, n=200)
+    cyr = ["привет", "прибор", "пример", "правда", "право", "погода", "порт", "поезд", "город", "голос", "голова", "работа",
+           "рабочий", "радио", "сила", "сигнал"]
+    rows = []
+    for a in g._articles(rng, 60):
+        a["content"] = " ".join(rng.choice(cyr) for _ in range(rng.randint(10, 40)))
+        a["title"] = None
+        rows.append((None, a))
+    g._insert_shared(sqlite3.connect(Path(eng.url.database)), rows)
+    monkeypatch.setenv("OO_SEARCH_TOP_MIN", "5")
+    with Session(eng) as s:
+        everything = fts_top.wanted_prefixes(s, cap=10_000)
+        commonest = everything[:30]
+        chosen = fts_top.wanted_prefixes(s, cap=30)
+    eng.dispose()
+    cyrillic = [p for p in chosen if fts_top._script(p[0]) == "CYRILLIC"]
+    assert len(chosen) == 30 and cyrillic and set(chosen) <= set(everything)
+    assert len(cyrillic) > len([p for p in commonest if fts_top._script(p[0]) == "CYRILLIC"])  # the split, not the order, gave them slots
+    assert chosen == [p for p in everything if p in set(chosen)]  # listed commonest first
+
+
+def test_the_builder_gives_way_to_a_collection_pass(tmp_path, monkeypatch):
+    """Plan's condition (3) (R1057): a collection pass that starts while lists are being built stops the building between
+    two lists until it ends; no list is built while it runs."""
+    _rng, eng = _library(tmp_path, monkeypatch, 47, n=60)
+    monkeypatch.setenv("OO_SEARCH_TOP_MIN", "30")
+    monkeypatch.setattr(fts_top.Builder, "BUSY_POLL_S", 0.02)
+    state = {"busy": False, "polls_while_busy": 0, "built_while_busy": 0, "built": 0}
+
+    def busy() -> bool:
+        if state["busy"]:
+            state["polls_while_busy"] += 1
+            if state["polls_while_busy"] >= 5:
+                state["busy"] = False  # the collection pass ends
+            return True
+        return False
+
+    real = fts_top.build_term
+
+    def build(*a, **k):
+        if state["busy"]:
+            state["built_while_busy"] += 1
+        ok = real(*a, **k)
+        state["built"] += 1
+        if state["built"] == 1:
+            state["busy"] = True  # a collection pass starts right after the first list
+        return ok
+
+    monkeypatch.setattr(fts_top.Builder, "_busy", staticmethod(busy))
+    monkeypatch.setattr(fts_top, "build_term", build)
+    b = fts_top.Builder(session_factory=lambda: Session(eng))
+    n = b.pass_once()
+    eng.dispose()
+    assert n > 2 and state["built"] > 2
+    assert state["polls_while_busy"] >= 5 and state["built_while_busy"] == 0
+
 
 def test_only_the_newest_lists_are_kept(tmp_path, monkeypatch):
     _rng, eng = _library(tmp_path, monkeypatch, 19, n=60)
@@ -567,3 +675,334 @@ def test_a_word_holding_the_highest_character_after_the_prefix_is_seen(tmp_path,
         assert gr._instances(sc, None, False, ["harb"], True) == {1: [0, 2]}
     finally:
         sc.close()
+
+
+def test_a_slow_search_says_it_is_still_searching():
+    """Row 1104 B (Plan): a search that still ranks every match can take seconds at 1M; after one second the count line says
+    so, in the twelve languages, until the list or its failure replaces it."""
+    import json
+
+    root = Path(__file__).resolve().parent.parent / "src" / "static"
+    js = (root / "app-analysis.js").read_text(encoding="utf-8")
+    assert 'tt("Searching…")' in js and "}, 1000);" in js and js.count("clearTimeout(_slow);") == 2
+    for f in sorted((root / "locales").glob("*.json")):
+        assert json.loads(f.read_text(encoding="utf-8")).get("Searching…"), f.name
+
+
+def test_a_prefix_alone_is_answered_without_reading_the_prefix_in_the_index(tmp_path, monkeypatch):
+    """Row 1104 B: every FTS5 read of a prefix merges the posting lists of all its words (about 1 s for a two-letter prefix at
+    1M), so a one-prefix search answered from its list makes none: the cap is proved from the list's record, the new rows
+    are read from their text, and the page is still the full ranking's."""
+    rng, eng = _library(tmp_path, monkeypatch, 53, n=400)
+    with Session(eng) as s:
+        assert fts_top.build_term(s, "w1*")
+        s.commit()
+        g._insert_shared(sqlite3.connect(Path(eng.url.database)), [(None, a) for a in g._articles(rng, 30)])  # a tail
+        seen: list[str] = []
+        raw = s.connection().connection.dbapi_connection
+        raw.set_trace_callback(seen.append)
+        try:
+            got = fts_top.top_page(s, "w1*", 10, cap=20)
+        finally:
+            raw.set_trace_callback(None)
+        s.rollback()
+        assert got is not None and _same_page(got, _full(s, fts.build_match("w1*", grammar=True), 10))
+        mine = [q for q in seen if not q.lstrip().startswith("--")]  # "--" lines are FTS5's own statements on its tables
+        assert not [q for q in mine if "MATCH" in q.upper()], [q for q in mine if "MATCH" in q.upper()]
+        # Not provable from the record (the cap is past what the list says): counted as before, still the same page.
+        assert not fts_top._capped_by_list(s, fts_top.plan_of(s, fts.build_match("w1*", grammar=True)), 10_000, fts._user_gate())
+        # Every article left out by the gate comes off the bound: quarantine all but a few and the cap is no longer proved.
+        s.execute(text("UPDATE articles SET quarantined = 1 WHERE id > 15"))
+        s.commit()
+        assert not fts_top._capped_by_list(s, fts_top.plan_of(s, fts.build_match("w1*", grammar=True)), 20, fts._user_gate())
+    eng.dispose()
+
+
+def test_prefix_pages_stay_exact_when_the_average_length_grows(tmp_path, monkeypatch):
+    """Security read A (da8413ae0): with the IDF from the build, the average-length factor is the only thing that scales a
+    prefix's bound, and no test moved it. Longer new articles raise it (a few percent: past about 8% these shallow lists stop
+    proving pages, and past MAX_DRIFT they are built again); every page answered is still exact."""
+    from src.database import global_rank as gr
+
+    monkeypatch.setattr(fts_top, "DEPTH", 25)
+    used = 0
+    for seed in range(59, 67):
+        rng, eng = _library(tmp_path, monkeypatch, seed, n=300)
+        with Session(eng) as s:
+            for p in _MULTI:
+                assert fts_top.build_term(s, p)
+            before = gr.file_totals(gr._SessionReads(s))
+            s.commit()
+            long_ones = g._articles(rng, 10)
+            for a in long_ones:
+                a["content"] = " ".join([a["content"]] * 3)
+            g._insert_shared(sqlite3.connect(Path(eng.url.database)), [(None, a) for a in long_ones])
+            after = gr.file_totals(gr._SessionReads(s))
+            assert (after.tokens / after.rows) > 1.01 * (before.tokens / before.rows)
+            for p in _MULTI:
+                plan = fts_top.plan_of(s, fts.build_match(p, grammar=True))
+                for k in (1, 3, 5, 10):
+                    got = fts_top.page(s, plan, k, gate=fts._user_gate())
+                    s.rollback()
+                    if got is None:
+                        continue
+                    used += 1
+                    assert _same_page(got, _full(s, plan.match, k)), (seed, p, k)
+        eng.dispose()
+    assert used > 10, dict(fts_top.STATS)
+
+
+def test_a_new_row_the_index_holds_other_values_for_refuses(tmp_path, monkeypatch):
+    """Security read A (da8413ae0, 5c1d596a5): a prefix alone reads its new rows from their text; when the index holds other
+    values for such a row (out of step with it: here its update trigger was dropped for one write and put back), the
+    per-column sizes differ and the page refuses instead of trusting the text."""
+    from src.database import global_rank as gr
+
+    rng, eng = _library(tmp_path, monkeypatch, 67, n=200)
+    db = Path(eng.url.database)
+    with Session(eng) as s:
+        assert fts_top.build_term(s, "w1*")
+        s.commit()
+    new = g._insert_shared(sqlite3.connect(db), [(None, a) for a in g._articles(rng, 5)])
+    raw = sqlite3.connect(db)
+    sql = raw.execute("SELECT sql FROM sqlite_master WHERE name = 'article_fts_au'").fetchone()[0]
+    raw.execute("DROP TRIGGER article_fts_au")
+    raw.execute("UPDATE articles SET content = 'w1 w1 w1 w1 w1 w1 w1 w1 w1 w1 w1 w1 w1 w1 w1 w1 w1 w1 w1 w1' WHERE id = ?", (new[0],))
+    raw.execute(sql)
+    raw.commit()
+    raw.close()
+    raised: list[int] = []
+    real = gr._read_candidates
+
+    def spy(*a, **k):
+        try:
+            return real(*a, **k)
+        except gr.TextMoved:
+            raised.append(1)
+            raise
+
+    monkeypatch.setattr(gr, "_read_candidates", spy)
+    with Session(eng) as s:
+        plan = fts_top.plan_of(s, fts.build_match("w1*", grammar=True))
+        out: list = []
+        assert fts_top.page(s, plan, 5, gate=fts._user_gate(), outcome=out) is None
+        assert out[-1].reason == "length_moved" and raised
+    eng.dispose()
+
+
+def test_a_new_row_split_otherwise_between_its_columns_refuses(tmp_path, monkeypatch):
+    """Security read A (8f1be6da8): the same total of tokens split otherwise between title and content (one word moved while
+    the index's update trigger was missing) is caught by the per-column sizes, which a total alone would miss."""
+    from src.database import fts_norm
+
+    rng, eng = _library(tmp_path, monkeypatch, 67, n=200)
+    db = Path(eng.url.database)
+    with Session(eng) as s:
+        assert fts_top.build_term(s, "w1*")
+        s.commit()
+    new = g._insert_shared(sqlite3.connect(db), [(None, a) for a in g._articles(rng, 5)])
+    raw = sqlite3.connect(db)
+    fts_norm.register(raw)
+    t, c = raw.execute("SELECT title, content FROM articles WHERE id = ?", (new[0],)).fetchone()
+    sql = raw.execute("SELECT sql FROM sqlite_master WHERE name = 'article_fts_au'").fetchone()[0]
+    raw.execute("DROP TRIGGER article_fts_au")
+    words = (c or "").split()
+    raw.execute("UPDATE articles SET title = ?, content = ? WHERE id = ?", (" ".join((t or "").split() + words[:1]), " ".join(words[1:]), new[0]))
+    raw.execute(sql)
+    raw.commit()
+    raw.close()
+    with Session(eng) as s:
+        plan = fts_top.plan_of(s, fts.build_match("w1*", grammar=True))
+        out: list = []
+        assert fts_top.page(s, plan, 5, gate=fts._user_gate(), outcome=out) is None and out[-1].reason == "length_moved"
+    eng.dispose()
+
+
+def test_a_look_cut_short_by_collection_is_made_again(tmp_path, monkeypatch):
+    """Security reads A/B (5c1d596a5): when a collection pass ends the builder's look early, the index is not marked as looked
+    at, so the next pass looks again."""
+    _rng, eng = _library(tmp_path, monkeypatch, 73, n=60)
+    monkeypatch.setenv("OO_SEARCH_TOP_MIN", "30")
+    b = fts_top.Builder(session_factory=lambda: Session(eng))
+    monkeypatch.setattr(fts_top.Builder, "_busy", staticmethod(lambda: False))
+    assert b.pass_once() > 0 and b._last_key is not None
+    with Session(eng) as s:  # move the index so the next pass looks
+        s.execute(text("UPDATE articles SET content = content || ' harbour' WHERE id = 1"))
+        s.commit()
+    b._last_key = None
+    calls = {"n": 0}
+
+    def a_short_busy_spell() -> bool:  # a collection pass during the look, over before the builds
+        calls["n"] += 1
+        return calls["n"] == 3
+
+    monkeypatch.setattr(fts_top.Builder, "_busy", staticmethod(a_short_busy_spell))
+    monkeypatch.setattr(fts_top.Builder, "BUSY_POLL_S", 0.01)
+    b.pass_once()
+    assert calls["n"] >= 3 and not b._stop.is_set()
+    assert b._last_key is None  # not stopped, yet not marked: the look was cut short
+    monkeypatch.setattr(fts_top.Builder, "_busy", staticmethod(lambda: False))
+    b.pass_once()
+    assert b._last_key is not None  # a full look marks it
+    eng.dispose()
+
+
+def test_a_dropped_index_trigger_refuses_the_lists(tmp_path, monkeypatch):
+    """Security read A (5c1d596a5): with one of the index's own triggers gone, rows may be out of step with their text, so
+    no page is answered from the lists."""
+    _rng, eng = _library(tmp_path, monkeypatch, 69, n=100)
+    with Session(eng) as s:
+        assert fts_top.build_term(s, "w1*")
+        s.execute(text("DROP TRIGGER article_fts_au"))
+        s.commit()
+        plan = fts_top.plan_of(s, fts.build_match("w1*", grammar=True))
+        out: list = []
+        assert fts_top.page(s, plan, 5, gate=fts._user_gate(), outcome=out) is None and out[-1].reason == "unwatched"
+    eng.dispose()
+
+
+def test_without_the_length_factor_a_wrong_prefix_page_is_seen(tmp_path, monkeypatch):
+    """Security read A (5c1d596a5): the twin of the test above, as for the bound check: with the average-length factor
+    forced to 1, a library whose new articles are long yields a prefix page that is not the full ranking's."""
+    monkeypatch.setattr(fts_top, "DEPTH", 3)
+    real_growth = fts_top._length_growth
+    wrong = {True: 0, False: 0}
+    answered = {True: 0, False: 0}
+    for seed, forced in [(sd, f) for sd in range(59, 75) for f in (True, False)]:
+        monkeypatch.setattr(fts_top, "_length_growth", (lambda now, then: 1.0) if forced else real_growth)
+        (tmp_path / ("forced" if forced else "real")).mkdir(exist_ok=True)
+        rng, eng = _library(tmp_path / ("forced" if forced else "real"), monkeypatch, seed, n=300)
+        with Session(eng) as s:
+            for p in _MULTI:
+                assert fts_top.build_term(s, p)
+            s.commit()
+            long_ones = g._articles(rng, 15)
+            for a in long_ones:
+                a["content"] = " ".join(["zzfill"] * 250)  # long rows holding no prefix: the average length moves ~6%
+            g._insert_shared(sqlite3.connect(Path(eng.url.database)), [(None, a) for a in long_ones])
+            for p in _MULTI:
+                plan = fts_top.plan_of(s, fts.build_match(p, grammar=True))
+                for k in (1, 2, 3):
+                    got = fts_top.page(s, plan, k, gate=fts._user_gate())
+                    s.rollback()
+                    if got is None:
+                        continue
+                    answered[forced] += 1
+                    if not _same_page(got, _full(s, plan.match, k)):
+                        wrong[forced] += 1
+        eng.dispose()
+    # Inside MAX_DRIFT (the stale gate plays no part): forced to 1 it errs; the real factor answers pages, all exact.
+    assert wrong[True] > 0 and answered[False] > 0 and wrong[False] == 0, (answered, wrong)
+
+
+def test_prefixes_are_summed_run_by_run_in_bounded_memory(tmp_path, monkeypatch):
+    """Security read B (da8413ae0): the pass keeps one running total per length (the vocabulary comes in term order), never one
+    entry per distinct prefix; it chooses what a plain sum over every prefix chooses, and a stop ends it with none chosen."""
+    _rng, eng = _library(tmp_path, monkeypatch, 71, n=200)
+    monkeypatch.setenv("OO_SEARCH_TOP_MIN", "20")
+    with Session(eng) as s:
+        got = fts_top.wanted_prefixes(s, cap=10_000)
+        con = s.connection()
+        con.exec_driver_sql("CREATE VIRTUAL TABLE temp.chk USING fts5vocab(main, article_fts, row)")
+        sums: dict[str, list[int]] = {}
+        for term, doc in s.execute(text("SELECT term, doc FROM temp.chk")):
+            for n in fts_top.PREFIX_LENGTHS:
+                if term and len(term) >= n:
+                    acc = sums.setdefault(term[:n], [0, 0])
+                    acc[0] += 1
+                    acc[1] += int(doc)
+        con.exec_driver_sql("DROP TABLE temp.chk")
+        want = {p + "*" for p, (w, d) in sums.items() if w >= 2 and d >= 20}
+        assert got and set(got) == want
+        stop = threading.Event()
+        stop.set()
+        assert fts_top.wanted_prefixes(s, cap=10_000, stop=stop) == []
+        assert not fts_top._READING  # the pass left nothing registered
+    eng.dispose()
+
+
+def test_a_prefix_alone_with_too_many_new_rows_falls_back_without_reading_the_prefix(tmp_path, monkeypatch):
+    """Opus read (1352681c3): past MAX_TAIL_READS new rows the page refuses, and it does so before any count of the prefix
+    (each merges every word's posting list), so the search is never slower than with no list."""
+    rng, eng = _library(tmp_path, monkeypatch, 79, n=300)
+    monkeypatch.setattr(fts_top, "MAX_TAIL_READS", 3)
+    with Session(eng) as s:
+        assert fts_top.build_term(s, "w1*")
+        s.commit()
+        g._insert_shared(sqlite3.connect(Path(eng.url.database)), [(None, a) for a in g._articles(rng, 5)])
+        seen: list[str] = []
+        raw = s.connection().connection.dbapi_connection
+        raw.set_trace_callback(seen.append)
+        try:
+            got = fts_top.top_page(s, "w1*", 10, cap=20)
+            # A cap the list cannot prove alone: without the backlog check first, this would count the prefix.
+            wide = fts_top.top_page(s, "w1*", 10, cap=1000)
+        finally:
+            raw.set_trace_callback(None)
+        s.rollback()
+        assert got is None and wide is None
+        mine = [q for q in seen if not q.lstrip().startswith("--")]
+        assert not [q for q in mine if "MATCH" in q.upper()]
+        plan = fts_top.plan_of(s, fts.build_match("w1*", grammar=True))
+        out: list = []
+        assert fts_top.page(s, plan, 5, gate=fts._user_gate(), outcome=out) is None and out[-1].reason == "stale"
+    eng.dispose()
+
+
+def test_a_prefix_alone_refuses_rows_within_rounding_of_each_other(tmp_path, monkeypatch):
+    """Security read A (bcbacacaa): a one-prefix page's scores carry the build's IDF, so two different rows within rounding
+    of each other could order otherwise than FTS5's; such a page refuses (here the margin is widened so real rows fall in
+    it), while rows with the same counts and length tie under any IDF and are allowed."""
+    _rng, eng = _library(tmp_path, monkeypatch, 83, n=300)
+    with Session(eng) as s:
+        assert fts_top.build_term(s, "w1*")
+        plan = fts_top.plan_of(s, fts.build_match("w1*", grammar=True))
+        assert fts_top.page(s, plan, 10, gate=fts._user_gate()) is not None  # answered at the real margin
+        s.rollback()
+        monkeypatch.setattr(fts_top, "MARGIN", 0.5)
+        out: list = []
+        assert fts_top.page(s, plan, 10, gate=fts._user_gate(), check_bound=False, outcome=out) is None
+        assert out[-1].reason == "near_tie"
+    eng.dispose()
+
+
+def test_a_prefix_alone_refuses_an_exact_tie_between_different_rows(tmp_path, monkeypatch):
+    """Security read A (3b4ff7303): two rows whose scores are equal but whose counts or lengths differ tie only under the
+    build's IDF, so the page refuses; here the scores are rounded so different rows meet exactly."""
+    from src.database import global_rank as gr
+
+    _rng, eng = _library(tmp_path, monkeypatch, 83, n=300)
+    real = gr.score_rows
+
+    def rounded(*a, **kw):
+        return {i: min(round(v, 1), -0.1) for i, v in real(*a, **kw).items()}  # still negative: a match
+
+    with Session(eng) as s:
+        assert fts_top.build_term(s, "w1*")
+        plan = fts_top.plan_of(s, fts.build_match("w1*", grammar=True))
+        monkeypatch.setattr(gr, "score_rows", rounded)
+        out: list = []
+        assert fts_top.page(s, plan, 10, gate=fts._user_gate(), check_bound=False, outcome=out) is None
+        assert out[-1].reason == "near_tie"
+    eng.dispose()
+
+
+def test_a_prefix_alone_answers_an_exact_tie_between_identical_rows(tmp_path, monkeypatch):
+    """Security read A (3b4ff7303): two articles with the same text have the same counts and length, so they tie under any
+    IDF and the article number orders them, as in FTS5's ranking; the page answers."""
+    rng, eng = _library(tmp_path, monkeypatch, 83, n=300)
+    twins = g._articles(rng, 2)
+    for a in twins:
+        a["title"] = None
+        a["content"] = " ".join(["w1"] * 200)  # every word a match: no random article comes near them
+    g._insert_shared(sqlite3.connect(Path(eng.url.database)), [(None, a) for a in twins])
+    with Session(eng) as s:
+        assert fts_top.build_term(s, "w1*")
+        s.commit()
+        plan = fts_top.plan_of(s, fts.build_match("w1*", grammar=True))
+        full = _full(s, plan.match, 10)
+        assert full[0][1] == full[1][1]  # the twins lead, tied exactly
+        got = fts_top.page(s, plan, 10, gate=fts._user_gate())
+        s.rollback()
+        assert got is not None and _same_page(got, full)
+    eng.dispose()

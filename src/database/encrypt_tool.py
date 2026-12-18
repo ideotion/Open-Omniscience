@@ -18,6 +18,7 @@ from __future__ import annotations
 import logging
 import os
 import shutil
+import threading
 from collections.abc import Callable, Iterator
 from contextlib import AbstractContextManager, ExitStack, contextmanager, nullcontext
 from datetime import UTC, datetime
@@ -166,7 +167,8 @@ def encrypt_database(
     swapped = False
     try:
         snapshot_to_plaintext(p, snapshot)  # inside: a snapshot a full disk cut short is a partial plaintext copy too
-        swapped, retired = _export_and_swap(p, key, ts, library, removed)
+        with _exporting():
+            swapped, retired = _export_and_swap(p, key, ts, library, removed)
     except BaseException as failed:
         # R742: an AUTOMATIC retry (the next unlock) that fails before anything was touched drops the snapshot it just made, so a
         # store that keeps failing (a held file, a full disk) does not leave one more full plaintext copy at every start. The
@@ -410,6 +412,33 @@ _CHANGED_WHILE_ENCRYPTING = (
     "{name} changed while it was being encrypted (another connection wrote to it); it stays unencrypted and is "
     "tried again at the next unlock"
 )
+
+
+_EXPORTS_LOCK = threading.Lock()
+_EXPORTS_RUNNING = 0
+
+
+@contextmanager
+def _exporting() -> Iterator[None]:
+    """Row 1048 (R1039 (2)): counts the encrypted exports running in this process, each of which writes a ``<store>.enc-<time>``
+    copy; the Delete button for a leftover of that shape refuses while one runs."""
+    global _EXPORTS_RUNNING
+    counted = False
+    try:
+        with _EXPORTS_LOCK:
+            _EXPORTS_RUNNING += 1
+            counted = True
+        yield
+    finally:
+        if counted:
+            with _EXPORTS_LOCK:
+                _EXPORTS_RUNNING -= 1
+
+
+def export_running() -> bool:
+    """Whether an encrypted export (the step that writes ``<store>.enc-<time>``) is running in this process."""
+    with _EXPORTS_LOCK:
+        return _EXPORTS_RUNNING > 0
 
 
 def _export_and_swap(p: Path, key: str, ts: str, library: bool, removed: list[str]) -> tuple[bool, Path | None]:

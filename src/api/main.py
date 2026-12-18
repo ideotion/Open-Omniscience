@@ -287,6 +287,30 @@ def _start_deferred_startup_in_background() -> None:
         _boot_open_state = None
         run_deferred_startup()
 
+def _say_leftover_copies() -> None:
+    """Rows 1046/1048 (R1035, R1036): at start, the leftover copies in the data folder are said in the log, by count and size
+    only (never a name or a path): the safety copies, and the copies an encryption that did not finish left beside a store. Both
+    are listed, with their Delete buttons, under Import, Safety copies. Reads only; never removes anything; never blocks boot."""
+    try:
+        from src.backup import own_net
+        from src.database import enc_leftover
+
+        nets = own_net.list_copies()
+        left = enc_leftover.list_leftovers()
+        offered = sum(1 for c in nets.get("copies") or [] if c.get("deletable"))
+        if nets.get("count"):
+            logger.warning(
+                "%s safety cop(ies) of the corpus in the data folder (%s bytes); %s can be deleted now under Import, Safety copies",
+                nets.get("count"), nets.get("bytes"), offered,
+            )
+        if left:
+            logger.warning(
+                "%s copy(ies) left by an encryption that did not finish (%s bytes); listed under Import, Safety copies",
+                len(left), sum(int(c.get("bytes") or 0) for c in left),
+            )
+    except Exception as exc:  # noqa: BLE001 - a statement must never block startup
+        log_failure(logger, "leftover copies check failed", exc, level=logging.WARNING)
+
 
 def _say_boot_library_change() -> None:
     """Row 553 (ruling point 3): when the pending imports' carried articles name an engine whose text-analysis libraries have changed
@@ -496,6 +520,7 @@ def _run_startup_upkeep() -> None:
         heal_r101_transition(_r101_engine)
     except Exception as exc:  # noqa: BLE001 - upkeep must never block startup
         log_failure(logger, "R101 keyword counter recompute failed", exc, level=logging.WARNING)
+    _say_leftover_copies()
     # The re-index BACKLOG, stated at boot (the mandatory guard on the 2026-07-29
     # option-(a) ruling). Since the merge no longer copies the incoming corpus's
     # derived rows, an un-re-indexed import has NO keywords -- honoured structurally

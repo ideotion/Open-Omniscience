@@ -107,7 +107,7 @@ def test_the_newest_copy_is_freed_only_by_a_run_that_completed_and_was_checked_a
     assert own.remove_copy(new.name)["message"] == own.LATEST_UNFINISHED and new.exists()
     own.note_run_verified(own.current_seq())
     out = own.remove_copy(new.name)
-    assert out["removed"] and out["message"] in (own.DELETED, own.DELETED_FREED) and not new.exists()
+    assert out["removed"] and out["message"] == own.OVERWRITTEN and not new.exists()  # plaintext: overwritten first (row 1046)
     assert old.exists(), "one copy per click"
 
 
@@ -121,7 +121,7 @@ def test_a_deleted_copy_takes_its_record_and_at_rest_entries_and_measures_what_i
     out = own.remove_copy(old.name)
     assert out["removed"] and not old.exists()
     assert old.name not in own.read_record() and forgotten == [old.name]
-    assert out["freed"] == 4096 and out["message"] == own.DELETED_FREED, "the drive's own free space, before and after"
+    assert out["freed"] == 4096 and out["message"] == own.OVERWRITTEN, "the drive's own free space, before and after"
 
 
 @pytest.mark.parametrize("reads", [[5000, 5000], [5000, 4000], [None, 9000], [9000, None]])
@@ -134,7 +134,7 @@ def test_a_delete_that_freed_nothing_measurable_claims_no_figure(folder, monkeyp
     it = iter(reads)
     monkeypatch.setattr(own, "_free_bytes", lambda dfd: next(it))
     out = own.remove_copy(old.name)
-    assert out["removed"] and out["freed"] is None and out["message"] == own.DELETED
+    assert out["removed"] and out["freed"] is None and out["message"] == own.OVERWRITTEN
 
 
 def test_a_clock_stepped_back_never_frees_a_later_copy(folder, monkeypatch):
@@ -265,7 +265,7 @@ def test_a_failed_delete_says_so_with_the_reason_and_keeps_the_list_accurate(fol
 
     scope_os(monkeypatch, own, unlink=refuse)
     out = own.remove_copy(old.name)
-    assert not out["removed"] and out["message"] == own.NOT_DELETED and out["reason"] == "Permission denied"
+    assert not out["removed"] and out["message"] == own.OVERWRITTEN_NOT_DELETED and out["reason"] == "Permission denied"
     assert old.exists() and old.name in own.read_record()
     assert old.name in {c["name"] for c in own.list_copies()["copies"]}
 
@@ -304,7 +304,8 @@ def test_a_failed_delete_names_the_os_reason_and_never_a_path(folder, monkeypatc
 def test_the_words_are_an_ordinary_delete():
     from src.backup import own_net as own
 
-    for msg in (own.DELETED, own.NOT_IDENTIFIED, own.LATEST_UNFINISHED, own.NOT_DELETED, own.BUSY):
+    for msg in (own.DELETED, own.NOT_IDENTIFIED, own.LATEST_UNFINISHED, own.NOT_DELETED, own.BUSY, own.OVERWRITTEN, own.PARTIAL,
+                own.OVERWRITTEN_NOT_DELETED, own.NOT_OVERWRITTEN, own.LIMIT_PLAIN, own.LIMIT_UNREAD, own.UNUSED):
         low = msg.lower()
         assert not any(w in low for w in ("erased", "destroy", "securely", "wiped", "shred")), msg
 
@@ -561,7 +562,7 @@ def test_the_page_offers_one_delete_per_copy_built_without_markup():
     delete = function_body(js, "_uxSafetyCopyDelete")
     assert "confirm(msg)" in delete and "confirm: true" in delete
     assert "It is the only safety copy of your corpus." in delete
-    assert "may remain recoverable on the disk" in delete
+    assert "it is overwritten before it is deleted" in delete and "copy-on-write" in delete  # rows 1046/1048 (R1039)
     for body in (load, delete):
         assert "all" not in body.lower().replace("call", "").replace("small", ""), "one copy per click, never a bulk delete"
     html = (_ROOT / "src/static/index.html").read_text(encoding="utf-8")

@@ -209,6 +209,13 @@ _SWAP_REPORT_EVERY_S = 600.0
 _CKPT_BUSY_FAILURES = frozenset({"TimeoutError"})
 
 
+#: Rows 1046/1048: the swap's refusal when the safety copy's record could not say "activated" first.
+_ACTIVATION_UNRECORDED = (
+    "nothing was written to your corpus: the record of its safety copy could not be updated, so the "
+    "restore stopped before it replaced your corpus"
+)
+
+
 def _swap_refusal(why: str, waited_s: float | None = None) -> str:
     """The restore's refusal when the log could not be folded into the file, in the words that are TRUE for the reason. «May still hold»,
     where nothing answered: all that was seen is a log file that is not empty, and that is not the same as saves that are missing from the
@@ -13371,7 +13378,10 @@ def run_restore(
             target = live_db_path()
             # R833 (row 426): from here the safety copy is the state to return to, never removed as "refused before any
             # change"; written down before the live corpus changes (a record that could not be written reads the same).
-            _own_net().note_activation(_run_scoped_snapshot() or _reuse or snapshot)
+            if _own_net().note_activation(_run_scoped_snapshot() or _reuse or snapshot) is False:
+                # Rows 1046/1048 (security reads): a copy whose record still says "made" may later be offered for deletion
+                # as one its restore never used, so the corpus is not replaced unless "activated" is on the disk first.
+                raise RestoreRefused(_ACTIVATION_UNRECORDED)
             # R827 R7(a): an activation checked only on the tables it wrote is written down, durably, BEFORE the
             # live corpus changes; a whole-file check passing on the corpus is what clears it.
             _scoped = verification.get("file_check") == "scoped"

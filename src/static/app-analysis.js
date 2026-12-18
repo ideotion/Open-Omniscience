@@ -3357,8 +3357,16 @@
       // ≈ title where the opt-in title sweep wrote one (S05-08 S2). It only ever ADDS a
       // line under the original title; the server attaches nothing when the sweep is off.
       if (!p.get("ui_lang") && window.OOI18N && OOI18N.current) p.set("ui_lang", OOI18N.current());
+      // Row 1104 B: a search that still ranks every match (a very common short prefix in a large library) can take seconds;
+      // after one second the count line says it is still searching, until the list or its failure replaces it.
+      const _slow = setTimeout(() => {
+        const m = seq === _searchSeq ? $("search-meta") : null;   // a newer search owns the line
+        const tt = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
+        if (m) m.innerHTML = `<span id="search-busy" class="muted" role="status">${esc(tt("Searching…"))}</span>`;
+      }, 1000);
       try {
         const data = await api("/api/articles?" + p.toString());
+        clearTimeout(_slow);
         if (seq !== _searchSeq) return;   // a newer search owns the list (and its analysis)
         // Keyed frames with the counts interpolated after translation -- the line was a
         // hard-coded English template on a page read in eleven other languages (N11).
@@ -3439,6 +3447,7 @@
           }
         }
       } catch (e) {
+        clearTimeout(_slow);
         if (seq !== _searchSeq) return;   // a newer search owns the list
         // The reader's own search failed: its failure is shown where its list would be,
         // even while an outside analysis had set that list aside.
