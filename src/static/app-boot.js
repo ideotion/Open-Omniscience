@@ -1028,7 +1028,9 @@
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ lang: code }),
-        }).catch(() => {});
+        // Row 1132 (G-12): the answer's body is read, so the request ends. Answers carry no-store (row 1025), and Chromium
+        // keeps a response whose body is never read "in flight", so a page-load "network idle" never came.
+        }).then((r) => r.text()).catch(() => {});
       };
       Promise.resolve(window.OOI18N && OOI18N.ready).then(report, report);
       document.addEventListener("oo:langchange", report);
