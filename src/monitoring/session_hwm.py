@@ -79,6 +79,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from src.monitoring.route_frames import route_of
 from src.monitoring.secret_scrub import log_failure, record_text, scrubbed_name
 from src.paths import data_dir
 from src.safety.file_lock import atomic_replace
@@ -726,6 +727,9 @@ def thread_snapshot() -> list[dict[str, Any]]:
             entry["sampler"] = True
         stack = _stack_of(frame)
         entry["stack"] = stack
+        route = route_of(frame)
+        if route is not None:
+            entry["route"] = route  # row 1119: the route's template only, never a value of the request
         if _is_waiting(stack[0]):
             entry["waiting"] = True
         out.append(entry)
@@ -1232,6 +1236,9 @@ def _busiest_threads(
     out: list[dict[str, Any]] = []
     for delta, _c, thread, frame, native in ranked[:_LIGHT_THREADS]:
         entry: dict[str, Any] = {"name": scrubbed_name(thread.name), "tid": native, "stack": _stack_of(frame)}
+        route = route_of(frame)
+        if route is not None:
+            entry["route"] = route  # row 1119: the route's template only
         if native in cpu:
             entry["cpu_s"] = cpu[native]
         if delta is not None:
