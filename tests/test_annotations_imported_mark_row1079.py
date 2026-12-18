@@ -10,6 +10,7 @@ choice to add it, marked imported (or to let it go); a click never adds more tha
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
@@ -210,3 +211,31 @@ def test_the_same_number_of_other_annotations_is_not_the_set_shown(tmp_path):
     assert [a["target"] for a in store.load_mine()["annotations"]] == ["a.example"]
     now = store.withheld_mine()["digest"]
     assert store.settle_withheld_mine(apply=True, expected_count=1, expected_digest=now)["added"] == 1
+
+
+def test_the_same_annotations_with_another_note_are_not_the_set_shown(tmp_path):
+    """Final-head read: the digest covers the whole held entries, so a later set with the same keys and other notes is refused."""
+    store.add_annotation("a.example", "ownership", "owned by A")
+    store.merge_mine(_incoming("c.example", note="first"), signed_here=False)
+    shown = store.withheld_mine()["digest"]
+    store.settle_withheld_mine(apply=False, expected_count=1, expected_digest=shown)
+    store.merge_mine(_incoming("c.example", note="second"), signed_here=False)
+    assert store.withheld_mine()["count"] == 1
+    with pytest.raises(ValueError):
+        store.settle_withheld_mine(apply=True, expected_count=1, expected_digest=shown)
+
+
+def test_the_held_file_on_disk_stays_within_its_byte_bound(tmp_path, monkeypatch):
+    """Final-head read: the bound counts the entry as the file stores it (indented, two levels deep, mark included)."""
+    store.add_annotation("a.example", "ownership", "owned by A")
+    store.merge_mine(_incoming("c0.example"), signed_here=False)  # measure one entry as it is held, then let it go
+    held_path = tmp_path / "annotations" / "withheld_mine.json"
+    one = store._held_bytes(json.loads(held_path.read_text(encoding="utf-8"))["annotations"][0])
+    store.settle_withheld_mine(apply=False, expected_count=1, expected_digest=store.withheld_mine()["digest"])
+    monkeypatch.setattr(store, "HELD_MAX_BYTES", one * 3 + 10)
+    targets = [f"c{i}.example" for i in range(6)]
+    counts = store.merge_mine(_incoming(*targets), signed_here=False)
+    assert counts["withheld_held"] == 3 and counts["withheld_not_held"] == 3
+    held = held_path.read_text(encoding="utf-8")
+    entries_text = held[held.index("[") + 1 : held.rindex("]")]
+    assert len(entries_text.encode("utf-8")) <= store.HELD_MAX_BYTES

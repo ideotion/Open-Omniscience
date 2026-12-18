@@ -196,8 +196,10 @@ HELD_MAX_BYTES = 8 * 1024 * 1024
 
 
 def _held_bytes(a: dict) -> int:
-    """The entry's size as the held file stores it (security read B: the raw text undercounts an escaped control character)."""
-    return len(json.dumps(a, ensure_ascii=False).encode("utf-8"))
+    """The entry's size as the held file stores it, mark included (security read B: the raw text undercounts an escaped control
+    character; the final-head read: the file is written with ``indent=2``, each entry's lines two levels deep, plus ``,\n``)."""
+    text = json.dumps({**a, IMPORTED_MARK: True}, ensure_ascii=False, indent=2)
+    return len(text.encode("utf-8")) + 4 * (text.count("\n") + 1) + 2
 
 
 def _hold_withheld(new: list[dict]) -> tuple[int, int]:
@@ -229,8 +231,9 @@ def _held_digest(held: list[dict]) -> str:
     import replaced the set is not the set the person was shown."""
     import hashlib
 
-    keys = sorted(annotation_key(a) for a in held)
-    return hashlib.sha256(json.dumps(keys, ensure_ascii=False).encode("utf-8")).hexdigest()
+    # the whole stored entries, notes included (the final-head read: the keys alone named a later set with other notes the same)
+    entries = sorted(held, key=lambda a: json.dumps(a, ensure_ascii=False, sort_keys=True))
+    return hashlib.sha256(json.dumps(entries, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()
 
 
 def withheld_mine() -> dict:
