@@ -531,6 +531,10 @@ def refresh_briefing(session, on_progress=None) -> dict:
     finally:
         with _refresh_lock:
             _marker_retry["at"] = _monotonic()
+        # Row 1114: the producers' working sets are freed by now; give the pages back.
+        from src.scheduler.hygiene import release_after_burst
+
+        release_after_burst("a briefing refresh")
 
 
 #: The producer whose cards a saved watch's firing becomes (``producers.watch_matches``, catalog label "A watch matched"): the kind

@@ -542,6 +542,10 @@ def _kick_background_refresh(
             log_failure(_LOG, "alert poll-cache background refresh failed", exc, level=logging.WARNING)
         finally:
             _BUILD_LOCK.release()
+            # Row 1114: the convergence scan's working set is freed by now; give the pages back.
+            from src.scheduler.hygiene import release_after_burst
+
+            release_after_burst("the alert strip's refresh")
 
     try:
         threading.Thread(target=_run, name="alerts-poll-refresh", daemon=True).start()

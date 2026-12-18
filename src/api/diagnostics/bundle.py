@@ -3987,7 +3987,13 @@ def _all_diagnostics_worker(ctx, profile: str = "full", mode: str = "thorough", 
     mode = _plan.resolve_mode(mode)
     run = _diag_runs.begin_run(fname, profile=profile, mode=mode)
     try:
-        result = _all_diagnostics_build(ctx, profile, fname, mode, budget_s)
+        try:
+            result = _all_diagnostics_build(ctx, profile, fname, mode, budget_s)
+        finally:
+            # Row 1114: the members' working sets are freed by now, however the build ended; give the pages back.
+            from src.scheduler.hygiene import release_after_burst
+
+            release_after_burst("a diagnostics export")
     except BaseException as exc:
         # The failure's words enter a record that ships in the zip and answers GET /runs. ``exc_line`` writes
         # them through ``secret_scrub.exception_text`` (the passphrase out of the whole text, fixed words for a

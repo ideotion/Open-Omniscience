@@ -64,6 +64,16 @@ def _rss_mb() -> float | None:
         return None
 
 
+def _is_glibc() -> bool:
+    """Whether this process runs on glibc, the one allocator ``malloc_trim`` belongs to (row 1114): musl and the others
+    have no such call, and loading ``libc.so.6`` there is not this process's allocator. ``confstr`` answers only on glibc
+    and reads nothing from disk."""
+    try:
+        return bool(os.confstr("CS_GNU_LIBC_VERSION"))
+    except (AttributeError, ValueError, OSError):
+        return False
+
+
 def _malloc_trim() -> bool:
     """glibc malloc_trim(0): return freed arena memory to the OS (Linux only).
 
@@ -72,7 +82,7 @@ def _malloc_trim() -> bool:
     """
     if os.getenv("OO_PASS_MALLOC_TRIM", "1") == "0":
         return False
-    if not sys.platform.startswith("linux"):
+    if not sys.platform.startswith("linux") or not _is_glibc():
         return False
     try:
         import ctypes
@@ -81,6 +91,45 @@ def _malloc_trim() -> bool:
         return True
     except Exception:  # noqa: BLE001 - trim is an optimisation, never required
         return False
+
+
+#: Row 1114: the least time between two trims after a burst. A trim walks the allocator's arenas (tens of ms on a heap
+#: of a few GB) and the alert strip's refresh can follow a briefing within seconds; one trim gives back what both freed.
+#: A stated choice, not a measurement.
+_BURST_TRIM_MIN_GAP_S = 30.0
+_burst_trim_lock = threading.Lock()
+_last_burst_trim: dict[str, float | None] = {"at": None}
+
+
+def release_after_burst(what: str) -> dict | None:
+    """Give the memory a burst freed back to the system (row 1114), after a briefing refresh, the alert strip's refresh, a
+    qualification run or a diagnostics export.
+
+    Field evidence (12-16 diagnostics, glibc 2.41, 2 arenas): RSS stayed at 3.6 GB after a burst while the Python block
+    count fell from 36 M to 9 M; ``malloc_trim`` ran only after collect passes and merges. This is the trim alone, no
+    ``gc.collect`` (the burst's objects are freed by their counts when its frames return; a full collection of a large
+    heap would cost more than the trim). Linux on glibc only; ``OO_PASS_HYGIENE=0`` or ``OO_PASS_MALLOC_TRIM=0`` turn it
+    off. At most one trim per :data:`_BURST_TRIM_MIN_GAP_S`. Returns the measured record, or None when nothing was
+    attempted. Never raises."""
+    try:
+        if not hygiene_enabled():
+            return None
+        now = time.monotonic()
+        with _burst_trim_lock:
+            last = _last_burst_trim["at"]
+            if last is not None and now - last < _BURST_TRIM_MIN_GAP_S:
+                return None
+            _last_burst_trim["at"] = now
+        rss_before = _rss_mb()
+        if not _malloc_trim():
+            return None
+        rss_after = _rss_mb()
+        freed = round(rss_before - rss_after, 1) if rss_before is not None and rss_after is not None else None
+        _LOG.info("memory given back after %s: rss %s -> %s MB", what, rss_before, rss_after)
+        return {"after": what, "rss_mb_before": rss_before, "rss_mb_after": rss_after, "freed_mb": freed}
+    except Exception as exc:  # noqa: BLE001 - a trim is an optimisation, never required
+        log_failure(_LOG, "memory release after a burst failed", exc, level=logging.DEBUG)
+        return None
 
 
 def release_pass_state() -> dict | None:
