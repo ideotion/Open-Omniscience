@@ -118,18 +118,18 @@ def explicit_ids(ids: Sequence[int], *, limit: int | None = None) -> list[int]:
 
 
 def iter_articles(
-    db: Session, ids: Sequence[int], *, chunk: int = CHUNK, exclude_quarantined: bool = False
+    db: Session, ids: Sequence[int], *, chunk: int = CHUNK, regate: bool = False
 ) -> Iterator[Article]:
     """The articles for ``ids`` in id order, read ``chunk`` at a time; each chunk leaves the session once consumed.
 
-    Stand-in rows (a repair's placeholders) are left out, as every selection always did. ``exclude_quarantined`` (a
+    Stand-in rows (a repair's placeholders) are left out, as every selection always did. ``regate`` (a
     search's scope) applies both halves of the search's own gate again (``fts._user_gate``: not quarantined, and not of a
     source whose delete is open, R856 (4)), so an article set aside or leaving after the ids were read is not written as
     a match; the caller then sees fewer articles than ids and refuses (:data:`SCOPE_CHANGED`)."""
     for start in range(0, len(ids), chunk):
         part = list(ids[start : start + chunk])
         q = db.query(Article).filter(Article.id.in_(part), not_a_stand_in_article())
-        if exclude_quarantined:
+        if regate:
             q = q.filter(Article.quarantined.isnot(True), text(_NOT_LEAVING))
         rows = q.order_by(Article.id).all()
         yield from rows

@@ -208,7 +208,7 @@ def _signed_scope(db, ids: list[int], scope: dict | None, key, case_name: str | 
 
     For a search, ``scope.match_count`` is the number of ids the search matched; an article removed or set aside
     between that read and its chunk would leave the file short of it, so that is refused (409), never signed."""
-    articles = iter_articles(db, ids, exclude_quarantined=scope is not None)
+    articles = iter_articles(db, ids, regate=scope is not None)
     if scope is None:
         return build_signed_bundle(articles, key, case_name=case_name)
     try:
@@ -255,7 +255,7 @@ def export_methods(req: MethodsRequest, db: Session = Depends(get_db)) -> dict:
     )  # a stand-in is no article of the corpus
     row = db.query(func.min(Article.published_at), func.max(Article.published_at)).first()
     lo, hi = row if row is not None else (None, None)
-    counted = _Counted(iter_articles(db, ids, exclude_quarantined=scope is not None))
+    counted = _Counted(iter_articles(db, ids, regate=scope is not None))
     markdown = build_methods_markdown(
         counted,
         query=req.query if scope is not None else None,
