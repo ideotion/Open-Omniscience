@@ -655,3 +655,67 @@ def test_a_rewrite_that_wrote_nothing_takes_its_pending_mark_back(folder, monkey
     assert not out["removed"] and p.exists(), out
     assert own.overwritten_before(p.name, os.lstat(p)) is None
     assert p.name not in own._marks()
+
+
+@pytest.mark.parametrize("which", ["copy", "leftover"])
+def test_a_pending_mark_that_cannot_be_written_refuses_the_rewrite(folder, monkeypatch, which):
+    """Opus read on 5bad88759: without its pending mark on the disk, a stop inside the rewrite would leave random first bytes
+    that a later look calls "encrypted"; the delete refuses before writing anything instead."""
+    import src.safety.file_lock as fl
+    from src.backup import own_net as own
+    from src.database import enc_leftover as el
+
+    data, live = folder
+    p = _copy(data, live) if which == "copy" else _leftover(data, "corpus.db", None)
+    before = p.read_bytes()
+    real = fl.atomic_replace
+
+    def refuses(path, text, *a, **k):
+        if own.OVERWRITTEN_KEY in text:
+            raise OSError(28, "No space left on device")
+        return real(path, text, *a, **k)
+
+    monkeypatch.setattr(fl, "atomic_replace", refuses)
+    out = own.remove_copy(p.name) if which == "copy" else el.remove_leftover(p.name)
+    assert not out["removed"] and out["message"] == (own.NOT_OVERWRITTEN if which == "copy" else el.NOT_OVERWRITTEN), out
+    assert p.read_bytes() == before
+
+
+def test_a_file_written_in_place_under_a_marked_copy_name_is_not_taken_for_it(folder, monkeypatch):
+    """Read A on 5bad88759: a stop inside the rewrite leaves a mark; another SQLite file then copied in place onto the name
+    (same file number and size, a SQLite header) is not the app's copy any more."""
+    from src.backup import own_net as own
+
+    data, live = folder
+    net = _copy(data, live)
+    original = net.read_bytes()
+
+    def dies_midway(folder_, name, held):
+        with open(net, "r+b") as f:
+            f.write(os.urandom(4096))
+        raise RuntimeError("the process stopped here")
+
+    monkeypatch.setattr(own, "overwrite_before_delete", dies_midway)
+    with pytest.raises(RuntimeError):
+        own.remove_copy(net.name)
+    with open(net, "r+b") as f:  # what cp does onto an existing name: same file, rewritten in place
+        f.write(original)
+    st = os.stat(net)
+    os.utime(net, ns=(st.st_atime_ns, st.st_mtime_ns + 5_000_000_000))
+    listed = own.list_copies()
+    assert listed["unrecorded"] == 1 and not listed["copies"]
+    out = own.remove_copy(net.name)
+    assert not out["removed"] and out["message"] == own.NOT_IDENTIFIED and net.read_bytes() == original
+
+
+def test_a_mark_of_an_earlier_file_under_the_name_lends_it_nothing(folder):
+    """Delta read A on e73f5b675: what a mark of another file under the same name said is not inherited."""
+    from src.backup import own_net as own
+
+    data, _live = folder
+    p = _leftover(data, "corpus.db", _CIPHER_HEAD)
+    st = os.lstat(p)
+    stale = os.stat_result((st.st_mode, st.st_ino + 1, st.st_dev, 1, 0, 0, st.st_size, 0, 0, 0))
+    assert own.note_overwritten(p.name, stale, "partial", True)
+    assert own.note_overwritten(p.name, st, "pending", False)
+    assert own._marks()[p.name]["plain"] is False

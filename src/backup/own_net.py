@@ -61,6 +61,7 @@ from collections.abc import Callable
 from contextlib import suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -667,7 +668,7 @@ def list_copies() -> dict:
             out["count"] += 1
             out["bytes"] += st.st_size
             got = _recorded(record.get(name))
-            if got is None or not _matches_record(name, st, got[0]):
+            if got is None or not _matches_record(name, st, got[0], partial(_plaintext, folder, name, (st.st_dev, st.st_ino))):
                 out["unrecorded"] += 1
                 continue
             held = _held(record, name)
@@ -746,7 +747,7 @@ def remove_copy(name: str, busy: list[str] | Callable[[], list[str]] | None = No
                 # The record's whole identity is compared with a stat by NAME, as it was taken (note_made) and as the list
                 # compares it: on Windows a stat by name and a stat of an open handle can disagree on the times (row 591,
                 # seen on windows-2025 runners), so the handle is matched to the name by device and file number only.
-                if not stat.S_ISREG(at.st_mode) or not stat.S_ISREG(held.st_mode) or not _matches_record(name, at, got[0]):
+                if not stat.S_ISREG(at.st_mode) or not stat.S_ISREG(held.st_mode) or not _matches_record(name, at, got[0], lambda: header_kind(fd)):
                     return {**out, "message": NOT_IDENTIFIED}
                 if (at.st_dev, at.st_ino) != (held.st_dev, held.st_ino):
                     return {**out, "message": NOT_IDENTIFIED}
@@ -765,7 +766,8 @@ def remove_copy(name: str, busy: list[str] | Callable[[], list[str]] | None = No
                 if prior or kind is not False:
                     # marked before the rewrite starts: it writes the first page first and can run for minutes, and a stop inside
                     # it (quit, crash, power) must not leave random first bytes with no mark (delta read A on 2c99ace0a)
-                    note_overwritten(name, held, "pending", kind)
+                    if not note_overwritten(name, held, "pending", kind):
+                        return {**out, "message": NOT_OVERWRITTEN}
                     overwrite = overwrite_before_delete(folder, name, held)
                     if overwrite not in ("whole", "partial"):
                         _undo_pending(name, held, prior, kind)
@@ -823,14 +825,18 @@ def _marks() -> dict:
     return got if isinstance(got, dict) else {}
 
 
-def _matches_record(name: str, st: os.stat_result, recorded) -> bool:
+def _matches_record(name: str, st: os.stat_result, recorded, sqlite_head: Callable[[], bool | None]) -> bool:
     """Whether ``st`` is the copy the record names: its whole identity, or, for a copy this app was rewriting (a mark on it),
     the same device, file number and size (a stop inside the rewrite moved its times before the record could follow;
-    delta read B on e73f5b675)."""
+    delta read B on e73f5b675). That looser match also needs first bytes that are not SQLite's header: the rewrite writes
+    the first page first, so a SQLite header there is another file written in place under the name (read A on 5bad88759).
+    ``sqlite_head`` reads them (True: SQLite's header) only when the looser match is needed."""
     want = tuple(recorded)
     if want == _file_id(st):
         return True
-    return want[:3] == (st.st_dev, st.st_ino, st.st_size) and overwritten_before(name, st) is not None
+    if want[:3] != (st.st_dev, st.st_ino, st.st_size) or overwritten_before(name, st) is None:
+        return False
+    return sqlite_head() is False
 
 
 def overwritten_before(name: str, st: os.stat_result) -> dict | None:
@@ -858,15 +864,16 @@ def _undo_pending(name: str, st: os.stat_result, prior: dict | None, plain: bool
         drop_overwritten(name)
 
 
-def note_overwritten(name: str, st: os.stat_result, outcome: str, plain: bool | None) -> None:
+def note_overwritten(name: str, st: os.stat_result, outcome: str, plain: bool | None) -> bool:
     """Record that a delete is rewriting (``pending``, written just before the rewrite starts) or has rewritten (``whole`` or
     ``partial``, written as soon as the rewrite returns) the file ``name`` (``st``), so a stop at any point after the first
     byte is written leaves the mark (security reads of #2709); a delete that removes the file drops it, and a rewrite that
-    wrote nothing takes its ``pending`` mark back. Never raises: a mark that cannot be written leaves the next delete reading
-    the rewritten first bytes (stated limit)."""
+    wrote nothing takes its ``pending`` mark back. Never raises. Returns whether the mark is on the disk: a ``pending`` mark that
+    cannot be written refuses the rewrite (nothing is changed), so random first bytes never stand without a mark (Opus read
+    on 5bad88759); a later ``whole``/``partial`` mark that cannot be written leaves the ``pending`` one in place."""
     from src.safety.file_lock import atomic_replace, file_lock
 
-    with suppress(Exception):
+    try:
         path = _record_path()
         with file_lock(path):
             cur = _record_for_write()
@@ -883,6 +890,9 @@ def note_overwritten(name: str, st: os.stat_result, outcome: str, plain: bool | 
                            "plain": prev.get("plain", plain) if prev else plain}
             cur[OVERWRITTEN_KEY] = marks
             atomic_replace(path, json.dumps(cur, sort_keys=True))
+    except Exception:  # noqa: BLE001 - said to the caller
+        return False
+    return True
 
 
 def drop_overwritten(name: str) -> None:
