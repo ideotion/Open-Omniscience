@@ -357,6 +357,26 @@ def test_the_word_cap_is_shared_between_scripts(tmp_path, monkeypatch):
     assert chosen == [w for w in everything if w in set(chosen)]  # listed commonest first
 
 
+def test_a_scripts_share_counts_its_rarer_words_too(tmp_path, monkeypatch):
+    """Security read A (08ac94096): a script's share of the word cap is its share of the whole index, rare words included, as
+    for the prefixes: here Greek's two common words get slots only because its many rare words weigh it."""
+    rng, eng = _library(tmp_path, monkeypatch, 53, n=300)
+    rows = []
+    for i, a in enumerate(g._articles(rng, 50)):
+        rare = " ".join(f"σπανιο{i}λεξη{j}" for j in range(60))  # held by one article each: under the floor
+        a["content"] = "αλφα βητα " + rare
+        a["title"] = None
+        rows.append((None, a))
+    g._insert_shared(sqlite3.connect(Path(eng.url.database)), rows)
+    monkeypatch.setenv("OO_SEARCH_TOP_MIN", "5")
+    with Session(eng) as s:
+        everything = fts_top.wanted_terms(s, cap=100_000)
+        chosen = fts_top.wanted_terms(s, cap=30)
+    eng.dispose()
+    assert {"αλφα", "βητα"} <= set(everything) and not {"αλφα", "βητα"} & set(everything[:30])  # not common enough alone
+    assert {"αλφα", "βητα"} <= set(chosen)
+
+
 def test_the_builder_gives_way_to_a_collection_pass(tmp_path, monkeypatch):
     """Plan's condition (3) (R1057): a collection pass that starts while lists are being built stops the building between
     two lists until it ends; no list is built while it runs."""

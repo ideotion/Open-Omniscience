@@ -819,6 +819,7 @@ def wanted_terms(session: Any, *, cap: int | None = None, stop: threading.Event 
     floor = min_articles()
     weight: dict[str, int] = {}
     best: dict[str, list[tuple[int, str]]] = {}  # script -> its commonest qualifying words seen so far, at most 2 * cap
+    script_of: dict[str, str] = {}
     # A temp virtual table holds no data of its own (it reads the index); it is not a table of the store. Made on the
     # connection directly: through the session a CREATE would count as a write and take the writer gate for the whole scan.
     con = session.connection()
@@ -835,7 +836,9 @@ def wanted_terms(session: Any, *, cap: int | None = None, stop: threading.Event 
             if not term:  # a NULL or empty term names no word
                 continue
             term, docs = str(term), int(docs or 0)
-            sc = _script(term[0])
+            sc = script_of.get(term[0])
+            if sc is None:  # one Unicode name lookup per first character, not per word (security read A)
+                sc = script_of[term[0]] = _script(term[0])
             weight[sc] = weight.get(sc, 0) + docs
             if docs < floor:
                 continue
