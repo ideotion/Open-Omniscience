@@ -7113,7 +7113,7 @@
   "Waiting for another job to finish writing before the import is put in place. You can stop the import at any time.": "Ожидание, пока другое задание закончит запись, прежде чем импорт будет применён. Импорт можно остановить в любой момент.",
   "Waiting for background collection to finish what it is writing before your corpus is copied (up to 10 minutes).": "Ожидание, пока фоновый сбор закончит запись, прежде чем ваш корпус будет скопирован (до 10 минут).",
   "Waiting for its turn.": "Ждёт своей очереди.",
-  "Waiting for other work to finish before importing. The import starts by itself when it ends; you can stop the import at any time.": "Ожидание завершения другой работы перед импортом. Импорт начнётся сам, когда она закончится; вы можете остановить импорт в любой момент.",
+  "Waiting for other work to finish before importing. The import starts by itself when that work ends; you can stop the import at any time.": "Ожидание завершения другой работы перед импортом. Импорт начнётся сам, когда она закончится; вы можете остановить импорт в любой момент.",
   "Waiting for text": "Ждут текста",
   "Waiting runs cancelled; finished articles stay stored.": "Ожидающие запуски отменены; готовые статьи остаются сохранёнными.",
   "Waiting: a restore is using the machine; the run carries on after it": "Ожидание: машину занимает восстановление; запуск продолжится после него",

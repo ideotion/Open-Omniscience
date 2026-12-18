@@ -7113,7 +7113,7 @@
   "Waiting for another job to finish writing before the import is put in place. You can stop the import at any time.": "आयात लागू होने से पहले किसी दूसरी प्रक्रिया के लिखना पूरा करने की प्रतीक्षा की जा रही है। आप आयात को कभी भी रोक सकते हैं।",
   "Waiting for background collection to finish what it is writing before your corpus is copied (up to 10 minutes).": "आपके कॉर्पस की कॉपी बनने से पहले पृष्ठभूमि संग्रह के अपना लिखना पूरा करने की प्रतीक्षा की जा रही है (अधिकतम 10 मिनट)।",
   "Waiting for its turn.": "अपनी बारी की प्रतीक्षा में।",
-  "Waiting for other work to finish before importing. The import starts by itself when it ends; you can stop the import at any time.": "आयात से पहले अन्य कार्य के पूरा होने की प्रतीक्षा हो रही है। उसके पूरा होने पर आयात अपने-आप शुरू होगा; आप किसी भी समय आयात रोक सकते हैं।",
+  "Waiting for other work to finish before importing. The import starts by itself when that work ends; you can stop the import at any time.": "आयात से पहले अन्य कार्य के पूरा होने की प्रतीक्षा हो रही है। उसके पूरा होने पर आयात अपने-आप शुरू होगा; आप किसी भी समय आयात रोक सकते हैं।",
   "Waiting for text": "पाठ की प्रतीक्षा में",
   "Waiting runs cancelled; finished articles stay stored.": "प्रतीक्षारत रन रद्द किए गए; पूरे हुए लेख सहेजे रहते हैं।",
   "Waiting: a restore is using the machine; the run carries on after it": "प्रतीक्षा: एक पुनर्स्थापना मशीन का उपयोग कर रही है; रन उसके बाद जारी रहेगा",

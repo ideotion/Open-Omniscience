@@ -7113,7 +7113,7 @@
   "Waiting for another job to finish writing before the import is put in place. You can stop the import at any time.": "Waiting for another job to finish writing before the import is put in place. You can stop the import at any time.",
   "Waiting for background collection to finish what it is writing before your corpus is copied (up to 10 minutes).": "Waiting for background collection to finish what it is writing before your corpus is copied (up to 10 minutes).",
   "Waiting for its turn.": "Waiting for its turn.",
-  "Waiting for other work to finish before importing. The import starts by itself when it ends; you can stop the import at any time.": "Waiting for other work to finish before importing. The import starts by itself when it ends; you can stop the import at any time.",
+  "Waiting for other work to finish before importing. The import starts by itself when that work ends; you can stop the import at any time.": "Waiting for other work to finish before importing. The import starts by itself when that work ends; you can stop the import at any time.",
   "Waiting for text": "Waiting for text",
   "Waiting runs cancelled; finished articles stay stored.": "Waiting runs cancelled; finished articles stay stored.",
   "Waiting: a restore is using the machine; the run carries on after it": "Waiting: a restore is using the machine; the run carries on after it",

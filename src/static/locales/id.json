@@ -7113,7 +7113,7 @@
   "Waiting for another job to finish writing before the import is put in place. You can stop the import at any time.": "Menunggu pekerjaan lain selesai menulis sebelum hasil impor dipasang. Anda dapat menghentikan impor kapan saja.",
   "Waiting for background collection to finish what it is writing before your corpus is copied (up to 10 minutes).": "Menunggu pengumpulan di latar belakang selesai menulis sebelum korpus Anda disalin (hingga 10 menit).",
   "Waiting for its turn.": "Menunggu gilirannya.",
-  "Waiting for other work to finish before importing. The import starts by itself when it ends; you can stop the import at any time.": "Menunggu pekerjaan lain selesai sebelum mengimpor. Impor dimulai dengan sendirinya saat pekerjaan itu selesai; Anda dapat menghentikan impor kapan saja.",
+  "Waiting for other work to finish before importing. The import starts by itself when that work ends; you can stop the import at any time.": "Menunggu pekerjaan lain selesai sebelum mengimpor. Impor dimulai dengan sendirinya saat pekerjaan itu selesai; Anda dapat menghentikan impor kapan saja.",
   "Waiting for text": "Menunggu teks",
   "Waiting runs cancelled; finished articles stay stored.": "Proses yang menunggu dibatalkan; artikel yang selesai tetap tersimpan.",
   "Waiting: a restore is using the machine; the run carries on after it": "Menunggu: pemulihan sedang memakai mesin; proses berlanjut setelahnya",

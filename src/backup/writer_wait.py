@@ -57,9 +57,13 @@ def waiting_allowed(should_stop: Callable[[], bool]) -> Iterator[None]:
             _ALLOWED[0] = should_stop
         yield
     finally:
+        # Only its own setting: a run that started while this one still leaves its window keeps its own (row 1110).
         with _LOCK:
-            _ALLOWED[0] = None
-        clear()
+            mine = _ALLOWED[0] is should_stop
+            if mine:
+                _ALLOWED[0] = None
+        if mine:
+            clear()
 
 
 def wait_policy() -> Callable[[], bool] | None:
@@ -97,10 +101,11 @@ def beat(labels: list[str]) -> None:
     global _SINCE_WALL, _LAST_BEAT, _LABELS
     with suppress(Exception):
         now = _mono()
+        said = [str(x) for x in labels if x]  # built before the lock: no loop under it (tests/test_loop_heads_reach.py)
         with _LOCK:
             if _LAST_BEAT is None or now - _LAST_BEAT > STALE_S:
                 _SINCE_WALL = _wall()  # a new wait
-            _LABELS = [str(x) for x in labels if x]
+            _LABELS = said
             _LAST_BEAT = now
 
 

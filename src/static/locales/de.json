@@ -7113,7 +7113,7 @@
   "Waiting for another job to finish writing before the import is put in place. You can stop the import at any time.": "Es wird gewartet, bis ein anderer Job mit dem Schreiben fertig ist, bevor der Import übernommen wird. Sie können den Import jederzeit stoppen.",
   "Waiting for background collection to finish what it is writing before your corpus is copied (up to 10 minutes).": "Es wird gewartet, bis die Hintergrunderfassung beendet hat, was sie gerade schreibt, bevor Ihr Korpus kopiert wird (bis zu 10 Minuten).",
   "Waiting for its turn.": "Wartet auf seine Reihe.",
-  "Waiting for other work to finish before importing. The import starts by itself when it ends; you can stop the import at any time.": "Wartet vor dem Import, bis andere Arbeit fertig ist. Der Import startet von selbst, wenn sie endet; Sie können den Import jederzeit stoppen.",
+  "Waiting for other work to finish before importing. The import starts by itself when that work ends; you can stop the import at any time.": "Wartet vor dem Import, bis andere Arbeit fertig ist. Der Import startet von selbst, wenn sie endet; Sie können den Import jederzeit stoppen.",
   "Waiting for text": "Warten auf Text",
   "Waiting runs cancelled; finished articles stay stored.": "Wartende Läufe abgebrochen; fertige Artikel bleiben gespeichert.",
   "Waiting: a restore is using the machine; the run carries on after it": "Wartet: Eine Wiederherstellung nutzt die Maschine; der Lauf geht danach weiter",

@@ -2632,7 +2632,7 @@
       // heartbeat says it waits, with the time waited and the jobs' labels (each translated where the page has it).
       const writerWait = running ? st.writer_wait : null;
       const writerWaitLine = writerWait
-        ? `<div>${esc(t("Waiting for other work to finish before importing. The import starts by itself when it ends; you can stop the import at any time.")
+        ? `<div>${esc(t("Waiting for other work to finish before importing. The import starts by itself when that work ends; you can stop the import at any time.")
           + (writerWait.elapsed_s != null ? ` · ${_uxImDur(writerWait.elapsed_s)}` : ""))}${
           Array.isArray(writerWait.labels) && writerWait.labels.length
             ? ` ${esc(tf("It is waiting for: {holder}.", { holder: writerWait.labels.map((l) => t(String(l))).join(", ") }))}`

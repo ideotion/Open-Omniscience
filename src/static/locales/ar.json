@@ -7113,7 +7113,7 @@
   "Waiting for another job to finish writing before the import is put in place. You can stop the import at any time.": "بانتظار أن ينهي عمل آخر الكتابة قبل اعتماد الاستيراد. يمكنك إيقاف الاستيراد في أي وقت.",
   "Waiting for background collection to finish what it is writing before your corpus is copied (up to 10 minutes).": "بانتظار أن ينهي الجمع في الخلفية ما يكتبه قبل نسخ مجموعتك (حتى 10 دقائق).",
   "Waiting for its turn.": "في انتظار دوره.",
-  "Waiting for other work to finish before importing. The import starts by itself when it ends; you can stop the import at any time.": "في انتظار انتهاء عمل آخر قبل الاستيراد. يبدأ الاستيراد من تلقاء نفسه عند انتهائه؛ ويمكنك إيقاف الاستيراد في أي وقت.",
+  "Waiting for other work to finish before importing. The import starts by itself when that work ends; you can stop the import at any time.": "في انتظار انتهاء عمل آخر قبل الاستيراد. يبدأ الاستيراد من تلقاء نفسه عند انتهائه؛ ويمكنك إيقاف الاستيراد في أي وقت.",
   "Waiting for text": "بانتظار النص",
   "Waiting runs cancelled; finished articles stay stored.": "أُلغيت عمليات التشغيل المنتظرة؛ تبقى المقالات المنجزة محفوظة.",
   "Waiting: a restore is using the machine; the run carries on after it": "في الانتظار: عملية استعادة تستخدم الجهاز؛ يتابع التشغيل بعدها",

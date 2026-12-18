@@ -7113,7 +7113,7 @@
   "Waiting for another job to finish writing before the import is put in place. You can stop the import at any time.": "正在等待另一个作业写完，然后再让导入生效。您可以随时停止导入。",
   "Waiting for background collection to finish what it is writing before your corpus is copied (up to 10 minutes).": "正在等待后台采集写完当前内容，然后才会复制您的语料库（最多 10 分钟）。",
   "Waiting for its turn.": "正在等待轮到它。",
-  "Waiting for other work to finish before importing. The import starts by itself when it ends; you can stop the import at any time.": "正在等待其他工作完成后再导入。其他工作结束后导入会自动开始；您可以随时停止导入。",
+  "Waiting for other work to finish before importing. The import starts by itself when that work ends; you can stop the import at any time.": "正在等待其他工作完成后再导入。其他工作结束后导入会自动开始；您可以随时停止导入。",
   "Waiting for text": "等待获取文本",
   "Waiting runs cancelled; finished articles stay stored.": "已取消等待中的运行；已完成的文章仍保存着。",
   "Waiting: a restore is using the machine; the run carries on after it": "等待中：恢复操作正在占用本机；结束后运行会继续",

@@ -169,7 +169,7 @@ def test_a_job_the_restore_stopped_yields_rather_than_cancels_and_is_started_aga
 
 def test_the_restores_start_the_stopped_jobs_again_in_their_finally():
     vj = (ROOT / "src/backup/volume_job.py").read_text("utf-8")
-    fin = vj[vj.index("refuse_while_writer_jobs_run()") :]
+    fin = vj[vj.index("refuse_while_writer_jobs_run(") :]
     assert "start_jobs_stopped_for_restore()" in fin[: fin.index("resume_after_exclusive_operation(was_paused")], "volume restore's finally"
     legacy = (ROOT / "src/api/backup_v2.py").read_text("utf-8")
     body = python_function_source(legacy, "restore_legacy_path")
@@ -278,22 +278,27 @@ def test_a_cancel_pressed_after_the_job_yielded_is_not_overridden_either(registr
 
 
 def test_run_restore_asks_before_preparing_and_again_at_the_working_copy():
-    """A job started while the backup was being prepared is caught by the second ask, at the working copy (read from source: driving a
-    real restore to that point needs a staged corpus)."""
+    """A job started while the backup was being prepared is caught again before the copy (read from source: driving a real restore to
+    that point needs a staged corpus). Row 1110: three asks: before preparing (waits only for a restore with its own copy), before the
+    collector and lease checks (the one that may wait inside an import run, so they are not made stale by it), and at the copy, which never
+    waits."""
     src = (ROOT / "src/backup/merge.py").read_text("utf-8")
     body = python_function_source(src, "run_restore")
-    first = body.index("refuse_while_writer_jobs_run()")
-    second = body.index("refuse_while_writer_jobs_run()", first + 1)
-    assert "refuse_while_writer_jobs_run()" not in body[second + 1 :], "two asks, no more"
-    assert first < body.index("prepare_staged_corpus(") < second, "the first ask comes before anything is prepared, the second after"
-    assert "snapshot" in body[second : second + 2000], "the second ask sits at the working copy"
+    first = body.index("refuse_while_writer_jobs_run(")
+    second = body.index("refuse_while_writer_jobs_run(", first + 1)
+    third = body.index("refuse_while_writer_jobs_run(", second + 1)
+    assert "refuse_while_writer_jobs_run(" not in body[third + 1 :], "three asks, no more"
+    assert first < body.index("prepare_staged_corpus(") < second, "the first ask comes before anything is prepared, the others after"
+    assert second < body.index("wait_for_collector_exit(should_stop=should_stop)") < third, "the waiting ask before the lease checks"
+    assert body[third:].startswith("refuse_while_writer_jobs_run(may_wait=False)"), "the ask at the copy never waits"
+    assert "snapshot" in body[third : third + 2000], "the last ask sits at the working copy"
 
 
 def test_the_staging_paths_ask_before_a_byte_is_decrypted():
     """The volume restore asks before ``read_volume_backup`` and the single-file restore before ``_stage_upload`` (after the file is read,
     before it is decrypted): a refusal costs no decryption and no staging."""
     vj = (ROOT / "src/backup/volume_job.py").read_text("utf-8")
-    assert vj.index("refuse_while_writer_jobs_run()") < vj.index("staged = read_volume_backup(")
+    assert vj.index("refuse_while_writer_jobs_run(") < vj.index("staged = read_volume_backup(")
     legacy = (ROOT / "src/api/backup_v2.py").read_text("utf-8")
     assert legacy.index("data = p.read_bytes()") < legacy.index("refuse_while_writer_jobs_run()") < legacy.index("staged = _stage_upload(")
     assert 'reason="writer-jobs"' in legacy

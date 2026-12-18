@@ -801,9 +801,16 @@ def finish_window(
                 return {"complete": False, "created": [], "missing": missing, "waiting": room}
             if on_progress is not None:
                 on_progress(len(planned) - len(missing), len(planned))  # the line shows from the first index, not after it
-        created = _rebuild_missing(session, planned, on_progress=on_progress, should_stop=should_stop)
+        # Latched: the answer the rebuild stopped on is the one reported, even if the ask is withdrawn afterwards (row 1110).
+        stopped: list[bool] = [False]
+
+        def _stop_latched() -> bool:
+            stopped[0] = stopped[0] or bool(should_stop is not None and should_stop())
+            return stopped[0]
+
+        created = _rebuild_missing(session, planned, on_progress=on_progress, should_stop=_stop_latched)
         left = [n for n in planned if n not in _existing_indexes(session.connection())]
-        if left and should_stop is not None and should_stop():
+        if left and stopped[0]:
             return {"complete": False, "created": created, "missing": left, "paused": True}
         if left:
             note_wait("failed")
@@ -948,7 +955,12 @@ def _start_heal(engine: Engine | None = None, *, gated: bool = False, stop_seq: 
             # start, and asks the store again at its end): two rebuilds at once would only contend.
             return "drain"
         if not gated:
-            HEAL_JOB.start()
+            from src.jobs.background import StartHeldForRestore
+
+            try:
+                HEAL_JOB.start()
+            except StartHeldForRestore:
+                return "import"  # row 1110: held while an import runs; its end starts the heal again
             return "started"
         # The retry (row 567): the gate is asked again at the start itself, the restore's hold under its own lock.
         if _import_running(unreadable=True):

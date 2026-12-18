@@ -7113,7 +7113,7 @@
   "Waiting for another job to finish writing before the import is put in place. You can stop the import at any time.": "আমদানি কার্যকর হওয়ার আগে অন্য একটি প্রক্রিয়ার লেখা শেষ হওয়ার জন্য অপেক্ষা করা হচ্ছে। আপনি যেকোনো সময় আমদানি থামাতে পারেন।",
   "Waiting for background collection to finish what it is writing before your corpus is copied (up to 10 minutes).": "আপনার কর্পাসের অনুলিপি তৈরির আগে পটভূমির সংগ্রহের লেখা শেষ হওয়ার জন্য অপেক্ষা করা হচ্ছে (সর্বোচ্চ ১০ মিনিট)।",
   "Waiting for its turn.": "নিজের পালার অপেক্ষায়।",
-  "Waiting for other work to finish before importing. The import starts by itself when it ends; you can stop the import at any time.": "আমদানির আগে অন্য কাজ শেষ হওয়ার অপেক্ষা চলছে। সেটি শেষ হলে আমদানি নিজে থেকেই শুরু হবে; আপনি যেকোনো সময় আমদানি থামাতে পারেন।",
+  "Waiting for other work to finish before importing. The import starts by itself when that work ends; you can stop the import at any time.": "আমদানির আগে অন্য কাজ শেষ হওয়ার অপেক্ষা চলছে। সেটি শেষ হলে আমদানি নিজে থেকেই শুরু হবে; আপনি যেকোনো সময় আমদানি থামাতে পারেন।",
   "Waiting for text": "পাঠ্যের অপেক্ষায়",
   "Waiting runs cancelled; finished articles stay stored.": "অপেক্ষমাণ রান বাতিল হয়েছে; সম্পন্ন নিবন্ধগুলো সংরক্ষিত থাকে।",
   "Waiting: a restore is using the machine; the run carries on after it": "অপেক্ষায়: একটি পুনরুদ্ধার মেশিনটি ব্যবহার করছে; এর পরে রান চলতে থাকবে",

@@ -7113,7 +7113,7 @@
   "Waiting for another job to finish writing before the import is put in place. You can stop the import at any time.": "インポートを反映する前に、別のジョブが書き込みを終えるのを待っています。インポートはいつでも停止できます。",
   "Waiting for background collection to finish what it is writing before your corpus is copied (up to 10 minutes).": "コーパスをコピーする前に、バックグラウンド収集が書き込み中の内容を終えるのを待っています（最大 10 分）。",
   "Waiting for its turn.": "順番待ちです。",
-  "Waiting for other work to finish before importing. The import starts by itself when it ends; you can stop the import at any time.": "インポートの前に、ほかの処理が終わるのを待っています。終わるとインポートは自動で始まります。インポートはいつでも停止できます。",
+  "Waiting for other work to finish before importing. The import starts by itself when that work ends; you can stop the import at any time.": "インポートの前に、ほかの処理が終わるのを待っています。終わるとインポートは自動で始まります。インポートはいつでも停止できます。",
   "Waiting for text": "テキスト待ち",
   "Waiting runs cancelled; finished articles stay stored.": "待機中の実行を取り消しました。完了した記事は保存されたままです。",
   "Waiting: a restore is using the machine; the run carries on after it": "待機中：復元がマシンを使用中です。終わると実行を続けます",
