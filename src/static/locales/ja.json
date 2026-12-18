@@ -1573,6 +1573,7 @@
   "Count per region": "地域別に数える",
   "Count this coordinated network as one voice (reversible, stays flagged)": "この連携ネットワークを1つの声として数える（取り消し可能、フラグは残ります）",
   "Count this site as different again in the next dry run.": "次のドライランでこのサイトを再び異なるサイトとして数えます。",
+  "Counted among the {n} most relevant matched articles only, so each count is a lower bound.": "一致した記事のうち関連性の高い上位 {n} 件だけで数えているため、各数値は下限です。",
   "Counted at {time}.": "集計時刻：{time}。",
   "Counted at {t}; counting every keyword mention is slow, so it is repeated no more often than every {m} min.": "{t} に集計。キーワード言及の総数の集計は重いため、{m} 分に1回を超えて繰り返しません。",
   "Counted before this measure existed: count the regions again to add it.": "この指標が存在する前に集計：追加するには地域を再集計してください。",

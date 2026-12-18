@@ -1573,6 +1573,7 @@
   "Count per region": "按地区统计",
   "Count this coordinated network as one voice (reversible, stays flagged)": "把这个协同网络算作一个声音（可撤销，仍保留标记）",
   "Count this site as different again in the next dry run.": "在下次试运行中重新将此站点计为不同站点。",
+  "Counted among the {n} most relevant matched articles only, so each count is a lower bound.": "仅在最相关的 {n} 篇匹配文章中计数，因此每个数字都是下限。",
   "Counted at {time}.": "统计时间：{time}。",
   "Counted at {t}; counting every keyword mention is slow, so it is repeated no more often than every {m} min.": "统计于 {t}；统计所有关键词提及次数较慢，因此最多每 {m} 分钟重复一次。",
   "Counted before this measure existed: count the regions again to add it.": "在该指标出现之前统计：请重新统计各地区以加入。",

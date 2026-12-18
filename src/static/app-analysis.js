@@ -1165,7 +1165,10 @@
           if (typeof toast === "function") toast(t("No articles mention this in the current corpus."));
           return;
         }
-        openAnalysisForIds(ids, it.label + " · " + ids.length);
+        // Row 1143 (R1077 (1)): the drill reads the articles the analysis read (the most relevant ones only when the corpus
+        // passed that bound), so a count from a part of the matches is said as a lower bound, as the list says its own.
+        const tf = (window.OOI18N && OOI18N.tf) ? OOI18N.tf : ((s2, v) => String(s2).replace(/\{(\w+)\}/g, (m, k) => (v && v[k] != null ? String(v[k]) : m)));
+        openAnalysisForIds(ids, it.label + " · " + (_anCountPartial(d) ? tf("At least {n} articles", {n: ids.length}) : ids.length));
       } catch (e) { if (typeof toast === "function") toast(e.message); }
     }
     // Branch every article that cites one shared outbound origin into a fresh corpus
@@ -1768,7 +1771,8 @@
       try {
         const d = await api("/api/insights/corpus-source-language-facets?" + p.toString());
         if (run != null && run !== _anRunSeq) return;   // superseded by a newer loadAnalysis
-        _anArtFacetData = { sources: d.sources || [], languages: d.languages || [] };
+        _anArtFacetData = { sources: d.sources || [], languages: d.languages || [], partial: _anCountPartial(d),
+                            corpusN: Number(d.corpus_n) || 0 };
       } catch (e) {
         if (run != null && run !== _anRunSeq) return;   // row 394: a superseded run's failure never blanks the newer chips
         _anArtFacetData = { sources: [], languages: [] };
@@ -1779,6 +1783,14 @@
       _anArtFacetSel[kind] = (_anArtFacetSel[kind] === value) ? "" : value;
       _anRenderArtFacetChips();
     }
+    // Row 1143 (R1077 (1), R864's treatment): a facet endpoint counts within the articles it read (``corpus_n``); when those are
+    // fewer than the matches (``corpus_total``) or the match total is itself a lower bound, every count it gives is one too.
+    function _anCountPartial(d) {
+      if (!d) return false;
+      if (d.total_exact === false) return true;
+      const n = Number(d.corpus_n), total = Number(d.corpus_total);
+      return Number.isFinite(n) && Number.isFinite(total) && n < total;
+    }
     function _anRenderArtFacetChips() {
       const host = $("an-art-facets"); if (!host) return;
       // Row 361: the chips' labels follow a language switch (ooLiveHtml), drawn from the facets this list holds.
@@ -1786,6 +1798,10 @@
     }
     function _anArtFacetChipsHtml() {
       const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
+      const tf = (window.OOI18N && OOI18N.tf) ? OOI18N.tf : ((s2, v) => String(s2).replace(/\{(\w+)\}/g, (m, k) => (v && v[k] != null ? String(v[k]) : m)));
+      const partial = !!_anArtFacetData.partial;
+      // A lower bound is marked on the number itself (never only in a hover), the reason beside the chips.
+      const cnt = (n) => partial ? `≥${n}` : String(n);
       const srcChips = (_anArtFacetData.sources || []).slice(0, 20).map(s => {
         // Selection/drill key is source_id (never name) -- Source.name carries no
         // uniqueness constraint, so two chips can legitimately share a display name;
@@ -1793,18 +1809,19 @@
         const on = _anArtFacetSel.source === String(s.source_id);
         return `<button type="button" class="an-facet" aria-pressed="${on}" `
           + `data-on-click="_anToggleArtFacetChip('source', ${esc(JSON.stringify(String(s.source_id)))})">${esc(s.name)} `
-          + `<span class="muted">${s.n}</span></button>`;
+          + `<span class="muted">${esc(cnt(s.n))}</span></button>`;
       }).join(" ");
       const langChips = (_anArtFacetData.languages || []).slice(0, 20).map(l => {
         const on = _anArtFacetSel.language === l.language;
         return `<button type="button" class="an-facet" aria-pressed="${on}" `
           + `data-on-click="_anToggleArtFacetChip('language', ${esc(JSON.stringify(l.language))})">${ooLangCell(l.language)} `
-          + `<span class="muted">${l.n}</span></button>`;
+          + `<span class="muted">${esc(cnt(l.n))}</span></button>`;
       }).join(" ");
       if (!srcChips && !langChips) return "";
       return `<div style="margin:4px 0 8px">`
         + (srcChips ? `<div style="margin-bottom:4px">${_anCtlLabel(t("source"), ".85em")} ${srcChips}</div>` : "")
         + (langChips ? `<div>${_anCtlLabel(t("language"), ".85em")} ${langChips}</div>` : "")
+        + (partial ? `<div class="hint muted" id="an-art-facets-partial">${esc(tf("Counted among the {n} most relevant matched articles only, so each count is a lower bound.", {n: _anArtFacetData.corpusN}))}</div>` : "")
         + `<button class="tiny" style="margin-top:4px" data-on-click="anApplyArticlesFilter()">${esc(t("Apply filter"))}</button>`
         + `</div>`;
     }

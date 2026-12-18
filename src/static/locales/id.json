@@ -1573,6 +1573,7 @@
   "Count per region": "Hitung per wilayah",
   "Count this coordinated network as one voice (reversible, stays flagged)": "Hitung jaringan terkoordinasi ini sebagai satu suara (dapat dibatalkan, tetap ditandai)",
   "Count this site as different again in the next dry run.": "Hitung situs ini sebagai berbeda lagi pada uji coba berikutnya.",
+  "Counted among the {n} most relevant matched articles only, so each count is a lower bound.": "Dihitung hanya di antara {n} artikel cocok yang paling relevan, sehingga setiap angka adalah batas bawah.",
   "Counted at {time}.": "Dihitung pada {time}.",
   "Counted at {t}; counting every keyword mention is slow, so it is repeated no more often than every {m} min.": "Dihitung pada {t}; menghitung setiap sebutan kata kunci itu lambat, jadi diulang paling sering setiap {m} menit.",
   "Counted before this measure existed: count the regions again to add it.": "Dihitung sebelum ukuran ini ada: hitung ulang wilayah untuk menambahkannya.",

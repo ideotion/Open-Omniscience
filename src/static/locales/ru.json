@@ -1573,6 +1573,7 @@
   "Count per region": "Посчитать по регионам",
   "Count this coordinated network as one voice (reversible, stays flagged)": "Считать эту скоординированную сеть одним голосом (обратимо, пометка сохраняется)",
   "Count this site as different again in the next dry run.": "Снова считать этот сайт другим при следующем пробном прогоне.",
+  "Counted among the {n} most relevant matched articles only, so each count is a lower bound.": "Подсчитано только среди {n} наиболее релевантных найденных статей, поэтому каждое число — нижняя граница.",
   "Counted at {time}.": "Подсчёт: {time}.",
   "Counted at {t}; counting every keyword mention is slow, so it is repeated no more often than every {m} min.": "Подсчитано в {t}; подсчёт всех упоминаний ключевых слов медленный, поэтому он повторяется не чаще чем раз в {m} мин.",
   "Counted before this measure existed: count the regions again to add it.": "Подсчитано до появления этого показателя: пересчитайте регионы, чтобы добавить его.",
