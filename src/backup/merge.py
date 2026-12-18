@@ -2372,6 +2372,7 @@ _WINDOWED_STEPS: dict[str, str] = {
     "article_keyword_association": "constraint",  # PK (article_id, keyword_id) + OR IGNORE
     "article_keywords": "constraint",  # PK (article_id, keyword_id) + OR IGNORE
     "article_mentioned_dates": "constraint",  # uq_amd_article_date + OR IGNORE
+    "conflict_events": "constraint",  # uq_conflict_event (dataset, version, event_id) + OR IGNORE
 }
 
 #: Corpus-proportional steps left UNWINDOWED, and why. Each would need a
@@ -3796,6 +3797,8 @@ _MERGE_HANDLED = {
     "feed_proposals",
     # 2026-11-17, row 121 (G4): a person's keep / set-aside decision on a suggested IPCC prediction.
     "ipcc_predictions",
+    # 2026-12-18, row 1149 (0.8 row A): UCDP's conflict events and which release of each dataset is live.
+    "conflict_datasets", "conflict_events",
     # 2026-08-03, from the P0 validation on the operator's 16.5 GB corpus: these rode
     # inside every artifact and no handler copied them, so a FRESH-INSTALL restore
     # dropped them. Each has a unique constraint the schema itself defines, so its
@@ -4071,6 +4074,8 @@ def _merge_steps() -> tuple[tuple[str, Callable[..., None]], ...]:
         ("watches", _merge_watches),
         # Row 121: no FK, keyed by the SPM catalog key and the sentence hash, so it needs no id map.
         ("IPCC predictions", _merge_ipcc_predictions),
+        # Row 1149: no FK, keyed by (dataset, version, event_id), so it needs no id map.
+        ("conflict events", _merge_conflict_events),
         ("AI layer", _merge_ai_layer),
         # 2026-09-30, R71 (b). After `articles`, whose temp.map_articles a place's body joins.
         ("places", _merge_places),
@@ -8295,6 +8300,81 @@ def _merge_ipcc_predictions(con, batch_id, results) -> None:
         f" WHERE NOT EXISTS (SELECT 1 FROM ipcc_predictions m WHERE {key})",
     )
     results["ipcc_predictions"] = d
+
+
+#: Row 1149: the shape of a UCDP version string, checked on the incoming row before it is compared or carried.
+_UCDP_VERSION = re.compile(r"[0-9]{2}\.(1|0\.([1-9]|1[0-2]))")
+
+#: A literal (no interpolated name or column), so the merge column guard reads it: every column but the key is carried.
+_CONFLICT_EVENT_INSERT = (
+    "INSERT OR IGNORE INTO main.conflict_events ("
+    "dataset, version, event_id, violence_type, conflict_id, conflict_name, dyad_name, side_a, "
+    "side_b, country, country_gw, iso2, region, adm_1, adm_2, where_description, where_prec, "
+    "event_clarity, date_start, date_end, date_prec, latitude, longitude, deaths_low, deaths_best, "
+    "deaths_high, deaths_a, deaths_b, deaths_civilians, deaths_unknown, number_of_sources, "
+    "source_original"
+    ") SELECT "
+    "i.dataset, i.version, i.event_id, i.violence_type, i.conflict_id, i.conflict_name, i.dyad_name, "
+    "i.side_a, i.side_b, i.country, i.country_gw, i.iso2, i.region, i.adm_1, i.adm_2, "
+    "i.where_description, i.where_prec, i.event_clarity, i.date_start, i.date_end, i.date_prec, "
+    "i.latitude, i.longitude, i.deaths_low, i.deaths_best, i.deaths_high, i.deaths_a, i.deaths_b, "
+    "i.deaths_civilians, i.deaths_unknown, i.number_of_sources, i.source_original"
+    " FROM inc.conflict_events i"
+)
+
+
+def _merge_conflict_events(con, batch_id, results) -> None:
+    """UCDP's conflict events (row 1149, 0.8 row A): each dataset's LIVE release is carried when this library holds none.
+
+    One release per dataset is live here (``conflict_datasets``), so a restore never blends two: where this library holds no
+    release of a dataset, the incoming LIVE release is carried whole (its dataset row and its rows of that version; rows of any
+    other version are a load the other library never finished and are left behind). Where both hold the same release, its
+    rows are duplicates. Where they hold different releases, the local one stays, as everywhere else in the merge, and the
+    difference is COUNTED as a conflict and named, never applied: the newer release is one fetch or one file import away.
+    The licence line is written from the release itself, never copied from the incoming row.
+    """
+    from src.conflict.store import attribution
+
+    d = DomainResult()
+    if not (
+        _inc_has_table(con, "conflict_datasets") and _inc_has_table(con, "conflict_events")
+        and _local_has_table(con, "conflict_datasets") and _local_has_table(con, "conflict_events")
+    ):
+        results["conflict_events"] = d  # a backup written before the tables existed carries none
+        return
+    local = {r[0]: r[1] for r in _q(con, "SELECT dataset, version FROM main.conflict_datasets")}
+    for ds, version, origin, loaded_at, _events, tally in _q(
+        con,
+        "SELECT dataset, version, origin, loaded_at, events, tally_json FROM inc.conflict_datasets ORDER BY dataset",
+    ):
+        if ds not in ("ged", "candidate") or not isinstance(version, str) or not _UCDP_VERSION.fullmatch(version):
+            d.deferred += 1
+            d.note = "an incoming conflict release that is not a UCDP GED or Candidate version was not carried"
+            continue
+        n = _count(con, "SELECT COUNT(*) FROM inc.conflict_events WHERE dataset = ? AND version = ?", (ds, version))
+        if ds in local:
+            if local[ds] == version:
+                d.duplicate += n
+            else:
+                d.conflict += n
+                d.conflicts.append({"dataset": ds, "incoming_version": version, "local_version": local[ds]})
+            continue
+        _insert_tracked(
+            con, batch_id, "conflict_datasets",
+            "INSERT INTO main.conflict_datasets (dataset, version, origin, loaded_at, events, tally_json, replaced_version,"
+            " replaced_events, attribution) SELECT ?, ?, ?, ?, ?, ?, NULL, NULL, ?",
+            (ds, version, origin if origin in ("fetch", "file") else "file", loaded_at, n, tally, attribution(ds, version)),
+            key_column="dataset",
+        )
+        con.execute("DELETE FROM main.conflict_events WHERE dataset = ?", (ds,))  # leftovers of an unfinished local load
+        d.new += _insert_tracked(
+            con, batch_id, "conflict_events",
+            _CONFLICT_EVENT_INSERT  # noqa: S608  # nosec B608 # a literal; the WHERE values are checked against a fixed shape above
+            + f" WHERE i.dataset = '{ds}' AND i.version = '{version}'"
+            + _WINDOW_MARK,
+            src="conflict_events",
+        )
+    results["conflict_events"] = d
 
 
 def _merge_ai_layer(con, batch_id, results) -> None:

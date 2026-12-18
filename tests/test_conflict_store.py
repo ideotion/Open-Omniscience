@@ -1,0 +1,496 @@
+"""UCDP conflict events in the library (row 1149, 0.8 row A, S08-01 S1): the file checks, the atomic release swap, the fetch's
+refusals and the offline import. Fixtures only: the build sandbox cannot reach ucdp.uu.se (the coordinator's 2026-12-18 ruling).
+"""
+
+from __future__ import annotations
+
+import io
+import json
+import zipfile
+from pathlib import Path
+
+import pytest
+from sqlalchemy.orm import sessionmaker
+
+from src.conflict import fetch as F
+from src.conflict import files as R
+from src.conflict import store as S
+from src.conflict.gw import FORMER_STATES, GW_TO_ISO2, iso2_for
+from src.conflict.ucdp import ParseTally, parse_ged_csv
+from src.database.models import ConflictDataset, ConflictEvent
+from tests._app_engine import app_sqlite_engine
+
+FIXTURE = Path(__file__).parent / "fixtures" / "conflict" / "ucdp_ged_sample.csv"
+HEADER = FIXTURE.read_bytes().split(b"\n", 1)[0]
+
+
+def _csv(n: int, *, start: int = 1, gw: int = 625, best: int = 5) -> bytes:
+    """``n`` well-formed events in UCDP's column layout (the fixture's header), ids from ``start``."""
+    cols = HEADER.decode().split(",")
+    out = [HEADER.decode()]
+    for i in range(start, start + n):
+        row = dict.fromkeys(cols, "")
+        row.update({"id": str(i), "type_of_violence": "1", "conflict_new_id": "1", "conflict_name": "Sudan: Government",
+                    "dyad_name": "Government of Sudan - RSF", "side_a": "Government of Sudan", "side_b": "RSF",
+                    "country": "Sudan", "country_id": str(gw), "region": "Africa", "date_start": "2025-01-02",
+                    "date_end": "2025-01-02", "latitude": "15.5", "longitude": "32.5", "best": str(best),
+                    "low": str(best - 1), "high": str(best + 3), "where_description": "Khartoum"})
+        out.append(",".join(row[c] for c in cols))
+    return ("\n".join(out) + "\n").encode()
+
+
+def _zip(member: str, data: bytes, *extra: tuple[str, bytes]) -> bytes:
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr(member, data)
+        for name, body in extra:
+            z.writestr(name, body)
+    return buf.getvalue()
+
+
+@pytest.fixture()
+def factory(tmp_path):
+    engine = app_sqlite_engine(tmp_path / "lib.db")
+    ConflictDataset.__table__.create(engine)
+    ConflictEvent.__table__.create(engine)
+    yield sessionmaker(bind=engine)
+    engine.dispose()
+
+
+def _load(factory, data: bytes, name: str, **kw):
+    rel = R.check_release(data, name)
+    tally = ParseTally()
+    with rel.open() as stream:
+        events = parse_ged_csv(stream, dataset=rel.dataset, version=rel.version, tally=tally)
+        return S.load_release(factory, events, dataset=rel.dataset, version=rel.version, origin=kw.pop("origin", "file"),
+                              tally=tally, **kw)
+
+
+def _rows(factory, dataset=None):
+    with factory() as s:
+        q = s.query(ConflictEvent.dataset, ConflictEvent.version)
+        if dataset:
+            q = q.filter(ConflictEvent.dataset == dataset)
+        return sorted(set(q.all())), q.count()
+
+
+# --------------------------------------------------------------------------- #
+# The file checks (the same for a fetched and an imported file)
+# --------------------------------------------------------------------------- #
+
+
+@pytest.mark.parametrize("name,expected", [
+    ("GEDEvent_v26_1.csv", ("ged", "26.1")),
+    ("GEDEvent_v26_0_10.csv", ("candidate", "26.0.10")),
+    ("GEDEvent_v25_0_1.csv", ("candidate", "25.0.1")),
+    ("gedevent_v26_1.csv", ("ged", "26.1")),
+    ("GEDEvent_v26_2.csv", None), ("GEDEvent_v26_0_13.csv", None), ("GEDEvent_v26_0_0.csv", None),
+    ("ged261.csv", None), ("../GEDEvent_v26_1.csv", None), ("", None),
+])
+def test_the_version_comes_from_ucdps_own_file_name(name, expected):
+    assert R.release_of(name) == expected
+
+
+def test_a_zip_with_one_release_member_passes_and_names_its_version():
+    rel = R.check_release(_zip("GEDEvent_v26_1.csv", _csv(3)))
+    assert (rel.dataset, rel.version, rel.zipped) == ("ged", "26.1", True)
+
+
+def test_a_bare_candidate_csv_passes_with_its_name():
+    rel = R.check_release(_csv(2), "GEDEvent_v26_0_10.csv")
+    assert (rel.dataset, rel.version, rel.zipped) == ("candidate", "26.0.10", False)
+
+
+@pytest.mark.parametrize("data,name,says", [
+    (b"<!DOCTYPE html><html><body>Not found</body></html>", "GEDEvent_v26_1.csv", "HTML page"),
+    (b"", "GEDEvent_v26_1.csv", "empty file"),
+    (b'{"error": "token required"}', "GEDEvent_v26_1.csv", "not a UCDP release"),
+    (b"PK\x03\x04garbage", None, "cannot be read"),
+    (_csv(2), "events.csv", "not named like"),
+    (_csv(2), None, "not named like"),
+    (HEADER.replace(b",best,", b",bestish,") + b"\n1\n", "GEDEvent_v26_1.csv", "lacks the columns best"),
+    (b"a,b\n1,2\n", "GEDEvent_v26_1.csv", "lacks the columns id"),
+])
+def test_what_is_not_a_release_is_refused_saying_what_was_found(data, name, says):
+    with pytest.raises(R.ReleaseRefused, match=says):
+        R.check_release(data, name)
+
+
+def test_a_zip_of_several_files_or_a_misnamed_member_is_refused():
+    with pytest.raises(R.ReleaseRefused, match="holds 2 files"):
+        R.check_release(_zip("GEDEvent_v26_1.csv", _csv(1), ("readme.txt", b"x")))
+    with pytest.raises(R.ReleaseRefused, match="not named like"):
+        R.check_release(_zip("other.csv", _csv(1)))
+
+
+def test_a_decompression_bomb_is_refused_before_it_is_decompressed():
+    bomb = _zip("GEDEvent_v26_1.csv", HEADER + b"\n" + b"0" * 5_000_000)
+    with pytest.raises(R.ReleaseRefused, match="far more than its compressed size"):
+        R.check_release(bomb)
+
+
+def test_a_file_past_the_bound_is_refused_before_any_other_check(monkeypatch):
+    monkeypatch.setattr(R, "MAX_FILE_BYTES", 100)
+    with pytest.raises(R.ReleaseRefused, match="more than the 100"):
+        R.check_release(_csv(5), "GEDEvent_v26_1.csv")
+
+
+# --------------------------------------------------------------------------- #
+# The atomic swap
+# --------------------------------------------------------------------------- #
+
+
+def test_a_first_load_keeps_the_rows_the_licence_and_the_country(factory):
+    out = _load(factory, _zip("GEDEvent_v26_1.csv", _csv(5)), None, origin="fetch")
+    assert out["state"] == "loaded" and out["events"] == 5 and out["replaced_version"] is None
+    with factory() as s:
+        ds = s.get(ConflictDataset, "ged")
+        assert (ds.version, ds.origin, ds.events) == ("26.1", "fetch", 5)
+        assert "CC BY 4.0" in ds.attribution and "26.1" in ds.attribution and "Uppsala Conflict Data Program" in ds.attribution
+        ev = s.query(ConflictEvent).first()
+        assert (ev.iso2, ev.deaths_low, ev.deaths_best, ev.deaths_high) == ("SD", 4, 5, 8)
+
+
+def test_a_newer_release_replaces_the_older_and_says_so(factory):
+    _load(factory, _csv(5), "GEDEvent_v25_1.csv")
+    out = _load(factory, _csv(3, start=100), "GEDEvent_v26_1.csv")
+    assert (out["replaced_version"], out["replaced_events"], out["old_rows_removed"]) == ("25.1", 5, 5)
+    assert _rows(factory) == ([("ged", "26.1")], 3)
+
+
+def test_the_same_release_twice_is_not_loaded_again(factory):
+    _load(factory, _csv(5), "GEDEvent_v26_1.csv")
+    assert _load(factory, _csv(5), "GEDEvent_v26_1.csv")["state"] == "already_held"
+    assert _rows(factory) == ([("ged", "26.1")], 5)
+
+
+def test_ged_and_candidate_are_kept_apart(factory):
+    _load(factory, _csv(5), "GEDEvent_v26_1.csv")
+    _load(factory, _csv(2, start=900), "GEDEvent_v26_0_10.csv")
+    assert _rows(factory, "ged") == ([("ged", "26.1")], 5)
+    assert _rows(factory, "candidate") == ([("candidate", "26.0.10")], 2)
+    with factory() as st:
+        held = S.status(st)["datasets"]
+    assert held["candidate"]["status"] == "preliminary" and held["ged"]["status"] == "final"
+
+
+def test_a_stopped_load_leaves_the_older_release_live_and_whole(factory, monkeypatch):
+    monkeypatch.setattr(S, "BATCH", 2)
+    _load(factory, _csv(5), "GEDEvent_v25_1.csv")
+    calls = {"n": 0}
+
+    def stopping():
+        calls["n"] += 1
+        return calls["n"] >= 2
+
+    with pytest.raises(InterruptedError):
+        _load(factory, _csv(9, start=100), "GEDEvent_v26_1.csv", stopping=stopping)
+    assert _rows(factory) == ([("ged", "25.1")], 5)
+    with factory() as s:
+        assert s.get(ConflictDataset, "ged").version == "25.1"
+
+
+def test_a_file_that_breaks_halfway_leaves_the_older_release_live(factory, monkeypatch):
+    monkeypatch.setattr(S, "BATCH", 2)
+    _load(factory, _csv(5), "GEDEvent_v25_1.csv")
+    good = _csv(6, start=100)
+    broken = good + b"\xff\xfe not utf-8 \xff\n"
+    rel = R.check_release(broken, "GEDEvent_v26_1.csv")
+    with rel.open() as stream, pytest.raises(Exception):  # noqa: B017 - the parser's own format error, whatever its class
+        S.load_release(factory, parse_ged_csv(stream, dataset="ged", version="26.1", tally=ParseTally()),
+                       dataset="ged", version="26.1", origin="file", tally=ParseTally())
+    assert _rows(factory) == ([("ged", "25.1")], 5)
+
+
+def test_rows_a_crash_left_behind_are_removed_and_never_read(factory):
+    _load(factory, _csv(3), "GEDEvent_v25_1.csv")
+    with factory() as s:  # a crash mid-load: rows of a version no dataset row names
+        s.add(ConflictEvent(dataset="ged", version="26.1", event_id=77))
+        s.commit()
+        assert S.status(s)["datasets"]["ged"]["events"] == 3
+    out = _load(factory, _csv(3), "GEDEvent_v25_1.csv")
+    assert out["state"] == "already_held" and out["leftovers_removed"] == 1
+    assert _rows(factory) == ([("ged", "25.1")], 3)
+
+
+def test_a_file_with_no_readable_event_replaces_nothing(factory):
+    _load(factory, _csv(3), "GEDEvent_v25_1.csv")
+    with pytest.raises(S.EmptyRelease):
+        _load(factory, HEADER + b"\n", "GEDEvent_v26_1.csv")
+    assert _rows(factory) == ([("ged", "25.1")], 3)
+
+
+def test_the_status_counts_gaps_and_former_states_never_values(factory):
+    data = _csv(2) + _csv(1, start=50, gw=265).split(b"\n", 1)[1] + _csv(1, start=60, gw=4242).split(b"\n", 1)[1]
+    _load(factory, data, "GEDEvent_v26_1.csv")
+    with factory() as s:
+        g = S.status(s)["datasets"]["ged"]
+    assert (g["events"], g["no_country"], g["former_state"], g["countries"]) == (4, 2, 1, 1)
+
+
+# --------------------------------------------------------------------------- #
+# The country codes
+# --------------------------------------------------------------------------- #
+
+
+def test_every_mapped_code_is_a_known_iso_country_and_former_states_map_to_nothing():
+    from src.catalog.countries import to_iso2
+
+    assert all(to_iso2(c) == c.lower() for c in GW_TO_ISO2.values()), [c for c in GW_TO_ISO2.values() if to_iso2(c) != c.lower()]
+    assert len(set(GW_TO_ISO2.values())) == len(GW_TO_ISO2)
+    assert all(iso2_for(g) is None for g in FORMER_STATES) and iso2_for(None) is None and iso2_for(1) is None
+    assert {iso2_for(2), iso2_for(365), iso2_for(490), iso2_for(625), iso2_for(626), iso2_for(666), iso2_for(369)} == {
+        "US", "RU", "CD", "SD", "SS", "IL", "UA"}
+
+
+# --------------------------------------------------------------------------- #
+# The fetch: fixed URLs, one host, named refusals
+# --------------------------------------------------------------------------- #
+
+
+class _Resp:
+    def __init__(self, status=200, body=b"", ctype="application/zip"):
+        self.status_code, self.content, self.headers = status, body, {"Content-Type": ctype} if ctype else {}
+
+
+def _fake_get(monkeypatch, resp):
+    from src.stats import fetch as SF
+
+    seen = []
+    monkeypatch.setattr(SF, "_bounded_get", lambda session, url, max_chars: seen.append(url) or resp)
+    return seen
+
+
+def test_the_release_urls_are_fixed_https_on_the_one_host_and_its_two_directories():
+    from urllib.parse import urlparse
+
+    for rel in F.RELEASES.values():
+        u = urlparse(rel["url"])
+        assert u.scheme == "https" and u.hostname == F.UCDP_HOST and u.path.startswith(F.UCDP_PATHS)
+        assert R.release_of(u.path.rsplit("/", 1)[-1]) or u.path.endswith("-csv.zip")
+    assert F.UCDP_HOSTS == ("ucdp.uu.se",)
+    src = Path(F.__file__).read_text(encoding="utf-8")
+    assert "ucdpapi" not in src.split('"""', 2)[2], "the token-gated API host is never contacted"
+
+
+def test_a_fetch_reads_robots_first_and_asks_only_its_url(monkeypatch):
+    order = []
+    seen = _fake_get(monkeypatch, _Resp(body=b"PK\x03\x04", ctype="application/zip"))
+    data, name = F.download("ged", session=object(), robots=lambda u: order.append(("robots", u)))
+    assert order == [("robots", F.RELEASES["ged"]["url"])] and seen == [F.RELEASES["ged"]["url"]]
+    assert name == "ged261-csv.zip" and data == b"PK\x03\x04"
+
+
+@pytest.mark.parametrize("resp,reason", [
+    (_Resp(404), "not_found"), (_Resp(500), "http_error"), (_Resp(403), "http_error"),
+    (_Resp(body=b"<html>", ctype="text/html"), "wrong_content_type"),
+])
+def test_a_bad_answer_is_refused_by_name_and_nothing_else_is_tried(monkeypatch, resp, reason):
+    seen = _fake_get(monkeypatch, resp)
+    with pytest.raises(F.FetchRefused) as exc:
+        F.download("ged", session=object(), robots=lambda u: None)
+    assert exc.value.reason == reason and F.failure_reason(exc.value) == reason
+    assert len(seen) == 1
+
+
+def test_robots_refusals_fail_closed_before_the_file_is_asked_for(monkeypatch):
+    from src.ingest import RobotsDisallowed, RobotsUnavailable
+
+    seen = _fake_get(monkeypatch, _Resp())
+    for exc, reason in ((RobotsDisallowed("no"), "robots_disallowed"), (RobotsUnavailable("?"), "robots_unreadable")):
+        def robots(_u, exc=exc):
+            raise exc
+        with pytest.raises(F.FetchRefused) as got:
+            F.download("candidate", session=object(), robots=robots)
+        assert got.value.reason == reason
+    assert seen == []
+
+
+def test_airplane_mode_refuses_before_robots_or_the_file(monkeypatch):
+    from src.ingest.fetch_verdict import NETWORK_REFUSED
+
+    seen = _fake_get(monkeypatch, _Resp())
+    monkeypatch.setattr(F, "kill_switch_active", lambda: True)
+    with pytest.raises(RuntimeError, match=NETWORK_REFUSED):
+        F.download("ged", session=object(), robots=lambda u: seen.append("robots"))
+    assert seen == []
+
+
+# --------------------------------------------------------------------------- #
+# The API: consent, airplane mode, the offline import
+# --------------------------------------------------------------------------- #
+
+
+@pytest.fixture()
+def client(monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from src.api import conflict as api
+
+    started = []
+    monkeypatch.setattr(api._LOAD_JOB, "start", lambda **kw: started.append(kw) or {"state": "running"})
+    monkeypatch.setattr(api._LOAD_JOB, "status", lambda: {"state": "idle"})
+    app = FastAPI()
+    app.include_router(api.router)
+    c = TestClient(app)
+    c.started = started
+    return c
+
+
+def test_the_fetch_needs_consent_and_names_airplane_mode(client, monkeypatch):
+    import src.ingest as ingest
+
+    monkeypatch.setattr(ingest, "kill_switch_active", lambda: False)
+    assert client.post("/api/conflict/fetch", json={"dataset": "ged"}).status_code == 400
+    assert client.post("/api/conflict/fetch", json={"dataset": "acled", "consent": True}).status_code == 422
+    assert client.started == []
+    assert client.post("/api/conflict/fetch", json={"dataset": "ged", "consent": True}).json()["started"] is True
+    assert client.started == [{"origin": "fetch", "dataset": "ged"}]
+    monkeypatch.setattr(ingest, "kill_switch_active", lambda: True)
+    r = client.post("/api/conflict/fetch", json={"dataset": "ged", "consent": True})
+    assert r.status_code == 409 and "airplane" in r.text.lower()
+
+
+def test_the_offline_import_works_in_airplane_mode_and_checks_the_file(client, monkeypatch):
+    import src.ingest as ingest
+    from src.api import conflict as api
+
+    monkeypatch.setattr(ingest, "kill_switch_active", lambda: True)
+    r = client.post("/api/conflict/import?name=GEDEvent_v26_0_10.csv", content=_csv(2),
+                    headers={"Content-Type": "application/octet-stream"})
+    assert r.status_code == 200 and r.json()["dataset"] == "candidate" and r.json()["version"] == "26.0.10"
+    assert client.started[-1]["origin"] == "file" and api._PENDING
+    octet = {"Content-Type": "application/octet-stream"}
+    bad = client.post("/api/conflict/import?name=page.html", content=b"<html></html>", headers=octet)
+    assert bad.status_code == 422 and "HTML" in bad.json()["detail"]
+    # The cross-site types a browser sends without a preflight (and no type at all) are never read (R315).
+    for ctype in ("text/plain", "application/x-www-form-urlencoded", "multipart/form-data", None):
+        h = {"Content-Type": ctype} if ctype else {}
+        assert client.post("/api/conflict/import?name=GEDEvent_v26_1.csv", content=_csv(2), headers=h).status_code == 415
+    monkeypatch.setattr(R, "MAX_FILE_BYTES", 10)
+    assert client.post("/api/conflict/import?name=GEDEvent_v26_1.csv", content=_csv(2), headers=octet).status_code == 413
+
+
+def test_the_load_worker_imports_a_file_end_to_end(factory, monkeypatch):
+    import src.database.session as sess
+    from src.api import conflict as api
+
+    monkeypatch.setattr(sess, "SessionLocal", factory)
+    api._PENDING.clear()
+    api._PENDING["t"] = (_zip("GEDEvent_v26_1.csv", _csv(4)), "x.zip")
+
+    class Ctx:
+        stopping = False
+
+        def set_progress(self, **_kw):
+            pass
+
+    out = api._load_worker(Ctx(), origin="file", ticket="t")
+    assert out["state"] == "loaded" and out["events"] == 4 and api.last_outcome()["ok"] is True
+    assert not api._PENDING
+
+
+def test_a_fetch_of_another_version_than_asked_is_refused(factory, monkeypatch):
+    import src.database.session as sess
+    from src.api import conflict as api
+
+    monkeypatch.setattr(sess, "SessionLocal", factory)
+    monkeypatch.setattr(F, "download", lambda ds: (_zip("GEDEvent_v25_1.csv", _csv(2)), "ged261-csv.zip"))
+
+    class Ctx:
+        stopping = False
+
+        def set_progress(self, **_kw):
+            pass
+
+    with pytest.raises(F.FetchRefused, match="not ged 26.1"):
+        api._load_worker(Ctx(), origin="fetch", dataset="ged")
+    assert api.last_outcome()["reason"] == "wrong_version"
+    assert _rows(factory) == ([], 0)
+
+
+def test_no_composite_score_rides_in_the_status(factory):
+    _load(factory, _csv(2), "GEDEvent_v26_1.csv")
+    with factory() as s:
+        blob = json.dumps(S.status(s))
+    for word in ("score", "rating", "ranking", "intensity"):
+        assert f'"{word}' not in blob
+
+
+# --------------------------------------------------------------------------- #
+# Backup and restore: one live release per dataset, local wins, the licence written from the release
+# --------------------------------------------------------------------------- #
+
+_META = {"artifact_kind": "oo-backup-2", "origin_fingerprint": "test", "app_version": "0.8.0", "alembic_rev": "head", "manifest": None}
+
+
+def _corpus(path: Path):
+    from src.database.models import Base
+
+    engine = app_sqlite_engine(path, future=True)
+    Base.metadata.create_all(engine)
+    return sessionmaker(bind=engine, future=True)
+
+
+def test_a_restore_carries_a_release_this_library_lacks_and_keeps_its_own_otherwise(tmp_path):
+    from sqlalchemy import text
+
+    from src.backup.merge import merge_corpus
+
+    inc, live = tmp_path / "inc.db", tmp_path / "live.db"
+    _load(_corpus(inc), _csv(4), "GEDEvent_v26_1.csv")
+    _load(_corpus(inc), _csv(2, start=500), "GEDEvent_v26_0_10.csv")
+    with _corpus(inc)() as s:  # a load the other library never finished: never carried
+        s.add(ConflictEvent(dataset="ged", version="27.1", event_id=1))
+        s.execute(text("UPDATE conflict_datasets SET attribution = 'forged' WHERE dataset = 'ged'"))
+        s.commit()
+    _load(_corpus(live), _csv(3, start=900), "GEDEvent_v26_0_9.csv")  # this library's own Candidate release
+    results, batch = merge_corpus(inc, live, _META)
+    r = results["conflict_events"]
+    assert (r["new"], r["conflict"]) == (4, 2) and r["conflicts"] == [
+        {"dataset": "candidate", "incoming_version": "26.0.10", "local_version": "26.0.9"}]
+    f = _corpus(live)
+    assert _rows(f, "ged") == ([("ged", "26.1")], 4)
+    assert _rows(f, "candidate") == ([("candidate", "26.0.9")], 3), "the local release stays"
+    with f() as s:
+        ged = s.get(ConflictDataset, "ged")
+        assert ged.events == 4 and ged.attribution == S.attribution("ged", "26.1")
+        tracked = s.execute(text("SELECT COUNT(*) FROM merged_rows WHERE batch_id=:b AND table_name LIKE 'conflict_%'"),
+                            {"b": batch}).scalar()
+    assert tracked == 5
+    again, _ = merge_corpus(inc, live, _META)
+    assert (again["conflict_events"]["new"], again["conflict_events"]["duplicate"]) == (0, 4)
+
+
+def test_a_backup_from_before_the_tables_existed_merges_cleanly(tmp_path):
+    from sqlalchemy import text
+
+    from src.backup.merge import merge_corpus
+
+    inc, live = tmp_path / "inc.db", tmp_path / "live.db"
+    _load(_corpus(live), _csv(2), "GEDEvent_v26_1.csv")
+    with _corpus(inc)() as s:
+        s.execute(text("DROP TABLE conflict_events"))
+        s.execute(text("DROP TABLE conflict_datasets"))
+        s.commit()
+    results, _ = merge_corpus(inc, live, _META)
+    assert results["conflict_events"]["new"] == 0
+    assert _rows(_corpus(live)) == ([("ged", "26.1")], 2)
+
+
+def test_a_forged_incoming_release_name_is_not_carried(tmp_path):
+    from sqlalchemy import text
+
+    from src.backup.merge import merge_corpus
+
+    inc, live = tmp_path / "inc.db", tmp_path / "live.db"
+    _load(_corpus(inc), _csv(2), "GEDEvent_v26_1.csv")
+    with _corpus(inc)() as s:
+        s.execute(text("UPDATE conflict_datasets SET version = '26.1'' OR 1=1 --'"))
+        s.execute(text("UPDATE conflict_events SET version = '26.1'' OR 1=1 --'"))
+        s.commit()
+    _corpus(live)
+    results, _ = merge_corpus(inc, live, _META)
+    assert results["conflict_events"]["new"] == 0 and results["conflict_events"]["deferred"] == 1
+    assert _rows(_corpus(live)) == ([], 0)

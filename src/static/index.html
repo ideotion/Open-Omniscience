@@ -3268,6 +3268,33 @@
     </section>
     </details>
 
+    <details class="adv-sec" data-adv="conflict">
+      <summary><span class="adv-sec-t">Conflict events</span> <span class="muted">— UCDP's coded events of organised violence</span></summary>
+    <!-- Row 1149 (0.8 row A, S08-01 S1): the conflict lane. The fetch egresses to ucdp.uu.se, so each button passes the ONE
+         network consent (invariant #14) in app-conflict.js and the endpoint refuses on its own as well (#14f). The import reads a
+         file the person downloaded and sends nothing, so it works in airplane mode. The caveat (reports coded by one project;
+         deaths are a range; Candidate is preliminary) is VISIBLE by default, never behind a toggle. No inline handlers. -->
+    <section class="panel" id="conflict-lane">
+      <h2 style="margin-top:0;font-size:13px">Conflict events <span class="muted">&mdash; Uppsala Conflict Data Program (UCDP)</span></h2>
+      <p class="hint" style="margin-top:0">Events of organised violence that UCDP coded from news and other reports under its published rules, each with a low, best and high estimate of deaths. GED is UCDP's final yearly coding; Candidate is its monthly preliminary release. Kept in your library beside your articles, never mixed into them; a backup carries them.</p>
+      <p class="card-caveat" style="margin-top:6px">These are reports coded by one project, not a full count: a conflict that is little reported has fewer events here. Deaths are a range, low to high, never one number. Candidate events are preliminary and may change or be removed.</p>
+      <p class="hint" style="margin-top:6px">Licence: CC BY 4.0, Uppsala Conflict Data Program. The licence line stays with the events in every export that carries them.</p>
+      <div id="conflict-counts" class="hint" style="margin-top:10px"><div class="muted">Loading…</div></div>
+      <p class="hint" style="margin-top:10px">Fetching downloads one public file from ucdp.uu.se: about 39 MB for GED, about 2 MB for Candidate. Nothing from your library is sent: no key, no name and no contact detail. UCDP sees this computer's internet address and the time of the request.</p>
+      <div class="row" style="align-items:center;gap:8px;margin-top:6px">
+        <button type="button" id="conflict-fetch-ged" title="Downloads one file from ucdp.uu.se. Refused while airplane mode is on.">Fetch GED</button>
+        <button type="button" id="conflict-fetch-candidate" title="Downloads one file from ucdp.uu.se. Refused while airplane mode is on.">Fetch Candidate</button>
+      </div>
+      <p class="hint" style="margin-top:10px">Or import a file you downloaded yourself from UCDP's download center: the GED ZIP or a Candidate CSV, exactly as UCDP publishes it (named GEDEvent_v…). Nothing is sent, so this works in airplane mode.</p>
+      <div class="row" style="align-items:center;gap:8px;margin-top:6px">
+        <label for="conflict-file">UCDP file</label>
+        <input id="conflict-file" type="file" accept=".zip,.csv">
+        <button type="button" id="conflict-import-btn">Import file</button>
+      </div>
+      <div id="conflict-status" class="hint" role="status" aria-live="polite" style="margin-top:8px"></div>
+    </section>
+    </details>
+
     <details class="adv-sec" data-adv="keywords">
       <summary><span class="adv-sec-t">Keywords</span> <span class="muted">— explore, curate, filter</span></summary>
     <section class="panel">
@@ -4598,6 +4625,7 @@
   <script src="/static/app-patterns.js"></script>
   <script src="/static/app-ipcc.js"></script>
   <script src="/static/app-medical.js"></script>
+  <script src="/static/app-conflict.js"></script>
   <script src="/static/app-observatory.js"></script>
   <script src="/static/app-living.js"></script>
   <script src="/static/app-climate.js"></script>

@@ -914,6 +914,25 @@ artifacts:
     freshness: {max_age_months: 18}
     last_verified: "2026-11-07"
 
+  - id: ucdp-ged-release-files
+    title: UCDP GED (yearly) and Candidate (monthly) release files on ucdp.uu.se
+    kind: dated-data
+    description: >-
+      The two fixed release URLs src/conflict/fetch.py downloads on a consented click (row 1149, 0.8 row A):
+      GED 26.1 (ged261-csv.zip, one CSV, GEDEvent_v26_1.csv) and Candidate 26.0.10 (GEDEvent_v26_0_10.csv),
+      and the column names src/conflict/files.py requires. Taken from UCDP's download center as recorded by
+      search results and a third-party record of the files, NOT verified against a live download -- the build
+      sandbox has no route to ucdp.uu.se; the first real fetch is an operator step. No directory listing is read
+      and no file name is guessed: a newer release comes with an app update or as a file the person imports.
+      UCDP's API host (ucdpapi.pcr.uu.se) now needs an access token and is never contacted (V1-2).
+    upstream: "https://ucdp.uu.se/downloads/"
+    check_upstream: "on a networked machine read ucdp.uu.se/robots.txt and the download center; confirm both URLs answer 200 with a ZIP and a CSV, the member name, the header columns, and the CC BY 4.0 line"
+    license: "CC BY 4.0 (UCDP download center: all datasets free of charge and licensed under CC BY 4.0); cite the dataset and codebook"
+    pin: {file: src/conflict/fetch.py, const: UCDP_FILES_AS_OF}
+    refresh: "point RELEASES at the newest GED and Candidate files after the networked check, update the tests, bump UCDP_FILES_AS_OF"
+    freshness: {max_age_months: 12}
+    last_verified: "2026-12-18"
+
   - id: open-meteo-archive-shape
     title: Open-Meteo historical weather (archive) API request and answer shape
     kind: dated-data
