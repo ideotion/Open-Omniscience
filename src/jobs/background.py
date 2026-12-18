@@ -980,11 +980,9 @@ def _resume_one(kind: str, mark: tuple[int, bool]) -> bool:
         if job._stop.is_set() and not cancelled_then:  # the operator's Cancel while the import ran: their decision stands
             return False
         if job._alive() and job._by_operator:
-            # The operator started it during the import (never paused): let it end briefly, never clear an ask it was never given;
-            # still running, it carries on and there is nothing to start; ended, the start-if-needed below runs as for any other.
-            job.join(_RESTART_JOIN_S)
-            if job._alive():
-                return True
+            # The operator started it during the import (never paused, never asked): it runs on, nothing to start; never joined (it
+            # is not about to end) and never restarted after (their Cancel, if any, stands).
+            return False
         if job._alive():
             # Still running: its ask is withdrawn, so a job that had not reached its safe point goes on; one that met the ask late and
             # is in its own ``finally`` is let end first, or the start below would find it running.

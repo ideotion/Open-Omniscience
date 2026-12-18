@@ -173,7 +173,7 @@ def test_the_restores_start_the_stopped_jobs_again_in_their_finally():
     assert "start_jobs_stopped_for_restore(resume_paused=False)" in fin[: fin.index("resume_after_exclusive_operation(was_paused")], "volume restore's finally"
     legacy = (ROOT / "src/api/backup_v2.py").read_text("utf-8")
     body = python_function_source(legacy, "restore_legacy_path")
-    assert body.count("start_jobs_stopped_for_restore()") == 2, "the staging failure and the finally"
+    assert body.count("start_jobs_stopped_for_restore()") == 3, "the writer refusal, the staging failure and the finally"
 
 
 def test_a_stoppable_job_that_does_not_stop_in_time_is_named(registry, monkeypatch):

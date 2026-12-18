@@ -12521,7 +12521,9 @@ def _writer_check_once(should_stop: Callable[[], bool] | None, run_stop: Callabl
         return None
     if waiting:
         return [label for _kind, label in running]
-    start_jobs_stopped_for_restore()  # nothing is imported, so nothing else would start them again
+    # Nothing is imported, so nothing else would start the stopped drain again. The jobs paused for the import are left to the caller,
+    # whose end resumes them in every case (the volume restore once its own hold is released, the single-file restore in its finally).
+    start_jobs_stopped_for_restore(resume_paused=False)
     _raise_writer_jobs_refused([label for _kind, label in running])
 
 

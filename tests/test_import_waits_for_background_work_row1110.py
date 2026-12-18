@@ -872,7 +872,9 @@ def test_a_job_the_operator_started_during_the_import_is_not_started_again(regis
     )
     try:
         job.start_for_operator()
-        assert bg._resume_one("op", bg._pause_mark(job)) is True
+        t0 = time.monotonic()
+        assert bg._resume_one("op", bg._pause_mark(job)) is False
+        assert time.monotonic() - t0 < 1.0, "never joined: it is not about to end"
         assert starts == [], "nothing to start: the operator's run goes on"
     finally:
         gate.set()
@@ -928,12 +930,25 @@ def test_a_direct_restore_still_holding_the_machine_leaves_the_resume_to_its_cal
     monkeypatch.setattr(runner, "exclusive_window_open", lambda: True)  # inside another holder's window too
     merge.start_jobs_stopped_for_restore(resume_paused=False)
     assert calls == ["drain"]
-    src = inspect.getsource(volume_job)
-    final = src.index("start_jobs_stopped_for_restore(resume_paused=False)")
-    released = src.index("resume_after_exclusive_operation(was_paused, claim=hold_claim)", final)
-    resumed = src.index("resume_jobs_after_import()", released)
-    block = src[final:resumed]
-    assert "finally:" not in block and "\n            except" not in block, "the resume sits in the same finally as the release"
+    import ast
+    import textwrap
+
+    tree = ast.parse(textwrap.dedent(inspect.getsource(volume_job)))
+
+    def _calls(node, name):
+        return [n for n in ast.walk(node) if isinstance(n, ast.Call) and getattr(n.func, "id", getattr(n.func, "attr", None)) == name]
+
+    holders = [t for t in ast.walk(tree) if isinstance(t, ast.Try) and any(_calls(st, "start_jobs_stopped_for_restore") for st in t.finalbody)]
+    assert len(holders) == 1
+    fin = holders[0].finalbody
+    release = [st for st in fin if isinstance(st, ast.Try) and _calls(st, "resume_after_exclusive_operation")]
+    assert len(release) == 1, "the hold's release is a statement of the restore's finally"
+    resumed = [st for st in release[0].finalbody if isinstance(st, ast.Expr) and _calls(st, "resume_jobs_after_import")]
+    assert resumed, "the paused jobs start in the release's own finally: after it, whatever it did"
+    from src.backup import merge as _merge
+
+    refusal = inspect.getsource(_merge._writer_check_once)
+    assert "start_jobs_stopped_for_restore(resume_paused=False)" in refusal, "a refusal under the hold leaves the resume to the caller"
 
 
 def test_a_run_ended_by_a_parked_refusal_reads_as_an_error_not_a_stop():

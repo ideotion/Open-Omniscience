@@ -354,6 +354,7 @@ def restore_legacy_path(
         try:
             refuse_while_writer_jobs_run(may_wait=False)
         except RestoreRefused as exc:
+            start_jobs_stopped_for_restore()  # row 1110: the jobs the check paused start again (it leaves them to its caller)
             storage_events.run_ended(note, "refused", failure=type(exc).__name__, reason="writer-jobs")
             raise HTTPException(status_code=400, detail=http_detail(exc, "", passphrase)) from None
         try:
