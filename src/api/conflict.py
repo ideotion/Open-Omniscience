@@ -8,7 +8,8 @@ ONE route egresses, and it is gated: ``POST /fetch`` downloads this app's fixed 
 with a 400 unless the caller says ``consent: true`` (invariant #14f): the UI passes the ONE network consent first. ``POST
 /import`` reads a release file the person downloaded themselves through the same checks, and sends nothing, so it works in
 airplane mode. Both run as the one background job, so the task manager shows the load and one load at a time is a fact of the
-job kind; Stop on the job ends it at the next batch and the release held before stays live (``src/conflict/store.py``).
+job kind; Stop on the job ends it once a download has arrived (airplane mode ends the download itself) or at the next
+batch while reading, and the release held before stays live (``src/conflict/store.py``).
 """
 
 from __future__ import annotations
@@ -77,7 +78,7 @@ def _load_worker(ctx, *, origin: str, dataset: str | None = None, ticket: str | 
     except BaseException as exc:
         from src.conflict.fetch import failure_reason
 
-        _note(dataset, origin, False, failure_reason(exc))
+        _note(dataset, origin, False, failure_reason(exc, origin))
         raise
     ctx.set_progress(done=3, total=3, detail="done")
     _note(release.dataset, origin, True, None, result)

@@ -631,7 +631,7 @@ def test_a_restore_checks_what_it_carries(tmp_path):
     _corpus(live)
     results, _ = merge_corpus(inc, live, _META)
     r = results["conflict_events"]
-    assert r["new"] == 2 and r["deferred"] == 1
+    assert r["new"] == 2 and r["deferred"] == 3, "two events out of bounds (counted, named) and the empty pointer"
     f = _corpus(live)
     with f() as s:
         ged = s.get(ConflictDataset, "ged")
@@ -648,18 +648,27 @@ def test_a_zip_whose_directory_is_larger_than_its_declared_count_says_is_refused
         R.check_release(bytes(good))
 
 
-def test_a_record_kept_short_per_line_by_quoted_line_breaks_is_still_bounded(monkeypatch):
-    monkeypatch.setattr(R, "MAX_LINE_BYTES", 4096)
-    data = HEADER + b"\n" + _csv(2).split(b"\n", 1)[1] + b"1," + b'"\n",' * 5000 + b"\n"
-    with pytest.raises(R.ReleaseRefused, match="record"):
-        rel = R.check_release(data, "GEDEvent_v26_1.csv")
-        with rel.open() as s:
-            list(parse_ged_csv(s, dataset=rel.dataset, version=rel.version))
+@pytest.mark.parametrize("body", [
+    b"1," + b'"\n",' * 5000 + b"\n",  # every physical line short, one record of thousands of cells
+    b'1,a"b,' + b'"\nx",' * 5000 + b"z\n",  # a literal quote mid-cell first: csv's own quoting rules, not a count of quotes
+])
+def test_a_record_kept_short_per_line_by_quoted_line_breaks_is_still_bounded(monkeypatch, body):
+    from src.conflict import ucdp as U
+
+    monkeypatch.setattr(U, "MAX_RECORD_CHARS", 4096)
+    data = HEADER + b"\n" + _csv(2).split(b"\n", 1)[1] + body
+    rel = R.check_release(data, "GEDEvent_v26_1.csv")
+    with pytest.raises(U.UcdpFormatError, match="record is longer"), rel.open() as s:
+        list(parse_ged_csv(s, dataset=rel.dataset, version=rel.version))
     # Quoted cells with line breaks and doubled quotes inside a normal release are read as before.
     ok = R.check_release(_csv(3).replace(b"Khartoum", b'"Khar\ntoum ""old"""', 1), "GEDEvent_v26_1.csv")
     with ok.open() as s:
         got = list(parse_ged_csv(s, dataset=ok.dataset, version=ok.version))
     assert len(got) == 3 and got[0].where_description == 'Khar\ntoum "old"'
+
+
+def test_a_release_named_for_years_ahead_is_not_a_release():
+    assert R.release_of("GEDEvent_v99_1.csv") is None and R.release_of(f"GEDEvent_v{R._latest_year():02d}_1.csv")
 
 
 def test_the_session_follows_no_redirect_at_all():
@@ -719,3 +728,52 @@ def test_reloading_the_version_an_empty_pointer_named_replaces_nothing(factory):
         s.commit()
     got = _load(factory, _csv(2), "GEDEvent_v26_1.csv")
     assert (got["replaced_version"], got["replaced_events"]) == (None, None)
+
+
+def test_a_restore_derives_the_country_code_again_and_refuses_what_a_load_never_writes(tmp_path):
+    from sqlalchemy import text
+
+    from src.backup.merge import merge_corpus
+
+    inc, live = tmp_path / "inc.db", tmp_path / "live.db"
+    _load(_corpus(inc), _csv(6), "GEDEvent_v26_1.csv")
+    with _corpus(inc)() as s:
+        s.execute(text("UPDATE conflict_events SET iso2 = 'ZZ' WHERE event_id = 1"))  # a forged code: derived again
+        s.execute(text("UPDATE conflict_events SET conflict_name = 'a' || char(0) || 'b' WHERE event_id = 2"))
+        s.execute(text("UPDATE conflict_events SET violence_type = 99 WHERE event_id = 3"))
+        s.execute(text("UPDATE conflict_events SET date_start = '2026-99-99' WHERE event_id = 4"))
+        s.execute(text("UPDATE conflict_events SET number_of_sources = -1 WHERE event_id = 5"))
+        s.commit()
+    _corpus(live)
+    results, _ = merge_corpus(inc, live, _META)
+    r = results["conflict_events"]
+    assert (r["new"], r["deferred"]) == (2, 4) and "not carried" in r["note"]
+    with _corpus(live)() as s:
+        codes = dict(s.execute(text("SELECT event_id, iso2 FROM conflict_events")).all())
+    assert codes == {1: "SD", 6: "SD"}
+
+
+def test_a_restored_release_from_years_ahead_is_not_carried(tmp_path):
+    from sqlalchemy import text
+
+    from src.backup.merge import merge_corpus
+
+    inc, live = tmp_path / "inc.db", tmp_path / "live.db"
+    _load(_corpus(inc), _csv(2), "GEDEvent_v26_1.csv")
+    with _corpus(inc)() as s:
+        s.execute(text("UPDATE conflict_datasets SET version = '99.1'"))
+        s.execute(text("UPDATE conflict_events SET version = '99.1'"))
+        s.commit()
+    _corpus(live)
+    results, _ = merge_corpus(inc, live, _META)
+    assert results["conflict_events"]["deferred"] == 1 and _rows(_corpus(live)) == ([], 0)
+
+
+def test_an_ssrf_refusal_is_a_network_failure_and_an_import_never_the_switchs(monkeypatch):
+    import src.conflict.fetch as fetch_mod
+    from src.safety.fetcher import ConnectTargetRefused
+
+    monkeypatch.setattr(fetch_mod, "kill_switch_active", lambda: False)
+    assert F.failure_reason(ConnectTargetRefused("private address")) == "network"
+    monkeypatch.setattr(fetch_mod, "kill_switch_active", lambda: True)
+    assert F.failure_reason(OSError("disk"), "file") == "other"

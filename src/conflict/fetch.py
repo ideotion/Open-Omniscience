@@ -130,7 +130,7 @@ def _chain(exc: BaseException):
         cur = cur.__cause__ or cur.__context__
 
 
-def failure_reason(exc: BaseException) -> str:
+def failure_reason(exc: BaseException, origin: str = "fetch") -> str:
     """The fixed token for why a load stored nothing (never the exception's own words).
 
     Only a refusal BY the kill switch is named as one (invariant #14e's corollary, both ways): our own refusal sentences are
@@ -138,9 +138,8 @@ def failure_reason(exc: BaseException) -> str:
     only while the switch is on. An import, or a file that fails its checks, is never blamed on the setting."""
     from src.conflict.files import ReleaseRefused
     from src.conflict.store import EmptyRelease
-    from src.ingest import BlockedTarget
     from src.ingest.fetch_verdict import is_kill_switch_refusal
-    from src.safety.fetcher import ConnectTargetRefused, RedirectRefused
+    from src.safety.fetcher import RedirectRefused
 
     if isinstance(exc, FetchRefused):
         return exc.reason
@@ -157,11 +156,13 @@ def failure_reason(exc: BaseException) -> str:
         if "AirplaneModeError" in names or text.startswith(NETWORK_REFUSED) or is_kill_switch_refusal(text):
             return "kill_switch"
     for e in chain:
-        if isinstance(e, (RedirectRefused, BlockedTarget, ConnectTargetRefused)):
+        if isinstance(e, RedirectRefused):
             return "redirected"
     names = set().union(*({c.__name__ for c in type(e).__mro__} for e in chain))
     if names & {"TransportStopped", "TransportUnavailable"}:
         return "protected_mode"
     if names & {"ConnectionError", "Timeout", "RequestException", "OSError"}:
-        return "kill_switch" if kill_switch_active() else "network"
+        # The SSRF guard's refusals (a name answering with a private address) land here too: a network problem, never a
+        # redirect UCDP sent. An import makes no request, so its own errors are never the switch's.
+        return "kill_switch" if origin == "fetch" and kill_switch_active() else ("network" if origin == "fetch" else "other")
     return "other"

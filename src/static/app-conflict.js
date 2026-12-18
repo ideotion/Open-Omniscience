@@ -126,10 +126,11 @@
       return;
     }
     if (r.state === "already_held") {
-      ooLive(followEl, () => _tf("Version {version} is already the one held. Nothing changed.", {version: r.version}));
+      ooLive(followEl, () => _tf("{name} version {version} is already the one held. Nothing changed.",
+        {name: _name(r.dataset), version: r.version}));
     } else if (r.state === "older_than_held") {
-      ooLive(followEl, () => _tf("Version {version} is older than version {held}, which is held. Nothing changed.",
-        {version: r.version, held: r.held_version}));
+      ooLive(followEl, () => _tf("{name} version {version} is older than version {held}, which is held. Nothing changed.",
+        {name: _name(r.dataset), version: r.version, held: r.held_version}));
     } else {
       ooLive(followEl, () => _tf("Loaded {name} version {version}: {n} events.", {name: _name(r.dataset), version: r.version, n: r.events || 0}));
     }
@@ -152,6 +153,8 @@
       }
       await _follow(cfStatus);
     } catch (e) {
+      // A 409 is the server's own airplane-mode refusal (switched on between the consent and the request): named as such.
+      if (e.status === 409) { ooLive(cfStatus, () => _why("kill_switch")); return; }
       const err = e.message;
       ooLive(cfStatus, () => _t("Conflict fetch failed:") + " " + ooSaidText({reason: err}, "reason"));
     }
@@ -162,6 +165,9 @@
     const cfInput = document.getElementById("conflict-file");
     const f = cfInput && cfInput.files && cfInput.files[0];
     if (!f) { ooLive(cfImpStatus, () => _t("Choose a UCDP file first.")); return; }
+    // Larger than any release can be here: refused before sending, so the browser never reports a cut connection instead.
+    const most = (_lastStatus || {}).max_file_bytes;
+    if (most && f.size > most) { ooLive(cfImpStatus, () => _why("too_large")); return; }
     ooLive(cfImpStatus, () => _t("Reading the file…"));
     try {
       const res = await fetch("/api/conflict/import?name=" + encodeURIComponent(f.name),

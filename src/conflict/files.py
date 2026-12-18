@@ -33,9 +33,8 @@ from typing import IO
 MAX_FILE_BYTES = 128 * 1024 * 1024
 #: The largest CSV read out of a ZIP. GED 26.1 holds 417,968 events at roughly 700 bytes each (about 300 MB).
 MAX_CSV_BYTES = 768 * 1024 * 1024
-#: The longest CSV record read (a line, or several when quoted cells hold line breaks). A UCDP row is about 700 bytes; a
-#: record past this is not a release, and the bound keeps a hostile file from making the reader hold one enormous record (or
-#: one row of millions of empty cells) in memory.
+#: The longest physical line read. A UCDP row is about 700 bytes; a line past this is not a release, and the bound keeps a
+#: hostile file from making the text layer hold one enormous line. A record over several lines is bounded in ucdp.py.
 MAX_LINE_BYTES = 1024 * 1024
 #: The most entries a ZIP may list (folders included) before anything is built from its directory.
 MAX_ZIP_ENTRIES = 4
@@ -71,18 +70,15 @@ _ZIP_READ_ERRORS = (zipfile.BadZipFile, zipfile.LargeZipFile, RuntimeError, NotI
 
 
 class _LineBounded(io.RawIOBase):
-    """A stream that refuses a CSV record longer than ``MAX_LINE_BYTES`` (and a malformed ZIP member) by name.
+    """A stream that refuses a physical line longer than ``MAX_LINE_BYTES`` (and a malformed ZIP member) by name.
 
-    A record ends at a line break outside quotes, so the bound holds for a record whose quoted cells hold line breaks too:
-    a hostile ``1,"\\n","\\n",…`` cannot keep every physical line short while one record grows to millions of cells. The
-    quote count is kept across chunks (a doubled quote inside a cell flips it twice, so it leaves the parity unchanged)."""
-
-    _MARKS = re.compile(rb'["\n]')
+    A line ends at ``\\n`` or ``\\r``, as the text layer reading it splits lines. A record spanning several lines (line
+    breaks inside quoted cells) is bounded where ``csv`` reads it: :class:`src.conflict.ucdp._RecordBound` counts what
+    ``csv`` itself was fed for one record, so the bound never depends on a second reading of the quoting rules."""
 
     def __init__(self, raw: IO[bytes]) -> None:
         self._raw = raw
         self._run = 0
-        self._quoted = False
 
     def readable(self) -> bool:
         return True
@@ -94,18 +90,10 @@ class _LineBounded(io.RawIOBase):
             raise ReleaseRefused("the CSV in the ZIP cannot be read (damaged, encrypted or compressed in a way UCDP does not use)") from None
         n = len(chunk)
         b[:n] = chunk
-        end = -1  # the last record end in this chunk
-        if b'"' in chunk or self._quoted:
-            for m in self._MARKS.finditer(chunk):
-                if m.group() == b'"':
-                    self._quoted = not self._quoted
-                elif not self._quoted:
-                    end = m.start()
-        else:
-            end = chunk.rfind(b"\n")
+        end = max(chunk.rfind(b"\n"), chunk.rfind(b"\r"))
         self._run = (n - end - 1) if end >= 0 else self._run + n
         if self._run > MAX_LINE_BYTES:
-            raise ReleaseRefused(f"a record of the file is longer than {MAX_LINE_BYTES} bytes; a UCDP release's records are far shorter")
+            raise ReleaseRefused(f"a line of the file is longer than {MAX_LINE_BYTES} bytes; a UCDP release's lines are far shorter")
         return n
 
     def close(self) -> None:
@@ -127,8 +115,9 @@ def _zip_entry_count(data: bytes) -> int | None:
     at = tail.rfind(b"PK\x05\x06")
     if at < 0 or len(tail) - at < 22:
         return None
-    if at >= 20 and tail[at - 20:at - 16] == b"PK\x06\x07":
-        return None  # a ZIP64 locator: its own record declares the directory, and no UCDP release needs one
+    pos = len(data) - len(tail) + at  # where the end record sits in the whole file, which is where Python's reader looks
+    if b"PK\x06\x07" in data[max(0, pos - 20 - 56):pos] or b"PK\x06\x06" in data[max(0, pos - 20 - 56):pos]:
+        return None  # a ZIP64 record or locator: it declares its own directory, and no UCDP release needs one
     size_cd = int.from_bytes(tail[at + 12:at + 16], "little")
     if size_cd > MAX_ZIP_DIRECTORY_BYTES:
         return None
@@ -156,12 +145,21 @@ class Release:
         return io.BufferedReader(_LineBounded(raw))
 
 
+def _latest_year() -> int:
+    """The last two digits of the latest release year accepted: next year's (UCDP names a release by its year)."""
+    from datetime import UTC, datetime
+
+    return (datetime.now(UTC).year + 1) % 100
+
+
 def release_of(name: str) -> tuple[str, str] | None:
     """``(dataset, version)`` from UCDP's release file name, or ``None`` when the name is not one."""
     m = _NAME.fullmatch((name or "").strip())
     if not m:
         return None
     year, month = m.group(1), m.group(3)
+    if int(year) > _latest_year():
+        return None  # a release from years ahead would lock every real one out as "older than held"
     if month is None:
         return "ged", f"{year}.1"
     return "candidate", f"{year}.0.{int(month)}"

@@ -8327,40 +8327,62 @@ _CONFLICT_EVENT_INSERT = (
 #: not carried, so a forged backup cannot plant what a load would never write. A literal; appended after the WHERE.
 _CONFLICT_EVENT_VALID = (
     # SQLite is dynamically typed and sorts any text or blob above every number, so each value's TYPE is checked first; a
-    # comparison alone would let 'abc' or x'ff' pass ">= 0" (the forged-backup reads of PR #2724).
-    " AND typeof(i.event_id) = 'integer'"
-    " AND typeof(i.violence_type) IN ('integer', 'null') AND typeof(i.conflict_id) IN ('integer', 'null')"
-    " AND typeof(i.country_gw) IN ('integer', 'null') AND typeof(i.where_prec) IN ('integer', 'null')"
-    " AND typeof(i.event_clarity) IN ('integer', 'null') AND typeof(i.date_prec) IN ('integer', 'null')"
-    " AND typeof(i.number_of_sources) IN ('integer', 'null')"
-    " AND typeof(i.deaths_low) IN ('integer', 'null') AND typeof(i.deaths_best) IN ('integer', 'null')"
-    " AND typeof(i.deaths_high) IN ('integer', 'null') AND typeof(i.deaths_a) IN ('integer', 'null')"
-    " AND typeof(i.deaths_b) IN ('integer', 'null') AND typeof(i.deaths_civilians) IN ('integer', 'null')"
-    " AND typeof(i.deaths_unknown) IN ('integer', 'null')"
-    " AND typeof(i.latitude) IN ('real', 'integer', 'null') AND typeof(i.longitude) IN ('real', 'integer', 'null')"
-    " AND typeof(i.conflict_name) IN ('text', 'null') AND typeof(i.dyad_name) IN ('text', 'null')"
-    " AND typeof(i.side_a) IN ('text', 'null') AND typeof(i.side_b) IN ('text', 'null')"
-    " AND typeof(i.country) IN ('text', 'null') AND typeof(i.region) IN ('text', 'null')"
-    " AND typeof(i.adm_1) IN ('text', 'null') AND typeof(i.adm_2) IN ('text', 'null')"
-    " AND typeof(i.where_description) IN ('text', 'null') AND typeof(i.source_original) IN ('text', 'null')"
-    " AND (i.date_start IS NULL OR (typeof(i.date_start) = 'text'"
-    " AND i.date_start GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'))"
-    " AND (i.date_end IS NULL OR (typeof(i.date_end) = 'text' AND i.date_end GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'))"
-    " AND (i.iso2 IS NULL OR (typeof(i.iso2) = 'text' AND length(i.iso2) = 2 AND i.iso2 GLOB '[A-Z][A-Z]'))"
-    " AND (i.latitude IS NULL OR i.latitude BETWEEN -90 AND 90) AND (i.longitude IS NULL OR i.longitude BETWEEN -180 AND 180)"
-    " AND coalesce(i.deaths_low, 0) >= 0 AND coalesce(i.deaths_best, 0) >= 0 AND coalesce(i.deaths_high, 0) >= 0"
-    " AND coalesce(i.deaths_a, 0) >= 0 AND coalesce(i.deaths_b, 0) >= 0 AND coalesce(i.deaths_civilians, 0) >= 0"
-    " AND coalesce(i.deaths_unknown, 0) >= 0"
-    " AND length(coalesce(i.conflict_name, '')) <= 300 AND length(coalesce(i.dyad_name, '')) <= 300"
-    " AND length(coalesce(i.side_a, '')) <= 300 AND length(coalesce(i.side_b, '')) <= 300"
-    " AND length(coalesce(i.country, '')) <= 120 AND length(coalesce(i.region, '')) <= 60"
-    " AND length(coalesce(i.adm_1, '')) <= 200 AND length(coalesce(i.adm_2, '')) <= 200"
-    " AND length(coalesce(i.where_description, '')) <= 500 AND length(coalesce(i.source_original, '')) <= 500"
+    # comparison alone would let 'abc' or x'ff' pass ">= 0". Text is checked for an embedded NUL, which length() and GLOB
+    # stop at; integers are held to the range a load writes (src/conflict/ucdp.py MAX_COUNT); dates must be real days.
+    # iso2 is not carried at all: it is derived again from the number and the date (_CONFLICT_ISO2_FROM_GW).
+    " AND typeof(i.event_id) = 'integer' AND i.event_id BETWEEN 1 AND 1000000000000"
+    " AND (i.violence_type IS NULL OR (typeof(i.violence_type) = 'integer' AND i.violence_type IN (1, 2, 3)))"
+    " AND (i.conflict_id IS NULL OR (typeof(i.conflict_id) = 'integer' AND i.conflict_id BETWEEN 0 AND 1000000000000))"
+    " AND (i.country_gw IS NULL OR (typeof(i.country_gw) = 'integer' AND i.country_gw BETWEEN 0 AND 1000000000000))"
+    " AND (i.where_prec IS NULL OR (typeof(i.where_prec) = 'integer' AND i.where_prec BETWEEN 0 AND 1000000000000))"
+    " AND (i.event_clarity IS NULL OR (typeof(i.event_clarity) = 'integer' AND i.event_clarity BETWEEN 0 AND 1000000000000))"
+    " AND (i.date_prec IS NULL OR (typeof(i.date_prec) = 'integer' AND i.date_prec BETWEEN 0 AND 1000000000000))"
+    " AND (i.number_of_sources IS NULL OR (typeof(i.number_of_sources) = 'integer' AND i.number_of_sources BETWEEN 0 AND 1000000000000))"
+    " AND (i.deaths_low IS NULL OR (typeof(i.deaths_low) = 'integer' AND i.deaths_low BETWEEN 0 AND 1000000000000))"
+    " AND (i.deaths_best IS NULL OR (typeof(i.deaths_best) = 'integer' AND i.deaths_best BETWEEN 0 AND 1000000000000))"
+    " AND (i.deaths_high IS NULL OR (typeof(i.deaths_high) = 'integer' AND i.deaths_high BETWEEN 0 AND 1000000000000))"
+    " AND (i.deaths_a IS NULL OR (typeof(i.deaths_a) = 'integer' AND i.deaths_a BETWEEN 0 AND 1000000000000))"
+    " AND (i.deaths_b IS NULL OR (typeof(i.deaths_b) = 'integer' AND i.deaths_b BETWEEN 0 AND 1000000000000))"
+    " AND (i.deaths_civilians IS NULL OR (typeof(i.deaths_civilians) = 'integer' AND i.deaths_civilians BETWEEN 0 AND 1000000000000))"
+    " AND (i.deaths_unknown IS NULL OR (typeof(i.deaths_unknown) = 'integer' AND i.deaths_unknown BETWEEN 0 AND 1000000000000))"
+    " AND (i.latitude IS NULL OR (typeof(i.latitude) IN ('real', 'integer') AND i.latitude BETWEEN -90 AND 90))"
+    " AND (i.longitude IS NULL OR (typeof(i.longitude) IN ('real', 'integer') AND i.longitude BETWEEN -180 AND 180))"
+    " AND (i.conflict_name IS NULL OR (typeof(i.conflict_name) = 'text' AND instr(i.conflict_name, char(0)) = 0 AND length(i.conflict_name) <= 300))"
+    " AND (i.dyad_name IS NULL OR (typeof(i.dyad_name) = 'text' AND instr(i.dyad_name, char(0)) = 0 AND length(i.dyad_name) <= 300))"
+    " AND (i.side_a IS NULL OR (typeof(i.side_a) = 'text' AND instr(i.side_a, char(0)) = 0 AND length(i.side_a) <= 300))"
+    " AND (i.side_b IS NULL OR (typeof(i.side_b) = 'text' AND instr(i.side_b, char(0)) = 0 AND length(i.side_b) <= 300))"
+    " AND (i.country IS NULL OR (typeof(i.country) = 'text' AND instr(i.country, char(0)) = 0 AND length(i.country) <= 120))"
+    " AND (i.region IS NULL OR (typeof(i.region) = 'text' AND instr(i.region, char(0)) = 0 AND length(i.region) <= 60))"
+    " AND (i.adm_1 IS NULL OR (typeof(i.adm_1) = 'text' AND instr(i.adm_1, char(0)) = 0 AND length(i.adm_1) <= 200))"
+    " AND (i.adm_2 IS NULL OR (typeof(i.adm_2) = 'text' AND instr(i.adm_2, char(0)) = 0 AND length(i.adm_2) <= 200))"
+    " AND (i.where_description IS NULL OR (typeof(i.where_description) = 'text' AND instr(i.where_description, char(0)) = 0 AND length(i.where_description) <= 500))"
+    " AND (i.source_original IS NULL OR (typeof(i.source_original) = 'text' AND instr(i.source_original, char(0)) = 0 AND length(i.source_original) <= 500))"
+    " AND (i.date_start IS NULL OR (typeof(i.date_start) = 'text' AND instr(i.date_start, char(0)) = 0 AND date(i.date_start) = i.date_start))"
+    " AND (i.date_end IS NULL OR (typeof(i.date_end) = 'text' AND instr(i.date_end, char(0)) = 0 AND date(i.date_end) = i.date_end))"
 )
 
 
 #: The one load-time shape this app writes (SQLAlchemy's SQLite DateTime text): anything else is carried as NULL.
 _LOADED_AT = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{1,6})?")
+
+
+def _latest_ucdp_year() -> int:
+    from src.conflict.files import _latest_year
+
+    return _latest_year()
+
+
+def _conflict_iso2_sql() -> str:
+    """One UPDATE setting each carried event's country code from its Gleditsch-Ward number and date, as a load does
+    (src/conflict/gw.py iso2_for). Built from the app's own fixed table: integers and two capital letters, never input."""
+    from src.conflict.gw import GW_TO_ISO2, PREDECESSOR_UNTIL
+
+    whens = " ".join(f"WHEN {int(gw)} THEN '{code}'" for gw, code in sorted(GW_TO_ISO2.items())
+                     if len(code) == 2 and code.isascii() and code.isalpha() and code.isupper())
+    before = " OR ".join(f"(country_gw = {int(gw)} AND (date_start IS NULL OR date_start < '{until}'))"
+                         for gw, until in sorted(PREDECESSOR_UNTIL.items()) if re.fullmatch(r"[0-9-]{10}", until))
+    return (f"UPDATE main.conflict_events SET iso2 = CASE WHEN {before} THEN NULL ELSE CASE country_gw {whens} END END"  # noqa: S608  # nosec B608 # built from the app's own fixed table, checked above
+            " WHERE dataset = ? AND version = ?")
 
 
 def _iso_or_none(value):
@@ -8385,7 +8407,7 @@ def _tally_or_none(value):
         got = json.loads(value)
     except ValueError:
         return None
-    return value if isinstance(got, dict) and all(isinstance(v, int) for v in got.values()) else None
+    return value if isinstance(got, dict) and all(type(v) is int and v >= 0 for v in got.values()) else None
 
 
 def _merge_conflict_events(con, batch_id, results) -> None:
@@ -8412,7 +8434,8 @@ def _merge_conflict_events(con, batch_id, results) -> None:
         con,
         "SELECT dataset, version, origin, loaded_at, events, tally_json FROM inc.conflict_datasets ORDER BY dataset",
     ):
-        if ds not in ("ged", "candidate") or not isinstance(version, str) or not _UCDP_VERSION.fullmatch(version):
+        if (ds not in ("ged", "candidate") or not isinstance(version, str) or not _UCDP_VERSION.fullmatch(version)
+                or int(version[:2]) > _latest_ucdp_year()):
             d.deferred += 1
             d.note = "an incoming conflict release that is not a UCDP GED or Candidate version was not carried"
             continue
@@ -8448,6 +8471,12 @@ def _merge_conflict_events(con, batch_id, results) -> None:
             src="conflict_events",
         )
         d.new += inserted
+        # The country code is derived again from UCDP's number and the event's date, never taken from the backup.
+        con.execute(_conflict_iso2_sql(), (ds, version))
+        not_carried = _count(con, "SELECT COUNT(*) FROM inc.conflict_events WHERE dataset = ? AND version = ?", (ds, version)) - n
+        if not_carried:
+            d.deferred += not_carried
+            d.note = f"{not_carried} incoming conflict events outside the bounds a load writes were not carried"
         # The count is what was carried (a backup that repeats an event id carries it once), never the incoming claim.
         con.execute("UPDATE main.conflict_datasets SET events = ? WHERE dataset = ?", (inserted, ds))
     results["conflict_events"] = d
