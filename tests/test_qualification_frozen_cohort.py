@@ -741,14 +741,14 @@ def _judged_without_the_r845_evidence_gate(monkeypatch):
 @pytest.mark.parametrize("cap", [800, 2])
 def test_the_cohort_cut_reads_one_sources_ids_at_a_time_and_draws_the_same_sample(monkeypatch, cap):
     """The 2026-12-16 field diagnostics caught this cut holding EVERY article id of the corpus at once (an
-    unscoped ``sq_source_to_articles``, 1.9 M ORM rows, a 36 M-block burst on a 4.8 GB machine). It now reads one
+    un-ordered ``sq_source_to_articles`` IN read of every source, 1.9 M ORM rows, a 36 M-block burst on a 4.8 GB machine). It now reads one
     source's ids at a time, always ascending by id (the old IN read had no ORDER BY, so after ANALYZE its order could
     follow another index). On this unanalysed fixture both orders are ascending, so the seeded sample, the DF and the
     shares are identical. ``cap=2`` forces the sample to draw, which is where an order change would show."""
     monkeypatch.setattr(sq, "FINGERPRINT_SAMPLE_CAP", cap)
     s, _bad, _good = _mixed_corpus()
     _inject_shared_term(s, "readmore", ["bad.example"] + [f"healthy{i}.example" for i in range(5)])
-    old_map = sa.sq_source_to_articles(s, source_ids=None)  # the one unscoped read the cut used to make
+    old_map = sa.sq_source_to_articles(s, source_ids=None)  # every id, as the cut's IN read of every source gave them
     for sid, ids in old_map.items():
         assert ids == sa._source_article_ids(s, sid)  # noqa: SLF001 - same ids, same order, per source
 
@@ -805,7 +805,21 @@ def test_two_runs_draw_the_same_sample_whatever_plan_sqlite_picks(monkeypatch):
         f = sa.frozen_cohort(s, min_articles=TRIAL_MIN_ARTICLES)
         return f["furniture_df"], {k: v["furniture_share"] for k, v in f["per_source"].items()}
 
-    first = _run()
+    seen: list[str] = []
+
+    def _listen(_conn, _cur, statement, _params, _ctx, _many):
+        low = " ".join(statement.split()).lower()
+        if low.startswith("select articles.id") and "articles.source_id = ?" in low:
+            seen.append(low)
+
+    event.listen(s.get_bind(), "before_cursor_execute", _listen)
+    try:
+        first = _run()
+    finally:
+        event.remove(s.get_bind(), "before_cursor_execute", _listen)
+    # What makes the order plan-independent is the explicit ORDER BY: ANALYZE on a fixture this small need not move
+    # the plan, so the statement itself is pinned (read A on #2715: the rest of this test passes without it).
+    assert seen and all(q.endswith("order by articles.id") for q in seen), seen
     ids_before = {sid: sa._source_article_ids(s, sid) for sid in first[1]}  # noqa: SLF001
     s.connection().exec_driver_sql("ANALYZE")
     s.commit()
