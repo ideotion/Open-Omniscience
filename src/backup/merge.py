@@ -1001,13 +1001,11 @@ def _space_cause(exc: BaseException) -> str | None:
         try:
             if isinstance(link, OSError) and link.errno in _QUOTA_ERRNOS:
                 return "quota"
-            if isinstance(link, OSError) and (
-                link.errno in _DISK_FULL_ERRNOS or getattr(link, "winerror", None) in _DISK_FULL_WINERRORS
+            if (
+                (isinstance(link, OSError) and (link.errno in _DISK_FULL_ERRNOS or getattr(link, "winerror", None) in _DISK_FULL_WINERRORS))
+                or getattr(link, "sqlite_errorcode", None) == _SQLITE_FULL
+                or (is_driver_error(link) and "database or disk is full" in str(link).lower())
             ):
-                found = "drive"
-            elif getattr(link, "sqlite_errorcode", None) == _SQLITE_FULL:
-                found = "drive"
-            elif is_driver_error(link) and "database or disk is full" in str(link).lower():
                 found = "drive"
             todo.append(link.__cause__)
             if not link.__suppress_context__:
