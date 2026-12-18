@@ -92,8 +92,12 @@ with TestClient(app, base_url="http://127.0.0.1:8000") as c:
     path, body = {"panic": ("/api/safety/panic", {"confirm": True}),
                   "uninstall": ("/api/safety/uninstall", {"confirm": True, "mode": "secure"}),
                   "decline": ("/api/legal/decline", {"confirm": True, "word": "UNINSTALL"})}[action]
-    out["no_origin"] = c.post(path, json=body, headers={"X-OO-Action-Token": tok}).status_code
-    out["no_token"] = c.post(path, json=body, headers=here).status_code
+    r = c.post(path, json=body, headers={"X-OO-Action-Token": tok})
+    out["no_origin"] = r.status_code
+    out["no_origin_layer"] = "route" if r.headers.get("X-OO-Action-Token-Refused") is None else "middleware"
+    r = c.post(path, json=body, headers=here)
+    out["no_token"] = r.status_code
+    out["no_token_layer"] = "middleware" if r.headers.get("X-OO-Action-Token-Refused") == "1" else "route"
     out["foreign"] = c.post(path, json=body, headers={"Origin": "http://127.0.0.1:9999", "X-OO-Action-Token": tok}).status_code
     out["no_confirm"] = c.post(path, json={**body, "confirm": False}, headers={**here, "X-OO-Action-Token": tok}).status_code
     out["db_after_refusals"] = db.exists()
@@ -155,6 +159,8 @@ def test_each_wipe_runs_from_a_locked_encrypted_store_and_leaves_nothing(tmp_pat
         assert out["wrong"] in (400, 401, 403) and out["wrong_reached_route"], out
     # refused before anything: no Origin, no token, another origin; the confirmation still required with both
     assert (out["no_origin"], out["no_token"], out["foreign"]) == (403, 403, 403), out
+    # row 1078: the missing token is refused by the every-route check; the missing Origin by the wipe route's own stricter rule (row 1034)
+    assert (out["no_origin_layer"], out["no_token_layer"]) == ("route", "middleware"), out
     assert out["no_confirm"] == 400, out
     assert out["db_after_refusals"] is True
     assert out["status"] == 200, out

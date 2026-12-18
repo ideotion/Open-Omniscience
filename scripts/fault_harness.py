@@ -317,7 +317,7 @@ def _http(port: int, method: str, path: str, body: dict[str, Any] | None = None,
         try:
             with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/legal/action-token", timeout=30) as r:
                 headers["X-OO-Action-Token"] = json.loads(r.read())["token"]
-        except (OSError, ValueError, KeyError) as exc:  # HTTPError is an OSError: named as the token read's, not the write's
+        except (OSError, ValueError, KeyError, TypeError) as exc:  # HTTPError is an OSError: named as the token read's, not the write's
             return f"token read failed: {getattr(exc, 'code', type(exc).__name__)}", 0.0
     t = time.monotonic()
     try:

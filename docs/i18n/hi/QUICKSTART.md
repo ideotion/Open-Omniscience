@@ -379,7 +379,7 @@ appendix, हस्ताक्षरित साक्ष्य)। आप अ
 किसी एक feed या URL को *इनजेस्ट (Ingest)* कर सकते हैं।
 
 **API के ज़रिए:**
-कुछ भी बदलने वाला हर अनुरोध (POST, PUT, PATCH, DELETE) ऐप का **action token** `X-OO-Action-Token` header में भेजना ज़रूरी है, वरना वह अस्वीकार होता है (403)। ऐप हर शुरुआत पर नया token बनाता है; इस कंप्यूटर का कोई program पहले उसे पढ़ता है, ऐप के पेज यह आपके लिए करते हैं। shell में:
+कुछ भी बदलने वाले हर अनुरोध को (POST, PUT, PATCH, DELETE) ऐप का **action token** `X-OO-Action-Token` header में भेजना ज़रूरी है, वरना वह अस्वीकार होता है (403)। ऐप हर शुरुआत पर नया token बनाता है; इस कंप्यूटर का कोई program पहले उसे पढ़ता है, ऐप के पेज यह आपके लिए करते हैं। shell में:
 ```bash
 # ऐप की हर शुरुआत पर token एक बार पढ़ें (दोबारा शुरू होने के बाद फिर से)
 H="X-OO-Action-Token: $(curl -s http://127.0.0.1:8000/api/legal/action-token | python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])')"

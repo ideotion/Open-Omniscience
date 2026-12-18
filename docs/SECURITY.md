@@ -701,15 +701,17 @@ down is a RECORD of that date and carries its own disposition table.)*
   hatch for serving the app under another name and widens both checks; every response (other than the Swagger/ReDoc pages that `OO_API_DOCS=1` brings back)
   that reaches the header step carries `nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer` and a `default-src 'self'` CSP with
   `frame-ancestors 'none'`. The exceptions are the Origin check's own 403 and, since row 1078, the action-token check's 403 (short JSON
-  bodies), which are returned before the header step and carry none of them (measured 27 Oct, audit 0.5.0 read of the origin ratchet). CORS ships `allow_credentials=False`.
+  bodies), which are returned before the header step and carry none of them (the Origin 403 measured 27 Oct, audit 0.5.0 read of the origin
+  ratchet; the token 403 since row 1078, December 2026). CORS ships `allow_credentials=False`.
 - **What stands between a cross-site page and a state-changing request (stated 2026-10-26, audit 0.5.0
   item 35).** Three layers, in the order a request meets them. (1) The `Origin` / `Referer` check
   above is the outermost of the three, so it runs before the `Host` guard: a foreign host or port, or an `Origin: null`, is
   refused (403) before the `Host` guard is reached. It is not the first middleware a request meets: the lock gate (a locked store answers 503
   before any Origin check, measured on 312 of 317 operations), the request monitor and GZip sit outside it (stack read from `app.user_middleware`, 27 Oct). A state-changing request that
-  carries neither header passes, which is what a command-line client sends. (2) The `Host` allow-set refuses
-  a DNS-rebinding name (421); it is the only stop for a request that carries no `Origin` and no
-  `Referer`, and for a `GET`. (3) For a route that REQUIRES a JSON body, FastAPI answers 422 to a body
+  carries neither header passes this check, which is what a command-line client sends; since row 1078 (0.7) it then meets
+  (1b), the action-token check in the same middleware: every `POST`, `PUT`, `PATCH` and `DELETE` without the per-start
+  token is refused (403), whatever headers it carries (see the row 1078 bullet below). (2) The `Host` allow-set refuses
+  a DNS-rebinding name (421); for a `GET` it is the only stop of the three. (3) For a route that REQUIRES a JSON body, FastAPI answers 422 to a body
   that is not typed as JSON: `text/plain`, form and multipart bodies have been refused since long
   before the floor (only `application/json` and `+json` are parsed as JSON), and `strict_content_type`
   (on by default since 0.132.0; `pyproject.toml` floors fastapi at 0.133.0, the first release that
@@ -722,9 +724,9 @@ down is a RECORD of that date and carries its own disposition table.)*
   an optional one (measured the same day: a `text/plain` body sent to `POST /api/geo/downloads/pause?key=zz`
   or to `POST /api/ai/detect-language` reaches the handler and answers 200), and six API modules
   read a raw body, form or upload (`commodity`, `verification`, `claims`, `source_io`,
-  `diagnostics/qualification_merge`, `ingestion`); on all of those only layers 1 and 2 stand.
-  **What none of them covers:** a `GET` route with a side effect, and a browser that sends no `Origin`
-  and no `Referer` (legacy only). The known side-effect `GET`s are closed by one dependency,
+  `diagnostics/qualification_merge`, `ingestion`); on all of those only layers 1, 1b and 2 stand.
+  **What none of them covers:** a `GET` route with a side effect (before row 1078, also a state-changing request
+  from a browser that sends no `Origin` and no `Referer`, legacy only; the token check now refuses that). The known side-effect `GET`s are closed by one dependency,
   `refuse_cross_site_get` (`src/api/cross_site.py`: Host, then `Sec-Fetch-Site`, then `Origin` /
   `Referer` judged by the middleware's own `_foreign_origin`, so default ports are normalised):
   the Thorough-build estimate (`/all-job/estimate`), the Field data sample walk (`/source-samples`), and the three downloads that append to the
