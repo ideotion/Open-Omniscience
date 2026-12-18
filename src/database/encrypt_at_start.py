@@ -116,7 +116,19 @@ def run_window():
 def waiting() -> bool:
     """Whether this start's answer is still awaited or running: the library has not been opened by this process yet, so a helper that
     would open it (a close-time checkpoint, a run token, a suspend checkpoint) leaves it alone (row 1021)."""
-    return running() or asked()
+    if running():
+        return True
+    if not asked():
+        return False
+    # asked, and only while the library is still plaintext: a request left beside an encrypted library (one the boot could not
+    # remove) never makes an opened app skip its own upkeep
+    from src.database import connect
+    from src.database.session import DB_FILE
+
+    db = DB_FILE
+    if not db or db == ":memory:":
+        return False
+    return connect.is_encrypted_file(db) is False
 
 
 def request() -> None:

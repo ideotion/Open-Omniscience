@@ -183,6 +183,7 @@ class Snapshot:
     lock_state: str = ""
     at_rest_claim: str = ""  # R821: what may be said at rest ("encrypted" only with evidence); lock_state is the gate's word
     locked: bool = False
+    encrypting: bool = False  # row 1021: the encryption asked for at this start is running
     online: bool | None = None
     collecting: bool = False
     collect_phase: str = ""
@@ -223,6 +224,7 @@ def take_snapshot(port: int, fetch: Fetch = api) -> Snapshot:
         snap.lock_state = str(lock.get("state") or "")
         snap.at_rest_claim = str(lock.get("at_rest_claim") or "")
         snap.locked = bool(lock.get("locked"))
+        snap.encrypting = bool(lock.get("encrypting"))
     vit = fetch(port, "GET", "/api/system/vitals")
     if isinstance(vit, dict) and "_error" not in vit:
         proc = vit.get("process") or {}
@@ -334,7 +336,7 @@ class ActivityLog:
 def _lock_key(snap: Snapshot) -> str:
     """The lock state as a word of its own, so a change of LANGUAGE is never read as a change of state (it compares keys, not text)."""
     if snap.lock_state == "encrypt-at-start":
-        return "at-start"  # row 1021: a plaintext library waits for the answer in the UI (encrypt now, or start without)
+        return "at-start-running" if snap.encrypting else "at-start"  # row 1021: a plaintext library waits for the answer in the UI (encrypt now, or start without)
     if snap.locked:
         return "locked"
     if snap.lock_state == "unlocked-plaintext":
@@ -349,6 +351,8 @@ def _lock_text(snap: Snapshot) -> tuple[str, str] | None:
     key = _lock_key(snap)
     if key == "locked":
         return _t("Locked: open the UI to unlock. Collection and jobs start after you unlock."), "warn"
+    if key == "at-start-running":
+        return _t("Encrypting the library at this start; the app is unavailable until this ends."), "warn"
     if key == "at-start":
         return _t("Waiting for an answer in the UI: encrypt the library now, or start without encrypting. Nothing is open until then."), "warn"
     if key == "plain":
@@ -514,7 +518,8 @@ def _rule(title: str, width: int, right: str = "") -> str:
 
 def _status_line(snap: Snapshot) -> str:
     key = _lock_key(snap)
-    lock = {"locked": _t("Locked: open the UI to unlock"), "at-start": _t("Waiting: open the UI to encrypt or start"), "plain": _t("not encrypted"), "encrypted": _t("encrypted"),
+    lock = {"locked": _t("Locked: open the UI to unlock"), "at-start": _t("Waiting: open the UI to encrypt or start"),
+            "at-start-running": _t("encrypting the library"), "plain": _t("not encrypted"), "encrypted": _t("encrypted"),
             "looks": _t("looks encrypted")}.get(key, "?")
     net = {True: _t("online"), False: _t("offline"), None: "?"}[snap.online]
     coll = _t("collecting") if snap.collecting else _t("collection stopped")
@@ -542,7 +547,7 @@ def build_screen(snap: Snapshot, width: int, state: PanelState, url: str, now: f
                          "warn"))
         head.append(("", "normal"))
     else:
-        head.append((_status_line(snap), "warn" if snap.locked or _lock_key(snap) == "at-start" else "normal"))
+        head.append((_status_line(snap), "warn" if snap.locked or _lock_key(snap).startswith("at-start") else "normal"))
         running = [j for j in snap.running if j.kind not in ("fetch",)]
         queued = [j for j in snap.jobs if j.state == "queued"]
         if not snap.jobs_known:

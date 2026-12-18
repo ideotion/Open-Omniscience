@@ -454,6 +454,12 @@ def _export(p: Path, enc_tmp: Path, key: str, direct: bool) -> None:
         reencrypt_plain_to(p, enc_tmp, key)
 
 
+def _own_check(own, p: Path, enc_tmp: Path, key: str) -> bool:
+    """:func:`_plaintext_matches_export` inside ``own`` (row 1021: at a start asked to encrypt, the app's own closed reads)."""
+    with own():
+        return _plaintext_matches_export(p, enc_tmp, key)
+
+
 def _export_and_swap(
     p: Path, key: str, ts: str, library: bool, removed: list[str], *, direct: bool = False
 ) -> tuple[bool, Path | None]:
@@ -484,11 +490,12 @@ def _export_and_swap(
         else:
             _export_drained(p, enc_tmp, key, seen, direct=direct)
 
-        src = connect(p, check_same_thread=False)
-        try:
-            want = _table_counts(src)
-        finally:
-            src.close()
+        with own():  # row 1021: the app's own check, closed again, never leaves the store unproven for a retry at this start
+            src = connect(p, check_same_thread=False)
+            try:
+                want = _table_counts(src)
+            finally:
+                src.close()
         chk = connect(enc_tmp, key=key, check_same_thread=False)
         try:
             ok = chk.execute("PRAGMA quick_check").fetchone()[0] == "ok"
@@ -522,7 +529,7 @@ def _export_and_swap(
                         vanished = True
                         continue
                     removed.append(suffix)
-                if vanished and not _plaintext_matches_export(p, enc_tmp, key):
+                if vanished and not _own_check(own, p, enc_tmp, key):
                     raise EncryptToolError(sentence.said(_CHANGED_WHILE_ENCRYPTING, name=p.name))
                 if not library and wal.exists():  # a connection opened and wrote after the side files went
                     raise EncryptToolError(sentence.said(_CHANGED_WHILE_ENCRYPTING, name=p.name))

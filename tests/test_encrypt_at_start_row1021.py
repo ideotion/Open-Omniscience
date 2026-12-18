@@ -516,7 +516,10 @@ def test_the_close_checkpoint_leaves_a_library_whose_start_answer_is_awaited_alo
     db = _store(tmp_path / "lib.db")
     monkeypatch.setattr(connect, "locked_state", lambda _p: "unlocked-plaintext")
     monkeypatch.setattr(shutdown_checkpoint, "_on_gone_drive", lambda _p: False)
+    from src.database import session
+
     monkeypatch.setattr(encrypt_at_start, "asked", lambda: True)
+    monkeypatch.setattr(session, "DB_FILE", str(db))
     out = shutdown_checkpoint.checkpoint_before_dispose(db)
     assert out["outcome"] == "skipped" and out["why"] == "encrypt-at-start"
 
@@ -527,3 +530,61 @@ def test_the_terminal_panel_says_the_start_waits_for_an_answer():
     snap = panel.Snapshot(reachable=True, lock_state="encrypt-at-start", locked=True)
     assert panel._lock_key(snap) == "at-start"
     assert panel._lock_text(snap) is not None and "?" not in panel._status_line(snap).split("  ·  ")[0]
+    running = panel.Snapshot(reachable=True, lock_state="encrypt-at-start", encrypting=True)
+    assert panel._lock_key(running) == "at-start-running"
+
+
+# --- from the reads on d1783e90b ---------------------------------------------------------------------------------------------
+
+
+def test_a_failed_verification_leaves_the_store_proven_for_a_retry_at_this_start(ledger, tmp_path, monkeypatch):
+    """The app's own closed check of the plaintext store (the counts before the swap) never makes it unproven, so the page's next
+    "Encrypt now" is not refused with words that blame another open."""
+    from src.database import encrypt_tool
+    from src.database.connect import is_encrypted_file
+
+    p = _store(tmp_path / "store.db", rows=50)
+    calls = []
+    real = encrypt_tool._table_counts
+
+    def _counts(conn):
+        calls.append(1)
+        got = real(conn)
+        return {k: v + (1 if len(calls) == 2 else 0) for k, v in got.items()}  # the encrypted copy reads one row off
+
+    monkeypatch.setattr(encrypt_tool, "_table_counts", _counts)
+    with pytest.raises(encrypt_tool.EncryptToolError):
+        encrypt_tool.encrypt_database(p, KEY, direct=True, keep_snapshot_on_failure=False)
+    assert is_encrypted_file(p) is False
+    assert ledger.proven_closed(p)
+
+
+@pytest.mark.parametrize("name,memory", [
+    ("file:/x.db?mode=memory&mod%65=rwc", False),  # SQLite %-decodes the name: the last mode is rwc, the file
+    ("file:/x.db?mod%65=memory", True),
+])
+def test_a_percent_encoded_mode_is_read_as_sqlite_reads_it(name, memory):
+    from src.paths import sqlite_target
+
+    assert (sqlite_target(name) is None) is memory
+
+
+def test_a_request_beside_an_encrypted_library_never_makes_an_opened_app_skip_its_upkeep(monkeypatch, tmp_path):
+    from src.database import connect, encrypt_at_start, session
+
+    db = tmp_path / "lib.db"
+    db.write_bytes(b"\x00" * 4096)  # not a plaintext SQLite header
+    monkeypatch.setattr(encrypt_at_start, "asked", lambda: True)
+    monkeypatch.setattr(session, "DB_FILE", str(db))
+    monkeypatch.setattr(connect, "is_encrypted_file", lambda _p: True)
+    assert encrypt_at_start.waiting() is False
+
+
+def test_lock_state_says_while_the_encryption_runs(monkeypatch):
+    from src.api import unlock
+    from src.database import encrypt_at_start
+
+    monkeypatch.setattr(unlock, "main_db_path", lambda: Path("/nonexistent/open_omniscience.db"))
+    assert unlock.encrypt_at_start_running() is False
+    with encrypt_at_start.run_window():
+        assert unlock.encrypt_at_start_running() is True

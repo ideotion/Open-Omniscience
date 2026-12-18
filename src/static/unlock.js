@@ -468,6 +468,7 @@
         const s = await (await fetch("/api/system/lock-state")).json();
         if (s.state === "fresh") { showLanguageStep(); return; }  // first launch: language first
         // Row 1021 (R1062): a plaintext library this start was asked to encrypt; nothing is open until the answer
+        if (s.state === "encrypt-at-start" && s.encrypting) { await _afterAtStartFailure(""); return; }  // the run goes on: wait it out
         if (s.state === "encrypt-at-start") { $("view-at-start").classList.remove("hidden"); $("as-pw1").focus(); return; }
         if (s.state !== "locked") {
           // Row 1076: an unlocked store is opened in the background at start, and the app sends "/" here meanwhile. Show the
@@ -664,21 +665,47 @@
       }
     }
 
-    // Row 1021: after a failed answer at a start asked to encrypt, the start page is shown again only while the server still says
-    // this start waits for the answer; otherwise (the library was encrypted and could not open, the request is gone, the connection
-    // dropped while the run went on) the page that matches the state now is shown, with the words the failure left.
+    // Row 1021: after a failed answer at a start asked to encrypt, the start page is shown again only while the server says this
+    // start still waits for the answer. While the encryption runs (the connection dropped, a reload) the page waits for it to end;
+    // then it shows what is true: the lock screen, the app (encrypted with the passphrase typed here), or the restart words.
+    const _sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+    async function _lockState() {
+      try { return await (await fetch("/api/system/lock-state")).json(); } catch (_e) { return null; }
+    }
+    async function _waitOutTheRun(s) {
+      if (!s || s.state !== "encrypt-at-start" || !s.encrypting) return s;
+      _startPrep("view-at-start");
+      if ($("prep-unlocked")) $("prep-unlocked").classList.add("hidden");
+      $("prep-phase").textContent = t("encrypting the library; the app is unavailable until this ends");
+      while (s && s.state === "encrypt-at-start" && s.encrypting) { await _sleep(2000); s = await _lockState(); }
+      _stopPrep();
+      $("view-preparing").classList.add("hidden");
+      return s;
+    }
     async function _afterAtStartFailure(words) {
-      let s = null;
-      try { s = await (await fetch("/api/system/lock-state")).json(); } catch (_e) { s = null; }
-      if (!s || s.state === "encrypt-at-start") return;
+      const s = await _waitOutTheRun(await _lockState());
+      if (!s || s.state === "encrypt-at-start") { $("view-at-start").classList.remove("hidden"); return; }
+      for (const id of ["as-pw1", "as-pw2"]) { if ($(id)) $(id).value = ""; }  // the answer is over: the typed passphrase leaves the page
+      $("view-at-start").classList.add("hidden");
       if (s.state === "locked") {
-        $("view-at-start").classList.add("hidden");
         $("msg").textContent = words;
         $("view-unlock").classList.remove("hidden");
         $("pw").focus();
         return;
       }
+      let st = null;
+      try { st = await (await fetch("/api/system/startup-status")).json(); } catch (_e) { st = null; }
+      const opened = !st || st.state !== "error";
+      if (s.state === "unlocked-encrypted" && opened) {
+        _startPrep(null);
+        await sayBeforeEntering(t("The library is now encrypted with the passphrase typed on this page: keep it, it is required at every start."));
+        await waitReadyThenEnter(false);
+        return;
+      }
+      if (opened) { await waitReadyThenEnter(false); return; }  // started without encrypting (here or in another tab): the app opens
       // the request is gone and the library did not open: the words say to restart; neither answer applies any more
+      $("view-at-start").classList.remove("hidden");
+      if (!words && st && st.error && $("as-msg")) $("as-msg").textContent = t(String(st.error));
       for (const id of ["btn-at-start", "btn-at-start-skip", "as-pw1", "as-pw2", "as-consent"]) { if ($(id)) $(id).disabled = true; }
     }
 

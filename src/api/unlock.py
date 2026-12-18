@@ -570,11 +570,29 @@ def encrypt_at_next_start(body: AtNextStartBody) -> dict:
 #: Row 1021: the library was encrypted at this start but the app could not open it; the key is dropped, so the next look is the
 #: lock screen. Fixed words (never the error's own), translated by the page.
 AT_START_ENCRYPTED_NOT_OPENED = (
-    "The library is now encrypted with this passphrase, but the app could not open it. Restart the app and unlock it with this "
-    "passphrase."
+    "The library is now encrypted with this passphrase, but the app could not open it. Unlock it with this passphrase; if that "
+    "fails again, restart the app."
 )
 #: Row 1021: "Start without encrypting" removed the request but the app could not open the (still unencrypted) library.
 AT_START_NOT_OPENED = "The app could not open the library. Restart the app."
+
+
+def _close_until_restart(encrypted: bool) -> None:
+    """After a failed open at a start asked to encrypt: the app goes offline, and where no key was held (the library is plaintext,
+    so no lock screen follows) the opening gate stays closed and says the open failed, as after a failed open at boot."""
+    try:
+        from src.ingest import activate_kill_switch
+
+        activate_kill_switch()
+    except Exception as exc:  # noqa: BLE001 - the gate below is what keeps the app closed
+        log_failure(_LOG, "could not engage airplane mode after a failed open at start", exc, level=logging.WARNING)
+    if encrypted:
+        return  # the key is dropped: the lock gate is closed, and an unlock opens the app the usual way
+    from src.api import main as app_main
+    from src.api.startup_status import set_startup
+
+    app_main._boot_open_state = "failed"
+    set_startup("error", "opening the database", error=AT_START_NOT_OPENED, queryable=False)
 
 
 def _open_after_the_answer(*, encrypted: bool) -> None:
@@ -602,6 +620,7 @@ def _open_after_the_answer(*, encrypted: bool) -> None:
             dispose_engine()
         except Exception as dispose_exc:  # noqa: BLE001 - a later unlock disposes the engine again before it connects
             log_failure(_LOG, "engine dispose after a failed open at start failed", dispose_exc, level=logging.DEBUG)
+        _close_until_restart(encrypted)
         if waits_for_migration:
             raise HTTPException(
                 status_code=409,
@@ -641,6 +660,7 @@ def encrypt_at_start_now(body: AtStartBody) -> dict:
         SnapshotLeftOnDisk,
         invalidate_header_cache,
         is_encrypted_file,
+        key_generation,
         set_passphrase,
     )
     from src.database.encrypt_tool import (
@@ -663,12 +683,11 @@ def encrypt_at_start_now(body: AtStartBody) -> dict:
         if app_lock_state() != "encrypt-at-start":  # a second answer that waited behind the first
             raise HTTPException(status_code=409, detail="this start was not asked to encrypt")
         partial: str | None = None
-
-        def handed() -> bool:
-            """Whether the library is ciphertext now (it was swapped and its key handed over): read from the file's header, never
-            inferred from a held key (OO_DB_PASSPHRASE can hold one beside a plaintext library)."""
-            main = main_db_path()
-            return main is not None and is_encrypted_file(main) is True
+        # Whether the library was swapped to ciphertext and its key handed over: the hand-over moves the key generation (never a
+        # held key read as such: OO_DB_PASSPHRASE can hold one beside a plaintext library), or the header reads as ciphertext.
+        # Read ONCE, when the run ends, and that one answer is used below.
+        gen_before = key_generation()
+        swapped = False
         try:
             with encrypt_at_start.run_window():
                 try:
@@ -697,16 +716,19 @@ def encrypt_at_start_now(body: AtStartBody) -> dict:
                     # Inside the run window, so the gate stays closed until this is done. Whatever ended the run: once the
                     # library was handed over it is ciphertext, so the request is done; before that nothing changed, and the page
                     # asks again.
-                    if handed():
+                    main = main_db_path()
+                    swapped = key_generation() != gen_before or (main is not None and is_encrypted_file(main) is True)
+                    if swapped:
                         _close_plaintext_serves()  # none is built before this answer; closed all the same, as after the encrypt button
                         invalidate_header_cache()  # the lock state reads the swapped file's header now, not the cached plaintext one
                         encrypt_at_start.clear()
                         _LOG.info("store encrypted at start" + (" (other stores still pending)" if partial is not None else ""))
-        except BaseException:
-            if handed():
+        except BaseException as stopped:
+            if swapped:
+                log_failure(_LOG, "the encryption at start stopped after the library was encrypted", stopped, body.passphrase)
                 _open_after_the_answer(encrypted=True)  # the library is ciphertext under the key held: open it, then say the error
             raise
-        if handed():
+        if swapped:
             _open_after_the_answer(encrypted=True)
     at_rest = at_rest_state.status()
     out = {"encrypted": at_rest["complete"], "reports": reports, "state": app_lock_state(), "at_rest": at_rest}
@@ -871,12 +893,21 @@ def lock_state() -> dict:
         "locked": state in ("locked", "fresh"),
         # Row 1021: a plaintext library this start was asked to encrypt; the page says it is NOT encrypted yet
         "encrypt_at_start": state == "encrypt-at-start",
+        # Row 1021: and whether that encryption is running now (the page waits for it to end, never offers the answers again)
+        "encrypting": encrypt_at_start_running(),
         "plaintext_mode": plaintext_mode(),
         "driver": have_driver(),
         # Threat model, stated wherever the lock surfaces (CLAUDE.md ruling):
         "threat_model": "Protects a seized or copied database file. "
         "It cannot protect a compromised running session.",
     }
+
+
+def encrypt_at_start_running() -> bool:
+    """Row 1021: whether the encryption asked for at this start is running now."""
+    from src.database import encrypt_at_start
+
+    return encrypt_at_start.running()
 
 
 @router.get("/startup-status")

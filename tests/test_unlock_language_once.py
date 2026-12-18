@@ -1,9 +1,9 @@
-"""Why the ten unlock.js lines stay on the frozen-renderer list (row 367, Plan's ruling).
+"""Why the twelve unlock.js lines stay on the frozen-renderer list (row 367, Plan's ruling).
 
 ``configs/i18n_frozen_renderers.txt`` keeps ``unlock.js dlCheck``, ``dlContinue``, ``dlRestartRequired``, ``go``, ``tick``
 and ``waitReadyThenEnter``, and (row 1034) the lock-screen wipe's ``_lockWipeFailed``, ``lockPanic`` and ``lockUninstall``: they write translated words once, and nothing on the lock page could ask them to redraw.
 That is safe only while the lock page changes language ONCE, in the first-launch language step, before any of those
-ten has drawn anything: it has no language switcher, and its one ``setLang`` is inside ``pickLanguage``. If either
+twelve has drawn anything: it has no language switcher, and its one ``setLang`` is inside ``pickLanguage``. If either
 fact changes, those lines freeze in the wrong language and must be held through ooLive like the app's own.
 """
 
@@ -34,7 +34,7 @@ def test_the_lock_page_sets_its_language_only_in_the_first_launch_step():
     )
     assert "setLang" in _body("pickLanguage"), "and that place is the first-launch language step"
     # ... reached only from the language step's own buttons, and that step only from the first-launch branch, before the
-    # ten lines can draw (they draw after the passphrase).
+    # twelve lines can draw (they draw after the passphrase).
     assert len(re.findall(r"\bpickLanguage\(", _JS)) == 2, (
         "pickLanguage is declared and called once"
     )
@@ -55,7 +55,7 @@ def test_the_lock_page_sets_its_language_only_in_the_first_launch_step():
 def test_the_lock_page_has_no_language_switcher():
     for switcher in ("oo-lang-select", "lang-switch", "lang-menu"):
         assert f'id="{switcher}"' not in _HTML, (
-            switcher + " on the lock page would leave the ten unlock.js lines frozen"
+            switcher + " on the lock page would leave the twelve unlock.js lines frozen"
         )
 
 
@@ -65,7 +65,9 @@ def test_the_six_lines_are_still_the_ones_this_reason_covers():
     ).read_text(encoding="utf-8")
     rows = sorted(line.split()[1] for line in listed.splitlines() if line.startswith("unlock.js "))
     assert rows == [
-        "_lockWipeFailed",  # row 1034: the lock-screen wipe lines, drawn on the same page under the same reason
+        "_afterAtStartFailure",  # row 1021: the at-start page after a failed answer, same page, same reason
+        "_lockWipeFailed",
+        "_waitOutTheRun",  # row 1021: the phase line while the encryption at start runs  # row 1034: the lock-screen wipe lines, drawn on the same page under the same reason
         "dlCheck",
         "dlContinue",
         "dlRestartRequired",
