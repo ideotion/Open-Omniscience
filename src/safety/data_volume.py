@@ -358,9 +358,10 @@ _QUIT_REFUSED = (
     b"Reload the page and try again; if it keeps failing, stop the app from its terminal."
 )
 _HOST_REFUSED = (
-    b"Refused: this address name is not one this app answers to. Open it as http://127.0.0.1 or http://localhost "
-    b"with its port, or list the name in OO_ALLOWED_HOSTS."
+    b"Refused: this server answers only at the address and port it was started on (shown in its terminal; by default "
+    b"http://127.0.0.1:8000), over plain http."
 )
+_BODY_REFUSED = b"Refused: the request's length was missing, invalid or too long for a Quit."
 
 
 def _new_nonce() -> str:
@@ -374,13 +375,15 @@ def _host_allowed(host_header: str | None, bound_host: str, bound_port: int) -> 
     The port must be the bound one (a Host without a port means 80, as browsers send it). A loopback bind answers to the
     loopback names; a wildcard bind (``OO_HOST=0.0.0.0`` or ``::``) to the loopback names and to any IP address literal, never to
     an unlisted DNS name, so a page that rebinds a name of its own to this address is refused; any other bind to its own address.
-    Every bind also answers to the names the operator listed in ``OO_ALLOWED_HOSTS``, as the app's own Host guard does."""
+    Every bind also answers to the names the operator listed in ``OO_ALLOWED_HOSTS`` (the app's own Host guard reads the same
+    list), but here only on the bound port over plain http: the app ignores the port, so a listed name behind a proxy on another
+    port reaches the app and not this page."""
     if not host_header:
         return None
     value = host_header.strip().lower()
     if value.startswith("["):
-        name, _, rest = value[1:].partition("]")
-        if rest and not rest.startswith(":"):
+        name, closed, rest = value[1:].partition("]")
+        if not closed or (rest and not rest.startswith(":")):
             return None
         if ":" not in name:
             return None  # brackets hold an IPv6 address only
@@ -471,7 +474,7 @@ def _waiting_handler(current: dict[str, Any], quit_flag: threading.Event, bound_
             except ValueError:
                 length = -1
             if not 0 <= length <= _QUIT_BODY_MAX:
-                self._send(403, b"Refused.", "text/plain; charset=utf-8")
+                self._send(403, _BODY_REFUSED, "text/plain; charset=utf-8")
                 return
             body = self.rfile.read(length) if length else b""
             if not _quit_allowed(self.headers.get("Host"), self.headers.get("Origin"), body, bound_host, bound_port, nonce):

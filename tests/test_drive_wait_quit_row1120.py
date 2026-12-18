@@ -157,7 +157,7 @@ def test_operator_listed_names_are_answered_as_by_the_app(monkeypatch):
     assert dv._host_allowed("[fd00::5]:8000", "192.168.1.2", 8000) == "[fd00::5]:8000"
 
 
-@pytest.mark.parametrize("host", ["[::1]x", "[1.2.3.4]:8000", "[::1]junk:8000"])
+@pytest.mark.parametrize("host", ["[::1]x", "[1.2.3.4]:8000", "[::1]junk:8000", "[::1"])
 def test_a_malformed_bracketed_host_is_refused(host):
     assert dv._host_allowed(host, "0.0.0.0", 8000) is None
     assert dv._host_allowed(host, "::1", 80) is None
