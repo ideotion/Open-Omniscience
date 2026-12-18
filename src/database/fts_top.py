@@ -43,7 +43,7 @@ import logging
 import os
 import threading
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from sqlalchemy import text
@@ -190,20 +190,53 @@ def note_rewritten(con: Any, ids: Sequence[int]) -> None:
 # Which queries the lists can answer
 # --------------------------------------------------------------------------- #
 
-def _term_of(session: Any, phrase_match: str) -> str | None:
-    """The one index term a phrase's MATCH is, or None (a column filter, ``^``, a prefix, several words). Nothing of the query
-    is kept after the search."""
+def _term_of(session: Any, phrase_match: str) -> tuple[str, str | None] | None:
+    """``(term, prefix)``: the one index term a phrase's MATCH is, and the tokenized prefix when the phrase is a prefix
+    (``harb*``) that the index's vocabulary holds exactly one word under (row 1104: FTS5 then ranks it exactly as that word).
+    None for a column filter, ``^``, several words, or a prefix over no word or several. Nothing of the query is kept."""
     from src.database import global_rank as gr
 
     col, first, body, prefix = gr._phrase_parts(phrase_match)
-    if col is not None or first or prefix or not body or any(ch.isspace() for ch in body):
+    if col is not None or first or not body or any(ch.isspace() for ch in body):
         return None
     sc = gr._Scratch(gr._tokenizer_of(gr._SessionReads(session)))
     try:
         toks = sc.tokens(body)
     finally:
         sc.close()
-    return toks[0] if len(toks) == 1 else None
+    if len(toks) != 1:
+        return None
+    if not prefix:
+        return toks[0], None
+    only = _only_word_under(session, toks[0])
+    return (only, toks[0]) if only is not None else None
+
+
+_PREFIX_VOCAB = "temp.oo_fts_top_prefix_vocab"
+
+
+def _counted(plan: Any, p: Any) -> str:
+    """The MATCH whose articles are counted for phrase ``p``: a prefix standing for its one word counts that word (the same
+    articles, read from one posting list instead of a prefix scan; the page checked the vocabulary inside its bracket)."""
+    if p.index in plan.prefixes:
+        return '"' + plan.terms[p.index].replace('"', '""') + '"'
+    return str(p.match)
+
+
+def _only_word_under(session: Any, prefix: str) -> str | None:
+    """The one index word that starts with ``prefix``, or None (none, or two or more). One range read of the index's own
+    vocabulary (a temp ``fts5vocab`` holds no data; made on the connection so no writer gate is taken)."""
+    con = session.connection()
+    con.exec_driver_sql(f"CREATE VIRTUAL TABLE IF NOT EXISTS {_PREFIX_VOCAB} USING fts5vocab(main, article_fts, row)")
+    try:
+        rows = [str(r[0]) for r in session.execute(
+            text(f"SELECT term FROM {_PREFIX_VOCAB} WHERE term >= :p AND term < :hi ORDER BY term LIMIT 3"),  # noqa: S608  # nosec B608 # a module constant
+            {"p": prefix, "hi": prefix + "\U0010ffff"},
+        )]
+    finally:
+        con.exec_driver_sql(f"DROP TABLE IF EXISTS {_PREFIX_VOCAB}")
+    under = [t for t in rows if t.startswith(prefix)]
+    return under[0] if len(under) == 1 else None
 
 
 def _plain(tree: Any) -> bool:
@@ -223,6 +256,8 @@ class Plan:
     tree: Any
     phrases: list
     terms: dict[int, str]
+    #: phrase index -> its tokenized prefix, for a prefix phrase standing for its one word (checked again inside the page)
+    prefixes: dict[int, str] = field(default_factory=dict)
 
 
 def plan_of(session: Any, match: str) -> Plan | None:
@@ -235,12 +270,15 @@ def plan_of(session: Any, match: str) -> Plan | None:
     if not phrases or not _plain(tree):
         return None
     terms: dict[int, str] = {}
+    prefixes: dict[int, str] = {}
     for p in phrases:
         t = _term_of(session, p.match)
         if t is None:
             return None
-        terms[p.index] = t
-    return Plan(match, tree, list(phrases), terms)
+        terms[p.index] = t[0]
+        if t[1] is not None:
+            prefixes[p.index] = t[1]
+    return Plan(match, tree, list(phrases), terms, prefixes)
 
 
 # --------------------------------------------------------------------------- #
@@ -448,6 +486,10 @@ def page(session: Any, plan: Plan, k: int, *, gate: str, weights: tuple[float, f
     totals = gr.file_totals(reads)
     if totals is None:
         return no("empty_index")
+    # A prefix stands for its one word only while the index holds no other word under it: read again after the totals key,
+    # which the page compares at its end, so a word added under the prefix since the plan refuses the page.
+    if any(_only_word_under(session, pre) != plan.terms[pi] for pi, pre in plan.prefixes.items()):
+        return no("prefix_moved")
     have_triggers = int(session.execute(text(
         "SELECT count(*) FROM sqlite_master WHERE type = 'trigger' AND name IN ('article_fts_top_au', 'article_fts_top_ai')"
     )).scalar() or 0)
@@ -472,7 +514,7 @@ def page(session: Any, plan: Plan, k: int, *, gate: str, weights: tuple[float, f
     avgdl = totals.tokens / totals.rows
     # Counted here, never kept: nothing of the query outlives the search (R1021).
     hits = {p.index: int(session.execute(text("SELECT count(*) FROM (SELECT rowid FROM article_fts WHERE article_fts MATCH :q)"),
-                                          {"q": p.match}).scalar() or 0) for p in plan.phrases}
+                                          {"q": _counted(plan, p)}).scalar() or 0) for p in plan.phrases}
     idf_now = {p.index: gr.idf(totals.rows, hits[p.index]) for p in plan.phrases}
     stale = []
     bound_of: dict[int, float] = {}

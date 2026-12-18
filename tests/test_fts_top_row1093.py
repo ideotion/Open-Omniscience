@@ -60,8 +60,11 @@ def _same_page(got: list[int], full: list[tuple[int, float]]) -> bool:
     return all(abs(score[a] - score[b]) <= 1e-13 * abs(score[b]) for a, b in zip(got, want, strict=True) if a != b)
 
 
+_PREFIXES = ["harb*", "cran*", "pilo*", "rai*", "freig*"]  # row 1104: each covers one word of the synthetic vocabulary
+
+
 def _queries(rng: random.Random) -> list[str]:
-    qs = list(_WORDS)
+    qs = list(_WORDS) + _PREFIXES + ["harb* rai*", "pilo* OR freig*", "harbour cran*"]
     for _ in range(25):
         a, b = rng.sample(_WORDS, 2)
         qs.append(f"{a} {b}")
@@ -165,7 +168,7 @@ def test_rewrites_and_reused_numbers_are_logged_and_a_rebuild_empties_the_lists(
 def test_a_query_the_lists_do_not_cover_has_no_plan(tmp_path, monkeypatch):
     _rng, eng = _library(tmp_path, monkeypatch, 9, n=40)
     with Session(eng) as s:
-        for q in ['"grain wheat"', "harbour NOT rail", "har*", "title:harbour"]:
+        for q in ['"grain wheat"', "harbour NOT rail", "w1*", "title:harbour", "title:harb*"]:  # w1* covers many words
             assert fts_top.plan_of(s, fts.build_match(q, grammar=True)) is None, q
         assert fts_top.plan_of(s, fts.build_match("harbour OR (grain AND wheat)", grammar=True)) is not None
     eng.dispose()
@@ -499,4 +502,38 @@ def test_an_index_row_without_its_article_falls_back(tmp_path, monkeypatch):
         out: list = []
         got = fts_top.page(s, plan, 5, gate=fts._user_gate(), outcome=out)
         assert got is None and out[-1].reason == "orphan"
+    eng.dispose()
+
+
+def test_a_prefix_over_one_word_is_that_words_ranking(tmp_path, monkeypatch):
+    """Row 1104: FTS5 ranks a prefix that the index holds one word under exactly as that word; the lists answer it."""
+    _rng, eng = _library(tmp_path, monkeypatch, 73, n=300)
+    with Session(eng) as s:
+        assert fts_top.build_term(s, "harbour")
+        plan = fts_top.plan_of(s, fts.build_match("harb*", grammar=True))
+        assert plan is not None and plan.terms == {0: "harbour"} and plan.prefixes == {0: "harb"}
+        for k in (1, 5, 25):
+            got = fts_top.page(s, plan, k, gate=fts._user_gate())
+            s.rollback()
+            assert got is not None and _same_page(got, _full(s, plan.match, k))
+            assert _same_page(got, _full(s, fts.build_match("harbour", grammar=True), k))
+    eng.dispose()
+
+
+def test_a_word_added_under_the_prefix_refuses_the_page(tmp_path, monkeypatch):
+    """Row 1104: a second word under the prefix, written after the plan was made, makes the page refuse (it would no longer
+    be the one word's ranking)."""
+    rng, eng = _library(tmp_path, monkeypatch, 79, n=200)
+    with Session(eng) as s:
+        assert fts_top.build_term(s, "harbour")
+        plan = fts_top.plan_of(s, fts.build_match("harb*", grammar=True))
+        assert plan is not None
+        s.rollback()
+        a = g._articles(rng, 1)[0]
+        a["content"] = "harbourside " * 30
+        g._insert_shared(sqlite3.connect(Path(eng.url.database)), [(None, a)])
+        out: list = []
+        assert fts_top.page(s, plan, 5, gate=fts._user_gate(), outcome=out) is None and out[-1].reason == "prefix_moved"
+        s.rollback()
+        assert fts_top.plan_of(s, fts.build_match("harb*", grammar=True)) is None  # two words now: today's path
     eng.dispose()
