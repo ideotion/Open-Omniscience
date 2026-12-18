@@ -74,7 +74,8 @@ def test_nothing_recorded_is_not_measured_with_no_value_and_no_date(isolated):
     m = _k13()
     assert m["verdict"] == "not-measurable-here"
     assert m["value"] is None and m["as_of"] is None
-    assert {b["vertical"]: b["state"] for b in m["verticals"]} == {"climate": "not-measured", "elections": "not-measured",
+    assert {b["vertical"]: b["state"] for b in m["verticals"]} == {"climate": "not-measured", "conflict": "not-measured",
+                                                                 "elections": "not-measured",
                                                                  "law": "not-measured", "medical": "not-measured",
                                                                  "osm": "not-measured",
                                                                  "wiki": "not-measured"}
@@ -88,7 +89,7 @@ def test_a_recorded_fetch_is_counted_with_its_own_date_and_an_open_bar(isolated)
     m = _k13()
     assert m["verdict"] == "measured-no-bar"
     assert "pending-ruling" in m["target"]
-    assert (m["value"], m["n"]) == (1, 6)
+    assert (m["value"], m["n"]) == (1, 7)
     assert m["as_of"] == rec["measured_at"]
     row = _block(m, "climate")["datasets"][0]
     assert (row["dataset"], row["figures"], row["outcome"]) == ("oni", 120, "fetched, stored new or revised figures")
@@ -111,7 +112,7 @@ def test_a_source_that_gave_no_figures_is_recorded_but_is_no_first_slice(isolate
     assert block["state"] == "recorded" and block["first_slice"] is False
     assert block["datasets"][0]["outcome"] == "source gave no figures"
     # Measured: the count is 0 of 2, a value, not "not measured".
-    assert (m["verdict"], m["value"], m["n"]) == ("measured-no-bar", 0, 6)
+    assert (m["verdict"], m["value"], m["n"]) == ("measured-no-bar", 0, 7)
     assert K.run_kpi_selftest()["passed"]
 
 
@@ -161,7 +162,7 @@ def test_an_election_snapshot_with_rows_is_the_elections_first_slice(isolated, m
     block = _block(m, "elections")
     assert block["state"] == "recorded" and block["first_slice"] is True
     assert block["snapshot_rows"] == 42 and block["floor_countries"] > 0
-    assert (m["verdict"], m["value"], m["n"], m["as_of"]) == ("measured-no-bar", 1, 6, "2026-11-01")
+    assert (m["verdict"], m["value"], m["n"], m["as_of"]) == ("measured-no-bar", 1, 7, "2026-11-01")
 
 
 def test_an_empty_snapshot_is_recorded_but_is_no_first_slice(isolated, monkeypatch):
@@ -211,7 +212,7 @@ def test_both_verticals_are_counted_apart_never_blended(isolated, monkeypatch):
     _snapshot(monkeypatch, _SNAP)
     K.record_climate_fetch(_fetch())
     m = _k13()
-    assert (m["value"], m["n"]) == (2, 6)
+    assert (m["value"], m["n"]) == (2, 7)
     assert "climate, elections" in m["method"]
 
 
@@ -237,6 +238,7 @@ def test_the_kpi_get_opens_no_socket(isolated, monkeypatch):
     K.record_osm_lane([_osm_row()])
     K.record_wiki_coverage([_wiki_row()], True)
     K.record_medical_fetch(_medical())
+    K.record_conflict_load({"dataset": "ged", "ok": True, "state": "loaded", "version": "26.1", "events": 3, "origin": "file"})
     _snapshot(monkeypatch, _SNAP)
 
     def refuse(*a, **k):
@@ -246,7 +248,7 @@ def test_the_kpi_get_opens_no_socket(isolated, monkeypatch):
     monkeypatch.setattr(socket, "create_connection", refuse)
     monkeypatch.setattr(socket.socket, "connect", refuse)
     m = _k13()
-    assert (m["verdict"], m["value"], m["n"]) == ("measured-no-bar", 6, 6)
+    assert (m["verdict"], m["value"], m["n"]) == ("measured-no-bar", 7, 7)
     assert all(b["state"] == "recorded" for b in m["verticals"])  # every block read its record, none hit its error path
 
 
@@ -372,7 +374,7 @@ def test_the_law_lane_is_a_block_under_k13_never_a_new_metric(isolated):
     assert (block["documents"], block["jurisdictions"], block["never_checked"]) == (12, 2, 1)
     assert (block["oldest_check_age_hours"], block["newest_check_age_hours"]) == (300.0, 2.5)
     assert block["floor_by_state"] == {"tracked": 2, "verified-not-yet-tracked": 1, "unverified": 2, "no-eligible-source": 0}
-    assert (m["verdict"], m["value"], m["n"]) == ("measured-no-bar", 1, 6)
+    assert (m["verdict"], m["value"], m["n"]) == ("measured-no-bar", 1, 7)
     assert K.run_kpi_selftest()["passed"]
 
 
@@ -489,7 +491,7 @@ def test_an_absent_osm_lane_is_a_measurement_not_a_gap(isolated):
     m = _k13()
     block = _block(m, "osm")
     assert (block["state"], block["lane"], block["first_slice"]) == ("recorded", "absent", False)
-    assert (m["verdict"], m["value"], m["n"]) == ("measured-no-bar", 0, 6)
+    assert (m["verdict"], m["value"], m["n"]) == ("measured-no-bar", 0, 7)
 
 
 def test_the_newest_applied_time_is_compared_by_age_and_odd_ones_are_ignored(isolated):
@@ -614,7 +616,7 @@ def test_a_wiki_report_with_nothing_seen_is_recorded_with_no_first_slice(isolate
     for key in ("pages_seen", "edition_articles", "gaps_total", "pages_with_text_lower_bound", "pages_with_text_upper_bound"):
         assert block[key] is None, key
     assert "no edition with pages seen" in block["reason"] and " 0 pages seen" not in block["method"]
-    assert (m["verdict"], m["value"], m["n"]) == ("measured-no-bar", 0, 6)
+    assert (m["verdict"], m["value"], m["n"]) == ("measured-no-bar", 0, 7)
 
 
 def test_a_wiki_sum_no_edition_could_give_is_unknown_never_zero(isolated):
@@ -742,3 +744,33 @@ def test_a_medical_fetch_that_applied_nothing_or_failed_says_so(isolated):
     assert _block(_k13(), "medical")["outcome"].startswith("fetched, stopped at a file that failed")
     K.record_medical_fetch(_medical(applied=0, failed="FileRefused: some exception text"))
     assert "exception text" not in (isolated / "vertical-medical.json").read_text(encoding="utf-8")
+
+
+# --------------------------------------------------------------------------- row 1151: the conflict block (S08-01 S3)
+def test_the_conflict_block_keeps_ged_and_candidate_apart_and_a_refusal_never_erases_a_release(isolated):
+    assert _block(_k13(), "conflict")["state"] == "not-measured"
+    K.record_conflict_load({"dataset": "ged", "ok": True, "state": "loaded", "version": "26.1", "events": 300,
+                            "origin": "fetch", "at": "2026-12-18T10:00:00+00:00"})
+    # A later refused import of GED is the last attempt; the release loaded before stays named beside it.
+    K.record_conflict_load({"dataset": "ged", "ok": False, "reason": "not_a_release", "origin": "file",
+                            "version": "../etc/passwd", "events": 5})
+    K.record_conflict_load({"dataset": "candidate", "ok": True, "state": "already_held", "version": "26.0.10",
+                            "origin": "fetch"})
+    b = _block(_k13(), "conflict")
+    assert (b["state"], b["first_slice"], b["datasets_loaded"], b["datasets_listed"]) == ("recorded", True, 1, 2)
+    assert (b["ged_events"], b["candidate_events"]) == (300, None), "never one figure for the two"
+    ged, cand = b["datasets"]
+    assert (ged["status"], ged["version"], ged["events"], ged["reason"]) == ("final", "26.1", 300, "not_a_release")
+    assert ged["outcome"] == "last attempt refused or failed" and ged["loaded_at"] == "2026-12-18T10:00:00+00:00"
+    assert cand["status"] == "preliminary" and cand["version"] is None and "changed nothing" in cand["outcome"]
+    assert b["as_of"] == "2026-12-18T10:00:00+00:00" and b["method"]
+    raw = (isolated / "vertical-conflict.json").read_text(encoding="utf-8")
+    assert "passwd" not in raw, "a value that is not UCDP's version shape is never written"
+
+
+def test_a_conflict_record_refuses_what_is_not_a_dataset_or_a_known_reason(isolated):
+    assert K.record_conflict_load({"dataset": "acled", "ok": True}) is None
+    assert K.record_conflict_load("ged") is None
+    K.record_conflict_load({"dataset": "ged", "ok": False, "reason": "Traceback: /home/x/file.csv"})
+    d = K.read_conflict_loads()["datasets"]["ged"]
+    assert d["reason"] is None and "last_loaded" not in d

@@ -397,9 +397,20 @@ def test_the_load_worker_imports_a_file_end_to_end(factory, monkeypatch):
         def set_progress(self, **_kw):
             pass
 
+    import src.monitoring.kpi as K
+
+    recorded = []
+    monkeypatch.setattr(K, "record_conflict_load", lambda rec: recorded.append(rec))
     out = api._load_worker(Ctx(), origin="file", ticket="t")
     assert out["state"] == "loaded" and out["events"] == 4 and api.last_outcome()["ok"] is True
     assert not api._PENDING
+    # K13 (row 1151): what the load did, as fixed tokens and counts.
+    assert [(r["dataset"], r["ok"], r["state"], r["version"], r["events"], r["origin"]) for r in recorded] == [
+        ("ged", True, "loaded", "26.1", 4, "file")]
+    api._PENDING["u"] = (b"not a release", "x.csv")
+    with pytest.raises(Exception):  # noqa: B017 - the refusal's own type is tested elsewhere
+        api._load_worker(Ctx(), origin="file", ticket="u")
+    assert recorded[-1]["ok"] is False and recorded[-1]["reason"] in F.FAILURE_REASONS
 
 
 def test_a_fetch_of_another_version_than_asked_is_refused(factory, monkeypatch):

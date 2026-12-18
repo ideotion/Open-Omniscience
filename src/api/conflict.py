@@ -14,6 +14,7 @@ job kind; Stop on the job ends it once a download has arrived (airplane mode end
 
 from __future__ import annotations
 
+import contextlib
 import threading
 from datetime import UTC, datetime
 
@@ -41,6 +42,17 @@ def _note(dataset: str | None, origin: str, ok: bool, reason: str | None, result
         _LAST.clear()
         _LAST.update({"at": datetime.now(UTC).isoformat(timespec="seconds"), "dataset": dataset, "origin": origin,
                       "ok": ok, "reason": reason, "state": (result or {}).get("state")})
+
+
+def _record_for_k13(dataset: str | None, origin: str, ok: bool, reason: str | None, result: dict | None = None) -> None:
+    """K13's conflict block (row 1151): fixed tokens, the release version and its event count; never a name or a text."""
+    with contextlib.suppress(Exception):  # a diagnostic never fails the load
+        from src.monitoring.kpi import record_conflict_load
+
+        r = result or {}
+        record_conflict_load({"dataset": r.get("dataset") or dataset, "at": datetime.now(UTC).isoformat(), "origin": origin,
+                              "ok": ok, "reason": reason, "state": r.get("state"), "version": r.get("version"),
+                              "events": r.get("events")})
 
 
 def _load_worker(ctx, *, origin: str, dataset: str | None = None, ticket: str | None = None) -> dict:
@@ -76,14 +88,18 @@ def _load_worker(ctx, *, origin: str, dataset: str | None = None, ticket: str | 
             )
     except UcdpFormatError as exc:
         _note(dataset, origin, False, "not_a_release")
+        _record_for_k13(dataset, origin, False, "not_a_release")
         raise ReleaseRefused(str(exc)) from None
     except BaseException as exc:
         from src.conflict.fetch import failure_reason
 
-        _note(dataset, origin, False, failure_reason(exc, origin))
+        why = failure_reason(exc, origin)
+        _note(dataset, origin, False, why)
+        _record_for_k13(dataset, origin, False, why)
         raise
     ctx.set_progress(done=3, total=3, detail="done")
     _note(release.dataset, origin, True, None, result)
+    _record_for_k13(release.dataset, origin, True, None, result)
     return result
 
 
