@@ -30,6 +30,15 @@ fixture, as at 0.5.0, and nothing it found was caused by encryption. The release
 the per-item PR numbers; the per-item lines this section is drawn from are in
 `docs/process/release-notes-0.6.0-lines.md`.
 
+### Known in this release
+
+- **Watches on very broad searches** (row 1138): a watch whose search matches more than 20,000 articles can count
+  too few new matches, or never fire, when its recent matches rank outside the best 20,000. This is in 0.2.0 to
+  0.6.0, and a later release fixes it. Until then, narrow a broad watch so that it matches fewer than 20,000 articles.
+- **Large evidence and signed bundles** (row 1135): a bundle made from a scope that matches more than 20,000
+  articles holds only the best 20,000 of them. This is in 0.2.0 to 0.6.0, and a later release fixes it. Until then,
+  keep the scope under 20,000 articles, and make large bundles again once the fix is out.
+
 ### Updating from 0.5.0
 
 - After updating from 0.5.0, the articles you already have keep the analysis 0.5.0 gave them (keywords, dates,
