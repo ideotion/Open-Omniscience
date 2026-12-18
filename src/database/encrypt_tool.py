@@ -400,13 +400,16 @@ def _exporting() -> Iterator[None]:
     """Row 1048 (R1039 (2)): counts the encrypted exports running in this process, each of which writes a ``<store>.enc-<time>``
     copy; the Delete button for a leftover of that shape refuses while one runs."""
     global _EXPORTS_RUNNING
-    with _EXPORTS_LOCK:
-        _EXPORTS_RUNNING += 1
+    counted = False
     try:
+        with _EXPORTS_LOCK:
+            _EXPORTS_RUNNING += 1
+            counted = True
         yield
     finally:
-        with _EXPORTS_LOCK:
-            _EXPORTS_RUNNING -= 1
+        if counted:
+            with _EXPORTS_LOCK:
+                _EXPORTS_RUNNING -= 1
 
 
 def export_running() -> bool:
