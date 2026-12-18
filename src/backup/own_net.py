@@ -841,13 +841,11 @@ def _matches_record(name: str, st: os.stat_result, recorded, sqlite_head: Callab
     if head is False:
         return True
     # Row 1108: a ``pending`` mark left by a rewrite that never wrote (a stop between the mark and its first page): the head is
-    # still SQLite's and the file's modification time is the one the mark was taken on, so no write reached it since the delete
-    # checked it against the record. It stays the copy (its change time may have moved, e.g. a chmod), never "unrecorded".
-    got = mark.get("file")
-    return (
-        head is True and mark.get("outcome") == "pending" and isinstance(got, list) and len(got) >= 4
-        and got[3] == st.st_mtime_ns and want[3] == st.st_mtime_ns
-    )
+    # still SQLite's and the file's modification time is the one the record holds, so no write reached it since it was made. It
+    # stays the copy (its change time may have moved, e.g. a chmod), never "unrecorded".
+    # The record's modification time (a stat by name, as this one) is the witness; the mark's own times come from a handle, which
+    # Windows can report differently (row 591), so they are not compared.
+    return head is True and mark.get("outcome") == "pending" and want[3] == st.st_mtime_ns
 
 
 def overwritten_before(name: str, st: os.stat_result) -> dict | None:
@@ -909,9 +907,10 @@ def note_overwritten(name: str, st: os.stat_result, outcome: str, plain: bool | 
 
 def drop_overwritten(name: str) -> None:
     """The file ``name`` is gone: its mark goes too. Never raises."""
-    from src.safety.file_lock import atomic_replace, file_lock
-
     with suppress(Exception):
+        # row 1108: the import inside, so "never raises" holds
+        from src.safety.file_lock import atomic_replace, file_lock
+
         path = _record_path()
         with file_lock(path):
             cur = _record_for_write()
