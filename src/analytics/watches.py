@@ -261,8 +261,12 @@ def list_watches(session: Session, *, history_limit: int = 5) -> list[dict]:
             _refuse_exclusion_shape(w.query)
         except WatchQueryShapeError as exc:
             row["query_refused"] = http_detail(exc)
-        except Exception:  # noqa: BLE001 - a disclosure must never break the list (a pathological query, say)
-            pass
+        except Exception as exc:  # noqa: BLE001 - a disclosure must never break the list
+            import logging
+
+            from src.monitoring.secret_scrub import log_failure
+
+            log_failure(logging.getLogger(__name__), "watch row: query check failed", exc, level=logging.WARNING)
         # Q510's other half: the row DISCLOSES the ring. A watch that silently widened
         # what interrupts the reader would be the informed-consent rule broken on the one
         # surface that reaches out to them rather than waiting to be opened.
