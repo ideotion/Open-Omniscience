@@ -640,6 +640,20 @@ def note_pins(main: Path, pins: dict[str, tuple[int, int]]) -> bool:
         return False
 
 
+def plaintext_pins_readable(main: Path) -> bool:
+    """Whether the pins of the library at ``main`` can be told (row 1109): True when no record exists, or when it exists and
+    its pins read; False when it exists and cannot be read, where :func:`plaintext_pins` answers ``{}``. Never raises."""
+    try:
+        path = _record_path(main)
+        if not os.path.lexists(path):
+            return True
+        raw = _record_bytes(path)  # None for a link, a non-regular file, an oversized one or a failed read
+        doc = json.loads(raw.decode("utf-8")) if raw else None
+        return isinstance(doc, dict) and isinstance(doc.get("stores"), dict)
+    except Exception:  # noqa: BLE001 - cannot tell
+        return False
+
+
 def plaintext_pins(main: Path) -> dict[str, tuple[int, int]]:
     """The pins the record holds, ``{"seg-<n>.db": (device, inode)}``. Never raises."""
     try:

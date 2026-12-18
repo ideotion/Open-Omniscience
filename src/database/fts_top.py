@@ -80,7 +80,8 @@ MAX_DRIFT = 1.10
 #: New articles above the watermark beyond which the list is built again (they are ranked by FTS5 at each search).
 MAX_TAIL_FRACTION = 0.05
 
-#: Words listed at most; the oldest list built goes first (DEPTH 2,000 at 1M articles: about 47 KB a word, so ~47 MB in all).
+#: Words listed at most, shared between the scripts of the library's words by their share of the index (:func:`wanted_terms`);
+#: the oldest list built goes first (DEPTH 2,000 at 1M articles: about 47 KB a word, so ~47 MB in all).
 MAX_WORDS = 1000
 
 #: Prefix lengths (in characters of the index's own words) that get a list of their own (row 1104 B). A prefix of four or
@@ -801,26 +802,69 @@ def _gated(session: Any, ids: list[int], gate: str) -> list[int]:
 _TEMP_VOCAB = "temp.oo_fts_top_vocab"
 
 
-def wanted_terms(session: Any) -> list[str]:
+def wanted_terms(session: Any, *, cap: int | None = None, stop: threading.Event | None = None) -> list[str]:
     """The words to list: every index term held by at least :func:`min_articles` articles, the commonest first, at most
-    :data:`MAX_WORDS`. Chosen from the index alone, never from what was searched (R1021: with search history off nothing
-    about a query is written, and these lists are written)."""
+    ``cap`` (default :data:`MAX_WORDS`). Chosen from the index alone, never from what was searched (R1021: with search history off nothing
+    about a query is written, and these lists are written).
+
+    The cap is SHARED BETWEEN SCRIPTS as the prefixes' is (:func:`_share_cap`, Plan on row 1104 B): a script's commonest words
+    get its share of the slots, so a large language cannot fill the cap and leave a smaller one none.
+
+    One pass over the vocabulary in bounded memory (security read B): the scripts' weights are summed as it goes, and each
+    script keeps at most its ``cap`` commonest words (no script can take more than ``cap``), whatever the floor lets through.
+    ``stop`` interrupts the pass (none is chosen then)."""
+    cap = MAX_WORDS if cap is None else int(cap)
+    if cap <= 0:
+        return []
+    floor = min_articles()
+    weight: dict[str, int] = {}
+    best: dict[str, list[tuple[int, str]]] = {}  # script -> its commonest qualifying words seen so far, at most 2 * cap
+    script_of: dict[str, str] = {}
     # A temp virtual table holds no data of its own (it reads the index); it is not a table of the store. Made on the
     # connection directly: through the session a CREATE would count as a write and take the writer gate for the whole scan.
     con = session.connection()
     con.exec_driver_sql(f"CREATE VIRTUAL TABLE IF NOT EXISTS {_TEMP_VOCAB} USING fts5vocab(main, article_fts, row)")
+    reading = None
     try:
-        return [str(r[0]) for r in session.execute(
-            text(f"SELECT term FROM {_TEMP_VOCAB} WHERE doc >= :f ORDER BY doc DESC, term LIMIT :n"),  # noqa: S608  # nosec B608 # a module constant
-            {"f": min_articles(), "n": MAX_WORDS},
-        )]
+        if stop is not None:  # a stop interrupts the pass, as it does a build's reads
+            reading = (stop, con.connection.dbapi_connection)
+            with _READING_LOCK:
+                _READING.append(reading)
+        for seen, (term, docs) in enumerate(session.execute(text(f"SELECT term, doc FROM {_TEMP_VOCAB}"))):  # noqa: S608  # nosec B608 # a module constant
+            if stop is not None and seen % 65536 == 0 and stop.is_set():
+                return []
+            if not term:  # a NULL or empty term names no word
+                continue
+            term, docs = str(term), int(docs or 0)
+            sc = script_of.get(term[0])
+            if sc is None:  # one Unicode name lookup per first character, not per word (security read A)
+                sc = script_of[term[0]] = _script(term[0])
+            weight[sc] = weight.get(sc, 0) + docs
+            if docs < floor:
+                continue
+            kept = best.setdefault(sc, [])
+            kept.append((-docs, term))
+            if len(kept) < 2 * cap:  # the guard-clause form (R163)
+                continue
+            kept.sort()  # keep the script's commonest ``cap``: memory stays bounded by scripts x cap
+            del kept[cap:]
     finally:
+        if reading is not None:
+            with _READING_LOCK:
+                _READING.remove(reading)
         con.exec_driver_sql(f"DROP TABLE IF EXISTS {_TEMP_VOCAB}")
+    if stop is not None and stop.is_set():
+        return []
+    found = sorted(w for kept in best.values() for w in kept)
+    found_by_docs = [(-d, t) for d, t in found]  # commonest first, then by term, as ORDER BY doc DESC, term
+    if len(found_by_docs) <= cap:  # every word past the floor fits: no share to work out
+        return [t for _d, t in found_by_docs]
+    return _share_cap(found_by_docs, weight, cap)
 
 
 def _script(ch: str) -> str:
     """The script a word's first character is written in (``LATIN``, ``CYRILLIC``, ``ARABIC``, ``CJK``...), from its Unicode
-    name; digits are ``DIGIT``. Only used to share :data:`MAX_PREFIXES` between the library's scripts."""
+    name; digits are ``DIGIT``. Only used to share :data:`MAX_WORDS` and :data:`MAX_PREFIXES` between the library's scripts."""
     import unicodedata
 
     name = unicodedata.name(ch, "")
@@ -893,18 +937,25 @@ def wanted_prefixes(session: Any, *, cap: int | None = None, stop: threading.Eve
         weight[sc] = weight.get(sc, 0) + docs
     found = [(n, pre + "*") for pre, n in kept.items()]
     found.sort(key=lambda x: (-x[0], x[1]))
+    return _share_cap(found, weight, cap)
+
+
+def _share_cap(found: list[tuple[int, str]], weight: dict[str, int], cap: int) -> list[str]:
+    """``cap`` of the ``(articles, term)`` in ``found`` (commonest first), shared between scripts by ``weight`` (each script's
+    article-count total over the whole index): each script's share first, its commonest terms first, then any slot a script
+    leaves unused to the commonest terms left. Returned commonest first."""
     total = sum(weight.values()) or 1
     share = {sc: int(cap * w // total) for sc, w in weight.items()}
     chosen: list[str] = []
     taken: set[str] = set()
     used: dict[str, int] = {}
-    for _docs, term in found:  # each script's share first, its commonest prefixes first
+    for _docs, term in found:  # each script's share first, its commonest terms first
         sc = _script(term[0])
         if used.get(sc, 0) < share.get(sc, 0):
             used[sc] = used.get(sc, 0) + 1
             chosen.append(term)
             taken.add(term)
-    for _docs, term in found:  # then the slots left over, to the commonest prefixes left
+    for _docs, term in found:  # then the slots left over, to the commonest terms left
         if len(chosen) >= cap:
             break
         if term not in taken:
@@ -924,7 +975,7 @@ def due_terms(session: Any, want: list[str] | None = None, *, stop: threading.Ev
     from src.database import global_rank as gr
 
     if want is None:
-        want = wanted_terms(session)
+        want = wanted_terms(session, stop=stop)
     if not want:
         return []
     totals = gr.file_totals(gr._SessionReads(session))
@@ -1067,7 +1118,7 @@ class Builder:
             s.rollback()
             if totals is None or totals.key == self._last_key:
                 return 0
-            want = wanted_terms(s) + wanted_prefixes(s, stop=self._stop)
+            want = wanted_terms(s, stop=self._stop) + wanted_prefixes(s, stop=self._stop)
             if self._stop.is_set():
                 return 0
             complete = [True]
