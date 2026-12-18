@@ -85,17 +85,17 @@ _DISMISSED: dict[str, tuple[frozenset[str], str, str]] = {
         "forensics.pages_state_before_open calls read_header of monitoring/page_reading.py; osm/pbf.py defines a read_header too, and the graph cannot tell them apart",
     ),
     "src/wiki/dump_index.py::build_index": (
-        frozenset({"script", "dev-tool", "event-loop", "main:src/api/main.py::main", "main:src/monitoring/release_run_fresh_restore.py::main"}),
+        frozenset({"script", "dev-tool", "event-loop", "main:src/monitoring/release_run_fresh_restore.py::main"}),
         "build_index",
-        "scripts/collect_throughput_bench.py reaches catalog/cities.py::cached_index, which calls ITS OWN build_index; wiki/dump_index.py defines one too. Since 0.5.1 item 39 the law catalogue seed re-indexes the articles whose language it set (src/law/catalog.py -> index_article), which reaches the same cached_index from the lifespan (event-loop) and from main()",
+        "scripts/collect_throughput_bench.py reaches catalog/cities.py::cached_index, which calls ITS OWN build_index; wiki/dump_index.py defines one too. Since 0.5.1 item 39 the law catalogue seed re-indexes the articles whose language it set (src/law/catalog.py -> index_article), which reaches the same cached_index from the lifespan (event-loop); since row 1076 main() no longer opens the store before the server, so it no longer reaches it",
     ),
     "src/wiki/dumpread.py::_read_stream_block": (
-        frozenset({"script", "dev-tool", "event-loop", "main:src/api/main.py::main", "main:src/monitoring/release_run_fresh_restore.py::main"}),
+        frozenset({"script", "dev-tool", "event-loop", "main:src/monitoring/release_run_fresh_restore.py::main"}),
         "build_index",
         "only wiki/dump_index.build_index calls it (through iter_pages), and that is reached by the name collision above",
     ),
     "src/wiki/dumpread.py::iter_pages": (
-        frozenset({"script", "dev-tool", "event-loop", "main:src/api/main.py::main", "main:src/monitoring/release_run_fresh_restore.py::main"}),
+        frozenset({"script", "dev-tool", "event-loop", "main:src/monitoring/release_run_fresh_restore.py::main"}),
         "build_index",
         "only wiki/dump_index.build_index calls it, and that is reached by the name collision above",
     ),
@@ -390,11 +390,12 @@ def test_the_console_script_is_a_function_of_the_graph():
 
 def test_the_reach_finder_sees_a_chain_it_was_written_to_find():
     """Anti-vacuity on the real repo: ``heal_bulk_build`` was reachable from the console script (``main`` -> ``_serve`` -> ``init_db``) until this file's change
-    converted it. Its caller chain is still there, so the finder must still report the entry."""
+    converted it. Row 1076 took ``init_db`` out of ``_serve`` (the lifespan opens the store in a background thread), but ``init_db`` itself is still a
+    main-thread entry, so the finder must still report one on that chain."""
     graph = _repo_graph()
     ambiguous, console = _ambiguous(graph), _console_entries()
     tokens = _tokens(graph, "src/analytics/bulk_build.py::heal_bulk_build", ambiguous, console)
-    assert "main:src/api/main.py::main" in tokens, tokens
+    assert "main:src/database/session.py::init_db" in tokens, tokens
 
 
 _PLANT = {

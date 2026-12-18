@@ -497,7 +497,7 @@ Tabs **Erkunden** in der Seitenleiste; die Analyse der gefundenen Artikel
 eine Schaltfläche drücken müssen. Eine Suche ohne Wörter und ohne Filter listet einfach jeden Artikel auf und
 wertet nichts aus.
 
-- **Boolesche Abfrage** — unterstützt `AND` / `OR` / `NOT`, `"exact phrases"` und
+- **Boolesche Abfrage** — unterstützt `AND` / `OR` / `NOT` (oder `-word`), `"exact phrases"` und
   Klammern mit korrektem Vorrang, z. B.
   `(climate OR energy) AND policy NOT opinion`. Gestützt auf SQLite FTS5 und vollständig
   parametrisiert (keine Injection).

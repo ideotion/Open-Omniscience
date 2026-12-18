@@ -489,7 +489,7 @@ caveat one click away.
 button to press. A search with no words and no filter simply lists every article and
 analyses nothing.
 
-- **Boolean query** — supports `AND` / `OR` / `NOT`, `"exact phrases"`, and
+- **Boolean query** — supports `AND` / `OR` / `NOT` (or `-word`), `"exact phrases"`, and
   parentheses with correct precedence, e.g.
   `(climate OR energy) AND policy NOT opinion`. Backed by SQLite FTS5 and fully
   parameterised (no injection).

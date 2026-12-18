@@ -421,6 +421,13 @@ class ReindexJobManager:
                             drain_pool=drain_pool,
                             should_stop=self._page_should_stop,
                         )
+                    from src.database import after_shutdown as _after_shutdown
+
+                    if _after_shutdown.refused_kind() is not None:
+                        # Row 1067 (final read of #2695): the shutdown closed the database to this run mid-page. The page's
+                        # per-article writes were refused and counted as failed, so its last id is NOT a committed cursor: the
+                        # run ends here as paused at the cursor saved after the previous page, and a resume redoes this page.
+                        raise _after_shutdown.WriteAfterShutdownRefused("reindex page cut by the shutdown")
                     after = int(r["last_id"])
                     if drain_pool._closed:
                         # A page stopped with a window computing ahead closes the pool for good, so that window cannot start
@@ -543,6 +550,16 @@ class ReindexJobManager:
                     drain_pool.close()
                 session.close()
         except Exception as exc:  # noqa: BLE001 - surface the failure, never crash the thread
+            from src.database.after_shutdown import WriteAfterShutdownRefused
+
+            if isinstance(exc, WriteAfterShutdownRefused):
+                # Row 1067 (security read B of #2695): the app's shutdown closed the database to this run after ending its workers.
+                # That is an interruption, not a failure: kept as paused at its last committed cursor, so the next start offers to
+                # resume it, as for a run the process ended (``_load_persisted``).
+                with self._lock:
+                    self._state = "paused"
+                    self._save()
+                return
             with self._lock:
                 self._state = "error"
                 self._error = engine_text(exc)

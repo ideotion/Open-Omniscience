@@ -1,0 +1,2 @@
+date,area,item,status,refs,key_paths,summary
+2026-12-17,shutdown,Row 1067: re-index worker processes and their forkserver end at the app's shutdown,shipped,PR #2695; row 1067; audit D5-7,src/analytics/reindex_parallel.py; src/api/main.py; tests/test_reindex_workers_stop_at_shutdown_row1067.py,A SIGTERM right after a re-index started left its forkserver and three ~290 MB workers running. The lifespan shutdown now ends live pool workers after the jobs' deadline and stops the forkserver.

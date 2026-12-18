@@ -502,6 +502,8 @@ def compute_alerts(
         "hazards_stale": bool(snapshot.get("stale", True)),
         "hazards_available": bool(snapshot.get("available", False)),
         "hazards_age_hours": snapshot.get("age_hours"),
+        # Row 1051: feeds that failed at the last refresh and whose records are the earlier ones, with their own date.
+        "hazards_kept_feeds": list(snapshot.get("kept_feeds") or []),
         "sources_used": {
             "hazards": sum(len(tiers[t]["hazards"]) for t in TIERS),
             "watches": len(fired),

@@ -28,13 +28,17 @@ _CHILD = """
 import os, subprocess, sys
 def _environ_of(pid):
     # A process in the middle of its exec has an empty environment: read until it has one (PATH is always passed), so "clean" is never
-    # the answer for a process that was read too early.
+    # the answer for a process that was read too early. Read only once it HAS exec'd (its command line is no longer this process's):
+    # between fork and exec /proc shows this process's own start-time environment, which held the passphrase, so a slow runner read
+    # it there and reported the passphrase in a process that never had it (seen once on CI, #2695).
     import time
+    own = open('/proc/self/cmdline', 'rb').read()
     data = b''
-    for _ in range(100):
-        data = open(f'/proc/{{pid}}/environ', 'rb').read()
-        if b'PATH=' in data:
-            break
+    for _ in range(200):
+        if open(f'/proc/{{pid}}/cmdline', 'rb').read() not in (b'', own):
+            data = open(f'/proc/{{pid}}/environ', 'rb').read()
+            if b'PATH=' in data:
+                break
         time.sleep(0.05)
     assert b'PATH=' in data, 'the environment never appeared'
     return data
@@ -288,13 +292,17 @@ _FORKSERVER_ONLY = """
 import os
 def _environ_of(pid):
     # A process in the middle of its exec has an empty environment: read until it has one (PATH is always passed), so "clean" is never
-    # the answer for a process that was read too early.
+    # the answer for a process that was read too early. Read only once it HAS exec'd (its command line is no longer this process's):
+    # between fork and exec /proc shows this process's own start-time environment, which held the passphrase, so a slow runner read
+    # it there and reported the passphrase in a process that never had it (seen once on CI, #2695).
     import time
+    own = open('/proc/self/cmdline', 'rb').read()
     data = b''
-    for _ in range(100):
-        data = open(f'/proc/{{pid}}/environ', 'rb').read()
-        if b'PATH=' in data:
-            break
+    for _ in range(200):
+        if open(f'/proc/{{pid}}/cmdline', 'rb').read() not in (b'', own):
+            data = open(f'/proc/{{pid}}/environ', 'rb').read()
+            if b'PATH=' in data:
+                break
         time.sleep(0.05)
     assert b'PATH=' in data, 'the environment never appeared'
     return data

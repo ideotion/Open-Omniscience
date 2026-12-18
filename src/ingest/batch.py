@@ -296,7 +296,7 @@ class ArticleBatch:
                     # database error can quote the row's parameters, the URL among them
                     log_failure(
                         _LOG,
-                        f"collect redo: unexpected error storing {failure_url(e.requested_url)}; recounted as an error, re-fetched next pass",
+                        f"collect redo: unexpected error storing {failure_url(e.requested_url)}; recounted as an error, asked for again on the next passes (up to 3 in a row)",
                         exc,
                         *address_secrets(e.requested_url),
                         level=logging.WARNING,
@@ -578,7 +578,7 @@ class ArticleBatch:
             self.tally["errors"] += 1
             _LOG.warning(
                 "collect redo: an article could not be stored (transient db "
-                "error); skipped this pass, re-fetched next pass"
+                "error); skipped this pass, asked for again on the next passes (up to 3 in a row)"
             )
             return
         article = holder["article"]

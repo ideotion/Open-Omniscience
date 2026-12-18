@@ -1,0 +1,2 @@
+date,area,item,status,refs,key_paths,summary
+2026-12-17,medical,Row 1050: a newer Crossref retraction answer keeps the one it replaces,shipped,PR #2695; row 1050; audit D3-7,src/medical/lane_models.py; src/medical/store.py; src/static/app-medical.js; tests/test_medical_crossref.py,"A re-check overwrote the earlier Crossref answer, so a retraction that later disappeared from Crossref left no trace. Each changed answer is now kept with its date (history_json, 50 newest), and the page says 'Retraction no longer listed by Crossref' with the earlier answers; 7 strings x12."

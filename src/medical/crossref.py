@@ -17,8 +17,9 @@ and ``/v1/works/`` (a redirect anywhere else is refused before it is sent), prot
 refuses before the first request with the kill switch named, and ends a run under way between two requests, named.
 
 WHAT IS STORED (``medical_retraction_checks``, one row per DOI, replaced by each newer ANSWER -- a failure, or a "not found"
-after an earlier answer, only stamps the attempt and keeps that answer): when it was asked, the outcome, and the notices
-Crossref listed (type, source, date, Retraction Watch record id, the notice's DOI). Outcomes:
+after an earlier answer, only stamps the attempt and keeps that answer; an answer that DIFFERS keeps the one it replaces, with
+its date, in ``history_json``, row 1050): when it was asked, the outcome, and the notices Crossref listed (type, source, date,
+Retraction Watch record id, the notice's DOI). Outcomes:
 
 * ``retracted`` -- Crossref lists a retraction, withdrawal or removal for this DOI;
 * ``notice`` -- Crossref lists a notice that is not one of those (a correction, an expression of concern, ...);

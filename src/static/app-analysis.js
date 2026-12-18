@@ -2497,6 +2497,18 @@
       if (!n || !seg || typeof seg.total !== "number") return "";
       return tf("{n} of {m} corpus files could not be searched.", {n: fmtNum(n, 0), m: fmtNum(seg.total + 1, 0)});
     }
+    // Row 1055 (audit D4-4): a date range cannot hold an article with no publication date; how many matched everything else
+    // is said on the count line (`undated_left_out` = {count, exact[, reason]}), never left silent. Empty without a range.
+    function _undatedLeftOutText(d, tf) {
+      const u = d && d.undated_left_out;
+      if (!u || typeof u !== "object") return "";
+      if (u.count == null) return tf("Articles with no publication date are left out by the date range; how many was not counted across your corpus files.");
+      const n = Math.max(0, Number(u.count) || 0);
+      if (!n) return "";
+      return u.exact === false
+        ? tf("At least {n} article(s) with no publication date also matched; the date range leaves them out.", {n: fmtNum(n, 0)})
+        : tf("{n} article(s) with no publication date also matched; the date range leaves them out.", {n: fmtNum(n, 0)});
+    }
     // R1044/R1045 (row 1083): the "ranked separately" line is shown (not only on hover) whenever the payload says a relevance order
     // was merged across files (`ordering.parts_statement`); every other order is exact across files and says nothing.
     function _anSegmentsNote(seg, t, TFW, ordering) {
@@ -3371,6 +3383,7 @@
           : stf("{n} result(s)", {n: data.total})) + (_atLeast ? "</span>" : "")
           + (_unread ? `<span id="search-unread" class="card-caveat"> · ${esc(_unread)}</span>` : "")
           + (_notCovered ? `<span id="search-not-covered" class="card-caveat"> · ${esc(_notCovered)}</span>` : "")
+          + (_undatedLeftOutText(data, stf) ? `<span id="search-undated" class="card-caveat"> · ${esc(_undatedLeftOutText(data, stf))}</span>` : "")
           // R864 (2), row 509: the exact count follows in a second request; until it answers, say so.
           + (_capped && !_unread ? `<span id="search-count-state" class="muted"> · ${esc(stf("counting all…"))}</span>` : "")
           // Q618: relevance is the default order for a query, and a ranked list is not a
@@ -4207,9 +4220,13 @@
     function _advParse(q) {
       const toks = _advTokens(q), chips = [];
       for (let i = 0; i < toks.length; i++) {
-        const tk = toks[i];
-        const neg = i > 0 && toks[i - 1].text === "NOT";
-        const start = neg ? toks[i - 1].start : tk.start;
+        let tk = toks[i];
+        // Row 1054: a leading "-" excludes as NOT does (fts._minus_as_not): "-title:oil" is a NOT'd chip.
+        const minus = tk.text.length > 1 && tk.text[0] === "-" && /^-(?:title|author|source|url|tag):/i.test(tk.text)
+          && (tk.start === 0 || /[\s(]/.test(String(q)[tk.start - 1]));
+        if (minus) tk = {text: tk.text.slice(1), start: tk.start + 1, end: tk.end};
+        const neg = minus || (i > 0 && toks[i - 1].text === "NOT");
+        const start = minus ? tk.start - 1 : (neg ? toks[i - 1].start : tk.start);
         // Sliced, not matched: the token regex only yields NEAR( ... ) here (the server's
         // twin of a `NEAR\((.*)\)` pattern was a polynomial-backtracking finding).
         const isNear = tk.text.slice(0, 5).toUpperCase() === "NEAR(" && tk.text.endsWith(")");

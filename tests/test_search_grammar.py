@@ -318,3 +318,28 @@ def test_misplaced_field_is_a_400_with_the_sentence(client) -> None:
     r = client.get("/api/articles", params={"query": "oil OR author:smith"})
     assert r.status_code == 400
     assert "top level" in r.json()["detail"]
+
+
+# --- Row 1054 (audit D4-3): a leading minus is an exclusion, as NOT is ------------------------------------------------
+
+@pytest.mark.parametrize("minus, word", [
+    ("climate -oil", "climate NOT oil"),
+    ('climate -"oil spill"', 'climate NOT "oil spill"'),
+    ("climate -(oil OR gas)", "climate NOT (oil OR gas)"),
+    ("climate -title:oil", "climate NOT title:oil"),
+    ("climate -oil*", "climate NOT oil*"),
+    ("(a -b) c", "(a NOT b) c"),
+    ("-oil", "NOT oil"),
+])
+def test_a_leading_minus_parses_as_not(minus, word):
+    for grammar in (True, False):
+        a, b = fts.parse_query(minus, grammar=grammar), fts.parse_query(word, grammar=grammar)
+        assert (a.ast, a.fields, a.negative_only) == (b.ast, b.fields, b.negative_only), (minus, grammar)
+
+
+@pytest.mark.parametrize("q", ["covid-19", "temp -5", "a - b", '"x -y"', "well-known -", "x--y"])
+def test_a_minus_inside_a_word_before_a_digit_or_alone_keeps_its_meaning(q):
+    parsed = fts.parse_query(q)
+    assert not parsed.negative_only
+    assert "NOT" not in fts._minus_as_not(q), q
+
