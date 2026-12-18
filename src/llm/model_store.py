@@ -677,9 +677,12 @@ def _contents_match(original: Path, placed: Path, seen: _Seen, was: _Seen) -> bo
 
 #: Row 1016 (R1060). On Windows each copy the removal relies on is held open, from just before its content check until the
 #: removal loop ends, through a handle that lets others only read it (no FILE_SHARE_WRITE, no FILE_SHARE_DELETE): in that time no
-#: program can write to it, rename it, replace it or delete it, so the bytes compared are the bytes kept. A copy that cannot be held
-#: so (another program has it open for writing or deleting, or the open fails) keeps every original. POSIX systems have no such
-#: share mode; there the look by change time (and R1011 (b)'s content check) stands.
+#: other program opening it through Windows on this computer's own drive or an SMB share can write to it, rename it, replace it
+#: or delete it, so the bytes compared are the bytes kept. Not covered: a kernel driver that skips the share check, and programs
+#: on the file server itself (a Samba or NFS server, WSL's own disk through \\wsl$), which do not see this computer's share
+#: modes. A copy that cannot be held so (another program has it open for changing or deleting, the open fails, a path too long
+#: for the plain Windows call) keeps every original: fail safe. POSIX systems have no such share mode; there the look by change
+#: time (and R1011 (b)'s content check) stands. Holding implies the content check (both on Windows; see the call).
 _HOLD_COPIES = os.name == "nt"
 _GENERIC_READ = 0x80000000
 _FILE_SHARE_READ = 0x00000001  # and nothing else: no FILE_SHARE_WRITE (0x2), no FILE_SHARE_DELETE (0x4)
@@ -728,7 +731,11 @@ class _HeldCopies:
                 return False  # in use for writing or deleting by another program, or refused: not held
             self._handles.append(int(handle))
             named = os.lstat(placed)
-            return (named.st_dev, named.st_ino, named.st_size, named.st_mtime_ns) == seen[:4]
+            if (named.st_dev, named.st_ino, named.st_size, named.st_mtime_ns) == seen[:4]:
+                return True
+            self._handles.pop()  # not the file that was read: let go of it at once
+            k.CloseHandle(handle)
+            return False
         except Exception:  # noqa: BLE001 - R1060: a copy that is not shown held is not held
             return False
 
@@ -1324,7 +1331,7 @@ def migrate_ollama_store(
 
         held = _HeldCopies()  # row 1016: copies held shut to writing and deleting, closed when the removal ends
         try:
-            if _content_check_needed([p for f in confirmed for p in (f, confirmed[f][0])]):
+            if _HOLD_COPIES or _content_check_needed([p for f in confirmed for p in (f, confirmed[f][0])]):
                 # Row 1004 (R1009, R1011 (b)): the last step before the first removal, so that a difference keeps EVERY original. Each file the
                 # removal will take is compared, by its bytes, with the copy it relies on; each is then looked at again (above, by
                 # device, inode, size and times) just before its own removal. Read in the reverse of the removal order, so the

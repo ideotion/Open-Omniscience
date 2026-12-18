@@ -1989,8 +1989,8 @@
                         // Row 1016 (R1060), Windows: a copy could not be held shut to writing and deleting before its check.
                         : r.why === "copy-not-held"
                           ? (r.removed
-                             ? tf("Originals deleted: {removed}. In at least one model folder, another program had a copied file open, or the app could not keep that file from being changed while it checked it, so every original in that folder was kept.", {removed: n(r.removed)})
-                             : t("Nothing was deleted: just before deletion, another program had a copied model file open, or the app could not keep that file from being changed while it checked it, so every original was kept. Close programs that may use the models folder and try again."))
+                             ? tf("Originals deleted: {removed}. In at least one model folder, another program had a copied file open for changing or deleting, or that file was no longer the one the app had checked, so every original in that folder was kept.", {removed: n(r.removed)})
+                             : t("Nothing was deleted: just before deletion, another program had a copied model file open for changing or deleting, or that file was no longer the one the app had checked, so every original was kept. Close programs that may use the models folder and try again. If it happens again, check that the model works from its original folder before removing anything."))
                           : (r.reason || t("Could not copy the models."))), r.ok ? "" : "err");
       } catch (e) {
         toast(_apiErrorMessage ? _apiErrorMessage(e) : String(e), "err");

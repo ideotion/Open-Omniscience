@@ -169,11 +169,17 @@ def test_a_copy_cannot_be_written_renamed_or_deleted_between_its_check_and_the_r
     """The Windows CI proof R1060 asks for: in the window between the content check and the removal, a write, a rename
     over the copy and a deletion of the copy are each refused, and the removal then runs with the copies intact."""
     src, dst = _seed(app_dir / "old"), app_dir / "new"
-    real = model_store._still_the_copy
+    real, real_match = model_store._still_the_copy, model_store._contents_match
     tried: dict[str, list[bool]] = {"write": [], "replace": [], "delete": []}
+    checked = {"n": 0}
+
+    def _match(*a):
+        checked["n"] += 1
+        return real_match(*a)
 
     def _in_the_window(*a):
-        if not tried["write"]:
+        # The first look after the content check is the removal loop's: every copy is held by then.
+        if checked["n"] == 3 and not tried["write"]:
             for placed in _copies(dst):
                 def _write(p=placed):
                     with open(p, "r+b") as f:
@@ -188,6 +194,7 @@ def test_a_copy_cannot_be_written_renamed_or_deleted_between_its_check_and_the_r
         return real(*a)
 
     monkeypatch.setattr(model_store, "_still_the_copy", _in_the_window)
+    monkeypatch.setattr(model_store, "_contents_match", _match)
     out = model_store.migrate_ollama_store(src, dst, delete_source=True)
     assert tried["write"] == [True, True, True], tried
     assert tried["replace"] == [True, True, True], tried
@@ -234,3 +241,13 @@ def test_a_hold_whose_name_no_longer_is_the_file_read_is_refused(tmp_path):
         held.close()
     with open(f, "r+b") as h:  # every handle closed
         h.write(b"z")
+
+
+def test_the_hold_runs_even_where_the_content_check_alone_would_be_skipped(app_dir, fake_hold, monkeypatch):
+    calls, _ = fake_hold
+    monkeypatch.setattr(model_store, "_CONTENT_CHECK_BEFORE_REMOVAL", False)
+    monkeypatch.setattr(model_store, "_content_check_needed", lambda files: False)
+    src, dst = _seed(app_dir / "old"), app_dir / "new"
+    out = model_store.migrate_ollama_store(src, dst, delete_source=True)
+    assert out["ok"] is True and out["removed"] == 3
+    assert sorted(c[1] for c in calls if c[0] == "hold") == sorted(_copies(dst))
