@@ -2807,7 +2807,6 @@ def _parts_top_page(session, segs, query: str, offset: int, limit: int, *, expan
     if coverage is not None:
         coverage.update(ss.Coverage(searched=n, total=n, capped=True, cap=_MAX_FTS_CANDIDATES).to_dict())
         coverage["relevance_exact"] = True
-        coverage["set_exact"] = True  # row 1123: the page is the one-file page, so R1077's sentence does not apply
     if capped is not None:
         capped["cap"] = _MAX_FTS_CANDIDATES
     if where_out is not None:

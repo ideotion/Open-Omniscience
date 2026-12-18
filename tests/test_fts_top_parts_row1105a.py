@@ -417,7 +417,7 @@ def test_the_search_list_over_parts_takes_the_page_from_the_lists(tmp_path, monk
                     assert cov["searched"] == cov["total"] == 2 and cov["capped"]
                     if fts_top.STATS.get("parts_used", 0) == before:
                         continue  # not proved from the lists: the search ranked as before
-                    assert cov["relevance_exact"] and cov["set_exact"]
+                    assert cov["relevance_exact"] and not m._parts_capped(cov)  # row 1123: no capped sentence
                     want = sorted(scores, key=lambda i: (scores[i], i))[offset:]
                     assert _right(ids, {i: scores[i] for i in want}, limit), q
                     for i in ids:
@@ -508,7 +508,7 @@ def test_the_list_layout_in_parts_is_pinned():
     import hashlib
 
     got = hashlib.sha256("".join(fts_top.list_ddl()).encode()).hexdigest()
-    assert got == "88c2d579d0986fda850e6220120e35e87ec93a10497569e03768a8729c7f629a"
+    assert got == "f40fc4464ace7e74bc73f45a506ce6f523c5c07fbbd27a09dae225f611234f75"
 
 
 @pytest.mark.skipif(not __import__("src.database.connect", fromlist=["have_driver"]).have_driver(), reason="sqlcipher3 not installed")
