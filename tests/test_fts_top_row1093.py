@@ -318,6 +318,30 @@ def test_the_prefix_cap_is_shared_between_scripts(tmp_path, monkeypatch):
     assert chosen == [p for p in everything if p in set(chosen)]  # listed commonest first
 
 
+def test_the_word_cap_is_shared_between_scripts(tmp_path, monkeypatch):
+    """Plan on row 1104 B, condition (2) for MAX_WORDS: a small script's commonest words get lists even where a large script's
+    words, all commoner, would otherwise fill the cap; still chosen from the index alone (fts5vocab)."""
+    rng, eng = _library(tmp_path, monkeypatch, 47, n=300)
+    cyr = [a + b for a in ("при", "пра", "по", "го", "ра", "си", "ко", "мо") for b in ("вет", "бор", "мер", "да", "во")]  # 40 words
+    rows = []
+    for a in g._articles(rng, 100):  # enough of the index for a share of the cap, each word rarer than the top Latin ones
+        a["content"] = " ".join(rng.choice(cyr) for _ in range(rng.randint(80, 200)))
+        a["title"] = None
+        rows.append((None, a))
+    g._insert_shared(sqlite3.connect(Path(eng.url.database)), rows)
+    monkeypatch.setenv("OO_SEARCH_TOP_MIN", "5")
+    with Session(eng) as s:
+        everything = fts_top.wanted_terms(s, cap=100_000)
+        chosen = fts_top.wanted_terms(s, cap=30)
+        assert fts_top.wanted_terms(s, cap=len(everything)) == everything  # room for all: the commonest-first list itself
+    eng.dispose()
+    commonest = everything[:30]
+    cyrillic = [w for w in chosen if fts_top._script(w[0]) == "CYRILLIC"]
+    assert not [w for w in commonest if fts_top._script(w[0]) == "CYRILLIC"]  # by commonness alone they would get none
+    assert len(chosen) == 30 and cyrillic and set(chosen) <= set(everything)
+    assert chosen == [w for w in everything if w in set(chosen)]  # listed commonest first
+
+
 def test_the_builder_gives_way_to_a_collection_pass(tmp_path, monkeypatch):
     """Plan's condition (3) (R1057): a collection pass that starts while lists are being built stops the building between
     two lists until it ends; no list is built while it runs."""
