@@ -469,13 +469,30 @@ def _watch_dict(w: Watch) -> dict:
     }
 
 
+def _firing_ids(blob: str | None) -> list[int]:
+    """A stored firing's ids as every surface opens them: the :data:`_MAX_FIRING_IDS` highest, newest first. A firing
+    stored by an older version holds up to 20,000 ids, oldest first; read this way it opens its latest and, being longer
+    than the cap, says so (row 1138)."""
+    return heapq.nlargest(_MAX_FIRING_IDS, _id_list(blob))
+
+
 def _match_dict(m: WatchMatch) -> dict:
-    ids = _id_list(m.article_ids)
+    ids = _firing_ids(m.article_ids)
     return {
         "matched_at": m.matched_at.isoformat() if m.matched_at else None,
         "n_articles": m.n_articles, "new_articles": m.new_articles,
         "article_ids": ids, "ids_capped": _ids_capped(m.n_articles, ids),
     }
+
+
+def _stored_filters_blob(stored: str | None) -> str | None:
+    """A watch's stored filter set in today's stored form, so a re-save of the same filters is not read as a change."""
+    if not stored:
+        return None
+    try:
+        return _filters_blob(json.loads(stored))
+    except (ValueError, TypeError):
+        return stored
 
 
 def update_watch(session: Session, watch_id: int, **fields) -> Watch | None:
@@ -492,7 +509,7 @@ def update_watch(session: Session, watch_id: int, **fields) -> Watch | None:
         w.threshold = max(0, int(fields["threshold"]))
     if "filters" in fields and fields["filters"] is not None:
         blob = _filters_blob(fields["filters"])
-        if blob != w.filters:
+        if blob != _stored_filters_blob(w.filters):
             w.filters = blob
             w.last_seen_ids = None  # a different question: everything it matches is new to it (row 1146)
     if "window_days" in fields and fields["window_days"] is not None:
@@ -653,6 +670,11 @@ def _evaluate_each(session: Session, now_naive: datetime, matcher: Matcher, stop
         select(Watch).where(Watch.enabled.is_(True), Watch.threshold > 0)
     ).scalars().all()
     pass_now = datetime.now(UTC)
+    from sqlalchemy import func
+
+    # The store's highest id as the pass starts: a firing records it as the watch's mark (row 1146), so "new" means
+    # ingested after that firing, whatever matched then.
+    pass_top = int(session.query(func.max(Article.id)).scalar() or 0)
     windows = _PassWindows()
     # One cutoff per window length for the whole pass, so the watches sharing it share one _DateWindow. The watches of
     # one length run together (in their usual order otherwise), so one window is held at a time and dropped after the
@@ -695,6 +717,11 @@ def _evaluate_each(session: Session, now_naive: datetime, matcher: Matcher, stop
         # and fired the watch on every pass. Counted, never listed: recent can be every match in the window.
         seen = _id_list(w.last_seen_ids)
         mark = max(seen) if seen else None
+        if mark is not None and mark > pass_top:
+            # The newest articles were deleted since the mark was set, so the ids above the store's top may be handed
+            # out again: lower the mark to the top, and keep it lowered even if the watch does not fire this pass.
+            mark = pass_top
+            w.last_seen_ids = json.dumps(sorted({a for a in seen if a <= pass_top} | {pass_top}))
         n_new = len(recent) if mark is None else sum(1 for a in recent if a > mark)
         if len(recent) >= w.threshold and n_new:
             # Row 1138: the COUNT is every match in the window; the ids kept with a firing are the _MAX_FIRING_IDS highest
@@ -709,7 +736,8 @@ def _evaluate_each(session: Session, now_naive: datetime, matcher: Matcher, stop
             session.add(m)
             w.last_matched_at = now_naive
             # Remember this firing set (bounded) so we only fire again on NEW evidence.
-            w.last_seen_ids = json.dumps(sorted(listed[:_MAX_SEEN]))
+            # The 500 highest ids it fired on (the form older versions read) and the store's top: the largest is the mark.
+            w.last_seen_ids = json.dumps(sorted(set(listed[:_MAX_SEEN]) | {pass_top}))
             row = {"id": w.id, "name": w.name, "query": w.query,
                    "n_articles": len(recent), "new_articles": n_new,
                    "article_ids": listed, "ids_capped": _ids_capped(len(recent), listed)}
@@ -749,7 +777,7 @@ def recent_fired_watches(session: Session, *, within_hours: int = 48, limit: int
             "id": w.id, "name": w.name, "query": w.query,
             "n_articles": latest.n_articles, "new_articles": latest.new_articles,
             "matched_at": latest.matched_at.isoformat() if latest.matched_at else None,
-            "article_ids": _id_list(latest.article_ids),
+            "article_ids": _firing_ids(latest.article_ids),
         }
         row["ids_capped"] = _ids_capped(latest.n_articles, row["article_ids"])  # type: ignore[arg-type]
         _c = watch_concept(session, w.query)

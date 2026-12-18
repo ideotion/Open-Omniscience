@@ -2524,7 +2524,7 @@ def watch_matches(session) -> list[Card]:
             ("Articles matching the watch in its window", str(n)),
             ("New since the watch last fired", str(new)),
         ]
-        # Row 1138: n counts every match in the window; a firing keeps the latest-ingested 20,000 ids, so past that the
+        # Row 1138: n counts every match in the window; a firing keeps the latest-ingested 5,000 (_MAX_FIRING_IDS) ids, so past that the
         # card opens fewer than it counts, and says so. Only that cap is excused: any other gap between n and the ids
         # stays for the card audit to show.
         capped = _watches._ids_capped(n, ids)
@@ -2563,7 +2563,7 @@ def watch_matches(session) -> list[Card]:
                     "query in its recent window crossed the threshold you set, with new "
                     "evidence since it last fired. No score, no network."
                 ),
-                # The firing set (its latest-ingested 20,000 past that size), so the card opens the analysis window over it.
+                # The firing set (its latest-ingested 5,000 past that size), so the card opens the analysis window over it.
                 article_ids=ids,
                 n=n,
                 key=str(f["id"]),

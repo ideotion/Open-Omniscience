@@ -1721,7 +1721,7 @@
         + (h.article_ids && h.article_ids.length
             ? ` · <a href="#" data-on-click="openAnalysisForIds(${esc(JSON.stringify(h.article_ids))}, ${esc(JSON.stringify(tf("Watch: {name}", {name: w.name})))});return false">${esc(t("open set ↗"))}</a>`
             : "")
-        // Row 1138: n counts every match in the window, the set keeps the latest-ingested 20,000; say so when it is fewer.
+        // Row 1138: n counts every match in the window, the set keeps the latest-ingested 5,000; say so when it is fewer.
         + (h.ids_capped && h.article_ids
             ? ` <span class="muted">(${esc(tf("opens the latest {n} ingested", {n: fmtNum(h.article_ids.length, 0)}))})</span>`
             : "")

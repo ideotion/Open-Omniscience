@@ -1217,7 +1217,7 @@
         (T.watches || []).forEach(w => {
           const nm = esc(w.name || w.query || "");
           const n = (w.n_articles != null) ? ` <span class="muted">${esc(String(w.n_articles))} ${esc(t("articles"))}</span>` : "";
-          // Row 1138: past 20,000 matches "Open corpus" holds the latest-ingested 20,000 of this count.
+          // Row 1138: past 5,000 matches "Open corpus" holds the latest-ingested 5,000 of this count.
           const capNote = w.ids_capped
             ? ` <span class="muted">(${esc(_tfn("opens the latest {n} ingested", { n: fmtNum(w.n_opened, 0) }))})</span>`
             : "";

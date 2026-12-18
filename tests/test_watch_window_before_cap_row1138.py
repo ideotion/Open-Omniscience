@@ -458,6 +458,7 @@ def test_the_shortest_windows_run_first(db, monkeypatch):
     W.evaluate_watches(db)
     assert ran == ["day", "day2", "week", "year"], ran
 
+
 def test_the_firing_cap_is_what_the_analysis_window_opens():
     """The set a surface names is the set it opens: the firing keeps exactly as many ids as openAnalysisForIds keeps."""
     import re
@@ -467,6 +468,9 @@ def test_the_firing_cap_is_what_the_analysis_window_opens():
     kept = re.search(r"function openAnalysisForIds\(ids, label, prov, lens\) \{\s+_anSpawn\(\{kind: \"ids\", "
                      r"ids: Array\.isArray\(ids\) \? ids\.slice\(0, (\d+)\)", js)
     assert kept and int(kept.group(1)) == W._MAX_FIRING_IDS
+    from src.analytics import alerts
+
+    assert alerts._ANALYSIS_OPENS == W._MAX_FIRING_IDS
 
 
 def test_new_since_the_last_firing_is_exact_past_500_matches(db, monkeypatch):
@@ -496,3 +500,77 @@ def test_a_watch_asked_a_different_question_counts_everything_as_new(db):
     db.commit()
     fired = W.evaluate_watches(db)
     assert fired and fired[0]["new_articles"] == fired[0]["n_articles"] == 3, fired
+
+
+
+def test_an_article_released_from_quarantine_after_a_firing_is_not_new(db):
+    """Row 1146: "new" means ingested after the last firing, so an older article that newly matches does not re-fire."""
+    from sqlalchemy import text
+
+    ids = [_art(db, strong=False, days_ago=1) for _ in range(3)]
+    db.execute(text("UPDATE articles SET quarantined = 1 WHERE id = :i"), {"i": ids[-1]})
+    db.commit()
+    assert _fire(db, "flood", threshold=1)[0]["n_articles"] == 2
+    db.execute(text("UPDATE articles SET quarantined = 0 WHERE id = :i"), {"i": ids[-1]})
+    db.commit()
+    assert W.evaluate_watches(db) == []
+
+
+def test_a_new_article_that_reuses_a_deleted_id_is_new(db):
+    """Article ids are not AUTOINCREMENT: after the newest are deleted, the next article can take an id at or below the
+    mark. The pass after the delete lowers the mark to the store's top, so the article that reuses the id is new."""
+    from sqlalchemy import text
+
+    ids = [_art(db, strong=False, days_ago=1) for _ in range(4)]
+    assert _fire(db, "flood", threshold=1)[0]["new_articles"] == 4
+    db.execute(text("DELETE FROM articles WHERE id IN (:a, :b)"), {"a": ids[2], "b": ids[3]})
+    db.commit()
+    assert W.evaluate_watches(db) == []  # nothing new; the mark comes down to the store's top
+    db.commit()
+    reused = _art(db, strong=False, days_ago=0)
+    assert reused <= ids[3]
+    again = W.evaluate_watches(db)
+    assert again and again[0]["new_articles"] == 1, again
+
+
+def test_a_firing_stored_by_an_older_version_opens_its_latest_and_says_so(db, monkeypatch):
+    import json
+
+    from src.database.models import WatchMatch
+
+    monkeypatch.setattr(W, "_MAX_FIRING_IDS", 3)
+    ids = [_art(db, strong=False, days_ago=1) for _ in range(5)]
+    _fire(db, "flood", threshold=1)
+    wid = W.list_watches(db)[0]["id"]
+    m = db.query(WatchMatch).filter(WatchMatch.watch_id == wid).one()
+    m.article_ids = json.dumps(sorted(ids))  # oldest first, longer than the cap, n == len(ids): an older version's row
+    m.n_articles = 5
+    db.commit()
+    h = W.watch_history(db, wid)[0]
+    assert h["article_ids"] == sorted(ids, reverse=True)[:3] and h["ids_capped"] is True
+    assert W.recent_fired_watches(db)[0]["article_ids"] == sorted(ids, reverse=True)[:3]
+
+
+def test_changed_filters_clear_the_mark_and_the_same_filters_keep_it(db):
+    for _ in range(3):
+        _art(db, strong=False, days_ago=1)
+    W.create_watch(db, name="W", query="flood", threshold=1, window_days=7, filters={"langs": ["en"]})
+    db.commit()
+    assert W.evaluate_watches(db)
+    db.commit()
+    wid = W.list_watches(db)[0]["id"]
+    W.update_watch(db, wid, filters={"langs": ["en"]})
+    db.commit()
+    assert W.evaluate_watches(db) == []
+    W.update_watch(db, wid, filters={"langs": ["en"], "source_ids": [1]})
+    db.commit()
+    fired = W.evaluate_watches(db)
+    assert fired and fired[0]["new_articles"] == 3, fired
+
+
+def test_a_merged_watch_starts_without_the_other_corpus_mark():
+    """The incoming corpus's article ids mean nothing here; its highest would be the merged watch's "new" mark."""
+    from pathlib import Path
+
+    merge = (Path(__file__).resolve().parents[1] / "src" / "backup" / "merge.py").read_text(encoding="utf-8")
+    assert '" i.last_evaluated_at, i.last_matched_at, NULL, i.filters"' in merge
