@@ -533,6 +533,44 @@ def test_a_new_article_that_reuses_a_deleted_id_is_new(db):
     assert again and again[0]["new_articles"] == 1, again
 
 
+def test_reused_ids_are_new_even_when_the_refill_passes_the_old_mark_before_a_pass(db):
+    """The delete and the refill both happen between two passes, and the refill reaches above the old mark, so the pass
+    never sees a top below the mark: the articles that took the deleted ids are new all the same (their ingest time is
+    after the firing)."""
+    from sqlalchemy import text
+
+    ids = [_art(db, strong=False, days_ago=1) for _ in range(4)]
+    assert _fire(db, "flood", threshold=1)[0]["new_articles"] == 4
+    db.execute(text("DELETE FROM articles WHERE id IN (:a, :b)"), {"a": ids[2], "b": ids[3]})
+    db.commit()
+    refill = [_art(db, strong=False, days_ago=0) for _ in range(3)]
+    assert min(refill) <= ids[3] < max(refill)
+    again = W.evaluate_watches(db)
+    assert again and again[0]["new_articles"] == 3, again
+    db.commit()
+    assert W.evaluate_watches(db) == []  # and once fired on, they are not new again
+
+
+def test_unreadable_stored_ids_and_refused_stored_filters_block_nothing(db):
+    from sqlalchemy import text
+
+    _art(db, strong=False, days_ago=1)
+    W.create_watch(db, name="W", query="flood", threshold=1, window_days=7)
+    W.create_watch(db, name="V", query="flood", threshold=1, window_days=7)
+    db.commit()
+    db.execute(text("UPDATE watches SET last_seen_ids = '[1e400]' WHERE name = 'W'"))
+    db.commit()
+    assert {f["name"] for f in W.evaluate_watches(db)} == {"W", "V"}  # one bad row ends nothing: read as no mark
+    db.commit()
+    db.execute(text("""UPDATE watches SET filters = '{"near": -5}' WHERE name = 'W'"""))  # today's rules refuse it
+    db.commit()
+    wid = next(w["id"] for w in W.list_watches(db) if w["name"] == "W")
+    W.update_watch(db, wid, filters={"langs": ["en"]})  # valid filters replace it; the old value refuses nothing
+    db.commit()
+    assert W.watch_filters(db.get(W.Watch, wid)).langs == ["en"]
+    assert db.get(W.Watch, wid).last_seen_ids is None  # a change of question
+
+
 def test_a_firing_stored_by_an_older_version_opens_its_latest_and_says_so(db, monkeypatch):
     import json
 

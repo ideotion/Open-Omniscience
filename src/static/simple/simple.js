@@ -405,13 +405,15 @@
   // The most articles a card opens HERE: its ids, cut to what one request carries (MAX_IDS).
   function opensHere(c) { return Array.isArray(c && c.article_ids) ? Math.min(c.article_ids.length, MAX_IDS) : null; }
   // Row 1138: a frame's {opened} is how many articles the card opens; this view opens at most MAX_IDS, so it says
-  // its own count. Every other number is written the page language's way, as the full view writes it.
+  // its own count. Every other number is written the page language's way: a count in full, a fraction to 4 significant
+  // digits (the full view's fmtNum rule differs in detail; no card frame carries a fraction today).
   function frameVars(c, p) {
     var v = (p && p.v) || {}, tr = (p && p.tr) || [], out = {}, here = opensHere(c);
     Object.keys(v).forEach(function (k) {
       if (v[k] == null) return;
       var x = (k === "opened" && typeof v[k] === "number" && here != null) ? Math.min(v[k], here) : v[k];
-      out[k] = tr.indexOf(k) !== -1 ? t(String(x)) : (typeof x === "number") ? fmtInt(x) : x;
+      out[k] = tr.indexOf(k) !== -1 ? t(String(x))
+        : (typeof x !== "number") ? x : Number.isInteger(x) ? fmtInt(x) : fmtNum(x);
     });
     return out;
   }

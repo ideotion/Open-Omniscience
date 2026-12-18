@@ -8333,7 +8333,7 @@
   "opening the database": "डेटाबेस खोला जा रहा है",
   "opens here": "आरंभिक दृश्य",
   "opens its corpus window": "इसकी कॉर्पस विंडो खोलता है",
-  "opens the latest {n} ingested": "सबसे हाल में जोड़े गए {n} खोलती है",
+  "opens the latest {n} ingested": "सबसे हाल में जोड़े गए {n} लेख खुलते हैं",
   "operator-set, not computed": "ऑपरेटर-निर्धारित, गणना नहीं",
   "optional": "वैकल्पिक",
   "optional: a pre-migration backup to restore and scan (row K)": "वैकल्पिक: पुनर्स्थापना और स्कैन के लिए माइग्रेशन-पूर्व बैकअप (पंक्ति K)",

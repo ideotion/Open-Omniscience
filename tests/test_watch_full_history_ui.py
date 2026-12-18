@@ -73,3 +73,6 @@ def test_the_alert_strip_says_when_a_tier_opens_its_latest_5000():
     alerts = (_ROOT / "src" / "analytics" / "alerts.py").read_text(encoding="utf-8")
     assert 'T.article_ids.length > 5000' in home and '_tfn("opens the latest {n} ingested", { n: fmtNum(5000, 0) })' in home
     assert 'sorted(tiers[t]["article_ids"], reverse=True)' in alerts
+    from src.analytics.alerts import _ANALYSIS_OPENS
+
+    assert _ANALYSIS_OPENS == 5000  # the literal in the strip is the server's cut; move both together

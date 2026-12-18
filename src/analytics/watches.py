@@ -359,7 +359,7 @@ def _id_list(blob: str | None) -> list[int]:
         return []
     try:
         return [int(x) for x in json.loads(blob)]
-    except (ValueError, TypeError):
+    except (ValueError, TypeError, OverflowError, RecursionError):  # stored text no writer of ours produces: no ids
         return []
 
 
@@ -497,7 +497,14 @@ def _stored_filters_blob(stored: str | None) -> str | None:
         loaded = json.loads(stored)
     except (ValueError, TypeError):
         return None
-    return _filters_blob(loaded) if isinstance(loaded, dict) else None
+    if not isinstance(loaded, dict):
+        return None
+    try:
+        return _filters_blob(loaded)
+    except ValueError:
+        # A stored set today's rules refuse (a merge, an older version, a hand edit): never equal to a valid set, so
+        # saving valid filters over it is a change, as it always was, and is never refused for the old value.
+        return "\x00refused"
 
 
 def update_watch(session: Session, watch_id: int, **fields) -> Watch | None:
@@ -658,6 +665,18 @@ def _stop_if_spent(session: Session) -> None:
         raise StatementTimeout("the watch pass reached its deadline between watches")
 
 
+def _reused_ids(session: Session, mark: int, since: datetime | None) -> _IdSet:
+    """Row 1146: the articles ingested after ``since`` (the watch's last firing) whose id is at or below its ``mark``.
+    Article ids are not AUTOINCREMENT, so after the newest articles are deleted SQLite hands their ids out again: such an
+    article is new though its id is not above the mark. Read from the ingest-date index, the rows ingested since the
+    firing only (ids are in the index, no article row is read). A firing older versions stored has no time: none."""
+    if since is None:
+        return _NO_IDS
+    t = since.replace(tzinfo=None).strftime("%Y-%m-%d %H:%M:%S.%f")  # as the ingest time is stored
+    return _IdSet(_index_ids(session, _date_indexes_forced(session), "created_at",
+                             "created_at > :t AND id <= :mark", t=t, mark=mark))
+
+
 def _lower_mark(w: Watch, top: int) -> None:
     """Row 1146: when a watch's mark is above the store's highest id, the newest articles were deleted since it was set
     and SQLite may hand their ids out again; lower it to the top, so an article that reuses one of them is new."""
@@ -717,6 +736,16 @@ def _evaluate_each(session: Session, now_naive: datetime, matcher: Matcher, stop
                     matcher if matcher is not _fts_matcher else _filtered_matcher(adv), adv,
                     cutoff_naive=cutoff, windows=windows,
                 )
+            # Row 1146: new = ingested since the watch last fired: above its mark (ids are given in ingest order), or an id
+            # reused after a delete and ingested since that firing. It was "not among the 500 ids remembered", which past
+            # 500 matches counted old articles as new and fired the watch on every pass. Counted, never listed.
+            seen = _id_list(w.last_seen_ids)
+            mark = max(seen) if seen else None
+            if mark is None:
+                n_new = len(recent)
+            else:
+                reused = _reused_ids(session, mark, w.last_matched_at)  # in the watch's try: a failed read is its error
+                n_new = sum(1 for a in recent if a > mark or a in reused)
         except stop:
             raise  # the pass's deadline, not this watch's fault: this watch stays unstamped (R695)
         except Exception as exc:  # noqa: BLE001 - one bad watch query must never break the pass
@@ -726,12 +755,6 @@ def _evaluate_each(session: Session, now_naive: datetime, matcher: Matcher, stop
             w.last_evaluated_at = now_naive
             continue
         w.last_evaluated_at = now_naive
-        # Row 1146: new = ingested since the watch last fired, i.e. above the highest id of its last firing (ids are given
-        # in ingest order). It was "not among the 500 ids remembered", which past 500 matches counted old articles as new
-        # and fired the watch on every pass. Counted, never listed: recent can be every match in the window.
-        seen = _id_list(w.last_seen_ids)
-        mark = max(seen) if seen else None
-        n_new = len(recent) if mark is None else sum(1 for a in recent if a > mark)
         if len(recent) >= w.threshold and n_new:
             # Row 1138: the COUNT is every match in the window; the ids kept with a firing are the _MAX_FIRING_IDS highest
             # (the latest ingested), newest first, so any surface that opens fewer still opens the latest. Every surface

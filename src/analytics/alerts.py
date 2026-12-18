@@ -502,6 +502,8 @@ def compute_alerts(
             mine = wt.pop("_ids", [])
             wt["n_opened"] = sum(1 for a in mine if a in opened)
             n = wt.get("n_articles")
+            # Unlike a watch card's flag (the firing cap only), the strip flags ANY gap between what a watch counts and
+            # what its tier opens: the firing cap and the tier's own cut both make one, and the note says what opens.
             wt["ids_capped"] = isinstance(n, int) and n > wt["n_opened"]
 
     highest = None
