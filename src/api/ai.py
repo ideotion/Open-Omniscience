@@ -84,19 +84,15 @@ def _resolve_work(
         by_id = {a.id: a for a in db.query(Article).filter(Article.id.in_(ids)).filter(not_a_stand_in_article()).all()}
         articles = [by_id[i] for i in ids if i in by_id]
     elif any([query, source, language, start_date, end_date]):
-        from src.api.main import _query_articles
+        from src.api.selection_cut import resolve_search
 
-        from src.api.selection_cut import cut_of
-
-        _capped: dict = {}
-        _search = {"query": query, "source": source, "start_date": start_date, "end_date": end_date, "language": language}
-        arts, _total = _query_articles(db, **_search, tags=None, limit=cap, offset=0, capped=_capped)
+        # Row 1141 (R1065): a search past the text-search cap runs over every match when they fit, else says what it took.
+        arts, _total, _cut = resolve_search(
+            db, cap=cap, query=query, source=source, start_date=start_date, end_date=end_date, language=language,
+        )
         articles = list(arts)
-        # Row 1141 (R1065): a search past the text-search cap runs over its best matches only, and says so.
-        if cut_out is not None and cap is None:
-            _cut = cut_of(db, _capped, **_search)
-            if _cut is not None:
-                cut_out.update(_cut)
+        if _cut is not None and cut_out is not None:
+            cut_out.update(_cut)
     else:
         raise HTTPException(status_code=400, detail="Provide article_ids or a query/filter.")
 
@@ -106,6 +102,10 @@ def _resolve_work(
         if a.content
     ]
     if not work:
+        if cut_out and cut_out.get("matching") != 0:
+            from src.api.selection_cut import cut_empty_refusal
+
+            raise HTTPException(status_code=422, detail=cut_empty_refusal(cut_out))  # row 1141
         raise HTTPException(status_code=404, detail="No matching articles with content.")
     return work
 

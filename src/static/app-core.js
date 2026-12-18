@@ -2561,12 +2561,15 @@
         "A backup or restore is working on your library's files. Encrypt once it has finished. Nothing was encrypted.",
         "The list of your library's parts could not be read, so nothing was encrypted.",
         "The app's at-rest record could not be written, so nothing was encrypted.",
+        "None of this search's most relevant matches passes its filters, though other matching articles do; narrow the search words so the run can reach them.",
+        "None of this search's most relevant matches passes its filters, and the full count could not be made; narrow the search words so the run can reach every match.",
       ];
       // Row 1127 (G-7): fixed server refusals, each one whole sentence, shown in the reader's language. The texts are the Python
       // constants, pinned by tests/test_server_refusals_translated_row1127.py: the per-start token refusal (src/api/action_token.py
       // REFUSED), the AI install refusals (src/llm/install_transport.py PAST_DEADLINE_REFUSAL and the airplane-mode ones of
       // ollama.py, installer.py, vllm_lifecycle.py) and the refusals for encrypting a library stored in parts
-      // (src/database/encrypt_segments.py).
+      // (src/database/encrypt_segments.py), and an AI run's refusal when the search's cut left it nothing (src/api/selection_cut.py,
+      // rows 1140/1141).
       // A background job records its error with the exception's class in front ("VllmLifecycleError: ..."): that name is the
       // code's, not words for the reader, so it is left out when the rest is one of these refusals.
       const _bare = s.trim().replace(/^(?:VllmLifecycleError|LLMUnavailable|InstallerUnavailable|EncryptToolError): /, "");

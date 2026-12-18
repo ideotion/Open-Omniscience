@@ -20,7 +20,7 @@ from pathlib import Path
 
 import pytest
 
-from src.api import action_token
+from src.api import action_token, selection_cut
 from src.database import encrypt_segments, encrypt_tool
 from src.llm import install_transport
 from tests.js_source_helper import function_source
@@ -71,7 +71,8 @@ def _page_list() -> list[str]:
 
 
 def _whole() -> list[str]:
-    return [action_token.REFUSED, install_transport.PAST_DEADLINE_REFUSAL, *_install_refusals(), *ENCRYPT_WHOLE]
+    return [action_token.REFUSED, install_transport.PAST_DEADLINE_REFUSAL, *_install_refusals(), *ENCRYPT_WHOLE,
+            selection_cut.CUT_EMPTY, selection_cut.CUT_EMPTY_UNCOUNTED]
 
 
 def test_the_install_refusals_are_all_found():

@@ -112,7 +112,10 @@ def _start_refusal(status: int, detail: str) -> str:
     """What a run that could not start keeps as its error: never the selection's own words."""
     if status >= 500:
         return detail
-    return _NOTHING_MATCHED if detail == _NOTHING_MATCHED else _SEARCH_REFUSED
+    from src.api.selection_cut import CUT_EMPTY, CUT_EMPTY_UNCOUNTED
+
+    # Rows 1140/1141: a cut that left the run nothing says so in fixed words (they carry nothing of the selection).
+    return detail if detail in (_NOTHING_MATCHED, CUT_EMPTY, CUT_EMPTY_UNCOUNTED) else _SEARCH_REFUSED
 
 
 def _store_epoch() -> int:

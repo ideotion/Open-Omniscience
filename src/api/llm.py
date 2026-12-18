@@ -2990,18 +2990,14 @@ def prepare_bulk_run(
             left_out_deleting += _count_deleting(db, chunk)
         articles = [by_id[i] for i in ids if i in by_id]
     elif any([req.query, req.source, req.language, req.start_date, req.end_date]):
-        from src.api.main import _query_articles
+        from src.api.selection_cut import resolve_search
 
-        from src.api.selection_cut import cut_of
-
-        _capped: dict = {}
-        _search = {"query": req.query, "source": req.source, "start_date": req.start_date, "end_date": req.end_date,
-                   "language": req.language}
-        arts, total = _query_articles(db, **_search, tags=None, limit=cap, offset=0, capped=_capped)
-        articles = list(arts)
+        # Row 1140 (R1065): a search past the text-search cap runs over every match when they fit, else says what it took.
+        articles, total, cut = resolve_search(
+            db, cap=cap, query=req.query, source=req.source, start_date=req.start_date, end_date=req.end_date,
+            language=req.language,
+        )
         requested = total
-        # Rows 1140 (R1065): a search past the text-search cap ran over its best matches only, with nothing said.
-        cut = cut_of(db, _capped, **_search) if cap is None else None
     else:
         raise HTTPException(status_code=400, detail="Provide article_ids or a query/filter.")
 
@@ -3014,6 +3010,10 @@ def prepare_bulk_run(
         if a.content
     ]
     if not work:
+        if cut is not None and cut.get("matching") != 0:
+            from src.api.selection_cut import cut_empty_refusal
+
+            raise HTTPException(status_code=422, detail=cut_empty_refusal(cut))  # row 1140
         raise HTTPException(status_code=404, detail="No matching articles with content.")
 
     # The backend is the one the client was resolved for: asking again would probe the machine a second time (nvidia-smi and the

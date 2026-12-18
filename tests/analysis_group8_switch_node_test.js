@@ -51,13 +51,14 @@ const SRC = [
   "let _bulkQueue = [], _bulkPaused = false;",
   "const _bulkSelLabel = (op) => tr(op);",
   "const _aiRuns = {}; const _aiProg = {};",
-  "let _searchCut = null; let _bulkP = new URLSearchParams(); const _bulkParams = () => _bulkP; const fmtNum = (n) => String(n);",
-  fnSource("_ooCutHtml"), fnSource("_bulkCutHint"),
+  "let _searchCut = null, _anCut = null; let _bulkP = new URLSearchParams(); const _bulkParams = () => _bulkP;",
+  "const fmtNum = (n) => String(n);",
+  fnSource("_ooCutTf"), fnSource("_ooCutHtml"), fnSource("_bulkCutHint"),
   fnSource("_synthSelectListHtml"), fnSource("_synthSelectIntroHtml"), fnSource("_bulkPanelHtml"),
   fnSource("_bulkQueueHtml"), fnSource("_bulkJobLine"), fnSource("_aiRunOptionsHtml"), fnSource("_aiProgSet"),
   "module.exports = { _synthSelectListHtml, _synthSelectIntroHtml, _bulkPanelHtml, _bulkQueueHtml, _aiRunOptionsHtml, _aiProgSet,",
   "  switchTo, tr, els, kept, setBoxes: (b) => { boxes = b; }, setQueue: (q, p) => { _bulkQueue = q; _bulkPaused = p; }, prog: _aiProg,",
-  "  _bulkJobLine, _bulkCutHint, setCut: (n, p) => { _searchCut = n; _bulkP = p; } };",
+  "  _bulkJobLine, _bulkCutHint, setCut: (c, p) => { _searchCut = c; _bulkP = p; }, setAnCut: (c) => { _anCut = c; } };",
 ].join("\n");
 
 const mod = { exports: {} };
@@ -119,18 +120,32 @@ assert.strictEqual(prog.innerHTML, "FR[Processing] 1/4…", "the progress line f
 
 // 5. Rows 1140/1141: a run over a search that took only its best matches says so, before (panel) and after (queue row).
 H.switchTo("fr");
-let row = H._bulkJobLine({ id: 1, op: "translate", state: "done", stored: 3, cut: { cap: 20000, matching: 54321 } });
-assert.ok(row.includes("FR[This run took the best {n} of the {matching} matching articles, by relevance: a run over a search takes at most {n}.]".replace(/\{n\}/g, "20000").replace("{matching}", "54321")), row);
-row = H._bulkJobLine({ id: 2, op: "translate", state: "done", stored: 3, cut: { cap: 20000, matching: null } });
-assert.ok(row.includes("the full count could not be made"), row);
+const K1 = "This run took {taken} of the {matching} articles this search matches: those among its {n} most relevant matches. A run covers every match only when they number {n} or fewer.";
+const K2 = "This run took {taken} articles: those among this search's {n} most relevant matches. The full count could not be made, so other matches may have been left out.";
+const K3 = "This search matches {matching} articles, more than {n}: a run over it takes only those among its {n} most relevant matches, and says so. Narrow the search to run over every match.";
+const K4 = "This search matches more than {n} articles before its filters. A run over it covers every match when they number {n} or fewer; otherwise it takes only those among the {n} most relevant, and says so.";
+const fill = (k, v) => k.replace(/\{(\w+)\}/g, (m, x) => String(v[x]));
+let row = H._bulkJobLine({ id: 1, op: "translate", state: "done", stored: 3, cut: { cap: 20000, matching: 54321, taken: 812 } });
+assert.ok(row.includes(fill("FR[" + K1 + "]", { n: 20000, matching: 54321, taken: 812 })), row);
+row = H._bulkJobLine({ id: 2, op: "translate", state: "done", stored: 3, cut: { cap: 20000, matching: null, taken: 20000 } });
+assert.ok(row.includes(fill("FR[" + K2 + "]", { n: 20000, taken: 20000 })), row);
 row = H._bulkJobLine({ id: 3, op: "translate", state: "done", stored: 3 });
-assert.ok(!row.includes("best"), "a run that was not cut says nothing of it");
-H.setCut(20000, new URLSearchParams("query=x"));
-assert.ok(H._bulkCutHint("search").includes("more than 20000 articles"), H._bulkCutHint("search"));
-assert.strictEqual(H._bulkCutHint("an"), "", "only the search panel knows its search was cut");
-H.setCut(20000, new URLSearchParams("article_ids=1,2"));
+assert.ok(!row.includes("relevant"), "a run that was not cut says nothing of it");
+// Before a run: only for the search the cut was read for, and only while it may still cut.
+H.setCut({ cap: 20000, key: "query=x", matching: null }, new URLSearchParams("query=x"));
+assert.ok(H._bulkCutHint("search").includes(fill("FR[" + K4 + "]", { n: 20000 })), H._bulkCutHint("search"));
+assert.strictEqual(H._bulkCutHint("an"), "", "the window's set has its own cut, none here");
+H.setCut({ cap: 20000, key: "query=x", matching: 54321 }, new URLSearchParams("query=x"));
+assert.ok(H._bulkCutHint("search").includes(fill("FR[" + K3 + "]", { n: 20000, matching: 54321 })), H._bulkCutHint("search"));
+H.setCut({ cap: 20000, key: "query=x", matching: 1234 }, new URLSearchParams("query=x"));
+assert.strictEqual(H._bulkCutHint("search"), "", "every match fits: the run covers them all, nothing to say");
+H.setCut({ cap: 20000, key: "query=x", matching: null }, new URLSearchParams("query=y"));
+assert.strictEqual(H._bulkCutHint("search"), "", "a search typed since is not the one the cut was read for");
+H.setCut({ cap: 20000, key: "article_ids=1,2", matching: null }, new URLSearchParams("article_ids=1,2"));
 assert.strictEqual(H._bulkCutHint("search"), "", "an explicit id list is never cut");
 H.setCut(null, new URLSearchParams("query=x"));
 assert.strictEqual(H._bulkCutHint("search"), "");
+H.setAnCut({ cap: 20000, key: "query=x", matching: null });
+assert.ok(H._bulkCutHint("an").includes(fill("FR[" + K4 + "]", { n: 20000 })), "the analysis window's panels say it too");
 
 console.log("analysis_group8_switch_node_test.js: OK");
