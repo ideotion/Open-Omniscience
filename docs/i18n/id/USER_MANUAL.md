@@ -2942,6 +2942,8 @@ dimunculkan agar Anda yang menilai, tidak pernah diselesaikan atas nama Anda.
 
 Mencabut kepercayaan dari seorang penulis mengecualikan anotasinya; menghapus penulis menghapus anotasinya secara bersih.
 
+**Dari cadangan yang tidak ditandatangani instalasi ini.** Pemulihan menambahkan anotasi cadangan semacam itu ke milik Anda hanya bila Anda belum punya berkas anotasi, dan setiap anotasi yang ditambahkannya membawa tanda *diimpor*. Bila Anda sudah punya anotasi, apa yang akan ditambahkannya ditahan: panel *Anotasi bersama* menyebut jumlahnya dan bertanya apakah akan menambahkannya, bertanda diimpor, atau melepaskannya (cadangan masih menyimpannya; yang ditahan tidak pernah ikut dalam cadangan Anda). Anotasi yang diimpor menampilkan tanda di daftar dan pencarian Anda, dan ekspor Anda tidak pernah menandatanganinya sebagai milik Anda: bundel meninggalkannya dan menyebut berapa yang ditinggalkan.
+
 ### API
 
 | Metode & jalur | Tujuan |
@@ -2950,6 +2952,7 @@ Mencabut kepercayaan dari seorang penulis mengecualikan anotasinya; menghapus pe
 | `POST /api/annotations/export` | bundel anotasi Anda yang bertanda tangan dan portabel |
 | `POST /api/annotations/import` | verifikasi + simpan bundel yang diimpor (ditolak jika tidak sah) |
 | `GET /api/annotations/authors` · `PUT /authors/trust` · `DELETE /authors/{id}` | jaringan kepercayaan |
+| `GET /api/annotations/withheld-mine` · `POST /withheld-mine` | anotasi yang ditahan dari cadangan yang tidak ditandatangani di sini: berapa, lalu tambahkan bertanda diimpor atau lepaskan |
 | `GET /api/annotations/for?target=` | agregasi transparan — siapa menyatakan apa |
 
 ### Batasan kejujuran

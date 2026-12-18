@@ -88,6 +88,15 @@ _LOG_FILES = (
     "scheduler_runs.jsonl",
 )
 _ANNOTATIONS_DIR = "annotations"
+#: Row 1079: the held file inside it (src/annotations/store.py WITHHELD_FILE), never part of a backup.
+_ANNOTATIONS_WITHHELD = "withheld_mine.json"
+
+
+def annotation_files(ann: Path) -> list[Path]:
+    """The annotation files a backup carries, from the ``annotations`` folder ``ann``: every ``*.json`` but the held file (row 1079). Held
+    annotations came from a backup this installation did not sign and wait for the person's choice; the backup they came from still holds
+    them. Both backup builders (this module and src/backup/stream_backup.py) take their list from here."""
+    return [p for p in sorted(ann.rglob("*.json")) if not (p.parent == ann and p.name == _ANNOTATIONS_WITHHELD)]
 _IMPORT_REPORTS_DIR = "import_reports"  # S3.5 (2026-07-23): persisted downloadable
 # import/restore reports (src/backup/import_reports.py) -- small, private, generated
 # data (never large/re-downloadable, so it belongs HERE, not the large-data folder
@@ -758,7 +767,7 @@ def _collect_members(
             members.append(Member(f"logs/{name}", "logs", staged_log))
     ann = base / _ANNOTATIONS_DIR
     if ann.is_dir():
-        for p in sorted(ann.rglob("*.json")):
+        for p in annotation_files(ann):
             members.append(Member(p.relative_to(base).as_posix(), "annotations", p))
     reports = base / _IMPORT_REPORTS_DIR
     if reports.is_dir():
