@@ -146,6 +146,8 @@ def ensure(session: Any) -> None:
     """Create the tables and triggers where missing (only when a list is first built; the caller holds the writer gate). Tables
     of another layout are dropped first."""
     if _tables(session) == -1:
+        for name in TRIGGERS:
+            session.execute(text(f"DROP TRIGGER IF EXISTS {name}"))
         for t in _COLUMNS:
             session.execute(text(f"DROP TABLE IF EXISTS {t}"))
     for ddl in _DDL:
@@ -159,7 +161,11 @@ def forget_all(con: Any) -> None:
     have = {str(r[0]) for r in _run(con, "SELECT name FROM sqlite_master WHERE type = 'table'").fetchall()} & set(_COLUMNS)
     if have and (have != set(_COLUMNS) or any(
             tuple(str(r[1]) for r in _run(con, f"PRAGMA table_info({t})").fetchall()) != cols for t, cols in _COLUMNS.items())):
-        for t in _COLUMNS:  # another layout (an unreleased build's): dropped, made again by the next build
+        # Another layout (an unreleased build's): dropped with the triggers that write them (left alone, a trigger naming a
+        # dropped table fails every article insert and update), made again by the next build.
+        for name in TRIGGERS:
+            _run(con, f"DROP TRIGGER IF EXISTS {name}")
+        for t in _COLUMNS:
             _run(con, f"DROP TABLE IF EXISTS {t}")
         return
     for t in (TOP, WORDS, CHANGES):
@@ -282,9 +288,13 @@ def build_term(session: Any, term: str, *, depth: int | None = None, weights: tu
         tok = gr._tokenizer_of(reads)
         change_seq = int(session.execute(text(f"SELECT coalesce(max(seq), 0) FROM {CHANGES}")).scalar() or 0) if have else 0  # noqa: S608  # nosec B608 # a module constant
         watermark = int(session.execute(text("SELECT coalesce(max(id), 0) FROM article_fts_docsize")).scalar() or 0)
+        if stop is not None and stop.is_set():  # an interrupt between statements is lost: looked at before each long read
+            return False
         hits = int(session.execute(text("SELECT count(*) FROM (SELECT rowid FROM article_fts WHERE article_fts MATCH :q)"), {"q": q}).scalar() or 0)
         if hits < min_hits:
             return False  # ranked fast without a list
+        if stop is not None and stop.is_set():
+            return False
         rows = session.execute(
             text("SELECT rowid, bm25(article_fts, :wt, :wb), bm25(article_fts, 1.0, 0.0), bm25(article_fts, 0.0, 1.0)"
                  " FROM article_fts WHERE article_fts MATCH :q ORDER BY bm25(article_fts, :wt, :wb), rowid LIMIT :n"),

@@ -415,6 +415,11 @@ def test_a_rebuild_over_tables_of_another_layout_drops_them(tmp_path, monkeypatc
         fts.rebuild_index(s.connection())
         s.commit()
         assert fts_top._tables(s) == 0
+        # Security reads A/B (caa9cb69d): the triggers go with the tables, so articles can still be written.
+        assert not s.execute(text("SELECT count(*) FROM sqlite_master WHERE type = 'trigger' AND name LIKE 'article_fts_top_%'")).scalar()
+        s.execute(text("UPDATE articles SET title = 'harbour again' WHERE id = 2"))
+        s.commit()
+        g._insert_shared(sqlite3.connect(Path(eng.url.database)), [(None, a) for a in g._articles(random.Random(1), 2)])
         assert fts_top.build_term(s, "harbour") and fts_top._has_tables(s)
     eng.dispose()
 
