@@ -103,24 +103,34 @@ def test_the_check_is_one_unconditional_line_in_the_middleware():
 
 
 def _script_tags(text: str) -> list[str]:
-    return re.findall(r"<script\b[^>]*>", text)
+    return re.findall(r"<script\b[^>]*>", text, flags=re.IGNORECASE)
 
 
 _PAGES = sorted(p for p in (_ROOT / "src/static").rglob("*.html"))
-_RENDERED = [_ROOT / "src/api/main.py", _ROOT / "src/api/law.py"]
+# Every Python module that renders a page loading the app's own scripts (found, not listed, so a new one is covered)
+_RENDERED = sorted(p for p in (_ROOT / "src").rglob("*.py") if '<script src="/static/' in p.read_text(encoding="utf-8", errors="replace"))
+
+
+def test_the_rendered_page_search_finds_the_known_pages():
+    names = {p.relative_to(_ROOT).as_posix() for p in _RENDERED}
+    assert {"src/api/main.py", "src/api/law.py"} <= names, names
 
 
 @pytest.mark.parametrize("page", _PAGES + _RENDERED, ids=lambda p: p.relative_to(_ROOT).as_posix())
 def test_every_page_loads_the_token_wrapper_before_any_script_that_runs_at_once(page):
     tags = _script_tags(page.read_text(encoding="utf-8"))
-    tags = [t for t in tags if "src=" in t]
     if not tags:
         return
     first = '<script src="/static/oo-token.js">'
     assert first in tags, f"{page.name} runs scripts but never loads /static/oo-token.js"
     at = tags.index(first)
-    early = [t for t in tags[:at] if "defer" not in t and 'type="module"' not in t]
-    assert not early, f"{page.name}: scripts that run before the token wrapper: {early}"
+
+    def waits(t: str) -> bool:  # only an external defer or module script runs after the parse; inline and async ones may not
+        low = t.lower()
+        return "src=" in low and "async" not in low and ("defer" in low or 'type="module"' in low)
+
+    early = [t for t in tags[:at] if not waits(t)]
+    assert not early, f"{page.name}: scripts that may run before the token wrapper: {early}"
 
 
 def test_the_token_never_goes_in_a_url_storage_or_the_console_from_the_wrapper():

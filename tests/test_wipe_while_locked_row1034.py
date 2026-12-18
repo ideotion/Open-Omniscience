@@ -95,6 +95,7 @@ with TestClient(app, base_url="http://127.0.0.1:8000") as c:
     r = c.post(path, json=body, headers={"X-OO-Action-Token": tok})
     out["no_origin"] = r.status_code
     out["no_origin_layer"] = "route" if r.headers.get("X-OO-Action-Token-Refused") is None else "middleware"
+    out["no_origin_detail"] = r.json().get("detail")
     r = c.post(path, json=body, headers=here)
     out["no_token"] = r.status_code
     out["no_token_layer"] = "middleware" if r.headers.get("X-OO-Action-Token-Refused") == "1" else "route"
@@ -161,6 +162,7 @@ def test_each_wipe_runs_from_a_locked_encrypted_store_and_leaves_nothing(tmp_pat
     assert (out["no_origin"], out["no_token"], out["foreign"]) == (403, 403, 403), out
     # row 1078: the missing token is refused by the every-route check; the missing Origin by the wipe route's own stricter rule (row 1034)
     assert (out["no_origin_layer"], out["no_token_layer"]) == ("route", "middleware"), out
+    assert out["no_origin_detail"] == action_token.REFUSED, out  # the wipe route's own words (row 1034), not the Origin middleware's
     assert out["no_confirm"] == 400, out
     assert out["db_after_refusals"] is True
     assert out["status"] == 200, out
