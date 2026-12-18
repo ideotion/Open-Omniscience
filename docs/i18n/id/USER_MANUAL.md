@@ -1997,7 +1997,7 @@ Dengannya, hingga 300 artikel acak per bahasa dianalisis ulang dan dibandingkan;
 cocok, analisis bahasa itu dipertahankan dan setiap artikel tersebut ditandai. Sampel tidak dapat
 membuktikan bahwa setiap artikel cocok: dengan 300 artikel yang cocok, bagian yang berbeda
 kemungkinan di bawah 1% (keyakinan 95%). **Pengaturan → Data & cadangan → Penyimpanan → Analisis
-yang diperiksa dengan sampel** menghitung artikel yang ditandai, dan **Konfirmasikan** menganalisis
+yang diperiksa dengan sampel** menghitung artikel yang ditandai, dan **Konfirmasikan** menganalisisnya
 ulang di latar belakang; menghentikannya mempertahankan tanda pada yang belum dikonfirmasi.
 
 **Impor… → Salinan pengaman** mencantumkan salinan lengkap pustaka Anda yang dibuat aplikasi

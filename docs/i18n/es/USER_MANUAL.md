@@ -129,9 +129,9 @@ explícita (`OO_DB_PLAINTEXT=1`).
 **Mientras se abre la biblioteca.** Una biblioteca grande puede tardar en abrirse después del
 desbloqueo. La aplicación responde enseguida con una página **Preparando tu corpus…** que
 nombra el paso en curso (abrir la base de datos, actualizar las estadísticas de búsqueda,
-cargar el catálogo de fuentes, contar tu corpus) y abre la aplicación por sí sola cuando la
+cargar el catálogo de fuentes, contar su corpus) y abre la aplicación por sí sola cuando la
 biblioteca está lista; un enlace seguido que llevaba una búsqueda se conserva. Si la base de
-datos no se puede abrir, la página lo dice y te pide que reinicies la aplicación; el registro
+datos no se puede abrir, la página lo dice y le pide que reinicie la aplicación; el registro
 de diagnóstico nombra el paso que falló.
 
 ### La configuración guiada y la pantalla de Inicio
@@ -411,12 +411,12 @@ encabezado dice qué fuente falló y la fecha de los registros mostrados, o que 
 ninguno de sus registros. Sin ninguna instantánea, indica *No hay instantánea local de
 peligros: el silencio no es seguridad.*
 
-**Un archivo que la aplicación no pudo leer.** Si el archivo que guarda tus anotaciones, tus
-agrupaciones aplicadas, tus tarjetas descartadas o tus motivos de descarte no se puede leer,
-la aplicación no lo trata como vacío. Lo renombra a `<nombre>.unreadable-<fecha y hora>` en tu
+**Un archivo que la aplicación no pudo leer.** Si el archivo que guarda sus anotaciones, sus
+agrupaciones aplicadas, sus tarjetas descartadas o sus motivos de descarte no se puede leer,
+la aplicación no lo trata como vacío. Lo renombra a `<nombre>.unreadable-<fecha y hora>` en su
 carpeta de datos, empieza un archivo nuevo y una línea en Inicio nombra la copia. No se borra
-nada de ella. La copia no forma parte de una copia de seguridad; muévela o bórrala cuando la
-hayas revisado, y la línea desaparece.
+nada de ella. La copia no forma parte de una copia de seguridad; muévala o bórrela cuando la
+haya revisado, y la línea desaparece.
 
 ### 3.0a Actividad y el Administrador de tareas
 
@@ -588,18 +588,18 @@ un paso.
 
 **Lo que una búsqueda rechaza y lo que deja fuera.** Una búsqueda hecha solo de exclusiones
 (`NOT election`, `-election`) no nombra nada que buscar, así que se rechaza con un mensaje
-claro, tanto en la lista como en la exportación: añade una palabra que encontrar o un filtro
+claro, tanto en la lista como en la exportación: añada una palabra que encontrar o un filtro
 como `source:` (`climate NOT opinion` funciona). Cuando hay un intervalo de fechas, un artículo
 sin fecha de publicación no puede caer dentro: la línea del recuento dice entonces cuántos de
 esos artículos también coincidían y se dejaron fuera (o *al menos* cuántos, o que el número no
-se contó en todos los archivos de tu biblioteca).
+se contó en todos los archivos de su biblioteca).
 
-El **Historial de búsqueda** está desactivado mientras no lo actives, en la subpestaña
+El **Historial de búsqueda** está desactivado mientras no lo active, en la subpestaña
 **Avanzado** del análisis → **Historial de búsqueda** → *Guardar un historial de mis búsquedas*.
-Se guarda dentro de tu biblioteca en esta máquina (una copia de seguridad de la biblioteca lo lleva), nunca en una exportación de artículos y nunca en un archivo de diagnóstico; **Borrar el historial** elimina cada entrada. Mientras está
-desactivado, tus pestañas de búsqueda abiertas viven solo en la memoria de la página: se
+Se guarda dentro de su biblioteca en esta máquina (una copia de seguridad de la biblioteca lo lleva), nunca en una exportación de artículos y nunca en un archivo de diagnóstico; **Borrar el historial** elimina cada entrada. Mientras está
+desactivado, sus pestañas de búsqueda abiertas viven solo en la memoria de la página: se
 cierran con ella, y las pestañas que una versión anterior guardó en el almacenamiento del
-navegador se eliminan. La vista simple guarda entonces solo la vista, el orden y los ámbitos de país e idioma, no tus palabras.
+navegador se eliminan. La vista simple guarda entonces solo la vista, el orden y los ámbitos de país e idioma, no sus palabras.
 
 **Un enlace a un sitio externo pregunta primero.** Un clic en él, con el botón izquierdo o el
 central, pregunta primero *¿Abrir este enlace externo en su navegador?* y muestra la dirección
@@ -1294,7 +1294,7 @@ revisiones recientes, así que un artículo retractado hace años puede aparecer
 simple registro de revista. Bajo el botón de PubMed, **Comprobar retractaciones con Crossref**
 pregunta a `api.crossref.org` si los artículos guardados aquí fueron retractados o corregidos;
 Crossref lista los avisos que le comunican las editoriales y Retraction Watch. **Lo que sale de
-tu ordenador:** los DOI de los artículos guardados aquí (muestran qué artículos citan tus
+su ordenador:** los DOI de los artículos guardados aquí (muestran qué artículos citan sus
 noticias), una petición por cada uno, 200 por pasada por defecto y 1.000 como máximo; Crossref
 ve además la dirección de internet de este ordenador y la hora de cada petición. No se envía
 ninguna clave, ningún nombre ni ningún dato de contacto. La comprobación pasa por la ventana de
@@ -2035,7 +2035,7 @@ inferior al 1 % (95 % de confianza). **Ajustes → Datos y copia de seguridad �
 Análisis comprobado por muestra** cuenta los artículos marcados, y **Confirmarlos** los analiza
 de nuevo en segundo plano; una detención conserva la marca de los que aún no se han confirmado.
 
-**Importar… → Copias de protección** lista las copias completas de tu biblioteca que la
+**Importar… → Copias de protección** lista las copias completas de su biblioteca que la
 aplicación hizo antes de que una importación cambiara nada, y las copias que un cifrado no
 terminado dejó junto a una base, cada una con su tamaño; una copia que ya se puede eliminar tiene un botón **Eliminar** (la copia hecha tras la última importación terminada y comprobada se queda hasta que lo esté otra posterior). Una copia
 sobrante que quizá no esté cifrada se sobrescribe antes de eliminarse (en un SSD o en un
@@ -2044,10 +2044,10 @@ bloques). Nada de aquí se puede eliminar mientras se ejecuta una importación, 
 
 **Instalaciones de IA y modo avión.** Pasar a sin conexión (modo avión o el corte de red)
 detiene en el acto la descarga de una instalación de IA; la tarea dice que se detuvo porque la
-aplicación pasó a sin conexión y que la instalación puede estar incompleta: vuelve a lanzarla
-cuando estés en línea. Una instalación iniciada dentro de la ventana que permitiste para las
+aplicación pasó a sin conexión y que la instalación puede estar incompleta: vuelva a lanzarla
+cuando esté en línea. Una instalación iniciada dentro de la ventana que permitió para las
 descargas de IA puede terminar después del plazo de esa ventana: el consentimiento lo dice
-antes de que aceptes, y luego una barra arriba muestra que sigue descargando, con **Detener**.
+antes de que acepte, y luego una barra arriba muestra que sigue descargando, con **Detener**.
 Solo esa descarga continúa; cualquier otra petición se rechaza.
 
 ### 3.10 Ayuda y documentación

@@ -2176,8 +2176,9 @@ one figure.**
 **What the ruling on this note must settle before a data row opens.** (1) Whether the in-scope line above
 is the right line (published by the publisher itself; nothing needing an account). (2) The first publishers to check, and
 that each brings its host, terms, robots and licence first (the pattern asked of the UCDP download). (3) Whether the structural flags may ship
-before any wording list exists (this note proposes yes: they need no language). (4) Where a poll shows: proposed as a
-subtab of the Elections view and in the dossier's events rail, never on Home as a Lead on its own.
+before any wording list exists (this note proposes yes: they need no language). (4) Where a poll shows: proposed beside the
+elections in the Agenda tab (its Elections coverage view) and on the dossier's elections rail for a country, never
+on Home as a Lead on its own.
 
 ---
 
