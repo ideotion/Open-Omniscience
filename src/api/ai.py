@@ -776,12 +776,11 @@ def _langdetect_worker(
 
 
 def _resume_langdetect_after_import() -> None:
-    """Row 1110: the scheduler's run of this job (``advance_langdetect_auto_start``) paused for an import starts again when it ends, by
-    the same ride-along check (the setting on, the model up, candidates left); the next scrape pass would start it too."""
-    from src.database.session import SessionLocal
-
-    with SessionLocal() as session:
-        advance_langdetect_auto_start(session)
+    """Row 1110: the scheduler's run of this job paused for an import is started again by the scheduler's own ride-along
+    (``advance_langdetect_auto_start``, every collection pass, which resumes when the import ends), with its own checks (the setting on,
+    the model already serving, candidates left). Nothing is started here: no model backend is brought up by an import's end, and the
+    other paused jobs (indexing for Insights) start first."""
+    return None
 
 
 _LANGDETECT_JOB = register_job(

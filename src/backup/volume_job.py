@@ -953,7 +953,10 @@ class VolumeBackupManager:
                 # row 325) first, since the writer check stops the jobs it may stop and starts them again only when it refuses itself.
                 refuse_half_migrated_store()
                 # (R659) Row 1110: an item merging into a checkpoint group's carried copy never waits (the copy predates the wait).
-                refuse_while_writer_jobs_run(may_wait=not (working_copy is not None and Path(working_copy).exists()))
+                # A backup staged ahead (row 422) is on disk already: never kept through a wait either.
+                refuse_while_writer_jobs_run(
+                    may_wait=prestaged is None and not (working_copy is not None and Path(working_copy).exists())
+                )
                 if prestaged is not None:
                     # Staged under the previous item's merge by the same reader (row 422 P1): the same checks, earlier.
                     staged = prestaged

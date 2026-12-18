@@ -12591,13 +12591,15 @@ def start_jobs_stopped_for_restore() -> list[str]:
             _STOPPED_FOR_RESTORE.clear()  # also inside a window: left there, a later restore would start a drain the operator has cancelled
         from src.jobs.background import resume_jobs_after_import, start_jobs_after_refusal
 
-        # Row 1110: a restore asked for directly ends here whichever way it ended: the jobs the app started and it paused, or whose start
-        # it held, start again now. A pause an import queue run owns is left alone (the run's own end closes it: no owner given here).
-        resume_jobs_after_import()
         if exclusive_window_open():
-            return []  # inside an import run, the run starts the drain once, when it ends
-
+            # Inside an import run, the run starts the drain once, when it ends. Row 1110: a restore asked for directly inside another
+            # holder's window still closes its own pause (a pause an import queue run owns is left alone: no owner given here).
+            resume_jobs_after_import()
+            return []
         started = start_jobs_after_refusal(kinds)
+        # Row 1110: a restore asked for directly ends here whichever way it ended: the jobs the app started and it paused, or whose start
+        # it held, start again now, AFTER the drain's start (the daily counts and the heal defer to a running drain).
+        resume_jobs_after_import()
         # R825: a store swapped in with an open index window (the working copy carries the drain's marker) gets
         # its keyword indexes back: by the drain started again (it adopts the marker), else by the background
         # heal, which declines while the drain runs and finds nothing to do without a marker.
@@ -12901,10 +12903,11 @@ def run_restore(
 
     if commit:
         # The half-migrated ask first: the writer check stops jobs and restarts them only on its own refusal (row 325). Then the writer
-        # check, before preparing and merging (R659); the callers that stage a backup also ask before staging. Row 1110: a later item of
-        # a checkpoint group merges into the copy its first item took, so it never waits (see the function).
+        # check, before preparing and merging (R659); the callers that stage a backup also ask before staging, and those are the asks
+        # that wait inside an import run (row 1110). Here the backup is already staged (its members can be plaintext on disk), so this
+        # one never waits: it refuses, as R659 did.
         refuse_half_migrated_store()
-        refuse_while_writer_jobs_run(may_wait=not (working_copy is not None and Path(working_copy).exists()))
+        refuse_while_writer_jobs_run(may_wait=False)
     _abort_point("prepare_staged")
     with timings.stage("prepare_staged"):
         # SPLIT, because the aggregate cannot be acted on. On the field's largest
@@ -12943,10 +12946,6 @@ def run_restore(
     # copy to protect; a restore that does not own the machine claimed no pause to confirm.
     collector_exit: dict | None = None
     leases_before_copy: dict | None = None
-    if commit and not carried:
-        # Row 1110: the wait (inside an import run) comes BEFORE the collector and lease checks, so they are not made stale by it; the
-        # check at the copy below then never waits.
-        refuse_while_writer_jobs_run()
     if commit and _owned and not carried:
         from src.backup import runlog
         from src.backup.collector_exit import wait_for_collector_exit

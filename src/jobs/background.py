@@ -795,15 +795,15 @@ def parked_writer_labels() -> list[str]:
         with _REG_LOCK:
             jobs = list(_REGISTRY.values())
         return [str(j.label) for j in kept(jobs, _is_parked_writer)]
-    except Exception:  # noqa: BLE001
-        return []
+    except Exception:  # noqa: BLE001 - unreadable: every writer is named, so the import refuses rather than waits for ever
+        return ["a background job"]
 
 
 def _is_parked_writer(job: BackgroundJob) -> bool:
     try:
         return bool(job.is_writer and job._alive() and job._parked.is_set())
-    except Exception:  # noqa: BLE001
-        return False
+    except Exception:  # noqa: BLE001 - unreadable reads as parked: a refusal, never a wait that cannot end
+        return True
 
 
 def _an_import_holds() -> bool:
@@ -921,6 +921,9 @@ def resume_jobs_after_import(owner: threading.Thread | None = None) -> list[str]
     try:
         with _IMPORT_PAUSE_LOCK:
             if not _IMPORT_PAUSE["open"] and not _IMPORT_PAUSE["kinds"]:
+                if owner is not None and _IMPORT_PAUSE.get("owner") is owner:
+                    _IMPORT_PAUSE["owner"] = None
+                    _IMPORT_PAUSE["released"] = False
                 return []
             if _IMPORT_PAUSE.get("owner") is not owner:
                 return []

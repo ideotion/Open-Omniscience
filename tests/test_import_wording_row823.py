@@ -41,7 +41,7 @@ MEM_OLD = (
     "Not enough free memory to merge into an encrypted corpus: needs about {needed}, only {free} available. Close other programs "
     "and import again. Nothing was written to your corpus."
 )
-HOVER_START = "Paused: the collection loop, the Collect now button, the saving of Wikipedia updates, and the index and count builds the app starts by itself (they start again after the import). Not paused: "  # row 1110
+HOVER_START = "Paused: the collection loop, the Collect now button, the saving of Wikipedia updates, and the index and count builds and the AI language detection the app starts by itself (they start again after the import). Not paused: "  # row 1110
 
 
 def _table(lang: str) -> dict:

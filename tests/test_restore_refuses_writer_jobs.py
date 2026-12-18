@@ -279,19 +279,18 @@ def test_a_cancel_pressed_after_the_job_yielded_is_not_overridden_either(registr
 
 def test_run_restore_asks_before_preparing_and_again_at_the_working_copy():
     """A job started while the backup was being prepared is caught again before the copy (read from source: driving a real restore to
-    that point needs a staged corpus). Row 1110: three asks: before preparing (waits only for a restore with its own copy), before the
-    collector and lease checks (the one that may wait inside an import run, so they are not made stale by it), and at the copy, which never
-    waits."""
+    that point needs a staged corpus). Row 1110: two asks, and neither waits: the backup is already unpacked when ``run_restore`` runs,
+    so a wait here would keep a decrypted staging copy on disk for as long as the other work runs (the waiting happens in the import
+    queue, before anything is unpacked)."""
     src = (ROOT / "src/backup/merge.py").read_text("utf-8")
     body = python_function_source(src, "run_restore")
     first = body.index("refuse_while_writer_jobs_run(")
     second = body.index("refuse_while_writer_jobs_run(", first + 1)
-    third = body.index("refuse_while_writer_jobs_run(", second + 1)
-    assert "refuse_while_writer_jobs_run(" not in body[third + 1 :], "three asks, no more"
-    assert first < body.index("prepare_staged_corpus(") < second, "the first ask comes before anything is prepared, the others after"
-    assert second < body.index("wait_for_collector_exit(should_stop=should_stop)") < third, "the waiting ask before the lease checks"
-    assert body[third:].startswith("refuse_while_writer_jobs_run(may_wait=False)"), "the ask at the copy never waits"
-    assert "snapshot" in body[third : third + 2000], "the last ask sits at the working copy"
+    assert "refuse_while_writer_jobs_run(" not in body[second + 1 :], "two asks, no more"
+    assert first < body.index("prepare_staged_corpus(") < second, "the first ask comes before anything is prepared, the second after"
+    assert body[first:].startswith("refuse_while_writer_jobs_run(may_wait=False)"), "the first ask never waits"
+    assert body[second:].startswith("refuse_while_writer_jobs_run(may_wait=False)"), "the ask at the copy never waits"
+    assert "snapshot" in body[second : second + 2000], "the last ask sits at the working copy"
 
 
 def test_the_staging_paths_ask_before_a_byte_is_decrypted():

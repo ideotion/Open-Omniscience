@@ -510,9 +510,15 @@ def _wait_stopped_class() -> tuple[type[Exception], ...]:
     return (WaitStopped, ParkedWriterRefused)
 
 
+def _parked_refused_class() -> type[Exception]:
+    from src.backup.merge import ParkedWriterRefused
+
+    return ParkedWriterRefused
+
+
 #: Row 1110: how long the run's start waits for the app's own background jobs to reach their next safe point (the restore's writer
 #: check waits again, and an import waits rather than fails for one that takes longer).
-_PAUSE_JOBS_S = 30.0
+_PAUSE_JOBS_S = 2.0
 
 
 class ImportQueueManager:
@@ -1133,6 +1139,7 @@ class ImportQueueManager:
         # Row 498 (R861 d): an item whose own job was paused or stopped from OUTSIDE the queue (the task manager's folder-backup
         # or newsletter row) finished only part of its work. The run stops at it, as a Stop would, and never reads "done".
         halted = False
+        refused_halt = False  # row 1110: the run ended on a refusal (a job parked for its window), not a Stop: it reads "error"
         try:
             for idx, item in enumerate(self._items):
                 if self._stop.is_set() or halted:
@@ -1242,8 +1249,10 @@ class ImportQueueManager:
                     stopped_here = self._stop.is_set()
                     if isinstance(exc, _wait_stopped_class()) or self._stopped_all_since_run():
                         # Row 1110: a wait ended by a Stop, a shutdown or a wipe ends the run, never the next item; so does any failure
-                        # after a shutdown or a wipe began (a wait inside a volume restore reaches here as that restore's error).
+                        # after a shutdown or a wipe began (a wait inside a volume restore reaches here as that restore's error), and a
+                        # refusal for a job parked for the run's window (it stays parked for the whole run), which reads "error".
                         halted = True
+                        refused_halt = refused_halt or isinstance(exc, _parked_refused_class())
                     # What the item raised is the item's error (served by the status route and persisted in
                     # ``import_queue.json``) and a log record. A single-file restore raises the route layer's own
                     # ``HTTPException``, whose text can name the exception that caused it, and the queue is the
@@ -1331,7 +1340,7 @@ class ImportQueueManager:
         else:
             decided = ("unchecked", _current_copy_seq())
         with self._lock:
-            stopped = self._stop.is_set() or halted
+            stopped = self._stop.is_set() or (halted and not refused_halt)
             for it in self._items:
                 if it["state"] == "queued":
                     # Explicitly cancelled, never left looking "still to come" --
@@ -1919,7 +1928,7 @@ class ImportQueueManager:
         """Row 1110: before an item that restores into the corpus, wait while a job the operator started writes to it (or an export
         reads it, or a rebuild switches it), the dialog saying what it waits for; go on by itself when it ends. Raises the stop's
         refusal when the run's Stop, a shutdown or a wipe ends the wait. Nothing is paused or cancelled here: the jobs the app
-        started by itself are paused by the restore's own writer check."""
+        started by itself are paused for the whole run by ``jobs_paused_for_import`` (and asked again by each restore's check)."""
         if item.get("kind") not in ("corpus", "legacy"):
             return
         group = self._group
@@ -1938,6 +1947,8 @@ class ImportQueueManager:
         ender = writer_wait.wait_policy() or (lambda: stop.is_set() or self._stopped_all_since_run())
         while writer_jobs_refusal() is not None:
             refuse_for_parked_writers()  # a job parked for this run's own window is never waited for (it waits for the run)
+            # A backup staged ahead (row 422) is not kept on disk while the run waits: its item stages again when it comes.
+            self._drop_prestage("the import waits for other work; the backup staged ahead is not kept meanwhile")
             if not writer_wait.wait_a_moment(ender, _blocking_labels()):
                 raise WaitStopped(writer_wait.STOPPED_WHILE_WAITING)
         writer_wait.clear()

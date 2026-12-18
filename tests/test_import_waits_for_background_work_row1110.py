@@ -685,19 +685,18 @@ def test_a_carried_group_copy_never_waits_it_refuses(registry, monkeypatch, tmp_
         job.join(5)
 
 
-def test_the_restore_waits_before_its_lease_checks_and_never_at_the_copy():
+def test_the_restore_never_waits_once_the_backup_is_unpacked():
+    """Waits happen before anything is unpacked: ``run_restore`` (the backup is staged) never waits, and the volume restore does not
+    wait for an item staged ahead or merging into a checkpoint group's carried copy."""
     import inspect
 
     from src.backup import merge, volume_job
 
     src = inspect.getsource(merge.run_restore)
-    wait_at = src.index("        refuse_while_writer_jobs_run()\n")
-    assert wait_at < src.index("wait_for_collector_exit(should_stop=should_stop)")
-    assert "refuse_while_writer_jobs_run(may_wait=False)  # again at the copy" in src
-    assert "refuse_while_writer_jobs_run(may_wait=not (working_copy is not None and Path(working_copy).exists()))" in src
-    assert "refuse_while_writer_jobs_run(may_wait=not (working_copy is not None and Path(working_copy).exists()))" in (
-        inspect.getsource(volume_job)
-    )
+    assert src.count("refuse_while_writer_jobs_run(may_wait=False)") == 2
+    assert src.count("refuse_while_writer_jobs_run(") == 2
+    vj = inspect.getsource(volume_job)
+    assert "may_wait=prestaged is None and not (working_copy is not None and Path(working_copy).exists())" in vj
 
 
 def test_a_failure_after_a_wipe_ends_the_run(monkeypatch, tmp_path):
@@ -830,3 +829,37 @@ def test_an_insights_start_asked_while_an_import_runs_is_made_at_its_end(registr
     assert out["started"] is False
     with bg._IMPORT_PAUSE_LOCK:
         assert IB.KIND in bg._IMPORT_PAUSE["kinds"]
+
+
+def test_an_unreadable_parked_check_refuses_rather_than_waits(registry, monkeypatch):
+    """A parked read that fails names the job (a refusal), never an empty list (a wait for a job that waits for the import)."""
+    job = bg.register_job(bg.BackgroundJob("pk", "Parked", lambda ctx: None, is_writer=True))
+    monkeypatch.setattr(bg.BackgroundJob, "_alive", lambda self: (_ for _ in ()).throw(RuntimeError("boom")))
+    assert bg.parked_writer_labels() == [job.label]
+    monkeypatch.setattr(bg, "kept", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("boom")))
+    assert bg.parked_writer_labels() == ["a background job"]
+
+
+def test_a_direct_restore_starts_the_drain_before_the_paused_jobs(monkeypatch):
+    """Outside a window the drain starts first, then the paused jobs (the counts and the heal defer to a running drain)."""
+    from src.backup import merge
+    from src.jobs import background
+    from src.scheduler import runner
+
+    calls = []
+    monkeypatch.setattr(runner, "exclusive_window_open", lambda: False)
+    monkeypatch.setattr(background, "start_jobs_after_refusal", lambda kinds: calls.append("drain") or [])
+    monkeypatch.setattr(background, "resume_jobs_after_import", lambda owner=None: calls.append("resume"))
+    merge.start_jobs_stopped_for_restore()
+    assert calls[:2] == ["drain", "resume"]
+
+
+def test_a_run_ended_by_a_parked_refusal_reads_as_an_error_not_a_stop():
+    import inspect
+
+    from src.backup import import_queue
+
+    src = inspect.getsource(import_queue.ImportQueueManager._drive)
+    assert "refused_halt = refused_halt or isinstance(exc, _parked_refused_class())" in src
+    assert "stopped = self._stop.is_set() or (halted and not refused_halt)" in src
+    assert import_queue._parked_refused_class().__name__ == "ParkedWriterRefused"
