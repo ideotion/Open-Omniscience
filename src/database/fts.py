@@ -907,6 +907,13 @@ def ensure_fts(engine: Engine, *, rebuild: str = "auto") -> str:
         from src.database.fts_title import ensure_title_index
 
         ensure_title_index(conn)
+        # Row 1106 (R1064): lists made before the delete trigger get it now, after their leftover rows of deleted articles
+        # are purged, in this transaction (one sqlite_master read when there is nothing to do).
+        from src.database.fts_top import heal_delete_trigger
+
+        purged = heal_delete_trigger(conn)
+        if purged >= 0:
+            _LOG.info("FTS: top lists now follow article deletes (%d rows of deleted articles purged)", purged)
         if swap:
             rebuild_with_current_tokenizer(conn)
             return "rebuilt"

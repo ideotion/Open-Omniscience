@@ -63,7 +63,9 @@ TOP = "article_fts_top"
 CHANGES = "article_fts_top_changes"
 STATE = "article_fts_top_state"
 TABLES = (WORDS, TOP, CHANGES, STATE)
-TRIGGERS = ("article_fts_top_au", "article_fts_top_ai")
+TRIGGERS = ("article_fts_top_au", "article_fts_top_ai", "article_fts_top_ad")
+#: Row 1106 (R1064): the lists' rows of one article, found without a scan (the delete trigger below).
+ARTICLE_INDEX = "article_fts_top_article"
 
 #: Articles kept per word (tuning, row 1093: measured in the PR).
 DEPTH = 2000
@@ -147,6 +149,18 @@ _DDL = (
     f" INSERT INTO {CHANGES}(article_id) VALUES (new.id); END",
 )
 
+#: Row 1106 (R1064): an article's rows leave the lists IN THE SAME TRANSACTION as the article (a source delete, a cascade, any
+#: DELETE on ``articles``), so no list keeps a trace of it (its number, a word it held, its counts). The list's row count
+#: (``n``) goes down with it, so its page still reads as built (a deleted row is one fewer candidate; the bound on the rows not
+#: listed is unchanged). A log of deletes for the builder to purge later was refused (R1064): the log would itself be a trace.
+_DELETE_DDL = (
+    f"CREATE INDEX IF NOT EXISTS {ARTICLE_INDEX} ON {TOP}(article_id)",
+    f"CREATE TRIGGER IF NOT EXISTS article_fts_top_ad AFTER DELETE ON articles BEGIN"  # nosec B608 # module constants only
+    f" UPDATE {WORDS} SET n = n - (SELECT count(*) FROM {TOP} t WHERE t.term = {WORDS}.term AND t.article_id = old.id)"
+    f" WHERE term IN (SELECT term FROM {TOP} WHERE article_id = old.id);"
+    f" DELETE FROM {TOP} WHERE article_id = old.id; END",
+)
+
 
 #: The columns each table must have; tables of another layout (an unreleased build's) are dropped and made again by
 #: :func:`ensure`, and until then no page is answered from them. They hold nothing that cannot be built again.
@@ -184,8 +198,34 @@ def ensure(session: Any) -> None:
             session.execute(text(f"DROP TRIGGER IF EXISTS {name}"))
         for t in _COLUMNS:
             session.execute(text(f"DROP TABLE IF EXISTS {t}"))
-    for ddl in _DDL:
+    for ddl in _DDL + _DELETE_DDL:
         session.execute(text(ddl))
+
+
+def heal_delete_trigger(conn: Any) -> int:
+    """Row 1106 (R1064), on every open (``fts.ensure_fts``, the unlock): a library whose lists were made before the delete
+    trigger gets it now, with its index, and every row an already deleted article left behind is purged first, all in the
+    caller's transaction, so no erase or delete report after this open can find one. One ``sqlite_master`` read when there is
+    nothing to do (no lists, or the trigger is there); otherwise, once, the index is built and each listed article checked
+    (bounded by the caps: at most (MAX_WORDS + MAX_PREFIXES) x DEPTH rows; measured 2.2 s + 2.8 s for 6M rows, unencrypted).
+    Returns the number of rows purged (-1: nothing to do)."""
+    have = {(str(r[0]), str(r[1])) for r in conn.execute(text(
+        "SELECT type, name FROM sqlite_master WHERE (type = 'table' AND name IN (:w, :t)) OR (type = 'trigger' AND name = :g)"
+        " OR (type = 'index' AND name = :x)"), {"w": WORDS, "t": TOP, "g": "article_fts_top_ad", "x": ARTICLE_INDEX})}
+    if ("table", TOP) not in have or ("table", WORDS) not in have:
+        return -1  # no lists yet: their first build makes the trigger with them
+    if ("trigger", "article_fts_top_ad") in have and ("index", ARTICLE_INDEX) in have:
+        return -1
+    conn.execute(text(_DELETE_DDL[0]))
+    # Through the new index: each listed article checked once (measured, 6M list rows over 1M articles: 2.8 s with 120,000
+    # rows to purge; a NOT IN over every row took 14.8 s).
+    gone = conn.execute(text(
+        f"DELETE FROM {TOP} WHERE article_id IN (SELECT DISTINCT t.article_id FROM {TOP} t"  # noqa: S608  # nosec B608 # a module constant
+        " WHERE NOT EXISTS (SELECT 1 FROM articles a WHERE a.id = t.article_id))")).rowcount
+    if gone:
+        conn.execute(text(f"UPDATE {WORDS} SET n = (SELECT count(*) FROM {TOP} t WHERE t.term = {WORDS}.term)"))  # noqa: S608  # nosec B608 # module constants
+    conn.execute(text(_DELETE_DDL[1]))
+    return int(gone or 0)
 
 
 def forget_all(con: Any) -> None:
