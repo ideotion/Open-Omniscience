@@ -2902,6 +2902,8 @@ FUTURE_DEVELOPMENTS §6 禁止使用单一的自动化信任/质量评分（它�
 
 取消信任某位作者会排除其注释；移除某位作者则会彻底删除其注释。
 
+**来自本安装未签名的备份。** 只有在你还没有注释文件时，恢复才会把这类备份的注释加入你的注释，且加入的每一条都带有*已导入*标记。如果你已经有注释，它本会加入的内容会被暂存：*共享注释*面板会说明数量，并询问是带“已导入”标记加入，还是放弃（备份中仍保留着它们；暂存的注释绝不会随你的备份带走）。已导入的注释在你的列表和查询中显示该标记，你的导出绝不会把它作为你自己的内容签名：导出包会将其排除，并说明排除了多少条。
+
 ### API
 
 | 方法与路径 | 用途 |
@@ -2910,6 +2912,7 @@ FUTURE_DEVELOPMENTS §6 禁止使用单一的自动化信任/质量评分（它�
 | `POST /api/annotations/export` | 你的注释的签名、可移植包 |
 | `POST /api/annotations/import` | 验证并存储导入的包（无效则拒绝） |
 | `GET /api/annotations/authors` · `PUT /authors/trust` · `DELETE /authors/{id}` | 信任网络 |
+| `GET /api/annotations/withheld-mine` · `POST /withheld-mine` | 从未在此签名的备份中暂存的注释：数量，然后带“已导入”标记加入或放弃 |
 | `GET /api/annotations/for?target=` | 透明聚合——谁断言了什么 |
 
 ### 诚实约束

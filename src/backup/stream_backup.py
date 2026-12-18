@@ -1478,7 +1478,7 @@ def _collect_side_members(tmp_dir: Path) -> list[MemberFile]:
     they hash + encrypt). Custody is snapshotted PRESERVING its encryption state —
     plaintext never touches disk at backup time. Keys are always included (the
     volume backup is always encrypted; D2)."""
-    from src.backup.artifact import _ANNOTATIONS_DIR, _CUSTODY_DB, _KEYS_DIR
+    from src.backup.artifact import _ANNOTATIONS_DIR, _CUSTODY_DB, _KEYS_DIR, annotation_files
     from src.backup.artifact import _LOG_FILES as LOG_FILES
     from src.backup.artifact import _STATE_FILES as STATE_FILES
     from src.database.connect import snapshot_preserving
@@ -1513,7 +1513,7 @@ def _collect_side_members(tmp_dir: Path) -> list[MemberFile]:
             _stage(f"logs/{name}", "logs", p)
     ann = base / _ANNOTATIONS_DIR
     if ann.is_dir():
-        for p in sorted(ann.rglob("*.json")):
+        for p in annotation_files(ann):  # row 1079: never the held file
             _stage(p.relative_to(base).as_posix(), "annotations", p)
     keys = base / _KEYS_DIR
     if keys.is_dir():

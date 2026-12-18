@@ -2986,6 +2986,8 @@ le presenta para que usted juzgue; nunca se resuelve por usted.
 
 Retirar la confianza a un autor excluye sus anotaciones; eliminarlo las borra limpiamente.
 
+**De una copia de seguridad que esta instalación no firmó.** Una restauración solo añade las anotaciones de esa copia a las suyas si aún no tiene un archivo de anotaciones, y cada una que añade lleva la marca *importada*. Si ya tiene anotaciones, lo que añadiría queda retenido: el panel *Anotaciones compartidas* indica cuántas y pregunta si añadirlas, marcadas como importadas, o dejarlas (la copia aún las contiene; las retenidas nunca viajan en una copia de seguridad suya). Una anotación importada muestra la marca en su lista y en una consulta, y sus exportaciones nunca la firman como suya: un paquete la deja fuera y dice cuántas dejó fuera.
+
 ### API
 
 | Método y ruta | Finalidad |
@@ -2994,6 +2996,7 @@ Retirar la confianza a un autor excluye sus anotaciones; eliminarlo las borra li
 | `POST /api/annotations/export` | un paquete firmado y portable con sus anotaciones |
 | `POST /api/annotations/import` | verificar + almacenar un paquete importado (se rechaza si no es válido) |
 | `GET /api/annotations/authors` · `PUT /authors/trust` · `DELETE /authors/{id}` | la red de confianza |
+| `GET /api/annotations/withheld-mine` · `POST /withheld-mine` | anotaciones retenidas de una copia no firmada aquí: cuántas, y luego añadirlas marcadas como importadas o dejarlas |
 | `GET /api/annotations/for?target=` | agregación transparente: quién afirmó qué |
 
 ### Restricciones de honestidad
