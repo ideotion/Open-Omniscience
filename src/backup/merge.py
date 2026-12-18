@@ -211,7 +211,7 @@ _CKPT_BUSY_FAILURES = frozenset({"TimeoutError"})
 
 #: Rows 1046/1048: the swap's refusal when the safety copy's record could not say "activated" first.
 _ACTIVATION_UNRECORDED = (
-    "nothing was written to your corpus: the record of its safety copy could not be updated (the drive may be full), so the "
+    "nothing was written to your corpus: the record of its safety copy could not be updated, so the "
     "restore stopped before it replaced your corpus"
 )
 

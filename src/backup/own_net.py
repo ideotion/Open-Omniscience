@@ -259,15 +259,24 @@ def forget(net: Path) -> None:
 def note_activation(net: Path | None) -> bool:
     """Just before a swap: the copy is now the state to return to. The in-memory record goes first (it cannot fail), so
     nothing in this process removes the copy even if the durable record below cannot be written; the durable record then
-    says ``activated``. Never raises: the swap's own course is not changed here."""
+    says ``activated``. Never raises. Returns False only when a readable record still says the copy is ``made`` after the
+    write failed: the caller then refuses the swap, because that copy would be offered for deletion as unused (rows 1046/1048).
+    A record that cannot be read offers no copy (every one is held), and one already ``activated`` is what the swap needs."""
     if net is None:
         return True
     with _LOCK:
         _OWN.pop(str(net), None)
     try:
         _set_state(Path(net).name, ACTIVATED)
-    except Exception:  # noqa: BLE001 - said to the caller, which refuses the swap (rows 1046/1048 security reads)
-        return False
+    except Exception:  # noqa: BLE001 - said to the caller through the re-read below
+        try:
+            rec = read_record()
+        except Exception:  # noqa: BLE001 - unreadable: nothing is offered from it
+            return True
+        if rec is None:
+            return True
+        entry = rec.get(Path(net).name)
+        return not (isinstance(entry, dict) and entry.get("state") == MADE)
     return True
 
 
@@ -762,6 +771,8 @@ def remove_copy(name: str, busy: list[str] | Callable[[], list[str]] | None = No
                         now_st = folder.lstat(name)
                         if (now_st.st_dev, now_st.st_ino) == (held.st_dev, held.st_ino):
                             _set_state(name, str(record[name].get("state") or MADE), {"file": list(_file_id(now_st))})
+                    # marked now, before anything below can stop the delete (security read A of #2709)
+                    note_overwritten(name, held, overwrite, kind)
                 failed = KEPT_AFTER_OVERWRITE[overwrite] if overwrite else NOT_DELETED
                 # the rewrite can take minutes: the name must still lead to the file it rewrote just before it goes
                 try:
@@ -777,9 +788,7 @@ def remove_copy(name: str, busy: list[str] | Callable[[], list[str]] | None = No
                 try:
                     folder.unlink(name)
                 except OSError as exc:
-                    # an overwritten copy that keeps its name is said as such, and marked, so the next delete rewrites it again
-                    if overwrite:
-                        note_overwritten(name, last, overwrite, kind)
+                    # an overwritten copy that keeps its name is said as such; its mark (above) makes the next delete rewrite it again
                     return {**out, "message": failed, "reason": exc.strerror or type(exc).__name__}
                 drop_overwritten(name)
             finally:
@@ -811,16 +820,24 @@ def _marks() -> dict:
 
 
 def overwritten_before(name: str, st: os.stat_result) -> dict | None:
-    """The mark :func:`note_overwritten` left for the file ``name`` when it is still that very file (``st``), else None."""
+    """The mark :func:`note_overwritten` left for the file ``name`` when it is still that very file (``st``), else None.
+
+    Matched on device, file number and size only: a file's times move for reasons of their own (a POSIX change time on a
+    chmod or link change, Windows times read through another path, row 591), and a missed mark would let the rewritten first
+    bytes read as "not SQLite" (security read A of #2709). The rewrite keeps the size, and the mark goes when the file does."""
     mark = _marks().get(name)
-    if isinstance(mark, dict) and mark.get("file") == list(_file_id(st)) and mark.get("outcome") in ("whole", "partial"):
+    if not isinstance(mark, dict):
+        return None
+    got = mark.get("file")
+    if isinstance(got, list) and got[:3] == [st.st_dev, st.st_ino, st.st_size] and mark.get("outcome") in ("whole", "partial"):
         return mark
     return None
 
 
 def note_overwritten(name: str, st: os.stat_result, outcome: str, plain: bool | None) -> None:
-    """Record that ``name`` (now ``st``) was rewritten by a delete whose unlink then failed. Never raises: an unrecorded mark
-    leaves the next delete reading the rewritten first bytes, which the reply then cannot vouch for (stated limit)."""
+    """Record that ``name`` (now ``st``) was rewritten by a delete, before that delete tries the unlink, so every way the delete
+    can stop afterwards leaves the mark (security read A of #2709); a delete that removes the file drops it. Never raises: a
+    mark that cannot be written leaves the next delete reading the rewritten first bytes (stated limit)."""
     from src.safety.file_lock import atomic_replace, file_lock
 
     with suppress(Exception):
@@ -855,7 +872,8 @@ def drop_overwritten(name: str) -> None:
 
 def header_kind(fd: int) -> bool | None:
     """True when the held file's first 16 bytes are SQLite's own header (plaintext), False when they are read and are not, None
-    when they cannot be read. False is never said as "encrypted" (R821, R892)."""
+    when they cannot be read. False is not by itself a claim of encryption (R821, R892); R1039 lets a ``.enc-`` leftover, a file
+    an encryption wrote, be called encrypted from it, and only when no mark says this app overwrote it."""
     from src.database.connect import read_at
 
     try:

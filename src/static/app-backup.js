@@ -3845,7 +3845,7 @@
       const copies = (d && d.copies) || [];
       if (d && d.count == null) {
         rows.push(_uxSafetyCopiesLine(t("The safety copies could not be read."), "card-caveat"));
-      } else if (!copies.length && !(d.unrecorded > 0)) {
+      } else if (!copies.length && !(d.unrecorded > 0) && !((d.leftovers || []).length)) {
         rows.push(_uxSafetyCopiesLine(t("No safety copies in your data folder."), "hint"));
       }
       const busy = (d && d.busy && d.busy.length) ? true : false;

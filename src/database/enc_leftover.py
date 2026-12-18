@@ -255,6 +255,8 @@ def remove_leftover(name: str, busy: list[str] | Callable[[], list[str]] | None 
                     if overwrite not in ("whole", "partial"):
                         msg = NOT_OVERWRITTEN if overwrite == own_net.NOT_OVERWRITTEN else NOT_IDENTIFIED
                         return {**out, "message": msg}
+                    # marked now, before anything below can stop the delete (security read A of #2709)
+                    own_net.note_overwritten(name, held, overwrite, kind)
                 failed = KEPT_AFTER_OVERWRITE[overwrite] if overwrite else NOT_DELETED
                 before = folder.free_bytes()
                 try:
@@ -269,8 +271,6 @@ def remove_leftover(name: str, busy: list[str] | Callable[[], list[str]] | None 
                 try:
                     folder.unlink(name)
                 except OSError as exc:
-                    if overwrite:
-                        own_net.note_overwritten(name, last, overwrite, kind)
                     return {**out, "message": failed, "reason": exc.strerror or type(exc).__name__}
                 own_net.drop_overwritten(name)
             finally:

@@ -15,6 +15,7 @@ from __future__ import annotations
 import os
 import shutil
 import sqlite3
+import sys
 from pathlib import Path
 
 import pytest
@@ -413,3 +414,139 @@ def test_the_swap_waits_for_activated_on_the_disk(folder, monkeypatch):
     at = src.index("_own_net().note_activation(")
     assert "is False" in src[at: at + 120] and "raise RestoreRefused(_ACTIVATION_UNRECORDED)" in src[at: at + 600]
     assert src.index("raise RestoreRefused(_ACTIVATION_UNRECORDED)") < src.index("_carry_and_swap(working, target, report")
+
+
+# --------------------------------------------------------------------------- #
+#  Security read B of #2709: the swap's refusal, end to end, and when the re-read lets it go ahead
+# --------------------------------------------------------------------------- #
+_REFUSE_SCRIPT = r'''
+import json, os, sys
+sys.path.insert(0, %(repo)r)
+from src.backup import own_net
+from src.backup.artifact import read_artifact
+from src.backup.merge import RestoreRefused, run_restore
+from src.backup.sqlite_backup import live_db_path
+from src.database.session import init_db
+
+artifact, passphrase = sys.argv[1], sys.argv[2]
+init_db()
+real = own_net._set_state
+
+def refuse_activated(name, state, *a, **k):
+    if state == own_net.ACTIVATED:
+        raise OSError(28, "No space left on device")
+    return real(name, state, *a, **k)
+
+own_net._set_state = refuse_activated
+corpus = live_db_path()
+before = os.stat(corpus)
+staged = read_artifact(open(artifact, "rb").read(), passphrase=passphrase)
+refused = None
+try:
+    run_restore(staged, commit=True, reindex_imported=False, exclusive=True, should_stop=lambda: False)
+except RestoreRefused as exc:
+    refused = str(exc)
+after = os.stat(corpus)
+copies = own_net.list_copies().get("copies") or []
+print(json.dumps({"refused": refused, "same_file": (before.st_dev, before.st_ino) == (after.st_dev, after.st_ino),
+                  "copies": [{"deletable": c.get("deletable"), "note": c.get("note")} for c in copies],
+                  "unused": own_net.UNUSED}), flush=True)
+'''
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the subprocess store harness is POSIX-shaped")
+def test_a_swap_whose_activated_cannot_be_written_is_refused_and_its_copy_is_offered(tmp_path):
+    import json
+    import subprocess
+
+    from src.backup.merge import _ACTIVATION_UNRECORDED
+    from tests.test_swap_keeps_finished_import_row819 import _env
+
+    root = Path(__file__).resolve().parents[1]
+    helper = str(root / "tests" / "torture_helper.py")
+    src_dir, data = tmp_path / "src", tmp_path / "data"
+    src_dir.mkdir()
+    data.mkdir()
+    art = tmp_path / "incoming.oobak.ooenc"
+    build = subprocess.run([sys.executable, helper, "build", "B", "--artifact", str(art), "--passphrase", "r1046-pw"],
+                           capture_output=True, text=True, env=_env(src_dir), timeout=300)
+    assert build.returncode == 0, build.stderr[-2000:]
+    seed = subprocess.run([sys.executable, helper, "build", "A"], capture_output=True, text=True, env=_env(data), timeout=300)
+    assert seed.returncode == 0, seed.stderr[-2000:]
+    script = tmp_path / "scenario.py"
+    script.write_text(_REFUSE_SCRIPT % {"repo": str(root)}, encoding="utf-8")
+    run = subprocess.run([sys.executable, str(script), str(art), "r1046-pw"], capture_output=True, text=True,
+                         env=_env(data), timeout=300)
+    assert run.returncode == 0, run.stderr[-3000:]
+    out = json.loads(run.stdout.strip().splitlines()[-1])
+    assert out["refused"] and _ACTIVATION_UNRECORDED in out["refused"], out
+    assert out["same_file"], "the corpus was replaced although the swap was refused"
+    assert any(c["deletable"] and c["note"] == out["unused"] for c in out["copies"]), out
+
+
+def test_a_failed_activated_write_lets_the_swap_go_when_no_readable_record_still_says_made(folder, monkeypatch):
+    from src.backup import own_net as own
+
+    data, live = folder
+    net = _copy(data, live)
+    real_read = own.read_record
+
+    def no_write(*a, **k):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(own, "_set_state", no_write)
+    assert own.note_activation(net) is False, "a readable record still says made: refused"
+    monkeypatch.setattr(own, "read_record", lambda: None)
+    assert own.note_activation(net) is True, "an unreadable record offers no copy: the swap goes ahead"
+    monkeypatch.setattr(own, "read_record", lambda: {**(real_read() or {}), net.name: {"state": own.ACTIVATED}})
+    assert own.note_activation(net) is True, "already activated on the disk"
+
+
+def test_a_mark_survives_a_change_of_the_files_times(folder, monkeypatch):
+    """Security read A of #2709: the mark is matched on device, file number and size, so a change time moved by a chmod (or
+    Windows times read another way) never lets the rewritten bytes read as "encrypted"."""
+    import src.safety.crypto_erase as ce
+    from src.database import enc_leftover as el
+
+    data, _live = folder
+    p = _leftover(data, "corpus.db", None)  # plaintext
+    _unlink_fails_once(monkeypatch)
+    first = el.remove_leftover(p.name)
+    assert not first["removed"] and p.exists()
+    os.chmod(p, 0o600)
+    os.utime(p, (1_000_000_000, 1_000_000_000))  # mtime far back too: never "recent"
+    rewrites = []
+    real = ce.rewrite_one_file
+    monkeypatch.setattr(ce, "rewrite_one_file", lambda fd, where: rewrites.append(1) or real(fd, where))
+    second = el.remove_leftover(p.name)
+    assert second["removed"] and rewrites == [1] and second["message"] != el.REMOVED_ENCRYPTED, second
+
+
+def test_the_mark_is_written_before_the_unlink_is_tried(folder, monkeypatch):
+    """Security read A of #2709: a delete that stops after the rewrite but before the unlink (the name no longer looks right)
+    still leaves the mark."""
+    from src.backup import own_net as own
+    from src.database import enc_leftover as el
+
+    data, _live = folder
+    p = _leftover(data, "corpus.db", None)
+    real_lstat = own.Folder.lstat
+    real_over = own.overwrite_before_delete
+    done = {"rewritten": False}
+
+    def over(*a, **k):
+        got = real_over(*a, **k)
+        done["rewritten"] = True
+        return got
+
+    def lstat(self, name):
+        if name == p.name and done["rewritten"]:  # the look just before the unlink
+            raise OSError(5, "Input/output error")
+        return real_lstat(self, name)
+
+    monkeypatch.setattr(own, "overwrite_before_delete", over)
+    monkeypatch.setattr(own.Folder, "lstat", lstat)
+    first = el.remove_leftover(p.name)
+    assert not first["removed"] and p.exists(), first
+    done["rewritten"] = False
+    assert own.overwritten_before(p.name, os.lstat(p)) is not None
