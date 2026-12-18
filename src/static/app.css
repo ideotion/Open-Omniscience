@@ -716,20 +716,21 @@
     /* Row 1044: the OpenStreetMap note's Settings link is told from its sentence by more than colour (WCAG 1.4.1). */
     #oomap-osm-vintage a { text-decoration:underline; }
     .activity[hidden] { display:inline-flex; visibility:hidden; }
-    .activity { width:270px; box-sizing:border-box; position:relative; }
-    #activity-label { flex:0 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; }
-    /* Inside the fixed chip the host gives way first (shrink 1000:1), so the label reads whole (the Opus read: a 160 px host left "Collecting 1,234/5,678…"
-       about 67 px); the chip's outer width is what holds the bar still, so what moves inside it moves nothing else. */
-    .activity .act-host { flex:0 1000 160px; min-width:0; }
-    .activity .act-host:empty { display:none; }
-    /* At 1320 px and narrower the search box can no longer absorb the 270 px slot, so the chip is its spinner only (its
-       label and host stay in the live region for screen readers, visually hidden; its colour and dashed border still say
-       collecting or paused, and a click opens the task manager). Measured in
-       Chromium at 375-1600 px: no control moves when the chip or the pill appears; at about 880-950 px the language
-       switcher sits on a second row all the time instead of jumping there. */
-    @media (max-width:1320px) {
+    /* R1076 (rows 1128/1129, invariant #3): above 600 px the chip is one fixed width and its host keeps a real 160 px slot,
+       empty or not (visibility, never display:none), so neither a host name nor the chip appearing moves anything; the label
+       takes what is left and ellipsizes, and the task manager the chip opens shows the whole of it. Measured in Chromium
+       (tests/test_topbar_layout_row1038.py): the host's computed width is 160 px at every width above 600 px. */
+    .activity { width:300px; box-sizing:border-box; position:relative; }
+    #activity-label { flex:1 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; }
+    .activity .act-host { flex:0 0 160px; width:160px; min-width:160px; overflow:hidden; text-overflow:ellipsis; }
+    .activity .act-host:empty { visibility:hidden; }
+    /* Below 600 px (R1076) the slots collapse: a hidden chip or pill takes no room, so the idle phone bar is no taller than
+       before the slots were reserved, and the chip is its spinner only (its label and host stay in the live region for
+       screen readers, visually hidden). Its hover carries its words (row 1131): _paintActivity writes them into its title. */
+    @media (max-width:599px) {
+      .topbar .activity[hidden], .topbar .imp-pill[hidden] { display:none; }
       .activity { width:30px; justify-content:center; padding:1px 0; gap:0; }
-      .activity #activity-label, .activity .act-host { position:absolute; width:1px; height:1px; overflow:hidden;
+      .activity #activity-label, .activity .act-host { position:absolute; width:1px; min-width:0; height:1px; overflow:hidden;
         clip:rect(0 0 0 0); clip-path:inset(50%); white-space:nowrap; }
     }
     .activity.bg { color:var(--ok); border-color:color-mix(in srgb,var(--ok) 40%,var(--border)); }

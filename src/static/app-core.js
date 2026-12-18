@@ -1121,8 +1121,12 @@
         host.textContent = paused ? "" : (_curHost || "");
       }
       else if (_inflight > 0) { el.hidden = false; el.classList.remove("bg"); el.classList.remove("paused");
-        $("activity-label").textContent = "Working…"; host.textContent = ""; }
+        $("activity-label").textContent = T("Working…"); host.textContent = ""; }
       else { el.hidden = true; el.classList.remove("paused"); host.textContent = ""; }
+      // Row 1131: the hover carries the chip's words (its label and host), which a narrow chip or a cut label does not show.
+      // The chip is marked data-i18n-dyn, so this title is written here, in the page's language, on every paint.
+      const said = el.hidden ? "" : [$("activity-label").textContent, host.textContent].filter(Boolean).join(" ");
+      el.title = (said ? said + " · " : "") + T("Activity & vitals — click to open the task manager");
     }
     function _bumpInflight(d) {
       _inflight = Math.max(0, _inflight + d);
