@@ -3845,7 +3845,7 @@
       const copies = (d && d.copies) || [];
       if (d && d.count == null) {
         rows.push(_uxSafetyCopiesLine(t("The safety copies could not be read."), "card-caveat"));
-      } else if (!copies.length && !(d.unrecorded > 0)) {
+      } else if (!copies.length && !(d.unrecorded > 0) && !((d.leftovers || []).length)) {
         rows.push(_uxSafetyCopiesLine(t("No safety copies in your data folder."), "hint"));
       }
       const busy = (d && d.busy && d.busy.length) ? true : false;
@@ -3876,12 +3876,90 @@
           why.textContent = t(String(c.reason));
           row.append(why);
         }
+        if (c.note) {
+          // Row 1046 (R1035): a copy whose restore stopped before it replaced the corpus
+          const note = document.createElement("span");
+          note.className = "hint";
+          note.textContent = t(String(c.note));
+          row.append(note);
+        }
+        rows.push(row);
+      }
+      // Row 1048 (R1036, R1039): copies an interrupted encryption left beside a store; what each is comes from its own first bytes
+      for (const c of ((d && d.leftovers) || [])) {
+        const row = document.createElement("div");
+        row.className = "row";
+        row.style.gap = "8px";
+        row.style.alignItems = "center";
+        const name = document.createElement("bdi");
+        name.setAttribute("translate", "no");
+        name.dir = "ltr";
+        name.textContent = String(c.name);
+        const facts = document.createElement("span");
+        facts.className = "muted";
+        facts.textContent = tf("{size} · left by an encryption that did not finish", { size: humanBytes(c.bytes || 0) }) + " · " + _uxLeftoverKind(c.kind);
+        row.append(name, facts);
+        if (!busy) {
+          const btn = document.createElement("button");
+          btn.className = "tiny secondary";
+          btn.type = "button";
+          btn.textContent = t("Delete");
+          btn.addEventListener("click", () => _uxLeftoverDelete(btn, c));
+          row.append(btn);
+        }
         rows.push(row);
       }
       if (d && d.unrecorded > 0) {
         rows.push(_uxSafetyCopiesLine(tf("{n} more could not be identified as copies this app made, so they are not offered here. You can delete them by hand from your data folder.", { n: fmtNum(d.unrecorded, 0) }), "hint"));
       }
       list.replaceChildren(...rows);
+    }
+
+    function _uxLeftoverKind(kind) {
+      const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
+      if (kind === "encrypted") return t("encrypted, by its first bytes; possibly incomplete");
+      if (kind === "plaintext") return t("not encrypted");
+      return t("whether it is encrypted could not be read");
+    }
+
+    // One toast for a delete that overwrote first (rows 1046/1048): the outcome, the limit, and the measured free space.
+    function _uxDeletedToast(r) {
+      const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
+      const tf = (window.OOI18N && OOI18N.tf)
+        ? OOI18N.tf
+        : ((s, vars) => s.replace(/\{(\w+)\}/g, (m, k) => (vars && vars[k] != null) ? String(vars[k]) : m));
+      let msg = t(String(r.message || ""));
+      if (r.note) msg += " " + t(String(r.note));
+      if (typeof r.freed === "number" && r.freed > 0) msg += " " + tf("Free space on that drive went up by {size}.", { size: humanBytes(r.freed) });
+      toast(msg, r.overwritten === "partial" ? "err" : undefined);
+    }
+
+    async function _uxLeftoverDelete(btn, c) {
+      const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
+      const tf = (window.OOI18N && OOI18N.tf)
+        ? OOI18N.tf
+        : ((s, vars) => s.replace(/\{(\w+)\}/g, (m, k) => (vars && vars[k] != null) ? String(vars[k]) : m));
+      let msg = tf("Delete the leftover copy {name} ({size})? An encryption that did not finish left it beside one of your stores.", { name: String(c.name), size: humanBytes(c.bytes || 0) });
+      if (c.kind === "encrypted") msg += "\n\n" + t("Its first bytes read as encrypted. It may be incomplete; your store itself is not changed.");
+      else msg += "\n\n" + t("It may not be encrypted, so it is overwritten before it is deleted, which can take a while for a large file. On an SSD or a copy-on-write file system, the drive may still keep old copies of its blocks.");
+      if (!confirm(msg)) return;
+      btn.disabled = true;
+      let r = null;
+      try {
+        r = await api("/api/backup/leftover-copies/delete", { method: "POST", body: JSON.stringify({ name: String(c.name), confirm: true }) });
+      } catch (e) {
+        toast(tf("The leftover copy could not be deleted: {reason}.", { reason: String((e && e.message) || e) }), "err");
+      }
+      if (r && r.removed) _uxDeletedToast(r);
+      else if (r) {
+        // the server's sentence first (it says when the file was already overwritten), then the system's reason (final read)
+        toast(r.message
+          ? t(String(r.message)) + (r.reason ? " (" + String(r.reason) + ")" : "")
+          : (r.reason
+            ? tf("The leftover copy could not be deleted: {reason}.", { reason: String(r.reason) })
+            : t("The leftover copy could not be deleted.")), "err");
+      }
+      _uxSafetyCopiesLoad();
     }
 
     async function _uxSafetyCopyDelete(btn, c, onlyOne) {
@@ -3892,8 +3970,9 @@
       const date = String(c.made_at || "").replace("T", " ").replace("+00:00", " UTC");
       let msg = tf("Delete the safety copy {name} ({size}, made {date})?", { name: String(c.name), size: humanBytes(c.bytes || 0), date });
       if (onlyOne) msg += "\n\n" + t("It is the only safety copy of your corpus.");
-      if (c.plaintext === true) msg += "\n\n" + t("This copy is not encrypted: its data may remain recoverable on the disk after it is deleted.");
-      else if (c.plaintext !== false) msg += "\n\n" + t("If this copy is not encrypted, its data may remain recoverable on the disk after it is deleted.");
+      // Rows 1046/1048 (R1039): a plaintext or unread copy is overwritten before it is deleted
+      if (c.plaintext === true) msg += "\n\n" + t("This copy is not encrypted, so it is overwritten before it is deleted, which can take a while for a large copy. On an SSD or a copy-on-write file system, the drive may still keep old copies of its blocks.");
+      else if (c.plaintext !== false) msg += "\n\n" + t("Whether this copy is encrypted could not be read, so it is overwritten before it is deleted, which can take a while for a large copy. On an SSD or a copy-on-write file system, the drive may still keep old copies of its blocks.");
       if (!confirm(msg)) return;
       btn.disabled = true;
       let r = null;
@@ -3902,14 +3981,18 @@
       } catch (e) {
         toast(tf("The safety copy could not be deleted: {reason}.", { reason: String((e && e.message) || e) }), "err");
       }
-      if (r && r.removed) {
+      if (r && r.removed && r.overwritten) _uxDeletedToast(r);
+      else if (r && r.removed) {
         toast(typeof r.freed === "number" && r.freed > 0
           ? tf("Safety copy deleted. Free space on that drive went up by {size}.", { size: humanBytes(r.freed) })
           : t("Safety copy deleted."));
       } else if (r) {
-        toast(r.reason
-          ? tf("The safety copy could not be deleted: {reason}.", { reason: String(r.reason) })
-          : t(String(r.message || "The safety copy could not be deleted.")), "err");
+        // the server's sentence first (it says when the file was already overwritten), then the system's reason (final read)
+        toast(r.message
+          ? t(String(r.message)) + (r.reason ? " (" + String(r.reason) + ")" : "")
+          : (r.reason
+            ? tf("The safety copy could not be deleted: {reason}.", { reason: String(r.reason) })
+            : t("The safety copy could not be deleted.")), "err");
       }
       _uxSafetyCopiesLoad();
     }
@@ -5212,6 +5295,11 @@
       }
       if (snaps.length) {
         overall += `<div class="caveat">${esc(tfw("Plaintext pre-encrypt copies still on the disk: {names}. Delete them once you have unlocked and are satisfied.", { names: snaps.join(", ") }))}</div>`;
+      }
+      // Row 1048 (R1036): what an interrupted encryption left; the stores' own state is read from their files on the lines below
+      const leftovers = Array.isArray(ar.export_leftovers) ? ar.export_leftovers : [];
+      if (leftovers.length) {
+        overall += `<div class="caveat">${esc(tfw("Copies left by an encryption that did not finish: {names}. Each store's own state is shown below, read from its file. You can delete these copies under Import, Safety copies.", { names: leftovers.join(", ") }))}</div>`;
       }
       const lanes = d.lanes && typeof d.lanes === "object" ? Object.keys(d.lanes).sort() : [];
       // Each line on the locale's label frame (R2), not an English colon.

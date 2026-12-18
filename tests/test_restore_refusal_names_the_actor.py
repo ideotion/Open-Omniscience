@@ -192,10 +192,12 @@ def test_both_swap_barriers_raise_the_refusal_not_the_operators_stop():
         n for n in ast.walk(fn)
         if isinstance(n, ast.Raise) and n.exc is not None and start < n.lineno < end
     ]
-    assert len(barrier_raises) == 2, (
-        "the swap stage has two barriers -- the quiescence wait and the WAL checkpoint; "
+    # rows 1046/1048: a third, the safety copy's "activated" record, which must be on the disk before the corpus is replaced
+    assert len(barrier_raises) == 3, (
+        "the swap stage has three barriers -- the quiescence wait, the WAL checkpoint and the safety copy's activated record; "
         f"found {len(barrier_raises)} raises between the wait and the commit point"
     )
+    assert any(ast.unparse(n.exc) == "RestoreRefused(_ACTIVATION_UNRECORDED)" for n in barrier_raises)
     for node in barrier_raises:
         name = ast.unparse(node.exc.func if isinstance(node.exc, ast.Call) else node.exc)
         assert name == "RestoreRefused", (

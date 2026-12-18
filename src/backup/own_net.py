@@ -51,6 +51,7 @@ import hashlib
 import hmac
 import json
 import os
+import re
 import secrets
 import shutil
 import stat
@@ -60,6 +61,7 @@ from collections.abc import Callable
 from contextlib import suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -79,7 +81,11 @@ VERIFIED_KEY = "~last-verified-run"
 #: R843: ``{"covers": <seq>}``, the highest serial when the last import run ended "done" WITHOUT a whole-file check of the
 #: corpus it left (``note_run_unchecked``). It frees nothing; it only says why the copies it covers are still held.
 UNCHECKED_KEY = "~last-done-unchecked"
-_RESERVED = (SEQ_KEY, VERIFIED_KEY, UNCHECKED_KEY)
+#: Rows 1046/1048 (security reads): ``{"<file name>": {"file": [identity after the rewrite], "outcome": "whole" | "partial" | "pending",
+#: "plain": true | null}}`` for a copy this app overwrote whose name could not then be removed, so a later delete rewrites it
+#: again and never reads its rewritten first bytes as "encrypted".
+OVERWRITTEN_KEY = "~overwritten"
+_RESERVED = (SEQ_KEY, VERIFIED_KEY, UNCHECKED_KEY, OVERWRITTEN_KEY)
 #: The exact name of a safety copy: ``pre-restore-<UTC stamp>.db``. ASCII digits only; \Z: a name ending in a newline is
 #: never one.
 COPY_NAME = r"^pre-restore-[0-9]{8}T[0-9]{6}Z\.db\Z"
@@ -229,7 +235,13 @@ def note_made(net: Path) -> None:
             return
         live = live_state()
         # Row 428: what identifies the copy later, for a removal by hand after a restart (never a byte of it).
-        _set_state(net.name, MADE, {"file": list(_file_id(st)), "made_ns": time.time_ns()}, new_seq=True)
+        extra: dict = {"file": list(_file_id(st)), "made_ns": time.time_ns()}
+        if live is not None:
+            # Row 1046 (R1035, R1039): the live corpus's device and file number as the copy ended. While the copy is still only
+            # "made" and the corpus is still that very file, its restore never replaced the corpus (a swap puts another file at
+            # the corpus's name), so the copy is offered for deletion by hand.
+            extra["live"] = list(live["ident"])
+        _set_state(net.name, MADE, extra, new_seq=True)
         with _LOCK:
             _OWN[str(net)] = _Own(str(net), _file_id(st), live)
     except Exception:  # noqa: BLE001 - unrecorded = kept, the safe side
@@ -245,16 +257,28 @@ def forget(net: Path) -> None:
         _set_state(Path(net).name, None)
 
 
-def note_activation(net: Path | None) -> None:
+def note_activation(net: Path | None) -> bool:
     """Just before a swap: the copy is now the state to return to. The in-memory record goes first (it cannot fail), so
     nothing in this process removes the copy even if the durable record below cannot be written; the durable record then
-    says ``activated``. Never raises: the swap's own course is not changed here."""
+    says ``activated``. Never raises. Returns False only when a readable record still says the copy is ``made`` after the
+    write failed: the caller then refuses the swap, because that copy would be offered for deletion as unused (rows 1046/1048).
+    A record that cannot be read offers no copy (every one is held), and one already ``activated`` is what the swap needs."""
     if net is None:
-        return
+        return True
     with _LOCK:
         _OWN.pop(str(net), None)
-    with suppress(Exception):
+    try:
         _set_state(Path(net).name, ACTIVATED)
+    except Exception:  # noqa: BLE001 - said to the caller through the re-read below
+        try:
+            rec = read_record()
+        except Exception:  # noqa: BLE001 - unreadable: nothing is offered from it
+            return True
+        if rec is None:
+            return True
+        entry = rec.get(Path(net).name)
+        return not (isinstance(entry, dict) and entry.get("state") == MADE)
+    return True
 
 
 def is_own(net: Path) -> bool:
@@ -353,6 +377,31 @@ NOT_CHECKED_WHOLE = (
     "completed and the whole corpus has been checked."
 )
 NOT_DELETED = "The safety copy could not be deleted."
+#: Rows 1046/1048 (R1035, R1036, R1039): the outcome of a delete that overwrote the copy first, in the erase's words (R797).
+OVERWRITTEN = "Safety copy overwritten, then deleted."
+PARTIAL = (
+    "Safety copy partially overwritten, then deleted: the overwrite stopped before the end (to keep free space on the drive, or "
+    "a write failed), so parts of it may remain recoverable on the disk."
+)
+LIMIT_PLAIN = (
+    "It was not encrypted. On an SSD or a copy-on-write file system (APFS, btrfs, ZFS), the drive may still keep old copies of "
+    "its blocks."
+)
+LIMIT_UNREAD = (
+    "Whether it was encrypted could not be read, so it was overwritten first. On an SSD or a copy-on-write file system (APFS, "
+    "btrfs, ZFS), the drive may still keep old copies of its blocks."
+)
+OVERWRITTEN_NOT_DELETED = "The safety copy was overwritten, but the file could not be deleted afterwards."
+PARTIAL_NOT_DELETED = (
+    "The safety copy was partially overwritten, so parts of it may remain recoverable, and the file could not be deleted "
+    "afterwards. Deleting it again overwrites it again."
+)
+KEPT_AFTER_OVERWRITE = {"whole": OVERWRITTEN_NOT_DELETED, "partial": PARTIAL_NOT_DELETED}
+NOT_OVERWRITTEN = (
+    "The safety copy was not deleted: it may not be encrypted, and it could not be overwritten first. Nothing was changed."
+)
+#: Row 1046 (R1035): beside the Delete button of a copy whose restore stopped before it replaced the corpus.
+UNUSED = "The restore this copy was made for stopped before it replaced your corpus, so your corpus does not depend on it."
 BUSY = "A safety copy cannot be deleted while an import, restore, backup, snapshot or erase is running."
 
 _DELETE_LOCK = threading.Lock()
@@ -445,7 +494,54 @@ def _held_back(record: dict, name: str) -> bool:
     return not (isinstance(covers, int) and not isinstance(covers, bool) and covers >= got[2])
 
 
-def _plaintext(folder: _Folder, name: str, ident: tuple[int, int]) -> bool | None:
+def _live_ident() -> tuple[int, int] | None:
+    """The live corpus's ``(st_dev, st_ino)`` by its own name, never through a link; None when it cannot be read."""
+    from src.backup.sqlite_backup import live_db_path
+
+    try:
+        st = os.stat(live_db_path(), follow_symlinks=False)
+    except Exception:  # noqa: BLE001 - unread: nothing is confirmed
+        return None
+    return (st.st_dev, st.st_ino) if stat.S_ISREG(st.st_mode) else None
+
+
+def _unused(record: dict, name: str) -> bool:
+    """Row 1046 (R1035, R1039): ``name`` is a copy whose restore never replaced the corpus, so nothing depends on it. All of: its
+    durable entry still says ``made`` (never ``activated``); it recorded the live corpus's device and file number as it ended, and
+    the live corpus is that very file now (a swap puts another file at its name); no run of this process still holds it; and the
+    record of an unchecked activation, when there is one, does not name it. Anything unread or unrecorded holds it (False): a copy
+    made by an earlier version, which recorded no corpus identity, stays held as before."""
+    entry = record.get(name)
+    if not isinstance(entry, dict) or entry.get("state") != MADE or _recorded(entry) is None:
+        return False
+    live = entry.get("live")
+    if not (isinstance(live, list) and len(live) == 2 and all(_int(x) for x in live)):
+        return False
+    if is_own(data_dir() / name):
+        return False
+    now = _live_ident()
+    if now is None or tuple(live) != now:
+        return False
+    try:
+        from src.backup.merge import unverified_activation
+
+        owed = unverified_activation()
+    except Exception:  # noqa: BLE001 - unread: held
+        return False
+    if owed is not None:
+        net = owed.get("safety_net") if isinstance(owed, dict) else None
+        if not isinstance(owed, dict) or owed.get("unreadable") or (isinstance(net, str) and Path(net).name == name):
+            return False
+    return True
+
+
+def _held(record: dict, name: str) -> bool:
+    """Whether ``name`` may not be deleted by hand now: held back by the checked-run mark (:func:`_held_back`) and not a copy whose
+    restore never replaced the corpus (:func:`_unused`)."""
+    return _held_back(record, name) and not _unused(record, name)
+
+
+def _plaintext(folder: Folder, name: str, ident: tuple[int, int]) -> bool | None:
     """True when the file's first 16 bytes are SQLite's own header (a plaintext copy), False when they are not, None when they
     could not be read from that very file. Never says "encrypted": a header that is not SQLite's is not evidence (R821)."""
     from src.database.connect import read_at
@@ -468,14 +564,14 @@ def _plaintext(folder: _Folder, name: str, ident: tuple[int, int]) -> bool | Non
     return head == b"SQLite format 3\x00"
 
 
-class _Folder:
+class Folder:
     """Row 591: the data folder the copies live in, reached through a held handle where the platform has ``dir_fd`` (POSIX), and
     by path where it has not (Windows, where ``os.supports_dir_fd`` is empty and a folder cannot be opened as a descriptor).
     The by-path form makes the same identity checks; what it cannot have is the handle's pin on the folder itself, so a folder
     swapped between two calls is not seen there. Raises OSError on open like the ``os.open`` it replaces."""
 
-    def __init__(self) -> None:
-        self.path = data_dir()
+    def __init__(self, path: Path | None = None) -> None:
+        self.path = data_dir() if path is None else Path(path)
         self.dfd: int | None = None
         if os.open in os.supports_dir_fd and os.stat in os.supports_dir_fd and os.unlink in os.supports_dir_fd:
             self.dfd = os.open(self.path, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0))
@@ -507,6 +603,18 @@ class _Folder:
             raise OSError(errno.ELOOP, "a link is never followed", name)
         return os.open(self.path / name, flags)
 
+    def open_rw(self, name: str) -> int:
+        """A read-write descriptor on the file ``name``, never through a link (rows 1046/1048: the rewrite before a delete);
+        the caller compares its identity with the file it judged."""
+        flags = os.O_RDWR | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
+        if self.dfd is not None:
+            return os.open(name, flags, dir_fd=self.dfd)
+        from src.backup.links import is_link_stat
+
+        if is_link_stat(self.lstat(name)):
+            raise OSError(errno.ELOOP, "a link is never followed", name)
+        return os.open(self.path / name, flags)
+
     def unlink(self, name: str) -> None:
         if self.dfd is not None:
             os.unlink(name, dir_fd=self.dfd)
@@ -524,11 +632,11 @@ class _Folder:
             return None
 
 
-def _open_folder() -> _Folder:
-    return _Folder()
+def _open_folder() -> Folder:
+    return Folder()
 
 
-def _free_bytes(folder: _Folder) -> int | None:
+def _free_bytes(folder: Folder) -> int | None:
     """The free space the user can write on the data folder's drive; None when not readable."""
     return folder.free_bytes()
 
@@ -560,16 +668,20 @@ def list_copies() -> dict:
             out["count"] += 1
             out["bytes"] += st.st_size
             got = _recorded(record.get(name))
-            if got is None or tuple(got[0]) != _file_id(st):
+            if got is None or not _matches_record(name, st, got[0], partial(_plaintext, folder, name, (st.st_dev, st.st_ino))):
                 out["unrecorded"] += 1
                 continue
+            held = _held(record, name)
             out["copies"].append({
                 "name": name,
                 "bytes": st.st_size,
                 "made_at": datetime.fromtimestamp(got[1] / 1e9, UTC).isoformat(timespec="seconds"),
-                "deletable": not _held_back(record, name),
-                "reason": _hold_reason(record, name) if _held_back(record, name) else None,
-                "plaintext": _plaintext(folder, name, (st.st_dev, st.st_ino)),
+                "deletable": not held,
+                "reason": _hold_reason(record, name) if held else None,
+                # Row 1046: said beside the Delete button of a copy left by a restore that stopped before its swap
+                "note": UNUSED if not held and _held_back(record, name) else None,
+                # a copy this app rewrote keeps what it was first said to be (its first bytes are now random)
+                "plaintext": (mark.get("plain") if (mark := overwritten_before(name, st)) else _plaintext(folder, name, (st.st_dev, st.st_ino))),
             })
     except OSError:
         return {"copies": [], "unrecorded": None, "count": None, "bytes": None}
@@ -611,7 +723,7 @@ def remove_copy(name: str, busy: list[str] | Callable[[], list[str]] | None = No
         # From here the file is named by the record's own key (equal to the request's name, which already matched
         # COPY_NAME): the path the delete opens never comes from the request itself.
         name = next(k for k in record if k == name)
-        if _held_back(record, name):
+        if _held(record, name):
             return {**out, "message": _hold_reason(record, name)}
         now_busy = _running()
         if now_busy:
@@ -635,7 +747,7 @@ def remove_copy(name: str, busy: list[str] | Callable[[], list[str]] | None = No
                 # The record's whole identity is compared with a stat by NAME, as it was taken (note_made) and as the list
                 # compares it: on Windows a stat by name and a stat of an open handle can disagree on the times (row 591,
                 # seen on windows-2025 runners), so the handle is matched to the name by device and file number only.
-                if not stat.S_ISREG(at.st_mode) or not stat.S_ISREG(held.st_mode) or _file_id(at) != tuple(got[0]):
+                if not stat.S_ISREG(at.st_mode) or not stat.S_ISREG(held.st_mode) or not _matches_record(name, at, got[0], lambda: header_kind(fd)):
                     return {**out, "message": NOT_IDENTIFIED}
                 if (at.st_dev, at.st_ino) != (held.st_dev, held.st_ino):
                     return {**out, "message": NOT_IDENTIFIED}
@@ -644,6 +756,37 @@ def remove_copy(name: str, busy: list[str] | Callable[[], list[str]] | None = No
                 if held.st_nlink != 1:
                     return {**out, "message": NOT_IDENTIFIED}
                 before = _free_bytes(folder)
+                # Rows 1046/1048 (R1039): a copy that is plaintext, or whose first bytes could not be read, is overwritten through
+                # the erase's own per-file rewrite before its name goes (R797's words for the outcome); an encrypted one is removed.
+                # A file this app already rewrote (a delete whose unlink failed) is rewritten again and keeps what it was first
+                # said to be: its rewritten first bytes are never read as "encrypted" (security reads A and B).
+                prior = overwritten_before(name, at)  # by name, as the mark was written: a handle's times can differ on Windows (row 591)
+                kind = prior.get("plain") if prior else header_kind(fd)
+                overwrite = None
+                if prior or kind is not False:
+                    # marked before the rewrite starts: it writes the first page first and can run for minutes, and a stop inside
+                    # it (quit, crash, power) must not leave random first bytes with no mark (delta read A on 2c99ace0a)
+                    if not note_overwritten(name, held, "pending", kind):
+                        return {**out, "message": NOT_OVERWRITTEN}
+                    overwrite = overwrite_before_delete(folder, name, held)
+                    if overwrite not in ("whole", "partial"):
+                        _undo_pending(name, held, prior, kind)
+                        return {**out, "message": overwrite}
+                    # the rewrite moved the file's times: the record follows it, so a delete that then fails can be tried again
+                    with suppress(Exception):
+                        now_st = folder.lstat(name)
+                        if (now_st.st_dev, now_st.st_ino) == (held.st_dev, held.st_ino):
+                            _set_state(name, str(record[name].get("state") or MADE), {"file": list(_file_id(now_st))})
+                    # marked now, before anything below can stop the delete (security read A of #2709)
+                    note_overwritten(name, held, overwrite, kind)
+                failed = KEPT_AFTER_OVERWRITE[overwrite] if overwrite else NOT_DELETED
+                # the rewrite can take minutes: the name must still lead to the file it rewrote just before it goes
+                try:
+                    last = folder.lstat(name)
+                except OSError as exc:
+                    return {**out, "message": failed, "reason": exc.strerror or type(exc).__name__}
+                if (last.st_dev, last.st_ino) != (held.st_dev, held.st_ino):
+                    return {**out, "message": NOT_IDENTIFIED if overwrite is None else failed}
                 if os.name != "posix":
                     # Row 591: Windows refuses to delete a file this process holds open (no share-delete): let it go first.
                     os.close(fd)
@@ -651,7 +794,9 @@ def remove_copy(name: str, busy: list[str] | Callable[[], list[str]] | None = No
                 try:
                     folder.unlink(name)
                 except OSError as exc:
-                    return {**out, "message": NOT_DELETED, "reason": exc.strerror or type(exc).__name__}
+                    # an overwritten copy that keeps its name is said as such; its mark (above) makes the next delete rewrite it again
+                    return {**out, "message": failed, "reason": exc.strerror or type(exc).__name__}
+                drop_overwritten(name)
             finally:
                 if fd_open:
                     os.close(fd)
@@ -668,4 +813,138 @@ def remove_copy(name: str, busy: list[str] | Callable[[], list[str]] | None = No
             at_rest_state.forget_copy(data_dir() / name)  # R828 (4): its at-rest record entry goes with the file
     # R785: measured, not assumed: the drive's own free space, before the delete and after the file's last handle closed.
     freed = (after - before) if (before is not None and after is not None and after > before) else None
+    if overwrite is not None:
+        return {**out, "removed": True, "freed": freed, "overwritten": overwrite,
+                "message": OVERWRITTEN if overwrite == "whole" else PARTIAL,
+                "note": LIMIT_PLAIN if kind else LIMIT_UNREAD}
     return {**out, "removed": True, "freed": freed, "message": DELETED_FREED if freed else DELETED}
+
+
+def _marks() -> dict:
+    got = (read_record() or {}).get(OVERWRITTEN_KEY)
+    return got if isinstance(got, dict) else {}
+
+
+def _matches_record(name: str, st: os.stat_result, recorded, sqlite_head: Callable[[], bool | None]) -> bool:
+    """Whether ``st`` is the copy the record names: its whole identity, or, for a copy this app was rewriting (a mark on it),
+    the same device, file number and size (a stop inside the rewrite moved its times before the record could follow;
+    delta read B on e73f5b675). That looser match also needs first bytes that are not SQLite's header: the rewrite writes
+    the first page first, so a SQLite header there is another file written in place under the name (read A on 5bad88759).
+    ``sqlite_head`` reads them (True: SQLite's header) only when the looser match is needed."""
+    want = tuple(recorded)
+    if want == _file_id(st):
+        return True
+    if want[:3] != (st.st_dev, st.st_ino, st.st_size) or overwritten_before(name, st) is None:
+        return False
+    return sqlite_head() is False
+
+
+def overwritten_before(name: str, st: os.stat_result) -> dict | None:
+    """The mark :func:`note_overwritten` left for the file ``name`` when it is still that very file (``st``), else None.
+
+    Matched on device, file number and size only: a file's times move for reasons of their own (a POSIX change time on a
+    chmod or link change, Windows times read through another path, row 591), and a missed mark would let the rewritten first
+    bytes read as "not SQLite" (security read A of #2709). The rewrite keeps the size. A delete through this app drops the
+    mark; a safety copy's mark is also pruned once its file is gone. ``pending`` (a rewrite that started and was never seen to
+    end) is read like ``partial``: the file is rewritten again and keeps what it was first said to be."""
+    mark = _marks().get(name)
+    if not isinstance(mark, dict):
+        return None
+    got = mark.get("file")
+    if isinstance(got, list) and got[:3] == [st.st_dev, st.st_ino, st.st_size] and mark.get("outcome") in ("whole", "partial", "pending"):
+        return mark
+    return None
+
+
+def _undo_pending(name: str, st: os.stat_result, prior: dict | None, plain: bool | None) -> None:
+    """A rewrite that wrote nothing: the ``pending`` mark goes, and an earlier mark of the same file comes back as it was."""
+    if prior is not None:
+        note_overwritten(name, st, str(prior.get("outcome") or "partial"), plain)
+    else:
+        drop_overwritten(name)
+
+
+def note_overwritten(name: str, st: os.stat_result, outcome: str, plain: bool | None) -> bool:
+    """Record that a delete is rewriting (``pending``, written just before the rewrite starts) or has rewritten (``whole`` or
+    ``partial``, written as soon as the rewrite returns) the file ``name`` (``st``), so a stop at any point after the first
+    byte is written leaves the mark (security reads of #2709); a delete that removes the file drops it, and a rewrite that
+    wrote nothing takes its ``pending`` mark back. Never raises. Returns whether the mark is on the disk: a ``pending`` mark that
+    cannot be written refuses the rewrite (nothing is changed), so random first bytes never stand without a mark (Opus read
+    on 5bad88759); a later ``whole``/``partial`` mark that cannot be written leaves the ``pending`` one in place."""
+    from src.safety.file_lock import atomic_replace, file_lock
+
+    try:
+        path = _record_path()
+        with file_lock(path):
+            cur = _record_for_write()
+            got = cur.get(OVERWRITTEN_KEY)
+            marks: dict = got if isinstance(got, dict) else {}
+            # a safety copy's mark goes once its file is gone; a leftover beside a store elsewhere keeps its own until its delete
+            marks = {k: v for k, v in marks.items() if k == name or not re.match(COPY_NAME, k) or (path.parent / k).exists()}
+            prev = marks.get(name) if isinstance(marks.get(name), dict) else {}
+            # what a mark of an EARLIER file under this name said is not inherited (delta read A on e73f5b675)
+            if prev and not (isinstance(prev.get("file"), list) and prev["file"][:3] == [st.st_dev, st.st_ino, st.st_size]):
+                prev = {}
+            # a partial pass is never upgraded by a later mark of the same file: "whole" only when this pass wrote it all
+            marks[name] = {"file": list(_file_id(st)), "outcome": outcome,
+                           "plain": prev.get("plain", plain) if prev else plain}
+            cur[OVERWRITTEN_KEY] = marks
+            atomic_replace(path, json.dumps(cur, sort_keys=True))
+    except Exception:  # noqa: BLE001 - said to the caller
+        return False
+    return True
+
+
+def drop_overwritten(name: str) -> None:
+    """The file ``name`` is gone: its mark goes too. Never raises."""
+    from src.safety.file_lock import atomic_replace, file_lock
+
+    with suppress(Exception):
+        path = _record_path()
+        with file_lock(path):
+            cur = _record_for_write()
+            marks = cur.get(OVERWRITTEN_KEY)
+            if isinstance(marks, dict) and name in marks:
+                marks.pop(name)
+                atomic_replace(path, json.dumps(cur, sort_keys=True))
+
+
+def header_kind(fd: int) -> bool | None:
+    """True when the held file's first 16 bytes are SQLite's own header (plaintext), False when they are read and are not, None
+    when they cannot be read. False is not by itself a claim of encryption (R821, R892); R1039 lets a ``.enc-`` leftover, a file
+    an encryption wrote, be called encrypted from it, and only when no mark says this app overwrote it."""
+    from src.database.connect import read_at
+
+    try:
+        head = read_at(fd, 16, 0)
+    except OSError:
+        return None
+    if len(head) < 16:
+        return None
+    return head == b"SQLite format 3\x00"
+
+
+def overwrite_before_delete(folder: Folder, name: str, held: os.stat_result) -> str:
+    """Rewrite the file ``name`` in place (rows 1046/1048, R1039), through a read-write descriptor that must be the very file
+    ``held`` describes, still with one name. ``"whole"`` when every byte was written, ``"partial"`` when the rewrite stopped
+    after writing some, or the sentence that refuses the delete when nothing could be written (the file is then left as it
+    is: a plaintext copy is never removed unwritten by this button). Never raises."""
+    from src.safety.crypto_erase import rewrite_one_file
+
+    try:
+        wfd = folder.open_rw(name)
+    except OSError:
+        return NOT_OVERWRITTEN
+    try:
+        try:
+            wst = os.fstat(wfd)
+        except OSError:
+            return NOT_OVERWRITTEN
+        if (wst.st_dev, wst.st_ino) != (held.st_dev, held.st_ino) or not stat.S_ISREG(wst.st_mode) or wst.st_nlink != 1:
+            return NOT_IDENTIFIED
+        written, total, stop = rewrite_one_file(wfd, str(folder.path))
+    finally:
+        os.close(wfd)
+    if stop is None:
+        return "whole"
+    return "partial" if written > 0 else NOT_OVERWRITTEN
