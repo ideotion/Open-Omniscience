@@ -573,9 +573,46 @@ def test_unreadable_stored_ids_and_refused_stored_filters_block_nothing(db):
     db.execute(text("""UPDATE watches SET filters = '{"near": -5}' WHERE name = 'W'"""))
     db.commit()
     assert W.watch_filters(db.get(W.Watch, wid)).is_default
-    W.update_watch(db, wid, filters={})
+    W.update_watch(db, wid, filters={"near": W.watch_filters(db.get(W.Watch, wid)).near})  # the NEAR it ran with
     db.commit()
     assert db.get(W.Watch, wid).last_seen_ids is not None
+    # A stored set the reader cannot read at all compares as a change, even against the default.
+    W.evaluate_watches(db)
+    db.commit()
+    db.execute(text("""UPDATE watches SET filters = '{"langs": 5}' WHERE name = 'W'"""))
+    db.commit()
+    W.update_watch(db, wid, filters={})
+    db.commit()
+    assert db.get(W.Watch, wid).last_seen_ids is None
+
+
+def test_a_refused_stored_near_compares_as_the_near_the_watch_ran_with(db, monkeypatch):
+    """watch_filters keeps the grammar's NEAR when the stored set names one (even a refused one) and applies the
+    reader's preference otherwise; the comparison follows it whatever the preference is."""
+    from sqlalchemy import text
+
+    from src.api import search_filters
+
+    monkeypatch.setattr(search_filters, "_near_preference", lambda: 9)
+    _art(db, strong=False, days_ago=1)
+    W.create_watch(db, name="W", query="flood", threshold=1, window_days=7)
+    db.commit()
+    wid = W.list_watches(db)[0]["id"]
+
+    def stored_refused_then(filters):
+        W.evaluate_watches(db)
+        db.commit()
+        db.execute(text("""UPDATE watches SET filters = '{"near": -5}'"""))
+        db.commit()
+        ran = W.watch_filters(db.get(W.Watch, wid)).near
+        W.update_watch(db, wid, filters=filters)
+        db.commit()
+        return ran, db.get(W.Watch, wid).last_seen_ids
+
+    ran, mark = stored_refused_then({"near": 10})
+    assert ran == 10 and mark is not None  # the same NEAR it ran with: the same question
+    ran, mark = stored_refused_then({})
+    assert ran == 10 and mark is None  # now the preference (9): a different question
     for odd in ('"987"', '{"5": 1}', '[true, 1.9]', '[-1]', '[99999999999999999999]'):
         assert W._id_list(odd) == [], odd  # shapes no writer of ours stores read as no ids
     assert W._id_list("[3, 1]") == [3, 1]

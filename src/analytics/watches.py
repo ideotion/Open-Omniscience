@@ -512,9 +512,14 @@ def _stored_filters_blob(stored: str | None) -> str | None:
     from src.api.search_filters import AdvancedSearch
 
     try:
-        return None if AdvancedSearch.from_dict(loaded).is_default else "\x00refused"
-    except Exception:  # noqa: BLE001 - the reader cannot read it either: that watch fails alone each pass
+        adv = AdvancedSearch.from_dict(loaded)
+    except Exception:  # noqa: BLE001 - the reader cannot read it either: never equal, so saving over it is a change
         return "\x00refused"
+    if not adv.is_default:
+        return "\x00refused"
+    # The default set, but watch_filters keeps an explicit NEAR whenever the stored set names one (its own default),
+    # and applies the reader's preference otherwise: compare as that, as _filters_blob keeps an explicit NEAR.
+    return _filters_blob({"near": adv.near}) if "near" in loaded else None
 
 
 def update_watch(session: Session, watch_id: int, **fields) -> Watch | None:
