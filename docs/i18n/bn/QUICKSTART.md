@@ -376,10 +376,15 @@ robots মেনে এবং হার-সীমিতভাবে (rate-limite
 ম্যানুয়ালি একটি একক ফিড বা URL *আনতে (Ingest)* পারেন।
 
 **API-এর মাধ্যমে:**
-যে অনুরোধ কিছু বদলায় (POST, PUT, PATCH, DELETE), তাকে অ্যাপের **action token** `X-OO-Action-Token` header-এ বহন করতে হবে, নইলে তা প্রত্যাখ্যাত হয় (403)। অ্যাপ প্রতিবার চালু হলে নতুন token বানায়; এই কম্পিউটারের কোনো program আগে তা পড়ে, অ্যাপের পাতা আপনার হয়ে এটি করে। shell-এ:
+যে অনুরোধ কিছু বদলায় (POST, PUT, PATCH, DELETE), তাকে অ্যাপের **action token** `X-OO-Action-Token` header-এ বহন করতে হবে, নইলে তা প্রত্যাখ্যাত হয় (403)। অ্যাপ প্রতিবার চালু হলে নতুন token বানায়; এই কম্পিউটারের কোনো program-কে আগে তা পড়তে হবে। অ্যাপের পাতা আপনার হয়ে এটি করে। shell-এ:
 ```bash
 # অ্যাপ প্রতিবার চালু হলে token একবার পড়ুন (আবার চালু হলে আবার)
 H="X-OO-Action-Token: $(curl -s http://127.0.0.1:8000/api/legal/action-token | python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])')"
+```
+```powershell
+# Windows PowerShell: টোকেন পড়ুন, তারপর প্রতিটি লেখার অনুরোধে -Headers $H দিন
+$H = @{ "X-OO-Action-Token" = (Invoke-RestMethod http://127.0.0.1:8000/api/legal/action-token).token }
+Invoke-RestMethod -Method Post -Headers $H http://127.0.0.1:8000/api/sources/1/ingest
 ```
 নিচের প্রতিটি লেখার অনুরোধ এটি `-H "$H"` দিয়ে পাঠায়; পড়ার (GET) জন্য কিছু লাগে না।
 ```bash

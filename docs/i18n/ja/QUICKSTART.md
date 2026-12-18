@@ -381,6 +381,11 @@ cd $HOME\Open-Omniscience
 # アプリの起動ごとに一度トークンを読む（再起動後は読み直す）
 H="X-OO-Action-Token: $(curl -s http://127.0.0.1:8000/api/legal/action-token | python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])')"
 ```
+```powershell
+# Windows PowerShell：トークンを読み取り、書き込みのたびに -Headers $H を渡す
+$H = @{ "X-OO-Action-Token" = (Invoke-RestMethod http://127.0.0.1:8000/api/legal/action-token).token }
+Invoke-RestMethod -Method Post -Headers $H http://127.0.0.1:8000/api/sources/1/ingest
+```
 以下の書き込みはすべて `-H "$H"` で渡します。読み取り（GET）には何も要りません。
 ```bash
 # add a source

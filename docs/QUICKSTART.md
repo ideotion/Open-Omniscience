@@ -385,6 +385,11 @@ do this for you. In a shell:
 # read the token once per app start (again after the app restarts)
 H="X-OO-Action-Token: $(curl -s http://127.0.0.1:8000/api/legal/action-token | python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])')"
 ```
+```powershell
+# Windows PowerShell: read the token, then pass -Headers $H on every write
+$H = @{ "X-OO-Action-Token" = (Invoke-RestMethod http://127.0.0.1:8000/api/legal/action-token).token }
+Invoke-RestMethod -Method Post -Headers $H http://127.0.0.1:8000/api/sources/1/ingest
+```
 Every write below passes it with `-H "$H"`; reads (GET) need nothing.
 ```bash
 # add a source

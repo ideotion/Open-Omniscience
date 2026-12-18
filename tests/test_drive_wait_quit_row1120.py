@@ -15,6 +15,7 @@ import http.client
 import re
 import threading
 from http.server import ThreadingHTTPServer
+from pathlib import Path
 
 import pytest
 
@@ -64,7 +65,7 @@ def test_a_same_page_form_post_quits(server):
     assert nonce == NONCE
     here = f"127.0.0.1:{port}"
     assert _post(port, f"nonce={nonce}".encode(), {"Host": here, "Origin": f"http://{here}"}) == 200
-    assert flag.is_set()
+    assert flag.wait(5), "the handler answers first, then sets the flag"
 
 
 @pytest.mark.parametrize(
@@ -97,7 +98,7 @@ def test_anything_else_is_refused_and_the_process_keeps_waiting(server, case):
 
 
 def test_the_nonce_is_fresh_per_start_and_not_empty():
-    src = (dv.__file__ and open(dv.__file__, encoding="utf-8").read())
+    src = Path(dv.__file__).read_text(encoding="utf-8")
     assert "_waiting_handler(current, quit_flag, host, port, secrets.token_urlsafe(24))" in src
     assert not dv._quit_allowed("127.0.0.1:8000", "http://127.0.0.1:8000", b"nonce=", "127.0.0.1", 8000, "")
 
