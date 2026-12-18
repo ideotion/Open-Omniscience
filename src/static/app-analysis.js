@@ -2521,7 +2521,11 @@
       }
       if (seg.capped && typeof seg.cap === "number") parts.push(TFW("Showing the first {n}.", {n: fmtNum(seg.cap, 0)}));
       const across = !!(ordering && ordering.parts_statement);
-      const method = across ? t("Ranked separately in each part of your library, so the order can differ from a single-file search; the set of results is the same.") : "";
+      // Row 1123: past the cap each part kept only its own best matches, so the payload names the other sentence.
+      const capped = across && ordering.parts_statement !== "Ranked separately in each part of your library, so the order can differ from a single-file search; the set of results is the same.";
+      const method = !across ? "" : capped
+        ? t("Ranked separately in each part of your library, and only the best matches of each part were kept, so the order and which articles are shown and counted can differ from a single-file search.")
+        : t("Ranked separately in each part of your library, so the order can differ from a single-file search; the set of results is the same.");
       // Two reasons a part was not searched, each said only when it applies: this kind of search does not reach it yet
       // (`not_covered`), or it could not be read (the rest).
       const notCovered = Math.max(0, Number(seg.not_covered) || 0);
