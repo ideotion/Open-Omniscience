@@ -486,6 +486,7 @@ def _kick_background_refresh(
         return  # a refresh is already running
 
     def _run() -> None:
+        scanned = False  # row 1114: a trim only after a refresh that ran the convergence scan
         try:
             from src.database.session import session_scope
 
@@ -506,6 +507,7 @@ def _kick_background_refresh(
                     scan_stopped = "wait"  # the last scan was stopped: not run again yet
                 else:
                     try:
+                        scanned = True
                         found = _scan(s, convergence_lookback_days=convergence_lookback_days)
                     except Exception as exc:  # noqa: BLE001 - a scan problem must never break the alert
                         log_failure(_LOG, "alert poll-cache: convergence read failed", exc, level=logging.WARNING)
@@ -543,12 +545,13 @@ def _kick_background_refresh(
         finally:
             _BUILD_LOCK.release()
             # Row 1114: the scan's working set and session are let go by now; give the pages back.
-            try:
-                from src.scheduler.hygiene import release_after_burst
+            if scanned:
+                try:
+                    from src.scheduler.hygiene import release_after_burst
 
-                release_after_burst("the alert strip's refresh")
-            except Exception:  # noqa: BLE001 - the trim (and its import) never replaces this work's outcome
-                pass
+                    release_after_burst("the alert strip's refresh")
+                except Exception:  # noqa: BLE001 - the trim (and its import) never replaces this work's outcome
+                    pass
 
     try:
         threading.Thread(target=_run, name="alerts-poll-refresh", daemon=True).start()

@@ -1556,6 +1556,7 @@ async def csrf_and_security_headers(request: Request, call_next):
 # Wire every API router (after the app + middleware exist). See _wiring.py.
 wire(app)
 
+
 # General health check endpoint
 @app.get("/api/health")
 async def health_check():

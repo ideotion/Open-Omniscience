@@ -60,6 +60,34 @@ def test_a_burst_that_ends_during_a_trim_gets_one_more_walk_of_it(trims, monkeyp
     assert hygiene._burst_trim == {"running": False, "again": None}
 
 
+def test_an_interrupt_during_a_trim_leaves_no_trim_marked_running(trims, monkeypatch):
+    def interrupted():
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(hygiene, "_malloc_trim", interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        hygiene.release_after_burst("a briefing refresh")
+    assert hygiene._burst_trim["running"] is False
+    monkeypatch.setattr(hygiene, "_malloc_trim", lambda: trims.append("trim") or True)
+    assert hygiene.release_after_burst("a briefing refresh") is not None, "later bursts still trim"
+
+
+def test_a_failed_walk_still_answers_a_waiting_note(trims, monkeypatch):
+    walks: list[str] = []
+
+    def first_fails():
+        walks.append("walk")
+        if len(walks) == 1:
+            hygiene.release_after_burst("the alert strip's refresh")
+            raise OSError("no")
+        return True
+
+    monkeypatch.setattr(hygiene, "_malloc_trim", first_fails)
+    hygiene.release_after_burst("a briefing refresh")
+    assert walks == ["walk", "walk"], "the note left during the failed walk is still answered"
+    assert hygiene._burst_trim == {"running": False, "again": None}
+
+
 def test_where_no_trim_is_possible_nothing_is_attempted(trims, monkeypatch):
     monkeypatch.setattr(hygiene, "_trim_possible", lambda: False)
     assert hygiene.release_after_burst("a briefing refresh") is None
@@ -209,26 +237,43 @@ def test_a_diagnostics_export_ends_with_a_trim(monkeypatch, fails, tmp_path):
     assert seen == ["a diagnostics export"]
 
 
-def test_the_alert_strip_refresh_trims_after_its_build_lock_is_released(monkeypatch):
-    """The refresh thread's ``finally`` releases the build lock, then trims, even when the refresh failed."""
+@pytest.mark.parametrize("scans", [True, False], ids=["scanned", "no-store"])
+def test_the_alert_strip_refresh_trims_after_its_build_lock_only_when_it_scanned(monkeypatch, scans):
+    """The refresh thread's ``finally`` releases the build lock, then trims, and only after a refresh that ran the scan
+    (not one whose store could not be opened)."""
+    import contextlib
     import threading
+
+    from sqlalchemy.orm import Session
 
     from src.analytics import poll_cache
     from src.database import session as db_session
+    from tests._app_engine import app_sqlite_engine
 
-    done = threading.Event()
     seen: list[tuple[str, bool]] = []
+    ended = threading.Event()
 
-    def record(what):
-        seen.append((what, poll_cache._BUILD_LOCK.locked()))
-        done.set()
+    @contextlib.contextmanager
+    def scope():
+        try:
+            if not scans:
+                raise RuntimeError("no store")
+            with Session(app_sqlite_engine(":memory:", future=True)) as s:
+                yield s
+        finally:
+            ended.set()
 
-    def no_session():
-        raise RuntimeError("no store")
-
-    monkeypatch.setattr(hygiene, "release_after_burst", record)
-    monkeypatch.setattr(db_session, "session_scope", no_session)
-    assert not poll_cache._BUILD_LOCK.locked(), "no refresh left running by another test"
-    poll_cache._kick_background_refresh(24, 24, 45)
-    assert done.wait(30), "the refresh thread trimmed"
-    assert seen == [("the alert strip's refresh", False)]
+    monkeypatch.setattr(hygiene, "release_after_burst", lambda what: seen.append((what, poll_cache._BUILD_LOCK.locked())))
+    monkeypatch.setattr(db_session, "session_scope", scope)
+    monkeypatch.setattr(poll_cache, "_scan", lambda _s, **_k: {"clusters": []})
+    monkeypatch.setattr(poll_cache, "_compute", lambda _s, **_k: {"alerts": []})
+    monkeypatch.setattr(poll_cache, "_store", lambda *a, **k: None)
+    assert poll_cache._BUILD_LOCK.acquire(timeout=30), "no refresh left running by another test"
+    poll_cache._BUILD_LOCK.release()
+    before = set(threading.enumerate())
+    poll_cache._kick_background_refresh(24, 24, 9_999)
+    assert ended.wait(30)
+    for t in set(threading.enumerate()) - before:
+        if t.name == "alerts-poll-refresh":
+            t.join(30)
+    assert seen == ([("the alert strip's refresh", False)] if scans else [])

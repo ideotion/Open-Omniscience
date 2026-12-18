@@ -140,7 +140,11 @@ def release_after_burst(what: str) -> dict | None:
     first: dict | None = None
     try:
         while True:
-            rec = _trim_measured(what)
+            try:
+                rec = _trim_measured(what)
+            except Exception as exc:  # noqa: BLE001 - one failed walk does not end the loop or drop a waiting note
+                log_failure(_LOG, "memory release after a burst failed", exc, level=logging.DEBUG)
+                rec = None
             first = first if first is not None else rec
             with _burst_trim_lock:
                 again = _burst_trim["again"]
@@ -149,11 +153,11 @@ def release_after_burst(what: str) -> dict | None:
                     _burst_trim["running"] = False
                     return first
             what = again
-    except Exception as exc:  # noqa: BLE001 - a trim is an optimisation, never required
+    finally:
+        # However the loop ended (an interrupt included), no trim stays marked running: else every later burst would
+        # only leave a note and trims would stop for the life of the process.
         with _burst_trim_lock:
-            _burst_trim["running"], _burst_trim["again"] = False, None
-        log_failure(_LOG, "memory release after a burst failed", exc, level=logging.DEBUG)
-        return first
+            _burst_trim["running"] = False
 
 
 def release_pass_state() -> dict | None:
