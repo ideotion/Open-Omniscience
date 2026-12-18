@@ -64,7 +64,7 @@ _PREFIXES = ["harb*", "cran*", "pilo*", "rai*", "freig*"]  # row 1104: each cove
 
 
 def _queries(rng: random.Random) -> list[str]:
-    qs = list(_WORDS) + _PREFIXES + ["harb* rai*", "pilo* OR freig*", "harbour cran*"]
+    qs = list(_WORDS) + _PREFIXES + ["harb* rai*", "pilo* OR freig*", "harbour cran*", "harb* harbour"]
     for _ in range(25):
         a, b = rng.sample(_WORDS, 2)
         qs.append(f"{a} {b}")
@@ -90,7 +90,7 @@ def _move(s: Session, rng: random.Random, n_new: int) -> None:
     s.commit()
 
 
-def _run(tmp_path, monkeypatch, seed: int, *, check: bool) -> tuple[int, int]:
+def _run(tmp_path, monkeypatch, seed: int, *, check: bool, prefixed: list | None = None) -> tuple[int, int]:
     rng, eng = _library(tmp_path, monkeypatch, seed)
     used = wrong = 0
     with Session(eng) as s:
@@ -108,6 +108,8 @@ def _run(tmp_path, monkeypatch, seed: int, *, check: bool) -> tuple[int, int]:
                 if got is None:
                     continue
                 used += 1
+                if prefixed is not None and plan.prefixes:
+                    prefixed.append(len(plan.prefixes))
                 if not _same_page(got, _full(s, match, k)):
                     wrong += 1
     eng.dispose()
@@ -118,8 +120,11 @@ def _run(tmp_path, monkeypatch, seed: int, *, check: bool) -> tuple[int, int]:
 @pytest.mark.parametrize("seed", [3, 11, 29])
 def test_every_page_the_lists_answer_is_the_full_rankings_page(tmp_path, monkeypatch, seed, depth):
     monkeypatch.setattr(fts_top, "DEPTH", depth)
-    used, wrong = _run(tmp_path, monkeypatch, seed, check=True)
+    prefixed: list[int] = []
+    used, wrong = _run(tmp_path, monkeypatch, seed, check=True, prefixed=prefixed)
     assert wrong == 0
+    if depth > 5:  # row 1104: prefix pages are answered too, a query of two prefixes among them
+        assert prefixed and max(prefixed) >= 2
     assert used > (5 if depth < 5 else 20)  # the lists do answer, not only fall back
 
 
