@@ -742,8 +742,9 @@ def _judged_without_the_r845_evidence_gate(monkeypatch):
 def test_the_cohort_cut_reads_one_sources_ids_at_a_time_and_draws_the_same_sample(monkeypatch, cap):
     """The 2026-12-16 field diagnostics caught this cut holding EVERY article id of the corpus at once (an
     unscoped ``sq_source_to_articles``, 1.9 M ORM rows, a 36 M-block burst on a 4.8 GB machine). It now reads one
-    source's ids at a time; the per-source order is the same ascending one, so the seeded sample, the furniture DF
-    and the shares are identical. ``cap=2`` forces the sample to draw, which is where an order change would show."""
+    source's ids at a time, always ascending by id (the old IN read had no ORDER BY, so after ANALYZE its order could
+    follow another index). On this unanalysed fixture both orders are ascending, so the seeded sample, the DF and the
+    shares are identical. ``cap=2`` forces the sample to draw, which is where an order change would show."""
     monkeypatch.setattr(sq, "FINGERPRINT_SAMPLE_CAP", cap)
     s, _bad, _good = _mixed_corpus()
     _inject_shared_term(s, "readmore", ["bad.example"] + [f"healthy{i}.example" for i in range(5)])
@@ -770,3 +771,24 @@ def test_the_cohort_cut_reads_one_sources_ids_at_a_time_and_draws_the_same_sampl
     assert {k: v["furniture_share"] for k, v in before["per_source"].items()} == {
         k: v["furniture_share"] for k, v in frozen["per_source"].items()
     }
+
+
+def test_the_furniture_loop_consults_the_pause_callback_per_source():
+    s, _bad, _good = _mixed_corpus()
+    seen: list[int] = []
+
+    def _pause():
+        seen.append(1)
+        return len(seen) > 3 and stage["furniture"]
+
+    stage = {"furniture": False}
+    real = sa._source_article_ids  # noqa: SLF001
+
+    def _ids(sess, sid):
+        stage["furniture"] = True  # the scan's own loops are done once the first source's ids are read
+        return real(sess, sid)
+
+    import unittest.mock as _m
+
+    with _m.patch.object(sa, "_source_article_ids", _ids), pytest.raises(sq.ScanPaused):
+        sa.frozen_cohort(s, min_articles=TRIAL_MIN_ARTICLES, should_pause=_pause)

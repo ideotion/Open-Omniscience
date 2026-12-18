@@ -403,13 +403,18 @@ def frozen_cohort(
         shares_input = list(per)
         # ONE SOURCE AT A TIME (the 2026-12-16 field diagnostics: this cut held every article id of the corpus
         # at once, 1.9 M rows fetched as ORM rows, in an allocation burst of 36 M blocks on a 4.8 GB machine that
-        # was later killed out of memory). Each source's ids are read when its turn comes, in the same ascending
-        # order the one unscoped read gave them within a source, so the seeded sample below draws the same
-        # articles; only one source's ids are held.
+        # was later killed out of memory). Each source's ids are read when its turn comes, ascending by id; only one
+        # source's ids are held. The order is now FIXED: the one IN(...) read it replaces had no ORDER BY, so after
+        # ANALYZE SQLite could answer through idx_article_source_published and a source above the sample cap drew
+        # its seeded sample from a published_at order instead (read A on #2715). Below the cap nothing can differ.
         import random
 
         per_top: dict[int, list[str]] = {}
         for sid in shares_input:
+            # The memory guard's callback, per source, as the scoped read already does (read B on #2715): this loop
+            # is ~6,600 id reads and keyword queries on a field store, and nothing could pause it before.
+            if should_pause is not None and should_pause():
+                raise sq.ScanPaused(f"paused before the furniture fingerprint of source {sid}")
             ids = _source_article_ids(session, sid)
             if in_window is not None:
                 ids = [a for a in ids if int(a) in in_window]
