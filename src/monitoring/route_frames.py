@@ -72,7 +72,7 @@ def _templates() -> dict[types.CodeType, str]:
         if app is None:
             return {}
         routes = list(getattr(app, "routes", ()) or ())
-        if _BUILT_FOR == len(routes):
+        if len(routes) == _BUILT_FOR:
             return _TEMPLATES
         built: dict[types.CodeType, str] = {}
         for route in routes:
