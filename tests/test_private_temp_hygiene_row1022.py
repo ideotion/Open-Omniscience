@@ -81,6 +81,32 @@ def test_a_stop_inside_an_overwrite_is_said_and_passed_on(tmp_path, monkeypatch,
     assert str(tmp_path) not in caplog.text
 
 
+def test_a_stop_inside_the_overwrite_still_reports_a_copy_it_could_not_remove(tmp_path, monkeypatch, caplog):
+    """Security read B of #2706 (67b835a79): a stop inside the overwrite is held until the removal has run, so a copy the removal
+    could not take is still said and carried on the stop (``oo_snapshot_left``); the stop is passed on as the same object."""
+    import src.safety.crypto_erase as ce
+
+    stop = KeyboardInterrupt()
+
+    def stopped(path, **kw):
+        raise stop
+
+    monkeypatch.setattr(ce, "_shred", stopped)
+    monkeypatch.setattr(connect_mod, "_empty_and_remove", lambda *a, **k: False)
+    src = tmp_path / "custody_log.db"
+    _store(src)
+    with caplog.at_level(logging.WARNING, logger="database.connect"), pytest.raises(KeyboardInterrupt) as got, \
+            private_plain_copy(src):
+        pass
+    assert got.value is stop
+    assert "could not be removed" in caplog.text and str(tmp_path) not in caplog.text
+    left = got.value.oo_snapshot_left
+    assert left.name.startswith(SNAPSHOT_WORK_PREFIX)
+    for f in left.iterdir():  # the test's own clean-up of the copy the stubbed removal left
+        f.unlink()
+    left.rmdir()
+
+
 def test_a_file_another_name_holds_is_said_as_such(tmp_path, monkeypatch, caplog):
     import src.safety.crypto_erase as ce
 

@@ -2464,10 +2464,17 @@ def private_plain_copy(src: Path | str, *, for_rebuild: bool = False, should_sto
         raise
     finally:
         gone = work is None  # mkdtemp itself failed: nothing was made
+        stopped_overwrite: BaseException | None = None
         try:
             if work is not None:
                 try:
                     _overwrite_private(work, ident, held, in_data=_in_data_folder(work))
+                except BaseException as stop:
+                    # Security read B of #2706: a stop inside the overwrite is held until the removal below has run and a copy
+                    # it could not remove has been said, then passed on as it is.
+                    stopped_overwrite = stop
+                    if pending is None:
+                        pending = stop
                 finally:  # an interrupt during the overwrite still removes the copy
                     if ident is not None:
                         gone = _empty_and_remove(work, ident, held)
@@ -2495,6 +2502,8 @@ def private_plain_copy(src: Path | str, *, for_rebuild: bool = False, should_sto
                 # the copy left on disk is said in place of any other error: "stays as it is" would hide a plaintext copy
                 left = SnapshotFolderMoved(work) if ident is not None and _dir_identity(work) != ident else SnapshotLeftOnDisk(work)
                 raise left from None
+        if stopped_overwrite is not None:
+            raise stopped_overwrite
 
 
 def _backup_plain(src_p: Path, dest_p: Path, should_stop) -> None:
