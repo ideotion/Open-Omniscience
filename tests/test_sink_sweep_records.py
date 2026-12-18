@@ -137,6 +137,9 @@ NOT_RECORDS: dict[str, dict[str, int]] = {
     # compared to the one fixed word ``interrupt``; it stores nothing and logs nothing, and the caller only decides whether to
     # move the segment view
     "src/database/segment_search.py": {"the caught exception 'exc' is used outside a scrubbing call": 3},
+    # row 1023: ``_held_by_another(exc)`` reads SQLite's own error name (else its fixed message) to choose between two of the tool's
+    # fixed sentences; nothing of the exception is stored, served or said (the log line goes through ``log_failure``)
+    "src/database/encrypt_tool.py": {"the caught exception 'exc' is used outside a scrubbing call": 3},
     "src/analytics/rollup_serve.py": {"the caught exception 'exc' is used outside a scrubbing call": 1},  # ``_library_replaced(exc)`` walks the exception's ``__cause__``/``__context__`` chain for the generation guard's class; it reads no text, stores nothing and logs nothing
     # RobotsUnavailable's own ``cause`` word, not an exception; and ``_carries_airplane_refusal(exc)`` (R620), which walks the exception's
     # ``__cause__``/``__context__``/``args``/``MaxRetryError.reason`` links for the guard's class: it reads no text, stores nothing and logs
@@ -373,6 +376,10 @@ _DATABASE_CLASSIFIED: dict[str, dict[tuple[str, str], int]] = {
         # Row 1020: the private copy's exit keeps the pending error only to tell an interrupt (which carries the copy's PATH on itself,
         # as above) from an error (replaced by the fixed SnapshotLeftOnDisk words); nothing of it is kept, served or logged
         ('private_plain_copy', 'pending = failed'): 1,
+        # Security read B of #2706: a stop inside the private copy's overwrite is held (the same object, never its words) until the
+        # removal and its not-removed report have run, then re-raised as it is; the same for a stop inside the removal itself
+        ('private_plain_copy', 'stopped_overwrite = stop'): 2,
+        ('private_plain_copy', 'pending = stop'): 2,
         # Row 335: a recorded number no longer ours is placed by its errno alone (EBADF: nothing there now); no text is read.
         ('_validate_ours_locked', 'if exc.errno != errno.EBADF:'): 1,
         # R799: only the errno is read, to tell a file system without hard links (the copy is then renamed) from any other refusal

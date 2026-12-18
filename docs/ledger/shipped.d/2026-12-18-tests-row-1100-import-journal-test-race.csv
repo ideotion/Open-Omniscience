@@ -1,0 +1,2 @@
+date,area,item,status,refs,key_paths,summary
+2026-12-18,tests,Row 1100: the import-journal diagnostics test drives the app's own queue manager,shipped,PR #2706; row 1100,tests/test_import_refused_group_journal.py,"A thread asking for the queue mid-run (keyword fan-out, bulk build, a straggler of an earlier test) built a second manager from the queue file as it stood mid-run, and the diagnostics read that copy ({interrupted: 2, running: 1}, seen on Windows CI). Reproduced; the test's queue is now the process's manager, as in the app; a regression test asks mid-run."
