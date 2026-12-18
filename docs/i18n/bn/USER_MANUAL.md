@@ -96,7 +96,7 @@ open-omniscience                     # serves http://127.0.0.1:8000
 ```
 
 প্রথমবার চালু হলে অ্যাপটি **নিজে থেকে একটি বিশ্বব্যাপী ক্যাটালগ বসিয়ে দেয় (সংবাদ, বাজার,
-রাজনৈতিক-বর্ণালির সেট এবং সরকারি আইন/IP পোর্টাল জুড়ে ~3,400টি অনন্য ডোমেইন)**, যাতে আপনার কাছে
+রাজনৈতিক-বর্ণালির সেট এবং সরকারি আইন/IP পোর্টাল জুড়ে প্রায় 6,400টি ডোমেইনে প্রায় 6,600টি উৎস)**, যাতে আপনার কাছে
 সঙ্গে সঙ্গে সংগ্রহ করার মতো কিছু থাকে, SQLite ডেটাবেস ও FTS
 সূচি প্রস্তুত করে, এবং (চালু থাকলে) পটভূমির scheduler শুরু করে।
 
@@ -2144,9 +2144,7 @@ weights-ও ডেটা ফোল্ডারে থাকে, তাই এক
 নির্ভরতাহীন `index.html`। যন্ত্র-পাঠযোগ্য schema আছে **`/openapi.json`**-এ। ইন্টারঅ্যাক্টিভ Swagger (`/docs`) ও ReDoc
 (`/redoc`) পাতাগুলো **ডিফল্টভাবে বন্ধ**: এগুলো browser-কে তৃতীয় পক্ষের হোস্ট থেকে script, style ও একটি font আনতে বাধ্য করে,
 তাই যে ডেভেলপার এগুলো চান তিনি `OO_API_DOCS=1` দিয়ে অ্যাপ চালু করেন। Prometheus metrics আছে `/metrics`-এ। নকশাগতভাবেই **কোনো প্রমাণীকরণ নেই**
-(কেবল loopback, একক ব্যবহারকারী)। সব endpoint **হার-সীমিত** (rate-limited) (মোটামুটি: পড়া
-100/ঘণ্টা, লেখা/রপ্তানি 50/ঘণ্টা, মোছা 20/ঘণ্টা, বাল্ক আমদানি 10/ঘণ্টা; সীমা ছাড়ালে
-`Retry-After` সহ `429`)।
+(কেবল loopback, একক ব্যবহারকারী)। প্রায় সত্তরটি route **হার-সীমিত** (rate-limited), প্রতিটি কতটা ব্যয়বহুল সেই অনুযায়ী (যেমন ভারী পড়ার জন্য 100/ঘণ্টা, লেখা বা রপ্তানির জন্য 50/ঘণ্টা, মোছার জন্য 20/ঘণ্টা, বাল্ক আমদানির জন্য 10/ঘণ্টা); বাকিগুলোর কোনো সীমা নেই। এই মেশিনের নিজস্ব UI (loopback) থেকে আসা কল প্রতিটি সীমার দশ গুণ পায়। সীমা ছাড়ালে উত্তর হয় `Retry-After` সহ `429`।
 
 একটি সংক্ষিপ্ত তালিকা (প্রামাণিক, সবসময় হালনাগাদ schema-র জন্য `/openapi.json`, অথবা `OO_API_DOCS=1` সহ `/docs` দেখুন, এবং
 গদ্য বিবরণের জন্য `docs/ARCHITECTURE.md`):
@@ -2167,13 +2165,7 @@ weights-ও ডেটা ফোল্ডারে থাকে, তাই এক
 `PUT /api/scheduler/config`; `POST /api/scheduler/start|stop|run-now`।
 
 **ডেটাবেস ও ব্যাকআপ** — `GET /api/database/stats|coverage|countries`;
-`GET /api/database/backup` (কাঁচা `.db` স্ন্যাপশট; `OO_ALLOWED_HOSTS`-এ আপনার তালিকাভুক্ত কোনো নামের অধীনে, যে অনুরোধ কোন পাতা থেকে আসছে তা বলে না তাকে `X-OO-Download: 1` header যোগ করতে হবে, যেমনটা `curl -H "X-OO-Download: 1" …` করে; সেই ধরনের সাধারণ-HTTP নামে browser-এ ঠিকানা টাইপ করলে বা bookmark খুললে browser loopback বা HTTPS-এ যা যোগ করত তার কিছুই পাঠায় না, তাই সেখানে তা প্রত্যাখ্যাত হয়)। ব্যাকআপ **তৈরি** হয় streaming
-ইঞ্জিন দিয়ে: এনক্রিপ্ট করা ভলিউম+প্যারিটি `POST /api/backup/v2/volumes/start`-এ (+ `/restore`,
-`/cancel`, `GET /volumes/status`) এবং বড়-ডেটার ফোল্ডার-কপি
-`POST /api/backup/folder/start`-এ (+ `/plan`, `/restore`, `/{action}`, `GET /folder/status`)।
-পুরনো একক-ফাইল আর্কাইভের পুনরুদ্ধার হলো **সংযোজনমূলক একত্রীকরণ**:
-`POST /api/backup/v2/restore/preview`, `POST /api/backup/v2/restore/commit`,
-`GET /api/backup/v2/batches`। *(ধ্বংসাত্মক `POST /api/database/restore` এবং
+`GET /api/database/backup` (কাঁচা `.db` স্ন্যাপশট; `OO_ALLOWED_HOSTS`-এ আপনার তালিকাভুক্ত কোনো নামের অধীনে, যে অনুরোধ কোন পাতা থেকে আসছে তা বলে না তাকে `X-OO-Download: 1` header যোগ করতে হবে, যেমনটা `curl -H "X-OO-Download: 1" …` করে; সেই ধরনের সাধারণ-HTTP নামে browser-এ ঠিকানা টাইপ করলে বা bookmark খুললে browser loopback বা HTTPS-এ যা যোগ করত তার কিছুই পাঠায় না, তাই সেখানে তা প্রত্যাখ্যাত হয়)। ব্যাকআপ **তৈরি** করে Export ডায়ালগের একটিমাত্র কাজ, `POST /api/backup/export/start`-এ (+ `/pause`, `/resume`, `/cancel`, `GET /export/status`), যা এনক্রিপ্ট করা ভলিউম+প্যারিটি আর বড়-ডেটার ফোল্ডার-কপি লেখে। প্রতিটি পুনরুদ্ধার, ভলিউম-সেট হোক বা পুরনো একক-ফাইল আর্কাইভ, **আমদানি সারি** (Import queue) দিয়ে যায় এবং তা **সংযোজনমূলক একত্রীকরণ**: `POST /api/backup/import-queue/start` (+ `/stop`, `/clear`, `GET /import-queue/status`); `GET /api/backup/v2/batches` আগের আমদানিগুলো কী যোগ করেছে তার তালিকা দেয়। (`POST /api/backup/v2/volumes/start` এবং `/folder/start` এখনও কোনো script ডাকলে সাড়া দেয়; ভলিউমের `/restore` ও `/cancel`-এর কোনো বোতাম নেই।) *(ধ্বংসাত্মক `POST /api/database/restore` এবং
 `/api/safety/restore/encrypted` সরিয়ে দেওয়া হয়েছে।)*
 
 **সিস্টেম ও নেটওয়ার্ক** — `GET /api/system/vitals|network|interfaces`;

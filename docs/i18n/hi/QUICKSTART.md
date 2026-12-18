@@ -161,14 +161,7 @@ alembic upgrade head
 
 ## C. Windows 11 पर (PowerShell)
 
-**समर्थन की ईमानदार स्थिति — पहले यह पढ़ें।** हर CI run `windows-latest` पर तीन बातें
-सिद्ध करता है: dependency install, **boot check** (पूरा ऐप import हो जाता है),
-और **SQLCipher at-rest एन्क्रिप्शन** — आख़िरी वाली एक *blocking* lane पर, इसलिए
-एन्क्रिप्शन अनुमान नहीं है। इसके आगे कुछ भी सिद्ध नहीं है। Windows की **pytest lane
-अटक जाती है** (हाल के पूरे हुए runs `pytest` में 3h21m और ~6h तक रुके रहे, जबकि macOS पर
-18 मिनट), और **किसी ने भी Windows पर UI में क्लिक करके नहीं देखा है**। इसलिए: install
-और launch के काम करने की उम्मीद करें, boot के बाद की हर चीज़ को असत्यापित मानें, और जो
-टूटे उसकी कृपया रिपोर्ट करें। Release gate अब भी Linux ही है।
+**समर्थन की ईमानदार स्थिति — पहले यह पढ़ें।** किसी pull request पर Windows का एकमात्र job एक **driver जाँच** है: यह `windows-latest` पर SQLCipher driver (`sqlcipher3`) install करता है और उससे एक एन्क्रिप्टेड database खोलता है, ऐप को install या शुरू किए बिना। ऐप का install, boot जाँच और test suite Windows पर केवल **रात्रिकालीन** Windows lane में चलते हैं (छह हिस्से, हर एक दो घंटे तक; सबसे धीमे ने 70 से 90 मिनट लिए) और तब जब कोई maintainer Windows चालू करके CI चलाता है, या नामित test files की सूची के साथ, जो तब एक ही Windows job में चलती हैं। docket पंक्ति 776 से, वहाँ विफल हुआ test हरा दिखने के बजाय run को विफल कर देता है। **किसी ने भी Windows पर UI को क्लिक करके नहीं देखा है।** इसलिए: install और launch के काम करने की उम्मीद रखें, boot के बाद की हर चीज़ को Linux से कम जाँचा हुआ मानें, और जो टूटे उसकी कृपया रिपोर्ट करें। release का मानदंड अब भी Linux है।
 
 ### 1. इंस्टॉल करें
 

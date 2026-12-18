@@ -148,7 +148,8 @@ def test_matches_from_every_file_are_merged_and_rows_come_from_their_own_file(da
     rows, total, cov = _search(session, "harbour")
     ids = [r.id for r in rows]
     assert total == 4 and set(ids) == {shared_id, one[0], *two}
-    assert cov == {"searched": 2, "total": 2, "capped": False, "cap": 20000, "not_covered": 0}
+    # row 1089: every file read, so the relevance order is the one file's (``global_rank``)
+    assert cov == {"searched": 2, "total": 2, "capped": False, "cap": 20000, "not_covered": 0, "relevance_exact": True}
     by_id = {r.id: r for r in rows}
     seg_row = by_id[two[0]]
     assert isinstance(seg_row, segment_search.SegmentArticle) and seg_row.segment == 2
@@ -207,7 +208,8 @@ def test_an_unavailable_segment_is_counted_not_searched(data, session, shared):
     sset = _open(data)
     sset.evict(2)
     rows, total, cov = _search(session, "harbour")
-    assert cov == {"searched": 1, "total": 2, "capped": False, "cap": 20000, "not_covered": 0}
+    # row 1089: a file not read, so the library's statistics are not known and the order is not called exact
+    assert cov == {"searched": 1, "total": 2, "capped": False, "cap": 20000, "not_covered": 0, "relevance_exact": False}
     assert total == 2 and all(getattr(r, "segment", 1) == 1 for r in rows)
 
 
@@ -235,7 +237,7 @@ def test_the_cap_is_applied_once_after_the_merge(data, session, shared, monkeypa
     _two_segments(shared)
     _open(data)
     rows, total, cov = _search(session, "harbour")
-    assert total == 3 and cov == {"searched": 2, "total": 2, "capped": True, "cap": 3, "not_covered": 0}, "4 matches across three files, capped once at 3"
+    assert total == 3 and cov == {"searched": 2, "total": 2, "capped": True, "cap": 3, "not_covered": 0, "relevance_exact": False}, "4 matches across three files, capped once at 3"
     # Segment 2 alone holds 2: neither file reached the cap by itself, the merge did.
 
 

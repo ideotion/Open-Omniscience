@@ -2042,6 +2042,7 @@ def card_audit_report(
         },
         "method": AUDIT_METHOD,
         "caveat": AUDIT_CAVEAT,
+        "library_covers": _covers(),  # R1046 (row 1082): what the articles read here cover
     }
     _report(total_units, total_units, "done")
     return _sanitise_non_finite(report)
@@ -2417,3 +2418,10 @@ def audit_report_env_defaults() -> dict:
         # silently defaulted off.
         "determinism_budget_s": _float("OO_CARD_AUDIT_DETERMINISM_BUDGET_S", 90.0, 0.0, 3600.0),
     }
+
+
+def _covers() -> str:
+    """R1046 (row 1082): ``library_covers`` for a file built from the articles (imported here, when a file is made)."""
+    from src.analytics.split_gate import covers
+
+    return covers()

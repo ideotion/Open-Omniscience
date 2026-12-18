@@ -19,9 +19,10 @@ import logging
 import os
 import shutil
 from collections.abc import Callable, Iterator
-from contextlib import AbstractContextManager, contextmanager, nullcontext
+from contextlib import AbstractContextManager, ExitStack, contextmanager, nullcontext
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 from src.database.connect import (
     ExportSourceUnreadable,
@@ -75,6 +76,8 @@ def _store_label(name: str) -> str:
         return "Custody log"
     if name.startswith("lane:"):
         return f"Source store ({name[5:]})"
+    if name.startswith("corpus:seg-"):
+        return f"Library part {name[11:]}"
     return name
 
 
@@ -741,33 +744,68 @@ def encrypt_all(key: str, *, on_library_encrypted: Callable[[], object] | None =
     # one list, shared with the status and the finish, so the three can never disagree about a file.
     rows = at_rest_state.stores(main)
     reports: dict = {}
-    with write_lock():
-        # The corpus FIRST, alone: a failure here leaves every store as it was (nothing is encrypted yet), so it is raised as before.
-        name, path = rows[0]
-        # R742: the key is held the moment the library is ciphertext (``on_swapped``, before its read-back), so whatever happens next
-        # the app goes on with the library it can open, never keyless against an encrypted file. A library already encrypted (the
-        # retry) hands it over once it has read back with the key.
-        handed: list[int] = []
+    from src.database import encrypt_segments, segment_open
 
-        def _hand() -> None:
-            handed.append(1)
-            if on_library_encrypted is not None:
-                on_library_encrypted()
+    with write_lock(), ExitStack() as held:
+        parts: list = []
+        if _library_has_parts(main):  # looked at under the gate: a part made just before is seen
+            try:
+                held.enter_context(segment_open.exclusive_files())
+            except segment_open.SegmentError:
+                raise EncryptToolError(encrypt_segments.PARTS_BUSY) from None
+            # R872 step 0, before the shared file is touched: every part checked, room checked, plaintext parts pinned.
+            parts = encrypt_segments.prepare(main, key)
+        return _encrypt_all_locked(rows, key, main, reports, on_library_encrypted, parts)
 
-        try:
-            reports[name] = encrypt_store(name, path, key, main=main, library=True, on_swapped=_hand)
-        except Exception as exc:
-            if not handed:
-                raise  # nothing was swapped: every store is as it was, raised as before
-            # The library IS ciphertext and the key is held, but it did not read back: the other stores are left for the next
-            # unlock (or the encrypt button), and the caller takes the partial path (the keyed pool, the plaintext serves retired).
-            log_failure(_LOG, "the library is encrypted but did not read back with the key", exc, key, level=logging.WARNING)
-            raise EncryptPartial(_still_plaintext(rows[1:])) from None
+
+def _parts_pending(parts: list) -> list[str]:
+    from src.database.encrypt_segments import store_name
+
+    return [store_name(p.seg.seg_no) for p in parts if p.pin is not None]
+
+
+def _library_has_parts(main: Path) -> bool:
+    """Whether a part file lies in the corpus folder (one directory listing; nothing opened)."""
+    from src.database import segment_open
+
+    try:
+        return bool(segment_open.segment_files_present())
+    except Exception:  # noqa: BLE001 - looked at closely by prepare(), which refuses what it cannot read
+        return True
+
+
+def _encrypt_all_locked(rows: list, key: str, main: Path, reports: dict, on_library_encrypted: Any, parts: list) -> dict:
+    # The corpus FIRST, alone: a failure here leaves every store as it was (nothing is encrypted yet), so it is raised as before.
+    name, path = rows[0]
+    # R742: the key is held the moment the library is ciphertext (``on_swapped``, before its read-back), so whatever happens next
+    # the app goes on with the library it can open, never keyless against an encrypted file. A library already encrypted (the
+    # retry) hands it over once it has read back with the key.
+    handed: list[int] = []
+
+    def _hand() -> None:
+        handed.append(1)
+        if on_library_encrypted is not None:
+            on_library_encrypted()
+
+    try:
+        reports[name] = encrypt_store(name, path, key, main=main, library=True, on_swapped=_hand)
+    except Exception as exc:
         if not handed:
-            _hand()
-        dispose_lane_engines()
-        reasons: list[str] = []
-        pending = _encrypt_the_rest(rows[1:], key, main, reports, reasons)
+            raise  # nothing was swapped: every store is as it was, raised as before
+        # The library IS ciphertext and the key is held, but it did not read back: the other stores are left for the next
+        # unlock (or the encrypt button), and the caller takes the partial path (the keyed pool, the plaintext serves retired).
+        log_failure(_LOG, "the library is encrypted but did not read back with the key", exc, key, level=logging.WARNING)
+        raise EncryptPartial(_parts_pending(parts) + _still_plaintext(rows[1:])) from None
+    if not handed:
+        _hand()
+    dispose_lane_engines()
+    reasons: list[str] = []
+    pending: list[str] = []
+    if parts:
+        from src.database import encrypt_segments
+
+        pending += encrypt_segments.run(parts, key, main, reports, reasons)  # R872: each part, after the shared file
+    pending += _encrypt_the_rest(rows[1:], key, main, reports, reasons)
     if pending:
         raise EncryptPartial(pending, reasons)
     return reports

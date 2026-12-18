@@ -1,0 +1,2 @@
+date,area,item,status,refs,key_paths,summary
+2026-12-16,docs,audit rows 1056 1058-1061 1075 docs match the app,shipped,PR #2697; rows 1056 1058 1059 1060 1061 1075,src/static/app-backup.js; configs/routes_without_ui.tsv; docs/USER_MANUAL*.md; docs/ARCHITECTURE*.md; docs/QUICKSTART*.md; README.md,Dead volume-set panel removed and its three routes listed (invariant #35); manual x12 on rate limits and backup routes; architecture restore row x12; quick start x12 on what Windows CI runs; seed count about 6600; 0.6.0 law-floor figures dated.

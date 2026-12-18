@@ -140,6 +140,7 @@ main article_keywords: article_id, keyword_id, frequency, first_position, last_p
 main article_links: id, article_id, url, normalized_url, link_text, position, link_type, classification, external_source_id, source_article_id, is_followable, is_working, last_checked_at, redirect_url, http_status, created_at, updated_at
 main article_mentioned_dates: id, article_id, mentioned_on, precision, snippet, confidence, extractor, status, created_at
 main article_mentioned_places: id, article_id, name, country, kind, mentions, snippet, lat, lon, note, extractor, created_at
+main article_sample_checks: article_id, half, batch_id, engine_seen, language, sampled, group_articles, checked_at
 main article_source_relationships: id, article_id, source_id, source_article_id, link_id, relationship_type, time_delta_days, is_temporal_anomaly, confidence_score, notes, created_at, updated_at
 main article_title_translations: id, article_id, source_lang, target_lang, title, summary, model, prompt_version, created_at
 main article_www_stamps: article_id, engine, inputs, stamped_at, stage_version, carried_from_batch
@@ -177,10 +178,10 @@ main merge_batches: id, imported_at, artifact_kind, origin_fingerprint, app_vers
 main merged_rows: batch_id, table_name, row_id, row_key
 main metadata_alternates: id, batch_id, table_name, identity, local_row_id, fields, provenance, origin, status, created_at
 main places: id, qid, kind, name, names_json, country, country_alpha3, admin_path_json, geometry_ref, lat, lon, population, gazetteer_vintage, article_id, as_of
+main screening_pending: article_id, queued_at
 main source_admission_events: id, source_id, occurred_at, verdict, criteria_version, prior_enabled, prior_status, undone_at
 main source_articles: id, source_id, url, title, published_at, author, summary, content_hash, word_count, sentiment_score, is_accessible, last_accessed_at, created_at, updated_at
 main source_candidates: id, domain, suggested_name, channel, evidence, status, first_seen, last_seen
-main screening_pending: article_id, queued_at
 main source_credibility_rules: id, rule_name, factor, weight, min_value, max_value, is_inverse, is_active, created_at, updated_at
 main source_group_association: source_id, group_id, added_at
 main source_groups: id, name, description, color, is_tag_based, tag_pattern, priority, rate_limit_ms, enabled, created_at, updated_at

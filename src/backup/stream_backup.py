@@ -763,6 +763,16 @@ def _freeze_segments(hold: _SegmentHold | None, stack: ExitStack) -> None:
                 hold.not_frozen = True
 
 
+def _wait_for_parts_start() -> None:
+    """Row 1084 (reader C, #2700): a backup right after unlock waits, before any gate or freeze, for the start that opens
+    the library's parts (its sweeps may rename part files); refused, nothing written, when it has not ended in time. Waiting
+    later, under the freeze, would hold writes the start may need and count its parts as not open."""
+    from src.database import segment_open
+
+    if not segment_open.wait_started(segment_open.FILE_WORK_START_WAIT_S):
+        raise VolumeError("the library parts are still being opened; try the backup again in a moment")
+
+
 def _segment_writes_on() -> bool:
     """Whether this build writes segment files (the one switch stays in ``segment_open``; read through its guard)."""
     from src.database import segment_open
@@ -1550,17 +1560,19 @@ class _EmitState:
                 }
             )
 
-    def save_building(self) -> None:
-        _write_json_atomic(
-            self.building_path,
-            {
-                "kind": _BUILDING_KIND,
-                "key_check": self.key_check,
-                "volume_size": self.volume_size,
-                "chunk_size": self.chunk_size,
-                "volumes": self.volumes,
-            },
-        )
+    def save_building(self, *, finalizing: bool = False) -> None:
+        log: dict[str, Any] = {
+            "kind": _BUILDING_KIND,
+            "key_check": self.key_check,
+            "volume_size": self.volume_size,
+            "chunk_size": self.chunk_size,
+            "volumes": self.volumes,
+        }
+        if finalizing:
+            # R1043: written just before the finished manifest, so a log left beside a finished set (a stop between the
+            # manifest and the log's removal) is never read as an unfinished build by the volume start route
+            log["finalizing"] = True
+        _write_json_atomic(self.building_path, log)
 
 
 def _emit_member(st: _EmitState, mf: MemberFile) -> dict[str, Any]:
@@ -1892,6 +1904,8 @@ def write_stream_backup(
     vsize = volume_size or VOLUME_SIZE_DEFAULT
     if vsize < 1024:
         raise VolumeError("volume size too small")
+    if corpus_source is None:
+        _wait_for_parts_start()
     t0 = time.monotonic()
     dest = Path(dest_dir)
     dest.mkdir(parents=True, exist_ok=True)
@@ -2233,6 +2247,7 @@ def write_stream_backup(
             # the canonical manifest atomically as the single commit point.
             vman.pop("signature", None)
             vman["signature"] = _sign_manifest(vman)
+            st.save_building(finalizing=True)
             _write_json_atomic(dest / MANIFEST_NAME, vman)
             final = vman
             _ms("stage_end", "export:finalizing")

@@ -90,7 +90,7 @@ pytest -q                            # full suite should be green
 open-omniscience                     # serves http://127.0.0.1:8000
 ```
 
-首次启动时，应用会**自动预置一份覆盖全球的目录（约 3,400 个不重复的域名，
+首次启动时，应用会**自动预置一份覆盖全球的目录（约 6,400 个域名上的约 6,600 个来源，
 涵盖新闻、市场、政治光谱集合以及官方法律/知识产权门户）**，让你
 立刻就有内容可以采集；它还会初始化 SQLite 数据库和 FTS
 索引，并（如已启用）启动后台调度器。
@@ -2118,9 +2118,7 @@ OpenStreetMap · 日程 · 数据与备份 · 高级**。
 无依赖的 `index.html`，在 `/` 提供。机器可读的模式位于 **`/openapi.json`**。交互式 Swagger（`/docs`）和 ReDoc
 （`/redoc`）页面**默认关闭**：它们会让浏览器从第三方主机获取脚本、样式和一种字体，
 因此需要它们的开发者应以 `OO_API_DOCS=1` 启动应用。Prometheus 指标位于 `/metrics`。按设计**没有身份验证**
-（仅限本机回环、单用户）。所有端点都有**速率限制**（大致为：读取
-100/小时，写入/导出 50/小时，删除 20/小时，批量导入 10/小时；超出时返回 `429` 并附带
-`Retry-After`）。
+（仅限本机回环、单用户）。大约七十个路由有**速率限制**，按各自的开销而定（例如重度读取 100/小时，写入或导出 50/小时，删除 20/小时，批量导入 10/小时）；其余路由没有限制。来自本机自身界面（本机回环）的调用享有每项限制的十倍。超出限制时返回 `429` 并附带 `Retry-After`。
 
 精简清单（权威且始终最新的模式请参见 `/openapi.json`，或在 `OO_API_DOCS=1` 时参见 `/docs`；
 文字说明请参见 `docs/ARCHITECTURE.md`）：
@@ -2141,13 +2139,7 @@ OpenStreetMap · 日程 · 数据与备份 · 高级**。
 `PUT /api/scheduler/config`；`POST /api/scheduler/start|stop|run-now`。
 
 **数据库与备份** —— `GET /api/database/stats|coverage|countries`；
-`GET /api/database/backup`（原始 `.db` 快照；如果使用的是你在 `OO_ALLOWED_HOSTS` 中列出的名称，未注明来源页面的请求必须加上请求头 `X-OO-Download: 1`，就像 `curl -H "X-OO-Download: 1" …` 那样；在这类纯 HTTP 名称下，在浏览器中直接输入地址或打开书签，不会发送浏览器在本机回环或 HTTPS 上会附加的任何内容，因此在那里会被拒绝）。备份由流式
-引擎**创建**：加密卷 + 校验冗余位于 `POST /api/backup/v2/volumes/start`（+ `/restore`、
-`/cancel`、`GET /volumes/status`），大数据文件夹复制位于
-`POST /api/backup/folder/start`（+ `/plan`、`/restore`、`/{action}`、`GET /folder/status`）。
-恢复旧的单文件归档采用**叠加式合并**：
-`POST /api/backup/v2/restore/preview`、`POST /api/backup/v2/restore/commit`、
-`GET /api/backup/v2/batches`。*（破坏性的 `POST /api/database/restore` 和
+`GET /api/database/backup`（原始 `.db` 快照；如果使用的是你在 `OO_ALLOWED_HOSTS` 中列出的名称，未注明来源页面的请求必须加上请求头 `X-OO-Download: 1`，就像 `curl -H "X-OO-Download: 1" …` 那样；在这类纯 HTTP 名称下，在浏览器中直接输入地址或打开书签，不会发送浏览器在本机回环或 HTTPS 上会附加的任何内容，因此在那里会被拒绝）。备份由导出对话框的单个任务**创建**，位于 `POST /api/backup/export/start`（+ `/pause`, `/resume`, `/cancel`, `GET /export/status`），它写入加密卷 + 校验冗余以及大数据文件夹复制。每一次恢复，无论是卷集还是旧的单文件归档，都经过**导入队列**，并采用**叠加式合并**：`POST /api/backup/import-queue/start`（+ `/stop`, `/clear`, `GET /import-queue/status`）；`GET /api/backup/v2/batches` 列出此前各次导入添加的内容。（`POST /api/backup/v2/volumes/start` 和 `/folder/start` 仍会响应调用它们的脚本；卷的 `/restore` 和 `/cancel` 没有按钮。）*（破坏性的 `POST /api/database/restore` 和
 `/api/safety/restore/encrypted` 已被移除。）*
 
 **系统与网络** —— `GET /api/system/vitals|network|interfaces`；

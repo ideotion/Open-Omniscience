@@ -95,6 +95,10 @@ _HELPERS = {"scope_os": os, "scope_os_path": os.path, "hide_os": os}
 #: text-mode descriptor lacks). Exact names, so a misspelling of one is still caught.
 _WINDOWS_ONLY_OS_NAMES = frozenset({"O_BINARY"})
 
+#: Names only Linux's os has, given to the helpers by tests that run on Linux only (row 1031: ``posix_fadvise``, which macOS and
+#: Windows lack). Exact names, as above.
+_LINUX_ONLY_OS_NAMES = frozenset({"posix_fadvise"})
+
 
 def unknown_os_names(source: str) -> list[tuple[int, str, str]]:
     """``(line, helper, name)`` for every literal name given to a helper that is not an attribute of the module it replaces in."""
@@ -110,7 +114,7 @@ def unknown_os_names(source: str) -> list[tuple[int, str, str]]:
             names = [a.value for a in node.args[2:] if isinstance(a, ast.Constant) and isinstance(a.value, str)]
         else:
             names = [k.arg for k in node.keywords if k.arg]  # ``**{NAME: ...}`` has no literal name: not read
-        found += [(node.lineno, helper, n) for n in names if not hasattr(_HELPERS[helper], n) and n not in _WINDOWS_ONLY_OS_NAMES]
+        found += [(node.lineno, helper, n) for n in names if not hasattr(_HELPERS[helper], n) and n not in _WINDOWS_ONLY_OS_NAMES | _LINUX_ONLY_OS_NAMES]
     return found
 
 

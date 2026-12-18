@@ -280,7 +280,7 @@
       // floating TOAST box -- its shadow and slide-in animation -- and a verdict inside a
       // dialog is not a toast.
       const verdictCls = verify.state === "verified" ? "" : (verify.state === "not_held" ? "muted" : "");
-      const verdictCol = (verify.state === "verified" || verify.state === "not_held") ? "" : "color:var(--err);";
+      const verdictCol = (verify.state === "verified" || verify.state === "reread" || verify.state === "not_held") ? "" : "color:var(--err);";
       // INCOMPLETE (J-1): what this export was asked for and the folder does not hold,
       // read by the server from the request recorded when the folder was made. It leads
       // the panel, above the verify verdict, because a clean "Verified" over a backup
@@ -352,6 +352,8 @@
         : ((str, vars) => str.replace(/\{(\w+)\}/g, (m, k) => (vars && vars[k] != null) ? String(vars[k]) : m));
       const bad = Array.isArray(verify.bad) ? verify.bad.map(String) : [];  // row 461: a non-array reads as empty
       if (verify.state === "verified") return tf("Verified — all {total} volumes were re-read and matched their checksums.", { total: verify.total });
+      // Row 1031 (R1025): a match read through the system's own cache is not a "Verified".
+      if (verify.state === "reread") return tf("Written and re-read — all {total} volumes matched their checksums, but this system could not read past its own cache, so a drive that stored different bytes may not show here. Parity and the checksums a restore reads still check it.", { total: verify.total });
       if (verify.state === "failed") return tf("NOT verified — {n} of {total} volumes no longer match their checksum: {names}. Treat this backup as unreliable until it is written again.", { n: bad.length, total: verify.total, names: bad.join(", ") });
       if (verify.state === "off") return t("Not verified — verify-after-write was turned off for this export.");
       if (verify.state === "stopped") return t("Not verified — the re-read was cancelled. The volumes were written, but they were not read back.");
@@ -1553,6 +1555,9 @@
     // overriding it here changes THIS import only -- the stored default is untouched,
     // because an import is not the place to silently re-answer a setting.
     async function _uxImTrustRow(applies) {
+      // Row 1085: the sample-checked carry rides the same condition (a corpus or legacy backup), and is never ticked for the person.
+      const sampleRow = document.getElementById("ux-imp-sample-row");
+      if (sampleRow) sampleRow.style.display = applies ? "block" : "none";
       const row = document.getElementById("ux-imp-trust-row");
       const box = document.getElementById("ux-imp-trust");
       if (!row || !box) return;
@@ -1567,6 +1572,13 @@
         // nobody made. Mirrors resolve_trust_fetch_history's own fallback.
         box.checked = true;
       }
+    }
+
+    // Row 1085 (R1041): true only when the row is shown and the person ticked it.
+    function _uxImSample() {
+      const row = document.getElementById("ux-imp-sample-row");
+      const box = document.getElementById("ux-imp-sample");
+      return !!(row && box && row.style.display !== "none" && box.checked);
     }
 
     // null when the row is hidden -- "this import did not choose", which the server
@@ -1871,13 +1883,14 @@
       // their behalf. `_uxImTrust()` reads the checkbox only when the row is really
       // shown, so an unseen control can never speak for the operator.
       const trust = _uxImTrust();
+      const sample = _uxImSample();
       if (corpus.length && cb("ux-i-corpus")) {
         // R787: only a tick the person made places the Hugging Face models an artifact carries.
         const hfTick = cb("ux-i-corpus-hf") === true;
-        for (const c of corpus) items.push({ kind: "corpus", path: c.path, label: _uxImLabel(c.path, t("Corpus backup")), trust_fetch_history: trust, ...(c.hf_models ? { place_hf_models: hfTick } : {}), ..._uxImOwnKeys(c.path) });
+        for (const c of corpus) items.push({ kind: "corpus", path: c.path, label: _uxImLabel(c.path, t("Corpus backup")), trust_fetch_history: trust, ...(sample ? { sample_checked_carry: true } : {}), ...(c.hf_models ? { place_hf_models: hfTick } : {}), ..._uxImOwnKeys(c.path) });
       }
       if (legacy.length && cb("ux-i-legacy")) {
-        for (const lg of legacy) items.push({ kind: "legacy", path: lg.path, label: lg.name, trust_fetch_history: trust, ..._uxImOwnKeys(lg.path) });
+        for (const lg of legacy) items.push({ kind: "legacy", path: lg.path, label: lg.name, trust_fetch_history: trust, ...(sample ? { sample_checked_carry: true } : {}), ..._uxImOwnKeys(lg.path) });
       }
       // R787 reads: the model cache is restored only when its own box was ticked, and that box alone
       // is enough; the other large-data categories follow the "Restore large data" box.
@@ -3005,6 +3018,15 @@
           for (const x of lib.names || []) names.add(String(x));
         }
       }
+      // Row 1085: articles a sample let the import keep are not analysed again, so they are not in this line's count.
+      let kept = 0;
+      for (const it of (st && st.items) || []) {
+        const s = it && it.summary;
+        const rep = s && typeof s === "object" ? (s.report || s) : null;
+        const carry = rep && rep.plan && rep.plan._derived_carry;
+        kept += Number(carry && (carry.carried || {}).sample_marked) || 0;
+      }
+      if (!unread) n = Math.max(0, n - kept);   // when the count could not be read, n is a lower bound: leave it as it is
       if (n > 0 && unread) {
         out.push({ ok: false, text: tf(
           "Articles in this backup were analysed with other text-analysis libraries ({libs}); their number could not be read. Those new to your corpus are analysed again here in stage 4. Keyword views can be slower until it finishes.",
@@ -3013,6 +3035,25 @@
         out.push({ ok: false, text: tf(
           "{n} articles in this backup were analysed with other text-analysis libraries ({libs}); those new to your corpus are analysed again here in stage 4. Keyword views can be slower until it finishes.",
           { n: fmtNum(n, 0), libs: [...names].sort().join(", ") }) });
+      }
+      // Row 1085 (R1041): what the sample-checked carry kept, and the language groups whose sample differed.
+      let marked = 0, differed = 0;
+      for (const it of (st && st.items) || []) {
+        const s = it && it.summary;
+        const rep = s && typeof s === "object" ? (s.report || s) : null;
+        const carry = rep && rep.plan && rep.plan._derived_carry;
+        const sc = carry && carry.sample_check;
+        if (!sc) continue;
+        marked += Number((carry.carried || {}).sample_marked) || 0;
+        differed += (sc.groups || []).filter((g) => g && !g.passed).length;
+      }
+      if (marked > 0) {
+        out.push({ ok: false, text: tf(
+          "{n} articles: analysis kept from another version because a sample of their language matched here. You can confirm them in the background in Settings, Storage.",
+          { n: fmtNum(marked, 0) }) });
+      }
+      if (differed > 0) {
+        out.push({ ok: false, text: tf("In {n} language groups the sample differed, so those articles are analysed again here.", { n: fmtNum(differed, 0) }) });
       }
       const lc = rx && rx.library_change;
       if (lc && lc.changed) {
@@ -4765,92 +4806,11 @@
     // dialogs drive the same /api/backup/folder engine; _fbRefusalLines below is still
     // theirs.
 
-    // Large ENCRYPTED backup as a volume set + Reed-Solomon parity (field test
-    // 2026-06-24; slice 1c). Server-side folder, cancellable background job.
-    // Browser-unverified (fork-3) — node-checked + invariant-guarded.
-    let _volPollTimer = null;
-    async function _volRefresh(progId, btn, cancelId) {
-      const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
-      const tf = (window.OOI18N && OOI18N.tf) ? OOI18N.tf : ((s, vars) => {
-        let out = s;
-        if (vars) out = out.replace(/\{(\w+)\}/g, (m, k) => (vars[k] === undefined || vars[k] === null) ? m : String(vars[k]));
-        return out;
-      });
-      const prog = $(progId);
-      try {
-        const s = await api("/api/backup/v2/volumes/status");
-        const p = s.progress || {};
-        const phase = p.phase || s.state;
-        // Row 366: each line is a render kept by ooLive, drawn again in the language the operator switches to.
-        const vols = () => (p.volumes_written ? (" · " + p.volumes_written + " " + t("volumes")) : "");
-        const cancel = cancelId ? $(cancelId) : null;
-        if (s.state === "running") {
-          ooLive(prog, () => (s.mode === "restore" ? t("Restoring") : t("Backing up")) + "… " + phase + vols());
-          if (cancel) cancel.style.display = "";
-        } else {
-          if (_volPollTimer) { clearInterval(_volPollTimer); _volPollTimer = null; }
-          if (cancel) cancel.style.display = "none";
-          if (btn) btn.disabled = false;
-          const sum = s.summary || {};
-          if (s.state === "done" && s.mode === "restore") {
-            ooLive(prog, () => t("Restore complete."));
-          } else if (s.state === "done") {
-            const par = () => (sum.parity_available === false ? (" " + t("(volumes only — parity needs the analysis features)")) : "");
-            // "How long did this take?" — the export side's own real, measured
-            // wall/gate-held numbers (stream_backup.py), same "instrument first"
-            // ask as the restore side; gate_held_s is the corpus writes-paused
-            // window, always <= wall_s.
-            const timing = () => ((typeof sum.wall_s === "number")
-              ? " (" + tf("took {wall}, {gate} with writes paused", {
-                  wall: _uxFmtS(sum.wall_s), gate: _uxFmtS(sum.gate_held_s || 0),
-                }) + ")"
-              : "");
-            ooLive(prog, () => t("Backup complete:") + " " + (sum.volumes || "?") + " " + t("volumes") + par() + timing());
-          } else if (s.state === "cancelled") {
-            ooLive(prog, () => t("Cancelled."));
-          } else if (s.state === "error") {
-            ooLive(prog, () => t("Failed:") + " " + (s.error ? ooServerText(s.error) : t("unknown error")));
-          }
-        }
-      } catch (e) { ooLive(prog, () => t("Status check failed.")); if (btn) btn.disabled = false; }
-    }
-    function _volStartPoll(progId, btn, cancelId) {
-      if (_volPollTimer) clearInterval(_volPollTimer);
-      _volRefresh(progId, btn, cancelId);
-      _volPollTimer = setInterval(() => _volRefresh(progId, btn, cancelId), 1500);
-    }
-    async function volBackupStart(btn) {
-      const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
-      const dest = ($("vb-dest").value || "").trim();
-      const pass = $("vb-pass").value || "";
-      if (!dest) { toast(t("Choose a destination folder."), "warn"); return; }
-      if (!pass) { toast(t("Enter a passphrase."), "warn"); return; }
-      btn.disabled = true;
-      const prog = $("vb-progress"); ooLive(prog, () => t("Starting…"));
-      try {
-        await api("/api/backup/v2/volumes/start",
-          { method: "POST", body: JSON.stringify({ dest, passphrase: pass, include_newsletters: true, parity_fraction: 0.1 }) });
-        _volStartPoll("vb-progress", btn, "vb-cancel");
-      } catch (e) { ooLive(prog, () => ooServerText(e.message || e)); btn.disabled = false; }
-    }
-    async function volBackupCancel(_btn) {
-      try { await api("/api/backup/v2/volumes/cancel", { method: "POST" }); } catch (e) { /* best effort */ }
-    }
-    async function volRestoreStart(btn) {
-      const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
-      const src = ($("vb-src").value || "").trim();
-      const pass = $("vb-rpass").value || "";
-      if (!src) { toast(t("Choose a folder to restore from."), "warn"); return; }
-      if (!pass) { toast(t("Enter the passphrase."), "warn"); return; }
-      if (!confirm(t("Restore merges this backup into your corpus (additive — nothing is replaced). Continue?"))) return;
-      btn.disabled = true;
-      const prog = $("vb-rprogress"); ooLive(prog, () => t("Starting…"));
-      try {
-        await api("/api/backup/v2/volumes/restore",
-          { method: "POST", body: JSON.stringify({ src, passphrase: pass }) });
-        _volStartPoll("vb-rprogress", btn, null);
-      } catch (e) { ooLive(prog, () => ooServerText(e.message || e)); btn.disabled = false; }
-    }
+    // The volume-set panel is gone too (row 1056, audit 0.7 D4-5): volBackupStart, volBackupCancel, volRestoreStart
+    // and their poller (_volStartPoll / _volRefresh) read `#vb-*` elements that are in no page, and nothing reached
+    // them. Their three routes are listed in configs/routes_without_ui.tsv with what serves them now: the export
+    // dialog's one job builds the volume set, the Import queue restores it.
+
     // What a folder RESTORE turned away, and what it could not check. The restore
     // hashes every file as it streams and discards a member whose bytes do not match
     // the checksum the backup recorded when it wrote them -- before it reaches the
@@ -5224,7 +5184,8 @@
       const laneWord = (k) => ({ wiki: t("Wikipedia / Wikimedia"), law: t("Law"), osm: t("Maps / OpenStreetMap"),
                                  medical: t("Medical papers (PubMed)") })[k] || k;
       const storeLabel = (id) => id === "corpus" ? t("Corpus") : id === "custody" ? t("Custody log")
-        : String(id).startsWith("lane:") ? tfw("Source store ({kind})", { kind: laneWord(String(id).slice(5)) }) : String(id);
+        : String(id).startsWith("lane:") ? tfw("Source store ({kind})", { kind: laneWord(String(id).slice(5)) })
+        : String(id).startsWith("corpus:seg-") ? tfw("Library part {n}", { n: String(id).slice(11) }) : String(id);
       const names = (ids) => ids.map(storeLabel).join(", ");
       const ar = d.at_rest || { complete: false, pending: [], not_this_key: [], plaintext_snapshots: [] };
       const pending = Array.isArray(ar.pending) ? ar.pending : [];

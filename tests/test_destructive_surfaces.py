@@ -177,6 +177,8 @@ _EXEMPT_GROUPS: dict[str, tuple[str, ...]] = {
         "source_management.dismiss_feed_proposal",  # R852: a dismissed feed proposal is kept, never re-proposed
         "source_management.dismiss_pending_deletion",  # R856 (2): only the prompt goes; the intent, the articles and the counts stay
         "system.floor_cleared_dismiss",  # R1034: marks the one-time notice read; the record and its CSV stay
+        "database.earlier_copies_dismiss",  # R1042: marks the "removed at this start" notice read; no file or record is touched
+        "database.sample_checks_stop",  # row 1085 (R1055): stops a background confirmation after its chunk; every mark not confirmed stays
     ),
     _REVERSIBLE: (
         "article_dates.reset",  # puts one date tag back to candidate; confirm and reject set it again (the Agenda's Undo)
@@ -416,6 +418,7 @@ _NOT_SCANNED = {"i18n.js", "sw.js", "oo-on.js"}
 #: with the reason it is safe as it is. The test checks every entry still makes that request, still does not confirm and is
 #: not on that table, so an entry cannot outlive the reason for it.
 _REQUEST_EXEMPT = {
+    "dismissEarlierCopies": "marks the earlier-copies notice read (/api/database/earlier-copies/dismiss); no file or record is touched",
     "_dismissCardNow": "files a dismissed card with its reason; the briefing's Restore puts it back (/api/briefing/restore)",
     "maintPairAct": "confirms or withdraws ONE host pair (/api/quarantine/host-pairs): each undoes the other, only the next "
     "dry run's count changes, and no article or source is marked or removed",
@@ -436,7 +439,6 @@ _REQUEST_EXEMPT = {
     "exactly as it was, the unfinished copy is removed, and the rebuild can be started again from the same panel",
     "stopWikiLane": "switches the wiki lane off in the scheduler config (job control; the toggle switches it on again)",
     "undoAdmission": "reverses ONE automatic admission from the audit list; the audit row stays",
-    "volBackupCancel": "no caller in src/static (dead code); it would cancel a volume build, which discards that build's OWN partial set",
 }
 
 

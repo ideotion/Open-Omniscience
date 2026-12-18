@@ -671,6 +671,10 @@ def remove_imported_newsletters(
     """
     if not body.confirm:
         raise HTTPException(status_code=400, detail="confirm:true is required")
+    from src.ingest.email import NEWSLETTERS_IN_PARTS, newsletters_in_parts
+
+    if newsletters_in_parts(db):  # row 1081 (R1040): never a removal that reaches the main part alone in silence
+        raise HTTPException(status_code=409, detail=NEWSLETTERS_IN_PARTS)
     try:
         result = delete_imported_newsletters(db)
     except NewsletterRemovalStopped as stop:

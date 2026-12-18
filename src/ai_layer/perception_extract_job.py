@@ -236,6 +236,7 @@ def run_progressive_perception_extract_job(
         cursor = 0
         header = {
             "schema": PERCEPTION_EXTRACT_RUN_HEADER_SCHEMA,
+            "library_covers": _covers(),  # R1046 (row 1082): what the articles read here cover
             "prompt_version": PERCEPTION_PROMPT_VERSION,
             "model": model,
             "started_at": datetime.now().isoformat(timespec="seconds"),
@@ -556,3 +557,10 @@ __all__ = [
     "load_progress_state",
     "run_progressive_perception_extract_job",
 ]
+
+
+def _covers() -> str:
+    """R1046 (row 1082): ``library_covers`` for a file built from the articles (imported here, when a file is made)."""
+    from src.analytics.split_gate import covers
+
+    return covers()

@@ -424,6 +424,11 @@ class VolumeBackupManager:
         export that wrote no volume manifest). A single boolean would let the last
         three read as the second, or worse, as the first.
 
+        Row 1031 (R1025): ``verified`` needs the re-read to come from the DRIVE. Read through the system's page cache just
+        after writing, it shows only the bytes this computer sent. Where every volume was read past the cache (Linux, macOS)
+        a match is ``verified``; where it could not be (Windows, or a file system that refused) a match is ``reread``:
+        "written and re-read", never "verified". A mismatch is ``failed`` either way.
+
         A cancelled verification NEVER cancels the backup: the volumes are written
         and the manifest is signed and swapped by the time this runs, so
         :class:`VolumeStopped` is caught HERE rather than allowed to reach the
@@ -441,6 +446,10 @@ class VolumeBackupManager:
             "every volume re-read from the destination and its SHA-256 compared "
             "against the signed manifest (no decryption)"
         )
+        cached_method = (
+            "every volume re-read and its SHA-256 compared against the signed manifest (no decryption); this system could "
+            "not read past its own cache, so the bytes compared may be the ones it sent rather than the ones the drive stored"
+        )
 
         def _prog(p: dict) -> None:
             self._on_prog({**p, "phase": "verifying"})
@@ -451,7 +460,7 @@ class VolumeBackupManager:
         # that can double an export's time was never named on screen (J6).
         self._on_prog({"phase": "verifying", "volumes_verified": 0})
         try:
-            res = verify_volume_set(destp, progress_cb=_prog, should_stop=self._stop.is_set)
+            res = verify_volume_set(destp, progress_cb=_prog, should_stop=self._stop.is_set, past_cache=True)
         except VolumeStopped:
             return {
                 "state": "stopped",
@@ -467,13 +476,16 @@ class VolumeBackupManager:
                 "reason": f"the volume set could not be re-read: {exception_text(exc, typed=False)}",
                 "method": method,
             }
+        past = res.get("past_cache") is True
+        state = ("verified" if past else "reread") if res.get("ok") else "failed"
         return {
-            "state": "verified" if res.get("ok") else "failed",
+            "state": state,
             "bad": list(res.get("bad") or []),
             "missing": list(res.get("missing") or []),
             "total": res.get("total"),
             "checked": res.get("checked"),
-            "method": method,
+            "past_cache": past,
+            "method": method if past else cached_method,
         }
 
     @held_during("passphrase")  # row 111: a third-party logger's record is scrubbed of it too
@@ -643,6 +655,7 @@ class VolumeBackupManager:
         already_merged_digests: Collection[str] = (),
         trust_fetch_history: bool | None = None,
         place_hf_models: bool = False,
+        sample_checked_carry: bool = False,
         prestaged: Any = None,
         _restore_fn: Callable[..., dict] | None = None,
     ) -> dict:
@@ -723,6 +736,8 @@ class VolumeBackupManager:
                     # ticked them, with the target folder shown; False (every caller that does not
                     # ask) leaves them in the artifact, counted.
                     "place_hf_models": place_hf_models is True,
+                    # Row 1085 (R1041): opt-in per import, only an explicit True.
+                    "sample_checked_carry": sample_checked_carry is True,
                     "prestaged": prestaged,
                 },
                 daemon=True,
@@ -743,6 +758,7 @@ class VolumeBackupManager:
         *,
         trust_fetch_history: bool | None = None,
         place_hf_models: bool = False,
+        sample_checked_carry: bool = False,
         working_copy: Path | None = None,
         hold_after_merge: bool = False,
         final_activation: bool = True,
@@ -1078,6 +1094,7 @@ class VolumeBackupManager:
                         commit=True,
                         allow_unverified=allow_unverified,
                         trust_fetch_history=trust_fetch_history,
+                        sample_checked_carry=sample_checked_carry is True,
                         # Recorded WITH the merge, in its transaction, so the next
                         # import of these same bytes is answered in milliseconds
                         # instead of hours. None when unreadable -- an unknown

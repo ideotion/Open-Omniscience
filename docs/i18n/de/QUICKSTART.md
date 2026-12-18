@@ -161,14 +161,7 @@ alembic upgrade head
 
 ## C. Unter Windows 11 (PowerShell)
 
-**Ehrlicher Stand der Unterstützung — lesen Sie dies zuerst.** Jeder CI-Lauf belegt drei Dinge auf
-`windows-latest`: die Installation der Abhängigkeiten, den **Startcheck** (die gesamte App lässt sich importieren)
-und die **SQLCipher-Verschlüsselung im Ruhezustand** — Letzteres in einer *blockierenden* Spur, die
-Verschlüsselung ist also keine Vermutung. Darüber hinaus ist nichts belegt. Die **pytest-Spur unter Windows
-bleibt hängen** (kürzlich abgeschlossene Läufe hingen 3h21m bzw. ~6h in `pytest`, gegenüber 18 Minuten
-unter macOS), und **niemand hat die Oberfläche unter Windows durchgeklickt**. Also: Rechnen Sie damit, dass Installation
-und Start funktionieren, betrachten Sie alles nach dem Start als ungeprüft, und melden Sie bitte, was
-nicht funktioniert. Linux bleibt das Kriterium für Veröffentlichungen.
+**Ehrlicher Support-Status — bitte zuerst lesen.** Bei einem Pull Request ist der einzige Windows-Job eine **Treiberprüfung**: Er installiert den SQLCipher-Treiber (`sqlcipher3`) auf `windows-latest` und öffnet damit eine verschlüsselte Datenbank, ohne die App zu installieren oder zu starten. Installation der App, Startprüfung und Testsuite laufen unter Windows nur im **nächtlichen** Windows-Lauf (sechs Teile, je bis zu zwei Stunden; der langsamste brauchte 70 bis 90 Minuten) und wenn ein Maintainer die CI mit eingeschaltetem Windows startet oder mit einer Liste benannter Testdateien, die dann in einem einzigen Windows-Job laufen. Seit Docket-Zeile 776 lässt ein fehlschlagender Test dort den Lauf fehlschlagen, statt grün zu erscheinen. **Niemand hat die Oberfläche unter Windows durchgeklickt.** Also: Rechnen Sie damit, dass Installation und Start funktionieren, behandeln Sie alles nach dem Start als weniger getestet als unter Linux, und melden Sie bitte, was nicht funktioniert. Linux bleibt das Kriterium für eine Veröffentlichung.
 
 ### 1. Installieren
 

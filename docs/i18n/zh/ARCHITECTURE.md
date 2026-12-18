@@ -247,7 +247,7 @@ Alembic 配置在**仓库根目录**（`alembic.ini`、`migrations/`）。Alembi
 | `POST /api/sources/seed-defaults` | 填充精选来源目录（新闻 + 市场 + 生成的世界目录） |
 | `GET /api/database/stats`, `/coverage`, `/countries` | 语料库行数 + 磁盘占用；国家覆盖情况；每个国家的来源数 + 主题关键词 |
 | `GET /api/database/backup` | 下载一致性的 SQLite 快照（仅限明文 SQLite 存储；对来自其他站点的请求、或对 DNS 重绑定防护不服务的 Host 发出的请求予以拒绝；在非环回名称上，对未注明来源页面的请求也予以拒绝，除非其发送 `X-OO-Download: 1`；每个进程同一时间只处理一个；写入数据库旁边的私有 `.oo-backup-*` 文件夹，并在下载结束或进程停止时删除（进程被强制终止时会留给下一次启动时的清理，该清理会立即删除已不存在的所有者的文件夹）；数据卷无法容纳时返回 507） |
-| `POST /api/database/v2/restore/preview`, `/v2/restore/commit`, `/api/backup/v2/*` | 通过已签名的 `oo-backup-2` 产物进行**仅追加式**恢复：先预览合并计划，再提交。恢复**绝不会覆盖你的语料库**——它以不产生重复的方式合并，发生冲突时保留本地值（破坏性的替换路径已于 2026-06-13 移除） |
+| `POST /api/backup/import-queue/*`, `/api/backup/v2/*` | 通过导入队列进行**仅追加式**恢复：先扫描文件夹（`GET /api/backup/import-scan`），再由队列依次校验并合并每个备份。恢复**绝不会覆盖你的语料库**——它以不产生重复的方式合并，发生冲突时保留本地值（破坏性的替换路径已于 2026-06-13 移除） |
 | `GET/PUT /api/settings` | GUI 偏好（主题、默认结果数量上限） |
 | `… /api/scheduler/...` | 后台采集：状态、启动、停止、立即运行、配置。自 `0.4` 周期起，采集以**并行的多条通道**（`rss` / `crawl` / `markets` / `wiki` / `law`）运行，而非单一的调度器模式——每条通道的存储在 `… /api/storage/...` 下，**活跃信息源**标签页读取 `… /api/living/...`（Wikipedia、法律和地图中发生了哪些变化） |
 | `… /api/markets/rules`, `/rules/{id}/run`, `/overview` | 针对每个来源的价格提取规则 + 一次“测试”运行 + 市场概览 |
