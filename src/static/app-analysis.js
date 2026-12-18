@@ -3377,6 +3377,7 @@
         // Row 557: a lower bound for two reasons, said apart. At the cap the hover names it and the exact count is asked for;
         // a corpus file that could not be read is said on the line itself, and no count over segment files can fix it.
         const _capped = _atLeast && typeof data.candidate_cap === "number";
+        _searchCut = _capped ? data.candidate_cap : null;  // rows 1140/1141: the run panels say it before a run
         const _unread = _segUnreadText(data, stf);
         // A kind of search that does not reach the segment files yet (a field-only browse) leaves their matches out too:
         // a lower bound with its own reason, said on the line, as the analysis list says it.
@@ -3759,6 +3760,7 @@
     // it paused until Resume. The queue renders in a persistent sibling (.bulk-queue) so it
     // survives the config panel being hidden or the custom-extractor panel reusing the mount.
     let _bulkQueue = [];        // the server's entries, as last read (see _bulkRefresh)
+    let _searchCut = null;      // rows 1140/1141: the shown search ranks only its best N matches (N), else null
     let _bulkPaused = false;    // a restart paused the queue: Resume carries it on
     let _bulkPoll = null;       // the read timer, set only while a run waits or runs
     let _bulkJobAbort = null;   // kept for the extractor panel's mount sharing (its runs live in _aiRuns)
@@ -3805,6 +3807,7 @@
       return `<div class="card">
         <div style="font-weight:600;margin-bottom:4px">${esc(heading)}</div>
         <div class="hint" style="margin-bottom:8px">${esc(t("Runs a local model over each article — this can take a while. Each result is stored with its model and date; nothing leaves your machine, and keyword analysis is never affected. You can queue several runs; they process one at a time."))}</div>
+        ${_bulkCutHint(ctx)}
         <div class="row" style="gap:12px;align-items:center;flex-wrap:wrap">
           ${tgt}
           <label style="display:flex;align-items:center;gap:5px"><input type="checkbox" id="bulk-skip-${ctx}"${skipOn ? " checked" : ""}> ${esc(t("Skip articles already done"))}</label>
@@ -3894,6 +3897,25 @@
       _bulkRefresh();
     }
 
+    // Rows 1140/1141 (R1065): a run over a search takes at most its best N matches by relevance. Said before the run (on the
+    // run panels, from the search shown) and in its result (the server's ``cut``: {cap, matching}).
+    function _ooCutHtml(cut) {
+      if (!cut || typeof cut.cap !== "number") return "";
+      const tf = (window.OOI18N && OOI18N.tf) ? OOI18N.tf
+        : ((s, v) => s.replace(/\{(\w+)\}/g, (m, k) => (v && v[k] != null ? String(v[k]) : m)));
+      const n = fmtNum(cut.cap, 0);
+      return `<div class="note" style="flex-basis:100%">${esc(typeof cut.matching === "number"
+        ? tf("This run took the best {n} of the {matching} matching articles, by relevance: a run over a search takes at most {n}.", { n, matching: fmtNum(cut.matching, 0) })
+        : tf("This run took the best {n} matching articles, by relevance: a run over a search takes at most {n}, and the full count could not be made.", { n }))}</div>`;
+    }
+    function _bulkCutHint(ctx) {
+      if (ctx !== "search" || typeof _searchCut !== "number") return "";
+      const p = _bulkParams(ctx);
+      if (p.get("article_ids")) return "";
+      const tf = (window.OOI18N && OOI18N.tf) ? OOI18N.tf
+        : ((s, v) => s.replace(/\{(\w+)\}/g, (m, k) => (v && v[k] != null ? String(v[k]) : m)));
+      return `<div class="note" style="margin-bottom:8px">${esc(tf("This search matches more than {n} articles: a run over it takes the best {n} by relevance. Narrow the search to run over every match.", { n: fmtNum(_searchCut, 0) }))}</div>`;
+    }
     function _bulkJobLine(job) {
       const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
       const tally = `(${job.stored || 0} ${t("stored")} · ${job.skipped || 0} ${t("skipped")} · ${job.failed || 0} ${t("failed")})`;
@@ -3909,7 +3931,7 @@
       const cancel = (job.state === "queued" || job.state === "paused" || (job.state === "running" && !job.stopping))
         ? `<button class="ghost tiny" data-on-click="bulkJobCancel(${Number(job.id)})" style="margin-inline-start:auto">${esc(t("Cancel"))}</button>` : "";
       return `<div class="row" style="gap:8px;align-items:center;padding:4px 0;border-bottom:1px solid var(--line);flex-wrap:wrap">
-        <span style="font-weight:600">${esc(_bulkSelLabel(job.op, job.body || {}))}</span> ${state} ${cancel}</div>`;
+        <span style="font-weight:600">${esc(_bulkSelLabel(job.op, job.body || {}))}</span> ${state} ${cancel}${_ooCutHtml(job.cut)}</div>`;
     }
     function _bulkRenderQueue() {
       const conts = document.querySelectorAll(".bulk-queue");
@@ -3963,7 +3985,8 @@
       _aiRunFrame(mount, ctx);
       ooLiveHtml($("ai-run-head-" + ctx), () =>
         `<div style="font-weight:600;margin-bottom:4px">${esc(t("Run a custom extractor"))}</div>`
-        + `<div class="hint" style="margin-bottom:8px">${esc(t("Runs your prompt with the local model over each matched article. Results are stored as AI-derived metadata of that type, labelled unreliable — the trusted keyword index is never affected; nothing leaves your machine."))}</div>`);
+        + `<div class="hint" style="margin-bottom:8px">${esc(t("Runs your prompt with the local model over each matched article. Results are stored as AI-derived metadata of that type, labelled unreliable — the trusted keyword index is never affected; nothing leaves your machine."))}</div>`
+        + _bulkCutHint(ctx));
       ooLiveHtml($("ai-run-pick-" + ctx), () => _aiRunOptionsHtml(ctx, usable));
       ooLive($("ai-run-skiplbl-" + ctx), () => t("Skip articles already done"));
       ooLive($("ai-run-start-" + ctx), () => t("Start"));
@@ -4059,11 +4082,12 @@
             if (o.event === "start") {
               total = o.total;
               const n = total;
-              _aiProgSet(ctx, () => esc(t("Processing") + " 0/" + n + "…"));
+              run.cut = o.cut || null;  // rows 1141: the run took a search's best matches only
+              _aiProgSet(ctx, () => esc(t("Processing") + " 0/" + n + "…") + _ooCutHtml(run.cut));
             } else if (o.event === "item") {
               done++;
               const d = done, n = total;
-              _aiProgSet(ctx, () => esc(t("Processing") + " " + d + "/" + n + "…"));
+              _aiProgSet(ctx, () => esc(t("Processing") + " " + d + "/" + n + "…") + _ooCutHtml(run.cut));
             } else if (o.event === "done") {
               if (o.aborted && run.stopping && o.reason === _STOPPED_REASON) {
                 _aiProgSet(ctx, () => esc(t("Cancelled.")));
@@ -4074,7 +4098,8 @@
                   const tally = `${o.terms || 0} ${t("items")} · ${o.stored || 0} ${t("stored")} · `
                     + `${o.skipped || 0} ${t("skipped")} · ${o.failed || 0} ${t("failed")}`;
                   return `<b>${esc(t("Done."))}</b> ${esc(tally)} `
-                    + `<span class="muted">${esc(t("Open an article to see its AI-derived metadata."))}</span>`;
+                    + `<span class="muted">${esc(t("Open an article to see its AI-derived metadata."))}</span>`
+                    + _ooCutHtml(o.cut || run.cut);
                 });
               }
             }

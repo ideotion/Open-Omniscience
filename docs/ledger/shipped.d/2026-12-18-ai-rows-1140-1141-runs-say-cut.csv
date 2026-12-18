@@ -1,0 +1,2 @@
+date,area,item,status,refs,key_paths,summary
+2026-12-18,ai,rows 1140/1141 R1065 AI runs over a search say they took the best N,shipped,PR pending,src/api/selection_cut.py;src/api/llm.py;src/api/ai.py;src/jobs/llm_bulk_queue.py;src/static/app-analysis.js;tests/test_ai_runs_say_cut_rows1140_1141.py,"Bulk summarize/translate and AI keyword/custom-prompt runs over a search silently took the 20k best matches (code said UNCAPPED). Now cut {cap, matching} on start/done lines, queue entry, run panel before the run and result x12; explicit id lists never cut. Affected 0.2.0-0.6.0."

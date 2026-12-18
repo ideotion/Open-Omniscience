@@ -623,6 +623,10 @@ class LlmBulkQueue:
                     continue
                 ev = o.get("event")
                 with self._lock:
+                    if ev == "start" and o.get("cut") is not None:
+                        # Row 1140: the run took a search's best matches only; kept on the entry (a resumed run reads its frozen
+                        # id list, which says nothing of it, so a later start without one keeps this).
+                        entry["cut"] = o.get("cut")
                     if ev == "item":
                         entry["done"] = int(o.get("i") or entry["done"])
                         status = o.get("status")
