@@ -833,9 +833,9 @@ _HANDED_ON_RAISES = {
     "src/backup/folder_backup.py": 7,  # row 776: _TempCreateRefused(num) is handed the errno only; its sentence is fixed
     "src/backup/import_queue.py": 4,
     "src/backup/lane_merge.py": 1,
-    "src/backup/merge.py": 13,
+    "src/backup/merge.py": 14,  # rows 1046/1048: RestoreRefused(_ACTIVATION_UNRECORDED), a module constant
     "src/backup/newsletter_export.py": 2,
-    "src/backup/own_net.py": 1,
+    "src/backup/own_net.py": 2,  # row 1046: OSError(ELOOP, fixed words, the copy's own name), never a value
     "src/backup/runlog.py": 1,
     "src/backup/staged_key.py": 6,
     "src/backup/unbuffered_read.py": 1,  # row 1031: OSError(err, fixed words): the Windows error number, never a path or value
