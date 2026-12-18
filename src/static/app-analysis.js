@@ -2597,7 +2597,7 @@
       // Summarize all / Translate all actions are untouched in the export bar below.
       // Rows 1140/1141: the window's run panels say it before a run over this set.
       _anCut = (d.total_exact === false && typeof d.candidate_cap === "number")
-        ? { cap: d.candidate_cap, key: anParams().toString(), matching: null } : null;
+        ? { cap: d.candidate_cap, key: anParams().toString() } : null;
       arts.innerHTML = _anArtControls(d)
         + _crossLangNotice(d.cross_language, cross.narrowed, cross.capOff)
         + `<div id="an-art-facets"></div>`
@@ -3317,7 +3317,6 @@
       _countCtl = null;
       const tot = $("search-total"), state = $("search-count-state");
       if (d && d.total_exact === true && typeof d.total === "number") {
-        if (_searchCut) _searchCut.matching = d.total;   // rows 1140/1141: the run panels' note says the exact count
         // Exact now: the lower bound and its "the full count was not made" hover both go.
         if (tot) {
           tot.removeAttribute("title");
@@ -3383,8 +3382,9 @@
         // Row 557: a lower bound for two reasons, said apart. At the cap the hover names it and the exact count is asked for;
         // a corpus file that could not be read is said on the line itself, and no count over segment files can fix it.
         const _capped = _atLeast && typeof data.candidate_cap === "number";
-        // Rows 1140/1141: the run panels say it before a run, for this search only (its exact count fills in when made).
-        _searchCut = _capped ? { cap: data.candidate_cap, key: _cutKey, matching: null } : null;
+        // Rows 1140/1141: the run panels say it before a run, for this search only. No count is given there: this list's is the
+        // expanded search's, and a run reads the words as typed.
+        _searchCut = _capped ? { cap: data.candidate_cap, key: _cutKey } : null;
         const _unread = _segUnreadText(data, stf);
         // A kind of search that does not reach the segment files yet (a field-only browse) leaves their matches out too:
         // a lower bound with its own reason, said on the line, as the analysis list says it.
@@ -3768,7 +3768,7 @@
     // it paused until Resume. The queue renders in a persistent sibling (.bulk-queue) so it
     // survives the config panel being hidden or the custom-extractor panel reusing the mount.
     let _bulkQueue = [];        // the server's entries, as last read (see _bulkRefresh)
-    let _searchCut = null;      // rows 1140/1141: {cap, key, matching} when the shown search ranks only its best cap matches
+    let _searchCut = null;      // rows 1140/1141: {cap, key} when the shown search ranks only its best cap matches
     let _anCut = null;          // the same for the analysis window's set
     let _bulkPaused = false;    // a restart paused the queue: Resume carries it on
     let _bulkPoll = null;       // the read timer, set only while a run waits or runs
@@ -3918,20 +3918,19 @@
       if (!cut || typeof cut.cap !== "number") return "";
       const tf = _ooCutTf();
       const n = fmtNum(cut.cap, 0), taken = fmtNum(Number(cut.taken) || 0, 0);
-      return `<div class="note" style="flex-basis:100%">${esc(typeof cut.matching === "number"
-        ? tf("This run took {taken} of the {matching} articles this search matches: those among its {n} most relevant matches. A run covers every match only when they number {n} or fewer.", { n, taken, matching: fmtNum(cut.matching, 0) })
-        : tf("This run took {taken} articles: those among this search's {n} most relevant matches. The full count could not be made, so other matches may have been left out.", { n, taken }))}</div>`;
+      const text = typeof cut.matching !== "number"
+        ? tf("This run took {taken} articles: those among this search's {n} most relevant matches. The full count could not be made, so other matches may have been left out.", { n, taken })
+        : cut.listed === false
+          ? tf("This run took {taken} of the {matching} articles this search matches: those among its {n} most relevant matches. The others could not be listed for this run.", { n, taken, matching: fmtNum(cut.matching, 0) })
+          : tf("This run took {taken} of the {matching} articles this search matches: those among its {n} most relevant matches. A run covers every match only when they number {n} or fewer.", { n, taken, matching: fmtNum(cut.matching, 0) });
+      return `<div class="note" style="flex-basis:100%">${esc(text)}</div>`;
     }
     function _bulkCutHint(ctx) {
       const c = ctx === "an" ? _anCut : ctx === "search" ? _searchCut : null;
       if (!c || typeof c.cap !== "number") return "";
       const p = _bulkParams(ctx);
       if (p.get("article_ids") || p.toString() !== c.key) return "";   // a selection, or not the search the cut was read for
-      if (typeof c.matching === "number" && c.matching <= c.cap) return "";   // a run covers every match
-      const tf = _ooCutTf(), n = fmtNum(c.cap, 0);
-      return `<div class="note" style="margin-bottom:8px">${esc(typeof c.matching === "number"
-        ? tf("This search matches {matching} articles, more than {n}: a run over it takes only those among its {n} most relevant matches, and says so. Narrow the search to run over every match.", { n, matching: fmtNum(c.matching, 0) })
-        : tf("This search matches more than {n} articles before its filters. A run over it covers every match when they number {n} or fewer; otherwise it takes only those among the {n} most relevant, and says so.", { n }))}</div>`;
+      return `<div class="note" style="margin-bottom:8px">${esc(_ooCutTf()("This search matches more than {n} articles before its filters are applied. A run over it covers every match when, after its filters, they number {n} or fewer; otherwise it takes only those among the {n} most relevant, and says so.", { n: fmtNum(c.cap, 0) }))}</div>`;
     }
     function _bulkJobLine(job) {
       const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);

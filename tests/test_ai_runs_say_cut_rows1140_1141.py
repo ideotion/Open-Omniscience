@@ -174,7 +174,48 @@ def test_a_count_over_segment_files_gives_no_ids_and_keeps_the_ranked_list(db, m
 
     monkeypatch.setattr(main_mod, "_query_articles", no_ids)
     arts, _total, cut = selection_cut.resolve_search(db, cap=None, **_search("wharf", "Other"))
-    assert arts == [] and cut == {"cap": CAP, "matching": 2, "taken": 0}  # said, never run over a set it could not list
+    # Said apart (the matches fit the bound but could not be listed), never run over a set it could not list.
+    assert arts == [] and cut == {"cap": CAP, "matching": 2, "taken": 0, "listed": False}
+    assert selection_cut.refuses_as_cut(cut) and selection_cut.cut_empty_refusal(cut) == selection_cut.CUT_EMPTY
+
+
+def test_an_explicit_limit_past_the_text_search_cap_is_said_as_cut(db):
+    # A limit at or below the cap is the caller's bound; above it the text search's binds, and is said.
+    assert selection_cut.resolve_search(db, cap=CAP, **_search("quay"))[2] is None
+    _arts, _t, cut = selection_cut.resolve_search(db, cap=CAP + 100, **_search("quay"))
+    assert cut == {"cap": CAP, "matching": CAP + 4, "taken": CAP}
+
+
+def test_the_count_runs_under_the_search_counts_deadline(db, monkeypatch):
+    from src.database import maintenance
+
+    seen = []
+    real = maintenance.statement_deadline
+
+    def spy(session, *, seconds):
+        seen.append(seconds)
+        return real(session, seconds=seconds)
+
+    monkeypatch.setattr(maintenance, "statement_deadline", spy)
+    monkeypatch.setattr(main_mod, "_search_count_deadline_s", lambda: 7.0)
+    assert selection_cut.resolve_search(db, cap=None, **_search("quay"))[2]["matching"] == CAP + 4
+    assert seen == [7.0]
+
+    def too_slow(*a, **kw):
+        if kw.get("count_all"):
+            raise maintenance.StatementTimeout("over the deadline")
+        return real_q(*a, **kw)
+
+    real_q = main_mod._query_articles
+    monkeypatch.setattr(main_mod, "_query_articles", too_slow)
+    assert selection_cut.resolve_search(db, cap=None, **_search("quay"))[2] == {"cap": CAP, "matching": None, "taken": CAP}
+
+
+def test_articles_without_content_are_not_called_a_cut(db, monkeypatch):
+    # The cut took articles; only their text is missing: the ordinary "no matching articles with content", not the cut's words.
+    assert not selection_cut.refuses_as_cut({"cap": CAP, "matching": CAP + 4, "taken": 3})
+    assert selection_cut.refuses_as_cut({"cap": CAP, "matching": None, "taken": 0})
+    assert not selection_cut.refuses_as_cut(None)
 
 
 def test_the_ai_runs_resolve_the_same_cut(db):

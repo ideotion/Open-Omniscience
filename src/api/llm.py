@@ -3010,9 +3010,9 @@ def prepare_bulk_run(
         if a.content
     ]
     if not work:
-        if cut is not None and cut.get("matching") != 0:
-            from src.api.selection_cut import cut_empty_refusal
+        from src.api.selection_cut import cut_empty_refusal, refuses_as_cut
 
+        if refuses_as_cut(cut):
             raise HTTPException(status_code=422, detail=cut_empty_refusal(cut))  # row 1140
         raise HTTPException(status_code=404, detail="No matching articles with content.")
 
