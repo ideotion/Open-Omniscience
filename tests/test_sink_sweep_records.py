@@ -78,9 +78,11 @@ NOT_RECORDS: dict[str, dict[str, int]] = {
     "src/stats/climate.py": {"the caught exception 'exc' is used outside a scrubbing call": 5},
     "src/api/climate.py": {"the caught exception 'exc' is used outside a scrubbing call": 2},
     # row 1149 (R1087): the UCDP load hands its exception to ``failure_reason``, which reads the class (and, like climate's, our own
-    # kill-switch sentence at the START of the text, R298) and returns one token of ``FAILURE_REASONS``; that token is all the job
-    # status and the K13 record keep. ``ReleaseRefused``/``UcdpFormatError`` carry only the module's own fixed sentences (counts and
-    # the required column names, never a byte of the file), and the API serves that sentence and the fixed ``reason`` token.
+    # kill-switch sentence at the START of the text, R298) and returns one token of ``FAILURE_REASONS``; that token is all the
+    # last-outcome record (``_note``, served as ``last``) keeps. The re-raised exception reaches the job's error and log only through
+    # BackgroundJob's scrubbed ``record_text``, and ``FetchRefused``/``ReleaseRefused``/``UcdpFormatError`` carry only the modules'
+    # own fixed sentences (integers, limits, the required column names, the regex-checked release name; never a byte of the file or
+    # of the server's answer); the upload endpoint serves that sentence and the fixed ``reason`` token.
     "src/conflict/fetch.py": {"the caught exception 'exc' is used outside a scrubbing call": 4},
     "src/api/conflict.py": {"the caught exception 'exc' is used outside a scrubbing call": 4},
     # row 1149: ``zlib.error`` is the exception CLASS in the tuple of what reading a ZIP member can raise, never a log call
