@@ -65,6 +65,7 @@ CONVERGENCE-AMENDMENT (2026-07-18 field export, ``AUTONOMOUS_SESSION_BRIEF_
 
 from __future__ import annotations
 
+import heapq
 import logging
 from array import array
 from bisect import bisect_left, bisect_right
@@ -178,6 +179,22 @@ class ConvergenceCluster:
         }
 
 
+def _place_pages(place_q):
+    """Yield ``(article_id, name, country, kind, lat, lon)`` for every row of ``place_q`` (whose first column is the
+    row id) in id order, one bounded statement of ``_PLACE_BATCH`` rows at a time (row 1113)."""
+    last = None
+    while True:
+        q = place_q if last is None else place_q.filter(ArticleMentionedPlace.id > last)
+        page = q.order_by(ArticleMentionedPlace.id).limit(_PLACE_BATCH).all()
+        if not page:
+            return
+        last = page[-1][0]
+        for row in page:
+            yield row[1:]
+        if len(page) < _PLACE_BATCH:
+            return
+
+
 class _DatesByArticle:
     """Each article's non-rejected mentioned dates, held as two flat arrays sorted by article id (row 1113): the dict of
     lists this replaced held one Python list and one ``date`` object per tag, which on a 1.88 M-article store was a large
@@ -208,18 +225,20 @@ class _DatesByArticle:
 
 
 def _window_dates_for_articles(
-    session, article_ids: list[int], *, since: date | None = None
+    session, article_ids, *, since: date | None = None
 ) -> _DatesByArticle:
     """Map article_id -> its non-rejected mentioned event dates (deduced), for ``article_ids`` sorted ascending.
 
     ``since`` (row 1113) leaves out, in SQL, every date before it: the scan's lookback used to be applied only after every
     date of every article with a place had been loaded."""
     out = _DatesByArticle()
+    if any(article_ids[i] > article_ids[i + 1] for i in range(len(article_ids) - 1)):
+        article_ids = sorted(article_ids)  # ``get`` bisects: the arrays must come out sorted by article id
     for chunk in _chunks(article_ids):
         q = session.query(
             ArticleMentionedDate.article_id, ArticleMentionedDate.mentioned_on
         ).filter(
-            ArticleMentionedDate.article_id.in_(chunk),
+            ArticleMentionedDate.article_id.in_(list(chunk)),
             ArticleMentionedDate.mentioned_on.isnot(None),
             ArticleMentionedDate.status != "rejected",
         )
@@ -227,7 +246,7 @@ def _window_dates_for_articles(
             q = q.filter(ArticleMentionedDate.mentioned_on >= since)
         rows = sorted(
             ((int(aid), on) for aid, on in q.all() if on is not None), key=lambda r: r[0]
-        )  # stable: each article's dates keep the order the database gave them
+        )  # within one article the order does not matter: windows sort by date
         for aid, on in rows:
             out.add(aid, on)
     return out
@@ -335,11 +354,15 @@ def find_convergences(
     #    the codec for an aggregate). Row 1113: the rows are no longer all held at once (``.all()`` kept every place row
     #    of the corpus as a Python tuple, the top of the memory kills on a 1.88 M-article store); each is folded on
     #    arrival into its place's compact id array. The read is in row order, as the unordered read was (a table scan),
-    #    so the first row of a place still names it and the first row with coordinates still places it.
+    #    so the first row of a place still names it and the first row with coordinates still places it. Each page is its
+    #    own statement (``id > last ... LIMIT``), never one long cursor: the alert-strip refresh runs every statement
+    #    through the row 789 bounded-read hook, which fetches a statement's whole result before returning it, so a
+    #    single streamed statement would be held whole there; a page also never keeps a read open while Python folds it.
     place_articles: dict[str, array[int]] = {}
     place_meta: dict[str, dict] = {}
     identity: dict[tuple, tuple[str, str] | None] = {}  # (name, country, kind) -> (key, display); None = no identity
     place_q = session.query(
+        ArticleMentionedPlace.id,
         ArticleMentionedPlace.article_id,
         ArticleMentionedPlace.name,
         ArticleMentionedPlace.country,
@@ -351,8 +374,8 @@ def find_convergences(
         # independent outlet, so it never reaches the independence gate (it would have passed one real source plus a stand-in).
         not_a_stand_in_article_id(ArticleMentionedPlace.article_id),
         not_counted(ArticleMentionedPlace.article_id),  # R831
-    ).order_by(ArticleMentionedPlace.id)
-    for aid, name, country, kind, lat, lon in place_q.yield_per(_PLACE_BATCH):
+    )
+    for aid, name, country, kind, lat, lon in _place_pages(place_q):
         # Place identity (C2): country-level mentions key on the resolved country CODE (never the free-text name); a
         # city keeps its own identity under its country.
         ident = (name, country, kind)
@@ -391,7 +414,12 @@ def find_convergences(
     cutoff = today - timedelta(days=lookback_days) if lookback_days else None
 
     # 2) Event dates for the candidate articles (deduced; rejected excluded; before the lookback left out in SQL).
-    all_article_ids = sorted({a for held in place_articles.values() for a in held})
+    # The per-place arrays are already sorted and distinct, so one merge gives every article once, in order, in a flat
+    # array (no set of every placed article beside a sorted copy of it).
+    all_article_ids = array("q")
+    for a in heapq.merge(*place_articles.values()):
+        if not all_article_ids or all_article_ids[-1] != a:
+            all_article_ids.append(a)
     dates_by_article = _window_dates_for_articles(session, all_article_ids, since=cutoff)
     del all_article_ids
     if not dates_by_article:

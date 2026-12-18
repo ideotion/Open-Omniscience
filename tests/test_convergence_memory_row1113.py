@@ -22,7 +22,6 @@ from collections import defaultdict
 from datetime import UTC, date, datetime, timedelta
 
 import pytest
-from sqlalchemy import event
 from sqlalchemy.orm import sessionmaker
 
 from src.analytics import convergence
@@ -47,7 +46,7 @@ from src.database.models import (
     Base,
     Source,
 )
-from src.database.stand_in import not_a_stand_in_article_id
+from src.database.stand_in import ARTICLE_HASH_PREFIX, not_a_stand_in_article_id
 from tests._app_engine import app_sqlite_engine
 
 TODAY = date(2026, 12, 1)
@@ -335,7 +334,11 @@ def session():
     ],
     ids=["briefing-default", "alert-strip", "short", "loose", "wide"],
 )
-def test_the_scan_answers_exactly_what_it_answered_before(session, seed, kw):
+@pytest.mark.parametrize("page", [5000, 7, 1], ids=["one-page", "many-pages", "row-per-page"])
+def test_the_scan_answers_exactly_what_it_answered_before(session, monkeypatch, seed, kw, page):
+    """``page`` is the size of one place-row statement: the seeded corpus fits one page at the shipped size, so small
+    pages make the keyset paging itself (every boundary, the last short page) answer the same."""
+    monkeypatch.setattr(convergence, "_PLACE_BATCH", page)
     _seed(session, seed)
     before = _reference_find_convergences(session, today=TODAY, **kw)
     after = find_convergences(session, today=TODAY, **kw)
@@ -344,13 +347,37 @@ def test_the_scan_answers_exactly_what_it_answered_before(session, seed, kw):
 
 
 def test_a_stand_in_and_a_quarantined_article_stay_out(session):
+    """Two twins of a member article, with its source, places and dates: an ordinary one, which joins the member's
+    spans, and a stand-in (the salvage hash, NOT quarantined, so only the stand-in filter can leave it out)."""
     _seed(session, 4)
-    out = find_convergences(session, today=TODAY, min_articles=1, min_sources=1, limit=10_000)
+    gates = dict(today=TODAY, min_articles=1, min_sources=1, limit=10_000)
+    out = find_convergences(session, **gates)
     members = {a for c in out["clusters"] for a in c["article_ids"]}
-    assert not {a for a in members if a % 97 == 0}, "a quarantined article is never a member"
+    assert members and not {a for a in members if a % 97 == 0}, "a quarantined article is never a member"
+    model = min(members)
+    src = session.get(Article, model).source_id
+    places = session.query(ArticleMentionedPlace).filter_by(article_id=model).all()
+    dates = session.query(ArticleMentionedDate).filter_by(article_id=model).all()
+    for twin, hash_ in ((9001, "h-twin"), (9002, ARTICLE_HASH_PREFIX + "1)")):
+        session.add(Article(id=twin, url=f"https://x.test/{twin}", canonical_url=f"https://x.test/{twin}", source_id=src,
+                            title="T", content="body", hash=hash_, language="en",
+                            published_at=datetime(2026, 1, 1, tzinfo=UTC), created_at=datetime(2026, 1, 1, tzinfo=UTC)))
+        session.flush()
+        for p in places:
+            session.add(ArticleMentionedPlace(article_id=twin, name=p.name, country=p.country, kind=p.kind, mentions=1,
+                                              lat=p.lat, lon=p.lon, extractor="lexical-v1"))
+        for d in dates:
+            session.add(ArticleMentionedDate(article_id=twin, mentioned_on=d.mentioned_on, precision=d.precision,
+                                             extractor="dateextract", status=d.status))
+    session.commit()
+    out = find_convergences(session, **gates)
+    members = {a for c in out["clusters"] for a in c["article_ids"]}
+    assert 9001 in members, "the ordinary twin joins the member's spans"
+    assert 9002 not in members, "a stand-in is never a member"
+    assert out == _reference_find_convergences(session, **gates)
 
 
-def test_the_date_read_leaves_out_what_the_lookback_cannot_use(session):
+def test_the_date_read_leaves_out_what_the_lookback_cannot_use(session, monkeypatch):
     """The lookback is applied in SQL: no date before it reaches Python."""
     _seed(session, 5)
     seen: list = []
@@ -361,14 +388,8 @@ def test_the_date_read_leaves_out_what_the_lookback_cannot_use(session):
         seen.append((kw.get("since"), [d for a in ids for d in got.get(a, ())]))
         return got
 
-    import pytest as _pt
-
-    mp = _pt.MonkeyPatch()
-    mp.setattr(convergence, "_window_dates_for_articles", spy)
-    try:
-        find_convergences(session, today=TODAY, lookback_days=45)
-    finally:
-        mp.undo()
+    monkeypatch.setattr(convergence, "_window_dates_for_articles", spy)
+    find_convergences(session, today=TODAY, lookback_days=45)
     (since, dates), = seen
     assert since == TODAY - timedelta(days=45)
     assert dates and min(dates) >= since
@@ -405,7 +426,7 @@ def test_the_scan_holds_far_less_memory_than_before(session):
 
     _seed_many(session, 20_000)
 
-    def peak(fn) -> int:
+    def peak(fn) -> tuple[int, dict]:
         gc.collect()
         tracemalloc.start()
         try:
@@ -418,3 +439,32 @@ def test_the_scan_holds_far_less_memory_than_before(session):
     after, new = peak(find_convergences)
     assert new == old
     assert after < before / 2, (before, after)
+
+
+def test_under_the_alert_refresh_read_hook_each_page_is_its_own_statement(session, monkeypatch):
+    """The alert strip's refresh runs every statement through the row 789 hook, which fetches a statement's whole result
+    before handing it on: the place rows must arrive as several bounded statements there, not as one streamed cursor,
+    and the answer must be the one the plain scan gives."""
+    from src.analytics.poll_cache import _one_bounded_read_at_a_time
+
+    monkeypatch.setattr(convergence, "_PLACE_BATCH", 50)
+    _seed(session, 6)
+    plain = find_convergences(session, today=TODAY, lookback_days=45)
+    place_reads: list[str] = []
+
+    def count(state):  # type: ignore[no-untyped-def]
+        sql = str(state.statement)
+        if "article_mentioned_places" in sql and "LIMIT" in sql:
+            place_reads.append(sql)
+
+    from sqlalchemy import event
+
+    event.listen(session, "do_orm_execute", count)
+    try:
+        with _one_bounded_read_at_a_time(session):
+            hooked = find_convergences(session, today=TODAY, lookback_days=45)
+    finally:
+        event.remove(session, "do_orm_execute", count)
+    assert hooked == plain
+    n_rows = session.query(ArticleMentionedPlace).count()
+    assert len(place_reads) >= n_rows // 50 > 1, (len(place_reads), n_rows)
