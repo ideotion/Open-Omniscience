@@ -1002,6 +1002,9 @@ def rebuild_index(con) -> int:
     register(_dbapi(con))
     caps = _store_caps(con)
     _run(con, REBUILD_MARK)
+    from src.database.fts_top import forget_all
+
+    forget_all(con)  # row 1093: the per-word top lists describe the index being replaced
     if caps:
         _run(con, "DELETE FROM main.article_fts_norm")
     # The first page has no lower bound: a rowid may be 0 or negative, and a keyset that

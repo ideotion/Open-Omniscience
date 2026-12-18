@@ -2716,6 +2716,24 @@ def _query_articles(
                     near_default=adv.near, exact=adv.exact, ranked=False,
                 )
             else:
+                # Row 1093 (R1057): the page from the per-word top lists when it can be proved to be the full ranking's page,
+                # for a capped relevance list with nothing else to filter; None ranks every match below, as before.
+                if (sort_by in (None, "relevance") and not filters and not _dgate and not adv.include_quarantined
+                        and limit is not None and offset is not None and keyword_id is None):
+                    from src.database import fts_top as _fts_top
+
+                    _top = _fts_top.top_page(session, query, int(offset) + int(limit), cap=_MAX_FTS_CANDIDATES,
+                                             expand=expand, near_default=adv.near, exact=adv.exact)
+                    if _top is not None:
+                        if capped is not None:
+                            capped["cap"] = _MAX_FTS_CANDIDATES
+                        page_ids = _top[int(offset) : int(offset) + int(limit)]
+                        result = (list(page_ids) if ids_only else _load_articles_in_order(session, page_ids)), _MAX_FTS_CANDIDATES
+                        if _timer is not None:
+                            _timer.phase("fts")
+                            _timer.phase("load")
+                        _record_search_timing(_timer)
+                        return result
                 # One past the cap (R864): whether more articles match than are ranked is then known, at no
                 # extra query. The extra id is dropped, so the list and its order are the cap's as before.
                 # R875, row 541: the cap counts the articles this list can show. A quarantined match the reader has

@@ -1,0 +1,639 @@
+"""Per-word top lists: the first page of a search for very common words without ranking every match (row 1093, R1049, R1057).
+
+Open Omniscience - Global Intelligence Platform for Investigative Journalism
+Copyright (C) 2026 Ideotion. GPL-3.0-or-later.
+
+WHY THIS EXISTS. FTS5 finds the best rows of a ranked search by scoring EVERY row that matches (``ORDER BY bm25() LIMIT``).
+Measured at 1M articles (row 1093 design note), that costs about 0.7 us per matching row: a word held by 70% of the library
+takes half a second on every search, warm, and the count of the same rows takes 20 ms. Only the order is slow.
+
+WHAT IS KEPT. For a word a search found in many articles, ``article_fts_top`` keeps the ``DEPTH`` articles where that word
+alone scores best, with the word's instance count per column and the row's length, and ``article_fts_top_words`` keeps
+the statistics the list was built under and its BOUND: the word's own score in the first row left out of the list. Article
+numbers and counts only, inside the library file (encrypted with it); no text. It is derived: nothing needs it, a missing,
+partial or stale list leaves the search on the full ranking (R1057), and :func:`forget_all` empties it whenever the index is
+rebuilt.
+
+EXACT BY CONSTRUCTION, NOT BY SAMPLE. A page is answered from the lists only when it can be PROVED to be the page the full
+ranking gives; otherwise :func:`page` returns None and the caller ranks every match as before.
+
+- A row's score is FTS5's own sum over the query's words of ``idf * f(count, length)`` (``global_rank.score_rows``, the
+  formula row 1089 reproduces bit for bit). Each word's term only grows with that word's count, and every term is >= 0.
+- An article at or below the list's WATERMARK (the highest article number when it was built) that is in no list of the query
+  and was not rewritten since scores at most the sum of the words' bounds, each scaled to the statistics now: times the IDF
+  ratio (the term is linear in it) and by ``max(1, avgdl now / avgdl then)`` (``f`` grows by at most that when the average
+  length does, the argument ``global_rank.bound_factor`` makes across files). Its count and length are those the list was
+  built from, since the article was not rewritten.
+- Rewritten articles are known: triggers on ``articles`` write the number of every article whose text changed, or that was
+  inserted at or below the watermark, into ``article_fts_top_changes``; the only other writer of the index text
+  (``fts_reindex``) writes there too, and a full rebuild empties the lists. A listed article's length is also read again and
+  must equal the one listed. Rewritten articles are scored from their current text (the in-memory index of row 1092).
+- Articles above the watermark (added since) are ranked by FTS5 itself, among themselves only (``rowid > watermark``).
+- The candidates (every listed article, rewritten ones, the new ones' best) are scored exactly; a candidate missing a word's
+  count is read exactly before it can reach the page. The page is returned only when its last score beats the bound by more
+  than the rounding margin; the order is FTS5's (score, then article number).
+
+So a stale list costs only speed, and the page is the full ranking's page in every case (R1057). A fuzz test against the full
+ranking fails when the bound check is switched off (tests/test_fts_top_row1093.py).
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+import threading
+import time
+from collections import OrderedDict
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+from typing import Any
+
+from sqlalchemy import text
+
+_LOG = logging.getLogger(__name__)
+
+WORDS = "article_fts_top_words"
+TOP = "article_fts_top"
+CHANGES = "article_fts_top_changes"
+STATE = "article_fts_top_state"
+TABLES = (WORDS, TOP, CHANGES, STATE)
+TRIGGERS = ("article_fts_top_au", "article_fts_top_ai")
+
+#: Articles kept per word (tuning, row 1093: measured in the PR).
+DEPTH = 2000
+
+#: Rewritten articles above which a list is not used until it is built again (each is read from its text).
+MAX_CHANGED = 200
+
+#: Candidates read from their text (missing counts) before the page gives up and the full ranking runs.
+MAX_READS = int(os.getenv("OO_TOP_READS", "400"))
+
+#: How much the statistics may have moved since a build before the list is built again (the bound loosens with them).
+MAX_DRIFT = 1.10
+
+#: New articles above the watermark beyond which the list is built again (they are ranked by FTS5 at each search).
+MAX_TAIL_FRACTION = 0.05
+
+#: The bound must be beaten by this relative margin: rounding (fused multiply-add, R1047's TIE) can never decide a page.
+MARGIN = 1e-9
+
+
+def min_articles() -> int:
+    """A word gets a list once a search finds it in at least this many articles (OO_SEARCH_TOP_MIN, default 100,000)."""
+    try:
+        return max(1, int(os.getenv("OO_SEARCH_TOP_MIN", "100000")))
+    except (TypeError, ValueError):
+        return 100_000
+
+
+def enabled() -> bool:
+    """OO_SEARCH_TOP=0 turns the lists off (every search ranks every match, as before row 1093)."""
+    return os.getenv("OO_SEARCH_TOP", "1") != "0"
+
+
+_DDL = (
+    f"CREATE TABLE IF NOT EXISTS {WORDS} (term TEXT PRIMARY KEY, wt REAL NOT NULL, wb REAL NOT NULL, rows INTEGER NOT NULL,"
+    " tokens INTEGER NOT NULL, hits INTEGER NOT NULL, watermark INTEGER NOT NULL, change_seq INTEGER NOT NULL,"
+    " bound REAL NOT NULL, depth INTEGER NOT NULL)",
+    f"CREATE TABLE IF NOT EXISTS {TOP} (term TEXT NOT NULL, article_id INTEGER NOT NULL, title_n INTEGER NOT NULL,"
+    " body_n INTEGER NOT NULL, len INTEGER NOT NULL, PRIMARY KEY (term, article_id)) WITHOUT ROWID",
+    f"CREATE TABLE IF NOT EXISTS {CHANGES} (seq INTEGER PRIMARY KEY, article_id INTEGER NOT NULL)",
+    f"CREATE TABLE IF NOT EXISTS {STATE} (k INTEGER PRIMARY KEY CHECK (k = 1), watermark INTEGER NOT NULL)",
+    # Every rewrite of an article's indexed text, and an insert that reuses a number at or below the watermark (SQLite reuses
+    # the highest free rowid after the last rows were deleted), is written down: those rows are scored from their text.
+    f"CREATE TRIGGER IF NOT EXISTS article_fts_top_au AFTER UPDATE OF id, title, content ON articles BEGIN"
+    f" INSERT INTO {CHANGES}(article_id) VALUES (old.id); INSERT INTO {CHANGES}(article_id) VALUES (new.id); END",
+    f"CREATE TRIGGER IF NOT EXISTS article_fts_top_ai AFTER INSERT ON articles"
+    f" WHEN new.id <= (SELECT watermark FROM {STATE} WHERE k = 1) BEGIN"
+    f" INSERT INTO {CHANGES}(article_id) VALUES (new.id); END",
+)
+
+
+def _has_tables(session: Any) -> bool:
+    row = session.execute(text(f"SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name IN ('{WORDS}', '{TOP}', '{CHANGES}', '{STATE}')")).scalar()  # noqa: S608  # nosec B608 # module constants
+    return int(row or 0) == 4
+
+
+def ensure(session: Any) -> None:
+    """Create the tables and triggers where missing (only when a list is first built; the caller holds the writer gate)."""
+    for ddl in _DDL:
+        session.execute(text(ddl))
+
+
+def forget_all(con: Any) -> None:
+    """Empty every list (a full rebuild of the index): ``con`` is a DB-API or SQLAlchemy connection in the caller's transaction."""
+    from src.database.fts import _run
+
+    have = {str(r[0]) for r in _run(con, "SELECT name FROM sqlite_master WHERE type = 'table'").fetchall()}
+    for t in (TOP, WORDS, CHANGES):
+        if t in have:
+            _run(con, f"DELETE FROM {t}")  # nosec B608 # module constants
+    if STATE in have:
+        _run(con, f"DELETE FROM {STATE}")  # nosec B608 # a module constant
+
+
+def note_rewritten(con: Any, ids: Sequence[int]) -> None:
+    """The index text of ``ids`` was written outside the ``articles`` triggers (``fts_reindex``): their lists' rows are stale."""
+    from src.database.fts import _run
+
+    if not ids:
+        return
+    have = _run(con, f"SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = '{CHANGES}'").fetchone()  # nosec B608 # a module constant
+    if have:
+        _run(con, f"INSERT INTO {CHANGES}(article_id) VALUES (?)", [(int(i),) for i in ids])  # nosec B608 # a module constant
+
+
+# --------------------------------------------------------------------------- #
+# Which queries the lists can answer
+# --------------------------------------------------------------------------- #
+
+_TERMS: OrderedDict[tuple[str, str], str | None] = OrderedDict()
+_TERMS_LOCK = threading.Lock()
+
+
+def _term_of(session: Any, phrase_match: str) -> str | None:
+    """The one index term a phrase's MATCH is, or None (a column filter, ``^``, a prefix, several words)."""
+    from src.database import global_rank as gr
+
+    col, first, body, prefix = gr._phrase_parts(phrase_match)
+    if col is not None or first or prefix or not body or any(ch.isspace() for ch in body):
+        return None
+    tok = gr._tokenizer_of(gr._SessionReads(session))
+    key = (tok, body)
+    with _TERMS_LOCK:
+        if key in _TERMS:
+            return _TERMS[key]
+    sc = gr._Scratch(tok)
+    try:
+        toks = sc.tokens(body)
+    finally:
+        sc.close()
+    out = toks[0] if len(toks) == 1 else None
+    with _TERMS_LOCK:
+        _TERMS[key] = out
+        while len(_TERMS) > 4096:
+            _TERMS.popitem(last=False)
+    return out
+
+
+def _plain(tree: Any) -> bool:
+    """Words joined by AND and OR only (a NOT, NEAR or anything else keeps today's path, Plan's ruling (4))."""
+    if tree.kind == "phrase":
+        return True
+    if tree.kind in ("and", "or"):
+        return all(_plain(c) for c in tree.children)
+    return False
+
+
+@dataclass
+class Plan:
+    """A query the lists may answer: its tree, phrases and each phrase's index term."""
+
+    match: str
+    tree: Any
+    phrases: list
+    terms: dict[int, str]
+
+
+def plan_of(session: Any, match: str) -> Plan | None:
+    from src.database import global_rank as gr
+
+    try:
+        tree, phrases = gr.phrases_of(match)
+    except (gr.NotCovered, ValueError):
+        return None
+    if not phrases or not _plain(tree):
+        return None
+    terms: dict[int, str] = {}
+    for p in phrases:
+        t = _term_of(session, p.match)
+        if t is None:
+            return None
+        terms[p.index] = t
+    return Plan(match, tree, list(phrases), terms)
+
+
+# --------------------------------------------------------------------------- #
+# Building one word's list
+# --------------------------------------------------------------------------- #
+
+
+def build_term(session: Any, term: str, *, depth: int | None = None, weights: tuple[float, float] | None = None) -> bool:
+    """Build (or build again) ``term``'s list from one ranked read of the word alone; True when written.
+
+    The reads run in one read transaction, so the counts, lengths, totals, watermark and change mark describe one state of the
+    index; the write follows under the writer gate. A row whose counts do not give back FTS5's own score is never listed (the
+    list is not written at all)."""
+    from src.database import fts
+    from src.database import global_rank as gr
+    from src.database.writer import connection_first, write_lock
+
+    depth = DEPTH if depth is None else int(depth)
+    wt, wb = weights if weights is not None else fts._bm25_weights()
+    reads = gr._SessionReads(session)
+    q = '"' + term.replace('"', '""') + '"'
+    session.rollback()
+    try:
+        totals = gr.file_totals(reads)
+        if totals is None:
+            return False
+        have = _has_tables(session)
+        change_seq = int(session.execute(text(f"SELECT coalesce(max(seq), 0) FROM {CHANGES}")).scalar() or 0) if have else 0  # noqa: S608  # nosec B608 # a module constant
+        watermark = int(session.execute(text("SELECT coalesce(max(id), 0) FROM article_fts_docsize")).scalar() or 0)
+        hits = int(session.execute(text("SELECT count(*) FROM (SELECT rowid FROM article_fts WHERE article_fts MATCH :q)"), {"q": q}).scalar() or 0)
+        rows = session.execute(
+            text("SELECT rowid, bm25(article_fts, :wt, :wb), bm25(article_fts, 1.0, 0.0), bm25(article_fts, 0.0, 1.0)"
+                 " FROM article_fts WHERE article_fts MATCH :q ORDER BY bm25(article_fts, :wt, :wb), rowid LIMIT :n"),
+            {"q": q, "wt": wt, "wb": wb, "n": depth + 1},
+        ).fetchall()
+        ids = [int(r[0]) for r in rows]
+        lengths: dict[int, int] = {}
+        for at in range(0, len(ids), gr._CHUNK):
+            for rid, sz in session.execute(
+                text("SELECT id, sz FROM article_fts_docsize WHERE id IN (SELECT value FROM json_each(:ids))"),
+                {"ids": gr._ids_json(ids[at : at + gr._CHUNK])},
+            ):
+                lengths[int(rid)] = sum(gr._varints(bytes(sz or b"")))
+        after = gr.file_totals(reads)
+    finally:
+        session.rollback()
+    if after is None or after.key != totals.key or not rows:
+        return False
+    avgdl = totals.tokens / totals.rows
+    local_idf = gr.idf(totals.rows, hits)
+    entries: list[tuple[int, int, int, int]] = []
+    for rid, s, s_title, s_body in rows[:depth]:
+        d = lengths.get(int(rid))
+        if d is None:
+            return False
+        try:
+            t_n = gr._count_from(float(s_title), local_idf, float(d), avgdl)
+            b_n = gr._count_from(float(s_body), local_idf, float(d), avgdl)
+        except ArithmeticError:
+            return False
+        a = gr._freq(t_n, b_n, (wt, wb))
+        mine = -1.0 * (local_idf * ((a * (gr.K1 + 1.0)) / (a + gr.K1 * (1 - gr.B + gr.B * d / avgdl))))
+        if abs(mine - float(s)) > 1e-9 * max(1e-12, abs(float(s))):
+            return False  # the counts do not give back FTS5's score: never listed
+        entries.append((int(rid), t_n, b_n, d))
+    bound = -float(rows[depth][1]) if len(rows) > depth else 0.0
+    connection_first(session)
+    with write_lock():
+        ensure(session)
+        session.execute(text(f"DELETE FROM {TOP} WHERE term = :t"), {"t": term})  # noqa: S608  # nosec B608 # a module constant
+        session.execute(
+            text(f"INSERT INTO {TOP}(term, article_id, title_n, body_n, len) VALUES (:t, :i, :tn, :bn, :d)"),  # noqa: S608  # nosec B608 # a module constant
+            [{"t": term, "i": i, "tn": tn, "bn": bn, "d": d} for i, tn, bn, d in entries],
+        )
+        session.execute(
+            text(f"INSERT OR REPLACE INTO {WORDS}(term, wt, wb, rows, tokens, hits, watermark, change_seq, bound, depth)"  # noqa: S608  # nosec B608 # a module constant
+                 " VALUES (:t, :wt, :wb, :r, :tok, :h, :w, :c, :b, :dep)"),
+            {"t": term, "wt": wt, "wb": wb, "r": totals.rows, "tok": totals.tokens, "h": hits, "w": watermark,
+             "c": change_seq, "b": bound, "dep": depth},
+        )
+        session.execute(
+            text(f"INSERT INTO {STATE}(k, watermark) VALUES (1, :w) ON CONFLICT(k) DO UPDATE SET watermark = max(watermark, :w)"),  # noqa: S608  # nosec B608 # a module constant
+            {"w": watermark},
+        )
+        # Changes older than every list's build are read by no list any more.
+        session.execute(text(f"DELETE FROM {CHANGES} WHERE seq <= (SELECT coalesce(min(change_seq), 0) FROM {WORDS})"))  # noqa: S608  # nosec B608 # module constants
+        session.commit()
+    return True
+
+
+# --------------------------------------------------------------------------- #
+# Answering a page
+# --------------------------------------------------------------------------- #
+
+
+@dataclass
+class Outcome:
+    """Why a search took the lists or not (counted for the PR's hit rate; no query text is kept)."""
+
+    used: bool
+    reason: str
+    stale_terms: tuple[str, ...] = ()
+
+
+_STATS_LOCK = threading.Lock()
+STATS: dict[str, int] = {}
+
+
+def _count(reason: str) -> None:
+    with _STATS_LOCK:
+        STATS[reason] = STATS.get(reason, 0) + 1
+
+
+def page(session: Any, plan: Plan, k: int, *, gate: str, weights: tuple[float, float] | None = None,
+         check_bound: bool = True, outcome: list | None = None) -> list[int] | None:
+    """The first ``k`` ids of the full ranking of ``plan.match`` (FTS5's order: score, then article number) among the
+    articles ``gate`` keeps, or None when that cannot be proved from the lists (the caller ranks every match).
+
+    ``gate`` is the ranked query's own gate fragment (``fts._user_gate()``), written for ``article_fts.rowid``."""
+    from src.database import fts
+    from src.database import global_rank as gr
+
+    def no(reason: str, stale: Sequence[str] = ()) -> list[int] | None:
+        _count(reason)
+        if outcome is not None:
+            outcome.append(Outcome(False, reason, tuple(stale)))
+        return None
+
+    if k <= 0:
+        return no("empty")
+    if not _has_tables(session):
+        return no("no_lists", tuple(sorted(set(plan.terms.values()))))
+    wt, wb = weights if weights is not None else fts._bm25_weights()
+    reads = gr._SessionReads(session)
+    totals = gr.file_totals(reads)
+    if totals is None:
+        return no("empty_index")
+    terms = sorted(set(plan.terms.values()))
+    meta = {
+        str(r[0]): r for r in session.execute(
+            text(f"SELECT term, wt, wb, rows, tokens, hits, watermark, change_seq, bound, depth FROM {WORDS}"  # noqa: S608  # nosec B608 # a module constant
+                 " WHERE term IN (SELECT value FROM json_each(:t))"),
+            {"t": _json(terms)},
+        )
+    }
+    missing = [t for t in terms if t not in meta]
+    if missing:
+        return no("no_list", missing)
+    if any(float(meta[t][1]) != wt or float(meta[t][2]) != wb for t in terms):
+        return no("weights", terms)
+    if any(int(meta[t][9]) < k for t in terms):
+        return no("deeper_than_list")
+    avgdl = totals.tokens / totals.rows
+    hits = {p.index: gr._phrase_docs(reads, ("fts_top", 0), totals, p) for p in plan.phrases}
+    idf_now = {p.index: gr.idf(totals.rows, hits[p.index]) for p in plan.phrases}
+    stale = []
+    bound_of: dict[int, float] = {}
+    for p in plan.phrases:
+        m = meta[plan.terms[p.index]]
+        then_avgdl = float(m[4]) / float(m[3])
+        idf_then = gr.idf(int(m[3]), int(m[5]))
+        grow = max(1.0, avgdl / then_avgdl)
+        ratio = idf_now[p.index] / idf_then
+        if grow > MAX_DRIFT or ratio > MAX_DRIFT:
+            stale.append(plan.terms[p.index])
+        bound_of[p.index] = float(m[8]) * grow * ratio
+    watermark = min(int(meta[t][6]) for t in terms)
+    if totals.rows and (int(session.execute(text("SELECT count(*) FROM article_fts_docsize WHERE id > :w"), {"w": watermark}).scalar() or 0)
+                        > MAX_TAIL_FRACTION * totals.rows):
+        stale.extend(terms)
+    since = min(int(meta[t][7]) for t in terms)
+    changed = {int(r[0]) for r in session.execute(
+        text(f"SELECT DISTINCT article_id FROM {CHANGES} WHERE seq > :s LIMIT :n"), {"s": since, "n": MAX_CHANGED + 1}  # noqa: S608  # nosec B608 # a module constant
+    )}
+    if len(changed) > MAX_CHANGED:
+        stale.extend(terms)
+    if stale:
+        return no("stale", sorted(set(stale)))
+    # Listed counts per phrase; a listed row rewritten since is read again from its text below.
+    counts: dict[int, dict[int, tuple[int, int]]] = {p.index: {} for p in plan.phrases}
+    listed_len: dict[int, int] = {}
+    by_term = {t: [p.index for p in plan.phrases if plan.terms[p.index] == t] for t in terms}
+    for term, aid, tn, bn, d in session.execute(
+        text(f"SELECT term, article_id, title_n, body_n, len FROM {TOP} WHERE term IN (SELECT value FROM json_each(:t))"),  # noqa: S608  # nosec B608 # a module constant
+        {"t": _json(terms)},
+    ):
+        aid = int(aid)
+        if aid in changed or aid > watermark:
+            continue
+        for pi in by_term[str(term)]:
+            counts[pi][aid] = (int(tn), int(bn))
+        listed_len[aid] = int(d)
+    cands = sorted(set(listed_len) | {i for i in changed if i <= watermark})
+    keep = _gated(session, cands, gate)
+    lengths: dict[int, int] = {}
+    for at in range(0, len(keep), gr._CHUNK):
+        for rid, sz in session.execute(
+            text("SELECT id, sz FROM article_fts_docsize WHERE id IN (SELECT value FROM json_each(:ids))"),
+            {"ids": gr._ids_json(keep[at : at + gr._CHUNK])},
+        ):
+            lengths[int(rid)] = sum(gr._varints(bytes(sz or b"")))
+    for aid in keep:
+        if aid in listed_len and aid not in changed and lengths.get(aid) != listed_len[aid]:
+            return no("length_moved", terms)  # a rewrite no trigger saw: never trusted
+    keep = [i for i in keep if i in lengths]  # an article gone from the index
+    known: dict[int, set[int]] = {i: {pi for pi in counts if i in counts[pi]} for i in keep}
+    rewritten = {i for i in keep if i in changed}  # its listed counts are gone; nothing bounds it: read before it can be ranked
+    for i in rewritten:
+        known[i] = set()
+    positive = [p.index for p in plan.phrases]
+    unseen = sum(bound_of[pi] for pi in positive)
+    shared = gr.Shared(rows=totals.rows, avgdl=avgdl, idf=idf_now)
+    fc = gr.FileCounts(totals, hits, lengths, counts)
+
+    def exact(ids: list[int]) -> dict[int, float]:
+        return gr.score_rows(plan.tree, plan.phrases, fc, shared, (wt, wb), ids)
+
+    def term_score(pi: int, i: int) -> float:
+        t_n, b_n = counts[pi][i]
+        a = gr._freq(t_n, b_n, (wt, wb))
+        return idf_now[pi] * ((a * (gr.K1 + 1.0)) / (a + gr.K1 * (1 - gr.B + gr.B * lengths[i] / avgdl)))
+
+    scores: dict[int, float] = {}  # bm25 (negative) of every candidate whose counts are all known
+    upper: dict[int, float] = {}
+    for i in keep:
+        if len(known[i]) == len(positive) and i not in rewritten:
+            s = exact([i])[i]
+            if s < 0.0:
+                scores[i] = s
+        elif i in rewritten:
+            upper[i] = float("inf")
+        else:
+            upper[i] = sum(term_score(pi, i) for pi in known[i]) + sum(bound_of[pi] for pi in positive if pi not in known[i])
+    # The new articles, ranked by FTS5 among themselves (they hold their own exact scores).
+    sql, bound = fts._ranked_sql(plan.match, "article_fts.rowid > :oo_top_w", {"oo_top_w": watermark}, weights=(wt, wb),
+                                 exclude_quarantined=True, limit=k, with_score=True)
+    tail = {int(r[0]): float(r[1]) for r in session.execute(text(sql), bound).fetchall()}
+    reads_done = 0
+    while True:
+        merged = sorted([*scores.items(), *tail.items()], key=lambda x: (x[1], x[0]))
+        kth = -merged[k - 1][1] if len(merged) >= k else None
+        pending = sorted(upper.items(), key=lambda x: -x[1])
+        best_pending = pending[0][1] if pending else 0.0
+        if kth is not None and (not pending or kth > best_pending * (1 + MARGIN) + 1e-300):
+            break
+        if not pending:
+            break
+        batch = [i for i, _ in pending[:64]]
+        reads_done += len(batch)
+        if reads_done > MAX_READS:
+            return no("too_many_reads")
+        fresh = gr._read_candidates(reads, plan.phrases, batch, totals, {p.match: hits[p.index] for p in plan.phrases})
+        for p in plan.phrases:
+            got = fresh[1].get(p.match, {})
+            for i in batch:
+                if i in got:
+                    counts[p.index][i] = got[i]
+                else:
+                    counts[p.index].pop(i, None)
+        for i in batch:
+            lengths[i] = fresh[0].get(i, lengths.get(i, 0))
+            del upper[i]
+            present = {pi for pi in counts if i in counts[pi]}
+            if present:
+                s = exact([i])[i]
+                if s < 0.0:
+                    scores[i] = s
+    merged = sorted([*scores.items(), *tail.items()], key=lambda x: (x[1], x[0]))
+    if len(merged) < k:
+        return no("short")
+    kth = -merged[k - 1][1]
+    if check_bound and not kth > unseen * (1 + MARGIN):
+        return no("bound")
+    after = gr.file_totals(reads)
+    if after is None or after.key != totals.key:
+        return no("moved")
+    _count("used")
+    if outcome is not None:
+        outcome.append(Outcome(True, "used"))
+    return [i for i, _ in merged[:k]]
+
+
+def _json(items: Sequence[Any]) -> str:
+    import json
+
+    return json.dumps(list(items))
+
+
+def _gated(session: Any, ids: list[int], gate: str) -> list[int]:
+    """The ids the ranked query's gate keeps (and that are still articles), in order."""
+    from src.database import global_rank as gr
+
+    if not ids:
+        return []
+    where = gate.replace("article_fts.rowid", "a.id")
+    out: list[int] = []
+    for at in range(0, len(ids), gr._CHUNK):
+        out.extend(int(r[0]) for r in session.execute(
+            text(f"SELECT a.id FROM articles a WHERE a.id IN (SELECT value FROM json_each(:ids)){where}"),  # nosec B608 # the module gate fragment
+            {"ids": gr._ids_json(ids[at : at + gr._CHUNK])},
+        ))
+    return sorted(out)
+
+
+# --------------------------------------------------------------------------- #
+# The background builder (R1057)
+# --------------------------------------------------------------------------- #
+
+
+class Builder:
+    """Builds the lists a search asked for, one word at a time, only while the machine is idle (R1057): never during an
+    import or re-index, giving the writer gate back between words, stoppable. What it was asked is held in memory only;
+    a list a search still lacks after a restart is asked for again by that search."""
+
+    def __init__(self, session_factory: Callable[[], Any] | None = None, quiet_s: float = 3.0) -> None:
+        self._lock = threading.Lock()
+        self._wanted: OrderedDict[str, None] = OrderedDict()
+        self._thread: threading.Thread | None = None
+        self._stop = threading.Event()
+        self._session_factory = session_factory
+        self._quiet_s = quiet_s
+        self._last_search = 0.0
+        self.built = 0
+
+    def want(self, terms: Sequence[str]) -> None:
+        with self._lock:
+            self._last_search = time.monotonic()
+            for t in terms:
+                self._wanted[t] = None
+                self._wanted.move_to_end(t)
+            while len(self._wanted) > 256:
+                self._wanted.popitem(last=False)
+            if self._thread is None or not self._thread.is_alive():
+                self._stop.clear()
+                self._thread = threading.Thread(target=self._run, name="oo-search-top", daemon=True)
+                self._thread.start()
+
+    def stop(self) -> None:
+        self._stop.set()
+        with self._lock:
+            self._wanted.clear()
+
+    def _session(self) -> Any:
+        if self._session_factory is not None:
+            return self._session_factory()
+        from src.database.session import SessionLocal
+
+        return SessionLocal()
+
+    def _busy(self) -> bool:
+        from src.shared import import_owns_the_machine
+
+        return bool(import_owns_the_machine()) or (time.monotonic() - self._last_search) < self._quiet_s
+
+    def _run(self) -> None:
+        while not self._stop.is_set():
+            if self._busy():
+                self._stop.wait(1.0)
+                continue
+            with self._lock:
+                if not self._wanted:
+                    return
+                term = next(iter(self._wanted))
+                del self._wanted[term]
+            try:
+                s = self._session()
+                try:
+                    if build_term(s, term):
+                        self.built += 1
+                finally:
+                    s.close()
+            except Exception as exc:  # noqa: BLE001 - a list is never needed: the search keeps ranking every match
+                from src.monitoring.engine_text import engine_text
+
+                _LOG.warning("search top list not built: %s", engine_text(exc))
+                return
+
+
+BUILDER = Builder()
+
+
+def top_page(session: Any, query: str, k: int, *, cap: int, expand: Any = None, near_default: int | None = None,
+             exact: bool = False) -> list[int] | None:
+    """The user list's first ``k`` relevance-ordered ids for ``query`` from the lists, or None (the caller ranks every match).
+
+    Only for a search whose list is capped (more than ``cap`` articles pass the user gate, so the list's total is the cap and
+    says so, R864), of plain words, with no field or exact-phrase condition. A word that held at least
+    :func:`min_articles` articles and had no usable list is handed to the background builder (R1057)."""
+    from src.database import fts
+
+    if not enabled() or k <= 0 or k > DEPTH:
+        return None
+    match, neg, extra, _params, has = fts._grammar_sql(
+        query, expand=expand, near_default=fts.NEAR_DEFAULT if near_default is None else near_default, exact=exact,
+        outer="article_fts.rowid",
+    )
+    if not has or match is None or neg or extra:
+        return None
+    plan = plan_of(session, match)
+    if plan is None:
+        return None
+    gate = fts._user_gate()
+    n = session.execute(
+        text("SELECT count(*) FROM (SELECT rowid FROM article_fts WHERE article_fts MATCH :q" + gate + " LIMIT :lim)"),  # nosec B608 # the module gate fragment
+        {"q": match, "lim": cap + 1},
+    ).scalar()
+    if int(n or 0) <= cap:
+        return None  # the list's total is a real count here: the full ranking answers it (it is not slow at this size)
+    outcome: list[Outcome] = []
+    ids = page(session, plan, k, gate=gate, outcome=outcome)
+    if ids is None and outcome and outcome[0].stale_terms:
+        BUILDER.want(_worth_building(session, outcome[0].stale_terms))
+    return ids
+
+
+def _worth_building(session: Any, terms: Sequence[str]) -> list[str]:
+    """The terms held by at least :func:`min_articles` articles (a rare word is ranked fast without a list)."""
+    out = []
+    floor = min_articles()
+    for t in terms:
+        q = '"' + t.replace('"', '""') + '"'
+        n = session.execute(text("SELECT count(*) FROM (SELECT rowid FROM article_fts WHERE article_fts MATCH :q LIMIT :lim)"),
+                            {"q": q, "lim": floor}).scalar()
+        if int(n or 0) >= floor:
+            out.append(t)
+    return out

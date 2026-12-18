@@ -49,6 +49,7 @@ from src.database.fts_norm import (
     index_entry,
     indexed_values,
 )
+from src.database.fts_top import note_rewritten
 from src.monitoring.secret_scrub import log_failure
 
 _LOG = logging.getLogger(__name__)
@@ -128,6 +129,7 @@ def reindex_step(conn, *, after_id: int | None, caps: int, budget_s: float = _ST
             conn.exec_driver_sql(
                 "INSERT INTO article_fts(rowid, title, content) VALUES (?, ?, ?)", (aid, new_title, new_content)
             )
+            note_rewritten(conn, [aid])  # row 1093: written past the articles triggers, so its top-list rows are stale
             if new:
                 keep = bool(new & SEGMENTERS)
                 conn.exec_driver_sql(
