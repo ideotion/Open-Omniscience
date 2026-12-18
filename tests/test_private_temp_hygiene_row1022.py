@@ -76,7 +76,8 @@ def test_a_stop_inside_an_overwrite_is_said_and_passed_on(tmp_path, monkeypatch,
     _store(src)
     with caplog.at_level(logging.WARNING, logger="database.connect"), pytest.raises(KeyboardInterrupt), private_plain_copy(src):
         pass
-    assert "overwrite was stopped; its files are removed unwritten" in caplog.text
+    assert "overwrite was stopped; the file being overwritten and any after it are removed unwritten" in caplog.text
+    assert _private_folders(tmp_path) == []  # the removal still ran after the stop
     assert str(tmp_path) not in caplog.text
 
 

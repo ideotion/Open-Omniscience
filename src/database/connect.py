@@ -2339,7 +2339,8 @@ def _overwrite_private(work: Path, ident: tuple[int, int] | None, held: int | No
     rule: defence in depth only, as for the replaced store; SSDs and copy-on-write file systems may keep old blocks). Through the
     folder's held descriptor where there is one, so a folder moved or swapped for a link is never written through; on Windows by
     name, the folder's identity checked first. A link, or any entry that is not a regular file, is never written. ``in_data``: the
-    folder is inside the data folder, so its lines name it the way the start-up sweep does (Opus read A of #2706). Never raises."""
+    folder is inside the data folder, so its lines name it the way the start-up sweep does (Opus read A of #2706). Never raises an
+    ``Exception``; a stop (an interrupt, an exit) is said and passed on."""
     if ident is None:
         return
     try:
@@ -2376,11 +2377,18 @@ def _overwrite_private(work: Path, ident: tuple[int, int] | None, held: int | No
                     )
             except Exception:  # noqa: BLE001 - one entry never stops the others; the removal below says what stays
                 _LOG.warning("a private plaintext copy could not be overwritten before its removal: %s", _masked_place(work.name, in_data=in_data))
+    except Exception:  # not a stop: passed on as it is, never said as one
+        raise
     except BaseException:
         # Security read B of #2706: a stop (an interrupt, an exit) inside one file's overwrite leaves this loop; the caller's
-        # removal then takes that file and the ones after it by name, unwritten. Said, then passed on as it is.
-        _LOG.warning("a private plaintext copy's overwrite was stopped; its files are removed unwritten where the removal runs: %s",
-                     _masked_place(work.name, in_data=in_data))
+        # removal then takes that file and the ones after it by name, unwritten. Said, then passed on as it is (the line itself
+        # never replaces the stop).
+        with contextlib.suppress(Exception):
+            _LOG.warning(
+                "a private plaintext copy's overwrite was stopped; the file being overwritten and any after it are removed unwritten"
+                " where the removal runs: %s",
+                _masked_place(work.name, in_data=in_data),
+            )
         raise
 
 
