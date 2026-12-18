@@ -6769,6 +6769,7 @@
   "This version was recorded before the full text of each version was stored, so its text is not held locally. Its change is still shown in the amendment history below.": "この版は各版の全文を保存するようになる前に記録されたため、本文はローカルに保持されていません。その変更は下の改正履歴に引き続き表示されます。",
   "This version's text was not stored on this machine, so it cannot be added.": "この版の本文はこのマシンに保存されていないため、追加できません。",
   "This view always shows the concept in every language; the other tabs are showing only the words you typed.": "このビューは常にすべての言語で概念を表示します。ほかのタブは入力した語のみを表示しています。",
+  "This watch cannot run its query, so it never fires. Edit it:": "このウォッチはクエリを実行できないため、発火しません。編集してください：",
   "This watch covers": "このウォッチがカバーするのは",
   "This week — no fixed day:": "今週 — 日付未定:",
   "This will scrape {n} sources (of {total} enabled).": "{n} 件のソースを収集します（有効な {total} 件のうち）。",

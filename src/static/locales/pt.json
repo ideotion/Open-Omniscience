@@ -6769,6 +6769,7 @@
   "This version was recorded before the full text of each version was stored, so its text is not held locally. Its change is still shown in the amendment history below.": "Esta versão foi registada antes de o texto integral de cada versão ser armazenado, pelo que o seu texto não está guardado localmente. A sua alteração continua a ser mostrada no histórico de alterações abaixo.",
   "This version's text was not stored on this machine, so it cannot be added.": "O texto desta versão não foi armazenado nesta máquina, por isso ela não pode ser adicionada.",
   "This view always shows the concept in every language; the other tabs are showing only the words you typed.": "Esta vista mostra sempre o conceito em todas as línguas; os outros separadores mostram apenas as palavras que escreveu.",
+  "This watch cannot run its query, so it never fires. Edit it:": "Este alerta não consegue executar a sua consulta, por isso nunca dispara. Edite-o:",
   "This watch covers": "Esta vigilância cobre",
   "This week — no fixed day:": "Esta semana — sem dia fixo:",
   "This will scrape {n} sources (of {total} enabled).": "Isto irá recolher {n} fontes (de {total} ativadas).",

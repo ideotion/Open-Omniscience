@@ -1698,6 +1698,7 @@
             : `<div class="hint" style="margin-top:4px">${esc(tf("≥ {n} articles within {d} day(s) · last fired: {when}",
               {n: w.threshold, d: w.window_days, when: last}))}</div>`}
           ${_watchRingNote(w.cross_language)}
+          ${w.query_refused ? `<div class="note err" style="margin-top:4px">${esc(t("This watch cannot run its query, so it never fires. Edit it:"))} ${esc(t(w.query_refused))}</div>` : ""}
           ${hist ? `<ul class="hint" style="margin:6px 0 0 16px">${hist}</ul>` : ""}
           ${more}
         </div>`;

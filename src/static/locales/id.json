@@ -6769,6 +6769,7 @@
   "This version was recorded before the full text of each version was stored, so its text is not held locally. Its change is still shown in the amendment history below.": "Versi ini dicatat sebelum teks lengkap setiap versi disimpan, sehingga teksnya tidak tersimpan secara lokal. Perubahannya tetap ditampilkan dalam riwayat perubahan di bawah.",
   "This version's text was not stored on this machine, so it cannot be added.": "Teks versi ini tidak disimpan di mesin ini, jadi tidak dapat ditambahkan.",
   "This view always shows the concept in every language; the other tabs are showing only the words you typed.": "Tampilan ini selalu menampilkan konsep dalam semua bahasa; tab lain hanya menampilkan kata yang Anda ketik.",
+  "This watch cannot run its query, so it never fires. Edit it:": "Pantauan ini tidak dapat menjalankan kuerinya, jadi tidak pernah terpicu. Sunting:",
   "This watch covers": "Pemantauan ini mencakup",
   "This week — no fixed day:": "Minggu ini — tanpa hari pasti:",
   "This will scrape {n} sources (of {total} enabled).": "Ini akan mengumpulkan {n} sumber (dari {total} yang aktif).",

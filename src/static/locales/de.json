@@ -6769,6 +6769,7 @@
   "This version was recorded before the full text of each version was stored, so its text is not held locally. Its change is still shown in the amendment history below.": "Diese Fassung wurde erfasst, bevor der Volltext jeder Fassung gespeichert wurde; ihr Text liegt hier also nicht vor. Ihre Änderung wird im Änderungsverlauf unten weiterhin angezeigt.",
   "This version's text was not stored on this machine, so it cannot be added.": "Der Text dieser Version wurde auf diesem Rechner nicht gespeichert, daher kann sie nicht hinzugefügt werden.",
   "This view always shows the concept in every language; the other tabs are showing only the words you typed.": "Diese Ansicht zeigt das Konzept immer in allen Sprachen; die anderen Reiter zeigen nur die von Ihnen eingegebenen Wörter.",
+  "This watch cannot run its query, so it never fires. Edit it:": "Diese Beobachtung kann ihre Abfrage nicht ausführen und löst daher nie aus. Bearbeiten Sie sie:",
   "This watch covers": "Diese Beobachtung deckt",
   "This week — no fixed day:": "Diese Woche — ohne festen Tag:",
   "This will scrape {n} sources (of {total} enabled).": "Damit werden {n} Quellen gesammelt (von {total} aktivierten).",

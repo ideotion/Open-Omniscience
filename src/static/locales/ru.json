@@ -6769,6 +6769,7 @@
   "This version was recorded before the full text of each version was stored, so its text is not held locally. Its change is still shown in the amendment history below.": "Эта версия записана до того, как начал сохраняться полный текст каждой версии, поэтому её текст локально не хранится. Её изменение по-прежнему показано в истории поправок ниже.",
   "This version's text was not stored on this machine, so it cannot be added.": "Текст этой версии не был сохранён на этой машине, поэтому её нельзя добавить.",
   "This view always shows the concept in every language; the other tabs are showing only the words you typed.": "Этот вид всегда показывает понятие на всех языках; остальные вкладки показывают только введённые вами слова.",
+  "This watch cannot run its query, so it never fires. Edit it:": "Это отслеживание не может выполнить свой запрос, поэтому никогда не срабатывает. Измените его:",
   "This watch covers": "Это наблюдение охватывает",
   "This week — no fixed day:": "На этой неделе — без точного дня:",
   "This will scrape {n} sources (of {total} enabled).": "Будет собрано источников: {n} (из {total} включённых).",

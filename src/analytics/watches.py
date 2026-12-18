@@ -244,6 +244,8 @@ def create_watch(
 
 def list_watches(session: Session, *, history_limit: int = 5) -> list[dict]:
     """Every watch with its recent firing history (the Watches panel data). No score."""
+    from src.monitoring.secret_scrub import http_detail
+
     out = []
     for w in session.execute(select(Watch).order_by(Watch.created_at.desc())).scalars():
         hist = (
@@ -253,6 +255,12 @@ def list_watches(session: Session, *, history_limit: int = 5) -> list[dict]:
             ).scalars().all()
         )
         row = {**_watch_dict(w), "history": [_match_dict(m) for m in hist]}
+        # Row 1121: a watch saved before 0.7 with an exclusion no search can run ("climate OR -coal") now fails every pass;
+        # the row says so (a translation key), rather than looking evaluated while it never fires.
+        try:
+            _refuse_exclusion_shape(w.query)
+        except WatchQueryShapeError as exc:
+            row["query_refused"] = http_detail(exc)
         # Q510's other half: the row DISCLOSES the ring. A watch that silently widened
         # what interrupts the reader would be the informed-consent rule broken on the one
         # surface that reaches out to them rather than waiting to be opened.

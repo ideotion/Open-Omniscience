@@ -6769,6 +6769,7 @@
   "This version was recorded before the full text of each version was stored, so its text is not held locally. Its change is still shown in the amendment history below.": "该版本是在开始保存各版全文之前记录的，因此其本文未在本地保存。其变更仍显示在下方的修订历史中。",
   "This version's text was not stored on this machine, so it cannot be added.": "此版本的文本未存储在本机，因此无法加入。",
   "This view always shows the concept in every language; the other tabs are showing only the words you typed.": "此视图始终显示该概念在所有语言中的情况；其他标签页只显示你输入的词。",
+  "This watch cannot run its query, so it never fires. Edit it:": "此监视无法执行其查询，因此永远不会触发。请编辑它：",
   "This watch covers": "此监视覆盖",
   "This week — no fixed day:": "本周 — 无固定日期：",
   "This will scrape {n} sources (of {total} enabled).": "这将采集 {n} 个来源（共 {total} 个已启用）。",

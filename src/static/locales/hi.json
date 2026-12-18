@@ -6769,6 +6769,7 @@
   "This version was recorded before the full text of each version was stored, so its text is not held locally. Its change is still shown in the amendment history below.": "यह संस्करण तब दर्ज हुआ था जब हर संस्करण का पूरा पाठ संग्रहीत नहीं किया जाता था, इसलिए इसका पाठ स्थानीय रूप से उपलब्ध नहीं है। इसका परिवर्तन नीचे संशोधन इतिहास में अब भी दिखता है।",
   "This version's text was not stored on this machine, so it cannot be added.": "इस संस्करण का पाठ इस मशीन पर संग्रहीत नहीं किया गया, इसलिए इसे जोड़ा नहीं जा सकता।",
   "This view always shows the concept in every language; the other tabs are showing only the words you typed.": "यह दृश्य अवधारणा को हमेशा सभी भाषाओं में दिखाता है; अन्य टैब केवल आपके लिखे शब्द दिखा रहे हैं।",
+  "This watch cannot run its query, so it never fires. Edit it:": "यह निगरानी अपनी क्वेरी नहीं चला सकती, इसलिए कभी सक्रिय नहीं होती। इसे संपादित करें:",
   "This watch covers": "यह निगरानी",
   "This week — no fixed day:": "इस सप्ताह — बिना निश्चित दिन:",
   "This will scrape {n} sources (of {total} enabled).": "इससे {n} स्रोत एकत्र किए जाएँगे ({total} सक्षम में से)।",

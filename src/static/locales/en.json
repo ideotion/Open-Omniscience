@@ -6769,6 +6769,7 @@
   "This version was recorded before the full text of each version was stored, so its text is not held locally. Its change is still shown in the amendment history below.": "This version was recorded before the full text of each version was stored, so its text is not held locally. Its change is still shown in the amendment history below.",
   "This version's text was not stored on this machine, so it cannot be added.": "This version's text was not stored on this machine, so it cannot be added.",
   "This view always shows the concept in every language; the other tabs are showing only the words you typed.": "This view always shows the concept in every language; the other tabs are showing only the words you typed.",
+  "This watch cannot run its query, so it never fires. Edit it:": "This watch cannot run its query, so it never fires. Edit it:",
   "This watch covers": "This watch covers",
   "This week — no fixed day:": "This week — no fixed day:",
   "This will scrape {n} sources (of {total} enabled).": "This will scrape {n} sources (of {total} enabled).",

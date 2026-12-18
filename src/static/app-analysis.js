@@ -3257,7 +3257,9 @@
     // once at render time -- never a live-ticking countdown, and never a guess when no
     // Retry-After is present (then the message says only "later").
     function _isExclusionsOnly(e) {
-      return !!(e && e.status === 400 && e.detail && typeof e.detail === "object" && e.detail.code === "exclusions_only");
+      // Row 1121: an exclusion no search can run (code exclusion_shape) is a refusal of the query too, never a failure.
+      return !!(e && e.status === 400 && e.detail && typeof e.detail === "object"
+        && (e.detail.code === "exclusions_only" || e.detail.code === "exclusion_shape"));
     }
     function _articleFailureMessage(e) {
       const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
@@ -3267,6 +3269,9 @@
       // reader's language, as a refusal of the query rather than a failure of the search.
       // Inline, not _isExclusionsOnly(e): node harnesses lift this function alone (tests/test_search_lockout_state.py).
       if (e && e.status === 400 && e.detail && typeof e.detail === "object" && e.detail.code === "exclusions_only") return t("Query not searchable as typed: it is made only of exclusions (NOT …), so it names nothing to look for. Add a word to find, or a filter such as source:.");
+      // Row 1121: the server names which exclusion cannot be run; its sentence is a translation key.
+      if (e && e.status === 400 && e.detail && typeof e.detail === "object" && e.detail.code === "exclusion_shape"
+        && typeof e.detail.error === "string") return t(e.detail.error);
       if (_isRateLimited(e)) {
         const secs = _searchRetryAfterSeconds(e);
         if (secs != null && secs > 0) {

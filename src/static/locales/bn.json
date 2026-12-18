@@ -6769,6 +6769,7 @@
   "This version was recorded before the full text of each version was stored, so its text is not held locally. Its change is still shown in the amendment history below.": "প্রতিটি সংস্করণের সম্পূর্ণ পাঠ্য সংরক্ষণ শুরুর আগে এই সংস্করণটি নথিভুক্ত হয়েছিল, তাই এর পাঠ্য স্থানীয়ভাবে রাখা নেই। এর পরিবর্তন নিচের সংশোধনী ইতিহাসে এখনও দেখানো আছে।",
   "This version's text was not stored on this machine, so it cannot be added.": "এই সংস্করণের পাঠ্য এই যন্ত্রে সংরক্ষিত হয়নি, তাই এটি যোগ করা যায় না।",
   "This view always shows the concept in every language; the other tabs are showing only the words you typed.": "এই দৃশ্য সবসময় সব ভাষায় ধারণাটি দেখায়; অন্য ট্যাবগুলো কেবল আপনার লেখা শব্দগুলো দেখাচ্ছে।",
+  "This watch cannot run its query, so it never fires. Edit it:": "এই নজরদারি তার অনুসন্ধান চালাতে পারে না, তাই কখনো সক্রিয় হয় না। এটি সম্পাদনা করুন:",
   "This watch covers": "এই নজরদারি",
   "This week — no fixed day:": "এই সপ্তাহে — নির্দিষ্ট দিন নেই:",
   "This will scrape {n} sources (of {total} enabled).": "এতে {n} টি উৎস সংগ্রহ করা হবে ({total} টি সক্রিয়র মধ্যে)।",

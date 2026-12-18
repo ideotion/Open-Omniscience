@@ -56,13 +56,18 @@ def test_bracketed_exclusions_beside_a_word_exclude(query, match):
 
 @pytest.mark.parametrize(
     "query",
-    ["climate", "a -b", "(a OR b) -c", "a (b -c)", "a OR b", "NOT x y", '"a phrase" -"other one"', "NEAR(a b) -c", "(a b) OR (c d)"],
+    [
+        "climate", "a -b", "(a OR b) -c", "a (b -c)", "a OR b", "NOT x y", '"a phrase" -"other one"', "NEAR(a b) -c",
+        "(a b) OR (c d)", "x OR (y -z)", "c -(a -b)", "author:x c -d", "harb* -port",
+    ],
 )
 def test_every_other_query_keeps_its_match(query, monkeypatch):
     """The lifting returns the same tree for any query without these shapes: the MATCH is the one before it."""
     lifted = build_match(query, grammar=True)
     monkeypatch.setattr(fts, "_lift_exclusions", lambda node: node)
     assert build_match(query, grammar=True) == lifted
+    plain = build_match(query)
+    assert build_match(query) == plain  # the plain grammar (the dump index) too
 
 
 @pytest.fixture()
@@ -226,3 +231,43 @@ def test_a_watch_with_an_exclusion_shape_is_refused_when_saved(client):
     assert ok.status_code == 200, ok.text
     bad = client.patch(f"/api/watches/{ok.json()['id']}", json={"query": "NOT (-coal)"})
     assert bad.status_code == 422 and bad.json()["detail"]["error"] == fts.EXCLUSION_OF_EXCLUSIONS, bad.text
+
+
+def test_the_dump_search_answers_a_query_that_does_not_parse_with_a_reason(tmp_path):
+    """Before, an unbalanced bracket raised out of the dump search (a 500); it now answers search-error."""
+    out = dump_index.search("(foo", index_file=_dump_index(tmp_path))
+    assert out["items"] == [] and out["reason"] == "search-error", out
+
+
+def test_a_watch_saved_before_with_an_exclusion_shape_is_marked_on_its_row(client):
+    """A watch stored before 0.7 with such a query now fails every pass; its row says so instead of looking evaluated."""
+    from src.database.models import Watch
+
+    db = next(app.dependency_overrides[get_db]())
+    try:
+        db.add(Watch(name="old", query="climate OR -coal", threshold=3, window_days=7, enabled=True))
+        db.add(Watch(name="fine", query="climate -coal", threshold=3, window_days=7, enabled=True))
+        db.commit()
+    finally:
+        db.close()
+    got = client.get("/api/watches")
+    assert got.status_code == 200, got.text
+    rows = {w["name"]: w for w in got.json()["watches"]}
+    assert rows["old"]["query_refused"] == fts.EXCLUSIONS_IN_OR
+    assert "query_refused" not in rows["fine"]
+
+
+def test_the_ui_shows_an_exclusion_shape_as_a_refusal_and_marks_a_refused_watch():
+    import json
+    from pathlib import Path
+
+    static = Path(__file__).resolve().parent.parent / "src" / "static"
+    analysis = (static / "app-analysis.js").read_text(encoding="utf-8")
+    assert 'e.detail.code === "exclusion_shape"' in analysis  # refusal text, and no "Search failed" toast
+    insights = (static / "app-insights.js").read_text(encoding="utf-8")
+    assert "w.query_refused" in insights
+    key = "This watch cannot run its query, so it never fires. Edit it:"
+    dump_key = "This query is made only of exclusions (NOT … or -word), so it names nothing to look for. Add a word to find."
+    for f in sorted((static / "locales").glob("*.json")):
+        keys = json.loads(f.read_text(encoding="utf-8"))
+        assert key in keys and dump_key in keys, f.name
