@@ -790,6 +790,63 @@ def test_a_new_row_the_index_holds_other_values_for_refuses(tmp_path, monkeypatc
     eng.dispose()
 
 
+def test_a_new_row_split_otherwise_between_its_columns_refuses(tmp_path, monkeypatch):
+    """Security read A (8f1be6da8): the same total of tokens split otherwise between title and content (one word moved while
+    the index's update trigger was missing) is caught by the per-column sizes, which a total alone would miss."""
+    from src.database import fts_norm
+
+    rng, eng = _library(tmp_path, monkeypatch, 67, n=200)
+    db = Path(eng.url.database)
+    with Session(eng) as s:
+        assert fts_top.build_term(s, "w1*")
+        s.commit()
+    new = g._insert_shared(sqlite3.connect(db), [(None, a) for a in g._articles(rng, 5)])
+    raw = sqlite3.connect(db)
+    fts_norm.register(raw)
+    t, c = raw.execute("SELECT title, content FROM articles WHERE id = ?", (new[0],)).fetchone()
+    sql = raw.execute("SELECT sql FROM sqlite_master WHERE name = 'article_fts_au'").fetchone()[0]
+    raw.execute("DROP TRIGGER article_fts_au")
+    words = (c or "").split()
+    raw.execute("UPDATE articles SET title = ?, content = ? WHERE id = ?", (" ".join((t or "").split() + words[:1]), " ".join(words[1:]), new[0]))
+    raw.execute(sql)
+    raw.commit()
+    raw.close()
+    with Session(eng) as s:
+        plan = fts_top.plan_of(s, fts.build_match("w1*", grammar=True))
+        out: list = []
+        assert fts_top.page(s, plan, 5, gate=fts._user_gate(), outcome=out) is None and out[-1].reason == "length_moved"
+    eng.dispose()
+
+
+def test_a_look_cut_short_by_collection_is_made_again(tmp_path, monkeypatch):
+    """Security reads A/B (5c1d596a5): when a collection pass ends the builder's look early, the index is not marked as looked
+    at, so the next pass looks again."""
+    _rng, eng = _library(tmp_path, monkeypatch, 73, n=60)
+    monkeypatch.setenv("OO_SEARCH_TOP_MIN", "30")
+    b = fts_top.Builder(session_factory=lambda: Session(eng))
+    monkeypatch.setattr(fts_top.Builder, "_busy", staticmethod(lambda: False))
+    assert b.pass_once() > 0 and b._last_key is not None
+    with Session(eng) as s:  # move the index so the next pass looks
+        s.execute(text("UPDATE articles SET content = content || ' harbour' WHERE id = 1"))
+        s.commit()
+    b._last_key = None
+    calls = {"n": 0}
+
+    def a_short_busy_spell() -> bool:  # a collection pass during the look, over before the builds
+        calls["n"] += 1
+        return calls["n"] == 3
+
+    monkeypatch.setattr(fts_top.Builder, "_busy", staticmethod(a_short_busy_spell))
+    monkeypatch.setattr(fts_top.Builder, "BUSY_POLL_S", 0.01)
+    b.pass_once()
+    assert calls["n"] >= 3 and not b._stop.is_set()
+    assert b._last_key is None  # not stopped, yet not marked: the look was cut short
+    monkeypatch.setattr(fts_top.Builder, "_busy", staticmethod(lambda: False))
+    b.pass_once()
+    assert b._last_key is not None  # a full look marks it
+    eng.dispose()
+
+
 def test_a_dropped_index_trigger_refuses_the_lists(tmp_path, monkeypatch):
     """Security read A (5c1d596a5): with one of the index's own triggers gone, rows may be out of step with their text, so
     no page is answered from the lists."""
@@ -810,6 +867,7 @@ def test_without_the_length_factor_a_wrong_prefix_page_is_seen(tmp_path, monkeyp
     monkeypatch.setattr(fts_top, "DEPTH", 3)
     real_growth = fts_top._length_growth
     wrong = {True: 0, False: 0}
+    answered = {True: 0, False: 0}
     for seed, forced in [(sd, f) for sd in range(59, 75) for f in (True, False)]:
         monkeypatch.setattr(fts_top, "_length_growth", (lambda now, then: 1.0) if forced else real_growth)
         (tmp_path / ("forced" if forced else "real")).mkdir(exist_ok=True)
@@ -818,19 +876,23 @@ def test_without_the_length_factor_a_wrong_prefix_page_is_seen(tmp_path, monkeyp
             for p in _MULTI:
                 assert fts_top.build_term(s, p)
             s.commit()
-            long_ones = g._articles(rng, 60)
+            long_ones = g._articles(rng, 15)
             for a in long_ones:
-                a["content"] = " ".join(["zzfill"] * 900)  # long rows holding no prefix: only the average length moves
+                a["content"] = " ".join(["zzfill"] * 250)  # long rows holding no prefix: the average length moves ~6%
             g._insert_shared(sqlite3.connect(Path(eng.url.database)), [(None, a) for a in long_ones])
             for p in _MULTI:
                 plan = fts_top.plan_of(s, fts.build_match(p, grammar=True))
                 for k in (1, 2, 3):
                     got = fts_top.page(s, plan, k, gate=fts._user_gate())
                     s.rollback()
-                    if got is not None and not _same_page(got, _full(s, plan.match, k)):
+                    if got is None:
+                        continue
+                    answered[forced] += 1
+                    if not _same_page(got, _full(s, plan.match, k)):
                         wrong[forced] += 1
         eng.dispose()
-    assert wrong[True] > 0 and wrong[False] == 0  # forced to 1 it errs; the real factor keeps every page exact
+    # Inside MAX_DRIFT (the stale gate plays no part): forced to 1 it errs; the real factor answers pages, all exact.
+    assert wrong[True] > 0 and answered[False] > 0 and wrong[False] == 0, (answered, wrong)
 
 
 def test_prefixes_are_summed_run_by_run_in_bounded_memory(tmp_path, monkeypatch):
