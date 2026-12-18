@@ -157,6 +157,34 @@ def test_a_stop_inside_the_removal_is_said_and_carries_the_copy(tmp_path, monkey
     left.rmdir()
 
 
+def test_a_stop_in_the_overwrite_then_in_the_removal_passes_on_the_first(tmp_path, monkeypatch, caplog):
+    """Reads of #2706 at 33ee7032d: when the overwrite and then the removal are both stopped, the first stop is passed on (the same
+    object) and carries the copy the second one kept on disk."""
+    import src.safety.crypto_erase as ce
+
+    first, second = SystemExit(1), KeyboardInterrupt()
+
+    def stopped_overwrite(path, **kw):
+        raise first
+
+    def stopped_removal(*a, **k):
+        raise second
+
+    monkeypatch.setattr(ce, "_shred", stopped_overwrite)
+    monkeypatch.setattr(connect_mod, "_empty_and_remove", stopped_removal)
+    src = tmp_path / "custody_log.db"
+    _store(src)
+    with caplog.at_level(logging.WARNING, logger="database.connect"), pytest.raises((KeyboardInterrupt, SystemExit)) as got, \
+            private_plain_copy(src):
+        pass
+    assert got.value is first
+    assert "could not be removed" in caplog.text and str(tmp_path) not in caplog.text
+    left = got.value.oo_snapshot_left
+    for f in left.iterdir():  # the test's own clean-up of the copy the stubbed removal left
+        f.unlink()
+    left.rmdir()
+
+
 def test_a_file_another_name_holds_is_said_as_such(tmp_path, monkeypatch, caplog):
     import src.safety.crypto_erase as ce
 

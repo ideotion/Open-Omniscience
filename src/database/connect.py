@@ -2491,9 +2491,11 @@ def private_plain_copy(src: Path | str, *, for_rebuild: bool = False, should_sto
                         gone = not os.path.lexists(work)
                 except BaseException as stop:
                     # Security read B of #2706 (7c0e44001): a stop inside the removal itself leaves the copy (or part of it) on
-                    # disk: ``gone`` stays False, so it is said below and carried on this stop, which is the one passed on.
-                    stopped_overwrite = stop
-                    pending = stop
+                    # disk: ``gone`` stays False, so it is said below and carried on the stop passed on. A stop already held from
+                    # the overwrite stays the one passed on (the first stop wins); this one is only what kept the copy.
+                    if stopped_overwrite is None:
+                        stopped_overwrite = stop
+                        pending = stop
         finally:
             if work is not None:
                 with _active_lock:
@@ -2502,7 +2504,8 @@ def private_plain_copy(src: Path | str, *, for_rebuild: bool = False, should_sto
                 with contextlib.suppress(OSError):
                     os.close(held)
         if not gone and work is not None:
-            _LOG.error("a private plaintext copy could not be removed: %s", _masked_place(work.name, in_data=_in_data_folder(work)))
+            with contextlib.suppress(Exception):  # the line never replaces the stop or the error below
+                _LOG.error("a private plaintext copy could not be removed: %s", _masked_place(work.name, in_data=_in_data_folder(work)))
             if pending is not None and not isinstance(pending, Exception):
                 # an interrupt, an exit: passed on as it is, carrying the path (as snapshot_to_plaintext does)
                 with contextlib.suppress(Exception):
