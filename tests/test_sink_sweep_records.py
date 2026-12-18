@@ -375,9 +375,9 @@ _DATABASE_CLASSIFIED: dict[str, dict[tuple[str, str], int]] = {
         # as above) from an error (replaced by the fixed SnapshotLeftOnDisk words); nothing of it is kept, served or logged
         ('private_plain_copy', 'pending = failed'): 1,
         # Security read B of #2706: a stop inside the private copy's overwrite is held (the same object, never its words) until the
-        # removal and its not-removed report have run, then re-raised as it is
-        ('private_plain_copy', 'stopped_overwrite = stop'): 1,
-        ('private_plain_copy', 'pending = stop'): 1,
+        # removal and its not-removed report have run, then re-raised as it is; the same for a stop inside the removal itself
+        ('private_plain_copy', 'stopped_overwrite = stop'): 2,
+        ('private_plain_copy', 'pending = stop'): 2,
         # Row 335: a recorded number no longer ours is placed by its errno alone (EBADF: nothing there now); no text is read.
         ('_validate_ours_locked', 'if exc.errno != errno.EBADF:'): 1,
         # R799: only the errno is read, to tell a file system without hard links (the copy is then renamed) from any other refusal

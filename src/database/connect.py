@@ -2376,7 +2376,10 @@ def _overwrite_private(work: Path, ident: tuple[int, int] | None, held: int | No
                         _masked_place(work.name, in_data=in_data),
                     )
             except Exception:  # noqa: BLE001 - one entry never stops the others; the removal below says what stays
-                _LOG.warning("a private plaintext copy could not be overwritten before its removal: %s", _masked_place(work.name, in_data=in_data))
+                with contextlib.suppress(Exception):  # the line never turns into an error of its own
+                    _LOG.warning(
+                        "a private plaintext copy could not be overwritten before its removal: %s", _masked_place(work.name, in_data=in_data)
+                    )
     except Exception:  # not a stop: passed on as it is, never said as one
         raise
     except BaseException:
@@ -2473,10 +2476,10 @@ def private_plain_copy(src: Path | str, *, for_rebuild: bool = False, should_sto
                     # Security read B of #2706: a stop inside the overwrite is held until the removal below has run and a copy
                     # it could not remove has been said, then passed on as it is. It is the one raised, so it is also the one
                     # the report below reads and tags (a body's earlier error stays its ``__context__``), never replaced by
-                    # SnapshotLeftOnDisk.
+                    # SnapshotLeftOnDisk. (``_overwrite_private`` raises nothing but a stop.)
                     stopped_overwrite = stop
                     pending = stop
-                finally:  # an interrupt during the overwrite still removes the copy
+                try:  # an interrupt during the overwrite still removes the copy
                     if ident is not None:
                         gone = _empty_and_remove(work, ident, held)
                     else:
@@ -2486,6 +2489,11 @@ def private_plain_copy(src: Path | str, *, for_rebuild: bool = False, should_sto
                         with contextlib.suppress(OSError):
                             os.rmdir(work)
                         gone = not os.path.lexists(work)
+                except BaseException as stop:
+                    # Security read B of #2706 (7c0e44001): a stop inside the removal itself leaves the copy (or part of it) on
+                    # disk: ``gone`` stays False, so it is said below and carried on this stop, which is the one passed on.
+                    stopped_overwrite = stop
+                    pending = stop
         finally:
             if work is not None:
                 with _active_lock:

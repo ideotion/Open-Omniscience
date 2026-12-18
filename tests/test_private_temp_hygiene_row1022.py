@@ -122,10 +122,33 @@ def test_a_stop_in_the_overwrite_after_a_failed_body_is_the_one_raised_and_tagge
     monkeypatch.setattr(connect_mod, "_empty_and_remove", lambda *a, **k: False)
     src = tmp_path / "custody_log.db"
     _store(src)
-    with caplog.at_level(logging.WARNING, logger="database.connect"), pytest.raises(SystemExit) as got, \
+    with caplog.at_level(logging.WARNING, logger="database.connect"), pytest.raises((SystemExit, KeyboardInterrupt)) as got, \
             private_plain_copy(src):
         raise body
     assert got.value is stop and got.value.__context__ is body
+    assert "could not be removed" in caplog.text and str(tmp_path) not in caplog.text
+    left = got.value.oo_snapshot_left
+    assert left.name.startswith(SNAPSHOT_WORK_PREFIX)
+    for f in left.iterdir():  # the test's own clean-up of the copy the stubbed removal left
+        f.unlink()
+    left.rmdir()
+
+
+def test_a_stop_inside_the_removal_is_said_and_carries_the_copy(tmp_path, monkeypatch, caplog):
+    """Security read B of #2706 at 7c0e44001: a stop inside the removal itself leaves the copy on disk; it is said (masked) and
+    carried on that stop, which is passed on as the same object."""
+    stop = KeyboardInterrupt()
+
+    def stopped(*a, **k):
+        raise stop
+
+    monkeypatch.setattr(connect_mod, "_empty_and_remove", stopped)
+    src = tmp_path / "custody_log.db"
+    _store(src)
+    with caplog.at_level(logging.WARNING, logger="database.connect"), pytest.raises((KeyboardInterrupt, SystemExit)) as got, \
+            private_plain_copy(src):
+        pass
+    assert got.value is stop
     assert "could not be removed" in caplog.text and str(tmp_path) not in caplog.text
     left = got.value.oo_snapshot_left
     assert left.name.startswith(SNAPSHOT_WORK_PREFIX)
