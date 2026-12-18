@@ -210,3 +210,50 @@ def test_the_first_catch_up_of_a_store_reads_its_starting_id_from_the_date_index
     finally:
         raw.close()
     assert _counters(s) == _full_recount(s)
+
+
+def _first_run_store(tmp_path, *, drop_index: bool):
+    """A store with counters from an old idle count and no watermark, then an old-dated import above the true mark."""
+    s = _session(tmp_path)
+    ids = _sources(s, 4)
+    stamp = datetime.now(UTC) - timedelta(hours=6)
+    for sid in ids:
+        _art(s, sid, 3, at=stamp - timedelta(hours=1))
+    s.commit()
+    for sid in ids:
+        row = s.get(Source, sid)
+        row.article_count, row.counter_reconciled_at = 3, stamp
+    s.commit()
+    if drop_index:
+        s.execute(text("DROP INDEX idx_article_created_at"))
+        s.commit()
+    _art(s, ids[1], 2)  # collected after the stamp: the true mark sits below them
+    s.commit()
+    since = (stamp - timedelta(minutes=15)).replace(tzinfo=None)
+    true_mark = s.query(func.max(Article.id)).filter(Article.created_at <= since).scalar()
+    return s, ids, true_mark
+
+
+def test_the_first_catch_up_starts_from_the_true_mark(tmp_path):
+    s, ids, true_mark = _first_run_store(tmp_path, drop_index=False)
+    assert true_mark < s.query(func.max(Article.id)).scalar()
+    out = catch_up_source_counters(s)
+    assert out["start"] == "oldest-stamp" and out["after_id"] == true_mark and out["sources"] == 1, out
+    assert _counters(s) == _full_recount(s)
+
+
+def test_a_first_catch_up_without_the_date_index_runs_the_old_statements(tmp_path):
+    s, ids, true_mark = _first_run_store(tmp_path, drop_index=True)
+    seen: list[str] = []
+
+    def grab(_conn, _cursor, statement, _parameters, _context, _many):
+        seen.append(statement)
+
+    event.listen(s.get_bind(), "before_cursor_execute", grab)
+    try:
+        out = catch_up_source_counters(s)
+    finally:
+        event.remove(s.get_bind(), "before_cursor_execute", grab)
+    assert out["start"] == "oldest-stamp" and out["after_id"] == true_mark and out["sources"] == 1, out
+    assert not any("INDEXED BY" in st for st in seen), seen
+    assert _counters(s) == _full_recount(s)
