@@ -444,7 +444,7 @@ test("a job with no unit at all is a plain count, never bytes", () => {
 const PAUSED_SENTENCE = "Background collection is paused for this whole import";
 const OTHER_WORK = "Other background work is not paused";
 const UNCONFIRMED = "It could not be confirmed that background collection had stopped";
-const HOVER_START = "Paused: the collection loop, the Collect now button, the saving of Wikipedia updates, and the index and count builds and the AI language detection the app starts by itself (they start again after the import).";  // row 1110: the app's own builds pause too
+const HOVER_START = "Paused: the collection loop, the Collect now button, the saving of Wikipedia updates, and the index and count builds and the AI language detection the app starts by itself (the builds start again after the import, the language detection with the next collection pass).";  // row 1110: the app's own builds pause too
 
 test("R360: a running import says collection is paused AND that other work is not", () => {
   const note = render(Object.assign({}, TAIL_RUN, { collection_exit_unconfirmed: false }));

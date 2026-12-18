@@ -12559,6 +12559,26 @@ def writer_jobs_refusal() -> str | None:
     return None
 
 
+def _machine_held() -> bool:
+    """Does an exclusive hold (a restore's collection pause) hold the machine now? Unreadable reads as not held (the resume then runs
+    now; a job that declines under a hold is started again by its own later trigger)."""
+    try:
+        from src.scheduler.runner import get_scheduler
+
+        return bool(get_scheduler().holds_exclusive())
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def window_parking_refusal() -> str | None:
+    """Row 1110: the refusal an import queue start raises while a writer runs that itself waits for an import's window (the summary and
+    translation queue), naming it; None when none runs. Never raises."""
+    from src.jobs.background import window_parking_writer_labels
+
+    labels = window_parking_writer_labels()
+    return _WRITER_JOBS_REFUSAL.format(jobs="; ".join(labels)) if labels else None
+
+
 def export_refusal() -> str | None:
     """The refusal a committing restore raises while a backup export runs (R712), naming it; None when none runs. Never raises."""
     from src.backup.export_job import running_export_label
@@ -12598,8 +12618,11 @@ def start_jobs_stopped_for_restore() -> list[str]:
             return []
         started = start_jobs_after_refusal(kinds)
         # Row 1110: a restore asked for directly ends here whichever way it ended: the jobs the app started and it paused, or whose start
-        # it held, start again now, AFTER the drain's start (the daily counts and the heal defer to a running drain).
-        resume_jobs_after_import()
+        # it held, start again now, AFTER the drain's start (the daily counts and the heal defer to a running drain). Not while the
+        # restore still holds the machine (the volume restore's collection pause, released just after this): started under it, the
+        # Insights indexing would decline and not be asked again, so that caller resumes them once its hold is released.
+        if not _machine_held():
+            resume_jobs_after_import()
         # R825: a store swapped in with an open index window (the working copy carries the drain's marker) gets
         # its keyword indexes back: by the drain started again (it adopts the marker), else by the background
         # heal, which declines while the drain runs and finds nothing to do without a marker.

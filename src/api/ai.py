@@ -522,7 +522,7 @@ def run_custom_prompt(
 # --------------------------------------------------------------------------- #
 from src.ai_layer.langdetect_llm import detect_for_articles, unknown_language_work  # noqa: E402
 from src.database.session import session_scope  # noqa: E402
-from src.jobs.background import BackgroundJob, StartHeldForRestore, register_job  # noqa: E402
+from src.jobs.background import PAUSED_UNTIL_NEXT_PASS, BackgroundJob, StartHeldForRestore, register_job  # noqa: E402
 
 _LANGDETECT_LIMIT = 500  # per-BATCH bound (an internal chunk size, not a run cap — see below)
 
@@ -790,6 +790,7 @@ _LANGDETECT_JOB = register_job(
         # Row 1110: the run the scheduler starts by itself pauses for an import at its next article (it reads ``ctx.stopping``) and
         # starts again after it; a run the operator starts (the route below, ``start_for_operator``) is waited for, never paused.
         resume_after_import=_resume_langdetect_after_import,
+        paused_detail=PAUSED_UNTIL_NEXT_PASS,
     )
 )
 

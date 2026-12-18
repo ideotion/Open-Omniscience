@@ -1063,7 +1063,7 @@
               { stored: fmtNum(res.stored || 0, 0), none: fmtNum(res.none || 0, 0), total: fmtNum(res.total || 0, 0) }));
           } else if (st === "cancelled") say(() => t("Cancelled."));
           // Row 1110: the scheduler's run stepped aside for an import; the keyed line the task manager shows too.
-          else if (st === "paused") say(() => t("Paused while an import runs; it starts again when the import ends."));
+          else if (st === "paused") say(() => t("Paused while an import runs; it starts again with the next collection pass after the import."));
           else if (st === "error") say(() => ooLabelText(t("Failed"), s.error || ""));
           else if (s.last_run) {
             // Idle in THIS process, but a previous process's run left an honest trace

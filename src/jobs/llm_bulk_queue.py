@@ -749,7 +749,9 @@ def _drain(ctx: JobContext) -> dict:
 
 
 # A writer: every run commits one ArticleAnalysis per article (tests/test_job_writer_flags.py).
-_JOB = register_job(BackgroundJob(KIND, "Summary & translation queue", _drain, is_writer=True, cancellable=True))
+_JOB = register_job(
+    BackgroundJob(KIND, "Summary & translation queue", _drain, is_writer=True, cancellable=True, parks_for_window=True)
+)
 _QUEUE = LlmBulkQueue()
 
 

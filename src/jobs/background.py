@@ -195,6 +195,8 @@ class BackgroundJob:
         cancellable: bool = False,
         stops_for_restore: bool = False,
         resume_after_import: Callable[[], Any] | None = None,
+        parks_for_window: bool = False,
+        paused_detail: str | None = None,
     ) -> None:
         self.kind = kind
         self.label = label
@@ -217,6 +219,12 @@ class BackgroundJob:
         # once. A run the OPERATOR started (``start_for_operator``) is never paused: the import waits for it. Exclusive with
         # ``stops_for_restore`` (the re-index drain, which the import restarts itself).
         self.resume_after_import = resume_after_import if not self.stops_for_restore else None
+        # ``parks_for_window`` (row 1110): a writer that itself waits while an exclusive window holds the machine (the summary and
+        # translation queue). An import holds that window for its whole run, so it never waits for such a job: one running when the
+        # import is asked for refuses the start by name, before anything runs (``window_parking_writer_labels``).
+        self.parks_for_window = bool(parks_for_window and is_writer)
+        # The keyed line a run paused for an import shows (row 1110): by default it starts again when the import ends.
+        self.paused_detail = paused_detail or PAUSED_FOR_IMPORT
         #: Row 1110: whether the run in flight is the operator's own (set by ``_start`` from its argument).
         self._by_operator = False
         self._lock = threading.RLock()
@@ -363,8 +371,8 @@ class BackgroundJob:
                 elif self.pauses_for_import and self._yield.is_set():
                     # Row 1110: stopped at a safe point for an import, not by the operator; the import starts it again when it ends.
                     self._state = "paused"
-                    self._detail = PAUSED_FOR_IMPORT
-                    self._detail_frame = {"i18n": PAUSED_FOR_IMPORT, "vars": {}}
+                    self._detail = self.paused_detail
+                    self._detail_frame = {"i18n": self.paused_detail, "vars": {}}
                 else:
                     self._state = "done"
         except Exception as exc:  # noqa: BLE001 - a worker crash must not take the app down
@@ -768,6 +776,8 @@ def start_held_jobs(held: dict[str, int]) -> list[str]:
 
 #: The detail a paused job shows in the task manager (a locale key, translated x12).
 PAUSED_FOR_IMPORT = "Paused while an import runs; it starts again when the import ends."
+#: Row 1110: the line for a job the import does not start again itself (the AI language detection: its next collection pass does).
+PAUSED_UNTIL_NEXT_PASS = "Paused while an import runs; it starts again with the next collection pass after the import."
 
 _IMPORT_PAUSE_LOCK = threading.Lock()
 #: Row 1110: set while ``_resume_one`` calls a job's start-if-needed: the pause's mark, read again at the start itself.
@@ -797,6 +807,25 @@ def parked_writer_labels() -> list[str]:
         return [str(j.label) for j in kept(jobs, _is_parked_writer)]
     except Exception:  # noqa: BLE001 - unreadable: every writer is named, so the import refuses rather than waits for ever
         return ["a background job"]
+
+
+def window_parking_writer_labels() -> list[str]:
+    """Row 1110: the labels of the running writer jobs that park while an exclusive window holds the machine (``parks_for_window``),
+    parked yet or not: an import asked for now would open that window and then refuse for them by name mid-run, so it refuses its
+    start instead. Never raises; unreadable names every such job kind."""
+    try:
+        with _REG_LOCK:
+            jobs = list(_REGISTRY.values())
+        return [str(j.label) for j in kept(jobs, _runs_and_parks_for_window)]
+    except Exception:  # noqa: BLE001 - unreadable: refuse the start rather than fail mid-run
+        return ["a background job"]
+
+
+def _runs_and_parks_for_window(job: BackgroundJob) -> bool:
+    try:
+        return bool(job.parks_for_window and job._alive())
+    except Exception:  # noqa: BLE001 - unreadable reads as running: a refusal at the start, never a failure mid-run
+        return bool(getattr(job, "parks_for_window", False))
 
 
 def _is_parked_writer(job: BackgroundJob) -> bool:
@@ -950,6 +979,8 @@ def _resume_one(kind: str, mark: tuple[int, bool]) -> bool:
             return False
         if job._stop.is_set() and not cancelled_then:  # the operator's Cancel while the import ran: their decision stands
             return False
+        if job._alive() and job._by_operator:
+            return True  # the operator started it during the import (never paused): it runs; nothing to start again
         if job._alive():
             # Still running: its ask is withdrawn, so a job that had not reached its safe point goes on; one that met the ask late and
             # is in its own ``finally`` is let end first, or the start below would find it running.

@@ -299,7 +299,7 @@ def test_the_staging_paths_ask_before_a_byte_is_decrypted():
     vj = (ROOT / "src/backup/volume_job.py").read_text("utf-8")
     assert vj.index("refuse_while_writer_jobs_run(") < vj.index("staged = read_volume_backup(")
     legacy = (ROOT / "src/api/backup_v2.py").read_text("utf-8")
-    assert legacy.index("data = p.read_bytes()") < legacy.index("refuse_while_writer_jobs_run()") < legacy.index("staged = _stage_upload(")
+    assert legacy.index("data = p.read_bytes()") < legacy.index("refuse_while_writer_jobs_run(may_wait=False)") < legacy.index("staged = _stage_upload(")
     assert 'reason="writer-jobs"' in legacy
 
 

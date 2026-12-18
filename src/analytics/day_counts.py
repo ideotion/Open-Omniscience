@@ -766,7 +766,8 @@ def _worker(ctx: JobContext, *, engine: Engine | None = None) -> dict[str, Any]:
     return build(engine, ctx)
 
 
-# Row 1110: started by the boot and the idle maintenance, resumes from its cursor: an import pauses it and starts it again when it ends.
+# Row 1110: started by the boot and the idle maintenance: an import pauses it and starts it again when it ends (it resumes from its cursor
+# only while the corpus epoch is unchanged; after a committed import the build starts over, as it would have anyway).
 DAY_COUNTS_JOB = register_job(
     BackgroundJob(JOB_KIND, LABEL, _worker, is_writer=True, cancellable=True, resume_after_import=lambda: start_build_if_needed())
 )

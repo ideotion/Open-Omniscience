@@ -1287,6 +1287,11 @@ class VolumeBackupManager:
                         corpus_passphrase,
                         level=logging.WARNING,
                     )
+                # Row 1110: the jobs this restore paused start again once its hold is released (not inside an import run: that run's
+                # pause has an owner, which this leaves alone). Never raises.
+                from src.jobs.background import resume_jobs_after_import
+
+                resume_jobs_after_import()
         except RestoreRefused as exc:
             # NOT the operator: a swap barrier refused because another job still held
             # the corpus. Same disposable-staging, byte-identical-live-corpus outcome

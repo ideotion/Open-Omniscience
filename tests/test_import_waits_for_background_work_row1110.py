@@ -711,7 +711,7 @@ def test_a_failure_after_a_wipe_ends_the_run(monkeypatch, tmp_path):
     assert mgr._stopped_all_since_run()
     import inspect
 
-    assert "isinstance(exc, _wait_stopped_class()) or self._stopped_all_since_run()" in inspect.getsource(ImportQueueManager._drive)
+    assert "issubclass(type(exc), _wait_stopped_class()) or self._stopped_all_since_run()" in inspect.getsource(ImportQueueManager._drive)
 
 
 def test_a_direct_restore_inside_someone_elses_window_still_closes_its_own_pause(registry, monkeypatch):
@@ -829,6 +829,62 @@ def test_an_insights_start_asked_while_an_import_runs_is_made_at_its_end(registr
     assert out["started"] is False
     with bg._IMPORT_PAUSE_LOCK:
         assert IB.KIND in bg._IMPORT_PAUSE["kinds"]
+    started = []
+    monkeypatch.setattr(IB, "_busy_reason", lambda: None)
+    monkeypatch.setattr(IB._JOB, "start", lambda *a, **k: started.append(True))
+    monkeypatch.setitem(bg._REGISTRY, IB.KIND, IB._JOB)  # the fixture emptied the registry
+    assert IB.KIND in bg.resume_jobs_after_import()
+    assert started, "the import's end makes the start it held"
+
+
+def test_a_writer_that_parks_for_the_window_refuses_the_import_start(registry):
+    """The summary and translation queue waits while an import holds the machine: an import asked for while it runs refuses its start
+    by name, before anything runs, rather than failing mid-run."""
+    from src.backup import merge
+    from src.backup.import_queue import ImportQueueManager
+
+    gate = threading.Event()
+    job = bg.register_job(
+        bg.BackgroundJob("parks", "Summary & translation queue", lambda ctx: gate.wait(5), is_writer=True, cancellable=True,
+                         parks_for_window=True)
+    )
+    other = bg.register_job(bg.BackgroundJob("plain", "Plain", lambda ctx: gate.wait(5), is_writer=True))
+    try:
+        other.start()
+        assert merge.window_parking_refusal() is None, "an ordinary writer is waited for, not refused at the start"
+        job.start()
+        refusal = merge.window_parking_refusal()
+        assert refusal and "Summary & translation queue" in refusal
+        with pytest.raises(ValueError, match="Summary"):
+            ImportQueueManager._refuse_a_store_no_restore_may_enter([{"kind": "legacy", "path": "/nonexistent"}])
+    finally:
+        gate.set()
+        job.join(5)
+        other.join(5)
+
+
+def test_a_job_the_operator_started_during_the_import_is_not_started_again(registry):
+    gate = threading.Event()
+    starts = []
+    job = bg.register_job(
+        bg.BackgroundJob("op", "Op", lambda ctx: gate.wait(5), is_writer=True, cancellable=True,
+                         resume_after_import=lambda: starts.append(True))
+    )
+    try:
+        job.start_for_operator()
+        assert bg._resume_one("op", bg._pause_mark(job)) is True
+        assert starts == [], "nothing to start: the operator's run goes on"
+    finally:
+        gate.set()
+        job.join(5)
+
+
+def test_the_language_detection_says_its_next_collection_pass_starts_it():
+    from src.api import ai
+    from src.jobs import background as B
+
+    assert ai._LANGDETECT_JOB.paused_detail == B.PAUSED_UNTIL_NEXT_PASS
+    assert bg.BackgroundJob("d", "D", lambda ctx: None).paused_detail == B.PAUSED_FOR_IMPORT
 
 
 def test_an_unreadable_parked_check_refuses_rather_than_waits(registry, monkeypatch):
@@ -850,8 +906,30 @@ def test_a_direct_restore_starts_the_drain_before_the_paused_jobs(monkeypatch):
     monkeypatch.setattr(runner, "exclusive_window_open", lambda: False)
     monkeypatch.setattr(background, "start_jobs_after_refusal", lambda kinds: calls.append("drain") or [])
     monkeypatch.setattr(background, "resume_jobs_after_import", lambda owner=None: calls.append("resume"))
+    monkeypatch.setattr(merge, "_machine_held", lambda: False)
     merge.start_jobs_stopped_for_restore()
     assert calls[:2] == ["drain", "resume"]
+
+
+def test_a_direct_restore_still_holding_the_machine_leaves_the_resume_to_its_caller(monkeypatch):
+    """Under the volume restore's own collection pause the jobs are not started (Insights would decline and never be asked again):
+    the volume restore resumes them once that hold is released."""
+    import inspect
+
+    from src.backup import merge, volume_job
+    from src.jobs import background
+    from src.scheduler import runner
+
+    calls = []
+    monkeypatch.setattr(runner, "exclusive_window_open", lambda: False)
+    monkeypatch.setattr(background, "start_jobs_after_refusal", lambda kinds: calls.append("drain") or [])
+    monkeypatch.setattr(background, "resume_jobs_after_import", lambda owner=None: calls.append("resume"))
+    monkeypatch.setattr(merge, "_machine_held", lambda: True)
+    merge.start_jobs_stopped_for_restore()
+    assert calls == ["drain"]
+    src = inspect.getsource(volume_job)
+    released = src.index("resume_after_exclusive_operation(was_paused, claim=hold_claim)")
+    assert src.index("resume_jobs_after_import()", released) > released
 
 
 def test_a_run_ended_by_a_parked_refusal_reads_as_an_error_not_a_stop():
@@ -860,6 +938,6 @@ def test_a_run_ended_by_a_parked_refusal_reads_as_an_error_not_a_stop():
     from src.backup import import_queue
 
     src = inspect.getsource(import_queue.ImportQueueManager._drive)
-    assert "refused_halt = refused_halt or isinstance(exc, _parked_refused_class())" in src
+    assert "refused_halt = refused_halt or issubclass(type(exc), _parked_refused_class())" in src
     assert "stopped = self._stop.is_set() or (halted and not refused_halt)" in src
     assert import_queue._parked_refused_class().__name__ == "ParkedWriterRefused"

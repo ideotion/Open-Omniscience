@@ -831,7 +831,7 @@ _HANDED_ON_RAISES = {
     "src/backup/country_migration.py": 1,
     "src/backup/export_job.py": 12,
     "src/backup/folder_backup.py": 7,  # row 776: _TempCreateRefused(num) is handed the errno only; its sentence is fixed
-    "src/backup/import_queue.py": 4,  # row 1110: the start's writer refusal (a variable) went; WaitStopped(a module constant) came
+    "src/backup/import_queue.py": 5,  # row 1110: WaitStopped(a module constant) came; the start refuses a window-parking writer by name
     "src/backup/lane_merge.py": 1,
     "src/backup/merge.py": 15,  # rows 1046/1048: RestoreRefused(_ACTIVATION_UNRECORDED); row 1110: WaitStopped(STOPPED_WHILE_WAITING), constants
     "src/backup/newsletter_export.py": 2,

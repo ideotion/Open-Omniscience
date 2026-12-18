@@ -928,7 +928,14 @@ class ImportQueueManager:
         except HalfMigratedStoreRefused as refused:
             raise ValueError(str(refused)) from None
         # Row 1110: a background job writing to the corpus (or an export) no longer refuses the start: the run WAITS for it before each
-        # restore and goes on by itself when it ends (``_wait_for_writers``), and the jobs the app started pause for the import.
+        # restore and goes on by itself when it ends (``_wait_for_writers``), and the jobs the app started pause for the import. Except a
+        # job that itself waits while an import holds the machine (the summary and translation queue): the run would refuse for it by
+        # name mid-run, so the start refuses now, as R659 did, before anything runs.
+        from src.backup.merge import window_parking_refusal
+
+        parking = window_parking_refusal()
+        if parking:
+            raise ValueError(parking)
 
     @staticmethod
     def _refuse_unreadable_backup_manifests(items: list[dict]) -> None:
@@ -1247,12 +1254,12 @@ class ImportQueueManager:
                     # group is discarded exactly as for a failure -- a half-merged copy
                     # is unsafe whatever interrupted it.
                     stopped_here = self._stop.is_set()
-                    if isinstance(exc, _wait_stopped_class()) or self._stopped_all_since_run():
+                    if issubclass(type(exc), _wait_stopped_class()) or self._stopped_all_since_run():
                         # Row 1110: a wait ended by a Stop, a shutdown or a wipe ends the run, never the next item; so does any failure
                         # after a shutdown or a wipe began (a wait inside a volume restore reaches here as that restore's error), and a
                         # refusal for a job parked for the run's window (it stays parked for the whole run), which reads "error".
                         halted = True
-                        refused_halt = refused_halt or isinstance(exc, _parked_refused_class())
+                        refused_halt = refused_halt or issubclass(type(exc), _parked_refused_class())
                     # What the item raised is the item's error (served by the status route and persisted in
                     # ``import_queue.json``) and a log record. A single-file restore raises the route layer's own
                     # ``HTTPException``, whose text can name the exception that caused it, and the queue is the
