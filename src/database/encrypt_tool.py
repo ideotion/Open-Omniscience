@@ -334,7 +334,7 @@ def _drain_wal(p: Path) -> None:
         # a raw "disk I/O error". Said in this tool's fixed words, never the driver's: the store stays pending, tried at the next
         # unlock. An operational refusal (busy, locked, I/O) is the in-use case; any other (a damaged file, not a database) is not
         # called "in use", it is said as a store that could not be read for the encryption (Opus read of #2706).
-        log_failure(_LOG, "the checkpoint before encrypting a store was refused; it stays pending", exc, level=logging.WARNING)
+        log_failure(_LOG, f"the checkpoint before encrypting {p.name} was refused; it stays pending", exc, level=logging.WARNING)
         if _held_by_another(exc):
             raise EncryptToolError(sentence.said(_IN_USE_BEFORE_ENCRYPTING, name=p.name)) from None
         raise EncryptToolError(sentence.said(_SOURCE_UNREADABLE, name=p.name)) from None
