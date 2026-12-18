@@ -457,93 +457,96 @@ def _export_and_swap(p: Path, key: str, ts: str, library: bool, removed: list[st
     """Export, verify and swap (the body of :func:`encrypt_database`). ``removed`` collects the side files removed inside the window.
     Returns ``(True, the replaced file's second name or None)`` once the swap is made; raises otherwise."""
     enc_tmp = p.with_name(p.name + f".enc-{ts}")
-    try:
-        seen = None
-        if not library:  # the library keeps its gates (R741); another store has none that holds an outside connection
-            _drain_wal(p)
-            seen = _store_seen(p)
-            # a commit between that drain and that look would be inside ``seen``: a second drain moves it into the main file,
-            # which the look below then sees (an empty -wal drains without writing anything)
-            _drain_wal(p)
-            if _store_seen(p) != seen:
-                raise EncryptToolError(sentence.said(_CHANGED_WHILE_ENCRYPTING, name=p.name))
-        if seen is None:
-            try:
-                reencrypt_plain_to(p, enc_tmp, key)
-            except ExportSourceUnreadable:  # row 1017: its fixed words, said as this tool's own refusal
-                raise EncryptToolError(sentence.said(_SOURCE_UNREADABLE, name=p.name)) from None
-        else:
-            _export_drained(p, enc_tmp, key, seen)
+    from src.database.enc_leftover import export_held
 
-        src = connect(p, check_same_thread=False)
+    with export_held(enc_tmp):  # row 1107: a Delete in any process refuses this copy for the whole run
         try:
-            want = _table_counts(src)
-        finally:
-            src.close()
-        chk = connect(enc_tmp, key=key, check_same_thread=False)
-        try:
-            ok = chk.execute("PRAGMA quick_check").fetchone()[0] == "ok"
-            got = _table_counts(chk)
-        finally:
-            chk.close()
-        if not ok or got != want:
-            raise EncryptToolError(
-                f"verification failed on {p.name} (quick_check={ok}, counts match="
-                f"{got == want}); the original file is untouched"
-            )
-        wal = p.with_name(p.name + "-wal")
-
-        retired = _retired_name(p, ts)
-        from src.database.at_rest_state import probes_held
-
-        try:
-            # Row 149: no status probe holds a connection on the store while it is swapped (on Windows it would refuse the replace);
-            # held around the swap only, never the export, so a status read waits a moment at most.
-            with probes_held(), _library_window(enc_tmp) if library else nullcontext():
-                if seen is not None and _store_seen(p) != seen:  # row 1005: another connection wrote since the drain
+            seen = None
+            if not library:  # the library keeps its gates (R741); another store has none that holds an outside connection
+                _drain_wal(p)
+                seen = _store_seen(p)
+                # a commit between that drain and that look would be inside ``seen``: a second drain moves it into the main file,
+                # which the look below then sees (an empty -wal drains without writing anything)
+                _drain_wal(p)
+                if _store_seen(p) != seen:
                     raise EncryptToolError(sentence.said(_CHANGED_WHILE_ENCRYPTING, name=p.name))
-                vanished = False
-                for suffix in ("-wal", "-shm"):
-                    stale = p.with_name(p.name + suffix)
-                    # the guard-clause form, not ``if stale.exists(): stale.unlink()``: a loop whose body ends in a bare ``if`` has its back-edge
-                    # outside the exception table of the ``try`` around it on CPython 3.13 (R163; tests/test_gates_survive_an_interrupt.py)
-                    if not stale.exists():
-                        continue
-                    if _unlink_side_file(stale, retry=not library):
-                        vanished = True
-                        continue
-                    removed.append(suffix)
-                if vanished and not _plaintext_matches_export(p, enc_tmp, key):
-                    raise EncryptToolError(sentence.said(_CHANGED_WHILE_ENCRYPTING, name=p.name))
-                if not library and wal.exists():  # a connection opened and wrote after the side files went
-                    raise EncryptToolError(sentence.said(_CHANGED_WHILE_ENCRYPTING, name=p.name))
-                retired = _link_retired(p, retired)
+            if seen is None:
                 try:
-                    os.replace(enc_tmp, p)  # atomic on the same filesystem
-                    note_replaced()  # row 148: a lane connection on the old file is refused at its next statement
-                    if library:
-                        # R856 (3): the library file was replaced, so no pending source delete the record names may match it again
-                        # (a later file given the old inode could otherwise). Never raises.
-                        from src.database import at_rest_state
+                    reencrypt_plain_to(p, enc_tmp, key)
+                except ExportSourceUnreadable:  # row 1017: its fixed words, said as this tool's own refusal
+                    raise EncryptToolError(sentence.said(_SOURCE_UNREADABLE, name=p.name)) from None
+            else:
+                _export_drained(p, enc_tmp, key, seen)
 
-                        at_rest_state.drop_pending_delete(p, at_rest_state.pending_delete_nonces(p))
-                except OSError:
-                    _drop_name(retired)  # only the second NAME goes: the plaintext file is still the library under its own name
+            src = connect(p, check_same_thread=False)
+            try:
+                want = _table_counts(src)
+            finally:
+                src.close()
+            chk = connect(enc_tmp, key=key, check_same_thread=False)
+            try:
+                ok = chk.execute("PRAGMA quick_check").fetchone()[0] == "ok"
+                got = _table_counts(chk)
+            finally:
+                chk.close()
+            if not ok or got != want:
+                raise EncryptToolError(
+                    f"verification failed on {p.name} (quick_check={ok}, counts match="
+                    f"{got == want}); the original file is untouched"
+                )
+            wal = p.with_name(p.name + "-wal")
+
+            retired = _retired_name(p, ts)
+            from src.database.at_rest_state import probes_held
+
+            try:
+                # Row 149: no status probe holds a connection on the store while it is swapped (on Windows it would refuse the replace);
+                # held around the swap only, never the export, so a status read waits a moment at most.
+                with probes_held(), _library_window(enc_tmp) if library else nullcontext():
+                    if seen is not None and _store_seen(p) != seen:  # row 1005: another connection wrote since the drain
+                        raise EncryptToolError(sentence.said(_CHANGED_WHILE_ENCRYPTING, name=p.name))
+                    vanished = False
+                    for suffix in ("-wal", "-shm"):
+                        stale = p.with_name(p.name + suffix)
+                        # the guard-clause form, not ``if stale.exists(): stale.unlink()``: a loop whose body ends in a bare ``if`` has its back-edge
+                        # outside the exception table of the ``try`` around it on CPython 3.13 (R163; tests/test_gates_survive_an_interrupt.py)
+                        if not stale.exists():
+                            continue
+                        if _unlink_side_file(stale, retry=not library):
+                            vanished = True
+                            continue
+                        removed.append(suffix)
+                    if vanished and not _plaintext_matches_export(p, enc_tmp, key):
+                        raise EncryptToolError(sentence.said(_CHANGED_WHILE_ENCRYPTING, name=p.name))
+                    if not library and wal.exists():  # a connection opened and wrote after the side files went
+                        raise EncryptToolError(sentence.said(_CHANGED_WHILE_ENCRYPTING, name=p.name))
+                    retired = _link_retired(p, retired)
+                    try:
+                        os.replace(enc_tmp, p)  # atomic on the same filesystem
+                        note_replaced()  # row 148: a lane connection on the old file is refused at its next statement
+                        if library:
+                            # R856 (3): the library file was replaced, so no pending source delete the record names may match it again
+                            # (a later file given the old inode could otherwise). Never raises.
+                            from src.database import at_rest_state
+
+                            at_rest_state.drop_pending_delete(p, at_rest_state.pending_delete_nonces(p))
+                    except OSError:
+                        _drop_name(retired)  # only the second NAME goes: the plaintext file is still the library under its own name
+                        raise
+            except OSError as refused:
+                # Windows: a request of this app or another program still had the file open (R741, row 145). No retry here: the gate this
+                # holds may be what that request waits on. Fixed words, the chain cut (the OS's text names a path). ONLY for the library:
+                # the words name the library file and say it was not encrypted, which is true only for the corpus, the FIRST store
+                # ``encrypt_all`` encrypts. A later store (the custody log, a lane) refused after the corpus became ciphertext keeps the
+                # error it always raised, never a sentence that would tell the operator nothing was encrypted.
+                from src.backup.merge import _file_is_locked
+
+                if not library or not _file_is_locked(refused):
                     raise
-        except OSError as refused:
-            # Windows: a request of this app or another program still had the file open (R741, row 145). No retry here: the gate this
-            # holds may be what that request waits on. Fixed words, the chain cut (the OS's text names a path). ONLY for the library:
-            # the words name the library file and say it was not encrypted, which is true only for the corpus, the FIRST store
-            # ``encrypt_all`` encrypts. A later store (the custody log, a lane) refused after the corpus became ciphertext keeps the
-            # error it always raised, never a sentence that would tell the operator nothing was encrypted.
-            from src.backup.merge import _file_is_locked
-
-            if not library or not _file_is_locked(refused):
-                raise
-            raise EncryptToolError(_held_words(removed)) from None
-    finally:
-        enc_tmp.unlink(missing_ok=True)
-    return True, retired
+                raise EncryptToolError(_held_words(removed)) from None
+        finally:
+            enc_tmp.unlink(missing_ok=True)
+        return True, retired
 
 
 #: The two refusals of a swap Windows would not allow because the library file was still open (R741, row 145). FIXED words (keyed in every

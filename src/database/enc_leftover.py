@@ -20,12 +20,14 @@ Copyright (C) 2026 Ideotion. GPL-3.0-or-later.
 
 from __future__ import annotations
 
+import contextlib
 import os
 import re
 import stat
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -71,6 +73,67 @@ BUSY = (
 )
 
 _LOCK = threading.Lock()
+
+#: Row 1107: the sidecar an encryption holds an operating-system lock on for its whole run, ``<leftover name>.held``. Its
+#: existence means nothing (a killed run leaves it): only the lock held on an open handle says a run is still making the copy.
+HELD_SUFFIX = ".held"
+
+
+@contextmanager
+def export_held(enc_tmp: Path) -> Iterator[None]:
+    """Row 1107: held around an encryption's export, verification and swap of ``enc_tmp`` (``<store>.enc-<time>``), so a Delete
+    in ANY process sees the run however long it lasts (the :data:`RECENT_S` window alone missed a verification longer than it).
+    ``flock`` on POSIX, ``msvcrt.locking`` on Windows; the kernel lets go when the run ends by any means. Where the filesystem
+    cannot lock, or the sidecar cannot be made, the run goes on unheld (a Delete there then refuses, see :func:`_run_holds`).
+    The sidecar is removed at the end. Never raises of its own."""
+    from src.safety.file_lock import _release_os_lock, _try_os_lock
+
+    side: Path | None = None
+    fd: int | None = None
+    locked = False
+    try:
+        side = enc_tmp.with_name(enc_tmp.name + HELD_SUFFIX)
+        try:
+            fd = os.open(side, os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0), 0o600)
+            _try_os_lock(fd, False)
+            locked = True
+        except OSError:
+            pass  # unheld: the Delete refuses while the sidecar is there and cannot be locked
+        yield
+    finally:
+        if fd is not None and side is not None:
+            if locked:
+                with contextlib.suppress(OSError):
+                    _release_os_lock(fd)
+            with contextlib.suppress(OSError):
+                os.close(fd)
+            with contextlib.suppress(OSError):
+                side.unlink()
+
+
+def _run_holds(folder: Folder, name: str) -> bool:
+    """Row 1107: whether an encryption run (in this process or another) still holds the leftover ``name``'s sidecar. A sidecar
+    that is not there says nothing (an older run, or none); one whose lock this call can take was left by a run that ended (it is
+    removed with the leftover); one that cannot be opened or locked for any other reason is read as held, so nothing is deleted
+    (fail closed: the user can delete the file by hand)."""
+    from src.safety.file_lock import _release_os_lock, _try_os_lock
+
+    try:
+        fd = folder.open_ro(name + HELD_SUFFIX)
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True
+    try:
+        try:
+            _try_os_lock(fd, False)
+        except OSError:
+            return True  # held by a run, or a filesystem that cannot lock: nothing is deleted
+        with contextlib.suppress(OSError):
+            _release_os_lock(fd)
+        return False
+    finally:
+        os.close(fd)
 
 
 def _stores() -> list[tuple[str, Path]]:
@@ -230,6 +293,9 @@ def remove_leftover(name: str, busy: list[str] | Callable[[], list[str]] | None 
             folder = own_net.Folder(folder_path)
         except OSError as exc:
             return {**out, "message": NOT_DELETED, "reason": exc.strerror or type(exc).__name__}
+        if _run_holds(folder, name):  # row 1107: an encryption in this or another process is still making it, however long
+            folder.close()
+            return {**out, "message": BUSY, "busy": ["an encryption"]}
         overwrite: str | None = None
         kind: bool | None = None
         try:
@@ -284,6 +350,8 @@ def remove_leftover(name: str, busy: list[str] | Callable[[], list[str]] | None 
                 except OSError as exc:
                     return {**out, "message": failed, "reason": exc.strerror or type(exc).__name__}
                 own_net.drop_overwritten(name)
+                with contextlib.suppress(OSError):  # row 1107: a sidecar left by a run that ended goes with its leftover
+                    folder.unlink(name + HELD_SUFFIX)
             finally:
                 if fd_open:
                     os.close(fd)
