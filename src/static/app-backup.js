@@ -5244,12 +5244,15 @@
       _renderAtStartRequest();
     }
     // Row 1021 (R1062): a request to encrypt at the next start is said in the panel, with a button that withdraws it.
+    let _atStartSeq = 0;
     async function _renderAtStartRequest() {
       const panel = $("atrest-encrypt"); if (!panel) return;
       const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
-      let line = panel.querySelector("#atrest-at-start");
+      const mine = ++_atStartSeq;
       let offer = null;
       try { offer = await api("/api/system/encrypt-at-next-start"); } catch (_e) { offer = null; }
+      if (mine !== _atStartSeq) return;  // a newer read (after a request or a cancel) draws the line
+      let line = panel.querySelector("#atrest-at-start");
       if (!offer || !offer.requested) { if (line) line.remove(); return; }
       if (!line) {
         line = document.createElement("div");
@@ -5257,7 +5260,7 @@
         line.className = "caveat";
         panel.insertBefore(line, panel.firstChild ? panel.firstChild.nextSibling : null);
       }
-      line.textContent = "";
+      line.replaceChildren();
       const words = document.createElement("span");
       ooLive(words, () => t("Encryption is asked for the next start: when the app starts again, it asks for the passphrase before it opens anything, and is unavailable while it encrypts. Until then the library stays NOT encrypted."));
       const cancel = document.createElement("button");

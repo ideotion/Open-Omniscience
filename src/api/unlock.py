@@ -102,13 +102,14 @@ def app_lock_state() -> str:
     p = main_db_path()
     if p is None:
         return "unlocked-plaintext"
-    state = state_for_header(main_header_state(p))
-    if state == "unlocked-plaintext":
-        # Row 1021 (R1062): this start was asked to encrypt the plaintext library before anything opens it (read once per process).
-        from src.database import encrypt_at_start
+    from src.database import encrypt_at_start
 
-        if encrypt_at_start.asked():
-            return "encrypt-at-start"
+    if encrypt_at_start.running():  # row 1021: closed for the whole run, whatever the swapped header and the held key say
+        return "encrypt-at-start"
+    state = state_for_header(main_header_state(p))
+    # Row 1021 (R1062): this start was asked to encrypt the plaintext library before anything opens it (read once per process).
+    if state == "unlocked-plaintext" and encrypt_at_start.asked():
+        return "encrypt-at-start"
     return state
 
 
@@ -575,11 +576,12 @@ def encrypt_at_start_skip() -> dict:
     """Row 1021: "Start without encrypting": the request is removed and the app starts as usual, unencrypted."""
     from src.database import encrypt_at_start
 
-    if app_lock_state() != "encrypt-at-start":
-        raise HTTPException(status_code=409, detail="this start was not asked to encrypt")
-    gone = encrypt_at_start.clear()
-    _LOG.info("encryption at this start declined; the app starts unencrypted")
-    _start_upkeep_after_the_answer()
+    with _AT_START_ONE_AT_A_TIME:  # never beside a running encryption, and never twice
+        if app_lock_state() != "encrypt-at-start" or encrypt_at_start.running():
+            raise HTTPException(status_code=409, detail="this start was not asked to encrypt")
+        gone = encrypt_at_start.clear()
+        _LOG.info("encryption at this start declined; the app starts unencrypted")
+        _start_upkeep_after_the_answer()
     return {"started": True, "request_removed": gone, "state": app_lock_state()}
 
 
@@ -590,7 +592,12 @@ def encrypt_at_start_now(body: AtStartBody) -> dict:
     library is encrypted changes nothing and the page asks again (or starts without encrypting); after it, the app opens with the key
     and the stores left are finished at the next unlock, as after the encrypt button."""
     from src.database import at_rest_state, encrypt_at_start
-    from src.database.connect import SnapshotLeftOnDisk, invalidate_header_cache, set_passphrase
+    from src.database.connect import (
+        SnapshotLeftOnDisk,
+        get_passphrase,
+        invalidate_header_cache,
+        set_passphrase,
+    )
     from src.database.encrypt_tool import (
         EncryptNoRoom,
         EncryptPartial,
@@ -612,21 +619,35 @@ def encrypt_at_start_now(body: AtStartBody) -> dict:
             raise HTTPException(status_code=409, detail="this start was not asked to encrypt")
         partial = None
         try:
-            reports = encrypt_all(body.passphrase, on_library_encrypted=lambda: set_passphrase(body.passphrase), at_start=True)
-        except EncryptPartial as left:
-            partial, reports = left, {}
-        except EncryptNoRoom as refused:
-            raise HTTPException(status_code=507, detail=http_detail(refused, "", body.passphrase, withheld=UNREADABLE_TEXT)) from None
-        except SnapshotLeftOnDisk as left_copy:
-            raise HTTPException(status_code=500, detail=http_detail(left_copy, "", body.passphrase, withheld=UNREADABLE_TEXT)) from None
-        except EncryptToolError as exc:
-            raise HTTPException(status_code=400, detail=http_detail(exc, "", body.passphrase, withheld=UNREADABLE_TEXT)) from None
-        set_passphrase(body.passphrase)
-        _close_plaintext_serves()  # none is built before this answer; closed all the same, as after the encrypt button
-        invalidate_header_cache()  # the lock state reads the swapped file's header now, not the cached plaintext one
-        encrypt_at_start.clear()  # the library is ciphertext now: this start's request is done
-        _LOG.info("store encrypted at start" + (" (other stores still pending)" if partial is not None else ""))
-        _start_upkeep_after_the_answer()
+            with encrypt_at_start.run_window():
+                try:
+                    reports = encrypt_all(
+                        body.passphrase, on_library_encrypted=lambda: set_passphrase(body.passphrase), at_start=True
+                    )
+                except EncryptPartial as left:
+                    partial, reports = left, {}
+                except EncryptNoRoom as refused:
+                    raise HTTPException(
+                        status_code=507, detail=http_detail(refused, "", body.passphrase, withheld=UNREADABLE_TEXT)
+                    ) from None
+                except SnapshotLeftOnDisk as left_copy:
+                    raise HTTPException(
+                        status_code=500, detail=http_detail(left_copy, "", body.passphrase, withheld=UNREADABLE_TEXT)
+                    ) from None
+                except EncryptToolError as exc:
+                    raise HTTPException(
+                        status_code=400, detail=http_detail(exc, "", body.passphrase, withheld=UNREADABLE_TEXT)
+                    ) from None
+                set_passphrase(body.passphrase)
+        finally:
+            # Whatever ended the run: once a key is held the library is ciphertext (it is handed over at the swap), so the request
+            # is done and the app opens with it; before that nothing changed, and the page asks again.
+            if get_passphrase() is not None:
+                _close_plaintext_serves()  # none is built before this answer; closed all the same, as after the encrypt button
+                invalidate_header_cache()  # the lock state reads the swapped file's header now, not the cached plaintext one
+                encrypt_at_start.clear()
+                _LOG.info("store encrypted at start" + (" (other stores still pending)" if partial is not None else ""))
+                _start_upkeep_after_the_answer()
     at_rest = at_rest_state.status()
     out = {"encrypted": at_rest["complete"], "reports": reports, "state": app_lock_state(), "at_rest": at_rest}
     if partial is not None:

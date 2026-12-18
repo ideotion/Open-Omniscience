@@ -377,3 +377,73 @@ def test_asked_then_started_without_encrypting(tmp_path):
     assert out["state"] == "encrypt-at-start" and out["skip"] == 200
     assert out["after"] == "unlocked-plaintext" and out["sources"] == 200
     assert out["file_encrypted"] is False and out["marker_left"] is False
+
+
+# --- from the reads on 90c119082 ---------------------------------------------------------------------------------------------
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the descriptor list is the POSIX check (Windows locks are per handle)")
+def test_an_attach_which_raises_no_event_is_still_seen_through_the_descriptors(ledger, tmp_path):
+    p = _store(tmp_path / "a.db")
+    assert ledger.proven_closed(p)
+    other = sqlite3.connect(":memory:")
+    try:
+        other.execute("ATTACH DATABASE ? AS a", (str(p),))
+        other.execute("SELECT count(*) FROM a.t").fetchone()
+        assert not ledger.proven_closed(p)
+        with ledger.refusing(p) as proven:
+            assert proven is False
+    finally:
+        other.close()
+    assert ledger.proven_closed(p)
+
+
+@pytest.mark.parametrize("name,memory", [
+    ("file:/x/mode=memory/s.db", False),
+    ("file:/x.db?cache=shared&note=mode=memory", False),
+    ("file:a?mode=memory", True),
+    ("file::memory:", True),
+    ("file:/x.db?mode=ro", False),
+])
+def test_only_the_mode_parameter_makes_an_in_memory_store(name, memory):
+    from src.paths import sqlite_target
+
+    assert (sqlite_target(name) is None) is memory
+
+
+def test_the_lock_gate_stays_closed_for_the_whole_run(monkeypatch):
+    from src.api import unlock
+    from src.database import encrypt_at_start
+
+    monkeypatch.setattr(unlock, "main_db_path", lambda: Path("/nonexistent/open_omniscience.db"))
+    with encrypt_at_start.run_window():
+        assert unlock.app_lock_state() == "encrypt-at-start"
+    assert not encrypt_at_start.running()
+
+
+def test_start_without_encrypting_is_refused_while_the_encryption_runs(monkeypatch):
+    from fastapi import HTTPException
+
+    from src.api import unlock
+    from src.database import encrypt_at_start
+
+    monkeypatch.setattr(unlock, "main_db_path", lambda: Path("/nonexistent/open_omniscience.db"))
+    finished = []
+    monkeypatch.setattr(unlock, "_start_upkeep_after_the_answer", lambda: finished.append(1))
+    with encrypt_at_start.run_window(), pytest.raises(HTTPException) as refused:
+        unlock.encrypt_at_start_skip()
+    assert refused.value.status_code == 409 and not finished
+
+
+def test_a_request_left_beside_an_encrypted_library_is_removed_at_boot(marker_dir, monkeypatch):
+    from src.database import encrypt_at_start
+
+    encrypt_at_start.request()
+    lib = marker_dir / "open_omniscience.db"
+    lib.write_bytes(b"\x00" * 4096)
+    monkeypatch.setattr("src.database.connect.is_encrypted_file", lambda p: False)
+    encrypt_at_start.drop_beside_an_encrypted_library(lib)
+    assert encrypt_at_start.requested_on_disk()  # beside a plaintext library it stays
+    monkeypatch.setattr("src.database.connect.is_encrypted_file", lambda p: True)
+    encrypt_at_start.drop_beside_an_encrypted_library(lib)
+    assert not encrypt_at_start.requested_on_disk()

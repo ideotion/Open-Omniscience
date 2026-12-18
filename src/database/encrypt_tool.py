@@ -764,7 +764,8 @@ def _encrypt_the_rest(
     pending: list[str] = []
     for name, path in rows:
         try:
-            reports[name] = encrypt_store(name, path, key, main=main, at_start=at_start)
+            # row 1021: at start a failed store leaves no plaintext snapshot behind (it would eat the room the next try needs)
+            reports[name] = encrypt_store(name, path, key, main=main, at_start=at_start, keep_snapshot_on_failure=not at_start)
         except EncryptNoRoom as refused:
             # R793: said to the operator, in its fixed words (no path, no key), beside which stores were not done.
             _LOG.warning("the %s store was not encrypted yet: no room for its copies, or the room was not read; it stays pending", name)

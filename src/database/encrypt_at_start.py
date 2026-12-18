@@ -34,7 +34,7 @@ _FORMAT = 1
 _MAX_BYTES = 256
 
 _LOCK = threading.Lock()
-_ASKED: bool | None = None  # read once per process
+_ASKED: bool | None = None  # read once per process, at the first look (the boot's own lock-state read)
 
 
 def _marker() -> Path:
@@ -46,8 +46,14 @@ def _marker() -> Path:
 def _read_marker() -> bool:
     """Whether a well-formed marker is there: a regular file (no link followed), at most :data:`_MAX_BYTES`, ``{"v": 1}``."""
     p = _marker()
-    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
     try:
+        if os.name == "nt":  # no O_NOFOLLOW there: a link (or any reparse point) is looked at first, and never followed
+            import stat as _stat
+
+            st0 = os.lstat(p)
+            if _stat.S_ISLNK(st0.st_mode) or getattr(st0, "st_file_attributes", 0) & 0x400:
+                return False
         fd = os.open(p, flags)
     except OSError:
         return False
@@ -78,9 +84,33 @@ def asked() -> bool:
         return _ASKED
 
 
-def note_seen_at_boot() -> None:
-    """Read the marker now, at boot, before anything else asks: a marker written later in this session never changes it."""
-    asked()
+def drop_beside_an_encrypted_library(main: Path | None) -> None:
+    """At boot: a request left beside a library that is not plaintext (a run that encrypted it and stopped before it removed the
+    request, or one encrypted another way) is removed, so it never says "at the next start" again. Reads the header only."""
+    if main is None or not requested_on_disk():
+        return
+    from src.database.connect import is_encrypted_file
+
+    if is_encrypted_file(main) is True and withdraw():
+        _LOG.info("a request to encrypt at start was left beside an encrypted library; removed")
+
+
+_RUNNING = threading.Event()
+
+
+def running() -> bool:
+    """Whether the encryption at this start is running now (the lock gate stays closed until it ends, whatever the header says)."""
+    return _RUNNING.is_set()
+
+
+@contextlib.contextmanager
+def run_window():
+    """Marks the encryption at this start as running, for the lock gate, until the block ends."""
+    _RUNNING.set()
+    try:
+        yield
+    finally:
+        _RUNNING.clear()
 
 
 def request() -> None:

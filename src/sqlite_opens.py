@@ -23,6 +23,15 @@ open a file, records every file opened that way, by resolved path and by device 
 :func:`refusing` holds a file shut to the standard library while ``sqlcipher3`` reads it: an open of it raises instead of
 reaching SQLite. The proof and the hold are taken under one lock, so no open slips in between.
 
+Not every way into a file raises an event: an ``ATTACH DATABASE`` from a standard-library connection on another file does not,
+nor does a library that is not the standard one (apsw, an extension), and a connection closed while one of its statements is
+still unfinished keeps its descriptor until that statement is collected. So the proof also asks the system: on Linux
+(``/proc/self/fd``) and macOS (``/dev/fd``) no descriptor of this process may be the store, its ``-wal`` or its ``-shm``
+(device and inode); a POSIX system where that list cannot be read proves nothing. Windows has no such list, and does not need
+it for what this guards: there SQLite locks through byte-range locks on each handle, which the two libraries see across handles
+in one process; the hazard is POSIX's per-process advisory locks. Opens in another interpreter of the process (a
+subinterpreter, none in this app) raise their events there, not here.
+
 ``sqlcipher3`` opens raise no event and are not recorded: they are the same library as the export, which sees its own locks.
 Nothing here opens a file, and nothing records a path anywhere but in memory.
 """
@@ -155,31 +164,93 @@ def own_opens() -> Iterator[None]:
         yield
     finally:
         _LOCAL.scope = None
-        with _LOCK:
-            for keys, conn in scope:
-                if conn is None or not _is_closed(conn):
-                    _MAYBE_OPEN.update(keys)
-        scope.clear()
+        _settle(scope)
+
+
+def _settle(scope: list) -> None:
+    """At the end of an :func:`own_opens` block: a connection that does not say it is closed marks its file as possibly open."""
+    with _LOCK:
+        for keys, conn in scope:
+            if conn is None or not _is_closed(conn):
+                _MAYBE_OPEN.update(keys)
+    scope.clear()
+
+
+def _store_ids(path: str | os.PathLike[str]) -> set[tuple[int, int]]:
+    """Device and inode of the store, its ``-wal`` and its ``-shm``, those that exist."""
+    base = os.path.realpath(os.fspath(path))
+    out: set[tuple[int, int]] = set()
+    for name in (base, base + "-wal", base + "-shm"):
+        try:
+            st = os.stat(name)
+        except OSError:
+            continue
+        out.add((st.st_dev, st.st_ino))
+    return out
+
+
+def _held_by_a_descriptor(ids: set[tuple[int, int]]) -> bool:
+    """Whether a descriptor of this process is one of ``ids``, as the system lists them (see the module's words on Windows). A POSIX
+    system whose list cannot be read answers True: nothing is proven there."""
+    if os.name == "nt":
+        return False
+    where = next((d for d in ("/proc/self/fd", "/dev/fd") if os.path.isdir(d)), None)
+    if where is None:
+        return True
+    try:
+        names = os.listdir(where)
+    except OSError:
+        return True
+    # The read-only descriptors the app's header reads keep parked on a store (R789: closing them would drop the POSIX locks
+    # its connections hold) are not connections: they take no lock and map nothing, and are never closed while another
+    # descriptor is on the file. Each is left out only while it is still that reader (row 335).
+    try:
+        from src.database.connect import _parked_reader_numbers
+
+        readers = _parked_reader_numbers()
+    except Exception:  # noqa: BLE001 - not known: none is left out (fails closed)
+        readers = set()
+    for name in names:
+        if name in readers:
+            continue
+        try:
+            st = os.fstat(int(name))
+        except (OSError, ValueError):
+            continue  # closed since the listing, or not a number
+        if (st.st_dev, st.st_ino) in ids:
+            return True
+    return False
+
+
+def _proof_locked(keys: set[tuple], ids: set[tuple[int, int]]) -> bool:
+    return _INSTALLED and not _BLIND and not (keys & _MAYBE_OPEN) and not _held_by_a_descriptor(ids)
 
 
 def proven_closed(path: str | os.PathLike[str]) -> bool:
     """Whether it is proven that no standard-library connection in this process has ``path`` open: the hook was installed before
-    any could be made, every open could be placed, and none of ``path``'s keys was opened outside an own scope or left open in one.
+    any could be made, every open could be placed, none of ``path``'s keys was opened outside an own scope or left open in one,
+    and no descriptor of the process is the store or its side files.
     """
-    keys = keys_of(path)
+    import gc
+
+    gc.collect()  # a connection whose last statement is collected now lets go of its descriptor first
+    keys, ids = keys_of(path), _store_ids(path)
     with _LOCK:
-        return _INSTALLED and not _BLIND and not (keys & _MAYBE_OPEN)
+        return _proof_locked(keys, ids)
 
 
 @contextlib.contextmanager
 def refusing(path: str | os.PathLike[str]) -> Iterator[bool]:
     """Hold ``path`` shut to standard-library opens for the block. Yields whether, at the moment the hold was taken (under the same
     lock), it was proven that none had it open; the caller must not let ``sqlcipher3`` read it when this is False."""
+    import gc
+
     taken: list[tuple] = []  # the holds this block took, given back once each (an interrupt anywhere leaves none behind)
     try:
-        keys = keys_of(path)
+        gc.collect()
+        keys, ids = keys_of(path), _store_ids(path)
         with _LOCK:
-            proven = _INSTALLED and not _BLIND and not (keys & _MAYBE_OPEN)
+            proven = _proof_locked(keys, ids)
             for k in keys:
                 _REFUSED[k] = _REFUSED.get(k, 0) + 1
                 taken.append(k)

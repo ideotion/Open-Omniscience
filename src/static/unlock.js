@@ -456,7 +456,7 @@
       const store = (lab) => (lab === "Corpus" || lab === "Custody log") ? t(lab) : lab;
       const room = /^Not enough free space to encrypt the store "(.+?)" at this start: it needs about (\S+ \S+) \(two copies of the store and its write-ahead log\), only (\S+ \S+) free on its drive\. Nothing was changed for this store\.$/.exec(s);
       if (room) return tf("Not enough free space to encrypt the store “{store}” at this start: it needs about {needed} (two copies of the store and its write-ahead log), only {free} free on its drive. Nothing was changed for this store.", { store: store(room[1]), needed: room[2], free: room[3] });
-      const quiet = /^(\S+) was not encrypted at this start: the app could not prove that nothing else in it had the file open, so it stays as it is$/.exec(s);
+      const quiet = /^(.+?) was not encrypted at this start: the app could not prove that nothing else in it had the file open, so it stays as it is$/.exec(s);
       if (quiet) return tf("{name} was not encrypted at this start: the app could not prove that nothing else in it had the file open, so it stays as it is", { name: "\u2068" + quiet[1] + "\u2069" });
       return t(s);
     }
@@ -668,12 +668,28 @@
       { passphrase: $("pw1").value, confirm: $("pw2").value }));
     // Row 1021 (R1062): the two answers at a start asked to encrypt, sent from this page with the per-start token (a page of
     // another site cannot choose the passphrase, or start the app unencrypted, for the operator).
+    // What the run left to say before the app opens (stores still unencrypted, a request that could not be removed): shown on the
+    // preparing view for a few seconds, then the app opens; Settings says the same for as long as it is true.
+    const sayBeforeEntering = async (words) => {
+      const el = $("prep-unlocked");
+      if (!el || !words) return;
+      el.textContent = words;
+      el.classList.remove("hidden");
+      await new Promise((r) => setTimeout(r, 8000));
+    };
+    const partialWords = "The library is now encrypted with this passphrase and stays open with it: keep the passphrase, it is required at every start. Some other stores could not be encrypted yet and are still unencrypted; they are finished at the next unlock, or press the encrypt button again now. Settings shows which.";
     const doAtStart = (btn) => {
       if (!$("as-consent").checked) { $("as-msg").textContent = t("Tick the consent box first."); return; }
-      return go(btn, async () => post("/api/system/encrypt-at-start",
-        { passphrase: $("as-pw1").value, confirm: $("as-pw2").value, consent: true }, await _actionHeaders()));
+      return go(btn, async () => {
+        const r = await post("/api/system/encrypt-at-start",
+          { passphrase: $("as-pw1").value, confirm: $("as-pw2").value, consent: true }, await _actionHeaders());
+        if (r && r.partial) await sayBeforeEntering(t(partialWords));
+      });
     };
-    const doAtStartSkip = (btn) => go(btn, async () => post("/api/system/encrypt-at-start/skip", {}, await _actionHeaders()));
+    const doAtStartSkip = (btn) => go(btn, async () => {
+      const r = await post("/api/system/encrypt-at-start/skip", {}, await _actionHeaders());
+      if (r && r.request_removed === false) await sayBeforeEntering(t("The request to encrypt at start could not be removed, so the next start asks again."));
+    });
 
     document.addEventListener("click", (ev) => {
       if (ev.isTrusted !== true) return;  // R673: a script's el.click() or dispatchEvent takes no step, as in oo-on (R443)

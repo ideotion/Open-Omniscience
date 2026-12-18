@@ -171,7 +171,11 @@ def sqlite_target(name: str) -> str | None:
     if not name.startswith("file:"):
         return name
     rest = name[5:].split("?", 1)[0].split("#", 1)[0]
-    if "mode=memory" in name or rest in ("", ":memory:"):
+    query = name[5:].split("#", 1)[0].partition("?")[2]
+    # only the ``mode`` parameter itself makes an in-memory store (row 1021: never a path, or another parameter, that holds the text)
+    if any(part.partition("=")[0] == "mode" and part.partition("=")[2] == "memory" for part in query.split("&")):
+        return None
+    if rest in ("", ":memory:"):
         return None
     if rest.startswith("//"):
         authority, _, tail = rest[2:].partition("/")
