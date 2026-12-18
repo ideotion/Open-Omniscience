@@ -1,0 +1,2 @@
+date,area,item,status,refs,key_paths,summary
+2026-12-18,at-rest,Row 1022(b): private plaintext copy hygiene lows,shipped,PR #2706; row 1022,src/database/connect.py; tests/test_private_temp_hygiene_row1022.py,"A private-copy file removed without its overwrite is logged (stop vs second name); a leftover outside the data folder is labelled .../ not <data>/; a copy stopped before its first look at its folder rmdirs the empty folder instead of reporting a plaintext copy; a relative or :memory: DATABASE_URL adds no folder to the leftover sweep."

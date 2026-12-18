@@ -1,0 +1,2 @@
+date,area,item,status,refs,key_paths,summary
+2026-12-18,at-rest,Row 1023: a raw SQLite error at the checkpoint before encrypting is said in fixed words,shipped,PR #2706; row 1023,src/database/encrypt_tool.py; tests/test_custody_wal_held_at_unlock_row1005.py,"After a refusal inside the row 1005 swap window, encrypt_tool._drain_wal could raise a raw sqlite3 'disk I/O error'. Any sqlite3.DatabaseError there is now refused with the in-use words (12 languages); the store stays pending and only the class is logged."
