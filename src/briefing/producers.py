@@ -2502,6 +2502,7 @@ def watch_matches(session) -> list[Card]:
     There are NO escalation tiers beyond this card (the ruling).
     """
     try:
+        from src.analytics import watches as _watches
         from src.analytics.watches import recent_fired_watches
 
         fired = recent_fired_watches(session)
@@ -2518,8 +2519,9 @@ def watch_matches(session) -> list[Card]:
             ("New since the watch last fired", str(new)),
         ]
         # Row 1138: n counts every match in the window; a firing keeps the latest-ingested 20,000 ids, so past that the
-        # card opens fewer than it counts, and says so.
-        capped = isinstance(n, int) and n > len(ids)
+        # card opens fewer than it counts, and says so. Only that cap is excused: any other gap between n and the ids
+        # stays for the card audit to show.
+        capped = isinstance(n, int) and n > len(ids) and len(ids) >= _watches._MAX_FIRING_IDS
         if capped:
             rows.append(("Articles the card opens (the latest ingested)", str(len(ids))))
         cards.append(

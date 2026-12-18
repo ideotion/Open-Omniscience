@@ -28,18 +28,20 @@ from __future__ import annotations
 
 import heapq
 import json
+import logging
 from array import array
 from bisect import bisect_left
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from datetime import UTC, datetime, timedelta
-from typing import Callable
 
 from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
 from src.database.maintenance import StatementTimeout
 from src.database.models import Article, Watch, WatchMatch
-from src.monitoring.secret_scrub import record_text
+from src.monitoring.secret_scrub import log_failure, record_text
+
+_LOG = logging.getLogger(__name__)
 
 # A matcher maps (session, query) -> the list of article ids matching the query, best
 # first. Injectable so the firing logic is unit-testable without an FTS table. The production
@@ -168,7 +170,8 @@ class _IdSet:
                 ordered = False
             arr.append(i)
             last = i
-        # An IS NULL range comes out in id order already; a date range does not, and is sorted once here.
+        # The reads ask SQLite for id order (its sorter, under the statement deadline and the memory guard), so this
+        # sort runs only for an iterable handed in some other order.
         self._ids = arr if ordered else array("q", sorted(arr))
 
     def __contains__(self, aid: object) -> bool:
@@ -181,59 +184,147 @@ class _IdSet:
         return len(self._ids)
 
 
+_NO_IDS = _IdSet(())
+
+#: A stored date the date indexes may settle: it starts with a four-digit year, a two-digit month and a two-digit day.
+#: Anything else (an unpadded day, a word, an empty text) is sent to the row read, where the watch's own rule reads it
+#: as it always did.
+_WELL_FORMED = "GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]*'"
+
+
+def _index_ids(session: Session, forced: bool, col: str, cond: str, **bound) -> Iterable[int]:
+    """The ids of the articles whose ``col`` meets ``cond``, read from that column's index, in id order."""
+    hint = f" INDEXED BY idx_article_{col}" if forced else ""
+    sql = f"SELECT id FROM articles{hint} WHERE {cond} ORDER BY id"  # nosec B608 # col, hint and cond are literals here
+    return (r[0] for r in session.execute(text(sql), bound))
+
+
+def _date_indexes_forced(session: Session) -> bool:
+    """Whether the window reads may be forced onto the two date indexes. Without statistics SQLite may answer a range on
+    a date column by reading every article row (row 1117's lesson); a store without the indexes runs the same reads
+    unforced."""
+    from src.analytics.source_article_counts import _have
+
+    return _have(session, "idx_article_published_at", "idx_article_created_at")
+
+
+class _Undated:
+    """The articles with no published date, which the window judges by their ingest date: read once per pass and shared
+    by every window length (row 1138). Those with no ingest date either are always recent; those whose published or
+    ingest date is an empty text go to the row read."""
+
+    def __init__(self, session: Session) -> None:
+        from sqlalchemy import func
+
+        self.forced = _date_indexes_forced(session)
+        self.top = int(session.query(func.max(Article.id)).scalar() or 0)  # before the ranges: see _DateWindow
+        f = self.forced
+        self.pub_none = _IdSet(_index_ids(session, f, "published_at", "published_at IS NULL"))
+        self.pub_blank = _IdSet(_index_ids(session, f, "published_at", "published_at = ''"))
+        if self.pub_none:
+            none = self.pub_none
+            self.made_none = _IdSet(i for i in _index_ids(session, f, "created_at", "created_at IS NULL") if i in none)
+            self.made_blank = _IdSet(i for i in _index_ids(session, f, "created_at", "created_at = ''") if i in none)
+        else:
+            self.made_none = self.made_blank = _NO_IDS
+
+
 class _DateWindow:
     """Which articles are in a watch's window, read from the two date indexes alone (row 1138, R1081).
 
     An article is recent when its published date, else its ingest date, is at or after the cutoff, or it has neither.
     Read as stored text against bounds a day either side of the cutoff, each index range gives ids that are SURELY in
-    the window (a date part beyond the upper bound) or on its EDGE (between the two); the exact rule above is then
-    asked of an edge article by reading its row, as the watch always did. Every range is index-only and held as an
-    :class:`_IdSet`. The ingest-date ranges are kept only for articles with no published date, the only ones they
-    decide. What is held follows the articles published in the window plus the undated ones (all of the undated ones,
-    whatever their age), not the library. Built once per pass for each window length, and only for a watch whose search
-    matched something.
+    the window (a well-formed date beyond the upper bound) or on its EDGE (between the two, or a date text the indexes
+    cannot read); the exact rule above is then asked of an edge article by reading its row, as the watch always did.
+    Every range is index-only, sorted by SQLite and held as an :class:`_IdSet`. The ingest-date ranges are read only
+    when some article has no published date, and kept only for those, the only ones they decide. What is held follows
+    the articles published in the window plus the undated ones, not the library. Built once per pass for each window
+    length, and only for a watch whose search matched something; dropped after the last watch of that length.
 
-    An article committed after the window was read is in none of its ranges, so any id above the highest id seen when
-    it was read goes to the row read instead of being judged "out"."""
+    An article committed after the window (or the pass's undated set) was read is in none of its ranges, so any id above
+    the highest id seen when the first of them was read goes to the row read instead of being judged "out"."""
 
-    def __init__(self, session: Session, cutoff_naive: datetime) -> None:
-        from sqlalchemy import func
-
-        from src.analytics.source_article_counts import _have
-
+    def __init__(self, session: Session, cutoff_naive: datetime, undated: _Undated) -> None:
         lo = (cutoff_naive - timedelta(days=1)).strftime("%Y-%m-%d %H:%M:%S")
         hi = (cutoff_naive + timedelta(days=1)).strftime("%Y-%m-%d %H:%M:%S")
-        self.top = int(session.query(func.max(Article.id)).scalar() or 0)  # before the ranges: see the class note
-        # Forced onto the index when the store has it: without statistics SQLite may answer a range on a date column
-        # by reading every article row (row 1117's lesson). A store without one runs the same reads unforced.
-        forced = _have(session, "idx_article_published_at", "idx_article_created_at")
+        self.undated = undated
+        self.top = undated.top  # read before every range of the pass
+        f = undated.forced
 
-        def rows(col: str, cond: str, **bound):
-            hint = f" INDEXED BY idx_article_{col}" if forced else ""
-            sql = f"SELECT id FROM articles{hint} WHERE {col} {cond}"  # nosec B608 # col, hint and cond are literals here
-            return (r[0] for r in session.execute(text(sql), bound))
+        def ids(col: str, cond: str) -> _IdSet:
+            return _IdSet(_index_ids(session, f, col, cond, lo=lo, hi=hi))
 
-        self.pub_sure = _IdSet(rows("published_at", ">= :hi", hi=hi))
-        self.pub_edge = _IdSet(rows("published_at", ">= :lo AND published_at < :hi", lo=lo, hi=hi))
-        self.pub_none = _IdSet(rows("published_at", "IS NULL"))
-        undated = self.pub_none
-        self.made_sure = _IdSet(i for i in rows("created_at", ">= :hi", hi=hi) if i in undated)
-        self.made_none = _IdSet(i for i in rows("created_at", "IS NULL") if i in undated)
-        self.made_edge = _IdSet(i for i in rows("created_at", ">= :lo AND created_at < :hi", lo=lo, hi=hi) if i in undated)
+        self.pub_sure = ids("published_at", f"published_at >= :hi AND published_at {_WELL_FORMED}")
+        self.pub_edge = ids("published_at", f"published_at >= :lo AND (published_at < :hi OR NOT published_at {_WELL_FORMED})")
+        none = undated.pub_none
+        if none:
+            self.made_sure = _IdSet(
+                i for i in _index_ids(session, f, "created_at", f"created_at >= :hi AND created_at {_WELL_FORMED}", hi=hi)
+                if i in none
+            )
+            self.made_edge = _IdSet(
+                i for i in _index_ids(
+                    session, f, "created_at",
+                    f"created_at >= :lo AND (created_at < :hi OR NOT created_at {_WELL_FORMED})", lo=lo, hi=hi,
+                )
+                if i in none
+            )
+        else:
+            self.made_sure = self.made_edge = _NO_IDS
 
     def sort(self, aid: int) -> str:
         """``"in"``, ``"edge"`` (ask the row) or ``"out"`` for one article id."""
+        u = self.undated
         if aid > self.top:
             return "edge"
         if aid in self.pub_sure:
             return "in"
-        if aid in self.pub_edge:
+        if aid in self.pub_edge or aid in u.pub_blank:
             return "edge"
-        if aid not in self.pub_none:
+        if aid not in u.pub_none:
             return "out"
-        if aid in self.made_sure or aid in self.made_none:
+        if aid in self.made_sure or aid in u.made_none:
             return "in"
-        return "edge" if aid in self.made_edge else "out"
+        return "edge" if aid in self.made_edge or aid in u.made_blank else "out"
+
+
+class _RowRead:
+    """The window of a pass whose date indexes could not be read: every match goes to the row read (the old rule)."""
+
+    @staticmethod
+    def sort(aid: int) -> str:
+        return "edge"
+
+
+_ROW_READ = _RowRead()
+
+
+class _PassWindows:
+    """The windows one evaluation pass shares: the undated set once, a :class:`_DateWindow` per window length."""
+
+    def __init__(self) -> None:
+        self.undated: _Undated | None = None
+        self.by_cutoff: dict[datetime, _DateWindow | _RowRead] = {}
+
+    def window(self, session: Session, cutoff_naive: datetime) -> _DateWindow | _RowRead:
+        found = self.by_cutoff.get(cutoff_naive)
+        if found is not None:
+            return found
+        try:
+            if self.undated is None:
+                self.undated = _Undated(session)
+            made: _DateWindow | _RowRead = _DateWindow(session, cutoff_naive, self.undated)
+        except Exception as exc:  # noqa: BLE001 - a window the indexes cannot give falls back to the rows, never to a miss
+            if isinstance(exc, StatementTimeout) or _deadline_stopped(exc):
+                raise  # the pass's deadline (R695): the watch stays unstamped
+            log_failure(_LOG, "watch pass: the date indexes could not be read; the watches read their rows instead",
+                        exc, level=logging.WARNING)
+            made = _ROW_READ
+        self.by_cutoff[cutoff_naive] = made
+        return made
+
+    def drop(self, cutoff_naive: datetime) -> None:
+        self.by_cutoff.pop(cutoff_naive, None)
 
 
 def _id_list(blob: str | None) -> list[int]:
@@ -406,7 +497,7 @@ def watch_history(session: Session, watch_id: int, *, limit: int = 50) -> list[d
 # --------------------------------------------------------------------------- #
 def _recent_matching(
     session: Session, query: str, window_days: int, matcher: Matcher, adv=None, *,
-    cutoff_naive: datetime | None = None, windows: dict | None = None,
+    cutoff_naive: datetime | None = None, windows: _PassWindows | None = None,
 ) -> array:
     """Article ids matching ``query`` whose date falls within ``window_days``.
 
@@ -419,8 +510,8 @@ def _recent_matching(
 
     Row 1138 (R1081): with the production matchers every match is read, unranked, and only those the window can hold
     are kept as they stream by, so the count is exact however broad the query (it was the window among the best 20,000
-    by relevance). The ids come back as an ``array('q')``, 8 bytes each. ``windows`` lets one pass share a
-    :class:`_DateWindow` between the watches of the same window length; ``cutoff_naive`` is the pass's cutoff.
+    by relevance). The ids come back as an ``array('q')``, 8 bytes each. ``windows`` lets one pass share its undated set
+    and a :class:`_DateWindow` between the watches of the same window length; ``cutoff_naive`` is the pass's cutoff.
 
     Cost: the match list of the query is read whole (streamed, never held), and a row is read for each match the date
     indexes cannot settle: those within a day of the cutoff, and, for a watch with advanced filters, every match in the
@@ -434,14 +525,12 @@ def _recent_matching(
     recent = array("q")
     ids: Iterable[int]
     if getattr(matcher, "takes_window", False):
-        cache = windows if windows is not None else {}
+        shared = windows if windows is not None else _PassWindows()
         edge = array("q")
 
         def keep(aid: int) -> bool:
-            window = cache.get(cutoff_naive)
-            if window is None:  # built on the first match, so a query that matches nothing reads no index
-                window = cache[cutoff_naive] = _DateWindow(session, cutoff_naive)
-            where = window.sort(aid)
+            # built on the first match, so a query that matches nothing reads no index
+            where = shared.window(session, cutoff_naive).sort(aid)
             if where == "in" and not conds:
                 recent.append(aid)
             elif where != "out":
@@ -527,13 +616,18 @@ def _evaluate_each(session: Session, now_naive: datetime, matcher: Matcher, stop
         select(Watch).where(Watch.enabled.is_(True), Watch.threshold > 0)
     ).scalars().all()
     pass_now = datetime.now(UTC)
-    windows: dict = {}
-    for w in watches:
+    windows = _PassWindows()
+    # One cutoff per window length for the whole pass, so the watches sharing it share one _DateWindow, dropped after
+    # the last of them.
+    cutoffs = [(pass_now - timedelta(days=w.window_days)).replace(tzinfo=None) for w in watches]
+    last_use = {c: k for k, c in enumerate(cutoffs)}
+    for k, w in enumerate(watches):
         _stop_if_spent(session)
+        cutoff = cutoffs[k]
+        if k and last_use[cutoffs[k - 1]] == k - 1:  # the previous watch was the last of its window length
+            windows.drop(cutoffs[k - 1])
         try:
             adv = watch_filters(w)
-            # One cutoff per window length for the whole pass, so the watches sharing it share one _DateWindow.
-            cutoff = (pass_now - timedelta(days=w.window_days)).replace(tzinfo=None)
             if adv.is_default:
                 recent = _recent_matching(session, w.query, w.window_days, matcher,
                                           cutoff_naive=cutoff, windows=windows)

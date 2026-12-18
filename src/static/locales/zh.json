@@ -740,7 +740,7 @@
   "Articles that day": "当天的文章",
   "Articles that mention this day": "提及这一天的文章",
   "Articles that mention {date}": "提及 {date} 的文章",
-  "Articles the card opens (the latest ingested)": "卡片打开的文章（最近收录的）",
+  "Articles the card opens (the latest ingested)": "卡片打开的文章数（最近收录的）",
   "Articles whose language is unknown are waiting, and the local model is available.": "有语言未知的文章在等待，且本地模型可用。",
   "Articles whose publication date falls on today's month-and-day in a prior year. Counts only, no score.": "发布日期落在往年今天同月同日的文章。仅计数，不打分。",
   "Articles with a field discarded (language not cleared)": "有字段被丢弃的文章（语言未获准）",

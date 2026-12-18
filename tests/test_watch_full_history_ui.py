@@ -49,3 +49,12 @@ def test_one_delegated_listener_and_no_inline_handler_on_the_new_button():
     assert 'button[data-wt-hist]' in function_body(_INS, "_wtWireOpen")
     assert "data-on-click" not in function_body(_INS, "wtHistMoreHtml")
     assert "saved_search" in function_body(_INS, "wtHistMoreHtml"), "a saved search never fires, so no button"
+
+
+def test_a_firing_row_says_when_its_set_is_fewer_than_its_count():
+    """Row 1138: a firing counts every match in its window but keeps the latest-ingested 20,000 ids, so the history row
+    names the smaller set beside its link, as the Home card does."""
+    row = function_body(_INS, "wtHistRowHtml")
+    assert "Number(h.n_articles) > h.article_ids.length" in row
+    assert 't("Articles the card opens (the latest ingested)")' in row
+    assert "h.article_ids.length" in row

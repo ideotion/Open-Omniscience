@@ -1579,7 +1579,8 @@ def _corpus_fidelity(card, resolved: dict) -> dict:
             "n_counts says what this card type's n counts. n_matches_ids compares n with the "
             "card's own article_ids only when n counts those articles; None means the card "
             "states no n, or its n counts something else (sources, mentions, days), so there "
-            "is nothing to reconcile."
+            "is nothing to reconcile, or the card opens a capped subset of what n counts "
+            "(signal.ids_capped: a watch past its 20,000 opened articles)."
         ),
     }
 

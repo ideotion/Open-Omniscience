@@ -12,7 +12,10 @@ the exact date rule still decides (published date first, then ingest date, an un
 quarantine gate holds; a field-only watch is windowed the same way; the window is read from the date indexes alone and
 the search stays a plain MATCH; dates within a day of the cutoff are judged by the exact rule; an article committed after
 the window was read goes to its row; a deadline stop ends the pass with the watch unstamped; a firing's id list is
-bounded while its count is not, and the card says so; a store without a date index gives the same answer.
+bounded while its count is not, and the card says so (only for that cap); a store without a date index gives the same
+answer; watches of different window lengths in one pass each get their own window; a window the indexes cannot give
+falls back to the row read rather than a miss, while a real statement deadline inside it still ends the pass; a date
+text the indexes cannot read goes to the row.
 """
 
 from __future__ import annotations
@@ -128,14 +131,17 @@ def test_the_window_is_read_from_the_date_indexes_and_the_search_is_a_plain_matc
         event.remove(engine, "before_cursor_execute", grab)
     window = [x for x in seen if "INDEXED BY" in x[0]]
     search = [x for x in seen if "MATCH" in x[0]]
-    assert len(window) == 6 and search, seen
+    # the pass's undated set (published date NULL, then empty) and the window's two published-date ranges; no article
+    # is undated, so the ingest-date ranges are not read at all
+    assert len(window) == 4 and search, seen
     raw = engine.raw_connection()
     try:
         for statement, params in window + search:
             plan = [r[3] for r in raw.cursor().execute("EXPLAIN QUERY PLAN " + statement, params).fetchall()]
             assert not any(p.startswith("SCAN articles") for p in plan), " | ".join(plan)
             if statement in {w[0] for w in window}:
-                assert all("COVERING INDEX" in p for p in plan), " | ".join(plan)
+                reads = [p for p in plan if p.startswith(("SEARCH", "SCAN"))]
+                assert reads and all("COVERING INDEX" in p for p in reads), " | ".join(plan)
             # the search is driven by the MATCH, never by an id list pushed into FTS5 (``0:=M``)
             assert not any(":=M" in p for p in plan), " | ".join(plan)
     finally:
@@ -200,7 +206,7 @@ def test_an_article_committed_after_the_window_was_read_is_asked_of_its_row(db):
 
     old = _art(db, strong=False, days_ago=30)
     cutoff = (_dt.now(UTC) - timedelta(days=7)).replace(tzinfo=None)
-    window = W._DateWindow(db, cutoff)
+    window = W._DateWindow(db, cutoff, W._Undated(db))
     late = _art(db, strong=False, days_ago=0)  # in none of the window's ranges
     assert window.sort(old) == "out" and window.sort(late) == "edge"
 
@@ -238,3 +244,103 @@ def test_the_card_says_when_it_opens_fewer_articles_than_it_counts(db, monkeypat
     assert "Articles the card opens (the latest ingested)" in labels
     fidelity = card_audit._corpus_fidelity(card, {"total": 2, "resolved_total": 2})
     assert fidelity["n_matches_ids"] is None
+
+
+def test_watches_of_different_window_lengths_in_one_pass_each_get_their_own_window(db):
+    """The pass shares one window per window LENGTH: a 60-day watch must not reuse the 7-day one, nor the reverse."""
+    for _ in range(CAP + 2):
+        _art(db, strong=True, days_ago=200)
+    week = {_art(db, strong=False, days_ago=1)}
+    month = {_art(db, strong=False, days_ago=30) for _ in range(3)}
+    for name, days in (("a", 7), ("b", 60), ("c", 7)):
+        W.create_watch(db, name=name, query="flood", threshold=1, window_days=days)
+    db.commit()
+    reads: list[str] = []
+
+    def grab(_conn, _cursor, statement, _parameters, _context, _many):
+        if "INDEXED BY idx_article_" in statement:
+            reads.append(statement)
+
+    engine = db.get_bind()
+    event.listen(engine, "before_cursor_execute", grab)
+    try:
+        fired = {f["name"]: f for f in W.evaluate_watches(db)}
+    finally:
+        event.remove(engine, "before_cursor_execute", grab)
+    db.commit()
+    assert set(fired["a"]["article_ids"]) == week and set(fired["c"]["article_ids"]) == week
+    assert set(fired["b"]["article_ids"]) == week | month and fired["b"]["n_articles"] == 4
+    assert len(reads) == 2 + 2 * 2, reads  # the undated set once, two ranges for each of the two lengths
+
+
+def test_a_window_the_indexes_cannot_give_falls_back_to_the_rows(db, monkeypatch, caplog):
+    import logging
+    import sqlite3
+
+    for _ in range(CAP + 3):
+        _art(db, strong=True, days_ago=60)
+    recent = {_art(db, strong=False, days_ago=1) for _ in range(4)}
+
+    def broken(self, session, cutoff_naive, undated):
+        raise sqlite3.DatabaseError("database disk image is malformed")
+
+    monkeypatch.setattr(W._DateWindow, "__init__", broken)
+    with caplog.at_level(logging.WARNING, logger=W.__name__):
+        fired = _fire(db, "flood", threshold=3)
+    assert len(fired) == 1 and fired[0]["n_articles"] == 4 and set(fired[0]["article_ids"]) == recent, fired
+    assert any("read their rows instead" in r.getMessage() for r in caplog.records)
+
+
+def test_a_real_statement_deadline_inside_the_window_build_still_ends_the_pass(db, monkeypatch):
+    from src.database.maintenance import StatementTimeout, statement_deadline
+
+    _art(db, strong=False, days_ago=1)
+    W.create_watch(db, name="W", query="flood", threshold=1, window_days=7)
+    db.commit()
+    real = W._Undated.__init__
+
+    def slow(self, session):
+        real(self, session)
+        from sqlalchemy import text
+
+        # a long read on the watch's own session while the search's cursor is still open: the deadline interrupts it
+        session.execute(text(
+            "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c LIMIT 50000000) SELECT count(*) FROM c"
+        )).scalar()
+
+    monkeypatch.setattr(W._Undated, "__init__", slow)
+    with pytest.raises(StatementTimeout), statement_deadline(db, 0.2):
+        W.evaluate_watches(db, flush=False)
+    db.rollback()
+    assert all(w["last_evaluated_at"] is None for w in W.list_watches(db))
+
+
+def test_a_date_text_the_indexes_cannot_read_goes_to_the_row(db):
+    from sqlalchemy import text
+
+    cutoff = (datetime.now(UTC) - timedelta(days=7)).replace(tzinfo=None)
+    ids = [_art(db, strong=False, days_ago=30) for _ in range(5)]
+    unpadded, word, blank, made_blank = ids[:4]  # an unpadded date sorting past the upper bound, a word, empty texts
+    good_old = ids[4]
+    db.execute(text("UPDATE articles SET published_at = '3000-1-5 10:00:00' WHERE id = :i"), {"i": unpadded})
+    db.execute(text("UPDATE articles SET published_at = 'unknown' WHERE id = :i"), {"i": word})
+    db.execute(text("UPDATE articles SET published_at = '' WHERE id = :i"), {"i": blank})
+    db.execute(text("UPDATE articles SET published_at = NULL, created_at = '' WHERE id = :i"), {"i": made_blank})
+    db.commit()
+    window = W._DateWindow(db, cutoff, W._Undated(db))
+    assert [window.sort(i) for i in (unpadded, word, blank, made_blank)] == ["edge"] * 4
+    assert window.sort(good_old) == "out"
+
+
+def test_only_the_firing_cap_excuses_a_card_that_opens_fewer_than_it_counts(db):
+    from sqlalchemy import text
+
+    from src.briefing import card_audit, producers
+
+    ids = [_art(db, strong=False, days_ago=1) for _ in range(3)]
+    _fire(db, "flood", threshold=1)
+    db.execute(text("UPDATE watch_matches SET article_ids = :a"), {"a": f"[{ids[0]}]"})  # fewer, but not by the cap
+    db.commit()
+    card = producers.watch_matches(db)[0]
+    assert card.n == 3 and len(card.article_ids) == 1 and "ids_capped" not in card.signal
+    assert card_audit._corpus_fidelity(card, {"total": 1, "resolved_total": 1})["n_matches_ids"] is False
