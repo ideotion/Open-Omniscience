@@ -600,6 +600,8 @@ _CORPUS_OBJECTS: dict[str, str] = {
 _NOT_CORPUS_OBJECTS = frozenset({
     "law_version_fts", "dump_pages", "osm_addresses", "osm_names", "osm_rtree", "wiki_lane_fts",
     "wiki_lane_iq_rev_ai", "wiki_lane_iq_warm_ai", "wiki_lane_iq_warm_au",
+    # Row 1092: the relevance re-score's own in-memory scratch index (src/database/global_rank.py ``_Scratch``), never a file.
+    "scratch_rows", "scratch_rows_i", "scratch_phrase", "scratch_phrase_i",
 })
 
 

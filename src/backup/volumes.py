@@ -89,6 +89,64 @@ def _sha256_file(path: Path, max_bytes: int | None = None) -> str:
         return sha256_read(f, max_bytes, chunk=_COPY_BUF)
 
 
+def _read_past_cache(f) -> bool:
+    """Row 1031 (R1025): drop the open file ``f``'s cached pages so the coming read comes from the drive, on Linux and macOS,
+    and say whether that is proven (:func:`src.backup.past_cache.read_past_cache`: a file system known to cache in the page
+    cache, flushed and dropped, then no page resident). False otherwise: the re-read then still checks every byte, but
+    through the cache, and the caller says "written and re-read", never "verified". Windows has its own way
+    (:func:`_past_cache_digest`). None of them reaches past the drive's own internal cache."""
+    from src.backup.past_cache import read_past_cache
+
+    try:
+        return read_past_cache(f.fileno())
+    except (OSError, ValueError):
+        return False
+
+
+def uncached_reread_possible() -> bool:
+    """Whether this platform has a way to re-read past the page cache (row 1031). Says nothing about one file system."""
+    import sys
+
+    from src.backup import unbuffered_read
+
+    if unbuffered_read.possible():
+        return True
+    if sys.platform.startswith("linux"):
+        return hasattr(os, "posix_fadvise")
+    if sys.platform == "darwin":
+        import fcntl
+
+        return hasattr(fcntl, "F_NOCACHE")
+    return False
+
+
+def _digest_past_cache(path: Path, expected: object, *, max_bytes: int | None) -> tuple[bool, bool]:
+    """:func:`_digest_matches`, read past the page cache where possible: ``(matches, past_cache)``."""
+    if max_bytes is None:
+        return False, True
+    try:
+        with open_regular(path) as f:
+            got = _past_cache_digest(path, f, max_bytes)
+            if got is not None:
+                return got == expected, True
+            return sha256_read(f, max_bytes, chunk=_COPY_BUF) == expected, False
+    except (NotARegularFile, _LongerThanListed):
+        return False, True
+
+
+def _past_cache_digest(path: Path, f, max_bytes: int) -> str | None:
+    """The SHA-256 of the open volume ``f`` read past the system's cache, or None where this system cannot (``f`` is then
+    still unread, and the caller reads it through the cache). Windows: a second, unbuffered handle on the same file
+    (:mod:`src.backup.unbuffered_read`). Linux and macOS: :func:`_read_past_cache` on ``f`` itself."""
+    from src.backup import unbuffered_read
+
+    if unbuffered_read.possible():
+        return unbuffered_read.unbuffered_sha256(path, f, max_bytes)
+    if _read_past_cache(f):
+        return sha256_read(f, max_bytes, chunk=_COPY_BUF)
+    return None
+
+
 def _plain_volume_name(name: object) -> bool:
     """Whether a name a manifest gives is one file directly in the set's folder: never a path (``../x``,
     ``sub/link/x``), a drive letter or a stream name. A crafted manifest is read before its names are checked
@@ -318,8 +376,14 @@ def verify_volume_set(
     *,
     progress_cb: Callable[[dict[str, Any]], None] | None = None,
     should_stop: Callable[[], bool] | None = None,
+    past_cache: bool = False,
 ) -> dict[str, Any]:
     """Check every volume's ciphertext SHA-256 against the manifest WITHOUT decrypting.
+
+    ``past_cache`` (row 1031, the verify-after-write): read each volume from the drive rather than the page cache, where
+    the platform allows (:func:`_read_past_cache`). The result's ``past_cache`` is True only when EVERY volume hashed was
+    read that way; a re-read just after writing that went through the cache can only show the bytes this computer sent,
+    not the ones the drive stored.
 
     Returns ``{ok, bad, missing, total, checked}`` — ``bad`` names volumes that are
     missing or whose bytes no longer match (corruption/bit-rot), the exact set a
@@ -340,6 +404,7 @@ def verify_volume_set(
     missing: list[str] = []
     total = len(m["volumes"])
     checked = 0
+    all_past_cache = past_cache
     for v in m["volumes"]:
         if should_stop is not None and should_stop():
             raise VolumeStopped("stopped while verifying the volume set")
@@ -351,6 +416,11 @@ def verify_volume_set(
         if not p.exists():
             bad.append(v["name"])
             missing.append(v["name"])
+        elif past_cache:
+            same, past = _digest_past_cache(p, v.get("sha256"), max_bytes=listed_bytes(v))
+            all_past_cache = all_past_cache and past
+            if not same:
+                bad.append(v["name"])
         elif not _digest_matches(p, v.get("sha256"), max_bytes=listed_bytes(v)):
             bad.append(v["name"])
         checked += 1
@@ -364,6 +434,7 @@ def verify_volume_set(
         "missing": missing,
         "total": total,
         "checked": checked,
+        "past_cache": all_past_cache,
     }
 
 

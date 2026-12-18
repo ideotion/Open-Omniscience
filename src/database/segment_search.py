@@ -10,8 +10,9 @@ this module existed. A test pins that.
 HOW A TEXT SEARCH REACHES EVERY FILE. The ranked index query :func:`fts.search_ids` runs (``fts._ranked_sql``) runs on the
 shared file and on every open segment, newest first, on :data:`SEARCH_THREADS` threads, each returning ``(id, bm25)``. The
 lists are merged by the raw bm25 score and the candidate cap (``fts._MAX_CANDIDATES``) is applied ONCE, after the merge.
-bm25 is computed inside each file (its document count and average length are that file's own), so the order across files
-is close to a single index's, never exact; the method text the page shows says so.
+bm25 is computed inside each file (its document count and average length are that file's own), so this merged order is
+close to a single index's, not exact; :mod:`global_rank` then scores the page's candidates again with the whole library's
+statistics (row 1089), and where it cannot (a NEAR query, a file not read) the page says the order can differ (R1045).
 
 WHAT A SEGMENT CANNOT ANSWER IS SAID, NEVER GUESSED. A segment that is not open (unavailable, still opening, closed
 meanwhile) or whose query fails is "not searched", and :class:`Coverage` carries the count: the page then says "Searched N
@@ -81,6 +82,9 @@ class Hits:
     ids: list[int]
     where: dict[int, int]
     coverage: Coverage
+    #: Row 1089 (R1047): each ranked id's bm25 in its own file, and the compiled MATCH, for :mod:`global_rank`.
+    scores: dict[int, float] = field(default_factory=dict)
+    match: str | None = None
 
 
 def active():
@@ -190,14 +194,17 @@ def _stopped_by(watch: Any, exc: BaseException) -> bool:
 
 
 def fan_out(
-    seg_set, fn: Callable[[int, Any], Any], segs: list[int] | None = None, *, watch: Any = None
+    seg_set, fn: Callable[[int, Any], Any], segs: list[int] | None = None, *, watch: Any = None, threads: int | None = None,
 ) -> tuple[dict[int, Any], list[int]]:
     """``fn(seg_no, con)`` for each open segment (``segs``, default every one), newest first, on :data:`SEARCH_THREADS`
     threads. Returns ``({seg_no: result}, not_searched)``: a segment not open, or whose call raised, is not searched.
 
     ``watch`` (a :class:`~src.database.maintenance.OtherConnectionWatch`): the enclosing deadline and memory stop, armed as
     each borrowed connection's progress handler for the call and taken off after it, so a segment's statements stop when
-    the session's would. The caller asks ``watch.stopped`` afterwards: a segment it stopped is in ``not_searched`` too."""
+    the session's would. The caller asks ``watch.stopped`` afterwards: a segment it stopped is in ``not_searched`` too.
+
+    ``threads`` (default :data:`SEARCH_THREADS`): 1 for a ``fn`` that does Python work per row it reads, which two threads
+    would make take turns at the interpreter lock row by row (measured, row 1089: ten times slower than one thread)."""
     wanted = sorted(segs if segs is not None else [s.seg_no for s in seg_set.segments], reverse=True)
 
     def one(seg_no: int) -> tuple[int, bool, Any]:
@@ -237,7 +244,7 @@ def fan_out(
     missed: list[int] = []
     if not wanted:
         return out, missed
-    with ThreadPoolExecutor(max_workers=SEARCH_THREADS, thread_name_prefix="oo-segment-search") as pool:
+    with ThreadPoolExecutor(max_workers=threads or SEARCH_THREADS, thread_name_prefix="oo-segment-search") as pool:
         for seg_no, ok, res in pool.map(one, wanted):
             if ok:
                 out[seg_no] = res
@@ -325,7 +332,10 @@ def search_everywhere(
         merged = merged[:cap]
     where = {i: seg for _s, _t, i, seg in merged if seg}
     cov = Coverage(searched=total - len(missed), total=total, capped=capped, cap=cap, not_searched=missed)
-    return Hits(ids=[i for _s, _t, i, _seg in merged], where=where, coverage=cov)
+    return Hits(
+        ids=[i for _s, _t, i, _seg in merged], where=where, coverage=cov, scores={i: s for s, _t, i, _seg in merged},
+        match=match,
+    )
 
 
 def _every_match(

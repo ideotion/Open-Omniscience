@@ -280,7 +280,7 @@
       // floating TOAST box -- its shadow and slide-in animation -- and a verdict inside a
       // dialog is not a toast.
       const verdictCls = verify.state === "verified" ? "" : (verify.state === "not_held" ? "muted" : "");
-      const verdictCol = (verify.state === "verified" || verify.state === "not_held") ? "" : "color:var(--err);";
+      const verdictCol = (verify.state === "verified" || verify.state === "reread" || verify.state === "not_held") ? "" : "color:var(--err);";
       // INCOMPLETE (J-1): what this export was asked for and the folder does not hold,
       // read by the server from the request recorded when the folder was made. It leads
       // the panel, above the verify verdict, because a clean "Verified" over a backup
@@ -352,6 +352,8 @@
         : ((str, vars) => str.replace(/\{(\w+)\}/g, (m, k) => (vars && vars[k] != null) ? String(vars[k]) : m));
       const bad = Array.isArray(verify.bad) ? verify.bad.map(String) : [];  // row 461: a non-array reads as empty
       if (verify.state === "verified") return tf("Verified — all {total} volumes were re-read and matched their checksums.", { total: verify.total });
+      // Row 1031 (R1025): a match read through the system's own cache is not a "Verified".
+      if (verify.state === "reread") return tf("Written and re-read — all {total} volumes matched their checksums, but this system could not read past its own cache, so a drive that stored different bytes may not show here. Parity and the checksums a restore reads still check it.", { total: verify.total });
       if (verify.state === "failed") return tf("NOT verified — {n} of {total} volumes no longer match their checksum: {names}. Treat this backup as unreliable until it is written again.", { n: bad.length, total: verify.total, names: bad.join(", ") });
       if (verify.state === "off") return t("Not verified — verify-after-write was turned off for this export.");
       if (verify.state === "stopped") return t("Not verified — the re-read was cancelled. The volumes were written, but they were not read back.");
@@ -1553,6 +1555,9 @@
     // overriding it here changes THIS import only -- the stored default is untouched,
     // because an import is not the place to silently re-answer a setting.
     async function _uxImTrustRow(applies) {
+      // Row 1085: the sample-checked carry rides the same condition (a corpus or legacy backup), and is never ticked for the person.
+      const sampleRow = document.getElementById("ux-imp-sample-row");
+      if (sampleRow) sampleRow.style.display = applies ? "block" : "none";
       const row = document.getElementById("ux-imp-trust-row");
       const box = document.getElementById("ux-imp-trust");
       if (!row || !box) return;
@@ -1567,6 +1572,13 @@
         // nobody made. Mirrors resolve_trust_fetch_history's own fallback.
         box.checked = true;
       }
+    }
+
+    // Row 1085 (R1041): true only when the row is shown and the person ticked it.
+    function _uxImSample() {
+      const row = document.getElementById("ux-imp-sample-row");
+      const box = document.getElementById("ux-imp-sample");
+      return !!(row && box && row.style.display !== "none" && box.checked);
     }
 
     // null when the row is hidden -- "this import did not choose", which the server
@@ -1871,13 +1883,14 @@
       // their behalf. `_uxImTrust()` reads the checkbox only when the row is really
       // shown, so an unseen control can never speak for the operator.
       const trust = _uxImTrust();
+      const sample = _uxImSample();
       if (corpus.length && cb("ux-i-corpus")) {
         // R787: only a tick the person made places the Hugging Face models an artifact carries.
         const hfTick = cb("ux-i-corpus-hf") === true;
-        for (const c of corpus) items.push({ kind: "corpus", path: c.path, label: _uxImLabel(c.path, t("Corpus backup")), trust_fetch_history: trust, ...(c.hf_models ? { place_hf_models: hfTick } : {}), ..._uxImOwnKeys(c.path) });
+        for (const c of corpus) items.push({ kind: "corpus", path: c.path, label: _uxImLabel(c.path, t("Corpus backup")), trust_fetch_history: trust, ...(sample ? { sample_checked_carry: true } : {}), ...(c.hf_models ? { place_hf_models: hfTick } : {}), ..._uxImOwnKeys(c.path) });
       }
       if (legacy.length && cb("ux-i-legacy")) {
-        for (const lg of legacy) items.push({ kind: "legacy", path: lg.path, label: lg.name, trust_fetch_history: trust, ..._uxImOwnKeys(lg.path) });
+        for (const lg of legacy) items.push({ kind: "legacy", path: lg.path, label: lg.name, trust_fetch_history: trust, ...(sample ? { sample_checked_carry: true } : {}), ..._uxImOwnKeys(lg.path) });
       }
       // R787 reads: the model cache is restored only when its own box was ticked, and that box alone
       // is enough; the other large-data categories follow the "Restore large data" box.
@@ -3005,6 +3018,15 @@
           for (const x of lib.names || []) names.add(String(x));
         }
       }
+      // Row 1085: articles a sample let the import keep are not analysed again, so they are not in this line's count.
+      let kept = 0;
+      for (const it of (st && st.items) || []) {
+        const s = it && it.summary;
+        const rep = s && typeof s === "object" ? (s.report || s) : null;
+        const carry = rep && rep.plan && rep.plan._derived_carry;
+        kept += Number(carry && (carry.carried || {}).sample_marked) || 0;
+      }
+      if (!unread) n = Math.max(0, n - kept);   // when the count could not be read, n is a lower bound: leave it as it is
       if (n > 0 && unread) {
         out.push({ ok: false, text: tf(
           "Articles in this backup were analysed with other text-analysis libraries ({libs}); their number could not be read. Those new to your corpus are analysed again here in stage 4. Keyword views can be slower until it finishes.",
@@ -3013,6 +3035,25 @@
         out.push({ ok: false, text: tf(
           "{n} articles in this backup were analysed with other text-analysis libraries ({libs}); those new to your corpus are analysed again here in stage 4. Keyword views can be slower until it finishes.",
           { n: fmtNum(n, 0), libs: [...names].sort().join(", ") }) });
+      }
+      // Row 1085 (R1041): what the sample-checked carry kept, and the language groups whose sample differed.
+      let marked = 0, differed = 0;
+      for (const it of (st && st.items) || []) {
+        const s = it && it.summary;
+        const rep = s && typeof s === "object" ? (s.report || s) : null;
+        const carry = rep && rep.plan && rep.plan._derived_carry;
+        const sc = carry && carry.sample_check;
+        if (!sc) continue;
+        marked += Number((carry.carried || {}).sample_marked) || 0;
+        differed += (sc.groups || []).filter((g) => g && !g.passed).length;
+      }
+      if (marked > 0) {
+        out.push({ ok: false, text: tf(
+          "{n} articles: analysis kept from another version because a sample of their language matched here. You can confirm them in the background in Settings, Storage.",
+          { n: fmtNum(marked, 0) }) });
+      }
+      if (differed > 0) {
+        out.push({ ok: false, text: tf("In {n} language groups the sample differed, so those articles are analysed again here.", { n: fmtNum(differed, 0) }) });
       }
       const lc = rx && rx.library_change;
       if (lc && lc.changed) {
@@ -5143,7 +5184,8 @@
       const laneWord = (k) => ({ wiki: t("Wikipedia / Wikimedia"), law: t("Law"), osm: t("Maps / OpenStreetMap"),
                                  medical: t("Medical papers (PubMed)") })[k] || k;
       const storeLabel = (id) => id === "corpus" ? t("Corpus") : id === "custody" ? t("Custody log")
-        : String(id).startsWith("lane:") ? tfw("Source store ({kind})", { kind: laneWord(String(id).slice(5)) }) : String(id);
+        : String(id).startsWith("lane:") ? tfw("Source store ({kind})", { kind: laneWord(String(id).slice(5)) })
+        : String(id).startsWith("corpus:seg-") ? tfw("Library part {n}", { n: String(id).slice(11) }) : String(id);
       const names = (ids) => ids.map(storeLabel).join(", ");
       const ar = d.at_rest || { complete: false, pending: [], not_this_key: [], plaintext_snapshots: [] };
       const pending = Array.isArray(ar.pending) ? ar.pending : [];

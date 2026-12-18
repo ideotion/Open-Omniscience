@@ -196,6 +196,7 @@ def run_keyword_triage_job(
 
     path = _export_path()
     header = T.run_header(model=model, model_digest=None, hardware=None)
+    header["library_covers"] = _covers()  # R1046 (row 1082): what the articles read here cover
     header["started_at"] = started_at
     header["params"] = {
         "limit": limit,
@@ -384,6 +385,7 @@ def run_progressive_triage_job(
         started_fresh = True
         cursor = None
         header = T.run_header(model=model, model_digest=None, hardware=None)
+        header["library_covers"] = _covers()  # R1046 (row 1082): what the articles read here cover
         header["started_at"] = datetime.now().isoformat(timespec="seconds")
         header["params"] = {
             "batch_size": batch_size,
@@ -679,3 +681,10 @@ def last_keyword_triage_report() -> dict:
             "available": False,
             "error": record_text(exc, limit=300),
         }
+
+
+def _covers() -> str:
+    """R1046 (row 1082): ``library_covers`` for a file built from the articles (imported here, when a file is made)."""
+    from src.analytics.split_gate import covers
+
+    return covers()

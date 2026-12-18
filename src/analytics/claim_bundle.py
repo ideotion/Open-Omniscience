@@ -342,6 +342,32 @@ def _article_record(art, source_domain: str | None, *, full_text: bool) -> dict:
     return rec
 
 
+#: Row 1085 (R1041): what a bundle says of an article whose keywords, dates, places or people an import carried because a sample
+#: of its group matched, not because this install analysed it.
+SAMPLE_CHECKED_NOTE = "analysis checked by sample, not confirmed"
+
+
+def sample_checked_ids(session, ids: Iterable[int]) -> set[int]:
+    """The ids among ``ids`` whose analysis an import carried by a sample (``article_sample_checks``); empty on a store without it."""
+    from sqlalchemy import text
+
+    from src.analytics.sample_confirm import LIVE_MARK_SQL
+
+    wanted = sorted({int(i) for i in ids})
+    out: set[int] = set()
+    if not session.execute(text("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'article_sample_checks'")).first():
+        return out  # a store made before the table marks nothing
+    for i in range(0, len(wanted), 500):
+        chunk = wanted[i:i + 500]
+        out |= {
+            int(r[0]) for r in session.execute(text(
+                f"SELECT DISTINCT m.article_id FROM article_sample_checks m WHERE m.article_id IN ({','.join(str(x) for x in chunk)})"  # noqa: S608  # nosec B608 # ints and a module constant only
+                f" AND {LIVE_MARK_SQL}"
+            ))
+        }
+    return out
+
+
 def build_trail_bundle(session, ws: dict, *, full_text: bool = True, signer=None,
                        now: datetime | None = None) -> tuple[bytes, dict]:
     """Write the trail ``ws`` as a signed ZIP. Returns ``(zip_bytes, report)``.
@@ -404,13 +430,17 @@ def build_trail_bundle(session, ws: dict, *, full_text: bool = True, signer=None
             members.append({"name": name, "bytes": len(data), "sha256": _sha(data)})
 
         present = [aid for aid in article_ids if aid in by_id]
+        # Row 1085 (R1041): an article whose analysis an import carried by a sample is never signed as confirmed; its record says so.
+        sampled = sample_checked_ids(session, present)
         add("README.md", _readme(ws, generated_at=generated_at, full_text=full_text,
                                  n_articles=len(present), weather_members=len(weather)))
         add("trail.json", _json(ws))
         for aid in present:
             a, s = by_id[aid]
-            add(f"articles/{aid}.json",
-                _json(_article_record(a, s.domain if s is not None else None, full_text=full_text)))
+            record = _article_record(a, s.domain if s is not None else None, full_text=full_text)
+            if aid in sampled:
+                record["analysis"] = SAMPLE_CHECKED_NOTE
+            add(f"articles/{aid}.json", _json(record))
         add("sources.json", _json(src_rows))
         for n, (op, held) in enumerate(weather, start=1):
             add(f"corroboration/{n}.json", _json({"offer": op, "slice": held}))
@@ -430,6 +460,8 @@ def build_trail_bundle(session, ws: dict, *, full_text: bool = True, signer=None
             "attribution": attribution,
             "members": members,
             "merkle_root": _merkle([m["sha256"] for m in members]),
+            # Row 1085: how many of the articles' analysis is checked by sample, not confirmed (absent when none is).
+            **({"analysis_checked_by_sample": len(sampled), "analysis_checked_by_sample_note": SAMPLE_CHECKED_NOTE} if sampled else {}),
             "note": (
                 "manifest.json and SIGNATURE.json are not listed in members: a file cannot "
                 "carry its own hash, and the signature is made over this manifest"
@@ -458,6 +490,7 @@ def build_trail_bundle(session, ws: dict, *, full_text: bool = True, signer=None
         "identity": identity,
         "merkle_root": manifest["merkle_root"],
         "disclosure": DISCLOSURE,
+        **({"analysis_checked_by_sample": len(sampled)} if sampled else {}),
     }
 
 

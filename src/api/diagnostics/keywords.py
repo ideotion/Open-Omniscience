@@ -68,6 +68,7 @@ from src.analytics.keyword_log_scan import (
     order_key,
     scan_keywords,
 )
+from src.analytics.split_gate import covers as _library_covers
 from src.analytics.upload_parts import UPLOAD_PART_BYTES, sha256_file
 from src.api.country_wire import CountryWireResponse as JSONResponse
 from src.api.export_slots import KEYWORDS, ExportSlot, StallGuarded, export_slot, ran_to_end
@@ -569,6 +570,7 @@ def _keyword_parts(
             })
         listing = {
             "set": set_dir.name,
+            "library_covers": _library_covers(),  # R1046 (row 1082): written with the set, so a later listing says it too
             "stem": stem,
             "part_count": manifest["part_count"],
             "part_max_bytes": manifest["part_max_bytes"],

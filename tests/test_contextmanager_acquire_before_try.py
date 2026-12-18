@@ -40,6 +40,7 @@ _DURABLE = "durable by design: what the gap leaves is the record that makes the 
 
 # (path under src/, function) -> why a statement before the try is allowed to stay. Every entry was read, not pattern-matched.
 _ALLOWED: dict[tuple[str, str], str] = {
+    ("database/segment_open.py", "exclusive_files"): "row 1084: wait_started only WAITS for the parts' start to end; it takes nothing, so an interrupt there leaves nothing to give back",
     ("analytics/bulk_build.py", "bulk_index_window"): _DURABLE + ": open_state writes the marker BEFORE the indexes are dropped, so a gap leaves a marker and no drop",
     ("ingest/loopback_scope.py", "loopback_only"): (
         "base = _depth() only READS this thread's depth (a getattr on a thread-local); the take is inside the try and the finally "

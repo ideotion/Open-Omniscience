@@ -168,6 +168,7 @@ def run_source_tags_job(
 
     path = _export_path()
     header = ST.source_tag_run_header(model=model, vocabulary=vocabulary)
+    header["library_covers"] = _covers()  # R1046 (row 1082): what the articles read here cover
     header["started_at"] = started_at
     header["params"] = {
         "top_n": top_n,
@@ -486,6 +487,7 @@ def run_progressive_source_tags_job(
         started_fresh = True
         cursor = None
         header = ST.source_tag_run_header(model=model, vocabulary=vocabulary)
+        header["library_covers"] = _covers()  # R1046 (row 1082): what the articles read here cover
         header["started_at"] = datetime.now().isoformat(timespec="seconds")
         header["params"] = {
             "top_n": top_n,
@@ -866,3 +868,10 @@ def last_source_tags_report() -> dict:
             "available": False,
             "error": record_text(exc, limit=300),
         }
+
+
+def _covers() -> str:
+    """R1046 (row 1082): ``library_covers`` for a file built from the articles (imported here, when a file is made)."""
+    from src.analytics.split_gate import covers
+
+    return covers()
