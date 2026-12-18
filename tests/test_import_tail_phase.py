@@ -18,6 +18,7 @@ Open Omniscience - Global Intelligence Platform for Investigative Journalism
 Copyright (C) 2026 Ideotion. GPL-3.0-or-later.
 """
 
+import contextlib
 import inspect
 import shutil
 import subprocess
@@ -183,6 +184,16 @@ class _Ctx:
     def yielding(self) -> bool:
         # A committing restore's ask to step aside (R659): never asked here.
         return False
+
+    @property
+    def pausing_for_import(self) -> bool:
+        # Row 1110: an import's ask to an app-started run: never asked here.
+        return False
+
+    @contextlib.contextmanager
+    def parked_while_held(self):
+        # Row 1110: the summary queue's parked mark; nothing to mark here.
+        yield
 
     def set_progress(self, *, done=None, total=None, detail=None) -> None:
         self.progress.append({"done": done, "total": total, "detail": detail})

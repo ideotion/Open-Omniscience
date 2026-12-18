@@ -138,8 +138,12 @@ def start_build_if_incomplete() -> str:
         st = fts_title._state(s.connection())
     if st is not None and st[2]:
         return "complete"
+    from src.jobs.background import StartHeldForRestore
+
     try:
         _BUILD_JOB.start()
+    except StartHeldForRestore:
+        return "import"  # row 1110: held while an import runs; its end starts the build again
     except RuntimeError:
         return "running"
     return "started"

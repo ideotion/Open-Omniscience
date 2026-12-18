@@ -36,6 +36,7 @@ from src.jobs.background import (
     Framed,
     JobContext,
     StartHeldForRestore,
+    import_pause_open,
     note_stood_aside_for_import,
     register_job,
 )
@@ -160,6 +161,8 @@ def start() -> dict:
             return {"started": False, "reason": "stuck", "status": status}
     busy = _busy_reason()
     if busy:
+        if import_pause_open():
+            note_stood_aside_for_import(KIND)  # row 1110: asked while an import runs: its end asks again
         return {"started": False, "reason": busy, "status": status}
     try:
         return {"started": True, "reason": None, "status": _JOB.start()}

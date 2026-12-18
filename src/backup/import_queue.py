@@ -502,11 +502,12 @@ def jobs_paused_for_import() -> Iterator[None]:
             resume_jobs_after_import(owner)
 
 
-def _wait_stopped_class() -> type[Exception]:
-    """Row 1110: the class a wait for other work ends an item with (its Stop, a shutdown or a wipe); told by class, never by the text."""
-    from src.backup.merge import WaitStopped
+def _wait_stopped_class() -> tuple[type[Exception], ...]:
+    """Row 1110: the classes that end the RUN, not only the item, told by class, never by the text: a wait for other work ended by its
+    Stop, a shutdown or a wipe, and a refusal for a job parked for the run's own window (it stays parked for the whole run)."""
+    from src.backup.merge import ParkedWriterRefused, WaitStopped
 
-    return WaitStopped
+    return (WaitStopped, ParkedWriterRefused)
 
 
 #: Row 1110: how long the run's start waits for the app's own background jobs to reach their next safe point (the restore's writer
@@ -892,8 +893,9 @@ class ImportQueueManager:
     def _refuse_a_store_no_restore_may_enter(items: list[dict]) -> None:
         """Refuse the start, before anything runs, when every restore in it would be refused by the live store (row 328).
 
-        A corpus that a country-code migration left half done (R788), or whose migration state cannot be read, and a
-        writer the restore may not stop (R659, or a running export: R712), refuse each restore when it runs: after the
+        A corpus that a country-code migration left half done (R788), or whose migration state cannot be read, refuses
+        each restore when it runs (row 1110: a writer the restore may not stop, or an export, no longer refuses the start: the
+        run waits for it before each restore): after the
         collection pause, item by item, and a refusal inside a checkpoint group discards the merges the group still holds.
         Asked here in ``run_restore``'s order, half-migrated first, with the same helpers and their fixed words. A job the
         restore may stop (the re-index drain) is left running: the run stops it itself, and stopped here it would stay
@@ -1347,13 +1349,13 @@ class ImportQueueManager:
             # Row 619: and the restore claim, in the same step as the end the page reads: nothing after this writes a restore (the
             # exclusive window's close only resumes collection, counted, and may wait minutes on a pass winding down), so a restore
             # started once the run says it ended is never refused by it. ``_run``'s ``finally`` gives it back on every other way out.
-            self._give_back_claim()
             # Row 1110: no restore of this run is left: a restore that comes while this thread still closes the window takes the
-            # pause over and refuses rather than waits.
+            # pause over and refuses rather than waits. Before the claim goes, so no restore can come in between.
             writer_wait.give_back(self._run_ender)
             from src.jobs.background import release_import_pause
 
             release_import_pause(threading.current_thread())
+            self._give_back_claim()
             self._save()
             completed = self._state == "done"
         return decided if completed else None

@@ -6,8 +6,8 @@ the job instead of losing what it writes. ONE list: the registry's own ``is_writ
 "another job is writing" ask (``db_writers_busy`` in ``api/jobs.py``), never a second hand-kept copy. A job whose stop loses nothing
 (``stops_for_restore``: the re-index drain, which resumes from its watermark and which the import starts again) is STOPPED by the restore,
 with one bounded wait, and named only if it is still running after it. The check runs before the backup is staged (the volume restore and
-the single-file restore), before ``run_restore`` prepares anything, and again at the working copy; the import page asks the same question
-(``import_refused`` on ``/api/jobs``) before it offers to start.
+the single-file restore), before ``run_restore`` prepares anything, and again at the working copy. ``import_refused`` on ``/api/jobs``
+answers the same question; since row 1110 no page asks it before an import (the import waits instead), it stays for API callers.
 """
 
 from __future__ import annotations

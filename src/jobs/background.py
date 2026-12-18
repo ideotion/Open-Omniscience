@@ -30,6 +30,7 @@ endpoint up front. No score, local only.
 from __future__ import annotations
 
 import contextlib
+import contextvars
 import logging
 import threading
 import time
@@ -86,6 +87,12 @@ class JobContext:
         stops at for a cancel, and the job ends ``paused``, never ``cancelled`` (:meth:`BackgroundJob._run`)."""
         job = self._job
         return job._stop.is_set() or (job.pauses_for_import and job._yield.is_set())
+
+    @property
+    def pausing_for_import(self) -> bool:
+        """Row 1110: stopping because an import asked this app-started run to step aside (not the operator's Cancel)."""
+        job = self._job
+        return bool(job.pauses_for_import and job._yield.is_set() and not job._stop.is_set())
 
     @contextmanager
     def parked_while_held(self) -> Iterator[None]:
@@ -266,6 +273,11 @@ class BackgroundJob:
                 stale: dict[str, tuple[int, bool]] = {}
                 try:
                     with _IMPORT_PAUSE_LOCK:
+                        resuming = _RESUMING.get()
+                        if resuming is not None and (
+                            stop_all_count() != resuming[0] or (self._stop.is_set() and not resuming[1])
+                        ):
+                            raise RuntimeError(f"the {self.kind} job is not started again: a shutdown, a wipe or a Cancel came since")
                         if _IMPORT_PAUSE["open"]:
                             if _an_import_holds():
                                 _IMPORT_PAUSE["kinds"].setdefault(self.kind, _pause_mark(self))
@@ -758,6 +770,8 @@ def start_held_jobs(held: dict[str, int]) -> list[str]:
 PAUSED_FOR_IMPORT = "Paused while an import runs; it starts again when the import ends."
 
 _IMPORT_PAUSE_LOCK = threading.Lock()
+#: Row 1110: set while ``_resume_one`` calls a job's start-if-needed: the pause's mark, read again at the start itself.
+_RESUMING: contextvars.ContextVar[tuple[int, bool] | None] = contextvars.ContextVar("oo_resuming_after_import", default=None)
 #: ``open``: an import's pause stands. ``owner``: the import queue run's thread that owns it (None: a restore asked for directly).
 #: ``kinds``: every kind it paused or whose start it held, with its mark (:func:`_pause_mark`).
 _IMPORT_PAUSE: dict[str, Any] = {"open": False, "owner": None, "released": False, "kinds": {}}
@@ -866,7 +880,7 @@ def pause_jobs_for_import(
     asked: list[BackgroundJob] = []
     try:
         with _REG_LOCK:
-            jobs = kept(list(_REGISTRY.values()), lambda j: j.pauses_for_import)
+            jobs = kept(list(_REGISTRY.values()), lambda j: j.resume_after_import is not None)
         with _IMPORT_PAUSE_LOCK:  # opened BEFORE the asks: a start between two asks is held, not run under the import
             if owner is not None or _IMPORT_PAUSE.get("released"):
                 # A run takes the pause; so does a restore that comes after a run gave back its claim (the run's end then closes
@@ -874,7 +888,8 @@ def pause_jobs_for_import(
                 _IMPORT_PAUSE["owner"] = owner
                 _IMPORT_PAUSE["released"] = False
             _IMPORT_PAUSE["open"] = True
-            asked = kept(jobs, _ask_to_stop)
+            # Whose run it is read here, under the pause's lock that every app start takes: a start that got in first is asked.
+            asked = kept(jobs, _ask_app_run_to_stop)
             for j in asked:
                 _IMPORT_PAUSE["kinds"].setdefault(j.kind, _pause_mark(j))
         deadline = time.monotonic() + max(0.0, float(timeout))
@@ -937,11 +952,23 @@ def _resume_one(kind: str, mark: tuple[int, bool]) -> bool:
             # is in its own ``finally`` is let end first, or the start below would find it running.
             job._yield.clear()
             job.join(_RESTART_JOIN_S)
-        job.resume_after_import()
+        # Asked again at the start itself, under the pause's lock (``_start_as``): a shutdown, a wipe or a Cancel since is never undone.
+        token = _RESUMING.set(mark)
+        try:
+            job.resume_after_import()
+        finally:
+            _RESUMING.reset(token)
         return True
     except Exception as exc:  # noqa: BLE001 - never raised: the boot or the idle maintenance starts it later
         with contextlib.suppress(Exception):
             _LOG.warning("background job %s was not started again after the import (%s)", kind, type(exc).__name__)
+        return False
+
+
+def _ask_app_run_to_stop(job: BackgroundJob) -> bool:
+    try:
+        return bool(job.pauses_for_import) and _ask_to_stop(job)
+    except Exception:  # noqa: BLE001 - not asked: named by the writer check if it runs
         return False
 
 

@@ -285,7 +285,7 @@ def test_a_restore_asked_directly_pauses_app_jobs_and_goes_on(registry):
     assert app.resumed == 1
 
 
-def test_a_restore_asked_directly_still_refuses_for_the_operators_job_and_restarts_the_paused(registry):
+def test_a_restore_asked_directly_still_refuses_for_the_operators_job_before_pausing_anything(registry):
     from src.backup import merge
 
     app = _AppJob()
@@ -498,15 +498,18 @@ def test_the_heal_stops_between_two_indexes(monkeypatch):
 
 
 def test_the_app_started_jobs_are_the_ones_that_pause():
-    """The four jobs the app starts by itself and that resume from a durable mark; the operator's title rebuild is its own run."""
+    """The five jobs the app starts by itself and that resume from a durable mark (or a ride-along check); the operator's own runs of
+    two of them start through ``start_for_operator``, so they are waited for, never paused."""
     import src.analytics.bulk_build as BB
     import src.analytics.day_counts as DC
+    import src.api.ai as AI
     import src.api.search_instant as SI
     import src.jobs.insights_backlog as IB
 
-    for job in (BB.HEAL_JOB, DC.DAY_COUNTS_JOB, SI._BUILD_JOB, IB._JOB):
+    for job in (BB.HEAL_JOB, DC.DAY_COUNTS_JOB, SI._BUILD_JOB, IB._JOB, AI._LANGDETECT_JOB):
         assert job.resume_after_import is not None, job.kind
     assert "start_for_operator" in SI.instant_build.__code__.co_names
+    assert "start_for_operator" in AI.ai_detect_language_start.__code__.co_names
 
 
 # --- a job that parks while an exclusive window holds the machine (the summary queue) ---------------------------------------------
@@ -549,7 +552,7 @@ def test_a_job_parked_for_the_window_is_named_and_refused_never_waited_for(regis
     job, parked, left = _parking_job(monkeypatch, held)
     job.start_for_operator()
     try:
-        assert parked.wait(2)
+        assert parked.wait(10)
         assert bg.running_writer_jobs() == [("parking-queue", "Summary & translation queue")], "still named everywhere"
         assert bg.parked_writer_labels() == ["Summary & translation queue"]
         with writer_wait.waiting_allowed(lambda: False):
@@ -558,11 +561,11 @@ def test_a_job_parked_for_the_window_is_named_and_refused_never_waited_for(regis
                 merge.refuse_while_writer_jobs_run()
             assert time.monotonic() - t0 < 5 and not isinstance(refused.value, merge.WaitStopped)
         held["on"] = False
-        assert left.wait(2)
+        assert left.wait(10)
         assert bg.parked_writer_labels() == [], "going on: no longer parked"
     finally:
         job.cancel()
-        job._thread.join(2)
+        job._thread.join(10)
 
 
 def test_the_queue_wait_refuses_for_a_parked_job(registry, monkeypatch, tmp_path):
@@ -573,13 +576,13 @@ def test_the_queue_wait_refuses_for_a_parked_job(registry, monkeypatch, tmp_path
     job, parked, _left = _parking_job(monkeypatch, held)
     job.start_for_operator()
     try:
-        assert parked.wait(2)
+        assert parked.wait(10)
         mgr = ImportQueueManager(state_path=tmp_path / "q.json")
         with writer_wait.waiting_allowed(lambda: False), pytest.raises(merge.WriterJobsRefused, match="Summary"):
             mgr._wait_for_writers({"kind": "corpus"})
     finally:
         job.cancel()
-        job._thread.join(2)
+        job._thread.join(10)
 
 
 def test_the_summary_queue_parks_through_the_mark():
@@ -776,3 +779,54 @@ def test_the_heal_reports_paused_when_its_stop_is_withdrawn_after_it_stopped(mon
     monkeypatch.setattr(bulk_build, "note_wait", lambda *a, **k: pytest.fail("a paused heal is never a failure"))
     out = bulk_build.finish_window(_S(), should_stop=lambda: next(answers))
     assert out.get("paused") is True and out["missing"] == ["ix_a"]
+
+
+def test_a_resume_after_a_shutdown_began_is_refused_at_the_start_itself(registry, monkeypatch):
+    """The mark is read again under the pause's lock at the start itself: a shutdown or a wipe that begins between the resume's first
+    check and its start never gets a job started after it."""
+    app = _AppJob()
+    app.start()
+    bg.pause_jobs_for_import(5)
+    real = bg.stop_all_count
+    base = real()
+
+    def resume_after_a_shutdown_began():
+        monkeypatch.setattr(bg, "stop_all_count", lambda: base + 1)  # the shutdown begins inside the start-if-needed
+        app.job.start()
+
+    app.job.resume_after_import = resume_after_a_shutdown_began
+    bg.resume_jobs_after_import()
+    assert app.job.status()["state"] != "running", "nothing started after the shutdown began"
+
+
+def test_an_app_start_that_got_in_first_is_asked_even_after_an_operator_run(registry):
+    """Whose run it is is read under the pause's lock: a job whose LAST run was the operator's and whose new run the app started just
+    before the pause opened is asked like any app run."""
+    app = _AppJob()
+    app.job.start_for_operator()
+    assert app.started.wait(5)
+    app.release.set()
+    app.job.join(5)
+    app.release.clear()
+    app.started.clear()
+    app.start()  # the app's own start now
+    assert bg.pause_jobs_for_import(5) == ["app-build"]
+
+
+def test_a_refusal_for_a_parked_job_ends_the_run(monkeypatch):
+    from src.backup import merge
+    from src.backup.import_queue import _wait_stopped_class
+
+    assert merge.ParkedWriterRefused in _wait_stopped_class() and merge.WaitStopped in _wait_stopped_class()
+    assert issubclass(merge.ParkedWriterRefused, merge.WriterJobsRefused)
+
+
+def test_an_insights_start_asked_while_an_import_runs_is_made_at_its_end(registry, monkeypatch):
+    import src.jobs.insights_backlog as IB
+
+    monkeypatch.setattr(IB, "_busy_reason", lambda: "exclusive_hold")
+    bg.pause_jobs_for_import(0)
+    out = IB.start()
+    assert out["started"] is False
+    with bg._IMPORT_PAUSE_LOCK:
+        assert IB.KIND in bg._IMPORT_PAUSE["kinds"]

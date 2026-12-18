@@ -3194,7 +3194,7 @@
       // it waits for memory or disk space.
       // Row 1110: any job paused for an import says so (its keyed "Paused while an import runs" line), whatever its kind.
       if (j.kind === "wiki-walk" || j.kind === "article-indexes" || j.kind === "repair-database" || j.kind === "keyword-day-counts"
-          || j.kind === "reindex-resume" || j.kind === "keyword-indexes" || (j.state === "paused" && !_isDownloadKind(j.kind))) {
+          || j.kind === "reindex-resume" || j.kind === "keyword-indexes" || (j.state === "paused" && j.detail_i18n === "Paused while an import runs; it starts again when the import ends.")) {
         const line = j.detail ? _framedText(j.detail, j.detail_i18n, j.detail_vars, t) : "";
         return line ? `<div class="muted" style="font-size:11px">${esc(line)}</div>` : "";
       }

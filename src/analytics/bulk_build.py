@@ -840,11 +840,13 @@ def owed_waiting_line(engine: Engine | None = None):
     same two readings each time, never remembered from a finished job (a finished job's row is not listed, so a
     line written only to it would vanish as it was written). For the task manager's own row. Never raises."""
     try:
-        from src.jobs.background import get_job
+        from src.jobs.background import get_job, import_pause_open
 
         for kind in (HEAL_JOB_KIND, "reindex-resume"):
             job = get_job(kind)
-            if job is not None and job.status().get("state") == "running":
+            state = job.status().get("state") if job is not None else None
+            # Row 1110: a heal paused for an import has its own "paused" row while the import runs: one row, not two.
+            if state == "running" or (state == "paused" and import_pause_open()):
                 return None
         if engine is None:
             from src.database import session as _s
@@ -965,9 +967,12 @@ def _start_heal(engine: Engine | None = None, *, gated: bool = False, stop_seq: 
         # The retry (row 567): the gate is asked again at the start itself, the restore's hold under its own lock.
         if _import_running(unreadable=True):
             return "import"
-        from src.jobs.background import start_unless_restore_held
+        from src.jobs.background import StartHeldForRestore, start_unless_restore_held
 
-        out = start_unless_restore_held(HEAL_JOB, stop_seq=stop_seq)
+        try:
+            out = start_unless_restore_held(HEAL_JOB, stop_seq=stop_seq)
+        except StartHeldForRestore:
+            return "import"  # row 1110: held while an import runs; its end starts the heal again
         return "import" if out == "restore" else out
     except Exception as exc:  # noqa: BLE001 - the marker stays; the next start asks again
         log_failure(_LOG, "could not start the keyword index heal", exc, level=logging.WARNING)

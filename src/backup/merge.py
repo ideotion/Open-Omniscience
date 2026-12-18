@@ -12439,9 +12439,10 @@ def refuse_while_writer_jobs_run(*, may_wait: bool = True) -> None:
     STATED LIMITS: a job started AFTER the working copy is not caught (the swap's own barrier waits only for a lease holder), except a
     job flagged ``stops_for_restore``, whose start :func:`run_restore` holds while it commits (row 383); writers that are
     not registry jobs (the collection pass, the housekeeping lane, the Wikipedia drain, API write routes) are outside this list, as are
-    writers left unflagged on purpose (``tests/test_job_writer_flags.py``). A writer the restore does not stop for itself refuses an import
-    until it ends or the operator stops it (where it can be stopped), so the indexes a fresh launch builds (``title-index``,
-    ``keyword-day-counts``) refuse one until they are done or stopped. In a checkpoint group a
+    writers left unflagged on purpose (``tests/test_job_writer_flags.py``). A writer the restore does not stop or pause for itself refuses a
+    restore asked for directly until it ends or the operator stops it (where it can be stopped); inside an import run it is waited for
+    (row 1110). The jobs the app starts by itself and resumes (``resume_after_import``: the title index, the daily counts, the heal, the
+    Insights backlog, the scheduler's language detection) are paused instead (row 1110). In a checkpoint group a
     refusal at a later item discards the merges the group was still holding, as any refusal there does: the operator imports again."""
     from src.backup import writer_wait
 
@@ -12471,7 +12472,17 @@ def refuse_for_parked_writers() -> None:
 
     parked = parked_writer_labels()
     if parked:
-        raise WriterJobsRefused(sentence.said(_WRITER_JOBS_REFUSAL, jobs=sentence.judged("; ".join(parked))))
+        _raise_writer_jobs_refused(parked, ParkedWriterRefused)
+
+
+class ParkedWriterRefused(WriterJobsRefused):
+    """Row 1110: refused for a job parked for the import's own window: it parks for the whole run, so the queue ends the run on it
+    instead of failing every item in turn."""
+
+
+def _raise_writer_jobs_refused(labels: list[str], cls: type[WriterJobsRefused] = WriterJobsRefused) -> NoReturn:
+    """Raise the R659 refusal naming ``labels`` (ONE place the sentence is built)."""
+    raise cls(sentence.said(_WRITER_JOBS_REFUSAL, jobs=sentence.judged("; ".join(labels))))
 
 
 class WaitStopped(WriterJobsRefused):
@@ -12511,7 +12522,7 @@ def _writer_check_once(should_stop: Callable[[], bool] | None, run_stop: Callabl
     if waiting:
         return [label for _kind, label in running]
     start_jobs_stopped_for_restore()  # nothing is imported, so nothing else would start them again
-    raise WriterJobsRefused(sentence.said(_WRITER_JOBS_REFUSAL, jobs=sentence.judged("; ".join(label for _kind, label in running))))
+    _raise_writer_jobs_refused([label for _kind, label in running])
 
 
 def _blocking_labels() -> list[str]:
@@ -12531,8 +12542,8 @@ def writer_jobs_refusal() -> str | None:
     """The refusal :func:`refuse_while_writer_jobs_run` raises before it stops anything, or None; it stops nothing itself.
 
     A running backup export (R712), then a running writer the restore may not stop. A job it may stop (the re-index drain) is
-    not named here: the restore stops it when it runs. The import queue asks this at its start (row 328), where stopping a
-    job would leave it stopped for the whole run. Raises only what the registry raises."""
+    not named here: the restore stops it when it runs. The import queue asked this at its start (row 328) until row 1110;
+    it now waits while this answers. Raises only what the registry raises."""
     from src.jobs.background import running_writer_jobs
 
     # R712: a running backup export refuses the restore and is named, before anything is stopped. It is not a writer (it reads the
