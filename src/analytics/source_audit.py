@@ -401,12 +401,16 @@ def frozen_cohort(
     furn_n: int | None = None
     if with_furniture and per:
         shares_input = list(per)
-        source_to_articles = sq_source_to_articles(session, source_ids=set(shares_input))
+        # ONE SOURCE AT A TIME (the 2026-12-16 field diagnostics: this cut held every article id of the corpus
+        # at once, 1.9 M rows fetched as ORM rows, in an allocation burst of 36 M blocks on a 4.8 GB machine that
+        # was later killed out of memory). Each source's ids are read when its turn comes, in the same ascending
+        # order the one unscoped read gave them within a source, so the seeded sample below draws the same
+        # articles; only one source's ids are held.
         import random
 
         per_top: dict[int, list[str]] = {}
         for sid in shares_input:
-            ids = source_to_articles.get(sid, [])
+            ids = _source_article_ids(session, sid)
             if in_window is not None:
                 ids = [a for a in ids if int(a) in in_window]
             if not ids:
@@ -512,6 +516,13 @@ def _furniture_share_by_source(
     n = n_sources if n_sources is not None else sq.count_outlets(per_top, outlet_of)
     _flagged, shares = sq.flag_furniture_sources(per_top, df, n_sources=n)
     return shares
+
+
+def _source_article_ids(session: Session, source_id: int) -> list[int]:
+    """One source's article ids, ascending: an indexed read (``idx_article_source_id``) of that source only."""
+    from src.database.models import Article
+
+    return [int(a) for (a,) in session.query(Article.id).filter(Article.source_id == int(source_id)).order_by(Article.id)]
 
 
 def sq_source_to_articles(
