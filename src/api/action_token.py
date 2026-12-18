@@ -37,7 +37,8 @@ from fastapi import HTTPException, Request
 
 ACTION_TOKEN_HEADER = "X-OO-Action-Token"
 _TOKEN = secrets.token_urlsafe(32)
-REFUSED = "this action is accepted only from the app's own page; reload the page and try again"
+#: Row 1127: the very words of the page's locale key, so a page that shows it translates it (app-core.js ooServerText).
+REFUSED = "This action is accepted only from the app's own page; reload the page and try again."
 
 
 def token() -> str:

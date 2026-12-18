@@ -2542,6 +2542,29 @@
       if (s === "Another restore is running; wait for it to finish.") return t("Another restore is running; wait for it to finish.");
       // Row 1028 (R1024): a change to annotations, collapses or dismissed cards refused because the file could not be read (src/safety/state_file.py).
       if (s === "This file could not be read just now, so nothing was changed. Try again in a moment.") return t("This file could not be read just now, so nothing was changed. Try again in a moment.");
+      // Row 1127: keep each entry byte-equal to its Python constant (the test reads both).
+      const _OO_WHOLE_REFUSALS = [
+        "This action is accepted only from the app's own page; reload the page and try again.",
+        "The AI install window reached its deadline. The download that had already started was allowed to finish, but this new install step needs the network again: allow the AI install online to continue.",
+        "Network is OFF (airplane mode): refusing the next vLLM install step. Turn airplane mode off, or allow the AI install to go online on its own.",
+        "Network is OFF (airplane mode): refusing to install vLLM. Turn airplane mode off, or allow the AI install to go online on its own.",
+        "Network is OFF (airplane mode): refusing to download the Ollama installer. Turn airplane mode off, or allow the AI install to go online on its own.",
+        "Network is OFF (airplane mode): refusing the Ollama request. Turn airplane mode off to use the local LLM.",
+        "Your library is stored in several parts, and this version cannot encrypt the other parts yet. Nothing was encrypted.",
+        "An import is writing a part of your library. Encrypt it once the import has finished. Nothing was encrypted.",
+        "A backup or restore is working on your library's files. Encrypt once it has finished. Nothing was encrypted.",
+        "The list of your library's parts could not be read, so nothing was encrypted.",
+        "The app's at-rest record could not be written, so nothing was encrypted.",
+      ];
+      // Row 1127 (G-7): fixed server refusals, each one whole sentence, shown in the reader's language. The texts are the Python
+      // constants, pinned by tests/test_server_refusals_translated_row1127.py: the per-start token refusal (src/api/action_token.py
+      // REFUSED), the AI install refusals (src/llm/install_transport.py PAST_DEADLINE_REFUSAL and the airplane-mode ones of
+      // ollama.py, installer.py, vllm_lifecycle.py) and the refusals for encrypting a library stored in parts
+      // (src/database/encrypt_segments.py).
+      if (_OO_WHOLE_REFUSALS.includes(s.trim())) return t(s.trim());
+      // The same module's refusal for a part that cannot be opened: the reason is a fixed code, said as the server wrote it.
+      const _partUnavail = /^Part (\d+) of your library could not be opened \((.+)\), so nothing was encrypted\.$/.exec(s.trim());
+      if (_partUnavail) return tf("Part {n} of your library could not be opened ({reason}), so nothing was encrypted.", { n: _partUnavail[1], reason: _partUnavail[2] });
       const U = { B: 0, KB: 1, MB: 2, GB: 3, TB: 4 };
       const size = (n, u) => _sizeText(Number(n) * Math.pow(1024, U[u]), (i) => (i ? 1 : 0));
       // A path is Latin text inside what may be a right-to-left sentence.
@@ -2685,9 +2708,16 @@
       // Rows 1017/1020 (R1012, R1015): database/connect.py EXPORT_SOURCE_UNREADABLE, a store the private copy the export reads could not
       // be made from; the file name is said as the server wrote it.
       const _encSrcRO = /(\S+) could not be copied for encryption, so it was not encrypted and stays as it is/g;
-      if (_encNoRoom.test(s) || _encNotRead.test(s) || _snapLeft.test(s) || _snapMoved.test(s) || _encSrcRO.test(s)) {
+      // Row 1127 (G-7): src/database/encrypt_segments.py, a part of the library left pending, with or without an earlier copy on disk.
+      const _partEarlier = /An earlier, possibly unencrypted copy of part (\d+) of your library is still on the disk\. Settings > Storage lists it under earlier copies; delete it there once you no longer need it\./g;
+      const _partNotYet = /Part (\d+) of your library was not encrypted yet; the same encrypt finishes it\./g;
+      if (_encNoRoom.test(s) || _encNotRead.test(s) || _snapLeft.test(s) || _snapMoved.test(s) || _encSrcRO.test(s)
+          || _partEarlier.test(s) || _partNotYet.test(s)) {
         _encNoRoom.lastIndex = 0; _encNotRead.lastIndex = 0; _snapLeft.lastIndex = 0; _snapMoved.lastIndex = 0; _encSrcRO.lastIndex = 0;
+        _partEarlier.lastIndex = 0; _partNotYet.lastIndex = 0;
         return s
+          .replace(_partEarlier, (_m, n) => tf("An earlier, possibly unencrypted copy of part {n} of your library is still on the disk. Settings > Storage lists it under earlier copies; delete it there once you no longer need it.", { n }))
+          .replace(_partNotYet, (_m, n) => tf("Part {n} of your library was not encrypted yet; the same encrypt finishes it.", { n }))
           .replace(_encSrcRO, (_m, name) => tf("{name} could not be copied for encryption, so it was not encrypted and stays as it is", { name: iso(name) }))
           .replace(_snapMoved, (_m, path) => tf("A plaintext copy of the store did not finish, and its private folder was moved during the copy, so the unfinished file could not be removed: an incomplete plaintext copy may still be on disk, in the folder that was at “{path}”. It is not a usable snapshot; find that folder, check it and delete it yourself.", { path: iso(path) }))
           .replace(_snapLeft, (_m, path) => tf("A plaintext copy of the store did not finish, and the unfinished file could not be removed: an incomplete plaintext copy may still be on disk at “{path}”. It is not a usable snapshot; check that file and delete it yourself.", { path: iso(path) }))
