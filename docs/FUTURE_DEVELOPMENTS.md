@@ -2090,8 +2090,9 @@ scoreboard anyway). The UX is the ethical load-bearing wall, not polish.
 
 ## Poll analysis — the published questionnaire and its toplines, read directly (design note, 2026-12-18; RC12 = c places it in 0.8; designed-only)
 
-> **Status: DESIGN NOTE ONLY (R1086, 2026-12-18).** No code, no data row, no catalogue entry and no fetch follow from
-> this section until the coordinator has ruled on it. It rewrites the earlier section of 2026-06-15 («auditing METHOD,
+> **Status: DESIGN NOTE ONLY (the coordinator's ruling of 2026-12-18 under the maintainer's autonomy grant; the project register's R1086, of 2026-12-18, not yet back-filled into `docs/ledger/RULINGS_INDEX.md`).**
+> No code, no data row, no catalogue entry and no fetch follow from this section until it is ruled on (by the maintainer,
+> or by the coordinator under that grant). It rewrites the earlier section of 2026-06-15 («auditing METHOD,
 > never adjudicating RESULTS»), which the maintainer said had not been properly interpreted (G6, 2026-09-15): «I
 > initially wanted the app to ingest poll data information to allow users to see them and interpret them directly instead
 > of hearing people talk and discuss about them. Let's empower users with raw poll results. Let them access to the poll's
@@ -2117,9 +2118,10 @@ row per person) is private, licensed or confidential, and some toplines circulat
   wording and tables of a poll made public; members of the AAPOR Transparency Initiative; public-body surveys such as the
   European Commission's Eurobarometer, whose questionnaires and results the Commission publishes; and national statistics
   offices' opinion surveys. **A host, its terms, its robots file and its licence are facts the data row brings before any network
-  code, as R1087 asks of UCDP.**
+  code, as the conflict lane is asked to bring for its UCDP download.**
 - **Never in scope:** respondent-level microdata (even where it is downloadable after registration, as in archives such as
-  GESIS or the Roper Center: an account and a licence per user is not "published"); anything behind a login, a paywall or a
+  GESIS or the Roper Center, whose access terms are described here from memory and not verified: an account and a licence
+  per user is not "published"); anything behind a login, a paywall or a
   client relationship; crosstabs a publisher did not publish; leaked or forwarded documents; and any poll whose publisher
   forbids reuse. A poll known only from a news article is shown as the article's claim, with no questionnaire, never
   reconstructed.
@@ -2159,7 +2161,7 @@ scores it, and always shows the exact words it points at with the principle it r
    wording check in this language», never silence (the per-language capability caveat).
 
 Every flag cites its source in a bundled, dated list (for example Schuman & Presser, *Questions and Answers in Attitude
-Surveys*, and the AAPOR and ESOMAR codes), each entry with what it claims and its caveat. **The flags never combine into
+Surveys*, for the wording flags; the AAPOR and ESOMAR codes for the disclosure items), each entry with what it claims and its caveat. **The flags never combine into
 one figure.**
 
 **The rules carried from the earlier section, unchanged.**
@@ -2171,9 +2173,9 @@ one figure.**
 - **Toplines side by side, never averaged.** Two polls on one question are shown next to each other with their dates,
   modes and sample sizes; the app draws no line through them.
 
-**What the coordinator's ruling on this note must settle before a data row opens.** (1) Whether the in-scope line above
+**What the ruling on this note must settle before a data row opens.** (1) Whether the in-scope line above
 is the right line (published by the publisher itself; nothing needing an account). (2) The first publishers to check, and
-that each brings its host, terms, robots and licence first (R1087's pattern). (3) Whether the structural flags may ship
+that each brings its host, terms, robots and licence first (the pattern asked of the UCDP download). (3) Whether the structural flags may ship
 before any wording list exists (this note proposes yes: they need no language). (4) Where a poll shows: proposed as a
 subtab of the Elections view and in the dossier's events rail, never on Home as a Lead on its own.
 

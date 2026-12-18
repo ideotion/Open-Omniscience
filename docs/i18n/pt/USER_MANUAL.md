@@ -127,7 +127,7 @@ desbloqueio. A aplicação responde logo com uma página **Preparando o seu corp
 passo em curso (abrir a base de dados, atualizar as estatísticas de pesquisa, carregar o
 catálogo de fontes, contar o seu corpus) e abre a aplicação sozinha quando a biblioteca está
 pronta; uma ligação seguida que trazia uma pesquisa é mantida. Se a base de dados não puder ser
-aberta, a página diz isso e pede que reinicie a aplicação; o registo de diagnóstico indica o
+aberta, a página diz isso e pede que reinicie a aplicação; o registro de diagnóstico indica o
 passo que falhou.
 
 ### A configuração guiada e a tela Início
@@ -390,15 +390,15 @@ a paleta de comandos (Ctrl/⌘-K).
   Briefing.)*
 
 **Quando uma fonte de perigos falha.** O cabeçalho do painel **Alertas** mostra quando o
-instantâneo de perigos foi tirado e a sua idade. Se a fonte de sismos (USGS) ou a de desastres
-(GDACS) falhou na última atualização, os seus registos anteriores ficam, e o cabeçalho diz que
-fonte falhou e a data dos registos mostrados, ou que nenhum dos seus registos é mostrado. Sem
+instantâneo de perigos foi tirado e a sua idade. Se a fonte de terremotos (USGS) ou a de desastres
+(GDACS) falhou na última atualização, os seus registros anteriores ficam, e o cabeçalho diz que
+fonte falhou e a data dos registros mostrados, ou que nenhum dos seus registros é mostrado. Sem
 nenhum instantâneo, lê-se *Nenhum instantâneo local de perigos — silêncio não é segurança.*
 
-**Um ficheiro que a aplicação não conseguiu ler.** Se o ficheiro que guarda as suas anotações,
+**Um arquivo que a aplicação não conseguiu ler.** Se o arquivo que guarda as suas anotações,
 os seus agrupamentos aplicados, os seus cartões descartados ou os seus motivos de descarte não
 puder ser lido, a aplicação não o trata como vazio. Renomeia-o para
-`<nome>.unreadable-<data e hora>` na sua pasta de dados, começa um ficheiro novo, e uma linha
+`<nome>.unreadable-<data e hora>` na sua pasta de dados, começa um arquivo novo, e uma linha
 no Início indica a cópia. Nada nela é apagado. A cópia não faz parte de uma cópia de segurança;
 mova-a ou apague-a depois de a ver, e a linha desaparece.
 
@@ -568,15 +568,13 @@ clara, na lista e na exportação: acrescente uma palavra a encontrar ou um filt
 (`climate NOT opinion` funciona). Quando há um intervalo de datas, um artigo sem data de
 publicação não pode cair nele: a linha da contagem diz então quantos desses artigos também
 correspondiam e ficaram de fora (ou *pelo menos* quantos, ou que o número não foi contado em
-todos os ficheiros da sua biblioteca).
+todos os arquivos da sua biblioteca).
 
 O **Histórico de pesquisa** fica desligado até o ligar, no subseparador **Avançado** da análise
-→ **Histórico de pesquisa** → *Manter um histórico das minhas pesquisas*. É guardado só nesta
-máquina, dentro da sua biblioteca, nunca exportado e nunca num ficheiro de diagnóstico;
+→ **Histórico de pesquisa** → *Manter um histórico das minhas pesquisas*. É guardado dentro da sua biblioteca nesta máquina (uma cópia de segurança da biblioteca o leva), nunca em uma exportação de artigos e nunca em um arquivo de diagnóstico;
 **Limpar o histórico** apaga todas as entradas. Enquanto está desligado, os seus separadores de
 pesquisa abertos vivem só na memória da página: fecham-se com ela, e os separadores que uma
-versão anterior guardou no armazenamento do navegador são removidos. A vista simples guarda
-então só a vista e os âmbitos de país e de língua, não as suas palavras.
+versão anterior guardou no armazenamento do navegador são removidos. A visualização simples guarda então só a visualização, a ordem e os âmbitos de país e de idioma, não as suas palavras.
 
 **Uma ligação para um site externo pergunta primeiro.** Um clique nela, com o botão esquerdo ou
 o do meio, pergunta primeiro *Abrir esta ligação externa no seu navegador?* e mostra o endereço
@@ -1262,17 +1260,17 @@ distintivo. Os ficheiros de atualização só trazem os artigos que a NLM reviu 
 por isso a maioria dos artigos citados pelos seus artigos **ainda não será encontrada**: o
 número deles é mostrado, e um artigo não encontrado aqui não falta por isso no PubMed.
 
-**Verificação de retratações com o Crossref.** Os ficheiros de atualização trazem só revisões
-recentes, por isso um artigo retratado há anos pode aparecer aqui como um simples registo de
+**Verificação de retratações com o Crossref.** Os arquivos de atualização trazem só revisões
+recentes, por isso um artigo retratado há anos pode aparecer aqui como um simples registro de
 revista. Sob o botão do PubMed, **Verificar retratações com o Crossref** pergunta a
 `api.crossref.org` se os artigos guardados aqui foram retratados ou corrigidos; o Crossref lista
 os avisos que as editoras e a Retraction Watch lhe comunicam. **O que sai do seu computador:**
 os DOI dos artigos guardados aqui (mostram que artigos as suas notícias citam), um pedido por
-cada um, 200 por execução por omissão e 1000 no máximo; o Crossref vê também o endereço de
+cada um, 200 por execução por padrão e 1000 no máximo; o Crossref vê também o endereço de
 internet deste computador e a hora de cada pedido. Não é enviada nenhuma chave, nenhum nome nem
 nenhum contacto. A verificação passa pela janela de consentimento e é recusada enquanto o modo
 de avião está ligado. Cada artigo mostra depois a resposta do Crossref ao lado da classe que o
-seu registo PubMed indica, nunca no seu lugar: retratação listada, outro aviso listado, nenhum
+seu registro PubMed indica, nunca no seu lugar: retratação listada, outro aviso listado, nenhum
 listado, ou ausente do Crossref. *Nenhum listado* é o que o Crossref tinha nesse dia, não a
 prova de que o artigo se mantém, e um artigo nunca verificado lê-se *não verificado*, nunca
 *não retratado*. Quando a resposta do Crossref muda, a anterior é guardada com a sua data.
@@ -1998,30 +1996,28 @@ Os **números** oficiais não ficam aqui de jeito nenhum — eles são dados, po
 **Importar: manter a análise feita por outra versão.** Para uma cópia de segurança analisada por
 outra versão da aplicação (outro Python, Unicode ou biblioteca de divisão em palavras), a janela
 de importação oferece *Manter a análise de outra versão onde uma amostra coincide*, desmarcada
-por omissão. Sem ela, esses artigos são analisados de novo aqui, o que ocupa a maior parte do
+por padrão. Sem ela, esses artigos são analisados de novo aqui, o que ocupa a maior parte do
 tempo de uma importação. Com ela, até 300 artigos ao acaso por língua são analisados de novo e
 comparados; onde todos coincidem, a análise dessa língua é mantida e cada um desses artigos fica
 marcado. Uma amostra não pode provar que todos os artigos coincidem: com 300 artigos
 coincidentes, a parte que difere é provavelmente inferior a 1% (confiança de 95%).
-**Definições → Dados e cópia de segurança → Armazenamento → Análise verificada por amostra**
+**Configurações → Dados e cópia de segurança → Armazenamento → Análise verificada por amostra**
 conta os artigos marcados, e **Confirmá-los** volta a analisá-los em segundo plano; uma
 paragem mantém a marca dos que ainda não foram confirmados.
 
 **Importar… → Cópias de proteção** lista as cópias completas da sua biblioteca que a aplicação
-fez antes de uma importação mudar alguma coisa, e as cópias que uma cifragem não concluída
-deixou ao lado de uma base, cada uma com o seu tamanho e um botão **Excluir**. Uma cópia
-restante que talvez não esteja cifrada é sobrescrita antes de ser excluída (num SSD ou num
-sistema de ficheiros com cópia na escrita, a unidade pode ainda guardar cópias antigas dos seus
-blocos). Nada aqui pode ser excluído enquanto decorre uma cifragem, importação, restauro, cópia
-de segurança, instantâneo ou apagamento, e uma cópia que uma cifragem ainda está a fazer nunca
-é excluída.
+fez antes de uma importação mudar alguma coisa, e as cópias que uma criptografia não concluída
+deixou ao lado de uma base, cada uma com o seu tamanho; uma cópia que já pode ser excluída tem um botão **Excluir** (a cópia feita após a última importação concluída e verificada fica até que outra posterior o seja). Uma cópia
+restante que talvez não esteja criptografada é sobrescrita antes de ser excluída (num SSD ou num
+sistema de arquivos com cópia na escrita, a unidade pode ainda guardar cópias antigas dos seus
+blocos). Nada aqui pode ser excluído enquanto ocorre uma importação, restauração, cópia de segurança, instantâneo ou apagamento; uma cópia restante também espera enquanto ocorre uma criptografia, e uma cópia que uma criptografia ainda está fazendo nunca é excluída.
 
-**Instalações de IA e modo de avião.** Ficar offline (modo de avião ou o corte de rede) para de
-imediato a transferência de uma instalação de IA; a tarefa diz que parou porque a aplicação
+**Instalações de IA e modo de avião.** Ficar off-line (modo de avião ou o corte de rede) para de
+imediato a download de uma instalação de IA; a tarefa diz que parou porque a aplicação
 ficou offline e que a instalação pode estar incompleta: volte a executá-la quando estiver
-online. Uma instalação iniciada dentro da janela que permitiu para transferências de IA pode
+online. Uma instalação iniciada dentro da janela que permitiu para downloads de IA pode
 terminar depois do prazo dessa janela: o consentimento diz isso antes de aceitar, e depois uma
-barra no topo mostra que ainda está a transferir, com **Parar**. Só essa transferência continua;
+barra no topo mostra que ainda está transferindo, com **Parar**. Só essa download continua;
 qualquer outro pedido é recusado.
 
 ### 3.10 Ajuda e documentação
@@ -3242,13 +3238,11 @@ de fábrica.
 país: uma linha do catálogo pode indicar `subdivision:` com o seu código ISO 3166-2 (como
 `DE-BY`), ou um identificador de relação do OpenStreetMap onde não existe código, e o leitor de
 leis mostra então uma linha **Subdivisão**. O relatório de cobertura de leis
-(`law-coverage.json` no ficheiro de diagnóstico) tem uma secção subnacional para cinco famílias
-(estados dos EUA, Länder alemães, províncias canadianas, cantões suíços e estados da Índia), 130
-jurisdições com as outras unidades de primeiro nível dos mesmos países, cada uma num de quatro
-estados: seguida, verificada mas ainda não seguida, não verificada, ou sem fonte elegível. Numa
-instalação nova nenhuma está seguida nem verificada: os ficheiros robots e as licenças das
+(`law-coverage.json` no arquivo de diagnóstico) tem uma secção subnacional para cinco famílias
+(estados dos EUA, Länder alemães, províncias canadianas, cantões suíços e estados da Índia), 130 jurisdições, cada uma em um de quatro estados: seguida, verificada mas ainda não seguida, não verificada, ou sem fonte elegível; as outras unidades de primeiro nível dos mesmos países são relatadas à parte. Numa
+instalação nova nenhuma está seguida nem verificada: os arquivos robots e as licenças das
 fontes candidatas ainda não foram lidos, e uma candidata nunca conta como verificada. Esta
-secção ainda não tem ecrã próprio.
+secção ainda não tem tela próprio.
 
 ### Como funciona o acompanhamento (reaproveita o motor da Wikipedia)
 

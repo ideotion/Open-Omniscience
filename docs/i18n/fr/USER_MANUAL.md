@@ -661,12 +661,10 @@ bibliothèque).
 
 L'**Historique de recherche** est désactivé tant que vous ne l'activez pas, dans le sous-onglet
 **Avancé** de l'analyse → **Historique de recherche** → *Conserver un historique de mes
-recherches*. Il est gardé uniquement sur cette machine, dans votre bibliothèque, jamais
-exporté et jamais dans un fichier de diagnostic ; **Effacer l'historique** supprime chaque
+recherches*. Il est gardé dans votre bibliothèque sur cette machine (une sauvegarde de la bibliothèque l'emporte), jamais dans un export d'articles et jamais dans un fichier de diagnostic ; **Effacer l'historique** supprime chaque
 entrée. Tant qu'il est désactivé, vos onglets de recherche ouverts ne vivent que dans la
 mémoire de la page : ils se ferment avec elle, et les onglets qu'une version antérieure avait
-enregistrés dans le stockage du navigateur sont supprimés. La vue simple ne garde alors que
-la vue et les portées de pays et de langue, pas vos mots.
+enregistrés dans le stockage du navigateur sont supprimés. La vue simple ne garde alors que la vue, l'ordre de tri et les portées de pays et de langue, pas vos mots.
 
 **Un lien vers un site extérieur demande d'abord.** Un clic dessus, avec le bouton gauche ou
 celui du milieu, demande d'abord *Ouvrir ce lien externe dans votre navigateur ?* et montre
@@ -2119,12 +2117,9 @@ sont pas encore confirmés.
 
 **Importer… → Copies de sécurité** liste les copies complètes de votre bibliothèque que
 l'application a faites avant qu'un import ne change quoi que ce soit, et les copies qu'un
-chiffrement non terminé a laissées à côté d'une base, chacune avec sa taille et un bouton
-**Supprimer**. Une copie restante qui n'est peut-être pas chiffrée est écrasée avant d'être
+chiffrement non terminé a laissées à côté d'une base, chacune avec sa taille ; une copie qui peut être supprimée maintenant a un bouton **Supprimer** (la copie faite après le dernier import terminé et vérifié reste jusqu'à ce qu'un import suivant le soit). Une copie restante qui n'est peut-être pas chiffrée est écrasée avant d'être
 supprimée (sur un SSD ou un système de fichiers à copie sur écriture, le disque peut encore
-garder d'anciennes copies de ses blocs). Rien ici ne peut être supprimé pendant qu'un
-chiffrement, un import, une restauration, une sauvegarde, un instantané ou un effacement est
-en cours, et une copie qu'un chiffrement est encore en train de faire n'est jamais supprimée.
+garder d'anciennes copies de ses blocs). Rien ici ne peut être supprimé pendant qu'un import, une restauration, une sauvegarde, un instantané ou un effacement est en cours ; une copie restante attend aussi pendant un chiffrement, et une copie qu'un chiffrement est encore en train de faire n'est jamais supprimée.
 
 **Installations d'IA et mode avion.** Passer hors ligne (mode avion ou coupe-circuit réseau)
 arrête aussitôt le téléchargement d'une installation d'IA ; la tâche dit qu'elle s'est
@@ -3354,9 +3349,7 @@ pays : une ligne du catalogue peut indiquer `subdivision:` avec son code ISO 316
 de lois affiche alors une ligne **Subdivision**. Le rapport de couverture des lois
 (`law-coverage.json` dans le fichier de diagnostic) a une section infranationale pour cinq
 familles (États des États-Unis, Länder allemands, provinces canadiennes, cantons suisses et
-États indiens), 130 juridictions avec les autres unités de premier niveau des mêmes pays,
-chacune dans l'un de quatre états : suivie, vérifiée mais pas encore suivie, non vérifiée, ou
-sans source admissible. Sur une installation neuve, aucune n'est suivie ni vérifiée : les
+États indiens), 130 juridictions, chacune dans l'un de quatre états : suivie, vérifiée mais pas encore suivie, non vérifiée, ou sans source admissible ; les autres unités de premier niveau des mêmes pays sont rapportées à part. Sur une installation neuve, aucune n'est suivie ni vérifiée : les
 fichiers robots et les licences des sources candidates n'ont pas encore été lus, et une
 candidate n'est jamais comptée comme vérifiée. Cette section n'a pas encore d'écran à elle.
 

@@ -569,12 +569,10 @@ also matched and were left out (or *at least* how many, or that the number was n
 across your library's files).
 
 **Search history** is off unless you turn it on, in the analysis's **Advanced** subtab →
-**Search history** → *Keep a history of my searches*. It is kept only on this machine,
-inside your library, never exported and never in a diagnostics file; **Clear the history**
+**Search history** → *Keep a history of my searches*. It is kept inside your library on this machine (a backup of the library carries it), never in an export of articles and never in a diagnostics file; **Clear the history**
 deletes every entry. While it is off, your open search tabs live only in the page's
 memory: they close with the page, and tabs an earlier version saved in the browser's
-storage are removed. Simple view then keeps only the view and the country and language
-scopes, not your words.
+storage are removed. Simple view then keeps only the view, the sort order and the country and language scopes, not your words.
 
 **A link to an outside site asks first.** A click on it, with the left or the middle
 button, first asks *Open this external link in your browser?* and shows the full address;
@@ -2118,11 +2116,9 @@ them again in the background; a stop keeps the marks of those not yet confirmed.
 
 **Import… → Safety copies** lists the full copies of your library the app took before an
 import changed anything, and the copies an encryption that did not finish left beside a
-store, each with its size and a **Delete** button. A leftover copy that may not be
+store, each with its size; a copy that may be deleted now has a **Delete** button (the copy made after the last import that completed and was checked stays until a later one has). A leftover copy that may not be
 encrypted is overwritten before it is deleted (on an SSD or a copy-on-write file system
-the drive may still keep old copies of its blocks). Nothing here can be deleted while an
-encryption, import, restore, backup, snapshot or erase is running, and a copy an
-encryption is still making is never deleted.
+the drive may still keep old copies of its blocks). Nothing here can be deleted while an import, restore, backup, snapshot or erase is running; a leftover copy also waits while an encryption runs, and a copy an encryption is still making is never deleted.
 
 **AI installs and airplane mode.** Going offline (airplane mode or the network kill switch)
 stops an AI install's download at once; the job says it stopped because the app went
@@ -3364,9 +3360,7 @@ country: a catalogue row may say `subdivision:` with its ISO 3166-2 code (such a
 `DE-BY`), or an OpenStreetMap relation id where no code exists, and the law reader then
 shows a **Subdivision** line. The law coverage report (`law-coverage.json` in the
 Diagnostics file) has a subnational section for five families (US states, German Länder,
-Canadian provinces, Swiss cantons and Indian states), 130 jurisdictions with the same
-countries' other first-level units, each in one of four states: tracked, verified but not
-yet tracked, unverified, or no eligible source. On a fresh install none is tracked or
+Canadian provinces, Swiss cantons and Indian states), 130 jurisdictions, each in one of four states: tracked, verified but not yet tracked, unverified, or no eligible source; the same countries' other first-level units are reported apart. On a fresh install none is tracked or
 verified: the candidate sources' robots and licences have not been read yet, and a
 candidate is never counted as verified. This section has no screen of its own yet.
 

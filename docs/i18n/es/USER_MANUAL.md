@@ -596,12 +596,10 @@ se contó en todos los archivos de tu biblioteca).
 
 El **Historial de búsqueda** está desactivado mientras no lo actives, en la subpestaña
 **Avanzado** del análisis → **Historial de búsqueda** → *Guardar un historial de mis búsquedas*.
-Se guarda solo en esta máquina, dentro de tu biblioteca, nunca se exporta y nunca va en un
-archivo de diagnóstico; **Borrar el historial** elimina cada entrada. Mientras está
+Se guarda dentro de tu biblioteca en esta máquina (una copia de seguridad de la biblioteca lo lleva), nunca en una exportación de artículos y nunca en un archivo de diagnóstico; **Borrar el historial** elimina cada entrada. Mientras está
 desactivado, tus pestañas de búsqueda abiertas viven solo en la memoria de la página: se
 cierran con ella, y las pestañas que una versión anterior guardó en el almacenamiento del
-navegador se eliminan. La vista simple guarda entonces solo la vista y los ámbitos de país e
-idioma, no tus palabras.
+navegador se eliminan. La vista simple guarda entonces solo la vista, el orden y los ámbitos de país e idioma, no tus palabras.
 
 **Un enlace a un sitio externo pregunta primero.** Un clic en él, con el botón izquierdo o el
 central, pregunta primero *¿Abrir este enlace externo en su navegador?* y muestra la dirección
@@ -2039,12 +2037,10 @@ de nuevo en segundo plano; una detención conserva la marca de los que aún no s
 
 **Importar… → Copias de protección** lista las copias completas de tu biblioteca que la
 aplicación hizo antes de que una importación cambiara nada, y las copias que un cifrado no
-terminado dejó junto a una base, cada una con su tamaño y un botón **Eliminar**. Una copia
+terminado dejó junto a una base, cada una con su tamaño; una copia que ya se puede eliminar tiene un botón **Eliminar** (la copia hecha tras la última importación terminada y comprobada se queda hasta que lo esté otra posterior). Una copia
 sobrante que quizá no esté cifrada se sobrescribe antes de eliminarse (en un SSD o en un
 sistema de archivos de copia en escritura, la unidad puede conservar aún copias antiguas de sus
-bloques). Nada de aquí se puede eliminar mientras se ejecuta un cifrado, una importación, una
-restauración, una copia de seguridad, una instantánea o un borrado, y una copia que un cifrado
-aún está haciendo nunca se elimina.
+bloques). Nada de aquí se puede eliminar mientras se ejecuta una importación, una restauración, una copia de seguridad, una instantánea o un borrado; una copia sobrante espera también mientras se ejecuta un cifrado, y una copia que un cifrado aún está haciendo nunca se elimina.
 
 **Instalaciones de IA y modo avión.** Pasar a sin conexión (modo avión o el corte de red)
 detiene en el acto la descarga de una instalación de IA; la tarea dice que se detuvo porque la
@@ -3296,10 +3292,7 @@ un país: una fila del catálogo puede indicar `subdivision:` con su código ISO
 `DE-BY`), o un identificador de relación de OpenStreetMap donde no existe código, y el lector de
 leyes muestra entonces una línea **Subdivisión**. El informe de cobertura de leyes
 (`law-coverage.json` en el archivo de diagnóstico) tiene una sección subnacional para cinco
-familias (estados de EE. UU., Länder alemanes, provincias canadienses, cantones suizos y estados
-de la India), 130 jurisdicciones con las demás unidades de primer nivel de esos mismos países,
-cada una en uno de cuatro estados: seguida, verificada pero aún no seguida, no verificada, o sin
-fuente admisible. En una instalación nueva ninguna está seguida ni verificada: aún no se han
+familias (estados de EE. UU., Länder alemanes, provincias canadienses, cantones suizos y estados de la India), 130 jurisdicciones, cada una en uno de cuatro estados: seguida, verificada pero aún no seguida, no verificada, o sin fuente admisible; las demás unidades de primer nivel de esos mismos países se informan aparte. En una instalación nueva ninguna está seguida ni verificada: aún no se han
 leído los archivos robots ni las licencias de las fuentes candidatas, y una candidata nunca
 cuenta como verificada. Esta sección aún no tiene pantalla propia.
 

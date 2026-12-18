@@ -570,12 +570,10 @@ cocok dan ditinggalkan (atau *setidaknya* berapa, atau bahwa jumlahnya tidak dih
 berkas pustaka Anda).
 
 **Riwayat pencarian** mati sampai Anda menyalakannya, di subtab **Lanjutan** analisis → **Riwayat
-pencarian** → *Simpan riwayat pencarian saya*. Riwayat hanya disimpan di mesin ini, di dalam
-pustaka Anda, tidak pernah diekspor dan tidak pernah masuk berkas diagnostik; **Hapus riwayat**
+pencarian** → *Simpan riwayat pencarian saya*. Riwayat disimpan di dalam pustaka Anda di mesin ini (cadangan pustaka ikut membawanya), tidak pernah masuk ekspor artikel dan tidak pernah masuk berkas diagnostik; **Hapus riwayat**
 menghapus setiap entri. Selama mati, tab pencarian Anda yang terbuka hanya hidup di memori halaman:
 tab itu tertutup bersama halaman, dan tab yang disimpan versi sebelumnya di penyimpanan peramban
-dihapus. Tampilan sederhana lalu hanya menyimpan tampilan serta cakupan negara dan bahasa, bukan
-kata-kata Anda.
+dihapus. Tampilan sederhana lalu hanya menyimpan tampilan, urutan, serta cakupan negara dan bahasa, bukan kata-kata Anda.
 
 **Tautan ke situs luar bertanya dulu.** Mengekliknya, dengan tombol kiri atau tengah, lebih dulu
 menanyakan *Buka tautan eksternal ini di peramban Anda?* dan menampilkan alamat lengkapnya; pembaca
@@ -2004,11 +2002,9 @@ ulang di latar belakang; menghentikannya mempertahankan tanda pada yang belum di
 
 **Impor… → Salinan pengaman** mencantumkan salinan lengkap pustaka Anda yang dibuat aplikasi
 sebelum sebuah impor mengubah apa pun, dan salinan yang ditinggalkan enkripsi yang tidak selesai di
-samping sebuah penyimpanan, masing-masing dengan ukurannya dan tombol **Hapus**. Salinan sisa yang
+samping sebuah penyimpanan, masing-masing dengan ukurannya; salinan yang sudah boleh dihapus memiliki tombol **Hapus** (salinan yang dibuat setelah impor terakhir yang selesai dan diperiksa tetap ada sampai impor berikutnya selesai dan diperiksa). Salinan sisa yang
 mungkin tidak terenkripsi ditimpa sebelum dihapus (pada SSD atau sistem berkas copy-on-write, drive
-mungkin masih menyimpan salinan lama blok-bloknya). Tidak ada yang dapat dihapus di sini selama
-enkripsi, impor, pemulihan, pencadangan, snapshot, atau penghapusan sedang berjalan, dan salinan
-yang masih dibuat oleh enkripsi tidak pernah dihapus.
+mungkin masih menyimpan salinan lama blok-bloknya). Tidak ada yang dapat dihapus di sini selama impor, pemulihan, pencadangan, snapshot, atau penghapusan sedang berjalan; salinan sisa juga menunggu selama enkripsi berjalan, dan salinan yang masih dibuat oleh enkripsi tidak pernah dihapus.
 
 **Instalasi AI dan mode pesawat.** Beralih ke luring (mode pesawat atau sakelar pemutus jaringan)
 langsung menghentikan unduhan instalasi AI; tugas itu menyebut bahwa ia berhenti karena aplikasi
@@ -3237,9 +3233,7 @@ suatu negara: baris katalog dapat menyebut `subdivision:` dengan kode ISO 3166-2
 `DE-BY`), atau ID relasi OpenStreetMap jika tidak ada kode, lalu pembaca hukum menampilkan baris
 **Subdivisi**. Laporan cakupan hukum (`law-coverage.json` dalam berkas diagnostik) memiliki bagian
 subnasional untuk lima keluarga (negara bagian AS, Länder Jerman, provinsi Kanada, kanton Swiss, dan
-negara bagian India), 130 yurisdiksi bersama unit tingkat pertama lain dari negara-negara yang sama,
-masing-masing dalam salah satu dari empat keadaan: dilacak, terverifikasi tetapi belum dilacak,
-belum terverifikasi, atau tanpa sumber yang memenuhi syarat. Pada instalasi baru tidak ada yang
+negara bagian India), 130 yurisdiksi, masing-masing dalam salah satu dari empat keadaan: dilacak, terverifikasi tetapi belum dilacak, belum terverifikasi, atau tanpa sumber yang memenuhi syarat; unit tingkat pertama lain dari negara-negara yang sama dilaporkan terpisah. Pada instalasi baru tidak ada yang
 dilacak atau terverifikasi: berkas robots dan lisensi sumber kandidat belum dibaca, dan kandidat
 tidak pernah dihitung sebagai terverifikasi. Bagian ini belum memiliki layar sendiri.
 

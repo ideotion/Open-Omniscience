@@ -579,12 +579,10 @@ solcher Artikel ebenfalls passten und ausgelassen wurden (oder *mindestens* wie 
 die Zahl nicht über alle Dateien Ihrer Bibliothek gezählt wurde).
 
 Der **Suchverlauf** ist aus, bis Sie ihn einschalten, im Unterreiter **Erweitert** der Analyse →
-**Suchverlauf** → *Einen Verlauf meiner Suchen führen*. Er wird nur auf diesem Rechner gehalten,
-in Ihrer Bibliothek, nie exportiert und nie in einer Diagnosedatei; **Verlauf löschen** entfernt
+**Suchverlauf** → *Einen Verlauf meiner Suchen führen*. Er wird in Ihrer Bibliothek auf diesem Rechner gehalten (eine Sicherung der Bibliothek enthält ihn), nie in einem Artikelexport und nie in einer Diagnosedatei; **Verlauf löschen** entfernt
 jeden Eintrag. Solange er aus ist, leben Ihre offenen Suchreiter nur im Speicher der Seite: Sie
 schließen sich mit ihr, und Reiter, die eine frühere Version im Speicher des Browsers abgelegt
-hat, werden entfernt. Die einfache Ansicht behält dann nur die Ansicht und die Länder- und
-Sprachbereiche, nicht Ihre Suchwörter.
+hat, werden entfernt. Die einfache Ansicht behält dann nur die Ansicht, die Sortierung und die Länder- und Sprachbereiche, nicht Ihre Suchwörter.
 
 **Ein Link zu einer externen Seite fragt zuerst.** Ein Klick darauf, mit der linken oder der
 mittleren Taste, fragt zuerst *Diesen externen Link im Browser öffnen?* und zeigt die volle
@@ -2019,12 +2017,9 @@ nicht bestätigten.
 
 **Importieren… → Sicherheitskopien** listet die vollständigen Kopien Ihrer Bibliothek, die die
 App anlegte, bevor ein Import etwas änderte, und die Kopien, die eine nicht abgeschlossene
-Verschlüsselung neben einer Datenbank zurückließ, jeweils mit Größe und einer Schaltfläche
-**Löschen**. Eine übrig gebliebene Kopie, die womöglich nicht verschlüsselt ist, wird vor dem
+Verschlüsselung neben einer Datenbank zurückließ, jeweils mit Größe; eine Kopie, die jetzt gelöscht werden darf, hat eine Schaltfläche **Löschen** (die Kopie nach dem letzten abgeschlossenen und geprüften Import bleibt, bis ein späterer es ist). Eine übrig gebliebene Kopie, die womöglich nicht verschlüsselt ist, wird vor dem
 Löschen überschrieben (auf einer SSD oder einem Copy-on-Write-Dateisystem kann das Laufwerk noch
-alte Kopien ihrer Blöcke behalten). Nichts davon lässt sich löschen, solange eine
-Verschlüsselung, ein Import, eine Wiederherstellung, eine Sicherung, ein Snapshot oder eine
-Löschung läuft, und eine Kopie, die eine Verschlüsselung noch anlegt, wird nie gelöscht.
+alte Kopien ihrer Blöcke behalten). Nichts davon lässt sich löschen, solange ein Import, eine Wiederherstellung, eine Sicherung, ein Snapshot oder eine Löschung läuft; eine übrig gebliebene Kopie wartet auch, solange eine Verschlüsselung läuft, und eine Kopie, die eine Verschlüsselung noch anlegt, wird nie gelöscht.
 
 **KI-Installationen und Flugmodus.** Offline gehen (Flugmodus oder der Netz-Notschalter) stoppt
 den Download einer KI-Installation sofort; der Auftrag sagt, dass er stoppte, weil die App offline
@@ -3254,10 +3249,7 @@ eines Landes gehören: Eine Katalogzeile kann `subdivision:` mit ihrem ISO-3166-
 Gesetzesleser zeigt dann eine Zeile **Gliedstaat**. Der Bericht zur Gesetzesabdeckung
 (`law-coverage.json` in der Diagnosedatei) hat einen subnationalen Abschnitt für fünf Familien
 (US-Bundesstaaten, deutsche Länder, kanadische Provinzen, Schweizer Kantone und indische
-Bundesstaaten), 130 Gebiete zusammen mit den übrigen Einheiten erster Ebene derselben Länder,
-jedes in einem von vier Zuständen: verfolgt, geprüft aber noch nicht verfolgt, ungeprüft oder
-ohne zulässige Quelle. Auf einer neuen Installation ist keines verfolgt oder geprüft: robots-Dateien und
-Lizenzen der Kandidatenquellen sind noch nicht gelesen, und ein Kandidat zählt nie
+Bundesstaaten), 130 Gebiete, jedes in einem von vier Zuständen: verfolgt, geprüft aber noch nicht verfolgt, ungeprüft oder ohne zulässige Quelle; die übrigen Einheiten erster Ebene derselben Länder werden gesondert ausgewiesen. Auf einer neuen Installation ist keines verfolgt oder geprüft: robots-Dateien und Lizenzen der Kandidatenquellen sind noch nicht gelesen, und ein Kandidat zählt nie
 als geprüft. Dieser Abschnitt hat noch keine eigene Ansicht.
 
 ### Wie die Verfolgung funktioniert (nutzt den Wikipedia-Motor erneut)
