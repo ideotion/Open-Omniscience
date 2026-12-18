@@ -127,14 +127,19 @@ def test_a_tiny_value_claiming_the_cap_does_not_allocate_the_cap(algo):
     assert peak < 16 * 1024 * 1024, f"{algo.value}: peak {peak} bytes for a value of {len(value)} bytes"
 
 
-def test_a_gzip_value_of_several_members_still_reads_whole():
+def test_a_gzip_value_of_many_members_is_refused_quickly():
+    """Reads of #2711: thousands of empty gzip members made a member-by-member reader (and gzip.decompress) work for
+    seconds; the app writes one member, so anything after it is refused at once."""
     import hashlib as _h
+    import time
 
     comp = C.Compressor()
-    data = b"a" * 50 + b"b" * 50
-    payload = gzip.compress(data[:50]) + gzip.compress(data[50:])
-    value = comp._create_header(Algo.GZIP, 6, len(data), _h.sha256(data).digest()) + payload
-    assert comp.decompress(value) == data
+    payload = gzip.compress(b"a") + gzip.compress(b"") * 100_000
+    value = comp._create_header(Algo.GZIP, 6, 1, _h.sha256(b"a").digest()) + payload
+    t0 = time.monotonic()
+    with pytest.raises(CompressionError):
+        comp.decompress(value)
+    assert time.monotonic() - t0 < 1.0
 
 
 def test_a_value_past_the_cap_is_refused_when_written(monkeypatch):

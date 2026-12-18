@@ -237,19 +237,14 @@ def _lz4_up_to(data: bytes, n: int) -> bytes:
 
 
 def _gzip_up_to(data: bytes, n: int) -> bytes:
-    """At most ``n`` bytes of a gzip stream, every member in turn (as ``gzip.decompress`` reads them)."""
-    parts: list[bytes] = []
-    got = 0
-    rest = data
-    while rest and got < n:
-        dec = zlib.decompressobj(31)
-        chunk = dec.decompress(rest, n - got)
-        parts.append(chunk)
-        got += len(chunk)
-        if not dec.eof:
-            break
-        rest = dec.unused_data
-    return b"".join(parts)
+    """At most ``n`` bytes of a ONE-member gzip stream, the only kind :meth:`Compressor.compress` writes. Anything after that
+    member is refused: a value of many empty members made a member-by-member reader do work growing with the square of their
+    count (reads of #2711), and ``gzip.decompress`` did the same."""
+    dec = zlib.decompressobj(31)
+    out = dec.decompress(data, n)
+    if dec.eof and dec.unused_data:
+        raise ValueError("a stored gzip value holds one member; this one has more after it")
+    return out
 
 
 def _too_big() -> bytes:
