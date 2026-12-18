@@ -312,8 +312,12 @@ LOCK_HOLD_S = 45  # past the app's 30 s busy_timeout and the journal's 30 s hold
 
 
 def _http(port: int, method: str, path: str, body: dict[str, Any] | None = None, timeout: float = 120) -> tuple[Any, float]:
+    headers = {"Content-Type": "application/json"}
+    if method.upper() != "GET":  # row 1078 (R1037): a state-changing request carries the app's per-start token
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/legal/action-token", timeout=30) as r:
+            headers["X-OO-Action-Token"] = json.loads(r.read())["token"]
     req = urllib.request.Request(f"http://127.0.0.1:{port}{path}", data=json.dumps(body).encode() if body is not None else None, method=method,
-                                 headers={"Content-Type": "application/json"})
+                                 headers=headers)
     t = time.monotonic()
     try:
         with urllib.request.urlopen(req, timeout=timeout) as r:

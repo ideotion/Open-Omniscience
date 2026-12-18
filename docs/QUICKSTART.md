@@ -377,17 +377,25 @@ analysis of the matching articles appears under the results, where you filter, r
 appendix, signed evidence). You can still add a source and *Ingest* a single feed or URL
 manually from **Settings → Advanced → Collection / Sources**.
 
-**Via the API:**
+**Via the API:** every request that changes something (POST, PUT, PATCH, DELETE) must carry the
+app's **action token** in the `X-OO-Action-Token` header, or it is refused (403). The app makes a new
+token each time it starts, and a program on this computer reads it first (row 1078); the app's own pages
+do this for you. In a shell:
+```bash
+# read the token once per app start (again after the app restarts)
+H="X-OO-Action-Token: $(curl -s http://127.0.0.1:8000/api/legal/action-token | python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])')"
+```
+Every write below passes it with `-H "$H"`; reads (GET) need nothing.
 ```bash
 # add a source
-curl -X POST http://127.0.0.1:8000/api/sources/ -H 'Content-Type: application/json' \
+curl -X POST -H "$H" http://127.0.0.1:8000/api/sources/ -H 'Content-Type: application/json' \
   -d '{"name":"Example News","domain":"example.com","rss_url":"https://example.com/feed.xml"}'
 
 # ingest its feed (ethical: robots.txt respected fail-closed, rate-limited)
-curl -X POST http://127.0.0.1:8000/api/sources/1/ingest
+curl -X POST -H "$H" http://127.0.0.1:8000/api/sources/1/ingest
 
 # or ingest a single article URL under that source
-curl -X POST http://127.0.0.1:8000/api/ingest -H 'Content-Type: application/json' \
+curl -X POST -H "$H" http://127.0.0.1:8000/api/ingest -H 'Content-Type: application/json' \
   -d '{"source_id":1,"url":"https://example.com/some-article"}'
 
 # Boolean full-text search (AND / OR / NOT, "phrases", parentheses)
@@ -414,13 +422,13 @@ consent. The top-bar LLM pill shows live status (click it to open Settings → A
 search result has **Summarize** and **Translate** buttons. API:
 ```bash
 curl http://127.0.0.1:8000/api/llm/health          # {available, installed_models}
-curl -X POST http://127.0.0.1:8000/api/llm/articles/1/summarize -d '{}'  # persisted with provenance
+curl -X POST -H "$H" http://127.0.0.1:8000/api/llm/articles/1/summarize -d '{}'  # persisted with provenance
 ```
 If Ollama isn't running, these return HTTP 503 with a clear message — not a fake summary.
 
 **Commodity prices + honest correlation.**
 ```bash
-curl -X POST http://127.0.0.1:8000/api/commodities/Nd/prices -H 'Content-Type: application/json' \
+curl -X POST -H "$H" http://127.0.0.1:8000/api/commodities/Nd/prices -H 'Content-Type: application/json' \
   -d '{"points":[{"observed_on":"2026-01-01","price":100,"unit":"kg"}]}'
 curl 'http://127.0.0.1:8000/api/commodities/Nd/correlation?query=neodymium'
 ```
@@ -454,11 +462,11 @@ panel shows the **effective** state, so nothing claims to be on when its extra
 isn't installed. API:
 ```bash
 curl http://127.0.0.1:8000/api/custody/settings                       # effective state
-curl -X PUT http://127.0.0.1:8000/api/custody/settings \
+curl -X PUT -H "$H" http://127.0.0.1:8000/api/custody/settings \
   -H 'Content-Type: application/json' -d '{"pqc_enabled": true}'
-curl -X POST http://127.0.0.1:8000/api/custody/log -H 'Content-Type: application/json' \
+curl -X POST -H "$H" http://127.0.0.1:8000/api/custody/log -H 'Content-Type: application/json' \
   -d '{"item_id":"article:1","item_hash":"<sha256>","action":"ingest"}'
-curl -X POST 'http://127.0.0.1:8000/api/custody/export' > custody-bundle.json  # offline-verifiable
+curl -X POST -H "$H" 'http://127.0.0.1:8000/api/custody/export' > custody-bundle.json  # offline-verifiable
 python scripts/verify_custody.py custody-bundle.json                   # exit 0 = verified (3 = older, weaker format)
 ```
 If the signing key changed and the previous key could not vouch for it (keys re-created after a

@@ -136,28 +136,56 @@ def _tf(text: str, **values: object) -> str:
 Fetch = Callable[..., Any]
 
 
+#: Row 1078 (R1037): the app refuses a POST, PUT, PATCH or DELETE that does not carry its per-start token, which a program on
+#: this computer reads from GET /api/legal/action-token. Kept here per port, in memory only (never logged or written), and read
+#: again once when the app says it is stale (it restarted).
+_ACTION_TOKENS: dict[int, str] = {}
+_STATE_CHANGING = frozenset({"POST", "PUT", "PATCH", "DELETE"})
+
+
+def _one(port: int, method: str, path: str, data: bytes | None, headers: dict[str, str], timeout: float) -> tuple[int, bytes, bool]:
+    """One HTTP exchange: (status, body, whether the app said the token was stale)."""
+    conn = http.client.HTTPConnection(HOST, port, timeout=timeout)
+    try:
+        conn.request(method, path, body=data, headers=headers)
+        resp = conn.getresponse()
+        return resp.status, resp.read(MAX_BODY), resp.getheader("X-OO-Action-Token-Refused") == "1"
+    finally:
+        conn.close()
+
+
+def _action_token(port: int, timeout: float, again: bool = False) -> str:
+    if again or port not in _ACTION_TOKENS:
+        status, raw, _stale = _one(port, "GET", "/api/legal/action-token", None, {"Accept": "application/json"}, timeout)
+        got = json.loads(raw or b"{}").get("token") if status == 200 else None
+        _ACTION_TOKENS[port] = got if isinstance(got, str) else ""
+    return _ACTION_TOKENS[port]
+
+
 def api(port: int, method: str, path: str, body: dict[str, Any] | None = None, timeout: float = 3.0) -> Any:
     """One JSON request to the local app. Returns the decoded body, ``{"_error": status}`` for an HTTP error, or None when unreachable.
 
     No Origin or Referer header is sent: the app's CSRF guard admits a request that carries neither (a CLI caller), and refuses only a
-    foreign one. A JSON body goes with its Content-Type, which the app requires (fastapi's strict content type)."""
-    conn = http.client.HTTPConnection(HOST, port, timeout=timeout)
+    foreign one. A state-changing request carries the app's per-start token (row 1078). A JSON body goes with its Content-Type,
+    which the app requires (fastapi's strict content type)."""
     try:
         headers = {"Accept": "application/json"}
         data = None
         if body is not None:
             data = json.dumps(body).encode("utf-8")
             headers["Content-Type"] = "application/json"
-        conn.request(method, path, body=data, headers=headers)
-        resp = conn.getresponse()
-        raw = resp.read(MAX_BODY)
-        if resp.status >= 400:
-            return {"_error": resp.status}
+        changing = method.upper() in _STATE_CHANGING
+        if changing:
+            headers["X-OO-Action-Token"] = _action_token(port, timeout)
+        status, raw, stale = _one(port, method, path, data, headers, timeout)
+        if changing and stale:  # the app restarted and made a new token; the refusal came before any route ran
+            headers["X-OO-Action-Token"] = _action_token(port, timeout, again=True)
+            status, raw, stale = _one(port, method, path, data, headers, timeout)
+        if status >= 400:
+            return {"_error": status}
         return json.loads(raw or b"{}")
-    except (OSError, ValueError, http.client.HTTPException):
+    except (OSError, ValueError, AttributeError, http.client.HTTPException):
         return None
-    finally:
-        conn.close()
 
 
 @dataclass

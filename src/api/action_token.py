@@ -1,4 +1,10 @@
-"""Rows 1034 (R1026, R1032): the per-start token the three wipe actions require.
+"""Rows 1034 (R1026, R1032) and 1078 (R1037): the per-start token every state-changing request carries.
+
+Row 1078 (R1037): every POST, PUT, PATCH and DELETE, on every route, must carry this token in the ``X-OO-Action-Token``
+header (``csrf_and_security_headers`` in src/api/main.py refuses one that does not, before any route runs, so a new route
+cannot skip it: tests/test_action_token_every_route_row1078.py). The app's pages add it to their own requests through
+/static/oo-token.js; a program on this computer reads it from ``GET /api/legal/action-token`` first (docs/QUICKSTART.md).
+The rest of this docstring is row 1034's stronger rule for the three wipe actions, which ALSO require an Origin.
 
 Open Omniscience - Global Intelligence Platform for Investigative Journalism
 Copyright (C) 2026 Ideotion. GPL-3.0-or-later.
@@ -46,6 +52,18 @@ def from_this_page(request: Request) -> bool:
     sent = request.headers.get("origin")
     if sent is None or _foreign_origin(request, sent):
         return False
+    given = request.headers.get(ACTION_TOKEN_HEADER, "")
+    return hmac.compare_digest(given.encode("utf-8", "surrogatepass"), _TOKEN.encode("ascii"))
+
+
+#: Row 1078: the answer header that tells a page its token is stale (the server restarted), so it reads the new one and sends
+#: the request again; the refusal comes before any route runs, so sending it again repeats nothing.
+REFUSED_HEADER = "X-OO-Action-Token-Refused"
+
+
+def token_matches(request: Request) -> bool:
+    """Row 1078 (R1037): the request carries the token this process handed out (constant-time compare). No Origin is needed
+    here: the CSRF middleware already refuses a foreign one, and a program that is not a browser sends none."""
     given = request.headers.get(ACTION_TOKEN_HEADER, "")
     return hmac.compare_digest(given.encode("utf-8", "surrogatepass"), _TOKEN.encode("ascii"))
 

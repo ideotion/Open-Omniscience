@@ -794,6 +794,19 @@ imply a protection we cannot deliver.
   audited primitives used elsewhere — no bespoke crypto. A wrong passphrase or any tampering
   fails *loudly* (`EncryptionError`); a correctly-decrypted but non-Open-Omniscience payload
   is refused before it can overwrite the corpus.
+- **Every state-changing request carries the per-start action token (row 1078, R1037; 0.7).** Every `POST`, `PUT`, `PATCH`
+  and `DELETE`, on every route, must carry the `X-OO-Action-Token` header holding the token this run of the app made at start
+  (`src/api/action_token.py`), or it is refused with 403 before any route runs (`src/api/main.py::csrf_and_security_headers`,
+  one check for every path, with no exemption list). Before this, a request with no `Origin` and no `Referer` passed on that
+  alone, and a page the user merely visits can send one (a no-cors request, or a navigation that drops the header), so it could
+  change settings or start work. Such a page cannot read the token: `GET /api/legal/action-token` answers a page on another
+  origin only if the CORS policy lists that origin, and the token's custom header forces a preflight the policy refuses. The
+  app's own pages add the token through `/static/oo-token.js`, loaded first on every page that runs a script; the terminal panel
+  reads it the same way. A program on this computer reads it first (`docs/QUICKSTART.md` shows the shell line) and must read it
+  again after the app restarts. The limit: a local program that is not a browser can read it, which this check does not claim
+  to stop. The token travels only in a header, never in a URL; it is not logged or written to a diagnostics bundle.
+  `tests/test_action_token_every_route_row1078.py` sends every state-changing route a request without it, so a new route is
+  covered the day it is added.
 - **A locked app can be wiped without its passphrase (row 1034, R1032; 0.7).** `POST /api/safety/panic`,
   `POST /api/safety/uninstall` and `POST /api/legal/decline` answer while the store is locked (exact paths in
   `src/api/unlock.py:ALLOWED_EXACT_WHILE_LOCKED`; the uninstall's plan preview stays behind the lock, since it names folders),
@@ -802,7 +815,7 @@ imply a protection we cannot deliver.
   machine can delete the files. The limit: anyone who can drive this machine's browser while the server runs can wipe the
   install without the passphrase. All three are accepted only from the app's own page, locked or not
   (`src/api/action_token.py`): an `Origin` that names this server must be SENT (a client that sends none is refused, where
-  other state-changing calls let it through) and the `X-OO-Action-Token` header must hold a token made fresh at each start and
+  other state-changing calls need only the token, below) and the `X-OO-Action-Token` header must hold a token made fresh at each start and
   handed out only by `GET /api/legal/action-token` (and the first-launch documents payload). A page on another origin cannot
   pass the Origin check, and its custom header forces a preflight the CORS policy refuses; a local non-browser program can
   forge both, which this check does not claim to stop (it can delete the files directly). The token travels only in a header,
@@ -1221,7 +1234,7 @@ ethical-fetch path and the evidence-verification guarantees above.
 > |---|---|---|---|
 > | S-001 | SSRF (CWE-918) | **Closed, including the residual.** Resolve-then-validate on the target, manual bounded redirects re-validated per hop on the page *and* robots paths. The `OO-D2-003` DNS-rebinding TOCTOU the report left open — the one thing "pin to the validated IP" was for — was live-reproduced and closed on 2026-09-07 by validating the address the connection *actually reaches*, not by pinning. | `src/ingest/__init__.py::_guard_target`, `::_guarded_redirect_get`, `src/ingest/ssrf_guard.py`, `tests/test_ssrf_connect_guard.py` |
 > | S-002 | Decompression-bomb / size DoS | **Closed.** `Content-Length` refused up front; the real (streamed) body is read in chunks against a running ceiling, so a gzip bomb is aborted mid-read rather than after materialising. | `src/ingest/__init__.py::_read_body` |
-> | S-003 | CSRF on no-body POSTs | **Closed.** A middleware refuses any state-changing method whose `Origin`/`Referer` does not name this server, host and port (403). A separate `Host`-header guard refuses a DNS-rebinding host with 421. | `src/api/main.py::csrf_and_security_headers` |
+> | S-003 | CSRF on no-body POSTs | **Closed.** A middleware refuses any state-changing method whose `Origin`/`Referer` does not name this server, host and port (403), and since row 1078 (0.7) any that does not carry the per-start action token (403). A separate `Host`-header guard refuses a DNS-rebinding host with 421. | `src/api/main.py::csrf_and_security_headers` |
 > | S-004 | CSV formula injection | **Closed.** Exported cells beginning `= + - @` or a control char are prefixed with `'`. | `src/utils/security.py::csv_safe_cell`, `tests/test_security_hardening.py` |
 > | S-005 | `javascript:` URI in an `href` | **Closed.** A strict http(s) scheme allowlist runs on every ingested URL rendered as a link, server-side and in the reader. | `src/utils/security.py::safe_href` (call sites: `src/api/main.py`, `src/api/law.py`, `src/services/duckduckgo.py`) |
 > | S-006 | No CSP / security headers | **Closed, including the residual (2026-09-28).** `nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer` and a `default-src 'self'` CSP with `frame-ancestors 'none'` ship on every non-Swagger response that reaches the header step (the Origin check's own 403 does not, see the line above). The residual (NET-04) was `script-src 'unsafe-inline'`, held there by 656 inline `on*=` handlers and six inline `<script>` blocks. 0.5 row I (Q1127 = a) retired all of them: handlers became `data-on-*` bindings that `/static/oo-on.js` parses against an allowlist and never evaluates, and each inline block became a file. `script-src` is now `'self'` alone, so no nonce was needed. `style-src` keeps `'unsafe-inline'`, which was not ruled. | `src/api/main.py::_CSP`, `tests/test_inline_handler_ratchet.py`, `tests/test_security_hardening.py::test_script_src_allows_no_inline_script` |

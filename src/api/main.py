@@ -1395,6 +1395,7 @@ async def _host_header_guard(request: Request, call_next):
 # CSP backstop, anti-clickjacking, nosniff) to every response. The swagger docs (/docs, /redoc), when OO_API_DOCS=1 brings them
 # back, load assets from a CDN, so then (and only then) they are exempt from the strict CSP (they render no ingested content).
 _STATE_CHANGING = {"POST", "PUT", "PATCH", "DELETE"}
+from src.api import action_token as _action_token  # noqa: E402  row 1078 (R1037): the token every state-changing request carries
 _DEFAULT_PORTS = {"http": 80, "https": 443}
 _CSP = (
     "default-src 'self'; "
@@ -1508,6 +1509,18 @@ async def csrf_and_security_headers(request: Request, call_next):
                 status_code=403,
                 content={"detail": "Cross-origin state-changing request refused (loopback only)."},
                 headers=_NO_STORE,  # returned before the header below is set (row 1025)
+            )
+        # Row 1078 (R1037): and every state-changing request, on every route, carries the per-start token
+        # (src/api/action_token.py). A request with no Origin used to pass on that alone, and a page the user merely visits
+        # can make one (a no-cors fetch, a navigation that strips it): it cannot read the token, so it is refused here,
+        # before any route runs. Checked in this one place, for every path, so a new route cannot skip it; there is no
+        # exemption list (tests/test_action_token_every_route_row1078.py). The app's pages add it (/static/oo-token.js); a
+        # program on this computer reads it from GET /api/legal/action-token first (docs/QUICKSTART.md).
+        if not _action_token.token_matches(request):
+            return JSONResponse(
+                status_code=403,
+                content={"detail": _action_token.REFUSED},
+                headers={**_NO_STORE, _action_token.REFUSED_HEADER: "1"},
             )
     response = await call_next(request)
     response.headers.setdefault("X-Content-Type-Options", "nosniff")
@@ -4794,6 +4807,7 @@ def view_article(request: Request, article_id: int, db: Session = Depends(get_db
 <link rel="stylesheet" href="/static/reader.css">
 <!-- i18n engine: makes the reader follow the UI language (same localStorage as the
      SPA); auto-translates every keyed string + the dynamic reader.js panes. -->
+<script src="/static/oo-token.js"></script>
 <script src="/static/i18n.js" defer></script>
 <script src="/static/reader.js" defer></script>
 <script src="/static/ext-confirm.js" defer></script>
