@@ -54,7 +54,7 @@ def test_a_copy_beside_a_library_in_the_data_folder_says_its_missed_overwrite_as
         return (seen, False, unlinked)
 
     monkeypatch.setattr(ce, "_shred", not_overwritten)
-    monkeypatch.setattr("src.paths.data_dir", lambda: tmp_path)
+    monkeypatch.setattr("src.paths.data_dir_path", lambda: tmp_path)
     src = tmp_path / "custody_log.db"
     _store(src)
     with caplog.at_level(logging.WARNING, logger="database.connect"), private_plain_copy(src):

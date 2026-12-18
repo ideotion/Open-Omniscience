@@ -2102,9 +2102,10 @@ def _in_data_folder(folder: Path) -> bool:
     """Whether ``folder`` is inside the data folder (the start-up sweep's own test), so its log lines say ``<data>/`` the way the
     sweep's do (Opus delta read of #2706). Never raises: anything unreadable is said as outside (``.../``)."""
     try:
-        from src.paths import data_dir
+        # a reader: never makes or checks the data folder for a label (R802)
+        from src.paths import data_dir_path
 
-        root = Path(os.path.realpath(data_dir()))
+        root = Path(os.path.realpath(data_dir_path()))
         here = Path(os.path.realpath(folder))
         return here == root or root in here.parents
     except Exception:  # noqa: BLE001 - a label only
@@ -2227,7 +2228,7 @@ def snapshot_to_plaintext(src: Path | str, dest: Path | str) -> Path:
             _LOG.error(
                 "a plaintext copy failed (%s) and its unfinished file could not be removed: %s",
                 type(failed).__name__,
-                _masked_place(left.name, in_data=False),
+                _masked_place(left.name, in_data=_in_data_folder(work)),
             )
             if not isinstance(failed, Exception):
                 # an interrupt, an exit: passed on as it is, carrying the path, so no caller removes that name again by itself
@@ -2237,7 +2238,9 @@ def snapshot_to_plaintext(src: Path | str, dest: Path | str) -> Path:
         else:
             if ident is not None and not _empty_and_remove(work, ident, held):
                 # the copy is whole under its name; the empty (or second-name) folder goes at the next sweep
-                _LOG.warning("a finished snapshot's private folder could not be removed yet: %s", _masked_place(work.name, in_data=False))
+                _LOG.warning(
+                    "a finished snapshot's private folder could not be removed yet: %s", _masked_place(work.name, in_data=_in_data_folder(work))
+                )
             return dest_p
     finally:
         with _active_lock:

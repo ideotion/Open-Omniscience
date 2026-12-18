@@ -620,13 +620,13 @@ class _Named(sqlite3.OperationalError):
 
 
 @pytest.mark.parametrize(("errorname", "in_use"), [
-    ("SQLITE_BUSY", True), ("SQLITE_BUSY_SNAPSHOT", True), ("SQLITE_LOCKED_SHAREDCACHE", True), ("SQLITE_PROTOCOL", True),
+    ("SQLITE_BUSY", True), ("SQLITE_LOCKED", True), ("SQLITE_IOERR_SHMLOCK", False), ("SQLITE_BUSY_SNAPSHOT", True), ("SQLITE_LOCKED_SHAREDCACHE", True), ("SQLITE_PROTOCOL", True),
     ("SQLITE_IOERR", True), ("SQLITE_IOERR_SHORT_READ", True), ("SQLITE_IOERR_SHMMAP", False), ("SQLITE_IOERR_SHMSIZE", False),
     ("SQLITE_IOERR_SHMOPEN", False), ("SQLITE_IOERR_LOCK", False),
     ("SQLITE_IOERR_READ", False), ("SQLITE_IOERR_WRITE", False), ("SQLITE_IOERR_NOMEM", False), ("SQLITE_IOERR_CORRUPTFS", False),
     ("SQLITE_READONLY", False), ("SQLITE_CANTOPEN", False), ("SQLITE_CORRUPT", False),
 ])
-def test_only_a_holder_or_a_side_file_refusal_is_said_in_use_by_name(errorname, in_use):
+def test_only_a_holder_or_the_swap_windows_short_read_is_said_in_use_by_name(errorname, in_use):
     """Row 1023 (Opus reads A and B of the final head): a failing disk or low memory is not "in use by another connection" (a retry
     at the next unlock would meet it again); WAL recovery contention is."""
     assert encrypt_tool._held_by_another(_Named(errorname)) is in_use

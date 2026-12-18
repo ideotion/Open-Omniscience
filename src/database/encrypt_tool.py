@@ -351,7 +351,8 @@ def _drain_wal(p: Path) -> None:
 #: inside the swap window gives (reproduced: a holder open, its -shm removed, a TRUNCATE checkpoint answers SQLITE_IOERR_SHORT_READ;
 #: the plain SQLITE_IOERR kept for builds that do not extend it). A truncated main file answers the same short read, so a damaged
 #: store can still be said as in use (stays pending, the safe side). Every other ``SQLITE_IOERR_*`` (a disk, memory, mmap or lock
-#: fault) is said as unreadable.
+#: fault) is said as unreadable, and so are SQLITE_READONLY_DBMOVED / SQLITE_IOERR_VNODE (a file replaced under the connection: the
+#: store stays pending either way, only the words differ).
 _IN_USE_ERROR_NAMES = frozenset({"SQLITE_BUSY", "SQLITE_LOCKED", "SQLITE_PROTOCOL", "SQLITE_IOERR", "SQLITE_IOERR_SHORT_READ"})
 
 
@@ -366,7 +367,7 @@ def _held_by_another(exc: BaseException) -> bool:
     if name:
         return name in _IN_USE_ERROR_NAMES or name.startswith(("SQLITE_BUSY_", "SQLITE_LOCKED_"))
     text = str(exc).lower()
-    return "database is locked" in text or "database table is locked" in text or "disk i/o error" in text
+    return any(said in text for said in ("database is locked", "database table is locked", "locking protocol", "disk i/o error"))
 
 
 def _main_file_digest(p: Path) -> str:
