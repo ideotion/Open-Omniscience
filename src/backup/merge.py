@@ -8479,7 +8479,7 @@ def _merge_conflict_events(con, batch_id, results) -> None:
         ds, version, origin, loaded_at, _events, tally = (_utf8_or_none(v) if i != 4 else v for i, v in enumerate(raw))
         if ds in seen:  # a forged table without its key: one release per dataset, the first one read
             d.deferred += 1
-            d.note = "an incoming conflict dataset listed twice was carried once"
+            d.note = "an incoming conflict dataset listed twice: only the first row read was considered"
             continue
         if isinstance(ds, str):
             seen.add(ds)
@@ -8496,6 +8496,13 @@ def _merge_conflict_events(con, batch_id, results) -> None:
                 con, "SELECT COUNT(DISTINCT i.event_id) FROM inc.conflict_events i NOT INDEXED WHERE i.dataset = ? COLLATE BINARY"  # nosec B608 # literals joined; values bound
                 " AND i.version = ? COLLATE BINARY" + _CONFLICT_EVENT_VALID, (ds, version),
             )
+            left = _count(
+                con, "SELECT COUNT(*) FROM inc.conflict_events NOT INDEXED WHERE dataset = ? COLLATE BINARY AND version = ? COLLATE BINARY",
+                (ds, version),
+            ) - n_ids
+            if left:  # rows outside the bounds a load writes, or repeats of an id: named, as on the carrying path
+                d.deferred += left
+                d.note = f"incoming conflict events not carried (outside the bounds a load writes, or an id repeated): {left}"
             if local[ds] == version:
                 d.duplicate += n_ids
             else:
@@ -8533,12 +8540,12 @@ def _merge_conflict_events(con, batch_id, results) -> None:
             con, "SELECT COUNT(*) FROM inc.conflict_events NOT INDEXED WHERE dataset = ? COLLATE BINARY AND version = ? COLLATE BINARY",
             (ds, version),
         ) - inserted
-        if not_carried:
+        if not inserted:  # one release not carried, counted as one, like the path with no readable events
+            d.deferred += 1
+            d.note = f"an incoming conflict release none of whose {not_carried} events could be carried was not carried"
+        elif not_carried:
             d.deferred += not_carried
             d.note = f"incoming conflict events not carried (outside the bounds a load writes, or an id repeated): {not_carried}"
-        if not inserted:
-            d.deferred += 1
-            d.note = "an incoming conflict release with no readable events was not carried"
         # The count is what was carried (a backup that repeats an event id carries it once), never the incoming claim.
         con.execute("UPDATE main.conflict_datasets SET events = ? WHERE dataset = ?", (inserted, ds))
     results["conflict_events"] = d

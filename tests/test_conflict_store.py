@@ -925,6 +925,22 @@ def test_a_forged_id_column_the_windows_never_reach_leaves_no_empty_pointer(tmp_
     con.close()
     _corpus(live)
     results, _ = merge_corpus(inc, live, _META)
-    assert (results["conflict_events"]["new"], results["conflict_events"]["deferred"]) == (0, 4)
+    assert (results["conflict_events"]["new"], results["conflict_events"]["deferred"]) == (0, 1)
+    assert "none of whose 3 events" in results["conflict_events"]["note"]
     with _corpus(live)() as s:
         assert s.get(ConflictDataset, "ged") is None and s.query(ConflictEvent).count() == 0
+
+
+def test_a_restore_onto_the_same_release_names_rows_it_did_not_count(tmp_path):
+    from sqlalchemy import text
+
+    from src.backup.merge import merge_corpus
+
+    inc, live = tmp_path / "inc.db", tmp_path / "live.db"
+    _load(_corpus(inc), _csv(3), "GEDEvent_v26_1.csv")
+    with _corpus(inc)() as s:
+        s.execute(text("UPDATE conflict_events SET violence_type = 9 WHERE event_id = 1"))
+        s.commit()
+    _load(_corpus(live), _csv(3), "GEDEvent_v26_1.csv")
+    r = merge_corpus(inc, live, _META)[0]["conflict_events"]
+    assert (r["duplicate"], r["deferred"]) == (2, 1) and ": 1" in r["note"]
