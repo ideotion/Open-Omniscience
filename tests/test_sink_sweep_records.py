@@ -77,6 +77,14 @@ NOT_RECORDS: dict[str, dict[str, int]] = {
     # stored or served, is one token of ``FAILURE_REASONS``. The API hands the exception to it and re-raises it unchanged.
     "src/stats/climate.py": {"the caught exception 'exc' is used outside a scrubbing call": 5},
     "src/api/climate.py": {"the caught exception 'exc' is used outside a scrubbing call": 2},
+    # row 1149 (R1087): the UCDP load hands its exception to ``failure_reason``, which reads the class (and, like climate's, our own
+    # kill-switch sentence at the START of the text, R298) and returns one token of ``FAILURE_REASONS``; that token is all the job
+    # status and the K13 record keep. ``ReleaseRefused``/``UcdpFormatError`` carry only the module's own fixed sentences (counts and
+    # the required column names, never a byte of the file), and the API serves that sentence and the fixed ``reason`` token.
+    "src/conflict/fetch.py": {"the caught exception 'exc' is used outside a scrubbing call": 4},
+    "src/api/conflict.py": {"the caught exception 'exc' is used outside a scrubbing call": 4},
+    # row 1149: ``zlib.error`` is the exception CLASS in the tuple of what reading a ZIP member can raise, never a log call
+    "src/conflict/files.py": {"zlib.error is kept as a name, a log call the scan cannot read": 1},
     # R689 (1): ``_await_unless_stopped`` hands a queued generation's exception from its thread to the waiting caller, which
     # raises it unchanged, exactly as a direct call would; it reads no text, stores nothing and logs nothing
     "src/api/llm.py": {"the caught exception 'exc' is used outside a scrubbing call": 1},
