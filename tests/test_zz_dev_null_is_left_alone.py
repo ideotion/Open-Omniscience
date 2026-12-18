@@ -47,6 +47,7 @@ _ROOT = Path(__file__).resolve().parents[1]
 _SCANNED = ("tests", "src", "scripts")
 #: Files that name a device and are safe, each with why. Keyed by the repository path with forward slashes.
 _ALLOWED = {
+    "src/backup/past_cache.py": "``source.startswith(\"/dev/disk\")`` (row 1031): a PREFIX test on the device name fstatfs reports, before it is handed to ``diskutil info`` as an argument; nothing is opened, written or replaced",
     "tests/test_ci_installed_versions_step.py": "the text of a mutated shell step (``rewrite(_SUMMARY, \"/dev/null\")``); nothing opens the path",
     "scripts/osm_reference_run.py": "``os.open(os.devnull, os.O_WRONLY)``: opens the null device to write to it and replaces nothing",
     "src/backup/folder_backup.py": "``os.open(os.devnull, os.O_RDONLY)`` in ``_process_can_open``: opens the null device for reading to ask whether the process still has a file handle; nothing is written or replaced",

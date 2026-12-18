@@ -956,8 +956,9 @@ _RUN_NUMBERS = frozenset(
      "articles_merged", "reindexed", "files", "files_done", "resumed_from", "copied", "skipped", "restored", "checked",
      "mismatches"}
 )
-#: What the backup's read-back of the written set found (``VolumeBackupManager._verify_after_write``), the five outcomes it keeps apart.
-_RUN_VERIFY_STATES = frozenset({"verified", "failed", "off", "stopped", "unavailable"})
+#: What the backup's read-back of the written set found (``VolumeBackupManager._verify_after_write``), the six outcomes it keeps apart
+#: ("reread", row 1031: matched, but read through the system's cache).
+_RUN_VERIFY_STATES = frozenset({"verified", "reread", "failed", "off", "stopped", "unavailable"})
 #: A fact that is a yes or a no (a verification's own verdict on the set it read).
 _RUN_FLAGS = frozenset({"set_ok"})
 #: A fact that is the CLASS of a failure at a step that is not the run's end (the backup's summary file could not be written).
@@ -978,7 +979,7 @@ def _class_name(value: Any) -> str | None:
 
 
 def _run_fields(facts: dict[str, Any]) -> dict[str, Any]:
-    """The facts a run may carry, from what a hook handed over: numbers and flags by name, class names, one of five read-back states.
+    """The facts a run may carry, from what a hook handed over: numbers and flags by name, class names, one of six read-back states.
     Every other key, and a value of the wrong kind, is dropped (a text field cannot be added by accident, whatever the site holds)."""
     out: dict[str, Any] = {}
     for key, value in facts.items():
@@ -994,7 +995,7 @@ def _run_fields(facts: dict[str, Any]) -> dict[str, Any]:
         elif isinstance(value, str) and (
             (key == "verify" and value in _RUN_VERIFY_STATES) or (key == "via" and value in RUN_VIA)
         ):
-            out[key] = value  # one of five read-back states, or the way in: a key of a fixed table, never the text
+            out[key] = value  # one of six read-back states, or the way in: a key of a fixed table, never the text
     return out
 
 
