@@ -2561,7 +2561,10 @@
       // REFUSED), the AI install refusals (src/llm/install_transport.py PAST_DEADLINE_REFUSAL and the airplane-mode ones of
       // ollama.py, installer.py, vllm_lifecycle.py) and the refusals for encrypting a library stored in parts
       // (src/database/encrypt_segments.py).
-      if (_OO_WHOLE_REFUSALS.includes(s.trim())) return t(s.trim());
+      // A background job records its error with the exception's class in front ("VllmLifecycleError: ..."): that name is the
+      // code's, not words for the reader, so it is left out when the rest is one of these refusals.
+      const _bare = s.trim().replace(/^(?:VllmLifecycleError|LLMUnavailable|InstallerUnavailable|EncryptToolError): /, "");
+      if (_OO_WHOLE_REFUSALS.includes(_bare)) return t(_bare);
       // The same module's refusal for a part that cannot be opened: the reason is a fixed code, said as the server wrote it.
       const _partUnavail = /^Part (\d+) of your library could not be opened \((.+)\), so nothing was encrypted\.$/.exec(s.trim());
       if (_partUnavail) return tf("Part {n} of your library could not be opened ({reason}), so nothing was encrypted.", { n: _partUnavail[1], reason: _partUnavail[2] });

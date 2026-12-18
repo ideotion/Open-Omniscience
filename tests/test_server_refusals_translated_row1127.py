@@ -127,6 +127,10 @@ def test_the_page_shows_each_refusal_in_french():
     said = _run(whole)
     for text, out in zip(whole, said, strict=True):
         assert out == fr[text], (text, out)
+    # A background job writes the class in front (src/jobs/background.py, typed): the refusal is still read back, without it.
+    typed = ["VllmLifecycleError: " + install_transport.PAST_DEADLINE_REFUSAL, "VllmLifecycleError: " + _install_refusals()[0]]
+    assert _run(typed) == [fr[install_transport.PAST_DEADLINE_REFUSAL], fr[_install_refusals()[0]]]
+    assert _run(["OtherError: " + encrypt_segments.PARTS_BUSY]) == ["OtherError: " + encrypt_segments.PARTS_BUSY]
     # A part that cannot be opened: the number and the reason code stay as the server wrote them.
     unavailable = encrypt_segments.PART_UNAVAILABLE.format(n=3, reason="files_busy")
     (out,) = _run([unavailable])
