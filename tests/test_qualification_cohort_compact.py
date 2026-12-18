@@ -11,6 +11,7 @@ What is pinned here:
 * SAME RESULT. The cohort built from the columns is the cohort built from the list, field for field, over the
   whole history and over a window, with a quarantined article and an article with no word count and one in an unsegmented language in the store.
 * SAME STATS. Read back, the columns are the list's stats in the same order; only the URL is not kept.
+* A WINDOW KEEPS THE LIST, whose created_at order decides per-source language ties.
 * MEMORY. The peak's growth per added article stays under a bound far below the list form's.
 * THE PAUSE. The streamed pass keeps the list form's pause contract.
 
@@ -22,7 +23,7 @@ from __future__ import annotations
 
 import random
 import tracemalloc
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 
 import pytest
 
@@ -72,11 +73,10 @@ def test_the_cohort_from_the_columns_is_the_cohort_from_the_list(monkeypatch, si
         assert new["articles"] < sa.frozen_cohort(s, min_articles=TRIAL_MIN_ARTICLES)["articles"]
 
 
-@pytest.mark.parametrize("since", [None, datetime(2025, 1, 1)])
-def test_the_columns_read_back_the_lists_stats_in_the_same_order(since):
+def test_the_columns_read_back_the_lists_stats_in_the_same_order():
     s = _store_with_edge_rows()
-    listed = sq.collect_article_stats(s, since=since)
-    cols = sq.collect_article_columns(s, since=since)
+    listed = sq.collect_article_stats(s)
+    cols = sq.collect_article_columns(s)
     assert len(cols) == len(listed) > 0
     assert [vars(a) for a in cols] == [vars(a) | {"url": None} for a in listed]
     assert any(a.word_count is None for a in cols) and any(a.unsegmented for a in cols)
@@ -180,9 +180,24 @@ def test_a_small_streamed_pass_is_deliberately_not_checked():
     assert len(out) and calls == []
 
 
-def test_the_window_counts_articles_stored_on_or_after_its_start():
+def test_a_windowed_cohort_keeps_the_list_and_its_order(monkeypatch):
+    """A ``since`` window keeps the list form: its statement answers in created_at order, which decides
+    per-source language ties, so a stream in id order could judge a merged store differently (read B on #2717).
+    Pinned on a store whose created_at runs against id, with a source whose two languages tie."""
     s = _store_with_edge_rows()
-    start = datetime.now(UTC).replace(tzinfo=None) - timedelta(days=1)
-    ids = {a.article_id for a in sq.collect_article_columns(s, since=start)}
-    old = {int(a) for (a,) in s.query(Article.id).filter(Article.created_at < start)}
-    assert ids and old and not (ids & old)
+    src = s.query(Source).first()
+    base = datetime(2025, 6, 1)
+    for i, lang in enumerate(["fr", "de", "fr", "de"]):
+        s.add(Article(url=f"http://tie/{i}", canonical_url=f"http://tie/{i}", source_id=src.id, content="x",
+                      hash=f"tie{i}", word_count=200, language=lang, title="t",
+                      created_at=base - timedelta(days=i)))  # later id, earlier created_at
+    s.commit()
+    calls: list[int] = []
+    real_columns = sq.collect_article_columns
+    monkeypatch.setattr(sq, "collect_article_columns", lambda session, **kw: calls.append(1) or real_columns(session, **kw))
+    new = sa.frozen_cohort(s, min_articles=TRIAL_MIN_ARTICLES, since=datetime(2025, 1, 1))
+    assert calls == []
+    assert [st.article_id for st in sq.collect_article_stats(s, since=datetime(2025, 1, 1))] != sorted(
+        st.article_id for st in sq.collect_article_stats(s, since=datetime(2025, 1, 1))
+    ), "the fixture's created_at must run against id, or this proves nothing"
+    assert new["per_source"]

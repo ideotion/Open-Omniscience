@@ -454,7 +454,6 @@ def _pages(query: Any, size: int = _STREAM_ROWS, *, key: Any = None) -> Iterator
 def iter_article_stats(
     session: Session, *, audited_ids: set[int] | None = None,
     check: Callable[[], None] | None = None,
-    since: datetime | None = None,
 ) -> Iterator[ArticleStat]:
     """The unscoped :func:`collect_article_stats` as a STREAM: the same articles, in the same order, with the
     same values, one at a time (row 786).
@@ -471,14 +470,11 @@ def iter_article_stats(
 
     ``check`` is called once per read; it stops the pass by raising (the export passes the app's
     memory stop). Quarantined, not yet screened and being-deleted articles are left out, and
-    ``audited_ids`` filters, exactly as in the list form. ``since`` is the list form's: articles
-    stored on or after it (row 1115)."""
+    ``audited_ids`` filters, exactly as in the list form."""
     art_q = session.query(
         Article.id, Article.word_count, Article.language, Article.source_id, Article.url,
         Article.detected_language,
     ).filter(not_counted(Article.id))
-    if since is not None:
-        art_q = art_q.filter(Article.created_at >= since)
     for page in _pages(art_q, key=Article.id):
         if check is not None:
             check()
@@ -591,7 +587,6 @@ class _StatColumns:
 
 def collect_article_columns(
     session: Session, *, should_pause: Callable[[], bool] | None = None,
-    since: datetime | None = None,
 ) -> _StatColumns:
     """The unscoped :func:`collect_article_stats` held as :class:`_StatColumns` (row 1115).
 
@@ -603,10 +598,15 @@ def collect_article_columns(
     whole corpus. Read back, every stat is the one the list held, in the same order, except
     ``url`` (``None``), which no cohort statistic reads.
 
+    WHOLE HISTORY ONLY. A ``since`` window is not offered: the list form's windowed statement is
+    answered through ``idx_article_created_at``, so its rows come in ``created_at`` order, and a
+    stream in id order could break a per-source language tie the other way (read B on #2717,
+    reproduced on a store whose ``created_at`` does not rise with id, as a merged backup leaves it).
+
     ``should_pause`` keeps the list form's contract: consulted every ``_PAUSE_CHECK_EVERY``
     articles, and :class:`ScanPaused` is raised here, never a partial result returned."""
     out = _StatColumns()
-    for seen, st in enumerate(iter_article_stats(session, since=since), start=1):
+    for seen, st in enumerate(iter_article_stats(session), start=1):
         if should_pause is not None and seen % _PAUSE_CHECK_EVERY == 0 and should_pause():
             raise ScanPaused(f"paused after {seen} rows")
         out.append(st)
