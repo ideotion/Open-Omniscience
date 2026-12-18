@@ -106,6 +106,10 @@ def test_no_top_bar_control_moves_when_the_chip_or_the_pill_appears(tmp_path):
     # slots were reserved (row 1038 had made it three, 154 px, at 375 px).
     tall = {w: v["bar"] for w, v in seen.items() if w < 600 and v["bar"] > 108}
     assert not tall, tall
+    # Above 600 px the idle bar is no taller than measured with R1076's slot: two rows up to 1240 px, one row from 1260 px (the
+    # 1280 px laptop included). A ratchet: a taller bar here means the reserved slot grew.
+    taller = {w: v["bar"] for w, v in seen.items() if w >= 600 and v["bar"] > (108 if w < 1260 else 62)}
+    assert not taller, taller
 
 
 class _Quiet(http.server.SimpleHTTPRequestHandler):

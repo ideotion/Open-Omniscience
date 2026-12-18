@@ -2267,7 +2267,10 @@ def test_ui_invariants():
     assert ".activity[hidden] { display:inline-flex; visibility:hidden; }" in html, "the activity chip keeps its slot (#3)"
     assert ".imp-pill[hidden] { display:inline-flex; visibility:hidden; }" in html, "the import pill keeps its slot (#3)"
     # R1076: only below 600 px, scoped to the top bar, may a hidden chip or pill take no room (never an unscoped rule).
-    assert "\n    .activity[hidden] { display:none; }" not in html and "\n    .imp-pill[hidden] { display:none; }" not in html
+    _css_nc = re.sub(r"/\*.*?\*/", "", html, flags=re.S)
+    _phone = "@media (max-width:599px) {\n      .topbar .activity[hidden], .topbar .imp-pill[hidden] { display:none; }"
+    assert not re.search(r"(?:activity|imp-pill)\[hidden\][^{}]*\{[^}]*display\s*:\s*none", _css_nc.replace(_phone, "")), (
+        "a hidden chip or pill gives up its slot only in the scoped max-width:599px block (R1076)")
     assert "@media (max-width:599px) {\n      .topbar .activity[hidden], .topbar .imp-pill[hidden] { display:none; }" in html
     assert ".activity { width:300px;" in html, "the activity chip needs a fixed width (#3)"
     assert ".activity { width:30px; justify-content:center;" in html.split("@media (max-width:599px) {", 1)[1].split("\n    }", 1)[0]

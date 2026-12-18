@@ -724,6 +724,14 @@
     #activity-label { flex:1 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; }
     .activity .act-host { flex:0 0 160px; width:160px; min-width:160px; overflow:hidden; text-overflow:ellipsis; }
     .activity .act-host:empty { visibility:hidden; }
+    /* From 600 to 1320 px the search box cannot absorb the whole chip, so the chip is its spinner and its 160 px host: the
+       label stays in the live region for screen readers, visually hidden, and the chip's hover carries it (row 1131). Measured
+       idle bar: two rows (108 px) at 600-1240 px, one row (62 px) from 1260 px, the 1280 px laptop included. */
+    @media (min-width:600px) and (max-width:1320px) {
+      .activity { width:200px; }
+      .activity #activity-label { position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0);
+        clip-path:inset(50%); white-space:nowrap; }
+    }
     /* Below 600 px (R1076) the slots collapse: a hidden chip or pill takes no room, so the idle phone bar is no taller than
        before the slots were reserved, and the chip is its spinner only (its label and host stay in the live region for
        screen readers, visually hidden). Its hover carries its words (row 1131): _paintActivity writes them into its title. */

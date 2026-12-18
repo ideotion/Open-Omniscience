@@ -1117,7 +1117,7 @@
         $("activity-label").textContent = paused ? T("Collecting paused…")
           : _bgProgress ? TF("Collecting {done}/{total}…",
               {done: fmtNum(_bgProgress.done, 0), total: fmtNum(_bgProgress.total, 0)})
-          : _bg;
+          : T(_bg);
         host.textContent = paused ? "" : (_curHost || "");
       }
       else if (_inflight > 0) { el.hidden = false; el.classList.remove("bg"); el.classList.remove("paused");
@@ -1127,6 +1127,8 @@
       // The chip is marked data-i18n-dyn, so this title is written here, in the page's language, on every paint.
       const said = el.hidden ? "" : [$("activity-label").textContent, host.textContent].filter(Boolean).join(" ");
       el.title = (said ? said + " · " : "") + T("Activity & vitals — click to open the task manager");
+      // Its accessible name stays constant (a focused chip is not re-read on every progress tick); the words are its content.
+      el.setAttribute("aria-label", T("Activity & vitals — click to open the task manager"));
     }
     function _bumpInflight(d) {
       _inflight = Math.max(0, _inflight + d);

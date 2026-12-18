@@ -22,6 +22,10 @@ def test_the_chip_title_carries_its_label_and_host():
     assert 'el.title = (said ? said + " · " : "") + T("Activity & vitals — click to open the task manager");' in body
     # "Working…" is written through t() now that the chip translates itself.
     assert 'textContent = T("Working…")' in body and 'textContent = "Working…"' not in body
+    # Every label write goes through T/TF (the chip is data-i18n-dyn, so the DOM translator no longer reaches it): the bare
+    # background label ("Collecting…") included.
+    assert ": T(_bg);" in body and ": _bg;" not in body
+    assert 'el.setAttribute("aria-label", T("Activity & vitals — click to open the task manager"));' in body
 
 
 def test_the_chip_owns_its_title():
