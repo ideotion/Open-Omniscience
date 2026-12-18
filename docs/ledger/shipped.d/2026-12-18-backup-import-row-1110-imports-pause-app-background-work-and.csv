@@ -1,0 +1,2 @@
+date,area,item,status,refs,key_paths,summary
+2026-12-18,backup/import,row 1110 imports pause app background work and wait for operator jobs,shipped,PR #2716,src/jobs/background.py;src/backup/writer_wait.py;src/backup/merge.py;src/backup/import_queue.py,"App-started jobs (title index, day counts, keyword-index heal, Insights backlog) pause at a safe point for the whole import run and restart on every exit; operator jobs are waited for with Stop, never refused; summary queue parks without blocking; direct restore keeps R659 refusal"
