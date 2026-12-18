@@ -65,10 +65,16 @@ CONVERGENCE-AMENDMENT (2026-07-18 field export, ``AUTONOMOUS_SESSION_BRIEF_
 
 from __future__ import annotations
 
+import heapq
 import logging
+import operator
+from array import array
+from bisect import bisect_left, bisect_right
 from collections import defaultdict
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date, timedelta
+from itertools import islice
 
 from src.analytics.quarantine_scope import not_counted
 from src.database.models import (
@@ -85,6 +91,9 @@ _LOG = logging.getLogger(__name__)
 # Bound on SQL IN() chunks (well under SQLite's variable limit) — never an
 # unbounded scan (the bounded-crawler discipline).
 _IN_CHUNK = 600
+
+# Place rows fetched per round trip while the scan streams them (row 1113): the rows are folded as they arrive.
+_PLACE_BATCH = 5000
 
 # The caveat is verbatim and constant (so the i18n engine can translate it
 # exactly) — it states the two non-negotiables on every cluster.
@@ -110,7 +119,7 @@ CONVERGENCE_METHOD = (
 )
 
 
-def _chunks(seq: list, size: int = _IN_CHUNK):
+def _chunks(seq: Sequence, size: int = _IN_CHUNK):
     for i in range(0, len(seq), size):
         yield seq[i : i + size]
 
@@ -173,26 +182,82 @@ class ConvergenceCluster:
         }
 
 
+def _place_pages(place_q):
+    """Yield ``(article_id, name, country, kind, lat, lon)`` for every row of ``place_q`` (whose first column is the
+    row id) in id order, one bounded statement of ``_PLACE_BATCH`` rows at a time (row 1113).
+
+    The pages are separate reads, so on a live store a row written during the scan may be read by a later page, as the
+    alert strip's reads already were under the row 789 hook (each statement reads the store as it is): the next scan
+    reads it whole again. Nothing is written here."""
+    last = None
+    while True:
+        q = place_q if last is None else place_q.filter(ArticleMentionedPlace.id > last)
+        page = q.order_by(ArticleMentionedPlace.id).limit(_PLACE_BATCH).all()
+        if not page:
+            return
+        if last is not None and page[-1][0] <= last:
+            return  # a page that does not move forward (never with a real primary key): stop rather than loop
+        last = page[-1][0]
+        for row in page:
+            yield row[1:]
+        if len(page) < _PLACE_BATCH:
+            return
+
+
+class _DatesByArticle:
+    """Each article's non-rejected mentioned dates, held as two flat arrays sorted by article id (row 1113): the dict of
+    lists this replaced held one Python list and one ``date`` object per tag, which on a 1.88 M-article store was a large
+    part of the scan's peak memory. ``get`` answers the same list of dates the dict did."""
+
+    __slots__ = ("_aids", "_ords")
+
+    def __init__(self) -> None:
+        self._aids: array[int] = array("q")
+        self._ords: array[int] = array("l")
+
+    def add(self, aid: int, on: date) -> None:
+        self._aids.append(aid)
+        self._ords.append(on.toordinal())
+
+    def __bool__(self) -> bool:
+        return len(self._aids) > 0
+
+    def __len__(self) -> int:
+        return len(self._aids)
+
+    def get(self, aid: int, default=()) -> list[date] | tuple:
+        lo = bisect_left(self._aids, aid)
+        hi = bisect_right(self._aids, aid, lo)
+        if lo == hi:
+            return default
+        return [date.fromordinal(o) for o in self._ords[lo:hi]]
+
+
 def _window_dates_for_articles(
-    session, article_ids: list[int]
-) -> dict[int, list[date]]:
-    """Map article_id -> its non-rejected mentioned event dates (deduced)."""
-    out: dict[int, list[date]] = defaultdict(list)
+    session, article_ids: Sequence[int], *, since: date | None = None
+) -> _DatesByArticle:
+    """Map article_id -> its non-rejected mentioned event dates (deduced), for ``article_ids`` sorted ascending.
+
+    ``since`` (row 1113) leaves out, in SQL, every date before it: the scan's lookback used to be applied only after every
+    date of every article with a place had been loaded."""
+    out = _DatesByArticle()
+    if not all(map(operator.le, article_ids, islice(article_ids, 1, None))):
+        article_ids = sorted(article_ids)  # ``get`` bisects: the arrays must come out sorted by article id
     for chunk in _chunks(article_ids):
-        rows = (
-            session.query(
-                ArticleMentionedDate.article_id, ArticleMentionedDate.mentioned_on
-            )
-            .filter(
-                ArticleMentionedDate.article_id.in_(chunk),
-                ArticleMentionedDate.mentioned_on.isnot(None),
-                ArticleMentionedDate.status != "rejected",
-            )
-            .all()
+        q = session.query(
+            ArticleMentionedDate.article_id, ArticleMentionedDate.mentioned_on
+        ).filter(
+            ArticleMentionedDate.article_id.in_(list(chunk)),
+            ArticleMentionedDate.mentioned_on.isnot(None),
+            ArticleMentionedDate.status != "rejected",
         )
+        if since is not None:
+            q = q.filter(ArticleMentionedDate.mentioned_on >= since)
+        rows = sorted(
+            ((int(aid), on) for aid, on in q.all() if on is not None), key=lambda r: r[0]
+        )  # within one article the order does not matter: windows sort by date
         for aid, on in rows:
-            if on is not None:
-                out[aid].append(on)
+            out.add(aid, on)
     return out
 
 
@@ -294,9 +359,19 @@ def find_convergences(
     today = today or date.today()
     from src.analytics.place_identity import place_identity
 
-    # 1) Pull the deduced place rows (small columns only — the SQLCipher lesson:
-    #    never drag whole article rows through the codec for an aggregate).
-    place_rows = session.query(
+    # 1) Stream the deduced place rows (small columns only -- the SQLCipher lesson: never drag whole article rows through
+    #    the codec for an aggregate). Row 1113: the rows are no longer all held at once (``.all()`` kept every place row
+    #    of the corpus as a Python tuple, the top of the memory kills on a 1.88 M-article store); each is folded on
+    #    arrival into its place's compact id array. The read is in row order, as the unordered read was (a table scan),
+    #    so the first row of a place still names it and the first row with coordinates still places it. Each page is its
+    #    own statement (``id > last ... LIMIT``), never one long cursor: the alert-strip refresh runs every statement
+    #    through the row 789 bounded-read hook, which fetches a statement's whole result before returning it, so a
+    #    single streamed statement would be held whole there; a page also never keeps a read open while Python folds it.
+    place_articles: dict[str, array[int]] = {}
+    place_meta: dict[str, dict] = {}
+    identity: dict[tuple, tuple[str, str] | None] = {}  # (name, country, kind) -> (key, display); None = no identity
+    place_q = session.query(
+        ArticleMentionedPlace.id,
         ArticleMentionedPlace.article_id,
         ArticleMentionedPlace.name,
         ArticleMentionedPlace.country,
@@ -308,35 +383,57 @@ def find_convergences(
         # independent outlet, so it never reaches the independence gate (it would have passed one real source plus a stand-in).
         not_a_stand_in_article_id(ArticleMentionedPlace.article_id),
         not_counted(ArticleMentionedPlace.article_id),  # R831
-    ).all()
-    if not place_rows:
-        return _empty(window_days, min_articles, min_sources)
-
-    # Place identity (C2): country-level mentions key on the resolved country CODE
-    # (never the free-text name); a city keeps its own identity under its country.
-    place_articles: dict[str, set[int]] = defaultdict(set)
-    place_meta: dict[str, dict] = {}
-    for aid, name, country, kind, lat, lon in place_rows:
-        pkey, display = place_identity(name, country, kind)
-        if not display or display == "?":
+    )
+    for aid, name, country, kind, lat, lon in _place_pages(place_q):
+        # Place identity (C2): country-level mentions key on the resolved country CODE (never the free-text name); a
+        # city keeps its own identity under its country.
+        ident = (name, country, kind)
+        if ident in identity:
+            known = identity[ident]
+        else:
+            pkey, display = place_identity(name, country, kind)
+            known = identity[ident] = None if (not display or display == "?") else (pkey, display)
+        if known is None:
             continue
-        place_articles[pkey].add(aid)
-        meta = place_meta.setdefault(
-            pkey,
-            {"name": display, "country": (country or "").lower() or None,
-             "kind": kind, "lat": None, "lon": None},
-        )
+        pkey, display = known
+        held = place_articles.get(pkey)
+        if held is None:
+            held = place_articles[pkey] = array("q")
+        held.append(int(aid))
+        meta = place_meta.get(pkey)
+        if meta is None:
+            meta = place_meta[pkey] = {
+                "name": display, "country": (country or "").lower() or None,
+                "kind": kind, "lat": None, "lon": None,
+            }
         if meta["lat"] is None and lat is not None and lon is not None:
             meta["lat"], meta["lon"] = lat, lon
             meta["kind"] = kind or meta["kind"]
+    identity.clear()
+    if not place_articles:
+        return _empty(window_days, min_articles, min_sources)
 
-    # 2) Event dates for the candidate articles (deduced; rejected excluded).
-    all_article_ids = sorted({a for ids in place_articles.values() for a in ids})
-    dates_by_article = _window_dates_for_articles(session, all_article_ids)
-    if not dates_by_article:
-        return _empty(window_days, min_articles, min_sources, scanned=len(place_articles))
+    # Each place's distinct articles, once: the same set the dict of sets held, kept as a sorted array.
+    place_total: dict[str, int] = {}
+    for key, held in place_articles.items():
+        distinct = sorted(set(held))
+        place_articles[key] = array("q", distinct)
+        place_total[key] = len(distinct)
 
     cutoff = today - timedelta(days=lookback_days) if lookback_days else None
+
+    # 2) Event dates for the candidate articles (deduced; rejected excluded; before the lookback left out in SQL).
+    # The per-place arrays are already sorted and distinct, so one merge gives every article once, in order, in a flat
+    # array (no set of every placed article beside a sorted copy of it). The merge costs more CPU than a set and a sort
+    # (about 1 s at 1.2 M ids, measured by a read of this change) and holds 8 bytes per id where those held Python ints.
+    all_article_ids = array("q")
+    for a in heapq.merge(*place_articles.values()):
+        if not all_article_ids or all_article_ids[-1] != a:
+            all_article_ids.append(a)
+    dates_by_article = _window_dates_for_articles(session, all_article_ids, since=cutoff)
+    del all_article_ids
+    if not dates_by_article:
+        return _empty(window_days, min_articles, min_sources, scanned=len(place_articles))
 
     # 3) For each place, window its dated articles (UNFILTERED by size), then merge
     #    contiguous windows into SPANS (C3) — the min_articles/min_sources gate is
@@ -412,8 +509,8 @@ def find_convergences(
         full_start = min(wmin for wmin, _, _ in span_steps)
         full_end = max(wmax for _, wmax, _ in span_steps)
 
-        place_total = len(place_articles[key])
-        baseline_share = round(len(ids_sorted) / place_total, 4) if place_total else 0.0
+        total = place_total[key]
+        baseline_share = round(len(ids_sorted) / total, 4) if total else 0.0
 
         clusters.append(
             ConvergenceCluster(
@@ -436,7 +533,7 @@ def find_convergences(
                 peak_step_index=peak_idx,
                 includes_future_mentions=full_end > today,
                 baseline_share=baseline_share,
-                place_total_mentions=place_total,
+                place_total_mentions=total,
             )
         )
 
