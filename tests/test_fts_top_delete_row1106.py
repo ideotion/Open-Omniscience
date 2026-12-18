@@ -411,7 +411,7 @@ def test_a_heal_whose_transaction_is_lost_drops_the_lists_and_says_so(tmp_path, 
     real = fts_top.heal_delete_trigger
 
     def lost(conn):
-        conn.exec_driver_sql("ROLLBACK")  # what SQLite does itself on SQLITE_FULL
+        conn.exec_driver_sql("ROLLBACK")  # what SQLite may do itself on SQLITE_FULL or an I/O error
         raise sqlite3.OperationalError("database or disk is full")
 
     monkeypatch.setattr(fts_top, "heal_delete_trigger", lost)
@@ -456,4 +456,53 @@ def test_a_drop_that_fails_leaves_the_lists_as_they_were(tmp_path, monkeypatch):
     with Session(eng) as s:
         names = {str(r[0]) for r in s.execute(text("SELECT name FROM sqlite_master WHERE type = 'trigger'"))}
         assert {"article_fts_top_au", "article_fts_top_ai"} <= names
+    eng.dispose()
+
+
+@pytest.mark.skipif(not __import__("src.database.connect", fromlist=["have_driver"]).have_driver(), reason="sqlcipher3 not installed")
+def test_an_encrypted_librarys_driver_error_takes_the_fallback_too(tmp_path, monkeypatch):
+    """SQLAlchemy wraps only the stdlib driver's errors: on an encrypted library sqlcipher3's arrive bare, and must still
+    take the drop path rather than keep the library shut."""
+    from sqlcipher3 import dbapi2
+
+    _rng, eng = _library(tmp_path, monkeypatch, 181, n=80)
+    with Session(eng) as s:
+        _built(s)
+        s.execute(text("DROP TRIGGER article_fts_top_ad"))
+        s.commit()
+    eng.dispose()
+
+    def boom(conn):
+        raise dbapi2.OperationalError("database or disk is full")
+
+    monkeypatch.setattr(fts_top, "heal_delete_trigger", boom)
+    eng = app_sqlite_engine(Path(str(tmp_path / "lib181" / "open_omniscience.db")))
+    fts.ensure_fts(eng)  # opens
+    with Session(eng) as s:
+        assert not s.execute(text("SELECT 1 FROM sqlite_master WHERE name LIKE 'article_fts_top%'")).fetchone()
+    eng.dispose()
+
+
+def test_a_bug_in_the_heal_leaves_everything_as_it_was(tmp_path, monkeypatch):
+    """Only database errors take the drop path: anything else (a bug) is rolled back to before the heal and raised."""
+    _rng, eng = _library(tmp_path, monkeypatch, 191, n=80)
+    with Session(eng) as s:
+        _built(s)
+        s.execute(text("DROP TRIGGER article_fts_top_ad"))
+        s.execute(text(f"DROP INDEX {fts_top.ARTICLE_INDEX}"))
+        s.commit()
+        before = {str(r[0]) for r in s.execute(text("SELECT name FROM sqlite_master WHERE name LIKE 'article_fts_top%'"))}
+    eng.dispose()
+
+    def bug(conn):
+        conn.execute(text(fts_top._DELETE_DDL[0]))
+        raise ValueError("a bug")
+
+    monkeypatch.setattr(fts_top, "heal_delete_trigger", bug)
+    eng = app_sqlite_engine(Path(str(tmp_path / "lib191" / "open_omniscience.db")))
+    with pytest.raises(ValueError):
+        fts.ensure_fts(eng)
+    with Session(eng) as s:
+        after = {str(r[0]) for r in s.execute(text("SELECT name FROM sqlite_master WHERE name LIKE 'article_fts_top%'"))}
+        assert after == before
     eng.dispose()

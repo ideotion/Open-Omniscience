@@ -262,30 +262,47 @@ def drop_all(con: Any) -> None:
     """Drop every list table and trigger (indexes go with their tables). The lists are derived: the next build makes them."""
     from src.database.fts import _run
 
+    def run(sql: str) -> None:
+        if hasattr(con, "exec_driver_sql") or not hasattr(con, "get_bind"):
+            _run(con, sql)  # a SQLAlchemy Connection or a DB-API connection
+        else:
+            con.execute(text(sql))  # an ORM Session (``ensure``)
+
     for name in TRIGGERS:
-        _run(con, f"DROP TRIGGER IF EXISTS {name}")
+        run(f"DROP TRIGGER IF EXISTS main.{name}")
     for t in _COLUMNS:
-        _run(con, f"DROP TABLE IF EXISTS {t}")
+        run(f"DROP TABLE IF EXISTS main.{t}")
+
+
+def _db_errors() -> tuple[type[BaseException], ...]:
+    """What a failed statement raises here: SQLAlchemy wraps only the dialect's own driver (stdlib ``sqlite3``), so on an
+    encrypted library sqlcipher3's errors arrive bare, and they share no base class with the stdlib's."""
+    import sqlite3
+
+    from sqlalchemy.exc import DBAPIError
+
+    out: tuple[type[BaseException], ...] = (sqlite3.DatabaseError, DBAPIError, OSError)
+    try:
+        from sqlcipher3 import dbapi2
+    except ImportError:
+        return out
+    return (*out, dbapi2.DatabaseError)
 
 
 def heal_or_drop(conn: Any) -> int:
-    """:func:`heal_delete_trigger` for the unlock (``fts.ensure_fts``): a heal that fails (a full disk, a lock, an I/O error)
-    must not keep the library shut, and must not leave lists with leftovers and no trigger either. It runs under a savepoint;
+    """:func:`heal_delete_trigger` for the unlock (``fts.ensure_fts``): a heal that fails with a database error (a full
+    disk, an I/O error) must not keep the library shut, and must not leave lists with leftovers and no trigger either. It runs under a savepoint;
     on a database error the lists are dropped instead, as one unit (derived, rebuilt when idle), so no row of a deleted
     article stays either way. When SQLite has already rolled the whole transaction back there is no savepoint to return to:
     the lists are still dropped, then the error is raised (the caller's earlier work in that transaction is gone too, and
     the next open finds nothing left to heal). The drop's own failure is raised. Returns as the heal does; -2 when the lists
     were dropped."""
-    import sqlite3
-
-    from sqlalchemy.exc import DBAPIError
-
     from src.database.fts import _back_to_savepoint, _run
 
     _run(conn, "SAVEPOINT oo_top_heal")
     try:
         n = heal_delete_trigger(conn)
-    except (sqlite3.DatabaseError, DBAPIError, OSError) as e:
+    except _db_errors() as e:
         kept = _back_to_savepoint(conn, "oo_top_heal")
         _LOG.warning("search top lists: heal failed (%s%s); dropping the lists, rebuilt when idle", type(e).__name__,
                      "" if kept else ", transaction lost")
