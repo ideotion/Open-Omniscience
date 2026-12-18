@@ -177,19 +177,22 @@ def _skip_directory_flush(why: str) -> None:
             sys.stderr.flush()
 
 
-def _flush_directory(path: Path) -> None:
+def _flush_directory(path: Path, *, drive: bool = True) -> None:
     """Flush the folder that holds ``path`` so the rename ``os.replace`` just did survives a power cut (audit 0.5.0 A-030): the data was flushed before the
     move, but the move itself is a change to the folder, and until the folder is flushed the old file can come back. POSIX only; where the platform or the
     filesystem cannot, the replace stands and :func:`_skip_directory_flush` names why. Any other failure (EIO, a full disk reported only here) is raised, as the
     file's own flush does: the new file is then in place and may not survive a power cut, which the caller is told."""
-    flush_folder(path.parent)
+    flush_folder(path.parent, drive=drive)
 
 
-def flush_folder(folder: Path) -> bool:
+def flush_folder(folder: Path, *, drive: bool = True) -> bool:
     """Flush ``folder`` itself, so a rename, link or unlink done in it survives a power cut; ``True`` only when the folder WAS flushed. The rules
     of :func:`_flush_directory`, which calls this: POSIX only, a platform or filesystem that cannot is named once and passes (``False``), any other
     failure is raised. Also used for the private key files (``src/custody/keyfile.py``), whose names change by ``os.replace``, ``os.link`` and
-    ``os.unlink`` and never through :func:`atomic_replace`, and which must know whether the rename is on disk before they overwrite what it freed."""
+    ``os.unlink`` and never through :func:`atomic_replace`, and which must know whether the rename is on disk before they overwrite what it freed.
+    ``True`` is the folder's ``fsync``; on macOS a filesystem that refuses the drive-cache flush after it (row 1074) is counted by
+    :func:`src.utils.drive_flush.drive_flush_skips` and named once, and does not make this ``False``: the bool keeps the meaning its callers
+    were written for. ``drive=False`` skips the drive-cache flush, for a record that is rebuilt anyway."""
     if sys.platform == "win32":
         _skip_directory_flush("this build does not flush a folder on windows")
         return False
@@ -202,7 +205,8 @@ def flush_folder(folder: Path) -> bool:
             return False
         try:
             os.fsync(fd)
-            drive_flush(fd)  # row 1074: on macOS, the drive's own cache too
+            if drive:
+                drive_flush(fd)  # row 1074: on macOS, the drive's own cache too
         except OSError as fault:
             if not _fsync_unsupported(fault):
                 raise
@@ -379,12 +383,14 @@ def atomic_replace(
     newline: str | None = None,
     fsync: bool = True,
     sweep_every_s: float = 0.0,
+    drive: bool = True,
 ) -> None:
     """Write ``data`` to a unique temp beside ``path``, flush it, move it over ``path`` and flush the folder. The caller holds :func:`file_lock` when the new
     content depends on the old. A failure before the move leaves the old file whole and removes the temp; one of the folder's flush, after the move, is raised
     with the new file already in place (see :func:`_flush_directory`). ``fsync=False`` is for a state file rewritten every few seconds that is rebuilt after a
     power cut anyway: neither the file nor its folder is flushed. ``sweep_every_s`` limits the dead-temp sweep to once per that many seconds per file (0: after
-    every replace)."""
+    every replace). ``drive=False`` keeps the ``fsync`` but skips macOS's drive-cache flush (row 1074), for a small record written per batch that
+    is rebuilt or swept anyway, where the flush (tens of ms on an external drive) would buy nothing."""
     from src.paths import refuse_if_erased
 
     refuse_if_erased(path)  # R802: never a temp, or a file, in a folder an erase in this process has started on
@@ -399,7 +405,8 @@ def atomic_replace(
             if fsync:
                 try:
                     os.fsync(f.fileno())
-                    drive_flush(f.fileno())  # row 1074: on macOS, the drive's own cache too
+                    if drive:
+                        drive_flush(f.fileno())  # row 1074: on macOS, the drive's own cache too
                 except OSError as fault:
                     # A filesystem that has no fsync (EINVAL, ENOTSUP) cannot promise it; any other failure (EIO, a full disk reported only here) means the data is
                     # NOT on disk, and renaming it over the good file would replace it with something that may read back empty.
@@ -408,7 +415,7 @@ def atomic_replace(
         os.replace(tmp, path)
         swap_s = time.perf_counter() - began
         if fsync:
-            _flush_directory(path)
+            _flush_directory(path, drive=drive)
     except BaseException:
         tmp.unlink(missing_ok=True)
         raise

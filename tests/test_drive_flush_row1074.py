@@ -7,9 +7,9 @@ a reason, so the choice is made each time and never by omission."""
 
 from __future__ import annotations
 
+import ast
 import errno
 import os
-import re
 import sys
 import time
 import types
@@ -27,7 +27,7 @@ _WITHOUT_DRIVE_FLUSH = {
     # erase overwrites state their own limit (an SSD or a copy-on-write filesystem may keep the old blocks whatever is
     # flushed); a drive-cache flush there is a separate ruling, not a durability claim this row makes
     "src/safety/crypto_erase.py": 12,
-    "src/safety/uninstall.py": 3,
+    "src/safety/uninstall.py": 1,  # the watcher's own fsyncs are in its source text, run as a process of its own
     # logs, reports and caches: losing the last lines to a power cut loses nothing the app claims was kept
     "src/backup/runlog.py": 3,
     # the model cache's file lists: kept import-light on purpose (its module docstring); a lost list is rebuilt from the files
@@ -41,19 +41,58 @@ _WITHOUT_DRIVE_FLUSH = {
 }
 
 
+_FSYNCS = ("fsync", "fdatasync")
+
+
+def _is_fsync(call: ast.Call) -> bool:
+    f = call.func
+    return (isinstance(f, ast.Attribute) and f.attr in _FSYNCS and isinstance(f.value, ast.Name) and f.value.id == "os") or (
+        isinstance(f, ast.Name) and f.id in _FSYNCS
+    )
+
+
+def _flushes_drive(stmt: ast.stmt | None, arg: str) -> bool:
+    """``drive_flush(<arg>)`` as the next statement, or an ``if`` whose body starts with it (``if drive:``)."""
+    if isinstance(stmt, ast.If) and stmt.body:
+        stmt = stmt.body[0]
+    return (
+        isinstance(stmt, ast.Expr)
+        and isinstance(stmt.value, ast.Call)
+        and isinstance(stmt.value.func, ast.Name)
+        and stmt.value.func.id == "drive_flush"
+        and len(stmt.value.args) == 1
+        and ast.dump(stmt.value.args[0]) == arg
+    )
+
+
 def _bare_fsyncs() -> dict[str, int]:
+    """Every ``os.fsync``/``os.fdatasync`` call (any form, read from the syntax tree, not the text) whose statement is not followed
+    in its own block by ``drive_flush`` of the same argument (reads A and B on 62743cb04: a line pattern missed trailing comments,
+    one-line ``try:`` forms and a commented-out flush)."""
     out: dict[str, int] = {}
     for p in sorted((ROOT / "src").rglob("*.py")):
-        lines = p.read_text(encoding="utf-8").splitlines()
-        for i, line in enumerate(lines):
-            m = re.match(r"^\s*os\.fsync\((.+)\)\s*$", line)
-            if not m:
-                continue
-            nxt = lines[i + 1] if i + 1 < len(lines) else ""
-            if f"drive_flush({m.group(1)})" in nxt:
-                continue
-            rel = p.relative_to(ROOT).as_posix()
-            out[rel] = out.get(rel, 0) + 1
+        tree = ast.parse(p.read_text(encoding="utf-8"))
+        for parent in ast.walk(tree):
+            for field in ("body", "orelse", "finalbody", "handlers"):
+                block = getattr(parent, field, None)
+                if not isinstance(block, list):
+                    continue
+                for i, stmt in enumerate(block):
+                    if not isinstance(stmt, ast.stmt):
+                        continue
+                    calls = [
+                        n
+                        for n in ast.walk(stmt)
+                        if isinstance(n, ast.Call) and _is_fsync(n)
+                        # only the calls whose OWN statement is this one: nested blocks are visited as blocks of their own
+                        and not any(isinstance(m, ast.stmt) and m is not stmt and n in list(ast.walk(m)) for m in ast.walk(stmt))
+                    ]
+                    for call in calls:
+                        arg = ast.dump(call.args[0]) if call.args else ""
+                        nxt = block[i + 1] if i + 1 < len(block) else None
+                        if not _flushes_drive(nxt, arg):
+                            rel = p.relative_to(ROOT).as_posix()
+                            out[rel] = out.get(rel, 0) + 1
     return out
 
 
@@ -115,6 +154,12 @@ def test_a_filesystem_that_cannot_is_named_once_and_counted(monkeypatch, capsys)
     assert df.drive_flush(8) is False
     assert df.drive_flush_skips() == {errno.errorcode[errno.ENOTSUP]: 2}
     assert capsys.readouterr().err.count("drive flush:") == 1
+
+
+def test_any_other_refusal_is_counted_not_raised(monkeypatch):
+    """SQLite reads every F_FULLFSYNC failure as "cannot": only an answer that says the data may be lost is raised (read A on 62743cb04)."""
+    _as_darwin(monkeypatch, _Fcntl(OSError(errno.EBADF, "Bad file descriptor")))
+    assert df.drive_flush(7) is False
 
 
 def test_a_drive_that_failed_to_flush_is_raised(monkeypatch):

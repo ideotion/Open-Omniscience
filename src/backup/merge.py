@@ -11480,7 +11480,7 @@ def find_completed_import(digest: str | None) -> dict | None:
     }
 
 
-def _replace_file_bytes(target: Path, data: bytes) -> None:
+def _replace_file_bytes(target: Path, data: bytes, *, drive: bool = True) -> None:
     """Replace ``target`` with ``data`` through a temp file of its own and a rename (audit recheck P16).
 
     The temp name is unique per write, so two writers never share one ``<name>.tmp``, and a write
@@ -11493,7 +11493,8 @@ def _replace_file_bytes(target: Path, data: bytes) -> None:
             fh.write(data)
             fh.flush()
             os.fsync(fh.fileno())
-            drive_flush(fh.fileno())  # row 1074: on macOS, the drive's own cache too
+            if drive:
+                drive_flush(fh.fileno())  # row 1074: on macOS, the drive's own cache too
         os.replace(tmp, target)
     except BaseException:
         tmp.unlink(missing_ok=True)
@@ -11517,6 +11518,7 @@ def _save_reindex_cursor(batch_id: int, *, last_id: int, done: int, total: int, 
                 {"batch_id": batch_id, "last_id": last_id, "done": done, "total": total, "order": order},
                 sort_keys=True,
             ).encode("utf-8"),
+            drive=False,  # row 1074: per batch, and an optimisation: no macOS drive-cache flush
         )
     except Exception as exc:  # noqa: BLE001 - the watermark is an optimisation, never a guarantee
         log_failure(_LOG, "could not persist the re-index watermark", exc, level=logging.DEBUG)

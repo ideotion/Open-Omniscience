@@ -228,6 +228,7 @@ def drop_newsletters_encrypted(db_path: Path, notes: list[str] | None = None) ->
             db_path.parent,
             merge_room,
             what="newsletter filter and search-index merge (no backup was written)",
+            suggest_volume=False,  # row 1073: this runs inside the volume backup (read A on 62743cb04)
         )
         # On: the disk bound below was measured with it on. The copy is rewritten, never kept as it is.
         con.execute("PRAGMA secure_delete = ON")

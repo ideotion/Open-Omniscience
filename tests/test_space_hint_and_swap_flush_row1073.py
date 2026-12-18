@@ -37,27 +37,26 @@ def test_a_restore_is_not_pointed_at_the_volume_backup(tmp_path):
     assert _HINT in backup, "a single-file backup keeps the hint: the volume backup does the same job"
 
 
-def test_every_restore_and_volume_preflight_drops_the_hint():
+def test_only_the_single_file_backup_keeps_the_hint():
+    """An allow-list, not a name pattern (read A on 62743cb04: the newsletter filter inside the volume backup was missed by
+    one): every ``preflight_free_space`` call passes ``suggest_volume=False`` except the single-file backup's, where the
+    volume backup IS another way to do the same job."""
     import ast
 
     root = Path(__file__).resolve().parents[1] / "src" / "backup"
-    seen = []
-    for p in root.glob("*.py"):
+    keep, drop = [], []
+    for p in sorted(root.glob("*.py")):
         for node in ast.walk(ast.parse(p.read_text(encoding="utf-8"))):
             if isinstance(node, ast.Call) and getattr(node.func, "id", "") == "preflight_free_space":
                 kws = {k.arg: k.value for k in node.keywords}
-                what = kws.get("what")
-                if isinstance(what, ast.Constant):
-                    name = what.value
-                elif isinstance(what, ast.BoolOp) and isinstance(what.values[-1], ast.Constant):
-                    name = what.values[-1].value  # ``reserve_what or "restore staging"``
+                flag = kws.get("suggest_volume")
+                if isinstance(flag, ast.Constant) and flag.value is False:
+                    drop.append(f"{p.name}:{node.lineno}")
                 else:
-                    name = None
-                if isinstance(name, str) and name.startswith(("restore", "volume backup")):
-                    flag = kws.get("suggest_volume")
-                    assert isinstance(flag, ast.Constant) and flag.value is False, f"{p.name}:{node.lineno} {name!r} keeps the hint"
-                    seen.append(name)
-    assert len(seen) >= 7, f"fewer restore/volume preflights than expected ({seen}) -- re-point this test"
+                    what = kws.get("what")
+                    keep.append((p.name, what.value if isinstance(what, ast.Constant) else None))
+    assert keep == [("artifact.py", "backup")], keep
+    assert len(drop) >= 8, drop
 
 
 def test_the_page_translates_both_sentences_through_their_own_keys(tmp_path):

@@ -2,15 +2,16 @@
 
 On macOS ``fsync`` hands the data to the drive and returns; the drive may hold it in its own cache, and a power cut then
 loses a write the app has already called durable. Apple's answer is ``fcntl(fd, F_FULLFSYNC)``, which also asks the drive
-to flush. This module is the one place that asks for it, called right after the ``fsync`` at each point that claims a
+to flush. This module is the one helper that asks for it (``src/backup/past_cache.py`` issues it by hand for its own reason), called right after the ``fsync`` at each point that claims a
 file, a rename or an overwrite is on disk. On Linux ``fsync`` already asks the drive to flush (where the filesystem keeps
 write barriers), and on Windows the C runtime's ``fsync`` is ``FlushFileBuffers``, which does the same: there this is a
 no-op that says so.
 
 A filesystem that cannot (a network share, some removable drives answer ``ENOTSUP``/``EINVAL``) is named once on stderr
 and counted, and the caller's ``fsync`` stands: the write is as durable as that filesystem allows. Any other failure
-(``EIO``) is raised, as ``fsync``'s own is: the data may not be on the drive. The cost is measured on macOS CI and stated
-in the 0.7 release lines.
+(``EIO``, ``ENOSPC``) is raised, as ``fsync``'s own is: the data may not be on the drive. The cost per call is measured by
+``tests/test_drive_flush_row1074.py`` on the macOS CI leg and stated in the 0.7 release lines. Two records written per batch
+(the corpus lease file, the re-index cursor) skip it (``drive=False``): they are rebuilt or swept anyway.
 """
 
 from __future__ import annotations
@@ -27,8 +28,13 @@ _SKIPPED: dict[str, int] = {}
 _SKIPPED_LOCK = threading.Lock()
 
 
+#: The answers that mean the data may not be on the drive: raised, as ``fsync``'s own are. Any other answer means the filesystem
+#: cannot do this flush (SQLite reads every F_FULLFSYNC failure that way): named once and counted (read A on 62743cb04).
+_RAISED = frozenset(x for x in (getattr(errno, "EIO", None), getattr(errno, "ENOSPC", None), getattr(errno, "EDQUOT", None)) if x is not None)
+
+
 def _unsupported(fault: OSError) -> bool:
-    return fault.errno in (errno.EINVAL, errno.ENOTSUP, errno.EOPNOTSUPP, errno.ENOSYS, errno.ENOTTY)
+    return fault.errno not in _RAISED
 
 
 def drive_flush_skips() -> dict[str, int]:
