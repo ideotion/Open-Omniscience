@@ -53,6 +53,7 @@
         climate: () => t("Climate"),
         agenda: () => t("Agenda"),
         elections: () => t("Elections"),
+        conflict: () => t("Conflict events"),
         law_versions: () => t("Tracked law texts"),
       };
       return L[key] ? L[key]() : String(key || "");
@@ -126,6 +127,7 @@
         climate: () => t("From the climate series stored for this country, each with its publisher's licence."),
         agenda: () => t("From the agenda catalogue's events for this country."),
         elections: () => t("From the agenda catalogue's elections for this country; each date keeps its confidence."),
+        conflict: () => t("From UCDP's conflict events held on this machine whose country code is this country's: GED and Candidate apart, never added together. An event of a former state (Yugoslavia, the USSR) joins no country."),
       };
       return L[key] ? L[key]() : t("From this machine's own store for this rail.");
     }
@@ -142,7 +144,47 @@
         const k = ((r.lane || {}).objects || []).length;
         return k ? tf("{n} objects", {n: k}) : null;
       }
+      if (r.key === "conflict") return r.count ? tf("{n} events", {n: r.count}) : null;
       return r.count ? tf("{n} rows", {n: r.count}) : null;
+    }
+
+    // Row 1150 (S08-01 S2): one block per UCDP dataset, GED (final) and Candidate (preliminary) apart. Deaths are three
+    // sums, low to high with the best estimate, never one number; the events without a figure are counted beside them.
+    // The release (version, load date) and its licence line stay visible with the rows; so does the caveat.
+    function _dossierConflictHtml(r, t, tf) {
+      const KIND = {1: () => t("state-based"), 2: () => t("non-state"), 3: () => t("one-sided")};
+      const nm = (ds) => ds === "candidate" ? t("Candidate (preliminary)") : t("GED (final)");
+      const range = (lo, best, hi) => (lo == null && best == null && hi == null)
+        ? t("no death figure")
+        : tf("deaths {low} to {high}, best {best}", {low: lo == null ? "?" : lo, high: hi == null ? "?" : hi, best: best == null ? "?" : best});
+      let html = `<p class="card-caveat small">${esc(t("These are reports coded by one project, not a full count: a conflict that is little reported has fewer events here. Deaths are a range, low to high, never one number. Candidate events are preliminary and may change or be removed."))}</p>`;
+      for (const b of r.datasets || []) {
+        html += `<div class="dossier-conflict" data-dataset="${esc(b.dataset)}"><strong>${esc(nm(b.dataset))}</strong> `;
+        if (!b.held) {
+          html += `<span class="muted small">${esc(t("Not loaded on this machine; Settings → Advanced → Conflict events loads it."))}</span></div>`;
+          continue;
+        }
+        html += `<span class="muted small">${esc(tf("version {version}, loaded {date}", {version: b.version, date: b.loaded_at ? String(b.loaded_at).slice(0, 10) : "?"}))}</span>`;
+        if (!b.events) {
+          html += `<div class="muted small">${esc(t("No event of this release has this country's code."))}</div>`;
+        } else {
+          const kinds = Object.keys(b.by_violence_type || {}).filter((k) => KIND[k])
+            .map((k) => KIND[k]() + " " + b.by_violence_type[k]).join(" · ");
+          const dd = b.deaths || {};
+          html += `<div>${esc(tf("{n} events", {n: b.events}))} · <span dir="ltr">${esc((b.first || "?") + " – " + (b.last || "?"))}</span></div>`
+            + `<div>${esc(tf("Summed over these events: {range}", {range: range(dd.low, dd.best, dd.high)}))}`
+            + (dd.events_without ? ` <span class="muted small">${esc(tf("{n} events carry no death figure", {n: dd.events_without}))}</span>` : "") + `</div>`
+            + (kinds ? `<div class="muted small">${esc(tf("By type of violence: {list}", {list: kinds}))}</div>` : "")
+            + `<ul class="dossier-list">` + (b.recent || []).map((e) =>
+              `<li><span dir="ltr">${esc(e.date_start || "?")}</span> <span dir="auto">${esc(e.conflict_name || t("(unnamed)"))}</span>`
+              + ` <span class="muted small">${esc([e.where || "", KIND[e.violence_type] ? KIND[e.violence_type]() : "", range(e.deaths_low, e.deaths_best, e.deaths_high)].filter(Boolean).join(" · "))}</span></li>`).join("")
+            + `</ul>`
+            + (b.events > (b.recent || []).length ? `<div class="muted small">${esc(tf("{shown} of {n} shown, newest first", {shown: (b.recent || []).length, n: b.events}))}</div>` : "");
+        }
+        if (b.attribution) html += `<div class="muted small dossier-licence">${esc(b.attribution)}</div>`;
+        html += `</div>`;
+      }
+      return html;
     }
 
     // One rail's rows, as the body of its panel.
@@ -249,6 +291,8 @@
           }).join("") + `</ul>`
             + (r.count > es.length ? `<div class="muted small">${esc(tf("{shown} of {n} shown", {shown: es.length, n: r.count}))}</div>` : "");
         }
+      } else if (r.key === "conflict") {
+        what = _dossierConflictHtml(r, t, tf);
       }
       return what;
     }

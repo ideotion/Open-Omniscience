@@ -40,7 +40,7 @@ from __future__ import annotations
 
 import logging
 
-from sqlalchemy import and_, func, or_, select, union
+from sqlalchemy import and_, case, func, or_, select, union
 
 from src.entities.wikidata_items import is_qid
 
@@ -61,7 +61,7 @@ JOINED_RAILS = ("news", "wikipedia", "law", "places", "map")
 #: the item IS a country: a Place of OSM kind ``country`` carries it, and every such Place names
 #: the same country. A city's item does not get its country's figures: those are about another
 #: item, and showing them here would say they were about the city.
-COUNTRY_RAILS = ("stats", "climate", "agenda", "elections")
+COUNTRY_RAILS = ("stats", "climate", "agenda", "elections", "conflict")
 
 #: Why a country rail is not joined, by code. The UI keys the words.
 COUNTRY_ABSENCE = {
@@ -95,8 +95,8 @@ METHOD = (
 #: The method's second part, shown only when the item is a country (its own i18n key).
 COUNTRY_METHOD = (
     "This item is a country, so the rails keyed by country join too: the statistics and climate "
-    "series stored for it, named with their periods and dates but no value, and the agenda's "
-    "events and elections for it."
+    "series stored for it, named with their periods and dates but no value, the agenda's "
+    "events and elections for it, and the UCDP conflict events whose country code is its own."
 )
 
 CAVEAT = (
@@ -477,6 +477,56 @@ def _agenda_rail(country: dict, *, elections: bool) -> dict:
     }
 
 
+def _conflict_rail(session, country: dict) -> dict:
+    """UCDP's conflict events for the country, per dataset: the live release only, GED and Candidate never added together.
+
+    Each dataset says its release (version, final or preliminary, when it was loaded, its licence line) and counts its
+    events here with deaths as three sums (low, best, high), never one number, beside how many events carry no death
+    figure. Joined on the country code the load derived from UCDP's state number and the event's date; an event of a
+    former state (Yugoslavia, the USSR, ...) has no code and joins no country. The newest events are listed, each with
+    its own range. Local reads only (row 1150, S08-01 S2)."""
+    from src.conflict import store as CS
+    from src.database.models import ConflictDataset
+    from src.database.models import ConflictEvent as E
+
+    code = (country.get("iso2") or "").upper()
+    datasets = []
+    total = 0
+    for ds in CS.DATASETS:
+        row = session.get(ConflictDataset, ds)
+        if row is None:
+            datasets.append({"dataset": ds, "held": False, "status": CS.DATASETS[ds]})
+            continue
+        where = (E.dataset == ds, E.version == row.version, E.iso2 == code)
+        n, low, best, high, no_deaths, first, last = session.execute(
+            select(func.count(), func.sum(E.deaths_low), func.sum(E.deaths_best), func.sum(E.deaths_high),
+                   func.sum(case((E.deaths_best.is_(None), 1), else_=0)),
+                   func.min(E.date_start), func.max(E.date_start)).where(*where)
+        ).one()
+        by_type = {int(t): int(k) for t, k in session.execute(
+            select(E.violence_type, func.count()).where(*where, E.violence_type.is_not(None)).group_by(E.violence_type))}
+        recent = session.execute(
+            select(E.event_id, E.date_start, E.date_end, E.violence_type, E.conflict_name, E.where_description, E.adm_1,
+                   E.deaths_low, E.deaths_best, E.deaths_high)
+            .where(*where).order_by(E.date_start.desc(), E.event_id.desc()).limit(_LIST_LIMIT)
+        ).all()
+        n = int(n or 0)
+        total += n
+        datasets.append({
+            "dataset": ds, "held": True, "status": CS.DATASETS[ds], "version": row.version,
+            "loaded_at": row.loaded_at.isoformat() if row.loaded_at else None, "attribution": row.attribution,
+            "events": n, "first": first, "last": last, "by_violence_type": by_type,
+            "deaths": {"low": int(low or 0), "best": int(best or 0), "high": int(high or 0),
+                       "events_without": int(no_deaths or 0)},
+            "recent": [{"event_id": int(r.event_id), "date_start": r.date_start, "date_end": r.date_end,
+                        "violence_type": r.violence_type, "conflict_name": r.conflict_name,
+                        "where": r.where_description or r.adm_1, "deaths_low": r.deaths_low,
+                        "deaths_best": r.deaths_best, "deaths_high": r.deaths_high} for r in recent],
+        })
+    return {"count": total, "datasets": datasets, "method": CS.METHOD, "caveat": CS.CAVEAT, "licence": CS.LICENCE,
+            "licence_url": CS.LICENCE_URL}
+
+
 def _country_rails(session, places, labels=()) -> tuple[list[dict], list[dict], dict | None]:
     """The country rails (joined) or their absence (not joined), and the country they used."""
     country, absence = item_country(places, labels)
@@ -490,6 +540,7 @@ def _country_rails(session, places, labels=()) -> tuple[list[dict], list[dict], 
         {"key": "climate", "joined": True, "country": country, **_series_rail(session, country, climate=True)},
         {"key": "agenda", "joined": True, "country": country, **_agenda_rail(country, elections=False)},
         {"key": "elections", "joined": True, "country": country, **_agenda_rail(country, elections=True)},
+        {"key": "conflict", "joined": True, "country": country, **_conflict_rail(session, country)},
     ]
     return rails, [], country
 

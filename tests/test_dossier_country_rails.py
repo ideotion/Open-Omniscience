@@ -198,9 +198,9 @@ def test_the_count_matches_the_list_when_one_series_is_stored_under_two_spelling
 def test_the_availability_counter_names_the_rails_with_and_without_rows(db, country, lanes):
     d = DO.qid_dossier(db, LAND, "en")
     a = d["availability"]
-    assert a["joined"] == 9
+    assert a["joined"] == 10
     assert a["rails_with_rows"] == ["places", "stats", "climate", "agenda", "elections"]
-    assert a["rails_without_rows"] == ["news", "wikipedia", "law", "map"]
+    assert a["rails_without_rows"] == ["news", "wikipedia", "law", "map", "conflict"]  # no UCDP release held: a gap
     assert a["with_rows"] == 5
 
 
@@ -260,3 +260,60 @@ def test_the_country_rails_render_through_the_real_renderer():
     )
     assert proc.returncode == 0, proc.stdout + proc.stderr
     assert "all checks passed" in proc.stdout
+
+
+def _event(db, ds, version, event_id, iso2, *, day="2025-01-02", low=1, best=2, high=4, kind=1, name="Sudan: Government"):
+    from src.database.models import ConflictEvent
+
+    db.add(ConflictEvent(dataset=ds, version=version, event_id=event_id, iso2=iso2, violence_type=kind,
+                         conflict_name=name, where_description="Somewhere", date_start=day, date_end=day,
+                         deaths_low=low, deaths_best=best, deaths_high=high))
+
+
+def _release(db, ds, version):
+    from datetime import UTC, datetime
+
+    from src.conflict.store import attribution
+    from src.database.models import ConflictDataset
+
+    db.add(ConflictDataset(dataset=ds, version=version, origin="file", loaded_at=datetime(2026, 12, 18, tzinfo=UTC),
+                           events=0, attribution=attribution(ds, version)))
+
+
+def test_the_conflict_rail_keeps_ged_and_candidate_apart_and_deaths_as_ranges(db, country, lanes):
+    """Row 1150 (S08-01 S2): the country's UCDP events per dataset, the live release only, never added together."""
+    _release(db, "ged", "26.1")
+    _event(db, "ged", "26.1", 1, "FR", day="2024-05-01", low=1, best=2, high=3)
+    _event(db, "ged", "26.1", 2, "FR", day="2025-02-01", low=0, best=None, high=None, kind=3)
+    _event(db, "ged", "26.1", 3, "DE")  # another country's event never joins
+    _event(db, "ged", "25.1", 4, "FR")  # rows of a release that is not live never join
+    _event(db, "ged", "26.1", 5, None)  # a former state's event has no code and joins no country
+    _release(db, "candidate", "26.0.10")
+    _event(db, "candidate", "26.0.10", 9, "FR", low=5, best=6, high=9)
+    db.commit()
+    r = _rail(DO.qid_dossier(db, LAND, "en"), "conflict")
+    assert r["joined"] and r["count"] == 3 and r["licence"] == "CC BY 4.0"
+    ged, cand = r["datasets"]
+    assert (ged["dataset"], ged["status"], ged["version"], ged["events"]) == ("ged", "final", "26.1", 2)
+    assert ged["deaths"] == {"low": 1, "best": 2, "high": 3, "events_without": 1}
+    assert ged["by_violence_type"] == {1: 1, 3: 1} and (ged["first"], ged["last"]) == ("2024-05-01", "2025-02-01")
+    assert [e["event_id"] for e in ged["recent"]] == [2, 1], "newest first"
+    assert "version 26.1" in ged["attribution"] and "CC BY 4.0" in ged["attribution"]
+    assert (cand["status"], cand["version"], cand["events"], cand["deaths"]["best"]) == ("preliminary", "26.0.10", 1, 6)
+    assert "conflict" in DO.qid_dossier(db, LAND, "en")["availability"]["rails_with_rows"]
+
+
+def test_the_conflict_rail_says_a_dataset_is_not_held(db, country, lanes):
+    r = _rail(DO.qid_dossier(db, LAND, "en"), "conflict")
+    assert r["count"] == 0 and [b["held"] for b in r["datasets"]] == [False, False]
+
+
+def test_a_dossier_export_carrying_conflict_events_carries_ucdps_licence_line(db, country, lanes):
+    from src.reporting.dossier_evidence import dossier_selection
+
+    _release(db, "ged", "26.1")
+    _event(db, "ged", "26.1", 1, "FR")
+    db.commit()
+    block = dossier_selection(db, LAND, "en").block
+    assert "conflict" in block["rails_carried"]
+    assert [a for a in block["attribution"] if a["key"] == "ucdp" and a["because"] == "table:conflict_events"]

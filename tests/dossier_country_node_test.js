@@ -33,7 +33,7 @@ function extract(name) {
 }
 
 const FNS = ["_dossierChannel", "_dossierRailName", "_dossierNotJoinedReason", "_dossierLaneAbsence",
-             "passportLine", "_dossierItemsHtml", "_dossierRailBody", "_dossierRailSource", "_dossierRailCount", "_dossierTabsHtml", "_dossierRailPanel", "dossierHtml"];
+             "passportLine", "_dossierItemsHtml", "_dossierRailBody", "_dossierRailSource", "_dossierRailCount", "_dossierConflictHtml", "_dossierTabsHtml", "_dossierRailPanel", "dossierHtml"];
 const src =
   "function esc(s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\"/g, '&quot;'); }\n" +
   "function ooCountryCode(c) { return String(c).toUpperCase(); }\n" +
@@ -108,5 +108,32 @@ assert.ok(!vc.includes("server words"), "a known code shows the keyed words");
 assert.ok(!vc.includes("This item is a country"), vc);
 const vu = visible(R.dossierHtml({...city, not_joined: [{key: "stats", joined: false, code: "country-unconfirmed", reason: "server words"}]}, t, tf));
 assert.ok(vu.includes("none of its names names the country its code says"), vu);
+
+// Row 1150: the conflict rail. GED and Candidate apart, Candidate labelled preliminary, deaths as a range with the
+// events without a figure counted, the release and its licence line visible, the caveat visible, never one number.
+const LIC = "Source: UCDP Georeferenced Event Dataset (GED) Global version 26.1, Uppsala Conflict Data Program (ucdp.uu.se), CC BY 4.0.";
+const conflict = {key: "conflict", joined: true, country, count: 3, datasets: [
+  {dataset: "ged", held: true, status: "final", version: "26.1", loaded_at: "2026-12-18T10:00:00", attribution: LIC,
+   events: 30, first: "1989-01-03", last: "2025-12-30", by_violence_type: {1: 20, 3: 10},
+   deaths: {low: 100, best: 140, high: 300, events_without: 2},
+   recent: [{event_id: 7, date_start: "2025-12-30", violence_type: 3, conflict_name: "<b>X</b>", where: "Lyon",
+             deaths_low: 1, deaths_best: 2, deaths_high: 5},
+            {event_id: 6, date_start: "2025-12-01", violence_type: 1, conflict_name: "Y", where: null,
+             deaths_low: null, deaths_best: null, deaths_high: null}]},
+  {dataset: "candidate", held: false, status: "preliminary"}]};
+const hc = R._dossierRailBody(conflict, d, t, tf);
+const vk = visible(hc);
+assert.ok(vk.includes("GED (final) version 26.1, loaded 2026-12-18"), vk);
+assert.ok(vk.includes("Summed over these events: deaths 100 to 300, best 140"), vk);
+assert.ok(vk.includes("2 events carry no death figure"), vk);
+assert.ok(vk.includes("By type of violence: state-based 20 · one-sided 10"), vk);
+assert.ok(vk.includes("deaths 1 to 5, best 2") && vk.includes("no death figure"), vk);
+assert.ok(vk.includes("2 of 30 shown, newest first"), vk);
+assert.ok(vk.includes(LIC), "the licence line is visible with the rows");
+assert.ok(/class="card-caveat small">These are reports coded by one project/.test(hc), hc);
+assert.ok(vk.includes("Candidate (preliminary) Not loaded on this machine"), vk);
+assert.ok(!hc.includes("<b>X</b>"), "server text is escaped");
+assert.ok(R._dossierRailCount(conflict, t, tf) === "3 events");
+assert.ok(R._dossierRailCount({...conflict, count: 0}, t, tf) === null, "no event is a gap, never a 0");
 
 console.log("all checks passed");
