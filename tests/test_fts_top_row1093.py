@@ -935,10 +935,12 @@ def test_a_prefix_alone_with_too_many_new_rows_falls_back_without_reading_the_pr
         raw.set_trace_callback(seen.append)
         try:
             got = fts_top.top_page(s, "w1*", 10, cap=20)
+            # A cap the list cannot prove alone: without the backlog check first, this would count the prefix.
+            wide = fts_top.top_page(s, "w1*", 10, cap=1000)
         finally:
             raw.set_trace_callback(None)
         s.rollback()
-        assert got is None
+        assert got is None and wide is None
         mine = [q for q in seen if not q.lstrip().startswith("--")]
         assert not [q for q in mine if "MATCH" in q.upper()]
         plan = fts_top.plan_of(s, fts.build_match("w1*", grammar=True))
@@ -961,4 +963,46 @@ def test_a_prefix_alone_refuses_rows_within_rounding_of_each_other(tmp_path, mon
         out: list = []
         assert fts_top.page(s, plan, 10, gate=fts._user_gate(), check_bound=False, outcome=out) is None
         assert out[-1].reason == "near_tie"
+    eng.dispose()
+
+
+def test_a_prefix_alone_refuses_an_exact_tie_between_different_rows(tmp_path, monkeypatch):
+    """Security read A (3b4ff7303): two rows whose scores are equal but whose counts or lengths differ tie only under the
+    build's IDF, so the page refuses; here the scores are rounded so different rows meet exactly."""
+    from src.database import global_rank as gr
+
+    _rng, eng = _library(tmp_path, monkeypatch, 83, n=300)
+    real = gr.score_rows
+
+    def rounded(*a, **kw):
+        return {i: min(round(v, 1), -0.1) for i, v in real(*a, **kw).items()}  # still negative: a match
+
+    with Session(eng) as s:
+        assert fts_top.build_term(s, "w1*")
+        plan = fts_top.plan_of(s, fts.build_match("w1*", grammar=True))
+        monkeypatch.setattr(gr, "score_rows", rounded)
+        out: list = []
+        assert fts_top.page(s, plan, 10, gate=fts._user_gate(), check_bound=False, outcome=out) is None
+        assert out[-1].reason == "near_tie"
+    eng.dispose()
+
+
+def test_a_prefix_alone_answers_an_exact_tie_between_identical_rows(tmp_path, monkeypatch):
+    """Security read A (3b4ff7303): two articles with the same text have the same counts and length, so they tie under any
+    IDF and the article number orders them, as in FTS5's ranking; the page answers."""
+    rng, eng = _library(tmp_path, monkeypatch, 83, n=300)
+    twins = g._articles(rng, 2)
+    for a in twins:
+        a["title"] = None
+        a["content"] = " ".join(["w1"] * 200)  # every word a match: no random article comes near them
+    g._insert_shared(sqlite3.connect(Path(eng.url.database)), [(None, a) for a in twins])
+    with Session(eng) as s:
+        assert fts_top.build_term(s, "w1*")
+        s.commit()
+        plan = fts_top.plan_of(s, fts.build_match("w1*", grammar=True))
+        full = _full(s, plan.match, 10)
+        assert full[0][1] == full[1][1]  # the twins lead, tied exactly
+        got = fts_top.page(s, plan, 10, gate=fts._user_gate())
+        s.rollback()
+        assert got is not None and _same_page(got, full)
     eng.dispose()
