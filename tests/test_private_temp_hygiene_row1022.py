@@ -118,12 +118,22 @@ def test_a_copy_stopped_before_it_looked_at_its_folder_leaves_no_folder_and_name
     assert not hasattr(got.value, "oo_snapshot_left")
 
 
-@pytest.mark.parametrize("url", ["sqlite:///:memory:", "sqlite:///relative.db", "sqlite://"])
-def test_a_relative_or_in_memory_library_adds_no_folder_to_the_sweep(monkeypatch, url):
+@pytest.mark.parametrize("url", ["sqlite:///:memory:", "sqlite://"])
+def test_an_in_memory_library_adds_no_folder_to_the_sweep(monkeypatch, url):
     import src.database.session as session_mod
 
     monkeypatch.setattr(session_mod, "DATABASE_URL", url)
     assert connect_mod._live_library_folder() is None
+
+
+def test_a_relative_library_adds_the_folder_it_is_opened_in(tmp_path, monkeypatch):
+    """Security read A of #2706: a relative library is opened against the folder the app runs in, and its private copies are made
+    there, so that folder stays swept (a crash leftover beside it is not left unseen)."""
+    import src.database.session as session_mod
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(session_mod, "DATABASE_URL", "sqlite:///relative.db")
+    assert connect_mod._live_library_folder() == Path(os.path.realpath(tmp_path))
 
 
 def test_an_absolute_library_still_adds_its_folder(tmp_path, monkeypatch):

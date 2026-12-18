@@ -2104,11 +2104,12 @@ def _live_library_folder() -> Path | None:
         from src.api.unlock import main_db_path
 
         live = main_db_path()
-        # Row 1022(b): a relative or in-memory DATABASE_URL names no folder of its own (its parent would be whatever folder the app
-        # was started from), so it adds none to the sweep: only the data folder is swept then.
-        if live is None or not live.is_absolute() or live.name in ("", ":memory:"):
+        # Row 1022(b): an in-memory DATABASE_URL (or one naming no file) has no folder and no private copies: it adds none to the
+        # sweep. A relative one is opened against the folder the app runs in, and its private copies are made there, so that folder
+        # is the library's and stays swept (security read A of #2706), resolved the way the store's own open resolves it.
+        if live is None or live.name in ("", ":memory:") or str(live).startswith("sqlite:"):
             return None
-        return Path(os.path.realpath(live.parent))
+        return Path(os.path.realpath(os.path.dirname(os.path.abspath(live))))
     except Exception:  # noqa: BLE001 - no live library: only the data folder is swept
         return None
 
