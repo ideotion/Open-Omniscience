@@ -584,6 +584,17 @@ def test_unreadable_stored_ids_and_refused_stored_filters_block_nothing(db):
     W.update_watch(db, wid, filters={})
     db.commit()
     assert db.get(W.Watch, wid).last_seen_ids is None
+    # A refused set naming no NEAR, read as the default with the reader's preference: re-saving the default keeps it.
+    W.evaluate_watches(db)
+    db.commit()
+    db.execute(text("""UPDATE watches SET filters = '{"words_min": -3}' WHERE name = 'W'"""))
+    db.commit()
+    W.update_watch(db, wid, filters={})
+    db.commit()
+    assert db.get(W.Watch, wid).last_seen_ids is not None
+    for odd in ('"987"', '{"5": 1}', '[true, 1.9]', '[-1]', '[99999999999999999999]'):
+        assert W._id_list(odd) == [], odd  # shapes no writer of ours stores read as no ids
+    assert W._id_list("[3, 1]") == [3, 1]
 
 
 def test_a_refused_stored_near_compares_as_the_near_the_watch_ran_with(db, monkeypatch):
@@ -613,9 +624,7 @@ def test_a_refused_stored_near_compares_as_the_near_the_watch_ran_with(db, monke
     assert ran == 10 and mark is not None  # the same NEAR it ran with: the same question
     ran, mark = stored_refused_then({})
     assert ran == 10 and mark is None  # now the preference (9): a different question
-    for odd in ('"987"', '{"5": 1}', '[true, 1.9]', '[-1]', '[99999999999999999999]'):
-        assert W._id_list(odd) == [], odd  # shapes no writer of ours stores read as no ids
-    assert W._id_list("[3, 1]") == [3, 1]
+    assert W.watch_filters(db.get(W.Watch, wid)).near == 9  # the preference the watch now runs with
 
 
 def test_a_firing_stored_by_an_older_version_opens_its_latest_and_says_so(db, monkeypatch):
