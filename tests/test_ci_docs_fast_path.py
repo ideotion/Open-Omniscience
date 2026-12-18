@@ -34,6 +34,7 @@ _NOT_GATED = {
     "portability": "macOS, weekly and on every dispatch; never part of a plain pull_request run",
     "portability-windows": "Windows, nightly on main and on a dispatch that asks for it (R743); never part of a pull request",
     "windows-files": "Windows, only on a dispatch that names test files (row 588); never part of a pull request",
+    "macos-files": "macOS, only on a dispatch that names test files (row 1102); never part of a pull request",
 }
 
 
