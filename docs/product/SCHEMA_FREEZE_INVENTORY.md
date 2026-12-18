@@ -1926,6 +1926,10 @@ not listed). "ORM" marks a name that is also a model table above.
 | `article_fts_norm` | table |  | `src/database/fts.py` |
 | `article_fts_title` | virtual |  | `src/database/fts_title.py` |
 | `article_fts_title_state` | table |  | `src/database/fts_title.py` |
+| `article_fts_top` | table |  | `src/database/fts_top.py` |
+| `article_fts_top_changes` | table |  | `src/database/fts_top.py` |
+| `article_fts_top_state` | table |  | `src/database/fts_top.py` |
+| `article_fts_top_words` | table |  | `src/database/fts_top.py` |
 | `articles` | table | yes | `src/monitoring/merge_diag.py` |
 | `custody_entries` | table |  | `src/custody/log.py` |
 | `custody_imported_entries` | table |  | `src/backup/merge.py` |

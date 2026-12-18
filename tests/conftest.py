@@ -75,6 +75,9 @@ os.environ.setdefault("OO_SCREENING_AUTOSTART", "0")
 # OO_NO_SCHEDULER would otherwise leave a daemon that runs real maintenance against
 # whatever test database is current 180 s later, in the middle of the suite.
 os.environ.setdefault("OO_OFFLINE_MAINTENANCE", "0")
+# Row 1093: the search top-list builder thread is not started by a test's lifespan or deferred startup (tests call
+# fts_top.Builder directly), for the same reason.
+os.environ.setdefault("OO_SEARCH_TOP_AUTOSTART", "0")
 # Never START a real Ollama/vLLM server during tests. A sweep's failure path now asks
 # the activation layer to bring its backend back up (field report 2026-08-04), which is
 # right in production and would spawn a daemon here on any machine that HAS one

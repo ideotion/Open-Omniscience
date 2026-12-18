@@ -51,6 +51,10 @@ _PINNED: dict[str, tuple[str, ...]] = {
         "src/database/article_indexes.py::_worker",
         "src/database/article_indexes.py::build_missing",
     ),
+    "src/database/fts_top.py::Builder.pass_once": (  # row 1093: _builder_loop is the oo-search-top thread target (Builder.start)
+        "src/database/fts_top.py::Builder._builder_loop",
+        "src/database/fts_top.py::Builder.pass_once",
+    ),
     "src/database/rebuild.py::_run": (  # _worker is REBUILD_JOB's BackgroundJob worker; the POST route only starts the job
         "src/database/rebuild.py::_run",
         "src/database/rebuild.py::_worker",
