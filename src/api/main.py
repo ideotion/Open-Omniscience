@@ -774,9 +774,14 @@ def _run_startup_upkeep() -> None:
     # manage the kill switch themselves, are untouched.
     if os.getenv("OO_NO_SCHEDULER", "0") != "1":
         try:
-            from src.ingest import activate_kill_switch, crossed_online_since_boot
+            from src.ingest import activate_kill_switch, crossed_online_since_boot, kill_switch_active
 
-            if crossed_online_since_boot():
+            if kill_switch_active():
+                # Row 1026 (R1050): already engaged (the unlock path engages it synchronously before this upkeep). Engaging it
+                # again would close an AI-egress window the operator opened meanwhile and stop the install it covers, which only
+                # an explicit stop may end.
+                logger.info("Boot airplane engage: already engaged, left as it is.")
+            elif crossed_online_since_boot():
                 # On the UNLOCK path this function runs in a background thread, and a
                 # new instance's upkeep (catalog seed, ANALYZE, counts, cache warm) is
                 # slow enough that the first-launch wizard sits on screen throughout

@@ -1035,6 +1035,14 @@ def activate_kill_switch() -> None:
         close_window()
     except Exception:  # noqa: BLE001 - the kill switch must engage no matter what
         pass
+    # Row 1026 (R1023): an AI install runs in a separate process the socket guard does not reach. Each step also watches for
+    # this at its own boundaries; asking them here as well ends a child that is silent between two of them. Never waits.
+    try:
+        from src.llm.install_transport import stop_running_installs
+
+        stop_running_installs("offline")
+    except Exception:  # noqa: BLE001, S110 - the kill switch must engage no matter what
+        pass
     # No keep-alive connection is left idle to be reused after the Stop (R638). After the switch is set, so a request that takes a
     # connection from a pool between the two meets the putrequest guard instead.
     _close_fetcher_pools()

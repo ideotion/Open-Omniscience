@@ -384,7 +384,15 @@ def set_network_mode(payload: dict) -> dict:
         record_event("network", online=not kill_switch_active())
     except Exception as exc:  # noqa: BLE001
         log_failure(_LOG, "session ledger: network event failed", exc, level=logging.DEBUG)
-    return {"online": not kill_switch_active()}
+    out = {"online": not kill_switch_active()}
+    if not online:
+        # Row 1026 (R1023): the kill switch above asked every AI install to stop; the answer that says "offline" waits, within a
+        # bound, until no child the app started is still downloading, and says so when one is.
+        from src.llm.install_transport import offline_answer_wait
+
+        if offline_answer_wait():
+            out["ai_install_still_running"] = True
+    return out
 
 
 # --------------------------------------------------------------------------- #
@@ -443,7 +451,17 @@ def set_egress_window(body: EgressWindowBody) -> dict:
         except ew.EgressWindowError as exc:
             raise HTTPException(status_code=400, detail=http_detail(exc)) from exc
     ew.close_window()
-    return ew.status(with_collector=True)
+    # Row 1026 (R1023): closing the window while airplane mode is on ends what it allowed, as going offline does.
+    from src.ingest import kill_switch_active
+
+    out = ew.status(with_collector=True)
+    if kill_switch_active():
+        from src.llm.install_transport import offline_answer_wait, stop_running_installs
+
+        out["ai_installs_stopped"] = bool(stop_running_installs("offline"))
+        if offline_answer_wait():
+            out["ai_install_still_running"] = True
+    return out
 
 
 # --------------------------------------------------------------------------- #
