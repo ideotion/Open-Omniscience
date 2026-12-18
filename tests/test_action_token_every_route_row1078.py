@@ -13,6 +13,7 @@ other half pins that every page that runs a script loads that file before any sc
 
 from __future__ import annotations
 
+import json
 import re
 import subprocess
 from pathlib import Path
@@ -145,7 +146,7 @@ def test_the_terminal_panel_sends_the_token_on_a_write_and_reads_it_again_once_w
 
     def fake_one(port, method, path, data, headers, timeout):
         if path == "/api/legal/action-token":
-            return 200, ('{"token": "%s"}' % next(tokens)).encode(), False
+            return 200, json.dumps({"token": next(tokens)}).encode(), False
         sent.append((method, headers.get("X-OO-Action-Token")))
         if method == "GET":
             return 200, b"{}", False

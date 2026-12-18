@@ -140,7 +140,7 @@ Fetch = Callable[..., Any]
 #: this computer reads from GET /api/legal/action-token. Kept here per port, in memory only (never logged or written), and read
 #: again once when the app says it is stale (it restarted).
 _ACTION_TOKENS: dict[int, str] = {}
-_STATE_CHANGING = frozenset({"POST", "PUT", "PATCH", "DELETE"})
+_STATE_CHANGING = frozenset({"DELETE", "PATCH", "PUT", "POST"})
 
 
 def _one(port: int, method: str, path: str, data: bytes | None, headers: dict[str, str], timeout: float) -> tuple[int, bytes, bool]:

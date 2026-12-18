@@ -1396,6 +1396,7 @@ async def _host_header_guard(request: Request, call_next):
 # back, load assets from a CDN, so then (and only then) they are exempt from the strict CSP (they render no ingested content).
 _STATE_CHANGING = {"POST", "PUT", "PATCH", "DELETE"}
 from src.api import action_token as _action_token  # noqa: E402  row 1078 (R1037): the token every state-changing request carries
+
 _DEFAULT_PORTS = {"http": 80, "https": 443}
 _CSP = (
     "default-src 'self'; "
